@@ -1,4 +1,4 @@
-// RFC-HAL-269: Toast Notification System — Model Layer
+// SPEC-HAL-269: Toast Notification System — Model Layer
 //
 // ToastManager is the sole owner of the toast queue (INV-TM-OWNER).
 // All timing uses cx.frame_time_ms() (INV-ANIM-TIMER).

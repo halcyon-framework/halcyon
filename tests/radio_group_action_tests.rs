@@ -1,4 +1,4 @@
-// RFC-HAL-130/131 Stage 4: RadioGroup Action Emission Tests
+// SPEC-HAL-130/131 Stage 4: RadioGroup Action Emission Tests
 // Tests for action emission on selection delta only.
 
 use std::cell::RefCell;

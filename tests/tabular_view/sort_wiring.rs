@@ -2,7 +2,7 @@
 // TabularSubstrate Sort Wiring Integration Tests
 // =============================================================================
 //
-// Tests for RFC-HAL-171: Sort state management and intent handling.
+// Tests for SPEC-HAL-171: Sort state management and intent handling.
 // All tests use only public APIs via TabularSubstrate.
 // =============================================================================
 

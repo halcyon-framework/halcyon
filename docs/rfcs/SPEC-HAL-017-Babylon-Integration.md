@@ -1,4 +1,4 @@
-**RFC-HAL-017: Halcyon ⇄ Babylon Charting Integration**
+**SPEC-HAL-017: Halcyon ⇄ Babylon Charting Integration**
 
 **Author:** JC
 **Date:** 2025-11-17

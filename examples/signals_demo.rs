@@ -1,4 +1,4 @@
-// RFC-HAL-031: Reactive Signals Demo
+// SPEC-HAL-031: Reactive Signals Demo
 // Demonstrates targeted widget invalidation via SignalStore.
 // A counter signal drives three display widgets that auto-update
 // without full screen rebuild.
@@ -22,7 +22,7 @@ fn main() {
         .with_max_level(tracing::Level::INFO)
         .init();
 
-    println!("=== Signals Demo (RFC-HAL-031) ===");
+    println!("=== Signals Demo (SPEC-HAL-031) ===");
     println!("Press Up/Down or click +/- to change counter");
     println!("Only subscribed widgets re-layout on change");
     println!("Press Escape to exit");
@@ -188,7 +188,7 @@ impl Screen for SignalsDemoScreen {
         // Title
         cx.tree.add_child(
             root,
-            Box::new(Label::new("Signals Demo (RFC-HAL-031)")),
+            Box::new(Label::new("Signals Demo (SPEC-HAL-031)")),
             None,
             1,
         );

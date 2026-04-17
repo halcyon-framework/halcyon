@@ -1,5 +1,5 @@
-// RFC-HAL-111 Checkbox Widget
-// RFC-HAL-208: Integrated label support — label is owned, not a child widget.
+// SPEC-HAL-111 Checkbox Widget
+// SPEC-HAL-208: Integrated label support — label is owned, not a child widget.
 // Core reducer + widget shell + input mapping + action emission.
 
 use std::cell::Cell;
@@ -18,10 +18,10 @@ use crate::model::form_binder::{BindingKey, ChangeWriter};
 use crate::utils::id::WidgetInternalId;
 
 // ============================================================================
-// Core Reducer (RFC-HAL-111 Stage 7 + Stage 8)
+// Core Reducer (SPEC-HAL-111 Stage 7 + Stage 8)
 // ============================================================================
 
-/// Checkbox state vector (RFC-HAL-111 Stage 1)
+/// Checkbox state vector (SPEC-HAL-111 Stage 1)
 #[derive(Clone, Debug, PartialEq)]
 pub struct CheckboxState {
     pub checked: bool,
@@ -30,7 +30,7 @@ pub struct CheckboxState {
     pub active: bool,
 }
 
-/// Semantic events (RFC-HAL-111 Stage 2) — CLOSED
+/// Semantic events (SPEC-HAL-111 Stage 2) — CLOSED
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum CheckboxEvent {
     Activate,
@@ -39,7 +39,7 @@ pub enum CheckboxEvent {
     FocusLoss,
 }
 
-/// Pure reducer implementing RFC-HAL-111 Stage 7 + Stage 8.
+/// Pure reducer implementing SPEC-HAL-111 Stage 7 + Stage 8.
 ///
 /// Mutates `state` synchronously.
 /// Returns `Some(new_checked)` only when `Activate` toggles `checked`.
@@ -78,7 +78,7 @@ pub fn reduce_checkbox(state: &mut CheckboxState, event: CheckboxEvent) -> Optio
 }
 
 // ============================================================================
-// Widget Shell (RFC-HAL-111 + RFC-HAL-208)
+// Widget Shell (SPEC-HAL-111 + SPEC-HAL-208)
 // ============================================================================
 
 impl Default for CheckboxState {
@@ -95,19 +95,19 @@ impl Default for CheckboxState {
 /// Checkbox widget wrapping the pure reducer.
 /// Includes input mapping (pointer/keyboard) and action emission.
 ///
-/// RFC-HAL-208: Owns its label directly. The label is not a child widget,
+/// SPEC-HAL-208: Owns its label directly. The label is not a child widget,
 /// not a sibling, not externally composed. Text is rendered by this control.
 pub struct Checkbox {
     id: WidgetInternalId,
     state: CheckboxState,
-    /// RFC-HAL-208 INV-A1: Owned label text. None = indicator-only (legacy).
+    /// SPEC-HAL-208 INV-A1: Owned label text. None = indicator-only (legacy).
     label: Option<String>,
     /// Callback invoked when checked state changes.
     /// Called only when reducer returns Some(new_checked).
     on_toggle_changed: Option<Box<dyn FnMut(bool)>>,
-    /// RFC-HAL-207: Binding key + writer for change store emission.
+    /// SPEC-HAL-207: Binding key + writer for change store emission.
     binding: Option<(BindingKey, ChangeWriter)>,
-    /// RFC-HAL-141: Layout-computed bounds for hit-testing.
+    /// SPEC-HAL-141: Layout-computed bounds for hit-testing.
     /// NOT authoritative geometry - WidgetNode owns that.
     /// Written: layout phase only. Read: event handlers.
     layout_bounds: Size,
@@ -153,7 +153,7 @@ impl Checkbox {
         }
     }
 
-    /// RFC-HAL-208: Create a checkbox with an integrated label (builder pattern).
+    /// SPEC-HAL-208: Create a checkbox with an integrated label (builder pattern).
     ///
     /// The label is owned by this widget — not a child, not a sibling.
     /// Clicking anywhere on the label toggles the checkbox.
@@ -162,7 +162,7 @@ impl Checkbox {
         self
     }
 
-    /// RFC-HAL-208: Set or replace the label via mutable reference.
+    /// SPEC-HAL-208: Set or replace the label via mutable reference.
     pub fn set_label(&mut self, text: impl Into<String>) {
         self.label = Some(text.into());
     }
@@ -204,7 +204,7 @@ impl Checkbox {
         self.on_toggle_changed = Some(Box::new(callback));
     }
 
-    /// RFC-HAL-207: Configure binding for change store emission.
+    /// SPEC-HAL-207: Configure binding for change store emission.
     ///
     /// On state change, emits the new checked value into the change store.
     pub fn set_binding(&mut self, key: &str, writer: ChangeWriter) {
@@ -216,7 +216,7 @@ impl Checkbox {
     ///
     /// Returns `Some(new_checked)` only when `Activate` toggles `checked`.
     /// Invokes `on_toggle_changed` callback when checked changes.
-    /// RFC-HAL-207: Emits into change store when binding is configured.
+    /// SPEC-HAL-207: Emits into change store when binding is configured.
     pub fn on_semantic_event(&mut self, event: CheckboxEvent) -> Option<bool> {
         let result = reduce_checkbox(&mut self.state, event);
 
@@ -225,7 +225,7 @@ impl Checkbox {
             if let Some(callback) = &mut self.on_toggle_changed {
                 callback(new_checked);
             }
-            // RFC-HAL-207: Emit into change store
+            // SPEC-HAL-207: Emit into change store
             if let Some((key, writer)) = &self.binding {
                 writer.set_bool(*key, new_checked);
             }
@@ -345,7 +345,7 @@ impl Widget for Checkbox {
         let geom = &cx.theme.geometry.checkbox;
         let indicator_size = geom.size;
 
-        // RFC-HAL-208 INV-B1: Width and height account for indicator + gap + label
+        // SPEC-HAL-208 INV-B1: Width and height account for indicator + gap + label
         let (width, height) = if let Some(label_text) = &self.label {
             let font_size = cx.theme.typography.font_size;
             let (text_width, _) = cx.text_engine.measure(label_text, font_size);
@@ -467,7 +467,7 @@ impl Widget for Checkbox {
             );
         }
 
-        // RFC-HAL-208 INV-C1: Paint label text after indicator
+        // SPEC-HAL-208 INV-C1: Paint label text after indicator
         if let Some(label_text) = &self.label {
             let font_size = theme.typography.font_size;
             let run = cx.text_engine.shape(label_text, font_size);
@@ -475,7 +475,7 @@ impl Widget for Checkbox {
             // Label X = indicator right edge + gap
             let label_x = rect.x + box_size + geom.label_gap;
 
-            // RFC-HAL-092/208 INV-B3: Baseline-aligned label text
+            // SPEC-HAL-092/208 INV-B3: Baseline-aligned label text
             let metrics = cx.text_engine.font_metrics(font_size);
             let baseline_y = rect.y
                 + compute_control_text_baseline_y(
@@ -517,7 +517,7 @@ impl Widget for Checkbox {
 
         match event {
             Event::Pointer(pe) => {
-                // RFC-HAL-208 INV-D1: Hit test uses full layout bounds (indicator + label)
+                // SPEC-HAL-208 INV-D1: Hit test uses full layout bounds (indicator + label)
                 let (local_x, local_y) = pe.local_pos;
                 let inside = local_x >= 0.0
                     && local_x <= self.layout_bounds.width

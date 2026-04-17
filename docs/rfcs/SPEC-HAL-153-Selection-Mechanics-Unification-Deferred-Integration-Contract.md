@@ -1,9 +1,9 @@
-# RFC-HAL-153 — Selection Mechanics Unification: Deferred Integration Contract
+# SPEC-HAL-153 — Selection Mechanics Unification: Deferred Integration Contract
 
 **Status:** Draft (Binding upon acceptance)  
 **Layer:** Interaction Model / Selection Semantics  
 **Scope:** List, ListView, TreeView, and all selection-capable collection widgets  
-**Depends on:** RFC-HAL-118*, RFC-HAL-038, RFC-HAL-033, RFC-HAL-128, RFC-HAL-140  
+**Depends on:** SPEC-HAL-118*, SPEC-HAL-038, SPEC-HAL-033, SPEC-HAL-128, SPEC-HAL-140  
 **Blocks:** Any attempt to refactor selection mechanics before interaction surfaces are finalized
 
 ---
@@ -29,7 +29,7 @@ Selection semantics are being implemented while:
 - drag vs click arbitration is not finalized
 - resize / scroll / select intent boundaries are undefined
 
-This RFC establishes a **hard sequencing rule** to prevent repeated refactors and cascading breakage.
+This SPEC establishes a **hard sequencing rule** to prevent repeated refactors and cascading breakage.
 
 ---
 
@@ -93,20 +93,20 @@ Until unification:
 
 ## SECTION D — Explicit Deferral Contract
 
-Selection unification is **explicitly deferred** until the following RFCs are fully implemented and frozen:
+Selection unification is **explicitly deferred** until the following SPECs are fully implemented and frozen:
 
 ### Required Preconditions
 
-1. **RFC-HAL-118C / 118I / 118O**  
+1. **SPEC-HAL-118C / 118I / 118O**  
    Column properties (alignment, padding, visibility)
 
-2. **RFC-HAL-118J**  
+2. **SPEC-HAL-118J**  
    Column separators
 
-3. **RFC-HAL-118D / 118E**  
+3. **SPEC-HAL-118D / 118E**  
    Horizontal extent + scroll wiring
 
-4. **RFC-HAL-118L / 118M**  
+4. **SPEC-HAL-118L / 118M**  
    Hit-zones and header interaction routing
 
 Only after these are complete may selection mechanics be revisited.
@@ -126,7 +126,7 @@ Before selection unification, the following are allowed:
 
 ## SECTION F — What Is Forbidden Before Unification
 
-The following are **architecturally illegal** until this RFC is satisfied:
+The following are **architecturally illegal** until this SPEC is satisfied:
 
 - Refactoring selection state machines
 - “Fixing” shift-range behavior
@@ -138,13 +138,13 @@ Violations will result in repeated regressions and are explicitly disallowed.
 
 ---
 
-## SECTION G — Exit Criteria (When This RFC Is Satisfied)
+## SECTION G — Exit Criteria (When This SPEC Is Satisfied)
 
-This RFC is considered satisfied when:
+This SPEC is considered satisfied when:
 
-- All required RFCs in Section D are implemented and frozen
+- All required SPECs in Section D are implemented and frozen
 - Interaction surfaces are stable
-- A new RFC is introduced that:
+- A new SPEC is introduced that:
     - defines unified selection semantics
     - specifies intent → selection mapping
     - replaces legacy non-transactional paths
@@ -162,11 +162,11 @@ Selection is a **semantic layer** built on top of:
 
 Attempting to stabilize it before its foundations are complete guarantees failure.
 
-This RFC exists to prevent:
+This SPEC exists to prevent:
 - repeated refactors
 - demo-driven hacks
 - erosion of architectural trust
 
 ---
 
-**End of RFC-HAL-153**
+**End of SPEC-HAL-153**

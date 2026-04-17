@@ -1,23 +1,23 @@
-# RFC-HAL-267: SplitPane Container and Resize Invariants
+# SPEC-HAL-267: SplitPane Container and Resize Invariants
 
 **Status:** Draft
 **Layer:** Widget Contract
 **Scope:** SplitPane widget only
-**Depends on:** RFC-HAL-155 (Resizable Separator & Gutter), RFC-HAL-156 (Flex Slot Resize Binding), RFC-HAL-008 (Layout Engine), RFC-HAL-024 (Coordinate Model), RFC-HAL-094 (Component Geometry), RFC-HAL-096B (Geometry Tokenization), RFC-HAL-140 (Focus vs Capture), RFC-HAL-098 (Cursor & Pointer System), RFC-HAL-158 (Layout Authority)
-**Constrains:** RFC-HAL-213 (Divider is visual-only — SplitPane does NOT use Divider for its handle)
+**Depends on:** SPEC-HAL-155 (Resizable Separator & Gutter), SPEC-HAL-156 (Flex Slot Resize Binding), SPEC-HAL-008 (Layout Engine), SPEC-HAL-024 (Coordinate Model), SPEC-HAL-094 (Component Geometry), SPEC-HAL-096B (Geometry Tokenization), SPEC-HAL-140 (Focus vs Capture), SPEC-HAL-098 (Cursor & Pointer System), SPEC-HAL-158 (Layout Authority)
+**Constrains:** SPEC-HAL-213 (Divider is visual-only — SplitPane does NOT use Divider for its handle)
 
 ---
 
 ## 0. Purpose
 
-This RFC defines **engine-grade invariants** for the SplitPane container widget.
+This SPEC defines **engine-grade invariants** for the SplitPane container widget.
 
 A SplitPane partitions a rectangular region into **exactly two child panels** separated by a **draggable handle**. The user drags the handle to redistribute space between panels.
 
-This RFC exists to prevent SplitPane from becoming:
+This SPEC exists to prevent SplitPane from becoming:
 - a generic N-panel layout (use Flex with separators for that)
 - a layout hack with implicit size mutation
-- a widget that owns layout authority (layout authority belongs to the Flex slot model per RFC-HAL-156)
+- a widget that owns layout authority (layout authority belongs to the Flex slot model per SPEC-HAL-156)
 - a source of authority bleed between interaction and layout phases
 
 SplitPane is a **two-panel resizable container**. Nothing more.
@@ -33,8 +33,8 @@ A **SplitPane** is a container that:
 - allows the user to **redistribute space** between panels by dragging the handle
 - supports **horizontal** (side-by-side) and **vertical** (stacked) orientation
 
-It delegates all resize math to the **Flex slot resize model** (RFC-HAL-156).
-It delegates all capture semantics to the **separator interaction model** (RFC-HAL-155).
+It delegates all resize math to the **Flex slot resize model** (SPEC-HAL-156).
+It delegates all capture semantics to the **separator interaction model** (SPEC-HAL-155).
 
 ---
 
@@ -53,7 +53,7 @@ It delegates all capture semantics to the **separator interaction model** (RFC-H
 
 ### 2.2 Handle
 
-**INV-SPLIT-HANDLE-1:** The handle is a **SplitPane-internal interactive element**, not a Divider widget (RFC-HAL-213). Divider is visual-only and non-interactive. The handle is interactive.
+**INV-SPLIT-HANDLE-1:** The handle is a **SplitPane-internal interactive element**, not a Divider widget (SPEC-HAL-213). Divider is visual-only and non-interactive. The handle is interactive.
 
 **INV-SPLIT-HANDLE-2:** The handle occupies a fixed thickness along the split axis. Thickness is theme-controlled.
 
@@ -101,7 +101,7 @@ If both panels hit their min simultaneously, the handle cannot move.
 
 ### 4.3 Relationship to Flex Slot Model
 
-**INV-SPLIT-FLEX-1:** Internally, SplitPane manages two logical Flex slots with `MinMax` size models. The handle drag mutates these size models per RFC-HAL-156.
+**INV-SPLIT-FLEX-1:** Internally, SplitPane manages two logical Flex slots with `MinMax` size models. The handle drag mutates these size models per SPEC-HAL-156.
 
 **INV-SPLIT-FLEX-2:** SplitPane does NOT expose raw Flex slots to the application. The Flex slot model is an internal implementation detail.
 
@@ -115,7 +115,7 @@ If both panels hit their min simultaneously, the handle cannot move.
 
 **INV-SPLIT-PTR-1:** The handle has a **hit zone** that may be larger than its visual thickness. The hit zone expansion is theme-controlled.
 
-**INV-SPLIT-PTR-2:** On pointer-down within the hit zone, SplitPane acquires **exclusive pointer capture** (RFC-HAL-140, RFC-HAL-155 §F1).
+**INV-SPLIT-PTR-2:** On pointer-down within the hit zone, SplitPane acquires **exclusive pointer capture** (SPEC-HAL-140, SPEC-HAL-155 §F1).
 
 **INV-SPLIT-PTR-3:** During capture, pointer-move events produce a **proposed delta** along the split axis.
 
@@ -123,7 +123,7 @@ If both panels hit their min simultaneously, the handle cannot move.
 
 ### 5.2 Transactional Resize
 
-**INV-SPLIT-TX-1:** Resize follows the transaction model from RFC-HAL-155 §F2:
+**INV-SPLIT-TX-1:** Resize follows the transaction model from SPEC-HAL-155 §F2:
 
 1. **Begin** — snapshot current split ratio / slot sizes
 2. **Update** — compute proposed sizes from drag delta, clamp to min/max
@@ -136,7 +136,7 @@ If both panels hit their min simultaneously, the handle cannot move.
 
 ### 5.3 Cursor Feedback
 
-**INV-SPLIT-CURSOR-1:** When the pointer hovers over the handle hit zone, the cursor changes to the appropriate resize cursor (RFC-HAL-098):
+**INV-SPLIT-CURSOR-1:** When the pointer hovers over the handle hit zone, the cursor changes to the appropriate resize cursor (SPEC-HAL-098):
 
 - Horizontal split → `ColResize` (↔ or ‖)
 - Vertical split → `RowResize` (↕ or ═)
@@ -204,7 +204,7 @@ Tab order: `leading panel` → `handle` → `trailing panel`.
 - `orientation: Orientation` — immutable after construction
 - `drag_state: Option<DragState>` — ephemeral, exists only during active drag
 
-**INV-SPLIT-STATE-2:** `split_ratio` is widget-local state. It survives rebuilds per the identity model (RFC-HAL-087, RFC-HAL-148).
+**INV-SPLIT-STATE-2:** `split_ratio` is widget-local state. It survives rebuilds per the identity model (SPEC-HAL-087, SPEC-HAL-148).
 
 **INV-SPLIT-STATE-3:** `drag_state` is ephemeral. It is never persisted, never serialized, and is dropped when capture ends.
 
@@ -224,7 +224,7 @@ Tab order: `leading panel` → `handle` → `trailing panel`.
 
 ## 10. Forbidden Behavior
 
-**FORBID-SPLIT-1:** SplitPane must NOT support more than two children. N-way splitting requires nested SplitPanes or a dedicated multi-split container (future RFC).
+**FORBID-SPLIT-1:** SplitPane must NOT support more than two children. N-way splitting requires nested SplitPanes or a dedicated multi-split container (future SPEC).
 
 **FORBID-SPLIT-2:** SplitPane must NOT collapse a panel to zero size unless the panel's `min_size` is explicitly `0.0`. Implicit collapse is forbidden.
 
@@ -232,7 +232,7 @@ Tab order: `leading panel` → `handle` → `trailing panel`.
 
 **FORBID-SPLIT-4:** SplitPane must NOT paint into child regions. Each panel is an independent paint subtree.
 
-**FORBID-SPLIT-5:** SplitPane must NOT cache or store child layout results. All layout products are ephemeral per RFC-HAL-002.
+**FORBID-SPLIT-5:** SplitPane must NOT cache or store child layout results. All layout products are ephemeral per SPEC-HAL-002.
 
 **FORBID-SPLIT-6:** SplitPane must NOT act as a focus scope. It is a transparent container for focus traversal, with the handle as an additional tab stop.
 
@@ -266,13 +266,13 @@ If not supported in initial implementation, this section is deferred.
 
 ## 13. Non-Goals (Explicit)
 
-This RFC does NOT define:
+This SPEC does NOT define:
 
 - N-way split containers (three or more panels)
 - Tabbed panel switching within a split region
 - Drag-to-rearrange panel ordering
 - Serialization of split state to disk
-- Animated resize transitions (may be layered later per RFC-HAL-097)
+- Animated resize transitions (may be layered later per SPEC-HAL-097)
 
 ---
 
@@ -303,8 +303,8 @@ Exact API is implementation-defined. This section is non-normative.
 
 - SplitPane is a **two-panel resizable container**
 - Handle is an internal interactive affordance, not a Divider
-- Resize operates on Flex slot size models (RFC-HAL-156)
-- Capture and transaction semantics from RFC-HAL-155
+- Resize operates on Flex slot size models (SPEC-HAL-156)
+- Capture and transaction semantics from SPEC-HAL-155
 - Split ratio is widget-local state, persistent across rebuilds
 - Theme controls all visual appearance
 - Exactly two children, one orientation, one handle

@@ -1,5 +1,5 @@
-// RFC-HAL-214: SectionHeader Demo
-// RFC-HAL-018: Uses App + Screen pattern
+// SPEC-HAL-214: SectionHeader Demo
+// SPEC-HAL-018: Uses App + Screen pattern
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{FusedInputEvent, KeyCode};

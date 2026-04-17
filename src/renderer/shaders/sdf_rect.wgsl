@@ -1,4 +1,4 @@
-// RFC-R-022: SDF RoundedRect Pipeline
+// SPEC-R-022: SDF RoundedRect Pipeline
 // Evaluates rounded rect distance field per-pixel.
 // Handles fill, border, and fill+border in one shader.
 // Alpha model: PREMULTIPLIED

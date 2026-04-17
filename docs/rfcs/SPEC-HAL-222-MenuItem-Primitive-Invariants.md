@@ -1,23 +1,23 @@
-# RFC-HAL-222: MenuItem Primitive Invariants
+# SPEC-HAL-222: MenuItem Primitive Invariants
 
 **Status:** Binding  
 **Layer:** Visual / Action Primitive  
 **Scope:** MenuItem only  
-**Ground Truth:** RFC-HAL-201, RFC-HAL-206, RFC-HAL-207
+**Ground Truth:** SPEC-HAL-201, SPEC-HAL-206, SPEC-HAL-207
 
 ---
 
 ## 0. Purpose
 
-This RFC defines **engine-grade invariants** for the MenuItem primitive.
+This SPEC defines **engine-grade invariants** for the MenuItem primitive.
 
 A MenuItem is the **atomic action unit** used by:
 - PopupMenu
 - ContextMenu
 - DropdownMenu
-- MenuSurface (RFC-HAL-223)
+- MenuSurface (SPEC-HAL-223)
 
-This RFC exists to prevent MenuItem from becoming:
+This SPEC exists to prevent MenuItem from becoming:
 - a container
 - a controller
 - a state machine
@@ -217,13 +217,13 @@ No invariant may be violated for:
 - UX expectations
 - platform mimicry
 
-Extensions require a new RFC.
+Extensions require a new SPEC.
 
 ---
 
 ## 2. Non-Goals (Explicit)
 
-This RFC does **not** define:
+This SPEC does **not** define:
 - menu layout
 - submenu mechanics
 - separators
@@ -241,4 +241,4 @@ Those are layered elsewhere.
 - Owns no structure, no state, no surfaces
 - Safe to reuse everywhere
 
-This RFC locks MenuItem as a **pure action primitive**.
+This SPEC locks MenuItem as a **pure action primitive**.

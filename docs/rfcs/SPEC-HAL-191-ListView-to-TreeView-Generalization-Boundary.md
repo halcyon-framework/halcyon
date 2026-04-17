@@ -1,16 +1,16 @@
-# RFC-HAL-191: ListView to TreeView Generalization Boundary
+# SPEC-HAL-191: ListView to TreeView Generalization Boundary
 
 **Status:** Design Note
 **Layer:** Widget Architecture
 **Scope:** TreeView v1 precursor, no code
-**Depends on:** RFC-HAL-172, RFC-HAL-187, RFC-HAL-188, RFC-HAL-189, RFC-HAL-190 Appendix A
+**Depends on:** SPEC-HAL-172, SPEC-HAL-187, SPEC-HAL-188, SPEC-HAL-189, SPEC-HAL-190 Appendix A
 **Non-Goals:** TreeView implementation, tree data model design, hierarchy algorithms
 
 ---
 
 ## 1. Purpose
 
-This RFC defines which parts of ListView generalize to TreeView and establishes one hard invariant for TreeView v1 implementation.
+This SPEC defines which parts of ListView generalize to TreeView and establishes one hard invariant for TreeView v1 implementation.
 
 It exists to prevent architectural drift before TreeView work begins.
 
@@ -28,7 +28,7 @@ It exists to prevent architectural drift before TreeView work begins.
 | **RowHost lifecycle** | `list_view/row_host.rs` | RowId-keyed widget state, dirty flags |
 | **CellHost lifecycle** | `list_view/cell_host.rs` | (RowId, ColumnId)-keyed widget state |
 | **DataAdapter contract** | `data_adapter.rs` | Invalidation, extent, cell reads |
-| **RFC-HAL-189 dirty flags** | `row_host.rs` | Binding, Policy, Geometry, Presentation |
+| **SPEC-HAL-189 dirty flags** | `row_host.rs` | Binding, Policy, Geometry, Presentation |
 | **Intent forwarding** | `handle_intent()` | Selection, focus, navigation intents |
 
 These are consumer-agnostic. TreeView uses them unchanged.
@@ -57,7 +57,7 @@ These are consumer-agnostic. TreeView uses them unchanged.
 ## 3. TreeView v1 Classification
 
 **INV-TREEVIEW-CLOSED-COMPOSITE:**
-TreeView v1 is a **closed composite** per RFC-HAL-190 Appendix A.
+TreeView v1 is a **closed composite** per SPEC-HAL-190 Appendix A.
 
 This means:
 
@@ -77,7 +77,7 @@ TreeView follows the same direct-substrate pattern as ListView.
 **INV-TREEVIEW-HIERARCHY-INTERNAL:**
 Tree hierarchy (parent_id, depth, expanded) is owned by TreeView, not by TabularSubstrate.
 
-Per RFC-HAL-172:
+Per SPEC-HAL-172:
 
 - Tree metadata is **external state**, not owned by TabularSubstrate
 - TabularSubstrate provides column model, focus, selection, navigation
@@ -129,7 +129,7 @@ If TreeView cannot be implemented this way, the architecture is wrong — not th
 
 ## 6. What TreeView v1 Does NOT Need
 
-Per RFC-HAL-190 Appendix A §A.2, RFC-HAL-190 machinery is required only when:
+Per SPEC-HAL-190 Appendix A §A.2, SPEC-HAL-190 machinery is required only when:
 
 - Children are externally pluggable ❌ (TreeView's rows are internal)
 - Multiple heterogeneous widgets must coordinate ❌ (TreeView is self-contained)
@@ -137,13 +137,13 @@ Per RFC-HAL-190 Appendix A §A.2, RFC-HAL-190 machinery is required only when:
 - Deferred multi-step interaction semantics ❌ (expand/collapse is single-step)
 - Siblings need shared truth ❌ (TreeView is not coordinating with siblings)
 
-None of these apply to TreeView v1. RFC-HAL-190 machinery is not required.
+None of these apply to TreeView v1. SPEC-HAL-190 machinery is not required.
 
 ---
 
-## 7. When RFC-HAL-190 Would Be Required
+## 7. When SPEC-HAL-190 Would Be Required
 
-RFC-HAL-190 becomes required only when:
+SPEC-HAL-190 becomes required only when:
 
 - A **SearchCoordinator** needs to coordinate ListView + TreeView + Grid
 - A **shared selection authority** must span multiple independent views
@@ -163,20 +163,20 @@ When implementing TreeView v1:
 - [ ] Compute `visible_indices` from expand state before `prepare_evaluation()`
 - [ ] Paint disclosure triangles using `geometry_view().body_slots()` + depth offset
 - [ ] Handle tree control zone hits in `handle_event()`
-- [ ] Forward expand/collapse via `TreeIntent` to self (not via RFC-HAL-190)
+- [ ] Forward expand/collapse via `TreeIntent` to self (not via SPEC-HAL-190)
 - [ ] Verify no `cx.authority<T>()` or `cx.emit_intent()` calls exist
 
 ---
 
 ## 9. Closure Condition
 
-This RFC is satisfied when TreeView v1 compiles and runs using only:
+This SPEC is satisfied when TreeView v1 compiles and runs using only:
 
 - Direct `&self.substrate` access
 - Direct `self.tree_metadata` access
 - Direct `self.substrate.handle_intent()` calls
 
-No RFC-HAL-190 runtime machinery.
+No SPEC-HAL-190 runtime machinery.
 
 ---
 
@@ -185,7 +185,7 @@ No RFC-HAL-190 runtime machinery.
 | Question | Answer |
 |----------|--------|
 | Is TreeView a closed composite? | **Yes** |
-| Does TreeView need RFC-HAL-190? | **No** (v1) |
+| Does TreeView need SPEC-HAL-190? | **No** (v1) |
 | Where does hierarchy live? | **TreeView-owned TreeNodeMetadata** |
 | What pattern does TreeView use? | **Direct substrate passing** |
 | What invariant protects this? | **INV-TREEVIEW-DIRECT-SUBSTRATE** |

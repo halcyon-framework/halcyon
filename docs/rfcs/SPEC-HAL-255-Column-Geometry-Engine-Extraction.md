@@ -1,15 +1,15 @@
-# RFC-HAL-255: Column Geometry Engine Extraction
+# SPEC-HAL-255: Column Geometry Engine Extraction
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Shared Engine Layer
 **Depends On:**
-- RFC-HAL-002 (Constitution & Architectural Invariants)
-- RFC-HAL-141 (Rect Mutation Authority)
-- RFC-HAL-158 (Layout Authority & Invalidation Law)
+- SPEC-HAL-002 (Constitution & Architectural Invariants)
+- SPEC-HAL-141 (Rect Mutation Authority)
+- SPEC-HAL-158 (Layout Authority & Invalidation Law)
 **Required By:**
-- RFC-HAL-256 (Row Topology Engine Architecture)
-- RFC-HAL-259 (HierarchicalTabularSubstrate Architecture)
-- RFC-HAL-260 (PropertyEditor & Grid Specialization Model)
+- SPEC-HAL-256 (Row Topology Engine Architecture)
+- SPEC-HAL-259 (HierarchicalTabularSubstrate Architecture)
+- SPEC-HAL-260 (PropertyEditor & Grid Specialization Model)
 
 ---
 
@@ -47,7 +47,7 @@ Therefore it must exist as a standalone engine.
 
 ## 3. Non-Goals
 
-This RFC does not define:
+This SPEC does not define:
 - Row topology
 - Tree indentation
 - Cell layout
@@ -56,7 +56,7 @@ This RFC does not define:
 - Rendering
 - Scroll behavior
 
-This RFC defines only horizontal column layout.
+This SPEC defines only horizontal column layout.
 
 ---
 
@@ -251,13 +251,13 @@ Any future column-related behavior must extend this engine — not fork it.
 
 ## 15. Consequences
 
-Adopting this RFC:
+Adopting this SPEC:
 - Eliminates geometric duplication.
 - Enables independent row topology engines.
 - Prevents ListView from becoming geometry authority.
 - Reduces future drift.
 
-Rejecting this RFC:
+Rejecting this SPEC:
 - Guarantees geometry duplication.
 - Forces Tree/Grid forks.
 - Introduces long-term layout inconsistency.
@@ -266,7 +266,7 @@ Rejecting this RFC:
 
 ## 16. Implementation Gate
 
-Before RFC-256 (RowTopologyEngine) begins:
+Before SPEC-256 (RowTopologyEngine) begins:
 - Column geometry must be fully extracted.
 - ListView must consume geometry engine only.
 - No column math remains inside ListView.
@@ -275,4 +275,4 @@ Only then does topology fork safely.
 
 ---
 
-End of RFC-HAL-255
+End of SPEC-HAL-255

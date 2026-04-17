@@ -1,4 +1,4 @@
-// RFC-HAL-225: TriggerChrome — Shared Trigger Painting Primitive
+// SPEC-HAL-225: TriggerChrome — Shared Trigger Painting Primitive
 // Pure visual helper for button-like trigger controls.
 // Stateless. No caching. No allocations. No behavior.
 //

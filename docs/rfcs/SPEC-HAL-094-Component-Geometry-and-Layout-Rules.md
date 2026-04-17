@@ -1,6 +1,6 @@
-# **RFC-HAL-094 — Component Geometry & Layout Rules (Unified Edition)**
+# **SPEC-HAL-094 — Component Geometry & Layout Rules (Unified Edition)**
 
-**RFC-HAL-094**
+**SPEC-HAL-094**
 **Component Geometry & Layout Rules (Unified Edition)**
 **Author:** Halcyon Architect
 **Status:** PROPOSED
@@ -8,18 +8,18 @@
 
 **Depends On:**
 
-* RFC-HAL-008 — Layout Engine
-* RFC-HAL-024 — Coordinate Model
-* RFC-HAL-072 — Declarative Widget Style System
-* RFC-HAL-090 — Logical Grid & Compact Layout Rules
-* RFC-HAL-091 — Adaptive Density Modes
-* RFC-HAL-092 — Unified Typography Rules
-* RFC-HAL-093 — Visual Appearance & Radii System
-* RFC-HAL-095 — Iconography & Pixel Grid Alignment
-* RFC-HAL-096 — Color System & Semantic Palette
-* RFC-HAL-097 — Motion & Micro-Animation Rules
-* RFC-HAL-099 — Input Precision & Interaction Model
-* RFC-HAL-100 — Widget Interaction State Machine
+* SPEC-HAL-008 — Layout Engine
+* SPEC-HAL-024 — Coordinate Model
+* SPEC-HAL-072 — Declarative Widget Style System
+* SPEC-HAL-090 — Logical Grid & Compact Layout Rules
+* SPEC-HAL-091 — Adaptive Density Modes
+* SPEC-HAL-092 — Unified Typography Rules
+* SPEC-HAL-093 — Visual Appearance & Radii System
+* SPEC-HAL-095 — Iconography & Pixel Grid Alignment
+* SPEC-HAL-096 — Color System & Semantic Palette
+* SPEC-HAL-097 — Motion & Micro-Animation Rules
+* SPEC-HAL-099 — Input Precision & Interaction Model
+* SPEC-HAL-100 — Widget Interaction State Machine
 
 ---
 
@@ -27,7 +27,7 @@
 
 *Not implemented.*
 
-This unified RFC defines the **canonical geometry system** for Halcyon's interactive components.
+This unified SPEC defines the **canonical geometry system** for Halcyon's interactive components.
 It specifies:
 
 * minimum component sizes
@@ -39,7 +39,7 @@ It specifies:
 * consistency rules across density modes
 * integration with typography, iconography, motion, and the interaction model
 
-This RFC is the **single source of truth** for all geometry-related decisions.
+This SPEC is the **single source of truth** for all geometry-related decisions.
 
 ---
 
@@ -74,7 +74,7 @@ UI should look engineered, not ornamental.
 
 # **2. Layout Tokens**
 
-Defined in RFC-HAL-090.
+Defined in SPEC-HAL-090.
 
 ### **2.1 Padding Tokens**
 
@@ -96,7 +96,7 @@ Defined in RFC-HAL-090.
 
 ### **2.3 Corner Radii**
 
-(From RFC-HAL-093)
+(From SPEC-HAL-093)
 
 | Token | Value | Usage                           |
 |-------|-------|---------------------------------|
@@ -111,7 +111,7 @@ Default for most controls: **R-S (3px)**.
 
 # **3. Baseline & Typography Alignment**
 
-From RFC-HAL-092:
+From SPEC-HAL-092:
 
 * All text aligns to the universal 4U baseline grid.
 * First line in multiline fields aligns to the same baseline as adjacent single-line controls.
@@ -151,7 +151,7 @@ REQUIRE: glyph_bottom <= control_rect.y + control_rect.height
 
 ### 3A.3 Implementation Reference
 
-See RFC-HAL-092 Section 8A for the canonical text placement formula that
+See SPEC-HAL-092 Section 8A for the canonical text placement formula that
 satisfies these invariants.
 
 ---
@@ -248,7 +248,7 @@ radius = R-S
 | Ghost     | transparent     | transparent     | Text-Primary  |
 | Danger    | Error           | Error           | Text-Inverse  |
 
-States (hover, active, disabled) per RFC-HAL-093 §6.
+States (hover, active, disabled) per SPEC-HAL-093 §6.
 
 ---
 
@@ -464,7 +464,7 @@ Same geometry as input field.
 padding      = P-XS (4U) vertical
 border       = B-1, Border-Default
 radius       = R-M (4px)
-shadow       = Z-Dropdown level (RFC-HAL-093)
+shadow       = Z-Dropdown level (SPEC-HAL-093)
 background   = Surface-3
 ```
 
@@ -535,11 +535,11 @@ Fractional logical borders round to nearest whole pixel.
 
 ### **15.3 Icons**
 
-Must use the DPI variant selected by the iconography system (RFC-HAL-095).
+Must use the DPI variant selected by the iconography system (SPEC-HAL-095).
 
 ### **15.4 Text**
 
-Baseline alignment must remain stable under all DPI scales (RFC-HAL-092, RFC-HAL-104).
+Baseline alignment must remain stable under all DPI scales (SPEC-HAL-092, SPEC-HAL-104).
 
 ---
 

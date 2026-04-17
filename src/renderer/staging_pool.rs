@@ -1,5 +1,5 @@
 // ============================================================================
-// RFC-HAL-040 Stage 4: Staging Buffer Pool
+// SPEC-HAL-040 Stage 4: Staging Buffer Pool
 //
 // Reusable pool for CPU→GPU upload staging buffers. Replaces ad-hoc
 // allocations with a single pool that recycles buffers across frames.

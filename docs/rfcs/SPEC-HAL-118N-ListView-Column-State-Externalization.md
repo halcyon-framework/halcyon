@@ -1,11 +1,11 @@
-# RFC-HAL-118N: ListView Column State Externalization
+# SPEC-HAL-118N: ListView Column State Externalization
 
 **Status:** Deprecated
 **Layer:** ListView / State Ownership
 
-> **DEPRECATED:** This RFC assumes List as substrate with columnar behavior layered on top,
-> which is architecturally invalid. The entire RFC-HAL-117/118 series is deprecated.
-> A new RFC series with a correct root abstraction is required.
+> **DEPRECATED:** This SPEC assumes List as substrate with columnar behavior layered on top,
+> which is architecturally invalid. The entire SPEC-HAL-117/118 series is deprecated.
+> A new SPEC series with a correct root abstraction is required.
 
 ---
 
@@ -17,17 +17,17 @@
 
 **Depends on:**
 
-* RFC-HAL-118B – ListView Columnar Contract
-* RFC-HAL-118C – ListView Column Presentation
-* RFC-HAL-118F – ListView Column Resize Contract
-* RFC-HAL-118H – ListView Sort Affordance Contract
-* RFC-HAL-118K – ListView Column Pinning Preparation
+* SPEC-HAL-118B – ListView Columnar Contract
+* SPEC-HAL-118C – ListView Column Presentation
+* SPEC-HAL-118F – ListView Column Resize Contract
+* SPEC-HAL-118H – ListView Sort Affordance Contract
+* SPEC-HAL-118K – ListView Column Pinning Preparation
 
 ---
 
 ## 1. Purpose
 
-This RFC defines **state ownership and externalization rules for ListView columns**.
+This SPEC defines **state ownership and externalization rules for ListView columns**.
 
 It establishes a strict contract for:
 
@@ -36,7 +36,7 @@ It establishes a strict contract for:
 * how state changes are **emitted**
 * what ListView is allowed to **cache vs derive**
 
-This RFC prevents silent divergence between UI state and application state.
+This SPEC prevents silent divergence between UI state and application state.
 
 ---
 
@@ -149,13 +149,13 @@ If persistence is desired, it is the host’s responsibility.
 
 ## 9. Sorting as Precedent
 
-RFC-HAL-118H already follows this model:
+SPEC-HAL-118H already follows this model:
 
 * ListView emits sort intent
 * Host owns sort order
 * ListView reflects provided sort state
 
-This RFC generalizes that rule to **all column state**.
+This SPEC generalizes that rule to **all column state**.
 
 ---
 
@@ -183,12 +183,12 @@ Rendered column state always reflects host-provided state.
 
 ---
 
-## 12. Relationship to Other RFCs
+## 12. Relationship to Other SPECs
 
-* RFC-HAL-118F defines resize mechanics, not ownership
-* RFC-HAL-118H defines sort semantics, not persistence
-* RFC-HAL-118K prepares pinning, which MUST follow this model
-* RFC-HAL-118O (if added) will extend this to visibility
+* SPEC-HAL-118F defines resize mechanics, not ownership
+* SPEC-HAL-118H defines sort semantics, not persistence
+* SPEC-HAL-118K prepares pinning, which MUST follow this model
+* SPEC-HAL-118O (if added) will extend this to visibility
 
 ---
 
@@ -202,7 +202,7 @@ Once ListView starts “helpfully” owning state, the architecture collapses in
 * unsynchronized UI
 * impossible debugging
 
-This RFC forbids that path entirely.
+This SPEC forbids that path entirely.
 
 ---
 

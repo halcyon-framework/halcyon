@@ -1,4 +1,4 @@
-//! RFC-HAL-056: Platform Clipboard Abstraction
+//! SPEC-HAL-056: Platform Clipboard Abstraction
 //!
 //! Provides cross-platform clipboard access for copy/paste operations.
 //! Uses arboard for the underlying implementation.

@@ -1,7 +1,7 @@
-# RFC-PM-002: Coordinate Space Confusion in Scroll Containers
+# SPEC-PM-002: Coordinate Space Confusion in Scroll Containers
 
 **Status:** Active
-**Series:** RFC-PM (Pathology & Mistake Prevention)
+**Series:** SPEC-PM (Pathology & Mistake Prevention)
 **Layer:** Meta-Architecture / Failure Law
 **Owner:** Core Architecture
 **Audience:** Engine, Widget, Interaction
@@ -201,7 +201,7 @@ This pathology applies to:
 - Any widget with internal virtualization
 - Any hit-test function in scrolled contexts
 
-If a system can scroll content, **this RFC applies**.
+If a system can scroll content, **this SPEC applies**.
 
 ---
 
@@ -224,7 +224,7 @@ The following patterns are forbidden:
 - "Apply scroll because it looks wrong"
 - "Remove scroll because it's doubled"
 
-Any appearance of these patterns without understanding the full coordinate contract is an RFC-PM-002 violation.
+Any appearance of these patterns without understanding the full coordinate contract is an SPEC-PM-002 violation.
 
 ---
 
@@ -265,9 +265,9 @@ Each instance consumed debugging time that could have been avoided with this doc
 
 ---
 
-## 12. Relationship to RFC-PM-001
+## 12. Relationship to SPEC-PM-001
 
-RFC-PM-001 (Invisible Selection) and RFC-PM-002 (Coordinate Confusion) both manifest as "works until scroll" but have different root causes:
+SPEC-PM-001 (Invisible Selection) and SPEC-PM-002 (Coordinate Confusion) both manifest as "works until scroll" but have different root causes:
 
 - **PM-001**: Selection logic operates on visibility instead of identity
 - **PM-002**: Coordinate transforms applied multiple times
@@ -292,7 +292,7 @@ The response is **not debugging**.
 
 The response is:
 
-> "We violated RFC-PM-002. Which layer is applying scroll twice?"
+> "We violated SPEC-PM-002. Which layer is applying scroll twice?"
 
 Fix the contract. Do not add compensating transforms.
 

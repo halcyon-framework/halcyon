@@ -1,4 +1,4 @@
-# RFC-HAL-300: **Depth Bar Series**
+# SPEC-HAL-300: **Depth Bar Series**
 
 ### *Horizontal Depth Bars with Level Classification and Interaction Events*
 
@@ -6,14 +6,14 @@
 **Status:** Draft
 **Depends on:**
 
-* RFC-HAL-296 (Plot — Coordinate-Authority Rendering System)
-* RFC-HAL-299 (Plot Price Levels — cross-widget level reflection)
+* SPEC-HAL-296 (Plot — Coordinate-Authority Rendering System)
+* SPEC-HAL-299 (Plot Price Levels — cross-widget level reflection)
 
 ---
 
 # 1. Purpose
 
-This RFC defines the Series type, data model, and interaction
+This SPEC defines the Series type, data model, and interaction
 surface for rendering a live order book inside a Plot widget.
 The order book is not a passive visualization — it is an
 interactive analytical surface where individual levels carry
@@ -189,7 +189,7 @@ pub struct ClassificationStyle {
     /// Bar opacity multiplier.
     pub opacity: f32,
     /// Whether to reflect this level on linked charts
-    /// as a PriceLevel (RFC-299).
+    /// as a PriceLevel (SPEC-299).
     pub reflect_on_chart: bool,
 }
 
@@ -237,7 +237,7 @@ Each bar:
 Levels with non-Normal classification get an outline rendered as
 a 1-2px border around the bar. The outline color comes from the
 ClassificationStyleMap. Dashed outlines for SuspectedSpoof
-(same dash pattern as PriceLevelLine::Dashed from RFC-299).
+(same dash pattern as PriceLevelLine::Dashed from SPEC-299).
 
 **Iceberg special rendering:**
 The visible quantity renders as a solid bar. The inferred total
@@ -380,7 +380,7 @@ Consumer polls via `plot.take_book_events() -> Vec<BookEvent>`.
 ## 6.1 Cross-Widget Level Reflection
 
 When a level has `reflect_on_chart: true` in its classification
-style, the consumer projects it onto a price chart as a RFC-299
+style, the consumer projects it onto a price chart as a SPEC-299
 PriceLevel:
 
 ```rust
@@ -549,7 +549,7 @@ Bids: descending. Asks: ascending. The Series does not sort.
 15. Hit-test determines bid/ask from cursor X
 16. Auto-scale Y adjusts to visible price range
 17. Pan/zoom work correctly
-18. Consumer can wire hover to chart PriceLevels (RFC-299)
+18. Consumer can wire hover to chart PriceLevels (SPEC-299)
 
 ---
 

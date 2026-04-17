@@ -1,4 +1,4 @@
-// RFC-HAL-233: Step-Oriented Surface Progression Contract
+// SPEC-HAL-233: Step-Oriented Surface Progression Contract
 // Integration tests proving step semantics are mechanically derived from path diffs.
 
 use halcyon::compositor::Compositor;

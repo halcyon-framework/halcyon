@@ -1,5 +1,5 @@
-// RFC-HAL-217: ContextMenu Demo
-// RFC-HAL-018: Uses App + Screen pattern
+// SPEC-HAL-217: ContextMenu Demo
+// SPEC-HAL-018: Uses App + Screen pattern
 //
 // Demonstrates:
 // - Right-click invokes context menu at pointer position
@@ -92,7 +92,7 @@ struct ContextMenuDemoScreen {
     needs_rebuild: bool,
     placeholder: Label,
     /// Active context menu instance. None when no menu is open.
-    /// NEW handle + NEW sink created per invocation (RFC-HAL-217 INV-B3).
+    /// NEW handle + NEW sink created per invocation (SPEC-HAL-217 INV-B3).
     active_menu: Option<(ContextMenuHandle, SelectionSink)>,
     last_selection: Option<String>,
 }
@@ -199,7 +199,7 @@ impl Screen for ContextMenuDemoScreen {
                 pos,
                 ..
             } => {
-                // New invocation: new handle + new sink (RFC-HAL-217 INV-B3)
+                // New invocation: new handle + new sink (SPEC-HAL-217 INV-B3)
                 let (handle, sink) = context_menu_handle();
                 handle
                     .borrow_mut()

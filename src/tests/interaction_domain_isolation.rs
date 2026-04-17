@@ -1,4 +1,4 @@
-// RFC-HAL-151: Interaction Domain Isolation Tests
+// SPEC-HAL-151: Interaction Domain Isolation Tests
 //
 // Engine-internal tests verifying per-window interaction state isolation.
 //

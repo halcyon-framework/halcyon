@@ -1,9 +1,9 @@
-//! RFC-HAL-029 + RFC-HAL-066: Glyph Atlas Cache
+//! SPEC-HAL-029 + SPEC-HAL-066: Glyph Atlas Cache
 //!
 //! Provides GPU-resident glyph storage to eliminate redundant rasterization
 //! and enable batched text rendering.
 //!
-//! Per RFC-HAL-066, the atlas supports both grayscale (R8) and subpixel (RGBA8)
+//! Per SPEC-HAL-066, the atlas supports both grayscale (R8) and subpixel (RGBA8)
 //! glyph formats, keyed by (font_id, glyph_id, px_size, format).
 
 use crate::core::math::{RectF, Size};
@@ -33,7 +33,7 @@ fn align_to_copy_row(x: u32) -> u32 {
 // SubpixelBinX - Horizontal subpixel quantization for atlas keying
 // ============================================================================
 
-/// RFC-HAL-066/104: Horizontal subpixel phase quantization.
+/// SPEC-HAL-066/104: Horizontal subpixel phase quantization.
 ///
 /// Quantizes the fractional X position into 4 bins for atlas keying.
 /// This ensures glyphs at different subpixel phases get separate atlas entries,
@@ -57,7 +57,7 @@ pub enum SubpixelBinX {
 impl SubpixelBinX {
     /// Compute the subpixel bin from a fractional X position.
     ///
-    /// RFC-HAL-104: This should be called with the FINAL physical X position
+    /// SPEC-HAL-104: This should be called with the FINAL physical X position
     /// (after block origin snapping + glyph accumulation).
     #[inline]
     pub fn from_x(x: f32) -> Self {
@@ -82,7 +82,7 @@ impl SubpixelBinX {
 
 /// Unique key for a glyph in the atlas.
 ///
-/// Per RFC-HAL-066/104, this serves as the AtlasKey:
+/// Per SPEC-HAL-066/104, this serves as the AtlasKey:
 /// (font_id, glyph_id, px_size, format, subpixel_bin_x).
 ///
 /// Two glyphs with the same key are guaranteed to produce identical bitmaps.
@@ -99,14 +99,14 @@ pub struct GlyphKey {
     pub dpi_scaled: u16,
     /// Glyph format (grayscale or subpixel RGB)
     pub format: GlyphFormat,
-    /// RFC-HAL-104: Horizontal subpixel phase bin
+    /// SPEC-HAL-104: Horizontal subpixel phase bin
     pub subpixel_bin_x: SubpixelBinX,
 }
 
 impl GlyphKey {
     /// Create a key with default subpixel bin (Zero).
     ///
-    /// RFC-HAL-104: For proper pixel stability, use `with_subpixel_bin` instead
+    /// SPEC-HAL-104: For proper pixel stability, use `with_subpixel_bin` instead
     /// and compute the bin from the actual glyph position.
     pub fn new(font_id: u64, font_size: f32, glyph_id: u32, dpi: f32) -> Self {
         Self {
@@ -137,7 +137,7 @@ impl GlyphKey {
         }
     }
 
-    /// RFC-HAL-104: Create a key with explicit subpixel bin.
+    /// SPEC-HAL-104: Create a key with explicit subpixel bin.
     ///
     /// This is the preferred constructor for pixel-stable rendering.
     /// The subpixel_bin should be computed from the glyph's final X position
@@ -362,7 +362,7 @@ impl SkylinePacker {
 /// Stores rasterized glyph bitmaps in a GPU texture and provides
 /// UV coordinates for rendering text as textured quads.
 ///
-/// RFC-HAL-064 Phase 2: Uses RGBA8 format to support LCD subpixel coverage.
+/// SPEC-HAL-064 Phase 2: Uses RGBA8 format to support LCD subpixel coverage.
 /// Each pixel stores {cov_r, cov_g, cov_b, 255} for subpixel glyphs,
 /// or {gray, gray, gray, 255} for grayscale glyphs.
 pub struct GlyphAtlas {
@@ -372,7 +372,7 @@ pub struct GlyphAtlas {
     pub view: wgpu::TextureView,
     /// Sampler for texture filtering
     pub sampler: wgpu::Sampler,
-    /// RFC-HAL-040 Stage 5: Arena ID for the current atlas texture.
+    /// SPEC-HAL-040 Stage 5: Arena ID for the current atlas texture.
     /// Used for lifetime tracking and scheduled destruction on growth.
     pub texture_id: GpuResourceId,
     /// Bin packer for allocation
@@ -395,7 +395,7 @@ impl GlyphAtlas {
 
     /// Create a new glyph atlas with the given initial size.
     ///
-    /// RFC-HAL-040 Stage 5: The atlas texture is registered in the GPU arena
+    /// SPEC-HAL-040 Stage 5: The atlas texture is registered in the GPU arena
     /// for lifetime tracking.
     pub fn new(
         device: &wgpu::Device,
@@ -406,7 +406,7 @@ impl GlyphAtlas {
     ) -> Self {
         let (texture, view) = Self::create_texture(device, width, height);
 
-        // RFC-HAL-040 Stage 5: Register texture in arena for lifetime tracking
+        // SPEC-HAL-040 Stage 5: Register texture in arena for lifetime tracking
         let texture_id = arena.register(GpuResourceKind::Texture, epoch);
 
         // Linear filtering for smooth anti-aliased text
@@ -430,7 +430,7 @@ impl GlyphAtlas {
             entries: HashMap::new(),
             width,
             height,
-            // RFC-HAL-064 Phase 2: 4 bytes per pixel for RGBA8
+            // SPEC-HAL-064 Phase 2: 4 bytes per pixel for RGBA8
             cpu_data: vec![0; (width * height * 4) as usize],
             glyph_locations: Vec::new(),
         }
@@ -441,7 +441,7 @@ impl GlyphAtlas {
         width: u32,
         height: u32,
     ) -> (wgpu::Texture, wgpu::TextureView) {
-        // RFC-HAL-064 Phase 2: Use RGBA8 linear for LCD subpixel coverage
+        // SPEC-HAL-064 Phase 2: Use RGBA8 linear for LCD subpixel coverage
         // R-010: Linear format (not sRGB) for correct gamma-aware blending in shader
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Glyph Atlas Texture"),
@@ -478,10 +478,10 @@ impl GlyphAtlas {
     /// Returns the atlas entry with UV coordinates.
     /// If the atlas is full, it will attempt to grow.
     ///
-    /// RFC-HAL-040 Stage 5: Arena and epoch are passed through for texture
+    /// SPEC-HAL-040 Stage 5: Arena and epoch are passed through for texture
     /// lifetime tracking on growth.
     ///
-    /// RFC-HAL-064 Phase 2: Handles both grayscale and SubpixelRgb formats.
+    /// SPEC-HAL-064 Phase 2: Handles both grayscale and SubpixelRgb formats.
     /// Grayscale glyphs are converted to RGBA {g,g,g,255}.
     /// SubpixelRgb glyphs are stored as {R,G,B,255}.
     ///
@@ -530,7 +530,7 @@ impl GlyphAtlas {
         };
 
         // Upload bitmap to GPU with padding offset
-        // RFC-HAL-064 Phase 2: All pixels are now 4 bytes (RGBA)
+        // SPEC-HAL-064 Phase 2: All pixels are now 4 bytes (RGBA)
         if src_w > 0 && src_h > 0 {
             // GPU row pitch must be 256-byte aligned for write_texture
             // Each pixel is 4 bytes (RGBA)
@@ -646,7 +646,7 @@ impl GlyphAtlas {
     ///
     /// Returns true if growth succeeded, false if already at max size.
     ///
-    /// RFC-HAL-040 Stage 5: On growth, the old texture is scheduled for destruction
+    /// SPEC-HAL-040 Stage 5: On growth, the old texture is scheduled for destruction
     /// and the new texture is registered in the arena.
     fn grow(
         &mut self,
@@ -671,7 +671,7 @@ impl GlyphAtlas {
             new_height
         );
 
-        // RFC-HAL-040 Stage 5: Schedule destruction of old texture metadata.
+        // SPEC-HAL-040 Stage 5: Schedule destruction of old texture metadata.
         // The actual GPU texture will be dropped when self.texture is replaced,
         // but the metadata destruction is deferred until the epoch matures.
         arena.schedule_destroy(self.texture_id);
@@ -679,7 +679,7 @@ impl GlyphAtlas {
         // Create new texture
         let (new_texture, new_view) = Self::create_texture(device, new_width, new_height);
 
-        // RFC-HAL-040 Stage 5: Register new texture in arena
+        // SPEC-HAL-040 Stage 5: Register new texture in arena
         let new_texture_id = arena.register(GpuResourceKind::Texture, epoch);
 
         // Create new CPU buffer (4 bytes per pixel for RGBA)

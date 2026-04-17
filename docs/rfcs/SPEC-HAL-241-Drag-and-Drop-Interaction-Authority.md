@@ -1,4 +1,4 @@
-# RFC-HAL-241: Drag and Drop Interaction Authority
+# SPEC-HAL-241: Drag and Drop Interaction Authority
 
 **Status:** Draft
 **Layer:** Interaction Model / Input Routing / Event System
@@ -10,7 +10,7 @@
 
 ## 0. Purpose
 
-This RFC defines the architectural rules, authority model, and system interactions for drag and drop within the Halcyon UI framework. It establishes:
+This SPEC defines the architectural rules, authority model, and system interactions for drag and drop within the Halcyon UI framework. It establishes:
 - Who owns drag state
 - How targets are resolved
 - What data contracts are permitted
@@ -88,4 +88,4 @@ A successful drop results in a structured intent, not raw data delivery.
 
 - OS-level drag/drop (e.g., dragging files from desktop)
 - Data transfer between apps
-- Clipboard / copy-paste semantics (separate RFC)
+- Clipboard / copy-paste semantics (separate SPEC)

@@ -1,4 +1,4 @@
-# RFC-HAL-275: **RangeSlider — Structural Contract and Invariants**
+# SPEC-HAL-275: **RangeSlider — Structural Contract and Invariants**
 
 ### *Dual-Handle Min/Max Value Range Selection*
 
@@ -6,14 +6,14 @@
 **Status:** Draft (Binding upon adoption)
 **Depends on:**
 
-* RFC-HAL-002 (Constitution & Architectural Invariants)
-* RFC-HAL-210 (Slider Control and Value Exposure Invariants)
+* SPEC-HAL-002 (Constitution & Architectural Invariants)
+* SPEC-HAL-210 (Slider Control and Value Exposure Invariants)
 
 ---
 
 # 1. Purpose
 
-Define the structural contract for a dual-handle slider that selects a value range `[low, high]` within a bounded domain `[min, max]`. Extends the single-value Slider (RFC-HAL-210) with a second handle and range-fill semantics.
+Define the structural contract for a dual-handle slider that selects a value range `[low, high]` within a bounded domain `[min, max]`. Extends the single-value Slider (SPEC-HAL-210) with a second handle and range-fill semantics.
 
 ---
 
@@ -101,10 +101,10 @@ Value updates are emitted continuously during drag (every pointer-move), not onl
 
 # 6. Layout
 
-Shares `SliderGeometry` from RFC-HAL-210. Both handles use the same thumb diameter. The track between handles renders with accent fill; track outside the range renders with the default track color.
+Shares `SliderGeometry` from SPEC-HAL-210. Both handles use the same thumb diameter. The track between handles renders with accent fill; track outside the range renders with the default track color.
 
 **INV-275-L1: Minimum Range**
-No minimum range is enforced at this RFC level (low == high is valid). An optional `min_range: f32` can be added as a future extension.
+No minimum range is enforced at this SPEC level (low == high is valid). An optional `min_range: f32` can be added as a future extension.
 
 ---
 
@@ -114,7 +114,7 @@ No minimum range is enforced at this RFC level (low == high is valid). An option
 The track between `low` and `high` renders with `accents.primary`. Track outside the range renders with `surfaces.level2`.
 
 **INV-275-R2: Handle Rendering**
-Both handles render identically to the single Slider's thumb (RFC-HAL-210): circle with border, hover/pressed states.
+Both handles render identically to the single Slider's thumb (SPEC-HAL-210): circle with border, hover/pressed states.
 
 **INV-275-R3: Active Handle On Top**
 The currently dragged or focused handle renders above the other handle (higher z-index) to prevent visual occlusion.
@@ -140,4 +140,4 @@ Optional value labels showing `low` and `high` above/below their respective hand
 
 - Multi-range (more than two handles).
 - Non-linear scale (log, exponential).
-- Vertical orientation in this RFC (horizontal only; vertical is a future extension via `Orientation`).
+- Vertical orientation in this SPEC (horizontal only; vertical is a future extension via `Orientation`).

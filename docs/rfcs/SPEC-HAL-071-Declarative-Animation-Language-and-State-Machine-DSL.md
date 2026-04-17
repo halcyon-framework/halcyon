@@ -1,6 +1,6 @@
-# **RFC-HAL-071 — Declarative Animation Language & State Machine DSL**
+# **SPEC-HAL-071 — Declarative Animation Language & State Machine DSL**
 
-**RFC-HAL-071**
+**SPEC-HAL-071**
 **Declarative Animation Language & State Machine DSL**
 **Author:** Halcyon Architect
 **Status:** Draft
@@ -8,10 +8,10 @@
 
 **Depends On:**
 
-* RFC-HAL-024 Absolute Logical Space
-* RFC-HAL-034 Rendering Pass Graph
-* RFC-HAL-048 Text Layout Engine
-* RFC-HAL-070 Timeline Animation System
+* SPEC-HAL-024 Absolute Logical Space
+* SPEC-HAL-034 Rendering Pass Graph
+* SPEC-HAL-048 Text Layout Engine
+* SPEC-HAL-070 Timeline Animation System
 
 **Implements:**
 A **declarative animation language + compile-time macro DSL** for defining:
@@ -46,7 +46,7 @@ But writing all this manually is:
 * hard to debug
 * impossible to visually inspect
 
-071 introduces a **domain-specific animation language** that compiles to RFC-070 structures.
+071 introduces a **domain-specific animation language** that compiles to SPEC-070 structures.
 
 This becomes Halcyon’s animation “truth source”.
 
@@ -112,7 +112,7 @@ anim! {
 }
 ```
 
-This expands entirely into the RFC-070 engine:
+This expands entirely into the SPEC-070 engine:
 
 * timelines
 * tracks
@@ -167,7 +167,7 @@ This is intentionally simple.
 
 ## **5. Supported Properties**
 
-Matches RFC-070:
+Matches SPEC-070:
 
 ```
 opacity

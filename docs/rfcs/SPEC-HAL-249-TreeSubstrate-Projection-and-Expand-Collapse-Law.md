@@ -1,9 +1,9 @@
-# RFC-HAL-249: TreeSubstrate — Projection and Expand/Collapse Law
+# SPEC-HAL-249: TreeSubstrate — Projection and Expand/Collapse Law
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Data Substrate / Projection Law
 **Applies To:** TreeSubstrate, TreeView, ListView integration
-**Depends On:** RFC-HAL-179 (ListView Identity & Projection), TabularSubstrate row virtualization model
+**Depends On:** SPEC-HAL-179 (ListView Identity & Projection), TabularSubstrate row virtualization model
 
 ---
 
@@ -287,7 +287,7 @@ All rebuilds must be explicit on state change.
 - Partial subtree virtualization
 - Multi-column hierarchical grouping
 
-These require separate RFCs.
+These require separate SPECs.
 
 ---
 

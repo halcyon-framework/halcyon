@@ -1,4 +1,4 @@
-# **RFC-HAL-086 — Scroll & Viewport System (Unified Scroll Model v1)**
+# **SPEC-HAL-086 — Scroll & Viewport System (Unified Scroll Model v1)**
 
 ### **IMPORTANT: ScrollArea is a fixed-width container.**
 
@@ -8,7 +8,7 @@ Scrollbars always align to ScrollArea.rect.
 
 ---
 
-**RFC-HAL-086**
+**SPEC-HAL-086**
 **Scroll & Viewport System (Unified Scroll Model v1)**
 **Author:** Halcyon Architect
 **Status:** Implemented
@@ -16,20 +16,20 @@ Scrollbars always align to ScrollArea.rect.
 
 **Depends On:**
 
-* RFC-HAL-005 Scene Graph
-* RFC-HAL-008 Layout Engine
-* RFC-HAL-009 Event Routing v2
-* RFC-HAL-024 Unified Coordinate Model
-* RFC-HAL-033 Input Fusion Layer
-* RFC-HAL-036 Input Coalescing
-* RFC-HAL-074 Style Runtime Engine
-* RFC-HAL-075 Style Property Indexing & Layout Stability
-* RFC-HAL-076 StyleCache v2
-* RFC-HAL-079 Unified Event Flow v3
-* RFC-HAL-080 The Halcyon Interaction Engine
-* RFC-HAL-081 The Halcyon Compositor v1
-* RFC-HAL-084 RenderGraph v2
-* RFC-HAL-041 Unified Timing & Animation Clock
+* SPEC-HAL-005 Scene Graph
+* SPEC-HAL-008 Layout Engine
+* SPEC-HAL-009 Event Routing v2
+* SPEC-HAL-024 Unified Coordinate Model
+* SPEC-HAL-033 Input Fusion Layer
+* SPEC-HAL-036 Input Coalescing
+* SPEC-HAL-074 Style Runtime Engine
+* SPEC-HAL-075 Style Property Indexing & Layout Stability
+* SPEC-HAL-076 StyleCache v2
+* SPEC-HAL-079 Unified Event Flow v3
+* SPEC-HAL-080 The Halcyon Interaction Engine
+* SPEC-HAL-081 The Halcyon Compositor v1
+* SPEC-HAL-084 RenderGraph v2
+* SPEC-HAL-041 Unified Timing & Animation Clock
 
 ---
 
@@ -37,7 +37,7 @@ Scrollbars always align to ScrollArea.rect.
 
 **Partial Implementation (ScrollContainer Model)**
 
-The full unified scroll and viewport system described in this RFC is not yet implemented.
+The full unified scroll and viewport system described in this SPEC is not yet implemented.
 However, a pragmatic `ScrollContainer` model provides working scroll functionality:
 
 ### Implemented (ScrollContainer v1)
@@ -49,7 +49,7 @@ However, a pragmatic `ScrollContainer` model provides working scroll functionali
   - `WidgetTree::update_scroll_animations(dt_secs)` called in frame loop
   - Runs after event routing, before layout/scene build
   - `ScrollArea` event handlers only set target offset; visual smoothing is centralized
-  - Compliant with RFC-041/042 timing model
+  - Compliant with SPEC-041/042 timing model
 - **Stage 5**: ScrollableViewport rewriter in layout phase (SUPERSEDED by Stage 7)
   - `LayoutResult` extended with `viewport_size` and `scroll_offset` fields
   - `WidgetNode` stores `layout_scroll_offset` from layout result
@@ -158,7 +158,7 @@ pub struct ScrollModel {
 
 ### **3.1 Rules**
 
-* Offsets in **logical** space (RFC-024)
+* Offsets in **logical** space (SPEC-024)
 * Offsets clamped to [0, max] when not overscrolling
 * Velocity updated on scroll input, decays via friction model
 * Overscroll is temporary and damped
@@ -248,7 +248,7 @@ Scrolling a list inside a panel:
 
 ## **7. Momentum & Timing**
 
-Use `RFC-HAL-041` timings.
+Use `SPEC-HAL-041` timings.
 
 ### **7.1 Velocity Update**
 
@@ -403,7 +403,7 @@ No special scroll passes; it’s all baked into transforms.
 ## **13. Implementation Notes**
 
 * Scroll & Viewport are required for all serious UIs.
-* This RFC must be implemented before "fancy" scroll-linked animations or physics.
+* This SPEC must be implemented before "fancy" scroll-linked animations or physics.
 * R-series GPU work assumes ScrollNode semantics are stable.
 
 ---
@@ -554,4 +554,4 @@ Forbidden sources: viewport-size-only models, child-content-sized models.
 
 ---
 
-See also: RFC-HAL-110
+See also: SPEC-HAL-110

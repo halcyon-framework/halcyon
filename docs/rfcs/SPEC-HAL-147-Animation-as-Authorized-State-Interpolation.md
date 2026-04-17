@@ -1,9 +1,9 @@
-# RFC-HAL-147: Animation as Authorized State Interpolation
+# SPEC-HAL-147: Animation as Authorized State Interpolation
 
 **Status:** Satisfied by Enforcement
 **Layer:** Animation, Geometry Projection
 **Scope:** Animation constrained to authorized geometry states only
-**Depends on:** RFC-HAL-021, RFC-HAL-078, RFC-HAL-145, RFC-HAL-146
+**Depends on:** SPEC-HAL-021, SPEC-HAL-078, SPEC-HAL-145, SPEC-HAL-146
 **Constrains:** Engine-level semantics only (no widget policy invention)
 
 ---
@@ -25,7 +25,7 @@ In Halcyon:
 > **Animation does not create geometry.
 > Animation interpolates between authorized geometry states.**
 
-This RFC makes that rule binding and mechanically enforceable.
+This SPEC makes that rule binding and mechanically enforceable.
 
 ---
 
@@ -53,7 +53,7 @@ Predictable systems outrank flashy motion.
 A **canonical geometry state** is defined as:
 
 * produced by the layout engine, or
-* produced by a layout transition (RFC-HAL-078)
+* produced by a layout transition (SPEC-HAL-078)
 
 Only these states are valid animation endpoints.
 
@@ -83,7 +83,7 @@ Animation interpolation MUST NOT mutate state.
 
 ## SECTION E — Ownership and Time
 
-Per RFC-HAL-146:
+Per SPEC-HAL-146:
 
 * Animation owns **no time slice** of canonical geometry
 * Animation operates strictly after ownership resolution
@@ -130,14 +130,14 @@ The following are categorically forbidden:
 
 ---
 
-## SECTION I — Interaction with Existing RFCs
+## SECTION I — Interaction with Existing SPECs
 
-* RFC-HAL-021 defines animation timing
-* RFC-HAL-078 defines layout transitions
-* RFC-HAL-145 defines geometry authority
-* RFC-HAL-146 defines temporal ownership
+* SPEC-HAL-021 defines animation timing
+* SPEC-HAL-078 defines layout transitions
+* SPEC-HAL-145 defines geometry authority
+* SPEC-HAL-146 defines temporal ownership
 
-RFC-HAL-147 constrains **how animation is allowed to exist**.
+SPEC-HAL-147 constrains **how animation is allowed to exist**.
 
 ---
 
@@ -153,7 +153,7 @@ Given the same inputs and time, animation output is deterministic.
 
 ## SECTION K — Acceptance Criteria
 
-RFC-HAL-147 is satisfied when:
+SPEC-HAL-147 is satisfied when:
 
 * [ ] Animations interpolate only between authorized states
 * [ ] Canonical geometry is never mutated by animation
@@ -173,5 +173,5 @@ RFC-HAL-147 is satisfied when:
 
 ## SECTION M — Enforcement Note
 
-Animation as authorized interpolation is mechanically enforced by the transition authority system (RFC-HAL-145).
+Animation as authorized interpolation is mechanically enforced by the transition authority system (SPEC-HAL-145).
 `lerp_rect` is pure interpolation; `set_rect` is forbidden under transition authority.

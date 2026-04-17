@@ -1,4 +1,4 @@
-# RFC-HAL-060: RichTextField — Multi-Span Editable Text With Inline Styling
+# SPEC-HAL-060: RichTextField — Multi-Span Editable Text With Inline Styling
 
 Bold/Italic/Color Spans, Mixed Fonts, Embedded Emojis, Hyperlinks, Unified Editing Model
 
@@ -6,29 +6,29 @@ Status: Draft
 Author: JC
 Depends on:
 
-* **RFC-HAL-048** (Paragraph Engine)
-* **RFC-HAL-049** (Font Resolver / Fallback)
-* **RFC-HAL-050** (HarfBuzz Shaping)
-* **RFC-HAL-052** (Editing Model)
-* **RFC-HAL-053** (IME Composition)
-* **RFC-HAL-054** (TextField Architecture)
-* **RFC-HAL-055** (Undo/Redo)
-* **RFC-HAL-056** (Clipboard)
-* **RFC-HAL-057** (SecureEntry)
-* **RFC-HAL-058** (Word Navigation)
-* **RFC-HAL-059** (Touch/Virtual Keyboard Model)
+* **SPEC-HAL-048** (Paragraph Engine)
+* **SPEC-HAL-049** (Font Resolver / Fallback)
+* **SPEC-HAL-050** (HarfBuzz Shaping)
+* **SPEC-HAL-052** (Editing Model)
+* **SPEC-HAL-053** (IME Composition)
+* **SPEC-HAL-054** (TextField Architecture)
+* **SPEC-HAL-055** (Undo/Redo)
+* **SPEC-HAL-056** (Clipboard)
+* **SPEC-HAL-057** (SecureEntry)
+* **SPEC-HAL-058** (Word Navigation)
+* **SPEC-HAL-059** (Touch/Virtual Keyboard Model)
 
 Planned follow-ups:
 
-* RFC-HAL-061 (RichText Clipboard Model: RTF/HTML/Markdown serialization)
-* RFC-HAL-062 (Inline Widgets / Embedded Controls)
-* RFC-HAL-063 (Document Model API: Blocks, Paragraphs, Runs)
+* SPEC-HAL-061 (RichText Clipboard Model: RTF/HTML/Markdown serialization)
+* SPEC-HAL-062 (Inline Widgets / Embedded Controls)
+* SPEC-HAL-063 (Document Model API: Blocks, Paragraphs, Runs)
 
 ---
 
 ## 1. Summary
 
-This RFC defines **RichTextField**, Halcyon’s canonical multi-style editable text widget:
+This SPEC defines **RichTextField**, Halcyon’s canonical multi-style editable text widget:
 
 * Multiple spans inside a single editable node
 * Inline formatting attributes (weight, italic, color, background, underline, etc.)
@@ -37,7 +37,7 @@ This RFC defines **RichTextField**, Halcyon’s canonical multi-style editable t
 * Hyperlinks with click/hover states
 * Single paragraph or multi-line
 * Robust editing & cursor navigation with spans
-* Copy/Cut/Paste preserving attributes (future RFC-061)
+* Copy/Cut/Paste preserving attributes (future SPEC-061)
 * Cluster-safe editing just like TextField
 * Unified interaction model for keyboard, mouse, touch, IME
 
@@ -73,7 +73,7 @@ This must extend—not replace—the entire editing stack already built.
 * R3: Cursor & selection operate across spans seamlessly.
 * R4: Editing operations respect span boundaries (but can merge/split).
 * R5: Rendering uses ParagraphEngine’s multi-run shaping.
-* R6: Copy/Cut optionally preserves style (future RFC-061).
+* R6: Copy/Cut optionally preserves style (future SPEC-061).
 * R7: Paste defaults to plain-text (styles stripped) unless extended.
 * R8: IME composition inserted as its own temporary style span.
 * R9: Undo/Redo reversible and span-safe.
@@ -181,7 +181,7 @@ Insertion at cursor:
 2. If inserting plain text:
 
     * insert into existing span
-3. If inserting styled text (future RFC):
+3. If inserting styled text (future SPEC):
 
     * create new span(s)
 4. After insertion:
@@ -270,7 +270,7 @@ RichEditingState history entries include:
 * Full span list after
 * Cursor + selection before/after
 
-Transactions created exactly like RFC-055.
+Transactions created exactly like SPEC-055.
 
 Span merging/splitting is part of the after-state.
 
@@ -280,7 +280,7 @@ Undo never partially restores spans; entire model restored.
 
 ## 10. Clipboard Behavior
 
-### 10.1 Default behavior (this RFC)
+### 10.1 Default behavior (this SPEC)
 
 Clipboard operations use **plain text** only.
 
@@ -298,15 +298,15 @@ Paste:
 
 * Insert plain text using current span’s style
 
-### 10.2 Extended Rich Clipboard (RFC-061)
+### 10.2 Extended Rich Clipboard (SPEC-061)
 
-Future RFC introduces:
+Future SPEC introduces:
 
 * Styled serialization (RTF/HTML/Markdown)
 * Preservation of formatting
 * Cross-app rich paste
 
-This RFC only defines plain text handling.
+This SPEC only defines plain text handling.
 
 ---
 
@@ -314,7 +314,7 @@ This RFC only defines plain text handling.
 
 ### 11.1 Cursor movement
 
-Same as RFC-052, but across span boundaries seamlessly.
+Same as SPEC-052, but across span boundaries seamlessly.
 
 ### 11.2 Word navigation
 
@@ -342,7 +342,7 @@ Span information preserved for undo/redo but never revealed visually.
 
 ## 13. Hyperlinks & Interactive Spans
 
-Not fully defined here; this RFC reserves:
+Not fully defined here; this SPEC reserves:
 
 * `style.link: Option<Url>`
 * future event routing for click/hover

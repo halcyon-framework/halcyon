@@ -1,6 +1,6 @@
-# **RFC-HAL-099 — Input Precision & Unified Interaction Model**
+# **SPEC-HAL-099 — Input Precision & Unified Interaction Model**
 
-**RFC-HAL-099**
+**SPEC-HAL-099**
 **Input Precision & Unified Interaction Model**
 **Author:** Halcyon Architect
 **Status:** PROPOSED
@@ -8,14 +8,14 @@
 
 **Depends On:**
 
-* RFC-HAL-009 — Event Routing & Hit Testing
-* RFC-HAL-014 — Advanced Input
-* RFC-HAL-033 — Input Fusion Layer
-* RFC-HAL-038 — Focus Model
-* RFC-HAL-072 — Declarative Widget Style System
-* RFC-HAL-090 — Logical Grid & Compact Layout Rules
-* RFC-HAL-097 — Motion & Micro-Animation Rules
-* RFC-HAL-098 — Cursor & Pointer System
+* SPEC-HAL-009 — Event Routing & Hit Testing
+* SPEC-HAL-014 — Advanced Input
+* SPEC-HAL-033 — Input Fusion Layer
+* SPEC-HAL-038 — Focus Model
+* SPEC-HAL-072 — Declarative Widget Style System
+* SPEC-HAL-090 — Logical Grid & Compact Layout Rules
+* SPEC-HAL-097 — Motion & Micro-Animation Rules
+* SPEC-HAL-098 — Cursor & Pointer System
 
 ---
 
@@ -23,7 +23,7 @@
 
 *Not implemented.*
 
-This RFC defines:
+This SPEC defines:
 
 * input precision rules
 * pointer-down vs click semantics
@@ -118,7 +118,7 @@ no cancellation event
 Executed immediately:
 
 * widget enters “pressed” state
-* motion rules from RFC-HAL-097 apply
+* motion rules from SPEC-HAL-097 apply
 * no delay allowed
 
 ### **3.2 Pointer Up**
@@ -185,7 +185,7 @@ Double-click actions:
 * tree item “expand/collapse” (optional)
 * text selection word/sentence
 
-No triple-click logic is included in this RFC.
+No triple-click logic is included in this SPEC.
 
 ---
 
@@ -312,7 +312,7 @@ All drag-based controls follow the drag threshold rules.
 
 ### **Split Views (Resizable Panels)**
 
-* hit zone = resize zone from RFC-HAL-098
+* hit zone = resize zone from SPEC-HAL-098
 * pointer-down → pressed
 * drag → resize
 * pointer-up → release
@@ -330,7 +330,7 @@ Text fields obey:
 * cursor positioning on pointer-down
 * selection start on drag threshold exceed
 * double-click → select word
-* triple-click (optional future RFC) → select line
+* triple-click (optional future SPEC) → select line
 * drag-outside → auto-scroll
 
 Cursor movement must not lag behind pointer motion.

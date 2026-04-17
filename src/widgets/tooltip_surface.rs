@@ -1,4 +1,4 @@
-// RFC-HAL-226: TooltipSurface — Overlay-Only, Non-Action Informational Surface
+// SPEC-HAL-226: TooltipSurface — Overlay-Only, Non-Action Informational Surface
 //
 // Binding invariants (mechanically true):
 // INV-226-A1: Informational only — no actions, no selection, no commands
@@ -60,7 +60,7 @@ impl TooltipSurface {
         self.payload = Some(payload);
     }
 
-    /// RFC-HAL-226A: Paint a tooltip overlay without requiring a widget instance.
+    /// SPEC-HAL-226A: Paint a tooltip overlay without requiring a widget instance.
     /// Used by the framework tooltip manager to paint directly into the scene.
     pub fn paint_standalone(cx: &mut PaintContext, anchor: Point, content: &TooltipPayload) {
         let text = match content {
@@ -178,7 +178,7 @@ impl Widget for TooltipSurface {
             height: tooltip_height,
         };
 
-        // RFC-R-013-v2: Subtle drop shadow for tooltip elevation
+        // SPEC-R-013-v2: Subtle drop shadow for tooltip elevation
         let s = &cx.theme.shadows;
         cx.scene.push_shadow(
             tooltip_rect,

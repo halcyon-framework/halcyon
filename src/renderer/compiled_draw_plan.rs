@@ -1,4 +1,4 @@
-//! RFC-HAL-084: CompiledDrawPlan — Compile Phase Output
+//! SPEC-HAL-084: CompiledDrawPlan — Compile Phase Output
 //!
 //! CompiledDrawPlan is the GPU-ready output of the Compile phase. It contains
 //! all resources needed for command encoding in the Execute phase.
@@ -15,14 +15,14 @@
 //! WgpuRenderer::render_multi()  ← Execute phase (command encoding only)
 //! ```
 //!
-//! # Invariants (RFC-HAL-084)
+//! # Invariants (SPEC-HAL-084)
 //!
 //! - INV-COMPILE-001: CompiledDrawPlan contains all GPU-prepared data for a frame
 //! - INV-COMPILE-002: Compile phase performs all buffer uploads and resource binding
 //! - INV-COMPILE-003: Execute phase only encodes commands, no buffer writes
 //! - INV-COMPILE-004: CompiledDrawPlan is valid only for the frame it was compiled for
 //!
-//! # RFC-HAL-081A Current Contract Invariants
+//! # SPEC-HAL-081A Current Contract Invariants
 //!
 //! - INV-COMP-P04: Surface stack is authoritative for draw order
 //! - Surface stack is MANDATORY (not optional)
@@ -35,12 +35,12 @@ use crate::renderer::batcher::FrameBatches;
 use crate::renderer::render_target::TargetDescriptor;
 use std::collections::HashMap;
 
-/// RFC-HAL-084: Compile phase output containing GPU-ready data.
+/// SPEC-HAL-084: Compile phase output containing GPU-ready data.
 ///
 /// **Note:** This generic struct is retained for type-level contract enforcement.
 /// Production rendering uses `MultiTargetDrawPlan` via `compile_multi()`/`render_multi()`.
 ///
-/// # Contract Parameterization (RFC-HAL-081A)
+/// # Contract Parameterization (SPEC-HAL-081A)
 ///
 /// The `P` type parameter encodes the compositor contract at the type level.
 /// This prevents incompatible code from accidentally using the wrong compiled plans.
@@ -51,7 +51,7 @@ use std::collections::HashMap;
 /// It holds references to GPU resources that may be reused or invalidated
 /// in subsequent frames.
 ///
-/// # Type-Level Enforcement (RFC-HAL-084)
+/// # Type-Level Enforcement (SPEC-HAL-084)
 ///
 /// This type is designed to prevent misuse at compile time:
 ///
@@ -105,14 +105,14 @@ pub struct CompiledDrawPlan<P: Contract = BaseContract> {
     pub(crate) clear_color: wgpu::Color,
 
     // ========================================================================
-    // RFC-HAL-081A: Compositor Surface Stack (Ordering Authority)
+    // SPEC-HAL-081A: Compositor Surface Stack (Ordering Authority)
     // ========================================================================
     /// Compositor surface stack for surface-ordered rendering.
     ///
     /// INV-COMP-P04: The surface stack is authoritative for draw order.
     /// All rendering MUST iterate surfaces in stack order.
     ///
-    /// This is NOT optional - it's mandatory per RFC-HAL-081A.
+    /// This is NOT optional - it's mandatory per SPEC-HAL-081A.
     /// The contract parameter `P` is propagated from the snapshot.
     pub(crate) surface_stack: SurfaceStackSnapshot<P>,
 
@@ -143,14 +143,14 @@ impl<P: Contract> CompiledDrawPlan<P> {
 }
 
 // ============================================================================
-// RFC-HAL-081B: Multi-Target Compiled Draw Plan
+// SPEC-HAL-081B: Multi-Target Compiled Draw Plan
 // ============================================================================
 
 // ============================================================================
-// RFC-HAL-163: Per-Surface Compiled Data
+// SPEC-HAL-163: Per-Surface Compiled Data
 // ============================================================================
 
-/// RFC-HAL-163: Per-surface compiled rendering data.
+/// SPEC-HAL-163: Per-surface compiled rendering data.
 ///
 /// Each surface has its own frame batches, text quads, and clear color.
 /// This enforces INV-SCENE-001 (surface-scoped scenes) and INV-SCENE-002
@@ -165,24 +165,24 @@ pub struct SurfaceCompiledData {
     pub(crate) clear_color: wgpu::Color,
     /// Rounded clip offsets for this surface.
     pub(crate) rounded_clip_offsets: HashMap<u64, u32>,
-    /// RFC-R-013-v2: Shadow params dynamic uniform offsets, keyed by ShadowParamsData batch_hash
+    /// SPEC-R-013-v2: Shadow params dynamic uniform offsets, keyed by ShadowParamsData batch_hash
     pub(crate) shadow_params_offsets: HashMap<u64, u32>,
-    /// RFC-R-012-v2: Gradient params dynamic uniform offsets
+    /// SPEC-R-012-v2: Gradient params dynamic uniform offsets
     pub(crate) gradient_params_offsets: HashMap<u64, u32>,
-    /// RFC-HAL-272: ColorPicker SV params dynamic uniform offsets
+    /// SPEC-HAL-272: ColorPicker SV params dynamic uniform offsets
     pub(crate) color_picker_sv_params_offsets: HashMap<u64, u32>,
-    /// RFC-HAL-278: RadialGauge params dynamic uniform offsets
+    /// SPEC-HAL-278: RadialGauge params dynamic uniform offsets
     pub(crate) radial_gauge_params_offsets: HashMap<u64, u32>,
 }
 
-/// RFC-HAL-081B: Multi-target compile phase output.
-/// RFC-HAL-163: Extended for surface-scoped scene partitioning.
+/// SPEC-HAL-081B: Multi-target compile phase output.
+/// SPEC-HAL-163: Extended for surface-scoped scene partitioning.
 ///
 /// A purely declarative GPU work description. Contains target descriptors
 /// (metadata only) and per-surface batch data, but NO acquired textures or ownership.
 /// Texture acquisition is an execution-time concern handled by `render_multi()`.
 ///
-/// # RFC-HAL-163: Surface Isolation
+/// # SPEC-HAL-163: Surface Isolation
 ///
 /// Each surface has its own `SurfaceCompiledData` containing:
 /// - Frame batches specific to that surface
@@ -220,14 +220,14 @@ pub struct MultiTargetDrawPlan {
     pub(crate) target_descriptors: Vec<TargetDescriptor>,
 
     // ========================================================================
-    // RFC-HAL-163: Per-Surface Compiled Data
+    // SPEC-HAL-163: Per-Surface Compiled Data
     // ========================================================================
     /// Per-surface compiled data (batches, text quads, clear color).
     /// INV-SCENE-001: Each surface has its own rendering data.
     pub(crate) surface_data: HashMap<SurfaceId, SurfaceCompiledData>,
 
     // ========================================================================
-    // RFC-HAL-081B: Surface Stack (Ordering Authority)
+    // SPEC-HAL-081B: Surface Stack (Ordering Authority)
     // ========================================================================
     /// Compositor surface stack for surface-ordered rendering.
     /// MultiSurfaceContract permits multiple base surfaces.
@@ -258,7 +258,7 @@ impl MultiTargetDrawPlan {
         self.target_descriptors.iter().find(|t| t.surface_id == id)
     }
 
-    /// RFC-HAL-163: Get compiled data for a specific surface.
+    /// SPEC-HAL-163: Get compiled data for a specific surface.
     pub fn surface_compiled_data(&self, id: SurfaceId) -> Option<&SurfaceCompiledData> {
         self.surface_data.get(&id)
     }
@@ -289,7 +289,7 @@ impl MultiTargetDrawPlan {
     }
 }
 
-/// RFC-HAL-081B: Render output for a single target in multi-surface rendering.
+/// SPEC-HAL-081B: Render output for a single target in multi-surface rendering.
 ///
 /// One of these is produced per target during render_multi().
 pub struct MultiTargetRenderOutput {

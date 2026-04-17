@@ -1,9 +1,9 @@
-# RFC-HAL-143: Navigation Cursor — Engine-Level Semantic Target
+# SPEC-HAL-143: Navigation Cursor — Engine-Level Semantic Target
 
 **Status:** Binding
 **Layer:** Input & Interaction Model
 **Scope:** Definition and governance of the navigation cursor as a first-class concept
-**Depends on:** RFC-HAL-038, RFC-HAL-107, RFC-HAL-135, RFC-HAL-140, RFC-HAL-142
+**Depends on:** SPEC-HAL-038, SPEC-HAL-107, SPEC-HAL-135, SPEC-HAL-140, SPEC-HAL-142
 **Constrains:** Engine-level semantics only (no widget policy invention)
 
 ---
@@ -28,7 +28,7 @@ This overloading causes:
 Modern interaction models require a **stable, explicit navigation target**
 that is **not focus**, **not selection**, and **not visual state**.
 
-This RFC introduces the **Navigation Cursor** as that concept.
+This SPEC introduces the **Navigation Cursor** as that concept.
 
 ---
 
@@ -176,20 +176,20 @@ The following are forbidden:
 
 ---
 
-## SECTION M — Interaction with Existing RFCs
+## SECTION M — Interaction with Existing SPECs
 
-* Focus routing — RFC-HAL-038
-* Selection invariants — RFC-HAL-107, RFC-HAL-135
-* Focus vs capture — RFC-HAL-140
-* Visual separation — RFC-HAL-142
+* Focus routing — SPEC-HAL-038
+* Selection invariants — SPEC-HAL-107, SPEC-HAL-135
+* Focus vs capture — SPEC-HAL-140
+* Visual separation — SPEC-HAL-142
 
-RFC-HAL-143 **introduces a new engine state**: the navigation cursor.
+SPEC-HAL-143 **introduces a new engine state**: the navigation cursor.
 
 ---
 
 ## SECTION N — Acceptance Criteria
 
-RFC-HAL-143 is satisfied when:
+SPEC-HAL-143 is satisfied when:
 
 * [ ] Cursor exists as explicit engine state
 * [ ] Keyboard navigation moves cursor only

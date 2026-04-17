@@ -1,9 +1,9 @@
-# RFC-HAL-141: Rect Mutation Authority — Geometry Governance
+# SPEC-HAL-141: Rect Mutation Authority — Geometry Governance
 
 **Status:** Implemented / Binding
 **Layer:** Layout & Geometry Substrate
 **Scope:** Authorization and ownership of all rect mutations
-**Depends on:** RFC-HAL-008, RFC-HAL-024, RFC-HAL-026, RFC-HAL-078, RFC-HAL-078A, RFC-HAL-078B, RFC-HAL-140
+**Depends on:** SPEC-HAL-008, SPEC-HAL-024, SPEC-HAL-026, SPEC-HAL-078, SPEC-HAL-078A, SPEC-HAL-078B, SPEC-HAL-140
 **Constrains:** Engine-level semantics only (no widget-local exceptions)
 
 ---
@@ -31,7 +31,7 @@ This results in:
 
 Rect mutation is currently **possible**, but not **authorized**.
 
-This RFC establishes **exclusive rect mutation authority** and makes all other mutations **architecturally illegal**.
+This SPEC establishes **exclusive rect mutation authority** and makes all other mutations **architecturally illegal**.
 
 ---
 
@@ -169,15 +169,15 @@ Current rect authority must be inspectable at runtime.
 
 ---
 
-## SECTION K — Interaction with Existing RFCs
+## SECTION K — Interaction with Existing SPECs
 
-* Layout defined by RFC-HAL-008
-* Coordinate space defined by RFC-HAL-024
-* Invalidation governed by RFC-HAL-026
-* Transitions governed by RFC-HAL-078 / 078A / 078B
-* Interaction authority separation defined by RFC-HAL-140
+* Layout defined by SPEC-HAL-008
+* Coordinate space defined by SPEC-HAL-024
+* Invalidation governed by SPEC-HAL-026
+* Transitions governed by SPEC-HAL-078 / 078A / 078B
+* Interaction authority separation defined by SPEC-HAL-140
 
-RFC-HAL-141 introduces **no new features**, only **governance**.
+SPEC-HAL-141 introduces **no new features**, only **governance**.
 
 ---
 
@@ -193,7 +193,7 @@ No additional layout or render passes are introduced.
 
 ## SECTION M — Acceptance Criteria
 
-RFC-HAL-141 is satisfied when:
+SPEC-HAL-141 is satisfied when:
 
 * [ ] Every rect mutation has an explicit authority
 * [ ] Unauthorized mutation is impossible
@@ -213,5 +213,5 @@ RFC-HAL-141 is satisfied when:
 
 ## SECTION O — Implementation Reference
 
-Authority enforcement is wired into the frame pipeline via RFC-HAL-145.
+Authority enforcement is wired into the frame pipeline via SPEC-HAL-145.
 See `src/core/rect_authority.rs` for `LayoutAuthorityGuard`, `TransitionAuthorityGuard`, and runtime assertion functions.

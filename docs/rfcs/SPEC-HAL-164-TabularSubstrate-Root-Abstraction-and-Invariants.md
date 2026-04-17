@@ -1,18 +1,18 @@
-# RFC-HAL-164: TabularSubstrate — Root Abstraction and Invariants
+# SPEC-HAL-164: TabularSubstrate — Root Abstraction and Invariants
 
 **Status:** Implemented / Closed
 **Layer:** Widget / Structural Composition  
 **Audience:** Engine, Widget, Layout, Virtualization  
 **Depends on:**  
-RFC-HAL-008, RFC-HAL-024, RFC-HAL-037, RFC-HAL-079, RFC-HAL-086, RFC-HAL-131A/B/C, RFC-HAL-141, RFC-HAL-145,
-RFC-HAL-146, RFC-HAL-158, RFC-HAL-159  
-**Supersedes:** RFC-HAL-117, RFC-HAL-118*, RFC-HAL-114 (as substrate)
+SPEC-HAL-008, SPEC-HAL-024, SPEC-HAL-037, SPEC-HAL-079, SPEC-HAL-086, SPEC-HAL-131A/B/C, SPEC-HAL-141, SPEC-HAL-145,
+SPEC-HAL-146, SPEC-HAL-158, SPEC-HAL-159  
+**Supersedes:** SPEC-HAL-117, SPEC-HAL-118*, SPEC-HAL-114 (as substrate)
 
 ---
 
 ## 1. Purpose
 
-This RFC introduces **TabularSubstrate** as a **root structural abstraction** for all column-based views.
+This SPEC introduces **TabularSubstrate** as a **root structural abstraction** for all column-based views.
 
 TabularSubstrate is **not** a List with columns.  
 It is a **first-class columnar structure** with explicit geometry domains.
@@ -23,7 +23,7 @@ ListView, TableView, and TreeView are **projections over TabularSubstrate**, not
 
 ## 2. Core Failure Being Corrected
 
-The deprecated RFC-HAL-117/118 series attempted to:
+The deprecated SPEC-HAL-117/118 series attempted to:
 
 * treat List as a substrate
 * layer columns, headers, and interactions on top
@@ -43,17 +43,17 @@ TabularSubstrate fixes this by making **columns structural**, not decorative.
 
 ## 3. Semantic Engine Authority
 
-TabularSubstrate, as defined by the RFC series HAL-164 through HAL-178, is the **authoritative semantic engine** for row-based tabular interaction.
+TabularSubstrate, as defined by the SPEC series HAL-164 through HAL-178, is the **authoritative semantic engine** for row-based tabular interaction.
 
 **INVARIANT-A1:**
-TabularSubstrate owns the following semantic authorities, distributed across its component RFCs:
+TabularSubstrate owns the following semantic authorities, distributed across its component SPECs:
 
-* **Row identity and effective row order** — including tree-visible order, sort projection, and natural model order (RFC-HAL-172, RFC-HAL-171)
-* **Column identity and resolved horizontal geometry** — including header/body alignment, single-resolution-per-frame enforcement (RFC-HAL-165, RFC-HAL-168)
-* **Selection semantics** — row-based, reducer-driven, identity-stable selection with anchor and range computation (RFC-HAL-178)
-* **Cell focus and navigation semantics** — virtualization-safe, identity-based focus with navigation rules (RFC-HAL-175)
-* **Inline edit arbitration** — exclusive edit authority, destabilization rules, cancellation semantics (RFC-HAL-174, RFC-HAL-174A)
-* **Intent execution authority** — `handle_intent` entry point and internal deferral infrastructure (RFC-HAL-177)
+* **Row identity and effective row order** — including tree-visible order, sort projection, and natural model order (SPEC-HAL-172, SPEC-HAL-171)
+* **Column identity and resolved horizontal geometry** — including header/body alignment, single-resolution-per-frame enforcement (SPEC-HAL-165, SPEC-HAL-168)
+* **Selection semantics** — row-based, reducer-driven, identity-stable selection with anchor and range computation (SPEC-HAL-178)
+* **Cell focus and navigation semantics** — virtualization-safe, identity-based focus with navigation rules (SPEC-HAL-175)
+* **Inline edit arbitration** — exclusive edit authority, destabilization rules, cancellation semantics (SPEC-HAL-174, SPEC-HAL-174A)
+* **Intent execution authority** — `handle_intent` entry point and internal deferral infrastructure (SPEC-HAL-177)
 
 **INVARIANT-A2:**
 No embedding component (ListView, TreeView, PropertyView, or future tabular constructs) may redefine, shadow, or duplicate these authorities.
@@ -79,7 +79,7 @@ Embedding components (ListView, TreeView, PropertyView) integrate TabularSubstra
 * Duplicating or shadowing selection, focus, edit, row-order, or column-geometry authority
 * Maintaining parallel state for any substrate-owned semantic
 * Applying sorting, resizing, or reorder mutations directly during input dispatch (intent-only mutation path required)
-* Defining navigation, selection mode, or edit arbitration rules that contradict substrate RFCs
+* Defining navigation, selection mode, or edit arbitration rules that contradict substrate SPECs
 * Claiming ownership of "column interaction policy" or "row ordering contract" beyond intent mapping
 
 ---
@@ -199,30 +199,30 @@ TabularSubstrate itself:
 
 It exposes **geometry and hit regions** for projections to bind against.
 
-**Note:** Interaction semantics (selection, focus, edit, navigation) are defined in child RFCs within the TabularSubstrate series (RFC-HAL-174 through RFC-HAL-178). Those RFCs are authoritative for their respective domains. This section describes only the scope of RFC-HAL-164 itself.
+**Note:** Interaction semantics (selection, focus, edit, navigation) are defined in child SPECs within the TabularSubstrate series (SPEC-HAL-174 through SPEC-HAL-178). Those SPECs are authoritative for their respective domains. This section describes only the scope of SPEC-HAL-164 itself.
 
 ---
 
 ## 12. Explicit Non-Goals (Root Abstraction Scope)
 
-This RFC (HAL-164) does **not** define:
+This SPEC (HAL-164) does **not** define:
 
-* selection semantics (see RFC-HAL-178)
-* sorting semantics (see RFC-HAL-171)
-* resize interaction (see RFC-HAL-169)
-* focus/navigation (see RFC-HAL-175)
-* edit arbitration (see RFC-HAL-174)
+* selection semantics (see SPEC-HAL-178)
+* sorting semantics (see SPEC-HAL-171)
+* resize interaction (see SPEC-HAL-169)
+* focus/navigation (see SPEC-HAL-175)
+* edit arbitration (see SPEC-HAL-174)
 * scrolling behavior
-* tree semantics (see RFC-HAL-172)
+* tree semantics (see SPEC-HAL-172)
 * window or surface identity
 
-Those belong to child RFCs within the TabularSubstrate series.
+Those belong to child SPECs within the TabularSubstrate series.
 
 ---
 
 ## 13. Non-Responsibilities (Full Series Scope)
 
-The TabularSubstrate series (RFC-HAL-164 through RFC-HAL-178) explicitly excludes ownership of:
+The TabularSubstrate series (SPEC-HAL-164 through SPEC-HAL-178) explicitly excludes ownership of:
 
 * **Data fetching/mutation** — The substrate does not fetch, store, or mutate business data. Data ownership is external.
 * **Permission interpretation** — Access control, authorization, and permission checks are embedding component concerns.
@@ -234,21 +234,21 @@ These responsibilities belong to embedding components (ListView, TreeView, Prope
 
 ---
 
-## 14. Survivors This RFC Relies On
+## 14. Survivors This SPEC Relies On
 
-This RFC explicitly relies on the continued validity of:
+This SPEC explicitly relies on the continued validity of:
 
-* RFC-HAL-008 — Layout Engine
-* RFC-HAL-024 — Coordinate Model
-* RFC-HAL-037 — Widget Identity Lifecycle
-* RFC-HAL-079 — Unified Event Flow v3
-* RFC-HAL-086 — Scroll and Viewport System
-* RFC-HAL-131A/B/C — Virtualization Substrate
-* RFC-HAL-141 — Rect Mutation Authority
-* RFC-HAL-145 — Layout Transitions and Reflow Authority
-* RFC-HAL-146 — Temporal Ownership of Geometry
-* RFC-HAL-158 — Layout Authority and Invalidation Law
-* RFC-HAL-159 — Text Ownership and Layout Authority
+* SPEC-HAL-008 — Layout Engine
+* SPEC-HAL-024 — Coordinate Model
+* SPEC-HAL-037 — Widget Identity Lifecycle
+* SPEC-HAL-079 — Unified Event Flow v3
+* SPEC-HAL-086 — Scroll and Viewport System
+* SPEC-HAL-131A/B/C — Virtualization Substrate
+* SPEC-HAL-141 — Rect Mutation Authority
+* SPEC-HAL-145 — Layout Transitions and Reflow Authority
+* SPEC-HAL-146 — Temporal Ownership of Geometry
+* SPEC-HAL-158 — Layout Authority and Invalidation Law
+* SPEC-HAL-159 — Text Ownership and Layout Authority
 
 None of these are extended or modified here.
 
@@ -256,9 +256,9 @@ None of these are extended or modified here.
 
 ## 15. What Comes Next
 
-This RFC defines **only the root abstraction**.
+This SPEC defines **only the root abstraction**.
 
-Follow-up RFCs will define:
+Follow-up SPECs will define:
 
 * column model
 * header domain
@@ -267,10 +267,10 @@ Follow-up RFCs will define:
 * sorting affordances
 * tree projection
 
-No implementation work is permitted until **RFC-HAL-165** is written and accepted.
+No implementation work is permitted until **SPEC-HAL-165** is written and accepted.
 
 ---
 
 ## 16. Closure
 
-**This RFC is fully implemented and closed.** Implementation: `src/widgets/tabular_view/mod.rs` (TabularSubstrate struct, domain coordination), with Header, Body, and Column domains as sibling modules. All invariants enforced by structural separation and geometry authority wiring. No further work permitted under this RFC.
+**This SPEC is fully implemented and closed.** Implementation: `src/widgets/tabular_view/mod.rs` (TabularSubstrate struct, domain coordination), with Header, Body, and Column domains as sibling modules. All invariants enforced by structural separation and geometry authority wiring. No further work permitted under this SPEC.

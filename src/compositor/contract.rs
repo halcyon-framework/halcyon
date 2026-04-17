@@ -1,4 +1,4 @@
-//! RFC-HAL-081A/081B: Compositor Contract Marker Types
+//! SPEC-HAL-081A/081B: Compositor Contract Marker Types
 //!
 //! These marker types encode the compositor's contract at the type level.
 //! They provide compile-time guarantees for architectural boundaries.
@@ -10,8 +10,8 @@
 //! cannot implement it.
 //!
 //! Available contracts:
-//! - `BaseContract` (RFC-HAL-081A): Single base surface, current default
-//! - `MultiSurfaceContract` (RFC-HAL-081B): Multiple base surfaces permitted
+//! - `BaseContract` (SPEC-HAL-081A): Single base surface, current default
+//! - `MultiSurfaceContract` (SPEC-HAL-081B): Multiple base surfaces permitted
 //!
 //! # Design Rationale
 //!
@@ -123,7 +123,7 @@ mod private {
 // Current Compositor Contract Marker
 // ============================================================================
 
-/// Marker type for the current compositor contract (RFC-HAL-081A).
+/// Marker type for the current compositor contract (SPEC-HAL-081A).
 ///
 /// # Current Contract Constraints
 ///
@@ -147,10 +147,10 @@ impl Contract for BaseContract {
 }
 
 // ============================================================================
-// RFC-HAL-081B Multi-Surface Contract
+// SPEC-HAL-081B Multi-Surface Contract
 // ============================================================================
 
-/// Multi-surface contract marker (RFC-HAL-081B).
+/// Multi-surface contract marker (SPEC-HAL-081B).
 ///
 /// # Contract Constraints
 ///
@@ -204,14 +204,14 @@ impl AssertMultiSurfaceContract for MultiSurfaceContract {}
 ///
 /// # Contract Enforcement
 ///
-/// This is a hard enforcement point for RFC-HAL-081A. The single-surface
+/// This is a hard enforcement point for SPEC-HAL-081A. The single-surface
 /// invariant is architectural, not a debugging aid. Violating it in release
 /// builds would cause undefined rendering behavior.
 #[inline]
 pub fn assert_base_contract_surface_count(surface_count: usize) {
     assert!(
         surface_count <= BaseContract::MAX_SURFACES,
-        "RFC-HAL-081A violation: {} surfaces created, but current contract allows at most {}. \
+        "SPEC-HAL-081A violation: {} surfaces created, but current contract allows at most {}. \
          Multi-surface composition is not supported under current contract.",
         surface_count,
         BaseContract::MAX_SURFACES
@@ -295,13 +295,13 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "RFC-HAL-081A violation")]
+    #[should_panic(expected = "SPEC-HAL-081A violation")]
     fn assert_rejects_multiple_surfaces() {
         assert_base_contract_surface_count(2);
     }
 
     // ========================================================================
-    // RFC-HAL-081A Freeze Guards
+    // SPEC-HAL-081A Freeze Guards
     // ========================================================================
 
     /// Guard: BaseContract implements Contract.
@@ -318,7 +318,7 @@ mod tests {
         assert_eq!(requires_contract::<BaseContract>(), "current-contract");
     }
 
-    /// Guard: MultiSurfaceContract implements Contract (RFC-HAL-081B).
+    /// Guard: MultiSurfaceContract implements Contract (SPEC-HAL-081B).
     ///
     /// This test verifies that MultiSurfaceContract is sealed and implements Contract.
     #[test]

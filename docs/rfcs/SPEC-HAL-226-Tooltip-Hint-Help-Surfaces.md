@@ -1,10 +1,10 @@
-# RFC-HAL-226: Tooltip, Hint, and Help Surfaces (Overlay-Only, Non-Action)
+# SPEC-HAL-226: Tooltip, Hint, and Help Surfaces (Overlay-Only, Non-Action)
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Transient UI / Informational Overlays
 **Scope:** Tooltip / hint / help surfaces only
 **Applies To:** Tooltips, tutorial hints, inline help bubbles (non-interactive)
-**Ground Truth:** RFC-HAL-201, RFC-HAL-206, RFC-HAL-207, RFC-HAL-208, RFC-HAL-216, RFC-HAL-217
+**Ground Truth:** SPEC-HAL-201, SPEC-HAL-206, SPEC-HAL-207, SPEC-HAL-208, SPEC-HAL-216, SPEC-HAL-217
 
 ---
 
@@ -12,7 +12,7 @@
 
 Define engine-grade invariants for informational overlay surfaces that display content without becoming controls.
 
-This RFC exists to prevent:
+This SPEC exists to prevent:
 - tooltips turning into controllers
 - timing logic embedded in widgets
 - tooltips hijacking input or focus
@@ -135,7 +135,7 @@ Widget:
 
 ## 4. Non-Goals
 
-This RFC does not define:
+This SPEC does not define:
 - hover detection
 - delay timing
 - accessibility narration

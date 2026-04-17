@@ -1,4 +1,4 @@
-// RFC-HAL-234: Surface Lifecycle and Termination Authority
+// SPEC-HAL-234: Surface Lifecycle and Termination Authority
 // Integration tests proving all navigation-driven surface destruction is
 // centralized, reasoned, and test-covered.
 

@@ -1,4 +1,4 @@
-// RFC-HAL-130 RadioGroup Reducer Tests
+// SPEC-HAL-130 RadioGroup Reducer Tests
 // Unit tests for the pure semantic core.
 
 use halcyon::widgets::radio_group::{

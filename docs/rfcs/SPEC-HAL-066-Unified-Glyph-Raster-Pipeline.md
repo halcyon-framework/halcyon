@@ -1,20 +1,20 @@
-# **RFC-HAL-066 — Unified Glyph Raster Pipeline (CPU Raster → GPU Atlas → Text Quads)**
+# **SPEC-HAL-066 — Unified Glyph Raster Pipeline (CPU Raster → GPU Atlas → Text Quads)**
 
-**RFC-HAL-066**
+**SPEC-HAL-066**
 **Unified Glyph Raster Pipeline**
 **Author:** Halcyon Architect
 **Status:** Implemented
 **Version:** 1.1
 **Depends On:**
 
-* RFC-HAL-047 Native Text Backends
-* RFC-HAL-048 Text Layout Engine
-* RFC-HAL-049 Font Resolution
-* RFC-HAL-050 HarfBuzz Complex Shaping
-* RFC-HAL-051 Font Loading / Hot-Swap
-* RFC-HAL-065 Shaping Implementation
-* RFC-HAL-092 Unified Typography Rules
-* RFC-HAL-104 Pixel-Stable Text Metrics (for subpixel bin usage)
+* SPEC-HAL-047 Native Text Backends
+* SPEC-HAL-048 Text Layout Engine
+* SPEC-HAL-049 Font Resolution
+* SPEC-HAL-050 HarfBuzz Complex Shaping
+* SPEC-HAL-051 Font Loading / Hot-Swap
+* SPEC-HAL-065 Shaping Implementation
+* SPEC-HAL-092 Unified Typography Rules
+* SPEC-HAL-104 Pixel-Stable Text Metrics (for subpixel bin usage)
 
 **Implements:**
 A single, unified, cross-platform glyph pipeline:
@@ -25,7 +25,7 @@ A single, unified, cross-platform glyph pipeline:
 4. Text vertex layout (runs → quads → instances)
 5. Text fragment shader (grayscale now, RGB AA later with 064)
 
-This is the final piece before the renderer-level RFCs (028/034/040/045).
+This is the final piece before the renderer-level SPECs (028/034/040/045).
 
 ---
 
@@ -53,10 +53,10 @@ Existing modules/files:
 
 Now that:
 
-* shaping works (RFC-065)
-* font resolution works (RFC-049)
-* font loading works (RFC-051)
-* native backends are present (RFC-047)
+* shaping works (SPEC-065)
+* font resolution works (SPEC-049)
+* font loading works (SPEC-051)
+* native backends are present (SPEC-047)
 
 …Halcyon needs the **unified glyph raster → atlas → quad** pipeline.
 
@@ -93,7 +93,7 @@ Today the renderer still uses:
 ### **2.2 Secondary**
 
 * Basic grayscale rendering as foundation
-* Subpixel RGB path deferred to RFC-064
+* Subpixel RGB path deferred to SPEC-064
 * Support for variable pixel densities
 * Deterministic atlas packing
 * Stable atlas keys (`font_id`, glyph_index, px_size)
@@ -172,7 +172,7 @@ Two modes:
 
 ```
 R8Unorm        // grayscale
-RGBA8Unorm     // subpixel RGB (RFC-064)
+RGBA8Unorm     // subpixel RGB (SPEC-064)
 ```
 
 ### **5.2 Subpixel Bitmap Semantics**
@@ -191,7 +191,7 @@ This prevents developers from assuming SubpixelRgb is a normal texture.
 
 ### **5.3 Subpixel Horizontal Bins (SubpixelBinX)**
 
-To achieve pixel-stable text rendering (per RFC-HAL-104), glyphs MUST be cached with awareness of their horizontal subpixel phase.
+To achieve pixel-stable text rendering (per SPEC-HAL-104), glyphs MUST be cached with awareness of their horizontal subpixel phase.
 
 #### 5.3.1 Concept
 
@@ -207,7 +207,7 @@ pub enum SubpixelBinX {
 }
 ```
 
-The exact fractional thresholds are tied to the device's logical → physical mapping and MAY be adjusted, but the count (4 bins) is fixed by this RFC.
+The exact fractional thresholds are tied to the device's logical → physical mapping and MAY be adjusted, but the count (4 bins) is fixed by this SPEC.
 
 #### 5.3.2 Bin Purpose
 
@@ -287,7 +287,7 @@ pub struct AtlasEntry {
 
 This value is part of the lookup key and MUST NOT be ignored at quad-building time.
 
-RFC-HAL-104 uses `subpixel_bin_x` to ensure stable mapping from glyph physical X positions into atlas variants; the combination of `x_int_px` and `subpixel_bin_x` ensures repeated glyphs re-use identical bitmaps at identical phases.
+SPEC-HAL-104 uses `subpixel_bin_x` to ensure stable mapping from glyph physical X positions into atlas variants; the combination of `x_int_px` and `subpixel_bin_x` ensures repeated glyphs re-use identical bitmaps at identical phases.
 
 ### **5.7.1 Reference Safety Rule**
 
@@ -300,14 +300,14 @@ AtlasEntry MUST NOT contain references into shaper output, font parser structure
 3. Upload bitmap to correct channel format
 4. Store `uv_min`, `uv_max`, `offset_px`, `bitmap_size_px`, `subpixel_bin_x`
 
-### **5.9 Eviction (Future RFC)**
+### **5.9 Eviction (Future SPEC)**
 
 066 requires no eviction.
 Atlas grows until full.
 
 ### **5.10 Frame Phase Placement**
 
-Atlas lookup occurs in Phase 5 (Scene Build). Rasterization or atlas uploads occur only between frames. No rasterization work is permitted during active frame phases (RFC-HAL-001).
+Atlas lookup occurs in Phase 5 (Scene Build). Rasterization or atlas uploads occur only between frames. No rasterization work is permitted during active frame phases (SPEC-HAL-001).
 
 ---
 
@@ -315,7 +315,7 @@ Atlas lookup occurs in Phase 5 (Scene Build). Rasterization or atlas uploads occ
 
 ### **6.1 Input**
 
-`Vec<ShapedCluster>` from RFC-065.
+`Vec<ShapedCluster>` from SPEC-065.
 
 ### **6.2 Output**
 
@@ -339,7 +339,7 @@ struct GlyphQuad {
 * bearing + atlas rect drive quad origin
 * advance accumulates x
 * Hebrew/Arabic reverse direction already handled by shaping
-* Final positions are always in **absolute logical space** (per RFC-024)
+* Final positions are always in **absolute logical space** (per SPEC-024)
 
 ---
 
@@ -370,11 +370,11 @@ out = fg_color * coverage;
 
 ### **7.4 Subpixel Path**
 
-Deferred to RFC-064 (RGB channels).
+Deferred to SPEC-064 (RGB channels).
 
 ---
 
-## **8. Integration With HarfBuzz (RFC-065)**
+## **8. Integration With HarfBuzz (SPEC-065)**
 
 066 consumes clusters exactly as 065 provides them:
 
@@ -486,7 +486,7 @@ Deferred to RFC-064 (RGB channels).
 
 * `GlyphFormat` enum in `src/platform/native_font_backend.rs`
   - `Grayscale` (R8) — current default
-  - `SubpixelRgb` — reserved for RFC-064
+  - `SubpixelRgb` — reserved for SPEC-064
 
 * `GlyphBitmap` extended with `format: GlyphFormat` field
 
@@ -497,7 +497,7 @@ Deferred to RFC-064 (RGB channels).
 #### Run→Quad Builder
 
 * New module: `src/core/glyph_quad.rs`
-  - `GlyphQuad` struct per RFC-066 spec
+  - `GlyphQuad` struct per SPEC-066 spec
   - `RunToQuadParams` for builder configuration
   - `build_quad_from_cluster()` core builder function
   - `run_advance_phys()` / `run_advance_logical()` helpers
@@ -517,7 +517,7 @@ The existing text pipeline in `wgpu_renderer.rs` already implements:
 * Text shader with gamma-corrected coverage
 * Glyph → quad building via `collect_text_quads()`
 
-### **12.2 Future Work (RFC-064)**
+### **12.2 Future Work (SPEC-064)**
 
 * Subpixel RGB rendering path
 * macOS linear-light blending

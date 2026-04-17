@@ -1,7 +1,7 @@
-# RFC-PM-004: Geometry Authoring Space Contract Drift
+# SPEC-PM-004: Geometry Authoring Space Contract Drift
 
 **Status:** Active
-**Series:** RFC-PM (Pathology & Mistake Prevention)
+**Series:** SPEC-PM (Pathology & Mistake Prevention)
 **Layer:** Meta-Architecture / Failure Law
 **Owner:** Core Architecture
 **Audience:** Renderer, Batcher, Pipeline Authors
@@ -170,7 +170,7 @@ This pathology applies to:
 - Any future GPU-driven geometry pipeline
 - Any batching system that applies spatial transforms to submitted geometry
 
-If a system accepts geometry from multiple producers and applies transforms, **this RFC applies**.
+If a system accepts geometry from multiple producers and applies transforms, **this SPEC applies**.
 
 ---
 
@@ -213,7 +213,7 @@ The invariant:
 
 > All PathMesh vertices and bounds are authored in unscrolled content-local space. Scroll is applied exactly once by `add_path` via affine transform translation.
 
-For the authoritative per-pipeline contract table (which pipelines exist, what space each expects, where transforms are applied), refer to the batcher documentation and the relevant HAL RFCs. This PM RFC defines the **failure class and prevention law**, not the current implementation details — those belong in design RFCs and code documentation.
+For the authoritative per-pipeline contract table (which pipelines exist, what space each expects, where transforms are applied), refer to the batcher documentation and the relevant HAL SPECs. This PM SPEC defines the **failure class and prevention law**, not the current implementation details — those belong in design SPECs and code documentation.
 
 ---
 
@@ -228,7 +228,7 @@ The response is **not debugging**.
 
 The response is:
 
-> "We violated RFC-PM-004. Which producer is authoring in the wrong space?"
+> "We violated SPEC-PM-004. Which producer is authoring in the wrong space?"
 
 Fix the contract. Not the symptom.
 

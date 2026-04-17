@@ -1,4 +1,4 @@
-// RFC-R-012-v2: Gradient Pipeline Shader
+// SPEC-R-012-v2: Gradient Pipeline Shader
 // Alpha model: PREMULTIPLIED - all outputs are (r*a, g*a, b*a, a)
 // Blend state: One / OneMinusSrcAlpha (premultiplied alpha blending)
 //
@@ -9,15 +9,15 @@
 // Color stops are pre-converted to linear premultiplied on CPU.
 // Interpolation happens in linear color space for correct results.
 
-// RFC-HAL-085 Section 6.1: Canonical Global Uniforms (shared across ALL pipelines)
+// SPEC-HAL-085 Section 6.1: Canonical Global Uniforms (shared across ALL pipelines)
 struct Globals {
     view_proj: mat4x4<f32>,     // Absolute Logical → NDC
     surface_size: vec2<f32>,    // physical pixels
-    time_seconds: f32,          // RFC-HAL-041
+    time_seconds: f32,          // SPEC-HAL-041
     flags: u32,                 // global debug toggles
 }
 
-// RFC-R-012-v2: Color stop (linear premultiplied, padded to 32 bytes)
+// SPEC-R-012-v2: Color stop (linear premultiplied, padded to 32 bytes)
 struct GradientStop {
     color: vec4<f32>,   // linear-space, premultiplied RGBA
     offset: f32,        // [0..1]
@@ -26,7 +26,7 @@ struct GradientStop {
     _pad2: f32,
 }
 
-// RFC-R-012-v2: Gradient parameters (per-batch uniform)
+// SPEC-R-012-v2: Gradient parameters (per-batch uniform)
 struct GradientParams {
     // Rect bounds (logical coordinates)
     rect_origin: vec2<f32>,
@@ -46,9 +46,9 @@ struct GradientParams {
     stops: array<GradientStop, 8>,
 }
 
-// RFC-HAL-085 INV-SHADER-BIND-0: group(0)=Globals binding(0) ONLY
+// SPEC-HAL-085 INV-SHADER-BIND-0: group(0)=Globals binding(0) ONLY
 @group(0) @binding(0) var<uniform> globals: Globals;
-// RFC-R-012-v2: group(1)=gradient parameters
+// SPEC-R-012-v2: group(1)=gradient parameters
 @group(1) @binding(0) var<uniform> gradient_params: GradientParams;
 
 // Vertex input: just position (all gradient computation in fragment shader)

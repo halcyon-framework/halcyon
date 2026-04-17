@@ -1,9 +1,9 @@
-// RFC-HAL-009: Event Routing Implementation
-// RFC-HAL-024 Stage 6: Uses absolute_paint_rect for all coordinate conversions
-// RFC-HAL-033: Input Fusion integration
+// SPEC-HAL-009: Event Routing Implementation
+// SPEC-HAL-024 Stage 6: Uses absolute_paint_rect for all coordinate conversions
+// SPEC-HAL-033: Input Fusion integration
 //
 // ============================================================================
-// RFC-HAL-079 Phase-2 COMPLETE — Interaction Substrate Frozen
+// SPEC-HAL-079 Phase-2 COMPLETE — Interaction Substrate Frozen
 // ============================================================================
 //
 // The core input pipeline (PointerId, four phases, soft/hard capture, lifecycle
@@ -27,7 +27,7 @@ use crate::core::widget_tree::WidgetTree;
 use crate::utils::id::TreeWidgetId;
 use std::cell::Cell;
 
-/// RFC-HAL-268: Double-tap Ctrl detection for proximity scroll
+/// SPEC-HAL-268: Double-tap Ctrl detection for proximity scroll
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum CtrlDoubleTapState {
     /// No recent Ctrl activity
@@ -39,7 +39,7 @@ enum CtrlDoubleTapState {
 }
 
 // ============================================================================
-// RFC-HAL-038 Stage 5: Directional Navigation
+// SPEC-HAL-038 Stage 5: Directional Navigation
 // ============================================================================
 
 /// Direction for arrow-key focus navigation.
@@ -52,23 +52,23 @@ enum Direction {
 }
 
 /// Event router - coordinates event dispatch through the widget tree
-/// RFC-HAL-033 Phase 2: Click tracking removed - handled by InputFusion
-/// RFC-HAL-128 Stage 3: Added GestureArbiter for commit arbitration
+/// SPEC-HAL-033 Phase 2: Click tracking removed - handled by InputFusion
+/// SPEC-HAL-128 Stage 3: Added GestureArbiter for commit arbitration
 ///
-/// RFC-HAL-151: EventRouter is now STATELESS with respect to interaction state.
+/// SPEC-HAL-151: EventRouter is now STATELESS with respect to interaction state.
 /// All interaction state (focus, capture, gestures, hover, scroll-capture) is
 /// owned by InteractionDomainState and passed explicitly to routing methods.
 ///
 /// INV-151-DOMAIN-ISOLATION: Interaction state MUST NOT leak between domains.
 /// INV-151-SINGLE-DOMAIN-PER-EVENT: Each event routes to exactly one domain.
 pub struct EventRouter {
-    /// RFC-HAL-128 Stage 3: Gesture arbiter for commit decisions (stateless)
+    /// SPEC-HAL-128 Stage 3: Gesture arbiter for commit decisions (stateless)
     gesture_arbiter: GestureArbiter,
-    /// RFC-HAL-101 Stage-4: Current frame time in ms for caret blinking
+    /// SPEC-HAL-101 Stage-4: Current frame time in ms for caret blinking
     frame_time_ms: u64,
-    /// RFC-HAL-056: Platform clipboard for copy/paste
+    /// SPEC-HAL-056: Platform clipboard for copy/paste
     clipboard: Option<crate::platform::clipboard::Clipboard>,
-    /// RFC-HAL-131E: Last projected hit for keyboard routing continuity
+    /// SPEC-HAL-131E: Last projected hit for keyboard routing continuity
     last_projected_hit: Option<crate::core::input_projection::ProjectedHitResult>,
     /// Current modifier state (updated from KeyDown/KeyUp events)
     current_modifiers: Modifiers,
@@ -88,7 +88,7 @@ pub struct EventRouter {
     /// INV-CURSOR-EPHEMERAL: Reset at start of each frame, last request wins.
     /// Checked by app after event dispatch to update window cursor.
     requested_cursor: Option<CursorIcon>,
-    /// RFC-HAL-079: Current input pipeline phase.
+    /// SPEC-HAL-079: Current input pipeline phase.
     ///
     /// Tracks which phase the router is currently in for phase guards.
     /// None when not processing an event.
@@ -97,9 +97,9 @@ pub struct EventRouter {
     /// INV-079-NO-DISPATCH-PREHITTEST: Widget dispatch forbidden during PreHitTest/HitTest.
     /// INV-079-NO-HITTEST-ROUTING: Hit-test forbidden during Routing/PostProcess.
     current_phase: Cell<Option<InputPipelinePhase>>,
-    /// RFC-HAL-268: Double-tap Ctrl state machine for proximity scroll
+    /// SPEC-HAL-268: Double-tap Ctrl state machine for proximity scroll
     ctrl_double_tap: CtrlDoubleTapState,
-    /// RFC-HAL-268: Sticky cursor-hidden state for proximity scroll.
+    /// SPEC-HAL-268: Sticky cursor-hidden state for proximity scroll.
     /// When true, cursor stays hidden across events that don't explicitly request a cursor.
     pub(crate) cursor_hidden_sticky: bool,
 }
@@ -117,17 +117,17 @@ impl EventRouter {
             continuous_frames_requested: false,
             // INV-CURSOR-EPHEMERAL: No cursor requested initially
             requested_cursor: None,
-            // RFC-HAL-079: No phase active initially
+            // SPEC-HAL-079: No phase active initially
             current_phase: Cell::new(None),
-            // RFC-HAL-268: No double-tap activity
+            // SPEC-HAL-268: No double-tap activity
             ctrl_double_tap: CtrlDoubleTapState::Idle,
-            // RFC-HAL-268: Cursor not hidden initially
+            // SPEC-HAL-268: Cursor not hidden initially
             cursor_hidden_sticky: false,
         }
     }
 
     // =========================================================================
-    // RFC-HAL-079 Phase-2: Pipeline Enforcement & Observable Routing
+    // SPEC-HAL-079 Phase-2: Pipeline Enforcement & Observable Routing
     // =========================================================================
 
     /// Enter a pipeline phase with observability.
@@ -141,7 +141,7 @@ impl EventRouter {
             let current = self.current_phase.get();
             debug_assert!(
                 current.is_none(),
-                "RFC-079 VIOLATION: Entering {:?} while already in {:?}",
+                "SPEC-079 VIOLATION: Entering {:?} while already in {:?}",
                 phase,
                 current
             );
@@ -166,7 +166,7 @@ impl EventRouter {
             let current = self.current_phase.get();
             debug_assert!(
                 current == Some(expected),
-                "RFC-079 VIOLATION: Exiting {:?} but current phase is {:?}",
+                "SPEC-079 VIOLATION: Exiting {:?} but current phase is {:?}",
                 expected,
                 current
             );
@@ -191,7 +191,7 @@ impl EventRouter {
             let current = self.current_phase.get();
             debug_assert!(
                 current == Some(expected),
-                "RFC-079 VIOLATION: Expected phase {:?} but current is {:?}",
+                "SPEC-079 VIOLATION: Expected phase {:?} but current is {:?}",
                 expected,
                 current
             );
@@ -209,7 +209,7 @@ impl EventRouter {
             let current = self.current_phase.get();
             debug_assert!(
                 current == Some(InputPipelinePhase::Routing),
-                "RFC-079 VIOLATION: Operation requires Routing phase but current is {:?}",
+                "SPEC-079 VIOLATION: Operation requires Routing phase but current is {:?}",
                 current
             );
         }
@@ -225,7 +225,7 @@ impl EventRouter {
             let current = self.current_phase.get();
             debug_assert!(
                 current == Some(InputPipelinePhase::HitTest),
-                "RFC-079 VIOLATION: Hit-test requires HitTest phase but current is {:?}",
+                "SPEC-079 VIOLATION: Hit-test requires HitTest phase but current is {:?}",
                 current
             );
         }
@@ -271,7 +271,7 @@ impl EventRouter {
         }
     }
 
-    /// RFC-HAL-101 Stage-4: Set the current frame time before routing events.
+    /// SPEC-HAL-101 Stage-4: Set the current frame time before routing events.
     pub fn set_frame_time_ms(&mut self, frame_time_ms: u64) {
         self.frame_time_ms = frame_time_ms;
     }
@@ -321,12 +321,12 @@ impl EventRouter {
         self.requested_cursor = None;
     }
 
-    /// RFC-HAL-268: Whether Ctrl was double-tapped and is held (proximity scroll trigger)
+    /// SPEC-HAL-268: Whether Ctrl was double-tapped and is held (proximity scroll trigger)
     fn is_ctrl_double_tap_active(&self) -> bool {
         matches!(self.ctrl_double_tap, CtrlDoubleTapState::Active)
     }
 
-    /// RFC-HAL-056: Get clipboard pointer for EventContext
+    /// SPEC-HAL-056: Get clipboard pointer for EventContext
     fn clipboard_ptr(&mut self) -> *mut crate::platform::clipboard::Clipboard {
         self.clipboard
             .as_mut()
@@ -349,8 +349,8 @@ impl EventRouter {
 
     /// Route a pointer event through the widget tree (DEPRECATED)
     ///
-    /// RFC-HAL-009 Section 6.1: Pointer Event Routing
-    /// RFC-HAL-024 Stage 6: Uses absolute_paint_rect for local_pos conversion
+    /// SPEC-HAL-009 Section 6.1: Pointer Event Routing
+    /// SPEC-HAL-024 Stage 6: Uses absolute_paint_rect for local_pos conversion
     ///
     /// Pointer capture semantics:
     /// - On PointerDown: hit-test to find target, set capture to that widget
@@ -358,10 +358,10 @@ impl EventRouter {
     /// - On PointerUp: auto-release capture after delivery
     /// - Scroll/Wheel: never capture, always hit-test
     ///
-    /// RFC-HAL-128 Stage 3.H: Single resolution point - gesture commit resolution happens
+    /// SPEC-HAL-128 Stage 3.H: Single resolution point - gesture commit resolution happens
     /// exactly once at the end of this function, after all dispatch phases complete.
     ///
-    /// RFC-HAL-151: Accepts domain state explicitly for interaction isolation.
+    /// SPEC-HAL-151: Accepts domain state explicitly for interaction isolation.
     #[deprecated(
         since = "0.1.3",
         note = "Use route_input_event with FusedInputEvent instead"
@@ -372,7 +372,7 @@ impl EventRouter {
         event: PointerEvent,
         domain_state: &mut InteractionDomainState,
     ) {
-        // RFC-HAL-128 Stage 3.H: Track if this is an Up event for session teardown
+        // SPEC-HAL-128 Stage 3.H: Track if this is an Up event for session teardown
         let is_up = matches!(event.kind, PointerEventKind::Up);
 
         match event.kind {
@@ -384,18 +384,18 @@ impl EventRouter {
             }
 
             // Down event: hit-test to find target, capture will be set by widget
-            // RFC-HAL-038 Stage 8: If capture is active, route Down to captured widget
-            // RFC-HAL-128: Use PointerCaptureManager for capture state
-            // RFC-HAL-128 Stage 2.1: Begin gesture session before widget handles Down
-            // RFC-HAL-128 Stage 7: Pass pointer_type for semantic binding
+            // SPEC-HAL-038 Stage 8: If capture is active, route Down to captured widget
+            // SPEC-HAL-128: Use PointerCaptureManager for capture state
+            // SPEC-HAL-128 Stage 2.1: Begin gesture session before widget handles Down
+            // SPEC-HAL-128 Stage 7: Pass pointer_type for semantic binding
             // Stage 45B: DragStart routes to captured widget for resize activation
             PointerEventKind::Down
             | PointerEventKind::DoubleClick
             | PointerEventKind::TripleClick
             | PointerEventKind::DragStart => {
-                // RFC-HAL-128 Stage 2.1: Begin session ONLY on physical PointerDown
+                // SPEC-HAL-128 Stage 2.1: Begin session ONLY on physical PointerDown
                 // DoubleClick/TripleClick/DragStart are semantic derivatives, not lifecycle boundaries
-                // RFC-HAL-128 Stage 7 INV-S7-P1: pointer_type is explicit and required
+                // SPEC-HAL-128 Stage 7 INV-S7-P1: pointer_type is explicit and required
                 if matches!(event.kind, PointerEventKind::Down) {
                     domain_state
                         .gesture_registry
@@ -406,7 +406,7 @@ impl EventRouter {
                     .pointer_capture_manager
                     .current_capture(PointerId::MOUSE)
                 {
-                    // RFC-HAL-038 Stage 8: During capture, route Down to captured widget
+                    // SPEC-HAL-038 Stage 8: During capture, route Down to captured widget
                     // This prevents other widgets from stealing capture or receiving input
                     tracing::info!(
                         "PointerDown during capture: routing to captured widget TreeWidgetId({:?})",
@@ -414,7 +414,7 @@ impl EventRouter {
                     );
 
                     // Compute local_pos relative to captured widget
-                    // RFC-HAL-141: Use getter for private geometry field
+                    // SPEC-HAL-141: Use getter for private geometry field
                     let mut local_event = event.clone();
                     if let Some(node_id) = tree.find_node_by_widget_id(captured_id) {
                         let scroll_offset = tree.cumulative_scroll_offset(node_id);
@@ -444,22 +444,22 @@ impl EventRouter {
                             target_id.0
                         );
 
-                        // RFC-HAL-087 Stage 2: Verify hit-test returned a resolvable ID
+                        // SPEC-HAL-087 Stage 2: Verify hit-test returned a resolvable ID
                         #[cfg(debug_assertions)]
                         debug_assert!(
                             tree.verify_tree_widget_id(target_id),
-                            "RFC-HAL-087: hit_test returned invalid TreeWidgetId({})",
+                            "SPEC-HAL-087: hit_test returned invalid TreeWidgetId({})",
                             target_id.0
                         );
 
-                        // RFC-HAL-038 Stage 7: PointerDown implicitly sets hover to clicked widget
-                        // RFC-HAL-021 Stage 4: No animation for click-driven hover (click != hover)
+                        // SPEC-HAL-038 Stage 7: PointerDown implicitly sets hover to clicked widget
+                        // SPEC-HAL-021 Stage 4: No animation for click-driven hover (click != hover)
                         self.update_hover(tree, Some(target_id), None, domain_state);
 
                         // Build event path and dispatch through phases
                         let event_path = self.build_event_path(tree, target_id);
 
-                        // RFC-HAL-128 Stage 8: Register candidates from widget declarations
+                        // SPEC-HAL-128 Stage 8: Register candidates from widget declarations
                         // INV-GS2: Widgets declare, system decides
                         // INV-GS3: Registration is the only widget action
                         if matches!(event.kind, PointerEventKind::Down) {
@@ -484,19 +484,19 @@ impl EventRouter {
             }
 
             // Move/Up events: if captured, route ONLY to captured widget
-            // RFC-HAL-128: Use PointerCaptureManager for capture state
-            // RFC-HAL-128 Stage 5 INV-PC-UP: PointerUp is delivered BEFORE teardown
-            // RFC-HAL-128 Stage 5 INV-PC6: Guaranteed delivery to captured widget
+            // SPEC-HAL-128: Use PointerCaptureManager for capture state
+            // SPEC-HAL-128 Stage 5 INV-PC-UP: PointerUp is delivered BEFORE teardown
+            // SPEC-HAL-128 Stage 5 INV-PC6: Guaranteed delivery to captured widget
             PointerEventKind::Move | PointerEventKind::Up => {
                 if let Some(captured_id) = domain_state
                     .pointer_capture_manager
                     .current_capture(PointerId::MOUSE)
                 {
-                    // RFC-HAL-128 Stage 5 INV-PC6: Verify captured widget still exists
+                    // SPEC-HAL-128 Stage 5 INV-PC6: Verify captured widget still exists
                     // If destroyed, cancel session and skip delivery
                     if tree.find_node_by_widget_id(captured_id).is_none() {
                         tracing::warn!(
-                            "RFC-HAL-128 Stage 5: Captured widget {:?} destroyed, cancelling session",
+                            "SPEC-HAL-128 Stage 5: Captured widget {:?} destroyed, cancelling session",
                             captured_id.0
                         );
                         self.cancel_pointer_session(
@@ -514,8 +514,8 @@ impl EventRouter {
                         );
 
                         // Compute local_pos relative to captured widget
-                        // RFC-HAL-086 Stage 7: Account for scroll offset when computing local_pos
-                        // RFC-HAL-141: Use getter for private geometry field
+                        // SPEC-HAL-086 Stage 7: Account for scroll offset when computing local_pos
+                        // SPEC-HAL-141: Use getter for private geometry field
                         let mut local_event = event.clone();
                         if let Some(node_id) = tree.find_node_by_widget_id(captured_id) {
                             // Get cumulative scroll offset from all ancestor scroll containers
@@ -547,15 +547,15 @@ impl EventRouter {
                     }
                 } else {
                     // No capture: hit-test for Move (hover tracking), drop Up events
-                    // RFC-HAL-021 Stage 4: This deprecated path passes None for animation.
+                    // SPEC-HAL-021 Stage 4: This deprecated path passes None for animation.
                     // Proper animation injection happens in route_input_event for PointerMove.
                     if matches!(event.kind, PointerEventKind::Move) {
                         let (global_x, global_y) = event.global_pos;
                         if let Some(hit_result) = tree.hit_test(global_x, global_y) {
                             let target_id = hit_result.widget_id;
 
-                            // RFC-HAL-038 Stage 7: Update hover state with lifecycle calls
-                            // RFC-HAL-021 Stage 4: No animation in deprecated path
+                            // SPEC-HAL-038 Stage 7: Update hover state with lifecycle calls
+                            // SPEC-HAL-021 Stage 4: No animation in deprecated path
                             self.update_hover(tree, Some(target_id), None, domain_state);
 
                             // Dispatch hover event
@@ -569,8 +569,8 @@ impl EventRouter {
                                 domain_state,
                             );
                         } else {
-                            // RFC-HAL-038 Stage 7: Pointer moved outside all widgets, clear hover
-                            // RFC-HAL-021 Stage 4: No animation in deprecated path
+                            // SPEC-HAL-038 Stage 7: Pointer moved outside all widgets, clear hover
+                            // SPEC-HAL-021 Stage 4: No animation in deprecated path
                             self.update_hover(tree, None, None, domain_state);
                         }
                     }
@@ -579,13 +579,13 @@ impl EventRouter {
             }
         }
 
-        // RFC-HAL-128 Stage 3.H: Single resolution point - resolve all pending gesture commits
+        // SPEC-HAL-128 Stage 3.H: Single resolution point - resolve all pending gesture commits
         // after full dispatch (all phases, all widgets). This is the ONLY place resolution occurs.
-        // RFC-HAL-128 Stage 8: Pass tree for commit/cancel callbacks
+        // SPEC-HAL-128 Stage 8: Pass tree for commit/cancel callbacks
         self.resolve_gesture_commits_for_pointer(tree, PointerId::MOUSE, domain_state);
 
-        // RFC-HAL-128 Stage 3.H: Session teardown on PointerUp - AFTER resolution
-        // RFC-HAL-128 Stage 5 INV-LIFE-ORDER: Teardown order is:
+        // SPEC-HAL-128 Stage 3.H: Session teardown on PointerUp - AFTER resolution
+        // SPEC-HAL-128 Stage 5 INV-LIFE-ORDER: Teardown order is:
         //   1. Deliver PointerUp (if captured) - done above in dispatch
         //   2. Resolve commit (if applicable) - done above in resolve_gesture_commits
         //   3. Release capture - done below
@@ -596,7 +596,7 @@ impl EventRouter {
         // INV-GA-TEARDOWN: pending_commits cleared with session (no stale state survives)
         if is_up {
             tracing::info!(
-                "RFC-HAL-128: Session teardown after PointerUp (INV-LIFE-ORDER steps 3-4)"
+                "SPEC-HAL-128: Session teardown after PointerUp (INV-LIFE-ORDER steps 3-4)"
             );
             domain_state
                 .pointer_capture_manager
@@ -619,11 +619,11 @@ impl EventRouter {
         if let Some(hit_result) = tree.hit_test(global_x, global_y) {
             let target_id = hit_result.widget_id;
 
-            // RFC-HAL-087 Stage 2: Verify hit-test returned a resolvable ID
+            // SPEC-HAL-087 Stage 2: Verify hit-test returned a resolvable ID
             #[cfg(debug_assertions)]
             debug_assert!(
                 tree.verify_tree_widget_id(target_id),
-                "RFC-HAL-087: scroll hit_test returned invalid TreeWidgetId({})",
+                "SPEC-HAL-087: scroll hit_test returned invalid TreeWidgetId({})",
                 target_id.0
             );
 
@@ -634,7 +634,7 @@ impl EventRouter {
     }
 
     /// Route a key event to the focused widget
-    /// RFC-HAL-009 Section 6.2: Keyboard Event Routing
+    /// SPEC-HAL-009 Section 6.2: Keyboard Event Routing
     #[deprecated(
         since = "0.1.3",
         note = "Use route_input_event with FusedInputEvent instead"
@@ -678,7 +678,7 @@ impl EventRouter {
     }
 
     /// Dispatch pointer event through capture/target/bubble phases
-    /// RFC-HAL-024 Stage 6: Uses absolute_paint_rect for local_pos computation
+    /// SPEC-HAL-024 Stage 6: Uses absolute_paint_rect for local_pos computation
     ///
     /// INV-INPUT-PROJ-1: Input projection uses the same scroll offset as paint.
     /// INV-INPUT-PROJ-2: Widgets inside scroll containers receive correct local coords.
@@ -708,9 +708,9 @@ impl EventRouter {
                     };
 
                     if wants_scroll {
-                        // RFC-HAL-024 Stage 6: Use absolute_paint_rect for local_pos
+                        // SPEC-HAL-024 Stage 6: Use absolute_paint_rect for local_pos
                         // INV-INPUT-PROJ-1: Apply cumulative scroll offset for correct coords
-                        // RFC-HAL-141: Use getter for private geometry field
+                        // SPEC-HAL-141: Use getter for private geometry field
                         let mut local_event = event.clone();
                         if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
                             let scroll_offset = tree.cumulative_scroll_offset(node_id);
@@ -752,7 +752,7 @@ impl EventRouter {
             let widget_id = event_path[i];
             // Stage 42I: Capture phase uses visual-local coords (NO scroll offset).
             // Scroll offset is only for target/bubble into scrolled content.
-            // RFC-HAL-141: Use getter for private geometry field
+            // SPEC-HAL-141: Use getter for private geometry field
             let mut local_event = event.clone();
             if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
                 if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
@@ -777,9 +777,9 @@ impl EventRouter {
 
         // ===== TARGET PHASE =====
         let target_id = event_path[target_idx];
-        // RFC-HAL-024 Stage 6: Use absolute_paint_rect for local_pos
+        // SPEC-HAL-024 Stage 6: Use absolute_paint_rect for local_pos
         // INV-INPUT-PROJ-1: Apply cumulative scroll offset for correct coords
-        // RFC-HAL-141: Use getter for private geometry field
+        // SPEC-HAL-141: Use getter for private geometry field
         let mut local_event = event.clone();
         if let Some(node_id) = tree.find_node_by_widget_id(target_id) {
             if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
@@ -806,9 +806,9 @@ impl EventRouter {
         if target_idx > 0 {
             for i in (0..target_idx).rev() {
                 let widget_id = event_path[i];
-                // RFC-HAL-024 Stage 6: Use absolute_paint_rect for local_pos
+                // SPEC-HAL-024 Stage 6: Use absolute_paint_rect for local_pos
                 // INV-INPUT-PROJ-1: Apply cumulative scroll offset for correct coords
-                // RFC-HAL-141: Use getter for private geometry field
+                // SPEC-HAL-141: Use getter for private geometry field
                 let mut local_event = event.clone();
                 if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
                     if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
@@ -834,7 +834,7 @@ impl EventRouter {
     }
 
     // =========================================================================
-    // RFC-HAL-157: Capture-First Routing Authority
+    // SPEC-HAL-157: Capture-First Routing Authority
     //
     // INV-157-1: Capture phase executes before projected routing on PointerDown.
     // INV-157-2: If capture consumes, projected routing MUST NOT run.
@@ -849,7 +849,7 @@ impl EventRouter {
     /// Run capture phase only (root → parent of target).
     /// Returns true if any widget consumed the event.
     ///
-    /// RFC-HAL-157: Called BEFORE projected routing so that ancestors can
+    /// SPEC-HAL-157: Called BEFORE projected routing so that ancestors can
     /// claim interaction authority before virtualized item routing occurs.
     fn dispatch_capture_phase_only<'te>(
         &mut self,
@@ -867,7 +867,7 @@ impl EventRouter {
 
         // Capture phase: root → parent of target
         // INV-42I-CAPTURE-COORDS-1: NO scroll offset for capture phase
-        // RFC-HAL-141: Use getter for private geometry field
+        // SPEC-HAL-141: Use getter for private geometry field
         for i in 0..target_idx {
             let widget_id = event_path[i];
             let mut local_event = event.clone();
@@ -898,7 +898,7 @@ impl EventRouter {
     /// Run target and bubble phases only (skipping capture).
     /// Used after capture phase has already run separately.
     ///
-    /// RFC-HAL-157 (INV-157-3): Called AFTER projected routing when capture
+    /// SPEC-HAL-157 (INV-157-3): Called AFTER projected routing when capture
     /// did not consume. Capture phase already ran before projected routing.
     fn dispatch_target_and_bubble<'te>(
         &mut self,
@@ -924,7 +924,7 @@ impl EventRouter {
                     };
 
                     if wants_scroll {
-                        // RFC-HAL-141: Use getter for private geometry field
+                        // SPEC-HAL-141: Use getter for private geometry field
                         let mut local_event = event.clone();
                         if let Some(abs_rect) = tree.get_absolute_paint_rect(node_id) {
                             let scroll_offset = tree.cumulative_scroll_offset(node_id);
@@ -951,7 +951,7 @@ impl EventRouter {
         let target_idx = event_path.len() - 1;
 
         // ===== TARGET PHASE =====
-        // RFC-HAL-141: Use getter for private geometry field
+        // SPEC-HAL-141: Use getter for private geometry field
         let target_id = event_path[target_idx];
         let mut local_event = event.clone();
         if let Some(node_id) = tree.find_node_by_widget_id(target_id) {
@@ -975,7 +975,7 @@ impl EventRouter {
         }
 
         // ===== BUBBLE PHASE =====
-        // RFC-HAL-141: Use getter for private geometry field
+        // SPEC-HAL-141: Use getter for private geometry field
         if target_idx > 0 {
             for i in (0..target_idx).rev() {
                 let widget_id = event_path[i];
@@ -1018,15 +1018,15 @@ impl EventRouter {
     ) -> bool {
         use crate::core::widget::EventContext;
 
-        // RFC-HAL-079 Phase-2: Assert we're in Routing phase for widget dispatch
+        // SPEC-HAL-079 Phase-2: Assert we're in Routing phase for widget dispatch
         self.assert_routing_phase();
 
-        // RFC-HAL-026: Get tree pointer before mutable borrow of node
+        // SPEC-HAL-026: Get tree pointer before mutable borrow of node
         let tree_ptr = tree as *mut WidgetTree;
-        // RFC-HAL-056: Get clipboard pointer
+        // SPEC-HAL-056: Get clipboard pointer
         let clipboard_ptr = self.clipboard_ptr();
 
-        // RFC-HAL-038 / INV-INTERACTION-STATE-5: Check if widget has scroll authority.
+        // SPEC-HAL-038 / INV-INTERACTION-STATE-5: Check if widget has scroll authority.
         // has_capture is true if:
         // 1. Widget has pointer capture, OR
         // 2. Widget is scroll_capture_owner AND this is a scroll event
@@ -1046,7 +1046,7 @@ impl EventRouter {
                         phase
                     );
                 }
-                // RFC-HAL-154: Centralized event guard (debug-only).
+                // SPEC-HAL-154: Centralized event guard (debug-only).
                 crate::core::deferred_wiring::assert_sealed_for_phase(
                     node.widget.as_ref(),
                     "event",
@@ -1061,15 +1061,15 @@ impl EventRouter {
                     // SAFETY: text_engine_ptr is valid for the duration of route_input_event,
                     // and EventContext does not outlive this scope.
                     text_engine_ptr.map(|p| unsafe { &mut *p }),
-                    None, // RFC-HAL-021 Stage 2.5: Animation capability optional
+                    None, // SPEC-HAL-021 Stage 2.5: Animation capability optional
                     has_capture,
                     self.is_ctrl_double_tap_active(),
                 );
                 let handled = node.widget.handle_event(&mut cx, event, phase);
 
                 // Process capture/focus requests from widget
-                // RFC-HAL-128: Use new PointerCaptureManager alongside legacy PointerCapture
-                // RFC-HAL-079: Support CaptureMode (Soft vs Hard)
+                // SPEC-HAL-128: Use new PointerCaptureManager alongside legacy PointerCapture
+                // SPEC-HAL-079: Support CaptureMode (Soft vs Hard)
                 if let Some(button) = cx.is_capture_requested() {
                     // INV-079-NO-CAPTURE-OUTSIDE-ROUTING: Capture request MUST be in Routing phase
                     #[cfg(debug_assertions)]
@@ -1085,7 +1085,7 @@ impl EventRouter {
                         .request_capture_with_mode(PointerId::MOUSE, widget_id, mode)
                     {
                         tracing::warn!(
-                            "RFC-HAL-128: Capture request denied for {:?}: {:?}",
+                            "SPEC-HAL-128: Capture request denied for {:?}: {:?}",
                             widget_id.0,
                             e
                         );
@@ -1136,7 +1136,7 @@ impl EventRouter {
                             node.widget.on_capture_enter(&mut cx2);
                         }
                         tracing::debug!(
-                            "RFC-HAL-176: Capture entered via request_keyboard_capture for widget {:?}",
+                            "SPEC-HAL-176: Capture entered via request_keyboard_capture for widget {:?}",
                             widget_id
                         );
                     }
@@ -1166,7 +1166,7 @@ impl EventRouter {
                     }
                 }
 
-                // RFC-HAL-128 Stage 3 Fix: Queue commit requests for later resolution
+                // SPEC-HAL-128 Stage 3 Fix: Queue commit requests for later resolution
                 // Commit requests are collected during dispatch and resolved once per pointer
                 // after all widgets have processed the event (priority-based arbitration).
                 if cx.take_pending_gesture_commit() {
@@ -1180,7 +1180,7 @@ impl EventRouter {
                             .push_commit_request(PointerId::MOUSE, candidate_id);
                     } else {
                         tracing::warn!(
-                            "RFC-HAL-128 Stage 3: Commit requested by widget {:?} but no candidate found",
+                            "SPEC-HAL-128 Stage 3: Commit requested by widget {:?} but no candidate found",
                             widget_id.0
                         );
                     }
@@ -1223,9 +1223,9 @@ impl EventRouter {
         );
     }
 
-    /// RFC-HAL-128 Stage 3 Fix: Resolve all pending gesture commit requests for a pointer.
-    /// RFC-HAL-128 Stage 7: Now uses PointerType for deterministic arbitration.
-    /// RFC-HAL-128 Stage 8: Calls on_gesture_commit/on_gesture_cancel callbacks.
+    /// SPEC-HAL-128 Stage 3 Fix: Resolve all pending gesture commit requests for a pointer.
+    /// SPEC-HAL-128 Stage 7: Now uses PointerType for deterministic arbitration.
+    /// SPEC-HAL-128 Stage 8: Calls on_gesture_commit/on_gesture_cancel callbacks.
     ///
     /// Called once per pointer after event dispatch to enforce priority-based arbitration.
     /// INV-S7-P4: Primary gesture for pointer type wins, then secondary by stable order.
@@ -1253,7 +1253,7 @@ impl EventRouter {
             return;
         }
 
-        // RFC-HAL-128 Stage 7: Get pointer type for priority resolution
+        // SPEC-HAL-128 Stage 7: Get pointer type for priority resolution
         let pointer_type = match domain_state
             .gesture_registry
             .session_pointer_type(pointer_id)
@@ -1297,14 +1297,14 @@ impl EventRouter {
                 .filter_map(|id| domain_state.gesture_registry.get_candidate(pointer_id, *id))
                 .collect();
 
-            // RFC-HAL-128 Stage 7: Pass pointer_type for deterministic arbitration
+            // SPEC-HAL-128 Stage 7: Pass pointer_type for deterministic arbitration
             let winner = self
                 .gesture_arbiter
                 .resolve_priority(&pending_candidates, pointer_type);
 
             let winner_info = winner.map(|c| (c.candidate_id, c.widget_id, c.kind));
 
-            // RFC-HAL-128 Stage 8: Collect losers for on_gesture_cancel callbacks
+            // SPEC-HAL-128 Stage 8: Collect losers for on_gesture_cancel callbacks
             let losers: Vec<_> = pending_candidates
                 .iter()
                 .filter(|c| winner.map(|w| w.candidate_id) != Some(c.candidate_id))
@@ -1339,7 +1339,7 @@ impl EventRouter {
                     .request_capture(pointer_id, winner_widget)
                 {
                     tracing::error!(
-                        "RFC-HAL-128 Stage 3: Failed to capture pointer after commit: {:?}",
+                        "SPEC-HAL-128 Stage 3: Failed to capture pointer after commit: {:?}",
                         e
                     );
                 } else {
@@ -1348,12 +1348,12 @@ impl EventRouter {
                         .pointer_capture
                         .capture(winner_widget, PointerButton::Primary);
                     tracing::debug!(
-                        "RFC-HAL-128 Stage 3: Pointer captured for widget {:?} after gesture commit (priority-based)",
+                        "SPEC-HAL-128 Stage 3: Pointer captured for widget {:?} after gesture commit (priority-based)",
                         winner_widget.0
                     );
                 }
 
-                // RFC-HAL-128 Stage 8 INV-GS9: Call on_gesture_cancel for losers
+                // SPEC-HAL-128 Stage 8 INV-GS9: Call on_gesture_cancel for losers
                 let tree_ptr = tree as *mut WidgetTree;
                 let clipboard_ptr = self.clipboard_ptr();
                 for (loser_widget, loser_kind) in &losers_info {
@@ -1365,13 +1365,13 @@ impl EventRouter {
                                 self.frame_time_ms,
                                 clipboard_ptr,
                                 None, // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
-                                None, // RFC-HAL-021 Stage 2.5: Animation not needed for gesture cancel
+                                None, // SPEC-HAL-021 Stage 2.5: Animation not needed for gesture cancel
                                 false, // Capture not relevant for lifecycle callbacks
-                                false, // RFC-HAL-268: Not relevant for lifecycle callbacks
+                                false, // SPEC-HAL-268: Not relevant for lifecycle callbacks
                             );
                             node.widget.on_gesture_cancel(&mut cx, *loser_kind);
                             tracing::debug!(
-                                "RFC-HAL-128 Stage 8: on_gesture_cancel called for loser {:?} (kind {:?})",
+                                "SPEC-HAL-128 Stage 8: on_gesture_cancel called for loser {:?} (kind {:?})",
                                 loser_widget.0,
                                 loser_kind
                             );
@@ -1379,7 +1379,7 @@ impl EventRouter {
                     }
                 }
 
-                // RFC-HAL-128 Stage 8 INV-GS8: Call on_gesture_commit for winner
+                // SPEC-HAL-128 Stage 8 INV-GS8: Call on_gesture_commit for winner
                 if let Some(node_id) = tree.find_node_by_widget_id(winner_widget) {
                     if let Some(node) = tree.node_mut(node_id) {
                         let mut cx = crate::core::widget::EventContext::new(
@@ -1388,13 +1388,13 @@ impl EventRouter {
                             self.frame_time_ms,
                             clipboard_ptr,
                             None, // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
-                            None, // RFC-HAL-021 Stage 2.5: Animation not needed for gesture commit
+                            None, // SPEC-HAL-021 Stage 2.5: Animation not needed for gesture commit
                             false, // Capture not relevant for lifecycle callbacks
-                            false, // RFC-HAL-268: Not relevant for lifecycle callbacks
+                            false, // SPEC-HAL-268: Not relevant for lifecycle callbacks
                         );
                         node.widget.on_gesture_commit(&mut cx, winner_kind);
                         tracing::debug!(
-                            "RFC-HAL-128 Stage 8: on_gesture_commit called for winner {:?} (kind {:?})",
+                            "SPEC-HAL-128 Stage 8: on_gesture_commit called for winner {:?} (kind {:?})",
                             winner_widget.0,
                             winner_kind
                         );
@@ -1402,7 +1402,7 @@ impl EventRouter {
                 }
 
                 tracing::debug!(
-                    "RFC-HAL-128 Stage 3: Gesture commit resolved - winner {:?} (kind {:?}), {} candidates considered",
+                    "SPEC-HAL-128 Stage 3: Gesture commit resolved - winner {:?} (kind {:?}), {} candidates considered",
                     winner_id,
                     winner_kind,
                     candidate_count
@@ -1410,14 +1410,14 @@ impl EventRouter {
             }
             Err(e) => {
                 tracing::debug!(
-                    "RFC-HAL-128 Stage 3: Gesture commit resolution failed: {:?}",
+                    "SPEC-HAL-128 Stage 3: Gesture commit resolution failed: {:?}",
                     e
                 );
             }
         }
     }
 
-    /// RFC-HAL-128 Stage 8: Register gesture candidates based on widget declarations.
+    /// SPEC-HAL-128 Stage 8: Register gesture candidates based on widget declarations.
     ///
     /// Called on PointerDown after session is created. For each widget in the event path:
     /// 1. Query widget's gesture_surface() (INV-GS1: static declaration)
@@ -1453,8 +1453,8 @@ impl EventRouter {
         }
     }
 
-    /// RFC-HAL-128 Stage 4: Cancel all pointer session state for a pointer.
-    /// RFC-HAL-128 Stage 8: Calls on_gesture_cancel for all candidates.
+    /// SPEC-HAL-128 Stage 4: Cancel all pointer session state for a pointer.
+    /// SPEC-HAL-128 Stage 8: Calls on_gesture_cancel for all candidates.
     ///
     /// INV-079-FORCE-TEARDOWN: This is a FORCE teardown function.
     /// Allowed in ANY phase (PreHitTest, HitTest, Routing, PostProcess, or None).
@@ -1484,7 +1484,7 @@ impl EventRouter {
         domain_state: &mut InteractionDomainState,
     ) {
         tracing::info!(
-            "RFC-HAL-128 Stage 4: Cancelling pointer session {:?} for reason {:?}",
+            "SPEC-HAL-128 Stage 4: Cancelling pointer session {:?} for reason {:?}",
             pointer_id.0,
             reason
         );
@@ -1495,7 +1495,7 @@ impl EventRouter {
             .gesture_registry
             .take_commit_requests(pointer_id);
 
-        // RFC-HAL-128 Stage 8: Collect candidates for cancel callbacks before clearing
+        // SPEC-HAL-128 Stage 8: Collect candidates for cancel callbacks before clearing
         let candidates_to_cancel: Vec<(TreeWidgetId, crate::core::event::GestureKind)> =
             domain_state
                 .gesture_registry
@@ -1504,7 +1504,7 @@ impl EventRouter {
                 .map(|c| (c.widget_id, c.kind))
                 .collect();
 
-        // RFC-HAL-128 Stage 8 INV-GS9: Call on_gesture_cancel for all candidates
+        // SPEC-HAL-128 Stage 8 INV-GS9: Call on_gesture_cancel for all candidates
         let tree_ptr = tree as *mut WidgetTree;
         let clipboard_ptr = self.clipboard_ptr();
         for (widget_id, kind) in &candidates_to_cancel {
@@ -1516,13 +1516,13 @@ impl EventRouter {
                         self.frame_time_ms,
                         clipboard_ptr,
                         None, // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
-                        None, // RFC-HAL-021 Stage 2.5: Animation not needed for gesture cancel
+                        None, // SPEC-HAL-021 Stage 2.5: Animation not needed for gesture cancel
                         false, // Capture not relevant for lifecycle callbacks
-                        false, // RFC-HAL-268: Not relevant for lifecycle callbacks
+                        false, // SPEC-HAL-268: Not relevant for lifecycle callbacks
                     );
                     node.widget.on_gesture_cancel(&mut cx, *kind);
                     tracing::debug!(
-                        "RFC-HAL-128 Stage 8: on_gesture_cancel called for {:?} (kind {:?}, reason {:?})",
+                        "SPEC-HAL-128 Stage 8: on_gesture_cancel called for {:?} (kind {:?}, reason {:?})",
                         widget_id.0,
                         kind,
                         reason
@@ -1541,14 +1541,14 @@ impl EventRouter {
         domain_state.pointer_capture.release();
 
         tracing::debug!(
-            "RFC-HAL-128 Stage 4: Session cancelled - committed={}, captured={}, has_session={}",
+            "SPEC-HAL-128 Stage 4: Session cancelled - committed={}, captured={}, has_session={}",
             domain_state.gesture_registry.is_committed(pointer_id),
             domain_state.pointer_capture_manager.is_captured(pointer_id),
             domain_state.gesture_registry.has_session(pointer_id)
         );
     }
 
-    /// RFC-HAL-128 Stage 4: Cancel session without tree access (no callbacks).
+    /// SPEC-HAL-128 Stage 4: Cancel session without tree access (no callbacks).
     ///
     /// INV-079-FORCE-TEARDOWN: This is a FORCE teardown function.
     /// Allowed in ANY phase. Used when tree is unavailable.
@@ -1562,7 +1562,7 @@ impl EventRouter {
         domain_state: &mut InteractionDomainState,
     ) {
         tracing::info!(
-            "RFC-HAL-128 Stage 4: Cancelling pointer session {:?} for reason {:?} (no callbacks)",
+            "SPEC-HAL-128 Stage 4: Cancelling pointer session {:?} for reason {:?} (no callbacks)",
             pointer_id.0,
             reason
         );
@@ -1577,9 +1577,9 @@ impl EventRouter {
         domain_state.pointer_capture.release();
     }
 
-    /// RFC-HAL-128 Stage 4 INV-PC7: Cancel all pointer sessions (overlay supremacy).
-    /// RFC-HAL-128 Stage 6: Now iterates ALL active pointers, not just MOUSE.
-    /// RFC-HAL-128 Stage 8: Calls on_gesture_cancel callbacks for all candidates.
+    /// SPEC-HAL-128 Stage 4 INV-PC7: Cancel all pointer sessions (overlay supremacy).
+    /// SPEC-HAL-128 Stage 6: Now iterates ALL active pointers, not just MOUSE.
+    /// SPEC-HAL-128 Stage 8: Calls on_gesture_cancel callbacks for all candidates.
     ///
     /// INV-079-FORCE-TEARDOWN: This is a FORCE teardown function.
     /// Allowed in ANY phase. Used for overlay takeover or ESC.
@@ -1594,11 +1594,11 @@ impl EventRouter {
         domain_state: &mut InteractionDomainState,
     ) {
         tracing::info!(
-            "RFC-HAL-128 Stage 6/8: Cancelling ALL pointer sessions for reason {:?} (with callbacks)",
+            "SPEC-HAL-128 Stage 6/8: Cancelling ALL pointer sessions for reason {:?} (with callbacks)",
             reason
         );
 
-        // RFC-HAL-128 Stage 6: Collect all active pointers from both subsystems
+        // SPEC-HAL-128 Stage 6: Collect all active pointers from both subsystems
         let mut all_pointers = std::collections::HashSet::new();
         all_pointers.extend(domain_state.gesture_registry.active_pointers());
         all_pointers.extend(domain_state.pointer_capture_manager.active_pointers());
@@ -1609,7 +1609,7 @@ impl EventRouter {
         }
     }
 
-    /// RFC-HAL-128 Stage 4 INV-PC7: Cancel all sessions without tree (no callbacks).
+    /// SPEC-HAL-128 Stage 4 INV-PC7: Cancel all sessions without tree (no callbacks).
     ///
     /// INV-079-FORCE-TEARDOWN: This is a FORCE teardown function.
     /// Allowed in ANY phase. Used when tree is unavailable.
@@ -1622,7 +1622,7 @@ impl EventRouter {
         domain_state: &mut InteractionDomainState,
     ) {
         tracing::info!(
-            "RFC-HAL-128 Stage 6: Cancelling ALL pointer sessions for reason {:?} (no callbacks)",
+            "SPEC-HAL-128 Stage 6: Cancelling ALL pointer sessions for reason {:?} (no callbacks)",
             reason
         );
 
@@ -1636,11 +1636,11 @@ impl EventRouter {
     }
 
     // ========================================================================
-    // RFC-HAL-128 Stage 5: Widget Lifecycle Safety
+    // SPEC-HAL-128 Stage 5: Widget Lifecycle Safety
     // ========================================================================
 
-    /// RFC-HAL-128 Stage 5 INV-WL1/INV-WL2: Handle widget destruction.
-    /// RFC-HAL-128 Stage 6: Now handles ALL pointers, not just MOUSE.
+    /// SPEC-HAL-128 Stage 5 INV-WL1/INV-WL2: Handle widget destruction.
+    /// SPEC-HAL-128 Stage 6: Now handles ALL pointers, not just MOUSE.
     ///
     /// INV-079-FORCE-TEARDOWN: This is a FORCE teardown function.
     /// Allowed in ANY phase. Called during tree mutation when widgets are removed.
@@ -1662,7 +1662,7 @@ impl EventRouter {
     ) {
         for &widget_id in widget_ids {
             tracing::debug!(
-                "RFC-HAL-128 Stage 6: Processing destruction of widget {:?}",
+                "SPEC-HAL-128 Stage 6: Processing destruction of widget {:?}",
                 widget_id.0
             );
 
@@ -1689,17 +1689,17 @@ impl EventRouter {
                 !domain_state
                     .gesture_registry
                     .has_candidate_for_widget(widget_id),
-                "RFC-HAL-128 Stage 6 INV-WL2: Dangling candidate for destroyed widget {:?}",
+                "SPEC-HAL-128 Stage 6 INV-WL2: Dangling candidate for destroyed widget {:?}",
                 widget_id.0
             );
-            // RFC-HAL-128 Stage 6: Check ALL active pointers, not just MOUSE
+            // SPEC-HAL-128 Stage 6: Check ALL active pointers, not just MOUSE
             for pointer_id in domain_state.pointer_capture_manager.active_pointers() {
                 debug_assert!(
                     domain_state
                         .pointer_capture_manager
                         .current_capture(pointer_id)
                         != Some(widget_id),
-                    "RFC-HAL-128 Stage 6 INV-WL2: Dangling capture for pointer {:?} on destroyed widget {:?}",
+                    "SPEC-HAL-128 Stage 6 INV-WL2: Dangling capture for pointer {:?} on destroyed widget {:?}",
                     pointer_id.0,
                     widget_id.0
                 );
@@ -1707,7 +1707,7 @@ impl EventRouter {
         }
     }
 
-    /// RFC-HAL-128 Stage 5 INV-PC6: Validate capture target before dispatch.
+    /// SPEC-HAL-128 Stage 5 INV-PC6: Validate capture target before dispatch.
     ///
     /// If the captured widget no longer exists in the tree, cancels the capture.
     /// Returns the valid capture target, or None if capture was released.
@@ -1729,7 +1729,7 @@ impl EventRouter {
         } else {
             // Widget no longer exists - cancel capture
             tracing::warn!(
-                "RFC-HAL-128 Stage 5: Captured widget {:?} no longer in tree, cancelling",
+                "SPEC-HAL-128 Stage 5: Captured widget {:?} no longer in tree, cancelling",
                 captured_id.0
             );
             self.cancel_pointer_session(
@@ -1742,10 +1742,10 @@ impl EventRouter {
     }
 
     // ========================================================================
-    // RFC-HAL-131E: Projected Input Dispatch
+    // SPEC-HAL-131E: Projected Input Dispatch
     // ========================================================================
 
-    /// RFC-HAL-131E: Dispatch a projected action based on a hit result.
+    /// SPEC-HAL-131E: Dispatch a projected action based on a hit result.
     ///
     /// This is the single entry point for routing actions that target logical
     /// items in virtualizing containers. It handles both realized and unrealized
@@ -1767,7 +1767,7 @@ impl EventRouter {
     /// # Returns
     /// `true` if the action was handled, `false` otherwise.
 
-    /// RFC-HAL-131E: Helper for projected focus navigation.
+    /// SPEC-HAL-131E: Helper for projected focus navigation.
     ///
     /// Creates a new hit with updated logical_index/logical_item_id and dispatches
     /// ProjectedAction::Focus. Returns the updated hit on success.
@@ -1807,7 +1807,7 @@ impl EventRouter {
         let tree_ptr = tree as *mut WidgetTree;
         let clipboard_ptr = self.clipboard_ptr();
 
-        // RFC-HAL-131E: Route based on realization status
+        // SPEC-HAL-131E: Route based on realization status
         if let Some(realized_id) = hit.realized_widget_id {
             // Realized path: dispatch to the realized widget directly
             // Convert projected action to appropriate event/call
@@ -1819,9 +1819,9 @@ impl EventRouter {
                         self.frame_time_ms,
                         clipboard_ptr,
                         None, // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
-                        None, // RFC-HAL-021 Stage 2.5: Animation optional
+                        None, // SPEC-HAL-021 Stage 2.5: Animation optional
                         false, // Capture not relevant for projected actions
-                        false, // RFC-HAL-268: Not relevant for projected actions
+                        false, // SPEC-HAL-268: Not relevant for projected actions
                     );
 
                     match action {
@@ -1849,7 +1849,7 @@ impl EventRouter {
             Some(id) => id,
             None => {
                 tracing::warn!(
-                    "RFC-HAL-131E: Cannot dispatch to container without logical_item_id"
+                    "SPEC-HAL-131E: Cannot dispatch to container without logical_item_id"
                 );
                 return false;
             }
@@ -1865,9 +1865,9 @@ impl EventRouter {
                     self.frame_time_ms,
                     clipboard_ptr,
                     None,  // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
-                    None,  // RFC-HAL-021 Stage 2.5: Animation optional
+                    None,  // SPEC-HAL-021 Stage 2.5: Animation optional
                     false, // Capture not relevant for projected actions
-                    false, // RFC-HAL-268: Not relevant for projected actions
+                    false, // SPEC-HAL-268: Not relevant for projected actions
                 );
 
                 // INV-NO-IMPLICIT-REALIZE-1: handle_projected_action must not trigger realization
@@ -1877,7 +1877,7 @@ impl EventRouter {
 
                 if handled {
                     tracing::debug!(
-                        "RFC-HAL-131E: Projected action {:?} handled by container {:?} for logical_id {:?}",
+                        "SPEC-HAL-131E: Projected action {:?} handled by container {:?} for logical_id {:?}",
                         action,
                         container_id.0,
                         logical_id.0
@@ -1900,7 +1900,7 @@ impl EventRouter {
                                 .request_capture(PointerId::MOUSE, container_id)
                             {
                                 tracing::warn!(
-                                    "RFC-HAL-131E: Capture request denied for {:?}: {:?}",
+                                    "SPEC-HAL-131E: Capture request denied for {:?}: {:?}",
                                     container_id.0,
                                     e
                                 );
@@ -1919,7 +1919,7 @@ impl EventRouter {
         }
 
         tracing::warn!(
-            "RFC-HAL-131E: Container {:?} not found for projected action",
+            "SPEC-HAL-131E: Container {:?} not found for projected action",
             container_id.0
         );
         false
@@ -1933,11 +1933,11 @@ impl Default for EventRouter {
 }
 
 // ============================================================================
-// RFC-HAL-038: Focus System Integration
+// SPEC-HAL-038: Focus System Integration
 // ============================================================================
 
 impl EventRouter {
-    /// RFC-HAL-038: Request focus for a widget, handling lifecycle (on_blur/on_focus).
+    /// SPEC-HAL-038: Request focus for a widget, handling lifecycle (on_blur/on_focus).
     ///
     /// This is the proper way to change focus - it:
     /// 1. Calls on_blur on the previously focused widget (if any)
@@ -2006,13 +2006,13 @@ impl EventRouter {
                         self.frame_time_ms,
                         clipboard_ptr,
                         None, // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
-                        None, // RFC-HAL-021 Stage 2.5: Animation not needed for blur
+                        None, // SPEC-HAL-021 Stage 2.5: Animation not needed for blur
                         false, // Capture not relevant for lifecycle callbacks
-                        false, // RFC-HAL-268: Not relevant for lifecycle callbacks
+                        false, // SPEC-HAL-268: Not relevant for lifecycle callbacks
                     );
                     node.widget.on_blur(&mut cx);
                     tracing::debug!(
-                        "RFC-HAL-038: on_blur called for TreeWidgetId({:?})",
+                        "SPEC-HAL-038: on_blur called for TreeWidgetId({:?})",
                         old_id.0
                     );
                 }
@@ -2029,19 +2029,19 @@ impl EventRouter {
                         self.frame_time_ms,
                         clipboard_ptr,
                         None, // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
-                        None, // RFC-HAL-021 Stage 2.5: Animation not needed for focus
+                        None, // SPEC-HAL-021 Stage 2.5: Animation not needed for focus
                         false, // Capture not relevant for lifecycle callbacks
-                        false, // RFC-HAL-268: Not relevant for lifecycle callbacks
+                        false, // SPEC-HAL-268: Not relevant for lifecycle callbacks
                     );
                     node.widget.on_focus(&mut cx);
                     tracing::debug!(
-                        "RFC-HAL-038: on_focus called for TreeWidgetId({:?})",
+                        "SPEC-HAL-038: on_focus called for TreeWidgetId({:?})",
                         new_id.0
                     );
                 }
             }
 
-            // INV-FOCUS-ENTRY-SCROLL-NEUTRALITY (RFC-HAL-038):
+            // INV-FOCUS-ENTRY-SCROLL-NEUTRALITY (SPEC-HAL-038):
             // Focus acquisition MUST NOT mutate scroll state unless an explicit
             // reveal request exists. When old_focus is None (focus entry), there
             // is no prior focus context, so no reveal should occur.
@@ -2056,7 +2056,7 @@ impl EventRouter {
             // INV-FOCUS-ENTRY-SCROLL-NEUTRALITY: Debug assertion (debug/test builds only)
             // Engine-global invariant: focus entry (old_focus == None) MUST NOT set pending_focus_reveal.
             // This applies to ALL widgets, ALL containers, ALL focus sources.
-            // See RFC-HAL-038 §12.3.
+            // See SPEC-HAL-038 §12.3.
             debug_assert!(
                 !(old_focus.is_none() && self.pending_focus_reveal.is_some()),
                 "INV-FOCUS-ENTRY-SCROLL-NEUTRALITY violated: pending_focus_reveal was set \
@@ -2064,7 +2064,7 @@ impl EventRouter {
             );
         }
 
-        // RFC-HAL-131E: Invalidate projected hit when focus leaves the container
+        // SPEC-HAL-131E: Invalidate projected hit when focus leaves the container
         // Prevents "ghost navigation" on a stale projected context
         if let Some(ref hit) = self.last_projected_hit {
             if new_focus != Some(hit.container_id) {
@@ -2073,7 +2073,7 @@ impl EventRouter {
         }
     }
 
-    /// RFC-HAL-038: Clear focus from the currently focused widget.
+    /// SPEC-HAL-038: Clear focus from the currently focused widget.
     ///
     /// Calls on_blur on the currently focused widget (if any) and clears focus.
     pub fn clear_focus(
@@ -2115,13 +2115,13 @@ impl EventRouter {
                         self.frame_time_ms,
                         clipboard_ptr,
                         None, // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
-                        None, // RFC-HAL-021 Stage 2.5: Animation not needed for blur
+                        None, // SPEC-HAL-021 Stage 2.5: Animation not needed for blur
                         false, // Capture not relevant for lifecycle callbacks
-                        false, // RFC-HAL-268: Not relevant for lifecycle callbacks
+                        false, // SPEC-HAL-268: Not relevant for lifecycle callbacks
                     );
                     node.widget.on_blur(&mut cx);
                     tracing::debug!(
-                        "RFC-HAL-038: on_blur called for TreeWidgetId({:?}) (focus cleared)",
+                        "SPEC-HAL-038: on_blur called for TreeWidgetId({:?}) (focus cleared)",
                         old_id.0
                     );
                 }
@@ -2198,7 +2198,7 @@ impl EventRouter {
         }
     }
 
-    /// RFC-HAL-038: Check if a widget is focusable.
+    /// SPEC-HAL-038: Check if a widget is focusable.
     fn is_widget_focusable(&self, tree: &WidgetTree, widget_id: TreeWidgetId) -> bool {
         if let Some(node_id) = tree.find_node_by_widget_id(widget_id) {
             if let Some(node) = tree.node(node_id) {
@@ -2232,12 +2232,12 @@ impl EventRouter {
         }
     }
 
-    /// RFC-HAL-038: Check if a widget exists in the tree.
+    /// SPEC-HAL-038: Check if a widget exists in the tree.
     fn widget_exists(&self, tree: &WidgetTree, widget_id: TreeWidgetId) -> bool {
         tree.find_node_by_widget_id(widget_id).is_some()
     }
 
-    /// RFC-HAL-038 Stage 10: Try to restore focus after window activation.
+    /// SPEC-HAL-038 Stage 10: Try to restore focus after window activation.
     ///
     /// Conditions for restoration:
     /// - Widget must exist in the tree
@@ -2306,12 +2306,12 @@ impl EventRouter {
         );
     }
 
-    /// RFC-HAL-038 Stage 2: Handle Tab key navigation.
+    /// SPEC-HAL-038 Stage 2: Handle Tab key navigation.
     ///
     /// Rebuilds focus chain, computes next/prev target, and changes focus.
     /// Returns true if Tab was handled (focus chain not empty).
     ///
-    /// RFC-HAL-038 Stage 3: If a focus scope is active, Tab navigation is
+    /// SPEC-HAL-038 Stage 3: If a focus scope is active, Tab navigation is
     /// constrained to that scope's subtree (handled inside rebuild_focus_chain).
     ///
     /// INV-FOCUS-VIEWPORT-ENTRY: When no widget is focused (focus entry via TAB),
@@ -2328,7 +2328,7 @@ impl EventRouter {
         reverse: bool,
         domain_state: &mut InteractionDomainState,
     ) -> bool {
-        // RFC-HAL-038 Stage 3: Use active scope as effective root if present
+        // SPEC-HAL-038 Stage 3: Use active scope as effective root if present
         let effective_root = domain_state.focus_manager.active_scope().unwrap_or(root);
 
         // INV-FOCUS-VIEWPORT-ENTRY: Check if this is focus entry (no current focus)
@@ -2339,7 +2339,7 @@ impl EventRouter {
             //
             // INV-FOCUS-COORDSPACE: Use the ACTUAL ROOT's rect as viewport (window bounds),
             // not the effective_root (focus scope). The viewport must be in screen space.
-            // RFC-HAL-141: Use getter for private geometry field
+            // SPEC-HAL-141: Use getter for private geometry field
             let viewport = tree.get_absolute_paint_rect(root).unwrap_or_default();
 
             // If the user had a previous focus position and it is still visible,
@@ -2381,7 +2381,7 @@ impl EventRouter {
 
         // Focus traversal: use existing tree-order navigation
         // Rebuild focus chain before navigation
-        // RFC-HAL-038 Stage 3: rebuild_focus_chain uses active_scope() as
+        // SPEC-HAL-038 Stage 3: rebuild_focus_chain uses active_scope() as
         // effective root if a scope is active
         domain_state.focus_manager.rebuild_focus_chain(tree, root);
 
@@ -2403,10 +2403,10 @@ impl EventRouter {
     }
 
     // ========================================================================
-    // RFC-HAL-038 Stage 3: Focus Scope Management
+    // SPEC-HAL-038 Stage 3: Focus Scope Management
     // ========================================================================
 
-    /// RFC-HAL-038 Stage 3: Push a focus scope onto the stack.
+    /// SPEC-HAL-038 Stage 3: Push a focus scope onto the stack.
     ///
     /// Call this when opening a modal or overlay that should trap Tab focus.
     /// The scope root should be the NodeId of the modal's root widget.
@@ -2417,16 +2417,16 @@ impl EventRouter {
     ) {
         domain_state.focus_manager.push_scope(scope_root);
         tracing::debug!(
-            "RFC-HAL-038 Stage 4: Pushed focus scope, stack depth={}",
+            "SPEC-HAL-038 Stage 4: Pushed focus scope, stack depth={}",
             domain_state.focus_manager.scope_depth()
         );
     }
 
-    /// RFC-HAL-038 Stage 3: Pop the active focus scope.
+    /// SPEC-HAL-038 Stage 3: Pop the active focus scope.
     ///
     /// Call this when closing a modal or overlay. If the currently focused
     /// widget was inside the popped scope, focus is cleared.
-    /// RFC-HAL-038 Stage 7: Also clears hover if it was inside the popped scope.
+    /// SPEC-HAL-038 Stage 7: Also clears hover if it was inside the popped scope.
     pub fn pop_focus_scope(
         &mut self,
         tree: &mut WidgetTree,
@@ -2450,7 +2450,7 @@ impl EventRouter {
         // Pop the scope
         if let Some(popped) = domain_state.focus_manager.pop_scope() {
             tracing::debug!(
-                "RFC-HAL-038 Stage 3/7: Popped focus scope {:?}, clear_focus={}, clear_hover={}",
+                "SPEC-HAL-038 Stage 3/7: Popped focus scope {:?}, clear_focus={}, clear_hover={}",
                 popped,
                 should_clear_focus,
                 should_clear_hover
@@ -2461,17 +2461,17 @@ impl EventRouter {
                 self.clear_focus(tree, domain_state);
             }
 
-            // RFC-HAL-038 Stage 7: Clear hover if it was inside the popped scope
+            // SPEC-HAL-038 Stage 7: Clear hover if it was inside the popped scope
             if should_clear_hover {
                 self.clear_hover(tree, domain_state);
             }
         }
     }
 
-    /// RFC-HAL-038 Stage 3/4: Synchronize focus scopes with modal state.
+    /// SPEC-HAL-038 Stage 3/4: Synchronize focus scopes with modal state.
     ///
     /// Clears the scope stack and rebuilds it from the given modal mounted nodes.
-    /// RFC-HAL-038 Stage 4: Only nodes whose widgets return `is_focus_scope() == true`
+    /// SPEC-HAL-038 Stage 4: Only nodes whose widgets return `is_focus_scope() == true`
     /// become actual scope roots. Non-scope modals are ignored.
     ///
     /// If the currently focused widget is no longer in any scope, focus is preserved
@@ -2502,7 +2502,7 @@ impl EventRouter {
         // Clear old scopes
         while domain_state.focus_manager.pop_scope().is_some() {}
 
-        // RFC-HAL-038 Stage 4: Filter to only nodes that are actual focus scopes
+        // SPEC-HAL-038 Stage 4: Filter to only nodes that are actual focus scopes
         let scope_nodes = tree.filter_focus_scopes(modal_nodes);
 
         // Push new scopes (bottom-to-top order)
@@ -2510,7 +2510,7 @@ impl EventRouter {
             domain_state.focus_manager.push_scope(*node);
         }
 
-        // RFC-HAL-038 Stage 4: Clear focus when leaving all scopes
+        // SPEC-HAL-038 Stage 4: Clear focus when leaving all scopes
         // If focus was inside a scope and now there are no scopes, clear focus.
         // This ensures that when a modal closes, focus doesn't remain on a widget
         // that was inside the modal.
@@ -2519,22 +2519,22 @@ impl EventRouter {
         }
 
         tracing::debug!(
-            "RFC-HAL-038 Stage 4: Synced focus scopes, candidates={}, actual={}",
+            "SPEC-HAL-038 Stage 4: Synced focus scopes, candidates={}, actual={}",
             modal_nodes.len(),
             scope_nodes.len()
         );
     }
 
     // ========================================================================
-    // RFC-HAL-038 Stage 5: ESC Focus Reset
-    // RFC-HAL-128 Stage 4: ESC Cancellation (INV-PC4)
+    // SPEC-HAL-038 Stage 5: ESC Focus Reset
+    // SPEC-HAL-128 Stage 4: ESC Cancellation (INV-PC4)
     // ========================================================================
 
-    /// RFC-HAL-038 Stage 5 / RFC-HAL-128 Stage 4: Handle ESC key press.
-    /// RFC-HAL-128 Stage 6: ESC cancels ALL pointers (intentional global override).
+    /// SPEC-HAL-038 Stage 5 / SPEC-HAL-128 Stage 4: Handle ESC key press.
+    /// SPEC-HAL-128 Stage 6: ESC cancels ALL pointers (intentional global override).
     ///
     /// Behavior (in priority order):
-    /// 1. RFC-HAL-128 INV-PC4: If ANY gesture session active OR ANY pointer captured → cancel all
+    /// 1. SPEC-HAL-128 INV-PC4: If ANY gesture session active OR ANY pointer captured → cancel all
     /// 2. If a focus scope is active (modal/dialog): pop the scope
     /// 3. Else if a widget is focused: clear focus
     /// 4. Else: return false (ESC unhandled)
@@ -2545,7 +2545,7 @@ impl EventRouter {
         tree: &mut WidgetTree,
         domain_state: &mut InteractionDomainState,
     ) -> bool {
-        // RFC-HAL-128 Stage 6 INV-PC4: First, check if ANY active gesture sessions or captures exist
+        // SPEC-HAL-128 Stage 6 INV-PC4: First, check if ANY active gesture sessions or captures exist
         // Escape is an intentional global override that cancels ALL pointers.
         let has_any_session = !domain_state.gesture_registry.active_pointers().is_empty();
         let has_any_capture = !domain_state
@@ -2554,14 +2554,14 @@ impl EventRouter {
             .is_empty();
 
         if has_any_session || has_any_capture {
-            // RFC-HAL-128 Stage 6/8: Cancel ALL pointer sessions with callbacks
+            // SPEC-HAL-128 Stage 6/8: Cancel ALL pointer sessions with callbacks
             self.cancel_all_pointer_sessions_with_tree(
                 tree,
                 CancellationReason::Escape,
                 domain_state,
             );
             tracing::debug!(
-                "RFC-HAL-128 Stage 6: ESC cancelled ALL pointer sessions (had_sessions={}, had_captures={})",
+                "SPEC-HAL-128 Stage 6: ESC cancelled ALL pointer sessions (had_sessions={}, had_captures={})",
                 has_any_session,
                 has_any_capture
             );
@@ -2571,14 +2571,14 @@ impl EventRouter {
         // If a scope is active, pop it
         if domain_state.focus_manager.active_scope().is_some() {
             self.pop_focus_scope(tree, domain_state);
-            tracing::debug!("RFC-HAL-038 Stage 5: ESC popped focus scope");
+            tracing::debug!("SPEC-HAL-038 Stage 5: ESC popped focus scope");
             return true;
         }
 
         // If a widget is focused, clear focus
         if domain_state.focus_manager.focused().is_some() {
             self.clear_focus(tree, domain_state);
-            tracing::debug!("RFC-HAL-038 Stage 5: ESC cleared focus");
+            tracing::debug!("SPEC-HAL-038 Stage 5: ESC cleared focus");
             return true;
         }
 
@@ -2587,10 +2587,10 @@ impl EventRouter {
     }
 
     // ========================================================================
-    // RFC-HAL-038 Stage 5: Directional Navigation
+    // SPEC-HAL-038 Stage 5: Directional Navigation
     // ========================================================================
 
-    /// RFC-HAL-038 Stage 5: Navigate focus directionally using arrow keys.
+    /// SPEC-HAL-038 Stage 5: Navigate focus directionally using arrow keys.
     ///
     /// Algorithm:
     /// 1. Get effective scope root (active scope or global root)
@@ -2628,7 +2628,7 @@ impl EventRouter {
         };
 
         // Get focused widget's absolute rect
-        // RFC-HAL-141: Use getter for private geometry field
+        // SPEC-HAL-141: Use getter for private geometry field
         let Some(focused_node_id) = tree.find_node_by_widget_id(focused_id) else {
             return false;
         };
@@ -2658,7 +2658,7 @@ impl EventRouter {
             }
 
             // Get candidate geometry
-            // RFC-HAL-141: Use getter for private geometry field
+            // SPEC-HAL-141: Use getter for private geometry field
             let Some(node_id) = tree.find_node_by_widget_id(candidate_id) else {
                 continue;
             };
@@ -2735,7 +2735,7 @@ impl EventRouter {
         self.request_focus_for_widget(tree, target_id, domain_state);
 
         tracing::debug!(
-            "RFC-HAL-038 Stage 5: Directional {:?} from {:?} to {:?}",
+            "SPEC-HAL-038 Stage 5: Directional {:?} from {:?} to {:?}",
             direction,
             focused_id.0,
             target_id.0
@@ -2745,10 +2745,10 @@ impl EventRouter {
     }
 
     // ========================================================================
-    // RFC-HAL-038 Stage 6: Keyboard Activation
+    // SPEC-HAL-038 Stage 6: Keyboard Activation
     // ========================================================================
 
-    /// RFC-HAL-038 Stage 6: Attempt to activate the focused widget via keyboard.
+    /// SPEC-HAL-038 Stage 6: Attempt to activate the focused widget via keyboard.
     ///
     /// Checks if the focused widget accepts keyboard activation (Enter/Space).
     /// If so, calls `on_keyboard_activate()` on the widget.
@@ -2791,13 +2791,13 @@ impl EventRouter {
                 self.frame_time_ms,
                 clipboard_ptr,
                 None,  // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
-                None,  // RFC-HAL-021 Stage 2.5: Animation optional
+                None,  // SPEC-HAL-021 Stage 2.5: Animation optional
                 false, // Capture not relevant for lifecycle callbacks
-                false, // RFC-HAL-268: Not relevant for lifecycle callbacks
+                false, // SPEC-HAL-268: Not relevant for lifecycle callbacks
             );
             node.widget.on_keyboard_activate(&mut cx);
             tracing::debug!(
-                "RFC-HAL-038 Stage 6: Activated TreeWidgetId({:?}) via keyboard",
+                "SPEC-HAL-038 Stage 6: Activated TreeWidgetId({:?}) via keyboard",
                 focused_id.0
             );
             return true;
@@ -2807,10 +2807,10 @@ impl EventRouter {
     }
 
     // ========================================================================
-    // RFC-HAL-176: Engine Action Dispatch
+    // SPEC-HAL-176: Engine Action Dispatch
     // ========================================================================
 
-    /// RFC-HAL-176: Execute an engine-level action.
+    /// SPEC-HAL-176: Execute an engine-level action.
     ///
     /// Called by process_frame when binding lookup resolves to an engine ActionId.
     /// The router has full context (tree, domain_state, focus) to execute these.
@@ -2884,7 +2884,7 @@ impl EventRouter {
                         node.widget.on_capture_enter(&mut cx);
                     }
                     tracing::debug!(
-                        "RFC-HAL-176: Entered Capture mode for widget {:?}",
+                        "SPEC-HAL-176: Entered Capture mode for widget {:?}",
                         focused_id
                     );
                     return true;
@@ -2894,7 +2894,7 @@ impl EventRouter {
             }
             ActionId::RELEASE_CAPTURE => {
                 domain_state.keyboard_mode = KeyboardAuthorityMode::Navigation;
-                tracing::debug!("RFC-HAL-176: Released capture, returned to Navigation mode");
+                tracing::debug!("SPEC-HAL-176: Released capture, returned to Navigation mode");
                 true
             }
             ActionId::FOCUS_LEFT => {
@@ -2930,11 +2930,11 @@ impl EventRouter {
     }
 
     // ========================================================================
-    // RFC-HAL-038 Stage 7: Hover Lifecycle
+    // SPEC-HAL-038 Stage 7: Hover Lifecycle
     // ========================================================================
 
-    /// RFC-HAL-038 Stage 7: Update hover state and fire lifecycle methods.
-    /// RFC-HAL-021 Stage 4: Animation capability injection for hover enter/leave.
+    /// SPEC-HAL-038 Stage 7: Update hover state and fire lifecycle methods.
+    /// SPEC-HAL-021 Stage 4: Animation capability injection for hover enter/leave.
     ///
     /// This handles the transition between hovered widgets:
     /// - If new_hovered differs from current, fire on_hover_leave on old and on_hover_enter on new
@@ -2982,13 +2982,13 @@ impl EventRouter {
         let tree_ptr = tree as *mut WidgetTree;
         let clipboard_ptr = self.clipboard_ptr();
 
-        // RFC-HAL-021 Stage 4: Animation capability is consumed by the first callback that uses it.
+        // SPEC-HAL-021 Stage 4: Animation capability is consumed by the first callback that uses it.
         // We split the Option so on_hover_leave gets first chance, then on_hover_enter.
         // In practice, one or the other fires (not both in typical transitions).
         let mut animation = animation;
 
         // Fire on_hover_leave on previous
-        // RFC-HAL-021 Stage 4: Inject animation capability for on_hover_leave
+        // SPEC-HAL-021 Stage 4: Inject animation capability for on_hover_leave
         if let Some(old_id) = domain_state.hovered_widget {
             if let Some(node_id) = tree.find_node_by_widget_id(old_id) {
                 if let Some(node) = tree.node_mut(node_id) {
@@ -3002,11 +3002,11 @@ impl EventRouter {
                         None, // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
                         anim_for_leave,
                         false, // Capture not relevant for lifecycle callbacks
-                        false, // RFC-HAL-268: Not relevant for lifecycle callbacks
+                        false, // SPEC-HAL-268: Not relevant for lifecycle callbacks
                     );
                     node.widget.on_hover_leave(&mut cx);
                     tracing::debug!(
-                        "RFC-HAL-021 Stage 4: on_hover_leave for TreeWidgetId({:?}) with animation={}",
+                        "SPEC-HAL-021 Stage 4: on_hover_leave for TreeWidgetId({:?}) with animation={}",
                         old_id.0,
                         cx.has_animation()
                     );
@@ -3015,7 +3015,7 @@ impl EventRouter {
         }
 
         // Fire on_hover_enter on new
-        // RFC-HAL-021 Stage 4: Inject animation capability for on_hover_enter
+        // SPEC-HAL-021 Stage 4: Inject animation capability for on_hover_enter
         // Note: If on_hover_leave consumed animation above, this gets None
         if let Some(new_id) = effective_new {
             if let Some(node_id) = tree.find_node_by_widget_id(new_id) {
@@ -3028,11 +3028,11 @@ impl EventRouter {
                         None, // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
                         animation, // Remaining animation (or None if consumed by on_hover_leave)
                         false, // Capture not relevant for lifecycle callbacks
-                        false, // RFC-HAL-268: Not relevant for lifecycle callbacks
+                        false, // SPEC-HAL-268: Not relevant for lifecycle callbacks
                     );
                     node.widget.on_hover_enter(&mut cx);
                     tracing::debug!(
-                        "RFC-HAL-021 Stage 4: on_hover_enter for TreeWidgetId({:?}) with animation={}",
+                        "SPEC-HAL-021 Stage 4: on_hover_enter for TreeWidgetId({:?}) with animation={}",
                         new_id.0,
                         cx.has_animation()
                     );
@@ -3043,8 +3043,8 @@ impl EventRouter {
         domain_state.hovered_widget = effective_new;
     }
 
-    /// RFC-HAL-038 Stage 7: Clear hover state.
-    /// RFC-HAL-021 Stage 4: No animation capability for scope/window-level clears.
+    /// SPEC-HAL-038 Stage 7: Clear hover state.
+    /// SPEC-HAL-021 Stage 4: No animation capability for scope/window-level clears.
     ///
     /// Fires on_hover_leave on the currently hovered widget (if any) and clears hover.
     /// Called when a scope is popped or when the pointer leaves the window.
@@ -3059,18 +3059,18 @@ impl EventRouter {
         self.update_hover(tree, None, None, domain_state);
     }
 
-    /// RFC-HAL-038 Stage 7: Get the currently hovered widget.
+    /// SPEC-HAL-038 Stage 7: Get the currently hovered widget.
     pub fn hovered(&self, domain_state: &InteractionDomainState) -> Option<TreeWidgetId> {
         domain_state.hovered_widget
     }
 }
 
 // ============================================================================
-// RFC-HAL-033: Fused Input Event Routing
+// SPEC-HAL-033: Fused Input Event Routing
 // ============================================================================
 
 impl EventRouter {
-    /// RFC-HAL-241: Walk up from a hit widget to find the first ancestor that accepts a drop.
+    /// SPEC-HAL-241: Walk up from a hit widget to find the first ancestor that accepts a drop.
     fn find_eligible_drop_target(
         tree: &WidgetTree,
         start: TreeWidgetId,
@@ -3087,11 +3087,11 @@ impl EventRouter {
     }
 
     /// Route a fused input event through the widget tree
-    /// RFC-HAL-033: Converts FusedInputEvent to existing Event types for widget dispatch
-    /// RFC-HAL-038 Stage 2: Added optional root parameter for Tab navigation
-    /// RFC-HAL-021 Stage 4: Animation capability injection for hover enter/leave.
+    /// SPEC-HAL-033: Converts FusedInputEvent to existing Event types for widget dispatch
+    /// SPEC-HAL-038 Stage 2: Added optional root parameter for Tab navigation
+    /// SPEC-HAL-021 Stage 4: Animation capability injection for hover enter/leave.
     #[allow(deprecated)] // Uses deprecated route_pointer_event/route_key_event internally during transition
-    /// RFC-HAL-021 Stage 3: Route input event with optional animation capability.
+    /// SPEC-HAL-021 Stage 3: Route input event with optional animation capability.
     ///
     /// # Arguments
     /// * `tree` - The widget tree to route through
@@ -3099,9 +3099,9 @@ impl EventRouter {
     /// * `root` - Optional root node for focus scope (Tab navigation)
     /// * `text_engine` - Text engine for synchronous layout cache rebuild (INV-TEXT-GEOM-PHASE)
     /// * `animation` - Optional animation capability from TransitionLayer
-    /// * `domain_state` - Interaction domain state (RFC-HAL-151)
+    /// * `domain_state` - Interaction domain state (SPEC-HAL-151)
     ///
-    /// RFC-HAL-151: All interaction state is passed explicitly via domain_state.
+    /// SPEC-HAL-151: All interaction state is passed explicitly via domain_state.
     /// INV-TL-2: Router accepts animation capability but does not own or create it.
     /// Animation capability is injected ONLY for on_hover_enter/on_hover_leave.
     pub fn route_input_event(
@@ -3121,13 +3121,13 @@ impl EventRouter {
             Some(text_engine as *mut dyn crate::core::text_engine::TextEngine);
 
         match event {
-            // RFC-HAL-021 Stage 4: PointerMove with animation injection for hover
-            // RFC-HAL-079 Phase-2: Full pipeline enforcement
+            // SPEC-HAL-021 Stage 4: PointerMove with animation injection for hover
+            // SPEC-HAL-079 Phase-2: Full pipeline enforcement
             FusedInputEvent::PointerMove { pos, .. } => {
                 let pointer_id = PointerId::MOUSE;
                 let event_kind = "PointerMove";
 
-                // RFC-HAL-038: Do NOT release scroll_capture_owner on PointerMove.
+                // SPEC-HAL-038: Do NOT release scroll_capture_owner on PointerMove.
                 // Wheel scrolling happens while pointer moves (trackpad especially).
                 // Only PointerDown/PointerUp release scroll capture.
 
@@ -3153,14 +3153,14 @@ impl EventRouter {
                 // ===== PHASE 3: Routing =====
                 self.enter_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
 
-                // RFC-HAL-079: Check soft capture exit during Routing phase.
+                // SPEC-HAL-079: Check soft capture exit during Routing phase.
                 // CRITICAL: Queries CURRENT layout rect from tree (not cached).
                 // INV-079-NO-CAPTURE-OUTSIDE-ROUTING: Capture mutations in Routing only.
                 if domain_state
                     .pointer_capture_manager
                     .check_soft_capture_exit(PointerId::MOUSE, (pos.x, pos.y), tree)
                 {
-                    tracing::debug!("RFC-HAL-079: Soft capture auto-released on pointer exit");
+                    tracing::debug!("SPEC-HAL-079: Soft capture auto-released on pointer exit");
                 }
 
                 // Re-check capture after potential soft capture release
@@ -3170,7 +3170,7 @@ impl EventRouter {
 
                 if let Some(captured_id) = captured_id {
                     // Captured: route move to captured widget, no hover tracking
-                    // RFC-HAL-021 Stage 4: No animation for captured move (no hover transition)
+                    // SPEC-HAL-021 Stage 4: No animation for captured move (no hover transition)
                     if let Some(node_id) = tree.find_node_by_widget_id(captured_id) {
                         let mut pointer_event = PointerEvent {
                             id: PointerId::MOUSE,
@@ -3199,7 +3199,7 @@ impl EventRouter {
                     }
                 } else if let Some(hit_result) = hit_result {
                     // Not captured: hover tracking with animation injection
-                    // RFC-HAL-021 Stage 4: Inject animation for hover enter/leave
+                    // SPEC-HAL-021 Stage 4: Inject animation for hover enter/leave
                     let target_id = hit_result.widget_id;
 
                     // Update hover with animation capability
@@ -3225,7 +3225,7 @@ impl EventRouter {
                     );
                 } else {
                     // Pointer moved outside all widgets, clear hover
-                    // RFC-HAL-021 Stage 4: Inject animation for hover leave
+                    // SPEC-HAL-021 Stage 4: Inject animation for hover leave
                     self.update_hover(tree, None, animation, domain_state);
                 }
 
@@ -3237,7 +3237,7 @@ impl EventRouter {
                 self.exit_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
             }
 
-            // RFC-HAL-079 Phase-2: Full pipeline enforcement for PointerDown
+            // SPEC-HAL-079 Phase-2: Full pipeline enforcement for PointerDown
             FusedInputEvent::PointerDown {
                 pos,
                 button,
@@ -3257,10 +3257,10 @@ impl EventRouter {
                     pos.y
                 );
 
-                // RFC-HAL-038: Release scroll_capture_owner on PointerDown.
+                // SPEC-HAL-038: Release scroll_capture_owner on PointerDown.
                 // Click ends wheel scroll authority.
                 if domain_state.scroll_capture_owner.is_some() {
-                    tracing::debug!("RFC-HAL-038: Scroll capture released on PointerDown");
+                    tracing::debug!("SPEC-HAL-038: Scroll capture released on PointerDown");
                     domain_state.scroll_capture_owner = None;
                 }
 
@@ -3300,7 +3300,7 @@ impl EventRouter {
                 self.enter_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
 
                 // Focus assignment from HitTest results
-                // RFC-HAL-038 Stage 7: Only assign focus on Primary button, not during capture
+                // SPEC-HAL-038 Stage 7: Only assign focus on Primary button, not during capture
                 // INV-FOCUS-ON-CLICK-ANCESTOR-1: Walk ancestors if target not focusable
                 if let Some(ref hr) = focus_hit {
                     let target_id = hr.widget_id;
@@ -3315,7 +3315,7 @@ impl EventRouter {
                 }
 
                 // ================================================================
-                // RFC-HAL-157: Capture-First Routing Authority
+                // SPEC-HAL-157: Capture-First Routing Authority
                 // ================================================================
                 let capture_consumed = if let Some(ref hr) = hit_result {
                     let target_id = hr.widget_id;
@@ -3331,7 +3331,7 @@ impl EventRouter {
                         pointer_type: PointerType::Mouse,
                     };
 
-                    // RFC-HAL-157 (INV-157-1): Run capture phase first
+                    // SPEC-HAL-157 (INV-157-1): Run capture phase first
                     self.dispatch_capture_phase_only(
                         tree,
                         &event_path,
@@ -3344,7 +3344,7 @@ impl EventRouter {
                 };
 
                 if capture_consumed && click_count < 2 {
-                    // RFC-HAL-157 (INV-157-2): Single click fully handled by capture phase
+                    // SPEC-HAL-157 (INV-157-2): Single click fully handled by capture phase
                     // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
                     self.complete_remaining_phases(
                         InputPipelinePhase::Routing,
@@ -3354,7 +3354,7 @@ impl EventRouter {
                     return;
                 }
 
-                // RFC-HAL-131E: Try projected routing (skip if capture handled Down)
+                // SPEC-HAL-131E: Try projected routing (skip if capture handled Down)
                 if !capture_consumed {
                     if let Some(hit) = projected_hit {
                         let action = if click_count >= 2 {
@@ -3403,7 +3403,7 @@ impl EventRouter {
                     pointer_type: PointerType::Mouse,
                 };
 
-                // RFC-HAL-128 Stage 2.1: Begin gesture session on physical PointerDown
+                // SPEC-HAL-128 Stage 2.1: Begin gesture session on physical PointerDown
                 if matches!(pointer_event.kind, PointerEventKind::Down) {
                     domain_state
                         .gesture_registry
@@ -3415,7 +3415,7 @@ impl EventRouter {
                     .pointer_capture_manager
                     .current_capture(PointerId::MOUSE)
                 {
-                    // RFC-HAL-038 Stage 8: During capture, route Down to captured widget
+                    // SPEC-HAL-038 Stage 8: During capture, route Down to captured widget
                     tracing::info!(
                         "PointerDown during capture: routing to captured widget TreeWidgetId({:?})",
                         captured_id.0
@@ -3439,15 +3439,15 @@ impl EventRouter {
                         domain_state,
                     );
                 } else if let Some(ref hr) = hit_result {
-                    // RFC-HAL-157: No capture, run target+bubble (capture already ran)
+                    // SPEC-HAL-157: No capture, run target+bubble (capture already ran)
                     let target_id = hr.widget_id;
 
-                    // RFC-HAL-038 Stage 7: PointerDown implicitly sets hover
+                    // SPEC-HAL-038 Stage 7: PointerDown implicitly sets hover
                     self.update_hover(tree, Some(target_id), None, domain_state);
 
                     let event_path = self.build_event_path(tree, target_id);
 
-                    // RFC-HAL-128 Stage 8: Register gesture candidates
+                    // SPEC-HAL-128 Stage 8: Register gesture candidates
                     if matches!(pointer_event.kind, PointerEventKind::Down) {
                         self.register_candidates_from_declarations(
                             tree,
@@ -3457,7 +3457,7 @@ impl EventRouter {
                         );
                     }
 
-                    // RFC-HAL-157 (INV-157-3): Run target+bubble only
+                    // SPEC-HAL-157 (INV-157-3): Run target+bubble only
                     self.dispatch_target_and_bubble(
                         tree,
                         &event_path,
@@ -3475,14 +3475,14 @@ impl EventRouter {
                 self.exit_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
             }
 
-            // RFC-HAL-079 Phase-2: Full pipeline enforcement for PointerUp
+            // SPEC-HAL-079 Phase-2: Full pipeline enforcement for PointerUp
             FusedInputEvent::PointerUp { pos, button, .. } => {
                 let pointer_id = PointerId::MOUSE;
                 let event_kind = "PointerUp";
 
-                // RFC-HAL-038: Release scroll_capture_owner on PointerUp.
+                // SPEC-HAL-038: Release scroll_capture_owner on PointerUp.
                 if domain_state.scroll_capture_owner.is_some() {
-                    tracing::debug!("RFC-HAL-038: Scroll capture released on PointerUp");
+                    tracing::debug!("SPEC-HAL-038: Scroll capture released on PointerUp");
                     domain_state.scroll_capture_owner = None;
                 }
 
@@ -3551,7 +3551,7 @@ impl EventRouter {
                 // ===== PHASE 4: PostProcess =====
                 self.enter_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
 
-                // RFC-HAL-128 Stage 3.H: Session teardown on PointerUp
+                // SPEC-HAL-128 Stage 3.H: Session teardown on PointerUp
                 // INV-LIFE-ORDER: Teardown order is:
                 //   1. Deliver PointerUp (if captured) - done above in dispatch
                 //   2. Resolve commit (if applicable) - gesture resolution placeholder
@@ -3585,7 +3585,7 @@ impl EventRouter {
                 self.exit_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
             }
 
-            // RFC-HAL-079 Phase-2: Full pipeline enforcement for DragStart
+            // SPEC-HAL-079 Phase-2: Full pipeline enforcement for DragStart
             FusedInputEvent::DragStart { origin, button, .. } => {
                 let pointer_id = PointerId::MOUSE;
                 let event_kind = "DragStart";
@@ -3604,7 +3604,7 @@ impl EventRouter {
                 // ===== PHASE 3: Routing =====
                 self.enter_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
 
-                // RFC-HAL-128: Route DragStart to captured widget for explicit activation.
+                // SPEC-HAL-128: Route DragStart to captured widget for explicit activation.
                 let pointer_event = PointerEvent {
                     id: PointerId::MOUSE,
                     global_pos: (origin.x, origin.y),
@@ -3634,7 +3634,7 @@ impl EventRouter {
                         domain_state,
                     );
 
-                    // RFC-HAL-241: Check if captured widget wants to initiate drag-and-drop
+                    // SPEC-HAL-241: Check if captured widget wants to initiate drag-and-drop
                     if let Some(node_id) = tree.find_node_by_widget_id(captured_id) {
                         if let Some(payload) = tree.query_drag_payload(node_id) {
                             let source_size = tree
@@ -3658,12 +3658,12 @@ impl EventRouter {
                 self.exit_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
             }
 
-            // RFC-HAL-079 Phase-2: Full pipeline enforcement for DragUpdate
+            // SPEC-HAL-079 Phase-2: Full pipeline enforcement for DragUpdate
             FusedInputEvent::DragUpdate { current, .. } => {
                 let pointer_id = PointerId::MOUSE;
                 let event_kind = "DragUpdate";
 
-                // RFC-HAL-038: Do NOT release scroll_capture_owner on DragUpdate.
+                // SPEC-HAL-038: Do NOT release scroll_capture_owner on DragUpdate.
 
                 // ===== PHASE 1: PreHitTest =====
                 self.enter_phase(InputPipelinePhase::PreHitTest, pointer_id, event_kind);
@@ -3709,7 +3709,7 @@ impl EventRouter {
                     );
                 }
 
-                // RFC-HAL-241: Track drop target enter/leave during active drag session
+                // SPEC-HAL-241: Track drop target enter/leave during active drag session
                 if domain_state.drag_drop.active() {
                     let payload_type = domain_state.drag_drop.session().unwrap().payload_type;
                     let old_target = domain_state.drag_drop.session().unwrap().current_target;
@@ -3752,7 +3752,7 @@ impl EventRouter {
                 self.exit_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
             }
 
-            // RFC-HAL-079 Phase-2: Full pipeline enforcement for DragEnd
+            // SPEC-HAL-079 Phase-2: Full pipeline enforcement for DragEnd
             FusedInputEvent::DragEnd {
                 current,
                 button,
@@ -3762,7 +3762,7 @@ impl EventRouter {
                 let pointer_id = PointerId::MOUSE;
                 let event_kind = "DragEnd";
 
-                // RFC-HAL-038: Do NOT release scroll_capture_owner on DragEnd.
+                // SPEC-HAL-038: Do NOT release scroll_capture_owner on DragEnd.
 
                 // ===== PHASE 1: PreHitTest =====
                 self.enter_phase(InputPipelinePhase::PreHitTest, pointer_id, event_kind);
@@ -3811,7 +3811,7 @@ impl EventRouter {
                 }
                 // Note: For cancelled drags, we skip the Up event but still release capture below
 
-                // RFC-HAL-241: End drag-and-drop session
+                // SPEC-HAL-241: End drag-and-drop session
                 if domain_state.drag_drop.active() {
                     // Deliver drop payload via begin_fade_out (keeps session alive for ghost)
                     let had_target = domain_state
@@ -3844,7 +3844,7 @@ impl EventRouter {
                 // ===== PHASE 4: PostProcess =====
                 self.enter_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
 
-                // RFC-HAL-128: Session teardown on DragEnd (both cancelled and non-cancelled)
+                // SPEC-HAL-128: Session teardown on DragEnd (both cancelled and non-cancelled)
                 // INV-PC3: Capture ends when drag interaction completes
                 // INV-079-SESSION-TEARDOWN-IN-POSTPROCESS: Session teardown MUST be in PostProcess
                 #[cfg(debug_assertions)]
@@ -3872,7 +3872,7 @@ impl EventRouter {
                 self.exit_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
             }
 
-            // RFC-HAL-079 Phase-2: Full pipeline enforcement for Scroll
+            // SPEC-HAL-079 Phase-2: Full pipeline enforcement for Scroll
             FusedInputEvent::Scroll { pos, delta, .. } => {
                 let pointer_id = PointerId::MOUSE;
                 let event_kind = "Scroll";
@@ -3955,14 +3955,14 @@ impl EventRouter {
                 repeat,
                 ..
             } => {
-                // RFC-HAL-079 Phase-2: Full pipeline enforcement for KeyDown
+                // SPEC-HAL-079 Phase-2: Full pipeline enforcement for KeyDown
                 let pointer_id = PointerId::MOUSE; // Keyboard events use MOUSE as synthetic ID
                 let event_kind = "KeyDown";
 
                 // Update current modifiers state for pointer events
                 self.current_modifiers = modifiers;
 
-                // RFC-HAL-268: Double-tap Ctrl detection
+                // SPEC-HAL-268: Double-tap Ctrl detection
                 if key_code == KeyCode::Control && !repeat {
                     match self.ctrl_double_tap {
                         CtrlDoubleTapState::WaitingSecondPress(t)
@@ -4000,7 +4000,7 @@ impl EventRouter {
                 // ===== PHASE 3: Routing =====
                 self.enter_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
 
-                // RFC-HAL-107: Build KeyEvent first, dispatch to focused widget before fallbacks
+                // SPEC-HAL-107: Build KeyEvent first, dispatch to focused widget before fallbacks
                 let key_event = KeyEvent {
                     key_code,
                     is_down: true,
@@ -4009,7 +4009,7 @@ impl EventRouter {
                     text: None,
                 };
 
-                // RFC-HAL-107: If there's a focused widget, dispatch to it first.
+                // SPEC-HAL-107: If there's a focused widget, dispatch to it first.
                 // If it handles the key, skip all fallback logic.
                 if let Some(focused_id) = domain_state.focus_manager.focused() {
                     let handled = self.dispatch_to_widget(
@@ -4031,7 +4031,7 @@ impl EventRouter {
                     }
                 }
 
-                // RFC-HAL-176: In Capture mode, widget owns all keys.
+                // SPEC-HAL-176: In Capture mode, widget owns all keys.
                 // If widget didn't handle the key, no fallback navigation.
                 // EXCEPTION: Tab always proceeds to focus navigation regardless of Capture mode.
                 // (Escape is handled by app.rs engine action dispatch before reaching here.)
@@ -4055,7 +4055,7 @@ impl EventRouter {
 
                 // Fallback logic: only reached if no focused widget or widget didn't handle key
 
-                // RFC-HAL-038 Stage 5: Intercept ESC for focus reset (before Tab/Arrow)
+                // SPEC-HAL-038 Stage 5: Intercept ESC for focus reset (before Tab/Arrow)
                 if key_code == KeyCode::Escape {
                     if self.handle_escape(tree, domain_state) {
                         // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
@@ -4069,10 +4069,10 @@ impl EventRouter {
                     // ESC unhandled, fall through to normal routing
                 }
 
-                // RFC-HAL-038 Stage 6: Intercept Enter/Space for keyboard activation
+                // SPEC-HAL-038 Stage 6: Intercept Enter/Space for keyboard activation
                 // Only on initial press (not repeat) to prevent spam activations
                 if matches!(key_code, KeyCode::Enter | KeyCode::Space) && !repeat {
-                    // RFC-HAL-131E: Try projected routing for keyboard activation
+                    // SPEC-HAL-131E: Try projected routing for keyboard activation
                     // If we have an active projected hit context, use it for Enter/Space
                     if let Some(hit) = self.last_projected_hit.clone() {
                         // Verify container still has focus
@@ -4108,7 +4108,7 @@ impl EventRouter {
                     // No focused widget or widget doesn't accept activation, fall through
                 }
 
-                // RFC-HAL-038 Stage 2: Intercept Tab for focus navigation
+                // SPEC-HAL-038 Stage 2: Intercept Tab for focus navigation
                 if key_code == KeyCode::Tab {
                     if let Some(root_id) = root {
                         let reverse = modifiers.shift;
@@ -4157,7 +4157,7 @@ impl EventRouter {
                     // No root provided, fall through to normal routing
                 }
 
-                // RFC-HAL-131E: Intercept Up/Down for projected focus navigation
+                // SPEC-HAL-131E: Intercept Up/Down for projected focus navigation
                 if matches!(key_code, KeyCode::Up | KeyCode::Down) {
                     if let Some(hit) = self.last_projected_hit.clone() {
                         // Verify container still has focus
@@ -4197,7 +4197,7 @@ impl EventRouter {
                     }
                 }
 
-                // RFC-HAL-131E: Intercept PageUp/PageDown/Home/End for projected focus navigation
+                // SPEC-HAL-131E: Intercept PageUp/PageDown/Home/End for projected focus navigation
                 if matches!(
                     key_code,
                     KeyCode::PageUp | KeyCode::PageDown | KeyCode::Home | KeyCode::End
@@ -4275,7 +4275,7 @@ impl EventRouter {
                     }
                 }
 
-                // RFC-HAL-038 Stage 5: Intercept arrow keys for directional navigation
+                // SPEC-HAL-038 Stage 5: Intercept arrow keys for directional navigation
                 let arrow_direction = match key_code {
                     KeyCode::Up => Some(Direction::Up),
                     KeyCode::Down => Some(Direction::Down),
@@ -4314,14 +4314,14 @@ impl EventRouter {
                 modifiers,
                 ..
             } => {
-                // RFC-HAL-079 Phase-2: Full pipeline enforcement for KeyUp
+                // SPEC-HAL-079 Phase-2: Full pipeline enforcement for KeyUp
                 let pointer_id = PointerId::MOUSE; // Keyboard events use MOUSE as synthetic ID
                 let event_kind = "KeyUp";
 
                 // Update current modifiers state for pointer events
                 self.current_modifiers = modifiers;
 
-                // RFC-HAL-268: Double-tap Ctrl detection
+                // SPEC-HAL-268: Double-tap Ctrl detection
                 if key_code == KeyCode::Control {
                     match self.ctrl_double_tap {
                         CtrlDoubleTapState::Active => {
@@ -4370,7 +4370,7 @@ impl EventRouter {
             FusedInputEvent::TextInput {
                 text, modifiers, ..
             } => {
-                // RFC-HAL-079 Phase-2: Full pipeline enforcement for TextInput
+                // SPEC-HAL-079 Phase-2: Full pipeline enforcement for TextInput
                 let pointer_id = PointerId::MOUSE; // Text input uses MOUSE as synthetic ID
                 let event_kind = "TextInput";
 
@@ -4385,7 +4385,7 @@ impl EventRouter {
                 // ===== PHASE 3: Routing =====
                 self.enter_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
 
-                // RFC-HAL-033 Phase 2: Route text input directly without synthetic KeyEvent
+                // SPEC-HAL-033 Phase 2: Route text input directly without synthetic KeyEvent
                 if let Some(focused_id) = domain_state.focus_manager.focused() {
                     let text_event = crate::core::event::TextInputEvent { text, modifiers };
                     self.route_to_widget(
@@ -4411,13 +4411,13 @@ impl EventRouter {
             }
 
             FusedInputEvent::FocusChanged { focused, .. } => {
-                // RFC-HAL-038 Stage 9/10: Window focus events are internal only (not dispatched to widgets)
+                // SPEC-HAL-038 Stage 9/10: Window focus events are internal only (not dispatched to widgets)
                 if !focused {
                     // Window deactivation: remember focus before clearing
                     if let Some(current_focus) = domain_state.focus_manager.focused() {
                         domain_state.focus_manager.remember_focus(current_focus);
                         tracing::debug!(
-                            "RFC-HAL-038 Stage 10: Remembered focus {:?} before deactivation",
+                            "SPEC-HAL-038 Stage 10: Remembered focus {:?} before deactivation",
                             current_focus.0
                         );
                     }
@@ -4428,7 +4428,7 @@ impl EventRouter {
                     // then returns — we must not think SHIFT is still held.
                     self.current_modifiers = Modifiers::default();
 
-                    // RFC-079 INV-079-FOCUS-LOSS-TEARDOWN: Cancel all pointer sessions on focus loss.
+                    // SPEC-079 INV-079-FOCUS-LOSS-TEARDOWN: Cancel all pointer sessions on focus loss.
                     // This is a hard cancel - no widget callbacks (on_gesture_cancel not called).
                     // User may be mid-drag when switching windows; capture must not persist.
                     // Uses cancel_pointer_session (no tree) to avoid callbacks.
@@ -4438,10 +4438,10 @@ impl EventRouter {
                     );
 
                     tracing::debug!(
-                        "RFC-HAL-038 Stage 9: Window lost focus, blurred widget, reset modifiers, cancelled captures"
+                        "SPEC-HAL-038 Stage 9: Window lost focus, blurred widget, reset modifiers, cancelled captures"
                     );
                 } else {
-                    // RFC-HAL-038 Stage 10: Window activation - try to restore focus
+                    // SPEC-HAL-038 Stage 10: Window activation - try to restore focus
                     self.try_restore_focus(tree, domain_state);
                 }
             }
@@ -4461,7 +4461,7 @@ impl EventRouter {
 }
 
 // ============================================================================
-// RFC-HAL-024 Stage 6: Event Router Tests
+// SPEC-HAL-024 Stage 6: Event Router Tests
 // ============================================================================
 
 #[cfg(test)]
@@ -4478,7 +4478,7 @@ mod tests {
 
     /// Test widget that records received events for verification
     struct RecordingWidget {
-        /// RFC-HAL-087: Widget-internal ID (not used by tree)
+        /// SPEC-HAL-087: Widget-internal ID (not used by tree)
         internal_id: WidgetInternalId,
         received_events: Rc<RefCell<Vec<(f32, f32)>>>,
     }
@@ -4508,7 +4508,7 @@ mod tests {
             _constraints: Constraints,
             _children: &[NodeId],
         ) -> LayoutResult {
-            // RFC-HAL-086 Stage 2: Return LayoutResult (no overflow)
+            // SPEC-HAL-086 Stage 2: Return LayoutResult (no overflow)
             LayoutResult::fit(Size::new(100.0, 50.0))
         }
 
@@ -4533,7 +4533,7 @@ mod tests {
         }
     }
 
-    /// RFC-HAL-024 Stage 6: Verify local_pos is computed from absolute_paint_rect
+    /// SPEC-HAL-024 Stage 6: Verify local_pos is computed from absolute_paint_rect
     #[test]
     fn test_local_pos_from_absolute_paint_rect() {
         let _guard = LayoutAuthorityGuard::enter();
@@ -4565,7 +4565,7 @@ mod tests {
         // Compute absolute positions and paint rects (Stage 3B)
         crate::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
         crate::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
-        // RFC-HAL-088 Stage 3: Compute viewports for hit-testing
+        // SPEC-HAL-088 Stage 3: Compute viewports for hit-testing
         tree.compute_viewports(root);
 
         // Verify absolute_paint_rects are correct:
@@ -4581,7 +4581,7 @@ mod tests {
         // Expected local_pos for grandchild: (20-15, 30-25) = (5, 5)
         let mut router = EventRouter::new();
         let mut domain_state = InteractionDomainState::new();
-        // RFC-079: Enter Routing phase before dispatch (normally done by pipeline orchestrator)
+        // SPEC-079: Enter Routing phase before dispatch (normally done by pipeline orchestrator)
         router.enter_phase(InputPipelinePhase::Routing, PointerId::MOUSE, "test");
         #[allow(deprecated)]
         {
@@ -4592,7 +4592,7 @@ mod tests {
                 kind: PointerEventKind::Move,
                 button: None,
                 modifiers: Modifiers::default(),
-                pointer_type: PointerType::Mouse, // RFC-HAL-128 Stage 7
+                pointer_type: PointerType::Mouse, // SPEC-HAL-128 Stage 7
             };
             router.route_pointer_event(&mut tree, pointer_event, &mut domain_state);
         }
@@ -4608,7 +4608,7 @@ mod tests {
         );
     }
 
-    /// RFC-HAL-024 Stage 6: Verify hit_test result is used for routing
+    /// SPEC-HAL-024 Stage 6: Verify hit_test result is used for routing
     #[test]
     fn test_hit_test_determines_target() {
         let _guard = LayoutAuthorityGuard::enter();
@@ -4639,7 +4639,7 @@ mod tests {
         // Compute absolute positions, paint rects, and viewports
         crate::core::app::compute_absolute_positions(&mut tree, root, Point::zero());
         crate::core::app::compute_absolute_paint_rects(&mut tree, root, Point::zero());
-        // RFC-HAL-088 Stage 3: Compute viewports for hit-testing
+        // SPEC-HAL-088 Stage 3: Compute viewports for hit-testing
         tree.compute_viewports(root);
 
         // Hit-test at (50, 50) should hit left_child
@@ -4652,13 +4652,13 @@ mod tests {
     }
 
     // ============================================================================
-    // RFC-HAL-079 Phase-2: Phase Violation Tests
+    // SPEC-HAL-079 Phase-2: Phase Violation Tests
     // ============================================================================
 
     /// Test that dispatch_to_widget panics when not in Routing phase (debug only)
     #[test]
     #[cfg(debug_assertions)]
-    #[should_panic(expected = "RFC-079 VIOLATION")]
+    #[should_panic(expected = "SPEC-079 VIOLATION")]
     fn test_phase_violation_dispatch_outside_routing() {
         let _guard = LayoutAuthorityGuard::enter();
         let mut tree = WidgetTree::new();
@@ -4700,7 +4700,7 @@ mod tests {
     /// Test that entering a phase while already in a phase panics (debug only)
     #[test]
     #[cfg(debug_assertions)]
-    #[should_panic(expected = "RFC-079 VIOLATION")]
+    #[should_panic(expected = "SPEC-079 VIOLATION")]
     fn test_phase_violation_double_enter() {
         let router = EventRouter::new();
 
@@ -4714,7 +4714,7 @@ mod tests {
     /// Test that exiting wrong phase panics (debug only)
     #[test]
     #[cfg(debug_assertions)]
-    #[should_panic(expected = "RFC-079 VIOLATION")]
+    #[should_panic(expected = "SPEC-079 VIOLATION")]
     fn test_phase_violation_wrong_exit() {
         let router = EventRouter::new();
 

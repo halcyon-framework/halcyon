@@ -1,20 +1,20 @@
-# RFC-HAL-219: TabBar Control Invariants
+# SPEC-HAL-219: TabBar Control Invariants
 
 **Status:** Binding  
 **Layer:** Control / Navigation Surface  
 **Scope:** TabBar control only  
-**Ground Truth:** RFC-HAL-201, RFC-HAL-206, RFC-HAL-207, RFC-HAL-208
+**Ground Truth:** SPEC-HAL-201, SPEC-HAL-206, SPEC-HAL-207, SPEC-HAL-208
 
 ---
 
 ## 0. Purpose
 
-This RFC defines **engine-grade invariants** for the TabBar control.
+This SPEC defines **engine-grade invariants** for the TabBar control.
 
 A TabBar is a **navigation selector** between mutually exclusive views.
 It is not a container, not a layout manager, and not a content owner.
 
-This RFC exists to prevent TabBars from turning into:
+This SPEC exists to prevent TabBars from turning into:
 - layout controllers
 - content switches with hidden logic
 - stateful view managers
@@ -213,13 +213,13 @@ No invariant may be violated for:
 - platform mimicry
 - convenience
 
-New behavior requires a new RFC.
+New behavior requires a new SPEC.
 
 ---
 
 ## 2. Non-Goals (Explicit)
 
-This RFC does **not** define:
+This SPEC does **not** define:
 - tab content rendering
 - transitions or animations
 - swipe navigation
@@ -235,4 +235,4 @@ Those belong to higher-level systems.
 - No content ownership, no layout authority
 - Explicit, stateless selection emission
 
-This RFC locks TabBar as a **pure navigation selector**, nothing more.
+This SPEC locks TabBar as a **pure navigation selector**, nothing more.

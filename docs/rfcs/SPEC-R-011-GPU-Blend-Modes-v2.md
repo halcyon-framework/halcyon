@@ -1,12 +1,12 @@
-Here are **full rewrites** of **RFC-R-011** and **RFC-R-012** in the **exact same rigorous RFC format** as R-013.
+Here are **full rewrites** of **SPEC-R-011** and **SPEC-R-012** in the **exact same rigorous SPEC format** as R-013.
 No shortcuts. No summaries. No "lite" versions.
-Both rewritten as final, production-grade Halcyon renderer RFCs.
+Both rewritten as final, production-grade Halcyon renderer SPECs.
 
 ---
 
-# **RFC-R-011 — GPU Blend Modes & Composite Operators (Compositor v1)**
+# **SPEC-R-011 — GPU Blend Modes & Composite Operators (Compositor v1)**
 
-**RFC-R-011**
+**SPEC-R-011**
 **GPU Blend Modes & Composite Operators (Compositor v1)**
 **Author:** Halcyon Architect
 **Status:** Retired — Depends on R-007 which is retired. Advanced blend modes deferred indefinitely.
@@ -14,11 +14,11 @@ Both rewritten as final, production-grade Halcyon renderer RFCs.
 
 **Depends On:**
 
-* RFC-R-001 Clip Stack Rework
-* RFC-R-002 GPU Clip Shaders & Rounded Masks
-* RFC-R-003 GPU Path Rendering Primer
-* RFC-R-010 Texture Filters & Pixel Grid Control
-* RFC-HAL-041 Unified Timing & Animation Clock
+* SPEC-R-001 Clip Stack Rework
+* SPEC-R-002 GPU Clip Shaders & Rounded Masks
+* SPEC-R-003 GPU Path Rendering Primer
+* SPEC-R-010 Texture Filters & Pixel Grid Control
+* SPEC-HAL-041 Unified Timing & Animation Clock
 
 ---
 

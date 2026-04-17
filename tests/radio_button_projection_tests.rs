@@ -1,4 +1,4 @@
-// RFC-HAL-131 Stage 1: RadioButton Projection Tests
+// SPEC-HAL-131 Stage 1: RadioButton Projection Tests
 // Tests for the projection widget (not reducer — see radio_group_reducer_tests.rs).
 
 use std::collections::HashMap;

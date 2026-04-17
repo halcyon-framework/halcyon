@@ -1,4 +1,4 @@
-// RFC-HAL-038 Stage 8: Pointer Capture × Focus Coordination
+// SPEC-HAL-038 Stage 8: Pointer Capture × Focus Coordination
 //
 // Tests that verify focus and pointer capture work together correctly:
 // - Primary press captures AND focuses

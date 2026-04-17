@@ -1,4 +1,4 @@
-**RFC-HAL-010: Halcyon — Widget System & Composition Model**
+**SPEC-HAL-010: Halcyon — Widget System & Composition Model**
 
 ### **IMPORTANT: ScrollArea is a fixed-width container.**
 
@@ -18,7 +18,7 @@ Scrollbars always align to ScrollArea.rect.
 
 ## 1. Purpose
 
-This RFC defines **how widgets actually exist** in Halcyon:
+This SPEC defines **how widgets actually exist** in Halcyon:
 
 * how they are **identified**
 * how they are **stored**
@@ -27,7 +27,7 @@ This RFC defines **how widgets actually exist** in Halcyon:
 * how they support **dynamic structures** like lists, tables, and order books.
 
 Everything else (layout, event routing, state model) already assumes a tree of widgets.
-This RFC says what that tree actually is.
+This SPEC says what that tree actually is.
 
 ---
 
@@ -64,10 +64,10 @@ The widget system must:
 
 5. Integrate with:
 
-    * **Layout** (RFC-HAL-008),
-    * **Event Routing** (RFC-HAL-009),
-    * **Scene Graph** (RFC-HAL-005),
-    * **State Model** (RFC-HAL-007).
+    * **Layout** (SPEC-HAL-008),
+    * **Event Routing** (SPEC-HAL-009),
+    * **Scene Graph** (SPEC-HAL-005),
+    * **State Model** (SPEC-HAL-007).
 
 6. Be **predictable** and **explicit**:
 
@@ -261,7 +261,7 @@ impl WidgetTree {
 
 ## 5. Widget Trait Refinement
 
-Existing trait (from RFC-002 / RFC-004) becomes:
+Existing trait (from SPEC-002 / SPEC-004) becomes:
 
 ```rust
 pub trait Widget {
@@ -452,7 +452,7 @@ There is **no “update props” hook** at trait level; props are updated by app
 
 ## 8. Layout + WidgetTree Integration
 
-Layout pass (from RFC-HAL-008) is refined:
+Layout pass (from SPEC-HAL-008) is refined:
 
 * It operates **top-down** using `WidgetTree`.
 
@@ -527,16 +527,16 @@ Widgets themselves typically use builder with their own rect offset.
 
 ---
 
-## 10. Event Routing + WidgetTree (Tie-In to RFC-HAL-009)
+## 10. Event Routing + WidgetTree (Tie-In to SPEC-HAL-009)
 
-Event routing (from RFC-HAL-009) uses `WidgetTree`:
+Event routing (from SPEC-HAL-009) uses `WidgetTree`:
 
 * Hit-test works by walking nodes and using `node.rect`.
 * Routing uses parent/child links and NodeId path:
 
     * capture / target / bubble phases.
 
-This RFC adds the concrete data structure that routing operates on.
+This SPEC adds the concrete data structure that routing operates on.
 
 ---
 
@@ -561,7 +561,7 @@ impl Widget for ChartWidget {
     }
 
     fn paint(&self, builder: &mut SceneBuilder) {
-        // Chart-specific painting via Babylon integration (later RFC).
+        // Chart-specific painting via Babylon integration (later SPEC).
     }
 
     fn handle_event(&mut self, event: &Event, phase: EventPhase) -> bool {
@@ -600,7 +600,7 @@ A `LadderWidget` can use `DynamicChildren` for price levels:
 
 ## 12. Implementation Checklist
 
-When you/CC implement RFC-009:
+When you/CC implement SPEC-009:
 
 1. **Introduce `WidgetId`, `WidgetKey`, `NodeId`, `Rect`**:
 
@@ -638,7 +638,7 @@ When you/CC implement RFC-009:
 
     * top-down layout, depth-first paint.
 
-8. **Refactor event routing (RFC-004) to use `WidgetTree`**:
+8. **Refactor event routing (SPEC-004) to use `WidgetTree`**:
 
     * hit-testing via node.rect,
     * path computation via parent links.

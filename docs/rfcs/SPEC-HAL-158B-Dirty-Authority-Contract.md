@@ -1,14 +1,14 @@
-# RFC-HAL-158B: Dirty Authority Contract Resolution
+# SPEC-HAL-158B: Dirty Authority Contract Resolution
 
 **Status:** Binding
-**Depends on:** RFC-HAL-158 (Layout Invalidation Law)
+**Depends on:** SPEC-HAL-158 (Layout Invalidation Law)
 **Addresses:** Audit findings from Widget Dirty-Marking Audit (2025-01)
 
 ---
 
 ## Problem Statement
 
-RFC-HAL-158 establishes that layout reuse is gated by:
+SPEC-HAL-158 establishes that layout reuse is gated by:
 1. `dirty_layout == false`
 2. `last_constraints.is_some()`
 3. `constraints == last_constraints`
@@ -171,9 +171,9 @@ pub fn set_content_size(&mut self, size: Size, tree: &mut WidgetTree, node_id: N
 
 ## Non-Goals
 
-- This RFC does not change layout reuse logic (that is correct)
-- This RFC does not add runtime assertions (the fix is structural)
-- This RFC does not address event-driven mutations (handle_event paths have EventContext and can dirty via `cx.invalidate_layout()`)
+- This SPEC does not change layout reuse logic (that is correct)
+- This SPEC does not add runtime assertions (the fix is structural)
+- This SPEC does not address event-driven mutations (handle_event paths have EventContext and can dirty via `cx.invalidate_layout()`)
 
 ---
 

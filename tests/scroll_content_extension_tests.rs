@@ -1,4 +1,4 @@
-// RFC-HAL-131A: Content Extension Contract Tests (Model 1: Finite Illusion)
+// SPEC-HAL-131A: Content Extension Contract Tests (Model 1: Finite Illusion)
 //
 // Tests validating the scroll content extension contract for virtualized,
 // unbounded feeds that grow over time.

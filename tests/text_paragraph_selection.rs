@@ -1,4 +1,4 @@
-// RFC-HAL-052 Stage 6: Paragraph Selection Tests
+// SPEC-HAL-052 Stage 6: Paragraph Selection Tests
 
 use halcyon::core::editing::{
     ClusterBoundary, ParagraphBoundary, find_paragraph_boundary, paragraph_drag_update,

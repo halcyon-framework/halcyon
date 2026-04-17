@@ -1,16 +1,16 @@
-# RFC-HAL-235: Focus Resolution and Routing Authority
+# SPEC-HAL-235: Focus Resolution and Routing Authority
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Input / Focus Authority / Navigation Coordination
 **Owner:** Core Architecture
-**Depends On:** RFC-HAL-002, RFC-HAL-038, RFC-HAL-150, RFC-HAL-228, RFC-HAL-231, RFC-HAL-232
+**Depends On:** SPEC-HAL-002, SPEC-HAL-038, SPEC-HAL-150, SPEC-HAL-228, SPEC-HAL-231, SPEC-HAL-232
 **Applies To:** Keyboard focus, pointer focus, focus traversal, routed input, surface-local focus domains
 
 ---
 
 ## 1. Purpose
 
-This RFC defines focus resolution and routing authority within Halcyon.
+This SPEC defines focus resolution and routing authority within Halcyon.
 
 It establishes:
 - who decides where focus goes,
@@ -24,13 +24,13 @@ The primary goal is to eliminate implicit, widget-driven, or compositor-driven f
 
 ## 2. Scope
 
-This RFC governs:
+This SPEC governs:
 - focus ownership
 - focus routing
 - cross-surface focus transitions
 - focus invalidation on navigation or surface termination
 
-This RFC does not define:
+This SPEC does not define:
 - visual focus indicators
 - accessibility semantics
 - IME behavior
@@ -240,7 +240,7 @@ No persistent focus IDs across destroyed surfaces.
 
 ## 12. Non-Goals
 
-This RFC does not cover:
+This SPEC does not cover:
 - accessibility APIs
 - screen readers
 - focus visuals

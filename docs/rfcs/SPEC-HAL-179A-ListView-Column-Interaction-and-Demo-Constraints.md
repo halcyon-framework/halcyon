@@ -1,17 +1,17 @@
-# RFC-HAL-179A: Column Interaction, Resizing, Sorting, and Demo Constraints
+# SPEC-HAL-179A: Column Interaction, Resizing, Sorting, and Demo Constraints
 
 **Status:** Draft (Amendment)
 **Layer:** Core Widget / Interaction Component
 **Scope:** Column interaction intent mapping and demo constraints
-**Amends:** RFC-HAL-179 (Canonical ListView Component)
-**Parent:** RFC-HAL-164 (TabularSubstrate — semantic engine authority)
+**Amends:** SPEC-HAL-179 (Canonical ListView Component)
+**Parent:** SPEC-HAL-164 (TabularSubstrate — semantic engine authority)
 **Non-Goals:** TreeView, editing lifecycle, column grouping, permission/provider
 
 ---
 
 ## 1. Motivation
 
-RFC-HAL-179 deliberately established identity and boundaries but left two risks unresolved:
+SPEC-HAL-179 deliberately established identity and boundaries but left two risks unresolved:
 
 1. Column interactions (resize, sort) could bypass intent mapping and mutate state directly.
 2. Demo implementations could drift into partial, misleading, or non-representative behavior.
@@ -35,11 +35,11 @@ ListView maps input to:
 
 This is policy and gesture decoding, not semantic authority.
 
-TabularSubstrate (RFC-HAL-164–178) owns:
+TabularSubstrate (SPEC-HAL-164–178) owns:
 
-* Column Model and resolved horizontal geometry (RFC-HAL-165, RFC-HAL-168)
-* Sort projection and effective row order (RFC-HAL-171)
-* Intent execution and deferral (RFC-HAL-177)
+* Column Model and resolved horizontal geometry (SPEC-HAL-165, SPEC-HAL-168)
+* Sort projection and effective row order (SPEC-HAL-171)
+* Intent execution and deferral (SPEC-HAL-177)
 
 ListView emits intents; TabularSubstrate owns semantic meaning, validation, and execution.
 
@@ -50,8 +50,8 @@ ListView emits intents; TabularSubstrate owns semantic meaning, validation, and 
 ### 3.1 Resize Model
 
 * Column resizing is header-originated only
-* Resize lifecycle is Begin/Update/Commit/Cancel per RFC-HAL-169
-* Resize interaction must acquire capture and suppress scroll per RFC-HAL-169
+* Resize lifecycle is Begin/Update/Commit/Cancel per SPEC-HAL-169
+* Resize interaction must acquire capture and suppress scroll per SPEC-HAL-169
 * Resize interaction emits:
     * `ColumnResizeIntent { column_id, delta_px }`
 * Resize intent does not mutate column widths directly
@@ -59,7 +59,7 @@ ListView emits intents; TabularSubstrate owns semantic meaning, validation, and 
 ### 3.2 Width Resolution
 
 * ListView owns preferred width inputs and persistence
-* TabularSubstrate owns resolved column geometry (x_offset, width) via RFC-HAL-165/168
+* TabularSubstrate owns resolved column geometry (x_offset, width) via SPEC-HAL-165/168
 * Geometry table is authoritative for hit-testing and rendering
 * ListView may apply clamp/quantize only when committing a structural width preference update, not during pointer move dispatch, and never by reading/writing live geometry inside the interaction loop
 
@@ -100,8 +100,8 @@ Two lawful fulfillment modes exist:
 1. User interacts with column header
 2. ListView emits sort intent
 3. TabularSubstrate applies comparator to stable row set
-4. Comparator application is gated by deferred comparator rules during edit (RFC-HAL-174A)
-5. Intent deferral rules apply (RFC-HAL-177)
+4. Comparator application is gated by deferred comparator rules during edit (SPEC-HAL-174A)
+5. Intent deferral rules apply (SPEC-HAL-177)
 6. Identity stability is preserved
 
 Mixing modes within a single ListView instance is forbidden.
@@ -114,7 +114,7 @@ Mixing modes within a single ListView instance is forbidden.
 
 * Header and body must share a single horizontal scroll state
 * Horizontal scroll state may be owned at ListView composition boundary
-* TabularSubstrate MUST be the single consumer/propagator of the offset across Header/Body domains, as a post-resolution transform (RFC-HAL-168)
+* TabularSubstrate MUST be the single consumer/propagator of the offset across Header/Body domains, as a post-resolution transform (SPEC-HAL-168)
 
 ### 5.2 Forbidden Patterns
 
@@ -126,7 +126,7 @@ Mixing modes within a single ListView instance is forbidden.
 
 ## 6. Demo Objective (Binding Constraint)
 
-This amendment defines a mandatory demo objective for RFC-HAL-179 compliance.
+This amendment defines a mandatory demo objective for SPEC-HAL-179 compliance.
 
 ### 6.1 Demo Must Demonstrate
 
@@ -172,18 +172,18 @@ The following are explicitly forbidden and constitute regression:
 
 ---
 
-## 8. Relationship to Other RFCs
+## 8. Relationship to Other SPECs
 
-This amendment is subordinate to RFC-HAL-164 (TabularSubstrate semantic engine authority).
+This amendment is subordinate to SPEC-HAL-164 (TabularSubstrate semantic engine authority).
 
 This amendment intentionally leaves space for:
 
-* TreeView projection RFC
-* Editing lifecycle RFC
-* Column grouping RFC
-* Permission/provider RFC
+* TreeView projection SPEC
+* Editing lifecycle SPEC
+* Column grouping SPEC
+* Permission/provider SPEC
 
-Intent mapping rules defined here must not contradict TabularSubstrate semantic authority (RFC-HAL-164–178).
+Intent mapping rules defined here must not contradict TabularSubstrate semantic authority (SPEC-HAL-164–178).
 
 ---
 

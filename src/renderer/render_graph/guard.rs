@@ -1,4 +1,4 @@
-//! RFC-HAL-084 RenderGraph Authority + ABI Guard
+//! SPEC-HAL-084 RenderGraph Authority + ABI Guard
 //!
 //! This module provides compile-time enforcement that RenderGraph remains
 //! a pure consumer of DrawPlan/CompiledDrawPlan and does NOT reach back
@@ -11,7 +11,7 @@
 //! 3. Authority firewall via trait bounds and type assertions
 //! 4. One-way data flow verification (type-level proof)
 //!
-//! # Authority Firewall (RFC-HAL-084)
+//! # Authority Firewall (SPEC-HAL-084)
 //!
 //! RenderGraph and its nodes MUST NOT import:
 //! - `crate::compositor::Compositor`
@@ -59,14 +59,14 @@ mod tests {
     use crate::renderer::mesh_cache::MeshCache;
     use std::collections::HashMap;
 
-    /// Helper to create a DrawPlan via compositor path (RFC-HAL-081B mandatory).
+    /// Helper to create a DrawPlan via compositor path (SPEC-HAL-081B mandatory).
     fn make_draw_plan() -> DrawPlan<MultiSurfaceContract> {
         let scene = SceneGraph::new();
         let mut plan_builder = DrawPlanBuilder::new();
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
         let surface_id =
             compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
-        // RFC-HAL-163: build_multi() takes per-surface scenes HashMap
+        // SPEC-HAL-163: build_multi() takes per-surface scenes HashMap
         let mut surface_scenes = HashMap::new();
         surface_scenes.insert(surface_id, scene);
         plan_builder.build_multi(

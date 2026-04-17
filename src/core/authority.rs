@@ -1,5 +1,5 @@
 // ============================================================================
-// RFC-HAL-190: Authority Projection & Composite Widget Coordination
+// SPEC-HAL-190: Authority Projection & Composite Widget Coordination
 // ============================================================================
 //
 // This module implements the authority projection mechanism that allows
@@ -22,12 +22,12 @@ use crate::core::widget_tree::NodeId;
 use crate::utils::id::TreeWidgetId;
 
 // ============================================================================
-// Step 1: Authority Marker Trait (RFC-HAL-190 Section 13.1)
+// Step 1: Authority Marker Trait (SPEC-HAL-190 Section 13.1)
 // ============================================================================
 
 /// Marker trait for types that can be projected as authority.
 ///
-/// RFC-HAL-190 Section 13.1: A type is projectable as authority if it
+/// SPEC-HAL-190 Section 13.1: A type is projectable as authority if it
 /// implements this marker trait. The trait carries no methods; it exists
 /// for type discrimination in generic contexts.
 ///
@@ -48,7 +48,7 @@ use crate::utils::id::TreeWidgetId;
 pub trait Authority: 'static {}
 
 // ============================================================================
-// Step 2: Projection Type (RFC-HAL-190 Section 13.3)
+// Step 2: Projection Type (SPEC-HAL-190 Section 13.3)
 // ============================================================================
 
 /// Private marker to prevent external construction of Projection.
@@ -60,7 +60,7 @@ pub struct SealedMarker(());
 
 /// A read-only, phase-scoped view into parent-owned authority.
 ///
-/// RFC-HAL-190 Section 13.3: Projections are issued by the engine during
+/// SPEC-HAL-190 Section 13.3: Projections are issued by the engine during
 /// phase execution. The `'phase` lifetime is tied to the context lifetime,
 /// preventing storage across phases.
 ///
@@ -122,12 +122,12 @@ impl<'phase, A: Authority> Projection<'phase, A> {
 // INV-AUTH-PROJECTION-2: Projection does not implement Clone, Copy, or any lifetime-extending trait
 
 // ============================================================================
-// Step 3: AuthorityProvider Trait (RFC-HAL-190 Section 13.2)
+// Step 3: AuthorityProvider Trait (SPEC-HAL-190 Section 13.2)
 // ============================================================================
 
 /// Trait for widgets that provide (own) authority state.
 ///
-/// RFC-HAL-190 Section 13.2: Widgets that own authorities declare this
+/// SPEC-HAL-190 Section 13.2: Widgets that own authorities declare this
 /// during tree construction. The engine uses this to build the authority
 /// registry.
 ///
@@ -173,7 +173,7 @@ pub trait AuthorityProvider {
 }
 
 // ============================================================================
-// Step 4: Authority Registry (RFC-HAL-190 Section 13.2)
+// Step 4: Authority Registry (SPEC-HAL-190 Section 13.2)
 // ============================================================================
 
 /// Entry in the authority registry mapping TypeId to NodeId.
@@ -190,7 +190,7 @@ pub struct AuthorityEntry {
 
 /// Registry of authority providers in the widget tree.
 ///
-/// RFC-HAL-190 Section 13.2: The engine maintains this mapping from
+/// SPEC-HAL-190 Section 13.2: The engine maintains this mapping from
 /// (NodeId, TypeId) to authority availability.
 ///
 /// The registry is rebuilt on tree mutation only (not per frame).
@@ -254,12 +254,12 @@ impl AuthorityRegistry {
 }
 
 // ============================================================================
-// Step 6: Intent Trait (RFC-HAL-190 Section 14.2)
+// Step 6: Intent Trait (SPEC-HAL-190 Section 14.2)
 // ============================================================================
 
 /// Trait for structured requests expressing desired semantic change.
 ///
-/// RFC-HAL-190 Section 14.2: Intents are emitted by child widgets to
+/// SPEC-HAL-190 Section 14.2: Intents are emitted by child widgets to
 /// express desired changes without performing mutation. They are
 /// processed only by the authority owner.
 ///
@@ -287,12 +287,12 @@ pub trait Intent: Any + Send {
 }
 
 // ============================================================================
-// Step 7: Intent Buffer (RFC-HAL-190 Section 14.1)
+// Step 7: Intent Buffer (SPEC-HAL-190 Section 14.1)
 // ============================================================================
 
 /// Buffer for pending intents targeting a specific authority owner.
 ///
-/// RFC-HAL-190 Section 14.1: The engine owns all intent buffers, keyed
+/// SPEC-HAL-190 Section 14.1: The engine owns all intent buffers, keyed
 /// by the TreeWidgetId of the authority owner widget.
 ///
 /// # Invariants
@@ -336,7 +336,7 @@ impl IntentBuffer {
 
 /// Collection of all intent buffers for the current frame.
 ///
-/// RFC-HAL-190 Section 14.1: The engine owns all intent buffers,
+/// SPEC-HAL-190 Section 14.1: The engine owns all intent buffers,
 /// keyed by the TreeWidgetId of the authority owner widget.
 #[derive(Default)]
 pub struct IntentBuffers {
@@ -380,12 +380,12 @@ impl IntentBuffers {
 }
 
 // ============================================================================
-// Step 9: AuthorityOwner Trait (RFC-HAL-190 Section 14.4)
+// Step 9: AuthorityOwner Trait (SPEC-HAL-190 Section 14.4)
 // ============================================================================
 
 /// Trait for widgets that own and mutate authority state.
 ///
-/// RFC-HAL-190 Section 14.4: Authority owners process pending intents
+/// SPEC-HAL-190 Section 14.4: Authority owners process pending intents
 /// during the deferred mutation phase. The engine calls `process_intents`
 /// after event routing completes.
 ///
@@ -431,7 +431,7 @@ pub trait AuthorityOwner {
 // Authority lookup is implemented in WidgetTree::lookup_authority().
 // There is exactly ONE lookup implementation (INV-AUTH-SINGLE-LOOKUP).
 //
-// The lookup algorithm (RFC-HAL-190 Section 13.4):
+// The lookup algorithm (SPEC-HAL-190 Section 13.4):
 // 1. Start from the requesting widget's NodeId
 // 2. Walk the ancestor chain toward the root
 // 3. For each ancestor, check if it provides the requested TypeId

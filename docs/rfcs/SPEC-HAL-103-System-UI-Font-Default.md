@@ -1,4 +1,4 @@
-# RFC-HAL-103: Native SystemUI Font Pipeline & Default OS Font Adoption
+# SPEC-HAL-103: Native SystemUI Font Pipeline & Default OS Font Adoption
 
 System-UI font discovery, loading, and default typography per platform
 
@@ -7,23 +7,23 @@ System-UI font discovery, loading, and default typography per platform
 
 **Depends on:**
 
-* RFC-HAL-006 – Text & Font System
-* RFC-HAL-048 – Paragraph & Text Layout Engine
-* RFC-HAL-049 – Font Collections & Fallback Rules
-* RFC-HAL-050 – Unified Text Shaping Architecture
-* RFC-HAL-065 – Complex Text Shaping Validation
-* RFC-HAL-090–099 – Typography / Layout / Precision
+* SPEC-HAL-006 – Text & Font System
+* SPEC-HAL-048 – Paragraph & Text Layout Engine
+* SPEC-HAL-049 – Font Collections & Fallback Rules
+* SPEC-HAL-050 – Unified Text Shaping Architecture
+* SPEC-HAL-065 – Complex Text Shaping Validation
+* SPEC-HAL-090–099 – Typography / Layout / Precision
 
 **Planned follow-ups:**
 
-* RFC-HAL-104 – Font Fallback Stacks & User-Configurable Typography
-* RFC-HAL-105 – Font Discovery & Diagnostics (Debug Tools / Dev Overlay)
+* SPEC-HAL-104 – Font Fallback Stacks & User-Configurable Typography
+* SPEC-HAL-105 – Font Discovery & Diagnostics (Debug Tools / Dev Overlay)
 
 ---
 
 ## 0. Purpose
 
-This RFC defines the **native SystemUI font pipeline** for Halcyon:
+This SPEC defines the **native SystemUI font pipeline** for Halcyon:
 
 * How we discover and load **OS-native UI fonts** (Segoe UI / SF / system-ui stack).
 * How `FontFamily::SystemUI` is **actually implemented** instead of being an alias for embedded Inter.
@@ -46,7 +46,7 @@ Goal: introduce a **real SystemUI pipeline** without breaking the existing text 
 
 ### 1.1 Role
 
-RFC-HAL-103 defines:
+SPEC-HAL-103 defines:
 
 * A **platform-neutral contract** for “system UI font”:
 
@@ -62,11 +62,11 @@ RFC-HAL-103 defines:
 
 ### 1.2 Non-Goals
 
-This RFC does **not** define:
+This SPEC does **not** define:
 
 * Arbitrary user font selection / font pickers.
 * Full-blown font management UI or configuration files.
-* Complex styled stacks like `"system-ui, -apple-system, BlinkMacSystemFont, ..."` (that’s RFC-HAL-104 territory).
+* Complex styled stacks like `"system-ui, -apple-system, BlinkMacSystemFont, ..."` (that’s SPEC-HAL-104 territory).
 * Fine-grained platform-specific weight/optical-size gymnastics (SF text vs display, etc).
 
 We keep it to:
@@ -280,7 +280,7 @@ If fontconfig isn’t available or fails, we can still fall back to DejaVuSans a
 
 If even that fails, the ultimate fallback remains embedded Inter.
 
-Where exact C-level API details are needed, they must be implemented in the platform module; this RFC just fixes the behavior and contracts.
+Where exact C-level API details are needed, they must be implemented in the platform module; this SPEC just fixes the behavior and contracts.
 If Claude needs concrete function names and they’re not available with certainty, the correct answer is: **“Exact verified detail not available.”**
 
 ---
@@ -296,7 +296,7 @@ Required behavioral change:
 
 Rules:
 
-1. Any widget that currently relies on “whatever the engine uses” should, after this RFC, effectively land on `SystemUI` as primary.
+1. Any widget that currently relies on “whatever the engine uses” should, after this SPEC, effectively land on `SystemUI` as primary.
 2. Inter remains usable as an **explicitly named font** if loaded, but not the engine-wide default.
 
 ---

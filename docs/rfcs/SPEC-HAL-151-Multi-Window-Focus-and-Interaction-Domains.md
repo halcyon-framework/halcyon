@@ -1,10 +1,10 @@
-# RFC-HAL-151: Multi-Window Focus and Interaction Domains
+# SPEC-HAL-151: Multi-Window Focus and Interaction Domains
 
 **Status:** IMPLEMENTED (engine-level)
 **Implementation date:** 2026-01
 **Layer:** Windowing & Interaction Model
 **Scope:** Focus, capture, and interaction isolation across multiple windows
-**Depends on:** RFC-HAL-038, RFC-HAL-140, RFC-HAL-142, RFC-HAL-150
+**Depends on:** SPEC-HAL-038, SPEC-HAL-140, SPEC-HAL-142, SPEC-HAL-150
 **Constrains:** Engine-level semantics only (no OS or platform policy invention)
 
 ---
@@ -36,7 +36,7 @@ Most frameworks treat windows as **visual containers**, not **interaction domain
 
 Halcyon treats each window as a **hard interaction boundary**.
 
-This RFC defines **how focus, capture, and intent are partitioned across windows**, and makes cross-window leakage architecturally illegal.
+This SPEC defines **how focus, capture, and intent are partitioned across windows**, and makes cross-window leakage architecturally illegal.
 
 ---
 
@@ -195,20 +195,20 @@ Given the same window state and input, routing MUST be identical.
 
 ---
 
-## SECTION L — Interaction with Existing RFCs
+## SECTION L — Interaction with Existing SPECs
 
-* Focus & capture: RFC-HAL-140
-* Interaction authority: RFC-HAL-142
-* Compositor limits: RFC-HAL-150
-* Focus routing substrate: RFC-HAL-038
+* Focus & capture: SPEC-HAL-140
+* Interaction authority: SPEC-HAL-142
+* Compositor limits: SPEC-HAL-150
+* Focus routing substrate: SPEC-HAL-038
 
-RFC-HAL-151 introduces **no new windowing features**, only isolation rules.
+SPEC-HAL-151 introduces **no new windowing features**, only isolation rules.
 
 ---
 
 ## SECTION M — Acceptance Criteria
 
-RFC-HAL-151 is satisfied when the following mechanically checkable criteria are met:
+SPEC-HAL-151 is satisfied when the following mechanically checkable criteria are met:
 
 ### M.1 — Invariant Enforcement Functions
 
@@ -308,22 +308,22 @@ When multi-window widget trees are implemented, these call sites will resolve th
 
 ## SECTION P — Deferred / Explicitly Out of Scope
 
-The following are explicitly deferred and require new RFCs:
+The following are explicitly deferred and require new SPECs:
 
 * Per-window widget trees
 * Cross-window drag-and-drop
 * OS-level modality semantics beyond focus gating
-* Multi-window compositor scene ownership (addressed by RFC-HAL-082)
+* Multi-window compositor scene ownership (addressed by SPEC-HAL-082)
 * Window-to-window data transfer protocols
 
-These are not forgotten — they are declared out of scope for RFC-HAL-151.
+These are not forgotten — they are declared out of scope for SPEC-HAL-151.
 
 ---
 
 ## SECTION Q — Closure Statement
 
-**This RFC is CLOSED.**
+**This SPEC is CLOSED.**
 
 The engine-level interaction domain isolation is complete. Cross-window input leakage is architecturally impossible given the current implementation.
 
-Any changes to multi-window interaction semantics require a new RFC.
+Any changes to multi-window interaction semantics require a new SPEC.

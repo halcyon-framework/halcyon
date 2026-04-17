@@ -1,4 +1,4 @@
-//! RFC-HAL-084: RenderGraph v2 — GPU Pass Orchestration
+//! SPEC-HAL-084: RenderGraph v2 — GPU Pass Orchestration
 //!
 //! This module implements the RenderGraph system for orchestrating GPU work
 //! with explicit phase separation (Build/Compile/Execute) and pass dependencies.
@@ -21,7 +21,7 @@
 //! Vec<CommandBuffer> (returned to platform for submission)
 //! ```
 //!
-//! # Invariants (RFC-HAL-084 Section B)
+//! # Invariants (SPEC-HAL-084 Section B)
 //!
 //! - INV-RG-001: Orchestration only — no geometry generation
 //! - INV-RG-002: DrawPlan is sole input; SceneCache never reaches RenderGraph

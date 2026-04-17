@@ -1,4 +1,4 @@
-**RFC-HAL-009: Halcyon — Event Routing & Hit-Testing**
+**SPEC-HAL-009: Halcyon — Event Routing & Hit-Testing**
 
 **Author:** Daedalus  
 **Date:** 2025-11-16  
@@ -23,10 +23,10 @@ Event system must:
   - ladder interactions (click-and-drag on price levels),
   - docking / window dragging.
 
-Non-goals (for this RFC):
+Non-goals (for this SPEC):
 
 - Gesture recognition (pinch, swipe).
-- IME/text composition details (TextField RFC later).
+- IME/text composition details (TextField SPEC later).
 - Undo/redo or command bus.
 
 ---
@@ -415,7 +415,7 @@ We can:
 * extend `PointerEventKind` with `DoubleClick`, or
 * keep a separate higher level event inside widgets.
 
-RFC stance: **extend PointerEventKind** for clarity:
+SPEC stance: **extend PointerEventKind** for clarity:
 
 ```rust
 pub enum PointerEventKind {
@@ -540,7 +540,7 @@ Again: event system only needs to deliver high-frequency Move+Down/Up with captu
 
 ## 13. Implementation Checklist
 
-When you (or CC) start implementing RFC-HAL-009, the concrete tasks are:
+When you (or CC) start implementing SPEC-HAL-009, the concrete tasks are:
 
 1. **Extend `event.rs`:**
 
@@ -585,7 +585,7 @@ Once this is in place, Halcyon can host **serious trading widgets** with reliabl
 
 ---
 
-See also: RFC-HAL-110
+See also: SPEC-HAL-110
 
 ```
 ::contentReference[oaicite:0]{index=0}

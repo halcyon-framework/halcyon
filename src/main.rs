@@ -1,10 +1,10 @@
-// RFC-HAL-044/045: Threaded UI Architecture Demo
+// SPEC-HAL-044/045: Threaded UI Architecture Demo
 //
 // This demonstrates the separation of:
 // - UI thread: owns widget tree, layout, event routing, scene construction
 // - Platform thread: owns winit event loop, GPU device, renders scenes
 //
-// RFC-HAL-045: Scene handoff via triple-buffer swapchain (SceneSwapchain)
+// SPEC-HAL-045: Scene handoff via triple-buffer swapchain (SceneSwapchain)
 
 use halcyon::core::app::{UiThreadConfig, spawn_ui_thread};
 use halcyon::core::event::{Modifiers, WindowId};
@@ -25,14 +25,14 @@ fn main() {
     let event_loop = create_event_loop();
     let window_obj = Window::new(
         &event_loop,
-        "Halcyon UI Framework - RFC-044 Threaded",
+        "Halcyon UI Framework - SPEC-044 Threaded",
         1280,
         720,
     );
     let mut scale_factor = window_obj.scale_factor;
     let window = Arc::new(window_obj.winit_window);
 
-    // RFC-HAL-024: Pass physical size to renderer
+    // SPEC-HAL-024: Pass physical size to renderer
     let physical_size = window.inner_size();
     let mut renderer = pollster::block_on(WgpuRenderer::new(
         window.clone(),
@@ -40,26 +40,26 @@ fn main() {
         physical_size.height,
     ));
 
-    // RFC-HAL-081B: Multi-surface setup
+    // SPEC-HAL-081B: Multi-surface setup
     // Create wgpu surface, but defer registration until we receive the first frame
     // from the UI thread to get the correct surface_id.
     let mut wgpu_surface = Some(renderer.create_surface_for_window(window.clone()));
     let mut render_target_registered = false;
     let mut base_surface_id = None;
 
-    // RFC-HAL-084: DrawPlanBuilder owns Build phase (consumes SceneGraph, produces DrawPlan)
+    // SPEC-HAL-084: DrawPlanBuilder owns Build phase (consumes SceneGraph, produces DrawPlan)
     let mut draw_plan_builder = DrawPlanBuilder::new();
 
     // ========================================================================
-    // RFC-HAL-044/045: Channel and Swapchain Setup
+    // SPEC-HAL-044/045: Channel and Swapchain Setup
     // ========================================================================
     // Input channel: unbounded (platform never blocks on send)
     let (input_tx, input_rx) = mpsc::channel::<RawInputEvent>();
-    // RFC-HAL-045: Scene swapchain (triple-buffer, non-blocking)
+    // SPEC-HAL-045: Scene swapchain (triple-buffer, non-blocking)
     let scene_swapchain = SceneSwapchain::new();
 
     // ========================================================================
-    // RFC-HAL-044: UI Thread Configuration (Send-able)
+    // SPEC-HAL-044: UI Thread Configuration (Send-able)
     // ========================================================================
     let logical_size = window.inner_size();
     let initial_constraints = Constraints::loose(Size::new(
@@ -72,21 +72,21 @@ fn main() {
         text_engine: Box::new(FontManagerTextEngine::new_with_system_ui()),
         initial_constraints,
         // No initial screen - this is a minimal harness.
-        // For the full demo, run: cargo run --example rfc018_demo
+        // For the full demo, run: cargo run --example SPEC018_demo
         initial_screen: None,
-        // RFC-HAL-266: Pass initial DPR from OS window
+        // SPEC-HAL-266: Pass initial DPR from OS window
         initial_scale_factor: window_obj.scale_factor,
     };
 
     // ========================================================================
-    // RFC-HAL-044/045: Spawn UI Thread with Builder Closure
-    // RFC-HAL-018 Stage 11: Builder now creates ScreenHost as root.
+    // SPEC-HAL-044/045: Spawn UI Thread with Builder Closure
+    // SPEC-HAL-018 Stage 11: Builder now creates ScreenHost as root.
     // The actual UI content is built by MainScreen via rebuild_active_view().
     // ========================================================================
     let _ui_thread = spawn_ui_thread(
         config,
         || {
-            // RFC-HAL-018 Stage 11: Create ScreenHost as the tree root.
+            // SPEC-HAL-018 Stage 11: Create ScreenHost as the tree root.
             // MainScreen will mount its content under this ScreenHost each frame.
             let mut widget_tree = WidgetTree::new();
             let screen_host = Box::new(ScreenHost::new());
@@ -99,7 +99,7 @@ fn main() {
     );
 
     // ========================================================================
-    // RFC-HAL-044/045: Platform Thread (winit event loop)
+    // SPEC-HAL-044/045: Platform Thread (winit event loop)
     // ========================================================================
     let mut last_cursor_pos = (0.0, 0.0);
     let mut current_modifiers = Modifiers::default();
@@ -150,7 +150,7 @@ fn main() {
                         last_cursor_pos,
                         current_modifiers,
                     ) {
-                        // RFC-HAL-044: Send raw input to UI thread
+                        // SPEC-HAL-044: Send raw input to UI thread
                         if let HalcyonEvent::RawInput(raw) = halcyon_event {
                             let _ = input_tx.send(raw);
                         }
@@ -167,7 +167,7 @@ fn main() {
                                     renderer.resize_render_target(id, (size.width, size.height));
                             }
 
-                            // RFC-HAL-044: Send resize to UI thread for constraint update
+                            // SPEC-HAL-044: Send resize to UI thread for constraint update
                             // INV-SCALE-001: Use per-target scale_factor from registry
                             let sf = if let Some(id) = base_surface_id {
                                 renderer.scale_factor(id)
@@ -203,7 +203,7 @@ fn main() {
                             let logical_w = physical_size.width as f32 / scale_factor;
                             let logical_h = physical_size.height as f32 / scale_factor;
 
-                            // RFC-HAL-266: Send scale factor change to UI thread
+                            // SPEC-HAL-266: Send scale factor change to UI thread
                             let _ = input_tx.send(RawInputEvent::ScaleFactorChanged {
                                 window_id: WindowId::PRIMARY,
                                 scale_factor: new_scale_factor as f32,
@@ -220,9 +220,9 @@ fn main() {
                             window.request_redraw();
                         }
                         WinitWindowEvent::RedrawRequested => {
-                            // RFC-HAL-045: Get latest frame from swapchain
+                            // SPEC-HAL-045: Get latest frame from swapchain
                             if let Some(frame) = scene_swapchain.latest() {
-                                // RFC-HAL-081B: Register render target on first frame
+                                // SPEC-HAL-081B: Register render target on first frame
                                 // We use the surface_id from the UI thread's compositor to ensure IDs match.
                                 if !render_target_registered {
                                     if let Some(first_surface) = frame.surface_stack.iter().next() {
@@ -238,16 +238,16 @@ fn main() {
                                                 scale_factor,
                                             )
                                             .expect(
-                                                "RFC-HAL-081B: Failed to register render target",
+                                                "SPEC-HAL-081B: Failed to register render target",
                                             );
                                         base_surface_id = Some(id);
                                         render_target_registered = true;
                                     }
                                 }
 
-                                // RFC-HAL-084 + RFC-HAL-163: Build phase — consume scene to produce DrawPlan
-                                // RFC-HAL-081B: Use frame's surface_stack (MultiSurfaceContract)
-                                // RFC-HAL-163: Convert single scene to per-surface HashMap
+                                // SPEC-HAL-084 + SPEC-HAL-163: Build phase — consume scene to produce DrawPlan
+                                // SPEC-HAL-081B: Use frame's surface_stack (MultiSurfaceContract)
+                                // SPEC-HAL-163: Convert single scene to per-surface HashMap
                                 let mut surface_scenes = std::collections::HashMap::new();
                                 for surface_desc in frame.surface_stack.iter() {
                                     surface_scenes.insert(surface_desc.id, frame.scene.clone());
@@ -260,10 +260,10 @@ fn main() {
                                     scale_factor,
                                     fc,
                                 );
-                                // RFC-HAL-084: Compile phase (multi-target) — GPU buffer uploads
+                                // SPEC-HAL-084: Compile phase (multi-target) — GPU buffer uploads
                                 match renderer.compile_multi(&draw_plan) {
                                     Ok(Some(compiled)) => {
-                                        // RFC-HAL-084: Execute phase (multi-target) — command encoding
+                                        // SPEC-HAL-084: Execute phase (multi-target) — command encoding
                                         let outputs = renderer.render_multi(compiled);
                                         // Platform-layer submission (INV-RG-013) for each target
                                         for output in outputs {

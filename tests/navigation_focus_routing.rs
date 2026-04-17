@@ -1,4 +1,4 @@
-// RFC-HAL-235: Focus Resolution and Routing Authority
+// SPEC-HAL-235: Focus Resolution and Routing Authority
 // Integration tests proving focus routing is explicit, deterministic, and navigation-owned.
 
 use halcyon::compositor::Compositor;

@@ -1,4 +1,4 @@
-# RFC-HAL-296: **Plot — Coordinate-Authority Rendering System**
+# SPEC-HAL-296: **Plot — Coordinate-Authority Rendering System**
 
 ### *GPU-Native Data Visualization With Shared Axis Synchronization*
 
@@ -6,24 +6,24 @@
 **Status:** Draft
 **Depends on:**
 
-* RFC-HAL-002 (Constitution & Architectural Invariants)
-* RFC-HAL-001 (Core Architecture)
-* RFC-HAL-295 (Custom Render Pass Extension Point)
+* SPEC-HAL-002 (Constitution & Architectural Invariants)
+* SPEC-HAL-001 (Core Architecture)
+* SPEC-HAL-295 (Custom Render Pass Extension Point)
 
-**Related RFCs (Plot ecosystem):**
-* RFC-HAL-297 (Plot Tool System)
-* RFC-HAL-298 (Widget Spotlight — design only, implementation deferred)
-* RFC-HAL-299 (Plot Price Levels, Order Markers & Tags — Implemented)
-* RFC-HAL-300 (Depth Bar Series — Draft)
-* RFC-HAL-301 (Heatmap Series — Draft)
-* RFC-HAL-302 (Indicator Series Types — Draft)
-* RFC-HAL-303 (Order Book Widget — Draft)
+**Related SPECs (Plot ecosystem):**
+* SPEC-HAL-297 (Plot Tool System)
+* SPEC-HAL-298 (Widget Spotlight — design only, implementation deferred)
+* SPEC-HAL-299 (Plot Price Levels, Order Markers & Tags — Implemented)
+* SPEC-HAL-300 (Depth Bar Series — Draft)
+* SPEC-HAL-301 (Heatmap Series — Draft)
+* SPEC-HAL-302 (Indicator Series Types — Draft)
+* SPEC-HAL-303 (Order Book Widget — Draft)
 
 ---
 
 # 1. Purpose
 
-This RFC defines the Plot system — Halcyon's first-class module for
+This SPEC defines the Plot system — Halcyon's first-class module for
 rendering data in coordinate space. Plot is why Halcyon exists.
 
 A Plot is a coordinate-authority rendering surface. It owns a 2D
@@ -1275,9 +1275,9 @@ Plot::new()
 
 ---
 
-# 17. What Halcyon Needs From RFC-HAL-295
+# 17. What Halcyon Needs From SPEC-HAL-295
 
-Plot uses RFC-HAL-295's `CustomRenderPass` for GPU pipeline ownership.
+Plot uses SPEC-HAL-295's `CustomRenderPass` for GPU pipeline ownership.
 Specifically, the offscreen texture variant:
 
 - Plot registers its offscreen texture via `register_image_texture()`
@@ -1286,8 +1286,8 @@ Specifically, the offscreen texture variant:
 - Plot's Widget::paint() calls `push_image(texture_id, rect)`
 - Halcyon composites the image quad with the rest of the UI
 
-This means RFC-HAL-295 needs the offscreen texture model, NOT the
-shared-render-pass model. The RFC should be revised accordingly before
+This means SPEC-HAL-295 needs the offscreen texture model, NOT the
+shared-render-pass model. The SPEC should be revised accordingly before
 implementation.
 
 ---
@@ -1388,16 +1388,16 @@ modify Series data. It is overlay-only.
 - 3D visualization (depth heatmap as Z → color is in-scope; true 3D is not)
 - Compute shaders for data processing
 - WebGL/WebGPU target (desktop-first; possible later)
-- Built-in technical analysis calculations (convenience builders in RFC-302; engine provides raw data)
+- Built-in technical analysis calculations (convenience builders in SPEC-302; engine provides raw data)
 - Drag-to-reorder series z-order within a Plot (z_order is set by consumer, not interactive)
 - Real-time ticker/streaming text overlay (use annotation widgets)
 - Log scale (deferred — linear first, per babylon-renderer's precision rules)
-- Order book rendering (→ RFC-300)
-- Heatmap/depth visualization (→ RFC-301)
+- Order book rendering (→ SPEC-300)
+- Heatmap/depth visualization (→ SPEC-301)
 
 ---
 
-# 21. Consistency Matrix (RFC-HAL-002A Required)
+# 21. Consistency Matrix (SPEC-HAL-002A Required)
 
 | Pillar | Status |
 |--------|--------|

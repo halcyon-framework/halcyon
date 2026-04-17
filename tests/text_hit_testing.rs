@@ -1,4 +1,4 @@
-// RFC-HAL-052 Stage 11: Caret Hit-Testing & Visual Mapping Tests
+// SPEC-HAL-052 Stage 11: Caret Hit-Testing & Visual Mapping Tests
 
 use halcyon::core::editing::{
     ClusterBoundary, hit_test_line, hit_test_x_y, visual_cluster_for_pos,

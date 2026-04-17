@@ -1,4 +1,4 @@
-# RFC-HAL-292: **Frame and Comment Group — Visual Containers**
+# SPEC-HAL-292: **Frame and Comment Group — Visual Containers**
 
 ### *Colored Rectangles for Visual Organization of Node Clusters*
 
@@ -6,9 +6,9 @@
 **Status:** Draft (Binding upon adoption)
 **Depends on:**
 
-* RFC-HAL-002 (Constitution & Architectural Invariants)
-* RFC-HAL-284 (Infinite Canvas)
-* RFC-HAL-285 (Canvas Item Protocol)
+* SPEC-HAL-002 (Constitution & Architectural Invariants)
+* SPEC-HAL-284 (Infinite Canvas)
+* SPEC-HAL-285 (Canvas Item Protocol)
 
 ---
 
@@ -71,7 +71,7 @@ Drag frame title bar → move frame + all contained nodes.
 Click on frame background (not on a node inside it) → select the frame. Shift+click for additive.
 
 **INV-292-I5: Double-Click Title**
-Double-click on frame title → inline rename. Same pattern as node title rename (RFC-286).
+Double-click on frame title → inline rename. Same pattern as node title rename (SPEC-286).
 
 **INV-292-I6: Delete Frame**
 Delete key on selected frame → remove the frame. Contained nodes are NOT deleted — only the frame itself.
@@ -151,5 +151,5 @@ Frames are hit-testable only on their border, title bar, and resize handles. Cli
 
 - Nested frames (future extension)
 - Auto-resize to fit contents as nodes move (future — "sticky" frames)
-- Frame-level port aggregation (exposing internal ports on the frame border — that's subgraph/group nodes, RFC-293)
+- Frame-level port aggregation (exposing internal ports on the frame border — that's subgraph/group nodes, SPEC-293)
 - Logical grouping affecting execution (frames are purely visual)

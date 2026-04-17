@@ -1,14 +1,14 @@
-//! RFC-HAL-066: Glyph Quad Builder
+//! SPEC-HAL-066: Glyph Quad Builder
 //!
 //! Converts shaped text runs into positioned glyph quads for GPU rendering.
-//! This module is the bridge between shaping (RFC-065) and the renderer.
+//! This module is the bridge between shaping (SPEC-065) and the renderer.
 //!
 //! Pipeline: ShapedCluster → GlyphAtlas lookup → GlyphQuad → GPU vertices
 
 use crate::core::scene::Color;
 
 // =============================================================================
-// RFC-HAL-092A: OPTICAL Y BIAS (Paint-Only)
+// SPEC-HAL-092A: OPTICAL Y BIAS (Paint-Only)
 // =============================================================================
 //
 // Platform rasterizers produce visually different vertical positioning from
@@ -23,7 +23,7 @@ use crate::core::scene::Color;
 //
 // =============================================================================
 
-/// Platform-scoped optical Y bias for glyph placement (RFC-HAL-092A).
+/// Platform-scoped optical Y bias for glyph placement (SPEC-HAL-092A).
 ///
 /// Returns a vertical offset in **physical pixels** to compensate for
 /// platform-specific rasterization differences.
@@ -47,8 +47,8 @@ use crate::renderer::glyph_atlas::AtlasEntry;
 
 /// A positioned glyph quad ready for GPU rendering.
 ///
-/// Per RFC-HAL-066, this is the output of the run→quad builder.
-/// Positions are in absolute logical space per RFC-HAL-024.
+/// Per SPEC-HAL-066, this is the output of the run→quad builder.
+/// Positions are in absolute logical space per SPEC-HAL-024.
 #[derive(Debug, Clone, Copy)]
 pub struct GlyphQuad {
     /// Top-left X position in logical pixels
@@ -121,7 +121,7 @@ pub struct ProcessedCluster {
 
 /// Build a glyph quad from a shaped cluster and atlas entry.
 ///
-/// RFC-HAL-104: Pixel-stable text rendering using integer positions.
+/// SPEC-HAL-104: Pixel-stable text rendering using integer positions.
 ///
 /// # Arguments
 /// * `cluster` - Shaped cluster from TextShaper (rustybuzz) with f32 offsets
@@ -167,10 +167,10 @@ pub fn build_quad_from_cluster(
     let ideal_x = text_origin_x_phys + glyph_x_px + entry.bearing_x;
     let ideal_y = baseline_y_phys + glyph_y_px - entry.bearing_y;
 
-    // RFC-HAL-092A: Apply platform optical bias (paint-only, does not affect layout)
+    // SPEC-HAL-092A: Apply platform optical bias (paint-only, does not affect layout)
     let biased_y = ideal_y + optical_y_bias_phys();
 
-    // RFC-HAL-104: Only snap baseline vertically.
+    // SPEC-HAL-104: Only snap baseline vertically.
     // Horizontal snapping per glyph causes total line length jitter across sizes.
     let snapped_x = ideal_x;
     let snapped_y = biased_y.round();
@@ -226,7 +226,7 @@ pub struct GlyphToQuadParams {
 
 /// Build a glyph quad from a Glyph and atlas entry.
 ///
-/// RFC-HAL-104: Pixel-stable text rendering.
+/// SPEC-HAL-104: Pixel-stable text rendering.
 ///
 /// The text origin is PRE-SNAPPED by the renderer. This function:
 /// 1. Computes ideal physical position from origin + glyph offset + bearing
@@ -291,15 +291,15 @@ pub fn build_quad_from_glyph(
     let ideal_x_phys = gx_phys + bearing_x_phys;
     let ideal_y_phys = gy_phys - bearing_y_phys;
 
-    // RFC-HAL-092A: Apply platform optical bias (paint-only, does not affect layout)
+    // SPEC-HAL-092A: Apply platform optical bias (paint-only, does not affect layout)
     let biased_y_phys = ideal_y_phys + optical_y_bias_phys();
 
-    // RFC-HAL-104: Only snap vertically; leave X in subpixel space.
+    // SPEC-HAL-104: Only snap vertically; leave X in subpixel space.
     // Per-glyph X snapping introduces 1px quantization noise in total line length.
     let snapped_x_phys = ideal_x_phys;
     let snapped_y_phys = biased_y_phys.round();
 
-    // RFC-HAL-104: Use integer bitmap dimensions from atlas
+    // SPEC-HAL-104: Use integer bitmap dimensions from atlas
     // R-010B: entry.size is at oversample resolution, divide by oversample for display size
     let w_phys = entry.size.width / oversample;
     let h_phys = entry.size.height / oversample;
@@ -505,7 +505,7 @@ mod tests {
 
     #[test]
     fn test_pixel_snap_no_drift() {
-        // RFC-HAL-104: Test that X is NOT snapped (only Y is snapped)
+        // SPEC-HAL-104: Test that X is NOT snapped (only Y is snapped)
         // Per-glyph X snapping introduces quantization noise in total line length
         let glyph = make_glyph(65, 5.5, 0.0, 10.0); // fractional x position
         let entry = make_entry(10.0, 1.0, 12.0, 8.0, 14.0);
@@ -521,7 +521,7 @@ mod tests {
         assert!(quad.is_some());
 
         let q = quad.unwrap();
-        // RFC-HAL-104: X is NOT snapped (preserves subpixel precision)
+        // SPEC-HAL-104: X is NOT snapped (preserves subpixel precision)
         // ideal_x = origin_phys_x + glyph.x * scale + bearing_x = 100 + 5.5 + 1.0 = 106.5
         // snapped_x = ideal_x (no rounding for X)
         // x_logical = 106.5 / 1.0 = 106.5

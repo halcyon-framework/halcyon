@@ -1,22 +1,22 @@
-# **RFC-HAL-044: Dedicated UI Thread & Engine Isolation**
+# **SPEC-HAL-044: Dedicated UI Thread & Engine Isolation**
 
 **Status:** Draft
 **Author:** JC
 **Depends on:**
 
-* RFC-HAL-042 (Frame Loop & Engine Ticker)
-* RFC-HAL-043 (Timers, Throttling, Idle Frames)
+* SPEC-HAL-042 (Frame Loop & Engine Ticker)
+* SPEC-HAL-043 (Timers, Throttling, Idle Frames)
 
 **Planned follow-ups:**
 
-* RFC-HAL-045 (GPU Triple-Buffer Scene Streaming)
-* RFC-HAL-046 (High-Frequency Scheduler)
+* SPEC-HAL-045 (GPU Triple-Buffer Scene Streaming)
+* SPEC-HAL-046 (High-Frequency Scheduler)
 
 ---
 
 ## **1. Summary**
 
-This RFC defines the separation of Halcyon’s architecture into:
+This SPEC defines the separation of Halcyon’s architecture into:
 
 * **UI Thread** — owns widget tree, layout, event routing, scene construction
 * **Platform Thread** — owns OS event loop (winit) and GPU device
@@ -30,7 +30,7 @@ The goal is to isolate the UI engine from platform constraints, enabling:
 * high-frequency chart updates (046)
 * prevention of OS-level stalls (macOS focus throttling, Windows compositor delays)
 
-This RFC does *not* implement GPU streaming nor async renderer execution — those are defined in 045. Here we simply establish the **threading model and contracts**.
+This SPEC does *not* implement GPU streaming nor async renderer execution — those are defined in 045. Here we simply establish the **threading model and contracts**.
 
 ---
 
@@ -75,7 +75,7 @@ Renderer becomes a consumer of scenes produced by the UI thread.
 * No parallel widget-tree traversal.
 * No custom executor or async runtime.
 
-This RFC defines isolation, not concurrency scaling.
+This SPEC defines isolation, not concurrency scaling.
 
 ---
 
@@ -271,6 +271,6 @@ Platform thread logs and exits gracefully without corrupting GPU state.
 
 Direct follow-ups:
 
-* **RFC-HAL-045** — Scene triple-buffering using this UI thread
-* **RFC-HAL-046** — Ultra-high-frequency chart scheduler running in UI thread
+* **SPEC-HAL-045** — Scene triple-buffering using this UI thread
+* **SPEC-HAL-046** — Ultra-high-frequency chart scheduler running in UI thread
 * Animated widgets, async loaders, and GPU pipelines rely on this isolation

@@ -1,5 +1,5 @@
 // ============================================================================
-// RFC-HAL-127 Stage 4.2: Overlay ↔ Widget Lifecycle Coupling Tests
+// SPEC-HAL-127 Stage 4.2: Overlay ↔ Widget Lifecycle Coupling Tests
 // ============================================================================
 //
 // These tests verify that modal teardown maintains correct parity between

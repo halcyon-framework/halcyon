@@ -1,4 +1,4 @@
-# RFC-HAL-056: Clipboard Integration for Text Editing
+# SPEC-HAL-056: Clipboard Integration for Text Editing
 
 Copy, Cut, Paste, Selection Mapping, IME Safety, Multi-Line & Multi-Widget Support
 
@@ -6,24 +6,24 @@ Status: Draft
 Author: JC
 Depends on:
 
-* **RFC-HAL-052** (Interactive Editing Model)
-* **RFC-HAL-053** (IME Composition)
-* **RFC-HAL-054** (TextField Architecture)
-* **RFC-HAL-055** (Undo/Redo System)
-* **RFC-HAL-048** (Paragraph & Text Layout Engine)
-* **RFC-HAL-009** (Event Routing)
+* **SPEC-HAL-052** (Interactive Editing Model)
+* **SPEC-HAL-053** (IME Composition)
+* **SPEC-HAL-054** (TextField Architecture)
+* **SPEC-HAL-055** (Undo/Redo System)
+* **SPEC-HAL-048** (Paragraph & Text Layout Engine)
+* **SPEC-HAL-009** (Event Routing)
 
 Planned follow-ups:
 
-* RFC-HAL-057 (SecureEntry / PasswordField Mode)
-* RFC-HAL-058 (Text Commands / Word-Jump / Word-Delete)
-* RFC-HAL-059 (TextField Virtual Keyboard Model for Touch Devices)
+* SPEC-HAL-057 (SecureEntry / PasswordField Mode)
+* SPEC-HAL-058 (Text Commands / Word-Jump / Word-Delete)
+* SPEC-HAL-059 (TextField Virtual Keyboard Model for Touch Devices)
 
 ---
 
 ## 1. Summary
 
-This RFC defines Halcyon’s **clipboard integration**:
+This SPEC defines Halcyon’s **clipboard integration**:
 
 * Copy (Ctrl+C)
 * Cut (Ctrl+X)
@@ -35,7 +35,7 @@ This RFC defines Halcyon’s **clipboard integration**:
 * Infrastructure for multiple TextFields/widgets
 * Integration with platform-native clipboards (Windows, macOS, Linux/X11, Wayland)
 
-This RFC ensures that clipboard operations behave exactly like modern text editors—cluster-safe, fully transactional, and IME-correct.
+This SPEC ensures that clipboard operations behave exactly like modern text editors—cluster-safe, fully transactional, and IME-correct.
 
 ---
 
@@ -56,7 +56,7 @@ Clipboard operations must be:
 * Consistent across all platforms
 * Secure (no leak of secure-entry text)
 
-This RFC formalizes how Halcyon performs these operations.
+This SPEC formalizes how Halcyon performs these operations.
 
 ---
 
@@ -88,7 +88,7 @@ Halcyon abstracts all platform differences behind `ClipboardBackend`.
 
 * I1: Clipboard text must always become valid UTF-8 before insertion.
 * I2: Cut/Copy must operate on exact cluster-aligned selection ranges.
-* I3: Paste must follow same pathway as typing (RFC-052).
+* I3: Paste must follow same pathway as typing (SPEC-052).
 * I4: Clipboard cannot override IME pre-edit text; IME must be finalized/cancelled first.
 
 ---
@@ -166,7 +166,7 @@ Cases:
 * At start: insert at beginning
 * Multi-line paste: ParagraphEngine handles new lines
 
-### 5.5 Password/Secure Text Fields (RFC-057)
+### 5.5 Password/Secure Text Fields (SPEC-057)
 
 Clipboard ops disabled by default.
 Cut/Copy return empty.
@@ -195,7 +195,7 @@ Sanitization pipeline:
 
 ## 7. Cluster Safety Rules
 
-Clipboard operations rely on EditingState cluster awareness (RFC-052):
+Clipboard operations rely on EditingState cluster awareness (SPEC-052):
 
 * Copy extracts exactly selection.byte_range
 * Cut deletes cluster-aligned selection
@@ -210,7 +210,7 @@ If clipboard text contains sequences producing multi-codepoint clusters:
 
 ---
 
-## 8. Integration with Undo/Redo (RFC-055)
+## 8. Integration with Undo/Redo (SPEC-055)
 
 Clipboard operations create transactions:
 
@@ -225,7 +225,7 @@ Redo reapplies the inserted clipboard text.
 
 ---
 
-## 9. Interaction with IME (RFC-053)
+## 9. Interaction with IME (SPEC-053)
 
 IME composition rules:
 
@@ -241,7 +241,7 @@ IME never modifies clipboard.
 
 ---
 
-## 10. Interaction with Multi-Line TextField (RFC-054)
+## 10. Interaction with Multi-Line TextField (SPEC-054)
 
 Copy extracts possibly multi-line selection:
 

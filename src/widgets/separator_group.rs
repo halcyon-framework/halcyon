@@ -1,7 +1,7 @@
-// RFC-HAL-221: SeparatorGroup Layout Helper
+// SPEC-HAL-221: SeparatorGroup Layout Helper
 // Arranges children along a single axis with inert visual separators between them.
 // No interaction, no semantics, no ownership, no grouping identity.
-// Separator visual matches RFC-HAL-213 Divider primitive exactly.
+// Separator visual matches SPEC-HAL-213 Divider primitive exactly.
 //
 // Cross-axis alignment policy:
 //   SeparatorGroup does not define cross-axis alignment.
@@ -118,7 +118,7 @@ impl Widget for SeparatorGroup {
         let color = cx.theme.colors.borders.default;
 
         // Paint dividers between adjacent children.
-        // Visual matches RFC-HAL-213 Divider: theme color, theme thickness, zero radius.
+        // Visual matches SPEC-HAL-213 Divider: theme color, theme thickness, zero radius.
         // Dividers span the full group cross-axis extent.
         for i in 0..children.len() - 1 {
             if let Some(child_rect) = cx.tree.get_rect(children[i]) {

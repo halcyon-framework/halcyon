@@ -1,4 +1,4 @@
-// RFC-HAL-296: Plot Quad Demo
+// SPEC-HAL-296: Plot Quad Demo
 // 4 independent Plot widgets in a 2×2 SplitPane grid.
 // Proves Plot works inside the App/Screen framework.
 

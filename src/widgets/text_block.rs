@@ -1,4 +1,4 @@
-// RFC-HAL-048: Multi-line Text Layout - TextBlock Widget
+// SPEC-HAL-048: Multi-line Text Layout - TextBlock Widget
 // Migrated from legacy LineBreaker to ParagraphLayoutEngine
 
 use crate::core::event::{Event, EventPhase};
@@ -13,7 +13,7 @@ use std::borrow::Cow;
 
 /// Multi-line text widget with wrapping and alignment.
 ///
-/// Uses RFC-048 ParagraphLayoutEngine for line breaking and layout,
+/// Uses SPEC-048 ParagraphLayoutEngine for line breaking and layout,
 /// while rendering through TextEngine for renderer compatibility.
 pub struct TextBlock {
     id: WidgetInternalId,
@@ -23,7 +23,7 @@ pub struct TextBlock {
     color: Option<Color>,
     align: TextAlign,
     wrap: bool,
-    // Internal cache (RFC-048: uses paragraph::Line instead of LineModel)
+    // Internal cache (SPEC-048: uses paragraph::Line instead of LineModel)
     lines: Vec<Line>,
     cached_width: f32,
     cached_size: Size,
@@ -68,7 +68,7 @@ impl TextBlock {
 
     /// Set the text content (runtime mutation)
     ///
-    /// RFC-HAL-158 INV-DIRTY-1: Automatic invalidation on state mutation.
+    /// SPEC-HAL-158 INV-DIRTY-1: Automatic invalidation on state mutation.
     /// Caller must provide the NodeId so tree invalidation is enforced atomically.
     /// This makes it impossible to mutate layout-affecting state without propagation.
     pub fn set_text(
@@ -79,7 +79,7 @@ impl TextBlock {
     ) {
         self.text = text.into();
         self.invalidate_cache();
-        // RFC-HAL-158 INV-DIRTY-1: Automatic tree invalidation (enforced, not caller-responsible)
+        // SPEC-HAL-158 INV-DIRTY-1: Automatic tree invalidation (enforced, not caller-responsible)
         cx.tree.mark_layout_dirty(node_id);
     }
 
@@ -90,7 +90,7 @@ impl TextBlock {
 
     /// Internal cache invalidation (private)
     ///
-    /// RFC-HAL-158 INV-DIRTY-1: This is internal-only. Public mutation paths
+    /// SPEC-HAL-158 INV-DIRTY-1: This is internal-only. Public mutation paths
     /// (set_text) handle tree invalidation atomically. Builder-time methods
     /// (with_size, with_wrap, etc.) call this directly since widget is not yet in tree.
     fn invalidate_cache(&mut self) {
@@ -101,7 +101,7 @@ impl TextBlock {
 
     /// Extract the text substring for a given line.
     ///
-    /// RFC-048: Uses the merged span ranges from all runs in the line.
+    /// SPEC-048: Uses the merged span ranges from all runs in the line.
     /// Handles non-contiguous ranges by collecting and sorting.
     fn extract_line_text<'a>(&'a self, line: &Line) -> Option<Cow<'a, str>> {
         if line.runs.is_empty() {
@@ -194,7 +194,7 @@ impl Widget for TextBlock {
             self.cached_size = Size::new(max_width, total_height);
         }
 
-        // RFC-HAL-086 Stage 2: Return LayoutResult (no overflow)
+        // SPEC-HAL-086 Stage 2: Return LayoutResult (no overflow)
         LayoutResult::fit(self.cached_size)
     }
 
@@ -211,7 +211,7 @@ impl Widget for TextBlock {
             let line_y = rect.y + cumulative_y;
 
             // Extract text range from line's runs and draw via TextEngine
-            // RFC-048: We use TextEngine::shape()+draw() for renderer compatibility,
+            // SPEC-048: We use TextEngine::shape()+draw() for renderer compatibility,
             // accepting redundant shaping for architectural integrity.
             if let Some(line_text) = self.extract_line_text(line) {
                 if !line_text.is_empty() {

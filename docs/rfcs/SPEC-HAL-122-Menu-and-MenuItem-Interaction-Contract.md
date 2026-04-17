@@ -1,4 +1,4 @@
-# RFC-HAL-122
+# SPEC-HAL-122
 
 **Menu & MenuItem Interaction Contract**
 
@@ -21,7 +21,7 @@ Common failures include:
 * accidental selection vs activation coupling
 * broken submenu timing
 
-This RFC defines a **strict interaction contract** for menus as **command-routing state machines**, not lists or trees.
+This SPEC defines a **strict interaction contract** for menus as **command-routing state machines**, not lists or trees.
 
 ---
 

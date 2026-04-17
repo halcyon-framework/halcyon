@@ -2,7 +2,7 @@
 // TabularSubstrate Column Model Integration Tests
 // =============================================================================
 //
-// Tests for RFC-HAL-165: Column model ownership and versioning.
+// Tests for SPEC-HAL-165: Column model ownership and versioning.
 // All tests use only public APIs.
 // =============================================================================
 

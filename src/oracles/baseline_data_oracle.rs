@@ -1,7 +1,7 @@
-//! RFC-HAL-188 §15.1 Baseline In-Memory Oracle
+//! SPEC-HAL-188 §15.1 Baseline In-Memory Oracle
 //!
 //! A canonical in-memory implementation that:
-//! - Satisfies all contracts in RFC-HAL-188.
+//! - Satisfies all contracts in SPEC-HAL-188.
 //! - Uses synchronous, in-memory data.
 //! - Has no permissions barriers (all capabilities true).
 //! - Has no failures (no `Error` or `Denied` states).
@@ -12,9 +12,9 @@
 //!
 //! **Note:** This type is a reference oracle, not a required production dependency.
 //! Production applications should implement their own data sources against the
-//! RFC-HAL-188 contracts. UI widgets must never depend on this concrete type.
+//! SPEC-HAL-188 contracts. UI widgets must never depend on this concrete type.
 //!
-//! ## Design Constraints (from RFC-HAL-188)
+//! ## Design Constraints (from SPEC-HAL-188)
 //!
 //! - All data access is RowId-based (no index-based APIs).
 //! - Read, write, capability, invalidation are separable.
@@ -41,10 +41,10 @@ use std::collections::{HashMap, VecDeque};
 use crate::widgets::tabular_view::{ColumnId, RowId};
 
 // =============================================================================
-// RFC-HAL-188 §4: ValueState Model
+// SPEC-HAL-188 §4: ValueState Model
 // =============================================================================
 
-/// Cell read result (RFC-HAL-188 §4).
+/// Cell read result (SPEC-HAL-188 §4).
 ///
 /// All cell reads return a `ValueState`, not a raw value.
 /// The baseline oracle always returns `Ready(value)` for valid cells.
@@ -104,10 +104,10 @@ pub enum DataError {
 }
 
 // =============================================================================
-// RFC-HAL-188 §5.2: Extent Model
+// SPEC-HAL-188 §5.2: Extent Model
 // =============================================================================
 
-/// Row count extent (RFC-HAL-188 §5.2).
+/// Row count extent (SPEC-HAL-188 §5.2).
 ///
 /// The baseline oracle always provides `Exact(n)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,10 +127,10 @@ pub enum Extent {
 }
 
 // =============================================================================
-// RFC-HAL-188 §5.3: Universe Mode
+// SPEC-HAL-188 §5.3: Universe Mode
 // =============================================================================
 
-/// Universe mode (RFC-HAL-188 §5.3).
+/// Universe mode (SPEC-HAL-188 §5.3).
 ///
 /// The baseline oracle always operates in `Live` mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,10 +142,10 @@ pub enum UniverseMode {
 }
 
 // =============================================================================
-// RFC-HAL-188 §7: Mutation Results
+// SPEC-HAL-188 §7: Mutation Results
 // =============================================================================
 
-/// Mutation result (RFC-HAL-188 §7.1).
+/// Mutation result (SPEC-HAL-188 §7.1).
 ///
 /// The baseline oracle always returns `Applied`.
 #[derive(Debug, Clone, PartialEq)]
@@ -168,10 +168,10 @@ pub enum RejectionReason {
 }
 
 // =============================================================================
-// RFC-HAL-188 §7.2: Edit Lifecycle
+// SPEC-HAL-188 §7.2: Edit Lifecycle
 // =============================================================================
 
-/// Opaque edit token (RFC-HAL-188 §7.2).
+/// Opaque edit token (SPEC-HAL-188 §7.2).
 ///
 /// The baseline oracle uses a simple counter-based token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -183,7 +183,7 @@ impl EditToken {
     }
 }
 
-/// Edit request result (RFC-HAL-188 §7.2).
+/// Edit request result (SPEC-HAL-188 §7.2).
 ///
 /// The baseline oracle always grants edit requests.
 #[derive(Debug, Clone, PartialEq)]
@@ -194,7 +194,7 @@ pub enum EditResult {
     Denied { reason: Option<DenialReason> },
 }
 
-/// Validation result (RFC-HAL-188 §7.2).
+/// Validation result (SPEC-HAL-188 §7.2).
 ///
 /// The baseline oracle always returns `Valid`.
 #[derive(Debug, Clone, PartialEq)]
@@ -212,7 +212,7 @@ pub struct ValidationError {
     pub message: String,
 }
 
-/// Commit result (RFC-HAL-188 §7.2).
+/// Commit result (SPEC-HAL-188 §7.2).
 ///
 /// The baseline oracle always returns `Applied`.
 #[derive(Debug, Clone, PartialEq)]
@@ -226,10 +226,10 @@ pub enum CommitResult {
 }
 
 // =============================================================================
-// RFC-HAL-188 §8: Capability Model
+// SPEC-HAL-188 §8: Capability Model
 // =============================================================================
 
-/// Cell capabilities (RFC-HAL-188 §8).
+/// Cell capabilities (SPEC-HAL-188 §8).
 ///
 /// The baseline oracle returns all-permissive capabilities.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -260,14 +260,14 @@ impl Default for Capabilities {
 }
 
 // =============================================================================
-// RFC-HAL-188 §9: Invalidation Events
+// SPEC-HAL-188 §9: Invalidation Events
 // =============================================================================
 
-/// Invalidation event (RFC-HAL-188 §9.1).
+/// Invalidation event (SPEC-HAL-188 §9.1).
 #[derive(Debug, Clone, PartialEq)]
 pub enum InvalidationEvent {
     /// The RowId sequence has been replaced.
-    /// MUST trigger epoch bump (RFC-HAL-187 INV-ROW-BASE-REPLACE).
+    /// MUST trigger epoch bump (SPEC-HAL-187 INV-ROW-BASE-REPLACE).
     BaseOrderReplaced,
     /// New rows exist.
     RowsAdded { rows: Vec<RowId> },
@@ -284,7 +284,7 @@ pub enum InvalidationEvent {
     ExtentChanged,
 }
 
-/// Column scope for invalidation (RFC-HAL-188 §9.1).
+/// Column scope for invalidation (SPEC-HAL-188 §9.1).
 #[derive(Debug, Clone, PartialEq)]
 pub enum ColumnScope {
     /// All columns.
@@ -293,7 +293,7 @@ pub enum ColumnScope {
     Specific(Vec<ColumnId>),
 }
 
-/// Policy scope for invalidation (RFC-HAL-188 §9.1).
+/// Policy scope for invalidation (SPEC-HAL-188 §9.1).
 #[derive(Debug, Clone, PartialEq)]
 pub enum PolicyScope {
     /// All cells.
@@ -421,9 +421,9 @@ struct ActiveEditSession {
 // Baseline Data Oracle
 // =============================================================================
 
-/// RFC-HAL-188 §15.1 Baseline In-Memory Oracle.
+/// SPEC-HAL-188 §15.1 Baseline In-Memory Oracle.
 ///
-/// A canonical test oracle implementing all RFC-188 contracts:
+/// A canonical test oracle implementing all SPEC-188 contracts:
 ///
 /// - **RowUniverse**: what rows exist (mode: Live, extent: Exact)
 /// - **CellReader**: cell values (always Ready)
@@ -483,37 +483,37 @@ impl BaselineDataOracle {
     }
 
     // =========================================================================
-    // RFC-HAL-188 §5: RowUniverse Contract
+    // SPEC-HAL-188 §5: RowUniverse Contract
     // =========================================================================
 
     /// Get the current RowId sequence (base row order).
     ///
-    /// RFC-HAL-188 §5.1: Order is provider-defined.
+    /// SPEC-HAL-188 §5.1: Order is provider-defined.
     pub fn row_ids(&self) -> &[RowId] {
         &self.rows
     }
 
     /// Get the extent (row count).
     ///
-    /// RFC-HAL-188 §5.2: Baseline oracle provides Exact(n).
+    /// SPEC-HAL-188 §5.2: Baseline oracle provides Exact(n).
     pub fn extent(&self) -> Extent {
         Extent::Exact(self.rows.len())
     }
 
     /// Get the universe mode.
     ///
-    /// RFC-HAL-188 §5.3: Baseline oracle is Live.
+    /// SPEC-HAL-188 §5.3: Baseline oracle is Live.
     pub fn mode(&self) -> UniverseMode {
         UniverseMode::Live
     }
 
     // =========================================================================
-    // RFC-HAL-188 §6: CellReader Contract
+    // SPEC-HAL-188 §6: CellReader Contract
     // =========================================================================
 
     /// Read a cell value.
     ///
-    /// RFC-HAL-188 §6: Return type is ValueState, not raw value.
+    /// SPEC-HAL-188 §6: Return type is ValueState, not raw value.
     /// Baseline oracle always returns Ready for valid cells, Missing for absent cells.
     pub fn read_cell(&self, row: RowId, column: ColumnId) -> ValueState<CellValue> {
         // Check if row exists
@@ -531,12 +531,12 @@ impl BaselineDataOracle {
     }
 
     // =========================================================================
-    // RFC-HAL-188 §7.1: CellMutator Contract (Single-Shot)
+    // SPEC-HAL-188 §7.1: CellMutator Contract (Single-Shot)
     // =========================================================================
 
     /// Mutate a cell value (single-shot).
     ///
-    /// RFC-HAL-188 §7.1: Baseline oracle always applies mutations.
+    /// SPEC-HAL-188 §7.1: Baseline oracle always applies mutations.
     /// Emits CellsInvalidated event.
     pub fn mutate_cell(
         &mut self,
@@ -563,12 +563,12 @@ impl BaselineDataOracle {
     }
 
     // =========================================================================
-    // RFC-HAL-188 §7.2: EditSession Contract
+    // SPEC-HAL-188 §7.2: EditSession Contract
     // =========================================================================
 
     /// Begin an edit session.
     ///
-    /// RFC-HAL-188 §7.2: Baseline oracle always grants edit.
+    /// SPEC-HAL-188 §7.2: Baseline oracle always grants edit.
     pub fn begin_edit(&mut self, row: RowId, column: ColumnId) -> EditResult {
         if !self.rows.contains(&row) {
             return EditResult::Denied {
@@ -593,7 +593,7 @@ impl BaselineDataOracle {
 
     /// Propose a value for validation.
     ///
-    /// RFC-HAL-188 §7.2: Baseline oracle always returns Valid.
+    /// SPEC-HAL-188 §7.2: Baseline oracle always returns Valid.
     pub fn propose(&mut self, token: EditToken, value: CellValue) -> ValidationResult {
         if let Some(session) = self.active_edits.get_mut(&token) {
             session.proposed_value = Some(value);
@@ -610,7 +610,7 @@ impl BaselineDataOracle {
 
     /// Commit an edit.
     ///
-    /// RFC-HAL-188 §7.2: Baseline oracle always applies.
+    /// SPEC-HAL-188 §7.2: Baseline oracle always applies.
     /// commit without prior propose is allowed.
     pub fn commit(&mut self, token: EditToken) -> CommitResult {
         if let Some(session) = self.active_edits.remove(&token) {
@@ -633,24 +633,24 @@ impl BaselineDataOracle {
 
     /// Cancel an edit session.
     ///
-    /// RFC-HAL-188 §7.2: Idempotent.
+    /// SPEC-HAL-188 §7.2: Idempotent.
     pub fn cancel(&mut self, token: EditToken) {
         self.active_edits.remove(&token);
     }
 
     // =========================================================================
-    // RFC-HAL-188 §8: CellCapabilities Contract
+    // SPEC-HAL-188 §8: CellCapabilities Contract
     // =========================================================================
 
     /// Get capabilities for a cell.
     ///
-    /// RFC-HAL-188 §8: Baseline oracle returns all permissive.
+    /// SPEC-HAL-188 §8: Baseline oracle returns all permissive.
     pub fn capabilities(&self, _row: RowId, _column: ColumnId) -> Capabilities {
         Capabilities::default()
     }
 
     // =========================================================================
-    // RFC-HAL-188 §9: DataInvalidation Contract
+    // SPEC-HAL-188 §9: DataInvalidation Contract
     // =========================================================================
 
     /// Get mutable access to the invalidation sink.
@@ -688,11 +688,11 @@ impl BaselineDataOracle {
 
     /// Add a row.
     ///
-    /// This is a base order replacement (per RFC-HAL-187 INV-ROW-BASE-REPLACE).
+    /// This is a base order replacement (per SPEC-HAL-187 INV-ROW-BASE-REPLACE).
     /// Emits BaseOrderReplaced event.
     pub fn add_row(&mut self, row_id: RowId) {
         self.rows.push(row_id);
-        // Per RFC-HAL-187: any change to base RowId sequence is a replacement
+        // Per SPEC-HAL-187: any change to base RowId sequence is a replacement
         self.invalidation_sink
             .push(InvalidationEvent::BaseOrderReplaced);
     }
@@ -709,7 +709,7 @@ impl BaselineDataOracle {
 
     /// Remove a row.
     ///
-    /// This is a base order replacement (per RFC-HAL-187 INV-ROW-BASE-REPLACE).
+    /// This is a base order replacement (per SPEC-HAL-187 INV-ROW-BASE-REPLACE).
     /// Emits BaseOrderReplaced event.
     /// Also removes all cell data for that row.
     pub fn remove_row(&mut self, row_id: RowId) {
@@ -719,7 +719,7 @@ impl BaselineDataOracle {
             // Remove cell data for this row
             self.cells.retain(|(r, _), _| *r != row_id);
 
-            // Per RFC-HAL-187: any change to base RowId sequence is a replacement
+            // Per SPEC-HAL-187: any change to base RowId sequence is a replacement
             self.invalidation_sink
                 .push(InvalidationEvent::BaseOrderReplaced);
         }
@@ -727,7 +727,7 @@ impl BaselineDataOracle {
 
     /// Replace the entire row order.
     ///
-    /// RFC-HAL-187 INV-ROW-BASE-REPLACE: This is THE method for base order replacement.
+    /// SPEC-HAL-187 INV-ROW-BASE-REPLACE: This is THE method for base order replacement.
     /// Emits BaseOrderReplaced event.
     ///
     /// This method represents a complete replacement of the RowId sequence.

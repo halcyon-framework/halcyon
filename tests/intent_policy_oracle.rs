@@ -1,8 +1,8 @@
-// RFC-HAL-200: TabularIntentPolicy Test Oracle
+// SPEC-HAL-200: TabularIntentPolicy Test Oracle
 //
 // Pure unit tests for TabularIntentPolicy::interpret().
 // No widgets, substrate, renderer, or geometry.
-// Covers the minimum test matrix from RFC-HAL-200 §13.
+// Covers the minimum test matrix from SPEC-HAL-200 §13.
 
 use halcyon::core::event::{KeyCode, Modifiers};
 use halcyon::core::ordered_selection::SelectionMode;

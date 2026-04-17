@@ -1,5 +1,5 @@
-// RFC-HAL-130/131 Stage 2 + Stage 3 + Stage 4: RadioGroup Widget Shell + Member Wiring + Input Mapping + Action Emission
-// RFC-HAL-208: Integrated label support — labels are owned per row, not external siblings.
+// SPEC-HAL-130/131 Stage 2 + Stage 3 + Stage 4: RadioGroup Widget Shell + Member Wiring + Input Mapping + Action Emission
+// SPEC-HAL-208: Integrated label support — labels are owned per row, not external siblings.
 // Owns RadioGroupState, wires RadioButton members to the reducer.
 
 use crate::core::event::{
@@ -19,7 +19,7 @@ use crate::widgets::radio_group::{RadioGroupEvent, RadioGroupState, RadioId, red
 pub struct RadioGroupId(pub u32);
 
 // ============================================================================
-// RadioGroup Widget (RFC-HAL-130/131 Stage 2 + RFC-HAL-208)
+// RadioGroup Widget (SPEC-HAL-130/131 Stage 2 + SPEC-HAL-208)
 // ============================================================================
 
 /// RadioGroup widget shell.
@@ -28,7 +28,7 @@ pub struct RadioGroupId(pub u32);
 /// RadioButtons are pure projections — they never own state.
 /// All semantic events are dispatched to `reduce_radio_group`.
 ///
-/// RFC-HAL-208: Each row is a single labeled control. Labels are owned
+/// SPEC-HAL-208: Each row is a single labeled control. Labels are owned
 /// by the RadioButton projections, not by external sibling widgets.
 ///
 /// Stage 4: Emits action via callback on selection delta only.
@@ -40,14 +40,14 @@ pub struct RadioGroup {
     buttons: Vec<RadioButton>,
     /// Cached member height from layout (for hit testing)
     member_height: f32,
-    /// RFC-HAL-141: Layout-computed bounds for hit-testing.
+    /// SPEC-HAL-141: Layout-computed bounds for hit-testing.
     /// NOT authoritative geometry - WidgetNode owns that.
     /// Written: layout phase only. Read: event handlers.
     layout_bounds: Size,
     /// Stage 4: Callback invoked when selection changes.
     /// Called only when reducer returns Some(new_selected).
     on_selection_changed: Option<Box<dyn FnMut(RadioGroupId, Option<RadioId>)>>,
-    /// RFC-HAL-207: Binding key + writer for change store emission.
+    /// SPEC-HAL-207: Binding key + writer for change store emission.
     binding: Option<(BindingKey, ChangeWriter)>,
 }
 
@@ -73,7 +73,7 @@ impl RadioGroup {
         }
     }
 
-    /// RFC-HAL-208: Create a RadioGroup with labeled options.
+    /// SPEC-HAL-208: Create a RadioGroup with labeled options.
     ///
     /// Each option is a (RadioId, label) pair. Labels are owned by the
     /// individual RadioButton projections — not external widgets.
@@ -131,7 +131,7 @@ impl RadioGroup {
         &self.members
     }
 
-    /// RFC-HAL-207: Configure binding for change store emission.
+    /// SPEC-HAL-207: Configure binding for change store emission.
     ///
     /// On selection change, emits the new selected RadioId (as Option<u32>) into the change store.
     pub fn set_binding(&mut self, key: &str, writer: ChangeWriter) {
@@ -145,7 +145,7 @@ impl RadioGroup {
     /// Returns `None` otherwise.
     ///
     /// Stage 4: Invokes `on_selection_changed` callback when selection changes.
-    /// RFC-HAL-207: Emits into change store when binding is configured.
+    /// SPEC-HAL-207: Emits into change store when binding is configured.
     pub fn on_semantic_event(&mut self, event: RadioGroupEvent) -> Option<Option<RadioId>> {
         let result = reduce_radio_group(&mut self.state, event);
 
@@ -154,7 +154,7 @@ impl RadioGroup {
             if let Some(callback) = &mut self.on_selection_changed {
                 callback(self.group_id, new_selected);
             }
-            // RFC-HAL-207: Emit into change store
+            // SPEC-HAL-207: Emit into change store
             if let Some((key, writer)) = &self.binding {
                 writer.set_selection(*key, new_selected.map(|id| id.0));
             }
@@ -380,7 +380,7 @@ impl Widget for RadioGroup {
 
         match event {
             Event::Pointer(pe) => {
-                // RFC-HAL-208 INV-D1: Hit test uses full layout bounds (indicator + label per row)
+                // SPEC-HAL-208 INV-D1: Hit test uses full layout bounds (indicator + label per row)
                 let (local_x, local_y) = pe.local_pos;
                 let inside = local_x >= 0.0
                     && local_x <= self.layout_bounds.width

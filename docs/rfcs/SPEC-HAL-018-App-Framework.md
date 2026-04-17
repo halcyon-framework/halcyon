@@ -1,4 +1,4 @@
-**RFC-HAL-018: Halcyon App Framework
+**SPEC-HAL-018: Halcyon App Framework
 (Screens, Navigation, Modals, App Context, Global Shortcuts)**
 
 **Author:** JC
@@ -25,7 +25,7 @@ You need:
 * predictable routing
 * clear app lifecycle hooks
 
-This RFC defines the **minimal** high-level framework Halcyon must provide
+This SPEC defines the **minimal** high-level framework Halcyon must provide
 without turning into a bloated React/Elm/XAML monstrosity.
 
 ---
@@ -400,7 +400,7 @@ For Claude Code when integrating:
 
 ### Input
 
-* [ ] Event routing rules matching the RFC
+* [ ] Event routing rules matching the SPEC
 * [ ] Integrate focus + shortcuts with HAL-009
 
 ### UX
@@ -412,7 +412,7 @@ For Claude Code when integrating:
 
 # 14. Result
 
-With this RFC implemented:
+With this SPEC implemented:
 
 * Halcyon becomes a **full application platform**, not just a widget library.
 * You get **deterministic, simple navigation**, avoiding React/XAML hell.

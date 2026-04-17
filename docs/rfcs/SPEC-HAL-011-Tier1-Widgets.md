@@ -1,6 +1,6 @@
-# **RFC-HAL-011 — Tier-1 Widgets**
+# **SPEC-HAL-011 — Tier-1 Widgets**
 
-**RFC-HAL-011**
+**SPEC-HAL-011**
 **Tier-1 Widgets**
 **Author:** Halcyon Architect
 **Status:** Implemented
@@ -8,26 +8,26 @@
 
 **Depends On:**
 
-* RFC-HAL-000 Glossary & Naming
-* RFC-HAL-001 Core Architecture
-* RFC-HAL-005 Scene Graph
-* RFC-HAL-006 Text & Font System
-* RFC-HAL-007 State Model
-* RFC-HAL-008 Layout Engine
-* RFC-HAL-009 Event Routing & Hit-Testing
-* RFC-HAL-015 Caching & Diffing
-* RFC-HAL-018 App Framework
-* RFC-HAL-020 Action System
-* RFC-HAL-024 Coordinate Model
-* RFC-HAL-026 Layout Invalidation
-* RFC-HAL-033 Input Fusion Layer
-* RFC-HAL-036 Input Coalescing
-* RFC-HAL-038 Focus Model
-* RFC-HAL-040 GPU Resource Lifetime
-* RFC-HAL-041 Timing & Animation Clock
-* RFC-HAL-045 Triple-Buffer Scene Streaming
-* RFC-HAL-086 Scroll & Viewport System
-* RFC-HAL-087 Widget Identity Model
+* SPEC-HAL-000 Glossary & Naming
+* SPEC-HAL-001 Core Architecture
+* SPEC-HAL-005 Scene Graph
+* SPEC-HAL-006 Text & Font System
+* SPEC-HAL-007 State Model
+* SPEC-HAL-008 Layout Engine
+* SPEC-HAL-009 Event Routing & Hit-Testing
+* SPEC-HAL-015 Caching & Diffing
+* SPEC-HAL-018 App Framework
+* SPEC-HAL-020 Action System
+* SPEC-HAL-024 Coordinate Model
+* SPEC-HAL-026 Layout Invalidation
+* SPEC-HAL-033 Input Fusion Layer
+* SPEC-HAL-036 Input Coalescing
+* SPEC-HAL-038 Focus Model
+* SPEC-HAL-040 GPU Resource Lifetime
+* SPEC-HAL-041 Timing & Animation Clock
+* SPEC-HAL-045 Triple-Buffer Scene Streaming
+* SPEC-HAL-086 Scroll & Viewport System
+* SPEC-HAL-087 Widget Identity Model
 
 ---
 
@@ -62,10 +62,10 @@ A minimal, complete UI widget set providing:
 4. Text labels
 5. Buttons with interaction states
 6. Dividers
-7. Scrollable viewports (full RFC-086 integration)
+7. Scrollable viewports (full SPEC-086 integration)
 8. Responsive grids (Flex-based, Tier-2)
 
-This RFC defines the canonical Tier-1 API and deprecates the pre-Flex Row/Column/Spacer widgets.
+This SPEC defines the canonical Tier-1 API and deprecates the pre-Flex Row/Column/Spacer widgets.
 
 ---
 
@@ -80,9 +80,9 @@ A retained-mode UI engine requires a minimal “first layer” of widgets:
 
 Higher-level components (menus, trees, list views, inspectors, code editors) must all be buildable out of these.
 
-The old Tier-1 RFC was written **before Flex existed**, making it obsolete.
+The old Tier-1 SPEC was written **before Flex existed**, making it obsolete.
 The current engine uses **Flex as the sole layout model**.
-This RFC updates the Tier-1 specification to match the real system.
+This SPEC updates the Tier-1 specification to match the real system.
 
 ---
 
@@ -94,8 +94,8 @@ This RFC updates the Tier-1 specification to match the real system.
 * Use **Flex** as the universal layout primitive
 * Standardize Container, Panel, Label, Button, Divider, ScrollArea
 * Remove ambiguity around Row / Column / Spacer
-* Integrate widget identity (RFC-087)
-* Integrate scroll system (RFC-086)
+* Integrate widget identity (SPEC-087)
+* Integrate scroll system (SPEC-086)
 
 ### **2.2 Secondary Goals**
 
@@ -141,7 +141,7 @@ The canonical set:
 4. **Label** — static text
 5. **Button** — pointer-driven interaction widget
 6. **Divider** — horizontal/vertical rule
-7. **ScrollArea** — viewport + scrollbars (RFC-086)
+7. **ScrollArea** — viewport + scrollbars (SPEC-086)
 8. **FixedSpacer** — fixed-size spacing element
 9. **FlexSpacer** — flexible spacing element (expands with FlexParams)
 
@@ -271,7 +271,7 @@ Supports:
 * color
 * font size
 * font face (via text engine)
-* optional max-width wrapping (via parent constraints / RFC-048)
+* optional max-width wrapping (via parent constraints / SPEC-048)
 
 ---
 
@@ -323,7 +323,7 @@ No events.
 
 ### **10.1 ScrollArea**
 
-Tier-1 viewport with full RFC-086 integration.
+Tier-1 viewport with full SPEC-086 integration.
 
 Responsibilities:
 
@@ -344,11 +344,11 @@ ScrollArea is the foundational scrolling primitive.
 
 Tier-1 widgets follow:
 
-* RFC-009 routing
-* RFC-033 fusion
-* RFC-036 coalescing
-* RFC-038 focus rules
-* RFC-087 widget identity
+* SPEC-009 routing
+* SPEC-033 fusion
+* SPEC-036 coalescing
+* SPEC-038 focus rules
+* SPEC-087 widget identity
 
 Widgets receive fused, routed events that already account for:
 
@@ -374,7 +374,7 @@ They may request:
 * focus changes
 * pointer capture
 
-Timing is handled by RFC-041.
+Timing is handled by SPEC-041.
 
 ---
 
@@ -417,7 +417,7 @@ No hard-coded colors.
 
 ### **Phase 5 — Viewport**
 
-* ScrollArea (RFC-086)
+* ScrollArea (SPEC-086)
 
 ### **Phase 6 — Tier-2**
 
@@ -453,7 +453,7 @@ Tier-2 and Tier-3 components:
 * ListView
 * TreeView
 * Menu / Toolbar
-* TextField (multi-RFC system)
+* TextField (multi-SPEC system)
 * Splitters / Tabs
 * Windows / Layers
 

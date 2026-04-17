@@ -1,4 +1,4 @@
-//! RFC-HAL-265: Icon Gallery Demo
+//! SPEC-HAL-265: Icon Gallery Demo
 //!
 //! Renders all 10 built-in icons at three sizes (S=12, L=16, XL=20)
 //! in a windowed app so geometry can be visually verified.
@@ -18,12 +18,12 @@ use halcyon::prelude::{Event, EventPhase, KeyCode, Label};
 use halcyon::utils::id::WidgetInternalId;
 
 fn main() {
-    println!("=== RFC-HAL-265: Icon Gallery ===");
+    println!("=== SPEC-HAL-265: Icon Gallery ===");
     println!("Renders all 12 built-in icons at S/L/XL sizes.");
     println!("Press Escape to exit.");
     println!("=================================\n");
 
-    let app = App::new(AppConfig::new("Icon Gallery (RFC-HAL-265)").with_size(640.0, 260.0));
+    let app = App::new(AppConfig::new("Icon Gallery (SPEC-HAL-265)").with_size(640.0, 260.0));
     app.run(IconGalleryScreen::new());
 }
 

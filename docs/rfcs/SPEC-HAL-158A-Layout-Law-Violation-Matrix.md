@@ -1,9 +1,9 @@
-# RFC-HAL-158A: Layout Law Violation Matrix
+# SPEC-HAL-158A: Layout Law Violation Matrix
 
-**Parent:** RFC-HAL-158
+**Parent:** SPEC-HAL-158
 **Status:** Draft
 **Date:** 2026-01-10
-**Purpose:** Map current code violations against RFC-HAL-158 invariants and assign dispositions.
+**Purpose:** Map current code violations against SPEC-HAL-158 invariants and assign dispositions.
 
 ---
 

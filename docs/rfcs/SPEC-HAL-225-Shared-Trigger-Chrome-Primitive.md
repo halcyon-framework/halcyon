@@ -1,10 +1,10 @@
-# RFC-HAL-225: Shared Trigger Chrome Primitive (Visual-Only)
+# SPEC-HAL-225: Shared Trigger Chrome Primitive (Visual-Only)
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Visual Primitives / Control Chrome
 **Scope:** Paint/layout helpers only (no semantics)
 **Applies To:** DropdownMenu trigger, ComboBox trigger, future button-like triggers
-**Ground Truth:** RFC-HAL-201, RFC-HAL-206, RFC-HAL-207, RFC-HAL-208
+**Ground Truth:** SPEC-HAL-201, SPEC-HAL-206, SPEC-HAL-207, SPEC-HAL-208
 
 ---
 
@@ -12,7 +12,7 @@
 
 Define a shared, reusable trigger "chrome" primitive that unifies visual appearance only for button-like triggers across controls.
 
-This RFC exists to prevent:
+This SPEC exists to prevent:
 - semantic reuse via "shared trigger widgets"
 - behavior leakage between ComboBox / DropdownMenu
 - state creeping into visuals

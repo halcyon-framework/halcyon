@@ -1,4 +1,4 @@
-// Notification Demo: exercises RFC-HAL-269 (toast stack) and RFC-HAL-270 (notification log).
+// Notification Demo: exercises SPEC-HAL-269 (toast stack) and SPEC-HAL-270 (notification log).
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;

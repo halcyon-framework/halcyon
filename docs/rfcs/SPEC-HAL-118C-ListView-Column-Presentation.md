@@ -1,11 +1,11 @@
-# RFC-HAL-118C: ListView Column Presentation Contract
+# SPEC-HAL-118C: ListView Column Presentation Contract
 
 **Status:** Deprecated
 **Layer:** Presentation (Visual Only)
 
-> **DEPRECATED:** This RFC assumes List as substrate with columnar behavior layered on top,
-> which is architecturally invalid. The entire RFC-HAL-117/118 series is deprecated.
-> A new RFC series with a correct root abstraction is required.
+> **DEPRECATED:** This SPEC assumes List as substrate with columnar behavior layered on top,
+> which is architecturally invalid. The entire SPEC-HAL-117/118 series is deprecated.
+> A new SPEC series with a correct root abstraction is required.
 
 ---
 
@@ -16,15 +16,15 @@
 ---
 
 **Scope:** ListView column visual semantics
-**Depends on:** RFC-HAL-118B
-**Enables:** RFC-HAL-118I, RFC-HAL-118J, RFC-HAL-118D
+**Depends on:** SPEC-HAL-118B
+**Enables:** SPEC-HAL-118I, SPEC-HAL-118J, SPEC-HAL-118D
 **Non-Goals:** Interaction, scrolling, resizing, sorting, data ownership
 
 ---
 
 ## 1. Purpose
 
-This RFC defines the **pure presentation contract** for `ListView` columns.
+This SPEC defines the **pure presentation contract** for `ListView` columns.
 
 It formalizes how columns are **laid out and rendered visually** across:
 
@@ -32,8 +32,8 @@ It formalizes how columns are **laid out and rendered visually** across:
 * body rows
 * footer band
 
-This RFC introduces **no behavior**.
-It exists to lock down **visual invariants** so future RFCs can safely layer interaction on top.
+This SPEC introduces **no behavior**.
+It exists to lock down **visual invariants** so future SPECs can safely layer interaction on top.
 
 ---
 
@@ -182,13 +182,13 @@ The resolved width of a column MUST satisfy:
 min_width ≤ width ≤ max_width
 (if bounds exist)
 
-No dynamic adjustment is allowed in this RFC.
+No dynamic adjustment is allowed in this SPEC.
 
 ---
 
 ## 8. Forbidden Capabilities (Hard Constraints)
 
-This RFC explicitly forbids:
+This SPEC explicitly forbids:
 
 * sorting
 * filtering
@@ -204,7 +204,7 @@ Any attempt to implement these here is a contract violation.
 
 ---
 
-## 9. Interaction with RFC-HAL-118B
+## 9. Interaction with SPEC-HAL-118B
 
 * Selection semantics remain owned by `List`
 * Focus semantics remain owned by `List`
@@ -216,7 +216,7 @@ ListView remains a stateless visual wrapper.
 
 ## 10. Forward Compatibility Hooks (Non-Behavioral)
 
-This RFC intentionally allows future RFCs to:
+This SPEC intentionally allows future SPECs to:
 
 * reinterpret `min_width / max_width`
 * attach resize affordances
@@ -229,7 +229,7 @@ None of those behaviors exist here.
 
 ## 11. Acceptance Criteria
 
-This RFC is considered correctly implemented if:
+This SPEC is considered correctly implemented if:
 
 * Column widths align identically across header/body/footer
 * ListView renders no body content
@@ -240,7 +240,7 @@ This RFC is considered correctly implemented if:
 
 ## 12. Summary
 
-RFC-HAL-118C locks down **what a column looks like**, nothing more.
+SPEC-HAL-118C locks down **what a column looks like**, nothing more.
 
 It is narrow, strict, and intentionally boring.
 

@@ -1,4 +1,4 @@
-# RFC-HAL-157 — PointerDown Capture-First Routing Authority Contract
+# SPEC-HAL-157 — PointerDown Capture-First Routing Authority Contract
 
 **Status:** Binding
 **Layer:** Core Event Routing / Input Authority
@@ -183,7 +183,7 @@ Projected routing MUST NEVER override a capture-phase decision.
 
 ## SECTION I — Applicability
 
-This RFC applies immediately to:
+This SPEC applies immediately to:
 
 * `ListView` resize interaction
 * any composite widget with structural interaction zones
@@ -193,10 +193,10 @@ This RFC applies immediately to:
 
 ## SECTION J — Non-Goals
 
-* This RFC does not define resize behavior itself
-* This RFC does not alter gesture arbitration
-* This RFC does not modify hit-testing rules
-* This RFC does not affect PointerMove / PointerUp routing
+* This SPEC does not define resize behavior itself
+* This SPEC does not alter gesture arbitration
+* This SPEC does not modify hit-testing rules
+* This SPEC does not affect PointerMove / PointerUp routing
 
 ---
 
@@ -212,4 +212,4 @@ An implementation is compliant only if:
 
 ---
 
-This RFC replaces all stage-specific descriptions of “resize preemption” with a **general, engine-law routing contract**.
+This SPEC replaces all stage-specific descriptions of “resize preemption” with a **general, engine-law routing contract**.

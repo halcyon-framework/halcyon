@@ -106,11 +106,11 @@ impl Widget for FlowGrid {
             cx.tree.set_flex(child_id, params);
         }
 
-        // RFC-HAL-086 Stage 2: Delegate to internal Flex (returns LayoutResult)
+        // SPEC-HAL-086 Stage 2: Delegate to internal Flex (returns LayoutResult)
         let result = self.flex.layout(cx, constraints, children);
 
         // Compute actual content height from child positions (post-Flex layout)
-        // RFC-HAL-141: Use getter for private geometry field
+        // SPEC-HAL-141: Use getter for private geometry field
         let mut max_child_bottom: f32 = 0.0;
         for &child_id in children {
             if let Some(rect) = cx.tree.get_rect(child_id) {

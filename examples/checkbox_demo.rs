@@ -1,6 +1,6 @@
-// RFC-HAL-111 + RFC-HAL-208: Checkbox Demo
+// SPEC-HAL-111 + SPEC-HAL-208: Checkbox Demo
 // Demonstrates Checkbox widget with integrated labels and toggle callback.
-// RFC-HAL-018: Uses App + Screen pattern
+// SPEC-HAL-018: Uses App + Screen pattern
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{FusedInputEvent, KeyCode};
@@ -64,7 +64,7 @@ impl Screen for CheckboxDemoScreen {
             cx.tree
                 .add_child(root, Box::new(Flex::column().with_spacing(8.0)), None, 3);
 
-        // RFC-HAL-208: Checkbox with integrated label — no sibling Label widget
+        // SPEC-HAL-208: Checkbox with integrated label — no sibling Label widget
         let toggle_count = self.toggle_count.clone();
         let checkbox = Checkbox::new()
             .with_label("Enable feature")

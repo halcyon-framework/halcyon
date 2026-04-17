@@ -1,5 +1,5 @@
-// RFC-HAL-209: Switch / Toggle Widget
-// RFC-HAL-208: Integrated label support — label is owned, not a child widget.
+// SPEC-HAL-209: Switch / Toggle Widget
+// SPEC-HAL-208: Integrated label support — label is owned, not a child widget.
 // Semantic sibling of Checkbox. Binary state, continuous visual affordance (track + thumb).
 
 use std::cell::Cell;
@@ -17,7 +17,7 @@ use crate::model::form_binder::{BindingKey, ChangeWriter};
 use crate::utils::id::WidgetInternalId;
 
 // ============================================================================
-// State & Events (RFC-HAL-209 INV-A1: Binary State Only)
+// State & Events (SPEC-HAL-209 INV-A1: Binary State Only)
 // ============================================================================
 
 /// Switch state vector. Mirrors CheckboxState semantics exactly.
@@ -55,7 +55,7 @@ pub enum SwitchEvent {
 /// Returns `Some(new_on)` only when `Activate` toggles `on`.
 /// Returns `None` otherwise.
 pub fn reduce_switch(state: &mut SwitchState, event: SwitchEvent) -> Option<bool> {
-    // RFC-HAL-209 INV-E1: Disabled is absolute
+    // SPEC-HAL-209 INV-E1: Disabled is absolute
     if state.disabled {
         return None;
     }
@@ -83,7 +83,7 @@ pub fn reduce_switch(state: &mut SwitchState, event: SwitchEvent) -> Option<bool
 }
 
 // ============================================================================
-// Widget (RFC-HAL-209 + RFC-HAL-208)
+// Widget (SPEC-HAL-209 + SPEC-HAL-208)
 // ============================================================================
 
 /// Switch / Toggle widget.
@@ -91,16 +91,16 @@ pub fn reduce_switch(state: &mut SwitchState, event: SwitchEvent) -> Option<bool
 /// Binary state with continuous visual affordance (track + thumb).
 /// Semantically identical to Checkbox — different visual language only.
 ///
-/// RFC-HAL-208 INV-A3: Label is owned directly by this widget.
-/// RFC-HAL-209 INV-B1: State changes only on explicit commit (pointer release / keyboard).
+/// SPEC-HAL-208 INV-A3: Label is owned directly by this widget.
+/// SPEC-HAL-209 INV-B1: State changes only on explicit commit (pointer release / keyboard).
 pub struct Switch {
     id: WidgetInternalId,
     state: SwitchState,
-    /// RFC-HAL-208 INV-A3: Owned label text. None = track-only.
+    /// SPEC-HAL-208 INV-A3: Owned label text. None = track-only.
     label: Option<String>,
     /// Callback invoked when on/off state changes.
     on_toggle_changed: Option<Box<dyn FnMut(bool)>>,
-    /// RFC-HAL-207: Binding key + writer for change store emission.
+    /// SPEC-HAL-207: Binding key + writer for change store emission.
     binding: Option<(BindingKey, ChangeWriter)>,
     /// Layout-computed bounds for hit-testing.
     layout_bounds: Size,
@@ -152,13 +152,13 @@ impl Switch {
         }
     }
 
-    /// RFC-HAL-208: Set label (builder pattern).
+    /// SPEC-HAL-208: Set label (builder pattern).
     pub fn with_label(mut self, text: impl Into<String>) -> Self {
         self.label = Some(text.into());
         self
     }
 
-    /// RFC-HAL-208: Set or replace label via mutable reference.
+    /// SPEC-HAL-208: Set or replace label via mutable reference.
     pub fn set_label(&mut self, text: impl Into<String>) {
         self.label = Some(text.into());
     }
@@ -195,7 +195,7 @@ impl Switch {
         self.on_toggle_changed = Some(Box::new(callback));
     }
 
-    /// RFC-HAL-207 INV-F1: Configure binding for change store emission.
+    /// SPEC-HAL-207 INV-F1: Configure binding for change store emission.
     pub fn set_binding(&mut self, key: &str, writer: ChangeWriter) {
         let binding_key = writer.intern(key);
         self.binding = Some((binding_key, writer));
@@ -212,7 +212,7 @@ impl Switch {
             if let Some(callback) = &mut self.on_toggle_changed {
                 callback(new_on);
             }
-            // RFC-HAL-209 INV-F1: Emit via ChangeWriter::set_bool
+            // SPEC-HAL-209 INV-F1: Emit via ChangeWriter::set_bool
             if let Some((key, writer)) = &self.binding {
                 writer.set_bool(*key, new_on);
             }
@@ -253,7 +253,7 @@ impl Widget for Switch {
         let track_height = geom.track_height;
         let track_width = geom.track_width;
 
-        // RFC-HAL-209 INV-C1: Layout accounts for track + label gap + label text
+        // SPEC-HAL-209 INV-C1: Layout accounts for track + label gap + label text
         let (width, height) = if let Some(label_text) = &self.label {
             let font_size = cx.theme.typography.font_size;
             let (text_width, _) = cx.text_engine.measure(label_text, font_size);
@@ -385,14 +385,14 @@ impl Widget for Switch {
             None,
         );
 
-        // RFC-HAL-208 INV-C2: Paint label text after track
+        // SPEC-HAL-208 INV-C2: Paint label text after track
         if let Some(label_text) = &self.label {
             let font_size = theme.typography.font_size;
             let run = cx.text_engine.shape(label_text, font_size);
 
             let label_x = rect.x + track_width + geom.label_gap;
 
-            // RFC-HAL-092/208: Baseline-aligned label text
+            // SPEC-HAL-092/208: Baseline-aligned label text
             let metrics = cx.text_engine.font_metrics(font_size);
             let baseline_y = rect.y
                 + compute_control_text_baseline_y(
@@ -432,7 +432,7 @@ impl Widget for Switch {
 
         match event {
             Event::Pointer(pe) => {
-                // RFC-HAL-209 INV-C3: Full-area hit testing (track + label)
+                // SPEC-HAL-209 INV-C3: Full-area hit testing (track + label)
                 let (local_x, local_y) = pe.local_pos;
                 let inside = local_x >= 0.0
                     && local_x <= self.layout_bounds.width
@@ -455,7 +455,7 @@ impl Widget for Switch {
                             false
                         }
                     }
-                    // RFC-HAL-209 INV-B1: Commit only on pointer release inside bounds
+                    // SPEC-HAL-209 INV-B1: Commit only on pointer release inside bounds
                     PointerEventKind::Up => {
                         if pe.button != Some(PointerButton::Primary) {
                             return false;
@@ -488,7 +488,7 @@ impl Widget for Switch {
                     _ => false,
                 }
             }
-            // RFC-HAL-209 INV-B3: Keyboard parity
+            // SPEC-HAL-209 INV-B3: Keyboard parity
             Event::Key(ke) if ke.is_down => match ke.key_code {
                 KeyCode::Space | KeyCode::Enter => {
                     if self.state.focused {

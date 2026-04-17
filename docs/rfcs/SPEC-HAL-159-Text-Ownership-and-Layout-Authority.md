@@ -1,10 +1,10 @@
-# RFC-HAL-XXX — Text Ownership and Layout Authority
+# SPEC-HAL-XXX — Text Ownership and Layout Authority
 
 **Status:** Draft
 **Layer:** Core Architecture / Layout Authority
 **Severity:** Structural
 **Enforcement:** Mandatory
-**Related RFCs:** RFC-HAL-008, RFC-HAL-010, RFC-HAL-094, RFC-HAL-141, RFC-HAL-146, RFC-HAL-158, RFC-HAL-092, RFC-HAL-104
+**Related SPECs:** SPEC-HAL-008, SPEC-HAL-010, SPEC-HAL-094, SPEC-HAL-141, SPEC-HAL-146, SPEC-HAL-158, SPEC-HAL-092, SPEC-HAL-104
 
 ---
 
@@ -26,13 +26,13 @@ The system lacks a **single, explicit authority rule** governing *who is allowed
 
 ## 2. Scope
 
-This RFC governs:
+This SPEC governs:
 
 * All **visible text that is part of the UI**
 * All **text rendered during normal application operation**
 * All **demo and example code**
 
-This RFC does **not** redefine text shaping, glyph metrics, or rendering pipelines.
+This SPEC does **not** redefine text shaping, glyph metrics, or rendering pipelines.
 
 ---
 
@@ -157,24 +157,24 @@ The following patterns are **forbidden**:
 ## 9. Enforcement Strategy
 
 * Code review: direct scene text rendering in UI contexts is a hard rejection
-* Demos failing this RFC must be rewritten
+* Demos failing this SPEC must be rewritten
 * Future tooling MAY add runtime assertions or debug flags
 
 ---
 
 ## 10. Rationale
 
-This RFC exists because **implicit rules failed**.
+This SPEC exists because **implicit rules failed**.
 
-Despite extensive RFC coverage of layout, geometry, typography, and widgets, the absence of a single, explicit ownership law allowed text to repeatedly escape architectural control.
+Despite extensive SPEC coverage of layout, geometry, typography, and widgets, the absence of a single, explicit ownership law allowed text to repeatedly escape architectural control.
 
-This RFC closes that hole permanently.
+This SPEC closes that hole permanently.
 
 ---
 
 ## 11. Non-Goals
 
-This RFC does NOT:
+This SPEC does NOT:
 
 * Redesign text widgets
 * Change glyph metrics or shaping

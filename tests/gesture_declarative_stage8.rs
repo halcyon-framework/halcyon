@@ -1,4 +1,4 @@
-// RFC-HAL-128 Stage 8: Declarative Gesture Surfaces Tests
+// SPEC-HAL-128 Stage 8: Declarative Gesture Surfaces Tests
 //
 // These tests verify the declarative gesture surface invariants:
 //   INV-GS1 - Widget Declaration is Static
@@ -111,7 +111,7 @@ impl Widget for DeclarativeTestWidget {
         self.internal_id
     }
 
-    /// RFC-HAL-128 Stage 8 INV-GS1: Static gesture surface declaration.
+    /// SPEC-HAL-128 Stage 8 INV-GS1: Static gesture surface declaration.
     /// This returns the same gestures regardless of runtime state.
     fn gesture_surface(&self) -> &'static [GestureKind] {
         // INV-GS1: Declaration is static
@@ -119,13 +119,13 @@ impl Widget for DeclarativeTestWidget {
         self.declared_gestures
     }
 
-    /// RFC-HAL-128 Stage 8 INV-GS8: Called when gesture is committed.
+    /// SPEC-HAL-128 Stage 8 INV-GS8: Called when gesture is committed.
     fn on_gesture_commit(&mut self, _cx: &mut EventContext, kind: GestureKind) {
         // INV-GS8: Widget cannot refuse commit
         self.state.borrow_mut().commit_callbacks.push(kind);
     }
 
-    /// RFC-HAL-128 Stage 8 INV-GS9: Called when gesture is cancelled.
+    /// SPEC-HAL-128 Stage 8 INV-GS9: Called when gesture is cancelled.
     fn on_gesture_cancel(&mut self, _cx: &mut EventContext, kind: GestureKind) {
         // INV-GS9: Widget cannot refuse cancel
         // INV-GS7: Restore to pre-registration state

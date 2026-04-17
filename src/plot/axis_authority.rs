@@ -1,10 +1,10 @@
-// RFC-HAL-296: AxisAuthority — Shared Axis Synchronization
+// SPEC-HAL-296: AxisAuthority — Shared Axis Synchronization
 //
 // Pure data shared via Arc<Mutex<>>. Multiple Plots reading the same
 // AxisAuthority stay synchronized on that axis. Either axis (X or Y)
 // can be shared independently.
 
-/// RFC-HAL-296: Shared axis state for Plot synchronization.
+/// SPEC-HAL-296: Shared axis state for Plot synchronization.
 ///
 /// INV-296-AA1: Pure data. No widget references. No callbacks. Polls only.
 #[derive(Debug, Clone)]

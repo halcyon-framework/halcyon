@@ -1,4 +1,4 @@
-# RFC-HAL-284: **Infinite Canvas — Pannable Zoomable Coordinate Space**
+# SPEC-HAL-284: **Infinite Canvas — Pannable Zoomable Coordinate Space**
 
 ### *Foundation Primitive for Node Editors, Whiteboards, Diagram Tools, and Map-Style UIs*
 
@@ -6,9 +6,9 @@
 **Status:** Draft (Binding upon adoption)
 **Depends on:**
 
-* RFC-HAL-002 (Constitution & Architectural Invariants)
-* RFC-HAL-176 (Focus & Capture Protocol)
-* RFC-PM-006 (Rendering Pre-Flight Checklist)
+* SPEC-HAL-002 (Constitution & Architectural Invariants)
+* SPEC-HAL-176 (Focus & Capture Protocol)
+* SPEC-PM-006 (Rendering Pre-Flight Checklist)
 
 ---
 
@@ -16,7 +16,7 @@
 
 Define a pannable, zoomable, infinite 2D coordinate space widget. This is the base primitive that node graph editors, whiteboards, diagram tools, mind maps, circuit designers, and map-style UIs all sit on top of.
 
-The canvas is NOT a node editor. It is a generic coordinate space that child items paint into. The node editor (RFC-294) is one consumer.
+The canvas is NOT a node editor. It is a generic coordinate space that child items paint into. The node editor (SPEC-294) is one consumer.
 
 ---
 
@@ -140,7 +140,7 @@ Middle mouse button drag pans the canvas. `PointerDown(Middle)` → set `panning
 Space key held + left-click drag pans. Same mechanics as middle-click.
 
 **INV-284-P3: Two-Finger Pan (Future)**
-Touch: two-finger drag pans. Deferred to touch RFC.
+Touch: two-finger drag pans. Deferred to touch SPEC.
 
 ### Zoom
 
@@ -148,7 +148,7 @@ Touch: two-finger drag pans. Deferred to touch RFC.
 `Ctrl + ScrollWheel` zooms in/out centered on cursor. Zoom factor changes multiplicatively (e.g., ×1.1 per scroll tick).
 
 **INV-284-Z2: Pinch Zoom (Future)**
-Touch: pinch gesture zooms. Deferred to touch RFC.
+Touch: pinch gesture zooms. Deferred to touch SPEC.
 
 **INV-284-Z3: Keyboard Zoom**
 `+` / `=` zooms in, `-` zooms out (centered on viewport center). `0` or `Home` resets to zoom=1.0 and offset=(0,0).
@@ -167,7 +167,7 @@ Left-click drag on empty canvas space draws a selection rectangle. On release, a
 ### Pointer Passthrough
 
 **INV-284-PT1: Item Hit Testing**
-Pointer events are transformed to world coordinates and dispatched to items (see RFC-285). If no item is hit, the canvas handles the event (pan, selection rectangle, right-click).
+Pointer events are transformed to world coordinates and dispatched to items (see SPEC-285). If no item is hit, the canvas handles the event (pan, selection rectangle, right-click).
 
 ---
 
@@ -196,7 +196,7 @@ Only items whose world-space bounds intersect the visible viewport are painted. 
 At low zoom levels (zoomed out far), items below a screen-space size threshold render as simplified representations (colored rectangles, no text). This prevents rendering thousands of unreadable text labels.
 
 **INV-284-R4: Pipeline Safety**
-The canvas background and grid use `push_rect` only. Items paint using whatever primitives they need within their own paint methods. Per RFC-PM-006.
+The canvas background and grid use `push_rect` only. Items paint using whatever primitives they need within their own paint methods. Per SPEC-PM-006.
 
 ---
 
@@ -248,4 +248,4 @@ canvas.screen_to_world(screen_x, screen_y) -> WorldPoint;
 - Rotation (pan + zoom only, no canvas rotation)
 - Tile-based rendering (future optimization for very large canvases)
 - Multi-canvas synchronization (application concern)
-- Touch gestures (deferred to touch RFC)
+- Touch gestures (deferred to touch SPEC)

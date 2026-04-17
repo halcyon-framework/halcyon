@@ -1,5 +1,5 @@
 // =============================================================================
-// RFC-HAL-259: HierarchicalTabularSubstrate Engine Tests (White-Box)
+// SPEC-HAL-259: HierarchicalTabularSubstrate Engine Tests (White-Box)
 // =============================================================================
 //
 // Engine-internal tests for HierarchicalTabularSubstrate composition.

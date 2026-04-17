@@ -1,4 +1,4 @@
-# RFC-HAL-295: **Custom Render Pass Extension Point**
+# SPEC-HAL-295: **Custom Render Pass Extension Point**
 
 ### *Offscreen Texture Model for GPU-Native Widget Rendering*
 
@@ -7,14 +7,14 @@
 **Version:** 2 — revised from shared-render-pass to offscreen texture model
 **Depends on:**
 
-* RFC-HAL-002 (Constitution & Architectural Invariants)
-* RFC-HAL-001 (Core Architecture)
+* SPEC-HAL-002 (Constitution & Architectural Invariants)
+* SPEC-HAL-001 (Core Architecture)
 
 ---
 
 # 1. Purpose
 
-This RFC defines the mechanism by which a widget can render content using
+This SPEC defines the mechanism by which a widget can render content using
 its own GPU pipelines (custom WGSL shaders, custom vertex formats, instanced
 rendering), composited correctly with the rest of the UI.
 
@@ -444,7 +444,7 @@ are `Send + Sync`. The widget can perform GPU work on any thread.
 # 8. What the Chart Renderer Becomes
 
 `babylon-renderer` currently owns its own window, surface, event loop,
-and render passes. Under this RFC, it is decomposed into:
+and render passes. Under this SPEC, it is decomposed into:
 
 | Current (standalone) | Under Halcyon |
 |---------------------|---------------|
@@ -512,7 +512,7 @@ No new SceneNode variants. No PassExecutor modifications.
 
 ---
 
-# 11. Consistency Matrix (RFC-HAL-002A Required)
+# 11. Consistency Matrix (SPEC-HAL-002A Required)
 
 | Pillar | Status |
 |--------|--------|

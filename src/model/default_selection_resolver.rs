@@ -1,4 +1,4 @@
-//! RFC-HAL-199 §6.8: Default Selection Resolver (Adapter Policy)
+//! SPEC-HAL-199 §6.8: Default Selection Resolver (Adapter Policy)
 //!
 //! Ships with Halcyon as a baseline adapter policy. Applications may
 //! substitute any resolver satisfying the `SelectionResolver` trait.
@@ -16,7 +16,7 @@ use super::selection_resolver::{
 // Matching Policy
 // =============================================================================
 
-/// Adapter-level matching policy (RFC-HAL-199 §6.8).
+/// Adapter-level matching policy (SPEC-HAL-199 §6.8).
 ///
 /// This is replaceable adapter policy. It governs how the default
 /// resolver matches typed input against option labels.
@@ -35,7 +35,7 @@ pub enum MatchingPolicy {
 // Default Selection Resolver
 // =============================================================================
 
-/// RFC-HAL-199 §6.8: Default selection resolver (adapter policy, replaceable).
+/// SPEC-HAL-199 §6.8: Default selection resolver (adapter policy, replaceable).
 ///
 /// Ships with Halcyon as a baseline adapter policy. Applications may
 /// substitute any resolver satisfying the `SelectionResolver` trait.

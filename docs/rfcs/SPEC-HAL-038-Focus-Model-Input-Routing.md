@@ -1,4 +1,4 @@
-# **RFC-HAL-038 — Focus Model & Input Routing Hierarchy**
+# **SPEC-HAL-038 — Focus Model & Input Routing Hierarchy**
 
 **Author:** Daedalus
 **Date:** 2025-11-24
@@ -10,13 +10,13 @@
 
 ## 1. Purpose
 
-This RFC defines a **formal focus model** and its integration with the **input routing hierarchy**.
+This SPEC defines a **formal focus model** and its integration with the **input routing hierarchy**.
 
 We already have:
 
-* Event routing and phases (RFC-HAL-009)
-* Widget identity & lifecycle (RFC-HAL-037)
-* TextField & advanced input planned (RFC-HAL-013, 014)
+* Event routing and phases (SPEC-HAL-009)
+* Widget identity & lifecycle (SPEC-HAL-037)
+* TextField & advanced input planned (SPEC-HAL-013, 014)
 * Dirty flags, diffing, caching (015, 026, 035)
 
 What’s missing:
@@ -131,7 +131,7 @@ For TextField and similar:
 If there is no next widget:
 
 * wrap-around within the same scope (`last → first` and reverse)
-  — unless a future RFC overrides this behavior.
+  — unless a future SPEC overrides this behavior.
 
 ### 3.4. Focus Scopes & Modals
 
@@ -392,7 +392,7 @@ Focus is not just routing — it’s visible.
 
 ### 9.1. Theme Hooks
 
-In `Theme` (RFC-HAL-012), add:
+In `Theme` (SPEC-HAL-012), add:
 
 * `focus_ring_color`
 * `focus_ring_width`
@@ -416,11 +416,11 @@ Paint logic must check:
 
 ---
 
-## 10. Interaction with Other RFCs
+## 10. Interaction with Other SPECs
 
-### 10.1. RFC-HAL-013, 014 (TextField & Advanced Input)
+### 10.1. SPEC-HAL-013, 014 (TextField & Advanced Input)
 
-This RFC is a **hard dependency**:
+This SPEC is a **hard dependency**:
 
 * TextField requires focus for:
 
@@ -428,7 +428,7 @@ This RFC is a **hard dependency**:
     * selection,
     * navigation keys.
 
-### 10.2. RFC-HAL-033 (Input Fusion Layer)
+### 10.2. SPEC-HAL-033 (Input Fusion Layer)
 
 Input fusion (combining mouse/keyboard/shortcuts) will depend on:
 
@@ -436,7 +436,7 @@ Input fusion (combining mouse/keyboard/shortcuts) will depend on:
 * focused widget,
 * the bubble path in the focus tree.
 
-### 10.3. RFC-HAL-036 (Input Coalescing)
+### 10.3. SPEC-HAL-036 (Input Coalescing)
 
 Coalesced input still routes to:
 
@@ -470,7 +470,7 @@ No code, just exact steps and targets.
 
         * `KeyDown`, `KeyUp`, and text input variants.
         * Add `FocusGained(WidgetId)` and `FocusLost(WidgetId)` if not already present.
-    * If focus events already exist, align semantics to this RFC.
+    * If focus events already exist, align semantics to this SPEC.
 
 ### 11.2. FocusManager Skeleton
 
@@ -541,7 +541,7 @@ No code, just exact steps and targets.
     * Decide policy for clicking empty space:
 
         * For now: do **not** clear focus automatically.
-        * This can be adjusted later in TextField RFC or app layer.
+        * This can be adjusted later in TextField SPEC or app layer.
 
 ### 11.4. Widget Implementations
 
@@ -558,7 +558,7 @@ No code, just exact steps and targets.
 
     * Keep non-focusable by default.
 
-9. **In `TextField` (when RFC-HAL-013 is implemented or already present):**
+9. **In `TextField` (when SPEC-HAL-013 is implemented or already present):**
 
     * Make it `focusable() -> true`.
     * On `on_focus()`:
@@ -604,7 +604,7 @@ No code, just exact steps and targets.
 
 ## 12. Locked Invariants
 
-The following invariants are established by this RFC and MUST NOT be violated.
+The following invariants are established by this SPEC and MUST NOT be violated.
 
 ### INV-FOCUS-VIEWPORT-ENTRY
 
@@ -772,7 +772,7 @@ Escape key behavior follows a strict hierarchy:
 2. **Subsequent Escape**: Affects navigation context
    - May clear focus
    - May exit focus scope
-   - Behavior is context-dependent (out of scope for this RFC)
+   - Behavior is context-dependent (out of scope for this SPEC)
 
 Widgets MUST NOT clear focus when exiting capture unless explicitly
 specified by widget-specific semantics.
@@ -854,7 +854,7 @@ focus changes. See `ListAction::Click` and related variants in `list.rs`.
 Focus acquisition MUST NOT establish scroll capture.
 
 Scroll capture is reserved for explicit interaction:
-- Wheel gesture capture (RFC-HAL-038 scroll authority)
+- Wheel gesture capture (SPEC-HAL-038 scroll authority)
 - Scrollbar drag
 - Explicit activation
 
@@ -890,10 +890,10 @@ invariant in debug/test builds. See `src/core/event_router.rs`.
 
 ## 13. Summary
 
-This RFC gives Halcyon a **real focus system**:
+This SPEC gives Halcyon a **real focus system**:
 
 * single-source-of-truth FocusManager,
-* WidgetId-based identity from RFC-HAL-037,
+* WidgetId-based identity from SPEC-HAL-037,
 * scope-aware navigation, modals included,
 * predictable keyboard routing and Tab/Shift+Tab behavior.
 

@@ -1,4 +1,4 @@
-**RFC-HAL-015: Halcyon — High-Performance Caching & Diffing Layer**
+**SPEC-HAL-015: Halcyon — High-Performance Caching & Diffing Layer**
 **Author:** Daedalus
 **Date:** 2025-11-17
 **Status:** Draft
@@ -351,7 +351,7 @@ We have two strategies:
     * Chart emits relatively stable geometry in local space.
     * Scrolling is a uniform `view_matrix` change → one uniform buffer update, no vertex rewrites.
 
-RFC stance:
+SPEC stance:
 
 * Halcyon cache layer is agnostic.
 * Chart widget should implement “move via transform” where possible; diffing layer benefits automatically.
@@ -480,7 +480,7 @@ Direct tasks:
 
 # 11. Result
 
-With RFC-HAL-014 implemented:
+With SPEC-HAL-014 implemented:
 
 * Halcyon stops behaving like a naive “rebuild and resend everything” toy.
 * Trading dashboards with multiple views can run at **120–240 FPS** without choking.

@@ -1,5 +1,5 @@
-// RFC-HAL-220 + RFC-HAL-228: Breadcrumbs Demo (NavigationHost-wired)
-// RFC-HAL-018: Uses App + Screen pattern
+// SPEC-HAL-220 + SPEC-HAL-228: Breadcrumbs Demo (NavigationHost-wired)
+// SPEC-HAL-018: Uses App + Screen pattern
 //
 // Demonstrates:
 // - Breadcrumbs as pure projection of NavigationHost state (INV-228-D1)
@@ -29,7 +29,7 @@ fn main() {
         .with_max_level(tracing::Level::INFO)
         .init();
 
-    println!("=== Breadcrumbs Demo (RFC-HAL-220 + RFC-HAL-228) ===");
+    println!("=== Breadcrumbs Demo (SPEC-HAL-220 + SPEC-HAL-228) ===");
     println!("Click a past crumb to navigate back.");
     println!("N     — navigate deeper");
     println!("B     — navigate back");
@@ -109,7 +109,7 @@ impl Screen for BreadcrumbsDemoScreen {
             .add_child(root, Box::new(FixedSpacer::vertical(24.0)), None, 0);
         cx.tree.add_child(
             root,
-            Box::new(Label::new("Breadcrumbs Demo (RFC-HAL-220 + RFC-HAL-228)")),
+            Box::new(Label::new("Breadcrumbs Demo (SPEC-HAL-220 + SPEC-HAL-228)")),
             None,
             1,
         );

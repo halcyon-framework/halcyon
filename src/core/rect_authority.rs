@@ -1,15 +1,15 @@
 // ============================================================================
-// RFC-HAL-141: Rect Mutation Authority
-// RFC-HAL-145: Layout Transitions & Reflow Authority Enforcement
+// SPEC-HAL-141: Rect Mutation Authority
+// SPEC-HAL-145: Layout Transitions & Reflow Authority Enforcement
 // ============================================================================
 //
-// This module enforces the rect mutation governance model from RFC-HAL-141
-// and the temporal authority model from RFC-HAL-145.
+// This module enforces the rect mutation governance model from SPEC-HAL-141
+// and the temporal authority model from SPEC-HAL-145.
 //
 // RELEASE-GRADE ENFORCEMENT: All checks run in both debug AND release builds.
 // Authority tracking exists unconditionally. Violations panic in all builds.
 //
-// Authority domains (per RFC-HAL-141 Section C + RFC-HAL-145):
+// Authority domains (per SPEC-HAL-141 Section C + SPEC-HAL-145):
 // 1. LayoutAuthority - default owner, assigned during layout resolution
 //    - ONLY authority that may call set_rect()
 //    - Owns spatial authority (who sets rects)
@@ -20,19 +20,19 @@
 // 3. AnimationAuthority - visual projection only (no direct rect mutation)
 // 4. ScrollAuthority - viewport transforms only (no rect mutation)
 //
-// Per RFC-HAL-141:
+// Per SPEC-HAL-141:
 // - INV-RECT-LAYOUT-ONLY: Only layout engine may assign rects during layout
 // - INV-RECT-AUTH-ENFORCED: Unauthorized mutation MUST panic (ALL BUILDS)
 // - INV-RECT-O(1): Authority checks must be constant-time
 //
-// Per RFC-HAL-145:
+// Per SPEC-HAL-145:
 // - INV-TRANSITION-NO-RECT-ASSIGN: Transition authority MUST NOT call set_rect
 // - INV-TRANSITION-INTERPOLATE-ONLY: Transition may only lerp between layout snapshots
 // - INV-AUTH-MUTUAL-EXCLUSIVE: Layout and Transition authorities are mutually exclusive
 // - INV-PAINT-NO-RECT-MUTATE: Paint phase may not mutate rects under any authority
 //
 // ============================================================================
-// WIDGET GEOMETRY INVARIANTS (RFC-HAL-141 Section D - Negative Constraints)
+// WIDGET GEOMETRY INVARIANTS (SPEC-HAL-141 Section D - Negative Constraints)
 // ============================================================================
 //
 // These invariants define what widgets MUST NOT do. Violations are structural
@@ -59,28 +59,28 @@
 // Enforcement:
 //   - cargo check: no Cell<RectF|Point|Size> in src/widgets
 //   - grep: no *_rect, *_viewport, *_origin fields without visual_ prefix
-//   - Code review: any new geometry field requires RFC approval
+//   - Code review: any new geometry field requires SPEC approval
 //
 // ============================================================================
 
 use std::cell::Cell;
 
-/// Authority domain types per RFC-HAL-141 Section C + RFC-HAL-145.
+/// Authority domain types per SPEC-HAL-141 Section C + SPEC-HAL-145.
 ///
 /// At any moment, a rect may be owned by exactly one authority.
 /// All rects default to LayoutAuthority unless explicitly transferred.
 ///
-/// RFC-HAL-145: Layout and Transition are mutually exclusive.
+/// SPEC-HAL-145: Layout and Transition are mutually exclusive.
 /// Only one may be active at a time (INV-AUTH-MUTUAL-EXCLUSIVE).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RectAuthority {
     /// Layout Authority: default and primary owner of rects.
     /// Only the layout engine may assign rects during layout resolution.
-    /// RFC-HAL-145: Owns SPATIAL authority (who sets rects).
+    /// SPEC-HAL-145: Owns SPATIAL authority (who sets rects).
     Layout,
     /// Transition Authority: owns geometry between two layout states.
     /// Interpolates only between layout-authorized rects.
-    /// RFC-HAL-145: Owns TEMPORAL authority (who interpolates over time).
+    /// SPEC-HAL-145: Owns TEMPORAL authority (who interpolates over time).
     /// CANNOT call set_rect - interpolation only (INV-TRANSITION-NO-RECT-ASSIGN).
     Transition,
     /// No authority active - rect mutations are forbidden.
@@ -101,14 +101,14 @@ thread_local! {
     /// Current active rect mutation authority.
     /// None means no authority is active and rect mutations are forbidden.
     ///
-    /// RFC-HAL-141/145: This state exists in ALL builds for release-grade enforcement.
+    /// SPEC-HAL-141/145: This state exists in ALL builds for release-grade enforcement.
     static CURRENT_AUTHORITY: Cell<RectAuthority> = const { Cell::new(RectAuthority::None) };
 }
 
 /// Enter layout authority scope.
 /// Called at the start of layout phase.
 ///
-/// RFC-HAL-141 INV-RECT-LAYOUT-EXCLUSIVE:
+/// SPEC-HAL-141 INV-RECT-LAYOUT-EXCLUSIVE:
 /// While layout owns a rect, no other system may mutate it.
 ///
 /// # Panics
@@ -119,7 +119,7 @@ pub fn enter_layout_authority() {
         let current = a.get();
         assert!(
             current == RectAuthority::None,
-            "RFC-HAL-141 VIOLATION: Cannot enter layout authority while another authority is active: {:?}",
+            "SPEC-HAL-141 VIOLATION: Cannot enter layout authority while another authority is active: {:?}",
             current
         );
         a.set(RectAuthority::Layout);
@@ -137,7 +137,7 @@ pub fn exit_layout_authority() {
         let current = a.get();
         assert!(
             current == RectAuthority::Layout,
-            "RFC-HAL-141 VIOLATION: Cannot exit layout authority when not in layout: {:?}",
+            "SPEC-HAL-141 VIOLATION: Cannot exit layout authority when not in layout: {:?}",
             current
         );
         a.set(RectAuthority::None);
@@ -151,16 +151,16 @@ pub fn is_layout_authority_active() -> bool {
 }
 
 // ============================================================================
-// RFC-HAL-145: Transition Authority Functions
+// SPEC-HAL-145: Transition Authority Functions
 // ============================================================================
 
 /// Enter transition authority scope.
 /// Called at the start of transition interpolation phase.
 ///
-/// RFC-HAL-145 INV-AUTH-MUTUAL-EXCLUSIVE:
+/// SPEC-HAL-145 INV-AUTH-MUTUAL-EXCLUSIVE:
 /// Cannot enter transition authority while layout authority is active.
 ///
-/// RFC-HAL-145 INV-TRANSITION-INTERPOLATE-ONLY:
+/// SPEC-HAL-145 INV-TRANSITION-INTERPOLATE-ONLY:
 /// Transition authority may only interpolate between layout snapshots.
 /// Calling set_rect under transition authority will panic.
 ///
@@ -172,7 +172,7 @@ pub fn enter_transition_authority() {
         let current = a.get();
         assert!(
             current == RectAuthority::None,
-            "RFC-HAL-145 VIOLATION: Cannot enter transition authority while another authority is active: {:?}.\n\
+            "SPEC-HAL-145 VIOLATION: Cannot enter transition authority while another authority is active: {:?}.\n\
              INV-AUTH-MUTUAL-EXCLUSIVE: Layout and Transition are mutually exclusive.",
             current
         );
@@ -191,7 +191,7 @@ pub fn exit_transition_authority() {
         let current = a.get();
         assert!(
             current == RectAuthority::Transition,
-            "RFC-HAL-145 VIOLATION: Cannot exit transition authority when not in transition: {:?}",
+            "SPEC-HAL-145 VIOLATION: Cannot exit transition authority when not in transition: {:?}",
             current
         );
         a.set(RectAuthority::None);
@@ -212,10 +212,10 @@ pub fn current_authority() -> RectAuthority {
 
 /// Assert that rect mutation (set_rect) is currently authorized.
 ///
-/// RFC-HAL-141 INV-RECT-AUTH-ENFORCED:
+/// SPEC-HAL-141 INV-RECT-AUTH-ENFORCED:
 /// Unauthorized rect mutation MUST panic in ALL BUILDS.
 ///
-/// RFC-HAL-145 INV-TRANSITION-NO-RECT-ASSIGN:
+/// SPEC-HAL-145 INV-TRANSITION-NO-RECT-ASSIGN:
 /// Transition authority CANNOT call set_rect. Only Layout authority may assign rects.
 ///
 /// This function is called by set_rect and restore_widget to enforce
@@ -229,7 +229,7 @@ pub fn assert_rect_mutation_authorized(context: &str) {
         let authority = a.get();
         assert!(
             authority == RectAuthority::Layout,
-            "RFC-HAL-141/145 VIOLATION: Unauthorized rect mutation attempted.\n\
+            "SPEC-HAL-141/145 VIOLATION: Unauthorized rect mutation attempted.\n\
              Context: {}\n\
              Current authority: {:?}\n\
              Required: Layout authority ONLY\n\
@@ -237,7 +237,7 @@ pub fn assert_rect_mutation_authorized(context: &str) {
              Rect mutations (set_rect) are ONLY permitted during:\n\
              - Layout phase (via LayoutContext methods)\n\
              \n\
-             RFC-HAL-145 INV-TRANSITION-NO-RECT-ASSIGN:\n\
+             SPEC-HAL-145 INV-TRANSITION-NO-RECT-ASSIGN:\n\
              Transition authority may NOT assign rects, only interpolate.\n\
              \n\
              Ensure this rect mutation is happening within the layout phase.",
@@ -249,7 +249,7 @@ pub fn assert_rect_mutation_authorized(context: &str) {
 
 /// Assert that rect interpolation is currently authorized.
 ///
-/// RFC-HAL-145 INV-TRANSITION-INTERPOLATE-ONLY:
+/// SPEC-HAL-145 INV-TRANSITION-INTERPOLATE-ONLY:
 /// Only Transition authority may perform rect interpolation.
 ///
 /// This function is called by transition interpolation code to verify
@@ -263,7 +263,7 @@ pub fn assert_rect_interpolation_authorized(context: &str) {
         let authority = a.get();
         assert!(
             authority == RectAuthority::Transition,
-            "RFC-HAL-145 VIOLATION: Unauthorized rect interpolation attempted.\n\
+            "SPEC-HAL-145 VIOLATION: Unauthorized rect interpolation attempted.\n\
              Context: {}\n\
              Current authority: {:?}\n\
              Required: Transition authority\n\
@@ -321,12 +321,12 @@ impl Drop for LayoutAuthorityGuard {
 }
 
 // ============================================================================
-// RFC-HAL-145: RAII guard for transition authority scope
+// SPEC-HAL-145: RAII guard for transition authority scope
 // ============================================================================
 
 /// RAII guard that enters transition authority on creation and exits on drop.
 ///
-/// RFC-HAL-145: Transition authority owns temporal interpolation between layouts.
+/// SPEC-HAL-145: Transition authority owns temporal interpolation between layouts.
 /// Under this authority:
 /// - Rect interpolation (lerp_rect) is permitted
 /// - Rect mutation (set_rect) is FORBIDDEN (INV-TRANSITION-NO-RECT-ASSIGN)
@@ -350,7 +350,7 @@ pub struct TransitionAuthorityGuard {
 impl TransitionAuthorityGuard {
     /// Enter transition authority scope.
     ///
-    /// RFC-HAL-145 INV-AUTH-MUTUAL-EXCLUSIVE:
+    /// SPEC-HAL-145 INV-AUTH-MUTUAL-EXCLUSIVE:
     /// Will panic if layout authority is active.
     ///
     /// # Panics
@@ -372,7 +372,7 @@ impl Drop for TransitionAuthorityGuard {
 }
 
 // ============================================================================
-// RFC-HAL-146: Update-phase authority (debug-only)
+// SPEC-HAL-146: Update-phase authority (debug-only)
 // ============================================================================
 //
 // Update phase runs BEFORE layout and is the only legal time to mutate
@@ -382,7 +382,7 @@ impl Drop for TransitionAuthorityGuard {
 // affecting release performance.
 
 thread_local! {
-    /// RFC-HAL-146: Track whether Update phase is active.
+    /// SPEC-HAL-146: Track whether Update phase is active.
     /// Debug-only enforcement for visual state mutations.
     static UPDATE_PHASE_ACTIVE: Cell<bool> = const { Cell::new(false) };
 }
@@ -390,7 +390,7 @@ thread_local! {
 /// Enter Update-phase authority scope.
 /// Called at the start of widget update traversal.
 ///
-/// RFC-HAL-146: Update phase is the only legal time to mutate
+/// SPEC-HAL-146: Update phase is the only legal time to mutate
 /// widget-internal visual state (scroll_offset_visual, etc).
 ///
 /// # Panics (debug only)
@@ -401,7 +401,7 @@ pub fn enter_update_authority() {
     UPDATE_PHASE_ACTIVE.with(|a| {
         assert!(
             !a.get(),
-            "RFC-HAL-146 VIOLATION: Cannot enter Update phase while already in Update phase"
+            "SPEC-HAL-146 VIOLATION: Cannot enter Update phase while already in Update phase"
         );
         a.set(true);
     });
@@ -418,7 +418,7 @@ pub fn exit_update_authority() {
     UPDATE_PHASE_ACTIVE.with(|a| {
         assert!(
             a.get(),
-            "RFC-HAL-146 VIOLATION: Cannot exit Update phase when not in Update phase"
+            "SPEC-HAL-146 VIOLATION: Cannot exit Update phase when not in Update phase"
         );
         a.set(false);
     });
@@ -439,7 +439,7 @@ pub fn is_update_authority_active() -> bool {
 
 /// Assert that Update-phase mutation is currently authorized.
 ///
-/// RFC-HAL-146: Widget-internal visual state mutations (like scroll_offset_visual)
+/// SPEC-HAL-146: Widget-internal visual state mutations (like scroll_offset_visual)
 /// are ONLY permitted during the Update phase, before layout.
 ///
 /// # Panics (debug only)
@@ -450,7 +450,7 @@ pub fn assert_update_mutation_authorized(context: &str) {
     UPDATE_PHASE_ACTIVE.with(|a| {
         assert!(
             a.get(),
-            "RFC-HAL-146 VIOLATION: Unauthorized Update-phase mutation attempted.\n\
+            "SPEC-HAL-146 VIOLATION: Unauthorized Update-phase mutation attempted.\n\
              Context: {}\n\
              Current phase: NOT Update\n\
              \n\
@@ -469,7 +469,7 @@ pub fn assert_update_mutation_authorized(context: &str) {
 
 /// RAII guard that enters Update-phase authority on creation and exits on drop.
 ///
-/// RFC-HAL-146: Update phase is the only legal time to mutate
+/// SPEC-HAL-146: Update phase is the only legal time to mutate
 /// widget-internal visual state like scroll_offset_visual.
 ///
 /// Usage:
@@ -509,7 +509,7 @@ impl Drop for UpdateAuthorityGuard {
 }
 
 // ============================================================================
-// RFC-HAL-146: Paint-phase authority (debug-only)
+// SPEC-HAL-146: Paint-phase authority (debug-only)
 // ============================================================================
 //
 // Paint phase runs AFTER layout and transition. Visual state mutations during
@@ -517,11 +517,11 @@ impl Drop for UpdateAuthorityGuard {
 // by opening an AllowPaintMutationGuard scope.
 
 thread_local! {
-    /// RFC-HAL-146: Track whether Paint phase is active.
+    /// SPEC-HAL-146: Track whether Paint phase is active.
     /// Debug-only enforcement for paint-time visual state mutations.
     static PAINT_PHASE_ACTIVE: Cell<bool> = const { Cell::new(false) };
 
-    /// RFC-HAL-146: Paint mutation gate - DENY BY DEFAULT.
+    /// SPEC-HAL-146: Paint mutation gate - DENY BY DEFAULT.
     /// Only AllowPaintMutationGuard can temporarily open mutation.
     static PAINT_MUTATION_ALLOWED: Cell<bool> = const { Cell::new(false) };
 }
@@ -529,7 +529,7 @@ thread_local! {
 /// Enter Paint-phase authority scope.
 /// Called at the start of paint traversal.
 ///
-/// RFC-HAL-146: Paint phase is DENY BY DEFAULT for mutations.
+/// SPEC-HAL-146: Paint phase is DENY BY DEFAULT for mutations.
 /// Call sites must explicitly open AllowPaintMutationGuard to mutate.
 ///
 /// # Panics (debug only)
@@ -541,7 +541,7 @@ pub fn enter_paint_authority() {
         PAINT_PHASE_ACTIVE.with(|a| {
             assert!(
                 !a.get(),
-                "RFC-HAL-146 VIOLATION: Cannot enter Paint phase while already in Paint phase"
+                "SPEC-HAL-146 VIOLATION: Cannot enter Paint phase while already in Paint phase"
             );
             a.set(true);
         });
@@ -562,7 +562,7 @@ pub fn exit_paint_authority() {
         PAINT_PHASE_ACTIVE.with(|a| {
             assert!(
                 a.get(),
-                "RFC-HAL-146 VIOLATION: Cannot exit Paint phase when not in Paint phase"
+                "SPEC-HAL-146 VIOLATION: Cannot exit Paint phase when not in Paint phase"
             );
             a.set(false);
         });
@@ -586,7 +586,7 @@ pub fn is_paint_authority_active() -> bool {
 
 /// Assert that Paint-phase mutation is currently authorized.
 ///
-/// RFC-HAL-146: Paint-time visual state mutations are DENY BY DEFAULT.
+/// SPEC-HAL-146: Paint-time visual state mutations are DENY BY DEFAULT.
 /// This assert checks BOTH:
 /// 1. Paint phase is active
 /// 2. AllowPaintMutationGuard is currently open
@@ -601,7 +601,7 @@ pub fn assert_paint_mutation_authorized(context: &str) {
         let mutation_allowed = PAINT_MUTATION_ALLOWED.with(|a| a.get());
         assert!(
             phase_active && mutation_allowed,
-            "RFC-HAL-146 VIOLATION: Unauthorized Paint-phase mutation attempted.\n\
+            "SPEC-HAL-146 VIOLATION: Unauthorized Paint-phase mutation attempted.\n\
              Context: {}\n\
              Paint phase active: {}\n\
              Mutation allowed: {}\n\
@@ -625,7 +625,7 @@ pub fn assert_paint_mutation_authorized(context: &str) {
 
 /// RAII guard that enters Paint-phase authority on creation and exits on drop.
 ///
-/// RFC-HAL-146: Paint phase permits visual state mutations (animation reads,
+/// SPEC-HAL-146: Paint phase permits visual state mutations (animation reads,
 /// caret blink) but NOT geometry mutations.
 ///
 /// Usage:
@@ -665,12 +665,12 @@ impl Drop for PaintAuthorityGuard {
 }
 
 // ============================================================================
-// RFC-HAL-146: Allow-paint-mutation guard (debug-only)
+// SPEC-HAL-146: Allow-paint-mutation guard (debug-only)
 // ============================================================================
 
 /// RAII guard that temporarily allows paint-phase mutations.
 ///
-/// RFC-HAL-146: Paint mutations are DENY BY DEFAULT. This guard opens a
+/// SPEC-HAL-146: Paint mutations are DENY BY DEFAULT. This guard opens a
 /// local "allow window" for whitelisted call sites that must mutate during paint.
 ///
 /// Usage:
@@ -702,13 +702,13 @@ impl AllowPaintMutationGuard {
             PAINT_PHASE_ACTIVE.with(|a| {
                 assert!(
                     a.get(),
-                    "RFC-HAL-146 VIOLATION: AllowPaintMutationGuard requires Paint phase to be active"
+                    "SPEC-HAL-146 VIOLATION: AllowPaintMutationGuard requires Paint phase to be active"
                 );
             });
             PAINT_MUTATION_ALLOWED.with(|a| {
                 assert!(
                     !a.get(),
-                    "RFC-HAL-146 VIOLATION: AllowPaintMutationGuard cannot nest (already allowed)"
+                    "SPEC-HAL-146 VIOLATION: AllowPaintMutationGuard cannot nest (already allowed)"
                 );
                 a.set(true);
             });
@@ -798,7 +798,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-145: Transition Authority Tests
+    // SPEC-HAL-145: Transition Authority Tests
     // ========================================================================
 
     #[test]
@@ -844,7 +844,7 @@ mod tests {
         assert_rect_interpolation_authorized("test context");
     }
 
-    /// RFC-HAL-145 INV-AUTH-MUTUAL-EXCLUSIVE:
+    /// SPEC-HAL-145 INV-AUTH-MUTUAL-EXCLUSIVE:
     /// Layout and Transition authorities are mutually exclusive.
     /// This test verifies that entering one while the other is active
     /// results in expected behavior (assertions would fire in debug).
@@ -888,7 +888,7 @@ mod tests {
     }
 
     /// Test that Layout -> Transition -> Paint order is enforceable.
-    /// This simulates the frame sequence from RFC-HAL-145.
+    /// This simulates the frame sequence from SPEC-HAL-145.
     #[test]
     fn test_layout_transition_paint_order() {
         reset_authority_state();
@@ -917,7 +917,7 @@ mod tests {
     // ========================================================================
 
     #[test]
-    #[should_panic(expected = "RFC-HAL-141/145 VIOLATION")]
+    #[should_panic(expected = "SPEC-HAL-141/145 VIOLATION")]
     fn test_unauthorized_rect_mutation_panics() {
         reset_authority_state();
         // No authority active - this should panic
@@ -925,7 +925,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "RFC-HAL-145 VIOLATION")]
+    #[should_panic(expected = "SPEC-HAL-145 VIOLATION")]
     fn test_unauthorized_interpolation_panics() {
         reset_authority_state();
         // No authority active - this should panic
@@ -933,7 +933,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "RFC-HAL-141/145 VIOLATION")]
+    #[should_panic(expected = "SPEC-HAL-141/145 VIOLATION")]
     fn test_rect_mutation_under_transition_panics() {
         reset_authority_state();
         let _guard = TransitionAuthorityGuard::enter();
@@ -942,7 +942,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "RFC-HAL-145 VIOLATION")]
+    #[should_panic(expected = "SPEC-HAL-145 VIOLATION")]
     fn test_interpolation_under_layout_panics() {
         reset_authority_state();
         let _guard = LayoutAuthorityGuard::enter();
@@ -951,7 +951,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "RFC-HAL-141 VIOLATION")]
+    #[should_panic(expected = "SPEC-HAL-141 VIOLATION")]
     fn test_double_layout_entry_panics() {
         reset_authority_state();
         enter_layout_authority();
@@ -960,7 +960,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "RFC-HAL-145 VIOLATION")]
+    #[should_panic(expected = "SPEC-HAL-145 VIOLATION")]
     fn test_double_transition_entry_panics() {
         reset_authority_state();
         enter_transition_authority();
@@ -969,7 +969,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "RFC-HAL-145 VIOLATION")]
+    #[should_panic(expected = "SPEC-HAL-145 VIOLATION")]
     fn test_transition_during_layout_panics() {
         reset_authority_state();
         enter_layout_authority();
@@ -978,7 +978,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "RFC-HAL-141 VIOLATION")]
+    #[should_panic(expected = "SPEC-HAL-141 VIOLATION")]
     fn test_layout_during_transition_panics() {
         reset_authority_state();
         enter_transition_authority();

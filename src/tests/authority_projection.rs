@@ -1,4 +1,4 @@
-//! RFC-HAL-190: Authority Projection unit tests.
+//! SPEC-HAL-190: Authority Projection unit tests.
 //!
 //! Tests for the authority projection mechanism that allows sovereign widgets
 //! to own authoritative state and expose controlled, phase-bound access.

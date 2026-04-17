@@ -1,16 +1,16 @@
-# RFC-HAL-181: Row–Column–Widget Binding Model
+# SPEC-HAL-181: Row–Column–Widget Binding Model
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Core Widget / Interaction Subsystems
 **Scope:** ListView, TreeView, all row-centric tabular views
-**Depends on:** RFC-HAL-179, RFC-HAL-180, RFC-HAL-167, RFC-HAL-173, RFC-HAL-178, RFC-PM-001
+**Depends on:** SPEC-HAL-179, SPEC-HAL-180, SPEC-HAL-167, SPEC-HAL-173, SPEC-HAL-178, SPEC-PM-001
 **Non-Goals:** Rendering, styling, data providers, business logic
 
 ---
 
 ## 1. Purpose
 
-This RFC defines the binding model between:
+This SPEC defines the binding model between:
 
 * rows (semantic units),
 * columns (horizontal partitions),
@@ -18,7 +18,7 @@ This RFC defines the binding model between:
 
 The binding model exists to prevent structural ambiguity when columns are resized, reordered, edited, virtualized, or projected into trees.
 
-This RFC exists because previous ListView failures were caused by implicit, index-based, or container-style cell models.
+This SPEC exists because previous ListView failures were caused by implicit, index-based, or container-style cell models.
 
 ---
 
@@ -158,7 +158,7 @@ Rules:
 
 * widgets are swapped at the binding level
 * original widget is preserved (not destroyed)
-* edit lifecycle follows RFC-HAL-174 / 174A
+* edit lifecycle follows SPEC-HAL-174 / 174A
 * commit/cancel restores original binding
 
 Cells do not change.
@@ -180,7 +180,7 @@ Bindings MUST:
 
 Visibility MUST NOT affect binding existence.
 
-This is required to satisfy RFC-PM-001.
+This is required to satisfy SPEC-PM-001.
 
 ---
 
@@ -203,18 +203,18 @@ Any of these is a design violation, not a bug.
 
 ## 10. Relationship to Other Systems
 
-**Column System (RFC-HAL-180)**
+**Column System (SPEC-HAL-180)**
 
 * Columns define X slices only
 * Bindings follow ColumnId
 * Columns never see widgets
 
-**Selection System (RFC-HAL-178)**
+**Selection System (SPEC-HAL-178)**
 
 * Selection is row-based
 * Bindings do not participate
 
-**Focus System (RFC-HAL-175 / RFC-HAL-038)**
+**Focus System (SPEC-HAL-175 / SPEC-HAL-038)**
 
 * Focus belongs to widgets
 * Cells and bindings never hold focus
@@ -223,7 +223,7 @@ Any of these is a design violation, not a bug.
 
 ## 11. Acceptance Criteria
 
-RFC-HAL-181 is satisfied when:
+SPEC-HAL-181 is satisfied when:
 
 * No widget is owned by a cell or column
 * Reordering columns preserves widget identity without mutation
@@ -235,7 +235,7 @@ RFC-HAL-181 is satisfied when:
 
 ## 12. Strategic Note (Non-Normative)
 
-This RFC is the keystone between:
+This SPEC is the keystone between:
 
 * row semantics,
 * column geometry,

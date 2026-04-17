@@ -1,4 +1,4 @@
-// RFC-HAL-052 Stage 14: Multi-Paragraph Hard Boundaries + Soft-Wrap Block Movement Tests
+// SPEC-HAL-052 Stage 14: Multi-Paragraph Hard Boundaries + Soft-Wrap Block Movement Tests
 
 use halcyon::core::editing::{
     ClusterBoundary, CursorAffinity, Selection, TextCursor, ctrl_move_down, ctrl_move_down_select,

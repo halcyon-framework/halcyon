@@ -1,9 +1,9 @@
-# RFC-HAL-142: Visual State vs Interaction State — Explicit Separation
+# SPEC-HAL-142: Visual State vs Interaction State — Explicit Separation
 
 **Status:** Binding
 **Layer:** Interaction & Rendering Model
 **Scope:** Separation of visual presentation state from interaction logic state
-**Depends on:** RFC-HAL-038, RFC-HAL-052, RFC-HAL-107, RFC-HAL-135, RFC-HAL-140, RFC-HAL-141
+**Depends on:** SPEC-HAL-038, SPEC-HAL-052, SPEC-HAL-107, SPEC-HAL-135, SPEC-HAL-140, SPEC-HAL-141
 **Constrains:** Engine-level semantics only (no widget policy invention)
 
 ---
@@ -28,7 +28,7 @@ This coupling causes:
 Visuals are a **projection**.
 Interaction is **truth**.
 
-This RFC enforces a **hard architectural separation** between:
+This SPEC enforces a **hard architectural separation** between:
 
 * **what the system is doing**
 * **what the user sees**
@@ -163,15 +163,15 @@ The following are categorically forbidden:
 
 ---
 
-## SECTION K — Interaction with Existing RFCs
+## SECTION K — Interaction with Existing SPECs
 
-* Focus routing — RFC-HAL-038
-* Editing substrate — RFC-HAL-052
-* Selection invariants — RFC-HAL-107, RFC-HAL-135
-* Focus vs capture — RFC-HAL-140
-* Geometry authority — RFC-HAL-141
+* Focus routing — SPEC-HAL-038
+* Editing substrate — SPEC-HAL-052
+* Selection invariants — SPEC-HAL-107, SPEC-HAL-135
+* Focus vs capture — SPEC-HAL-140
+* Geometry authority — SPEC-HAL-141
 
-RFC-HAL-142 introduces **no new state**, only separation.
+SPEC-HAL-142 introduces **no new state**, only separation.
 
 ---
 
@@ -187,7 +187,7 @@ Given identical inputs, interaction state is identical regardless of visuals.
 
 ## SECTION M — Acceptance Criteria
 
-RFC-HAL-142 is satisfied when:
+SPEC-HAL-142 is satisfied when:
 
 * [ ] Interaction logic never reads visual state
 * [ ] Visuals are fully derived

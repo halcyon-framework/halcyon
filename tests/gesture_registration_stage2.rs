@@ -1,4 +1,4 @@
-// RFC-HAL-128 Stage 2: Gesture Candidate Registration Tests
+// SPEC-HAL-128 Stage 2: Gesture Candidate Registration Tests
 //
 // These tests verify the gesture candidate registration invariants:
 //   INV-GA1 - Candidate Registration on Pointer Down
@@ -81,7 +81,7 @@ impl Widget for GestureTestWidget {
         self.internal_id
     }
 
-    /// RFC-HAL-128 Stage 8: Static gesture surface declaration.
+    /// SPEC-HAL-128 Stage 8: Static gesture surface declaration.
     fn gesture_surface(&self) -> &'static [GestureKind] {
         match self.register_kind {
             Some(GestureKind::Drag) => &[GestureKind::Drag],
@@ -268,7 +268,7 @@ fn candidates_registered_on_pointer_down() {
 // ============================================================================
 
 /// INV-GA1: Multiple widgets can register candidates (non-exclusive).
-/// RFC-HAL-128 Stage 2.1: Updated for session-based API.
+/// SPEC-HAL-128 Stage 2.1: Updated for session-based API.
 #[test]
 fn multiple_widgets_can_register_candidates() {
     let mut registry = GestureRegistry::new();
@@ -373,7 +373,7 @@ fn candidates_cleared_on_pointer_up() {
 // ============================================================================
 
 /// Candidates are cleared when gesture is cancelled.
-/// RFC-HAL-128 Stage 2.1: Updated for session-based API.
+/// SPEC-HAL-128 Stage 2.1: Updated for session-based API.
 #[test]
 fn candidates_cleared_on_cancel() {
     let mut registry = GestureRegistry::new();
@@ -483,10 +483,10 @@ fn registration_does_not_capture_pointer() {
 }
 
 // ============================================================================
-// Test: candidate_ids_are_session_scoped (RFC-HAL-128 Stage 2.1)
+// Test: candidate_ids_are_session_scoped (SPEC-HAL-128 Stage 2.1)
 // ============================================================================
 
-/// RFC-HAL-128 Stage 2.1: Candidate IDs are scoped to sessions.
+/// SPEC-HAL-128 Stage 2.1: Candidate IDs are scoped to sessions.
 /// New sessions get new session IDs, local counters reset.
 #[test]
 fn candidate_ids_are_session_scoped() {

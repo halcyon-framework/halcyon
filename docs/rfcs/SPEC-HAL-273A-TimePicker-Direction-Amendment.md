@@ -1,17 +1,17 @@
-# RFC-HAL-273A: **TimePicker Direction Amendment**
+# SPEC-HAL-273A: **TimePicker Direction Amendment**
 
 ### *Smart Time Input, Scroll Picker, and DateTimePicker Composition*
 
 **Author:** JC
 **Status:** Draft (Binding upon adoption)
-**Amends:** RFC-HAL-273 (TimePicker)
+**Amends:** SPEC-HAL-273 (TimePicker)
 **Amendment Type:** B (Extending)
 
 ---
 
 # 1. Purpose
 
-Amend RFC-HAL-273 to define the full time input strategy for Halcyon. The original RFC defined a column-based picker widget. This amendment clarifies that the column picker is a **secondary, touch-optimized** component, and defines two additional components:
+Amend SPEC-HAL-273 to define the full time input strategy for Halcyon. The original SPEC defined a column-based picker widget. This amendment clarifies that the column picker is a **secondary, touch-optimized** component, and defines two additional components:
 
 1. **TimeInputField** — a smart masked text field for fast keyboard entry (primary desktop interaction)
 2. **DateTimePicker** — a combined widget composing DatePicker + TimePicker/TimeInputField
@@ -22,7 +22,7 @@ Amend RFC-HAL-273 to define the full time input strategy for Halcyon. The origin
 
 | Component | Platform | Primary Input | Status |
 |-----------|----------|--------------|--------|
-| **TimePicker** (RFC-273) | Mobile/Touch | Scroll columns, gesture snap | Implemented (standalone) |
+| **TimePicker** (SPEC-273) | Mobile/Touch | Scroll columns, gesture snap | Implemented (standalone) |
 | **TimeInputField** (this amendment) | Desktop | Keyboard — smart parsing | Not yet implemented |
 | **DateTimePicker** (this amendment) | Both | Composes Date + Time | Not yet implemented |
 
@@ -126,7 +126,7 @@ The existing TimePicker column widget should eventually support:
 - Touch gesture drag (not just click-based Up/Down)
 - Haptic-style visual feedback (values scroll through with size/opacity gradients)
 
-This is a touch/mobile interaction RFC, not a widget structure change. The widget architecture supports it — the scroll data is just `working.hour += delta` clamped and wrapped.
+This is a touch/mobile interaction SPEC, not a widget structure change. The widget architecture supports it — the scroll data is just `working.hour += delta` clamped and wrapped.
 
 ### 5.2 TimePickerField Removed
 

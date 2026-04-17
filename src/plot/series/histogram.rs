@@ -1,4 +1,4 @@
-// RFC-HAL-302: HistogramSeries — Positive/Negative Vertical Bars
+// SPEC-HAL-302: HistogramSeries — Positive/Negative Vertical Bars
 //
 // Renders bars from a zero baseline. Positive = above zero,
 // negative = below zero. Color determined by sign. Consumer

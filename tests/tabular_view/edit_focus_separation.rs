@@ -1,5 +1,5 @@
 // =============================================================================
-// RFC-HAL-174: Edit Lifecycle and Intent Model Integration Tests
+// SPEC-HAL-174: Edit Lifecycle and Intent Model Integration Tests
 // =============================================================================
 //
 // Verifies:
@@ -12,7 +12,7 @@
 // - Commit preserves focus on edited cell.
 // - Cancel restores pre-edit focus.
 // - Mismatched commit/cancel targets rejected.
-// - Deferred comparator applied on commit/cancel (RFC-HAL-174A).
+// - Deferred comparator applied on commit/cancel (SPEC-HAL-174A).
 //
 // All tests use only public APIs.
 // =============================================================================
@@ -673,7 +673,7 @@ fn test_nested_begin_edit_ignored() {
 
 #[cfg(debug_assertions)]
 #[test]
-#[should_panic(expected = "RFC-HAL-174 INV-174-1: nested RequestBeginEdit forbidden")]
+#[should_panic(expected = "SPEC-HAL-174 INV-174-1: nested RequestBeginEdit forbidden")]
 fn test_nested_begin_edit_debug_panics() {
     let (mut view, cols, rows) = setup_view();
 
@@ -690,7 +690,7 @@ fn test_nested_begin_edit_debug_panics() {
 
 #[cfg(debug_assertions)]
 #[test]
-#[should_panic(expected = "RFC-HAL-174: commit target mismatch")]
+#[should_panic(expected = "SPEC-HAL-174: commit target mismatch")]
 fn test_commit_mismatch_debug_panics() {
     let (mut view, cols, rows) = setup_view();
 
@@ -708,7 +708,7 @@ fn test_commit_mismatch_debug_panics() {
 
 #[cfg(debug_assertions)]
 #[test]
-#[should_panic(expected = "RFC-HAL-174: cancel target mismatch")]
+#[should_panic(expected = "SPEC-HAL-174: cancel target mismatch")]
 fn test_cancel_mismatch_debug_panics() {
     let (mut view, cols, rows) = setup_view();
 
@@ -724,7 +724,7 @@ fn test_cancel_mismatch_debug_panics() {
 }
 
 // =============================================================================
-// INV-EDIT-ORDER: set_comparator deferred during edit (RFC-HAL-174A)
+// INV-EDIT-ORDER: set_comparator deferred during edit (SPEC-HAL-174A)
 // =============================================================================
 
 #[allow(dead_code)]
@@ -841,7 +841,7 @@ fn test_set_comparator_after_edit_cancel_applies() {
 
 #[cfg(debug_assertions)]
 #[test]
-#[should_panic(expected = "RFC-HAL-174: set_comparator forbidden during active edit session")]
+#[should_panic(expected = "SPEC-HAL-174: set_comparator forbidden during active edit session")]
 fn test_set_comparator_during_edit_debug_panics() {
     let (mut view, cols, rows) = setup_view();
 

@@ -1,17 +1,17 @@
-# RFC-HAL-195: Foundational Column Mechanics (FCM)
+# SPEC-HAL-195: Foundational Column Mechanics (FCM)
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Tabular Semantics / Cross-View Foundation
 **Scope:** ListView, TreeView, GridView, any tabular derivative
 **Audience:** Widget, Interaction, Substrate, Layout
-**Depends On:** RFC-HAL-164, RFC-HAL-179, RFC-HAL-180
+**Depends On:** SPEC-HAL-164, SPEC-HAL-179, SPEC-HAL-180
 **Non-Goals:** Multi-row headers, column spanning, grouping, aggregation
 
 ---
 
 ## 0. Purpose
 
-This RFC defines the minimal, irreducible semantic mechanics of columns that must be shared across all tabular views.
+This SPEC defines the minimal, irreducible semantic mechanics of columns that must be shared across all tabular views.
 
 It exists to prevent:
 
@@ -19,7 +19,7 @@ It exists to prevent:
 - UI-led semantics
 - irreversible coupling between presentation and state
 
-This RFC defines what columns *are*, not how they look or how users interact with them.
+This SPEC defines what columns *are*, not how they look or how users interact with them.
 
 ---
 
@@ -187,7 +187,7 @@ No positional or index-based selection is allowed.
 
 Sorting is a semantic descriptor, not an execution mechanism.
 
-This RFC defines state, not algorithms.
+This SPEC defines state, not algorithms.
 
 ### INV-COL-SORT-2 — Unambiguous Multi-Column Sort
 
@@ -218,13 +218,13 @@ Removing an affordance must not break semantics.
 
 Affordances may vary per view, per platform, per theme.
 
-They are explicitly excluded from this RFC's authority.
+They are explicitly excluded from this SPEC's authority.
 
 ---
 
 ## 10. Explicit Non-Goals
 
-This RFC does not define:
+This SPEC does not define:
 
 - multi-row headers
 - column spanning
@@ -234,13 +234,13 @@ This RFC does not define:
 - persistence / serialization format
 - UI for configuration
 
-Those require new RFCs layered on top of this one.
+Those require new SPECs layered on top of this one.
 
 ---
 
 ## 11. Architectural Payoff
 
-Adopting this RFC guarantees:
+Adopting this SPEC guarantees:
 
 - ListView, TreeView, GridView share column semantics
 - no repaint-driven state loss
@@ -258,4 +258,4 @@ Any implementation that:
 - duplicates width authority
 - conflates affordance with behavior
 
-violates this RFC and must be rejected.
+violates this SPEC and must be rejected.

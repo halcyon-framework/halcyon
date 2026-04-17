@@ -1,9 +1,9 @@
-# RFC-PM-006: **Rendering Pre-Flight Checklist**
+# SPEC-PM-006: **Rendering Pre-Flight Checklist**
 
 ### *Mandatory Process for Any Widget That Paints Visual Elements*
 
 **Author:** JC
-**Series:** RFC-PM (Pathology & Mistake Prevention)
+**Series:** SPEC-PM (Pathology & Mistake Prevention)
 **Status:** Permanent Process Document (Binding)
 **Applies To:** Every task authored for CC that involves `paint()`, `paint_overlay()`, or any rendering code.
 
@@ -13,7 +13,7 @@
 
 This document exists because the same rendering bug has occurred **seven times** across ColorPicker, RangeSlider Bar, and TimePicker development. The bug class is always the same: **cross-pipeline z-ordering failure** — elements painted via different GPU pipelines render in pipeline dispatch order, not z-index order.
 
-This RFC establishes a **mandatory pre-flight checklist** that must be included in every CC task that involves widget rendering. CC must read this document before writing any `paint()` or `paint_overlay()` code.
+This SPEC establishes a **mandatory pre-flight checklist** that must be included in every CC task that involves widget rendering. CC must read this document before writing any `paint()` or `paint_overlay()` code.
 
 ---
 
@@ -199,10 +199,10 @@ This checklist MUST be referenced in the "Do NOT" section of every CC task that 
 
 ```
 ## Do NOT
-- Mix push_rect and push_rounded_rect in the same paint method (see RFC-PM-006)
-- Use DecorationStack alongside push_rect calls (see RFC-PM-006)
-- Use push_rect for backgrounds/highlights in embedded popup widgets (overlay pass has no text — see RFC-PM-006 Rule 5)
-- Skip the rendering pipeline checklist (RFC-PM-006 §4)
+- Mix push_rect and push_rounded_rect in the same paint method (see SPEC-PM-006)
+- Use DecorationStack alongside push_rect calls (see SPEC-PM-006)
+- Use push_rect for backgrounds/highlights in embedded popup widgets (overlay pass has no text — see SPEC-PM-006 Rule 5)
+- Skip the rendering pipeline checklist (SPEC-PM-006 §4)
 ```
 
 If a task does not include this reference and involves painting, the task is incomplete.

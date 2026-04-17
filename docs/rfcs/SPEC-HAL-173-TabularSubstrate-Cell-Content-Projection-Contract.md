@@ -1,18 +1,18 @@
-# RFC-HAL-173: TabularSubstrate — Cell Content Projection Contract
+# SPEC-HAL-173: TabularSubstrate — Cell Content Projection Contract
 
 **Status:** Implemented / Closed
 **Layer:** Content Projection / Virtualization-Safe Embedding  
 **Audience:** Engine, Widget, Virtualization  
 **Depends on:**  
-RFC-HAL-024, RFC-HAL-037, RFC-HAL-086, RFC-HAL-131A/B/C, RFC-HAL-141, RFC-HAL-158  
-**Parent:** RFC-HAL-164  
-**Consumes:** RFC-HAL-167, RFC-HAL-168
+SPEC-HAL-024, SPEC-HAL-037, SPEC-HAL-086, SPEC-HAL-131A/B/C, SPEC-HAL-141, SPEC-HAL-158  
+**Parent:** SPEC-HAL-164  
+**Consumes:** SPEC-HAL-167, SPEC-HAL-168
 
 ---
 
 ## 1. Purpose
 
-This RFC defines **what may be projected inside a TabularSubstrate cell** and the strict limits under which such content may
+This SPEC defines **what may be projected inside a TabularSubstrate cell** and the strict limits under which such content may
 exist.
 
 It exists to prevent:
@@ -137,7 +137,7 @@ Explicitly illegal:
 
 ## 9. Scope Boundaries
 
-This RFC does **not** define:
+This SPEC does **not** define:
 
 - inline editing lifecycle
 - focus navigation
@@ -148,20 +148,20 @@ Those are layered separately.
 
 ---
 
-## 10. Relationship to Deprecated RFCs
+## 10. Relationship to Deprecated SPECs
 
-This RFC replaces implicit cell-widget assumptions from:
+This SPEC replaces implicit cell-widget assumptions from:
 
-- RFC-HAL-118*
-- RFC-HAL-135*
+- SPEC-HAL-118*
+- SPEC-HAL-135*
 
 No semantics are inherited.
 
 ---
 
-## 11. Next RFC
+## 11. Next SPEC
 
-RFC-HAL-174 will define:
+SPEC-HAL-174 will define:
 
 **Inline Editing Lifecycle and Intent Model**
 
@@ -169,7 +169,7 @@ RFC-HAL-174 will define:
 
 ## 12. Closure
 
-**This RFC is fully implemented and closed.**
+**This SPEC is fully implemented and closed.**
 
 Implementation: `src/widgets/tabular_view/cell_content.rs`, body integration in `body.rs`.
 
@@ -185,4 +185,4 @@ Enforcement:
 
 11 integration tests in `cell_content_projection.rs`.
 
-Future changes to cell content embedding, widget hosting, or content-rect derivation require a new RFC.
+Future changes to cell content embedding, widget hosting, or content-rect derivation require a new SPEC.

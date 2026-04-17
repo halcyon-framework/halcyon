@@ -1,4 +1,4 @@
-// RFC-HAL-303: OrderBookBody — Row painter for the order book ladder.
+// SPEC-HAL-303: OrderBookBody — Row painter for the order book ladder.
 //
 // Lives inside a ScrollArea. Paints all ask rows, spread indicator,
 // and bid rows. ScrollArea handles clipping and scroll offset.

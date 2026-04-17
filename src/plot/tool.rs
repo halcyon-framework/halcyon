@@ -1,4 +1,4 @@
-// RFC-HAL-297: Plot Tool System — trait, types, built-in tools.
+// SPEC-HAL-297: Plot Tool System — trait, types, built-in tools.
 
 use crate::core::event::Modifiers;
 use crate::plot::series::candle::Vertex as OverlayVertex;
@@ -415,7 +415,7 @@ impl PlotTool for MeasureTool {
 }
 
 /// Click at a Y level to emit a horizontal line annotation.
-/// The consumer converts this to a PriceLevel (RFC-299).
+/// The consumer converts this to a PriceLevel (SPEC-299).
 pub struct HorizontalLineTool {
     /// World Y position during gesture (for preview line).
     preview_y: Option<f64>,

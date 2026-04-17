@@ -1,4 +1,4 @@
-//! RFC-HAL-084: Pass Execution Context and Compiled Graph
+//! SPEC-HAL-084: Pass Execution Context and Compiled Graph
 //!
 //! PassContext provides constrained access to pass executors.
 //! CompiledGraph is the Compile phase output, ready for Execute.
@@ -41,18 +41,18 @@ impl FrameConstants {
     pub fn clip_rect_to_scissor(&self, clip: Option<&RectF>) -> (u32, u32, u32, u32) {
         match clip {
             Some(rect) => {
-                // RFC-R-001 Stage 3: Debug - input must be finite
+                // SPEC-R-001 Stage 3: Debug - input must be finite
                 #[cfg(debug_assertions)]
                 {
                     debug_assert!(
                         rect.x.is_finite() && rect.y.is_finite(),
-                        "RFC-R-001: scissor input position must be finite, got ({}, {})",
+                        "SPEC-R-001: scissor input position must be finite, got ({}, {})",
                         rect.x,
                         rect.y
                     );
                     debug_assert!(
                         rect.width.is_finite() && rect.height.is_finite(),
-                        "RFC-R-001: scissor input size must be finite, got ({}, {})",
+                        "SPEC-R-001: scissor input size must be finite, got ({}, {})",
                         rect.width,
                         rect.height
                     );
@@ -88,7 +88,7 @@ impl FrameConstants {
                 {
                     debug_assert!(
                         sx + sw <= self.physical_width && sy + sh <= self.physical_height,
-                        "RFC-R-001: scissor rect ({}, {}, {}, {}) exceeds physical bounds ({}, {})",
+                        "SPEC-R-001: scissor rect ({}, {}, {}, {}) exceeds physical bounds ({}, {})",
                         sx,
                         sy,
                         sw,

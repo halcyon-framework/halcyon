@@ -1,12 +1,12 @@
-# RFC-HAL-021: Animations & Transitions Engine
+# SPEC-HAL-021: Animations & Transitions Engine
 
 **Author:** JC
 **Date:** 2025-12-27
 **Status:** Draft (Proposed rewrite)
 **Layer:** Core runtime utility (time-driven value interpolation)
 **Scope:** Value interpolation, easing, transition helpers, screen transition layer integration
-**Depends on:** RFC-HAL-001, RFC-HAL-002, RFC-HAL-042, RFC-HAL-043
-**Explicitly does NOT depend on:** RFC-HAL-131A/B (scroll/virtualization), input fusion, gesture arbitration
+**Depends on:** SPEC-HAL-001, SPEC-HAL-002, SPEC-HAL-042, SPEC-HAL-043
+**Explicitly does NOT depend on:** SPEC-HAL-131A/B (scroll/virtualization), input fusion, gesture arbitration
 **Non-goals:** gesture physics, inertia, momentum, scroll behavior, structural tree mutation, layout policy, final animation storage strategy (typed timelines, enum storage, or monomorphized registries)
 
 ---
@@ -21,7 +21,7 @@ Halcyon needs subtle, deterministic motion for readability and UI clarity:
 * screen push/pop transitions
 * transient highlights (blink/fade)
 
-This RFC defines a minimal animation subsystem that:
+This SPEC defines a minimal animation subsystem that:
 
 * is trading-safe
 * never owns authoritative state
@@ -34,9 +34,9 @@ This RFC defines a minimal animation subsystem that:
 
 **Animation is a consumer of time, not a producer of frames.**
 
-* Time authority: engine ticker / frame timing (RFC-HAL-043)
-* Phase authority: frame phases in the Constitution (RFC-HAL-002)
-* Ownership authority: App/WidgetTree ownership model (RFC-HAL-001)
+* Time authority: engine ticker / frame timing (SPEC-HAL-043)
+* Phase authority: frame phases in the Constitution (SPEC-HAL-002)
+* Ownership authority: App/WidgetTree ownership model (SPEC-HAL-001)
 
 The animation system is an engine-owned runtime component. Widgets may start/stop animations, but animations never “run the engine”.
 
@@ -44,7 +44,7 @@ The animation system is an engine-owned runtime component. Widgets may start/sto
 
 ## 3. Binding Invariants (Constitution-grade)
 
-These invariants are the contract. Any future feature that violates them requires a new RFC (or constitutional amendment if it crosses RFC-HAL-002 boundaries).
+These invariants are the contract. Any future feature that violates them requires a new SPEC (or constitutional amendment if it crosses SPEC-HAL-002 boundaries).
 
 ### ANIM-INV-1: Non-Ownership of Authoritative State
 
@@ -71,7 +71,7 @@ Gestures and scroll are handled elsewhere. Animation is not a gesture engine.
 
 ### ANIM-INV-3: Single Time Authority
 
-The animation system MUST use only the engine’s monotonic time source (ticker time from RFC-HAL-043).
+The animation system MUST use only the engine’s monotonic time source (ticker time from SPEC-HAL-043).
 It MUST NOT:
 
 * spawn threads
@@ -257,15 +257,15 @@ Notes:
 
 ### 7.1 Frame ordering
 
-The engine already owns time and frame loop (RFC-HAL-043). The animation engine plugs in as a passive step:
+The engine already owns time and frame loop (SPEC-HAL-043). The animation engine plugs in as a passive step:
 
 ```
 tick(now):
-    run_due_timers(now)            // RFC-HAL-043
-    decide_frame(now)              // RFC-HAL-043
+    run_due_timers(now)            // SPEC-HAL-043
+    decide_frame(now)              // SPEC-HAL-043
     (if frame allowed)
-        timeline.update(now_secs)  // RFC-HAL-021
-        apply_deferred_mutations() // RFC-HAL-002 Phase 2
+        timeline.update(now_secs)  // SPEC-HAL-021
+        apply_deferred_mutations() // SPEC-HAL-002 Phase 2
         rebuild()                  // Phase 3
         layout()                   // Phase 4
         scene_build()              // Phase 5
@@ -339,7 +339,7 @@ struct TransitionLayer {
 
 ### 9.2 Navigation integration
 
-Navigation remains event-driven and applied via deferred mutation (RFC-HAL-002).
+Navigation remains event-driven and applied via deferred mutation (SPEC-HAL-002).
 Transitions do not change navigation semantics. They only change visuals.
 
 A push/pop sequence:
@@ -348,11 +348,11 @@ A push/pop sequence:
 * screen stack mutation remains constitutionally correct
 * visual layer blends old/new screen during the transition window
 
-This RFC only defines the motion tool; navigation policy remains elsewhere.
+This SPEC only defines the motion tool; navigation policy remains elsewhere.
 
 ---
 
-## 10. What This RFC Explicitly Does NOT Do
+## 10. What This SPEC Explicitly Does NOT Do
 
 ### 10.1 No scroll inertia
 
@@ -363,7 +363,7 @@ Any smoothness for scrolling comes from:
 * Halcyon applying deltas deterministically per event/tick
 * optional stable per-frame integration inside the scroll subsystem (not here)
 
-This RFC will not create conflicting scroll behavior.
+This SPEC will not create conflicting scroll behavior.
 
 ### 10.2 No implicit animations
 
@@ -374,7 +374,7 @@ No theme-driven motion defaults.
 ### 10.3 No scheduler
 
 Timeline does not wake the engine. It does not request frames directly.
-Frame emission is governed by RFC-HAL-043.
+Frame emission is governed by SPEC-HAL-043.
 
 ---
 
@@ -412,7 +412,7 @@ Frame emission is governed by RFC-HAL-043.
 
 ## 13. Deferred Design Constraints (Binding)
 
-This section documents **known, deferred design concerns** that are explicitly accepted for the current implementation scope but are **non-final**. These constraints are binding—they cannot be silently bypassed or "grown into" without explicit RFC amendment.
+This section documents **known, deferred design concerns** that are explicitly accepted for the current implementation scope but are **non-final**. These constraints are binding—they cannot be silently bypassed or "grown into" without explicit SPEC amendment.
 
 ### 13.1 Current Storage Strategy: Type-Erased (Any + TypeId)
 
@@ -426,7 +426,7 @@ The current Timeline implementation uses **type-erased storage** via `Box<dyn An
 
 ### 13.2 Hard Triggers Requiring Storage Redesign
 
-The following scenarios **REQUIRE** revisiting the storage design via an RFC-HAL-021 amendment **before implementation**:
+The following scenarios **REQUIRE** revisiting the storage design via an SPEC-HAL-021 amendment **before implementation**:
 
 1. **Layout-affecting animations** — Animations that influence widget size, position, or constraints
 2. **Scale beyond O(100) concurrent animations** — Performance-critical scenarios requiring more than ~100 simultaneous animations
@@ -443,7 +443,7 @@ Any expansion must:
 
 1. Identify which trigger(s) from §13.2 apply
 2. Propose a storage strategy (typed timelines, enum storage, monomorphized registries, or other)
-3. Amend RFC-HAL-021 with the chosen approach
+3. Amend SPEC-HAL-021 with the chosen approach
 4. Implement only after amendment approval
 
 This constraint ensures the type-erased approach does not silently become load-bearing for use cases it was never designed to support.
@@ -452,7 +452,7 @@ This constraint ensures the type-erased approach does not silently become load-b
 
 ## 14. Acceptance Criteria
 
-RFC-HAL-021 is satisfied when all are true:
+SPEC-HAL-021 is satisfied when all are true:
 
 1. Timeline exists and is engine-owned.
 2. Widgets can start an animation and receive interpolated values by handle.
@@ -463,7 +463,7 @@ RFC-HAL-021 is satisfied when all are true:
 
 ### 14.1 Mandatory Amendment Gate
 
-Any expansion of animation scope beyond visual, per-widget value interpolation **requires an explicit amendment to RFC-HAL-021 addressing storage strategy** (see §13). This gate is automatic—reviewers must reject changes that trigger §13.2 conditions without a corresponding RFC amendment.
+Any expansion of animation scope beyond visual, per-widget value interpolation **requires an explicit amendment to SPEC-HAL-021 addressing storage strategy** (see §13). This gate is automatic—reviewers must reject changes that trigger §13.2 conditions without a corresponding SPEC amendment.
 
 ---
 

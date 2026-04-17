@@ -1,4 +1,4 @@
-// RFC-HAL-296: Grid — Tick Calculation and Grid Line Geometry
+// SPEC-HAL-296: Grid — Tick Calculation and Grid Line Geometry
 //
 // Calculates "nice" tick positions for axes and builds overlay
 // vertices for grid lines. Drawn behind data series.

@@ -608,7 +608,7 @@ impl Widget for TreeViewBody {
         // Slot source: header_slots() — same boundary definition as TreeView header.
         // (header_slots and body_slots return identical data; explicit for parity.)
         //
-        // RFC-PM-007: Separators at LAYER_CONTENT + 1, active/hover at +2.
+        // SPEC-PM-007: Separators at LAYER_CONTENT + 1, active/hover at +2.
         // Must be strictly above backgrounds to avoid clip-hash ordering flicker.
         //
         // Separator X: snap in content space. ScrollNode applies

@@ -1,4 +1,4 @@
-// DatePicker Demo: exercises RFC-HAL-238 inline date picker.
+// DatePicker Demo: exercises SPEC-HAL-238 inline date picker.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;

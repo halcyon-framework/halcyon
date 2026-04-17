@@ -1,4 +1,4 @@
-// RFC-HAL-131A Stage 11: Anchor Dirtying & Re-arm Semantics Tests
+// SPEC-HAL-131A Stage 11: Anchor Dirtying & Re-arm Semantics Tests
 //
 // Tests validating state-driven anchor resolution and the dirty/clean cycle.
 //

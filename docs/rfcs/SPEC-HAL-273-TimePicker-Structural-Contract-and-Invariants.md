@@ -1,4 +1,4 @@
-# RFC-HAL-273: **TimePicker — Structural Contract and Invariants**
+# SPEC-HAL-273: **TimePicker — Structural Contract and Invariants**
 
 ### *Time-of-Day Column Selection Widget*
 
@@ -6,12 +6,12 @@
 **Status:** Implemented (Revision 4 — Final)
 **Depends on:**
 
-* RFC-HAL-002 (Constitution & Architectural Invariants)
-* RFC-HAL-136 (Transactional Selection and Explicit Commit Semantics)
-* RFC-HAL-176 (Focus & Capture Protocol)
-* RFC-PM-006 (Rendering Pre-Flight Checklist)
+* SPEC-HAL-002 (Constitution & Architectural Invariants)
+* SPEC-HAL-136 (Transactional Selection and Explicit Commit Semantics)
+* SPEC-HAL-176 (Focus & Capture Protocol)
+* SPEC-PM-006 (Rendering Pre-Flight Checklist)
 
-**Amended by:** RFC-HAL-273A (TimePicker Direction Amendment)
+**Amended by:** SPEC-HAL-273A (TimePicker Direction Amendment)
 
 ---
 
@@ -19,7 +19,7 @@
 
 Define the structural contract and invariants for a time-of-day column picker widget. The TimePicker is a **standalone embeddable component** — a monolithic widget that renders hour, minute, optional second, and optional AM/PM columns directly.
 
-The TimePicker is the visual/touch selection component. For fast keyboard-first desktop time entry, see RFC-HAL-273A (TimeInputField — smart masked text field).
+The TimePicker is the visual/touch selection component. For fast keyboard-first desktop time entry, see SPEC-HAL-273A (TimeInputField — smart masked text field).
 
 ---
 
@@ -130,7 +130,7 @@ TimePicker::new(TimeValue::new(14, 30, None))
 
 ---
 
-# 6. Capture Model (RFC-HAL-176)
+# 6. Capture Model (SPEC-HAL-176)
 
 The TimePicker uses the framework's keyboard capture protocol. Two operational modes:
 
@@ -325,7 +325,7 @@ Tab: flush digit buffer (apply pending single digit to working but do NOT commit
 If focus leaves the widget entirely (`on_blur`), revert `working` to `value`. No implicit commit on blur.
 
 **INV-273-C6: No Auto-Commit**
-No action other than Enter or Space commits. Per RFC-HAL-002 §4.11.
+No action other than Enter or Space commits. Per SPEC-HAL-002 §4.11.
 
 ---
 
@@ -353,7 +353,7 @@ pub struct TimePickerGeometry {
 
 # 13. Rendering
 
-**INV-273-R1: Pipeline Safety (RFC-PM-006)**
+**INV-273-R1: Pipeline Safety (SPEC-PM-006)**
 Standalone mode: `push_rect` / `push_border_rect` only.
 Embedded mode: `TextBackgroundSpan` + `push_text_with_backgrounds` only.
 
@@ -398,14 +398,14 @@ All column text uses `compute_control_text_baseline_y`.
 
 # 15. Non-Goals
 
-- Date+time combined picker (see RFC-HAL-273A §4)
-- Smart masked text input field (see RFC-HAL-273A §3, RFC-HAL-281)
-- Time slot selection from discrete availability (see RFC-HAL-280)
-- Scroll/gesture momentum for mobile (future touch RFC)
+- Date+time combined picker (see SPEC-HAL-273A §4)
+- Smart masked text input field (see SPEC-HAL-273A §3, SPEC-HAL-281)
+- Time slot selection from discrete availability (see SPEC-HAL-280)
+- Scroll/gesture momentum for mobile (future touch SPEC)
 - Timezone, duration picker
 
 ---
 
 # 16. Removed Components
 
-**TimePickerField** — removed. Popup-triggered field was the wrong desktop pattern. Desktop time entry should be a masked text field (RFC-HAL-273A).
+**TimePickerField** — removed. Popup-triggered field was the wrong desktop pattern. Desktop time entry should be a masked text field (SPEC-HAL-273A).

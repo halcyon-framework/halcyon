@@ -1,10 +1,10 @@
-//! RFC-HAL-052 Consumer: Text Layout Cache
+//! SPEC-HAL-052 Consumer: Text Layout Cache
 //!
 //! Caches shaped lines and cluster boundaries for the TextEdit widget.
 //! Invalidates when document version or layout width changes.
 
 // ============================================================================
-// RFC-HAL-141 TEXT GEOMETRY CONSUMPTION INVARIANTS
+// SPEC-HAL-141 TEXT GEOMETRY CONSUMPTION INVARIANTS
 // ============================================================================
 //
 // These invariants enforce correct geometry derivation discipline for text widgets.
@@ -56,7 +56,7 @@ use crate::core::text_engine::TextEngine;
 pub struct TextLayoutCache {
     /// Cached shaped lines
     lines: Vec<Line>,
-    /// Cached cluster boundaries (RFC-HAL-052)
+    /// Cached cluster boundaries (SPEC-HAL-052)
     boundaries: Vec<ClusterBoundary>,
     /// Document version when cache was built
     cached_version: u64,
@@ -76,7 +76,7 @@ pub struct TextLayoutCache {
     cached_doc_len: usize,
     /// Caret thickness for content width calculation (theme-backed)
     caret_thickness: f32,
-    /// RFC-HAL-141: Debug-only staleness flag.
+    /// SPEC-HAL-141: Debug-only staleness flag.
     /// Set true by mark_stale(), set false by rebuild().
     /// Getters assert this is false in debug builds.
     #[cfg(debug_assertions)]
@@ -130,7 +130,7 @@ impl TextLayoutCache {
         self.cached_doc_len
     }
 
-    /// RFC-HAL-141: Mark cache as stale after document mutation.
+    /// SPEC-HAL-141: Mark cache as stale after document mutation.
     ///
     /// Must be called whenever the document is mutated. rebuild() clears staleness.
     /// Geometry getters will panic in debug builds if cache is stale.
@@ -142,7 +142,7 @@ impl TextLayoutCache {
         }
     }
 
-    /// RFC-HAL-141: Hard freshness assertion for debug builds.
+    /// SPEC-HAL-141: Hard freshness assertion for debug builds.
     ///
     /// Panics if cache is stale (mark_stale was called without subsequent rebuild).
     /// This is the single enforcement point for cache freshness.
@@ -165,7 +165,7 @@ impl TextLayoutCache {
         );
     }
 
-    /// RFC-HAL-141: No-op in release builds.
+    /// SPEC-HAL-141: No-op in release builds.
     #[cfg(not(debug_assertions))]
     #[inline]
     fn assert_fresh(&self, _context: &str) {}
@@ -245,7 +245,7 @@ impl TextLayoutCache {
         self.cached_width = layout_width;
         self.cached_doc_len = text.len();
 
-        // RFC-HAL-141: Clear staleness after successful rebuild
+        // SPEC-HAL-141: Clear staleness after successful rebuild
         #[cfg(debug_assertions)]
         {
             self.is_stale = false;
@@ -319,7 +319,7 @@ impl TextLayoutCache {
     /// Force cache invalidation.
     pub fn invalidate(&mut self) {
         self.cached_version = u64::MAX;
-        // RFC-HAL-141: Also mark stale since cache is now invalid
+        // SPEC-HAL-141: Also mark stale since cache is now invalid
         #[cfg(debug_assertions)]
         {
             self.is_stale = true;
@@ -364,7 +364,7 @@ impl Default for TextLayoutCache {
 }
 
 // ============================================================================
-// Test Harness Primitives (RFC-HAL-109 Stage A)
+// Test Harness Primitives (SPEC-HAL-109 Stage A)
 // ============================================================================
 
 #[cfg(any(test, feature = "test-harness"))]
@@ -399,7 +399,7 @@ impl TextLayoutCache {
         self.content_height = line_count as f32 * line_height;
     }
 
-    /// RFC-HAL-141: Clear staleness flag for testing.
+    /// SPEC-HAL-141: Clear staleness flag for testing.
     /// Must be called after injecting test data to allow getter access.
     pub fn clear_stale_for_test(&mut self) {
         #[cfg(debug_assertions)]

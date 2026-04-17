@@ -1,15 +1,15 @@
-# **RFC-HAL-043: Frame Timers, Throttling & Idle Frames**
+# **SPEC-HAL-043: Frame Timers, Throttling & Idle Frames**
 
 **Status:** Draft
 **Author:** JC
-**Depends on:** RFC-HAL-042 (Frame Loop & Engine Ticker)
-**Planned follow-ups:** RFC-HAL-044/045/046
+**Depends on:** SPEC-HAL-042 (Frame Loop & Engine Ticker)
+**Planned follow-ups:** SPEC-HAL-044/045/046
 
 ---
 
 ## **1. Summary**
 
-This RFC introduces three fundamental timing mechanisms that extend the frame loop defined in RFC-HAL-042:
+This SPEC introduces three fundamental timing mechanisms that extend the frame loop defined in SPEC-HAL-042:
 
 1. **Frame Timers**
    One-shot or repeating callbacks executed at the start of a frame.
@@ -22,7 +22,7 @@ This RFC introduces three fundamental timing mechanisms that extend the frame lo
 
 Collectively, these give the engine a **deterministic internal heartbeat**, enabling smooth animations, reduced CPU load, and predictable update cadence—critical for 044/045/046.
 
-This RFC does **not** introduce multithreading, GPU triple-buffering, or high-frequency schedulers; those are layered on top of these timing primitives.
+This SPEC does **not** introduce multithreading, GPU triple-buffering, or high-frequency schedulers; those are layered on top of these timing primitives.
 
 ---
 
@@ -38,7 +38,7 @@ Current limitations:
 * No min/max FPS control.
 * No idle wakeups → momentum, animations, scheduler (046) cannot run smoothly.
 
-This RFC introduces:
+This SPEC introduces:
 
 * A unified timing source.
 * A registry of timers (sleep until next timer or next frame).
@@ -92,7 +92,7 @@ All timing originates from the ticker’s monotonic `Instant`.
 
 ## **6. Engine Ticker Extensions**
 
-RFC-HAL-042 introduced:
+SPEC-HAL-042 introduced:
 
 ```
 tick(now):
@@ -103,7 +103,7 @@ tick(now):
     layout/scene/render
 ```
 
-RFC-HAL-043 extends this:
+SPEC-HAL-043 extends this:
 
 ```
 tick(now):
@@ -273,7 +273,7 @@ This gives the engine a deterministic reason for each frame.
 
 ## **14. Future Work**
 
-This RFC prepares the ground for:
+This SPEC prepares the ground for:
 
 * **044:** a separate UI thread
 * **045:** triple-buffer GPU scene streaming

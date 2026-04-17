@@ -1,11 +1,11 @@
-# RFC-HAL-118P: ListView Band Height Resolution
+# SPEC-HAL-118P: ListView Band Height Resolution
 
 **Status:** Deprecated
 **Layer:** ListView / Header–Footer Bands
 
-> **DEPRECATED:** This RFC assumes List as substrate with columnar behavior layered on top,
-> which is architecturally invalid. The entire RFC-HAL-117/118 series is deprecated.
-> A new RFC series with a correct root abstraction is required.
+> **DEPRECATED:** This SPEC assumes List as substrate with columnar behavior layered on top,
+> which is architecturally invalid. The entire SPEC-HAL-117/118 series is deprecated.
+> A new SPEC series with a correct root abstraction is required.
 
 ---
 
@@ -17,14 +17,14 @@
 
 **Depends on:**
 
-* RFC-HAL-118B – ListView Columnar Contract
-* RFC-HAL-118C – ListView Column Presentation
+* SPEC-HAL-118B – ListView Columnar Contract
+* SPEC-HAL-118C – ListView Column Presentation
 
 ---
 
 ## 1. Purpose
 
-This RFC defines **how header and footer band heights are resolved**, how their internal content is laid out vertically, and what clipping guarantees apply.
+This SPEC defines **how header and footer band heights are resolved**, how their internal content is laid out vertically, and what clipping guarantees apply.
 
 Its goal is to prevent silent divergence in visual behavior as ListView gains more header functionality (sorting, resizing, pinning affordances).
 
@@ -32,7 +32,7 @@ Its goal is to prevent silent divergence in visual behavior as ListView gains mo
 
 ## 2. Scope
 
-This RFC applies exclusively to:
+This SPEC applies exclusively to:
 
 * Header band
 * Footer band
@@ -164,7 +164,7 @@ Without explicit height resolution rules:
 * Header content becomes implicitly layout-driven
 * Visual consistency degrades across themes
 
-This RFC locks the vertical contract early.
+This SPEC locks the vertical contract early.
 
 ---
 

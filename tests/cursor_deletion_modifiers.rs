@@ -1,5 +1,5 @@
-// RFC-HAL-107-V §13
-// Any failing test indicates a violation of RFC-HAL-107 §13 Deletion Modifier Semantics.
+// SPEC-HAL-107-V §13
+// Any failing test indicates a violation of SPEC-HAL-107 §13 Deletion Modifier Semantics.
 // Demo behavior is non-authoritative.
 //
 // §13 Summary:
@@ -55,8 +55,8 @@ fn make_ascii_boundaries(text: &str) -> Vec<ClusterBoundary> {
 // ============================================================================
 
 #[test]
-fn backspace_is_idempotent_shift_inert_rfc_107_13_1() {
-    // RFC-HAL-107 §13.1: Shift+Backspace behaves identically to Backspace.
+fn backspace_is_idempotent_shift_inert_SPEC_107_13_1() {
+    // SPEC-HAL-107 §13.1: Shift+Backspace behaves identically to Backspace.
     // Substrate has no Shift flag; calling apply_edit_op twice with same state must yield same result.
 
     let original = "Hello";
@@ -96,8 +96,8 @@ fn backspace_is_idempotent_shift_inert_rfc_107_13_1() {
 }
 
 #[test]
-fn delete_is_idempotent_shift_inert_rfc_107_13_1() {
-    // RFC-HAL-107 §13.1: Shift+Delete behaves identically to Delete.
+fn delete_is_idempotent_shift_inert_SPEC_107_13_1() {
+    // SPEC-HAL-107 §13.1: Shift+Delete behaves identically to Delete.
 
     let original = "Hello";
     let boundaries = make_ascii_boundaries(original);
@@ -133,8 +133,8 @@ fn delete_is_idempotent_shift_inert_rfc_107_13_1() {
 }
 
 #[test]
-fn ctrl_backspace_is_idempotent_shift_inert_rfc_107_13_1() {
-    // RFC-HAL-107 §13.3: Ctrl+Shift+Backspace behaves identically to Ctrl+Backspace.
+fn ctrl_backspace_is_idempotent_shift_inert_SPEC_107_13_1() {
+    // SPEC-HAL-107 §13.3: Ctrl+Shift+Backspace behaves identically to Ctrl+Backspace.
 
     let original = "hello world";
     let boundaries = make_ascii_boundaries(original);
@@ -159,8 +159,8 @@ fn ctrl_backspace_is_idempotent_shift_inert_rfc_107_13_1() {
 }
 
 #[test]
-fn ctrl_delete_is_idempotent_shift_inert_rfc_107_13_1() {
-    // RFC-HAL-107 §13.3: Ctrl+Shift+Delete behaves identically to Ctrl+Delete.
+fn ctrl_delete_is_idempotent_shift_inert_SPEC_107_13_1() {
+    // SPEC-HAL-107 §13.3: Ctrl+Shift+Delete behaves identically to Ctrl+Delete.
 
     let original = "hello world";
     let boundaries = make_ascii_boundaries(original);
@@ -189,8 +189,8 @@ fn ctrl_delete_is_idempotent_shift_inert_rfc_107_13_1() {
 // ============================================================================
 
 #[test]
-fn backspace_deletes_one_cluster_rfc_107_13_2() {
-    // RFC-HAL-107 §13.2: Backspace deletes one cluster.
+fn backspace_deletes_one_cluster_SPEC_107_13_2() {
+    // SPEC-HAL-107 §13.2: Backspace deletes one cluster.
 
     let original = "Hello";
     let boundaries = make_ascii_boundaries(original);
@@ -215,8 +215,8 @@ fn backspace_deletes_one_cluster_rfc_107_13_2() {
 }
 
 #[test]
-fn ctrl_backspace_deletes_word_unit_backward_middle_rfc_107_13_2() {
-    // RFC-HAL-107 §13.2: Ctrl+Backspace deletes one word unit backward.
+fn ctrl_backspace_deletes_word_unit_backward_middle_SPEC_107_13_2() {
+    // SPEC-HAL-107 §13.2: Ctrl+Backspace deletes one word unit backward.
     // Test at middle of word.
 
     let original = "hello world";
@@ -237,8 +237,8 @@ fn ctrl_backspace_deletes_word_unit_backward_middle_rfc_107_13_2() {
 }
 
 #[test]
-fn ctrl_backspace_deletes_word_unit_backward_at_boundary_rfc_107_13_2() {
-    // RFC-HAL-107 §13.2: Ctrl+Backspace at word boundary.
+fn ctrl_backspace_deletes_word_unit_backward_at_boundary_SPEC_107_13_2() {
+    // SPEC-HAL-107 §13.2: Ctrl+Backspace at word boundary.
 
     let original = "hello world";
     let boundaries = make_ascii_boundaries(original);
@@ -257,8 +257,8 @@ fn ctrl_backspace_deletes_word_unit_backward_at_boundary_rfc_107_13_2() {
 }
 
 #[test]
-fn delete_deletes_one_cluster_forward_rfc_107_13_2() {
-    // RFC-HAL-107 §13.2: Delete deletes one cluster forward.
+fn delete_deletes_one_cluster_forward_SPEC_107_13_2() {
+    // SPEC-HAL-107 §13.2: Delete deletes one cluster forward.
 
     let original = "Hello";
     let boundaries = make_ascii_boundaries(original);
@@ -283,8 +283,8 @@ fn delete_deletes_one_cluster_forward_rfc_107_13_2() {
 }
 
 #[test]
-fn ctrl_delete_deletes_word_unit_forward_middle_rfc_107_13_2() {
-    // RFC-HAL-107 §13.2: Ctrl+Delete deletes one word unit forward.
+fn ctrl_delete_deletes_word_unit_forward_middle_SPEC_107_13_2() {
+    // SPEC-HAL-107 §13.2: Ctrl+Delete deletes one word unit forward.
     // Test at middle of word.
 
     let original = "hello world";
@@ -308,8 +308,8 @@ fn ctrl_delete_deletes_word_unit_forward_middle_rfc_107_13_2() {
 }
 
 #[test]
-fn ctrl_delete_deletes_word_unit_forward_at_boundary_rfc_107_13_2() {
-    // RFC-HAL-107 §13.2: Ctrl+Delete at word boundary.
+fn ctrl_delete_deletes_word_unit_forward_at_boundary_SPEC_107_13_2() {
+    // SPEC-HAL-107 §13.2: Ctrl+Delete at word boundary.
 
     let original = "hello world";
     let boundaries = make_ascii_boundaries(original);
@@ -328,8 +328,8 @@ fn ctrl_delete_deletes_word_unit_forward_at_boundary_rfc_107_13_2() {
 }
 
 #[test]
-fn backspace_at_line_boundary_rfc_107_13_2() {
-    // RFC-HAL-107 §13.2: Backspace at line boundary deletes newline.
+fn backspace_at_line_boundary_SPEC_107_13_2() {
+    // SPEC-HAL-107 §13.2: Backspace at line boundary deletes newline.
 
     let original = "hello\nworld";
     let boundaries = make_ascii_boundaries(original);
@@ -354,8 +354,8 @@ fn backspace_at_line_boundary_rfc_107_13_2() {
 }
 
 #[test]
-fn delete_at_line_boundary_rfc_107_13_2() {
-    // RFC-HAL-107 §13.2: Delete at line end deletes newline.
+fn delete_at_line_boundary_SPEC_107_13_2() {
+    // SPEC-HAL-107 §13.2: Delete at line end deletes newline.
 
     let original = "hello\nworld";
     let boundaries = make_ascii_boundaries(original);
@@ -381,8 +381,8 @@ fn delete_at_line_boundary_rfc_107_13_2() {
 // ============================================================================
 
 #[test]
-fn backspace_with_selection_deletes_selection_rfc_107_13_4() {
-    // RFC-HAL-107 §13.4: Backspace with selection deletes selection, ignores modifiers.
+fn backspace_with_selection_deletes_selection_SPEC_107_13_4() {
+    // SPEC-HAL-107 §13.4: Backspace with selection deletes selection, ignores modifiers.
 
     let original = "hello world";
     let boundaries = make_ascii_boundaries(original);
@@ -406,8 +406,8 @@ fn backspace_with_selection_deletes_selection_rfc_107_13_4() {
 }
 
 #[test]
-fn delete_with_selection_deletes_selection_rfc_107_13_4() {
-    // RFC-HAL-107 §13.4: Delete with selection deletes selection, ignores modifiers.
+fn delete_with_selection_deletes_selection_SPEC_107_13_4() {
+    // SPEC-HAL-107 §13.4: Delete with selection deletes selection, ignores modifiers.
 
     let original = "hello world";
     let boundaries = make_ascii_boundaries(original);
@@ -431,8 +431,8 @@ fn delete_with_selection_deletes_selection_rfc_107_13_4() {
 }
 
 #[test]
-fn ctrl_backspace_with_selection_deletes_selection_rfc_107_13_4() {
-    // RFC-HAL-107 §13.4: Ctrl+Backspace with selection deletes selection (not word).
+fn ctrl_backspace_with_selection_deletes_selection_SPEC_107_13_4() {
+    // SPEC-HAL-107 §13.4: Ctrl+Backspace with selection deletes selection (not word).
 
     let original = "hello world";
     let boundaries = make_ascii_boundaries(original);
@@ -448,8 +448,8 @@ fn ctrl_backspace_with_selection_deletes_selection_rfc_107_13_4() {
 }
 
 #[test]
-fn ctrl_delete_with_selection_deletes_selection_rfc_107_13_4() {
-    // RFC-HAL-107 §13.4: Ctrl+Delete with selection deletes selection (not word).
+fn ctrl_delete_with_selection_deletes_selection_SPEC_107_13_4() {
+    // SPEC-HAL-107 §13.4: Ctrl+Delete with selection deletes selection (not word).
 
     let original = "hello world";
     let boundaries = make_ascii_boundaries(original);
@@ -465,8 +465,8 @@ fn ctrl_delete_with_selection_deletes_selection_rfc_107_13_4() {
 }
 
 #[test]
-fn all_deletion_paths_identical_with_selection_rfc_107_13_4() {
-    // RFC-HAL-107 §13.4: All deletion functions produce identical results with selection.
+fn all_deletion_paths_identical_with_selection_SPEC_107_13_4() {
+    // SPEC-HAL-107 §13.4: All deletion functions produce identical results with selection.
 
     let original = "hello world";
     let boundaries = make_ascii_boundaries(original);
@@ -535,8 +535,8 @@ fn all_deletion_paths_identical_with_selection_rfc_107_13_4() {
 }
 
 #[test]
-fn reversed_selection_deleted_identically_rfc_107_13_4() {
-    // RFC-HAL-107 §13.4: Selection direction doesn't affect deletion.
+fn reversed_selection_deleted_identically_SPEC_107_13_4() {
+    // SPEC-HAL-107 §13.4: Selection direction doesn't affect deletion.
 
     let original = "hello world";
     let boundaries = make_ascii_boundaries(original);

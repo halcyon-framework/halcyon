@@ -1,19 +1,19 @@
-// RFC-HAL-085: Debug Pipeline Shader
+// SPEC-HAL-085: Debug Pipeline Shader
 // Alpha model: PREMULTIPLIED - all outputs are (r*a, g*a, b*a, a)
 // Blend state: One / OneMinusSrcAlpha (premultiplied alpha blending)
 //
 // Purpose: Visual inspection only (overdraw heatmap, mask view, atlas view, etc.)
-// RFC-HAL-085 INV-SHADER-DBG-1: Must be gated and never required for correct UI output
+// SPEC-HAL-085 INV-SHADER-DBG-1: Must be gated and never required for correct UI output
 
-// RFC-HAL-085 Section 6.1: Canonical Global Uniforms
+// SPEC-HAL-085 Section 6.1: Canonical Global Uniforms
 struct Globals {
     view_proj: mat4x4<f32>,     // Absolute Logical → NDC
     surface_size: vec2<f32>,    // physical pixels
-    time_seconds: f32,          // RFC-HAL-041
+    time_seconds: f32,          // SPEC-HAL-041
     flags: u32,                 // global debug toggles
 }
 
-// RFC-HAL-085 INV-SHADER-BIND-0: group(0)=Globals binding(0) ONLY
+// SPEC-HAL-085 INV-SHADER-BIND-0: group(0)=Globals binding(0) ONLY
 @group(0) @binding(0)
 var<uniform> globals: Globals;
 

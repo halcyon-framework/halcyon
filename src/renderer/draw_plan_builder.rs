@@ -1,5 +1,5 @@
-//! RFC-HAL-084: DrawPlanBuilder — Build Phase Entry Point
-//! RFC-HAL-163: Extended for surface-scoped scene partitioning.
+//! SPEC-HAL-084: DrawPlanBuilder — Build Phase Entry Point
+//! SPEC-HAL-163: Extended for surface-scoped scene partitioning.
 //!
 //! This module owns the Build phase, producing DrawPlan from per-surface SceneGraphs.
 //! It completely isolates scene consumption from the renderer.
@@ -7,7 +7,7 @@
 //! # Architectural Role
 //!
 //! ```text
-//! HashMap<SurfaceId, SceneGraph>  ← RFC-HAL-163: per-surface scenes
+//! HashMap<SurfaceId, SceneGraph>  ← SPEC-HAL-163: per-surface scenes
 //!     ↓
 //! DrawPlanBuilder::build_multi()  ← This module
 //!     ↓
@@ -35,12 +35,12 @@ use crate::renderer::mesh_cache::MeshCache;
 use std::collections::HashMap;
 use std::marker::PhantomData;
 
-/// RFC-HAL-084: Build phase entry point.
+/// SPEC-HAL-084: Build phase entry point.
 ///
 /// Owns the Batcher and produces DrawPlan from SceneGraph.
 /// This is the sole consumer of scene data in the render pipeline.
 ///
-/// # Contract Parameterization (RFC-HAL-081B)
+/// # Contract Parameterization (SPEC-HAL-081B)
 ///
 /// The `P` type parameter encodes the compositor contract at the type level.
 /// Use `build_multi()` for all rendering — one window is simply N=1 targets.
@@ -60,13 +60,13 @@ impl<P: Contract> DrawPlanBuilder<P> {
 }
 
 // ============================================================================
-// RFC-HAL-081B Multi-Surface Contract APIs (Production Path)
+// SPEC-HAL-081B Multi-Surface Contract APIs (Production Path)
 // ============================================================================
 
 impl DrawPlanBuilder<MultiSurfaceContract> {
-    /// Build a DrawPlan for multi-surface rendering (RFC-HAL-081B + RFC-HAL-163).
+    /// Build a DrawPlan for multi-surface rendering (SPEC-HAL-081B + SPEC-HAL-163).
     ///
-    /// # RFC-HAL-163: Surface-Scoped Scene Partitioning
+    /// # SPEC-HAL-163: Surface-Scoped Scene Partitioning
     ///
     /// Each surface has its own SceneGraph. This enforces:
     /// - INV-SCENE-001: SceneGraphs are surface-scoped
@@ -86,14 +86,14 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
         surface_scenes: &HashMap<SurfaceId, SceneGraph>,
         surface_stack: SurfaceStackSnapshot<MultiSurfaceContract>,
         mesh_cache: &mut MeshCache,
-        // TODO(RFC-264): Single scale_factor applied to all surfaces. For multi-DPI
+        // TODO(SPEC-264): Single scale_factor applied to all surfaces. For multi-DPI
         // multi-window, this should become per-surface lookup inside the build loop.
         scale_factor: f32,
         current_frame: u64,
     ) -> DrawPlan<MultiSurfaceContract> {
         let mut surface_data = HashMap::new();
 
-        // RFC-HAL-163: Process each surface's scene independently
+        // SPEC-HAL-163: Process each surface's scene independently
         // INV-SCENE-001: Each surface has exactly one SceneGraph
         // INV-SCENE-002: No cross-surface dependency
         for surface_desc in surface_stack.iter() {
@@ -103,20 +103,20 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
 
             let surface_id = surface_desc.id;
             let scene_key = SceneKey::try_new(surface_desc.scene_key)
-                .expect("RFC-HAL-081B violation: compositor provided scene_key = 0");
+                .expect("SPEC-HAL-081B violation: compositor provided scene_key = 0");
 
             // Get the scene for this surface, or use empty scene
             // INV-SCENE-005: Empty surfaces are valid
             let scene = surface_scenes.get(&surface_id);
 
-            // RFC-HAL-163: Debug validation for missing surface scenes
+            // SPEC-HAL-163: Debug validation for missing surface scenes
             // A visible surface with no scene entry is legal (INV-SCENE-005) but suspicious.
             // This helps catch bugs where scene setup is incomplete.
             #[cfg(debug_assertions)]
             if scene.is_none() {
                 tracing::debug!(
                     surface_id = ?surface_id.raw(),
-                    "RFC-HAL-163: Visible surface has no scene entry (INV-SCENE-005 allows this, but may indicate incomplete setup)"
+                    "SPEC-HAL-163: Visible surface has no scene entry (INV-SCENE-005 allows this, but may indicate incomplete setup)"
                 );
             }
 
@@ -187,12 +187,12 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
 
                 // INV-BG-TEXT-COHERENCE (per-surface): If text primitives exist in THIS surface,
                 // BG-affecting nodes must also exist in THIS surface.
-                // RFC-HAL-163 INV-SCENE-002: No cross-surface background dependency.
+                // SPEC-HAL-163 INV-SCENE-002: No cross-surface background dependency.
                 #[cfg(debug_assertions)]
                 if text_prims > 0 && bg_affecting_count == 0 {
                     panic!(
                         "INV-BG-TEXT-COHERENCE (surface {:?}): {} text primitives but {} BG-affecting nodes. \
-                         RFC-HAL-163 INV-SCENE-002: Each surface must have its own background for text.",
+                         SPEC-HAL-163 INV-SCENE-002: Each surface must have its own background for text.",
                         surface_id.raw(),
                         text_prims,
                         bg_affecting_count

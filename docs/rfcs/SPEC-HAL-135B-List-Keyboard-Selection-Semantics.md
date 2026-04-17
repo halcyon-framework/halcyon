@@ -1,16 +1,16 @@
-## RFC-HAL-135B — List Keyboard Selection Semantics
+## SPEC-HAL-135B — List Keyboard Selection Semantics
 
 **Status:** Draft / Binding
 **Scope:** List widget — keyboard-driven selection and anchor behavior
 **Layer:** Policy + Semantics (NOT event routing, NOT key mapping)
-**Depends on:** RFC-HAL-135, RFC-HAL-135A
+**Depends on:** SPEC-HAL-135, SPEC-HAL-135A
 **Constrains:** `list_state.rs`, keyboard handling paths in `list.rs`
 
 ---
 
 ## 1. Purpose
 
-This RFC defines **what happens to selection, anchor, focus, and activation when the list is operated via keyboard**.
+This SPEC defines **what happens to selection, anchor, focus, and activation when the list is operated via keyboard**.
 
 It answers:
 
@@ -20,7 +20,7 @@ It answers:
 * when activation is allowed
 * how keyboard and pointer semantics remain consistent
 
-This RFC is authoritative for keyboard behavior.
+This SPEC is authoritative for keyboard behavior.
 
 ---
 
@@ -44,7 +44,7 @@ Keyboard actions operate relative to:
 
 ### INV-LIST-KBD-3 — Anchor rules are identical to pointer semantics
 
-Anchor behavior must match RFC-HAL-135A:
+Anchor behavior must match SPEC-HAL-135A:
 
 * Only plain selection establishes anchor
 * Range extension uses anchor
@@ -232,9 +232,9 @@ For any state reachable via pointer gestures, an equivalent state must be reacha
 ## 11. Lock Clause
 
 ```
-RFC-HAL-135B LOCK:
-This RFC defines all keyboard-driven selection semantics for List.
+SPEC-HAL-135B LOCK:
+This SPEC defines all keyboard-driven selection semantics for List.
 Keyboard behavior must not diverge from pointer semantics.
-Changes require RFC updates.
+Changes require SPEC updates.
 ```
 

@@ -1,11 +1,11 @@
-# RFC-HAL-118F: ListView Column Resize Contract
+# SPEC-HAL-118F: ListView Column Resize Contract
 
 **Status:** Deprecated
 **Layer:** Column Interaction / Layout Contract
 
-> **DEPRECATED:** This RFC assumes List as substrate with columnar behavior layered on top,
-> which is architecturally invalid. The entire RFC-HAL-117/118 series is deprecated.
-> A new RFC series with a correct root abstraction is required.
+> **DEPRECATED:** This SPEC assumes List as substrate with columnar behavior layered on top,
+> which is architecturally invalid. The entire SPEC-HAL-117/118 series is deprecated.
+> A new SPEC series with a correct root abstraction is required.
 
 ---
 
@@ -16,15 +16,15 @@
 ---
 
 **Scope:** Column resize semantics and invariants for ListView
-**Depends on:** RFC-HAL-118D, RFC-HAL-118E
-**Enables:** RFC-HAL-118G, RFC-HAL-118H, RFC-HAL-118K
+**Depends on:** SPEC-HAL-118D, SPEC-HAL-118E
+**Enables:** SPEC-HAL-118G, SPEC-HAL-118H, SPEC-HAL-118K
 **Non-Goals:** Resize gestures, UX affordances, snapping, persistence, animations
 
 ---
 
 ## 1. Purpose
 
-This RFC defines the **structural and behavioral contract** for column resizing in `ListView`.
+This SPEC defines the **structural and behavioral contract** for column resizing in `ListView`.
 
 It specifies:
 
@@ -33,7 +33,7 @@ It specifies:
 * how resizing affects layout and scrolling
 * what ListView MUST and MUST NOT do
 
-This RFC does **not** define:
+This SPEC does **not** define:
 
 * how resize is triggered
 * how resize handles look
@@ -78,7 +78,7 @@ Each column MUST declare a width mode:
 * `Fixed(f32)`
 * `Resizable { min: f32, max: f32 }`
 
-No other width modes exist in this RFC.
+No other width modes exist in this SPEC.
 
 ---
 
@@ -175,7 +175,7 @@ The following are explicitly forbidden:
 * auto-expanding sibling columns
 * implicit normalization to viewport width
 
-Any such behavior violates this RFC.
+Any such behavior violates this SPEC.
 
 ---
 
@@ -207,7 +207,7 @@ All are invariant violations.
 
 ## 11. Acceptance Criteria
 
-This RFC is satisfied if:
+This SPEC is satisfied if:
 
 * resizing a column updates its width deterministically
 * horizontal overflow reacts correctly
@@ -219,7 +219,7 @@ This RFC is satisfied if:
 
 ## 12. Summary
 
-RFC-HAL-118F locks down **what resizing is allowed to do** and, more importantly, **what it is forbidden from doing**.
+SPEC-HAL-118F locks down **what resizing is allowed to do** and, more importantly, **what it is forbidden from doing**.
 
 It establishes resizing as:
 

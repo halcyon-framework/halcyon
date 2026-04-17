@@ -1,9 +1,9 @@
-# RFC-HAL-161 — Cross-Window Communication and Signals
+# SPEC-HAL-161 — Cross-Window Communication and Signals
 
 **Status:** Binding
 **Layer:** Core / Engine Substrate
 **Scope:** Engine-internal cross-window and cross-domain signaling
-**Depends on:** RFC-HAL-002, RFC-HAL-082A, RFC-HAL-150, RFC-HAL-151, RFC-HAL-152
+**Depends on:** SPEC-HAL-002, SPEC-HAL-082A, SPEC-HAL-150, SPEC-HAL-151, SPEC-HAL-152
 **Conflicts with:** Any semantic WindowManager, cross-window input routing, compositor authority
 
 **Implementation:** `src/core/signal_bus.rs`
@@ -24,7 +24,7 @@ What is missing is a **first-class, engine-native mechanism for cross-window com
 
 **without** introducing new authority, violating isolation, or creating re-entrancy hazards.
 
-This RFC defines a **pure data signaling substrate**, not an application framework, not a UI policy layer, and not an OS
+This SPEC defines a **pure data signaling substrate**, not an application framework, not a UI policy layer, and not an OS
 abstraction.
 
 ---
@@ -53,7 +53,7 @@ Payloads are structurally defined. Hidden dynamic downcasting is forbidden.
 
 ## 3. Non-Goals
 
-This RFC explicitly does **not** define or solve:
+This SPEC explicitly does **not** define or solve:
 
 - a semantic `WindowManager`,
 - per-window widget trees,
@@ -199,7 +199,7 @@ for fused in fused_events.drain(..) {
     event_router.route_input_event(...);
 }
 
-// 3. Signal Delivery Phase (RFC-HAL-161)
+// 3. Signal Delivery Phase (SPEC-HAL-161)
 deliver_signals(&mut signal_bus, |envelope| {
     // Handle signal here
 });
@@ -252,7 +252,7 @@ If a window creation API exists:
 * the endpoint is attached as a pure receiver handle,
 * no semantic authority is implied.
 
-If no such API exists yet, this RFC introduces **no new window framework**.
+If no such API exists yet, this SPEC introduces **no new window framework**.
 
 ---
 
@@ -359,9 +359,9 @@ These do not block initial implementation.
 
 | Test | Description | Location |
 |------|-------------|----------|
-| `rfc_hal_161_cross_window_signal_flow` | Dialog confirm → state mutation | `src/core/signal_bus.rs` |
-| `rfc_hal_161_request_response_pattern` | Bidirectional request/response | `src/core/signal_bus.rs` |
-| `rfc_hal_161_dialog_cancel_preserves_state` | Cancel preserves original state | `src/core/signal_bus.rs` |
+| `SPEC_hal_161_cross_window_signal_flow` | Dialog confirm → state mutation | `src/core/signal_bus.rs` |
+| `SPEC_hal_161_request_response_pattern` | Bidirectional request/response | `src/core/signal_bus.rs` |
+| `SPEC_hal_161_dialog_cancel_preserves_state` | Cancel preserves original state | `src/core/signal_bus.rs` |
 
 These tests exercise the complete enqueue → deliver → state mutation cycle without renderer, windows, or winit.
 
@@ -369,7 +369,7 @@ These tests exercise the complete enqueue → deliver → state mutation cycle w
 
 ## 14. Summary
 
-RFC-HAL-161 introduces a **minimal, sovereign, deterministic, and safe** cross-window signaling substrate.
+SPEC-HAL-161 introduces a **minimal, sovereign, deterministic, and safe** cross-window signaling substrate.
 
 It adds **communication without authority**, **coordination without coupling**, and **flexibility without policy**,
 preserving Halcyon's core sovereignty guarantees.
@@ -380,22 +380,22 @@ No UI behavior is implied. No architectural shortcuts are taken.
 
 ## 15. Explicit Non-Goals / Out of Scope
 
-The following are **explicitly NOT part of RFC-HAL-161**:
+The following are **explicitly NOT part of SPEC-HAL-161**:
 
 - **Window lifecycle teardown** — What happens to pending signals when a window dies is NOT defined here.
 - **Signal endpoint invalidation** — How endpoints become invalid after window close is NOT defined here.
-- **Dead-letter handling** — Signals addressed to closed windows are NOT handled by this RFC.
+- **Dead-letter handling** — Signals addressed to closed windows are NOT handled by this SPEC.
 - **Graceful shutdown sequencing** — Order of operations during application exit is NOT defined here.
 
-These concerns are **deferred to RFC-HAL-162** (Window and Domain Lifecycle and Signal Teardown).
+These concerns are **deferred to SPEC-HAL-162** (Window and Domain Lifecycle and Signal Teardown).
 
-RFC-HAL-161 defines signal **delivery semantics** only. Lifecycle and teardown are separate concerns.
+SPEC-HAL-161 defines signal **delivery semantics** only. Lifecycle and teardown are separate concerns.
 
 ---
 
 ## 16. Status: CLOSED / Binding
 
-**RFC-HAL-161 is formally CLOSED.**
+**SPEC-HAL-161 is formally CLOSED.**
 
 ### 16.1 Enforced Invariants
 
@@ -436,9 +436,9 @@ RFC-HAL-161 defines signal **delivery semantics** only. Lifecycle and teardown a
 - `inv_xwin_008_bounded_backpressure`
 
 **Regression Tests (3 tests, headless, CI-safe):**
-- `rfc_hal_161_cross_window_signal_flow`
-- `rfc_hal_161_request_response_pattern`
-- `rfc_hal_161_dialog_cancel_preserves_state`
+- `SPEC_hal_161_cross_window_signal_flow`
+- `SPEC_hal_161_request_response_pattern`
+- `SPEC_hal_161_dialog_cancel_preserves_state`
 
 **Demo:**
 - `examples/signal_dialog_demo.rs` — exercises window-to-window signals with visible output
@@ -447,4 +447,4 @@ RFC-HAL-161 defines signal **delivery semantics** only. Lifecycle and teardown a
 
 All invariants are mechanically enforced. All enforcement locations are documented.
 Headless regression tests prove cross-window semantics without visual infrastructure.
-RFC-HAL-161 is **complete and closed**. Future work on lifecycle belongs to RFC-HAL-162.
+SPEC-HAL-161 is **complete and closed**. Future work on lifecycle belongs to SPEC-HAL-162.

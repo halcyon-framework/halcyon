@@ -1,4 +1,4 @@
-// RFC-HAL-270 Section 9: NotificationLogWidget
+// SPEC-HAL-270 Section 9: NotificationLogWidget
 //
 // Embeddable retained-mode widget that renders the persistent notification log.
 // Not an overlay — placed in the widget tree by the screen like any other widget.

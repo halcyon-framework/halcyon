@@ -1,4 +1,4 @@
-// RFC-HAL-033: Shortcut Demo Example
+// SPEC-HAL-033: Shortcut Demo Example
 // Demonstrates keyboard shortcut registration and detection
 
 use halcyon::compositor::{Compositor, SceneKey};
@@ -34,7 +34,7 @@ fn main() {
         physical_size.height,
     ));
 
-    // RFC-HAL-081B: Multi-surface setup
+    // SPEC-HAL-081B: Multi-surface setup
     let wgpu_surface = renderer.create_surface_for_window(window.clone());
     let viewport = RectF::new(
         0.0,
@@ -51,9 +51,9 @@ fn main() {
             (physical_size.width, physical_size.height),
             scale_factor,
         )
-        .expect("RFC-HAL-081B: Failed to register render target");
+        .expect("SPEC-HAL-081B: Failed to register render target");
 
-    // RFC-HAL-084: DrawPlanBuilder owns Build phase
+    // SPEC-HAL-084: DrawPlanBuilder owns Build phase
     let mut draw_plan_builder = DrawPlanBuilder::new();
 
     let theme = Theme::dark();
@@ -160,7 +160,7 @@ fn main() {
                         {
                             input_fusion.process_raw(raw, &mut fused_events);
                             for fused in fused_events.drain(..) {
-                                // RFC-HAL-021 Stage 4: Pass None for animation (examples don't need it)
+                                // SPEC-HAL-021 Stage 4: Pass None for animation (examples don't need it)
                                 event_router.route_input_event(&mut widget_tree, fused, Some(root), renderer.text_engine_mut(), None, &mut domain_state);
                             }
                         }
@@ -196,7 +196,7 @@ fn main() {
                                         }
                                     }
 
-                                    // RFC-HAL-021 Stage 4: Pass None for animation (examples don't need it)
+                                    // SPEC-HAL-021 Stage 4: Pass None for animation (examples don't need it)
                                     event_router.route_input_event(&mut widget_tree, fused, Some(root), renderer.text_engine_mut(), None, &mut domain_state);
                                 }
                                 window.request_redraw();
@@ -227,23 +227,23 @@ fn main() {
                         WinitWindowEvent::RedrawRequested => {
                             let constraints = Constraints::loose(Size::new(500.0, 400.0));
 
-                            // RFC-HAL-041/042: Canonical frame timing (begin_frame calls Instant::now internally)
+                            // SPEC-HAL-041/042: Canonical frame timing (begin_frame calls Instant::now internally)
                             let frame_time = ticker.begin_frame();
                             input_fusion.process_frame(&frame_time, &mut ticker, &mut fused_events);
                             for fused in fused_events.drain(..) {
-                                // RFC-HAL-021 Stage 4: Pass None for animation (examples don't need it)
+                                // SPEC-HAL-021 Stage 4: Pass None for animation (examples don't need it)
                                 event_router.route_input_event(&mut widget_tree, fused, Some(root), renderer.text_engine_mut(), None, &mut domain_state);
                             }
 
-                            // RFC-HAL-043 Phase 4: Skip render when throttled (idle + interval not met)
+                            // SPEC-HAL-043 Phase 4: Skip render when throttled (idle + interval not met)
                             if ticker.should_throttle(frame_time.now) {
                                 return;
                             }
 
-                            // RFC-HAL-042 Phase-2: Canonical layout + paint + render
+                            // SPEC-HAL-042 Phase-2: Canonical layout + paint + render
                             run_single_frame(&mut widget_tree, root, constraints, &theme, &icon_registry, &mut renderer, &mut draw_plan_builder, &compositor);
 
-                            // RFC-HAL-043: Mark that we actually rendered
+                            // SPEC-HAL-043: Mark that we actually rendered
                             ticker.mark_rendered(frame_time.now);
                         }
                         _ => {}
@@ -267,7 +267,7 @@ fn main() {
 fn build_demo_widget() -> WidgetTree {
     let mut tree = WidgetTree::new();
 
-    // Create a simple column with shortcut info (Flex::column per RFC-HAL-011 v2.0)
+    // Create a simple column with shortcut info (Flex::column per SPEC-HAL-011 v2.0)
     let col = Box::new(Flex::column().with_spacing(8.0));
     let root = tree.create_root(col, None, 0);
 

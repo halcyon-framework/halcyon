@@ -1,11 +1,11 @@
-# RFC-HAL-198: Column Selection Model
+# SPEC-HAL-198: Column Selection Model
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** TabularSubstrate Column Model / Interaction Semantics
 **Owner:** TabularSubstrate (state), ListView / TreeView / GridView (presentation)
 **Audience:** Engine, Widget, Interaction
 **Scope:** All tabular consumers (ListView, TreeView projection, Grid-like views)
-**Depends On:** RFC-HAL-195 (Authority), RFC-HAL-196 (Column Visibility), RFC-HAL-197 (Pinning)
+**Depends On:** SPEC-HAL-195 (Authority), SPEC-HAL-196 (Column Visibility), SPEC-HAL-197 (Pinning)
 **Non-Goals:** Row selection, cell selection, spreadsheet semantics, column groups
 
 ---
@@ -19,13 +19,13 @@ Define a first-class, substrate-level column selection model that is:
 - compatible with pinning, visibility, sorting, and resizing
 - interaction-driven but not interaction-owned
 
-This RFC defines what column selection is, where it lives, and what it must never do.
+This SPEC defines what column selection is, where it lives, and what it must never do.
 
 ---
 
 ## 1. Non-Goals
 
-This RFC does not define:
+This SPEC does not define:
 
 - how selection is visually rendered (colors, borders, highlights)
 - keyboard shortcut bindings
@@ -33,7 +33,7 @@ This RFC does not define:
 - column grouping or spanning
 - row or cell selection
 
-Those belong to separate RFCs.
+Those belong to separate SPECs.
 
 ---
 
@@ -207,7 +207,7 @@ Direct mutation of selection state from pointer events is forbidden.
 
 ## 12. Visual Semantics (Constraints Only)
 
-This RFC does not define visuals, but constrains them:
+This SPEC does not define visuals, but constrains them:
 
 ### INV-COLSEL-VISUAL-1 — Distinguishable
 
@@ -247,7 +247,7 @@ Restoring selection MUST occur after column identity restoration, before layout.
 
 ## 15. Failure Modes Prevented
 
-This RFC explicitly prevents:
+This SPEC explicitly prevents:
 
 - view-local selection drift
 - selection loss on hide/unhide
@@ -281,7 +281,7 @@ Minimum verification:
 
 ---
 
-## 18. Notes for Future RFCs
+## 18. Notes for Future SPECs
 
 Potential extensions:
 

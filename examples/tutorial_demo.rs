@@ -1,5 +1,5 @@
-// RFC-HAL-227: Tutorial Demo
-// RFC-HAL-018: Uses App + Screen pattern
+// SPEC-HAL-227: Tutorial Demo
+// SPEC-HAL-018: Uses App + Screen pattern
 //
 // Demonstrates:
 // - 3-step linear tutorial with explicit signal-driven advancement
@@ -25,7 +25,7 @@ fn main() {
         .with_max_level(tracing::Level::INFO)
         .init();
 
-    println!("=== Tutorial Demo (RFC-HAL-227) ===");
+    println!("=== Tutorial Demo (SPEC-HAL-227) ===");
     println!("S     — start tutorial");
     println!("N     — send 'next' signal");
     println!("A     — send 'ack' signal");
@@ -119,7 +119,7 @@ impl Screen for TutorialDemoScreen {
             .add_child(root, Box::new(FixedSpacer::vertical(24.0)), None, 0);
         cx.tree.add_child(
             root,
-            Box::new(Label::new("Tutorial Demo (RFC-HAL-227)")),
+            Box::new(Label::new("Tutorial Demo (SPEC-HAL-227)")),
             None,
             1,
         );

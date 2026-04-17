@@ -1,11 +1,11 @@
-# RFC-HAL-119
+# SPEC-HAL-119
 
 **Tree Visual Affordances & Structural Guides**
 
 **Status:** Design — Approved  
 **Scope:** Visual-only tree structure aids  
 **Applies to:** Tree, TreeItem (non-virtualized and virtualized)  
-**Depends on:** RFC-HAL-116  
+**Depends on:** SPEC-HAL-116  
 **Non-Goals:** Interaction semantics, hit-testing, layout ownership, virtualization logic
 
 ---
@@ -15,7 +15,7 @@
 Tree widgets benefit significantly from **visual structure cues** that communicate hierarchy,
 ancestry, and grouping.
 
-This RFC formalizes **purely visual affordances** such as:
+This SPEC formalizes **purely visual affordances** such as:
 
 - tracing lines
 - dotted or solid guides
@@ -24,7 +24,7 @@ This RFC formalizes **purely visual affordances** such as:
 
 without allowing them to interfere with **interaction, geometry, or state**.
 
-This RFC exists to **permit rich tree visuals without reopening behavioral ambiguity**.
+This SPEC exists to **permit rich tree visuals without reopening behavioral ambiguity**.
 
 ---
 
@@ -70,7 +70,7 @@ Structural guides:
 - MUST NOT shift content rects
 - MUST NOT modify item height or width
 
-All interactive geometry is defined exclusively by RFC-HAL-116.
+All interactive geometry is defined exclusively by SPEC-HAL-116.
 
 ---
 
@@ -119,7 +119,7 @@ Structural guides MAY reflect expansion state:
 - guides for collapsed descendants MAY be hidden
 - guides for visible ancestry MAY be continuous
 
-This MUST be derived solely from Tree expansion state defined in RFC-HAL-116.
+This MUST be derived solely from Tree expansion state defined in SPEC-HAL-116.
 
 ---
 
@@ -133,7 +133,7 @@ Structural guides:
 - MUST NOT rely on realized widget neighbors
 - MUST be derivable per-item without access to off-screen nodes
 
-This ensures compatibility with RFC-HAL-118.
+This ensures compatibility with SPEC-HAL-118.
 
 ---
 
@@ -204,7 +204,7 @@ Planned integration:
 - Drag-and-drop reparenting visuals
 - Inline tree diff indicators
 
-These require separate RFCs.
+These require separate SPECs.
 
 ---
 

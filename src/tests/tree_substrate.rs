@@ -2,7 +2,7 @@
 // TreeSubstrate Unit Tests (White-Box)
 // =============================================================================
 //
-// RFC-HAL-251 / RFC-HAL-254 substrate verification.
+// SPEC-HAL-251 / SPEC-HAL-254 substrate verification.
 //
 // Invariants verified:
 // - Projection order strictly depth-first pre-order

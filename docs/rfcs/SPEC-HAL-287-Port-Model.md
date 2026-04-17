@@ -1,4 +1,4 @@
-# RFC-HAL-287: **Port Model — Connection Points and Type System**
+# SPEC-HAL-287: **Port Model — Connection Points and Type System**
 
 ### *Typed Input/Output Ports on Nodes*
 
@@ -6,8 +6,8 @@
 **Status:** Draft (Binding upon adoption)
 **Depends on:**
 
-* RFC-HAL-002 (Constitution & Architectural Invariants)
-* RFC-HAL-286 (Node Widget)
+* SPEC-HAL-002 (Constitution & Architectural Invariants)
+* SPEC-HAL-286 (Node Widget)
 
 ---
 
@@ -134,7 +134,7 @@ impl PortInstance {
 When the pointer is near a port (within hit radius): port circle grows slightly (1.5× visual radius) and brightens.
 
 **INV-287-R3: Drag Hover (Compatibility Highlight)**
-During wire drag (RFC-289), ports highlight to show compatibility:
+During wire drag (SPEC-289), ports highlight to show compatibility:
 - Compatible ports: glow with port type color
 - Incompatible ports: dim to 30% opacity
 - Source port: pulsing ring

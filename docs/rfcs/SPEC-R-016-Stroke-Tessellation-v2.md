@@ -1,6 +1,6 @@
-# **RFC-R-016 — Stroke Tessellation v2 (Hybrid GPU Tessellation + Analytic SDF Fallback)**
+# **SPEC-R-016 — Stroke Tessellation v2 (Hybrid GPU Tessellation + Analytic SDF Fallback)**
 
-**RFC-R-016**
+**SPEC-R-016**
 **Stroke Tessellation v2**
 **Author:** Halcyon Architect
 **Status:** Deferred — After core visual polish (R-013-v2, R-012-v2, R-015-v2)
@@ -8,13 +8,13 @@
 
 **Depends On:**
 
-* RFC-R-001 Clip Stack Rework
-* RFC-R-002 GPU Clip Shaders & Rounded Masks
-* RFC-R-003 GPU Path Rendering Primer
-* RFC-R-006 Path Flattening v2
-* RFC-R-010 Texture Filters & Pixel Grid Control
-* RFC-R-011 Blend Modes & Composite Operators
-* RFC-R-015 GPU Border Effects v2
+* SPEC-R-001 Clip Stack Rework
+* SPEC-R-002 GPU Clip Shaders & Rounded Masks
+* SPEC-R-003 GPU Path Rendering Primer
+* SPEC-R-006 Path Flattening v2
+* SPEC-R-010 Texture Filters & Pixel Grid Control
+* SPEC-R-011 Blend Modes & Composite Operators
+* SPEC-R-015 GPU Border Effects v2
 
 ---
 
@@ -49,14 +49,14 @@ Current Halcyon stroke rendering is:
 * incapable of high zoom stability
 * incapable of arbitrary paths
 * not consistent with the fill SDF pipeline
-* not compatible with dash patterns from RFC-R-015
+* not compatible with dash patterns from SPEC-R-015
 
 Modern UI engines support both approaches:
 
 1. **SDF strokes** for standard UI primitives
 2. **GPU tessellated strokes** for paths, SVG-like content, icons, curves
 
-This RFC integrates both into one system.
+This SPEC integrates both into one system.
 
 ---
 
@@ -133,7 +133,7 @@ Path may be:
 
 # **4. Stroke Placement**
 
-Inherited from RFC-R-015:
+Inherited from SPEC-R-015:
 
 ```
 Inside
@@ -191,7 +191,7 @@ output = color * alpha
 
 # **6. Analytic SDF Stroke Pipeline**
 
-Direct descendant of RFC-R-015.
+Direct descendant of SPEC-R-015.
 
 Evaluates:
 
@@ -224,7 +224,7 @@ Developer override possible.
 
 **Analytic Mode**
 
-Dash is applied using arc-length param from RFC-R-003.
+Dash is applied using arc-length param from SPEC-R-003.
 
 **Tessellated Mode**
 

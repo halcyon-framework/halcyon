@@ -1,5 +1,5 @@
 // ============================================================================
-// RFC-HAL-020C: Binding Registry — Layered Binding Tables
+// SPEC-HAL-020C: Binding Registry — Layered Binding Tables
 // ============================================================================
 
 use crate::core::event::{KeyCode, Modifiers};

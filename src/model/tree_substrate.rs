@@ -1,6 +1,6 @@
 // =============================================================================
-// RFC-HAL-251: TreeSubstrate State Model & Projection Law
-// RFC-HAL-254: TreeSubstrate Internal State Structure & Storage Layout
+// SPEC-HAL-251: TreeSubstrate State Model & Projection Law
+// SPEC-HAL-254: TreeSubstrate Internal State Structure & Storage Layout
 // =============================================================================
 //
 // Hierarchical projection engine. Projects a tree-structured dataset into
@@ -16,7 +16,7 @@ use super::tree_types::{ProjectedNode, TreeAdapter, TreeExpansionOp, TreeNodeId}
 
 /// Hierarchical projection engine.
 ///
-/// RFC-HAL-254 §3: Canonical stored state. Stores expansion state and
+/// SPEC-HAL-254 §3: Canonical stored state. Stores expansion state and
 /// visible linear projection. Does NOT store topology, geometry, UI state,
 /// selection, or focus. Separation of concerns is absolute.
 pub struct TreeSubstrate<A: TreeAdapter> {
@@ -24,19 +24,19 @@ pub struct TreeSubstrate<A: TreeAdapter> {
 
     /// Expanded node set.
     /// Node ∈ expanded ⇒ children are visible in projection.
-    /// RFC-HAL-254 §5: If node not in set ⇒ collapsed.
+    /// SPEC-HAL-254 §5: If node not in set ⇒ collapsed.
     expanded: HashSet<TreeNodeId>,
 
     /// Linear visible projection (depth-first pre-order).
-    /// RFC-HAL-254 §6: Index in vector = row index for virtualization.
+    /// SPEC-HAL-254 §6: Index in vector = row index for virtualization.
     projection: Vec<ProjectedNode>,
 
     /// O(1) row lookup by node ID.
-    /// RFC-HAL-254 §7: projection[row_index[node]].node_id == node
+    /// SPEC-HAL-254 §7: projection[row_index[node]].node_id == node
     row_index: HashMap<TreeNodeId, usize>,
 
     /// Revision counter. Increments on every rebuild.
-    /// RFC-HAL-254 §8: Every structural mutation increments revision.
+    /// SPEC-HAL-254 §8: Every structural mutation increments revision.
     revision: u64,
 
     /// Last seen adapter revision for reconciliation.
@@ -83,7 +83,7 @@ impl<A: TreeAdapter> TreeSubstrate<A> {
 
     /// Apply an expansion operation.
     ///
-    /// RFC-HAL-254 §11: Mutate expanded, validate, rebuild.
+    /// SPEC-HAL-254 §11: Mutate expanded, validate, rebuild.
     /// No incremental projection diffing allowed.
     pub fn apply_expansion(&mut self, op: TreeExpansionOp) {
         match op {
@@ -94,7 +94,7 @@ impl<A: TreeAdapter> TreeSubstrate<A> {
                 }
             }
             TreeExpansionOp::Collapse(id) => {
-                // RFC-HAL-254 §12: Remove from expanded, do NOT remove descendants.
+                // SPEC-HAL-254 §12: Remove from expanded, do NOT remove descendants.
                 // Preserves subtree expansion state for re-expand.
                 self.expanded.remove(&id);
             }
@@ -113,7 +113,7 @@ impl<A: TreeAdapter> TreeSubstrate<A> {
 
     /// Reconcile with adapter revision changes.
     ///
-    /// RFC-HAL-254 §13: If adapter revision changed, remove stale
+    /// SPEC-HAL-254 §13: If adapter revision changed, remove stale
     /// expansion entries (non-existent or non-expandable nodes) and
     /// rebuild projection. Must never panic on stale entries.
     pub fn reconcile_adapter_revision(&mut self) {
@@ -163,10 +163,10 @@ impl<A: TreeAdapter> TreeSubstrate<A> {
 
     /// Full projection rebuild.
     ///
-    /// RFC-HAL-254 §9.2: Clear projection, clear row_index, traverse
+    /// SPEC-HAL-254 §9.2: Clear projection, clear row_index, traverse
     /// depth-first pre-order, rebuild row_index, increment revision.
     ///
-    /// Iterative to avoid stack overflow on deep trees (RFC-HAL-251 Case G).
+    /// Iterative to avoid stack overflow on deep trees (SPEC-HAL-251 Case G).
     fn rebuild(&mut self) {
         self.projection.clear();
         self.row_index.clear();
@@ -218,7 +218,7 @@ impl<A: TreeAdapter> TreeSubstrate<A> {
     }
 
     /// Iterative expand-all: expand node and all descendants.
-    /// RFC-HAL-253 §5: INV-EXP-003 — O(size_of_subtree).
+    /// SPEC-HAL-253 §5: INV-EXP-003 — O(size_of_subtree).
     fn expand_all(&mut self, root: TreeNodeId) {
         let mut stack = vec![root];
         while let Some(node) = stack.pop() {
@@ -232,7 +232,7 @@ impl<A: TreeAdapter> TreeSubstrate<A> {
     }
 
     /// Iterative collapse-all: collapse node and all descendants.
-    /// RFC-HAL-253 §5: INV-EXP-003 — O(size_of_subtree).
+    /// SPEC-HAL-253 §5: INV-EXP-003 — O(size_of_subtree).
     fn collapse_all(&mut self, root: TreeNodeId) {
         let mut stack = vec![root];
         while let Some(node) = stack.pop() {
@@ -253,7 +253,7 @@ impl<A: TreeAdapter> TreeSubstrate<A> {
             }
         }
 
-        // RFC-HAL-254 §7: projection[row_index[node]].node_id == node
+        // SPEC-HAL-254 §7: projection[row_index[node]].node_id == node
         for (&node, &idx) in &self.row_index {
             if idx >= self.projection.len() || self.projection[idx].node_id != node {
                 return false;

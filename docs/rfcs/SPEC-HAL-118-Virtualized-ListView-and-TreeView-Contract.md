@@ -1,15 +1,15 @@
-# RFC-HAL-118
+# SPEC-HAL-118
 
 **Virtualized ListView & TreeView Contract**
 
 **Status:** Deprecated
 **Scope:** Virtualization architecture for large item collections
 
-> **DEPRECATED:** This RFC assumes List as substrate with columnar behavior layered on top,
-> which is architecturally invalid. The entire RFC-HAL-117/118 series is deprecated.
-> A new RFC series with a correct root abstraction is required.
+> **DEPRECATED:** This SPEC assumes List as substrate with columnar behavior layered on top,
+> which is architecturally invalid. The entire SPEC-HAL-117/118 series is deprecated.
+> A new SPEC series with a correct root abstraction is required.
 **Applies to:** VirtualizedListView, VirtualizedTreeView, VirtualizedTable
-**Non-Goals:** Selection semantics (RFC-114), tree interaction (RFC-116), column headers (RFC-117), styling
+**Non-Goals:** Selection semantics (SPEC-114), tree interaction (SPEC-116), column headers (SPEC-117), styling
 
 ---
 
@@ -29,7 +29,7 @@ Virtualized views fail due to:
 * layout thrashing from eager instantiation
 * incorrect viewport calculations
 
-This RFC defines a **strict virtualization contract** that separates logical state from widget realization, enabling unbounded item counts with constant memory usage.
+This SPEC defines a **strict virtualization contract** that separates logical state from widget realization, enabling unbounded item counts with constant memory usage.
 
 ---
 
@@ -263,7 +263,7 @@ Virtualized TreeView operates on a **flattened projection**:
 
 * hierarchical model → expansion state → flat index list
 * virtualization operates on flat indices
-* tree semantics (RFC-116) apply to the model, not realization
+* tree semantics (SPEC-116) apply to the model, not realization
 
 ---
 
@@ -303,11 +303,11 @@ Virtualized views MUST expose:
 
 **VirtualizedListView/TreeView** MUST NOT own:
 
-* selection state (delegated per RFC-HAL-114)
-* tree expansion state (delegated per RFC-HAL-116)
-* column geometry (delegated per RFC-HAL-117)
+* selection state (delegated per SPEC-HAL-114)
+* tree expansion state (delegated per SPEC-HAL-116)
+* column geometry (delegated per SPEC-HAL-117)
 * item visual rendering (delegated to item painters)
-* scroll mechanics (delegated to scroll overlay per RFC-HAL-110)
+* scroll mechanics (delegated to scroll overlay per SPEC-HAL-110)
 
 **Realized item widgets** MUST NOT own:
 
@@ -317,10 +317,10 @@ Virtualized views MUST expose:
 
 **Delegated responsibilities:**
 
-* RFC-HAL-110: scroll overlay and viewport contract
-* RFC-HAL-114: selection model
-* RFC-HAL-116: tree semantics (for VirtualizedTreeView)
-* RFC-HAL-117: column synchronization (for VirtualizedTable)
+* SPEC-HAL-110: scroll overlay and viewport contract
+* SPEC-HAL-114: selection model
+* SPEC-HAL-116: tree semantics (for VirtualizedTreeView)
+* SPEC-HAL-117: column synchronization (for VirtualizedTable)
 
 ---
 
@@ -372,12 +372,12 @@ Any virtualized view implementation MUST include tests for:
 
 Planned widgets: `VirtualizedListView`, `VirtualizedTreeView`
 
-Related RFCs:
+Related SPECs:
 
-* RFC-HAL-114 (List Selection — selection model)
-* RFC-HAL-116 (Tree Interaction — tree semantics)
-* RFC-HAL-117 (Columnar Views — header synchronization)
-* RFC-HAL-110 (Scroll Overlay — scroll semantics)
+* SPEC-HAL-114 (List Selection — selection model)
+* SPEC-HAL-116 (Tree Interaction — tree semantics)
+* SPEC-HAL-117 (Columnar Views — header synchronization)
+* SPEC-HAL-110 (Scroll Overlay — scroll semantics)
 
 ---
 
@@ -409,8 +409,8 @@ The virtualization contract is implemented via the `List` widget (`src/widgets/l
 
 ## Validation Checklist
 
-- [x] Scope is non-overlapping with other RFCs
+- [x] Scope is non-overlapping with other SPECs
 - [x] Ownership boundaries are explicit
-- [x] All cross-RFC references are valid
+- [x] All cross-SPEC references are valid
 - [x] Forbidden behaviors are explicitly listed
 - [x] Behavior is mechanically testable

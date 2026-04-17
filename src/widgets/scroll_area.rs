@@ -1,5 +1,5 @@
-// RFC-HAL-011: ScrollArea (Scrolling Container)
-// RFC-HAL-131A: ScrollArea owns canonical ScrollState. No smoothing.
+// SPEC-HAL-011: ScrollArea (Scrolling Container)
+// SPEC-HAL-131A: ScrollArea owns canonical ScrollState. No smoothing.
 //
 // ============================================================================
 // VIRTUALIZATION RENDER & MOTION MODEL ENFORCEMENT
@@ -54,7 +54,7 @@ use crate::widgets::scrollbar::{ScrollbarH, ScrollbarState, ScrollbarV};
 /// INV-RESIZE-ARM-FORWARDING: Used to scope PointerDown bubbling to separator regions.
 const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
 
-/// RFC-HAL-268: Proximity scroll state
+/// SPEC-HAL-268: Proximity scroll state
 #[derive(Debug, Clone)]
 struct ProximityScrollState {
     /// Whether proximity scrolling is currently active
@@ -91,7 +91,7 @@ impl Default for ProximityScrollState {
 
 /// Scrolling container for large content.
 ///
-/// RFC-HAL-131A: ScrollArea owns canonical ScrollState. No smoothing; logical_offset is visual.
+/// SPEC-HAL-131A: ScrollArea owns canonical ScrollState. No smoothing; logical_offset is visual.
 ///
 /// # Invariant: ScrollArea Requires Tight Constraints Final Pass
 ///
@@ -103,15 +103,15 @@ impl Default for ProximityScrollState {
 /// **Embedders must structure layout so ScrollArea gets at least one tight pass per frame.**
 ///
 /// Example fix: Wrap ScrollArea in a Flex container with `FlexParams::flexible(1.0)`.
-/// See RFC-HAL-088 Section 15 for full documentation.
+/// See SPEC-HAL-088 Section 15 for full documentation.
 pub struct ScrollArea {
     id: WidgetInternalId,
-    /// RFC-HAL-154: Content NodeId with deferred wiring.
+    /// SPEC-HAL-154: Content NodeId with deferred wiring.
     /// Wired at construction via new(content) or post-mount via wire_content().
     content: Deferred<NodeId>,
-    /// RFC-HAL-154: Sealed after first layout.
+    /// SPEC-HAL-154: Sealed after first layout.
     sealed: bool,
-    /// RFC-HAL-131A: Canonical scroll state (sole owner)
+    /// SPEC-HAL-131A: Canonical scroll state (sole owner)
     state: ScrollState,
     pub show_scrollbars: bool,
     /// Enable vertical scrollbar (default: true)
@@ -120,19 +120,19 @@ pub struct ScrollArea {
     enable_scrollbar_h: bool,
     // Configured viewport size (if set, enforces fixed viewport)
     configured_viewport: Option<Size>,
-    /// RFC-HAL-086 Stage 8: Vertical scrollbar state
+    /// SPEC-HAL-086 Stage 8: Vertical scrollbar state
     scrollbar_v: ScrollbarV,
-    /// RFC-HAL-086 Stage 8: Horizontal scrollbar state
+    /// SPEC-HAL-086 Stage 8: Horizontal scrollbar state
     scrollbar_h: ScrollbarH,
-    /// RFC-HAL-133: Optional scroll group for linked scrolling
+    /// SPEC-HAL-133: Optional scroll group for linked scrolling
     scroll_group: Option<ScrollGroupId>,
-    /// RFC-HAL-133: Frame token for loop prevention in linked scrolling
+    /// SPEC-HAL-133: Frame token for loop prevention in linked scrolling
     link_frame_token: u64,
     /// Frame-driven smooth scrolling container.
     /// Input events update state.logical_offset (the target), frame loop smooths
     /// visual_offset toward it via update_visual(). scroll_offset() returns visual.
     smooth: ScrollContainer,
-    /// RFC-HAL-086 Stage N: Optional horizontal scroll link for external alignment.
+    /// SPEC-HAL-086 Stage N: Optional horizontal scroll link for external alignment.
     /// When set, ScrollArea writes its visual horizontal offset to this link.
     /// Header/footer widgets read it to apply the same X translation.
     horizontal_scroll_link: Option<HorizontalScrollLink>,
@@ -141,7 +141,7 @@ pub struct ScrollArea {
     #[cfg(debug_assertions)]
     warned_no_tight_constraints: bool,
     // =========================================================================
-    // RFC-HAL-110 Section 18: Scrollbar Visibility & Gutter Semantics
+    // SPEC-HAL-110 Section 18: Scrollbar Visibility & Gutter Semantics
     // INV-ROOT-INSET-SCROLLABLE: root_inset is scroll-domain padding.
     // =========================================================================
     //
@@ -153,7 +153,7 @@ pub struct ScrollArea {
     // content_offset: root_inset value (child positioning, NOT clip origin)
     // =========================================================================
     /// Full container size (for scrollbar hit testing).
-    /// RFC-HAL-110 INV-SCROLLBAR-CONTAINER-SPACE: Scrollbars use this, not viewport_extent.
+    /// SPEC-HAL-110 INV-SCROLLBAR-CONTAINER-SPACE: Scrollbars use this, not viewport_extent.
     container_size: Size,
     /// Content offset from container origin (root_inset).
     /// INV-ROOT-INSET-SCROLLABLE: Used to position child at (root_inset, root_inset).
@@ -174,7 +174,7 @@ pub struct ScrollArea {
     /// When set and true, delta_x is zeroed in scroll events.
     /// INV-RESIZE-HSCROLL-2: While dragging, scroll_x is frozen.
     horizontal_freeze: Option<Rc<Cell<bool>>>,
-    /// RFC-HAL-268: Proximity scroll state
+    /// SPEC-HAL-268: Proximity scroll state
     proximity: ProximityScrollState,
     /// Scrollbar auto-hide: countdown timer (seconds). Resets on activity.
     scrollbar_hide_timer: f32,
@@ -187,7 +187,7 @@ pub struct ScrollArea {
 impl ScrollArea {
     /// Create a ScrollArea with content wired at construction time.
     ///
-    /// RFC-HAL-154: Content is wired immediately. Sealing happens at first layout.
+    /// SPEC-HAL-154: Content is wired immediately. Sealing happens at first layout.
     pub fn new(content: NodeId) -> Self {
         let mut s = Self::new_unwired();
         s.content.set(content);
@@ -196,7 +196,7 @@ impl ScrollArea {
 
     /// Create a ScrollArea without content wired.
     ///
-    /// RFC-HAL-154: Content must be wired via `wire_content()` before first layout.
+    /// SPEC-HAL-154: Content must be wired via `wire_content()` before first layout.
     /// Layout will panic if content is not wired.
     pub fn new_unwired() -> Self {
         Self {
@@ -227,15 +227,15 @@ impl ScrollArea {
         }
     }
 
-    /// Wire the content NodeId (RFC-HAL-154: deferred wiring phase only).
+    /// Wire the content NodeId (SPEC-HAL-154: deferred wiring phase only).
     ///
     /// # Panics
-    /// Panics if called after seal (RFC-HAL-154: wiring phase violation).
-    /// Panics if called twice (RFC-HAL-154: single-assignment violation).
+    /// Panics if called after seal (SPEC-HAL-154: wiring phase violation).
+    /// Panics if called twice (SPEC-HAL-154: single-assignment violation).
     pub fn wire_content(&mut self, content: NodeId) {
         assert!(
             !self.is_sealed(),
-            "ScrollArea::wire_content called after seal (RFC-HAL-154: wiring phase violation)"
+            "ScrollArea::wire_content called after seal (SPEC-HAL-154: wiring phase violation)"
         );
         self.content.set(content);
     }
@@ -260,13 +260,13 @@ impl ScrollArea {
         self
     }
 
-    /// RFC-HAL-086 Stage 8: Enable vertical scrollbar
+    /// SPEC-HAL-086 Stage 8: Enable vertical scrollbar
     pub fn enable_vertical_scrollbar(mut self, enable: bool) -> Self {
         self.enable_scrollbar_v = enable;
         self
     }
 
-    /// RFC-HAL-086 Stage 8: Enable horizontal scrollbar
+    /// SPEC-HAL-086 Stage 8: Enable horizontal scrollbar
     pub fn enable_horizontal_scrollbar(mut self, enable: bool) -> Self {
         self.enable_scrollbar_h = enable;
         self
@@ -274,7 +274,7 @@ impl ScrollArea {
 
     /// Set a horizontal scroll link for external alignment.
     ///
-    /// RFC-HAL-086 Stage N: When set, ScrollArea writes its visual horizontal
+    /// SPEC-HAL-086 Stage N: When set, ScrollArea writes its visual horizontal
     /// offset to this link during layout and event processing. Header/footer
     /// widgets can read the link to apply the same X translation.
     ///
@@ -286,7 +286,7 @@ impl ScrollArea {
 
     /// Set horizontal scroll link (mutable setter).
     ///
-    /// RFC-HAL-086 Stage N: For post-construction wiring.
+    /// SPEC-HAL-086 Stage N: For post-construction wiring.
     pub fn set_horizontal_scroll_link(&mut self, link: HorizontalScrollLink) {
         self.horizontal_scroll_link = Some(link);
     }
@@ -335,12 +335,12 @@ impl ScrollArea {
     }
 
     // =========================================================================
-    // RFC-HAL-133: Linked Scrolling API
+    // SPEC-HAL-133: Linked Scrolling API
     // =========================================================================
 
     /// Set the scroll group for linked scrolling.
     ///
-    /// RFC-HAL-133: Multiple ScrollArea instances with the same ScrollGroupId
+    /// SPEC-HAL-133: Multiple ScrollArea instances with the same ScrollGroupId
     /// will have their scroll offsets synchronized.
     ///
     /// INV-LINK-MODE-OFFSET-1: Each member's offset is clamped to its own bounds.
@@ -352,21 +352,21 @@ impl ScrollArea {
 
     /// Set the scroll group (mutable setter).
     ///
-    /// RFC-HAL-133: For dynamic group assignment.
+    /// SPEC-HAL-133: For dynamic group assignment.
     pub fn set_scroll_group(&mut self, group: Option<ScrollGroupId>) {
         self.scroll_group = group;
     }
 
     /// Get the scroll group.
     ///
-    /// RFC-HAL-133: Returns None if not part of any group.
+    /// SPEC-HAL-133: Returns None if not part of any group.
     pub fn scroll_group(&self) -> Option<ScrollGroupId> {
         self.scroll_group
     }
 
     /// Receive linked scroll offset from group coordinator.
     ///
-    /// RFC-HAL-133: Called by scroll link coordinator during propagation.
+    /// SPEC-HAL-133: Called by scroll link coordinator during propagation.
     /// Does NOT trigger re-propagation (loop prevention via frame token).
     ///
     /// INV-LINK-LOOP-1: Uses frame token to prevent cycles.
@@ -391,7 +391,7 @@ impl ScrollArea {
 
     /// Mark this ScrollArea as the leader for the current frame.
     ///
-    /// RFC-HAL-133: Called when this ScrollArea initiates a scroll.
+    /// SPEC-HAL-133: Called when this ScrollArea initiates a scroll.
     /// The frame token prevents this ScrollArea from receiving its own
     /// propagated offset in the same frame.
     pub fn mark_as_link_leader(&mut self, frame_token: u64) {
@@ -400,14 +400,14 @@ impl ScrollArea {
 
     /// Get the current link frame token.
     ///
-    /// RFC-HAL-133: Used by coordinator to identify leaders.
+    /// SPEC-HAL-133: Used by coordinator to identify leaders.
     pub fn link_frame_token(&self) -> u64 {
         self.link_frame_token
     }
 
     /// Set the content size (total scrollable area).
     ///
-    /// RFC-HAL-114 Stage 9: For virtualized lists, content_size must be set
+    /// SPEC-HAL-114 Stage 9: For virtualized lists, content_size must be set
     /// to the full logical size (item_count * item_height), not just visible items.
     pub fn with_content_size(mut self, width: f32, height: f32) -> Self {
         self.state.set_content_extent(Size::new(width, height));
@@ -416,9 +416,9 @@ impl ScrollArea {
 
     /// Set viewport size (test-only).
     ///
-    /// RFC-HAL-131A: Required for tests that configure ScrollArea after construction.
+    /// SPEC-HAL-131A: Required for tests that configure ScrollArea after construction.
     ///
-    /// RFC-HAL-158B INV-DIRTY-SCROLL-1: This is a test-only API.
+    /// SPEC-HAL-158B INV-DIRTY-SCROLL-1: This is a test-only API.
     /// Production code MUST NOT call this method.
     /// This method does NOT propagate dirty to the widget tree.
     #[cfg(any(test, feature = "test-harness"))]
@@ -428,9 +428,9 @@ impl ScrollArea {
 
     /// Set content size (test-only).
     ///
-    /// RFC-HAL-131A: Required for tests that configure ScrollArea after construction.
+    /// SPEC-HAL-131A: Required for tests that configure ScrollArea after construction.
     ///
-    /// RFC-HAL-158B INV-DIRTY-SCROLL-1: This is a test-only API.
+    /// SPEC-HAL-158B INV-DIRTY-SCROLL-1: This is a test-only API.
     /// Production code MUST NOT call this method.
     /// This method does NOT propagate dirty to the widget tree.
     #[cfg(any(test, feature = "test-harness"))]
@@ -487,12 +487,12 @@ impl ScrollArea {
     }
 
     // =========================================================================
-    // RFC-HAL-114 Stage 8: Programmatic Scroll API
+    // SPEC-HAL-114 Stage 8: Programmatic Scroll API
     // =========================================================================
 
     /// Scroll to a specific vertical offset.
     ///
-    /// RFC-HAL-114 Stage 8: Programmatic scroll for auto-reveal.
+    /// SPEC-HAL-114 Stage 8: Programmatic scroll for auto-reveal.
     /// - Clamped to [0, max_scroll_y]
     /// - Idempotent (setting same value is no-op)
     ///
@@ -529,7 +529,7 @@ impl ScrollArea {
 
     /// Get the current target scroll Y offset.
     ///
-    /// RFC-HAL-114 Stage 8: For integration tests.
+    /// SPEC-HAL-114 Stage 8: For integration tests.
     pub fn target_scroll_y(&self) -> f32 {
         self.state.logical_offset.y
     }
@@ -629,7 +629,7 @@ impl ScrollArea {
     }
 
     // =========================================================================
-    // RFC-HAL-131A Stage 9: Anchor Creation Contract (Write Path Lock-In)
+    // SPEC-HAL-131A Stage 9: Anchor Creation Contract (Write Path Lock-In)
     // =========================================================================
     //
     // Centralized anchor creation API. Anchors are created only via intent-named
@@ -642,7 +642,7 @@ impl ScrollArea {
 
     /// Create an anchor at the specified viewport Y position.
     ///
-    /// RFC-HAL-131A Stage 9: Canonical anchor creation API.
+    /// SPEC-HAL-131A Stage 9: Canonical anchor creation API.
     ///
     /// - `target_id`: Stable identifier for the anchor target (e.g., item index)
     /// - `viewport_y`: Y position within viewport where target should appear
@@ -663,7 +663,7 @@ impl ScrollArea {
 
     /// Set anchor to a specific row for visual stability.
     ///
-    /// RFC-HAL-131A Stage 9: Deprecated. Use `set_anchor_at_viewport_y` instead.
+    /// SPEC-HAL-131A Stage 9: Deprecated. Use `set_anchor_at_viewport_y` instead.
     #[doc(hidden)]
     pub fn set_anchor_row(&mut self, row_id: u64, viewport_offset_y: f32) {
         self.set_anchor_at_viewport_y(row_id, viewport_offset_y);
@@ -671,7 +671,7 @@ impl ScrollArea {
 
     /// Set anchor from linked scroll propagation.
     ///
-    /// RFC-HAL-133 Phase 2: Called by the scroll link coordinator when propagating
+    /// SPEC-HAL-133 Phase 2: Called by the scroll link coordinator when propagating
     /// anchors to linked ScrollArea instances.
     ///
     /// INV-LINK-ANCHOR-2: If this ScrollArea's content doesn't contain
@@ -686,7 +686,7 @@ impl ScrollArea {
     ///
     /// # Axis Filtering
     ///
-    /// RFC-HAL-133 Phase 2: Anchor components are filtered by axis:
+    /// SPEC-HAL-133 Phase 2: Anchor components are filtered by axis:
     /// - Vertical intent: only vertical components used
     /// - Horizontal intent: only horizontal components used
     /// - Both: requires dual-axis support
@@ -695,7 +695,7 @@ impl ScrollArea {
         if self.scroll_group.is_none() {
             debug_assert!(
                 false,
-                "RFC-HAL-133 Phase 2: set_linked_anchor called on ScrollArea without scroll_group"
+                "SPEC-HAL-133 Phase 2: set_linked_anchor called on ScrollArea without scroll_group"
             );
             return;
         }
@@ -715,13 +715,13 @@ impl ScrollArea {
         if !axis_compatible {
             debug_assert!(
                 false,
-                "RFC-HAL-133 Phase 2: set_linked_anchor axis mismatch: intent={:?}, supported={:?}",
+                "SPEC-HAL-133 Phase 2: set_linked_anchor axis mismatch: intent={:?}, supported={:?}",
                 intent_axis, supported_axis
             );
             return;
         }
 
-        // RFC-HAL-133 Phase 2: Filter anchor components by axis
+        // SPEC-HAL-133 Phase 2: Filter anchor components by axis
         let filtered_anchor = match intent_axis {
             ScrollAxis::Vertical => ScrollAnchor::new(
                 anchor.target_id,
@@ -736,7 +736,7 @@ impl ScrollArea {
             ScrollAxis::Both => anchor,
         };
 
-        // RFC-HAL-133 Phase 2 INV: Linked anchors are indistinguishable from user anchors.
+        // SPEC-HAL-133 Phase 2 INV: Linked anchors are indistinguishable from user anchors.
         // We use the same set_anchor() path - resolver does not know origin.
         self.state.set_anchor(filtered_anchor);
         self.state.mark_anchor_dirty();
@@ -744,7 +744,7 @@ impl ScrollArea {
 
     /// Get the scroll axis this ScrollArea supports.
     ///
-    /// RFC-HAL-133 Phase 2: Used for axis compatibility checking.
+    /// SPEC-HAL-133 Phase 2: Used for axis compatibility checking.
     ///
     /// Returns:
     /// - Vertical: only vertical scrolling enabled
@@ -761,7 +761,7 @@ impl ScrollArea {
 
     /// Clear anchor, keeping current logical_offset.
     ///
-    /// RFC-HAL-131A: Switches to absolute mode.
+    /// SPEC-HAL-131A: Switches to absolute mode.
     pub fn clear_anchor(&mut self) {
         self.state.clear_anchor();
     }
@@ -773,7 +773,7 @@ impl ScrollArea {
 
     /// Jump to anchor position (explicit, single-shot).
     ///
-    /// RFC-HAL-131A Stage 6: Pure forwarder to ScrollState::jump_to_anchor.
+    /// SPEC-HAL-131A Stage 6: Pure forwarder to ScrollState::jump_to_anchor.
     ///
     /// Returns true if jump occurred, false if no anchor or resolution failed.
     /// See ScrollState::jump_to_anchor for invariants.
@@ -783,12 +783,12 @@ impl ScrollArea {
 
     /// Resolve anchor, jump, and optionally clear anchor.
     ///
-    /// RFC-HAL-131A Stage 7: Pure forwarder to ScrollState::resolve_and_jump_anchor.
+    /// SPEC-HAL-131A Stage 7: Pure forwarder to ScrollState::resolve_and_jump_anchor.
     ///
     /// Returns true if jump occurred, false if no anchor or resolution failed.
     /// See ScrollState::resolve_and_jump_anchor for invariants.
     ///
-    /// RFC-HAL-131A Stage 8: Advanced/internal API. Prefer `jump_to_anchor_and_keep`
+    /// SPEC-HAL-131A Stage 8: Advanced/internal API. Prefer `jump_to_anchor_and_keep`
     /// or `jump_to_anchor_and_clear` for explicit ownership intent.
     #[doc(hidden)]
     pub fn resolve_and_jump_anchor(
@@ -800,7 +800,7 @@ impl ScrollArea {
     }
 
     // =========================================================================
-    // RFC-HAL-131A Stage 8: Anchor Ownership & Call-Site Enforcement
+    // SPEC-HAL-131A Stage 8: Anchor Ownership & Call-Site Enforcement
     // =========================================================================
     //
     // Intent-named wrappers that make anchor lifecycle ownership explicit.
@@ -810,17 +810,17 @@ impl ScrollArea {
     //   - Use `jump_to_anchor_and_keep` to preserve anchor after jump.
     //   - Use `jump_to_anchor_and_clear` to clear anchor after jump.
     //
-    // RFC-HAL-131A Stage 10: These are now internal APIs. Use
+    // SPEC-HAL-131A Stage 10: These are now internal APIs. Use
     // `resolve_anchor_if_needed` for scheduled anchor resolution.
     // =========================================================================
 
     /// Jump to anchor position and preserve the anchor.
     ///
-    /// RFC-HAL-131A Stage 8: Intent-named wrapper for anchor resolution with
+    /// SPEC-HAL-131A Stage 8: Intent-named wrapper for anchor resolution with
     /// explicit ownership. Anchor remains set after jump for subsequent
     /// resolution cycles.
     ///
-    /// RFC-HAL-131A Stage 10: Internal API. Use `resolve_anchor_if_needed`
+    /// SPEC-HAL-131A Stage 10: Internal API. Use `resolve_anchor_if_needed`
     /// for scheduled anchor resolution in the frame pipeline.
     ///
     /// Returns true if jump occurred, false if no anchor or resolution failed.
@@ -832,10 +832,10 @@ impl ScrollArea {
 
     /// Jump to anchor position and clear the anchor.
     ///
-    /// RFC-HAL-131A Stage 8: Intent-named wrapper for anchor resolution with
+    /// SPEC-HAL-131A Stage 8: Intent-named wrapper for anchor resolution with
     /// explicit ownership. Anchor is cleared after jump (single-shot usage).
     ///
-    /// RFC-HAL-131A Stage 10: Internal API. Use `resolve_anchor_if_needed`
+    /// SPEC-HAL-131A Stage 10: Internal API. Use `resolve_anchor_if_needed`
     /// for scheduled anchor resolution in the frame pipeline.
     ///
     /// Returns true if jump occurred, false if no anchor or resolution failed.
@@ -846,8 +846,8 @@ impl ScrollArea {
     }
 
     // =========================================================================
-    // RFC-HAL-131A Stage 10: Anchor Resolution Scheduling (Read-Path Lock-In)
-    // RFC-HAL-131A Stage 11: Anchor Dirtying & Re-arm Semantics
+    // SPEC-HAL-131A Stage 10: Anchor Resolution Scheduling (Read-Path Lock-In)
+    // SPEC-HAL-131A Stage 11: Anchor Dirtying & Re-arm Semantics
     // =========================================================================
     //
     // Single resolution hook for the frame pipeline. Anchors may only be
@@ -865,7 +865,7 @@ impl ScrollArea {
 
     /// Resolve anchor if one is pending and dirty.
     ///
-    /// RFC-HAL-131A Stage 10/11: Single resolution hook for the frame pipeline.
+    /// SPEC-HAL-131A Stage 10/11: Single resolution hook for the frame pipeline.
     ///
     /// If an anchor is set AND dirty, resolves it and adjusts scroll offset.
     /// After resolution, anchor remains set but is marked clean.
@@ -891,7 +891,7 @@ impl ScrollArea {
 
     /// Mark anchor as dirty, triggering resolution on next cycle.
     ///
-    /// RFC-HAL-131A Stage 11: Public invalidation hook.
+    /// SPEC-HAL-131A Stage 11: Public invalidation hook.
     /// No-op if no anchor is set.
     ///
     /// Use case: Content mutations (insert, delete, resize) that require
@@ -902,13 +902,13 @@ impl ScrollArea {
 
     /// Check if anchor needs resolution.
     ///
-    /// RFC-HAL-131A Stage 11: Returns true if anchor exists AND is dirty.
+    /// SPEC-HAL-131A Stage 11: Returns true if anchor exists AND is dirty.
     pub fn is_anchor_dirty(&self) -> bool {
         self.state.is_anchor_dirty()
     }
 
     // =========================================================================
-    // RFC-HAL-131A Stage 12: Anchor Invalidation Sources (Structural Wiring)
+    // SPEC-HAL-131A Stage 12: Anchor Invalidation Sources (Structural Wiring)
     // =========================================================================
     //
     // Explicit invalidation hooks for content mutations. These define the
@@ -925,7 +925,7 @@ impl ScrollArea {
 
     /// Notify that items were inserted into the content.
     ///
-    /// RFC-HAL-131A Stage 12: Explicit invalidation hook for item insertion.
+    /// SPEC-HAL-131A Stage 12: Explicit invalidation hook for item insertion.
     /// Marks anchor dirty so it will be re-resolved on next cycle.
     ///
     /// No-op if no anchor is set.
@@ -939,7 +939,7 @@ impl ScrollArea {
 
     /// Notify that items were removed from the content.
     ///
-    /// RFC-HAL-131A Stage 12: Explicit invalidation hook for item removal.
+    /// SPEC-HAL-131A Stage 12: Explicit invalidation hook for item removal.
     /// Marks anchor dirty so it will be re-resolved on next cycle.
     ///
     /// No-op if no anchor is set.
@@ -953,7 +953,7 @@ impl ScrollArea {
 
     /// Notify that items were resized in the content.
     ///
-    /// RFC-HAL-131A Stage 12: Explicit invalidation hook for item resize.
+    /// SPEC-HAL-131A Stage 12: Explicit invalidation hook for item resize.
     /// Marks anchor dirty so it will be re-resolved on next cycle.
     ///
     /// No-op if no anchor is set.
@@ -966,7 +966,7 @@ impl ScrollArea {
     }
 
     // =========================================================================
-    // RFC-HAL-131A Stage 13: Anchor Resolution Placement (Frame Pipeline Wiring)
+    // SPEC-HAL-131A Stage 13: Anchor Resolution Placement (Frame Pipeline Wiring)
     // =========================================================================
     //
     // Defines WHERE anchor resolution lives in the frame lifecycle.
@@ -989,7 +989,7 @@ impl ScrollArea {
 
     /// Pipeline hook: Resolve anchor at post-layout, pre-paint phase.
     ///
-    /// RFC-HAL-131A Stage 13: This is the declared pipeline placement.
+    /// SPEC-HAL-131A Stage 13: This is the declared pipeline placement.
     ///
     /// INV-ANCHOR-PIPELINE-1: This hook is the ONLY allowed call site for
     /// anchor resolution in the frame pipeline. The frame loop must call
@@ -1027,7 +1027,7 @@ impl ScrollArea {
 
     /// Get the current logical scroll offset.
     ///
-    /// RFC-HAL-131A: This is the resolved scroll position.
+    /// SPEC-HAL-131A: This is the resolved scroll position.
     pub fn logical_offset(&self) -> Point {
         self.state.logical_offset
     }
@@ -1050,7 +1050,7 @@ impl DeferredWiring for ScrollArea {
     fn seal(&mut self) {
         assert!(
             self.is_fully_wired(),
-            "ScrollArea::seal called before fully wired (RFC-HAL-154: wiring incomplete)"
+            "ScrollArea::seal called before fully wired (SPEC-HAL-154: wiring incomplete)"
         );
         self.content.seal();
         self.sealed = true;
@@ -1061,9 +1061,9 @@ impl DeferredWiring for ScrollArea {
     }
 }
 
-// RFC-HAL-268: Proximity scroll helpers
+// SPEC-HAL-268: Proximity scroll helpers
 impl ScrollArea {
-    /// RFC-HAL-268: Check proximity scroll activation conditions
+    /// SPEC-HAL-268: Check proximity scroll activation conditions
     fn check_proximity_activation(
         &self,
         modifiers: &crate::core::event::Modifiers,
@@ -1079,7 +1079,7 @@ impl ScrollArea {
         ProximityScrollSource::None
     }
 
-    /// RFC-HAL-268: Apply positional scroll offset from cursor displacement.
+    /// SPEC-HAL-268: Apply positional scroll offset from cursor displacement.
     /// Same ratio as scrollbar thumb drag: content/viewport.
     fn apply_proximity_offset(&mut self) {
         let dx = self.proximity.cursor_pos.0 - self.proximity.anchor.0;
@@ -1118,7 +1118,7 @@ impl ScrollArea {
         self.smooth.set_target_offset((clamped_x, clamped_y));
     }
 
-    /// RFC-HAL-268: Deactivate proximity scroll and clean up
+    /// SPEC-HAL-268: Deactivate proximity scroll and clean up
     fn deactivate_proximity_scroll(&mut self) {
         self.proximity.active = false;
         self.proximity.source = ProximityScrollSource::None;
@@ -1151,10 +1151,10 @@ impl Widget for ScrollArea {
         self.scrollbar_h.config.min_thumb_size = cx.theme.scrollbar_geom.min_thumb_size;
         self.scrollbar_h.config.hit_expansion = cx.theme.scrollbar_geom.hit_expansion;
 
-        // RFC-HAL-154: content is guaranteed wired+sealed at this point.
+        // SPEC-HAL-154: content is guaranteed wired+sealed at this point.
         let content = self.content.get();
 
-        // RFC-HAL-011 Section 3.9:
+        // SPEC-HAL-011 Section 3.9:
         // 1. Determine viewport (configured or from constraints)
         // 2. Layout content with constrained width, infinite height
         // 3. Compute max_scroll = content_size - viewport_size
@@ -1191,7 +1191,7 @@ impl Widget for ScrollArea {
         // Content receives viewport height as max_height, enabling constraint-driven
         // virtualization. List derives visible slot count from this constraint.
         //
-        // RFC-HAL-086 Stage 8 (REVISED): Width ALWAYS constrained to viewport.
+        // SPEC-HAL-086 Stage 8 (REVISED): Width ALWAYS constrained to viewport.
         // - Child uses LayoutResult.content_size.width to report overflow (W_content).
         // - ScrollArea compares content_size.width > viewport.width for scrollbar visibility.
         // - Width NEVER passes INFINITY: child must report content_size, not echo constraints.
@@ -1206,20 +1206,20 @@ impl Widget for ScrollArea {
         };
         let content_constraints = Constraints::new(0.0, content_viewport_size.width, 0.0, max_h);
 
-        // RFC-HAL-131A Stage 14: Anchor resolution moved to post-layout phase.
+        // SPEC-HAL-131A Stage 14: Anchor resolution moved to post-layout phase.
         // See post_layout_resolve_scroll_anchors() in app.rs.
         // In-layout resolution removed to avoid double-resolution.
 
-        // RFC-HAL-131A: Get content size from child layout result
-        // RFC-HAL-134: Use engine helper to ensure pre_layout() is called.
+        // SPEC-HAL-131A: Get content size from child layout result
+        // SPEC-HAL-134: Use engine helper to ensure pre_layout() is called.
         // INV-PHASE-TRANSITION-1: No widget calls another widget's pre_layout() directly.
         let result = cx.layout_child_full(content, content_constraints);
 
-        // RFC-HAL-131A: Use content_size for scroll extent (supports virtualization)
+        // SPEC-HAL-131A: Use content_size for scroll extent (supports virtualization)
         // content_size = full logical size; size = rendered/visible size
         let content_size = result.content_size;
 
-        // RFC-HAL-024: Update content rect position (layout_child_full sets size)
+        // SPEC-HAL-024: Update content rect position (layout_child_full sets size)
         // Scroll offsets applied by traversal, not layout
         //
         // INV-SA-GEOM-1 (ScrollArea content coverage):
@@ -1259,7 +1259,7 @@ impl Widget for ScrollArea {
             // =======================================================================
             self.state.set_viewport_extent(container_size);
 
-            // RFC-HAL-086 Stage 8 (REVISED): Since we always pass finite viewport width,
+            // SPEC-HAL-086 Stage 8 (REVISED): Since we always pass finite viewport width,
             // child should always return finite content_size. Set content_extent directly.
             debug_assert!(
                 content_size.width.is_finite() && content_size.height.is_finite(),
@@ -1288,7 +1288,7 @@ impl Widget for ScrollArea {
             let offset = self.state.logical_offset;
             self.smooth.set_target_offset((offset.x, offset.y));
 
-            // RFC-HAL-086 Stage 10: Cancel active drags when content size ACTUALLY changes.
+            // SPEC-HAL-086 Stage 10: Cancel active drags when content size ACTUALLY changes.
             // During drag, we capture track geometry at mouse-down. If content changes
             // (items added/removed), the captured geometry becomes stale.
             //
@@ -1302,7 +1302,7 @@ impl Widget for ScrollArea {
             // We must compare it to content_size (also includes 2*root_inset),
             // NOT content_size (which excludes root_inset). Comparing like-with-like
             // prevents the delta from root_inset from triggering spurious drag cancellation.
-            // RFC-HAL-086 Stage 10: Cancel active drags ONLY when content SHRINKS.
+            // SPEC-HAL-086 Stage 10: Cancel active drags ONLY when content SHRINKS.
             // Content growth (Console adding lines, list appending rows) is safe —
             // the captured drag geometry drifts slightly but the drag remains usable.
             // Content shrinkage is dangerous — captured max_scroll may exceed new
@@ -1453,7 +1453,7 @@ impl Widget for ScrollArea {
             }
         }
 
-        // RFC-HAL-131A: Return LayoutResult with scroll info for position computation.
+        // SPEC-HAL-131A: Return LayoutResult with scroll info for position computation.
         // No smoothing - logical_offset is the visual offset.
         let offset = self.state.logical_offset;
         LayoutResult::scroll(
@@ -1464,10 +1464,10 @@ impl Widget for ScrollArea {
     }
 
     fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
-        // RFC-HAL-086 Stage 6: Visual offset is updated by WidgetTree::update_scroll_animations()
+        // SPEC-HAL-086 Stage 6: Visual offset is updated by WidgetTree::update_scroll_animations()
         // in the frame loop, not here. ScrollArea.paint() only reads visual_offset() for rendering.
         //
-        // RFC-HAL-011 Section 3.9: ScrollArea paints nothing in main paint pass
+        // SPEC-HAL-011 Section 3.9: ScrollArea paints nothing in main paint pass
         // SPEC Section 5: ScrollArea must NOT perform its own clipping
         // Clipping is applied by paint_node() via clip_bounds()
         // Children are painted by traversal in app::paint_node()
@@ -1482,8 +1482,8 @@ impl Widget for ScrollArea {
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
-        // RFC-HAL-011 Section 3.9: Handle scroll events
-        // RFC-HAL-086 Stage 8: Handle scrollbar interaction
+        // SPEC-HAL-011 Section 3.9: Handle scroll events
+        // SPEC-HAL-086 Stage 8: Handle scrollbar interaction
 
         match event {
             Event::Pointer(pe) => {
@@ -1514,7 +1514,7 @@ impl Widget for ScrollArea {
                             return self.handle_scrollbar_drag(pe);
                         }
                         PointerEventKind::Up => {
-                            // RFC-HAL-131A: End drag mode
+                            // SPEC-HAL-131A: End drag mode
                             #[cfg(debug_assertions)]
                             tracing::debug!("[SCROLLAREA] Drag continuation: handling Up");
                             if self.scrollbar_v.dragging {
@@ -1532,7 +1532,7 @@ impl Widget for ScrollArea {
                     }
                 }
 
-                // RFC-HAL-268: Proximity scroll — runs in all phases (Target + Bubble)
+                // SPEC-HAL-268: Proximity scroll — runs in all phases (Target + Bubble)
                 if let PointerEventKind::Move = pe.kind {
                     // Active proximity scroll: update position and check deactivation
                     if self.proximity.active {
@@ -1577,7 +1577,7 @@ impl Widget for ScrollArea {
                     }
                 }
 
-                // RFC-HAL-268: Middle mouse proximity scroll — runs in all phases
+                // SPEC-HAL-268: Middle mouse proximity scroll — runs in all phases
                 if let PointerEventKind::Down = pe.kind {
                     if pe.button == Some(crate::core::event::PointerButton::Auxiliary)
                         && !cx.has_pointer_capture()
@@ -1607,7 +1607,7 @@ impl Widget for ScrollArea {
                     }
                 }
 
-                // RFC-HAL-086 Stage 8: Handle scrollbar clicks in Target phase
+                // SPEC-HAL-086 Stage 8: Handle scrollbar clicks in Target phase
                 // (SceneNode::ScrollbarV/H makes ScrollArea the hit target when clicking scrollbars)
                 if phase == EventPhase::Target {
                     if let PointerEventKind::Down = pe.kind {
@@ -1692,7 +1692,7 @@ impl Widget for ScrollArea {
 
                 match pe.kind {
                     PointerEventKind::Scroll { delta_x, delta_y } => {
-                        // RFC-HAL-038 / INV-INTERACTION-STATE-5: Scroll requires capture.
+                        // SPEC-HAL-038 / INV-INTERACTION-STATE-5: Scroll requires capture.
                         // A widget MUST NOT consume scroll input unless it is in capture state.
                         // If not captured, return false (do not handle).
                         // If captured (e.g., during scrollbar drag), consume and scroll.
@@ -1714,7 +1714,7 @@ impl Widget for ScrollArea {
                         let frozen = self.horizontal_freeze.as_ref().map_or(false, |f| f.get());
                         let effective_delta_x = if frozen { 0.0 } else { delta_x };
 
-                        // RFC-HAL-131A: Use scroll_by for incremental scroll
+                        // SPEC-HAL-131A: Use scroll_by for incremental scroll
                         self.state
                             .scroll_by(Point::new(-effective_delta_x, -delta_y));
                         // Sync target to smooth container for frame-driven convergence
@@ -1750,7 +1750,7 @@ impl Widget for ScrollArea {
     }
 
     fn on_hover_leave(&mut self, _cx: &mut EventContext) {
-        // RFC-HAL-268: Safety net — deactivate proximity scroll if hover lost
+        // SPEC-HAL-268: Safety net — deactivate proximity scroll if hover lost
         // Normally unreachable during proximity scroll (pointer is captured)
         if self.proximity.active {
             // Note: cannot request cursor or release pointer from on_hover_leave
@@ -1809,7 +1809,7 @@ impl Widget for ScrollArea {
     }
 
     fn clip_bounds(&self) -> Option<RectF> {
-        // RFC-HAL-086 Stage 6: Return viewport bounds relative to self.
+        // SPEC-HAL-086 Stage 6: Return viewport bounds relative to self.
         // paint_node() converts to absolute coordinates and wraps children in ClipNode.
         // Batcher captures clip state, renderer applies scissor for GPU clipping.
         //
@@ -1834,7 +1834,7 @@ impl Widget for ScrollArea {
         ))
     }
 
-    /// RFC-R-020 Stage 6: Disabled for now (pipeline validated, no forced rounding)
+    /// SPEC-R-020 Stage 6: Disabled for now (pipeline validated, no forced rounding)
     fn clip_bounds_rounded(&self) -> Option<crate::core::paint::RoundedCorners> {
         None
     }
@@ -1852,7 +1852,7 @@ impl Widget for ScrollArea {
         // Visual offset smooths toward it; anchor logic does not affect visual directly.
         let offset = self.smooth.visual_offset();
 
-        // RFC-HAL-086 Stage N: Update horizontal scroll link for external alignment.
+        // SPEC-HAL-086 Stage N: Update horizontal scroll link for external alignment.
         // INV-HSCROLL-LINK-1: ScrollArea is the ONLY writer.
         // INV-HSCROLL-LINK-3: Updated during scroll_offset() which is called each frame.
         if let Some(ref link) = self.horizontal_scroll_link {
@@ -1874,7 +1874,7 @@ impl Widget for ScrollArea {
         Some(&mut self.smooth)
     }
 
-    /// RFC-HAL-078B: Returns true if this scroll container has pending anchor resolution.
+    /// SPEC-HAL-078B: Returns true if this scroll container has pending anchor resolution.
     ///
     /// CONFLICT-4: Widgets inside scroll containers with pending anchor resolution
     /// are denied layout transitions because anchor preservation takes priority.
@@ -1882,7 +1882,7 @@ impl Widget for ScrollArea {
         self.state.is_anchor_dirty()
     }
 
-    /// RFC-HAL-154: Expose DeferredWiring for engine-controlled sealing.
+    /// SPEC-HAL-154: Expose DeferredWiring for engine-controlled sealing.
     /// INV-SEAL-ENG-4: Widgets MUST NOT call seal() themselves (engine owns lifecycle).
     fn deferred_wiring_mut(
         &mut self,
@@ -1890,7 +1890,7 @@ impl Widget for ScrollArea {
         Some(self)
     }
 
-    /// RFC-HAL-154: Immutable access for paint/event guard assertions.
+    /// SPEC-HAL-154: Immutable access for paint/event guard assertions.
     fn deferred_wiring(&self) -> Option<&dyn crate::core::deferred_wiring::DeferredWiring> {
         Some(self)
     }
@@ -1899,7 +1899,7 @@ impl Widget for ScrollArea {
 impl ScrollArea {
     fn paint_scrollbars(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
         // =======================================================================
-        // RFC-HAL-110 Section 18: Scrollbar Visibility & Gutter Semantics
+        // SPEC-HAL-110 Section 18: Scrollbar Visibility & Gutter Semantics
         // =======================================================================
         //
         // INV-SCROLLBAR-GUTTER:
@@ -1922,7 +1922,7 @@ impl ScrollArea {
         //
         // =======================================================================
 
-        // RFC-HAL-086 Stage 8: Scrollbar rendering with visual states + SceneNode hit-targets
+        // SPEC-HAL-086 Stage 8: Scrollbar rendering with visual states + SceneNode hit-targets
         // FIX #2: PAINT MUST USE rect.width, NOT viewport.width, FOR SCROLLBAR GEOMETRY
         // Guaranteed correct behavior: scrollbar.right = rect.x + rect.width - scrollbar_thickness
 
@@ -1947,7 +1947,7 @@ impl ScrollArea {
             viewport.width
         );
 
-        // RFC-HAL-110: Use unified layout() for all scrollbar geometry
+        // SPEC-HAL-110: Use unified layout() for all scrollbar geometry
         let v_visible =
             self.enable_scrollbar_v && self.scrollbar_v.is_visible(content.height, viewport.height);
         let h_visible =
@@ -2069,7 +2069,7 @@ impl ScrollArea {
 
     /// Handle scrollbar click (PointerDown) - called in Target phase
     ///
-    /// RFC-HAL-110 Section 18 INV-SCROLLBAR-CONTAINER-SPACE:
+    /// SPEC-HAL-110 Section 18 INV-SCROLLBAR-CONTAINER-SPACE:
     /// Uses container_size for scrollbar geometry, matching paint_scrollbars().
     fn handle_scrollbar_down(
         &mut self,
@@ -2102,7 +2102,7 @@ impl ScrollArea {
         let container_x = local_x;
         let container_y = local_y;
 
-        // RFC-HAL-086 Stage 10: Get canonical global rect from WidgetNode.absolute_paint_rect
+        // SPEC-HAL-086 Stage 10: Get canonical global rect from WidgetNode.absolute_paint_rect
         // This is the source of truth for global coordinates, NOT pointer-derived hacks.
         let global_rect = match cx.widget_global_rect() {
             Some(rect) => rect,
@@ -2112,7 +2112,7 @@ impl ScrollArea {
             }
         };
 
-        // RFC-HAL-110 INV-SCROLLBAR-CONTAINER-SPACE:
+        // SPEC-HAL-110 INV-SCROLLBAR-CONTAINER-SPACE:
         // Use container_size for scrollbar rect, matching paint_scrollbars.
         // INV-SCROLLBAR-INSET: Scrollbar aligned with content area, offset by content_offset.
         let container = self.container_size;
@@ -2173,7 +2173,7 @@ impl ScrollArea {
                 hit_area_contains
             );
 
-            // RFC-HAL-086 Stage 10: Capture track geometry in global coords
+            // SPEC-HAL-086 Stage 10: Capture track geometry in global coords
             // Add inset offset to match paint position
             let track_top = global_rect.y + inset + layout.track.y;
             let track_bottom = track_top + layout.track.height;
@@ -2252,7 +2252,7 @@ impl ScrollArea {
             let thumb_hit = layout.thumb.contains(point_h);
             let hit_area_contains = layout.hit_rect.contains(point_h);
 
-            // RFC-HAL-086 Stage 10: Capture track geometry in global coords
+            // SPEC-HAL-086 Stage 10: Capture track geometry in global coords
             // Add inset offset to match paint position
             let track_left = global_rect.x + inset + layout.track.x;
             let track_right = track_left + layout.track.width;
@@ -2306,7 +2306,7 @@ impl ScrollArea {
 
     /// Handle scrollbar drag (PointerMove while dragging)
     ///
-    /// RFC-HAL-131A: Scrollbar uses captured values from begin_drag() for stable ratio.
+    /// SPEC-HAL-131A: Scrollbar uses captured values from begin_drag() for stable ratio.
     /// Scrollbar drag uses snappier smoothing via smooth.begin_drag() mode.
     fn handle_scrollbar_drag(&mut self, pe: &crate::core::event::PointerEvent) -> bool {
         let (global_x, global_y) = pe.global_pos;
@@ -2336,7 +2336,7 @@ impl ScrollArea {
 
     /// Update scrollbar hover state
     ///
-    /// RFC-HAL-110 Section 18 INV-SCROLLBAR-CONTAINER-SPACE:
+    /// SPEC-HAL-110 Section 18 INV-SCROLLBAR-CONTAINER-SPACE:
     /// Uses container_size for scrollbar geometry, matching paint_scrollbars().
     fn update_scrollbar_hover(&mut self, pe: &crate::core::event::PointerEvent) {
         if !self.show_scrollbars {
@@ -2356,7 +2356,7 @@ impl ScrollArea {
         let container_x = local_x;
         let container_y = local_y;
 
-        // RFC-HAL-110 INV-SCROLLBAR-CONTAINER-SPACE:
+        // SPEC-HAL-110 INV-SCROLLBAR-CONTAINER-SPACE:
         // Use container_size for scrollbar rect, matching paint_scrollbars.
         // INV-SCROLLBAR-INSET: Scrollbar aligned with content area, offset by content_offset.
         let container = self.container_size;

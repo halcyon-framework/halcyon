@@ -1,4 +1,4 @@
-# **RFC-HAL-030: Presentation Policy & Swapchain Semantics**
+# **SPEC-HAL-030: Presentation Policy & Swapchain Semantics**
 
 **Author:** JC
 **Date:** 2025-11-24 (revised 2026-01-xx)
@@ -10,24 +10,24 @@
 
 ## 0. Status & Architectural Alignment (2026)
 
-Since this RFC was first written, Halcyon has gained:
+Since this SPEC was first written, Halcyon has gained:
 
-* a unified timing model (RFC-HAL-041)
-* a canonical frame loop (RFC-HAL-042)
-* explicit idle throttling (RFC-HAL-043)
+* a unified timing model (SPEC-HAL-041)
+* a canonical frame loop (SPEC-HAL-042)
+* explicit idle throttling (SPEC-HAL-043)
 * gesture-driven redraw escalation (Stage 42I)
 
-As a result, **this RFC no longer owns frame timing, pacing loops, redraw cadence, or animation clocks**.
+As a result, **this SPEC no longer owns frame timing, pacing loops, redraw cadence, or animation clocks**.
 
 Those concerns are now **explicitly out of scope**.
 
-This RFC is retained and narrowed to serve as the **single authority for presentation policy** — i.e. how rendered frames are *presented* to the OS compositor and display.
+This SPEC is retained and narrowed to serve as the **single authority for presentation policy** — i.e. how rendered frames are *presented* to the OS compositor and display.
 
 ---
 
 ## 1. Purpose (Revised)
 
-This RFC defines Halcyon’s **presentation policy** at the boundary between:
+This SPEC defines Halcyon’s **presentation policy** at the boundary between:
 
 ```
 render submission → swapchain → compositor → display
@@ -48,20 +48,20 @@ This applies to all Halcyon use cases, including but not limited to:
 * editors
 * trading or monitoring applications (example only)
 
-The RFC is **not trading-specific**.
+The SPEC is **not trading-specific**.
 
 ---
 
 ## 2. Non-Goals (Explicit)
 
-This RFC does **not** define or control:
+This SPEC does **not** define or control:
 
 * frame timing or `dt` computation
-  → RFC-HAL-041
+  → SPEC-HAL-041
 * frame loop structure or ordering
-  → RFC-HAL-042
+  → SPEC-HAL-042
 * redraw scheduling or throttling
-  → RFC-HAL-043, Stage 42I
+  → SPEC-HAL-043, Stage 42I
 * widget interaction semantics
 * animation or motion logic
 
@@ -199,17 +199,17 @@ Reconfiguration must:
 
 ---
 
-## 9. Relationship to Other RFCs
+## 9. Relationship to Other SPECs
 
-| Concern                   | Owning RFC      |
+| Concern                   | Owning SPEC      |
 | ------------------------- | --------------- |
-| Timing / clocks           | RFC-HAL-041     |
-| Frame loop                | RFC-HAL-042     |
-| Idle throttling           | RFC-HAL-043     |
+| Timing / clocks           | SPEC-HAL-041     |
+| Frame loop                | SPEC-HAL-042     |
+| Idle throttling           | SPEC-HAL-043     |
 | Gesture redraw escalation | Stage 42I       |
-| **Presentation policy**   | **RFC-HAL-030** |
+| **Presentation policy**   | **SPEC-HAL-030** |
 
-RFC-HAL-030 is the **only** place where presentation semantics may be defined.
+SPEC-HAL-030 is the **only** place where presentation semantics may be defined.
 
 ---
 
@@ -217,11 +217,11 @@ RFC-HAL-030 is the **only** place where presentation semantics may be defined.
 
 ### Implemented
 
-* Unified timing (external RFCs)
+* Unified timing (external SPECs)
 * Gesture-driven redraw escalation
 * Deterministic frame loop
 
-### Not Implemented (This RFC)
+### Not Implemented (This SPEC)
 
 * Explicit present-mode selection
 * PresentIntent abstraction
@@ -233,7 +233,7 @@ RFC-HAL-030 is the **only** place where presentation semantics may be defined.
 
 ## 11. Expected Outcome (When Implemented)
 
-When RFC-HAL-030 is implemented within its revised scope:
+When SPEC-HAL-030 is implemented within its revised scope:
 
 * Direct manipulation feels responsive on all platforms
 * Windows resize no longer exhibits multi-frame “catch-up”
@@ -245,9 +245,9 @@ When RFC-HAL-030 is implemented within its revised scope:
 
 ## 12. Final Note
 
-This RFC is intentionally **narrow**.
+This SPEC is intentionally **narrow**.
 
 It does not attempt to control the engine.
 It defines the **last uncontested boundary**: how frames reach the screen.
 
-That boundary is now the primary source of perceptual inconsistency — and this RFC exists to fix exactly that.
+That boundary is now the primary source of perceptual inconsistency — and this SPEC exists to fix exactly that.

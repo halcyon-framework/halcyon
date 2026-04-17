@@ -1,5 +1,5 @@
 // =============================================================================
-// RFC-HAL-187/188/189: ListView — Pure TabularSubstrate Consumer
+// SPEC-HAL-187/188/189: ListView — Pure TabularSubstrate Consumer
 // =============================================================================
 //
 // STRUCTURALLY COMPLETE — NO NEW FEATURES
@@ -16,7 +16,7 @@
 // - Cell widget hosting (creation/rebind keyed by (RowId, ColumnId))
 // - Viewport wiring to substrate
 //
-// ## What ListView does NOT OWN (RFC-HAL-187/188 contracts)
+// ## What ListView does NOT OWN (SPEC-HAL-187/188 contracts)
 //
 // - Row identity (owned by data layer via RowId)
 // - Row order (owned by data layer, projected through adapter)
@@ -26,7 +26,7 @@
 // - Data (owned by DataSource via adapter)
 // - Permissions (owned by data layer via CellCapabilities)
 //
-// ## Forbidden Patterns (RFC-HAL-187/189 Laws)
+// ## Forbidden Patterns (SPEC-HAL-187/189 Laws)
 //
 // - INV-ROW-BASE-REPLACE: No index-based row identity across epochs
 // - INV-ROW-INDEX-EPHEMERAL: No persisted RowId↔index mappings

@@ -1,4 +1,4 @@
-//! RFC-HAL-265 M7: SVG import bridge.
+//! SPEC-HAL-265 M7: SVG import bridge.
 //!
 //! Constructs `IconDefinition` values from SVG path `d` attribute strings.
 

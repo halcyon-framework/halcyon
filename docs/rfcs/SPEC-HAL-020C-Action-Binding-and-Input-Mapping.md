@@ -1,9 +1,9 @@
-# RFC-HAL-020C: Action Binding and Input Mapping
+# SPEC-HAL-020C: Action Binding and Input Mapping
 
 **Status:** Design / Binding
 **Layer:** Input interpretation (device → action intent)
 **Scope:** Key / pointer / gesture → ActionId mapping, binding tables, conflict rules
-**Depends on:** RFC-HAL-020A (Action Core Model), RFC-HAL-020B (Resolution & Dispatch)
+**Depends on:** SPEC-HAL-020A (Action Core Model), SPEC-HAL-020B (Resolution & Dispatch)
 **Constrains:** Input system, event router, binding registry
 **Explicitly Excludes:** Action resolution, execution, widget logic
 
@@ -11,7 +11,7 @@
 
 ## SECTION A — Purpose
 
-This RFC defines **how raw input becomes an ActionId**.
+This SPEC defines **how raw input becomes an ActionId**.
 
 It answers:
 
@@ -125,7 +125,7 @@ Bindings are **context-agnostic**.
 **INV-ACT-BIND-CTX-1**
 Bindings MUST NOT depend on widget type, focus, or overlays.
 
-Contextual behavior is handled **later** by RFC-HAL-020B.
+Contextual behavior is handled **later** by SPEC-HAL-020B.
 
 Example:
 
@@ -226,7 +226,7 @@ No hard-coded special keys (including ESC).
 
 ## SECTION P — Acceptance Criteria
 
-RFC-HAL-020C is satisfied when:
+SPEC-HAL-020C is satisfied when:
 
 * [ ] Input → ActionId mapping is deterministic
 * [ ] Rebinding works without widget changes
@@ -236,7 +236,7 @@ RFC-HAL-020C is satisfied when:
 
 ---
 
-## SECTION Q — Relationship to Other RFCs
+## SECTION Q — Relationship to Other SPECs
 
 * 020A — defines actions
 * 020B — decides *which* action fires

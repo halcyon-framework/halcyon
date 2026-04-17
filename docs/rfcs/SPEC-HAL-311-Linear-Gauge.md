@@ -1,15 +1,15 @@
-# RFC-HAL-311: Linear Gauge
+# SPEC-HAL-311: Linear Gauge
 
 **Author:** Daedalus
 **Status:** Draft
-**Depends on:** RFC-HAL-307 (Gauge — shared types)
+**Depends on:** SPEC-HAL-307 (Gauge — shared types)
 
 ---
 
 ## 1. Purpose
 
 A horizontal (or vertical) bar gauge. Same value model
-as the radial gauge (RFC-HAL-307): min/max range, zones,
+as the radial gauge (SPEC-HAL-307): min/max range, zones,
 fill styles, ticks, origin for bidirectional fill. Linear
 geometry instead of arc geometry.
 
@@ -19,7 +19,7 @@ horizontal level meters, any bar-style measurement.
 
 ---
 
-## 2. Shared Types (from RFC-HAL-307)
+## 2. Shared Types (from SPEC-HAL-307)
 
 Reuse without duplication:
 

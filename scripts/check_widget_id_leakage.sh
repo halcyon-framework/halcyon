@@ -1,5 +1,5 @@
 #!/bin/bash
-# RFC-HAL-087 Stage 4: Check for WidgetInternalId leakage into engine APIs
+# SPEC-HAL-087 Stage 4: Check for WidgetInternalId leakage into engine APIs
 #
 # This script verifies that WidgetInternalId is not used in engine-facing APIs.
 # Engine code should only use TreeWidgetId for:
@@ -14,7 +14,7 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-echo "RFC-HAL-087 Stage 4: Checking for WidgetInternalId leakage..."
+echo "SPEC-HAL-087 Stage 4: Checking for WidgetInternalId leakage..."
 
 ERRORS=0
 

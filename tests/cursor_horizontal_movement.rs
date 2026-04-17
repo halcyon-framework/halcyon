@@ -1,5 +1,5 @@
-// RFC-HAL-107-V
-// Any failing test indicates a violation of RFC-HAL-107.
+// SPEC-HAL-107-V
+// Any failing test indicates a violation of SPEC-HAL-107.
 // Demo behavior is non-authoritative.
 //
 // NOTE:
@@ -57,12 +57,12 @@ fn make_utf8_boundaries(text: &str) -> Vec<ClusterBoundary> {
 }
 
 // ============================================================================
-// RFC-HAL-107 §3.1 — Single-Step Movement
+// SPEC-HAL-107 §3.1 — Single-Step Movement
 // ============================================================================
 
 #[test]
-fn move_left_goes_to_previous_boundary_rfc_107_3_1() {
-    // RFC-HAL-107 §3.1: Left arrow moves to previous boundary.
+fn move_left_goes_to_previous_boundary_SPEC_107_3_1() {
+    // SPEC-HAL-107 §3.1: Left arrow moves to previous boundary.
 
     let text = "Hello";
     let boundaries = make_ascii_boundaries(text);
@@ -81,8 +81,8 @@ fn move_left_goes_to_previous_boundary_rfc_107_3_1() {
 }
 
 #[test]
-fn move_right_goes_to_next_boundary_rfc_107_3_1() {
-    // RFC-HAL-107 §3.1: Right arrow moves to next boundary.
+fn move_right_goes_to_next_boundary_SPEC_107_3_1() {
+    // SPEC-HAL-107 §3.1: Right arrow moves to next boundary.
 
     let text = "Hello";
     let boundaries = make_ascii_boundaries(text);
@@ -101,8 +101,8 @@ fn move_right_goes_to_next_boundary_rfc_107_3_1() {
 }
 
 #[test]
-fn move_left_never_skips_boundaries_rfc_107_3_1() {
-    // RFC-HAL-107 §3.1: Left movement never skips boundaries.
+fn move_left_never_skips_boundaries_SPEC_107_3_1() {
+    // SPEC-HAL-107 §3.1: Left movement never skips boundaries.
 
     let text = "ABCDE";
     let boundaries = make_ascii_boundaries(text);
@@ -124,8 +124,8 @@ fn move_left_never_skips_boundaries_rfc_107_3_1() {
 }
 
 #[test]
-fn move_right_never_skips_boundaries_rfc_107_3_1() {
-    // RFC-HAL-107 §3.1: Right movement never skips boundaries.
+fn move_right_never_skips_boundaries_SPEC_107_3_1() {
+    // SPEC-HAL-107 §3.1: Right movement never skips boundaries.
 
     let text = "ABCDE";
     let boundaries = make_ascii_boundaries(text);
@@ -147,12 +147,12 @@ fn move_right_never_skips_boundaries_rfc_107_3_1() {
 }
 
 // ============================================================================
-// RFC-HAL-107 §3.2 — Edge No-Ops
+// SPEC-HAL-107 §3.2 — Edge No-Ops
 // ============================================================================
 
 #[test]
-fn move_left_at_start_is_noop_rfc_107_3_2() {
-    // RFC-HAL-107 §3.2: Left at position 0 does nothing.
+fn move_left_at_start_is_noop_SPEC_107_3_2() {
+    // SPEC-HAL-107 §3.2: Left at position 0 does nothing.
 
     let text = "Hello";
     let boundaries = make_ascii_boundaries(text);
@@ -167,8 +167,8 @@ fn move_left_at_start_is_noop_rfc_107_3_2() {
 }
 
 #[test]
-fn move_right_at_end_is_noop_rfc_107_3_2() {
-    // RFC-HAL-107 §3.2: Right at text.len() does nothing.
+fn move_right_at_end_is_noop_SPEC_107_3_2() {
+    // SPEC-HAL-107 §3.2: Right at text.len() does nothing.
 
     let text = "Hello";
     let boundaries = make_ascii_boundaries(text);
@@ -187,8 +187,8 @@ fn move_right_at_end_is_noop_rfc_107_3_2() {
 }
 
 #[test]
-fn move_left_select_at_start_is_noop_rfc_107_3_2() {
-    // RFC-HAL-107 §3.2: Left select at position 0 does nothing to cursor.
+fn move_left_select_at_start_is_noop_SPEC_107_3_2() {
+    // SPEC-HAL-107 §3.2: Left select at position 0 does nothing to cursor.
 
     let text = "Hello";
     let boundaries = make_ascii_boundaries(text);
@@ -206,8 +206,8 @@ fn move_left_select_at_start_is_noop_rfc_107_3_2() {
 }
 
 #[test]
-fn move_right_select_at_end_is_noop_rfc_107_3_2() {
-    // RFC-HAL-107 §3.2: Right select at text.len() does nothing to cursor.
+fn move_right_select_at_end_is_noop_SPEC_107_3_2() {
+    // SPEC-HAL-107 §3.2: Right select at text.len() does nothing to cursor.
 
     let text = "Hello";
     let boundaries = make_ascii_boundaries(text);
@@ -226,12 +226,12 @@ fn move_right_select_at_end_is_noop_rfc_107_3_2() {
 }
 
 // ============================================================================
-// RFC-HAL-107 §3.3 — Collapse vs Select
+// SPEC-HAL-107 §3.3 — Collapse vs Select
 // ============================================================================
 
 #[test]
-fn move_left_collapse_collapses_selection_rfc_107_3_3() {
-    // RFC-HAL-107 §3.3: Collapse mode - selection collapses to cursor.
+fn move_left_collapse_collapses_selection_SPEC_107_3_3() {
+    // SPEC-HAL-107 §3.3: Collapse mode - selection collapses to cursor.
 
     let text = "Hello";
     let boundaries = make_ascii_boundaries(text);
@@ -254,8 +254,8 @@ fn move_left_collapse_collapses_selection_rfc_107_3_3() {
 }
 
 #[test]
-fn move_right_collapse_collapses_selection_rfc_107_3_3() {
-    // RFC-HAL-107 §3.3: Collapse mode - selection collapses to cursor.
+fn move_right_collapse_collapses_selection_SPEC_107_3_3() {
+    // SPEC-HAL-107 §3.3: Collapse mode - selection collapses to cursor.
 
     let text = "Hello";
     let boundaries = make_ascii_boundaries(text);
@@ -278,8 +278,8 @@ fn move_right_collapse_collapses_selection_rfc_107_3_3() {
 }
 
 #[test]
-fn move_left_select_extends_selection_rfc_107_3_3() {
-    // RFC-HAL-107 §3.3: Select mode - anchor fixed, head follows cursor.
+fn move_left_select_extends_selection_SPEC_107_3_3() {
+    // SPEC-HAL-107 §3.3: Select mode - anchor fixed, head follows cursor.
 
     let text = "Hello";
     let boundaries = make_ascii_boundaries(text);
@@ -313,8 +313,8 @@ fn move_left_select_extends_selection_rfc_107_3_3() {
 }
 
 #[test]
-fn move_right_select_extends_selection_rfc_107_3_3() {
-    // RFC-HAL-107 §3.3: Select mode - anchor fixed, head follows cursor.
+fn move_right_select_extends_selection_SPEC_107_3_3() {
+    // SPEC-HAL-107 §3.3: Select mode - anchor fixed, head follows cursor.
 
     let text = "Hello";
     let boundaries = make_ascii_boundaries(text);
@@ -348,8 +348,8 @@ fn move_right_select_extends_selection_rfc_107_3_3() {
 }
 
 #[test]
-fn move_left_collapse_with_selection_collapses_to_start_rfc_107_3_3() {
-    // RFC-HAL-107 §3.3: Collapse with existing selection collapses to selection start.
+fn move_left_collapse_with_selection_collapses_to_start_SPEC_107_3_3() {
+    // SPEC-HAL-107 §3.3: Collapse with existing selection collapses to selection start.
 
     let text = "Hello";
     let boundaries = make_ascii_boundaries(text);
@@ -370,8 +370,8 @@ fn move_left_collapse_with_selection_collapses_to_start_rfc_107_3_3() {
 }
 
 #[test]
-fn move_right_collapse_with_selection_collapses_to_end_rfc_107_3_3() {
-    // RFC-HAL-107 §3.3: Collapse with existing selection collapses to selection end.
+fn move_right_collapse_with_selection_collapses_to_end_SPEC_107_3_3() {
+    // SPEC-HAL-107 §3.3: Collapse with existing selection collapses to selection end.
 
     let text = "Hello";
     let boundaries = make_ascii_boundaries(text);
@@ -392,8 +392,8 @@ fn move_right_collapse_with_selection_collapses_to_end_rfc_107_3_3() {
 }
 
 #[test]
-fn move_left_select_preserves_anchor_through_multiple_moves_rfc_107_3_3() {
-    // RFC-HAL-107 §3.3: Anchor remains fixed through multiple select movements.
+fn move_left_select_preserves_anchor_through_multiple_moves_SPEC_107_3_3() {
+    // SPEC-HAL-107 §3.3: Anchor remains fixed through multiple select movements.
 
     let text = "Hello";
     let boundaries = make_ascii_boundaries(text);
@@ -420,8 +420,8 @@ fn move_left_select_preserves_anchor_through_multiple_moves_rfc_107_3_3() {
 }
 
 #[test]
-fn move_right_select_preserves_anchor_through_multiple_moves_rfc_107_3_3() {
-    // RFC-HAL-107 §3.3: Anchor remains fixed through multiple select movements.
+fn move_right_select_preserves_anchor_through_multiple_moves_SPEC_107_3_3() {
+    // SPEC-HAL-107 §3.3: Anchor remains fixed through multiple select movements.
 
     let text = "Hello";
     let boundaries = make_ascii_boundaries(text);
@@ -448,12 +448,12 @@ fn move_right_select_preserves_anchor_through_multiple_moves_rfc_107_3_3() {
 }
 
 // ============================================================================
-// RFC-HAL-107 §3.4 — Boundary Legality
+// SPEC-HAL-107 §3.4 — Boundary Legality
 // ============================================================================
 
 #[test]
-fn cursor_lands_on_valid_boundary_after_move_left_rfc_107_3_4() {
-    // RFC-HAL-107 §3.4: Cursor always lands on an existing boundary.
+fn cursor_lands_on_valid_boundary_after_move_left_SPEC_107_3_4() {
+    // SPEC-HAL-107 §3.4: Cursor always lands on an existing boundary.
 
     let text = "Hello";
     let boundaries = make_ascii_boundaries(text);
@@ -474,8 +474,8 @@ fn cursor_lands_on_valid_boundary_after_move_left_rfc_107_3_4() {
 }
 
 #[test]
-fn cursor_lands_on_valid_boundary_after_move_right_rfc_107_3_4() {
-    // RFC-HAL-107 §3.4: Cursor always lands on an existing boundary.
+fn cursor_lands_on_valid_boundary_after_move_right_SPEC_107_3_4() {
+    // SPEC-HAL-107 §3.4: Cursor always lands on an existing boundary.
 
     let text = "Hello";
     let boundaries = make_ascii_boundaries(text);
@@ -496,8 +496,8 @@ fn cursor_lands_on_valid_boundary_after_move_right_rfc_107_3_4() {
 }
 
 #[test]
-fn cursor_lands_on_valid_boundary_through_full_traversal_rfc_107_3_4() {
-    // RFC-HAL-107 §3.4: Every position visited during traversal is a valid boundary.
+fn cursor_lands_on_valid_boundary_through_full_traversal_SPEC_107_3_4() {
+    // SPEC-HAL-107 §3.4: Every position visited during traversal is a valid boundary.
 
     let text = "Hello";
     let boundaries = make_ascii_boundaries(text);
@@ -526,12 +526,12 @@ fn cursor_lands_on_valid_boundary_through_full_traversal_rfc_107_3_4() {
 }
 
 // ============================================================================
-// RFC-HAL-107 §3.5 — UTF-8 Safety
+// SPEC-HAL-107 §3.5 — UTF-8 Safety
 // ============================================================================
 
 #[test]
-fn move_left_never_lands_inside_utf8_codepoint_rfc_107_3_5() {
-    // RFC-HAL-107 §3.5: Movement never lands inside a multi-byte codepoint.
+fn move_left_never_lands_inside_utf8_codepoint_SPEC_107_3_5() {
+    // SPEC-HAL-107 §3.5: Movement never lands inside a multi-byte codepoint.
 
     // "Héllo日本" - mixed ASCII and multi-byte
     let text = "Héllo日本";
@@ -553,8 +553,8 @@ fn move_left_never_lands_inside_utf8_codepoint_rfc_107_3_5() {
 }
 
 #[test]
-fn move_right_never_lands_inside_utf8_codepoint_rfc_107_3_5() {
-    // RFC-HAL-107 §3.5: Movement never lands inside a multi-byte codepoint.
+fn move_right_never_lands_inside_utf8_codepoint_SPEC_107_3_5() {
+    // SPEC-HAL-107 §3.5: Movement never lands inside a multi-byte codepoint.
 
     // "Héllo日本" - mixed ASCII and multi-byte
     let text = "Héllo日本";
@@ -576,8 +576,8 @@ fn move_right_never_lands_inside_utf8_codepoint_rfc_107_3_5() {
 }
 
 #[test]
-fn move_left_select_never_lands_inside_utf8_codepoint_rfc_107_3_5() {
-    // RFC-HAL-107 §3.5: Select movement also respects UTF-8 boundaries.
+fn move_left_select_never_lands_inside_utf8_codepoint_SPEC_107_3_5() {
+    // SPEC-HAL-107 §3.5: Select movement also respects UTF-8 boundaries.
 
     let text = "日本語テスト"; // All multi-byte
     let boundaries = make_utf8_boundaries(text);
@@ -596,8 +596,8 @@ fn move_left_select_never_lands_inside_utf8_codepoint_rfc_107_3_5() {
 }
 
 #[test]
-fn move_right_select_never_lands_inside_utf8_codepoint_rfc_107_3_5() {
-    // RFC-HAL-107 §3.5: Select movement also respects UTF-8 boundaries.
+fn move_right_select_never_lands_inside_utf8_codepoint_SPEC_107_3_5() {
+    // SPEC-HAL-107 §3.5: Select movement also respects UTF-8 boundaries.
 
     let text = "日本語テスト"; // All multi-byte
     let boundaries = make_utf8_boundaries(text);
@@ -616,8 +616,8 @@ fn move_right_select_never_lands_inside_utf8_codepoint_rfc_107_3_5() {
 }
 
 #[test]
-fn utf8_movement_visits_correct_byte_positions_rfc_107_3_5() {
-    // RFC-HAL-107 §3.5: Movement through UTF-8 text visits correct byte offsets.
+fn utf8_movement_visits_correct_byte_positions_SPEC_107_3_5() {
+    // SPEC-HAL-107 §3.5: Movement through UTF-8 text visits correct byte offsets.
 
     // "é" is 2 bytes (0xC3 0xA9), "日" is 3 bytes
     let text = "Aé日B"; // A(1) + é(2) + 日(3) + B(1) = 7 bytes
@@ -643,7 +643,7 @@ fn utf8_movement_visits_correct_byte_positions_rfc_107_3_5() {
 }
 
 // ============================================================================
-// RFC-HAL-107 §7.1 — Per-Line Horizontal Movement (Multi-Line)
+// SPEC-HAL-107 §7.1 — Per-Line Horizontal Movement (Multi-Line)
 // ============================================================================
 
 /// Helper: Create boundaries for multi-line text with explicit line_index.
@@ -714,8 +714,8 @@ fn make_multiline_boundaries() -> Vec<ClusterBoundary> {
 }
 
 #[test]
-fn cursor_left_moves_to_previous_boundary_rfc_107_7_1() {
-    // RFC-HAL-107 §7.1: Left arrow moves to previous boundary.byte_start on same line.
+fn cursor_left_moves_to_previous_boundary_SPEC_107_7_1() {
+    // SPEC-HAL-107 §7.1: Left arrow moves to previous boundary.byte_start on same line.
     // Text: "AB\nCD\nEF"
     let boundaries = make_multiline_boundaries();
 
@@ -727,7 +727,7 @@ fn cursor_left_moves_to_previous_boundary_rfc_107_7_1() {
 
     assert_eq!(
         cursor.pos, 3,
-        "RFC-HAL-107 §7.1: Left must move to previous boundary on same line. Expected 3 (C), got {}",
+        "SPEC-HAL-107 §7.1: Left must move to previous boundary on same line. Expected 3 (C), got {}",
         cursor.pos
     );
 
@@ -738,14 +738,14 @@ fn cursor_left_moves_to_previous_boundary_rfc_107_7_1() {
         .unwrap();
     assert_eq!(
         landing_boundary.line_index, 1,
-        "RFC-HAL-107 §7.1: Left must not cross line boundary. Expected line 1, got {}",
+        "SPEC-HAL-107 §7.1: Left must not cross line boundary. Expected line 1, got {}",
         landing_boundary.line_index
     );
 }
 
 #[test]
-fn cursor_right_moves_to_next_boundary_rfc_107_7_1() {
-    // RFC-HAL-107 §7.1: Right arrow moves to next boundary.byte_start on same line.
+fn cursor_right_moves_to_next_boundary_SPEC_107_7_1() {
+    // SPEC-HAL-107 §7.1: Right arrow moves to next boundary.byte_start on same line.
     // Text: "AB\nCD\nEF"
     let boundaries = make_multiline_boundaries();
 
@@ -757,7 +757,7 @@ fn cursor_right_moves_to_next_boundary_rfc_107_7_1() {
 
     assert_eq!(
         cursor.pos, 4,
-        "RFC-HAL-107 §7.1: Right must move to next boundary on same line. Expected 4 (D), got {}",
+        "SPEC-HAL-107 §7.1: Right must move to next boundary on same line. Expected 4 (D), got {}",
         cursor.pos
     );
 
@@ -768,7 +768,7 @@ fn cursor_right_moves_to_next_boundary_rfc_107_7_1() {
         .unwrap();
     assert_eq!(
         landing_boundary.line_index, 1,
-        "RFC-HAL-107 §7.1: Right must not cross line boundary. Expected line 1, got {}",
+        "SPEC-HAL-107 §7.1: Right must not cross line boundary. Expected line 1, got {}",
         landing_boundary.line_index
     );
 }
@@ -776,7 +776,7 @@ fn cursor_right_moves_to_next_boundary_rfc_107_7_1() {
 #[test]
 fn cursor_left_at_line_start_crosses_to_prev_line_newline_k2_inv3() {
     // K2.INV3: At start of line, left moves to previous line's newline.
-    // This overrides RFC-HAL-107 §7.1 for newline traversal.
+    // This overrides SPEC-HAL-107 §7.1 for newline traversal.
     // Text: "AB\nCD\nEF"
     let boundaries = make_multiline_boundaries();
 
@@ -796,7 +796,7 @@ fn cursor_left_at_line_start_crosses_to_prev_line_newline_k2_inv3() {
 #[test]
 fn cursor_right_at_newline_crosses_to_next_line_k2_inv3() {
     // K2.INV3: At newline boundary, right moves to next line start.
-    // This overrides RFC-HAL-107 §7.1 for newline traversal.
+    // This overrides SPEC-HAL-107 §7.1 for newline traversal.
     // Text: "AB\nCD\nEF"
     let boundaries = make_multiline_boundaries();
 

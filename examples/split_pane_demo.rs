@@ -1,4 +1,4 @@
-// RFC-HAL-267: SplitPane Demo
+// SPEC-HAL-267: SplitPane Demo
 // Demonstrates horizontal and vertical split panes with drag resize,
 // keyboard navigation, double-click reset, min constraints, and nesting.
 

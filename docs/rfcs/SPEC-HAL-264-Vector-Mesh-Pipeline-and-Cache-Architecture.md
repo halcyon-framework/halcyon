@@ -1,13 +1,13 @@
-# RFC-HAL-264 — Vector Mesh Pipeline & Cache Architecture
+# SPEC-HAL-264 — Vector Mesh Pipeline & Cache Architecture
 
 ### *Centralized Tessellation Cache for GPU-Ready Vector Geometry*
 
 **Author:** JC
 **Status:** Proposed
 **Date:** 2026-02-26
-**Depends on:** RFC-HAL-002 (Constitution), RFC-HAL-005 (Scene Graph), RFC-HAL-027 (Batching), RFC-R-004 (GPU Path Renderer), RFC-HAL-024 (Coordinate Model), RFC-HAL-030 (Presentation Policy), RFC-HAL-084 (RenderGraph v2), RFC-PM-004 (Geometry Authoring Space)
+**Depends on:** SPEC-HAL-002 (Constitution), SPEC-HAL-005 (Scene Graph), SPEC-HAL-027 (Batching), SPEC-R-004 (GPU Path Renderer), SPEC-HAL-024 (Coordinate Model), SPEC-HAL-030 (Presentation Policy), SPEC-HAL-084 (RenderGraph v2), SPEC-PM-004 (Geometry Authoring Space)
 **Supersedes:** None (new subsystem)
-**Consumed by:** RFC-HAL-265 (Iconography System, forthcoming)
+**Consumed by:** SPEC-HAL-265 (Iconography System, forthcoming)
 
 ---
 
@@ -17,7 +17,7 @@ Introduce a **centralized, renderer-owned mesh cache** that eliminates per-frame
 
 Today, every `PathNode` without a pre-supplied `PathMesh` is tessellated during `flatten_node()` in the batcher — every frame, unconditionally. This is correct but wasteful. For repeated shapes (icons, disclosure triangles, decorative elements), identical path commands produce identical meshes frame after frame.
 
-This RFC defines:
+This SPEC defines:
 
 * A content-addressed mesh cache owned by the renderer
 * Cache key structure incorporating all render-affecting parameters
@@ -41,13 +41,13 @@ Widget Layer
 Scene Graph (PathNode)
     ↓ flatten_node()
   ┌──────────────────────┐
-  │  Vector Mesh Cache   │  ← NEW (this RFC)
+  │  Vector Mesh Cache   │  ← NEW (this SPEC)
   │  (renderer-owned)    │
   └──────────────────────┘
     ↓ PathMesh (cached or freshly tessellated)
 Batcher (PathDraw)
     ↓
-GPU Path Pipeline (RFC-R-004)
+GPU Path Pipeline (SPEC-R-004)
 ```
 
 The cache is **not** a scene graph feature. It is a **renderer optimization** that is invisible to widgets and the scene builder API.
@@ -58,7 +58,7 @@ The cache is **not** a scene graph feature. It is a **renderer optimization** th
 
 ## 3.1 Authority
 
-The mesh cache is **renderer-owned**. It lives inside the renderer alongside `image_textures` (RFC-HAL-263). No external module may store, evict, or invalidate cache entries.
+The mesh cache is **renderer-owned**. It lives inside the renderer alongside `image_textures` (SPEC-HAL-263). No external module may store, evict, or invalidate cache entries.
 
 ```rust
 // Conceptual placement within WgpuRenderer
@@ -77,7 +77,7 @@ This does NOT violate Constitution §3.9 (ephemeral layout structures). Layout s
 
 ## 3.3 Device Loss
 
-On device loss: `mesh_cache.clear()`. All entries dropped. Meshes are reconstructed on demand from path commands on subsequent frames. No caller re-registration required (unlike textures, which require explicit re-registration per RFC-HAL-263).
+On device loss: `mesh_cache.clear()`. All entries dropped. Meshes are reconstructed on demand from path commands on subsequent frames. No caller re-registration required (unlike textures, which require explicit re-registration per SPEC-HAL-263).
 
 ---
 
@@ -305,7 +305,7 @@ A 1.0px stroke remains 1.0px regardless of whether the containing shape is rende
 - Proportional stroke scaling produces visually inconsistent weight across sizes
 - Constant stroke preserves the optical weight established by the designer
 - Matches the behavior of professional icon systems (SF Symbols, Material Symbols)
-- Aligns with RFC-HAL-095 stroke weight table (1.0px at 10–12px, 1.25px at 14–16px, 1.5px at 20px)
+- Aligns with SPEC-HAL-095 stroke weight table (1.0px at 10–12px, 1.25px at 14–16px, 1.5px at 20px)
 
 ## 9.3 Implication
 
@@ -317,7 +317,7 @@ The stroke width is part of the cache key. If a path is used at the same size bu
 
 ## 10.1 Decision
 
-Color at the scene boundary is **linear RGBA, non-premultiplied**. This is already the established contract (scene/mod.rs binding law, lines 221–231). This RFC does not change it.
+Color at the scene boundary is **linear RGBA, non-premultiplied**. This is already the established contract (scene/mod.rs binding law, lines 221–231). This SPEC does not change it.
 
 ## 10.2 Mesh Cache Implication
 
@@ -342,7 +342,7 @@ At high DPR, 0.25 logical pixels may be multiple physical pixels. The cache key 
 
 ## 11.3 Non-Goal
 
-Sub-pixel anti-aliasing of vector edges is handled by the GPU MSAA pipeline (RFC-R-004), not by the tessellator. The mesh cache does not interact with MSAA configuration.
+Sub-pixel anti-aliasing of vector edges is handled by the GPU MSAA pipeline (SPEC-R-004), not by the tessellator. The mesh cache does not interact with MSAA configuration.
 
 ---
 
@@ -412,7 +412,7 @@ On device loss, the cache MUST be cleared. Meshes are reconstructed on demand in
 
 **INV-VMP-009 — Backward Compatibility**
 
-`push_path_with_mesh()` continues to bypass the cache entirely. Widgets that supply their own mesh are unaffected by this RFC.
+`push_path_with_mesh()` continues to bypass the cache entirely. Widgets that supply their own mesh are unaffected by this SPEC.
 
 * **Enforcement:** Structural — `path_node.mesh.is_some()` check precedes cache lookup
 
@@ -481,7 +481,7 @@ Debug builds should expose:
 
 # 18. Non-Goals
 
-- Icon identity, semantics, or theming (→ RFC-HAL-265)
+- Icon identity, semantics, or theming (→ SPEC-HAL-265)
 - SVG parsing or import
 - Animated path morphing
 - GPU-side tessellation (compute shader)
@@ -491,15 +491,15 @@ Debug builds should expose:
 
 ---
 
-# 19. Relationship to Existing RFCs
+# 19. Relationship to Existing SPECs
 
-| RFC | Relationship |
+| SPEC | Relationship |
 |-----|-------------|
-| RFC-R-004 (GPU Path Renderer) | Unchanged. This RFC caches the *input* to the path pipeline, not the pipeline itself |
-| RFC-HAL-263 (Image Pipeline) | Parallel pattern. Mesh cache follows same renderer-owned, explicit-lifetime model as `image_textures` |
-| RFC-HAL-095 (Iconography Rules) | 095 assumes SDF/atlas approach. This RFC provides the actual rendering substrate. 095's pixel grid rules (§2), stroke weights (§4), and size tokens (§3) remain valid design inputs for RFC-HAL-265 |
-| RFC-PM-004 (Geometry Authoring) | Fully compliant. Cached meshes are unscrolled. Scroll applied by batcher transform |
-| RFC-HAL-002 (Constitution) | §3.9 does not apply — cached meshes are renderer resources, not layout structures. §4.10 satisfied — cache is read-only during paint |
+| SPEC-R-004 (GPU Path Renderer) | Unchanged. This SPEC caches the *input* to the path pipeline, not the pipeline itself |
+| SPEC-HAL-263 (Image Pipeline) | Parallel pattern. Mesh cache follows same renderer-owned, explicit-lifetime model as `image_textures` |
+| SPEC-HAL-095 (Iconography Rules) | 095 assumes SDF/atlas approach. This SPEC provides the actual rendering substrate. 095's pixel grid rules (§2), stroke weights (§4), and size tokens (§3) remain valid design inputs for SPEC-HAL-265 |
+| SPEC-PM-004 (Geometry Authoring) | Fully compliant. Cached meshes are unscrolled. Scroll applied by batcher transform |
+| SPEC-HAL-002 (Constitution) | §3.9 does not apply — cached meshes are renderer resources, not layout structures. §4.10 satisfied — cache is read-only during paint |
 
 ---
 
@@ -516,7 +516,7 @@ Debug builds should expose:
 
 # 21. Result
 
-After implementation of RFC-HAL-264:
+After implementation of SPEC-HAL-264:
 
 - Repeated vector shapes (icons, decorations, structural glyphs) are tessellated once and cached
 - Cache is content-addressed, DPR-aware, and pixel-snapped
@@ -524,6 +524,6 @@ After implementation of RFC-HAL-264:
 - No scene graph changes required
 - No shader changes required
 - Path pipeline performance improves from O(N×shapes×frames) tessellation to O(N×shapes) amortized
-- Foundation is laid for RFC-HAL-265 (Iconography System) to define icon identity and semantics on top of this cache
+- Foundation is laid for SPEC-HAL-265 (Iconography System) to define icon identity and semantics on top of this cache
 
 This is the rendering substrate for all vector geometry reuse in Halcyon.

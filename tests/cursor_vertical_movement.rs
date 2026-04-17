@@ -1,5 +1,5 @@
-// RFC-HAL-107-V
-// Any failing test indicates a violation of RFC-HAL-107.
+// SPEC-HAL-107-V
+// Any failing test indicates a violation of SPEC-HAL-107.
 // Demo behavior is non-authoritative.
 //
 // NOTE:
@@ -73,12 +73,12 @@ fn make_ascii_boundaries(text: &str) -> Vec<ClusterBoundary> {
 }
 
 // ============================================================================
-// RFC-HAL-107 §4.1 — Vertical Movement is Line-Based
+// SPEC-HAL-107 §4.1 — Vertical Movement is Line-Based
 // ============================================================================
 
 #[test]
-fn move_up_changes_line_not_just_bytes_rfc_107_4_1() {
-    // RFC-HAL-107 §4.1: Vertical movement is line-based, not byte-based.
+fn move_up_changes_line_not_just_bytes_SPEC_107_4_1() {
+    // SPEC-HAL-107 §4.1: Vertical movement is line-based, not byte-based.
 
     let text = "ABC\nDEF\nGHI";
     // Line 0: A(0) B(1) C(2) \n(3)
@@ -102,8 +102,8 @@ fn move_up_changes_line_not_just_bytes_rfc_107_4_1() {
 }
 
 #[test]
-fn move_down_changes_line_not_just_bytes_rfc_107_4_1() {
-    // RFC-HAL-107 §4.1: Vertical movement is line-based, not byte-based.
+fn move_down_changes_line_not_just_bytes_SPEC_107_4_1() {
+    // SPEC-HAL-107 §4.1: Vertical movement is line-based, not byte-based.
 
     let text = "ABC\nDEF\nGHI";
     let boundaries = make_multiline_boundaries(text);
@@ -123,12 +123,12 @@ fn move_down_changes_line_not_just_bytes_rfc_107_4_1() {
 }
 
 // ============================================================================
-// RFC-HAL-107 §4.2 — Preferred Column Handling
+// SPEC-HAL-107 §4.2 — Preferred Column Handling
 // ============================================================================
 
 #[test]
-fn preferred_column_captured_on_first_vertical_move_rfc_107_4_2() {
-    // RFC-HAL-107 §4.2: Preferred column captured on first vertical move.
+fn preferred_column_captured_on_first_vertical_move_SPEC_107_4_2() {
+    // SPEC-HAL-107 §4.2: Preferred column captured on first vertical move.
 
     let text = "ABCDE\nFGH\nIJKLM";
     let boundaries = make_multiline_boundaries(text);
@@ -148,8 +148,8 @@ fn preferred_column_captured_on_first_vertical_move_rfc_107_4_2() {
 }
 
 #[test]
-fn preferred_column_preserved_across_consecutive_vertical_moves_rfc_107_4_2() {
-    // RFC-HAL-107 §4.2: Preferred column preserved across consecutive vertical moves.
+fn preferred_column_preserved_across_consecutive_vertical_moves_SPEC_107_4_2() {
+    // SPEC-HAL-107 §4.2: Preferred column preserved across consecutive vertical moves.
 
     // Lines of varying lengths:
     // Line 0: ABCDEFGH (8 chars, x: 0-70)
@@ -178,8 +178,8 @@ fn preferred_column_preserved_across_consecutive_vertical_moves_rfc_107_4_2() {
 }
 
 #[test]
-fn preferred_column_cleared_on_horizontal_move_rfc_107_4_2() {
-    // RFC-HAL-107 §4.2: Horizontal movement clears preferred column.
+fn preferred_column_cleared_on_horizontal_move_SPEC_107_4_2() {
+    // SPEC-HAL-107 §4.2: Horizontal movement clears preferred column.
 
     let text = "ABC\nDEF\nGHI";
     let boundaries = make_multiline_boundaries(text);
@@ -204,8 +204,8 @@ fn preferred_column_cleared_on_horizontal_move_rfc_107_4_2() {
 }
 
 #[test]
-fn horizontal_move_left_clears_preferred_column_rfc_107_4_2() {
-    // RFC-HAL-107 §4.2: Left arrow clears preferred column.
+fn horizontal_move_left_clears_preferred_column_SPEC_107_4_2() {
+    // SPEC-HAL-107 §4.2: Left arrow clears preferred column.
 
     let text = "ABC\nDEF";
     let boundaries = make_multiline_boundaries(text);
@@ -227,12 +227,12 @@ fn horizontal_move_left_clears_preferred_column_rfc_107_4_2() {
 }
 
 // ============================================================================
-// RFC-HAL-107 §4.3 — Edge Clamping
+// SPEC-HAL-107 §4.3 — Edge Clamping
 // ============================================================================
 
 #[test]
-fn move_up_on_first_line_clamps_to_start_rfc_107_4_3() {
-    // RFC-HAL-107 §4.3: Up on first line moves to start of line.
+fn move_up_on_first_line_clamps_to_start_SPEC_107_4_3() {
+    // SPEC-HAL-107 §4.3: Up on first line moves to start of line.
 
     let text = "ABCDEF\nGHI";
     let boundaries = make_multiline_boundaries(text);
@@ -251,8 +251,8 @@ fn move_up_on_first_line_clamps_to_start_rfc_107_4_3() {
 }
 
 #[test]
-fn move_down_on_last_line_is_noop_rfc_107_4_3() {
-    // RFC-HAL-107 §4.3: Down on last line does not change position.
+fn move_down_on_last_line_is_noop_SPEC_107_4_3() {
+    // SPEC-HAL-107 §4.3: Down on last line does not change position.
 
     let text = "ABC\nDEF\nGHI";
     let boundaries = make_multiline_boundaries(text);
@@ -271,8 +271,8 @@ fn move_down_on_last_line_is_noop_rfc_107_4_3() {
 }
 
 #[test]
-fn move_up_at_document_start_is_noop_rfc_107_4_3() {
-    // RFC-HAL-107 §4.3: Up at position 0 on first line is no-op.
+fn move_up_at_document_start_is_noop_SPEC_107_4_3() {
+    // SPEC-HAL-107 §4.3: Up at position 0 on first line is no-op.
 
     let text = "ABCDEF";
     let boundaries = make_multiline_boundaries(text);
@@ -287,8 +287,8 @@ fn move_up_at_document_start_is_noop_rfc_107_4_3() {
 }
 
 #[test]
-fn move_down_at_document_end_is_noop_rfc_107_4_3() {
-    // RFC-HAL-107 §4.3: Down at document end on last line is no-op.
+fn move_down_at_document_end_is_noop_SPEC_107_4_3() {
+    // SPEC-HAL-107 §4.3: Down at document end on last line is no-op.
 
     let text = "ABC";
     let boundaries = make_multiline_boundaries(text);
@@ -306,12 +306,12 @@ fn move_down_at_document_end_is_noop_rfc_107_4_3() {
 }
 
 // ============================================================================
-// RFC-HAL-107 §4.4 — Collapse vs Select
+// SPEC-HAL-107 §4.4 — Collapse vs Select
 // ============================================================================
 
 #[test]
-fn move_up_collapses_selection_rfc_107_4_4() {
-    // RFC-HAL-107 §4.4: move_up clears/collapses selection.
+fn move_up_collapses_selection_SPEC_107_4_4() {
+    // SPEC-HAL-107 §4.4: move_up clears/collapses selection.
 
     let text = "ABC\nDEF\nGHI";
     let boundaries = make_multiline_boundaries(text);
@@ -331,8 +331,8 @@ fn move_up_collapses_selection_rfc_107_4_4() {
 }
 
 #[test]
-fn move_down_collapses_selection_rfc_107_4_4() {
-    // RFC-HAL-107 §4.4: move_down clears/collapses selection.
+fn move_down_collapses_selection_SPEC_107_4_4() {
+    // SPEC-HAL-107 §4.4: move_down clears/collapses selection.
 
     let text = "ABC\nDEF\nGHI";
     let boundaries = make_multiline_boundaries(text);
@@ -348,8 +348,8 @@ fn move_down_collapses_selection_rfc_107_4_4() {
 }
 
 #[test]
-fn move_up_select_extends_selection_rfc_107_4_4() {
-    // RFC-HAL-107 §4.4: move_up_select extends selection, anchor fixed.
+fn move_up_select_extends_selection_SPEC_107_4_4() {
+    // SPEC-HAL-107 §4.4: move_up_select extends selection, anchor fixed.
 
     let text = "ABC\nDEF\nGHI";
     let boundaries = make_multiline_boundaries(text);
@@ -379,8 +379,8 @@ fn move_up_select_extends_selection_rfc_107_4_4() {
 }
 
 #[test]
-fn move_down_select_extends_selection_rfc_107_4_4() {
-    // RFC-HAL-107 §4.4: move_down_select extends selection, anchor fixed.
+fn move_down_select_extends_selection_SPEC_107_4_4() {
+    // SPEC-HAL-107 §4.4: move_down_select extends selection, anchor fixed.
 
     let text = "ABC\nDEF\nGHI";
     let boundaries = make_multiline_boundaries(text);
@@ -410,8 +410,8 @@ fn move_down_select_extends_selection_rfc_107_4_4() {
 }
 
 #[test]
-fn move_up_select_preserves_anchor_through_multiple_moves_rfc_107_4_4() {
-    // RFC-HAL-107 §4.4: Anchor preserved through multiple select moves.
+fn move_up_select_preserves_anchor_through_multiple_moves_SPEC_107_4_4() {
+    // SPEC-HAL-107 §4.4: Anchor preserved through multiple select moves.
 
     let text = "ABC\nDEF\nGHI";
     let boundaries = make_multiline_boundaries(text);
@@ -431,12 +431,12 @@ fn move_up_select_preserves_anchor_through_multiple_moves_rfc_107_4_4() {
 }
 
 // ============================================================================
-// RFC-HAL-107 §4.5 — Boundary Validity
+// SPEC-HAL-107 §4.5 — Boundary Validity
 // ============================================================================
 
 #[test]
-fn cursor_lands_on_valid_boundary_after_move_up_rfc_107_4_5() {
-    // RFC-HAL-107 §4.5: Cursor always lands on an existing boundary.
+fn cursor_lands_on_valid_boundary_after_move_up_SPEC_107_4_5() {
+    // SPEC-HAL-107 §4.5: Cursor always lands on an existing boundary.
 
     let text = "ABCDEF\nGHIJKL\nMNOPQR";
     let boundaries = make_multiline_boundaries(text);
@@ -455,8 +455,8 @@ fn cursor_lands_on_valid_boundary_after_move_up_rfc_107_4_5() {
 }
 
 #[test]
-fn cursor_lands_on_valid_boundary_after_move_down_rfc_107_4_5() {
-    // RFC-HAL-107 §4.5: Cursor always lands on an existing boundary.
+fn cursor_lands_on_valid_boundary_after_move_down_SPEC_107_4_5() {
+    // SPEC-HAL-107 §4.5: Cursor always lands on an existing boundary.
 
     let text = "ABCDEF\nGHIJKL\nMNOPQR";
     let boundaries = make_multiline_boundaries(text);
@@ -475,8 +475,8 @@ fn cursor_lands_on_valid_boundary_after_move_down_rfc_107_4_5() {
 }
 
 #[test]
-fn cursor_lands_on_valid_boundary_through_full_vertical_traversal_rfc_107_4_5() {
-    // RFC-HAL-107 §4.5: Every position visited during vertical traversal is valid.
+fn cursor_lands_on_valid_boundary_through_full_vertical_traversal_SPEC_107_4_5() {
+    // SPEC-HAL-107 §4.5: Every position visited during vertical traversal is valid.
 
     let text = "Line1\nLine2\nLine3\nLine4";
     let boundaries = make_multiline_boundaries(text);
@@ -498,7 +498,7 @@ fn cursor_lands_on_valid_boundary_through_full_vertical_traversal_rfc_107_4_5() 
 }
 
 // ============================================================================
-// RFC-HAL-107 §4.6 — UTF-8 Safety
+// SPEC-HAL-107 §4.6 — UTF-8 Safety
 // ============================================================================
 
 /// Create boundaries for multi-line text with UTF-8 characters.
@@ -536,8 +536,8 @@ fn make_multiline_utf8_boundaries(text: &str) -> Vec<ClusterBoundary> {
 }
 
 #[test]
-fn move_up_never_lands_inside_utf8_codepoint_rfc_107_4_6() {
-    // RFC-HAL-107 §4.6: Vertical movement never lands inside a multi-byte codepoint.
+fn move_up_never_lands_inside_utf8_codepoint_SPEC_107_4_6() {
+    // SPEC-HAL-107 §4.6: Vertical movement never lands inside a multi-byte codepoint.
 
     // Mix of ASCII and multi-byte chars on each line
     let text = "Héllo\n日本語\nWorld";
@@ -559,8 +559,8 @@ fn move_up_never_lands_inside_utf8_codepoint_rfc_107_4_6() {
 }
 
 #[test]
-fn move_down_never_lands_inside_utf8_codepoint_rfc_107_4_6() {
-    // RFC-HAL-107 §4.6: Vertical movement never lands inside a multi-byte codepoint.
+fn move_down_never_lands_inside_utf8_codepoint_SPEC_107_4_6() {
+    // SPEC-HAL-107 §4.6: Vertical movement never lands inside a multi-byte codepoint.
 
     let text = "Héllo\n日本語\nWorld";
     let boundaries = make_multiline_utf8_boundaries(text);
@@ -581,8 +581,8 @@ fn move_down_never_lands_inside_utf8_codepoint_rfc_107_4_6() {
 }
 
 #[test]
-fn move_up_select_never_lands_inside_utf8_codepoint_rfc_107_4_6() {
-    // RFC-HAL-107 §4.6: Select movement also respects UTF-8 boundaries.
+fn move_up_select_never_lands_inside_utf8_codepoint_SPEC_107_4_6() {
+    // SPEC-HAL-107 §4.6: Select movement also respects UTF-8 boundaries.
 
     let text = "日本\n語テ\nスト";
     let boundaries = make_multiline_utf8_boundaries(text);
@@ -602,8 +602,8 @@ fn move_up_select_never_lands_inside_utf8_codepoint_rfc_107_4_6() {
 }
 
 #[test]
-fn move_down_select_never_lands_inside_utf8_codepoint_rfc_107_4_6() {
-    // RFC-HAL-107 §4.6: Select movement also respects UTF-8 boundaries.
+fn move_down_select_never_lands_inside_utf8_codepoint_SPEC_107_4_6() {
+    // SPEC-HAL-107 §4.6: Select movement also respects UTF-8 boundaries.
 
     let text = "日本\n語テ\nスト";
     let boundaries = make_multiline_utf8_boundaries(text);
@@ -622,12 +622,12 @@ fn move_down_select_never_lands_inside_utf8_codepoint_rfc_107_4_6() {
 }
 
 // ============================================================================
-// RFC-HAL-107 §4.7 — Empty Document / Single Line
+// SPEC-HAL-107 §4.7 — Empty Document / Single Line
 // ============================================================================
 
 #[test]
-fn move_up_on_empty_boundaries_is_noop_rfc_107_4_7() {
-    // RFC-HAL-107 §4.7: Empty boundaries = no-op.
+fn move_up_on_empty_boundaries_is_noop_SPEC_107_4_7() {
+    // SPEC-HAL-107 §4.7: Empty boundaries = no-op.
 
     let boundaries: Vec<ClusterBoundary> = vec![];
 
@@ -640,8 +640,8 @@ fn move_up_on_empty_boundaries_is_noop_rfc_107_4_7() {
 }
 
 #[test]
-fn move_down_on_empty_boundaries_is_noop_rfc_107_4_7() {
-    // RFC-HAL-107 §4.7: Empty boundaries = no-op.
+fn move_down_on_empty_boundaries_is_noop_SPEC_107_4_7() {
+    // SPEC-HAL-107 §4.7: Empty boundaries = no-op.
 
     let boundaries: Vec<ClusterBoundary> = vec![];
 
@@ -657,8 +657,8 @@ fn move_down_on_empty_boundaries_is_noop_rfc_107_4_7() {
 }
 
 #[test]
-fn single_line_move_up_clamps_to_start_rfc_107_4_7() {
-    // RFC-HAL-107 §4.7: Single line - up moves to start.
+fn single_line_move_up_clamps_to_start_SPEC_107_4_7() {
+    // SPEC-HAL-107 §4.7: Single line - up moves to start.
 
     let text = "SingleLine";
     let boundaries = make_ascii_boundaries(text);
@@ -672,8 +672,8 @@ fn single_line_move_up_clamps_to_start_rfc_107_4_7() {
 }
 
 #[test]
-fn single_line_move_down_is_noop_rfc_107_4_7() {
-    // RFC-HAL-107 §4.7: Single line - down is no-op.
+fn single_line_move_down_is_noop_SPEC_107_4_7() {
+    // SPEC-HAL-107 §4.7: Single line - down is no-op.
 
     let text = "SingleLine";
     let boundaries = make_ascii_boundaries(text);
@@ -691,12 +691,12 @@ fn single_line_move_down_is_noop_rfc_107_4_7() {
 }
 
 // ============================================================================
-// RFC-HAL-107 §7.2 — Horizontal Intent Preservation (Vertical Movement)
+// SPEC-HAL-107 §7.2 — Horizontal Intent Preservation (Vertical Movement)
 // ============================================================================
 
 #[test]
-fn cursor_down_preserves_horizontal_intent_rfc_107_7_2() {
-    // RFC-HAL-107 §7.2: Down arrow preserves horizontal intent (preferred_x).
+fn cursor_down_preserves_horizontal_intent_SPEC_107_7_2() {
+    // SPEC-HAL-107 §7.2: Down arrow preserves horizontal intent (preferred_x).
     // When moving down to a line of equal or greater width, cursor lands at same X.
 
     // Lines of equal width:
@@ -717,7 +717,7 @@ fn cursor_down_preserves_horizontal_intent_rfc_107_7_2() {
     // Should land at 'H' on line 1 (byte 8, x=20.0 - same horizontal position)
     assert_eq!(
         cursor.pos, 8,
-        "RFC-HAL-107 §7.2: Down must land at same X position. Expected 8 ('H'), got {}",
+        "SPEC-HAL-107 §7.2: Down must land at same X position. Expected 8 ('H'), got {}",
         cursor.pos
     );
 
@@ -734,8 +734,8 @@ fn cursor_down_preserves_horizontal_intent_rfc_107_7_2() {
 }
 
 #[test]
-fn cursor_up_preserves_horizontal_intent_rfc_107_7_2() {
-    // RFC-HAL-107 §7.2: Up arrow preserves horizontal intent (preferred_x).
+fn cursor_up_preserves_horizontal_intent_SPEC_107_7_2() {
+    // SPEC-HAL-107 §7.2: Up arrow preserves horizontal intent (preferred_x).
     // When moving up to a line of equal or greater width, cursor lands at same X.
 
     // Lines of equal width:
@@ -757,7 +757,7 @@ fn cursor_up_preserves_horizontal_intent_rfc_107_7_2() {
     // Line 1: F(6,x=0) G(7,x=10) H(8,x=20) I(9,x=30) J(10,x=40)
     assert_eq!(
         cursor.pos, 9,
-        "RFC-HAL-107 §7.2: Up must land at same X position. Expected 9 ('I'), got {}",
+        "SPEC-HAL-107 §7.2: Up must land at same X position. Expected 9 ('I'), got {}",
         cursor.pos
     );
 
@@ -774,8 +774,8 @@ fn cursor_up_preserves_horizontal_intent_rfc_107_7_2() {
 }
 
 #[test]
-fn cursor_down_clamps_to_line_end_if_shorter_rfc_107_7_2() {
-    // RFC-HAL-107 §7.2: If target line is shorter, cursor clamps to line end.
+fn cursor_down_clamps_to_line_end_if_shorter_SPEC_107_7_2() {
+    // SPEC-HAL-107 §7.2: If target line is shorter, cursor clamps to line end.
     // Horizontal intent is preserved in preferred_x for future moves.
 
     // Lines of varying widths:
@@ -798,7 +798,7 @@ fn cursor_down_clamps_to_line_end_if_shorter_rfc_107_7_2() {
     // Expected: land at 'J' (byte 10) or newline boundary (byte 11)
     assert!(
         cursor.pos >= 9 && cursor.pos <= 11,
-        "RFC-HAL-107 §7.2: Down to shorter line must clamp to line end. Expected 9-11, got {}",
+        "SPEC-HAL-107 §7.2: Down to shorter line must clamp to line end. Expected 9-11, got {}",
         cursor.pos
     );
 
@@ -806,7 +806,7 @@ fn cursor_down_clamps_to_line_end_if_shorter_rfc_107_7_2() {
     assert_eq!(
         cursor.preferred_x.unwrap(),
         50.0,
-        "RFC-HAL-107 §7.2: preferred_x must be preserved when clamping to shorter line"
+        "SPEC-HAL-107 §7.2: preferred_x must be preserved when clamping to shorter line"
     );
 
     // Move down again to line 2 (long line) - should return to original X
@@ -816,14 +816,14 @@ fn cursor_down_clamps_to_line_end_if_shorter_rfc_107_7_2() {
     // Line 2 starts at byte 12: K(12) L(13) M(14) N(15) O(16) P(17) Q(18) R(19)
     assert_eq!(
         cursor.pos, 17,
-        "RFC-HAL-107 §7.2: After short line, must return to preferred_x. Expected 17 ('P'), got {}",
+        "SPEC-HAL-107 §7.2: After short line, must return to preferred_x. Expected 17 ('P'), got {}",
         cursor.pos
     );
 }
 
 #[test]
-fn cursor_up_clamps_to_line_end_if_shorter_rfc_107_7_2() {
-    // RFC-HAL-107 §7.2: If target line is shorter, cursor clamps to line end.
+fn cursor_up_clamps_to_line_end_if_shorter_SPEC_107_7_2() {
+    // SPEC-HAL-107 §7.2: If target line is shorter, cursor clamps to line end.
     // Horizontal intent is preserved in preferred_x for future moves.
 
     // Lines of varying widths:
@@ -844,7 +844,7 @@ fn cursor_up_clamps_to_line_end_if_shorter_rfc_107_7_2() {
     // Should clamp to end of line 1
     assert!(
         cursor.pos >= 9 && cursor.pos <= 11,
-        "RFC-HAL-107 §7.2: Up to shorter line must clamp to line end. Expected 9-11, got {}",
+        "SPEC-HAL-107 §7.2: Up to shorter line must clamp to line end. Expected 9-11, got {}",
         cursor.pos
     );
 
@@ -852,7 +852,7 @@ fn cursor_up_clamps_to_line_end_if_shorter_rfc_107_7_2() {
     assert_eq!(
         cursor.preferred_x.unwrap(),
         50.0,
-        "RFC-HAL-107 §7.2: preferred_x must be preserved when clamping to shorter line"
+        "SPEC-HAL-107 §7.2: preferred_x must be preserved when clamping to shorter line"
     );
 
     // Move up again to line 0 (long line)
@@ -861,14 +861,14 @@ fn cursor_up_clamps_to_line_end_if_shorter_rfc_107_7_2() {
     // Should land at 'F' on line 0 (byte 5, x=50.0)
     assert_eq!(
         cursor.pos, 5,
-        "RFC-HAL-107 §7.2: After short line, must return to preferred_x. Expected 5 ('F'), got {}",
+        "SPEC-HAL-107 §7.2: After short line, must return to preferred_x. Expected 5 ('F'), got {}",
         cursor.pos
     );
 }
 
 #[test]
-fn cursor_vertical_movement_ignores_previous_line_width_rfc_107_7_2() {
-    // RFC-HAL-107 §7.2: Vertical movement uses preferred_x, not previous line width.
+fn cursor_vertical_movement_ignores_previous_line_width_SPEC_107_7_2() {
+    // SPEC-HAL-107 §7.2: Vertical movement uses preferred_x, not previous line width.
     // Moving from short line to long line should NOT stop at previous line's width.
 
     // Lines:
@@ -894,7 +894,7 @@ fn cursor_vertical_movement_ignores_previous_line_width_rfc_107_7_2() {
     // x=70 corresponds to 'T' at byte 21
     assert_eq!(
         cursor.pos, 21,
-        "RFC-HAL-107 §7.2: Must use preferred_x, not previous line width. Expected 21 ('T'), got {}. Previous pos was {}",
+        "SPEC-HAL-107 §7.2: Must use preferred_x, not previous line width. Expected 21 ('T'), got {}. Previous pos was {}",
         cursor.pos, pos_after_first
     );
 
@@ -907,12 +907,12 @@ fn cursor_vertical_movement_ignores_previous_line_width_rfc_107_7_2() {
 }
 
 // ============================================================================
-// RFC-HAL-107 §7.3 — Vertical Movement Across Empty / Zero-Width Lines
+// SPEC-HAL-107 §7.3 — Vertical Movement Across Empty / Zero-Width Lines
 // ============================================================================
 
 #[test]
-fn cursor_down_into_empty_line_lands_at_start_rfc_107_7_3() {
-    // RFC-HAL-107 §7.3: Down into empty line lands at line start.
+fn cursor_down_into_empty_line_lands_at_start_SPEC_107_7_3() {
+    // SPEC-HAL-107 §7.3: Down into empty line lands at line start.
     // preferred_x is preserved for future moves.
 
     // Text: "ABCDE\n\nFGHIJ"
@@ -933,7 +933,7 @@ fn cursor_down_into_empty_line_lands_at_start_rfc_107_7_3() {
     // Should land at line 1 start (the \n at byte 6)
     assert_eq!(
         cursor.pos, 6,
-        "RFC-HAL-107 §7.3: Down into empty line must land at line start. Expected 6, got {}",
+        "SPEC-HAL-107 §7.3: Down into empty line must land at line start. Expected 6, got {}",
         cursor.pos
     );
 
@@ -941,13 +941,13 @@ fn cursor_down_into_empty_line_lands_at_start_rfc_107_7_3() {
     assert_eq!(
         cursor.preferred_x.unwrap(),
         20.0,
-        "RFC-HAL-107 §7.3: preferred_x must be preserved when entering empty line"
+        "SPEC-HAL-107 §7.3: preferred_x must be preserved when entering empty line"
     );
 }
 
 #[test]
-fn cursor_up_into_empty_line_lands_at_start_rfc_107_7_3() {
-    // RFC-HAL-107 §7.3: Up into empty line lands at line start.
+fn cursor_up_into_empty_line_lands_at_start_SPEC_107_7_3() {
+    // SPEC-HAL-107 §7.3: Up into empty line lands at line start.
     // preferred_x is preserved for future moves.
 
     // Text: "ABCDE\n\nFGHIJ"
@@ -968,7 +968,7 @@ fn cursor_up_into_empty_line_lands_at_start_rfc_107_7_3() {
     // Should land at line 1 start (the \n at byte 6)
     assert_eq!(
         cursor.pos, 6,
-        "RFC-HAL-107 §7.3: Up into empty line must land at line start. Expected 6, got {}",
+        "SPEC-HAL-107 §7.3: Up into empty line must land at line start. Expected 6, got {}",
         cursor.pos
     );
 
@@ -976,13 +976,13 @@ fn cursor_up_into_empty_line_lands_at_start_rfc_107_7_3() {
     assert_eq!(
         cursor.preferred_x.unwrap(),
         20.0,
-        "RFC-HAL-107 §7.3: preferred_x must be preserved when entering empty line"
+        "SPEC-HAL-107 §7.3: preferred_x must be preserved when entering empty line"
     );
 }
 
 #[test]
-fn cursor_down_across_consecutive_empty_lines_rfc_107_7_3() {
-    // RFC-HAL-107 §7.3: Down across multiple consecutive empty lines.
+fn cursor_down_across_consecutive_empty_lines_SPEC_107_7_3() {
+    // SPEC-HAL-107 §7.3: Down across multiple consecutive empty lines.
     // Deterministic per-line landing, no skipping, preferred_x unchanged.
 
     // Text: "ABC\n\n\n\nDEF"
@@ -1036,8 +1036,8 @@ fn cursor_down_across_consecutive_empty_lines_rfc_107_7_3() {
 }
 
 #[test]
-fn cursor_up_across_consecutive_empty_lines_rfc_107_7_3() {
-    // RFC-HAL-107 §7.3: Up across multiple consecutive empty lines.
+fn cursor_up_across_consecutive_empty_lines_SPEC_107_7_3() {
+    // SPEC-HAL-107 §7.3: Up across multiple consecutive empty lines.
     // Deterministic per-line landing, no skipping, preferred_x unchanged.
 
     // Text: "ABC\n\n\n\nDEF"
@@ -1091,8 +1091,8 @@ fn cursor_up_across_consecutive_empty_lines_rfc_107_7_3() {
 }
 
 #[test]
-fn cursor_empty_to_nonempty_reprojects_preferred_x_rfc_107_7_3() {
-    // RFC-HAL-107 §7.3: Moving from empty line to non-empty line.
+fn cursor_empty_to_nonempty_reprojects_preferred_x_SPEC_107_7_3() {
+    // SPEC-HAL-107 §7.3: Moving from empty line to non-empty line.
     // Reproject using preserved preferred_x, ignore empty line width (0).
 
     // Text: "ABCDEFGH\n\nIJKLMNOP"
@@ -1118,14 +1118,14 @@ fn cursor_empty_to_nonempty_reprojects_preferred_x_rfc_107_7_3() {
     // Line 2: I(10,x=0) J(11,x=10) K(12,x=20) L(13,x=30) M(14,x=40) N(15,x=50)
     assert_eq!(
         cursor.pos, 15,
-        "RFC-HAL-107 §7.3: Must reproject preferred_x from empty line. Expected 15 ('N'), got {}",
+        "SPEC-HAL-107 §7.3: Must reproject preferred_x from empty line. Expected 15 ('N'), got {}",
         cursor.pos
     );
 }
 
 #[test]
-fn cursor_nonempty_empty_nonempty_preserves_intent_rfc_107_7_3() {
-    // RFC-HAL-107 §7.3: Non-empty → empty → non-empty sequence.
+fn cursor_nonempty_empty_nonempty_preserves_intent_SPEC_107_7_3() {
+    // SPEC-HAL-107 §7.3: Non-empty → empty → non-empty sequence.
     // Empty lines do not reset or clamp intent.
     // Final landing uses original preferred_x.
 
@@ -1152,7 +1152,7 @@ fn cursor_nonempty_empty_nonempty_preserves_intent_rfc_107_7_3() {
     // x=70 corresponds to 'R' at byte 20
     assert_eq!(
         cursor.pos, 20,
-        "RFC-HAL-107 §7.3: After empty lines, must use original preferred_x. Expected 20 ('R'), got {}",
+        "SPEC-HAL-107 §7.3: After empty lines, must use original preferred_x. Expected 20 ('R'), got {}",
         cursor.pos
     );
 
@@ -1165,12 +1165,12 @@ fn cursor_nonempty_empty_nonempty_preserves_intent_rfc_107_7_3() {
 }
 
 // ============================================================================
-// RFC-HAL-107 §7.4 — Vertical Movement Edge Constraints
+// SPEC-HAL-107 §7.4 — Vertical Movement Edge Constraints
 // ============================================================================
 
 #[test]
-fn cursor_up_at_top_is_noop_preserves_preferred_x_rfc_107_7_4() {
-    // RFC-HAL-107 §7.4: move_up on first line is noop, preferred_x unchanged.
+fn cursor_up_at_top_is_noop_preserves_preferred_x_SPEC_107_7_4() {
+    // SPEC-HAL-107 §7.4: move_up on first line is noop, preferred_x unchanged.
 
     let text = "ABCDE\nFGHIJ\nKLMNO";
     let boundaries = make_multiline_boundaries(text);
@@ -1191,14 +1191,14 @@ fn cursor_up_at_top_is_noop_preserves_preferred_x_rfc_107_7_4() {
     // But preferred_x must NOT be reset
     assert_eq!(
         cursor.preferred_x, px_before,
-        "RFC-HAL-107 §7.4: preferred_x must not change at top boundary. Was {:?}, now {:?}",
+        "SPEC-HAL-107 §7.4: preferred_x must not change at top boundary. Was {:?}, now {:?}",
         px_before, cursor.preferred_x
     );
 }
 
 #[test]
-fn cursor_down_at_bottom_is_noop_preserves_preferred_x_rfc_107_7_4() {
-    // RFC-HAL-107 §7.4: move_down on last line is noop, preferred_x unchanged.
+fn cursor_down_at_bottom_is_noop_preserves_preferred_x_SPEC_107_7_4() {
+    // SPEC-HAL-107 §7.4: move_down on last line is noop, preferred_x unchanged.
 
     let text = "ABCDE\nFGHIJ\nKLMNO";
     let boundaries = make_multiline_boundaries(text);
@@ -1217,20 +1217,20 @@ fn cursor_down_at_bottom_is_noop_preserves_preferred_x_rfc_107_7_4() {
     // Position should not change (noop)
     assert_eq!(
         cursor.pos, pos_before,
-        "RFC-HAL-107 §7.4: move_down at bottom must be noop. Expected {}, got {}",
+        "SPEC-HAL-107 §7.4: move_down at bottom must be noop. Expected {}, got {}",
         pos_before, cursor.pos
     );
 
     // preferred_x must not change
     assert_eq!(
         cursor.preferred_x, px_before,
-        "RFC-HAL-107 §7.4: preferred_x must not change at bottom boundary"
+        "SPEC-HAL-107 §7.4: preferred_x must not change at bottom boundary"
     );
 }
 
 #[test]
-fn cursor_up_cannot_cross_past_empty_top_rfc_107_7_4() {
-    // RFC-HAL-107 §7.4: Empty lines at top do not allow crossing past document start.
+fn cursor_up_cannot_cross_past_empty_top_SPEC_107_7_4() {
+    // SPEC-HAL-107 §7.4: Empty lines at top do not allow crossing past document start.
 
     // Text: "\n\nABCDE" (two empty lines, then content)
     // Line 0: \n(0) - empty
@@ -1255,14 +1255,14 @@ fn cursor_up_cannot_cross_past_empty_top_rfc_107_7_4() {
     // Cannot cross past document start
     assert_eq!(
         cursor.pos, 0,
-        "RFC-HAL-107 §7.4: Cannot cross past document start. Expected 0, got {}",
+        "SPEC-HAL-107 §7.4: Cannot cross past document start. Expected 0, got {}",
         cursor.pos
     );
 }
 
 #[test]
-fn cursor_down_cannot_cross_past_empty_bottom_rfc_107_7_4() {
-    // RFC-HAL-107 §7.4: Empty lines at bottom do not allow crossing past document end.
+fn cursor_down_cannot_cross_past_empty_bottom_SPEC_107_7_4() {
+    // SPEC-HAL-107 §7.4: Empty lines at bottom do not allow crossing past document end.
 
     // Text: "ABCDE\n\n" (content, then two empty lines)
     // Line 0: A(0) B(1) C(2) D(3) E(4) \n(5)
@@ -1286,15 +1286,15 @@ fn cursor_down_cannot_cross_past_empty_bottom_rfc_107_7_4() {
     // Cannot cross past document end
     assert!(
         cursor.pos <= boundaries.last().unwrap().byte_start,
-        "RFC-HAL-107 §7.4: Cannot cross past document end. pos={}, max={}",
+        "SPEC-HAL-107 §7.4: Cannot cross past document end. pos={}, max={}",
         cursor.pos,
         boundaries.last().unwrap().byte_start
     );
 }
 
 #[test]
-fn cursor_repeated_up_at_top_is_stable_rfc_107_7_4() {
-    // RFC-HAL-107 §7.4: Repeated move_up at top edge is stable (no drift, no state mutation).
+fn cursor_repeated_up_at_top_is_stable_SPEC_107_7_4() {
+    // SPEC-HAL-107 §7.4: Repeated move_up at top edge is stable (no drift, no state mutation).
 
     let text = "ABCDE\nFGHIJ";
     let boundaries = make_multiline_boundaries(text);
@@ -1314,20 +1314,20 @@ fn cursor_repeated_up_at_top_is_stable_rfc_107_7_4() {
         move_up(&mut cursor, &mut selection, &boundaries);
         assert_eq!(
             cursor.pos, pos_after_first,
-            "RFC-HAL-107 §7.4: Repeated up at top must be stable. Iteration {}, expected {}, got {}",
+            "SPEC-HAL-107 §7.4: Repeated up at top must be stable. Iteration {}, expected {}, got {}",
             i, pos_after_first, cursor.pos
         );
         assert_eq!(
             cursor.preferred_x, px_after_first,
-            "RFC-HAL-107 §7.4: preferred_x must remain stable at top. Iteration {}",
+            "SPEC-HAL-107 §7.4: preferred_x must remain stable at top. Iteration {}",
             i
         );
     }
 }
 
 #[test]
-fn cursor_repeated_down_at_bottom_is_stable_rfc_107_7_4() {
-    // RFC-HAL-107 §7.4: Repeated move_down at bottom edge is stable (no drift, no state mutation).
+fn cursor_repeated_down_at_bottom_is_stable_SPEC_107_7_4() {
+    // SPEC-HAL-107 §7.4: Repeated move_down at bottom edge is stable (no drift, no state mutation).
 
     let text = "ABCDE\nFGHIJ";
     let boundaries = make_multiline_boundaries(text);
@@ -1347,19 +1347,19 @@ fn cursor_repeated_down_at_bottom_is_stable_rfc_107_7_4() {
         move_down(&mut cursor, &mut selection, &boundaries);
         assert_eq!(
             cursor.pos, pos_after_first,
-            "RFC-HAL-107 §7.4: Repeated down at bottom must be stable. Iteration {}, expected {}, got {}",
+            "SPEC-HAL-107 §7.4: Repeated down at bottom must be stable. Iteration {}, expected {}, got {}",
             i, pos_after_first, cursor.pos
         );
         assert_eq!(
             cursor.preferred_x, px_after_first,
-            "RFC-HAL-107 §7.4: preferred_x must remain stable at bottom. Iteration {}",
+            "SPEC-HAL-107 §7.4: preferred_x must remain stable at bottom. Iteration {}",
             i
         );
     }
 }
 
 // ============================================================================
-// RFC-HAL-107 §7.5 — Selection Semantics During Vertical Movement
+// SPEC-HAL-107 §7.5 — Selection Semantics During Vertical Movement
 // ============================================================================
 
 // ---------------------------------------------------------------------------
@@ -1367,8 +1367,8 @@ fn cursor_repeated_down_at_bottom_is_stable_rfc_107_7_4() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn plain_up_collapses_selection_clears_anchor_rfc_107_7_5() {
-    // RFC-HAL-107 §7.5: Plain Up collapses selection, anchor cleared, preferred_x preserved.
+fn plain_up_collapses_selection_clears_anchor_SPEC_107_7_5() {
+    // SPEC-HAL-107 §7.5: Plain Up collapses selection, anchor cleared, preferred_x preserved.
 
     let text = "ABCDE\nFGHIJ\nKLMNO";
     let boundaries = make_multiline_boundaries(text);
@@ -1389,19 +1389,19 @@ fn plain_up_collapses_selection_clears_anchor_rfc_107_7_5() {
     // Selection must be collapsed (anchor == head == cursor.pos)
     assert!(
         selection.is_empty(),
-        "RFC-HAL-107 §7.5: Plain Up must collapse selection. anchor={}, head={}",
+        "SPEC-HAL-107 §7.5: Plain Up must collapse selection. anchor={}, head={}",
         selection.anchor,
         selection.head
     );
     assert_eq!(
         selection.anchor, cursor.pos,
-        "RFC-HAL-107 §7.5: anchor must equal cursor.pos after collapse"
+        "SPEC-HAL-107 §7.5: anchor must equal cursor.pos after collapse"
     );
 }
 
 #[test]
-fn plain_down_collapses_selection_clears_anchor_rfc_107_7_5() {
-    // RFC-HAL-107 §7.5: Plain Down collapses selection, anchor cleared, preferred_x preserved.
+fn plain_down_collapses_selection_clears_anchor_SPEC_107_7_5() {
+    // SPEC-HAL-107 §7.5: Plain Down collapses selection, anchor cleared, preferred_x preserved.
 
     let text = "ABCDE\nFGHIJ\nKLMNO";
     let boundaries = make_multiline_boundaries(text);
@@ -1422,19 +1422,19 @@ fn plain_down_collapses_selection_clears_anchor_rfc_107_7_5() {
     // Selection must be collapsed
     assert!(
         selection.is_empty(),
-        "RFC-HAL-107 §7.5: Plain Down must collapse selection. anchor={}, head={}",
+        "SPEC-HAL-107 §7.5: Plain Down must collapse selection. anchor={}, head={}",
         selection.anchor,
         selection.head
     );
     assert_eq!(
         selection.anchor, cursor.pos,
-        "RFC-HAL-107 §7.5: anchor must equal cursor.pos after collapse"
+        "SPEC-HAL-107 §7.5: anchor must equal cursor.pos after collapse"
     );
 }
 
 #[test]
-fn plain_vertical_movement_preserves_preferred_x_after_collapse_rfc_107_7_5() {
-    // RFC-HAL-107 §7.5: After selection collapse, preferred_x is preserved (not reset).
+fn plain_vertical_movement_preserves_preferred_x_after_collapse_SPEC_107_7_5() {
+    // SPEC-HAL-107 §7.5: After selection collapse, preferred_x is preserved (not reset).
 
     let text = "ABCDE\nFGHIJ\nKLMNO";
     let boundaries = make_multiline_boundaries(text);
@@ -1454,7 +1454,7 @@ fn plain_vertical_movement_preserves_preferred_x_after_collapse_rfc_107_7_5() {
     // preferred_x must be preserved through the collapse
     assert_eq!(
         cursor.preferred_x, px_before,
-        "RFC-HAL-107 §7.5: preferred_x must be preserved after collapse. Was {:?}, now {:?}",
+        "SPEC-HAL-107 §7.5: preferred_x must be preserved after collapse. Was {:?}, now {:?}",
         px_before, cursor.preferred_x
     );
 }
@@ -1464,8 +1464,8 @@ fn plain_vertical_movement_preserves_preferred_x_after_collapse_rfc_107_7_5() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn shift_up_extends_selection_anchor_fixed_rfc_107_7_5() {
-    // RFC-HAL-107 §7.5: Shift+Up extends selection upward, anchor remains at original position.
+fn shift_up_extends_selection_anchor_fixed_SPEC_107_7_5() {
+    // SPEC-HAL-107 §7.5: Shift+Up extends selection upward, anchor remains at original position.
 
     let text = "ABCDE\nFGHIJ\nKLMNO";
     let boundaries = make_multiline_boundaries(text);
@@ -1483,20 +1483,20 @@ fn shift_up_extends_selection_anchor_fixed_rfc_107_7_5() {
     // Anchor must be fixed at original position (15)
     assert_eq!(
         selection.anchor, 15,
-        "RFC-HAL-107 §7.5: Shift+Up must fix anchor at original position (15), got {}",
+        "SPEC-HAL-107 §7.5: Shift+Up must fix anchor at original position (15), got {}",
         selection.anchor
     );
 
     // Head follows cursor
     assert_eq!(
         selection.head, cursor.pos,
-        "RFC-HAL-107 §7.5: head must follow cursor"
+        "SPEC-HAL-107 §7.5: head must follow cursor"
     );
 
     // Selection is non-empty
     assert!(
         !selection.is_empty(),
-        "RFC-HAL-107 §7.5: Selection must be non-empty after Shift+Up"
+        "SPEC-HAL-107 §7.5: Selection must be non-empty after Shift+Up"
     );
 
     // Another Shift+Up
@@ -1505,14 +1505,14 @@ fn shift_up_extends_selection_anchor_fixed_rfc_107_7_5() {
     // Anchor must STILL be 15
     assert_eq!(
         selection.anchor, 15,
-        "RFC-HAL-107 §7.5: Anchor must remain fixed after second Shift+Up, got {}",
+        "SPEC-HAL-107 §7.5: Anchor must remain fixed after second Shift+Up, got {}",
         selection.anchor
     );
 }
 
 #[test]
-fn shift_down_extends_selection_anchor_fixed_rfc_107_7_5() {
-    // RFC-HAL-107 §7.5: Shift+Down extends selection downward, anchor remains at original position.
+fn shift_down_extends_selection_anchor_fixed_SPEC_107_7_5() {
+    // SPEC-HAL-107 §7.5: Shift+Down extends selection downward, anchor remains at original position.
 
     let text = "ABCDE\nFGHIJ\nKLMNO";
     let boundaries = make_multiline_boundaries(text);
@@ -1530,20 +1530,20 @@ fn shift_down_extends_selection_anchor_fixed_rfc_107_7_5() {
     // Anchor must be fixed at original position (2)
     assert_eq!(
         selection.anchor, 2,
-        "RFC-HAL-107 §7.5: Shift+Down must fix anchor at original position (2), got {}",
+        "SPEC-HAL-107 §7.5: Shift+Down must fix anchor at original position (2), got {}",
         selection.anchor
     );
 
     // Head follows cursor
     assert_eq!(
         selection.head, cursor.pos,
-        "RFC-HAL-107 §7.5: head must follow cursor"
+        "SPEC-HAL-107 §7.5: head must follow cursor"
     );
 
     // Selection is non-empty
     assert!(
         !selection.is_empty(),
-        "RFC-HAL-107 §7.5: Selection must be non-empty after Shift+Down"
+        "SPEC-HAL-107 §7.5: Selection must be non-empty after Shift+Down"
     );
 
     // Another Shift+Down
@@ -1552,14 +1552,14 @@ fn shift_down_extends_selection_anchor_fixed_rfc_107_7_5() {
     // Anchor must STILL be 2
     assert_eq!(
         selection.anchor, 2,
-        "RFC-HAL-107 §7.5: Anchor must remain fixed after second Shift+Down, got {}",
+        "SPEC-HAL-107 §7.5: Anchor must remain fixed after second Shift+Down, got {}",
         selection.anchor
     );
 }
 
 #[test]
-fn shift_vertical_preserves_preferred_x_during_selection_growth_rfc_107_7_5() {
-    // RFC-HAL-107 §7.5: preferred_x preserved across selection growth.
+fn shift_vertical_preserves_preferred_x_during_selection_growth_SPEC_107_7_5() {
+    // SPEC-HAL-107 §7.5: preferred_x preserved across selection growth.
 
     // Lines of varying width:
     // Line 0: ABCDEFGH\n  (8 chars, x: 0-70)
@@ -1583,7 +1583,7 @@ fn shift_vertical_preserves_preferred_x_during_selection_growth_rfc_107_7_5() {
     assert_eq!(
         cursor.preferred_x.unwrap(),
         px_first,
-        "RFC-HAL-107 §7.5: preferred_x must be preserved during selection growth"
+        "SPEC-HAL-107 §7.5: preferred_x must be preserved during selection growth"
     );
 
     // Cursor should land at x=50 on line 2 ('N' at byte 15)
@@ -1596,8 +1596,8 @@ fn shift_vertical_preserves_preferred_x_during_selection_growth_rfc_107_7_5() {
 }
 
 #[test]
-fn shift_direction_reversal_preserves_anchor_rfc_107_7_5() {
-    // RFC-HAL-107 §7.5: Shift+Up then Shift+Down reversal preserves anchor, head moves.
+fn shift_direction_reversal_preserves_anchor_SPEC_107_7_5() {
+    // SPEC-HAL-107 §7.5: Shift+Up then Shift+Down reversal preserves anchor, head moves.
 
     let text = "ABCDE\nFGHIJ\nKLMNO";
     let boundaries = make_multiline_boundaries(text);
@@ -1617,7 +1617,7 @@ fn shift_direction_reversal_preserves_anchor_rfc_107_7_5() {
     // Anchor must STILL be 8 (the original starting point)
     assert_eq!(
         selection.anchor, 8,
-        "RFC-HAL-107 §7.5: Direction reversal must preserve anchor at original position (8), got {}",
+        "SPEC-HAL-107 §7.5: Direction reversal must preserve anchor at original position (8), got {}",
         selection.anchor
     );
 
@@ -1629,8 +1629,8 @@ fn shift_direction_reversal_preserves_anchor_rfc_107_7_5() {
 }
 
 #[test]
-fn shift_direction_reversal_can_shrink_selection_rfc_107_7_5() {
-    // RFC-HAL-107 §7.5: Reversing direction shrinks selection correctly.
+fn shift_direction_reversal_can_shrink_selection_SPEC_107_7_5() {
+    // SPEC-HAL-107 §7.5: Reversing direction shrinks selection correctly.
 
     let text = "ABCDE\nFGHIJ\nKLMNO\nPQRST";
     let boundaries = make_multiline_boundaries(text);
@@ -1660,7 +1660,7 @@ fn shift_direction_reversal_can_shrink_selection_rfc_107_7_5() {
     // Head has moved up (shrunk)
     assert!(
         selection.head < head_after_expand,
-        "RFC-HAL-107 §7.5: Reversing must shrink selection. head was {}, now {}",
+        "SPEC-HAL-107 §7.5: Reversing must shrink selection. head was {}, now {}",
         head_after_expand,
         selection.head
     );
@@ -1671,8 +1671,8 @@ fn shift_direction_reversal_can_shrink_selection_rfc_107_7_5() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn shift_up_at_top_does_not_expand_past_start_rfc_107_7_5() {
-    // RFC-HAL-107 §7.5: Shift+Up at top line does NOT expand selection past document start.
+fn shift_up_at_top_does_not_expand_past_start_SPEC_107_7_5() {
+    // SPEC-HAL-107 §7.5: Shift+Up at top line does NOT expand selection past document start.
 
     let text = "ABCDE\nFGHIJ";
     let boundaries = make_multiline_boundaries(text);
@@ -1691,7 +1691,7 @@ fn shift_up_at_top_does_not_expand_past_start_rfc_107_7_5() {
     // Head should be at line start (0), not negative or invalid
     assert_eq!(
         selection.head, 0,
-        "RFC-HAL-107 §7.5: Shift+Up at top must clamp head to document start (0), got {}",
+        "SPEC-HAL-107 §7.5: Shift+Up at top must clamp head to document start (0), got {}",
         selection.head
     );
 
@@ -1700,8 +1700,8 @@ fn shift_up_at_top_does_not_expand_past_start_rfc_107_7_5() {
 }
 
 #[test]
-fn shift_down_at_bottom_does_not_expand_past_end_rfc_107_7_5() {
-    // RFC-HAL-107 §7.5: Shift+Down at bottom line does NOT expand selection past document end.
+fn shift_down_at_bottom_does_not_expand_past_end_SPEC_107_7_5() {
+    // SPEC-HAL-107 §7.5: Shift+Down at bottom line does NOT expand selection past document end.
 
     let text = "ABCDE\nFGHIJ";
     let boundaries = make_multiline_boundaries(text);
@@ -1721,7 +1721,7 @@ fn shift_down_at_bottom_does_not_expand_past_end_rfc_107_7_5() {
     // Head should not exceed document end
     assert!(
         selection.head <= doc_end,
-        "RFC-HAL-107 §7.5: Shift+Down at bottom must not expand past document end. head={}, max={}",
+        "SPEC-HAL-107 §7.5: Shift+Down at bottom must not expand past document end. head={}, max={}",
         selection.head,
         doc_end
     );
@@ -1734,8 +1734,8 @@ fn shift_down_at_bottom_does_not_expand_past_end_rfc_107_7_5() {
 }
 
 #[test]
-fn shift_repeated_up_at_top_is_stable_rfc_107_7_5() {
-    // RFC-HAL-107 §7.5: Repeated Shift+Up at top is stable (selection does not drift or mutate).
+fn shift_repeated_up_at_top_is_stable_SPEC_107_7_5() {
+    // SPEC-HAL-107 §7.5: Repeated Shift+Up at top is stable (selection does not drift or mutate).
 
     let text = "ABCDE\nFGHIJ";
     let boundaries = make_multiline_boundaries(text);
@@ -1756,25 +1756,25 @@ fn shift_repeated_up_at_top_is_stable_rfc_107_7_5() {
         move_up_select(&mut cursor, &mut selection, &boundaries);
         assert_eq!(
             selection.anchor, anchor_after,
-            "RFC-HAL-107 §7.5: Anchor must remain stable at top. Iteration {}, expected {}, got {}",
+            "SPEC-HAL-107 §7.5: Anchor must remain stable at top. Iteration {}, expected {}, got {}",
             i, anchor_after, selection.anchor
         );
         assert_eq!(
             selection.head, head_after,
-            "RFC-HAL-107 §7.5: Head must remain stable at top. Iteration {}, expected {}, got {}",
+            "SPEC-HAL-107 §7.5: Head must remain stable at top. Iteration {}, expected {}, got {}",
             i, head_after, selection.head
         );
         assert_eq!(
             cursor.pos, pos_after,
-            "RFC-HAL-107 §7.5: cursor.pos must remain stable at top. Iteration {}",
+            "SPEC-HAL-107 §7.5: cursor.pos must remain stable at top. Iteration {}",
             i
         );
     }
 }
 
 #[test]
-fn shift_repeated_down_at_bottom_is_stable_rfc_107_7_5() {
-    // RFC-HAL-107 §7.5: Repeated Shift+Down at bottom is stable.
+fn shift_repeated_down_at_bottom_is_stable_SPEC_107_7_5() {
+    // SPEC-HAL-107 §7.5: Repeated Shift+Down at bottom is stable.
 
     let text = "ABCDE\nFGHIJ";
     let boundaries = make_multiline_boundaries(text);
@@ -1795,17 +1795,17 @@ fn shift_repeated_down_at_bottom_is_stable_rfc_107_7_5() {
         move_down_select(&mut cursor, &mut selection, &boundaries);
         assert_eq!(
             selection.anchor, anchor_after,
-            "RFC-HAL-107 §7.5: Anchor must remain stable at bottom. Iteration {}, expected {}, got {}",
+            "SPEC-HAL-107 §7.5: Anchor must remain stable at bottom. Iteration {}, expected {}, got {}",
             i, anchor_after, selection.anchor
         );
         assert_eq!(
             selection.head, head_after,
-            "RFC-HAL-107 §7.5: Head must remain stable at bottom. Iteration {}, expected {}, got {}",
+            "SPEC-HAL-107 §7.5: Head must remain stable at bottom. Iteration {}, expected {}, got {}",
             i, head_after, selection.head
         );
         assert_eq!(
             cursor.pos, pos_after,
-            "RFC-HAL-107 §7.5: cursor.pos must remain stable at bottom. Iteration {}",
+            "SPEC-HAL-107 §7.5: cursor.pos must remain stable at bottom. Iteration {}",
             i
         );
     }
@@ -1816,8 +1816,8 @@ fn shift_repeated_down_at_bottom_is_stable_rfc_107_7_5() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn shift_up_through_empty_line_deterministic_rfc_107_7_5() {
-    // RFC-HAL-107 §7.5: Shift+Up through empty line is deterministic, empty line participates.
+fn shift_up_through_empty_line_deterministic_SPEC_107_7_5() {
+    // SPEC-HAL-107 §7.5: Shift+Up through empty line is deterministic, empty line participates.
 
     // Text: "ABCDE\n\nFGHIJ"
     // Line 0: A(0) B(1) C(2) D(3) E(4) \n(5)
@@ -1849,8 +1849,8 @@ fn shift_up_through_empty_line_deterministic_rfc_107_7_5() {
 }
 
 #[test]
-fn shift_down_through_empty_line_deterministic_rfc_107_7_5() {
-    // RFC-HAL-107 §7.5: Shift+Down through empty line is deterministic, empty line participates.
+fn shift_down_through_empty_line_deterministic_SPEC_107_7_5() {
+    // SPEC-HAL-107 §7.5: Shift+Down through empty line is deterministic, empty line participates.
 
     // Text: "ABCDE\n\nFGHIJ"
     // Line 0: A(0) B(1) C(2) D(3) E(4) \n(5)
@@ -1882,8 +1882,8 @@ fn shift_down_through_empty_line_deterministic_rfc_107_7_5() {
 }
 
 #[test]
-fn shift_through_empty_line_preserves_preferred_x_rfc_107_7_5() {
-    // RFC-HAL-107 §7.5: preferred_x unaffected by empty line during selection extension.
+fn shift_through_empty_line_preserves_preferred_x_SPEC_107_7_5() {
+    // SPEC-HAL-107 §7.5: preferred_x unaffected by empty line during selection extension.
 
     // Lines:
     // Line 0: ABCDEFGH\n  (8 chars, x: 0-70)
@@ -1910,7 +1910,7 @@ fn shift_through_empty_line_preserves_preferred_x_rfc_107_7_5() {
     assert_eq!(
         cursor.preferred_x.unwrap(),
         px_after_empty,
-        "RFC-HAL-107 §7.5: preferred_x must be preserved through empty line during selection"
+        "SPEC-HAL-107 §7.5: preferred_x must be preserved through empty line during selection"
     );
 
     // Should land at x=50 on line 2 = 'N' at byte 15

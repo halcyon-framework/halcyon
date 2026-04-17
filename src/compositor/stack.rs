@@ -1,8 +1,8 @@
 //! Surface stack management for the compositor.
 //!
-//! RFC-HAL-081A: Ordered surface stack (frozen contract).
-//! RFC-HAL-081B: Type-level surface role separation.
-//! RFC-HAL-081C: Overlay surface support.
+//! SPEC-HAL-081A: Ordered surface stack (frozen contract).
+//! SPEC-HAL-081B: Type-level surface role separation.
+//! SPEC-HAL-081C: Overlay surface support.
 
 use super::contract::{
     BaseContract, Contract, Contracted, MultiSurfaceContract, SceneKey,
@@ -63,7 +63,7 @@ impl SurfaceStack {
         id
     }
 
-    /// RFC-HAL-081C: Create a new overlay surface and add it to the stack.
+    /// SPEC-HAL-081C: Create a new overlay surface and add it to the stack.
     ///
     /// # Arguments
     ///
@@ -116,14 +116,14 @@ impl SurfaceStack {
     /// Remove a surface from the stack.
     ///
     /// If removing a base surface, all its overlay children are also removed
-    /// (RFC-HAL-081C INV-LIFE-04, INV-LIFE-05).
+    /// (SPEC-HAL-081C INV-LIFE-04, INV-LIFE-05).
     ///
     /// Returns `true` if the surface was found and removed.
     pub fn destroy_surface(&mut self, id: SurfaceId) -> bool {
         if let Some(idx) = self.find_index(id) {
             let is_base = self.surfaces[idx].is_base();
 
-            // RFC-HAL-081C INV-LIFE-04/05: Cascade-destroy overlay children
+            // SPEC-HAL-081C INV-LIFE-04/05: Cascade-destroy overlay children
             if is_base {
                 // Remove all overlays that have this surface as parent
                 self.surfaces
@@ -191,7 +191,7 @@ impl SurfaceStack {
     /// Active, overlay, and focused surface fields are passed through verbatim.
     /// SurfaceStack does not retain any projection data.
     ///
-    /// RFC-HAL-246 consumption entry point. Zero navigation imports.
+    /// SPEC-HAL-246 consumption entry point. Zero navigation imports.
     /// Zero inference. Zero stored state.
     pub fn apply_projection(
         &self,
@@ -219,32 +219,32 @@ impl SurfaceStack {
     /// Get a snapshot of the surface stack for rendering (BaseContract).
     ///
     /// The snapshot is an immutable, ordered list of BASE surface descriptors only.
-    /// Overlay surfaces are filtered out (RFC-HAL-081C: renderer invisibility).
+    /// Overlay surfaces are filtered out (SPEC-HAL-081C: renderer invisibility).
     ///
-    /// # Contract Enforcement (RFC-HAL-081A)
+    /// # Contract Enforcement (SPEC-HAL-081A)
     ///
     /// Returns `SurfaceStackSnapshot<BaseContract>`, which enforces the single-surface
     /// constraint. For multi-surface (multi-window), use `snapshot_multi()`.
     ///
-    /// # Renderer Isolation (RFC-HAL-081C)
+    /// # Renderer Isolation (SPEC-HAL-081C)
     ///
     /// This method returns ONLY base surfaces. Overlay surfaces are compositor-internal
     /// and MUST NOT reach the renderer. This is the enforcement point for
     /// renderer invisibility.
     pub fn snapshot(&self) -> SurfaceStackSnapshot<BaseContract> {
-        // RFC-HAL-081A: Enforce single-surface constraint (on base surfaces only)
+        // SPEC-HAL-081A: Enforce single-surface constraint (on base surfaces only)
         let base_count = self.base_surface_count();
         assert_base_contract_surface_count(base_count);
 
         self.build_snapshot()
     }
 
-    /// Get a snapshot of the surface stack for multi-surface rendering (RFC-HAL-081B).
+    /// Get a snapshot of the surface stack for multi-surface rendering (SPEC-HAL-081B).
     ///
     /// Returns `SurfaceStackSnapshot<MultiSurfaceContract>`, which permits multiple
     /// base surfaces. Overlay surfaces are still filtered out.
     ///
-    /// # Renderer Isolation (RFC-HAL-081C)
+    /// # Renderer Isolation (SPEC-HAL-081C)
     ///
     /// This method returns ONLY base surfaces. Overlay surfaces are compositor-internal
     /// and MUST NOT reach the renderer.
@@ -255,7 +255,7 @@ impl SurfaceStack {
 
     /// Internal snapshot builder, generic over contract.
     ///
-    /// # OVERLAY ISOLATION BOUNDARY (RFC-HAL-081C)
+    /// # OVERLAY ISOLATION BOUNDARY (SPEC-HAL-081C)
     ///
     /// The filter below is the ONLY barrier preventing overlay surfaces from
     /// reaching the renderer. If you remove or weaken this filter, overlays
@@ -304,12 +304,12 @@ impl SurfaceStack {
         self.surfaces.len()
     }
 
-    /// RFC-HAL-081C: Get the number of base surfaces.
+    /// SPEC-HAL-081C: Get the number of base surfaces.
     pub fn base_surface_count(&self) -> usize {
         self.surfaces.iter().filter(|s| s.is_base()).count()
     }
 
-    /// RFC-HAL-081C: Get the number of overlay surfaces.
+    /// SPEC-HAL-081C: Get the number of overlay surfaces.
     #[allow(dead_code)] // Will be used in future 081C tasks
     pub(super) fn overlay_count(&self) -> usize {
         self.surfaces.iter().filter(|s| s.is_overlay()).count()
@@ -325,7 +325,7 @@ impl SurfaceStack {
         self.find_index(id).is_some()
     }
 
-    /// RFC-HAL-081C: Check if a surface is a base surface.
+    /// SPEC-HAL-081C: Check if a surface is a base surface.
     #[allow(dead_code)] // Will be used in future 081C tasks
     pub(super) fn is_base_surface(&self, id: SurfaceId) -> bool {
         self.find_index(id)
@@ -333,7 +333,7 @@ impl SurfaceStack {
             .unwrap_or(false)
     }
 
-    /// RFC-HAL-081C: Get the parent surface of an overlay.
+    /// SPEC-HAL-081C: Get the parent surface of an overlay.
     ///
     /// Returns `Some(parent_id)` if `id` is an overlay surface.
     /// Returns `None` if `id` is a base surface or does not exist.
@@ -345,7 +345,7 @@ impl SurfaceStack {
         self.get_state(id).and_then(|s| s.parent_surface)
     }
 
-    /// RFC-HAL-081C: Get all overlay children of a base surface.
+    /// SPEC-HAL-081C: Get all overlay children of a base surface.
     ///
     /// Returns overlay IDs in ascending z-index order (matching stack ordering).
     /// Returns empty if `parent` does not exist or is not a base surface.
@@ -400,7 +400,7 @@ impl SurfaceStack {
 /// descriptors in the exact order provided by the caller. No reordering.
 /// No inference. No field recomputation. Not retained by SurfaceStack.
 ///
-/// RFC-HAL-246: Zero authority. Read-only. Zero navigation imports.
+/// SPEC-HAL-246: Zero authority. Read-only. Zero navigation imports.
 #[derive(Debug, Clone)]
 pub struct ProjectedSurfaceView {
     /// Navigation surfaces resolved to descriptors in projection order.
@@ -428,7 +428,7 @@ pub struct ProjectedSurfaceView {
 /// This prevents unsupported multi-surface code from compiling without explicit
 /// introduction of new contract marker types.
 ///
-/// # Surface Role (RFC-HAL-081B)
+/// # Surface Role (SPEC-HAL-081B)
 ///
 /// Under `BaseContract`, all surfaces are `SurfaceDescriptor<BaseSurfaceTag>`.
 /// Overlay surfaces (`OverlaySurfaceTag`) require `MultiSurfaceContract`.
@@ -575,7 +575,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-081A Guards
+    // SPEC-HAL-081A Guards
     // ========================================================================
 
     /// Guard: snapshot_unchecked() is test-only (#[cfg(test)]).
@@ -596,10 +596,10 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-081C Overlay Tests
+    // SPEC-HAL-081C Overlay Tests
     // ========================================================================
 
-    /// RFC-HAL-081C: Overlay surface creation.
+    /// SPEC-HAL-081C: Overlay surface creation.
     ///
     /// Verifies overlay surfaces can be created with valid parent.
     #[test]
@@ -630,7 +630,7 @@ mod tests {
         assert_eq!(overlay_state.parent_surface, Some(base_id));
     }
 
-    /// RFC-HAL-081C: Overlay surfaces are invisible to renderer snapshots.
+    /// SPEC-HAL-081C: Overlay surfaces are invisible to renderer snapshots.
     ///
     /// Verifies snapshot() returns only base surfaces, not overlays.
     #[test]
@@ -654,7 +654,7 @@ mod tests {
         assert_eq!(snapshot.iter().next().unwrap().id, base_id);
     }
 
-    /// RFC-HAL-081C INV-PROV-02: Cannot create overlay with non-base parent.
+    /// SPEC-HAL-081C INV-PROV-02: Cannot create overlay with non-base parent.
     #[test]
     fn test_overlay_rejects_non_base_parent() {
         let mut stack = SurfaceStack::new();
@@ -674,7 +674,7 @@ mod tests {
         );
     }
 
-    /// RFC-HAL-081C INV-ZORD-02: Overlay z-index must be > parent z-index.
+    /// SPEC-HAL-081C INV-ZORD-02: Overlay z-index must be > parent z-index.
     #[test]
     fn test_overlay_rejects_low_z_index() {
         let mut stack = SurfaceStack::new();
@@ -691,7 +691,7 @@ mod tests {
         );
     }
 
-    /// RFC-HAL-081C INV-PROV-01: Overlay requires existing parent.
+    /// SPEC-HAL-081C INV-PROV-01: Overlay requires existing parent.
     #[test]
     fn test_overlay_rejects_nonexistent_parent() {
         let mut stack = SurfaceStack::new();
@@ -710,7 +710,7 @@ mod tests {
         );
     }
 
-    /// RFC-HAL-081C INV-LIFE-04/05: Destroying base cascades to overlays.
+    /// SPEC-HAL-081C INV-LIFE-04/05: Destroying base cascades to overlays.
     #[test]
     fn test_destroy_base_cascades_to_overlays() {
         let mut stack = SurfaceStack::new();
@@ -741,7 +741,7 @@ mod tests {
         assert!(!stack.contains(overlay2_id.unwrap()));
     }
 
-    /// RFC-HAL-081C: Destroying overlay does not affect base.
+    /// SPEC-HAL-081C: Destroying overlay does not affect base.
     #[test]
     fn test_destroy_overlay_preserves_base() {
         let mut stack = SurfaceStack::new();
@@ -761,7 +761,7 @@ mod tests {
         assert!(!stack.contains(overlay_id));
     }
 
-    /// RFC-HAL-081C: Base surface state has parent_surface=None.
+    /// SPEC-HAL-081C: Base surface state has parent_surface=None.
     ///
     /// Note: SurfaceDescriptor does NOT have parent_surface (ABI frozen).
     /// Overlay provenance is internal to compositor only.
@@ -783,7 +783,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-081C Invariant Guards
+    // SPEC-HAL-081C Invariant Guards
     // ========================================================================
 
     /// INVARIANT: Overlay z-index is always greater than parent's z-index.
@@ -970,15 +970,15 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-081B Multi-Surface Contract Tests
+    // SPEC-HAL-081B Multi-Surface Contract Tests
     // ========================================================================
 
-    /// RFC-HAL-081A: BaseContract rejects multiple base surfaces.
+    /// SPEC-HAL-081A: BaseContract rejects multiple base surfaces.
     ///
     /// Under BaseContract, creating a second base surface causes snapshot()
     /// to panic (in BOTH debug and release builds). Use snapshot_multi() for multi-window.
     #[test]
-    #[should_panic(expected = "RFC-HAL-081A violation")]
+    #[should_panic(expected = "SPEC-HAL-081A violation")]
     fn contract_base_rejects_multiple_surfaces() {
         let mut stack = SurfaceStack::new();
 
@@ -992,7 +992,7 @@ mod tests {
         let _snapshot = stack.snapshot();
     }
 
-    /// RFC-HAL-081B: MultiSurfaceContract permits multiple base surfaces.
+    /// SPEC-HAL-081B: MultiSurfaceContract permits multiple base surfaces.
     ///
     /// Under MultiSurfaceContract, creating multiple base surfaces is valid
     /// and snapshot_multi() returns all of them in z-order.
@@ -1024,10 +1024,10 @@ mod tests {
         assert_eq!(surfaces[2].z_index, 15);
     }
 
-    /// RFC-HAL-081B: Overlays excluded from MultiSurfaceContract snapshot.
+    /// SPEC-HAL-081B: Overlays excluded from MultiSurfaceContract snapshot.
     ///
     /// Even under MultiSurfaceContract, overlay surfaces are still filtered
-    /// out of snapshots (RFC-HAL-081C renderer invisibility).
+    /// out of snapshots (SPEC-HAL-081C renderer invisibility).
     #[test]
     fn contract_multi_surface_excludes_overlays() {
         let mut stack = SurfaceStack::new();
@@ -1068,7 +1068,7 @@ mod tests {
         );
     }
 
-    /// RFC-HAL-081B: Both contracts filter overlays identically.
+    /// SPEC-HAL-081B: Both contracts filter overlays identically.
     ///
     /// Verifies that overlay filtering is contract-independent.
     #[test]

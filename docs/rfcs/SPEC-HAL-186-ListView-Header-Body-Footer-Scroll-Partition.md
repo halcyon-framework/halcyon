@@ -1,26 +1,26 @@
-# RFC-HAL-186: ListView Header / Body / Footer Scroll Partition Law
+# SPEC-HAL-186: ListView Header / Body / Footer Scroll Partition Law
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Core Widget / Layout Subsystems
 **Scope:** ListView
-**Depends on:** RFC-HAL-158, RFC-HAL-168, RFC-HAL-179, RFC-HAL-179A, RFC-HAL-180
+**Depends on:** SPEC-HAL-158, SPEC-HAL-168, SPEC-HAL-179, SPEC-HAL-179A, SPEC-HAL-180
 **Non-Goals:** Rendering style, visuals, interaction semantics beyond scroll and layout law
 
 ---
 
 ## 1. Purpose
 
-This RFC defines the structural and scrolling partition of ListView into Header, Body, and optional Footer domains.
+This SPEC defines the structural and scrolling partition of ListView into Header, Body, and optional Footer domains.
 
 Its purpose is to permanently eliminate ambiguity, hacks, and accidental coupling between scrolling, column geometry, and layout responsibilities.
 
-This RFC is foundational. Any ListView implementation that violates it is invalid by definition.
+This SPEC is foundational. Any ListView implementation that violates it is invalid by definition.
 
 ---
 
 ## 2. Scope
 
-This RFC governs:
+This SPEC governs:
 
 * Spatial ownership of Header, Body, Footer
 * Vertical and horizontal scroll participation
@@ -28,7 +28,7 @@ This RFC governs:
 * Interaction with the TabularSubstrate
 * Forbidden architectural patterns
 
-This RFC does not define rendering style, visuals, or interaction semantics beyond scroll and layout law.
+This SPEC does not define rendering style, visuals, or interaction semantics beyond scroll and layout law.
 
 ---
 
@@ -90,7 +90,7 @@ Header and Body share a single horizontal axis.
 
 **INV-PART-HSCROLL-2 — TabularSubstrate Propagation**
 
-Horizontal scroll offset is propagated exclusively by TabularSubstrate as a post-geometry transform (RFC-HAL-168).
+Horizontal scroll offset is propagated exclusively by TabularSubstrate as a post-geometry transform (SPEC-HAL-168).
 
 **INV-PART-HSCROLL-3 — No Independent Horizontal State**
 
@@ -166,7 +166,7 @@ Violations invalidate the ListView implementation.
 
 ## 11. Acceptance Criteria
 
-This RFC is satisfied when:
+This SPEC is satisfied when:
 
 * Header and Footer remain visually stationary during vertical scrolling
 * Column alignment remains exact under horizontal scroll

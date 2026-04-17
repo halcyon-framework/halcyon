@@ -1,6 +1,6 @@
-# **RFC-HAL-068 — Text Compositing Effects (Shadows, Outlines, Glows)**
+# **SPEC-HAL-068 — Text Compositing Effects (Shadows, Outlines, Glows)**
 
-**RFC-HAL-068**
+**SPEC-HAL-068**
 **Text Compositing Effects (Shadows, Outlines, Glows)**
 **Author:** Halcyon Architect
 **Status:** Design – Not Implemented
@@ -8,13 +8,13 @@
 
 **Depends On:**
 
-* RFC-HAL-047 Native Text Backends
-* RFC-HAL-048 Text Layout Engine
-* RFC-HAL-049 Font Resolution
-* RFC-HAL-050 HarfBuzz Complex Shaping
-* RFC-HAL-051 Font Loading / Hot-Swap
-* RFC-HAL-066 Unified Glyph Raster Pipeline
-* RFC-HAL-067 Subpixel & SDF Text Rendering v2
+* SPEC-HAL-047 Native Text Backends
+* SPEC-HAL-048 Text Layout Engine
+* SPEC-HAL-049 Font Resolution
+* SPEC-HAL-050 HarfBuzz Complex Shaping
+* SPEC-HAL-051 Font Loading / Hot-Swap
+* SPEC-HAL-066 Unified Glyph Raster Pipeline
+* SPEC-HAL-067 Subpixel & SDF Text Rendering v2
 
 ---
 
@@ -36,7 +36,7 @@ Renderer-level GPU text compositing:
 5. Unified effect model
 6. Works for both subpixel and SDF paths
 
-This RFC does **not** include animations or transitions (RFC-069).
+This SPEC does **not** include animations or transitions (SPEC-069).
 
 ---
 
@@ -202,7 +202,7 @@ Two pipelines:
 
 ### **6.3 Instance Format**
 
-Extended from RFC-067:
+Extended from SPEC-067:
 
 ```
 struct TextInstance {
@@ -247,7 +247,7 @@ Native glyphs fallback to convolution.
 
 ---
 
-## **8. Text Layout (RFC-048)**
+## **8. Text Layout (SPEC-048)**
 
 Unchanged:
 
@@ -329,7 +329,7 @@ Expected +40–60% glyph cost for heavy FX text.
 
 ### **11.2 Future Work**
 
-RFC-HAL-069 will cover:
+SPEC-HAL-069 will cover:
 
 * Animated glow pulses
 * Dynamic shadows

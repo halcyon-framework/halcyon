@@ -148,7 +148,7 @@ impl ParityWidget {
                 .push_rounded_rect(rect, color, RoundedCorners::uniform(0.0), 1, cx.scene_key);
         }
 
-        // Label below (probe API per RFC-HAL-159)
+        // Label below (probe API per SPEC-HAL-159)
         #[cfg(debug_assertions)]
         {
             let label_y = y + RECT_SIZE + 5.0;
@@ -259,7 +259,7 @@ impl Widget for ParityWidget {
             show_path,
         );
 
-        // Mode indicator and instructions (probe API per RFC-HAL-159)
+        // Mode indicator and instructions (probe API per SPEC-HAL-159)
         #[cfg(debug_assertions)]
         {
             let mode_text = format!("Mode: {} | Frame: {}", mode.name(), frame);

@@ -1,10 +1,10 @@
-// RFC-HAL-131A: Scroll Substrate & Input Arbitration
+// SPEC-HAL-131A: Scroll Substrate & Input Arbitration
 //
 // This module defines the canonical scroll state model.
 // Scroll is pure math + state - widget-agnostic, virtualization-agnostic.
 //
 // ============================================================================
-// RFC-HAL-142: State Classification
+// SPEC-HAL-142: State Classification
 // ============================================================================
 //
 // ScrollState is GEOMETRIC STATE - a third category distinct from visual/interaction.
@@ -14,7 +14,7 @@
 // - Visual: paint transforms use logical_offset for scroll positioning
 // - Interaction: hit testing uses geometry to determine item under pointer
 //
-// RFC-HAL-142 compliance:
+// SPEC-HAL-142 compliance:
 // - ScrollState contains no visual state (no hover, no animation)
 // - ScrollState contains no interaction state (no selection, no focus)
 // - It is a neutral foundation both systems can read
@@ -22,7 +22,7 @@
 //
 // ============================================================================
 //
-// Key invariants from RFC-HAL-131A:
+// Key invariants from SPEC-HAL-131A:
 // - INV-STATE-1: Exactly one of (anchor, absolute offset) is authoritative
 // - INV-STATE-2: logical_offset is always clamped to [0, max(0, content - viewport)]
 // - INV-STATE-3: content_extent is reported by content, not computed by ScrollContainer
@@ -82,12 +82,12 @@
 use crate::core::math::{Point, Size};
 
 // ============================================================================
-// RFC-HAL-133: Linked Scrolling Support
+// SPEC-HAL-133: Linked Scrolling Support
 // ============================================================================
 
 /// Scroll group identifier for linked/synchronized scrolling.
 ///
-/// RFC-HAL-133: Multiple ScrollArea instances may share a ScrollGroupId
+/// SPEC-HAL-133: Multiple ScrollArea instances may share a ScrollGroupId
 /// to synchronize their scroll offsets.
 ///
 /// INV-LINK-MODE-OFFSET-1: Follower offset is clamped to its own scroll bounds.
@@ -103,7 +103,7 @@ impl ScrollGroupId {
 
 /// Stable identity for anchor targets.
 ///
-/// RFC-HAL-131A B.2: Opaque identifier for anchored scroll targets.
+/// SPEC-HAL-131A B.2: Opaque identifier for anchored scroll targets.
 /// May represent RowId, LineId, NodeId, or any stable identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct AnchorId(pub u64);
@@ -116,7 +116,7 @@ impl AnchorId {
 
 /// Scroll anchor for visual stability.
 ///
-/// RFC-HAL-131A B.2: Anchors survive content mutations that preserve target_id.
+/// SPEC-HAL-131A B.2: Anchors survive content mutations that preserve target_id.
 /// Anchor resolution converts this to logical_offset before layout.
 ///
 /// INV-ANCHOR-1: Anchor survives content mutations that preserve target_id.
@@ -143,7 +143,7 @@ impl ScrollAnchor {
 
 /// Anchor resolver trait for content that supports anchor-based scrolling.
 ///
-/// RFC-HAL-131A INV-ANCHOR-RESOLVE-1: Anchor resolution runs before layout.
+/// SPEC-HAL-131A INV-ANCHOR-RESOLVE-1: Anchor resolution runs before layout.
 /// Content widgets implement this to resolve anchor targets to positions.
 ///
 /// CALL SITE INVARIANT (INV-ANCHOR-CALL-SITE):
@@ -165,7 +165,7 @@ pub trait AnchorResolver {
 
 /// Canonical scroll state.
 ///
-/// RFC-HAL-131A B.1: ScrollContainer is sole owner of scroll position and viewport geometry.
+/// SPEC-HAL-131A B.1: ScrollContainer is sole owner of scroll position and viewport geometry.
 /// No widget, layout, or realization logic may override this.
 ///
 /// This is the single source of truth for scroll position. All scroll consumers
@@ -183,7 +183,7 @@ pub struct ScrollState {
     /// INV-STATE-1: If None, absolute mode - logical_offset is authoritative.
     pub anchor: Option<ScrollAnchor>,
 
-    /// RFC-HAL-131A Stage 11: Anchor dirty flag for state-driven resolution.
+    /// SPEC-HAL-131A Stage 11: Anchor dirty flag for state-driven resolution.
     ///
     /// When true, anchor needs resolution. When false, anchor is clean and
     /// resolution can be skipped.
@@ -246,12 +246,12 @@ impl ScrollState {
     ///
     /// INV-STATE-3: Content reports this, ScrollContainer accepts without question.
     /// INV-RESIZE-3: Resize is processed before next layout, not during.
-    /// RFC-HAL-131A Stage 11: Marks anchor dirty if content size changed.
+    /// SPEC-HAL-131A Stage 11: Marks anchor dirty if content size changed.
     ///
     /// NOTE: Does NOT clamp offset during layout. Clamping happens in scroll input
     /// handlers to avoid premature clamping during Flex measurement pass.
     pub fn set_content_extent(&mut self, extent: Size) {
-        // RFC-HAL-131A Stage 11: Mark anchor dirty on content size change
+        // SPEC-HAL-131A Stage 11: Mark anchor dirty on content size change
         if self.content_extent != extent {
             self.mark_anchor_dirty();
         }
@@ -878,7 +878,7 @@ impl ScrollState {
     }
 
     // =========================================================================
-    // RFC-HAL-133: Linked Scrolling Offset Receiver
+    // SPEC-HAL-133: Linked Scrolling Offset Receiver
     // =========================================================================
     //
     // Receives offset from linked scrolling without clearing anchor.
@@ -890,7 +890,7 @@ impl ScrollState {
 
     /// Receive linked scroll offset (does not clear anchor).
     ///
-    /// RFC-HAL-133: Used for linked scrolling propagation.
+    /// SPEC-HAL-133: Used for linked scrolling propagation.
     /// Unlike set_offset(), this does NOT clear the anchor.
     ///
     /// INV-LINK-MODE-OFFSET-1: Offset clamped to this surface's bounds.
@@ -916,7 +916,7 @@ impl ScrollState {
 
     /// Receive linked scroll offset for Y axis only.
     ///
-    /// RFC-HAL-133: Used for vertical linked scrolling.
+    /// SPEC-HAL-133: Used for vertical linked scrolling.
     /// Returns true if offset changed.
     #[inline]
     pub fn receive_linked_offset_y(&mut self, y: f32) -> bool {
@@ -931,7 +931,7 @@ impl ScrollState {
 
     /// Receive linked scroll offset for X axis only.
     ///
-    /// RFC-HAL-133: Used for horizontal linked scrolling.
+    /// SPEC-HAL-133: Used for horizontal linked scrolling.
     /// Returns true if offset changed.
     #[inline]
     pub fn receive_linked_offset_x(&mut self, x: f32) -> bool {
@@ -949,10 +949,10 @@ impl ScrollState {
     /// INV-STATE-1: Anchor becomes authoritative until next absolute operation.
     /// INV-ANCHOR-RESOLVE-1: Must call resolve_anchor() before layout.
     ///
-    /// RFC-HAL-131A Stage 9: Internal API. Use ScrollArea::set_anchor_at_viewport_y
+    /// SPEC-HAL-131A Stage 9: Internal API. Use ScrollArea::set_anchor_at_viewport_y
     /// for intent-named anchor creation.
     ///
-    /// RFC-HAL-131A Stage 11: Sets anchor_dirty = true to trigger resolution.
+    /// SPEC-HAL-131A Stage 11: Sets anchor_dirty = true to trigger resolution.
     #[doc(hidden)]
     pub fn set_anchor(&mut self, anchor: ScrollAnchor) {
         self.anchor = Some(anchor);
@@ -962,14 +962,14 @@ impl ScrollState {
     /// Clear anchor, keeping current logical_offset.
     ///
     /// INV-STATE-1: Switches to absolute mode.
-    /// RFC-HAL-131A Stage 11: Clears both anchor and anchor_dirty.
+    /// SPEC-HAL-131A Stage 11: Clears both anchor and anchor_dirty.
     pub fn clear_anchor(&mut self) {
         self.anchor = None;
         self.anchor_dirty = false;
     }
 
     // =========================================================================
-    // RFC-HAL-131A Stage 11: Anchor Dirtying & Re-arm Semantics
+    // SPEC-HAL-131A Stage 11: Anchor Dirtying & Re-arm Semantics
     // =========================================================================
     //
     // State-driven anchor resolution. Anchors persist across frames without
@@ -982,7 +982,7 @@ impl ScrollState {
 
     /// Check if anchor needs resolution.
     ///
-    /// RFC-HAL-131A Stage 11: Returns true if anchor exists AND is dirty.
+    /// SPEC-HAL-131A Stage 11: Returns true if anchor exists AND is dirty.
     #[inline]
     pub fn is_anchor_dirty(&self) -> bool {
         self.anchor.is_some() && self.anchor_dirty
@@ -990,7 +990,7 @@ impl ScrollState {
 
     /// Mark anchor as dirty, triggering resolution on next cycle.
     ///
-    /// RFC-HAL-131A Stage 11: Public invalidation hook.
+    /// SPEC-HAL-131A Stage 11: Public invalidation hook.
     /// No-op if no anchor is set.
     ///
     /// Use case: Content mutations (insert, delete, resize) that require
@@ -1004,7 +1004,7 @@ impl ScrollState {
 
     /// Clear anchor dirty flag after successful resolution.
     ///
-    /// RFC-HAL-131A Stage 11: Internal API for resolution scheduling.
+    /// SPEC-HAL-131A Stage 11: Internal API for resolution scheduling.
     /// Called after anchor is successfully resolved.
     #[inline]
     pub(crate) fn clear_anchor_dirty(&mut self) {
@@ -1013,29 +1013,29 @@ impl ScrollState {
 
     /// Resolve anchor to logical_offset before layout.
     ///
-    /// RFC-HAL-131A INV-ANCHOR-RESOLVE-1: This MUST be called before layout begins.
-    /// RFC-HAL-131A INV-ANCHOR-RESOLVE-2: After this, paint uses logical_offset only.
+    /// SPEC-HAL-131A INV-ANCHOR-RESOLVE-1: This MUST be called before layout begins.
+    /// SPEC-HAL-131A INV-ANCHOR-RESOLVE-2: After this, paint uses logical_offset only.
     ///
     /// INV-ANCHOR-CALL-SITE: This method MUST be called ONLY by ScrollContainer,
     /// BEFORE layout begins. It MUST NEVER be invoked from layout or paint code.
     ///
     /// If anchor resolution fails, falls back to absolute mode with current offset.
     ///
-    /// # RFC-HAL-133 Phase 2: Origin-Agnostic Resolution Guarantee
+    /// # SPEC-HAL-133 Phase 2: Origin-Agnostic Resolution Guarantee
     ///
     /// This function is origin-agnostic by construction. The resolver receives only
     /// `ScrollAnchor` (target_id, target_offset, viewport_offset) and returns geometry.
     /// There is no field, flag, or branch for anchor origin (user vs linked).
     /// Linked anchors are indistinguishable from user anchors at resolution time.
     pub fn resolve_anchor(&mut self, resolver: &dyn AnchorResolver) {
-        // RFC-HAL-133 Phase 2 INV: Anchor resolution is origin-agnostic.
+        // SPEC-HAL-133 Phase 2 INV: Anchor resolution is origin-agnostic.
         // ScrollAnchor contains only: target_id, target_offset, viewport_offset.
         // There is NO origin metadata (is_linked, from_link, source, token, etc.).
         // Resolution depends solely on anchor geometry + resolver layout data.
         debug_assert!(
             std::mem::size_of::<ScrollAnchor>()
                 == std::mem::size_of::<AnchorId>() + 2 * std::mem::size_of::<Point>(),
-            "RFC-HAL-133: ScrollAnchor must contain only target_id + two Points (no origin metadata)"
+            "SPEC-HAL-133: ScrollAnchor must contain only target_id + two Points (no origin metadata)"
         );
 
         let Some(anchor) = self.anchor else { return };
@@ -1133,7 +1133,7 @@ impl ScrollState {
 
 /// Viewport information passed to scroll content via LayoutContext.
 ///
-/// RFC-HAL-131A INV-SCROLL-BOUNDARY-STRICT:
+/// SPEC-HAL-131A INV-SCROLL-BOUNDARY-STRICT:
 /// This is the ONLY mechanism by which scroll info reaches content.
 /// No widget may query parent nodes or global state to infer scroll position.
 ///
@@ -1178,7 +1178,7 @@ impl ScrollViewportInfo {
 
 /// Input gesture classification.
 ///
-/// RFC-HAL-131A B.3: Gesture metadata for input arbitration.
+/// SPEC-HAL-131A B.3: Gesture metadata for input arbitration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GestureSource {
     /// Mouse wheel steps
@@ -1195,7 +1195,7 @@ pub enum GestureSource {
 
 /// Gesture lifetime.
 ///
-/// RFC-HAL-131A B.3: Discrete vs continuous gestures.
+/// SPEC-HAL-131A B.3: Discrete vs continuous gestures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GestureLifetime {
     /// Single intent per event (wheel, keyboard)
@@ -1206,7 +1206,7 @@ pub enum GestureLifetime {
 
 /// Input gesture tracking for arbitration.
 ///
-/// RFC-HAL-131A G.1: At most one active gesture per axis at any time.
+/// SPEC-HAL-131A G.1: At most one active gesture per axis at any time.
 /// Higher priority gesture preempts lower priority on same axis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct InputGesture {
@@ -1217,7 +1217,7 @@ pub struct InputGesture {
 impl InputGesture {
     /// Get priority (higher number = higher priority).
     ///
-    /// RFC-HAL-131A G.1 Priority Table:
+    /// SPEC-HAL-131A G.1 Priority Table:
     /// 1. Thumb drag (priority 5)
     /// 2. Touch/Trackpad (priority 4)
     /// 3. Wheel (priority 3)
@@ -1236,8 +1236,8 @@ impl InputGesture {
 
 /// Active gesture state for input arbitration.
 ///
-/// RFC-HAL-131A INV-GESTURE-1: At most one active gesture per axis.
-/// RFC-HAL-131A INV-INPUT-PRIORITY-STRICT: Programmatic scroll MUST NOT preempt user gesture.
+/// SPEC-HAL-131A INV-GESTURE-1: At most one active gesture per axis.
+/// SPEC-HAL-131A INV-INPUT-PRIORITY-STRICT: Programmatic scroll MUST NOT preempt user gesture.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct GestureState {
     /// Active gesture on horizontal axis
@@ -1256,7 +1256,7 @@ impl GestureState {
 
     /// Try to start a gesture. Returns per-axis acceptance.
     ///
-    /// RFC-HAL-131A INV-GESTURE-2: Higher priority preempts lower priority.
+    /// SPEC-HAL-131A INV-GESTURE-2: Higher priority preempts lower priority.
     ///
     /// Returns (accepted_horizontal, accepted_vertical) for explicit per-axis semantics.
     /// No silent partial acceptance: caller knows exactly which axes were accepted.
@@ -1308,7 +1308,7 @@ impl GestureState {
 
     /// Check if programmatic scroll is allowed per axis.
     ///
-    /// RFC-HAL-131A INV-INPUT-PRIORITY-STRICT:
+    /// SPEC-HAL-131A INV-INPUT-PRIORITY-STRICT:
     /// Programmatic requests MUST be deferred or rejected if any non-programmatic
     /// gesture is active on that axis.
     ///

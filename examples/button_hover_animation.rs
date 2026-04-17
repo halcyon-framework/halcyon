@@ -1,4 +1,4 @@
-// RFC-HAL-021 Stage 5/6: Button Animation Example
+// SPEC-HAL-021 Stage 5/6: Button Animation Example
 // Demonstrates hover and pressed animations using the capability injection pipeline.
 // Single button, visual confirmation only.
 
@@ -13,7 +13,7 @@ fn main() {
         .with_max_level(tracing::Level::INFO)
         .init();
 
-    println!("=== RFC-HAL-021: Button Animation Demo ===");
+    println!("=== SPEC-HAL-021: Button Animation Demo ===");
     println!("Hover: White overlay fades in/out (0.12s)");
     println!("Press: Dark overlay appears on click (0.08s)");
     println!("Press Escape to exit.");

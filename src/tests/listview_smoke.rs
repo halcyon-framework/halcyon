@@ -24,7 +24,7 @@ use crate::widgets::tabular_view::row::RowId;
 // Test Data Source (Simple In-Memory Implementation)
 // =============================================================================
 
-/// Simple test data source implementing RFC-HAL-188 DataSource trait.
+/// Simple test data source implementing SPEC-HAL-188 DataSource trait.
 ///
 /// This is a minimal implementation for smoke testing.
 /// For comprehensive testing, use the baseline oracle.
@@ -200,7 +200,7 @@ fn test_no_index_based_apis() {
     // - get_index(row_id)
     //
     // If any such methods are added, this test should be updated
-    // with a clear RFC justification.
+    // with a clear SPEC justification.
 
     let source = TestDataSource::with_rows(10);
     let list_view = ListView::new(source);
@@ -697,7 +697,7 @@ fn test_listview_has_no_selection_state() {
     // ListView is a pass-through; it has NO selection field.
     //
     // If someone adds list_view.selected_rows(), this test should fail compilation
-    // or require explicit RFC justification.
+    // or require explicit SPEC justification.
     let substrate_selection = list_view
         .substrate()
         .legacy_selection_state()

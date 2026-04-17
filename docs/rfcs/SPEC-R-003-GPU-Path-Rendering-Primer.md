@@ -1,4 +1,4 @@
-# **RFC-R-003: GPU Path Rendering Primer**
+# **SPEC-R-003: GPU Path Rendering Primer**
 
 **Author:** JC
 **Date:** 2025-11-24
@@ -50,7 +50,7 @@ But **full vector/path rendering** (Bezier curves, SVG, arbitrary strokes) is da
 
 We must define *exactly what is allowed*, so Halcyon does not accidentally evolve into Skia, Cairo, or Pathfinder.
 
-This RFC establishes the "safe vector subset."
+This SPEC establishes the "safe vector subset."
 
 ---
 
@@ -90,7 +90,7 @@ Shader: solid or gradient
 
 ### 4.2 Rounded Rect
 
-Already defined in clipping RFC.
+Already defined in clipping SPEC.
 Rounded corners only.
 Uniform radius or per-corner config.
 
@@ -254,7 +254,7 @@ Worst-case cost:
 * Dial widgets
 * Pie chart slices (future?)
 
-This RFC gives permission to support these without expanding scope.
+This SPEC gives permission to support these without expanding scope.
 
 ---
 

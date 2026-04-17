@@ -1,9 +1,9 @@
-# RFC-HAL-085 Compliance Audit Report
+# SPEC-HAL-085 Compliance Audit Report
 
 **Audit Date:** 2026-01-14
 **Scope:** Shader-level contracts only
 **Mode:** Read-only, non-destructive
-**Reference:** RFC-HAL-085 — Halcyon Shader Suite v1
+**Reference:** SPEC-HAL-085 — Halcyon Shader Suite v1
 
 ---
 
@@ -27,9 +27,9 @@
 
 ## 2. Global Uniforms (INV-SHADER-UBO-1)
 
-**RFC Requirement:** 80-byte `Globals` struct at `@group(0) @binding(0)` for all pipelines.
+**SPEC Requirement:** 80-byte `Globals` struct at `@group(0) @binding(0)` for all pipelines.
 
-| Component | RFC Spec | Rust (wgpu_renderer.rs:108) | WGSL Modules |
+| Component | SPEC Spec | Rust (wgpu_renderer.rs:108) | WGSL Modules |
 |-----------|----------|------------------------------|--------------|
 | view_proj | mat4x4<f32> (64B) | `[[f32; 4]; 4]` | All match |
 | surface_size | vec2<f32> (8B) | `[f32; 2]` | All match |
@@ -43,7 +43,7 @@
 
 ## 3. Bind Group 0 (INV-SHADER-BIND-0)
 
-**RFC Requirement:** `@group(0)` reserved for Globals at `@binding(0)` only. No additional bindings.
+**SPEC Requirement:** `@group(0)` reserved for Globals at `@binding(0)` only. No additional bindings.
 
 | Module | Binding | Status |
 |--------|---------|--------|
@@ -62,7 +62,7 @@
 
 ## 4. Entry Points (INV-SHADER-ENTRY-1, INV-SHADER-ENTRY-2)
 
-**RFC Requirement:** Each module must provide `vs_main` and `fs_main -> @location(0) vec4<f32>`.
+**SPEC Requirement:** Each module must provide `vs_main` and `fs_main -> @location(0) vec4<f32>`.
 
 | Module | vs_main | fs_main | Status |
 |--------|---------|---------|--------|
@@ -81,11 +81,11 @@
 
 ## 5. Vertex Input Paths (INV-SHADER-VERT-1, INV-SHADER-VERT-2)
 
-**RFC Requirement:** All pipelines MUST use Path A (QuadVertex+QuadInstance) or Path B (BakedVertex) **exactly as defined**. Additional attributes beyond extra0/extra1/extra are **forbidden**.
+**SPEC Requirement:** All pipelines MUST use Path A (QuadVertex+QuadInstance) or Path B (BakedVertex) **exactly as defined**. Additional attributes beyond extra0/extra1/extra are **forbidden**.
 
 ### Findings:
 
-| Module | Vertex Format | RFC Compliance |
+| Module | Vertex Format | SPEC Compliance |
 |--------|---------------|----------------|
 | rect.wgsl | pos(0), color(1) | **PASS** — Path B subset |
 | image.wgsl | pos(0), uv(1), color(2) | **PASS** — Path B subset |
@@ -100,13 +100,13 @@
 
 **path.wgsl (lines 35-43):**
 - Uses 6 attribute locations for custom PathVertex + PathInstance format
-- `transform_0`, `transform_1`, `clip_id`, `stroke_flag` are NOT in RFC Path A or Path B
+- `transform_0`, `transform_1`, `clip_id`, `stroke_flag` are NOT in SPEC Path A or Path B
 - Rust side (path_pipeline.rs:124-219) confirms this custom format
 
 **text.wgsl / text_macos.wgsl (lines 21-27):**
 - Uses 5 attribute locations including `screen_uv` and `downsample_u`
-- These extra fields are NOT in RFC Path A or Path B
-- Added for LCD subpixel AA (RFC-HAL-064 Phase 5, R-010B)
+- These extra fields are NOT in SPEC Path A or Path B
+- Added for LCD subpixel AA (SPEC-HAL-064 Phase 5, R-010B)
 
 **Verdict:** **FAIL** — 3 modules violate INV-SHADER-VERT-1/VERT-2.
 
@@ -114,7 +114,7 @@
 
 ## 6. Coordinate Transform (INV-SHADER-COORD-2)
 
-**RFC Requirement:** Only the vertex shader converts Absolute Logical → NDC using `Globals.view_proj`.
+**SPEC Requirement:** Only the vertex shader converts Absolute Logical → NDC using `Globals.view_proj`.
 
 | Module | Uses view_proj in vs_main | Status |
 |--------|---------------------------|--------|
@@ -135,7 +135,7 @@
 
 ## 7. Premultiplied Alpha Output (INV-SHADER-ALPHA-1)
 
-**RFC Requirement:** All fragment outputs MUST be premultiplied RGBA: `(r*a, g*a, b*a, a)`.
+**SPEC Requirement:** All fragment outputs MUST be premultiplied RGBA: `(r*a, g*a, b*a, a)`.
 
 | Module | Output Math | Status |
 |--------|-------------|--------|
@@ -163,12 +163,12 @@ This produces: `(color.rgb * tex.a * tex.rgb, color.a * tex.a * tex.a)` — math
 
 ## 8. Bind Group 1 Layouts (INV-SHADER-BIND-1)
 
-**RFC Section 7.2 specifies:**
+**SPEC Section 7.2 specifies:**
 - Text: binding(0)=atlas, binding(1)=sampler, binding(2)=optional UBO
 - Image: binding(0)=texture, binding(1)=sampler
 - Clip: binding(0)=mask, binding(1)=sampler
 
-| Module | Actual Bindings | RFC Spec | Status |
+| Module | Actual Bindings | SPEC Spec | Status |
 |--------|-----------------|----------|--------|
 | text.wgsl | 0=atlas, 1=sampler, 2=bg_tex, 3=bg_sampler, 4=text_params | 0=atlas, 1=sampler, 2=UBO | **FAIL** |
 | image.wgsl | 0=texture, 1=sampler | 0=texture, 1=sampler | **PASS** |
@@ -176,20 +176,20 @@ This produces: `(color.rgb * tex.a * tex.rgb, color.a * tex.a * tex.a)` — math
 | rect.wgsl | 0=RoundedClip UBO | "optional material UBO" | **PASS** |
 | path.wgsl | 0=clips storage buffer | Not specified | **AMBIGUOUS** |
 
-**text.wgsl deviation:** Has 5 bindings (0-4) vs RFC's 3. Extra bindings (bg_tex, bg_sampler) added for LCD AA background sampling.
+**text.wgsl deviation:** Has 5 bindings (0-4) vs SPEC's 3. Extra bindings (bg_tex, bg_sampler) added for LCD AA background sampling.
 
-**Verdict:** **FAIL** — text.wgsl exceeds RFC bind group layout.
+**Verdict:** **FAIL** — text.wgsl exceeds SPEC bind group layout.
 
 ---
 
-## 9. RFC Document Accuracy
+## 9. SPEC Document Accuracy
 
 | Claim | Reality | Status |
 |-------|---------|--------|
 | "Path A or Path B exactly as defined" | path.wgsl, text.wgsl use custom formats | **STALE** |
 | Text group(1) layout (3 bindings) | text.wgsl has 5 bindings | **STALE** |
 | "vertex shader converts Absolute Logical → NDC" | text pipelines receive NDC directly | **STALE** |
-| path.wgsl group(1) layout | Not documented in RFC | **MISSING** |
+| path.wgsl group(1) layout | Not documented in SPEC | **MISSING** |
 
 ---
 
@@ -204,26 +204,26 @@ This produces: `(color.rgb * tex.a * tex.rgb, color.a * tex.a * tex.a)` — math
 | Vertex formats (Path A or B) | **FAIL** (path, text, text_macos) |
 | Coordinate transform via view_proj | **FAIL** (text, text_macos) |
 | Premultiplied alpha output | **AMBIGUOUS** (image.wgsl) |
-| Group 1 layouts per RFC | **FAIL** (text.wgsl) |
-| RFC document accuracy | **STALE** (3+ claims outdated) |
+| Group 1 layouts per SPEC | **FAIL** (text.wgsl) |
+| SPEC document accuracy | **STALE** (3+ claims outdated) |
 
 ---
 
 ## Audit Verdict
 
-**RFC-HAL-085 is PARTIALLY COMPLIANT.**
+**SPEC-HAL-085 is PARTIALLY COMPLIANT.**
 
 Core invariants (Globals, group 0, entry points) are upheld. However:
 - 3 modules violate vertex format constraints
 - 2 modules bypass shader-side coordinate transform
 - 1 module exceeds bind group layout specification
-- RFC document contains stale claims not matching implementation
+- SPEC document contains stale claims not matching implementation
 
 ---
 
 ## Recommended Actions
 
-1. **RFC Amendment Required:** Update RFC-HAL-085 to document:
+1. **SPEC Amendment Required:** Update SPEC-HAL-085 to document:
    - Path pipeline vertex format (PathVertex + PathInstance)
    - Text pipeline vertex format (with screen_uv, downsample_u)
    - Text pipeline bind group layout (5 bindings for LCD AA)

@@ -1,4 +1,4 @@
-# **RFC-R-007 — GPU Blend Engine v1 (Linear-Light, Premultiplied, Correct Compositing)**
+# **SPEC-R-007 — GPU Blend Engine v1 (Linear-Light, Premultiplied, Correct Compositing)**
 
 **Author:** Halcyon Architect
 **Status:** Retired — Premultiplied alpha blending sufficient for current needs. Advanced blend modes deferred indefinitely.
@@ -6,14 +6,14 @@
 
 **Depends On:**
 
-* RFC-R-001 Clip Stack Rework
-* RFC-R-002 GPU Clip Shaders & Rounded Masks
-* RFC-R-003 GPU Path Rendering Primer
-* RFC-R-004 GPU Path Renderer (MSAA Vector Pipeline v1)
-* RFC-R-005 GPU Distance Field Renderer (SDF Pipeline v2)
-* RFC-R-006 GPU Vector Stroke Engine
-* RFC-HAL-024 Unified Coordinate Model
-* RFC-HAL-066 Unified Glyph Raster Pipeline
+* SPEC-R-001 Clip Stack Rework
+* SPEC-R-002 GPU Clip Shaders & Rounded Masks
+* SPEC-R-003 GPU Path Rendering Primer
+* SPEC-R-004 GPU Path Renderer (MSAA Vector Pipeline v1)
+* SPEC-R-005 GPU Distance Field Renderer (SDF Pipeline v2)
+* SPEC-R-006 GPU Vector Stroke Engine
+* SPEC-HAL-024 Unified Coordinate Model
+* SPEC-HAL-066 Unified Glyph Raster Pipeline
 
 ---
 
@@ -21,7 +21,7 @@
 
 **Not implemented**
 
-The unified GPU blend engine described in this RFC is not implemented. Basic alpha blending exists.
+The unified GPU blend engine described in this SPEC is not implemented. Basic alpha blending exists.
 
 ---
 
@@ -34,7 +34,7 @@ A unified **GPU blending pipeline** for Halcyon ensuring all rendering (fills, s
 * Optional backdrop modes
 * Fully consistent across platforms
 
-This RFC replaces ad-hoc sRGB / non-premultiplied blending and ensures the entire renderer obeys a single physically-correct blending strategy.
+This SPEC replaces ad-hoc sRGB / non-premultiplied blending and ensures the entire renderer obeys a single physically-correct blending strategy.
 
 ---
 
@@ -150,7 +150,7 @@ out = linear_blend(...)
 final = linear_to_srgb(out)
 ```
 
-WGSL helper functions included in this RFC.
+WGSL helper functions included in this SPEC.
 
 ---
 

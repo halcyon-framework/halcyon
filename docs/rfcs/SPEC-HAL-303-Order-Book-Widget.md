@@ -1,4 +1,4 @@
-# RFC-HAL-303: **Order Book Widget**
+# SPEC-HAL-303: **Order Book Widget**
 
 ### *Tabular Bid/Ask Ladder with Classification, Interaction Events, and Cross-Widget Reflection*
 
@@ -6,15 +6,15 @@
 **Status:** Draft
 **Depends on:**
 
-* RFC-HAL-002 (Constitution & Architectural Invariants)
-* RFC-HAL-300 (Depth Bar Series — shared data types)
-* RFC-HAL-299 (Plot Price Levels — cross-widget reflection target)
+* SPEC-HAL-002 (Constitution & Architectural Invariants)
+* SPEC-HAL-300 (Depth Bar Series — shared data types)
+* SPEC-HAL-299 (Plot Price Levels — cross-widget reflection target)
 
 ---
 
 # 1. Purpose
 
-This RFC defines the Order Book Widget — a tabular bid/ask
+This SPEC defines the Order Book Widget — a tabular bid/ask
 ladder for real-time order book display. This is a **widget**,
 not a Plot series.
 
@@ -28,7 +28,7 @@ The consumer computes. Same principle as indicators.
 Every feature described here — classification rendering,
 interaction events, classified level diffs, iceberg display,
 own-order marking, cross-widget reflection — applies equally
-to this widget and to the DepthBarSeries (RFC-300). Same data
+to this widget and to the DepthBarSeries (SPEC-300). Same data
 model, same event model, same classification system. Two
 projection surfaces for the same consumer-owned book state.
 
@@ -66,7 +66,7 @@ rows with simple O(visible) painting).
 
 ## 3.2 Data Model
 
-Shared with DepthBarSeries (RFC-HAL-300). One data model, two views.
+Shared with DepthBarSeries (SPEC-HAL-300). One data model, two views.
 
 ```rust
 /// Shared types — extracted to model/order_book.rs
@@ -133,7 +133,7 @@ both the OrderBook widget and the DepthBarSeries.
 
 # 4. Classification System
 
-The classification system is identical to RFC-300. The consumer
+The classification system is identical to SPEC-300. The consumer
 assigns `LevelClassification` on each BookLevel. The widget
 renders each classification with distinct visual treatment.
 The widget does NOT auto-detect walls, icebergs, or spoofs.
@@ -160,7 +160,7 @@ pub struct RowClassificationStyle {
     /// Row border color. None = no border.
     pub border_color: Option<[f32; 4]>,
     /// Whether to reflect this classification on linked charts
-    /// as a PriceLevel (RFC-299).
+    /// as a PriceLevel (SPEC-299).
     pub reflect_on_chart: bool,
 }
 ```
@@ -343,7 +343,7 @@ polling and comparing the full book.
 ## 6.3 Cross-Widget Level Reflection
 
 When a level has `reflect_on_chart: true` in its classification
-style, the consumer projects it onto a price chart as a RFC-299
+style, the consumer projects it onto a price chart as a SPEC-299
 PriceLevel. The widget emits events; the consumer wires them.
 
 ```rust
@@ -533,7 +533,7 @@ renders snapshots. No book logic in Halcyon.
 
 **INV-303-7:** Spread indicator is NOT a BookLevel.
 
-**INV-303-8:** Classification reuses LevelClassification from RFC-300.
+**INV-303-8:** Classification reuses LevelClassification from SPEC-300.
 
 **INV-303-9:** Only visible rows painted.
 
@@ -577,7 +577,7 @@ renders snapshots. No book logic in Halcyon.
 
 ---
 
-# 14. Consistency Matrix (RFC-HAL-002A Required)
+# 14. Consistency Matrix (SPEC-HAL-002A Required)
 
 | Pillar | Status |
 |--------|--------|
@@ -614,5 +614,5 @@ Spoof styling. Cross-widget reflection examples.
 - Wall/iceberg/spoof detection (consumer analytics, not Halcyon)
 - Aggregation logic (consumer pre-aggregates by tick size)
 - Order placement (consumer action system)
-- Market trades feed (separate widget — RFC-HAL-304)
-- Options chain (separate widget — future RFC)
+- Market trades feed (separate widget — SPEC-HAL-304)
+- Options chain (separate widget — future SPEC)

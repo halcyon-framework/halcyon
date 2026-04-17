@@ -1,5 +1,5 @@
-// RFC-HAL-212: SpinBox Control
-// RFC-HAL-208: Integrated label support — label is owned, not a child widget.
+// SPEC-HAL-212: SpinBox Control
+// SPEC-HAL-208: Integrated label support — label is owned, not a child widget.
 // Discrete numeric editor with explicit increment/decrement affordances.
 // Binding choice: i64 value, emitted via ChangeWriter::set_f32.
 //
@@ -40,7 +40,7 @@ use crate::model::form_binder::{BindingKey, ChangeWriter};
 use crate::utils::id::WidgetInternalId;
 
 // ============================================================================
-// State & Events (RFC-HAL-212)
+// State & Events (SPEC-HAL-212)
 // ============================================================================
 
 /// SpinBox state vector.
@@ -148,7 +148,7 @@ enum HitRegion {
 }
 
 // ============================================================================
-// Widget (RFC-HAL-212 + RFC-HAL-208)
+// Widget (SPEC-HAL-212 + SPEC-HAL-208)
 // ============================================================================
 
 /// SpinBox widget — discrete numeric editor.
@@ -156,19 +156,19 @@ enum HitRegion {
 /// Provides explicit increment/decrement affordances with a declared step.
 /// Value is i64. Optional min/max bounds with CLAMP policy (INV-B3).
 ///
-/// RFC-HAL-212 INV-A1: Value is external (application-owned).
-/// RFC-HAL-212 INV-G1: Emits via ChangeWriter::set_f32.
+/// SPEC-HAL-212 INV-A1: Value is external (application-owned).
+/// SPEC-HAL-212 INV-G1: Emits via ChangeWriter::set_f32.
 pub struct SpinBox {
     id: WidgetInternalId,
     state: SpinBoxState,
     domain: SpinBoxDomain,
-    /// RFC-HAL-208: Owned label text. Visual only (INV-D2).
+    /// SPEC-HAL-208: Owned label text. Visual only (INV-D2).
     label: Option<String>,
     /// Pre-formatted value text. Updated on value change (INV-H2: no per-frame allocation).
     value_text: String,
     /// Callback invoked on value change.
     on_value_changed: Option<Box<dyn FnMut(i64)>>,
-    /// RFC-HAL-207: Binding key + writer for change store emission.
+    /// SPEC-HAL-207: Binding key + writer for change store emission.
     binding: Option<(BindingKey, ChangeWriter)>,
     /// Layout-computed bounds for hit-testing.
     layout_bounds: Size,
@@ -245,7 +245,7 @@ impl SpinBox {
         self
     }
 
-    /// RFC-HAL-208: Set label (builder pattern). Visual only (INV-D2).
+    /// SPEC-HAL-208: Set label (builder pattern). Visual only (INV-D2).
     pub fn with_label(mut self, text: impl Into<String>) -> Self {
         self.label = Some(text.into());
         self
@@ -276,7 +276,7 @@ impl SpinBox {
         self
     }
 
-    /// RFC-HAL-207 INV-G1: Configure binding for change store emission.
+    /// SPEC-HAL-207 INV-G1: Configure binding for change store emission.
     pub fn set_binding(&mut self, key: &str, writer: ChangeWriter) {
         let binding_key = writer.intern(key);
         self.binding = Some((binding_key, writer));
@@ -573,7 +573,7 @@ impl Widget for SpinBox {
         cx.text_engine
             .draw(&run, text_x, text_y, value_color, cx.scene);
 
-        // RFC-HAL-208: Paint label text after control
+        // SPEC-HAL-208: Paint label text after control
         if let Some(label_text) = &self.label {
             let label_x = rect.x + control_width + geom.label_gap;
             let run = cx.text_engine.shape(label_text, font_size);

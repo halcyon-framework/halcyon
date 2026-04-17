@@ -1,20 +1,20 @@
-// RFC-HAL-085: Path Pipeline Shader
+// SPEC-HAL-085: Path Pipeline Shader
 // Alpha model: PREMULTIPLIED - all outputs are (r*a, g*a, b*a, a)
 // Blend state: One / OneMinusSrcAlpha (premultiplied alpha blending)
 
-// RFC-HAL-085 Section 6.1: Canonical Global Uniforms (shared across ALL pipelines)
+// SPEC-HAL-085 Section 6.1: Canonical Global Uniforms (shared across ALL pipelines)
 struct Globals {
     view_proj: mat4x4<f32>,     // Absolute Logical → NDC
     surface_size: vec2<f32>,    // physical pixels
-    time_seconds: f32,          // RFC-HAL-041
+    time_seconds: f32,          // SPEC-HAL-041
     flags: u32,                 // global debug toggles
 }
 
-// RFC-HAL-085 INV-SHADER-BIND-0: group(0)=Globals binding(0) ONLY
+// SPEC-HAL-085 INV-SHADER-BIND-0: group(0)=Globals binding(0) ONLY
 @group(0) @binding(0)
 var<uniform> globals: Globals;
 
-// RFC-HAL-085 INV-SHADER-BIND-1: group(1)=pipeline-specific
+// SPEC-HAL-085 INV-SHADER-BIND-1: group(1)=pipeline-specific
 // Clip rectangles storage buffer
 struct ClipRect {
     min: vec2<f32>,
@@ -54,7 +54,7 @@ struct VertexOutput {
 fn vs_main(input: VertexInput) -> VertexOutput {
     var out: VertexOutput;
 
-    // RFC-R-004 Stage 14: Apply affine transform
+    // SPEC-R-004 Stage 14: Apply affine transform
     // Transform is stored as [m00, m01, m02, m10, m11, m12]
     // transform_0 = [m00, m01, m02, m10]
     // transform_1 = [m11, m12]
@@ -74,7 +74,7 @@ fn vs_main(input: VertexInput) -> VertexOutput {
         m10 * local_pos.x + m11 * local_pos.y + m12
     );
 
-    // RFC-HAL-085: Use view_proj matrix for Logical → NDC transform
+    // SPEC-HAL-085: Use view_proj matrix for Logical → NDC transform
     out.position = globals.view_proj * vec4<f32>(logical_pos, 0.0, 1.0);
     out.color = input.color;
     out.clip_id = input.clip_id;
@@ -85,7 +85,7 @@ fn vs_main(input: VertexInput) -> VertexOutput {
 
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    // RFC-R-004 Stage 13: Clip test before any output
+    // SPEC-R-004 Stage 13: Clip test before any output
     // Fragment position is in physical pixel coordinates (top-left origin)
     let frag_pos = input.position.xy;
     let clip = clips[input.clip_id];

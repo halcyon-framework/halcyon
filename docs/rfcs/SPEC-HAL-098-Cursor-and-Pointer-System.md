@@ -1,6 +1,6 @@
-# **RFC-HAL-098 — Cursor & Pointer System**
+# **SPEC-HAL-098 — Cursor & Pointer System**
 
-**RFC-HAL-098**
+**SPEC-HAL-098**
 **Cursor & Pointer System**
 **Author:** Halcyon Architect
 **Status:** PROPOSED
@@ -8,12 +8,12 @@
 
 **Depends On:**
 
-* RFC-HAL-009 — Event Routing & Hit-Testing
-* RFC-HAL-014 — Advanced Input
-* RFC-HAL-038 — Focus Model
-* RFC-HAL-072 — Declarative Widget Style System
-* RFC-HAL-074 — Style Runtime Engine
-* RFC-HAL-090 — Logical Grid & Compact Layout Rules
+* SPEC-HAL-009 — Event Routing & Hit-Testing
+* SPEC-HAL-014 — Advanced Input
+* SPEC-HAL-038 — Focus Model
+* SPEC-HAL-072 — Declarative Widget Style System
+* SPEC-HAL-074 — Style Runtime Engine
+* SPEC-HAL-090 — Logical Grid & Compact Layout Rules
 
 ---
 
@@ -21,7 +21,7 @@
 
 *Not implemented.*
 
-This RFC defines the complete cursor/pointer system for Halcyon:
+This SPEC defines the complete cursor/pointer system for Halcyon:
 
 * canonical cursor types
 * pointer semantics
@@ -112,7 +112,7 @@ horizontal: 3 px
 vertical: 3 px
 ```
 
-For compact UI (RFC-HAL-090):
+For compact UI (SPEC-HAL-090):
 
 ```
 2 px minimum
@@ -237,7 +237,7 @@ Cursors must integrate with the input/focus model:
 
 * pointer hover does not change focus
 * clicking a focusable widget sets focus
-* focus rings defined in RFC-HAL-097 do not affect cursor
+* focus rings defined in SPEC-HAL-097 do not affect cursor
 
 Keyboard navigation must never modify cursor type.
 

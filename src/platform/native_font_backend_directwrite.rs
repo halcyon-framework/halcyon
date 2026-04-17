@@ -1,6 +1,6 @@
-//! RFC-HAL-047 + RFC-HAL-065: Windows DirectWrite implementation of `NativeFontBackend`.
+//! SPEC-HAL-047 + SPEC-HAL-065: Windows DirectWrite implementation of `NativeFontBackend`.
 //!
-//! Per RFC-HAL-065, this backend performs RASTERIZATION ONLY.
+//! Per SPEC-HAL-065, this backend performs RASTERIZATION ONLY.
 //! All text shaping is handled by TextShaper (rustybuzz).
 //!
 //! Uses dwrote crate for safe DirectWrite bindings.
@@ -83,7 +83,7 @@ impl DirectWriteBackend {
 
     /// Create a DirectWriteBackend from raw font data.
     ///
-    /// This is the preferred constructor for RFC-HAL-065 integration, as it ensures
+    /// This is the preferred constructor for SPEC-HAL-065 integration, as it ensures
     /// the backend rasterizes using the same font data that rustybuzz uses for shaping.
     pub fn new_from_data(font_data: std::sync::Arc<Vec<u8>>, font_id: u64) -> Option<Self> {
         use dwrote::FontFile;

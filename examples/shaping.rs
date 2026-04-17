@@ -1,4 +1,4 @@
-//! RFC-HAL-065: Complex Text Shaping Validation
+//! SPEC-HAL-065: Complex Text Shaping Validation
 //!
 //! Validates rustybuzz shaping with Unicode-complete Noto fonts.
 //!
@@ -83,7 +83,7 @@ fn main() {
     });
 
     println!("═══════════════════════════════════════════════════════════════");
-    println!("  RFC-HAL-065: Complex Text Shaping Validation");
+    println!("  SPEC-HAL-065: Complex Text Shaping Validation");
     println!("═══════════════════════════════════════════════════════════════");
     println!();
     println!("Font: {}", font_name);

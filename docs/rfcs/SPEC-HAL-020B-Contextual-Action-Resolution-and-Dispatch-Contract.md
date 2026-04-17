@@ -1,16 +1,16 @@
-# RFC-HAL-020B: Contextual Action Resolution and Dispatch Contract
+# SPEC-HAL-020B: Contextual Action Resolution and Dispatch Contract
 
 **Status:** Design / Binding
 **Layer:** Engine coordination (input → intent → action resolution)
 **Scope:** Action resolution order, priority, dispatch rules, rejection semantics
-**Depends on:** RFC-HAL-020A (Action System Core Model), RFC-HAL-038 (focus & input routing), RFC-HAL-127 / RFC-HAL-137 (overlay boundaries)
+**Depends on:** SPEC-HAL-020A (Action System Core Model), SPEC-HAL-038 (focus & input routing), SPEC-HAL-127 / SPEC-HAL-137 (overlay boundaries)
 **Constrains:** Event router, focus manager, overlay root, action resolver (NO bindings, NO execution logic)
 
 ---
 
 ## SECTION A — Problem Statement
 
-Halcyon defines *what* an action is in RFC-HAL-020A.
+Halcyon defines *what* an action is in SPEC-HAL-020A.
 What is still missing is a **deterministic, context-aware mechanism** that answers:
 
 * Which action should fire **right now**?
@@ -19,7 +19,7 @@ What is still missing is a **deterministic, context-aware mechanism** that answe
 * When an action is considered “handled” vs “unhandled”
 * How ESC, Enter, Space, etc. are resolved *without fragile hard-coding*
 
-This RFC defines **resolution and dispatch**, not binding or execution.
+This SPEC defines **resolution and dispatch**, not binding or execution.
 
 ---
 
@@ -123,7 +123,7 @@ Dispatch MUST be side-effect free.
 **INV-ACT-DISP-3**
 Dispatch MUST NOT mutate widget state, focus, overlays, or selection.
 
-Execution happens later (RFC-HAL-020D).
+Execution happens later (SPEC-HAL-020D).
 
 ---
 
@@ -196,7 +196,7 @@ Actions MUST NOT cross modal overlay boundaries.
 
 ## SECTION M — Acceptance Criteria
 
-RFC-HAL-020B is satisfied when:
+SPEC-HAL-020B is satisfied when:
 
 * [ ] Action resolution order is fixed and deterministic
 * [ ] Overlay boundaries are enforced
@@ -207,7 +207,7 @@ RFC-HAL-020B is satisfied when:
 
 ---
 
-## SECTION N — Relationship to Other RFCs
+## SECTION N — Relationship to Other SPECs
 
 * 020A defines *what* an action is
 * 020B defines *where* it resolves

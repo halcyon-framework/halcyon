@@ -1,9 +1,9 @@
-// RFC-HAL-296: Plot ViewState
+// SPEC-HAL-296: Plot ViewState
 //
 // Viewport state in world-space coordinates. The single source of truth
 // for what a Plot displays. All values are f64 — no f32 until after Transform.
 
-/// RFC-HAL-296: Viewport state in world-space coordinates.
+/// SPEC-HAL-296: Viewport state in world-space coordinates.
 ///
 /// INV-296-VS1: All coordinate values are f64. No f32 until after Transform.
 /// INV-296-VS2: Interaction modifies ViewState only. Transform is derived.

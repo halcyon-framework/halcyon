@@ -1,16 +1,16 @@
-# RFC-HAL-146: Temporal Ownership of Geometry
+# SPEC-HAL-146: Temporal Ownership of Geometry
 
 **Status:** Satisfied by Enforcement
 **Layer:** Geometry, Layout, Animation Timing
 **Scope:** Time-scoped ownership of geometric state and transitions
-**Depends on:** RFC-HAL-008, RFC-HAL-026, RFC-HAL-078, RFC-HAL-145
+**Depends on:** SPEC-HAL-008, SPEC-HAL-026, SPEC-HAL-078, SPEC-HAL-145
 **Constrains:** Engine-level semantics only (no widget policy invention)
 
 ---
 
 ## SECTION A — Problem Statement
 
-Even with clear **authority domains** (RFC-HAL-145), geometry still breaks when
+Even with clear **authority domains** (SPEC-HAL-145), geometry still breaks when
 **time is implicit**:
 
 * layout produces rects “now”
@@ -21,7 +21,7 @@ Even with clear **authority domains** (RFC-HAL-145), geometry still breaks when
 Without a binding model of **who owns geometry at time *t***, systems overlap,
 fight, or silently override each other.
 
-This RFC answers one question:
+This SPEC answers one question:
 
 > **Who owns a rect at each moment in time, and when does ownership transfer?**
 
@@ -150,14 +150,14 @@ The following are categorically forbidden:
 
 ---
 
-## SECTION I — Interaction with Existing RFCs
+## SECTION I — Interaction with Existing SPECs
 
-* RFC-HAL-145 defines *who* may own geometry
-* RFC-HAL-078 defines layout transitions
-* RFC-HAL-026 defines reflow invalidation
-* RFC-HAL-008 defines layout computation
+* SPEC-HAL-145 defines *who* may own geometry
+* SPEC-HAL-078 defines layout transitions
+* SPEC-HAL-026 defines reflow invalidation
+* SPEC-HAL-008 defines layout computation
 
-RFC-HAL-146 defines **when** ownership applies.
+SPEC-HAL-146 defines **when** ownership applies.
 
 ---
 
@@ -173,7 +173,7 @@ Current owner and ownership interval MUST be inspectable.
 
 ## SECTION K — Acceptance Criteria
 
-RFC-HAL-146 is satisfied when:
+SPEC-HAL-146 is satisfied when:
 
 * [ ] Every rect has exactly one owner at any time
 * [ ] Ownership transfers are explicit and bounded
@@ -193,5 +193,5 @@ RFC-HAL-146 is satisfied when:
 
 ## SECTION M — Enforcement Note
 
-Temporal ownership is mechanically enforced via `TransitionAuthorityGuard` (RFC-HAL-145).
+Temporal ownership is mechanically enforced via `TransitionAuthorityGuard` (SPEC-HAL-145).
 The frame order Layout → Transition → Paint is guaranteed by the authority system.

@@ -1,6 +1,6 @@
 // FlowGrid Layouts - Demonstrates horizontal section arrangements
 // Tests FlowGrids appearing side-by-side using Flex row + wrap
-// RFC-HAL-018: Migrated to App + Screen pattern
+// SPEC-HAL-018: Migrated to App + Screen pattern
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::layout::{FlexParams, Justification};

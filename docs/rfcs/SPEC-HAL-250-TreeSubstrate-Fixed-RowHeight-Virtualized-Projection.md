@@ -1,4 +1,4 @@
-# RFC-HAL-250: TreeSubstrate — Fixed Row Height Virtualized Projection
+# SPEC-HAL-250: TreeSubstrate — Fixed Row Height Virtualized Projection
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Substrate / Projection Engine (Tree)
@@ -141,7 +141,7 @@ Two core requirements:
 1. produce the correct visible rows for the viewport with overscan
 2. do it without materializing the entire visible sequence for large trees
 
-This RFC mandates a skip-capable pre-order enumerator using cached subtree visible counts.
+This SPEC mandates a skip-capable pre-order enumerator using cached subtree visible counts.
 
 ### Key Idea: Subtree Visible Row Count
 
@@ -165,7 +165,7 @@ Any expand/collapse must either:
 - invalidate the entire cache, OR
 - update along the ancestor chain (requires parent links; optional)
 
-This RFC allows full invalidation for correctness but requires the complexity bounds below (so full invalidation is allowed only if combined with bounded recomputation during queries).
+This SPEC allows full invalidation for correctness but requires the complexity bounds below (so full invalidation is allowed only if combined with bounded recomputation during queries).
 
 ---
 
@@ -446,7 +446,7 @@ Meaning: expand/collapse cannot require scanning unrelated nodes; projection mus
 
 **EC-250-003** Toggle deep node with large subtree while viewport is elsewhere: project() cost must remain bounded (skip via cached subtree counts).
 
-**EC-250-004** Structural changes from adapter (nodes added/removed): must bump structure_version and clear caches. Projection correctness is required; stability under live mutation is not otherwise specified in this RFC.
+**EC-250-004** Structural changes from adapter (nodes added/removed): must bump structure_version and clear caches. Projection correctness is required; stability under live mutation is not otherwise specified in this SPEC.
 
 **EC-250-005** Focus/selection currently on a node inside a collapsing subtree: projection must not crash; consumer policy decides where focus moves (out of scope). TreeSubstrate must provide enough information (node ids) to allow consumer to resolve.
 
@@ -456,11 +456,11 @@ Meaning: expand/collapse cannot require scanning unrelated nodes; projection mus
 
 If you do not maintain subtree_visible_count, you are forced into O(V) traversal to locate viewport start, which kills tree virtualization. Therefore subtree counting is mandatory, with caching.
 
-This RFC permits two implementations:
+This SPEC permits two implementations:
 1. Lazy memoized counts + full cache clear on toggle (simpler, may cause spikes on first project after toggle for huge expanded regions).
 2. Parent links + incremental count maintenance on toggle (harder, bounded toggles).
 
-This RFC accepts (1) initially, but requires that project() remains viewport-bounded when caches are warm and that worst-case spikes are observable and fixable later.
+This SPEC accepts (1) initially, but requires that project() remains viewport-bounded when caches are warm and that worst-case spikes are observable and fixable later.
 
 ### Pseudocode Summary
 

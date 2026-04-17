@@ -1,4 +1,4 @@
-# **RFC-HAL-036 — High-Frequency Input Coalescing (Pointer & Scroll Events)**
+# **SPEC-HAL-036 — High-Frequency Input Coalescing (Pointer & Scroll Events)**
 
 **Author:** JC
 **Date:** 2025-11-24
@@ -23,7 +23,7 @@ Halcyon cannot feed every single event into:
 
 …because it produces stutter, layout spam, and CPU spikes.
 
-This RFC introduces **mandatory coalescing** for high-frequency input:
+This SPEC introduces **mandatory coalescing** for high-frequency input:
 pointer movement and scroll wheel events.
 
 Goal:
@@ -250,7 +250,7 @@ ScrollCoalesced
 
 # **11. Final Notes**
 
-This RFC is **required** for:
+This SPEC is **required** for:
 
 * charts,
 * scroll areas,

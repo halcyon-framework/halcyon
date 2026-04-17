@@ -1,4 +1,4 @@
-# **RFC-HAL-051: Font Loading, Runtime Injection & Font Asset Management**
+# **SPEC-HAL-051: Font Loading, Runtime Injection & Font Asset Management**
 
 **Unified Cross-Backend Font Pipeline**
 
@@ -6,23 +6,23 @@
 **Author:** JC
 **Depends on:**
 
-* **RFC-HAL-006** (Text & Font System)
-* **RFC-HAL-047** (Native Text Rendering Backends)
-* **RFC-HAL-048** (Paragraph & Text Layout Engine)
-* **RFC-HAL-049** (Font Collections & Fallback Resolution)
-* **RFC-HAL-065** (HarfBuzz Complex Text Shaping via rustybuzz)
+* **SPEC-HAL-006** (Text & Font System)
+* **SPEC-HAL-047** (Native Text Rendering Backends)
+* **SPEC-HAL-048** (Paragraph & Text Layout Engine)
+* **SPEC-HAL-049** (Font Collections & Fallback Resolution)
+* **SPEC-HAL-065** (HarfBuzz Complex Text Shaping via rustybuzz)
 
 **Planned follow-ups:**
 
-* RFC-HAL-052 (Interactive Text Editing)
-* RFC-HAL-054 (TextField Architecture)
-* RFC-HAL-060 (RichText / inline spans)
+* SPEC-HAL-052 (Interactive Text Editing)
+* SPEC-HAL-054 (TextField Architecture)
+* SPEC-HAL-060 (RichText / inline spans)
 
 ---
 
 # **1. Purpose**
 
-This RFC defines the **single, universal font pipeline** for Halcyon:
+This SPEC defines the **single, universal font pipeline** for Halcyon:
 
 * Loading fonts from **file**, **memory**, **embedded assets**, **WASM bundles**, **TTC collections**
 * Registering fonts into the engine at runtime
@@ -53,7 +53,7 @@ A real-world consequence you already saw:
 
 **Arabic text shaped using “Inter” but rasterized as Segoe UI → garbage output.**
 
-This RFC fixes that permanently.
+This SPEC fixes that permanently.
 
 ---
 
@@ -135,15 +135,15 @@ pub struct LoadedFontFace {
     pub data: Arc<Vec<u8>>,
     pub units_per_em: u16,
 
-    pub shaper: Arc<TextShaper>,              // rustybuzz shaping (RFC-065)
+    pub shaper: Arc<TextShaper>,              // rustybuzz shaping (SPEC-065)
     pub platform_handle: PlatformFontHandle,  // rasterization
-    pub coverage_map: CoverageMap,            // for fallback (RFC-049)
+    pub coverage_map: CoverageMap,            // for fallback (SPEC-049)
 }
 ```
 
 **This is the only object backend code ever interacts with.**
 
-Note: `TextShaper` wraps rustybuzz::Face and provides the shaping API per RFC-065.
+Note: `TextShaper` wraps rustybuzz::Face and provides the shaping API per SPEC-065.
 
 ## **4.4 PlatformFontHandle**
 
@@ -172,7 +172,7 @@ pub struct FontManager {
 }
 ```
 
-All resolution (RFC-049) pulls from here. Uses `Arc` for shared ownership across threads.
+All resolution (SPEC-049) pulls from here. Uses `Arc` for shared ownership across threads.
 
 ---
 
@@ -258,7 +258,7 @@ let upem = face.units_per_em();
 let shaper = TextShaper::new(asset.data.clone(), units_per_em)?;
 ```
 
-TextShaper wraps rustybuzz::Face internally (RFC-065).
+TextShaper wraps rustybuzz::Face internally (SPEC-065).
 
 ### **6.3 Create coverage map**
 
@@ -313,7 +313,7 @@ Remove old `font_id`, insert new one.
 
 ---
 
-# **8. Integration with RFC-049 (FontResolver)**
+# **8. Integration with SPEC-049 (FontResolver)**
 
 FontResolver never touches OS:
 
@@ -391,7 +391,7 @@ Implement all 4 platform branches.
 
 ### **Phase 4 — CoverageMap**
 
-For script-aware fallback (needed by RFC-049).
+For script-aware fallback (needed by SPEC-049).
 
 ### **Phase 5 — Replace Glyphon/fontdb**
 
@@ -436,14 +436,14 @@ Implemented in `src/platform/font_manager.rs` and `src/platform/font_resolver.rs
 * `FontAsset` - Raw font resource with family_name, weight, italic, data
 * `FontCollection` - Logical grouping (family → faces), used for bulk registration
 * `LoadedFontFace` - Complete font with:
-  - `shaper: Arc<TextShaper>` for rustybuzz shaping (RFC-065)
+  - `shaper: Arc<TextShaper>` for rustybuzz shaping (SPEC-065)
   - `platform_handle: PlatformFontHandle` for rasterization
-  - `coverage_map: CoverageMap` for fallback resolution (RFC-049)
+  - `coverage_map: CoverageMap` for fallback resolution (SPEC-049)
 * `FontManager` - Registry with:
   - `loaded: HashMap<u64, Arc<LoadedFontFace>>`
   - `families: HashMap<String, Vec<u64>>` (family index)
 * `PlatformFontHandle` - Enum with platform-specific variants + `None` fallback
-* `ResolvedFontFace` - Lightweight subset for resolution results (RFC-049)
+* `ResolvedFontFace` - Lightweight subset for resolution results (SPEC-049)
 
 ## **14.2 Font Loading Methods**
 
@@ -469,14 +469,14 @@ font_file.create_face(0, DWRITE_FONT_SIMULATIONS_NONE)
 
 macOS CoreText and Linux FreeType return `PlatformFontHandle::None` (stub).
 
-## **14.5 Integration with RFC-049**
+## **14.5 Integration with SPEC-049**
 
 * `CoverageMap::from_font_data()` builds coverage at load time
 * `font_id` uses SHA-256 of full font data for cross-platform stability
 * `FontResolver` borrows `&FontManager` for pure resolution logic
 * `ResolvedFontFace::from_loaded()` extracts lightweight reference for resolution
 
-## **14.6 Integration with RFC-065**
+## **14.6 Integration with SPEC-065**
 
 * `TextShaper` wraps rustybuzz::Face with Halcyon's shaping API
 * Created via `TextShaper::new(data, units_per_em)`

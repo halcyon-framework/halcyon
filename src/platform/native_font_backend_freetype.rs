@@ -1,6 +1,6 @@
-//! RFC-HAL-047 + RFC-HAL-065: Linux/Unix FreeType implementation of `NativeFontBackend`.
+//! SPEC-HAL-047 + SPEC-HAL-065: Linux/Unix FreeType implementation of `NativeFontBackend`.
 //!
-//! Per RFC-HAL-065, this backend performs RASTERIZATION ONLY.
+//! Per SPEC-HAL-065, this backend performs RASTERIZATION ONLY.
 //! All text shaping is handled by TextShaper (rustybuzz).
 //!
 //! # CRITICAL INVARIANT

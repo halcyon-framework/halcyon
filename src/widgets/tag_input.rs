@@ -1,5 +1,5 @@
-//! RFC-HAL-276: TagInput — Tag Selection Widget
-//! RFC-HAL-276C: Unified Input Model — one inline input, no popup filter field.
+//! SPEC-HAL-276: TagInput — Tag Selection Widget
+//! SPEC-HAL-276C: Unified Input Model — one inline input, no popup filter field.
 //!
 //! Toggle-based selection of multiple items from a filterable popup list.
 //! Closed state displays chips (or count badge / summary). Popup stays open
@@ -53,7 +53,7 @@ pub enum TagDisplayMode {
     Summary,
 }
 
-/// RFC-HAL-276A §14: Controls whether users can create new tags.
+/// SPEC-HAL-276A §14: Controls whether users can create new tags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TagCreationMode {
     /// Selection from predefined items only. Default. Current behavior.
@@ -65,7 +65,7 @@ pub enum TagCreationMode {
     Hybrid,
 }
 
-/// RFC-HAL-276A §15: A selected tag — predefined item or user-created.
+/// SPEC-HAL-276A §15: A selected tag — predefined item or user-created.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum TagEntry {
     /// Selected from the predefined item list.
@@ -74,7 +74,7 @@ pub enum TagEntry {
     Custom(String),
 }
 
-/// RFC-HAL-276A §17: Which keys trigger tag creation.
+/// SPEC-HAL-276A §17: Which keys trigger tag creation.
 #[derive(Debug, Clone, Copy)]
 pub struct TagTriggerKeys {
     pub enter: bool,
@@ -141,7 +141,7 @@ pub struct TagInput {
     // Widget state
     focused: bool,
     in_capture: bool,
-    // RFC-HAL-276A
+    // SPEC-HAL-276A
     tag_creation_mode: TagCreationMode,
     trigger_keys: TagTriggerKeys,
     tag_validator: Option<fn(&str) -> bool>,

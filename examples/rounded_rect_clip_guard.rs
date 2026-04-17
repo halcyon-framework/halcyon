@@ -22,7 +22,7 @@
 //! - Mouse: Hover over buttons to test isolation
 //! - Escape: Exit
 //!
-//! ## Contract (RFC-RENDER-CLIP-001)
+//! ## Contract (SPEC-RENDER-CLIP-001)
 //!
 //! RoundedRect primitives MUST use the rect pipeline until path pipeline
 //! implements identical per-batch GPU scissor semantics.

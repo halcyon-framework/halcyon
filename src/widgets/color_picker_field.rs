@@ -1,4 +1,4 @@
-// RFC-HAL-272: ColorPickerField — Trigger swatch + anchored popup for ColorPicker.
+// SPEC-HAL-272: ColorPickerField — Trigger swatch + anchored popup for ColorPicker.
 // Follows DatePickerField overlay pattern.
 
 use std::cell::Cell;

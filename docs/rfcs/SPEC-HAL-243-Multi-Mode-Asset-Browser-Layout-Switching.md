@@ -1,4 +1,4 @@
-# RFC-HAL-243: Multi-Mode Asset Browser Layout Switching
+# SPEC-HAL-243: Multi-Mode Asset Browser Layout Switching
 
 **Status:** Draft
 **Layer:** UI Composition / ViewModel Binding / Layout Authority

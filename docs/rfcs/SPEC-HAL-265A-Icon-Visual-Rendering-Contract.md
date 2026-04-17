@@ -1,25 +1,25 @@
-# RFC-HAL-265A — Icon Visual Rendering Contract
+# SPEC-HAL-265A — Icon Visual Rendering Contract
 
 ### *Grid Discipline, Layer Semantics, and Cross-Size Rendering Guarantees*
 
 **Author:** JC
 **Status:** Proposed
 **Date:** 2026-02-28
-**Depends on:** RFC-HAL-265 (Iconography System), RFC-HAL-095 (Iconography Rules & Pixel Grid), RFC-HAL-264 (Vector Mesh Pipeline), RFC-HAL-096 (Color System), RFC-HAL-104 (Pixel-Stable Text Metrics), RFC-HAL-092 (Unified Typography Rules)
-**Companion to:** RFC-HAL-265 (this RFC defines the visual rendering discipline for the icon system 265 defines)
+**Depends on:** SPEC-HAL-265 (Iconography System), SPEC-HAL-095 (Iconography Rules & Pixel Grid), SPEC-HAL-264 (Vector Mesh Pipeline), SPEC-HAL-096 (Color System), SPEC-HAL-104 (Pixel-Stable Text Metrics), SPEC-HAL-092 (Unified Typography Rules)
+**Companion to:** SPEC-HAL-265 (this SPEC defines the visual rendering discipline for the icon system 265 defines)
 **Supersedes:** Nothing (additive)
 
 ---
 
 # 1. Purpose
 
-RFC-HAL-265 defines the **structural architecture** of the icon system: identity, registry, scene integration, scaling contract.
+SPEC-HAL-265 defines the **structural architecture** of the icon system: identity, registry, scene integration, scaling contract.
 
-RFC-HAL-095 defines **placement rules**: size tokens, stroke weights, alignment formulas, DPI behavior.
+SPEC-HAL-095 defines **placement rules**: size tokens, stroke weights, alignment formulas, DPI behavior.
 
 Neither defines the **visual rendering contract** — the rules that govern how an icon's geometry, layers, and colors must behave to produce correct, consistent visual output across all rendering contexts.
 
-This RFC closes that gap. It defines:
+This SPEC closes that gap. It defines:
 
 * Grid coordinate discipline and enforcement
 * Multi-layer rendering semantics and color math
@@ -35,7 +35,7 @@ This is the contract that ensures 13 icons or 300 icons look like they belong to
 
 # 2. Scope
 
-This RFC governs:
+This SPEC governs:
 
 * All `IconDefinition` instances registered in `IconRegistry`
 * All path geometry authored for the Halcyon icon set
@@ -43,12 +43,12 @@ This RFC governs:
 * Layer role color resolution
 * Size-dependent rendering behavior
 
-This RFC does NOT govern:
+This SPEC does NOT govern:
 
-* Procedural icons (widget-local, per RFC-HAL-265 §14.3)
-* Raster icon fallbacks (per RFC-HAL-265 §13)
-* Tessellation or mesh caching internals (RFC-HAL-264)
-* Widget-level icon selection or placement (RFC-HAL-095 §7)
+* Procedural icons (widget-local, per SPEC-HAL-265 §14.3)
+* Raster icon fallbacks (per SPEC-HAL-265 §13)
+* Tessellation or mesh caching internals (SPEC-HAL-264)
+* Widget-level icon selection or placement (SPEC-HAL-095 §7)
 
 ---
 
@@ -178,7 +178,7 @@ Icons render at multiple sizes. The icon system MUST produce acceptable visual o
 
 ## 5.1 Supported Size Range
 
-Per RFC-HAL-095 §3:
+Per SPEC-HAL-095 §3:
 
 | Token | Size | Context |
 |-------|------|---------|
@@ -231,7 +231,7 @@ Icons are filled vector paths. Text is shaped and rasterized. At the same nomina
 
 ## 6.2 Calibration Principle
 
-Icon optical weight MUST be calibrated against Halcyon's primary UI font at the standard body text size (typically 13–14px per RFC-HAL-092).
+Icon optical weight MUST be calibrated against Halcyon's primary UI font at the standard body text size (typically 13–14px per SPEC-HAL-092).
 
 The target: an icon placed inline with body text should appear **equal in visual density** — neither heavier nor lighter than the surrounding text.
 
@@ -240,7 +240,7 @@ The target: an icon placed inline with body text should appear **equal in visual
 For each icon size token, the effective visual weight is controlled by:
 
 1. **Fill area ratio** — Ratio of filled pixels to bounding box area
-2. **Stroke weight** — Per RFC-HAL-095 §4, calibrated per size
+2. **Stroke weight** — Per SPEC-HAL-095 §4, calibrated per size
 3. **Internal whitespace** — Gaps between layers, enclosed negative space
 
 The calibration target:
@@ -267,7 +267,7 @@ Automated validation (§10) SHOULD include fill ratio measurement. Icons outside
 
 ## 7.1 Snapping Responsibility
 
-Pixel snapping is applied during `push_icon` when scaling from viewbox coordinates to logical pixel coordinates. The mesh cache (RFC-264) operates on the snapped coordinates.
+Pixel snapping is applied during `push_icon` when scaling from viewbox coordinates to logical pixel coordinates. The mesh cache (SPEC-264) operates on the snapped coordinates.
 
 ## 7.2 Position Snapping
 
@@ -335,7 +335,7 @@ All filled polygons MUST use consistent winding order (clockwise). Mixed winding
 
 **RULE-COMPLEXITY-005 — Maximum Total Segments Per Icon**
 
-The sum of path segments across all layers of a single icon MUST NOT exceed **72 segments** (3 layers × 24 max per layer). Icons exceeding this budget are too complex for the icon system and should be rendered through a different mechanism (e.g., raster fallback per RFC-265 §13).
+The sum of path segments across all layers of a single icon MUST NOT exceed **72 segments** (3 layers × 24 max per layer). Icons exceeding this budget are too complex for the icon system and should be rendered through a different mechanism (e.g., raster fallback per SPEC-265 §13).
 
 ---
 
@@ -369,7 +369,7 @@ The icon system supports:
 * **Gradient fills** — Icons are single-color per layer. Gradients are a renderer concern, not an icon geometry concern.
 * **Clip paths** — Icon geometry must be self-contained. No clipping dependencies.
 * **Text paths** — Icons must not embed text outlines. Use the text pipeline for text.
-* **Image fills** — Icons are vector-only. Raster content uses the raster fallback (RFC-265 §13).
+* **Image fills** — Icons are vector-only. Raster content uses the raster fallback (SPEC-265 §13).
 * **Filters/effects** — No blur, drop shadow, or post-process effects in icon definitions. Effects are applied at the renderer level if needed.
 
 ---
@@ -460,16 +460,16 @@ An icon's primary silhouette MUST remain recognizable at all sizes from I-XS (10
 
 ---
 
-# 12. Relationship to Existing RFCs
+# 12. Relationship to Existing SPECs
 
-| RFC | Relationship |
+| SPEC | Relationship |
 |-----|-------------|
-| RFC-HAL-265 | Parent. This RFC defines the visual discipline for the icon system 265 architects. |
-| RFC-HAL-095 §1–10 | Design source. Size tokens, stroke weights, alignment, color model adopted and extended. |
-| RFC-HAL-264 | Substrate. Mesh cache operates on paths that comply with this contract. |
-| RFC-HAL-096 | Color system. Base colors provided by theme; layer role resolution is this RFC's domain. |
-| RFC-HAL-104 | Peer discipline. Text pixel stability (104) and icon pixel stability (this RFC §7) are parallel contracts ensuring visual coherence. |
-| RFC-HAL-092 | Typography reference. Optical weight calibration (§6) targets alignment with typography rules. |
+| SPEC-HAL-265 | Parent. This SPEC defines the visual discipline for the icon system 265 architects. |
+| SPEC-HAL-095 §1–10 | Design source. Size tokens, stroke weights, alignment, color model adopted and extended. |
+| SPEC-HAL-264 | Substrate. Mesh cache operates on paths that comply with this contract. |
+| SPEC-HAL-096 | Color system. Base colors provided by theme; layer role resolution is this SPEC's domain. |
+| SPEC-HAL-104 | Peer discipline. Text pixel stability (104) and icon pixel stability (this SPEC §7) are parallel contracts ensuring visual coherence. |
+| SPEC-HAL-092 | Typography reference. Optical weight calibration (§6) targets alignment with typography rules. |
 
 ---
 
@@ -502,6 +502,6 @@ An icon's primary silhouette MUST remain recognizable at all sizes from I-XS (10
 
 # 14. Conclusion
 
-This RFC transforms icon quality from subjective visual tuning into an **enforceable engineering contract**. Every icon authored for Halcyon must pass coordinate validation, layer discipline checks, and complexity bounds. Pixel snapping ensures physical-pixel alignment. Optical weight calibration ensures icons and text coexist as a unified visual system.
+This SPEC transforms icon quality from subjective visual tuning into an **enforceable engineering contract**. Every icon authored for Halcyon must pass coordinate validation, layer discipline checks, and complexity bounds. Pixel snapping ensures physical-pixel alignment. Optical weight calibration ensures icons and text coexist as a unified visual system.
 
 The contract scales: whether the icon set contains 13 or 300 definitions, the rules are the same, the tests are the same, and the visual output is consistent.

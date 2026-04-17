@@ -1,4 +1,4 @@
-//! RFC-HAL-081A/081C ABI Guard
+//! SPEC-HAL-081A/081C ABI Guard
 //!
 //! This module provides compile-time enforcement that compositor
 //! structs remain consistent. Any structural change to SurfaceDescriptor or
@@ -17,7 +17,7 @@
 //!
 //! This is mechanical enforcement, not review-based.
 //!
-//! # RFC-HAL-081C Extension
+//! # SPEC-HAL-081C Extension
 //!
 //! SurfaceDescriptor: UNCHANGED (ABI frozen, no new runtime fields)
 //! SurfaceState: Added parent_surface for overlay provenance (internal only)
@@ -35,11 +35,11 @@ mod tests {
     /// SurfaceDescriptor, this test will FAIL TO COMPILE with:
     /// `error[E0027]: pattern does not mention field `<new_field>``
     ///
-    /// Allowed fields (RFC-HAL-081A + RFC-HAL-081B):
+    /// Allowed fields (SPEC-HAL-081A + SPEC-HAL-081B):
     /// - id, z_index, bounds, clip, visibility, opacity, scene_key
     /// - _role (PhantomData, type-level only, zero runtime size)
     ///
-    /// RFC-HAL-081C: SurfaceDescriptor is UNCHANGED (ABI frozen).
+    /// SPEC-HAL-081C: SurfaceDescriptor is UNCHANGED (ABI frozen).
     /// Overlay provenance exists only in compositor-internal SurfaceState.
     #[test]
     fn surface_descriptor_abi_guard() {
@@ -75,9 +75,9 @@ mod tests {
     /// Same mechanism as SurfaceDescriptor guard.
     /// Uses module-relative access to SurfaceState (pub(super) visibility).
     ///
-    /// Allowed fields (RFC-HAL-081A + RFC-HAL-081C):
+    /// Allowed fields (SPEC-HAL-081A + SPEC-HAL-081C):
     /// - id, z_index, bounds, clip, visibility, opacity, scene_key
-    /// - parent_surface (RFC-HAL-081C: overlay provenance, internal only)
+    /// - parent_surface (SPEC-HAL-081C: overlay provenance, internal only)
     ///
     /// Note: Overlay-ness is structurally inferred via parent_surface.is_some().
     /// No runtime role enum - role is determined by construction path.
@@ -121,7 +121,7 @@ mod tests {
     ///
     /// Invariant: SurfaceState.to_descriptor() must produce consistent values.
     ///
-    /// RFC-HAL-081C: SurfaceState.parent_surface is NOT in SurfaceDescriptor.
+    /// SPEC-HAL-081C: SurfaceState.parent_surface is NOT in SurfaceDescriptor.
     /// Overlay provenance exists only in compositor-internal state.
     /// SurfaceDescriptor is renderer-facing and remains ABI frozen.
     #[test]

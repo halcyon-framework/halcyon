@@ -1,5 +1,5 @@
 // Geometry Authority Guard Test
-// RFC-HAL-096C enforcement: widget geometry must come from theme tokens in layout() only.
+// SPEC-HAL-096C enforcement: widget geometry must come from theme tokens in layout() only.
 //
 // This test scans widget source files and verifies that direct theme geometry access
 // (cx.theme.borders, cx.theme.padding, cx.theme.radii, cx.theme.spacing)
@@ -62,7 +62,7 @@ fn detect_fn_start(line: &str) -> Option<FnContext> {
 
 /// Check if a line contains an exemption marker
 fn has_exemption_marker(line: &str) -> bool {
-    line.contains("INV-") || line.contains("RFC-HAL-")
+    line.contains("INV-") || line.contains("SPEC-HAL-")
 }
 
 /// Scan a file for geometry authority violations
@@ -125,7 +125,7 @@ fn check_file(path: &Path) -> Vec<String> {
                     }
                     FnContext::Paint | FnContext::HandleEvent => {
                         // Check for exemption markers anywhere in this function
-                        // INV-* or RFC-HAL-* comments indicate documented decisions
+                        // INV-* or SPEC-HAL-* comments indicate documented decisions
                         if !fn_has_exemption && !has_exemption_marker(line) {
                             violations.push(format!(
                                 "{}:{}: geometry access `{}` in {:?} (must be in layout())",
@@ -162,7 +162,7 @@ fn geometry_authority_enforcement() {
         panic!(
             "Geometry authority violations found:\n\n{}\n\n\
              Geometry tokens (borders, padding, radii, spacing) must be read in layout() only.\n\
-             See RFC-HAL-096C and widgets/mod.rs for enforcement rules.",
+             See SPEC-HAL-096C and widgets/mod.rs for enforcement rules.",
             all_violations.join("\n")
         );
     }

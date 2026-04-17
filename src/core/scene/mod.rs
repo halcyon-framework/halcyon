@@ -12,15 +12,15 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
 // ============================================================================
-// RFC-HAL-044: SceneFrame - UI Thread to Platform Thread Transfer
+// SPEC-HAL-044: SceneFrame - UI Thread to Platform Thread Transfer
 // ============================================================================
 
-/// RFC-HAL-044: A complete frame produced by the UI thread, ready for rendering.
+/// SPEC-HAL-044: A complete frame produced by the UI thread, ready for rendering.
 ///
 /// This struct is sent from the UI thread to the platform thread via a channel.
 /// It contains only CPU-side data - no GPU handles or wgpu types.
 ///
-/// RFC-HAL-081A: SceneFrame with MANDATORY compositor surface stack.
+/// SPEC-HAL-081A: SceneFrame with MANDATORY compositor surface stack.
 #[derive(Debug)]
 pub struct SceneFrame {
     /// When this frame was built (for latency tracking)
@@ -29,7 +29,7 @@ pub struct SceneFrame {
     pub frame_id: u64,
     /// The scene graph to render
     pub scene: SceneGraph,
-    /// RFC-HAL-081B: Compositor surface stack (MANDATORY, MultiSurfaceContract).
+    /// SPEC-HAL-081B: Compositor surface stack (MANDATORY, MultiSurfaceContract).
     ///
     /// The renderer uses this for surface-level composition.
     /// Widgets push scene content; renderer consumes surfaces for ordering.
@@ -44,7 +44,7 @@ pub struct SceneFrame {
 impl SceneFrame {
     /// Create a new scene frame with compositor surface stack.
     ///
-    /// RFC-HAL-081B: surface_stack is MANDATORY (MultiSurfaceContract).
+    /// SPEC-HAL-081B: surface_stack is MANDATORY (MultiSurfaceContract).
     pub fn new(
         build_time: Instant,
         frame_id: u64,
@@ -61,10 +61,10 @@ impl SceneFrame {
 }
 
 // ============================================================================
-// RFC-HAL-045: Lock-Free Triple-Buffer Scene Swapchain
+// SPEC-HAL-045: Lock-Free Triple-Buffer Scene Swapchain
 // ============================================================================
 
-/// RFC-HAL-045: Lock-free triple-buffer swapchain for scene frames.
+/// SPEC-HAL-045: Lock-free triple-buffer swapchain for scene frames.
 ///
 /// Provides non-blocking frame handoff from UI thread to renderer:
 /// - UI thread publishes frames via `publish()` into slot `(frame_id % 3)`
@@ -167,7 +167,7 @@ impl SceneSwapchain {
     }
 }
 
-/// RFC-HAL-045: Borrowed reference to a scene frame in the swapchain.
+/// SPEC-HAL-045: Borrowed reference to a scene frame in the swapchain.
 ///
 /// Allows the renderer to access the frame without copying or Arc overhead.
 /// The lifetime is tied to the swapchain, ensuring the frame remains valid
@@ -186,7 +186,7 @@ impl<'a> std::ops::Deref for SceneFrameRef<'a> {
 
 /// Per-corner radii for rounded rectangles
 ///
-/// RFC-R-020 Stage 3: Individual corner radii for precise rounded clipping.
+/// SPEC-R-020 Stage 3: Individual corner radii for precise rounded clipping.
 /// All values in logical pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RoundedCorners {
@@ -444,10 +444,10 @@ pub const LAYER_OVERLAY: ZIndex = 1000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SceneNodeId(pub usize);
 
-/// RFC-R-013-v2: Re-export ShadowMode from paint module
+/// SPEC-R-013-v2: Re-export ShadowMode from paint module
 pub use crate::core::paint::ShadowMode;
 
-/// RFC-R-012-v2: Re-export gradient types from paint module
+/// SPEC-R-012-v2: Re-export gradient types from paint module
 pub use crate::core::paint::{ColorStop, GradientDef, GradientKind};
 
 /// Scene graph node types
@@ -467,10 +467,10 @@ pub enum SceneNode {
     Clip(ClipNode),
     /// Offscreen layer for compositing
     Layer(LayerNode),
-    /// RFC-HAL-086 Stage 7: Scroll transform for scroll containers
+    /// SPEC-HAL-086 Stage 7: Scroll transform for scroll containers
     /// Children are translated by -offset (scroll moves content up/left)
     Scroll(ScrollNode),
-    // RFC-R-003: GPU Path Rendering Primitives (Stage 1 scaffold)
+    // SPEC-R-003: GPU Path Rendering Primitives (Stage 1 scaffold)
     /// Circle shape
     Circle(CircleNode),
     /// Ellipse shape
@@ -479,30 +479,30 @@ pub enum SceneNode {
     Line(LineNode),
     /// Polyline (connected line segments)
     Polyline(PolylineNode),
-    // RFC-R-004: GPU Path Renderer (Stage 1 - CPU path layer)
+    // SPEC-R-004: GPU Path Renderer (Stage 1 - CPU path layer)
     /// Arbitrary vector path (filled)
     Path(PathNode),
-    // RFC-HAL-086 Stage 8: Scrollbar overlay nodes for hit-testing
+    // SPEC-HAL-086 Stage 8: Scrollbar overlay nodes for hit-testing
     /// Vertical scrollbar track (overlay, does not scroll with content)
     ScrollbarV(ScrollbarVNode),
     /// Horizontal scrollbar track (overlay, does not scroll with content)
     ScrollbarH(ScrollbarHNode),
-    // RFC-R-013-v2: Analytical shadow pipeline
+    // SPEC-R-013-v2: Analytical shadow pipeline
     /// Drop shadow, inner shadow, or focus ring
     Shadow(ShadowNode),
-    // RFC-R-012-v2: Gradient pipeline
+    // SPEC-R-012-v2: Gradient pipeline
     /// Gradient-filled rectangle (linear or radial)
     GradientRect(GradientRectNode),
-    // RFC-HAL-272: Color picker SV area
+    // SPEC-HAL-272: Color picker SV area
     /// Color picker saturation/value area (custom shader)
     ColorPickerSv(ColorPickerSvNode),
-    // RFC-HAL-278: Radial gauge
+    // SPEC-HAL-278: Radial gauge
     /// Circular arc/ring gauge (custom shader)
     RadialGauge(RadialGaugeNode),
 }
 
 // ============================================================================
-// RFC-HAL-083 Phase-14: SceneNode Accessor Methods
+// SPEC-HAL-083 Phase-14: SceneNode Accessor Methods
 // ============================================================================
 
 impl SceneNode {
@@ -604,7 +604,7 @@ pub struct BorderRectNode {
 /// Overlay layers must NOT redefine the shape - only fill color changes.
 ///
 /// **Implementation:**
-/// Routed through the path pipeline (RFC-R-004) for tessellated rendering.
+/// Routed through the path pipeline (SPEC-R-004) for tessellated rendering.
 ///
 /// `key == None` ⇒ ephemeral node, recreated every frame.
 #[derive(Debug, Clone)]
@@ -619,7 +619,7 @@ pub struct RoundedRectNode {
 
 /// Background span for text-native selection/caret rendering.
 ///
-/// RFC-EXIT-A1: Background quads rendered as part of the text pass,
+/// SPEC-EXIT-A1: Background quads rendered as part of the text pass,
 /// guaranteeing correct ordering (backgrounds before glyphs) without
 /// relying on z-index or submission order.
 #[derive(Debug, Clone)]
@@ -646,14 +646,14 @@ pub struct TextNode {
     pub font_size: f32,
     pub color: Color,
     pub z_index: ZIndex,
-    /// RFC-EXIT-A1: Background spans rendered before glyphs in text pass.
+    /// SPEC-EXIT-A1: Background spans rendered before glyphs in text pass.
     /// Used for selection highlighting and caret rendering.
     pub backgrounds: Vec<TextBackgroundSpan>,
     pub key: Option<SceneNodeKey>,
 }
 
 // ============================================================================
-// RFC-HAL-029: Text Quad Types for Atlas-Based Rendering
+// SPEC-HAL-029: Text Quad Types for Atlas-Based Rendering
 // ============================================================================
 
 /// A single text quad referencing the glyph atlas.
@@ -661,7 +661,7 @@ pub struct TextNode {
 /// This is the GPU-level primitive for text rendering. Each glyph
 /// becomes one TextQuad with UV coordinates into the glyph atlas.
 ///
-/// RFC-R-020: Added clip_rect for unified scissor-based clipping.
+/// SPEC-R-020: Added clip_rect for unified scissor-based clipping.
 /// R-010B FIX: Added downsample_u for per-glyph downsample offset.
 #[derive(Debug, Clone, Copy)]
 pub struct TextQuad {
@@ -673,7 +673,7 @@ pub struct TextQuad {
     pub color: Color,
     /// Effective clip rectangle in logical pixels (None = full viewport)
     ///
-    /// RFC-R-020: Text quads now carry their clip rect for consistent
+    /// SPEC-R-020: Text quads now carry their clip rect for consistent
     /// scissor-based clipping with other primitives.
     pub clip_rect: Option<RectF>,
     /// R-010B FIX: Per-glyph downsample offset in UV space
@@ -708,7 +708,7 @@ pub struct ImageNode {
 
 /// Clip region - children are clipped to this rect.
 ///
-/// RFC-R-020 Stage 3: Added optional rounded corners for mask-based clipping.
+/// SPEC-R-020 Stage 3: Added optional rounded corners for mask-based clipping.
 /// - If rounded is None: use fast scissor-only path
 /// - If rounded is Some: use GPU mask shader (with scissor as coarse clip)
 ///
@@ -734,7 +734,7 @@ pub struct LayerNode {
     pub key: Option<SceneNodeKey>,
 }
 
-/// RFC-HAL-086 Stage 7: Scroll transform node.
+/// SPEC-HAL-086 Stage 7: Scroll transform node.
 ///
 /// Wraps children of a scroll container and applies a translation offset.
 /// Children are translated by (-offset.0, -offset.1) during rendering.
@@ -762,7 +762,7 @@ impl ScrollNode {
 }
 
 // ============================================================================
-// RFC-HAL-086 Stage 8: Scrollbar Overlay Nodes
+// SPEC-HAL-086 Stage 8: Scrollbar Overlay Nodes
 // ============================================================================
 
 /// Vertical scrollbar overlay node for hit-testing.
@@ -801,7 +801,7 @@ pub struct ScrollbarHNode {
     pub key: Option<SceneNodeKey>,
 }
 
-/// RFC-R-013-v2: Analytical shadow effect.
+/// SPEC-R-013-v2: Analytical shadow effect.
 ///
 /// Single-pass fragment shader with rounded-rect SDF and Gaussian falloff.
 /// Supports drop shadows, inner shadows, and focus rings via `mode`.
@@ -829,7 +829,7 @@ pub struct ShadowNode {
     pub key: Option<SceneNodeKey>,
 }
 
-/// RFC-R-012-v2: Gradient-filled rectangle.
+/// SPEC-R-012-v2: Gradient-filled rectangle.
 ///
 /// Linear or radial gradient with up to 8 color stops.
 /// Optional rounded corners via `radius`.
@@ -849,7 +849,7 @@ pub struct GradientRectNode {
     pub key: Option<SceneNodeKey>,
 }
 
-/// RFC-HAL-272: Color picker saturation/value area node.
+/// SPEC-HAL-272: Color picker saturation/value area node.
 ///
 /// Rendered by a custom GPU shader that computes HSV → RGB per-pixel.
 ///
@@ -868,7 +868,7 @@ pub struct ColorPickerSvNode {
     pub key: Option<SceneNodeKey>,
 }
 
-/// RFC-HAL-278: Radial gauge node — circular arc/ring display.
+/// SPEC-HAL-278: Radial gauge node — circular arc/ring display.
 ///
 /// Rendered by a custom GPU shader. Single quad, arc computed in fragment.
 ///
@@ -918,7 +918,7 @@ pub struct RadialGaugeNode {
 }
 
 // ============================================================================
-// RFC-R-003: GPU Path Rendering Primitives (Stage 1 - Non-rendering scaffold)
+// SPEC-R-003: GPU Path Rendering Primitives (Stage 1 - Non-rendering scaffold)
 // ============================================================================
 
 /// Circle shape primitive.
@@ -1048,7 +1048,7 @@ impl PolylineNode {
 }
 
 // ============================================================================
-// RFC-R-004: GPU Path Renderer (Stage 1 - CPU path layer)
+// SPEC-R-004: GPU Path Renderer (Stage 1 - CPU path layer)
 // ============================================================================
 
 /// Arbitrary vector path primitive (Stage 1: data container only).
@@ -1058,7 +1058,7 @@ impl PolylineNode {
 /// Stage 18: Added z_index for deterministic ordering.
 ///
 /// Note: `is_stroke` is a routing hint only. Actual stroke rendering
-/// (width, joins, caps, etc.) is handled by RFC-R-006/R-016.
+/// (width, joins, caps, etc.) is handled by SPEC-R-006/R-016.
 ///
 /// `key == None` ⇒ ephemeral node, recreated every frame.
 #[derive(Debug, Clone)]
@@ -1082,7 +1082,7 @@ pub struct SceneGraph {
     pub root: Vec<SceneNode>,
     /// Background clear color for the frame (set from theme.colors.surfaces.base0)
     pub clear_color: Color,
-    /// RFC-HAL-083 Phase-12: Key-to-widget mapping for stability assertions
+    /// SPEC-HAL-083 Phase-12: Key-to-widget mapping for stability assertions
     #[cfg(debug_assertions)]
     key_widget_map: std::collections::HashMap<SceneNodeKey, u64>,
 }
@@ -1097,7 +1097,7 @@ impl SceneGraph {
         }
     }
 
-    /// RFC-HAL-083 Phase-12: Get the key-to-widget mapping for stability assertions.
+    /// SPEC-HAL-083 Phase-12: Get the key-to-widget mapping for stability assertions.
     #[cfg(debug_assertions)]
     pub fn key_widget_map(&self) -> &std::collections::HashMap<SceneNodeKey, u64> {
         &self.key_widget_map
@@ -1107,7 +1107,7 @@ impl SceneGraph {
         self.root.clear();
     }
 
-    /// RFC-HAL-083 Phase-14: Find a node by its key.
+    /// SPEC-HAL-083 Phase-14: Find a node by its key.
     ///
     /// Returns `Some(&SceneNode)` if a node with the given key exists in this scene.
     /// Returns `None` if no node has this key.
@@ -1125,7 +1125,7 @@ impl Default for SceneGraph {
 }
 
 // ============================================================================
-// RFC-R-001: SceneBuilder with Clip Stack Enforcement
+// SPEC-R-001: SceneBuilder with Clip Stack Enforcement
 // ============================================================================
 
 /// Maximum clip stack depth for SceneBuilder (defensive limit).
@@ -1134,15 +1134,15 @@ const MAX_SCENE_BUILDER_CLIP_DEPTH: usize = 64;
 
 /// Builder for constructing scene graphs
 ///
-/// RFC-R-001: The SceneBuilder enforces proper clip region nesting through
+/// SPEC-R-001: The SceneBuilder enforces proper clip region nesting through
 /// begin_clip/end_clip pairs. All clips must wrap children - "floating" clips
 /// without children are structurally prevented by the build() validation.
 ///
-/// RFC-HAL-086 Stage 7: Also supports begin_scroll/end_scroll for scroll transforms.
+/// SPEC-HAL-086 Stage 7: Also supports begin_scroll/end_scroll for scroll transforms.
 ///
-/// # Identity Contract (FROZEN - RFC-HAL-083 Phase-2)
+/// # Identity Contract (FROZEN - SPEC-HAL-083 Phase-2)
 ///
-/// **This identity API is structurally frozen. Any extension requires explicit RFC-HAL-083 Phase-3.**
+/// **This identity API is structurally frozen. Any extension requires explicit SPEC-HAL-083 Phase-3.**
 ///
 /// - SceneBuilder NEVER invents identity. All `key` values come from widgets.
 /// - `push_*` methods pass through the key parameter unchanged.
@@ -1150,11 +1150,11 @@ const MAX_SCENE_BUILDER_CLIP_DEPTH: usize = 64;
 /// - `key == None` means the node is ephemeral (recreated every frame).
 pub struct SceneBuilder {
     nodes: Vec<SceneNode>,
-    /// RFC-HAL-266: Device pixel ratio for DPR-aware snapping. Immutable after construction.
+    /// SPEC-HAL-266: Device pixel ratio for DPR-aware snapping. Immutable after construction.
     scale_factor: f32,
-    /// RFC-R-020 Stage 5: Stack stores (rect, rounded, start_index) for clip regions
+    /// SPEC-R-020 Stage 5: Stack stores (rect, rounded, start_index) for clip regions
     clip_stack: Vec<(RectF, Option<RoundedCorners>, usize)>,
-    /// RFC-HAL-086 Stage 7: Stack stores (offset, start_index) for scroll transforms
+    /// SPEC-HAL-086 Stage 7: Stack stores (offset, start_index) for scroll transforms
     scroll_stack: Vec<((f32, f32), usize)>,
     /// Background clear color for the frame
     clear_color: Color,
@@ -1167,16 +1167,16 @@ pub struct SceneBuilder {
     /// DEBUG: Callsite info for rounded rects (file:line, rect, radius)
     #[cfg(debug_assertions)]
     pub debug_rounded_rect_callsites: Vec<(&'static str, u32, RectF, f32)>,
-    /// RFC-HAL-083: Track emitted keys for uniqueness assertion (debug only)
+    /// SPEC-HAL-083: Track emitted keys for uniqueness assertion (debug only)
     #[cfg(debug_assertions)]
     emitted_keys: std::collections::HashSet<SceneNodeKey>,
-    /// RFC-HAL-083 Phase-9: Current widget being painted (for multi-key detection)
+    /// SPEC-HAL-083 Phase-9: Current widget being painted (for multi-key detection)
     #[cfg(debug_assertions)]
     current_painting_widget_id: Option<u64>,
-    /// RFC-HAL-083 Phase-9: Count of keyed primitives emitted per widget this frame
+    /// SPEC-HAL-083 Phase-9: Count of keyed primitives emitted per widget this frame
     #[cfg(debug_assertions)]
     widget_keyed_emissions: std::collections::HashMap<u64, usize>,
-    /// RFC-HAL-083 Phase-12: Map each emitted key to its emitting widget
+    /// SPEC-HAL-083 Phase-12: Map each emitted key to its emitting widget
     #[cfg(debug_assertions)]
     key_to_widget: std::collections::HashMap<SceneNodeKey, u64>,
 }
@@ -1186,12 +1186,12 @@ impl SceneBuilder {
         Self::with_scale_factor(1.0)
     }
 
-    /// RFC-HAL-266: Construct with explicit device pixel ratio.
+    /// SPEC-HAL-266: Construct with explicit device pixel ratio.
     /// INV-DPR-002: scale_factor must be positive and finite.
     pub fn with_scale_factor(scale_factor: f32) -> Self {
         debug_assert!(
             scale_factor > 0.0 && scale_factor.is_finite(),
-            "RFC-HAL-266 INV-DPR-002: scale_factor must be positive and finite, got {}",
+            "SPEC-HAL-266 INV-DPR-002: scale_factor must be positive and finite, got {}",
             scale_factor
         );
         Self {
@@ -1217,13 +1217,13 @@ impl SceneBuilder {
         }
     }
 
-    /// RFC-HAL-266: Device pixel ratio for the current render target.
+    /// SPEC-HAL-266: Device pixel ratio for the current render target.
     pub fn scale_factor(&self) -> f32 {
         self.scale_factor
     }
 
     // ========================================================================
-    // RFC-HAL-083 Phase-2/9: Identity Enforcement (debug-only)
+    // SPEC-HAL-083 Phase-2/9: Identity Enforcement (debug-only)
     //
     // INVARIANT: SceneBuilder NEVER invents identity.
     // All `key` values come from push_* method parameters (widget-provided).
@@ -1233,7 +1233,7 @@ impl SceneBuilder {
     // Phase-9: Per-widget emission counting (multiple keys per widget panic).
     // ========================================================================
 
-    /// RFC-HAL-083 Phase-9: Set the current widget being painted.
+    /// SPEC-HAL-083 Phase-9: Set the current widget being painted.
     ///
     /// Call this before painting each widget to enable per-widget key emission tracking.
     /// Debug builds will panic if a widget emits more than one keyed primitive.
@@ -1242,7 +1242,7 @@ impl SceneBuilder {
         self.current_painting_widget_id = Some(widget_id);
     }
 
-    /// RFC-HAL-083 Phase-9: Clear the current painting widget.
+    /// SPEC-HAL-083 Phase-9: Clear the current painting widget.
     ///
     /// Call this after painting a widget to reset the tracking state.
     #[cfg(debug_assertions)]
@@ -1250,7 +1250,7 @@ impl SceneBuilder {
         self.current_painting_widget_id = None;
     }
 
-    /// RFC-HAL-083 Phase-12: Get the key-to-widget mapping for stability assertions.
+    /// SPEC-HAL-083 Phase-12: Get the key-to-widget mapping for stability assertions.
     ///
     /// Returns a map from each emitted SceneNodeKey to the widget_id that emitted it.
     /// Used by stability assertions to verify that stable keys maintain their widget affinity.
@@ -1259,7 +1259,7 @@ impl SceneBuilder {
         &self.key_to_widget
     }
 
-    /// RFC-HAL-083: Assert that a scene node key is unique within this frame.
+    /// SPEC-HAL-083: Assert that a scene node key is unique within this frame.
     ///
     /// Panics in debug builds if:
     /// - The same key is emitted twice (Phase-2 uniqueness)
@@ -1274,7 +1274,7 @@ impl SceneBuilder {
             // Phase-2: Check global uniqueness
             assert!(
                 self.emitted_keys.insert(*k),
-                "RFC-HAL-083: Duplicate SceneNodeKey in same frame: {:?}. \
+                "SPEC-HAL-083: Duplicate SceneNodeKey in same frame: {:?}. \
                  Each keyed node must have a unique key within a frame.",
                 k
             );
@@ -1285,7 +1285,7 @@ impl SceneBuilder {
                 *count += 1;
                 assert!(
                     *count <= 1,
-                    "RFC-HAL-083 Phase-9: Widget emitted multiple SceneNodeKeys in a single frame \
+                    "SPEC-HAL-083 Phase-9: Widget emitted multiple SceneNodeKeys in a single frame \
                      (widget_id={}, emission_count={}). \
                      A widget may emit many primitives, but at most one may carry a SceneNodeKey.",
                     widget_id,
@@ -1303,7 +1303,7 @@ impl SceneBuilder {
         self.clear_color = color;
     }
 
-    /// RFC-R-001: Begin a clipping region (stack-based).
+    /// SPEC-R-001: Begin a clipping region (stack-based).
     ///
     /// All nodes pushed between begin_clip() and end_clip() become children
     /// of the resulting ClipNode. Clips must always be closed with end_clip().
@@ -1312,7 +1312,7 @@ impl SceneBuilder {
     ///
     /// - Clip rect must be finite (no NaN or infinite)
     /// - Stack depth must not exceed MAX_SCENE_BUILDER_CLIP_DEPTH
-    /// RFC-R-020 Stage 5: Begin a clipping region with optional rounded corners
+    /// SPEC-R-020 Stage 5: Begin a clipping region with optional rounded corners
     pub fn begin_clip(&mut self, rect: RectF, rounded: Option<RoundedCorners>) {
         // Debug: validate clip rect is finite
         #[cfg(debug_assertions)]
@@ -1322,12 +1322,12 @@ impl SceneBuilder {
                     && rect.y.is_finite()
                     && rect.width.is_finite()
                     && rect.height.is_finite(),
-                "RFC-R-001: Clip rect must be finite, got {:?}",
+                "SPEC-R-001: Clip rect must be finite, got {:?}",
                 rect
             );
             debug_assert!(
                 self.clip_stack.len() < MAX_SCENE_BUILDER_CLIP_DEPTH,
-                "RFC-R-001: SceneBuilder clip stack depth exceeded {} (current: {})",
+                "SPEC-R-001: SceneBuilder clip stack depth exceeded {} (current: {})",
                 MAX_SCENE_BUILDER_CLIP_DEPTH,
                 self.clip_stack.len()
             );
@@ -1337,7 +1337,7 @@ impl SceneBuilder {
         self.clip_stack.push((rect, rounded, start_index));
     }
 
-    /// RFC-R-001: End the current clipping region.
+    /// SPEC-R-001: End the current clipping region.
     ///
     /// Collects all nodes pushed since the matching begin_clip() and wraps
     /// them in a ClipNode. The ClipNode is added to the parent level.
@@ -1349,14 +1349,14 @@ impl SceneBuilder {
         #[cfg(debug_assertions)]
         debug_assert!(
             !self.clip_stack.is_empty(),
-            "RFC-R-001: end_clip() called without matching begin_clip()"
+            "SPEC-R-001: end_clip() called without matching begin_clip()"
         );
 
         if let Some((clip_rect, rounded, start_index)) = self.clip_stack.pop() {
             let clipped_nodes = self.nodes.drain(start_index..).collect();
             self.nodes.push(SceneNode::Clip(ClipNode {
                 rect: clip_rect,
-                rounded, // RFC-R-020 Stage 5: Use rounded from begin_clip()
+                rounded, // SPEC-R-020 Stage 5: Use rounded from begin_clip()
                 children: clipped_nodes,
                 z_index: 1,
                 key: None,
@@ -1364,7 +1364,7 @@ impl SceneBuilder {
         }
     }
 
-    /// RFC-R-001: Scoped clipping region with guaranteed cleanup.
+    /// SPEC-R-001: Scoped clipping region with guaranteed cleanup.
     ///
     /// Executes `f` within a clip region, guaranteeing `end_clip()` is called
     /// even if `f` panics. This eliminates clip-stack fragility from manual
@@ -1412,7 +1412,7 @@ impl SceneBuilder {
         self.clip_stack.len()
     }
 
-    /// RFC-HAL-086 Stage 7: Begin a scroll transform region.
+    /// SPEC-HAL-086 Stage 7: Begin a scroll transform region.
     ///
     /// All nodes pushed between begin_scroll() and end_scroll() become children
     /// of a ScrollNode. The scroll offset is applied to all children during rendering.
@@ -1421,7 +1421,7 @@ impl SceneBuilder {
         self.scroll_stack.push((offset, start_index));
     }
 
-    /// RFC-HAL-086 Stage 7: End the current scroll transform region.
+    /// SPEC-HAL-086 Stage 7: End the current scroll transform region.
     ///
     /// Collects all nodes pushed since the matching begin_scroll() and wraps
     /// them in a ScrollNode. The ScrollNode is added to the parent level.
@@ -1429,7 +1429,7 @@ impl SceneBuilder {
         #[cfg(debug_assertions)]
         debug_assert!(
             !self.scroll_stack.is_empty(),
-            "RFC-HAL-086: end_scroll() called without matching begin_scroll()"
+            "SPEC-HAL-086: end_scroll() called without matching begin_scroll()"
         );
 
         if let Some((offset, start_index)) = self.scroll_stack.pop() {
@@ -1518,7 +1518,7 @@ impl SceneBuilder {
         }));
     }
 
-    /// **LAYOUT-OWNED TEXT ENTRY POINT — RFC-HAL-159**
+    /// **LAYOUT-OWNED TEXT ENTRY POINT — SPEC-HAL-159**
     ///
     /// This is the scene-level text entry point for **layout-owned text only**.
     ///
@@ -1532,7 +1532,7 @@ impl SceneBuilder {
     /// - `examples/` — Renderer probes MUST use `push_text_probe` (debug-only)
     /// - Debug overlays — MUST use `push_text_probe` (debug-only)
     ///
-    /// # RFC-HAL-159: Text Ownership and Layout Authority
+    /// # SPEC-HAL-159: Text Ownership and Layout Authority
     ///
     /// **UI text MUST be layout-owned.** Do NOT use this API for UI semantics.
     ///
@@ -1554,7 +1554,7 @@ impl SceneBuilder {
         z_index: ZIndex,
         key: Option<SceneNodeKey>,
     ) {
-        // RFC-HAL-159 INV-TEXT-OWNERSHIP-3: Verify caller is authorized (ALL BUILDS)
+        // SPEC-HAL-159 INV-TEXT-OWNERSHIP-3: Verify caller is authorized (ALL BUILDS)
         Self::check_scene_text_caller("push_text");
 
         #[cfg(debug_assertions)]
@@ -1571,9 +1571,9 @@ impl SceneBuilder {
         }));
     }
 
-    /// **LAYOUT-OWNED TEXT ENTRY POINT — RFC-HAL-159**
+    /// **LAYOUT-OWNED TEXT ENTRY POINT — SPEC-HAL-159**
     ///
-    /// RFC-EXIT-A1: Push text with background spans for selection/caret rendering.
+    /// SPEC-EXIT-A1: Push text with background spans for selection/caret rendering.
     ///
     /// Background spans are rendered BEFORE glyphs in the text pass, guaranteeing
     /// correct layering without z-index or submission order dependencies.
@@ -1588,7 +1588,7 @@ impl SceneBuilder {
     /// - `examples/` — Renderer probes MUST use probe API (debug-only)
     /// - Debug overlays — MUST use probe API (debug-only)
     ///
-    /// # RFC-HAL-159: Text Ownership and Layout Authority
+    /// # SPEC-HAL-159: Text Ownership and Layout Authority
     ///
     /// **UI text MUST be layout-owned.** Do NOT use this API for UI semantics.
     ///
@@ -1608,7 +1608,7 @@ impl SceneBuilder {
         z_index: ZIndex,
         key: Option<SceneNodeKey>,
     ) {
-        // RFC-HAL-159 INV-TEXT-OWNERSHIP-3: Verify caller is authorized (ALL BUILDS)
+        // SPEC-HAL-159 INV-TEXT-OWNERSHIP-3: Verify caller is authorized (ALL BUILDS)
         Self::check_scene_text_caller("push_text_with_backgrounds");
 
         #[cfg(debug_assertions)]
@@ -1626,10 +1626,10 @@ impl SceneBuilder {
     }
 
     // ========================================================================
-    // RFC-HAL-159: Explicit escape hatch for intentional scene-level text
+    // SPEC-HAL-159: Explicit escape hatch for intentional scene-level text
     // ========================================================================
 
-    /// **DEBUG-ONLY ESCAPE HATCH — RFC-HAL-159**
+    /// **DEBUG-ONLY ESCAPE HATCH — SPEC-HAL-159**
     ///
     /// Intentional scene-level text for probes, diagnostics, and live debugging.
     /// This API explicitly acknowledges layout bypass.
@@ -1662,7 +1662,7 @@ impl SceneBuilder {
     ) {
         let location = std::panic::Location::caller();
         tracing::debug!(
-            "[RFC-HAL-159] Explicit scene text probe at {}:{} — layout bypass acknowledged",
+            "[SPEC-HAL-159] Explicit scene text probe at {}:{} — layout bypass acknowledged",
             location.file(),
             location.line()
         );
@@ -1715,7 +1715,7 @@ impl SceneBuilder {
 
         self.nodes.push(SceneNode::Clip(ClipNode {
             rect,
-            rounded: None, // RFC-R-020 Stage 3: No rounding by default
+            rounded: None, // SPEC-R-020 Stage 3: No rounding by default
             children,
             z_index,
             key,
@@ -1742,7 +1742,7 @@ impl SceneBuilder {
         }));
     }
 
-    // RFC-R-003: Shape primitive push methods (Stage 1 scaffold)
+    // SPEC-R-003: Shape primitive push methods (Stage 1 scaffold)
 
     /// Push a circle shape node
     pub fn push_circle(
@@ -1830,7 +1830,7 @@ impl SceneBuilder {
         }));
     }
 
-    /// RFC-R-004 Stage 15/16/18: Push a path node with fill color and z-index.
+    /// SPEC-R-004 Stage 15/16/18: Push a path node with fill color and z-index.
     /// Sets `is_stroke = false` (fill mode), `debug = None`.
     pub fn push_path(
         &mut self,
@@ -1853,7 +1853,7 @@ impl SceneBuilder {
         }));
     }
 
-    /// RFC-R-004 Stage 15/16/18: Push a path node with pre-computed mesh, fill color, and z-index.
+    /// SPEC-R-004 Stage 15/16/18: Push a path node with pre-computed mesh, fill color, and z-index.
     /// Sets `is_stroke = false` (fill mode), `debug = None`.
     pub fn push_path_with_mesh(
         &mut self,
@@ -1877,7 +1877,7 @@ impl SceneBuilder {
         }));
     }
 
-    /// RFC-R-004 Stage 17/18: Push a path node with debug visualization and z-index.
+    /// SPEC-R-004 Stage 17/18: Push a path node with debug visualization and z-index.
     pub fn push_path_debug(
         &mut self,
         path: crate::renderer::path::Path,
@@ -1900,7 +1900,7 @@ impl SceneBuilder {
         }));
     }
 
-    /// RFC-R-004 Stage 17/18: Push a path node with pre-computed mesh, debug visualization, and z-index.
+    /// SPEC-R-004 Stage 17/18: Push a path node with pre-computed mesh, debug visualization, and z-index.
     pub fn push_path_with_mesh_debug(
         &mut self,
         path: crate::renderer::path::Path,
@@ -1924,7 +1924,7 @@ impl SceneBuilder {
         }));
     }
 
-    /// RFC-HAL-265: Push an icon into the scene.
+    /// SPEC-HAL-265: Push an icon into the scene.
     ///
     /// Resolves the icon's path geometry, scales it from viewbox to `size` logical pixels,
     /// translates to `(x, y)`, and emits a `SceneNode::Path`. No pre-computed mesh — the
@@ -1938,7 +1938,7 @@ impl SceneBuilder {
         color: Color,
         z_index: ZIndex,
     ) {
-        // RFC-HAL-266 §3.1: Snap icon position to device pixel grid
+        // SPEC-HAL-266 §3.1: Snap icon position to device pixel grid
         let sf = self.scale_factor;
         let snapped_x = (x * sf).round() / sf;
         let snapped_y = (y * sf).round() / sf;
@@ -1956,7 +1956,7 @@ impl SceneBuilder {
         }
     }
 
-    /// RFC-HAL-265: Push an icon from an `IconSpec` + `IconRegistry`.
+    /// SPEC-HAL-265: Push an icon from an `IconSpec` + `IconRegistry`.
     ///
     /// Convenience method that looks up the definition by `spec.id`.
     /// Returns `true` if the icon was found and emitted, `false` if missing (no panic).
@@ -1976,7 +1976,7 @@ impl SceneBuilder {
         }
     }
 
-    /// RFC-HAL-086 Stage 8: Push a vertical scrollbar overlay node.
+    /// SPEC-HAL-086 Stage 8: Push a vertical scrollbar overlay node.
     ///
     /// This creates a hit-testable region for the scrollbar track.
     /// The node is rendered in viewport space (does not scroll with content).
@@ -1998,7 +1998,7 @@ impl SceneBuilder {
         }));
     }
 
-    /// RFC-HAL-086 Stage 8: Push a horizontal scrollbar overlay node.
+    /// SPEC-HAL-086 Stage 8: Push a horizontal scrollbar overlay node.
     ///
     /// This creates a hit-testable region for the scrollbar track.
     /// The node is rendered in viewport space (does not scroll with content).
@@ -2062,7 +2062,7 @@ impl SceneBuilder {
         );
     }
 
-    /// RFC-R-013-v2: Push a shadow node.
+    /// SPEC-R-013-v2: Push a shadow node.
     #[track_caller]
     pub fn push_shadow(
         &mut self,
@@ -2091,7 +2091,7 @@ impl SceneBuilder {
         }));
     }
 
-    /// RFC-R-012-v2: Push a gradient rect node.
+    /// SPEC-R-012-v2: Push a gradient rect node.
     #[track_caller]
     pub fn push_gradient_rect(
         &mut self,
@@ -2112,7 +2112,7 @@ impl SceneBuilder {
         }));
     }
 
-    /// RFC-HAL-272: Push a color picker SV area node.
+    /// SPEC-HAL-272: Push a color picker SV area node.
     #[track_caller]
     pub fn push_color_picker_sv(
         &mut self,
@@ -2133,7 +2133,7 @@ impl SceneBuilder {
         }));
     }
 
-    /// RFC-HAL-278: Push a radial gauge node.
+    /// SPEC-HAL-278: Push a radial gauge node.
     #[track_caller]
     pub fn push_radial_gauge(
         &mut self,
@@ -2207,10 +2207,10 @@ impl SceneBuilder {
     }
 
     // ========================================================================
-    // RFC-HAL-159: Release-grade scene text caller verification
+    // SPEC-HAL-159: Release-grade scene text caller verification
     // ========================================================================
 
-    /// RFC-HAL-159: Verify that scene-level text APIs are called from authorized locations.
+    /// SPEC-HAL-159: Verify that scene-level text APIs are called from authorized locations.
     ///
     /// This is a RELEASE-GRADE enforcer. Unauthorized calls PANIC in ALL builds.
     /// Zero tolerance for UI text rendered outside of layout-owned widgets.
@@ -2225,7 +2225,7 @@ impl SceneBuilder {
     /// - Renderer probes and demos (`examples/`) — MUST use `push_text_probe` API
     /// - Debug overlays — MUST use `push_text_probe` API
     ///
-    /// Unauthorized calls PANIC immediately referencing RFC-HAL-159.
+    /// Unauthorized calls PANIC immediately referencing SPEC-HAL-159.
     #[track_caller]
     fn check_scene_text_caller(method_name: &str) {
         let location = std::panic::Location::caller();
@@ -2246,7 +2246,7 @@ impl SceneBuilder {
             panic!(
                 "\n\
                 ╔══════════════════════════════════════════════════════════════════════╗\n\
-                ║  RFC-HAL-159 VIOLATION: Unauthorized scene-level text               ║\n\
+                ║  SPEC-HAL-159 VIOLATION: Unauthorized scene-level text               ║\n\
                 ╠══════════════════════════════════════════════════════════════════════╣\n\
                 ║  UI text MUST be layout-owned (use Label, TextBlock, etc.)          ║\n\
                 ║                                                                      ║\n\
@@ -2261,23 +2261,23 @@ impl SceneBuilder {
         }
     }
 
-    /// RFC-R-001: Build the scene graph from accumulated nodes.
+    /// SPEC-R-001: Build the scene graph from accumulated nodes.
     ///
     /// ## Debug Assertions
     ///
     /// - All begin_clip() calls must have matching end_clip() calls
-    /// - All begin_scroll() calls must have matching end_scroll() calls (RFC-HAL-086 Stage 7)
+    /// - All begin_scroll() calls must have matching end_scroll() calls (SPEC-HAL-086 Stage 7)
     pub fn build(self) -> SceneGraph {
         #[cfg(debug_assertions)]
         {
             debug_assert!(
                 self.clip_stack.is_empty(),
-                "RFC-R-001: SceneBuilder has {} unclosed begin_clip() calls",
+                "SPEC-R-001: SceneBuilder has {} unclosed begin_clip() calls",
                 self.clip_stack.len()
             );
             debug_assert!(
                 self.scroll_stack.is_empty(),
-                "RFC-HAL-086: SceneBuilder has {} unclosed begin_scroll() calls",
+                "SPEC-HAL-086: SceneBuilder has {} unclosed begin_scroll() calls",
                 self.scroll_stack.len()
             );
         }
@@ -2636,7 +2636,7 @@ impl PaintSink for SceneBuilder {
 }
 
 // ============================================================================
-// RFC-HAL-159: Release-Grade Scene Text Ownership Tests
+// SPEC-HAL-159: Release-Grade Scene Text Ownership Tests
 // ============================================================================
 
 #[cfg(test)]
@@ -2647,7 +2647,7 @@ mod scene_text_ownership_tests {
     // moved to src/tests/scene_text_ownership.rs — caller path must be outside the allowlist
     // for #[track_caller] to report an unauthorized location.
 
-    /// RFC-HAL-159: Verify the allowlist logic correctly identifies authorized paths.
+    /// SPEC-HAL-159: Verify the allowlist logic correctly identifies authorized paths.
     ///
     /// This is a unit test for the path matching logic itself.
     #[test]
@@ -2693,7 +2693,7 @@ mod scene_text_ownership_tests {
 }
 
 // ============================================================================
-// RFC-HAL-083 Phase-2: Identity Enforcement Tests (debug-only)
+// SPEC-HAL-083 Phase-2: Identity Enforcement Tests (debug-only)
 // ============================================================================
 
 #[cfg(test)]
@@ -2701,14 +2701,14 @@ mod scene_identity_tests {
     use super::*;
     use crate::core::scene_identity::SceneNodeKey;
 
-    /// RFC-HAL-083 Phase-2: Negative example - duplicate keys must panic.
+    /// SPEC-HAL-083 Phase-2: Negative example - duplicate keys must panic.
     ///
     /// This test verifies the identity contract enforcement:
     /// emitting two nodes with the same SceneNodeKey in one frame must panic.
     ///
     /// This test only runs in debug builds (where the assertion is active).
     #[test]
-    #[should_panic(expected = "RFC-HAL-083: Duplicate SceneNodeKey")]
+    #[should_panic(expected = "SPEC-HAL-083: Duplicate SceneNodeKey")]
     #[cfg(debug_assertions)]
     fn test_duplicate_scene_key_panics() {
         let mut builder = SceneBuilder::new();
@@ -2726,7 +2726,7 @@ mod scene_identity_tests {
         );
     }
 
-    /// RFC-HAL-083: Ephemeral nodes (key == None) are always allowed.
+    /// SPEC-HAL-083: Ephemeral nodes (key == None) are always allowed.
     ///
     /// Multiple nodes with None keys should not panic - they're ephemeral.
     #[test]
@@ -2741,7 +2741,7 @@ mod scene_identity_tests {
         // Should complete without panic
     }
 
-    /// RFC-HAL-083: Different keys are allowed.
+    /// SPEC-HAL-083: Different keys are allowed.
     ///
     /// Each node can have a unique key without conflict.
     #[test]

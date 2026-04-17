@@ -1,5 +1,5 @@
-// RFC-HAL-107-V
-// Any failing test indicates a violation of RFC-HAL-107.
+// SPEC-HAL-107-V
+// Any failing test indicates a violation of SPEC-HAL-107.
 // Demo behavior is non-authoritative.
 //
 // NOTE:
@@ -34,12 +34,12 @@ fn make_ascii_boundaries(text: &str) -> Vec<ClusterBoundary> {
 }
 
 // ============================================================================
-// RFC-HAL-107 §0.1 — Text is linear UTF-8 sequence
+// SPEC-HAL-107 §0.1 — Text is linear UTF-8 sequence
 // ============================================================================
 
 #[test]
 fn string_representation_is_utf8_by_construction() {
-    // RFC-HAL-107 §0.1: Document text is a valid UTF-8 scalar sequence.
+    // SPEC-HAL-107 §0.1: Document text is a valid UTF-8 scalar sequence.
     // Rust's String type guarantees UTF-8 validity.
     //
     // This test is a representation guard, not a behavioral test.
@@ -64,12 +64,12 @@ fn string_representation_is_utf8_by_construction() {
 }
 
 // ============================================================================
-// RFC-HAL-107 §0.2 — Edit produces single well-defined byte sequence
+// SPEC-HAL-107 §0.2 — Edit produces single well-defined byte sequence
 // ============================================================================
 
 #[test]
 fn edit_produces_single_well_defined_byte_sequence() {
-    // RFC-HAL-107 §0.2: Each edit produces exactly one well-defined byte sequence.
+    // SPEC-HAL-107 §0.2: Each edit produces exactly one well-defined byte sequence.
 
     let mut text = String::from("AB");
     let boundaries = make_ascii_boundaries(&text);
@@ -90,12 +90,12 @@ fn edit_produces_single_well_defined_byte_sequence() {
 }
 
 // ============================================================================
-// RFC-HAL-107 §0.3 — Text order is never implicitly altered
+// SPEC-HAL-107 §0.3 — Text order is never implicitly altered
 // ============================================================================
 
 #[test]
 fn text_order_is_never_implicitly_altered() {
-    // RFC-HAL-107 §0.3: Text order is never implicitly altered by edits.
+    // SPEC-HAL-107 §0.3: Text order is never implicitly altered by edits.
     // Insert must produce: prefix + inserted + suffix (byte-for-byte)
 
     let mut text = String::from("ABCDEF");
@@ -124,12 +124,12 @@ fn text_order_is_never_implicitly_altered() {
 }
 
 // ============================================================================
-// RFC-HAL-107 §0.4 — Newline is ordinary character
+// SPEC-HAL-107 §0.4 — Newline is ordinary character
 // ============================================================================
 
 #[test]
 fn newline_is_ordinary_character() {
-    // RFC-HAL-107 §0.4: '\n' is an ordinary character with no special semantics
+    // SPEC-HAL-107 §0.4: '\n' is an ordinary character with no special semantics
     // during insertion. It exists as byte 0x0A at the insertion point.
 
     let mut text = String::from("AB");
@@ -151,12 +151,12 @@ fn newline_is_ordinary_character() {
 }
 
 // ============================================================================
-// RFC-HAL-107 §0.5 — Document length is stable and exact
+// SPEC-HAL-107 §0.5 — Document length is stable and exact
 // ============================================================================
 
 #[test]
 fn document_length_is_stable_and_exact() {
-    // RFC-HAL-107 §0.5: Document length changes by exactly the edit delta.
+    // SPEC-HAL-107 §0.5: Document length changes by exactly the edit delta.
     // len_after == len_before + inserted_len - deleted_len
 
     let mut text = String::from("Hello");

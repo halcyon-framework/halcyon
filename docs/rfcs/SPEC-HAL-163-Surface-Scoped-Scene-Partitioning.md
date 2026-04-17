@@ -1,14 +1,14 @@
-# RFC-HAL-163: Surface-Scoped Scene Partitioning (FOUNDATION)
+# SPEC-HAL-163: Surface-Scoped Scene Partitioning (FOUNDATION)
 
 **Status:** Binding
 **Layer:** Rendering / Scene Architecture
 **Scope:** Scene construction, background prepass, multi-surface rendering
 **Depends on:**
 
-* RFC-HAL-084 (RenderGraph v2)
-* RFC-HAL-150 (Compositor Authority)
-* RFC-HAL-161 (Cross-Window Signals)
-* RFC-HAL-162 (Lifecycle & Teardown)
+* SPEC-HAL-084 (RenderGraph v2)
+* SPEC-HAL-150 (Compositor Authority)
+* SPEC-HAL-161 (Cross-Window Signals)
+* SPEC-HAL-162 (Lifecycle & Teardown)
 
 ---
 
@@ -30,7 +30,7 @@ As a result:
 * Per-window UI is architecturally impossible.
 * Rendering invariants are violated by design, not by bugs.
 
-This RFC introduces **surface-scoped scene partitioning** as a foundation to resolve these issues without weakening
+This SPEC introduces **surface-scoped scene partitioning** as a foundation to resolve these issues without weakening
 existing invariants.
 
 ---
@@ -75,7 +75,7 @@ Frame
 
 * Layout remains **global and singular**.
 * Scene extraction happens **after layout**, using layout results.
-* This RFC **does not** introduce per-surface layout passes.
+* This SPEC **does not** introduce per-surface layout passes.
 
 **Invariant preserved:**
 `SINGLE-LAYOUT-PER-FRAME`
@@ -142,7 +142,7 @@ Renderer guarantees:
 
 ## 8. Explicit Non-Goals
 
-This RFC does **not** define:
+This SPEC does **not** define:
 
 * Widget APIs
 * Per-surface layout
@@ -159,19 +159,19 @@ Those are downstream consumers of this foundation.
 ## 9. Migration Notes
 
 * Existing demos using scene-only rendering remain valid.
-* Widget-based multi-window demos are **blocked until this RFC is implemented**.
+* Widget-based multi-window demos are **blocked until this SPEC is implemented**.
 * Any workaround that reintroduces a global scene is forbidden.
 
 ---
 
 ## 10. Acceptance Criteria
 
-This RFC's **engine-layer invariants** are satisfied when:
+This SPEC's **engine-layer invariants** are satisfied when:
 
 * **INV-SCENE-001**: `DrawPlanBuilder::build_multi` accepts `HashMap<SurfaceId, SceneGraph>`.
   No cloning. No shared SceneGraph instances. Empty scenes are valid.
 * **INV-SCENE-002**: `INV-BG-TEXT-COHERENCE` is enforced per-surface in `DrawPlanBuilder`.
-* **INV-SCENE-003**: `SINGLE-LAYOUT-PER-FRAME` remains enforced (unchanged by this RFC).
+* **INV-SCENE-003**: `SINGLE-LAYOUT-PER-FRAME` remains enforced (unchanged by this SPEC).
 * **INV-SCENE-004**: Renderer consumes only per-surface compiled data. Transitional combined
   buffers iterate in deterministic `surface_stack` order, not `HashMap::values()`.
 * **INV-SCENE-005**: Surfaces with no scene or empty scenes receive a valid clear pass.
@@ -192,19 +192,19 @@ This RFC's **engine-layer invariants** are satisfied when:
 
 **Binding**
 
-This RFC establishes a non-negotiable foundation.
+This SPEC establishes a non-negotiable foundation.
 All future multi-window UI work depends on it.
 
 ### 11.1 Status Clarification
 
-Engine-layer invariants defined by RFC-HAL-163 are **mechanically enforced**:
+Engine-layer invariants defined by SPEC-HAL-163 are **mechanically enforced**:
 
-* `DrawPlanBuilder`, `DrawPlan`, `MultiTargetDrawPlan`, and `WgpuRenderer` are **RFC-compliant**.
+* `DrawPlanBuilder`, `DrawPlan`, `MultiTargetDrawPlan`, and `WgpuRenderer` are **SPEC-compliant**.
 * Scene cloning across surfaces is mechanically prevented via `Option::take()` at call sites.
 * Transitional combined GPU buffers iterate in deterministic `surface_stack` order.
 * Per-surface compiled data is the sole input to render passes.
 
-RFC-HAL-163 **does not include per-window widget trees**.
+SPEC-HAL-163 **does not include per-window widget trees**.
 Feature-level multi-window UI remains blocked by missing widget infrastructure, **not by scene partitioning**.
 
-**End of RFC-HAL-163**
+**End of SPEC-HAL-163**

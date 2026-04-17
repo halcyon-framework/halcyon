@@ -1,5 +1,5 @@
 // =============================================================================
-// RFC-HAL-170: Column Separator Geometry Integration Tests
+// SPEC-HAL-170: Column Separator Geometry Integration Tests
 // =============================================================================
 //
 // Tests for column separator derivation from resolved geometry.

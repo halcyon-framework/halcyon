@@ -1,4 +1,4 @@
-// RFC-HAL-024 Stage 6: Scroll-Aware Input Projection Test
+// SPEC-HAL-024 Stage 6: Scroll-Aware Input Projection Test
 //
 // Verifies that pointer events correctly target widgets inside scrolled content.
 // Tests use a simple ScrollContainer widget that provides scroll_offset().

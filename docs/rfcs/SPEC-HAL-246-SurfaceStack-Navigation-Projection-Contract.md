@@ -1,8 +1,8 @@
-# RFC-HAL-246: SurfaceStack → Navigation Projection Contract
+# SPEC-HAL-246: SurfaceStack → Navigation Projection Contract
 
 **Status:** Binding
-**Series:** RFC-HAL (Navigation)
-**Depends On:** RFC-HAL-233, RFC-HAL-234, RFC-HAL-235, RFC-HAL-236, RFC-HAL-237
+**Series:** SPEC-HAL (Navigation)
+**Depends On:** SPEC-HAL-233, SPEC-HAL-234, SPEC-HAL-235, SPEC-HAL-236, SPEC-HAL-237
 **Layer:** Core / Navigation → Rendering Boundary
 **Authority Owner:** NavigationSurfaceOrchestrator
 
@@ -12,7 +12,7 @@
 
 Define the read-only projection that SurfaceStack consumes from NavigationSurfaceOrchestrator.
 
-SurfaceStack is a passive consumer. It renders what is, never what it thinks should be. This RFC specifies the exact shape of what SurfaceStack receives, how it receives it, and what it is forbidden from doing with it.
+SurfaceStack is a passive consumer. It renders what is, never what it thinks should be. This SPEC specifies the exact shape of what SurfaceStack receives, how it receives it, and what it is forbidden from doing with it.
 
 ---
 
@@ -46,7 +46,7 @@ pub struct NavigationProjection {
 
     /// Currently focused surface.
     /// Directly sourced from orchestrator's focused_surface field.
-    /// This is the output of focus routing (RFC-HAL-235).
+    /// This is the output of focus routing (SPEC-HAL-235).
     /// SurfaceStack must not derive this from other fields.
     pub focused_surface: Option<CompositorSurfaceId>,
 }
@@ -148,14 +148,14 @@ With this contract, SurfaceStack is a mechanical renderer of projection data:
 
 SurfaceStack is boring. That is correct.
 
-**Terminology note:** "Resolution" as used in this RFC and in RFC-HAL-247 §6 and RFC-HAL-248 §10 means mapping-only: `Compositor::apply_projection()` maps `SurfaceId` values to `SurfaceDescriptor` records, preserving the order received from the projection input. Resolution does not infer, reorder, filter, or interpret navigation semantics.
+**Terminology note:** "Resolution" as used in this SPEC and in SPEC-HAL-247 §6 and SPEC-HAL-248 §10 means mapping-only: `Compositor::apply_projection()` maps `SurfaceId` values to `SurfaceDescriptor` records, preserving the order received from the projection input. Resolution does not infer, reorder, filter, or interpret navigation semantics.
 
 ---
 
 ## 8. Stability Declaration
 
-This RFC defines a closed authority boundary. The projection data shape, access API, invariants, and forbidden patterns specified herein are permanent.
+This SPEC defines a closed authority boundary. The projection data shape, access API, invariants, and forbidden patterns specified herein are permanent.
 
-Extension of this boundary requires a new RFC. No new RFC may alter the authority ownership defined in this document. No new RFC may add fields to `NavigationProjection` that merge authorities. No new RFC may introduce alternative access patterns (events, observers, subscriptions) to replace or supplement the pull-based `project()` API.
+Extension of this boundary requires a new SPEC. No new SPEC may alter the authority ownership defined in this document. No new SPEC may add fields to `NavigationProjection` that merge authorities. No new SPEC may introduce alternative access patterns (events, observers, subscriptions) to replace or supplement the pull-based `project()` API.
 
-Guard tests in `src/tests/navigation_projection_boundary_guard.rs` enforce this boundary at the code level. Violations that compile are violations of this RFC.
+Guard tests in `src/tests/navigation_projection_boundary_guard.rs` enforce this boundary at the code level. Violations that compile are violations of this SPEC.

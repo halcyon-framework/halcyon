@@ -1,21 +1,21 @@
-# RFC-HAL-221: SeparatorGroup Layout Helper Invariants
+# SPEC-HAL-221: SeparatorGroup Layout Helper Invariants
 
 **Status:** Binding  
 **Layer:** Layout Helper / Visual Composition  
 **Scope:** SeparatorGroup only  
-**Ground Truth:** RFC-HAL-201, RFC-HAL-206, RFC-HAL-207, RFC-HAL-213, RFC-HAL-214
+**Ground Truth:** SPEC-HAL-201, SPEC-HAL-206, SPEC-HAL-207, SPEC-HAL-213, SPEC-HAL-214
 
 ---
 
 ## 0. Purpose
 
-This RFC defines **engine-grade invariants** for the SeparatorGroup layout helper.
+This SPEC defines **engine-grade invariants** for the SeparatorGroup layout helper.
 
 A SeparatorGroup provides a **consistent, declarative way** to arrange
 visual separators (e.g. Dividers) between sibling elements without
 introducing semantics, ownership, or control flow.
 
-This RFC exists to prevent separator logic from:
+This SPEC exists to prevent separator logic from:
 - leaking into application code
 - being reimplemented ad-hoc
 - turning into containers with hidden behavior
@@ -72,7 +72,7 @@ Separators inserted by SeparatorGroup:
 - are non-interactive
 - carry no semantic meaning
 
-They must conform to RFC-HAL-213.
+They must conform to SPEC-HAL-213.
 
 ---
 
@@ -160,9 +160,9 @@ But it must never grow behavior beyond layout assistance.
 ### INV-E2: Compatible With Visual Primitives
 
 SeparatorGroup must compose cleanly with:
-- Divider (RFC-HAL-213)
-- SectionHeader (RFC-HAL-214)
-- MenuItem / MenuSurface (RFC-HAL-222 / 223)
+- Divider (SPEC-HAL-213)
+- SectionHeader (SPEC-HAL-214)
+- MenuItem / MenuSurface (SPEC-HAL-222 / 223)
 
 No special casing.
 
@@ -190,13 +190,13 @@ No invariant may be violated for:
 - reduced verbosity
 - stylistic preference
 
-Extensions require a new RFC.
+Extensions require a new SPEC.
 
 ---
 
 ## 2. Non-Goals (Explicit)
 
-This RFC does **not** define:
+This SPEC does **not** define:
 - visual styles of separators
 - interactive grouping
 - collapsible behavior
@@ -212,4 +212,4 @@ Those are layered constructs.
 - It is visual glue, not structure
 - No semantics, no interaction, no ownership
 
-This RFC locks SeparatorGroup as a **pure layout helper**, nothing more.
+This SPEC locks SeparatorGroup as a **pure layout helper**, nothing more.

@@ -1,4 +1,4 @@
-// RFC-HAL-296: Plot Transform
+// SPEC-HAL-296: Plot Transform
 //
 // Bidirectional mapping between world-space and screen-space.
 // Created fresh each frame from ViewState. Never mutated directly.
@@ -6,7 +6,7 @@
 
 use super::view_state::ViewState;
 
-/// RFC-HAL-296: Ephemeral world ↔ screen transform.
+/// SPEC-HAL-296: Ephemeral world ↔ screen transform.
 ///
 /// INV-296-TR1: Normalizes relative distances, not absolute values.
 /// INV-296-TR2: Created from ViewState each frame. Never stored across frames.

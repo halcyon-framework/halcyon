@@ -1,4 +1,4 @@
-# RFC-HAL-083A — SceneCache Dispatch Mandatory Wiring
+# SPEC-HAL-083A — SceneCache Dispatch Mandatory Wiring
 
 ## Status
 
@@ -6,7 +6,7 @@
 
 ## Scope
 
-This RFC is a **hard enforcement addendum** to RFC-HAL-083.
+This SPEC is a **hard enforcement addendum** to SPEC-HAL-083.
 It exists solely to prevent omission of SceneCache dispatch wiring (Option B) after Phase-15.
 
 ## Motivation
@@ -14,7 +14,7 @@ It exists solely to prevent omission of SceneCache dispatch wiring (Option B) af
 Phase-15 intentionally introduces a **non-functional cache skeleton**.
 Without an explicit enforcement artifact, the cache dispatch wiring can be silently skipped in later phases, resulting in an architecturally invalid but seemingly “working” system.
 
-This RFC converts that risk into a **compile-time and process-level impossibility**.
+This SPEC converts that risk into a **compile-time and process-level impossibility**.
 
 ## Definitions
 
@@ -52,8 +52,8 @@ Cache dispatch **MUST** occur:
 
 ```
 SceneGraph build
-→ SceneGraph diff (RFC-HAL-083)
-→ SceneCache dispatch (this RFC)
+→ SceneGraph diff (SPEC-HAL-083)
+→ SceneCache dispatch (this SPEC)
 → Render preparation
 ```
 
@@ -81,16 +81,16 @@ All of the following **MUST exist** before Phase-16 begins:
 
 Any of the above constitutes an **architectural violation**.
 
-## Relationship to RFC-HAL-083
+## Relationship to SPEC-HAL-083
 
-* RFC-HAL-083 defines *what* the cache is and how it evolves.
-* RFC-HAL-083A defines *that the cache pipeline must exist at all*.
+* SPEC-HAL-083 defines *what* the cache is and how it evolves.
+* SPEC-HAL-083A defines *that the cache pipeline must exist at all*.
 
-RFC-HAL-083A **overrides convenience** in favor of structural correctness.
+SPEC-HAL-083A **overrides convenience** in favor of structural correctness.
 
 ## Exit Criteria
 
-This RFC is considered satisfied when:
+This SPEC is considered satisfied when:
 
 * Cache dispatch is wired
 * Enforcement is active

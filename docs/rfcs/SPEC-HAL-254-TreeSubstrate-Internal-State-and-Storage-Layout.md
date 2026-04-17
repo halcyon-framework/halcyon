@@ -1,12 +1,12 @@
-# RFC-HAL-254: TreeSubstrate Internal State Structure & Storage Layout
+# SPEC-HAL-254: TreeSubstrate Internal State Structure & Storage Layout
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Data Substrate / Projection Engine
 **Depends On:**
-- RFC-HAL-002 (Constitution & Architectural Invariants)
-- RFC-HAL-007 (State Model)
-- RFC-HAL-188 (Data Source & Mutation Contracts)
-- RFC-HAL-251 (TreeSubstrate — Core Model)
+- SPEC-HAL-002 (Constitution & Architectural Invariants)
+- SPEC-HAL-007 (State Model)
+- SPEC-HAL-188 (Data Source & Mutation Contracts)
+- SPEC-HAL-251 (TreeSubstrate — Core Model)
 
 ---
 
@@ -14,7 +14,7 @@
 
 Define the exact internal state layout of TreeSubstrate.
 
-This RFC specifies:
+This SPEC specifies:
 - Canonical stored state
 - Derived projection state
 - Storage invariants

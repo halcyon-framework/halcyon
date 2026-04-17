@@ -1,5 +1,5 @@
 // =============================================================================
-// RFC-HAL-257: VirtualizationEngine — Virtualization Interface Contract
+// SPEC-HAL-257: VirtualizationEngine — Virtualization Interface Contract
 // =============================================================================
 //
 // VirtualizationEngine owns visible row windowing.
@@ -40,7 +40,7 @@ use crate::model::tabular::row_heights::RowHeights;
 
 /// Virtualization strategy trait.
 ///
-/// RFC-HAL-257: Defines the interface contract for visible row windowing.
+/// SPEC-HAL-257: Defines the interface contract for visible row windowing.
 /// Substrate delegates visible range computation here; topology provides
 /// ordering, virtualization produces the visible slice.
 pub(crate) trait VirtualizationStrategy {
@@ -89,7 +89,7 @@ impl VirtualizationStrategy for VirtualizationEngine {
 
 /// Virtualization engine.
 ///
-/// RFC-HAL-257: Owns visible row windowing and viewport-to-row mapping.
+/// SPEC-HAL-257: Owns visible row windowing and viewport-to-row mapping.
 /// Extraction boundary: substrate delegates row realization windowing here;
 /// topology provides ordering, virtualization produces the visible slice.
 ///

@@ -1,5 +1,5 @@
 // =============================================================================
-// RFC-HAL-187/188/189/192: ListView — Closed Composite with ScrollArea Body
+// SPEC-HAL-187/188/189/192: ListView — Closed Composite with ScrollArea Body
 // =============================================================================
 //
 // ListView is a closed composite with three regions:
@@ -13,7 +13,7 @@
 // - Clipping
 // - Scrollbar rendering
 //
-// This avoids reimplementing scroll infrastructure and follows RFC-PM-002:
+// This avoids reimplementing scroll infrastructure and follows SPEC-PM-002:
 // scroll transform applied exactly once by ScrollArea.
 // =============================================================================
 
@@ -244,7 +244,7 @@ impl<S: DataSource> ListView<S> {
     /// runs AFTER all internal borrows are released, so it may re-enter
     /// ListView/substrate state safely.
     ///
-    /// RFC-HAL-312A: Primary use is EventLog expansion toggle.
+    /// SPEC-HAL-312A: Primary use is EventLog expansion toggle.
     pub fn set_activation_callback<F: Fn(RowId) + 'static>(&mut self, callback: F) {
         self.core.borrow_mut().activation_callback = Some(std::rc::Rc::new(callback));
     }
@@ -406,7 +406,7 @@ impl<S: DataSource> ListView<S> {
         }
 
         // =====================================================================
-        // RFC-HAL-312A: Enter activation.
+        // SPEC-HAL-312A: Enter activation.
         //
         // Enter activates the currently focused row (if any). IntentPolicy
         // emits ActivationIntent::Activate for Enter regardless of
@@ -471,7 +471,7 @@ impl<S: DataSource> ListView<S> {
                 }
             }
 
-            // RFC-HAL-312A: The activation callback may have mutated the
+            // SPEC-HAL-312A: The activation callback may have mutated the
             // DataSource (e.g. EventLog toggling row expansion). Those
             // mutations enqueue DataInvalidationEvents that are only drained
             // inside ListViewBody::layout. Without a subtree invalidation
@@ -487,7 +487,7 @@ impl<S: DataSource> ListView<S> {
             return true;
         }
 
-        // RFC-HAL-200: Compute navigation target index, then interpret through policy.
+        // SPEC-HAL-200: Compute navigation target index, then interpret through policy.
         // Widget resolves target; policy decides selection semantics.
         let target_index = {
             let core = self.core.borrow();
@@ -861,7 +861,7 @@ impl<S: DataSource> ListView<S> {
     /// Apply column width change via substrate intent.
     ///
     /// INV-RESIZE-OWNERSHIP: Width changes go through substrate intent pipeline.
-    /// RFC-HAL-169 INVARIANT-5: No clamping here — substrate decides.
+    /// SPEC-HAL-169 INVARIANT-5: No clamping here — substrate decides.
     fn apply_column_width(&mut self, column_id: ColumnId, width: f32) {
         let mut core = self.core.borrow_mut();
         core.substrate

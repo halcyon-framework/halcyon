@@ -1,4 +1,4 @@
-// RFC-HAL-131A Stage 9: Anchor Creation Contract Tests
+// SPEC-HAL-131A Stage 9: Anchor Creation Contract Tests
 //
 // Tests validating the centralized anchor creation API.
 //

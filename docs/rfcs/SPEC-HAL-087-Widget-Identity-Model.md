@@ -1,4 +1,4 @@
-# RFC-HAL-087: Widget Identity Model
+# SPEC-HAL-087: Widget Identity Model
 
 ## Status: Stage 4 Implemented (Complete)
 
@@ -47,7 +47,7 @@ The `restore_widget` function previously mutated `node.id` to match `widget.id()
 ```rust
 pub fn restore_widget(&mut self, node_id: NodeId, widget: Box<dyn Widget>, rect: RectF) {
     if let Some(node) = self.nodes.get_mut(node_id.0).and_then(|n| n.as_mut()) {
-        // RFC-HAL-087: widget.id() often differs from node.id - this is expected
+        // SPEC-HAL-087: widget.id() often differs from node.id - this is expected
         // The tree-managed ID (node.id) is the source of truth
         node.widget = widget;
         node.rect = rect;
@@ -83,7 +83,7 @@ fn paint_scrollbars(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: T
 #[cfg(debug_assertions)]
 if tree.find_node_by_widget_id(target_id).is_none() {
     tracing::error!(
-        "RFC-HAL-087 VIOLATION: hit_test returned TreeWidgetId({:?}) not in id_to_node!",
+        "SPEC-HAL-087 VIOLATION: hit_test returned TreeWidgetId({:?}) not in id_to_node!",
         target_id.0
     );
 }
@@ -228,7 +228,7 @@ Removal of deprecated alias and final cleanup.
 | `src/utils/id.rs` | Removed deprecated alias, updated header to Stage 4 |
 | `src/core/widget_tree.rs` | Updated comments to use TreeWidgetId |
 | `src/core/event_router.rs` | Updated comments to use TreeWidgetId |
-| `docs/rfcs/RFC-HAL-087-Widget-Identity-Model.md` | Updated to Stage 4 complete |
+| `docs/SPECs/SPEC-HAL-087-Widget-Identity-Model.md` | Updated to Stage 4 complete |
 
 ## Final ID System
 

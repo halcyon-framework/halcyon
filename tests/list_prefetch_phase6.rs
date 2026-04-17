@@ -1,4 +1,4 @@
-// RFC-HAL-134 Phase 6: Prefetch Policy Formalization Tests
+// SPEC-HAL-134 Phase 6: Prefetch Policy Formalization Tests
 //
 // Tests for compute_realized_range_from_visible() invariants:
 // - INV-PREFETCH-1: Single Authority (visible_range + prefetch only)

@@ -1,4 +1,4 @@
-// RFC-HAL-296: CandleSeries — GPU-Instanced Candlestick Rendering
+// SPEC-HAL-296: CandleSeries — GPU-Instanced Candlestick Rendering
 //
 // Ported from babylon-renderer. Candle bodies are instanced quads with
 // shader-based borders. Wicks are vertex-based line quads rendered

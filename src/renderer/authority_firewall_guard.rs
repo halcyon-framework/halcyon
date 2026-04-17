@@ -1,4 +1,4 @@
-//! RFC-HAL-081A/084 Renderer Authority Firewall Guard
+//! SPEC-HAL-081A/084 Renderer Authority Firewall Guard
 //!
 //! This module provides compile-time enforcement that the renderer module
 //! only consumes compositor data via immutable SurfaceStackSnapshot, and
@@ -59,7 +59,7 @@ mod tests {
 
     /// Verify DrawPlanBuilder does not expose compositor mutators.
     ///
-    /// RFC-HAL-081B: build_multi() takes SurfaceStackSnapshot directly
+    /// SPEC-HAL-081B: build_multi() takes SurfaceStackSnapshot directly
     /// (MANDATORY, not Option). This is an IMMUTABLE snapshot. It does NOT take
     /// &mut Compositor or any compositor mutator.
     ///
@@ -79,7 +79,7 @@ mod tests {
         // Create a minimal scene for testing
         let scene = SceneGraph::new();
 
-        // RFC-HAL-081B: build_multi() is the only valid path
+        // SPEC-HAL-081B: build_multi() is the only valid path
 
         // build_multi() takes SurfaceStackSnapshot<MultiSurfaceContract> (immutable, mandatory)
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
@@ -87,7 +87,7 @@ mod tests {
             compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
         let snapshot: SurfaceStackSnapshot<MultiSurfaceContract> = compositor.snapshot_multi();
 
-        // RFC-HAL-163: build_multi() takes per-surface scenes HashMap
+        // SPEC-HAL-163: build_multi() takes per-surface scenes HashMap
         let mut surface_scenes = HashMap::new();
         surface_scenes.insert(surface_id, scene);
         let _plan: DrawPlan<MultiSurfaceContract> =
@@ -183,7 +183,7 @@ mod tests {
         let _empty: bool = snapshot.is_empty();
     }
 
-    /// RFC-HAL-081B: Verify scene_key flows from compositor to batches.
+    /// SPEC-HAL-081B: Verify scene_key flows from compositor to batches.
     ///
     /// This guard test ensures the scene_key plumbing is explicit:
     /// 1. scene_key is set on compositor surface (not defaulted)
@@ -227,7 +227,7 @@ mod tests {
             key: None,
         }));
 
-        // RFC-HAL-163: build_multi() takes per-surface scenes HashMap
+        // SPEC-HAL-163: build_multi() takes per-surface scenes HashMap
         let mut surface_scenes = HashMap::new();
         surface_scenes.insert(surface_id, scene);
 
@@ -263,7 +263,7 @@ mod tests {
         }
     }
 
-    /// RFC-HAL-081B Enforcement Test: Verify MultiSurfaceContract is the current contract.
+    /// SPEC-HAL-081B Enforcement Test: Verify MultiSurfaceContract is the current contract.
     ///
     /// This test verifies MultiSurfaceContract constants are correct.
     #[test]
@@ -275,7 +275,7 @@ mod tests {
         assert_eq!(MultiSurfaceContract::MAX_SURFACES, usize::MAX);
     }
 
-    /// RFC-HAL-081B: Verify DrawPlanBuilder uses MultiSurfaceContract by default.
+    /// SPEC-HAL-081B: Verify DrawPlanBuilder uses MultiSurfaceContract by default.
     ///
     /// This test documents that build_multi() is the only valid build path.
     #[test]
@@ -292,7 +292,7 @@ mod tests {
         let surface_id =
             compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
 
-        // RFC-HAL-163: build_multi() takes per-surface scenes HashMap
+        // SPEC-HAL-163: build_multi() takes per-surface scenes HashMap
         let mut surface_scenes = HashMap::new();
         surface_scenes.insert(surface_id, scene);
 

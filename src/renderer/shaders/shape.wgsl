@@ -1,4 +1,4 @@
-// RFC-R-003: GPU Path Rendering Shader (Stage 1 Placeholder)
+// SPEC-R-003: GPU Path Rendering Shader (Stage 1 Placeholder)
 //
 // This shader will implement SDF-based shape rendering in future stages.
 // Stage 1 provides compilable stubs only - no actual rendering logic.

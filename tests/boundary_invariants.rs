@@ -1,5 +1,5 @@
-// RFC-HAL-107-V
-// Any failing test indicates a violation of RFC-HAL-107.
+// SPEC-HAL-107-V
+// Any failing test indicates a violation of SPEC-HAL-107.
 // Demo behavior is non-authoritative.
 //
 // NOTE:
@@ -57,12 +57,12 @@ fn make_utf8_boundaries(text: &str) -> Vec<ClusterBoundary> {
 }
 
 // ============================================================================
-// RFC-HAL-107 §2.1 — Boundary Existence
+// SPEC-HAL-107 §2.1 — Boundary Existence
 // ============================================================================
 
 #[test]
-fn every_cursor_position_maps_to_boundary_rfc_107_2_1() {
-    // RFC-HAL-107 §2.1: Every valid cursor position corresponds to exactly one boundary.
+fn every_cursor_position_maps_to_boundary_SPEC_107_2_1() {
+    // SPEC-HAL-107 §2.1: Every valid cursor position corresponds to exactly one boundary.
 
     let text = "Hello";
     let boundaries = make_ascii_boundaries(text);
@@ -79,8 +79,8 @@ fn every_cursor_position_maps_to_boundary_rfc_107_2_1() {
 }
 
 #[test]
-fn cursor_position_maps_to_exactly_one_boundary_rfc_107_2_1() {
-    // RFC-HAL-107 §2.1: Each cursor position maps to EXACTLY ONE boundary.
+fn cursor_position_maps_to_exactly_one_boundary_SPEC_107_2_1() {
+    // SPEC-HAL-107 §2.1: Each cursor position maps to EXACTLY ONE boundary.
 
     let text = "Hello";
     let boundaries = make_ascii_boundaries(text);
@@ -96,12 +96,12 @@ fn cursor_position_maps_to_exactly_one_boundary_rfc_107_2_1() {
 }
 
 // ============================================================================
-// RFC-HAL-107 §2.2 — Boundary Coverage
+// SPEC-HAL-107 §2.2 — Boundary Coverage
 // ============================================================================
 
 #[test]
-fn boundaries_cover_entire_document_rfc_107_2_2() {
-    // RFC-HAL-107 §2.2: Boundaries fully cover [0 .. text.len()].
+fn boundaries_cover_entire_document_SPEC_107_2_2() {
+    // SPEC-HAL-107 §2.2: Boundaries fully cover [0 .. text.len()].
 
     let text = "Hello World";
     let boundaries = make_ascii_boundaries(text);
@@ -122,8 +122,8 @@ fn boundaries_cover_entire_document_rfc_107_2_2() {
 }
 
 #[test]
-fn boundaries_include_sentinel_at_end_rfc_107_2_2() {
-    // RFC-HAL-107 §2.2: Sentinel boundary exists at text.len().
+fn boundaries_include_sentinel_at_end_SPEC_107_2_2() {
+    // SPEC-HAL-107 §2.2: Sentinel boundary exists at text.len().
 
     let text = "Test";
     let boundaries = make_ascii_boundaries(text);
@@ -137,8 +137,8 @@ fn boundaries_include_sentinel_at_end_rfc_107_2_2() {
 }
 
 #[test]
-fn empty_text_has_sentinel_boundary_rfc_107_2_2() {
-    // RFC-HAL-107 §2.2: Even empty text has sentinel at position 0.
+fn empty_text_has_sentinel_boundary_SPEC_107_2_2() {
+    // SPEC-HAL-107 §2.2: Even empty text has sentinel at position 0.
 
     let text = "";
     let boundaries = make_ascii_boundaries(text);
@@ -155,12 +155,12 @@ fn empty_text_has_sentinel_boundary_rfc_107_2_2() {
 }
 
 // ============================================================================
-// RFC-HAL-107 §2.3 — Monotonicity
+// SPEC-HAL-107 §2.3 — Monotonicity
 // ============================================================================
 
 #[test]
-fn boundary_byte_starts_strictly_increasing_rfc_107_2_3() {
-    // RFC-HAL-107 §2.3: Boundary byte_start values are strictly increasing.
+fn boundary_byte_starts_strictly_increasing_SPEC_107_2_3() {
+    // SPEC-HAL-107 §2.3: Boundary byte_start values are strictly increasing.
 
     let text = "Hello World";
     let boundaries = make_ascii_boundaries(text);
@@ -178,8 +178,8 @@ fn boundary_byte_starts_strictly_increasing_rfc_107_2_3() {
 }
 
 #[test]
-fn utf8_boundary_byte_starts_strictly_increasing_rfc_107_2_3() {
-    // RFC-HAL-107 §2.3: Monotonicity holds for multi-byte UTF-8 text.
+fn utf8_boundary_byte_starts_strictly_increasing_SPEC_107_2_3() {
+    // SPEC-HAL-107 §2.3: Monotonicity holds for multi-byte UTF-8 text.
 
     let text = "Héllo日本"; // Mixed ASCII and multi-byte
     let boundaries = make_utf8_boundaries(text);
@@ -197,12 +197,12 @@ fn utf8_boundary_byte_starts_strictly_increasing_rfc_107_2_3() {
 }
 
 // ============================================================================
-// RFC-HAL-107 §2.4 — No Duplication
+// SPEC-HAL-107 §2.4 — No Duplication
 // ============================================================================
 
 #[test]
-fn no_duplicate_boundary_byte_starts_rfc_107_2_4() {
-    // RFC-HAL-107 §2.4: No two boundaries share the same byte_start.
+fn no_duplicate_boundary_byte_starts_SPEC_107_2_4() {
+    // SPEC-HAL-107 §2.4: No two boundaries share the same byte_start.
 
     let text = "Hello";
     let boundaries = make_ascii_boundaries(text);
@@ -218,12 +218,12 @@ fn no_duplicate_boundary_byte_starts_rfc_107_2_4() {
 }
 
 // ============================================================================
-// RFC-HAL-107 §2.5 — Stability Across Edits
+// SPEC-HAL-107 §2.5 — Stability Across Edits
 // ============================================================================
 
 #[test]
-fn boundaries_reflect_new_text_after_insert_rfc_107_2_5() {
-    // RFC-HAL-107 §2.5: After insert, new boundaries reflect new text.
+fn boundaries_reflect_new_text_after_insert_SPEC_107_2_5() {
+    // SPEC-HAL-107 §2.5: After insert, new boundaries reflect new text.
 
     let mut text = String::from("AB");
     let old_boundaries = make_ascii_boundaries(&text);
@@ -256,8 +256,8 @@ fn boundaries_reflect_new_text_after_insert_rfc_107_2_5() {
 }
 
 #[test]
-fn boundaries_reflect_new_text_after_delete_rfc_107_2_5() {
-    // RFC-HAL-107 §2.5: After delete, new boundaries reflect new text.
+fn boundaries_reflect_new_text_after_delete_SPEC_107_2_5() {
+    // SPEC-HAL-107 §2.5: After delete, new boundaries reflect new text.
 
     let mut text = String::from("ABCDE");
     let old_boundaries = make_ascii_boundaries(&text);
@@ -286,8 +286,8 @@ fn boundaries_reflect_new_text_after_delete_rfc_107_2_5() {
 }
 
 #[test]
-fn old_boundaries_not_reused_after_edit_rfc_107_2_5() {
-    // RFC-HAL-107 §2.5: Old boundaries are stale after edit; new must be generated.
+fn old_boundaries_not_reused_after_edit_SPEC_107_2_5() {
+    // SPEC-HAL-107 §2.5: Old boundaries are stale after edit; new must be generated.
 
     let mut text = String::from("ABC");
     let old_boundaries = make_ascii_boundaries(&text);
@@ -322,12 +322,12 @@ fn old_boundaries_not_reused_after_edit_rfc_107_2_5() {
 }
 
 // ============================================================================
-// RFC-HAL-107 §2.6 — Anchor Validity
+// SPEC-HAL-107 §2.6 — Anchor Validity
 // ============================================================================
 
 #[test]
-fn anchor_within_document_bounds_rfc_107_2_6() {
-    // RFC-HAL-107 §2.6: selection.anchor is always within [0 .. text.len()].
+fn anchor_within_document_bounds_SPEC_107_2_6() {
+    // SPEC-HAL-107 §2.6: selection.anchor is always within [0 .. text.len()].
 
     let text = "Hello";
     let boundaries = make_ascii_boundaries(text);
@@ -345,8 +345,8 @@ fn anchor_within_document_bounds_rfc_107_2_6() {
 }
 
 #[test]
-fn anchor_at_valid_boundary_rfc_107_2_6() {
-    // RFC-HAL-107 §2.6: selection.anchor is a valid boundary position.
+fn anchor_at_valid_boundary_SPEC_107_2_6() {
+    // SPEC-HAL-107 §2.6: selection.anchor is a valid boundary position.
 
     let text = "Hello";
     let boundaries = make_ascii_boundaries(text);
@@ -363,8 +363,8 @@ fn anchor_at_valid_boundary_rfc_107_2_6() {
 }
 
 #[test]
-fn anchor_valid_after_insert_rfc_107_2_6() {
-    // RFC-HAL-107 §2.6: After insert, anchor remains valid.
+fn anchor_valid_after_insert_SPEC_107_2_6() {
+    // SPEC-HAL-107 §2.6: After insert, anchor remains valid.
 
     let mut text = String::from("Hello");
     let boundaries = make_ascii_boundaries(&text);
@@ -395,12 +395,12 @@ fn anchor_valid_after_insert_rfc_107_2_6() {
 }
 
 // ============================================================================
-// RFC-HAL-107 §2.7 — Anchor Stability
+// SPEC-HAL-107 §2.7 — Anchor Stability
 // ============================================================================
 
 #[test]
-fn anchor_unchanged_on_cursor_move_left_rfc_107_2_7() {
-    // RFC-HAL-107 §2.7: Anchor does not change during cursor movement.
+fn anchor_unchanged_on_cursor_move_left_SPEC_107_2_7() {
+    // SPEC-HAL-107 §2.7: Anchor does not change during cursor movement.
 
     let text = "Hello";
     let boundaries = make_ascii_boundaries(text);
@@ -421,8 +421,8 @@ fn anchor_unchanged_on_cursor_move_left_rfc_107_2_7() {
 }
 
 #[test]
-fn anchor_unchanged_on_cursor_move_right_rfc_107_2_7() {
-    // RFC-HAL-107 §2.7: Anchor does not change during cursor movement (collapse mode).
+fn anchor_unchanged_on_cursor_move_right_SPEC_107_2_7() {
+    // SPEC-HAL-107 §2.7: Anchor does not change during cursor movement (collapse mode).
 
     let text = "Hello";
     let boundaries = make_ascii_boundaries(text);
@@ -441,8 +441,8 @@ fn anchor_unchanged_on_cursor_move_right_rfc_107_2_7() {
 }
 
 #[test]
-fn anchor_stable_when_no_selection_replaced_on_insert_rfc_107_2_7() {
-    // RFC-HAL-107 §2.7: Inserting at cursor (no selection) moves both anchor and head together.
+fn anchor_stable_when_no_selection_replaced_on_insert_SPEC_107_2_7() {
+    // SPEC-HAL-107 §2.7: Inserting at cursor (no selection) moves both anchor and head together.
 
     let mut text = String::from("Hello");
     let boundaries = make_ascii_boundaries(&text);
@@ -473,8 +473,8 @@ fn anchor_stable_when_no_selection_replaced_on_insert_rfc_107_2_7() {
 }
 
 #[test]
-fn anchor_changes_when_selection_replaced_on_insert_rfc_107_2_7() {
-    // RFC-HAL-107 §2.7: Inserting with active selection replaces selection, anchor moves.
+fn anchor_changes_when_selection_replaced_on_insert_SPEC_107_2_7() {
+    // SPEC-HAL-107 §2.7: Inserting with active selection replaces selection, anchor moves.
 
     let mut text = String::from("Hello");
     let boundaries = make_ascii_boundaries(&text);
@@ -499,8 +499,8 @@ fn anchor_changes_when_selection_replaced_on_insert_rfc_107_2_7() {
 }
 
 #[test]
-fn anchor_changes_when_selection_deleted_rfc_107_2_7() {
-    // RFC-HAL-107 §2.7: Deleting selection moves anchor to deletion point.
+fn anchor_changes_when_selection_deleted_SPEC_107_2_7() {
+    // SPEC-HAL-107 §2.7: Deleting selection moves anchor to deletion point.
 
     let mut text = String::from("Hello");
     let boundaries = make_ascii_boundaries(&text);

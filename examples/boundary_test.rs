@@ -1,6 +1,6 @@
 // Focused boundary test for Button 5 vertical edge
 // Tests exact pixel boundaries to detect off-by-one errors
-// RFC-HAL-087: Updated to use NodeId-based lookup instead of WidgetId
+// SPEC-HAL-087: Updated to use NodeId-based lookup instead of WidgetId
 
 use halcyon::prelude::*;
 use halcyon::replace_widget;
@@ -41,7 +41,7 @@ fn main() {
     let button1_node_id = nodes.btn1;
 
     let (button_abs_x, button_abs_y, button_width, button_height) = {
-        // Use tree accessor methods for private rect field (RFC-HAL-141)
+        // Use tree accessor methods for private rect field (SPEC-HAL-141)
         let column_rect = tree.get_rect(column_node_id).unwrap();
         let row_rect = tree.get_rect(row_node_id).unwrap();
         let button_rect = tree.get_rect(button1_node_id).unwrap();
@@ -198,7 +198,7 @@ fn main() {
 fn build_showcase_structure() -> (WidgetTree, ShowcaseNodes) {
     let mut tree = WidgetTree::new();
 
-    // RFC-HAL-011 v2.0: Use Flex::column() instead of Column
+    // SPEC-HAL-011 v2.0: Use Flex::column() instead of Column
     let root = tree.create_root(Box::new(Flex::column().with_spacing(20.0)), None, 0);
 
     let _title = tree.add_child(
@@ -210,7 +210,7 @@ fn build_showcase_structure() -> (WidgetTree, ShowcaseNodes) {
 
     let _div1 = tree.add_child(root, Box::new(Divider::horizontal()), None, 0);
 
-    // RFC-HAL-011 v2.0: Use Flex::row() instead of Row
+    // SPEC-HAL-011 v2.0: Use Flex::row() instead of Row
     let button_row = tree.add_child(root, Box::new(Flex::row().with_spacing(10.0)), None, 0);
 
     // Button 1: Create placeholder, add label child, then replace with Button
@@ -224,7 +224,7 @@ fn build_showcase_structure() -> (WidgetTree, ShowcaseNodes) {
     );
     let btn1 = btn1_container;
 
-    // RFC-HAL-011 v2.0: FlexSpacer with flex grow
+    // SPEC-HAL-011 v2.0: FlexSpacer with flex grow
     let spacer = tree.add_child(button_row, Box::new(FlexSpacer::new()), None, 0);
     tree.set_flex(spacer, FlexParams::flexible(1.0));
 

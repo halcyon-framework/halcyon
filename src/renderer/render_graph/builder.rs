@@ -1,4 +1,4 @@
-//! RFC-HAL-084: RenderGraph Builder
+//! SPEC-HAL-084: RenderGraph Builder
 //!
 //! Build phase entry point. Constructs graph topology from passes and resources.
 //! Derives dependencies from resource reads/writes. Detects cycles.

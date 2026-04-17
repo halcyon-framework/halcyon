@@ -1,4 +1,4 @@
-//! RFC-HAL-081B: Render Target Types for Multi-Surface Rendering
+//! SPEC-HAL-081B: Render Target Types for Multi-Surface Rendering
 //!
 //! This module provides the types needed to support rendering to multiple
 //! compositor surfaces. Each surface gets its own WGPU surface and configuration.
@@ -76,7 +76,7 @@ impl std::fmt::Display for RenderTargetError {
 
 impl std::error::Error for RenderTargetError {}
 
-/// RFC-HAL-081B: Render target keyed by compositor surface identity.
+/// SPEC-HAL-081B: Render target keyed by compositor surface identity.
 ///
 /// This is the primary handle for identifying which surface to render to.
 /// It wraps the compositor's SurfaceId to establish the connection between
@@ -98,7 +98,7 @@ impl RenderTarget {
     }
 }
 
-/// RFC-HAL-081B: Per-surface GPU state bundle.
+/// SPEC-HAL-081B: Per-surface GPU state bundle.
 ///
 /// Contains the WGPU surface needed to render to a single target.
 /// Multiple SurfaceBundles can coexist, sharing the same Device and Queue.
@@ -175,7 +175,7 @@ pub(crate) struct RenderTargetEntry {
     scale_factor: Cell<f32>,
 
     // ========================================================================
-    // Per-surface BG attachment for LCD-AA text compositing (RFC-HAL-081B)
+    // Per-surface BG attachment for LCD-AA text compositing (SPEC-HAL-081B)
     // ========================================================================
     /// BG texture for this surface (LCD-AA prepass).
     /// Created lazily on first ensure_bg_attachment call.
@@ -230,7 +230,7 @@ pub(crate) enum RenderTargetKind {
     Headless,
 }
 
-/// RFC-HAL-081B: Registry of render targets (hardened).
+/// SPEC-HAL-081B: Registry of render targets (hardened).
 ///
 /// Maps compositor SurfaceIds to their corresponding GPU surface bundles.
 /// This is the central registry for all active render targets.
@@ -577,7 +577,7 @@ impl RenderTargetRegistry {
     }
 
     // ========================================================================
-    // Per-surface BG attachment management (RFC-HAL-081B)
+    // Per-surface BG attachment management (SPEC-HAL-081B)
     // ========================================================================
 
     /// Get the BG texture view for a surface (per-surface LCD-AA attachment).
@@ -750,7 +750,7 @@ impl Default for RenderTargetRegistry {
     }
 }
 
-/// RFC-HAL-081B: Neutral target descriptor for compiled plans.
+/// SPEC-HAL-081B: Neutral target descriptor for compiled plans.
 ///
 /// Contains only render-relevant metadata for a target. No acquisition state,
 /// no ownership, no GPU resources. Texture acquisition happens exclusively
@@ -771,7 +771,7 @@ pub struct TargetDescriptor {
     /// Used for dynamic uniform binding during render.
     pub globals_offset: u32,
     /// Offset into path clips buffer for this target (bytes).
-    /// RFC-HAL-081B: Per-target path clips for multi-surface rendering.
+    /// SPEC-HAL-081B: Per-target path clips for multi-surface rendering.
     pub path_clips_offset: u32,
 }
 

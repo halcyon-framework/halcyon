@@ -1,21 +1,21 @@
-# RFC-HAL-216: PopupMenu Control Invariants
+# SPEC-HAL-216: PopupMenu Control Invariants
 
 **Status:** Binding  
 **Layer:** Control / Transient UI  
 **Scope:** PopupMenu control only  
-**Ground Truth:** RFC-HAL-201, RFC-HAL-206, RFC-HAL-207, RFC-HAL-208, RFC-HAL-215
+**Ground Truth:** SPEC-HAL-201, SPEC-HAL-206, SPEC-HAL-207, SPEC-HAL-208, SPEC-HAL-215
 
 ---
 
 ## 0. Purpose
 
-This RFC defines **engine-grade invariants** for the PopupMenu control.
+This SPEC defines **engine-grade invariants** for the PopupMenu control.
 
 A PopupMenu provides **temporary, explicit choice selection**
 triggered by user action, without becoming a navigation system,
 state container, or behavioral authority.
 
-This RFC exists to prevent PopupMenus from turning into:
+This SPEC exists to prevent PopupMenus from turning into:
 - mini view hierarchies
 - hidden state machines
 - focus traps
@@ -236,20 +236,20 @@ No invariant may be violated for:
 - platform mimicry
 - convenience
 
-Any deviation requires a new RFC.
+Any deviation requires a new SPEC.
 
 ---
 
 ## 2. Explicit Non-Goals
 
-This RFC does **not** define:
+This SPEC does **not** define:
 - context menus vs dropdowns
 - keyboard navigation details
 - accessibility roles
 - submenus
 - checked / radio menu items
 
-Those require separate RFCs.
+Those require separate SPECs.
 
 ---
 
@@ -260,5 +260,5 @@ Those require separate RFCs.
 - Owns no state, no logic, no time
 - Exists briefly, then disappears
 
-This RFC locks PopupMenu as a **clean, disposable decision surface** —
+This SPEC locks PopupMenu as a **clean, disposable decision surface** —
 nothing more.

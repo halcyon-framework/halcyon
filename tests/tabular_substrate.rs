@@ -2,7 +2,7 @@
 // TabularSubstrate Substrate Invariant Tests (Black-Box)
 // =============================================================================
 //
-// RFC-HAL-164 substrate verification via PUBLIC API only.
+// SPEC-HAL-164 substrate verification via PUBLIC API only.
 //
 // These are INTEGRATION tests that cannot access pub(crate) internals.
 // For white-box engine tests, see src/tests/tabular_substrate.rs

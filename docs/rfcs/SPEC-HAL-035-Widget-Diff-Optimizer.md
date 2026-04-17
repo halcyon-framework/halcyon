@@ -1,15 +1,15 @@
-# **RFC-HAL-035: Widget Diff Optimizer**
+# **SPEC-HAL-035: Widget Diff Optimizer**
 
 **Author:** JC
 **Date:** 2025-11-24
 **Status:** Draft
 **Depends on:**
 
-* RFC-HAL-001 – Core Architecture
-* RFC-HAL-010 – Widget System
-* RFC-HAL-015 – Caching & Diffing
-* RFC-HAL-026 – Dirty-Flag Layout Invalidation
-* RFC-HAL-027 – SceneGraph Batching
+* SPEC-HAL-001 – Core Architecture
+* SPEC-HAL-010 – Widget System
+* SPEC-HAL-015 – Caching & Diffing
+* SPEC-HAL-026 – Dirty-Flag Layout Invalidation
+* SPEC-HAL-027 – SceneGraph Batching
 
 ---
 
@@ -34,13 +34,13 @@ The diff optimizer is **the final layer** that ties together all dirty-flag stra
 Current behavior:
 
 * Changes at one node may cause too many children or ancestors to recompute.
-* Dirty flags exist (RFC-HAL-026) but lack a **precision diff pass**.
+* Dirty flags exist (SPEC-HAL-026) but lack a **precision diff pass**.
 * Widgets opt into diffing on a per-widget basis, but the engine doesn’t unify them.
 * Re-layout often cascades further than required.
 * Re-painting always walks entire subtree even if nothing changed.
 * Scene nodes are rebuilt more often than necessary.
 
-This RFC defines a **strict, deterministic, minimal diff pass**, executed once per frame, before layout and paint.
+This SPEC defines a **strict, deterministic, minimal diff pass**, executed once per frame, before layout and paint.
 
 ---
 
@@ -112,7 +112,7 @@ This produces a minimal set of nodes that actually need to run layout/paint.
 
 ---
 
-## 6. Integration with SceneGraph Batching (RFC-HAL-027)
+## 6. Integration with SceneGraph Batching (SPEC-HAL-027)
 
 The diff optimizer directly enables batching:
 
@@ -124,7 +124,7 @@ This prevents “batch invalidation storms.”
 
 ---
 
-## 7. Integration with Clip Stack Rework (RFC-HAL-028)
+## 7. Integration with Clip Stack Rework (SPEC-HAL-028)
 
 Clipping interacts tightly with diffing:
 
@@ -135,7 +135,7 @@ The diff pass must compute clip fingerprints early and treat them as part of pai
 
 ---
 
-## 8. Integration with Glyph Atlas (RFC-HAL-029)
+## 8. Integration with Glyph Atlas (SPEC-HAL-029)
 
 * Text widgets compute `TextDirty` by comparing:
 
@@ -310,7 +310,7 @@ Add tests:
 
 ## 14. Result
 
-This RFC completes the optimization suite:
+This SPEC completes the optimization suite:
 
 * 100 — Dirty Layout
 * 101 — Scene Batching

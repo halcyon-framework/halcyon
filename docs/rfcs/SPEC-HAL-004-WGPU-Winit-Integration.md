@@ -1,4 +1,4 @@
-# **RFC-HAL-004: Halcyon — WGPU & Winit Integration (Render Loop, Platform Layer, Frame Timing)**
+# **SPEC-HAL-004: Halcyon — WGPU & Winit Integration (Render Loop, Platform Layer, Frame Timing)**
 
 **Author:** JC
 **Date:** 2025-11-16
@@ -24,9 +24,9 @@ WGPU + Winit integration must:
     * `renderer_wgpu.rs` handles GPU pipelines & drawing.
     * `AppRunner` orchestrates dispatch + scene generation.
 
-Non-goals (other RFCs will cover):
+Non-goals (other SPECs will cover):
 
-* Full text shaping (later RFC-HAL-006-Typography).
+* Full text shaping (later SPEC-HAL-006-Typography).
 * GPU instancing for complex widgets (later).
 * Offscreen layers / caching (later).
 * Multi-window support (later).
@@ -325,7 +325,7 @@ Renderer converts primitives:
 | Scene Primitive | GPU Primitive                | Notes        |
 | --------------- | ---------------------------- | ------------ |
 | Rect            | Triangle strip / 2 triangles | Batched      |
-| RoundedRect     | Rounded shader or 9-slice    | Later RFC    |
+| RoundedRect     | Rounded shader or 9-slice    | Later SPEC    |
 | Text            | Glyphon-based text runs      | Cached atlas |
 | Image           | Bind group + pipeline        | Later        |
 

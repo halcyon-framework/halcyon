@@ -1,22 +1,22 @@
-# **RFC-HAL-045: GPU Triple-Buffer Scene Streaming**
+# **SPEC-HAL-045: GPU Triple-Buffer Scene Streaming**
 
 **Status:** Draft
 **Author:** JC
 **Depends on:**
 
-* RFC-HAL-042 (Frame Loop & Engine Ticker)
-* RFC-HAL-043 (Timers, Throttling, Idle Frames)
-* RFC-HAL-044 (Dedicated UI Thread)
+* SPEC-HAL-042 (Frame Loop & Engine Ticker)
+* SPEC-HAL-043 (Timers, Throttling, Idle Frames)
+* SPEC-HAL-044 (Dedicated UI Thread)
 
 **Planned follow-ups:**
 
-* RFC-HAL-046 (High-Frequency Scheduler)
+* SPEC-HAL-046 (High-Frequency Scheduler)
 
 ---
 
 ## **1. Summary**
 
-This RFC introduces **triple-buffered GPU scene streaming** between:
+This SPEC introduces **triple-buffered GPU scene streaming** between:
 
 * the **UI thread** (scene producer)
 * the **Platform/GPU thread** (scene consumer)
@@ -34,7 +34,7 @@ The system guarantees:
 * GPU thread **always renders the freshest available scene**
 * no cross-thread blocking ever occurs
 
-This RFC does *not* define GPU scheduling or fancy pipelines.
+This SPEC does *not* define GPU scheduling or fancy pipelines.
 It only defines the **data structure**, **channels**, and **lifetime rules**.
 
 ---

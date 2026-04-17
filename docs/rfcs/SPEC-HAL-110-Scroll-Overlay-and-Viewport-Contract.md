@@ -1,4 +1,4 @@
-# RFC-HAL-110
+# SPEC-HAL-110
 
 **Unified Scroll Overlay & Viewport Contract**
 
@@ -19,7 +19,7 @@ Scrollable widgets historically fail due to **implicit, duplicated, or divergent
 * wheel routing
 * drag handling
 
-This RFC formalizes a **single, invariant contract** for overlay scrollbars and viewport behavior to eliminate geometry drift, input bugs, and Flex-interaction regressions.
+This SPEC formalizes a **single, invariant contract** for overlay scrollbars and viewport behavior to eliminate geometry drift, input bugs, and Flex-interaction regressions.
 
 ---
 
@@ -192,7 +192,7 @@ Hover must never flicker or desync.
 
 ## 12. Test Requirements
 
-Any widget claiming compliance with this RFC **MUST** have tests covering:
+Any widget claiming compliance with this SPEC **MUST** have tests covering:
 
 * gutter reservation
 * corner exclusion
@@ -304,7 +304,7 @@ These invariants formalize the architectural boundary between ScrollArea and its
 
 ## 17. Final Note
 
-This RFC exists because scrolling bugs are **structural**, not accidental.
+This SPEC exists because scrolling bugs are **structural**, not accidental.
 From this point forward, any new scrollable widget that violates this contract is **incorrect by definition**.
 
 ---

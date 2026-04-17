@@ -1,6 +1,6 @@
-# **RFC-R-020 — GPU Scissoring, Layered Rect Clips & Stencilless Clip Regions**
+# **SPEC-R-020 — GPU Scissoring, Layered Rect Clips & Stencilless Clip Regions**
 
-**RFC-R-020**
+**SPEC-R-020**
 **GPU Scissoring, Layered Rect Clips & Stencilless Clip Regions**
 **Author:** Halcyon Architect
 **Status:** Complete
@@ -8,18 +8,18 @@
 
 **Depends On:**
 
-* RFC-R-001 Clip Stack Rework
-* RFC-R-002 GPU Clip Shaders & Rounded Masks
-* RFC-R-003 GPU Path Rendering Primer
-* RFC-R-010 Texture Filters & Pixel Grid Control
-* RFC-R-012 GPU Path Batching
-* RFC-R-014 Layer Ordering v1
+* SPEC-R-001 Clip Stack Rework
+* SPEC-R-002 GPU Clip Shaders & Rounded Masks
+* SPEC-R-003 GPU Path Rendering Primer
+* SPEC-R-010 Texture Filters & Pixel Grid Control
+* SPEC-R-012 GPU Path Batching
+* SPEC-R-014 Layer Ordering v1
 
 ---
 
 ## Implementation Status
 
-**RFC Complete** — All 13 stages implemented.
+**SPEC Complete** — All 13 stages implemented.
 
 ### Completed Stages
 
@@ -155,9 +155,9 @@ This invariant governs the relationship between render phases within a single fr
 * **Explicit over implicit** — No hidden state assumptions between render phases.
 
 **Cross-References:**
-* RFC-HAL-020 — No hidden global state principle
-* RFC-HAL-150 — Render authority boundaries
-* RFC-HAL-081B — INV-RENDER-SHARED-ATTACHMENT (shared attachment sizing)
+* SPEC-HAL-020 — No hidden global state principle
+* SPEC-HAL-150 — Render authority boundaries
+* SPEC-HAL-081B — INV-RENDER-SHARED-ATTACHMENT (shared attachment sizing)
 * INV-SCISSOR-001 — text_bg_texture must match physical dimensions (wgpu_renderer.rs)
 
 ---

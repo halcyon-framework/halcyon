@@ -1,4 +1,4 @@
-//! RFC-HAL-265 M6: SVG path `d` attribute parser.
+//! SPEC-HAL-265 M6: SVG path `d` attribute parser.
 //!
 //! Converts SVG path data strings into `Path` values.
 //! Arc commands (A/a) are not supported and return `SvgPathError::UnknownCommand`.

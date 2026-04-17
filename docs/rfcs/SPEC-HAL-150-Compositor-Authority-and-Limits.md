@@ -1,9 +1,9 @@
-# RFC-HAL-150: Compositor Authority and Limits
+# SPEC-HAL-150: Compositor Authority and Limits
 
 **Status:** Binding
 **Layer:** Rendering & Composition
 **Scope:** Authority boundaries of the compositor and its interaction with layout, animation, and input
-**Depends on:** RFC-HAL-040, RFC-HAL-145, RFC-HAL-146, RFC-HAL-147
+**Depends on:** SPEC-HAL-040, SPEC-HAL-145, SPEC-HAL-146, SPEC-HAL-147
 **Constrains:** Engine-level semantics only (no widget or OS policy invention)
 
 ---
@@ -27,7 +27,7 @@ This leads to:
 
 Halcyon requires the compositor to be **powerful but obedient**.
 
-This RFC defines **what the compositor is allowed to do — and what it is absolutely forbidden to do**.
+This SPEC defines **what the compositor is allowed to do — and what it is absolutely forbidden to do**.
 
 ---
 
@@ -81,8 +81,8 @@ The compositor MUST NOT own geometry.
 
 All geometry must originate from:
 
-* layout engine (RFC-HAL-145)
-* animation interpolation (RFC-HAL-147)
+* layout engine (SPEC-HAL-145)
+* animation interpolation (SPEC-HAL-147)
 
 ---
 
@@ -172,19 +172,19 @@ Given identical inputs, output MUST be identical.
 
 ---
 
-## SECTION L — Interaction with Existing RFCs
+## SECTION L — Interaction with Existing SPECs
 
-* Geometry authority: RFC-HAL-145, RFC-HAL-146
-* Animation authority: RFC-HAL-147
-* Rendering substrate: RFC-HAL-040
+* Geometry authority: SPEC-HAL-145, SPEC-HAL-146
+* Animation authority: SPEC-HAL-147
+* Rendering substrate: SPEC-HAL-040
 
-RFC-HAL-150 introduces **no new rendering features**, only constraints.
+SPEC-HAL-150 introduces **no new rendering features**, only constraints.
 
 ---
 
 ## SECTION M — Acceptance Criteria
 
-RFC-HAL-150 is satisfied when:
+SPEC-HAL-150 is satisfied when:
 
 * [ ] Compositor never mutates state
 * [ ] Visual output matches logical geometry

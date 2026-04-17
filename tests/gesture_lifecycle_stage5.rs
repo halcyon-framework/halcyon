@@ -1,4 +1,4 @@
-// RFC-HAL-128 Stage 5: Gesture Lifecycle & Widget-Lifetime Safety Tests
+// SPEC-HAL-128 Stage 5: Gesture Lifecycle & Widget-Lifetime Safety Tests
 //
 // These tests verify the lifecycle and widget-lifetime safety invariants:
 //   INV-PC6 - Guaranteed Pointer-Up Delivery
@@ -78,7 +78,7 @@ impl Widget for LifecycleTestWidget {
         self.internal_id
     }
 
-    /// RFC-HAL-128 Stage 8: Static gesture surface declaration.
+    /// SPEC-HAL-128 Stage 8: Static gesture surface declaration.
     fn gesture_surface(&self) -> &'static [GestureKind] {
         match self.register_kind {
             Some(GestureKind::Drag) => &[GestureKind::Drag],

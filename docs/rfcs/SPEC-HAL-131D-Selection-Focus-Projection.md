@@ -1,16 +1,16 @@
-# RFC-HAL-131D: Selection & Focus Projection
+# SPEC-HAL-131D: Selection & Focus Projection
 
 **Status:** Implemented
 **Layer:** State management (virtualization bridge)
 **Scope:** Selection and focus ownership via LogicalItemId
-**Depends on:** RFC-HAL-131C (Input Projection)
+**Depends on:** SPEC-HAL-131C (Input Projection)
 **Constrains:** List selection, focus state, widget rendering
 
 ---
 
 ## SECTION A — Problem Statement
 
-RFC-HAL-131C established input projection for virtualization: hit-testing operates on logical identity, not realized widgets.
+SPEC-HAL-131C established input projection for virtualization: hit-testing operates on logical identity, not realized widgets.
 
 What was missing is **state projection**:
 
@@ -42,7 +42,7 @@ State changes never trigger realization or layout.
 ## SECTION C — Terminology
 
 **LogicalItemId**
-A stable identifier for a logical item (from RFC-HAL-131C).
+A stable identifier for a logical item (from SPEC-HAL-131C).
 
 **Selection State**
 The set of currently selected LogicalItemIds.
@@ -168,7 +168,7 @@ Required tests (all passing):
 
 ## SECTION H — Acceptance Criteria
 
-RFC-HAL-131D is satisfied when:
+SPEC-HAL-131D is satisfied when:
 
 * [x] ListState uses LogicalItemId for focused_id
 * [x] ListState uses HashSet<LogicalItemId> for selected_ids
@@ -200,6 +200,6 @@ RFC-HAL-131D is satisfied when:
 - `tests/list_state_tests.rs` — Updated for new API
 - `tests/list_widget_tests.rs` — Updated for new API
 - `tests/selection_focus_projection_tests.rs` — New tests for projection
-- `docs/rfcs/RFC-HAL-131D-Selection-Focus-Projection.md` — This document
+- `docs/SPECs/SPEC-HAL-131D-Selection-Focus-Projection.md` — This document
 
 ---

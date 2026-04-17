@@ -1,4 +1,4 @@
-# RFC-HAL-299: **Plot Price Levels, Order Markers & Tags**
+# SPEC-HAL-299: **Plot Price Levels, Order Markers & Tags**
 
 ### *Persistent Horizontal Markers, Draggable Order Lines, and Custom Tags for Plot Widgets*
 
@@ -6,15 +6,15 @@
 **Status:** Implemented
 **Depends on:**
 
-* RFC-HAL-002 (Constitution & Architectural Invariants)
-* RFC-HAL-296 (Plot — Coordinate-Authority Rendering System)
-* RFC-HAL-297 (Plot Tool System — DrawHorizontalLine produces PriceLevels)
+* SPEC-HAL-002 (Constitution & Architectural Invariants)
+* SPEC-HAL-296 (Plot — Coordinate-Authority Rendering System)
+* SPEC-HAL-297 (Plot Tool System — DrawHorizontalLine produces PriceLevels)
 
 ---
 
 # 1. Purpose
 
-This RFC defines the system for rendering persistent horizontal
+This SPEC defines the system for rendering persistent horizontal
 price lines, order markers, and arbitrary positioned tags inside
 the Plot widget. These are the primary mechanism for displaying
 orders, alerts, support/resistance levels, and any consumer-defined
@@ -40,7 +40,7 @@ and moves it to a new price, which emits a proposed-move event
 that the consumer's backend confirms or rejects.
 
 No existing Plot primitive handles this. Series are for data
-visualization. Annotations (RFC-296 §8) are for world-anchored
+visualization. Annotations (SPEC-296 §8) are for world-anchored
 Halcyon widgets above the texture. Price levels need to be inside
 the texture (GPU-rendered, overlay pass) for correct pan/zoom
 behavior and efficient rendering of potentially dozens of levels.
@@ -705,7 +705,7 @@ does not access PriceLevel structs.
 
 ---
 
-# 14. Consistency Matrix (RFC-HAL-002A Required)
+# 14. Consistency Matrix (SPEC-HAL-002A Required)
 
 | Pillar | Status |
 |--------|--------|
@@ -720,21 +720,21 @@ No permanent invariants weakened.
 
 ---
 
-# 15. Relationship to Other RFCs
+# 15. Relationship to Other SPECs
 
-- **RFC-296 §7 (Selection):** Level click does not interfere with
+- **SPEC-296 §7 (Selection):** Level click does not interfere with
   object selection. They are separate interaction domains.
 
-- **RFC-296 §8 (Annotations):** World-anchored annotations are
+- **SPEC-296 §8 (Annotations):** World-anchored annotations are
   Halcyon widgets above the texture. Price levels are GPU elements
   inside the texture. Different mechanisms for different needs.
 
-- **RFC-297 (Tool System):** DrawHorizontalLine tool produces a
+- **SPEC-297 (Tool System):** DrawHorizontalLine tool produces a
   `ToolOutput::Annotation(AnnotationData::HorizontalLine { y })`
   which the consumer converts to a PriceLevel. The tool creates;
   PriceLevel renders.
 
-- **RFC-296 §22 (Threading):** Level vertices are pre-computed on
+- **SPEC-296 §22 (Threading):** Level vertices are pre-computed on
   the main thread and included in RenderParams. No threading
   changes needed.
 

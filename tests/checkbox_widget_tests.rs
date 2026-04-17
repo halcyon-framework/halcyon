@@ -1,4 +1,4 @@
-// RFC-HAL-111 Checkbox Widget Tests
+// SPEC-HAL-111 Checkbox Widget Tests
 // Tests for the widget shell + input mapping + action emission.
 
 use std::cell::RefCell;

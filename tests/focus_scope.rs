@@ -1,4 +1,4 @@
-// RFC-HAL-038 Stage 3: Focus Scope Tests
+// SPEC-HAL-038 Stage 3: Focus Scope Tests
 
 use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_positions};
 use halcyon::core::event::{
@@ -875,7 +875,7 @@ fn test_click_outside_scope_does_not_break_scope_navigation() {
 }
 
 // ============================================================================
-// RFC-HAL-038 Stage 4: Auto Focus Scope Tests
+// SPEC-HAL-038 Stage 4: Auto Focus Scope Tests
 // ============================================================================
 
 // Non-scope modal widget (is_focus_scope returns false)
@@ -1247,7 +1247,7 @@ fn test_sync_focus_scopes_filters_non_scope_nodes() {
 }
 
 // ============================================================================
-// RFC-HAL-038 Stage 5: Directional Navigation Tests
+// SPEC-HAL-038 Stage 5: Directional Navigation Tests
 // ============================================================================
 
 /// Helper: Create arrow key event
@@ -1273,7 +1273,7 @@ fn esc_key_event() -> FusedInputEvent {
 }
 
 /// Helper: Send a complete click (PointerDown + PointerUp) to properly end gesture session.
-/// RFC-HAL-128 requires PointerUp to end gesture sessions before ESC can clear focus.
+/// SPEC-HAL-128 requires PointerUp to end gesture sessions before ESC can clear focus.
 fn send_click(
     router: &mut EventRouter,
     tree: &mut WidgetTree,
@@ -1643,7 +1643,7 @@ fn test_directional_keys_stay_within_scope() {
 }
 
 // ============================================================================
-// RFC-HAL-038 Stage 5: ESC Focus Reset Tests
+// SPEC-HAL-038 Stage 5: ESC Focus Reset Tests
 // ============================================================================
 
 // Test 14: ESC pops focus scope
@@ -1659,7 +1659,7 @@ fn test_esc_pops_focus_scope() {
     // Push scope and focus scope_a
     router.push_focus_scope(setup.scope_node, &mut domain_state);
 
-    // RFC-HAL-128: Use complete click (Down+Up) to end gesture session before ESC
+    // SPEC-HAL-128: Use complete click (Down+Up) to end gesture session before ESC
     send_click(
         &mut router,
         &mut tree,
@@ -1778,7 +1778,7 @@ fn test_esc_clears_focus_when_no_scope() {
     let mut text_engine = FontManagerTextEngine::new();
 
     // Focus global_a (no scope active)
-    // RFC-HAL-128: Use complete click (Down+Up) to end gesture session before ESC
+    // SPEC-HAL-128: Use complete click (Down+Up) to end gesture session before ESC
     send_click(
         &mut router,
         &mut tree,
@@ -1840,7 +1840,7 @@ fn test_esc_does_nothing_when_no_focus_or_scope() {
 }
 
 // ============================================================================
-// RFC-HAL-038 Stage 6: Keyboard Activation Tests
+// SPEC-HAL-038 Stage 6: Keyboard Activation Tests
 // ============================================================================
 
 /// Activatable widget that tracks keyboard activations
@@ -2437,7 +2437,7 @@ fn test_esc_and_activation_separation() {
 
     // Push scope and focus widget
     router.push_focus_scope(scope_node, &mut domain_state);
-    // RFC-HAL-128: Use complete click (Down+Up) to end gesture session before ESC
+    // SPEC-HAL-128: Use complete click (Down+Up) to end gesture session before ESC
     send_click(
         &mut router,
         &mut tree,

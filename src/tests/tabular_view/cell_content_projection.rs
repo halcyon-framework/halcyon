@@ -1,5 +1,5 @@
 // =============================================================================
-// RFC-HAL-173: Cell Content Projection Integration Tests
+// SPEC-HAL-173: Cell Content Projection Integration Tests
 // =============================================================================
 //
 // Tests for cell content projection contract.

@@ -2,7 +2,7 @@
 // TabularSubstrate Selection Integration Tests
 // =============================================================================
 //
-// Tests for RFC-HAL-178: Selection Semantics (Single + Range).
+// Tests for SPEC-HAL-178: Selection Semantics (Single + Range).
 //
 // Key invariants under test:
 // - INV-178-1: Selection unit is row (RowId). No cell-level selection.

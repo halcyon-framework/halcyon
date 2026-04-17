@@ -1,4 +1,4 @@
-# **RFC-HAL-007: Halcyon State Model, Data Wiring, and View-Model Discipline**
+# **SPEC-HAL-007: Halcyon State Model, Data Wiring, and View-Model Discipline**
 
 **Author:** JC
 **Date:** 2025-11-16
@@ -26,7 +26,7 @@ It must remain:
 **D: Predictable identity and lifetime**
 **E: Zero hidden magic**
 
-This RFC defines the exact model.
+This SPEC defines the exact model.
 
 ---
 
@@ -316,7 +316,7 @@ This keeps save files clean.
 
 # **13. Success Criteria**
 
-A correct implementation of this RFC must deliver:
+A correct implementation of this SPEC must deliver:
 
 ### **A deterministic state model**
 

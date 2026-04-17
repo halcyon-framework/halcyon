@@ -117,7 +117,7 @@ impl RowHeights {
     ///
     /// No-op if already in variable-height mode.
     ///
-    /// RFC-HAL-312A INV-312A-VARIABLE-SWITCH.
+    /// SPEC-HAL-312A INV-312A-VARIABLE-SWITCH.
     pub fn promote_to_variable(&mut self) {
         if let Some(h) = self.fixed_height.take() {
             self.variable_heights = vec![h; self.row_count];

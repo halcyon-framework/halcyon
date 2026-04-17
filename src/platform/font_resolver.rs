@@ -1,4 +1,4 @@
-//! RFC-HAL-049: Font Resolution Pipeline
+//! SPEC-HAL-049: Font Resolution Pipeline
 //!
 //! Deterministic font resolution from logical styles to concrete LoadedFontFace objects.
 //! Works only with fonts registered in FontManager; never consults OS APIs.
@@ -8,7 +8,7 @@ use crate::platform::font_manager::{
 };
 use std::sync::Arc;
 
-/// Font resolver for deterministic style-to-face mapping (RFC-049 §5).
+/// Font resolver for deterministic style-to-face mapping (SPEC-049 §5).
 ///
 /// Borrows a FontManager and provides pure resolution logic.
 /// Never touches OS APIs; all faces come from the FontManager registry.
@@ -22,7 +22,7 @@ impl<'a> FontResolver<'a> {
         Self { font_manager }
     }
 
-    /// Resolve a font stack to a concrete face (RFC-049 §5 resolution pipeline).
+    /// Resolve a font stack to a concrete face (SPEC-049 §5 resolution pipeline).
     ///
     /// Resolution stages:
     /// 1. Primary matching within FontManager (stack order)
@@ -59,7 +59,7 @@ impl<'a> FontResolver<'a> {
         self.find_best_coverage_face(weight, italic)
     }
 
-    /// Find a fallback face that covers a specific codepoint (RFC-049 §5 Stage 4).
+    /// Find a fallback face that covers a specific codepoint (SPEC-049 §5 Stage 4).
     ///
     /// Used during shaping when a glyph is missing from the primary face.
     /// Searches all registered faces for one that covers the codepoint.

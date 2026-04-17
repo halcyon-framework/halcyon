@@ -1,4 +1,4 @@
-// RFC-HAL-052 Stage 9: Word-Wise Deletion Tests
+// SPEC-HAL-052 Stage 9: Word-Wise Deletion Tests
 
 use halcyon::core::editing::{
     ClusterBoundary, Selection, TextCursor, apply_delete_word_back, apply_delete_word_forward,

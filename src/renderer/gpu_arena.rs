@@ -1,5 +1,5 @@
 // ============================================================================
-// RFC-HAL-040 Stage 2-3: Unified GpuResourceArena
+// SPEC-HAL-040 Stage 2-3: Unified GpuResourceArena
 //
 // Central registry for all GPU resources. Stage 2 implements the bookkeeping
 // structure. Stage 3 adds deferred destruction scheduling (metadata only).
@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use super::FrameEpoch;
 
-/// RFC-HAL-040: Unique identifier for a GPU resource in the arena.
+/// SPEC-HAL-040: Unique identifier for a GPU resource in the arena.
 ///
 /// This is a newtype wrapper around `u64`, assigned sequentially by the arena.
 /// The ID is stable for the lifetime of the resource and is never reused.
@@ -24,7 +24,7 @@ impl GpuResourceId {
     }
 }
 
-/// RFC-HAL-040: Classification of GPU resource types.
+/// SPEC-HAL-040: Classification of GPU resource types.
 ///
 /// Used to categorize resources for debugging, profiling, and future
 /// destruction policy decisions.
@@ -38,7 +38,7 @@ pub enum GpuResourceKind {
     Pipeline,
 }
 
-/// RFC-HAL-040: Metadata for a single GPU resource.
+/// SPEC-HAL-040: Metadata for a single GPU resource.
 ///
 /// Stores lifecycle information used for resource management decisions.
 /// The arena does NOT hold actual GPU objects - only this metadata.
@@ -50,12 +50,12 @@ pub struct GpuResourceMeta {
     pub epoch_created: FrameEpoch,
     /// The frame epoch when this resource was last used.
     pub epoch_last_used: FrameEpoch,
-    /// RFC-HAL-040 Stage 3: Destruction scheduling.
+    /// SPEC-HAL-040 Stage 3: Destruction scheduling.
     /// None = not scheduled; Some(e) = eligible for removal when current_epoch >= e.
     pub destroy_after: Option<FrameEpoch>,
 }
 
-/// RFC-HAL-040 Stage 2: Central registry for GPU resource metadata.
+/// SPEC-HAL-040 Stage 2: Central registry for GPU resource metadata.
 ///
 /// This is the bookkeeping layer for GPU resource lifetimes. It does NOT
 /// hold actual GPU handles (wgpu::Buffer, wgpu::Texture, etc.) - those remain
@@ -136,7 +136,7 @@ impl GpuResourceArena {
         self.resources.get(&id)
     }
 
-    /// RFC-HAL-040 Stage 3: Schedule a resource for destruction.
+    /// SPEC-HAL-040 Stage 3: Schedule a resource for destruction.
     ///
     /// Marks the resource as eligible for removal after `epoch_last_used.next()`.
     /// If the resource is already scheduled, this will only bring the destruction
@@ -159,7 +159,7 @@ impl GpuResourceArena {
         }
     }
 
-    /// RFC-HAL-040 Stage 3: Remove metadata entries whose destruction epoch has matured.
+    /// SPEC-HAL-040 Stage 3: Remove metadata entries whose destruction epoch has matured.
     ///
     /// A resource is removed if `destroy_after == Some(e)` and `e <= current_epoch`.
     /// This only removes metadata - actual GPU destruction happens in Stage 4+.

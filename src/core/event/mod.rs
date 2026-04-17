@@ -8,10 +8,10 @@ use crate::utils::id::TreeWidgetId;
 use std::collections::HashMap;
 
 // ============================================================================
-// RFC-HAL-151: Window Identity & Interaction Domains
+// SPEC-HAL-151: Window Identity & Interaction Domains
 // ============================================================================
 
-/// RFC-HAL-151: Opaque window identifier.
+/// SPEC-HAL-151: Opaque window identifier.
 ///
 /// Wraps the OS/platform window identity. In single-window mode, all events
 /// use `WindowId::PRIMARY`. Multi-window support requires each window to have
@@ -27,7 +27,7 @@ impl WindowId {
     pub const PRIMARY: WindowId = WindowId(0);
 }
 
-/// RFC-HAL-151: Interaction domain identifier.
+/// SPEC-HAL-151: Interaction domain identifier.
 ///
 /// An interaction domain is an isolated input routing context. Typically 1:1
 /// with windows, but modal overlays may create nested domains.
@@ -42,10 +42,10 @@ impl InteractionDomainId {
 }
 
 // ============================================================================
-// RFC-HAL-176: Keyboard Authority Mode
+// SPEC-HAL-176: Keyboard Authority Mode
 // ============================================================================
 
-/// RFC-HAL-176: Keyboard authority mode.
+/// SPEC-HAL-176: Keyboard authority mode.
 ///
 /// Determines how keyboard events are routed:
 /// - Navigation: keys resolve through binding registry for spatial/structural navigation
@@ -72,7 +72,7 @@ impl Default for KeyboardAuthorityMode {
 }
 
 // ============================================================================
-// RFC-HAL-009: Event Types
+// SPEC-HAL-009: Event Types
 // ============================================================================
 
 /// Modifier keys state
@@ -93,10 +93,10 @@ pub enum PointerButton {
 }
 
 // ============================================================================
-// RFC-HAL-128 Stage 7: Pointer Type (INV-S7-P1)
+// SPEC-HAL-128 Stage 7: Pointer Type (INV-S7-P1)
 // ============================================================================
 
-/// RFC-HAL-128 Stage 7: Explicit pointer type.
+/// SPEC-HAL-128 Stage 7: Explicit pointer type.
 ///
 /// INV-S7-P1: Every PointerEvent MUST carry an explicit PointerType.
 /// Defaulting to Mouse, inferring from device, or omitting is FORBIDDEN.
@@ -111,7 +111,7 @@ pub enum PointerType {
 }
 
 impl PointerType {
-    /// RFC-HAL-128 Stage 7 INV-PT2: Legality is Static.
+    /// SPEC-HAL-128 Stage 7 INV-PT2: Legality is Static.
     ///
     /// Gesture legality = (PointerType, GestureKind, optional GestureAxis).
     /// No widget state, focus, capture, or runtime context involved.
@@ -145,7 +145,7 @@ impl PointerType {
         }
     }
 
-    /// RFC-HAL-128 Stage 7 INV-S7-P3: Primary Gesture Per Pointer Type.
+    /// SPEC-HAL-128 Stage 7 INV-S7-P3: Primary Gesture Per Pointer Type.
     ///
     /// Each PointerType has exactly one primary gesture:
     /// - Mouse → Drag
@@ -162,7 +162,7 @@ impl PointerType {
         }
     }
 
-    /// RFC-HAL-128 Stage 7: Check if a gesture is the primary for this pointer type.
+    /// SPEC-HAL-128 Stage 7: Check if a gesture is the primary for this pointer type.
     pub fn is_primary_gesture(self, gesture: GestureKind) -> bool {
         self.primary_gesture() == gesture
     }
@@ -180,18 +180,18 @@ pub enum PointerEventKind {
     },
     DoubleClick,
     TripleClick,
-    /// RFC-HAL-128: Drag started (pointer moved beyond threshold while button held).
+    /// SPEC-HAL-128: Drag started (pointer moved beyond threshold while button held).
     /// INV-LV-RESIZE-ACTIVATION: Resize activation MUST happen via DragStart, not PointerMove.
     DragStart,
 }
 
 /// Pointer event with both global and local positions
 ///
-/// RFC-HAL-079: Every PointerEvent MUST carry a PointerId.
-/// RFC-HAL-128 Stage 7 INV-S7-P1: Every PointerEvent MUST carry an explicit pointer_type.
+/// SPEC-HAL-079: Every PointerEvent MUST carry a PointerId.
+/// SPEC-HAL-128 Stage 7 INV-S7-P1: Every PointerEvent MUST carry an explicit pointer_type.
 #[derive(Debug, Clone)]
 pub struct PointerEvent {
-    /// RFC-HAL-079: Stable pointer identity, persistent from down to up.
+    /// SPEC-HAL-079: Stable pointer identity, persistent from down to up.
     /// For mouse input, always PointerId::MOUSE.
     pub id: PointerId,
     pub global_pos: (f32, f32), // root/window space
@@ -199,7 +199,7 @@ pub struct PointerEvent {
     pub kind: PointerEventKind,
     pub button: Option<PointerButton>, // for Down/Up/DoubleClick; None for Move/Scroll
     pub modifiers: Modifiers,
-    /// RFC-HAL-128 Stage 7 INV-S7-P1: Explicit pointer type (REQUIRED)
+    /// SPEC-HAL-128 Stage 7 INV-S7-P1: Explicit pointer type (REQUIRED)
     pub pointer_type: PointerType,
 }
 
@@ -257,9 +257,9 @@ pub enum FocusEvent {
     FocusGained,
     /// Window lost focus
     FocusLost,
-    /// RFC-HAL-038: Widget gained keyboard focus
+    /// SPEC-HAL-038: Widget gained keyboard focus
     WidgetFocusGained(TreeWidgetId),
-    /// RFC-HAL-038: Widget lost keyboard focus
+    /// SPEC-HAL-038: Widget lost keyboard focus
     WidgetFocusLost(TreeWidgetId),
 }
 
@@ -307,7 +307,7 @@ pub enum CursorIcon {
     Crosshair,
     /// Wait / busy
     Wait,
-    /// RFC-HAL-268: Hide cursor entirely (proximity scroll, drawing tools, etc.)
+    /// SPEC-HAL-268: Hide cursor entirely (proximity scroll, drawing tools, etc.)
     Hidden,
 }
 
@@ -338,13 +338,13 @@ pub enum Event {
     Key(KeyEvent),
     Focus(FocusEvent),
     Window(WindowEvent),
-    /// RFC-HAL-033 Phase 2: Direct text input event (no synthetic KeyEvent)
+    /// SPEC-HAL-033 Phase 2: Direct text input event (no synthetic KeyEvent)
     Text(TextInputEvent),
-    /// RFC-HAL-055 Stage 1.1: IME composition event
+    /// SPEC-HAL-055 Stage 1.1: IME composition event
     Ime(ImeEvent),
 }
 
-/// RFC-HAL-033 Phase 2: Text input event (internal routing, not synthesized from KeyEvent)
+/// SPEC-HAL-033 Phase 2: Text input event (internal routing, not synthesized from KeyEvent)
 #[derive(Debug, Clone)]
 pub struct TextInputEvent {
     /// The text that was entered
@@ -353,7 +353,7 @@ pub struct TextInputEvent {
     pub modifiers: Modifiers,
 }
 
-/// RFC-HAL-055 Stage 1.1: IME composition events
+/// SPEC-HAL-055 Stage 1.1: IME composition events
 #[derive(Debug, Clone)]
 pub enum ImeEvent {
     /// IME composition started or updated (pre-edit text)
@@ -373,7 +373,7 @@ pub enum ImeEvent {
 }
 
 // ============================================================================
-// RFC-HAL-009: Event Phases
+// SPEC-HAL-009: Event Phases
 // ============================================================================
 
 /// Event propagation phase (Capture → Target → Bubble)
@@ -385,10 +385,10 @@ pub enum EventPhase {
 }
 
 // ============================================================================
-// RFC-HAL-079: Input Pipeline Phases
+// SPEC-HAL-079: Input Pipeline Phases
 // ============================================================================
 
-/// RFC-HAL-079: Four-phase input pipeline.
+/// SPEC-HAL-079: Four-phase input pipeline.
 ///
 /// Events flow through these phases in strict order:
 /// 1. PreHitTest - Global filters, coalescing, prediction (before hit-test)
@@ -416,10 +416,10 @@ pub enum InputPipelinePhase {
 }
 
 // ============================================================================
-// RFC-HAL-079: Capture Modes
+// SPEC-HAL-079: Capture Modes
 // ============================================================================
 
-/// RFC-HAL-079: Capture mode for pointer events.
+/// SPEC-HAL-079: Capture mode for pointer events.
 ///
 /// Determines how capture behaves when the pointer moves.
 ///
@@ -444,7 +444,7 @@ impl Default for CaptureMode {
 }
 
 // ============================================================================
-// RFC-HAL-009: Hit-Testing
+// SPEC-HAL-009: Hit-Testing
 // ============================================================================
 
 /// Hit test result
@@ -456,21 +456,21 @@ pub struct HitTestResult {
 }
 
 // ============================================================================
-// RFC-HAL-009: Focus Manager
+// SPEC-HAL-009: Focus Manager
 // ============================================================================
 
 /// Focus manager - tracks which widget has keyboard focus
-/// RFC-HAL-038: Extended with request_focus/clear_focus for lifecycle management
-/// RFC-HAL-038 Stage 2: Extended with focus_chain for Tab navigation
-/// RFC-HAL-038 Stage 3: Extended with focus_scope_stack for hybrid scopes
-/// RFC-HAL-038 Stage 10: Extended with last_focused_before_deactivate for auto-restore
+/// SPEC-HAL-038: Extended with request_focus/clear_focus for lifecycle management
+/// SPEC-HAL-038 Stage 2: Extended with focus_chain for Tab navigation
+/// SPEC-HAL-038 Stage 3: Extended with focus_scope_stack for hybrid scopes
+/// SPEC-HAL-038 Stage 10: Extended with last_focused_before_deactivate for auto-restore
 pub struct FocusManager {
     focused: Option<TreeWidgetId>,
-    /// RFC-HAL-038 Stage 2: Ordered list of focusable widgets (DFS order)
+    /// SPEC-HAL-038 Stage 2: Ordered list of focusable widgets (DFS order)
     focus_chain: Vec<TreeWidgetId>,
-    /// RFC-HAL-038 Stage 3: Stack of active focus scope roots (innermost on top)
+    /// SPEC-HAL-038 Stage 3: Stack of active focus scope roots (innermost on top)
     focus_scope_stack: Vec<NodeId>,
-    /// RFC-HAL-038 Stage 10: Remember focus before window deactivation for auto-restore
+    /// SPEC-HAL-038 Stage 10: Remember focus before window deactivation for auto-restore
     last_focused_before_deactivate: Option<TreeWidgetId>,
     /// Last widget explicitly focused by user action or programmatic focus request.
     /// Survives clear_focus (ESC, window deactivation clear, etc.).
@@ -497,12 +497,12 @@ impl FocusManager {
         self.focused = new_focus;
     }
 
-    /// RFC-HAL-038: Check if a specific widget is currently focused.
+    /// SPEC-HAL-038: Check if a specific widget is currently focused.
     pub fn is_focused(&self, id: TreeWidgetId) -> bool {
         self.focused == Some(id)
     }
 
-    /// RFC-HAL-038: Request focus for a widget.
+    /// SPEC-HAL-038: Request focus for a widget.
     ///
     /// Returns (old_focus, new_focus) tuple for the caller to handle lifecycle.
     /// - If already focused on this widget, returns (None, None) (no change)
@@ -525,7 +525,7 @@ impl FocusManager {
         }
     }
 
-    /// RFC-HAL-038: Clear focus from the currently focused widget.
+    /// SPEC-HAL-038: Clear focus from the currently focused widget.
     ///
     /// Returns the previously focused widget ID (if any) so caller can handle lifecycle.
     /// Caller (EventRouter) is responsible for calling on_blur on the old widget.
@@ -534,10 +534,10 @@ impl FocusManager {
     }
 
     // ========================================================================
-    // RFC-HAL-038 Stage 10: Focus Memory for Auto-Restore
+    // SPEC-HAL-038 Stage 10: Focus Memory for Auto-Restore
     // ========================================================================
 
-    /// RFC-HAL-038 Stage 10: Remember the focused widget before window deactivation.
+    /// SPEC-HAL-038 Stage 10: Remember the focused widget before window deactivation.
     ///
     /// Called when window loses focus to store the currently focused widget
     /// for potential restoration when window regains focus.
@@ -545,7 +545,7 @@ impl FocusManager {
         self.last_focused_before_deactivate = Some(id);
     }
 
-    /// RFC-HAL-038 Stage 10: Take the last focused widget for restoration.
+    /// SPEC-HAL-038 Stage 10: Take the last focused widget for restoration.
     ///
     /// Returns and clears the stored focus memory. Called during window activation
     /// to attempt focus restoration. Returns None if no focus was remembered.
@@ -553,7 +553,7 @@ impl FocusManager {
         self.last_focused_before_deactivate.take()
     }
 
-    /// RFC-HAL-038 Stage 10: Check if there's a remembered focus to restore.
+    /// SPEC-HAL-038 Stage 10: Check if there's a remembered focus to restore.
     pub fn has_remembered_focus(&self) -> bool {
         self.last_focused_before_deactivate.is_some()
     }
@@ -584,10 +584,10 @@ impl FocusManager {
     }
 
     // ========================================================================
-    // RFC-HAL-038 Stage 3: Focus Scopes
+    // SPEC-HAL-038 Stage 3: Focus Scopes
     // ========================================================================
 
-    /// RFC-HAL-038 Stage 3: Push a new active focus scope.
+    /// SPEC-HAL-038 Stage 3: Push a new active focus scope.
     ///
     /// When a scope is active, Tab navigation is constrained to focusable
     /// widgets within that scope's subtree. Scopes can be nested; the
@@ -599,7 +599,7 @@ impl FocusManager {
         self.focus_scope_stack.push(root);
     }
 
-    /// RFC-HAL-038 Stage 3: Pop the active focus scope.
+    /// SPEC-HAL-038 Stage 3: Pop the active focus scope.
     ///
     /// Returns the popped scope root (if any). When a scope is popped,
     /// Tab navigation returns to the parent scope (or global if no
@@ -610,7 +610,7 @@ impl FocusManager {
         self.focus_scope_stack.pop()
     }
 
-    /// RFC-HAL-038 Stage 3: Get the currently active focus scope root.
+    /// SPEC-HAL-038 Stage 3: Get the currently active focus scope root.
     ///
     /// Returns None if no scope is active (global Tab navigation).
     /// Returns Some(NodeId) for the innermost active scope root.
@@ -618,14 +618,14 @@ impl FocusManager {
         self.focus_scope_stack.last().copied()
     }
 
-    /// RFC-HAL-038 Stage 4: Get the number of active focus scopes.
+    /// SPEC-HAL-038 Stage 4: Get the number of active focus scopes.
     ///
     /// Returns 0 when no scopes are active (global Tab navigation).
     pub fn scope_depth(&self) -> usize {
         self.focus_scope_stack.len()
     }
 
-    /// RFC-HAL-038 Stage 3: Check if the currently focused widget is inside a scope.
+    /// SPEC-HAL-038 Stage 3: Check if the currently focused widget is inside a scope.
     ///
     /// Used to determine if focus should be cleared when a scope is popped.
     pub fn is_focused_in_scope(
@@ -644,16 +644,16 @@ impl FocusManager {
     }
 
     // ========================================================================
-    // RFC-HAL-038 Stage 2: Tab Navigation
+    // SPEC-HAL-038 Stage 2: Tab Navigation
     // ========================================================================
 
-    /// RFC-HAL-038 Stage 2: Rebuild the focus chain from the widget tree.
+    /// SPEC-HAL-038 Stage 2: Rebuild the focus chain from the widget tree.
     ///
     /// Performs a DFS traversal of the tree, collecting all focusable widgets
     /// in traversal order. If the currently focused widget is no longer in
     /// the tree, focus is cleared.
     ///
-    /// RFC-HAL-038 Stage 3: If an active focus scope exists, uses that as
+    /// SPEC-HAL-038 Stage 3: If an active focus scope exists, uses that as
     /// the root instead of the provided root. This constrains Tab navigation
     /// to the scope's subtree.
     ///
@@ -663,7 +663,7 @@ impl FocusManager {
         tree: &crate::core::widget_tree::WidgetTree,
         root: NodeId,
     ) {
-        // RFC-HAL-038 Stage 3: Use active scope as root if present
+        // SPEC-HAL-038 Stage 3: Use active scope as root if present
         let effective_root = self.active_scope().unwrap_or(root);
 
         self.focus_chain.clear();
@@ -697,7 +697,7 @@ impl FocusManager {
         }
     }
 
-    /// RFC-HAL-038 Stage 2: Get the next focusable widget for Tab navigation.
+    /// SPEC-HAL-038 Stage 2: Get the next focusable widget for Tab navigation.
     ///
     /// Returns the next widget ID in the focus chain, or None if:
     /// - The focus chain is empty
@@ -729,7 +729,7 @@ impl FocusManager {
         }
     }
 
-    /// RFC-HAL-038 Stage 2: Get the previous focusable widget for Shift+Tab navigation.
+    /// SPEC-HAL-038 Stage 2: Get the previous focusable widget for Shift+Tab navigation.
     ///
     /// Returns the previous widget ID in the focus chain, or None if:
     /// - The focus chain is empty
@@ -775,7 +775,7 @@ impl FocusManager {
         self.focus_chain.get(index).copied()
     }
 
-    /// RFC-HAL-038 Stage 2: Get the current focus chain (for testing/debugging).
+    /// SPEC-HAL-038 Stage 2: Get the current focus chain (for testing/debugging).
     pub fn focus_chain(&self) -> &[TreeWidgetId] {
         &self.focus_chain
     }
@@ -858,7 +858,7 @@ impl FocusManager {
         result: &mut Vec<(TreeWidgetId, RectF, NodeId)>,
     ) {
         if let Some(node) = tree.node(node_id) {
-            // Get content-space rect (RFC-HAL-141: use getter for private geometry field)
+            // Get content-space rect (SPEC-HAL-141: use getter for private geometry field)
             let content_rect = tree
                 .get_absolute_paint_rect(node_id)
                 .unwrap_or(RectF::zero());
@@ -899,7 +899,7 @@ impl Default for FocusManager {
 }
 
 // ============================================================================
-// RFC-HAL-009: Pointer Capture
+// SPEC-HAL-009: Pointer Capture
 // ============================================================================
 
 /// Pointer capture - for drag operations
@@ -942,10 +942,10 @@ impl Default for PointerCapture {
 }
 
 // ============================================================================
-// RFC-HAL-128: Pointer Capture Manager
+// SPEC-HAL-128: Pointer Capture Manager
 // ============================================================================
 
-/// RFC-HAL-128: Unique identifier for a pointer stream.
+/// SPEC-HAL-128: Unique identifier for a pointer stream.
 ///
 /// Mouse = single pointer (id 0).
 /// Touch/stylus may produce multiple pointers (future extension).
@@ -957,14 +957,14 @@ impl PointerId {
     pub const MOUSE: PointerId = PointerId(0);
 }
 
-/// RFC-HAL-128: Error returned when capture request fails.
+/// SPEC-HAL-128: Error returned when capture request fails.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaptureError {
     /// Another widget already holds capture for this pointer (INV-PC2).
     AlreadyCaptured { by: TreeWidgetId },
 }
 
-/// RFC-HAL-128: Pointer Capture Manager
+/// SPEC-HAL-128: Pointer Capture Manager
 ///
 /// Provides global, per-pointer capture tracking with the following invariants:
 ///
@@ -980,13 +980,13 @@ pub enum CaptureError {
 ///     - pointer up
 ///     - explicit cancel
 ///     - widget destruction
-///     - RFC-HAL-079: soft capture auto-releases when pointer exits bounds
+///     - SPEC-HAL-079: soft capture auto-releases when pointer exits bounds
 ///
 /// INV-PC6 — Guaranteed Pointer-Up Delivery
 ///   If a widget captures a pointer, it MUST receive pointer-up,
 ///   even if pointer leaves window bounds.
 ///
-/// RFC-HAL-079: CaptureMode support (Soft vs Hard).
+/// SPEC-HAL-079: CaptureMode support (Soft vs Hard).
 /// INV-PC-MODE-EXPLICIT: Capture mode is set explicitly, never implicitly.
 /// INV-PC-MODE-HARD-PRIORITY: Hard capture always takes priority over Soft.
 ///
@@ -995,7 +995,7 @@ pub struct PointerCaptureManager {
     captures: std::collections::HashMap<PointerId, CaptureEntry>,
 }
 
-/// RFC-HAL-079: Internal capture entry storing widget and mode.
+/// SPEC-HAL-079: Internal capture entry storing widget and mode.
 #[derive(Debug, Clone, Copy)]
 struct CaptureEntry {
     widget_id: TreeWidgetId,
@@ -1013,7 +1013,7 @@ impl PointerCaptureManager {
     ///
     /// INV-PC1: Capture is explicit only - this is the sole entry point.
     /// INV-PC2: Returns error if another widget already has capture.
-    /// RFC-HAL-079: Mode defaults to Hard for backward compatibility.
+    /// SPEC-HAL-079: Mode defaults to Hard for backward compatibility.
     ///
     /// Returns `Ok(())` on success, `Err(CaptureError::AlreadyCaptured)` if
     /// another widget holds capture for this pointer.
@@ -1025,7 +1025,7 @@ impl PointerCaptureManager {
         self.request_capture_with_mode(pointer_id, widget_id, CaptureMode::Hard)
     }
 
-    /// RFC-HAL-079: Request capture with explicit mode.
+    /// SPEC-HAL-079: Request capture with explicit mode.
     ///
     /// INV-PC1: Capture is explicit only - this is the sole entry point.
     /// INV-PC2: Returns error if another widget already has capture.
@@ -1054,7 +1054,7 @@ impl PointerCaptureManager {
         self.captures
             .insert(pointer_id, CaptureEntry { widget_id, mode });
         tracing::debug!(
-            "RFC-HAL-128: Widget {:?} captured pointer {:?} (mode={:?})",
+            "SPEC-HAL-128: Widget {:?} captured pointer {:?} (mode={:?})",
             widget_id.0,
             pointer_id.0,
             mode
@@ -1073,7 +1073,7 @@ impl PointerCaptureManager {
             if existing.widget_id == widget_id {
                 self.captures.remove(&pointer_id);
                 tracing::debug!(
-                    "RFC-HAL-128: Widget {:?} released pointer {:?}",
+                    "SPEC-HAL-128: Widget {:?} released pointer {:?}",
                     widget_id.0,
                     pointer_id.0
                 );
@@ -1092,7 +1092,7 @@ impl PointerCaptureManager {
     pub fn cancel_capture(&mut self, pointer_id: PointerId) {
         if let Some(entry) = self.captures.remove(&pointer_id) {
             tracing::debug!(
-                "RFC-HAL-128: Cancelled capture for pointer {:?} (was {:?})",
+                "SPEC-HAL-128: Cancelled capture for pointer {:?} (was {:?})",
                 pointer_id.0,
                 entry.widget_id.0
             );
@@ -1106,7 +1106,7 @@ impl PointerCaptureManager {
         self.captures.get(&pointer_id).map(|e| e.widget_id)
     }
 
-    /// RFC-HAL-079: Query capture with mode info.
+    /// SPEC-HAL-079: Query capture with mode info.
     ///
     /// Returns `None` if the pointer is not captured.
     pub fn current_capture_with_mode(
@@ -1140,7 +1140,7 @@ impl PointerCaptureManager {
         self.captures.retain(|pointer_id, entry| {
             if entry.widget_id == widget_id {
                 tracing::debug!(
-                    "RFC-HAL-128: Widget {:?} destruction released pointer {:?}",
+                    "SPEC-HAL-128: Widget {:?} destruction released pointer {:?}",
                     widget_id.0,
                     pointer_id.0
                 );
@@ -1151,7 +1151,7 @@ impl PointerCaptureManager {
         });
     }
 
-    /// RFC-HAL-128 Stage 6: Get all currently active (captured) pointer IDs.
+    /// SPEC-HAL-128 Stage 6: Get all currently active (captured) pointer IDs.
     ///
     /// Used by `cancel_all_pointer_sessions` and other multi-pointer operations
     /// to iterate over all active pointers without hardcoding PointerId::MOUSE.
@@ -1159,7 +1159,7 @@ impl PointerCaptureManager {
         self.captures.keys().copied().collect()
     }
 
-    /// RFC-HAL-151: Cancel all captures unconditionally.
+    /// SPEC-HAL-151: Cancel all captures unconditionally.
     ///
     /// Used for domain teardown on focus loss.
     /// INV-151-FOCUS-TEARDOWN: All captures must be released when window loses focus.
@@ -1168,13 +1168,13 @@ impl PointerCaptureManager {
         self.captures.clear();
         if count > 0 {
             tracing::debug!(
-                "RFC-HAL-151: Cancelled all {} captures on focus loss",
+                "SPEC-HAL-151: Cancelled all {} captures on focus loss",
                 count
             );
         }
     }
 
-    /// RFC-HAL-079: Check and auto-release soft captures that pointer has exited.
+    /// SPEC-HAL-079: Check and auto-release soft captures that pointer has exited.
     ///
     /// Called during PointerMove processing.
     ///
@@ -1221,7 +1221,7 @@ impl PointerCaptureManager {
         if should_release {
             if let Some(entry) = self.captures.remove(&pointer_id) {
                 tracing::debug!(
-                    "RFC-HAL-079: Soft capture auto-released for widget {:?} (pointer {:?} exited bounds)",
+                    "SPEC-HAL-079: Soft capture auto-released for widget {:?} (pointer {:?} exited bounds)",
                     entry.widget_id.0,
                     pointer_id.0
                 );
@@ -1240,18 +1240,18 @@ impl Default for PointerCaptureManager {
 }
 
 // ============================================================================
-// RFC-HAL-128 Stage 2: Gesture Candidate Registration
-// RFC-HAL-128 Stage 2.1: Session-scoped gesture identity
+// SPEC-HAL-128 Stage 2: Gesture Candidate Registration
+// SPEC-HAL-128 Stage 2.1: Session-scoped gesture identity
 // ============================================================================
 
-/// RFC-HAL-128 Stage 2.1: Unique identifier for a gesture session.
+/// SPEC-HAL-128 Stage 2.1: Unique identifier for a gesture session.
 ///
 /// A session begins on PointerDown and ends on PointerUp/cancel.
 /// All candidate IDs within a session share this session ID.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct GestureSessionId(pub u64);
 
-/// RFC-HAL-128 Stage 2.1: Unique identifier for a gesture candidate.
+/// SPEC-HAL-128 Stage 2.1: Unique identifier for a gesture candidate.
 ///
 /// Composed of session ID + local counter within the session.
 /// Non-reused within a single pointer-down session.
@@ -1261,10 +1261,10 @@ pub struct GestureCandidateId {
     pub local: u32,
 }
 
-/// RFC-HAL-128 Stage 2: Kind of gesture a candidate represents.
+/// SPEC-HAL-128 Stage 2: Kind of gesture a candidate represents.
 ///
 /// INV-GA1: Candidates declare their kind on registration.
-/// RFC-HAL-128 Stage 7: Extended with pointer-type-specific gestures.
+/// SPEC-HAL-128 Stage 7: Extended with pointer-type-specific gestures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GestureKind {
     /// Drag gesture (content drag, tree reorder, etc.)
@@ -1275,17 +1275,17 @@ pub enum GestureKind {
     Scroll,
     /// Custom gesture (widget-specific)
     Custom,
-    /// RFC-HAL-128 Stage 7: Selection gesture (text selection, marquee) - Mouse/Pen
+    /// SPEC-HAL-128 Stage 7: Selection gesture (text selection, marquee) - Mouse/Pen
     Select,
-    /// RFC-HAL-128 Stage 7: Two-finger pinch gesture - Touch only
+    /// SPEC-HAL-128 Stage 7: Two-finger pinch gesture - Touch only
     Pinch,
-    /// RFC-HAL-128 Stage 7: Swipe gesture - Touch only
+    /// SPEC-HAL-128 Stage 7: Swipe gesture - Touch only
     Swipe,
-    /// RFC-HAL-128 Stage 7: Drawing gesture - Pen only
+    /// SPEC-HAL-128 Stage 7: Drawing gesture - Pen only
     Draw,
 }
 
-/// RFC-HAL-128 Stage 2: Axis constraint for gesture candidates.
+/// SPEC-HAL-128 Stage 2: Axis constraint for gesture candidates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GestureAxis {
     /// Gesture is constrained to horizontal movement
@@ -1296,7 +1296,7 @@ pub enum GestureAxis {
     Any,
 }
 
-/// RFC-HAL-128 Stage 2: A registered gesture candidate.
+/// SPEC-HAL-128 Stage 2: A registered gesture candidate.
 ///
 /// INV-GA1: Candidates are registered on pointer-down.
 /// INV-GA2: No capture or side-effects occur until commit.
@@ -1316,7 +1316,7 @@ pub struct GestureCandidate {
 }
 
 impl GestureCandidate {
-    /// RFC-HAL-128 Stage 2.1: Create a new gesture candidate with explicit ID.
+    /// SPEC-HAL-128 Stage 2.1: Create a new gesture candidate with explicit ID.
     ///
     /// IDs are generated by GestureRegistry, not by this constructor.
     /// INV-GA1: Registration is non-exclusive and local.
@@ -1330,7 +1330,7 @@ impl GestureCandidate {
         }
     }
 
-    /// RFC-HAL-128 Stage 2.1: Create a new gesture candidate with axis constraint and explicit ID.
+    /// SPEC-HAL-128 Stage 2.1: Create a new gesture candidate with axis constraint and explicit ID.
     pub fn with_axis_with_id(
         id: GestureCandidateId,
         widget_id: TreeWidgetId,
@@ -1347,24 +1347,24 @@ impl GestureCandidate {
     }
 }
 
-/// RFC-HAL-128 Stage 2.1: Internal session state for gesture tracking.
-/// RFC-HAL-128 Stage 3: Extended with committed field for arbitration.
-/// RFC-HAL-128 Stage 7: Extended with pointer_type for semantic binding.
+/// SPEC-HAL-128 Stage 2.1: Internal session state for gesture tracking.
+/// SPEC-HAL-128 Stage 3: Extended with committed field for arbitration.
+/// SPEC-HAL-128 Stage 7: Extended with pointer_type for semantic binding.
 struct GestureSession {
     id: GestureSessionId,
-    /// RFC-HAL-128 Stage 7: The pointer type for this session (INV-S7-P6 isolation).
+    /// SPEC-HAL-128 Stage 7: The pointer type for this session (INV-S7-P6 isolation).
     pointer_type: PointerType,
     next_local: u32,
     candidates: Vec<GestureCandidate>,
-    /// RFC-HAL-128 Stage 3: The committed gesture (if any).
+    /// SPEC-HAL-128 Stage 3: The committed gesture (if any).
     /// INV-GA3: At most one gesture may commit per session.
     committed: Option<GestureCandidateId>,
-    /// RFC-HAL-128 Stage 3 Fix: Frame-scoped commit queue.
+    /// SPEC-HAL-128 Stage 3 Fix: Frame-scoped commit queue.
     /// Commit requests are collected during dispatch and resolved once per pointer.
     pending_commits: Vec<GestureCandidateId>,
 }
 
-/// RFC-HAL-128 Stage 2.1: Registry for gesture candidates with session-scoped IDs.
+/// SPEC-HAL-128 Stage 2.1: Registry for gesture candidates with session-scoped IDs.
 ///
 /// Provides per-pointer storage of registered candidates with session management.
 /// A session begins on pointer-down and ends on pointer-up or cancel.
@@ -1383,8 +1383,8 @@ impl GestureRegistry {
         }
     }
 
-    /// RFC-HAL-128 Stage 2.1: Create/replace the active session for this pointer.
-    /// RFC-HAL-128 Stage 7: Now requires pointer_type for semantic binding (INV-S7-P1).
+    /// SPEC-HAL-128 Stage 2.1: Create/replace the active session for this pointer.
+    /// SPEC-HAL-128 Stage 7: Now requires pointer_type for semantic binding (INV-S7-P1).
     ///
     /// Must be called on PointerDown before any registrations.
     pub fn begin_session(
@@ -1405,16 +1405,16 @@ impl GestureRegistry {
             pointer_id,
             GestureSession {
                 id: sid,
-                pointer_type, // RFC-HAL-128 Stage 7: Store pointer type for legality checks
+                pointer_type, // SPEC-HAL-128 Stage 7: Store pointer type for legality checks
                 next_local: 0,
                 candidates: Vec::new(),
-                committed: None, // RFC-HAL-128 Stage 3: No committed gesture initially
-                pending_commits: Vec::new(), // RFC-HAL-128 Stage 3 Fix: Empty commit queue
+                committed: None, // SPEC-HAL-128 Stage 3: No committed gesture initially
+                pending_commits: Vec::new(), // SPEC-HAL-128 Stage 3 Fix: Empty commit queue
             },
         );
 
         tracing::debug!(
-            "RFC-HAL-128 Stage 7: Began gesture session {:?} for pointer {:?} (type {:?})",
+            "SPEC-HAL-128 Stage 7: Began gesture session {:?} for pointer {:?} (type {:?})",
             sid.0,
             pointer_id.0,
             pointer_type
@@ -1429,7 +1429,7 @@ impl GestureRegistry {
     pub fn clear_candidates(&mut self, pointer_id: PointerId) {
         if let Some(session) = self.sessions.remove(&pointer_id) {
             tracing::debug!(
-                "RFC-HAL-128 Stage 2.1: Cleared session {:?} with {} candidates for pointer {:?}",
+                "SPEC-HAL-128 Stage 2.1: Cleared session {:?} with {} candidates for pointer {:?}",
                 session.id.0,
                 session.candidates.len(),
                 pointer_id.0
@@ -1453,13 +1453,13 @@ impl GestureRegistry {
             .unwrap_or(&[])
     }
 
-    /// RFC-HAL-128 Stage 2.1: Get the session ID for a pointer.
+    /// SPEC-HAL-128 Stage 2.1: Get the session ID for a pointer.
     pub fn session_id(&self, pointer_id: PointerId) -> Option<GestureSessionId> {
         self.sessions.get(&pointer_id).map(|s| s.id)
     }
 
-    /// RFC-HAL-128 Stage 2.1: Register a candidate request, generating the ID.
-    /// RFC-HAL-128 Stage 7 INV-PT3: Reject on Registration.
+    /// SPEC-HAL-128 Stage 2.1: Register a candidate request, generating the ID.
+    /// SPEC-HAL-128 Stage 7 INV-PT3: Reject on Registration.
     ///
     /// INV-GA1: Registration is non-exclusive; multiple widgets may register.
     /// INV-GA2: No capture or side-effects occur from registration.
@@ -1481,11 +1481,11 @@ impl GestureRegistry {
             .get_mut(&pointer_id)
             .expect("GestureRegistry: register_candidate_request without active session");
 
-        // RFC-HAL-128 Stage 7 INV-PT3: Reject on Registration
+        // SPEC-HAL-128 Stage 7 INV-PT3: Reject on Registration
         // Illegal gestures rejected silently. No panics. Session remains valid.
         if !session.pointer_type.is_gesture_legal(kind) {
             tracing::warn!(
-                "RFC-HAL-128 Stage 7 INV-PT3: REJECTED illegal gesture {:?} for pointer type {:?} (widget {:?})",
+                "SPEC-HAL-128 Stage 7 INV-PT3: REJECTED illegal gesture {:?} for pointer type {:?} (widget {:?})",
                 kind,
                 session.pointer_type,
                 widget_id.0
@@ -1505,7 +1505,7 @@ impl GestureRegistry {
         };
 
         tracing::debug!(
-            "RFC-HAL-128 Stage 7: Registered gesture candidate session={:?} local={} for pointer {:?} (type {:?}, widget {:?}, kind {:?})",
+            "SPEC-HAL-128 Stage 7: Registered gesture candidate session={:?} local={} for pointer {:?} (type {:?}, widget {:?}, kind {:?})",
             id.session.0,
             id.local,
             pointer_id.0,
@@ -1518,7 +1518,7 @@ impl GestureRegistry {
         true
     }
 
-    /// RFC-HAL-128 Stage 7: Get the pointer type for an active session.
+    /// SPEC-HAL-128 Stage 7: Get the pointer type for an active session.
     ///
     /// Returns None if no session exists for this pointer.
     pub fn session_pointer_type(&self, pointer_id: PointerId) -> Option<PointerType> {
@@ -1526,10 +1526,10 @@ impl GestureRegistry {
     }
 
     // ========================================================================
-    // RFC-HAL-128 Stage 3 Fix: Frame-scoped commit queue methods
+    // SPEC-HAL-128 Stage 3 Fix: Frame-scoped commit queue methods
     // ========================================================================
 
-    /// RFC-HAL-128 Stage 3 Fix: Queue a commit request for later resolution.
+    /// SPEC-HAL-128 Stage 3 Fix: Queue a commit request for later resolution.
     ///
     /// Commit requests are collected during event dispatch and resolved once
     /// per pointer after all widgets have processed the event.
@@ -1544,7 +1544,7 @@ impl GestureRegistry {
         }
     }
 
-    /// RFC-HAL-128 Stage 3 Fix: Take and clear all pending commit requests.
+    /// SPEC-HAL-128 Stage 3 Fix: Take and clear all pending commit requests.
     ///
     /// Called once per pointer after event dispatch to resolve commits.
     pub fn take_commit_requests(&mut self, pointer_id: PointerId) -> Vec<GestureCandidateId> {
@@ -1554,7 +1554,7 @@ impl GestureRegistry {
             .unwrap_or_default()
     }
 
-    /// RFC-HAL-128 Stage 3 Fix: Retain only the winning candidate.
+    /// SPEC-HAL-128 Stage 3 Fix: Retain only the winning candidate.
     ///
     /// INV-GA7: Losers are structurally removed from the registry.
     /// After this call, candidates(pointer_id) returns exactly one candidate.
@@ -1576,10 +1576,10 @@ impl Default for GestureRegistry {
 }
 
 // ============================================================================
-// RFC-HAL-128 Stage 4: Cancellation Reasons
+// SPEC-HAL-128 Stage 4: Cancellation Reasons
 // ============================================================================
 
-/// RFC-HAL-128 Stage 4: Reason for gesture/capture cancellation.
+/// SPEC-HAL-128 Stage 4: Reason for gesture/capture cancellation.
 ///
 /// Used by `cancel_pointer_session` to track why a session was cancelled.
 /// INV-PC4, INV-PC5, INV-PC7, INV-GA-CANCEL apply.
@@ -1587,7 +1587,7 @@ impl Default for GestureRegistry {
 pub enum CancellationReason {
     /// User pressed Escape key (INV-PC4)
     Escape,
-    /// Overlay took over input (INV-PC7 - RFC-HAL-127)
+    /// Overlay took over input (INV-PC7 - SPEC-HAL-127)
     OverlayTakeover,
     /// Widget was destroyed while holding capture/gesture
     WidgetDestroyed,
@@ -1596,10 +1596,10 @@ pub enum CancellationReason {
 }
 
 // ============================================================================
-// RFC-HAL-128 Stage 3: Gesture Arbitration & Commit
+// SPEC-HAL-128 Stage 3: Gesture Arbitration & Commit
 // ============================================================================
 
-/// RFC-HAL-128 Stage 3: Error returned when gesture commit fails.
+/// SPEC-HAL-128 Stage 3: Error returned when gesture commit fails.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GestureCommitError {
     /// INV-GA3: Another gesture already committed for this pointer.
@@ -1610,7 +1610,7 @@ pub enum GestureCommitError {
     NoActiveSession,
 }
 
-/// RFC-HAL-128 Stage 3: Result of a successful gesture commit.
+/// SPEC-HAL-128 Stage 3: Result of a successful gesture commit.
 #[derive(Debug, Clone)]
 pub struct GestureCommitResult {
     /// The winning candidate that committed.
@@ -1621,8 +1621,8 @@ pub struct GestureCommitResult {
     pub cancelled: Vec<GestureCandidateId>,
 }
 
-/// RFC-HAL-128 Stage 3: Gesture Arbiter
-/// RFC-HAL-128 Stage 7: Updated with pointer-type-aware arbitration.
+/// SPEC-HAL-128 Stage 3: Gesture Arbiter
+/// SPEC-HAL-128 Stage 7: Updated with pointer-type-aware arbitration.
 ///
 /// Provides deterministic gesture arbitration with the following invariants:
 ///
@@ -1630,7 +1630,7 @@ pub struct GestureCommitResult {
 ///   For a given PointerId, at most one gesture may commit.
 ///
 /// INV-GA4 — Deterministic Priority Resolution (Stage 7 update)
-///   RFC-HAL-128 Stage 7 INV-S7-P4: If multiple candidates request commit, order is:
+///   SPEC-HAL-128 Stage 7 INV-S7-P4: If multiple candidates request commit, order is:
 ///   1. PointerType (implicit - all candidates in session share same type)
 ///   2. Primary Gesture (the primary gesture for this PointerType wins)
 ///   3. Axis Compatibility (not yet implemented)
@@ -1653,12 +1653,12 @@ pub struct GestureCommitResult {
 pub struct GestureArbiter;
 
 impl GestureArbiter {
-    /// RFC-HAL-128 Stage 3: Create a new arbiter (stateless).
+    /// SPEC-HAL-128 Stage 3: Create a new arbiter (stateless).
     pub fn new() -> Self {
         Self
     }
 
-    /// RFC-HAL-128 Stage 7 INV-S7-P4: Get priority for a gesture kind relative to pointer type.
+    /// SPEC-HAL-128 Stage 7 INV-S7-P4: Get priority for a gesture kind relative to pointer type.
     ///
     /// Lower number = higher priority.
     /// Primary gesture for the pointer type gets priority 0.
@@ -1683,7 +1683,7 @@ impl GestureArbiter {
         }
     }
 
-    /// RFC-HAL-128 Stage 3: Attempt to commit a gesture.
+    /// SPEC-HAL-128 Stage 3: Attempt to commit a gesture.
     ///
     /// INV-GA5: Commit only happens when explicitly requested.
     /// INV-GA3: If another gesture already committed, returns error.
@@ -1730,7 +1730,7 @@ impl GestureArbiter {
             .collect();
 
         tracing::debug!(
-            "RFC-HAL-128 Stage 3: Gesture commit - winner={:?}/{} (kind={:?}), cancelled={}",
+            "SPEC-HAL-128 Stage 3: Gesture commit - winner={:?}/{} (kind={:?}), cancelled={}",
             candidate_id.session.0,
             candidate_id.local,
             winner_kind,
@@ -1747,7 +1747,7 @@ impl GestureArbiter {
         })
     }
 
-    /// RFC-HAL-128 Stage 7 INV-S7-P4: Resolve multiple simultaneous commit requests.
+    /// SPEC-HAL-128 Stage 7 INV-S7-P4: Resolve multiple simultaneous commit requests.
     ///
     /// Given a list of candidates requesting commit and the pointer type, returns
     /// the highest priority one using deterministic arbitration order:
@@ -1776,12 +1776,12 @@ impl Default for GestureArbiter {
 }
 
 impl GestureRegistry {
-    /// RFC-HAL-128 Stage 3: Check if a gesture has committed for this pointer.
+    /// SPEC-HAL-128 Stage 3: Check if a gesture has committed for this pointer.
     pub fn committed_gesture(&self, pointer_id: PointerId) -> Option<GestureCandidateId> {
         self.sessions.get(&pointer_id).and_then(|s| s.committed)
     }
 
-    /// RFC-HAL-128 Stage 3: Check if pointer has an active committed gesture.
+    /// SPEC-HAL-128 Stage 3: Check if pointer has an active committed gesture.
     pub fn is_committed(&self, pointer_id: PointerId) -> bool {
         self.sessions
             .get(&pointer_id)
@@ -1789,7 +1789,7 @@ impl GestureRegistry {
             .unwrap_or(false)
     }
 
-    /// RFC-HAL-128 Stage 3: Mark a candidate as committed.
+    /// SPEC-HAL-128 Stage 3: Mark a candidate as committed.
     ///
     /// Called by GestureArbiter after successful commit.
     /// INV-GA3: Only one gesture may commit per session.
@@ -1803,7 +1803,7 @@ impl GestureRegistry {
         }
     }
 
-    /// RFC-HAL-128 Stage 3: Get a candidate by ID.
+    /// SPEC-HAL-128 Stage 3: Get a candidate by ID.
     pub fn get_candidate(
         &self,
         pointer_id: PointerId,
@@ -1814,7 +1814,7 @@ impl GestureRegistry {
             .and_then(|s| s.candidates.iter().find(|c| c.candidate_id == candidate_id))
     }
 
-    /// RFC-HAL-128 Stage 3: Get candidate by widget ID (for commit request lookup).
+    /// SPEC-HAL-128 Stage 3: Get candidate by widget ID (for commit request lookup).
     pub fn get_candidate_for_widget(
         &self,
         pointer_id: PointerId,
@@ -1825,7 +1825,7 @@ impl GestureRegistry {
             .and_then(|s| s.candidates.iter().find(|c| c.widget_id == widget_id))
     }
 
-    /// RFC-HAL-128 Stage 4: Check if a session exists for this pointer.
+    /// SPEC-HAL-128 Stage 4: Check if a session exists for this pointer.
     ///
     /// Used to verify INV-PC4 (Escape cancels everything) post-conditions.
     pub fn has_session(&self, pointer_id: PointerId) -> bool {
@@ -1833,10 +1833,10 @@ impl GestureRegistry {
     }
 
     // ========================================================================
-    // RFC-HAL-128 Stage 5: Widget Lifecycle Safety
+    // SPEC-HAL-128 Stage 5: Widget Lifecycle Safety
     // ========================================================================
 
-    /// RFC-HAL-128 Stage 5 INV-WL1: Remove all candidates for a specific widget.
+    /// SPEC-HAL-128 Stage 5 INV-WL1: Remove all candidates for a specific widget.
     ///
     /// Called when a widget is destroyed while holding gesture candidates.
     /// Returns true if any candidates were removed.
@@ -1865,7 +1865,7 @@ impl GestureRegistry {
                 if widget_candidate_ids.contains(&committed_id) {
                     session.committed = None;
                     tracing::debug!(
-                        "RFC-HAL-128 Stage 5: Cleared committed gesture for destroyed widget {:?}",
+                        "SPEC-HAL-128 Stage 5: Cleared committed gesture for destroyed widget {:?}",
                         widget_id.0
                     );
                 }
@@ -1878,7 +1878,7 @@ impl GestureRegistry {
                 .retain(|id| !widget_candidate_ids.contains(id));
             if session.pending_commits.len() < pending_before {
                 tracing::debug!(
-                    "RFC-HAL-128 Stage 5: Cleared {} pending commits for destroyed widget {:?}",
+                    "SPEC-HAL-128 Stage 5: Cleared {} pending commits for destroyed widget {:?}",
                     pending_before - session.pending_commits.len(),
                     widget_id.0
                 );
@@ -1888,7 +1888,7 @@ impl GestureRegistry {
             let before = session.candidates.len();
             session.candidates.retain(|c| c.widget_id != widget_id);
             tracing::debug!(
-                "RFC-HAL-128 Stage 5: Removed {} candidates for destroyed widget {:?}",
+                "SPEC-HAL-128 Stage 5: Removed {} candidates for destroyed widget {:?}",
                 before - session.candidates.len(),
                 widget_id.0
             );
@@ -1896,7 +1896,7 @@ impl GestureRegistry {
         any_removed
     }
 
-    /// RFC-HAL-128 Stage 5 INV-WL2: Check if any session has candidates for a widget.
+    /// SPEC-HAL-128 Stage 5 INV-WL2: Check if any session has candidates for a widget.
     ///
     /// Used to verify no dangling widget IDs after destruction.
     pub fn has_candidate_for_widget(&self, widget_id: TreeWidgetId) -> bool {
@@ -1905,7 +1905,7 @@ impl GestureRegistry {
             .any(|s| s.candidates.iter().any(|c| c.widget_id == widget_id))
     }
 
-    /// RFC-HAL-128 Stage 5: Get all pointers with sessions for a specific widget.
+    /// SPEC-HAL-128 Stage 5: Get all pointers with sessions for a specific widget.
     ///
     /// Returns PointerIds that have gesture candidates or committed gestures for the widget.
     pub fn pointers_for_widget(&self, widget_id: TreeWidgetId) -> Vec<PointerId> {
@@ -1921,7 +1921,7 @@ impl GestureRegistry {
             .collect()
     }
 
-    /// RFC-HAL-128 Stage 6: Get all currently active pointer IDs with sessions.
+    /// SPEC-HAL-128 Stage 6: Get all currently active pointer IDs with sessions.
     ///
     /// Used by `cancel_all_pointer_sessions` and other multi-pointer operations
     /// to iterate over all active pointers without hardcoding PointerId::MOUSE.
@@ -1929,7 +1929,7 @@ impl GestureRegistry {
         self.sessions.keys().copied().collect()
     }
 
-    /// RFC-HAL-151: Clear all gesture sessions unconditionally.
+    /// SPEC-HAL-151: Clear all gesture sessions unconditionally.
     ///
     /// Used for domain teardown on focus loss.
     /// INV-151-FOCUS-TEARDOWN: All gesture sessions must be cleared when window loses focus.
@@ -1938,7 +1938,7 @@ impl GestureRegistry {
         self.sessions.clear();
         if count > 0 {
             tracing::debug!(
-                "RFC-HAL-151: Cleared all {} gesture sessions on focus loss",
+                "SPEC-HAL-151: Cleared all {} gesture sessions on focus loss",
                 count
             );
         }
@@ -1946,7 +1946,7 @@ impl GestureRegistry {
 }
 
 // ============================================================================
-// RFC-HAL-009: Double-Click Detection
+// SPEC-HAL-009: Double-Click Detection
 // ============================================================================
 
 use std::time::Instant;
@@ -2009,7 +2009,7 @@ impl Default for ClickTracker {
 }
 
 // ============================================================================
-// RFC-HAL-033: Raw Input Types
+// SPEC-HAL-033: Raw Input Types
 // ============================================================================
 
 /// Device type for pointer input
@@ -2060,7 +2060,7 @@ pub enum ShortcutScope {
 
 /// Raw input event from platform layer (pre-fusion)
 ///
-/// RFC-HAL-151: All variants carry window_id to identify the originating window.
+/// SPEC-HAL-151: All variants carry window_id to identify the originating window.
 /// INV-151-WINDOW-ORIGIN: Every input event MUST carry its originating WindowId.
 #[derive(Debug, Clone)]
 pub enum RawInputEvent {
@@ -2105,13 +2105,13 @@ pub enum RawInputEvent {
         time: Instant,
         focused: bool,
     },
-    /// RFC-HAL-044: Window resize event for constraint updates
+    /// SPEC-HAL-044: Window resize event for constraint updates
     Resize {
         window_id: WindowId,
         width: f32,
         height: f32,
     },
-    /// RFC-HAL-266: Scale factor changed (DPR update from OS).
+    /// SPEC-HAL-266: Scale factor changed (DPR update from OS).
     ScaleFactorChanged {
         window_id: WindowId,
         scale_factor: f32,
@@ -2119,7 +2119,7 @@ pub enum RawInputEvent {
 }
 
 impl RawInputEvent {
-    /// RFC-HAL-151: Get the window ID for this event.
+    /// SPEC-HAL-151: Get the window ID for this event.
     pub fn window_id(&self) -> WindowId {
         match self {
             RawInputEvent::PointerMoved { window_id, .. } => *window_id,
@@ -2135,7 +2135,7 @@ impl RawInputEvent {
 }
 
 // ============================================================================
-// RFC-HAL-033: Fused Event Types
+// SPEC-HAL-033: Fused Event Types
 // ============================================================================
 
 /// Source of scroll events
@@ -2181,7 +2181,7 @@ impl PointerButtonsState {
 
 /// Fused input events (post-fusion, ready for routing)
 ///
-/// RFC-HAL-151: All variants carry window_id to identify the originating window.
+/// SPEC-HAL-151: All variants carry window_id to identify the originating window.
 /// INV-151-WINDOW-ORIGIN: Every fused event MUST carry its originating WindowId.
 #[derive(Debug, Clone)]
 pub enum FusedInputEvent {
@@ -2278,7 +2278,7 @@ pub enum FusedInputEvent {
         dt: std::time::Duration,
     },
 
-    /// RFC-HAL-044: Window resize event for viewport updates
+    /// SPEC-HAL-044: Window resize event for viewport updates
     /// INV-RESIZE-SIGNAL-1: Every resize must be delivered to active Screen
     Resize {
         window_id: WindowId,
@@ -2288,7 +2288,7 @@ pub enum FusedInputEvent {
 }
 
 impl FusedInputEvent {
-    /// RFC-HAL-151: Get the window ID for this event.
+    /// SPEC-HAL-151: Get the window ID for this event.
     pub fn window_id(&self) -> WindowId {
         match self {
             FusedInputEvent::PointerMove { window_id, .. } => *window_id,
@@ -2363,10 +2363,10 @@ pub enum ScrollIntent {
 }
 
 // ============================================================================
-// RFC-HAL-151: Interaction Domain State & Registry
+// SPEC-HAL-151: Interaction Domain State & Registry
 // ============================================================================
 
-/// RFC-HAL-151: Per-window interaction state.
+/// SPEC-HAL-151: Per-window interaction state.
 ///
 /// Contains all state that was previously global in EventRouter.
 /// Each window/domain has its own isolated instance of this state.
@@ -2378,17 +2378,17 @@ pub struct InteractionDomainState {
     pub focus_manager: FocusManager,
     /// Legacy pointer capture (retained for compatibility)
     pub pointer_capture: PointerCapture,
-    /// RFC-HAL-128: Per-pointer capture manager
+    /// SPEC-HAL-128: Per-pointer capture manager
     pub pointer_capture_manager: PointerCaptureManager,
-    /// RFC-HAL-128 Stage 2: Gesture candidate registry
+    /// SPEC-HAL-128 Stage 2: Gesture candidate registry
     pub gesture_registry: GestureRegistry,
     /// Currently hovered widget in this domain
     pub hovered_widget: Option<TreeWidgetId>,
-    /// RFC-HAL-241: Drag and drop state for this domain
+    /// SPEC-HAL-241: Drag and drop state for this domain
     pub drag_drop: DragDropState,
-    /// RFC-HAL-038: Scroll capture owner (NOT pointer capture)
+    /// SPEC-HAL-038: Scroll capture owner (NOT pointer capture)
     pub scroll_capture_owner: Option<TreeWidgetId>,
-    /// RFC-HAL-176: Current keyboard authority mode for this domain.
+    /// SPEC-HAL-176: Current keyboard authority mode for this domain.
     pub keyboard_mode: KeyboardAuthorityMode,
 }
 
@@ -2414,7 +2414,7 @@ impl Default for InteractionDomainState {
     }
 }
 
-/// RFC-HAL-151: Registry of interaction domains.
+/// SPEC-HAL-151: Registry of interaction domains.
 ///
 /// Maps windows to their interaction domains and owns domain state.
 /// Provides the lookup required before routing any event.
@@ -2542,7 +2542,7 @@ impl InteractionDomains {
             .expect("Primary domain must always exist")
     }
 
-    /// RFC-HAL-151: Check if an event should be routed based on active window.
+    /// SPEC-HAL-151: Check if an event should be routed based on active window.
     ///
     /// Returns true if the event should be routed, false if it should be dropped.
     /// Events from non-active windows are dropped, EXCEPT:
@@ -2568,7 +2568,7 @@ impl InteractionDomains {
         }
     }
 
-    /// RFC-HAL-151: Handle FocusChanged event and perform domain teardown if needed.
+    /// SPEC-HAL-151: Handle FocusChanged event and perform domain teardown if needed.
     ///
     /// On focus gain: sets active_window to the event's window.
     /// On focus loss for the active window: clears active_window and tears down domain state.
@@ -2586,7 +2586,7 @@ impl InteractionDomains {
             // Window gained focus - make it active
             self.active_window = Some(window_id);
             tracing::debug!(
-                "RFC-HAL-151: Window {:?} gained focus, now active",
+                "SPEC-HAL-151: Window {:?} gained focus, now active",
                 window_id.0
             );
         } else {
@@ -2595,7 +2595,7 @@ impl InteractionDomains {
                 // This was the active window - clear active and teardown
                 self.active_window = None;
                 tracing::debug!(
-                    "RFC-HAL-151: Window {:?} lost focus, clearing active",
+                    "SPEC-HAL-151: Window {:?} lost focus, clearing active",
                     window_id.0
                 );
 
@@ -2609,7 +2609,7 @@ impl InteractionDomains {
                     domain_state.scroll_capture_owner = None;
                     domain_state.focus_manager.clear_focus();
                     tracing::debug!(
-                        "RFC-HAL-151: Teardown complete for window {:?}",
+                        "SPEC-HAL-151: Teardown complete for window {:?}",
                         window_id.0
                     );
                 }

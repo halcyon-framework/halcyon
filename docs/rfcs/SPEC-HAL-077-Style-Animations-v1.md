@@ -1,6 +1,6 @@
-# **RFC-HAL-077 — Style Animations v1 (Time-Driven Dynamic Style Layers)**
+# **SPEC-HAL-077 — Style Animations v1 (Time-Driven Dynamic Style Layers)**
 
-**RFC-HAL-077**
+**SPEC-HAL-077**
 **Style Animations v1 — Time-Based Interpolation Layer**
 **Author:** Halcyon Architect
 **Status:** Draft
@@ -8,13 +8,13 @@
 
 **Depends On:**
 
-* RFC-HAL-072 Declarative StyleSheets
-* RFC-HAL-073 Composition & Inheritance
-* RFC-HAL-074 Style Runtime Engine
-* RFC-HAL-075 SIMD Merge Engine
-* RFC-HAL-076 StyleCache v2
-* RFC-HAL-046 Widget Model v2
-* RFC-HAL-041 Unified Timing & Animation Clock
+* SPEC-HAL-072 Declarative StyleSheets
+* SPEC-HAL-073 Composition & Inheritance
+* SPEC-HAL-074 Style Runtime Engine
+* SPEC-HAL-075 SIMD Merge Engine
+* SPEC-HAL-076 StyleCache v2
+* SPEC-HAL-046 Widget Model v2
+* SPEC-HAL-041 Unified Timing & Animation Clock
 
 **Implements:**
 A **low-cost, cache-friendly animation system** built directly into the style pipeline, with zero per-widget heap allocations and zero virtual dispatch.
@@ -183,7 +183,7 @@ enum WidgetFrameState {
 
 ---
 
-# **7. Declarative Syntax (RFC-072 Integration)**
+# **7. Declarative Syntax (SPEC-072 Integration)**
 
 Stylesheet example:
 

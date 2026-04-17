@@ -1,4 +1,4 @@
-// RFC-HAL-128 Stage 1: Pointer Capture Core Tests
+// SPEC-HAL-128 Stage 1: Pointer Capture Core Tests
 //
 // These tests verify the pointer capture bookkeeping invariants:
 //   INV-PC1 - Explicit Capture Only

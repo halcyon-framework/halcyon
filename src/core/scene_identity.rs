@@ -1,8 +1,8 @@
-//! RFC-HAL-083: Scene Node Identity Types
+//! SPEC-HAL-083: Scene Node Identity Types
 //!
-//! # Identity Contract (FROZEN - RFC-HAL-083 Phase-2)
+//! # Identity Contract (FROZEN - SPEC-HAL-083 Phase-2)
 //!
-//! **This API is structurally frozen. Any extension requires explicit RFC-HAL-083 Phase-3.**
+//! **This API is structurally frozen. Any extension requires explicit SPEC-HAL-083 Phase-3.**
 //!
 //! ## Invariants
 //!

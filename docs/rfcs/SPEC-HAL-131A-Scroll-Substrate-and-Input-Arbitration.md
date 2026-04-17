@@ -1,12 +1,12 @@
-RFC-HAL-131A
+SPEC-HAL-131A
 Scroll Substrate & Input Arbitration
 
 Status: Binding / Locked
 Locked: 2025-12-20
-Note: Any future behavior change requires a new RFC.
+Note: Any future behavior change requires a new SPEC.
 Scope: Scroll state, input arbitration, scrollbar semantics, resize behavior
 Layer: Core infrastructure (widget-agnostic, virtualization-agnostic)
-Companion: RFC-HAL-131B (Realization & Virtualization)
+Companion: SPEC-HAL-131B (Realization & Virtualization)
 Depends on: WidgetTree, Layout, EventRouter
 Explicit goal: Define scroll as pure math + state before any widget concerns
 
@@ -20,7 +20,7 @@ Scroll has historically been conflated with:
 - Virtualization logic
 - Input handling
 
-This RFC separates scroll substrate from all consumers.
+This SPEC separates scroll substrate from all consumers.
 
 ScrollContainer owns scroll. Nothing else does.
 
@@ -161,7 +161,7 @@ INV-THUMB-4
 
 INV-THUMB-5
     Scrollbar MUST NOT reference: realization state, slot counts, realized widget bounds,
-    or any data structure from RFC-HAL-131B.
+    or any data structure from SPEC-HAL-131B.
 
 ────────────────────────────────────────────────────────────────────────────────
 SECTION F: Resize Behavior
@@ -402,7 +402,7 @@ FORBID-SCROLL-LATE-RESOLVE
 FORBID-SCROLL-FOCUS-ENTRY
     Scroll mutations originating from focus entry.
     Scroll state MUST NOT change when focus transitions from None → Some(widget).
-    Cross-reference: RFC-HAL-038 / INV-FOCUS-ENTRY-SCROLL-NEUTRALITY.
+    Cross-reference: SPEC-HAL-038 / INV-FOCUS-ENTRY-SCROLL-NEUTRALITY.
 
 ────────────────────────────────────────────────────────────────────────────────
 
@@ -741,7 +741,7 @@ INV-SCROLL-SYNC-SCOPE-1 — Nested ScrollArea Isolation
 SECTION K: Acceptance Criteria
 ────────────────────────────────────────────────────────────────────────────────
 
-RFC-HAL-131A is complete when:
+SPEC-HAL-131A is complete when:
 
 [ ] ScrollState clamping passes: offset = clamp(offset, 0, max(0, content - viewport))
 [ ] Anchor resolution test: anchor → logical_offset computed before layout callback fires

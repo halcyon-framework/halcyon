@@ -48,7 +48,7 @@ pub struct ListViewBody<S: DataSource> {
     core: Rc<RefCell<ListViewCore<S>>>,
 
     // =========================================================================
-    // RFC-HAL-135: Drag Selection State (mirrors List)
+    // SPEC-HAL-135: Drag Selection State (mirrors List)
     // Uses RowId (not index) for invariant-safety under reordering.
     //
     // INVARIANTS (P0 hardening):
@@ -184,7 +184,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
     ) -> LayoutResult {
         let available_width = constraints.max_width;
 
-        // RFC-HAL-312A: Sync DataSource invalidation events into substrate RowModel.
+        // SPEC-HAL-312A: Sync DataSource invalidation events into substrate RowModel.
         // Must run BEFORE resolve_layout_geometry so newly added/removed rows are
         // present in RowModel when VirtualizationEngine computes visible range.
         {
@@ -192,7 +192,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             core.sync_data_source();
         }
 
-        // RFC-HAL-168: Invoke TabularSubstrate layout-phase geometry resolution.
+        // SPEC-HAL-168: Invoke TabularSubstrate layout-phase geometry resolution.
         // This begins a new evaluation frame, resolves column geometry unconditionally,
         // projects header, and realizes visible rows. Guarantees geometry is available
         // for all subsequent paint reads (geometry_view, header_slots, etc.).
@@ -246,7 +246,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
 
         // =====================================================================
         // Pass 1: Row backgrounds and focus outlines (full width, no domain clip)
-        // RFC-PM-002: Paint at layout-assigned positions.
+        // SPEC-PM-002: Paint at layout-assigned positions.
         // =====================================================================
         for row_projection in realized_rows {
             let row_y = rect.y + row_projection.y_offset;
@@ -645,7 +645,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                         let hit_row = self.hit_test_row(local_y);
 
                         if let Some(row_id) = hit_row {
-                            // RFC-HAL-200: Interpret click through policy (no modifier checks).
+                            // SPEC-HAL-200: Interpret click through policy (no modifier checks).
                             let (policy, context) = {
                                 let core = self.core.borrow();
                                 let policy = core.intent_policy;

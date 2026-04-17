@@ -1,7 +1,7 @@
-// RFC-HAL-086 Stage 8: Scrollbar widgets
-// RFC-HAL-086 Stage 5: Fix drag jitter (captured geometry at drag start, unclamped output)
-// RFC-HAL-086 Stage 10: Correct thumb→scroll mapping (no teleporting)
-// RFC-HAL-110: Unified scrollbar layout and invariants
+// SPEC-HAL-086 Stage 8: Scrollbar widgets
+// SPEC-HAL-086 Stage 5: Fix drag jitter (captured geometry at drag start, unclamped output)
+// SPEC-HAL-086 Stage 10: Correct thumb→scroll mapping (no teleporting)
+// SPEC-HAL-110: Unified scrollbar layout and invariants
 //
 // ScrollbarV and ScrollbarH are scrollbar state containers that:
 // - Track visual state (Normal/Hovered/Pressed)
@@ -13,7 +13,7 @@
 // These are not standalone Widget implementations - they are owned by ScrollArea/TextArea.
 //
 // =============================================================================
-// RFC-HAL-110 INVARIANTS
+// SPEC-HAL-110 INVARIANTS
 // =============================================================================
 //
 // INV-L1: Local-Space Coordinates
@@ -49,12 +49,12 @@ use crate::core::paint::Color;
 use crate::core::theme::ColorSpec;
 
 // =============================================================================
-// RFC-HAL-086 Stage 10: Correct thumb→scroll mapping helpers
+// SPEC-HAL-086 Stage 10: Correct thumb→scroll mapping helpers
 // =============================================================================
 
 /// Map a vertical scrollbar drag to content scroll offset.
 ///
-/// RFC-HAL-086 Stage 10: This formula ensures:
+/// SPEC-HAL-086 Stage 10: This formula ensures:
 /// - Thumb movement is strictly proportional to pointer delta
 /// - No jump when first clicking the thumb
 /// - Proper clamping via travel and max_scroll
@@ -106,7 +106,7 @@ pub fn thumb_drag_to_scroll_y(
 
 /// Map a horizontal scrollbar drag to content scroll offset.
 ///
-/// RFC-HAL-086 Stage 10: See `thumb_drag_to_scroll_y()` for details.
+/// SPEC-HAL-086 Stage 10: See `thumb_drag_to_scroll_y()` for details.
 pub fn thumb_drag_to_scroll_x(
     pointer_x: f32,
     drag_start_pointer: f32,
@@ -159,7 +159,7 @@ pub struct ScrollbarConfig {
 }
 
 // =============================================================================
-// RFC-HAL-096D: Scrollbar Hit Expansion Invariants
+// SPEC-HAL-096D: Scrollbar Hit Expansion Invariants
 // =============================================================================
 //
 // INV-SCROLLBAR-HIT-1: Hit expansion authority
@@ -197,12 +197,12 @@ impl Default for ScrollbarConfig {
 }
 
 // =============================================================================
-// RFC-HAL-110: Unified Scrollbar Layout (single source of truth)
+// SPEC-HAL-110: Unified Scrollbar Layout (single source of truth)
 // =============================================================================
 
 /// Unified scrollbar layout - single source of truth for paint, hit-test, hover, drag.
 ///
-/// RFC-HAL-110 INV-G2: Paint = Hit-Test Geometry.
+/// SPEC-HAL-110 INV-G2: Paint = Hit-Test Geometry.
 /// This struct is computed once and used for ALL scrollbar operations.
 /// No independent geometry calculations allowed anywhere else.
 #[derive(Debug, Clone, Copy)]
@@ -226,13 +226,13 @@ pub struct ScrollbarV {
     pub drag_start_y: f32,
     /// Scroll offset at drag start
     pub drag_start_scroll: f32,
-    /// RFC-HAL-086 Stage 10: Track top (global coords) at drag start
+    /// SPEC-HAL-086 Stage 10: Track top (global coords) at drag start
     pub drag_track_top: f32,
-    /// RFC-HAL-086 Stage 10: Track bottom (global coords) at drag start
+    /// SPEC-HAL-086 Stage 10: Track bottom (global coords) at drag start
     pub drag_track_bottom: f32,
-    /// RFC-HAL-086 Stage 10: Thumb height at drag start
+    /// SPEC-HAL-086 Stage 10: Thumb height at drag start
     pub drag_thumb_len: f32,
-    /// RFC-HAL-086 Stage 5: Captured max_scroll at drag start (stable ratio)
+    /// SPEC-HAL-086 Stage 5: Captured max_scroll at drag start (stable ratio)
     pub drag_max_scroll: f32,
     /// Configuration
     pub config: ScrollbarConfig,
@@ -259,7 +259,7 @@ impl ScrollbarV {
         }
     }
 
-    /// RFC-HAL-110: Unified layout computation.
+    /// SPEC-HAL-110: Unified layout computation.
     ///
     /// Single source of truth for paint, hit-test, hover, and drag initiation.
     /// `track_limit` already accounts for gutter reservation and corner exclusion.
@@ -345,7 +345,7 @@ impl ScrollbarV {
 
     /// Begin drag operation
     ///
-    /// RFC-HAL-086 Stage 10: Captures full track geometry at drag start
+    /// SPEC-HAL-086 Stage 10: Captures full track geometry at drag start
     /// for correct thumb→scroll mapping throughout the drag session.
     ///
     /// # Arguments
@@ -376,7 +376,7 @@ impl ScrollbarV {
 
     /// Update drag and return new scroll offset
     ///
-    /// RFC-HAL-086 Stage 10: Uses correct thumb→scroll mapping formula.
+    /// SPEC-HAL-086 Stage 10: Uses correct thumb→scroll mapping formula.
     /// Thumb movement is strictly proportional to pointer delta.
     /// Returns clamped value in [0, max_scroll].
     ///
@@ -413,7 +413,7 @@ impl ScrollbarV {
         match self.state {
             ScrollbarState::Normal => colors.scrollbars.thumb,
             ScrollbarState::Hovered => colors.scrollbars.thumb_hover,
-            ScrollbarState::Pressed => colors.scrollbars.thumb_hover, // RFC-096 has no active
+            ScrollbarState::Pressed => colors.scrollbars.thumb_hover, // SPEC-096 has no active
         }
     }
 
@@ -434,13 +434,13 @@ pub struct ScrollbarH {
     pub drag_start_x: f32,
     /// Scroll offset at drag start
     pub drag_start_scroll: f32,
-    /// RFC-HAL-086 Stage 10: Track left (global coords) at drag start
+    /// SPEC-HAL-086 Stage 10: Track left (global coords) at drag start
     pub drag_track_left: f32,
-    /// RFC-HAL-086 Stage 10: Track right (global coords) at drag start
+    /// SPEC-HAL-086 Stage 10: Track right (global coords) at drag start
     pub drag_track_right: f32,
-    /// RFC-HAL-086 Stage 10: Thumb width at drag start
+    /// SPEC-HAL-086 Stage 10: Thumb width at drag start
     pub drag_thumb_len: f32,
-    /// RFC-HAL-086 Stage 5: Captured max_scroll at drag start (stable ratio)
+    /// SPEC-HAL-086 Stage 5: Captured max_scroll at drag start (stable ratio)
     pub drag_max_scroll: f32,
     /// Configuration
     pub config: ScrollbarConfig,
@@ -467,7 +467,7 @@ impl ScrollbarH {
         }
     }
 
-    /// RFC-HAL-110: Unified layout computation.
+    /// SPEC-HAL-110: Unified layout computation.
     ///
     /// Single source of truth for paint, hit-test, hover, and drag initiation.
     /// `track_limit` already accounts for gutter reservation and corner exclusion.
@@ -553,7 +553,7 @@ impl ScrollbarH {
 
     /// Begin drag operation
     ///
-    /// RFC-HAL-086 Stage 10: Captures full track geometry at drag start
+    /// SPEC-HAL-086 Stage 10: Captures full track geometry at drag start
     /// for correct thumb→scroll mapping throughout the drag session.
     pub fn begin_drag(
         &mut self,
@@ -576,7 +576,7 @@ impl ScrollbarH {
 
     /// Update drag and return new scroll offset
     ///
-    /// RFC-HAL-086 Stage 10: Uses correct thumb→scroll mapping formula.
+    /// SPEC-HAL-086 Stage 10: Uses correct thumb→scroll mapping formula.
     /// Thumb movement is strictly proportional to pointer delta.
     /// Returns clamped value in [0, max_scroll].
     pub fn update_drag(&self, current_x: f32) -> f32 {
@@ -607,7 +607,7 @@ impl ScrollbarH {
         match self.state {
             ScrollbarState::Normal => colors.scrollbars.thumb,
             ScrollbarState::Hovered => colors.scrollbars.thumb_hover,
-            ScrollbarState::Pressed => colors.scrollbars.thumb_hover, // RFC-096 has no active
+            ScrollbarState::Pressed => colors.scrollbars.thumb_hover, // SPEC-096 has no active
         }
     }
 
@@ -618,5 +618,5 @@ impl ScrollbarH {
 }
 
 // =============================================================================
-// RFC-HAL-110 Tests: Unified Scrollbar Layout
-// Tests moved to tests/rfc/rfc_hal_110_scrollbar_layout.rs (normative RFC tests)
+// SPEC-HAL-110 Tests: Unified Scrollbar Layout
+// Tests moved to tests/SPEC/SPEC_hal_110_scrollbar_layout.rs (normative SPEC tests)

@@ -36,7 +36,7 @@ impl SceneKeyAllocator for IncrementalSceneKeyAllocator {
 }
 
 /// Describes the step transition resulting from a navigation dispatch.
-/// Mechanically derived from (old_path, new_path) prefix-diff (RFC-HAL-233).
+/// Mechanically derived from (old_path, new_path) prefix-diff (SPEC-HAL-233).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StepTransition {
     /// Path extended by exactly one node. Forward progression (step N → N+1).
@@ -55,7 +55,7 @@ pub enum StepTransition {
     NoOp,
 }
 
-/// Focus transition resulting from a navigation dispatch (RFC-HAL-235).
+/// Focus transition resulting from a navigation dispatch (SPEC-HAL-235).
 /// Mechanically derived from (old_focused, new_focused) after reconciliation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FocusTransition {
@@ -68,11 +68,11 @@ pub enum FocusTransition {
         from: CompositorSurfaceId,
         to: CompositorSurfaceId,
     },
-    /// All focus removed. Unused until orchestrator shutdown API exists (future RFC).
+    /// All focus removed. Unused until orchestrator shutdown API exists (future SPEC).
     Cleared,
 }
 
-/// Overlay kind for navigation-scoped overlay surfaces (RFC-HAL-236).
+/// Overlay kind for navigation-scoped overlay surfaces (SPEC-HAL-236).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverlayKind {
     Modal,
@@ -80,7 +80,7 @@ pub enum OverlayKind {
     ContextMenu,
 }
 
-/// Per-root z-band size. Each root gets Z_BAND_SIZE z-indices for navigation + overlay surfaces (RFC-HAL-237).
+/// Per-root z-band size. Each root gets Z_BAND_SIZE z-indices for navigation + overlay surfaces (SPEC-HAL-237).
 const Z_BAND_SIZE: i32 = 1000;
 
 /// Offset within a root's z-band where overlay surfaces begin.
@@ -88,11 +88,11 @@ const Z_BAND_SIZE: i32 = 1000;
 /// Overlay surfaces: [z_base + OVERLAY_Z_OFFSET, z_base + Z_BAND_SIZE)
 const OVERLAY_Z_OFFSET: i32 = 500;
 
-/// Unique identifier for a navigation root in a multiroot registry (RFC-HAL-237).
+/// Unique identifier for a navigation root in a multiroot registry (SPEC-HAL-237).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct NavigationRootId(pub u32);
 
-/// Why a navigation-owned surface was terminated (RFC-HAL-234).
+/// Why a navigation-owned surface was terminated (SPEC-HAL-234).
 /// Orchestrator-local: not exposed to compositor. Used for enforcement and diagnostics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SurfaceTerminationReason {
@@ -104,9 +104,9 @@ pub enum SurfaceTerminationReason {
     RootReset,
     /// Host teardown (future: explicit orchestrator shutdown).
     HostTeardown,
-    /// Overlay explicitly closed via close_overlay() (RFC-HAL-236).
+    /// Overlay explicitly closed via close_overlay() (SPEC-HAL-236).
     OverlayClosed,
-    /// Overlay auto-terminated by navigation path change (RFC-HAL-236 INV-236-N1).
+    /// Overlay auto-terminated by navigation path change (SPEC-HAL-236 INV-236-N1).
     OverlayReplaced,
 }
 
@@ -121,7 +121,7 @@ pub struct OrchestratedNavigationResult {
     pub focus_transition: Option<FocusTransition>,
 }
 
-/// Read-only projection of orchestrator state for passive consumers (RFC-HAL-246).
+/// Read-only projection of orchestrator state for passive consumers (SPEC-HAL-246).
 /// Pure snapshot. No authority. No behavior. No mutation capability.
 /// Reconstructible every frame without loss.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,7 +137,7 @@ pub struct NavigationProjection {
     /// Directly sourced from orchestrator's overlay_stack (ids only, no OverlayKind).
     pub overlay_surfaces: Vec<CompositorSurfaceId>,
     /// Currently focused surface. Directly sourced from orchestrator's focused_surface field.
-    /// This is the output of focus routing (RFC-HAL-235). Consumers must not derive this from other fields.
+    /// This is the output of focus routing (SPEC-HAL-235). Consumers must not derive this from other fields.
     pub focused_surface: Option<CompositorSurfaceId>,
 }
 
@@ -145,7 +145,7 @@ pub struct NavigationProjection {
 ///
 /// Translates Allow/Deny/Redirect decisions from the navigation model layer
 /// into real compositor surface create/destroy/visibility changes, without
-/// violating compositor semantic-freedom (RFC-HAL-150).
+/// violating compositor semantic-freedom (SPEC-HAL-150).
 ///
 /// NavigationHost is semantic-only (state + guard). This orchestrator is
 /// the sole owner of compositor surface lifecycle for navigation.
@@ -171,7 +171,7 @@ impl NavigationSurfaceOrchestrator {
         Self::new_with_z_base(nav_host, viewport, compositor, scene_key_allocator, 0)
     }
 
-    /// Create orchestrator with explicit z-band base (RFC-HAL-237).
+    /// Create orchestrator with explicit z-band base (SPEC-HAL-237).
     /// Used by NavigationRootRegistry to partition z-index space across roots.
     fn new_with_z_base(
         nav_host: NavigationHost,
@@ -232,7 +232,7 @@ impl NavigationSurfaceOrchestrator {
             (StepTransition::NoOp, Vec::new())
         };
 
-        // Auto-terminate overlays on path change (RFC-HAL-236 INV-236-N1).
+        // Auto-terminate overlays on path change (SPEC-HAL-236 INV-236-N1).
         if decision != NavigationDecision::Deny && step_transition != StepTransition::NoOp {
             let overlay_surfaces: Vec<CompositorSurfaceId> =
                 self.overlay_stack.drain(..).map(|(id, _)| id).collect();
@@ -245,7 +245,7 @@ impl NavigationSurfaceOrchestrator {
             }
         }
 
-        // Derive focus transition deterministically (RFC-HAL-235, RFC-HAL-236).
+        // Derive focus transition deterministically (SPEC-HAL-235, SPEC-HAL-236).
         let focus_transition = if decision == NavigationDecision::Deny {
             None
         } else {
@@ -294,7 +294,7 @@ impl NavigationSurfaceOrchestrator {
             (StepTransition::NoOp, Vec::new())
         };
 
-        // Auto-terminate overlays on path change (RFC-HAL-236 INV-236-N1).
+        // Auto-terminate overlays on path change (SPEC-HAL-236 INV-236-N1).
         if decision != NavigationDecision::Deny && step_transition != StepTransition::NoOp {
             let overlay_surfaces: Vec<CompositorSurfaceId> =
                 self.overlay_stack.drain(..).map(|(id, _)| id).collect();
@@ -307,7 +307,7 @@ impl NavigationSurfaceOrchestrator {
             }
         }
 
-        // Derive focus transition deterministically (RFC-HAL-235, RFC-HAL-236).
+        // Derive focus transition deterministically (SPEC-HAL-235, SPEC-HAL-236).
         let focus_transition = if decision == NavigationDecision::Deny {
             None
         } else {
@@ -359,24 +359,24 @@ impl NavigationSurfaceOrchestrator {
     }
 
     /// Current step index (0-based position of active node in path).
-    /// Derived from path length, not stored redundantly (RFC-HAL-233 §5).
+    /// Derived from path length, not stored redundantly (SPEC-HAL-233 §5).
     pub fn step_index(&self) -> usize {
         self.nav_host.path().len().saturating_sub(1)
     }
 
     /// Total number of steps in current navigation path.
-    /// Derived from path length, not stored redundantly (RFC-HAL-233 §5).
+    /// Derived from path length, not stored redundantly (SPEC-HAL-233 §5).
     pub fn step_count(&self) -> usize {
         self.nav_host.path().len()
     }
 
-    /// Read-only: currently focused compositor surface (RFC-HAL-235).
+    /// Read-only: currently focused compositor surface (SPEC-HAL-235).
     /// Always follows the active navigation surface.
     pub fn focused_surface(&self) -> Option<CompositorSurfaceId> {
         self.focused_surface
     }
 
-    /// Open an overlay surface above the active navigation surface (RFC-HAL-236).
+    /// Open an overlay surface above the active navigation surface (SPEC-HAL-236).
     /// Overlay is pushed onto the LIFO overlay stack. Focus transfers to overlay.
     pub fn open_overlay(
         &mut self,
@@ -392,7 +392,7 @@ impl NavigationSurfaceOrchestrator {
         surface_id
     }
 
-    /// Close an overlay surface. Destroyed through the lifecycle choke point (RFC-HAL-234).
+    /// Close an overlay surface. Destroyed through the lifecycle choke point (SPEC-HAL-234).
     /// Returns the terminated surface and reason, or None if surface not in overlay stack.
     pub fn close_overlay(
         &mut self,
@@ -418,17 +418,17 @@ impl NavigationSurfaceOrchestrator {
         Some(terminated)
     }
 
-    /// Read-only: topmost overlay surface (RFC-HAL-236).
+    /// Read-only: topmost overlay surface (SPEC-HAL-236).
     pub fn active_overlay(&self) -> Option<CompositorSurfaceId> {
         self.overlay_stack.last().map(|(id, _)| *id)
     }
 
-    /// Read-only: number of overlays in the stack (RFC-HAL-236).
+    /// Read-only: number of overlays in the stack (SPEC-HAL-236).
     pub fn overlay_stack_depth(&self) -> usize {
         self.overlay_stack.len()
     }
 
-    /// Read-only projection of orchestrator state (RFC-HAL-246).
+    /// Read-only projection of orchestrator state (SPEC-HAL-246).
     /// Pull-only. No side effects. No caching. No compositor calls.
     /// Returns owned snapshot. Two consecutive calls without intervening mutation return identical values.
     pub fn project(&self) -> NavigationProjection {
@@ -448,7 +448,7 @@ impl NavigationSurfaceOrchestrator {
     }
 
     /// Teardown: terminate all owned surfaces (overlays + navigation) through the choke point.
-    /// Used by NavigationRootRegistry::destroy_root() (RFC-HAL-237).
+    /// Used by NavigationRootRegistry::destroy_root() (SPEC-HAL-237).
     fn teardown(
         &mut self,
         compositor: &mut Compositor,
@@ -482,7 +482,7 @@ impl NavigationSurfaceOrchestrator {
         terminated
     }
 
-    /// Derive focus transition from old/new focused surface (RFC-HAL-235).
+    /// Derive focus transition from old/new focused surface (SPEC-HAL-235).
     /// Mechanically derivable — no heuristics (INV-235-07).
     fn derive_focus_transition(
         old: Option<CompositorSurfaceId>,
@@ -496,7 +496,7 @@ impl NavigationSurfaceOrchestrator {
         }
     }
 
-    /// Single choke point for all navigation-owned surface destruction (RFC-HAL-234).
+    /// Single choke point for all navigation-owned surface destruction (SPEC-HAL-234).
     /// Every compositor::destroy_surface call for navigation surfaces goes through here.
     fn terminate_surface(
         &mut self,
@@ -508,7 +508,7 @@ impl NavigationSurfaceOrchestrator {
         (surface, reason)
     }
 
-    /// Classify why surfaces are being terminated, from prefix-diff shape (RFC-HAL-234).
+    /// Classify why surfaces are being terminated, from prefix-diff shape (SPEC-HAL-234).
     /// Mechanically derivable — no guessing.
     fn classify_termination_reason(
         removed: usize,
@@ -525,7 +525,7 @@ impl NavigationSurfaceOrchestrator {
     }
 
     /// Reconcile compositor surfaces via prefix-diff. O(n) in path length.
-    /// Returns step transition (RFC-HAL-233) and terminated surfaces (RFC-HAL-234).
+    /// Returns step transition (SPEC-HAL-233) and terminated surfaces (SPEC-HAL-234).
     fn reconcile_surfaces(
         &mut self,
         old_path: &[NavigationNodeId],
@@ -545,7 +545,7 @@ impl NavigationSurfaceOrchestrator {
         let removed = old_path.len() - prefix_len;
         let added = new_path.len() - prefix_len;
 
-        // 2. Destroy tail surfaces through single choke point (RFC-HAL-234).
+        // 2. Destroy tail surfaces through single choke point (SPEC-HAL-234).
         let terminated = if removed > 0 {
             let reason = Self::classify_termination_reason(removed, added, new_path.len());
             let to_destroy: Vec<CompositorSurfaceId> = old_path[prefix_len..]
@@ -591,7 +591,7 @@ impl NavigationSurfaceOrchestrator {
             .last()
             .and_then(|n| self.node_surface_map.get(n).copied());
 
-        // 6. Derive step transition from prefix-diff (RFC-HAL-233).
+        // 6. Derive step transition from prefix-diff (SPEC-HAL-233).
         let step_transition = match (removed, added) {
             (0, 0) => StepTransition::NoOp,
             (0, 1) => StepTransition::Advance,
@@ -603,7 +603,7 @@ impl NavigationSurfaceOrchestrator {
     }
 }
 
-/// Registry for multiple independent navigation roots sharing a compositor (RFC-HAL-237).
+/// Registry for multiple independent navigation roots sharing a compositor (SPEC-HAL-237).
 /// Each root is an authority island: no cross-root surface ownership, focus, or overlay leakage.
 /// Z-index bands are partitioned per-root to prevent cross-root collisions.
 pub struct NavigationRootRegistry {
@@ -637,7 +637,7 @@ impl NavigationRootRegistry {
     }
 
     /// Destroy a navigation root. Terminates all owned surfaces (including overlays)
-    /// through the orchestrator choke point (RFC-HAL-234).
+    /// through the orchestrator choke point (SPEC-HAL-234).
     pub fn destroy_root(
         &mut self,
         root_id: NavigationRootId,

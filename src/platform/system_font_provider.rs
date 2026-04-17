@@ -1,4 +1,4 @@
-//! RFC-HAL-103 Stage 1-5: System font provider with platform-specific discovery.
+//! SPEC-HAL-103 Stage 1-5: System font provider with platform-specific discovery.
 //!
 //! This module provides:
 //! - `load_default_system_ui_font()` - Returns native OS UI font
@@ -38,8 +38,8 @@ pub struct SystemFontDescriptor {
 /// `None` if discovery fails or is not yet implemented.
 ///
 /// # Platform behavior
-/// - Windows: Queries DirectWrite for Segoe UI Regular (RFC-HAL-103 Stage 4)
-/// - macOS: Queries CoreText for SF system font (RFC-HAL-103 Stage 5)
+/// - Windows: Queries DirectWrite for Segoe UI Regular (SPEC-HAL-103 Stage 4)
+/// - macOS: Queries CoreText for SF system font (SPEC-HAL-103 Stage 5)
 /// - Linux: Will query fontconfig for system-ui (Stage 6 - not yet implemented)
 pub fn load_default_system_ui_font() -> Option<SystemFontDescriptor> {
     #[cfg(target_os = "windows")]
@@ -54,13 +54,13 @@ pub fn load_default_system_ui_font() -> Option<SystemFontDescriptor> {
 
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
-        // RFC-HAL-103 Stage 6: Linux not yet implemented
+        // SPEC-HAL-103 Stage 6: Linux not yet implemented
         None
     }
 }
 
 // ============================================================================
-// RFC-HAL-103 Stage 4: Windows SystemUI via DirectWrite
+// SPEC-HAL-103 Stage 4: Windows SystemUI via DirectWrite
 // ============================================================================
 
 /// Load Segoe UI Regular via DirectWrite system font collection.
@@ -127,7 +127,7 @@ fn load_windows_system_ui_font() -> Option<SystemFontDescriptor> {
 }
 
 // ============================================================================
-// RFC-HAL-103 Stage 5: macOS SystemUI via CoreText
+// SPEC-HAL-103 Stage 5: macOS SystemUI via CoreText
 // ============================================================================
 
 /// Load the macOS system UI font via CoreText.
@@ -329,7 +329,7 @@ fn calculate_table_checksum(data: &[u8]) -> u32 {
 ///
 /// This function exists to:
 /// 1. Provide a guaranteed fallback font when OS discovery fails
-/// 2. Maintain backwards compatibility during RFC-HAL-103 migration
+/// 2. Maintain backwards compatibility during SPEC-HAL-103 migration
 /// 3. Support tests and tooling that need a known font
 pub fn load_legacy_embedded_inter() -> SystemFontDescriptor {
     SystemFontDescriptor {
@@ -348,7 +348,7 @@ mod tests {
     #[test]
     #[cfg(all(unix, not(target_os = "macos")))]
     fn test_load_default_system_ui_font_returns_none_on_linux() {
-        // RFC-HAL-103 Stage 6: Linux not yet implemented
+        // SPEC-HAL-103 Stage 6: Linux not yet implemented
         assert!(
             load_default_system_ui_font().is_none(),
             "Linux should return None until Stage 6"
@@ -359,7 +359,7 @@ mod tests {
     #[test]
     #[cfg(target_os = "macos")]
     fn test_load_default_system_ui_font_returns_system_font_on_macos() {
-        // RFC-HAL-103 Stage 5: macOS should return system UI font
+        // SPEC-HAL-103 Stage 5: macOS should return system UI font
         let descriptor = load_default_system_ui_font();
         assert!(descriptor.is_some(), "macOS should find system UI font");
 
@@ -378,7 +378,7 @@ mod tests {
     #[test]
     #[cfg(target_os = "windows")]
     fn test_load_default_system_ui_font_returns_segoe_ui_on_windows() {
-        // RFC-HAL-103 Stage 4: Windows should return Segoe UI
+        // SPEC-HAL-103 Stage 4: Windows should return Segoe UI
         let descriptor = load_default_system_ui_font();
         assert!(descriptor.is_some(), "Windows should find Segoe UI");
 

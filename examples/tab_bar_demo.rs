@@ -1,5 +1,5 @@
-// RFC-HAL-219: TabBar Demo
-// RFC-HAL-018: Uses App + Screen pattern
+// SPEC-HAL-219: TabBar Demo
+// SPEC-HAL-018: Uses App + Screen pattern
 //
 // Demonstrates:
 // - 4 tabs, one disabled
@@ -21,7 +21,7 @@ fn main() {
         .with_max_level(tracing::Level::INFO)
         .init();
 
-    println!("=== TabBar Demo (RFC-HAL-219) ===");
+    println!("=== TabBar Demo (SPEC-HAL-219) ===");
     println!("Click a tab or use Tab to focus, Left/Right to navigate, Enter/Space to activate");
     println!("Tab 'Disabled' is inert. Re-selecting active tab is a no-op.");
     println!("Escape to exit");
@@ -70,7 +70,7 @@ impl Screen for TabBarDemoScreen {
             .add_child(root, Box::new(FixedSpacer::vertical(24.0)), None, 0);
         cx.tree.add_child(
             root,
-            Box::new(Label::new("TabBar Demo (RFC-HAL-219)")),
+            Box::new(Label::new("TabBar Demo (SPEC-HAL-219)")),
             None,
             1,
         );

@@ -1,4 +1,4 @@
-// RFC-HAL-038: Focus Entry Scroll Neutrality Regression Test
+// SPEC-HAL-038: Focus Entry Scroll Neutrality Regression Test
 //
 // Engine-internal test verifying INV-FOCUS-ENTRY-SCROLL-NEUTRALITY:
 // "Focus acquisition from None (first focus) MUST NOT trigger scroll reveal."

@@ -1,7 +1,7 @@
-## **RFC-HAL-085A — Halcyon Shader Suite v2 (Binding)**
+## **SPEC-HAL-085A — Halcyon Shader Suite v2 (Binding)**
 
 **Status:** Binding
-**Supersedes:** RFC-HAL-085 (Historical)
+**Supersedes:** SPEC-HAL-085 (Historical)
 **Scope:** Renderer / Shader Interface Contracts
 **Audience:** Renderer, GPU, Pipeline authors
 **Non-goals:** Geometry semantics, clipping policy, widget behavior
@@ -10,9 +10,9 @@
 
 ## 1. Purpose
 
-This RFC defines the **authoritative, binding shader contract** for Halcyon **as implemented**, not as aspirational design.
+This SPEC defines the **authoritative, binding shader contract** for Halcyon **as implemented**, not as aspirational design.
 
-It replaces RFC-HAL-085, which is now historical and non-enforcing.
+It replaces SPEC-HAL-085, which is now historical and non-enforcing.
 
 The goal is to:
 
@@ -21,13 +21,13 @@ The goal is to:
 * Make per-pipeline differences explicit
 * Prevent future accidental breakage
 
-No code changes are implied or required by this RFC.
+No code changes are implied or required by this SPEC.
 
 ---
 
 ## 2. Authority Boundary
 
-This RFC governs **shader-level contracts only**:
+This SPEC governs **shader-level contracts only**:
 
 * WGSL module set
 * Entry points
@@ -36,7 +36,7 @@ This RFC governs **shader-level contracts only**:
 * Coordinate space expectations
 * Alpha output rules
 
-This RFC explicitly does **not** govern:
+This SPEC explicitly does **not** govern:
 
 * Geometry generation
 * Clipping semantics
@@ -44,13 +44,13 @@ This RFC explicitly does **not** govern:
 * Widget behavior
 * Visual meaning of primitives
 
-Those are defined elsewhere (e.g. RFC-R-020, RFC-R-021, layout RFCs).
+Those are defined elsewhere (e.g. SPEC-R-020, SPEC-R-021, layout SPECs).
 
 ---
 
 ## 2.1 Enforcement Scope
 
-* RFC-HAL-085A is the sole binding shader contract.
+* SPEC-HAL-085A is the sole binding shader contract.
 * Enforcement applies to shader modules/pipelines that are wired/compiled and used by the renderer.
 * Pipelines not yet wired/compiled (e.g., Image) are deferred; when wired, they MUST conform to 085A invariants (including existing INV-IMG-ALPHA-1 + deferral note).
 
@@ -72,7 +72,7 @@ The following WGSL modules are canonical and mandatory:
 | debug      | `src/renderer/shaders/debug.wgsl`               |
 | shape      | `src/renderer/shaders/shape.wgsl` (placeholder) |
 
-No module may be removed or repurposed without an RFC amendment.
+No module may be removed or repurposed without an SPEC amendment.
 
 ---
 
@@ -292,7 +292,7 @@ All fragment shaders MUST output **premultiplied alpha**:
 
 Pipeline-specific coverage modulation is allowed **only** if the final output remains premultiplied.
 
-Any deviation MUST be explicitly documented in this RFC.
+Any deviation MUST be explicitly documented in this SPEC.
 
 ---
 
@@ -304,23 +304,23 @@ The following are **explicitly not guaranteed**:
 * Uniform bind group(1) layouts
 * Shader-side coordinate transforms for all pipelines
 * Visual semantics of rounding, clipping, or AA
-* Compatibility with historical RFC-HAL-085 rules
+* Compatibility with historical SPEC-HAL-085 rules
 
 ---
 
-## 9. Relationship to Other RFCs
+## 9. Relationship to Other SPECs
 
-* RFC-HAL-085: Historical, non-binding
-* RFC-R-020 / RFC-R-021: Clipping & RoundedRect authority
-* Layout / coordinate RFCs define **what data is fed**, not shader contracts
+* SPEC-HAL-085: Historical, non-binding
+* SPEC-R-020 / SPEC-R-021: Clipping & RoundedRect authority
+* Layout / coordinate SPECs define **what data is fed**, not shader contracts
 
-Shader behavior MUST respect those RFCs but is not defined by them.
+Shader behavior MUST respect those SPECs but is not defined by them.
 
 ---
 
 ## 10. Amendment Rules
 
-Any of the following require a new RFC or amendment:
+Any of the following require a new SPEC or amendment:
 
 * Changing vertex formats
 * Changing bind group layouts
@@ -333,6 +333,6 @@ No silent drift is permitted.
 
 ## 11. Final Status
 
-**RFC-HAL-085A is the sole binding shader contract.**
-RFC-HAL-085 is frozen and historical.
+**SPEC-HAL-085A is the sole binding shader contract.**
+SPEC-HAL-085 is frozen and historical.
 

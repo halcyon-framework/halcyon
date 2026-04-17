@@ -1,12 +1,12 @@
-# **RFC-HAL-024 — Coordinate Model (Authoritative)**
+# **SPEC-HAL-024 — Coordinate Model (Authoritative)**
 
 **Status:** Stable
 **Implementation:** Complete
-**Supersedes:** All coordinate-related content in RFC-HAL-001…011
+**Supersedes:** All coordinate-related content in SPEC-HAL-001…011
 **Enforced by:** Claude Code, Halcyon Core
 **Scope:** Layout → Paint → Scene → Renderer → Events → Hit-Test
 
-This RFC defines the **only allowed coordinate model** for Halcyon.
+This SPEC defines the **only allowed coordinate model** for Halcyon.
 It overrides and replaces all older definitions.
 
 ## Implementation Status
@@ -161,7 +161,7 @@ Widgets NEVER touch physical space.
 * Rects MUST respect scissor
 * Text MUST respect TextBounds derived from clip
 
-If rect clips but text doesn’t → it violates this RFC.
+If rect clips but text doesn’t → it violates this SPEC.
 
 ---
 
@@ -658,12 +658,12 @@ For virtualized content:
 2. Layout positions children at logical positions
 3. Paint applies scroll transform
 
-Reordering is forbidden. See RFC-HAL-131A Section L.4.
+Reordering is forbidden. See SPEC-HAL-131A Section L.4.
 
 ---
 
-See: RFC-HAL-131A Section L.3 (INV-SA-GEOM-1)
+See: SPEC-HAL-131A Section L.3 (INV-SA-GEOM-1)
 
 ---
 
-# **END OF RFC-HAL-024**
+# **END OF SPEC-HAL-024**

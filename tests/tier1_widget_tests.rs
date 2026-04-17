@@ -1,4 +1,4 @@
-// RFC-HAL-011 Tier-1 Widget Tests (v2.0 - Flex-based)
+// SPEC-HAL-011 Tier-1 Widget Tests (v2.0 - Flex-based)
 
 use halcyon::core::app::layout_tree;
 use halcyon::core::event::{
@@ -30,7 +30,7 @@ fn test_flex_row_spacing() {
     let theme = Theme::default();
     let mut text_engine = FontManagerTextEngine::new();
 
-    // RFC-HAL-011 v2.0: Use Flex::row() with 10px spacing
+    // SPEC-HAL-011 v2.0: Use Flex::row() with 10px spacing
     let root = tree.create_root(Box::new(Flex::row().with_spacing(10.0)), None, 0);
 
     // Create 3 label widgets as children
@@ -84,7 +84,7 @@ fn test_flex_column_alignment() {
     let theme = Theme::default();
     let mut text_engine = FontManagerTextEngine::new();
 
-    // RFC-HAL-011 v2.0: Use Flex::column() with center alignment
+    // SPEC-HAL-011 v2.0: Use Flex::column() with center alignment
     let root = tree.create_root(
         Box::new(Flex::column().with_align_items(Alignment::Center)),
         None,
@@ -228,7 +228,7 @@ fn test_button_state_machine() {
     let label = tree.add_child(root, Box::new(Label::new("Click Me")), None, 0);
     let mut button = Button::new(label);
 
-    // RFC-HAL-087: Add a dummy widget to tree just to get a valid TreeWidgetId
+    // SPEC-HAL-087: Add a dummy widget to tree just to get a valid TreeWidgetId
     let dummy = tree.add_child(root, Box::new(Label::new("dummy")), None, 1);
     let dummy_tree_id = tree.node(dummy).unwrap().id;
 
@@ -242,9 +242,9 @@ fn test_button_state_machine() {
         0,
         std::ptr::null_mut(),
         None,  // INV-TEXT-GEOM-PHASE: No text engine in test
-        None,  // RFC-HAL-021 Stage 2.5: Animation capability optional
+        None,  // SPEC-HAL-021 Stage 2.5: Animation capability optional
         false, // has_pointer_capture
-        false, // RFC-HAL-268: Not relevant for tests
+        false, // SPEC-HAL-268: Not relevant for tests
     );
     let down_event = Event::Pointer(PointerEvent {
         id: PointerId::MOUSE,
@@ -267,9 +267,9 @@ fn test_button_state_machine() {
         0,
         std::ptr::null_mut(),
         None,  // INV-TEXT-GEOM-PHASE: No text engine in test
-        None,  // RFC-HAL-021 Stage 2.5: Animation capability optional
+        None,  // SPEC-HAL-021 Stage 2.5: Animation capability optional
         false, // has_pointer_capture
-        false, // RFC-HAL-268: Not relevant for tests
+        false, // SPEC-HAL-268: Not relevant for tests
     );
     let up_event = Event::Pointer(PointerEvent {
         id: PointerId::MOUSE,
@@ -303,7 +303,7 @@ fn test_scroll_area_bounds() {
     let content = tree.add_child(root, Box::new(Label::new("Content")), None, 0);
     let mut scroll_area = ScrollArea::new(content);
 
-    // RFC-HAL-087: Add a dummy widget to tree just to get a valid TreeWidgetId
+    // SPEC-HAL-087: Add a dummy widget to tree just to get a valid TreeWidgetId
     let dummy = tree.add_child(root, Box::new(Label::new("dummy")), None, 1);
     let _dummy_tree_id = tree.node(dummy).unwrap().id;
 
@@ -318,7 +318,7 @@ fn test_scroll_area_bounds() {
     }
 
     // Test scroll clamping: Try to scroll beyond min (negative)
-    // RFC-HAL-131A: scroll_to_y clamps to [0, max_scroll_y]
+    // SPEC-HAL-131A: scroll_to_y clamps to [0, max_scroll_y]
     scroll_area.scroll_to_y(-10.0); // Below min - should be clamped to 0
 
     // Verify scroll was clamped to 0

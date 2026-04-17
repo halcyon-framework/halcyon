@@ -1,4 +1,4 @@
-// RFC-HAL-308: Sparkline Demo
+// SPEC-HAL-308: Sparkline Demo
 // Demonstrates miniature inline charts with filled area rendering.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};

@@ -1,5 +1,5 @@
 // =============================================================================
-// RFC-HAL-165: Column types — re-exported from model layer
+// SPEC-HAL-165: Column types — re-exported from model layer
 // =============================================================================
 //
 // Column types now live in crate::model::tabular::column.

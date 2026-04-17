@@ -1,4 +1,4 @@
-// RFC-R-013-v2 Stage 8: Shadow Pipeline Demo — Professional Desktop Shadow Catalog
+// SPEC-R-013-v2 Stage 8: Shadow Pipeline Demo — Professional Desktop Shadow Catalog
 //
 // Reference sheet showing context-appropriate shadow usage for desktop UI.
 // Demonstrates: popup shadows, directional light, recessed inputs,

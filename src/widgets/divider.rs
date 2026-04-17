@@ -1,4 +1,4 @@
-// RFC-HAL-213: Divider Primitive
+// SPEC-HAL-213: Divider Primitive
 // Visual-only separation element. Zero interaction, zero state, zero semantics.
 
 use crate::core::event::{Event, EventPhase};

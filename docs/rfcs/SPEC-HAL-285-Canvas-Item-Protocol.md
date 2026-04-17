@@ -1,4 +1,4 @@
-# RFC-HAL-285: **Canvas Item Protocol — Positioned Elements on Infinite Canvas**
+# SPEC-HAL-285: **Canvas Item Protocol — Positioned Elements on Infinite Canvas**
 
 ### *Generic Trait for Anything That Lives on a Canvas*
 
@@ -6,8 +6,8 @@
 **Status:** Draft (Binding upon adoption)
 **Depends on:**
 
-* RFC-HAL-002 (Constitution & Architectural Invariants)
-* RFC-HAL-284 (Infinite Canvas)
+* SPEC-HAL-002 (Constitution & Architectural Invariants)
+* SPEC-HAL-284 (Infinite Canvas)
 
 ---
 
@@ -15,7 +15,7 @@
 
 Define the trait and storage model for items that live on an InfiniteCanvas. Nodes are one consumer, but so are annotations, frames, images, sticky notes, shapes, and any other positioned element.
 
-This RFC keeps the canvas generic — it doesn't know about nodes or wires. It knows about positioned, paintable, hit-testable items.
+This SPEC keeps the canvas generic — it doesn't know about nodes or wires. It knows about positioned, paintable, hit-testable items.
 
 ---
 
@@ -238,7 +238,7 @@ Bring to Front / Send to Back operations adjust `z_order` of selected items.
 
 # 8. Non-Goals
 
-- Specific item types (nodes, wires, frames — defined in later RFCs)
-- Undo/redo (Graph Model RFC-293 handles this)
+- Specific item types (nodes, wires, frames — defined in later SPECs)
+- Undo/redo (Graph Model SPEC-293 handles this)
 - Serialization (items are runtime objects; persistence is application-level)
 - Collision detection between items (items can overlap freely)

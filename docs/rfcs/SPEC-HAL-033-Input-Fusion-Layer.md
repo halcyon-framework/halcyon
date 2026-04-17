@@ -1,14 +1,14 @@
-# RFC-HAL-033: Input Fusion Layer
+# SPEC-HAL-033: Input Fusion Layer
 
 **Author:** JC
 **Date:** 2025-11-24
 **Status:** Draft
 **Depends on:**
 
-* RFC-HAL-004 – WGPU / Winit Integration
-* RFC-HAL-009 – Event Routing & Hit-Testing
-* RFC-HAL-014 – Advanced Input
-* RFC-HAL-024 – Coordinate Model
+* SPEC-HAL-004 – WGPU / Winit Integration
+* SPEC-HAL-009 – Event Routing & Hit-Testing
+* SPEC-HAL-014 – Advanced Input
+* SPEC-HAL-024 – Coordinate Model
 
 ---
 
@@ -68,7 +68,7 @@ This layer sits between **platform adapters (winit)** and **EventRouter**.
 
     * No pinch/zoom/rotate yet
 * No text input method editor (IME) handling beyond what winit already provides
-* No remapping UI or keybinding editor UI in this RFC (uses this layer later)
+* No remapping UI or keybinding editor UI in this SPEC (uses this layer later)
 
 ---
 
@@ -599,7 +599,7 @@ let mut fused_events = Vec::new();
     * Feed into `input_fusion.process_raw(raw, &mut fused_events);`
     * For each `fused` in `fused_events`:
 
-        * Pass into `EventRouter` (existing system from RFC-HAL-009)
+        * Pass into `EventRouter` (existing system from SPEC-HAL-009)
     * Clear `fused_events` for next loop iteration
 
 ### 9.3 EventRouter
@@ -686,4 +686,4 @@ For Claude Code later:
 
 ---
 
-This RFC gives you a clean, unified input layer and a solid foundation for all the complex key combos and gesture behavior you’ll need later in the trading UI.
+This SPEC gives you a clean, unified input layer and a solid foundation for all the complex key combos and gesture behavior you’ll need later in the trading UI.

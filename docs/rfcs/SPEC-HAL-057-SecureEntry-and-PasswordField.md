@@ -1,4 +1,4 @@
-# RFC-HAL-057: SecureEntry (PasswordField) Mode
+# SPEC-HAL-057: SecureEntry (PasswordField) Mode
 
 Masked Rendering, Editing Isolation, Clipboard Restrictions, Undo/Redo Hygiene
 
@@ -6,24 +6,24 @@ Status: Draft
 Author: JC
 Depends on:
 
-* **RFC-HAL-052** (Editing Model)
-* **RFC-HAL-053** (IME Composition Model)
-* **RFC-HAL-054** (TextField Architecture)
-* **RFC-HAL-055** (Undo/Redo System)
-* **RFC-HAL-056** (Clipboard Integration)
-* **RFC-HAL-048** (Paragraph & Layout Engine)
+* **SPEC-HAL-052** (Editing Model)
+* **SPEC-HAL-053** (IME Composition Model)
+* **SPEC-HAL-054** (TextField Architecture)
+* **SPEC-HAL-055** (Undo/Redo System)
+* **SPEC-HAL-056** (Clipboard Integration)
+* **SPEC-HAL-048** (Paragraph & Layout Engine)
 
 Planned follow-ups:
 
-* RFC-HAL-058 (Text Commands: Word-Jump, Word-Delete, Navigation Granularity)
-* RFC-HAL-059 (Touch Keyboard / Virtual Keyboard Integration)
-* RFC-HAL-060 (Multiline RichTextField)
+* SPEC-HAL-058 (Text Commands: Word-Jump, Word-Delete, Navigation Granularity)
+* SPEC-HAL-059 (Touch Keyboard / Virtual Keyboard Integration)
+* SPEC-HAL-060 (Multiline RichTextField)
 
 ---
 
 ## 1. Summary
 
-This RFC defines **SecureEntry Mode**, Halcyon’s standardized password field behavior:
+This SPEC defines **SecureEntry Mode**, Halcyon’s standardized password field behavior:
 
 * Masking of visible glyphs (● / • / ❖ configurable)
 * Exact-text preservation internally (editing operates on real text)
@@ -34,7 +34,7 @@ This RFC defines **SecureEntry Mode**, Halcyon’s standardized password field b
 * Hit-testing based on masked glyph widths but logical positions remain correct
 * No text leakage through layout engine or renderer logs
 
-This produces a safe, correct password field compatible with all previous text RFCs.
+This produces a safe, correct password field compatible with all previous text SPECs.
 
 ---
 
@@ -46,7 +46,7 @@ Password fields require special handling:
 * Must NOT allow copying visible text.
 * Must preserve underlying text for editing and IME commit.
 * Must avoid history storing intermediate revealable states.
-* Must not alter editing model (RFC-052) semantics.
+* Must not alter editing model (SPEC-052) semantics.
 
 Halcyon must implement secure entry robustly without compromising the rest of the text stack.
 
@@ -113,7 +113,7 @@ ParagraphEngine receives:
 Workflow:
 
 ```
-real_text → cluster map (RFC-052)
+real_text → cluster map (SPEC-052)
 masked_text (same number of clusters) → shaping & glyph generation
 ```
 
@@ -170,7 +170,7 @@ Cancel: revert without display.
 
 ## 6. Editing Behavior in Secure Mode
 
-The editing model (RFC-052) does not change.
+The editing model (SPEC-052) does not change.
 Only the visual representation changes.
 
 ### 6.1 Cursor movement
@@ -194,7 +194,7 @@ Masked representation recomputed after each edit.
 
 ## 7. Clipboard Behavior
 
-SecureEntry modifies clipboard rules (RFC-056):
+SecureEntry modifies clipboard rules (SPEC-056):
 
 ### 7.1 Copy
 
@@ -300,7 +300,7 @@ If enabled:
 
 ### 10.5 Side-channel considerations
 
-While not fully eliminating side-channel leaks (timing, UI animation measurements), this RFC provides strong protection against:
+While not fully eliminating side-channel leaks (timing, UI animation measurements), this SPEC provides strong protection against:
 
 * Shoulder-surfing
 * Clipboard leakage

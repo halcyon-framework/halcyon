@@ -1,4 +1,4 @@
-# RFC-HAL-078 — Layout Transitions v1
+# SPEC-HAL-078 — Layout Transitions v1
 
 **Status:** Implemented / Binding
 **Layer:** Core / Layout / Transition
@@ -21,7 +21,7 @@ These issues are not caused by incorrect layout, but by the absence of a **tempo
 
 The purpose of Layout Transitions is to introduce **purely visual interpolation of geometry** across frames, **without modifying layout semantics, routing, focus, capture, or input authority**.
 
-This RFC defines the **engine-level contract** for layout transitions. It explicitly does **not** define widget APIs, animation policies, durations, or stylistic effects.
+This SPEC defines the **engine-level contract** for layout transitions. It explicitly does **not** define widget APIs, animation policies, durations, or stylistic effects.
 
 ---
 
@@ -282,7 +282,7 @@ Nodes that appear or disappear use **entry/exit rules**.
 v1 does **not** define entry transitions by default.
 
 * Newly appearing nodes render directly at `to_rect`
-* Future RFCs may define optional entry behavior
+* Future SPECs may define optional entry behavior
 
 ---
 
@@ -300,7 +300,7 @@ v1 does **not** define entry transitions by default.
 * Transitions operate in **logical (pre-scroll) space**
 * Scroll offset is applied **after** interpolation
 * Transition system must not modify scroll state
-* Scroll virtualization may exclude off-screen nodes from transitions (future RFC)
+* Scroll virtualization may exclude off-screen nodes from transitions (future SPEC)
 
 ---
 
@@ -317,7 +317,7 @@ v1 does **not** define entry transitions by default.
 
 ## 12. Explicit Non-Goals (v1)
 
-This RFC does **not** define:
+This SPEC does **not** define:
 
 * durations
 * easing curves
@@ -373,13 +373,13 @@ They are:
 * paint-only
 * zero-cost when idle
 
-This RFC defines the **law** that all future layout transition behavior must obey.
+This SPEC defines the **law** that all future layout transition behavior must obey.
 
 ---
 
 ## 16. Implementation Status
 
-* Execution substrate: implemented (RFC-HAL-145)
-* Authorization gate: implemented (RFC-HAL-078A)
-* Conflict law: implemented (RFC-HAL-078B)
+* Execution substrate: implemented (SPEC-HAL-145)
+* Authorization gate: implemented (SPEC-HAL-078A)
+* Conflict law: implemented (SPEC-HAL-078B)
 

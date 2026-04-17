@@ -1,4 +1,4 @@
-// Toast Demo: demonstrates RFC-HAL-269 Toast Notification System.
+// Toast Demo: demonstrates SPEC-HAL-269 Toast Notification System.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;

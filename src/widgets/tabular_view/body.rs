@@ -1,5 +1,5 @@
 // =============================================================================
-// RFC-HAL-167: TabularSubstrate Body Domain
+// SPEC-HAL-167: TabularSubstrate Body Domain
 // =============================================================================
 //
 // INVARIANT-1: Body Domain is a sibling of Header Domain under TabularSubstrate.
@@ -12,7 +12,7 @@
 //              column geometry, scroll state, or selection state.
 //
 // =============================================================================
-// RFC-HAL-172: Tree Indentation Model (structural constraint)
+// SPEC-HAL-172: Tree Indentation Model (structural constraint)
 // =============================================================================
 //
 // INVARIANT-7: Tree indentation is NOT a column.
@@ -37,20 +37,20 @@ use crate::core::math::RectF;
 
 /// Result of body hit-testing with tree awareness.
 ///
-/// RFC-HAL-172: Distinguishes between regular cell hits and tree control zone hits.
+/// SPEC-HAL-172: Distinguishes between regular cell hits and tree control zone hits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BodyHitResult {
     /// Hit a regular cell.
     Cell(CellId),
     /// Hit the tree expand/collapse control zone.
     ///
-    /// RFC-HAL-172: row_index is RowModel index (not RowId).
+    /// SPEC-HAL-172: row_index is RowModel index (not RowId).
     TreeControl { row_index: usize },
 }
 
 /// Body domain state.
 ///
-/// RFC-HAL-167: The Body Domain is the scrollable structural region
+/// SPEC-HAL-167: The Body Domain is the scrollable structural region
 /// containing row projections.
 #[derive(Debug)]
 pub struct BodyDomain {
@@ -60,7 +60,7 @@ pub struct BodyDomain {
     realized_rows: Vec<RowProjection>,
     /// Currently realized cells.
     realized_cells: Vec<CellProjection>,
-    /// RFC-HAL-173: Content projections — 1:1 with realized_cells, same ordering.
+    /// SPEC-HAL-173: Content projections — 1:1 with realized_cells, same ordering.
     content_projections: Vec<CellContentProjection>,
     /// Viewport rect (relative to TabularSubstrate origin).
     viewport: RectF,
@@ -139,7 +139,7 @@ impl BodyDomain {
 
     /// Set horizontal scroll offset.
     ///
-    /// RFC-HAL-168 INVARIANT-7/8: Scroll offset applies after geometry resolution
+    /// SPEC-HAL-168 INVARIANT-7/8: Scroll offset applies after geometry resolution
     /// and must not modify column widths or offsets.
     pub fn set_scroll_x(&mut self, offset: f32) {
         self.scroll_x = offset;
@@ -162,7 +162,7 @@ impl BodyDomain {
 
     /// Get content projections.
     ///
-    /// RFC-HAL-173: 1:1 with realized_cells, same ordering.
+    /// SPEC-HAL-173: 1:1 with realized_cells, same ordering.
     /// Exists IFF row is realized AND column is visible.
     pub fn content_projections(&self) -> &[CellContentProjection] {
         &self.content_projections
@@ -255,7 +255,7 @@ impl BodyDomain {
 
     /// Get cell projection by cell ID.
     ///
-    /// RFC-HAL-167 INVARIANT-5: Returns None for unrealized cells.
+    /// SPEC-HAL-167 INVARIANT-5: Returns None for unrealized cells.
     pub fn get_cell(&self, row_id: RowId, column_id: ColumnId) -> Option<&CellProjection> {
         self.realized_cells
             .iter()
@@ -349,7 +349,7 @@ impl BodyDomain {
             return None;
         }
 
-        // RFC-HAL-024: Transform viewport coords → content coords.
+        // SPEC-HAL-024: Transform viewport coords → content coords.
         // MUST match hit_test() transformation exactly.
         let local_x = x + self.scroll_x;
         let local_y = y - self.viewport.y + self.scroll_y;
@@ -410,7 +410,7 @@ impl BodyDomain {
         first_column_id: ColumnId,
         indent_step: f32,
     ) {
-        // RFC-HAL-173 INV-173-6: Content projections mutated lockstep with realized_cells.
+        // SPEC-HAL-173 INV-173-6: Content projections mutated lockstep with realized_cells.
         for (cell, proj) in self
             .realized_cells
             .iter_mut()
@@ -430,14 +430,14 @@ impl BodyDomain {
 
     /// Request to begin editing a cell.
     ///
-    /// RFC-HAL-174 INVARIANT-4: Does not mutate data, selection, geometry, or focus.
+    /// SPEC-HAL-174 INVARIANT-4: Does not mutate data, selection, geometry, or focus.
     pub fn request_begin_edit(&self, row_id: RowId, column_id: ColumnId) -> TabularIntent {
         EditIntent::RequestBeginEdit { row_id, column_id }.into()
     }
 
     /// Request to commit an edit.
     ///
-    /// RFC-HAL-174: TabularSubstrate does not interpret payloads.
+    /// SPEC-HAL-174: TabularSubstrate does not interpret payloads.
     pub fn request_commit_edit(
         &self,
         row_id: RowId,
@@ -459,14 +459,14 @@ impl BodyDomain {
 
     /// Request to focus a cell.
     ///
-    /// RFC-HAL-175 INVARIANT-2: Projects focus into exactly one cell.
+    /// SPEC-HAL-175 INVARIANT-2: Projects focus into exactly one cell.
     pub fn request_focus(&self, row_id: RowId, column_id: ColumnId) -> TabularIntent {
         FocusIntent::RequestFocus { row_id, column_id }.into()
     }
 
     /// Request navigation in a direction.
     ///
-    /// RFC-HAL-175: Emits intent with target coordinates, not widgets.
+    /// SPEC-HAL-175: Emits intent with target coordinates, not widgets.
     pub fn request_navigate(
         &self,
         from: Option<(RowId, ColumnId)>,

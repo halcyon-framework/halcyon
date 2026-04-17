@@ -1,4 +1,4 @@
-// RFC-HAL-052 Stage 15: Soft-Wrap Cursor Grid Tests
+// SPEC-HAL-052 Stage 15: Soft-Wrap Cursor Grid Tests
 
 use halcyon::core::editing::{
     ClusterBoundary, CursorAffinity, Selection, SoftWrapGrid, TextCursor, move_down,

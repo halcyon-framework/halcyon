@@ -1,4 +1,4 @@
-# RFC-HAL-297: **Plot Tool System**
+# SPEC-HAL-297: **Plot Tool System**
 
 ### *Extensible Gesture Interpretation and Toolbar Overlay for Plot Widgets*
 
@@ -6,14 +6,14 @@
 **Status:** Draft
 **Depends on:**
 
-* RFC-HAL-002 (Constitution & Architectural Invariants)
-* RFC-HAL-296 (Plot — Coordinate-Authority Rendering System)
+* SPEC-HAL-002 (Constitution & Architectural Invariants)
+* SPEC-HAL-296 (Plot — Coordinate-Authority Rendering System)
 
 ---
 
 # 1. Purpose
 
-This RFC defines the tool system for Halcyon's Plot widget — the
+This SPEC defines the tool system for Halcyon's Plot widget — the
 mechanism by which pointer gestures are interpreted within a chart.
 
 The active tool determines what a click, drag, or Shift+drag means.
@@ -35,8 +35,8 @@ Hardcoding modifier keys to specific functions is brittle and
 unextensible. Professional charting tools use a tool palette where
 the active tool defines what gestures mean.
 
-RFC-HAL-296 §7 defines an `InteractionMode` enum (Navigate,
-SelectSingle, SelectBox, Annotate) as a placeholder. This RFC
+SPEC-HAL-296 §7 defines an `InteractionMode` enum (Navigate,
+SelectSingle, SelectBox, Annotate) as a placeholder. This SPEC
 replaces that placeholder with a formal, trait-based, consumer-
 extensible tool system.
 
@@ -328,7 +328,7 @@ Tools produce annotation data. Plot does not store, render, or
 manage annotations. The consumer receives AnnotationData, stores it
 in its own model, and renders it — either as an overlay Series
 (e.g., a LineSeries for horizontal levels) or as world-anchored
-widgets (RFC-HAL-296 §8).
+widgets (SPEC-HAL-296 §8).
 
 ```rust
 /// Geometry describing an annotation produced by a tool.
@@ -448,7 +448,7 @@ the chart. This means:
 # 8. Tool Output API
 
 The consumer receives tool outputs through the same polling pattern
-as selection events (RFC-HAL-296 §7.3):
+as selection events (SPEC-HAL-296 §7.3):
 
 ```rust
 impl Plot {
@@ -540,7 +540,7 @@ let tool_overlay = if let Some(ref tool) = self.active_tool {
 
 # 10. Action System Integration
 
-Plot tools are activated via the Action System (RFC-HAL-020). Each
+Plot tools are activated via the Action System (SPEC-HAL-020). Each
 tool registers a Widget-scoped Action in the ActionRegistry. Shortcuts
 are bound through the BindingRegistry, not owned by the tool or toolbar.
 
@@ -734,7 +734,7 @@ Palette grouped under "Chart".
 
 ---
 
-# 14. Consistency Matrix (RFC-HAL-002A Required)
+# 14. Consistency Matrix (SPEC-HAL-002A Required)
 
 | Pillar | Status |
 |--------|--------|
@@ -749,20 +749,20 @@ No permanent invariants weakened.
 
 ---
 
-# 15. Relationship to RFC-HAL-296
+# 15. Relationship to SPEC-HAL-296
 
-This RFC extends RFC-HAL-296 in the following ways:
+This SPEC extends SPEC-HAL-296 in the following ways:
 
 - **§7 InteractionMode** — superseded. The `InteractionMode` enum
-  in §7 was a placeholder. RFC-297's tool system is the formal,
+  in §7 was a placeholder. SPEC-297's tool system is the formal,
   extensible replacement.
 
 - **§7.1–7.3 Selection** — unchanged. Selection is the Pointer
   tool's behavior. When a non-Pointer tool is active, selection
   gestures are suppressed (the tool handles them instead).
 
-- **§8 Annotations** — complemented. RFC-296 §8 defines how
-  annotations are rendered (world-anchored widgets). RFC-297 defines
+- **§8 Annotations** — complemented. SPEC-296 §8 defines how
+  annotations are rendered (world-anchored widgets). SPEC-297 defines
   how annotations are created (tool gestures produce AnnotationData).
 
 - **§22 Threaded Rendering** — compatible. Tool overlay vertices
@@ -775,7 +775,7 @@ This RFC extends RFC-HAL-296 in the following ways:
 
 - Undo/redo for tool actions (consumer responsibility)
 - Annotation persistence to disk (consumer responsibility)
-- Annotation editing after creation (separate RFC if needed)
+- Annotation editing after creation (separate SPEC if needed)
 - Multi-point tools beyond two points (e.g., Gann fan — future extension)
 - Touch gestures (desktop-first; touch tool activation is future work)
 - Tool presets/profiles (consumer responsibility)

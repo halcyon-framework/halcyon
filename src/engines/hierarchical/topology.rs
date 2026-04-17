@@ -1,5 +1,5 @@
 // =============================================================================
-// RFC-HAL-259: HierarchicalRowTopology — Hierarchical Topology Engine
+// SPEC-HAL-259: HierarchicalRowTopology — Hierarchical Topology Engine
 // =============================================================================
 //
 // Implements TopologyEngine with tree-structured row ordering.
@@ -29,7 +29,7 @@ use crate::engines::row_topology::TopologyEngine;
 
 /// Per-row tree node metadata for hierarchical topology.
 ///
-/// RFC-HAL-259 §5.2: Owned by the topology engine (not external projection).
+/// SPEC-HAL-259 §5.2: Owned by the topology engine (not external projection).
 /// Defines the parent/child structure and intrinsic node properties.
 #[derive(Debug, Clone)]
 pub struct NodeMeta {
@@ -48,7 +48,7 @@ pub struct NodeMeta {
 
 /// Hierarchical row topology engine.
 ///
-/// RFC-HAL-259 §5.2: Implements TopologyEngine with hierarchical row ordering.
+/// SPEC-HAL-259 §5.2: Implements TopologyEngine with hierarchical row ordering.
 /// Owns expansion state, parent/child relationships, depth, and stable
 /// deterministic projection ordering.
 ///
@@ -553,11 +553,11 @@ impl TopologyEngine for HierarchicalRowTopology {
 
     /// Ensure sorted order is current.
     ///
-    /// RFC-HAL-259: Hierarchical topology owns tree state internally.
+    /// SPEC-HAL-259: Hierarchical topology owns tree state internally.
     /// The `tree_visible_indices` parameter is IGNORED — this engine computes
     /// visible indices from its own expansion state.
     ///
-    /// Engine owns ALL gating (RFC-HAL-258):
+    /// Engine owns ALL gating (SPEC-HAL-258):
     /// topology_dirty, tree_dirty, epoch mismatch, length mismatch, sort_dirty.
     fn ensure_sorted_order(
         &mut self,
@@ -593,7 +593,7 @@ impl TopologyEngine for HierarchicalRowTopology {
 
             debug_assert!(
                 indices.iter().all(|&idx| idx < row_count),
-                "RFC-HAL-259: ensure_sorted_order produced invalid index (row_count={})",
+                "SPEC-HAL-259: ensure_sorted_order produced invalid index (row_count={})",
                 row_count
             );
 

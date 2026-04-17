@@ -1,16 +1,16 @@
-# RFC-HAL-137: Overlay Stack Hardening and Modal Contract
+# SPEC-HAL-137: Overlay Stack Hardening and Modal Contract
 
 **Status:** Design / Binding
 **Layer:** Engine coordination (event routing, focus, capture, overlay stacking)
 **Scope:** Overlays: modal dialogs, popovers, menus, tooltips, transient panels
-**Depends on:** RFC-HAL-018, RFC-HAL-122, RFC-HAL-123, RFC-HAL-127, RFC-HAL-128
+**Depends on:** SPEC-HAL-018, SPEC-HAL-122, SPEC-HAL-123, SPEC-HAL-127, SPEC-HAL-128
 **Constrains:** Engine event pipeline, focus manager, overlay stack owner, widget event routing
 
 ---
 
 ## SECTION A — Problem Statement
 
-Halcyon has overlays (menus, tooltips/popovers, dialogs) and already has contracts for overlay stack and capture (RFC-HAL-127/128), but the overall overlay model must be **rock-solid and deterministic**:
+Halcyon has overlays (menus, tooltips/popovers, dialogs) and already has contracts for overlay stack and capture (SPEC-HAL-127/128), but the overall overlay model must be **rock-solid and deterministic**:
 
 * multi-overlay stacking must be explicit and stable
 * modal input capture must be structural, not heuristic
@@ -19,7 +19,7 @@ Halcyon has overlays (menus, tooltips/popovers, dialogs) and already has contrac
 * pointer capture interaction with overlays must be defined
 * overlays must not trigger surprise work (layout/realization) outside the frame pipeline
 
-This RFC hardens the overlay system into a single engine-owned contract usable by higher-level systems (confirmation/validation pipeline, editors, wizards, etc.) without inventing bespoke ad-hoc behavior per widget.
+This SPEC hardens the overlay system into a single engine-owned contract usable by higher-level systems (confirmation/validation pipeline, editors, wizards, etc.) without inventing bespoke ad-hoc behavior per widget.
 
 ---
 
@@ -136,7 +136,7 @@ Closing an overlay must be idempotent; repeated close requests are ignored.
 
 For each input event:
 
-1. active pointer capture target (RFC-HAL-128), if applicable
+1. active pointer capture target (SPEC-HAL-128), if applicable
 2. topmost modal overlay subtree, if present
 3. topmost non-modal overlay that blocks pointer to underlay (hit-test gated)
 4. base content tree
@@ -148,7 +148,7 @@ If a modal overlay exists, **no base content widget** may receive input events (
 If pointer capture exists to a widget outside the active modal boundary, the capture must be cancelled immediately when the modal opens.
 
 **INV-OVL-INPUT-3**
-Non-modal overlays may consume pointer events only when hit-tested within their bounds (unless they explicitly capture pointer via RFC-HAL-128 rules).
+Non-modal overlays may consume pointer events only when hit-tested within their bounds (unless they explicitly capture pointer via SPEC-HAL-128 rules).
 
 ### F.2 Escape handling
 
@@ -246,7 +246,7 @@ No overlay may mutate base widgets directly as a side effect of being opened/clo
 
 ## SECTION K — Acceptance Criteria
 
-RFC-HAL-137 is satisfied when:
+SPEC-HAL-137 is satisfied when:
 
 * [ ] Escape always dismisses exactly one overlay (topmost eligible)
 * [ ] Outside click dismiss does not click-through

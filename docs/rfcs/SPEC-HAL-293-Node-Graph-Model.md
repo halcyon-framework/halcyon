@@ -1,4 +1,4 @@
-# RFC-HAL-293: **Node Graph Model — Data Structure and Serialization**
+# SPEC-HAL-293: **Node Graph Model — Data Structure and Serialization**
 
 ### *Pure Data Model for Node Graphs with Undo/Redo and Validation*
 
@@ -6,14 +6,14 @@
 **Status:** Draft (Binding upon adoption)
 **Depends on:**
 
-* RFC-HAL-002 (Constitution & Architectural Invariants)
-* RFC-HAL-287 (Port Model)
+* SPEC-HAL-002 (Constitution & Architectural Invariants)
+* SPEC-HAL-287 (Port Model)
 
 ---
 
 # 1. Purpose
 
-Define the pure data model for a node graph: nodes, connections, frames, and metadata. This model is independent of rendering — it can exist without a canvas, be serialized/deserialized, validated, and manipulated programmatically. The visual layer (RFC-294) projects this model onto the canvas.
+Define the pure data model for a node graph: nodes, connections, frames, and metadata. This model is independent of rendering — it can exist without a canvas, be serialized/deserialized, validated, and manipulated programmatically. The visual layer (SPEC-294) projects this model onto the canvas.
 
 ---
 
@@ -237,7 +237,7 @@ Validation is NOT automatic. The application calls `graph.validate()` when neede
 **INV-293-SG1: Extract Subgraph**
 Select a set of nodes → extract as a reusable subgraph. Internal connections are preserved. External connections become exposed ports on the subgraph's boundary.
 
-This is deferred to a future RFC. The data model supports it (a subgraph is a `NodeGraph` with additional "boundary port" metadata), but the interaction and rendering are complex.
+This is deferred to a future SPEC. The data model supports it (a subgraph is a `NodeGraph` with additional "boundary port" metadata), but the interaction and rendering are complex.
 
 ---
 

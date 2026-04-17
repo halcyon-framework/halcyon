@@ -1,4 +1,4 @@
-// RFC-HAL-296: Plot — Coordinate-Authority Rendering System
+// SPEC-HAL-296: Plot — Coordinate-Authority Rendering System
 //
 // Plot is a coordinate-authority rendering surface. It owns a 2D coordinate
 // system (X × Y), renders data series through its own GPU pipeline via an
@@ -141,7 +141,7 @@ pub fn register_plot_actions(registry: &mut crate::runtime::actions::ActionRegis
     });
 }
 
-/// RFC-HAL-296: Optional bounds that constrain panning and zooming.
+/// SPEC-HAL-296: Optional bounds that constrain panning and zooming.
 ///
 /// Prevents scrolling into empty space beyond the data range.
 /// Each bound is optional — None means unconstrained on that edge.
@@ -192,7 +192,7 @@ impl Default for LabelConfig {
     }
 }
 
-/// RFC-HAL-296 §7.1.1: World-coordinate range from a drag-select gesture.
+/// SPEC-HAL-296 §7.1.1: World-coordinate range from a drag-select gesture.
 #[derive(Debug, Clone)]
 pub struct RangeSelection {
     pub x_min: f64,
@@ -201,7 +201,7 @@ pub struct RangeSelection {
     pub y_max: f64,
 }
 
-/// RFC-HAL-296 §7.1.2: Hit on a specific data point within a Series.
+/// SPEC-HAL-296 §7.1.2: Hit on a specific data point within a Series.
 pub struct ObjectHit {
     /// Index of the series in the Plot's series list.
     pub series_index: usize,
@@ -212,7 +212,7 @@ pub struct ObjectHit {
     pub world_y: f64,
 }
 
-/// RFC-HAL-296 §7.3: Selection/interaction event emitted by Plot.
+/// SPEC-HAL-296 §7.3: Selection/interaction event emitted by Plot.
 pub enum PlotSelectionEvent {
     /// Object clicked/selected.
     ObjectSelected(ObjectHit),
@@ -322,7 +322,7 @@ struct SeriesDragState {
     _initial_hit_y: f32,
 }
 
-/// RFC-HAL-296: Coordinate-authority rendering surface.
+/// SPEC-HAL-296: Coordinate-authority rendering surface.
 ///
 /// A Plot owns a 2D coordinate system, renders data series to an offscreen
 /// texture, and displays the result as an image quad in Halcyon's scene graph.
@@ -427,7 +427,7 @@ pub struct Plot {
     /// Data update channel. Consumer sends DataUpdate messages.
     data_rx: Option<crossbeam_channel::Receiver<DataUpdate>>,
 
-    /// RFC-HAL-299: Persistent price level markers.
+    /// SPEC-HAL-299: Persistent price level markers.
     price_levels: Vec<PriceLevel>,
     /// Pending price level events.
     pending_level_events: Vec<PriceLevelEvent>,
@@ -437,11 +437,11 @@ pub struct Plot {
     level_drag: Option<LevelDragState>,
     /// Snap function for price level drag (quantize to tick size).
     level_snap_fn: Option<Box<dyn Fn(f64) -> f64 + Send + Sync>>,
-    /// RFC-HAL-299 §9: Freestanding tags at world coordinates.
+    /// SPEC-HAL-299 §9: Freestanding tags at world coordinates.
     tags: Vec<PlotTag>,
-    /// RFC-HAL-299 §17: Highlighted zones at world coordinates.
+    /// SPEC-HAL-299 §17: Highlighted zones at world coordinates.
     regions: Vec<PlotRegion>,
-    /// RFC-HAL-297: Registered tools (index 0 = Pointer, always present).
+    /// SPEC-HAL-297: Registered tools (index 0 = Pointer, always present).
     tools: Vec<Box<dyn PlotTool>>,
     /// Index into tools Vec for the currently active tool.
     active_tool_index: usize,
@@ -691,17 +691,17 @@ impl Plot {
         }
     }
 
-    /// RFC-HAL-296 §7.3: Take pending selection events (drains queue).
+    /// SPEC-HAL-296 §7.3: Take pending selection events (drains queue).
     pub fn take_selection_events(&mut self) -> Vec<PlotSelectionEvent> {
         std::mem::take(&mut self.pending_events)
     }
 
-    /// RFC-HAL-296 §7.3: Current object selection set.
+    /// SPEC-HAL-296 §7.3: Current object selection set.
     pub fn selection(&self) -> &[ObjectHit] {
         &self.object_selection
     }
 
-    /// RFC-HAL-296 §7.3: Clear all selections.
+    /// SPEC-HAL-296 §7.3: Clear all selections.
     pub fn clear_selection(&mut self) {
         if !self.object_selection.is_empty() {
             self.object_selection.clear();
@@ -818,7 +818,7 @@ impl Plot {
         self
     }
 
-    /// RFC-HAL-299: Add a price level. Replaces if same ID exists.
+    /// SPEC-HAL-299: Add a price level. Replaces if same ID exists.
     pub fn add_price_level(&mut self, mut level: PriceLevel) {
         level.display_y = level.y;
         if let Some(existing) = self.price_levels.iter_mut().find(|l| l.id == level.id) {
@@ -1404,7 +1404,7 @@ impl Plot {
         if px >= 0.0 && px <= w { Some(px) } else { None }
     }
 
-    /// RFC-HAL-299: Build overlay vertices for price level lines and tag backgrounds.
+    /// SPEC-HAL-299: Build overlay vertices for price level lines and tag backgrounds.
     fn build_level_vertices(
         &self,
         viewport_w: f32,
@@ -2498,7 +2498,7 @@ impl Widget for Plot {
 
                         match pe.button {
                             Some(PointerButton::Primary) => {
-                                // RFC-HAL-299: Check if clicking a draggable price level
+                                // SPEC-HAL-299: Check if clicking a draggable price level
                                 if let Some(level_id) = self.hit_test_price_levels(ly) {
                                     let is_draggable = self
                                         .price_levels
@@ -2528,7 +2528,7 @@ impl Widget for Plot {
                                     }
                                 }
 
-                                // RFC-HAL-297: Route through active tool
+                                // SPEC-HAL-297: Route through active tool
                                 if self.active_tool_index > 0 {
                                     let w = self.layout_rect.width;
                                     let h = self.layout_rect.height;
@@ -2596,7 +2596,7 @@ impl Widget for Plot {
                             self.crosshair_pos = None;
                         }
 
-                        // RFC-HAL-297: Tool gesture in progress
+                        // SPEC-HAL-297: Tool gesture in progress
                         if self.tool_gesture_active {
                             let w = self.layout_rect.width;
                             let h = self.layout_rect.height;
@@ -2617,7 +2617,7 @@ impl Widget for Plot {
                             return true;
                         }
 
-                        // RFC-HAL-299: Level drag in progress
+                        // SPEC-HAL-299: Level drag in progress
                         if let Some(ref mut drag) = self.level_drag {
                             let w = self.layout_rect.width;
                             let h = self.layout_rect.height;
@@ -2792,7 +2792,7 @@ impl Widget for Plot {
 
                     PointerEventKind::Up => match pe.button {
                         Some(PointerButton::Primary) => {
-                            // RFC-HAL-297: Complete tool gesture
+                            // SPEC-HAL-297: Complete tool gesture
                             if self.tool_gesture_active {
                                 let w = self.layout_rect.width;
                                 let h = self.layout_rect.height;
@@ -2817,7 +2817,7 @@ impl Widget for Plot {
                                 return true;
                             }
 
-                            // RFC-HAL-299: Complete level drag
+                            // SPEC-HAL-299: Complete level drag
                             if let Some(drag) = self.level_drag.take() {
                                 let new_y = drag.current_y;
                                 if (new_y - drag.original_y).abs() > f64::EPSILON {
@@ -3127,7 +3127,7 @@ impl Widget for Plot {
             Event::Key(ke) if ke.is_down && !ke.is_repeat => {
                 use crate::core::event::KeyCode;
                 // Escape is handled by on_capture_escape (Capture mode hook).
-                // Other keys dispatched here. TODO(RFC-297): migrate to ActionId.
+                // Other keys dispatched here. TODO(SPEC-297): migrate to ActionId.
                 match ke.key_code {
                     KeyCode::Home => {
                         self.handle_reset_view();
@@ -3300,7 +3300,7 @@ impl Widget for Plot {
     }
 
     fn on_capture_escape(&mut self, _cx: &mut EventContext) -> bool {
-        // RFC-HAL-297: Cancel tool gesture, then deactivate tool
+        // SPEC-HAL-297: Cancel tool gesture, then deactivate tool
         if self.tool_gesture_active {
             let transform = Transform::from_view_state(
                 &self.view_state,

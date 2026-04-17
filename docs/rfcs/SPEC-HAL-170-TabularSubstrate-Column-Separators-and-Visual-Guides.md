@@ -1,18 +1,18 @@
-# RFC-HAL-170: TabularSubstrate — Column Separators and Visual Guides
+# SPEC-HAL-170: TabularSubstrate — Column Separators and Visual Guides
 
 **Status:** Implemented / Closed
 **Layer:** Structural Visualization (Non-Authoritative)  
 **Audience:** Engine, Rendering, Interaction  
 **Depends on:**  
-RFC-HAL-024, RFC-HAL-141, RFC-HAL-142, RFC-HAL-158  
-**Parent:** RFC-HAL-164  
-**Consumes:** RFC-HAL-165, RFC-HAL-166, RFC-HAL-168, RFC-HAL-169
+SPEC-HAL-024, SPEC-HAL-141, SPEC-HAL-142, SPEC-HAL-158  
+**Parent:** SPEC-HAL-164  
+**Consumes:** SPEC-HAL-165, SPEC-HAL-166, SPEC-HAL-168, SPEC-HAL-169
 
 ---
 
 ## 1. Purpose
 
-This RFC defines **column separators and visual guides** for TabularSubstrate.
+This SPEC defines **column separators and visual guides** for TabularSubstrate.
 
 It exists to ensure separators are:
 
@@ -133,7 +133,7 @@ Explicitly illegal:
 
 ## 9. Scope Boundaries
 
-This RFC does **not** define:
+This SPEC does **not** define:
 
 - resize hit-zone geometry
 - snapping rules
@@ -144,19 +144,19 @@ Those are layered later.
 
 ---
 
-## 10. Relationship to Deprecated RFCs
+## 10. Relationship to Deprecated SPECs
 
-This RFC replaces visual separator intent from:
+This SPEC replaces visual separator intent from:
 
-- RFC-HAL-118J
+- SPEC-HAL-118J
 
 No semantics are inherited.
 
 ---
 
-## 11. Next RFC
+## 11. Next SPEC
 
-RFC-HAL-171 will define:
+SPEC-HAL-171 will define:
 
 **Sort and Header Affordances**
 
@@ -164,7 +164,7 @@ RFC-HAL-171 will define:
 
 ## 12. Closure
 
-**This RFC is fully implemented and closed.**
+**This SPEC is fully implemented and closed.**
 
 Implementation: `src/widgets/tabular_view/separators.rs`
 
@@ -177,4 +177,4 @@ Enforcement:
 - **Count invariant:** `debug_assert` verifies exactly `visible_columns - 1` separators emitted.
 - **No persistent state:** No fields added to TabularSubstrate. Style constants are module-local.
 
-Future changes to separator semantics, separator interaction, or separator-driven layout require a new RFC.
+Future changes to separator semantics, separator interaction, or separator-driven layout require a new SPEC.

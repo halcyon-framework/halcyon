@@ -1,4 +1,4 @@
-// RFC-HAL-131C: Input Projection Contract
+// SPEC-HAL-131C: Input Projection Contract
 //
 // Defines the projection snapshot for input handling (hit-testing, pointer events,
 // focus targeting). Input operates on this snapshot, NOT on realized widgets.
@@ -14,10 +14,10 @@
 use crate::core::math::RectF;
 use crate::utils::id::TreeWidgetId;
 
-/// RFC-HAL-131C: Stable logical item identity.
+/// SPEC-HAL-131C: Stable logical item identity.
 ///
 /// INV-INPUT-IDENTITY-1: This ID is stable across realization and unrealization cycles.
-/// It corresponds to RowId from RFC-HAL-131B but is generalized for input purposes.
+/// It corresponds to RowId from SPEC-HAL-131B but is generalized for input purposes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct LogicalItemId(pub u64);
 
@@ -27,7 +27,7 @@ impl LogicalItemId {
     }
 }
 
-/// RFC-HAL-131C: A single entry in the input projection.
+/// SPEC-HAL-131C: A single entry in the input projection.
 ///
 /// Represents a logical item that can receive input, regardless of whether
 /// it's currently realized as a widget.
@@ -43,7 +43,7 @@ pub struct InputProjectionEntry {
     pub logical_index: usize,
 }
 
-/// RFC-HAL-131C: Input projection snapshot for a virtualizing container.
+/// SPEC-HAL-131C: Input projection snapshot for a virtualizing container.
 ///
 /// INV-PROJECTION-SNAPSHOT-1: Computed during layout_tree(), read-only after.
 /// INV-INPUT-PROJECTION-1: Input queries this, not the realized tree.
@@ -161,7 +161,7 @@ impl InputProjection {
     }
 }
 
-/// RFC-HAL-131C: Extended hit-test result with logical identity.
+/// SPEC-HAL-131C: Extended hit-test result with logical identity.
 ///
 /// INV-INPUT-IDENTITY-1: For virtualized content, logical_item_id is always set.
 /// For non-virtualized content, it may be None.
@@ -181,7 +181,7 @@ pub struct ProjectedHitResult {
     pub item_bounds: RectF,
 }
 
-/// RFC-HAL-131C: Trait for widgets that provide input projection data.
+/// SPEC-HAL-131C: Trait for widgets that provide input projection data.
 ///
 /// Widgets that virtualize content (like List) should implement this trait
 /// to allow the engine to build the input projection during layout.
@@ -206,7 +206,7 @@ pub trait InputProjectionProvider {
 
     /// Get the range of currently realized items.
     ///
-    /// # Authority Contract (RFC-HAL-134 Phase 4 Tripwire)
+    /// # Authority Contract (SPEC-HAL-134 Phase 4 Tripwire)
     ///
     /// **`realized_range` is AUTHORITATIVE.** It is derived from `visible_range`
     /// via prefetch expansion and represents the single source of truth for
@@ -216,8 +216,8 @@ pub trait InputProjectionProvider {
     ///
     /// **ANY NEW RUNTIME CONSUMER** of this method MUST:
     /// 1. Add a `debug_assert!` validating the range (well-formed, within bounds)
-    /// 2. Document the consumption in RFC-HAL-131B or RFC-HAL-131C
-    /// 3. Update the consumer audit list in the RFC
+    /// 2. Document the consumption in SPEC-HAL-131B or SPEC-HAL-131C
+    /// 3. Update the consumer audit list in the SPEC
     ///
     /// ## Forbidden Behaviors
     ///
@@ -230,7 +230,7 @@ pub trait InputProjectionProvider {
     /// ## Audit Trigger
     ///
     /// `grep "realized_range()"` is a manual audit trigger.
-    /// Any new hit requires consumer review, assertion, and RFC update.
+    /// Any new hit requires consumer review, assertion, and SPEC update.
     fn realized_range(&self) -> std::ops::Range<usize>;
 
     /// Get the content width for items.
@@ -245,7 +245,7 @@ impl ProjectedHitResult {
 }
 
 // ============================================================================
-// RFC-HAL-131E: Projected Action Routing
+// SPEC-HAL-131E: Projected Action Routing
 // ============================================================================
 
 /// Action types for projected input dispatch.
@@ -278,7 +278,7 @@ impl ProjectedAction {
 }
 
 // ============================================================================
-// RFC-HAL-131E: Focus Anchor Hint
+// SPEC-HAL-131E: Focus Anchor Hint
 // ============================================================================
 
 /// Anchor hint emitted on projected focus changes.

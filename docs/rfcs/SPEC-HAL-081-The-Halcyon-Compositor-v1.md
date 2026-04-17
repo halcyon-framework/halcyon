@@ -1,51 +1,51 @@
-# **RFC-HAL-081 — The Halcyon Compositor v1 (Surfaces, Layers, Overlays, Modal System)**
+# **SPEC-HAL-081 — The Halcyon Compositor v1 (Surfaces, Layers, Overlays, Modal System)**
 
 ---
 
 ## STATUS: DEPRECATED (historical reference only)
 
 All active contracts are defined in:
-- **RFC-HAL-081A** — Phase-1 Enforcement (frozen)
-- **RFC-HAL-081B** — Multi-Surface Compositor (batching, renderer, scene_key)
-- **RFC-HAL-081C** — Overlay Surface Integration (roles, provenance, lifetime)
+- **SPEC-HAL-081A** — Phase-1 Enforcement (frozen)
+- **SPEC-HAL-081B** — Multi-Surface Compositor (batching, renderer, scene_key)
+- **SPEC-HAL-081C** — Overlay Surface Integration (roles, provenance, lifetime)
 
 This document is retained for historical context and design archaeology only.
-Do NOT cite this RFC for invariants, rules, or guarantees.
+Do NOT cite this SPEC for invariants, rules, or guarantees.
 
 ---
 
-**RFC-HAL-081**
+**SPEC-HAL-081**
 **Halcyon Compositor v1 — Surfaces, Layers, Overlays, Modal System**
 **Author:** Halcyon Architect
 **Status:** DEPRECATED — Historical Reference Only
 **Version:** 1.0
 
 **Superseded By:**
-- RFC-HAL-081A (Phase-1 Enforcement)
-- RFC-HAL-081B (Multi-Surface Compositor)
-- RFC-HAL-081C (Overlay Surface Integration)
+- SPEC-HAL-081A (Phase-1 Enforcement)
+- SPEC-HAL-081B (Multi-Surface Compositor)
+- SPEC-HAL-081C (Overlay Surface Integration)
 
 **Original Dependencies:**
 
-* RFC-HAL-005 Scene Graph
-* RFC-HAL-009 Event Routing v2
-* RFC-HAL-024 Unified Coordinate Model
-* RFC-HAL-033 Input Fusion Layer
-* RFC-HAL-036 Input Coalescing
-* RFC-HAL-074 Style Runtime
-* RFC-HAL-075 Layout Stability Guarantees
-* RFC-HAL-076 StyleCache v2
-* RFC-HAL-077 Style Animations
-* RFC-HAL-078 Layout Transitions
-* RFC-HAL-079 Unified Event Flow v3
-* RFC-HAL-080 Interaction Engine (HIE v1)
-* RFC-HAL-041 Unified Timing & Animation Clock
+* SPEC-HAL-005 Scene Graph
+* SPEC-HAL-009 Event Routing v2
+* SPEC-HAL-024 Unified Coordinate Model
+* SPEC-HAL-033 Input Fusion Layer
+* SPEC-HAL-036 Input Coalescing
+* SPEC-HAL-074 Style Runtime
+* SPEC-HAL-075 Layout Stability Guarantees
+* SPEC-HAL-076 StyleCache v2
+* SPEC-HAL-077 Style Animations
+* SPEC-HAL-078 Layout Transitions
+* SPEC-HAL-079 Unified Event Flow v3
+* SPEC-HAL-080 Interaction Engine (HIE v1)
+* SPEC-HAL-041 Unified Timing & Animation Clock
 
 ---
 
 ## Implementation Status
 
-**DEPRECATED** — This RFC is superseded by 081A/081B/081C.
+**DEPRECATED** — This SPEC is superseded by 081A/081B/081C.
 
 The original v1 vision is preserved below for historical reference.
 
@@ -175,7 +175,7 @@ A surface with higher layer always wins hit-tests.
 
 # **5. Coordinate System (Critical)**
 
-All surfaces use **absolute logical space** (RFC-024).
+All surfaces use **absolute logical space** (SPEC-024).
 
 Coordinate transforms:
 
@@ -218,7 +218,7 @@ Focus also respects layer priority.
 
 # **7. Event Routing Across Surfaces**
 
-Unified Event Flow (RFC-079) extended:
+Unified Event Flow (SPEC-079) extended:
 
 ```
 OS Input
@@ -388,7 +388,7 @@ Style applies per-surface:
 resolve_style(surface.root)
 ```
 
-Animations and transitions (RFC-077/078) run independently per-surface.
+Animations and transitions (SPEC-077/078) run independently per-surface.
 
 ---
 

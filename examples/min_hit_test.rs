@@ -49,9 +49,9 @@ fn main() {
     println!("\n--- PHASE 2: PAINT TRAVERSAL ---\n");
 
     // Paint traversal (logs will show absolute coordinate computation)
-    // RFC-HAL-021 Stage 3: Create a timeline for paint (no animations in this example)
+    // SPEC-HAL-021 Stage 3: Create a timeline for paint (no animations in this example)
     let timeline = Timeline::new();
-    // RFC-HAL-078 Stage 3: Empty interpolated rects for single-frame paint
+    // SPEC-HAL-078 Stage 3: Empty interpolated rects for single-frame paint
     let interpolated_rects: HashMap<TreeWidgetId, RectF> = HashMap::new();
     let icon_registry = halcyon::core::icons::builtin_registry();
     let _scene = paint_tree(
@@ -120,16 +120,16 @@ fn main() {
 fn build_extended_tree() -> WidgetTree {
     let mut tree = WidgetTree::new();
 
-    // Create root FlexColumn (RFC-HAL-011 v2.0)
+    // Create root FlexColumn (SPEC-HAL-011 v2.0)
     let root = tree.create_root(Box::new(Flex::column().with_spacing(0.0)), None, 0);
 
-    // Fixed vertical spacer (100px) - RFC-HAL-011 v2.0 FixedSpacer
+    // Fixed vertical spacer (100px) - SPEC-HAL-011 v2.0 FixedSpacer
     tree.add_child(root, Box::new(FixedSpacer::vertical(100.0)), None, 0);
 
     // Create Container with padding=20 (child will be the row)
     let container = tree.add_child(root, Box::new(Label::new("placeholder")), None, 0);
 
-    // Create FlexRow inside Container (RFC-HAL-011 v2.0)
+    // Create FlexRow inside Container (SPEC-HAL-011 v2.0)
     let row = tree.add_child(container, Box::new(Flex::row().with_spacing(10.0)), None, 0);
 
     // Create Button with Label child
@@ -146,7 +146,7 @@ fn build_extended_tree() -> WidgetTree {
     // Update Container to reference Row
     replace_widget!(tree, container, Container::new(row, 20.0));
 
-    // Fixed vertical spacer (50px) - RFC-HAL-011 v2.0 FixedSpacer
+    // Fixed vertical spacer (50px) - SPEC-HAL-011 v2.0 FixedSpacer
     tree.add_child(root, Box::new(FixedSpacer::vertical(50.0)), None, 0);
 
     tree

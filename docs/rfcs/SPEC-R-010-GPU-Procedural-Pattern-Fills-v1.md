@@ -1,4 +1,4 @@
-# **RFC-R-010 — GPU Procedural Pattern Fills v1 (Checker, Stripe, Image-Tiled, Noise)**
+# **SPEC-R-010 — GPU Procedural Pattern Fills v1 (Checker, Stripe, Image-Tiled, Noise)**
 
 **Author:** Halcyon Architect
 **Status:** Retired — No current consumer. Deferred indefinitely.
@@ -6,16 +6,16 @@
 
 **Depends On:**
 
-* RFC-R-001 Clip Stack Rework
-* RFC-R-002 GPU Clip Shaders & Rounded Masks
-* RFC-R-003 GPU Path Rendering Primer
-* RFC-R-004 GPU Path Renderer (MSAA Vector Pipeline v1)
-* RFC-R-005 GPU Distance Field Renderer (SDF Pipeline v2)
-* RFC-R-006 GPU Vector Stroke Engine
-* RFC-R-007 GPU Blend Engine v1
-* RFC-R-008 GPU Composition Graph v1
-* RFC-R-009 GPU Gradient Pipeline v1
-* RFC-HAL-024 Unified Coordinate Model
+* SPEC-R-001 Clip Stack Rework
+* SPEC-R-002 GPU Clip Shaders & Rounded Masks
+* SPEC-R-003 GPU Path Rendering Primer
+* SPEC-R-004 GPU Path Renderer (MSAA Vector Pipeline v1)
+* SPEC-R-005 GPU Distance Field Renderer (SDF Pipeline v2)
+* SPEC-R-006 GPU Vector Stroke Engine
+* SPEC-R-007 GPU Blend Engine v1
+* SPEC-R-008 GPU Composition Graph v1
+* SPEC-R-009 GPU Gradient Pipeline v1
+* SPEC-HAL-024 Unified Coordinate Model
 
 ---
 
@@ -37,7 +37,7 @@ A unified GPU pattern-fill system for filling arbitrary vector shapes with **pro
 * infinite noise (value/noise FBM)
 * tileable image patterns (with UV transforms)
 
-This RFC forms the counterpart to R-009 (procedural gradients), enabling Halcyon to render complex vector-based UI skins, editors, and design surfaces at infinite resolution.
+This SPEC forms the counterpart to R-009 (procedural gradients), enabling Halcyon to render complex vector-based UI skins, editors, and design surfaces at infinite resolution.
 
 ---
 
@@ -54,7 +54,7 @@ Without GPU pattern fills, Halcyon cannot:
 Texture-based patterns require pre-baked assets and introduce scaling artifacts.
 Procedural patterns eliminate resolution limits and cost almost nothing in GPU time.
 
-This RFC makes patterns a first-class renderer concept, matching Flutter/Skia capabilities.
+This SPEC makes patterns a first-class renderer concept, matching Flutter/Skia capabilities.
 
 ---
 
@@ -66,7 +66,7 @@ This RFC makes patterns a first-class renderer concept, matching Flutter/Skia ca
 * Infinite resolution
 * Transformable in widget/local/scene coordinates
 * Full MSAA coverage integration
-* Fully styleable via Style Runtime (RFC-074)
+* Fully styleable via Style Runtime (SPEC-074)
 
 ### **2.2 Secondary**
 
@@ -76,7 +76,7 @@ This RFC makes patterns a first-class renderer concept, matching Flutter/Skia ca
 
 ### **2.3 Out of Scope**
 
-* Gradient-pattern fusion (future RFC-R-012)
+* Gradient-pattern fusion (future SPEC-R-012)
 * Vector displacement mapping
 * 3D procedural shaders
 
@@ -127,7 +127,7 @@ Used for subtle background shading.
 
 * Sample from small 32×32 or 64×64 tiles
 * Repeats infinitely
-* Transforms (scale/rotation/translation) from RFC-HAL-024
+* Transforms (scale/rotation/translation) from SPEC-HAL-024
 
 ---
 
@@ -147,7 +147,7 @@ PatternFillPipeline {
 ### **4.2 Fragment Shader Responsibilities**
 
 1. Load pattern parameters
-2. Transform coordinates via RFC-HAL-024
+2. Transform coordinates via SPEC-HAL-024
 3. Evaluate pattern function
 4. Blend with MSAA coverage
 5. Apply clip mask
@@ -261,7 +261,7 @@ No restrictions on mixing with gradients; can be interleaved.
 
 ### **Phase 4 — Style Integration**
 
-* Extend RFC-074 style structures
+* Extend SPEC-074 style structures
 * Expose patterns to theming engine
 
 ### **Phase 5 — Validation**
@@ -273,7 +273,7 @@ No restrictions on mixing with gradients; can be interleaved.
 
 ## **11. Notes**
 
-* This RFC completes the vector fill foundation:
+* This SPEC completes the vector fill foundation:
 
     * R-009 → gradients
     * R-010 → patterns

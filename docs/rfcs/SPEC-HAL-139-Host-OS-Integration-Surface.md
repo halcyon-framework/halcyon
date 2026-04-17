@@ -1,9 +1,9 @@
-# RFC-HAL-139: OS-Level Integration and System Mediation Contract
+# SPEC-HAL-139: OS-Level Integration and System Mediation Contract
 
 **Status:** Design / Binding
 **Layer:** Platform Mediation (engine ↔ operating system)
 **Scope:** Safe, explicit integration with host OS capabilities
-**Depends on:** RFC-HAL-127, RFC-HAL-128, RFC-HAL-137, RFC-HAL-138
+**Depends on:** SPEC-HAL-127, SPEC-HAL-128, SPEC-HAL-137, SPEC-HAL-138
 **Constrains:** Engine boundary only (no widget-level OS access)
 
 ---
@@ -29,7 +29,7 @@ Halcyon currently operates as a **self-contained UI engine**, which is correct �
 * inconsistent behavior across platforms
 * confirmation logic duplication
 
-This RFC defines **how Halcyon speaks to the OS** — and, critically, what it is **forbidden** to do.
+This SPEC defines **how Halcyon speaks to the OS** — and, critically, what it is **forbidden** to do.
 
 ---
 
@@ -65,7 +65,7 @@ Halcyon may integrate with the OS only through these domains:
 7. Permissions & secure prompts
 8. System theming & metrics
 
-Anything else is forbidden unless RFC’d.
+Anything else is forbidden unless SPEC’d.
 
 ---
 
@@ -93,7 +93,7 @@ No implicit OS access is allowed.
 
 ## SECTION E — Native Dialog Integration
 
-Native dialogs (file picker, confirmation, permission prompts) integrate via RFC-HAL-138.
+Native dialogs (file picker, confirmation, permission prompts) integrate via SPEC-HAL-138.
 
 Pipeline:
 
@@ -154,7 +154,7 @@ OS drag-and-drop integrates with existing pointer capture rules.
 OS drag does not bypass gesture arbitration.
 
 **INV-OS-DND-2**
-Drop resolution must pass through validation (RFC-HAL-138).
+Drop resolution must pass through validation (SPEC-HAL-138).
 
 ---
 
@@ -220,11 +220,11 @@ Platform backends must not mutate engine state directly.
 
 ## SECTION M — Acceptance Criteria
 
-RFC-HAL-139 is satisfied when:
+SPEC-HAL-139 is satisfied when:
 
 * [ ] All OS access is capability-gated
 * [ ] Widgets have zero OS imports
-* [ ] Native dialogs integrate via RFC-HAL-138
+* [ ] Native dialogs integrate via SPEC-HAL-138
 * [ ] IME works without widget awareness
 * [ ] Accessibility is query-only
 * [ ] Performance is unaffected at scale

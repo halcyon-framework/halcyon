@@ -1,14 +1,14 @@
-# RFC-HAL-257: Virtualization Strategy Layer
+# SPEC-HAL-257: Virtualization Strategy Layer
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Shared Engine Layer
 **Depends On:**
-- RFC-HAL-002 (Constitution & Architectural Invariants)
-- RFC-HAL-255 (Column Geometry Engine Extraction)
-- RFC-HAL-256 (Row Topology Engine Architecture)
+- SPEC-HAL-002 (Constitution & Architectural Invariants)
+- SPEC-HAL-255 (Column Geometry Engine Extraction)
+- SPEC-HAL-256 (Row Topology Engine Architecture)
 **Required By:**
-- RFC-HAL-259 (HierarchicalTabularSubstrate Architecture)
-- RFC-HAL-260 (PropertyEditor & Grid Specialization Model)
+- SPEC-HAL-259 (HierarchicalTabularSubstrate Architecture)
+- SPEC-HAL-260 (PropertyEditor & Grid Specialization Model)
 
 ---
 
@@ -325,7 +325,7 @@ Provided invariants are respected.
 
 ## 17. Implementation Gate
 
-Before RFC-HAL-258:
+Before SPEC-HAL-258:
 - VirtualizationStrategy trait defined
 - FlatVirtualization extracted
 - ListView consuming FlatVirtualization
@@ -335,4 +335,4 @@ Only then proceed to TreeView construction.
 
 ---
 
-End of RFC-HAL-257
+End of SPEC-HAL-257

@@ -1,6 +1,6 @@
-// RFC-HAL-211: ProgressBar (Determinate Progress)
+// SPEC-HAL-211: ProgressBar (Determinate Progress)
 // Display-only observer. Renders externally provided progress value.
-// RFC-HAL-208: Integrated label support — label is owned, not a child widget.
+// SPEC-HAL-208: Integrated label support — label is owned, not a child widget.
 //
 // INV-A1: No state authority. Renders values pushed from application layer.
 // INV-A2: No async ownership.
@@ -28,7 +28,7 @@ use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 
 // ============================================================================
-// Widget (RFC-HAL-211)
+// Widget (SPEC-HAL-211)
 // ============================================================================
 
 /// ProgressBar widget — determinate progress visualization.
@@ -41,7 +41,7 @@ pub struct ProgressBar {
     id: WidgetInternalId,
     /// Progress value in 0.0..=1.0. Clamped on set (INV-B2: explicit, documented).
     value: f32,
-    /// RFC-HAL-208: Owned label text. Visual only (INV-D3).
+    /// SPEC-HAL-208: Owned label text. Visual only (INV-D3).
     label: Option<String>,
     /// Visual-only disabled state (INV-G1).
     disabled: bool,
@@ -71,7 +71,7 @@ impl ProgressBar {
         self.value = value.clamp(0.0, 1.0);
     }
 
-    /// RFC-HAL-208: Set label (builder pattern). Visual only (INV-D3).
+    /// SPEC-HAL-208: Set label (builder pattern). Visual only (INV-D3).
     pub fn with_label(mut self, text: impl Into<String>) -> Self {
         self.label = Some(text.into());
         self

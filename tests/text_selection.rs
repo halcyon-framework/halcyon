@@ -1,4 +1,4 @@
-// RFC-HAL-052 Stage 3: Text Selection Tests
+// SPEC-HAL-052 Stage 3: Text Selection Tests
 
 use halcyon::core::editing::{ClusterBoundary, Selection, TextCursor};
 

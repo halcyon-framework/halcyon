@@ -1,4 +1,4 @@
-//! RFC-HAL-085 Section 6.2: Canonical Vertex Formats
+//! SPEC-HAL-085 Section 6.2: Canonical Vertex Formats
 //!
 //! All pipelines MUST use one of these two vertex input paths:
 //! - Path A: QuadVertex + QuadInstance (for quads with instancing)
@@ -10,7 +10,7 @@ use bytemuck::{Pod, Zeroable};
 // Path A: QuadVertex + QuadInstance (instanced quad rendering)
 // ============================================================================
 
-/// RFC-HAL-085 Path A: Per-vertex data for instanced quads.
+/// SPEC-HAL-085 Path A: Per-vertex data for instanced quads.
 ///
 /// Used by: rect, image, clip application, debug overlays.
 /// Contains only the corner position and UV within the unit quad.
@@ -69,7 +69,7 @@ impl QuadVertex {
     pub const QUAD_INDICES: [u16; 6] = [0, 1, 2, 2, 3, 0];
 }
 
-/// RFC-HAL-085 Path A: Per-instance data for instanced quads.
+/// SPEC-HAL-085 Path A: Per-instance data for instanced quads.
 ///
 /// Contains the rect bounds, color, and pipeline-specific extra data.
 #[repr(C)]
@@ -122,7 +122,7 @@ impl QuadInstance {
 // Path B: BakedVertex (pre-expanded geometry)
 // ============================================================================
 
-/// RFC-HAL-085 Path B: Pre-expanded vertex with all data baked in.
+/// SPEC-HAL-085 Path B: Pre-expanded vertex with all data baked in.
 ///
 /// Used by: path/shape pipelines when geometry is already tessellated.
 /// Each vertex is fully self-contained.
@@ -186,7 +186,7 @@ impl BakedVertex {
 // Path B Variants (minimal BakedVertex for specific pipelines)
 // ============================================================================
 
-/// RFC-HAL-085: RectVertex is a minimal Path B variant.
+/// SPEC-HAL-085: RectVertex is a minimal Path B variant.
 ///
 /// Uses only position and color (no UV, no extra), matching rect.wgsl:
 /// - location(0): position vec2<f32>
@@ -197,10 +197,10 @@ impl BakedVertex {
 pub type RectVertex = crate::renderer::draw_plan::RectVertex;
 
 // ============================================================================
-// RFC-HAL-263: Image pipeline vertex
+// SPEC-HAL-263: Image pipeline vertex
 // ============================================================================
 
-/// RFC-HAL-263: Pre-expanded vertex for image quads.
+/// SPEC-HAL-263: Pre-expanded vertex for image quads.
 ///
 /// Matches image.wgsl VertexInput:
 /// - location(0): position vec2<f32>  (Absolute Logical coords)
@@ -243,10 +243,10 @@ impl ImageVertex {
 }
 
 // ============================================================================
-// RFC-R-022: SDF RoundedRect pipeline vertex
+// SPEC-R-022: SDF RoundedRect pipeline vertex
 // ============================================================================
 
-/// RFC-R-022: Vertex for SDF rounded rect pipeline.
+/// SPEC-R-022: Vertex for SDF rounded rect pipeline.
 /// All shape params are per-vertex (flat interpolated) to enable
 /// batching all rounded rects into one draw call.
 #[repr(C)]

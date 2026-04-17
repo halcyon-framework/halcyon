@@ -1,6 +1,6 @@
-# **RFC-R-019 — Nine-Patch & Border-Image Rendering (UI Skinning v1)**
+# **SPEC-R-019 — Nine-Patch & Border-Image Rendering (UI Skinning v1)**
 
-**RFC-R-019**
+**SPEC-R-019**
 **Nine-Patch & Border-Image Rendering (UI Skinning v1)**
 **Author:** Halcyon Architect
 **Status:** Deferred — After theming system
@@ -8,13 +8,13 @@
 
 **Depends On:**
 
-* RFC-R-001 Clip Stack Rework
-* RFC-R-002 GPU Clip Shaders & Rounded Masks
-* RFC-R-003 GPU Path Rendering Primer
-* RFC-R-010 Texture Filters & Pixel Grid Control
-* RFC-R-011 Blend Modes & Composite Operators
-* RFC-R-014 Layer Ordering v1
-* RFC-R-018 Pattern & Gradient Fill Engine v1
+* SPEC-R-001 Clip Stack Rework
+* SPEC-R-002 GPU Clip Shaders & Rounded Masks
+* SPEC-R-003 GPU Path Rendering Primer
+* SPEC-R-010 Texture Filters & Pixel Grid Control
+* SPEC-R-011 Blend Modes & Composite Operators
+* SPEC-R-014 Layer Ordering v1
+* SPEC-R-018 Pattern & Gradient Fill Engine v1
 
 ---
 
@@ -35,7 +35,7 @@ A unified nine-patch and border-image rendering subsystem for scalable UI skinni
 * Optional corner-radius clipping
 * Integration with backgrounds, buttons, panels, scrollbars, etc.
 
-This RFC provides the GPU-level model and layout semantics.
+This SPEC provides the GPU-level model and layout semantics.
 
 ---
 
@@ -177,7 +177,7 @@ uv_mod = frac(uv * repeat_count)
 ```
 
 * stable under fractional scaling
-* pixel-grid rules from RFC-R-010 apply
+* pixel-grid rules from SPEC-R-010 apply
 
 ## **5.3 Round**
 
@@ -206,7 +206,7 @@ Order relative to other layers:
 5. Text
 6. Overlay layers
 
-Matches RFC-R-014 Layer Ordering.
+Matches SPEC-R-014 Layer Ordering.
 
 ---
 

@@ -1,10 +1,10 @@
-# RFC-HAL-307: **Gauge Widget**
+# SPEC-HAL-307: **Gauge Widget**
 
 ### *Radial Arc Meter with Zones, Needle, and Value Display*
 
 **Author:** Daedalus
 **Status:** Draft (v2)
-**Depends on:** RFC-HAL-002 (Constitution), RFC-HAL-278 (Radial Gauge Primitive)
+**Depends on:** SPEC-HAL-002 (Constitution), SPEC-HAL-278 (Radial Gauge Primitive)
 
 ---
 
@@ -392,7 +392,7 @@ glow effects on needle, configurable easing rate.
 
 ---
 
-# 11. Consistency Matrix (RFC-HAL-002A)
+# 11. Consistency Matrix (SPEC-HAL-002A)
 
 | Pillar | Status |
 |--------|--------|

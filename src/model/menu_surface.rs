@@ -1,4 +1,4 @@
-// RFC-HAL-223: MenuSurface Contract
+// SPEC-HAL-223: MenuSurface Contract
 // Centralized menu interaction authority.
 // Owns items, highlighted index, open/closed state.
 // Emits MenuItemId on activation to external sink.
@@ -15,7 +15,7 @@ use std::rc::Rc;
 
 use crate::model::menu_item::{MenuItem, MenuItemId};
 
-/// Centralized menu interaction state per RFC-HAL-223.
+/// Centralized menu interaction state per SPEC-HAL-223.
 /// All menu interaction logic lives here. Widget layer delegates to this.
 /// Operates strictly on indices and intent — no geometry parameters allowed.
 pub struct MenuSurface {

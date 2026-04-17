@@ -1,4 +1,4 @@
-// RFC-HAL-274: SegmentedControl Widget
+// SPEC-HAL-274: SegmentedControl Widget
 // Horizontal bar of mutually exclusive option segments.
 
 use std::cell::Cell;

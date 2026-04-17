@@ -1,4 +1,4 @@
-# RFC-HAL-063: Image Loading, Caching & Async Raster Assets
+# SPEC-HAL-063: Image Loading, Caching & Async Raster Assets
 
 **Unified Pipeline for UI Images, Icons, Emoji, and Inline Assets**
 
@@ -6,15 +6,15 @@ Status: Design – Not Implemented
 Author: JC
 Depends on:
 
-* RFC-HAL-001 (Core Architecture)
-* RFC-HAL-027 (SceneGraph Batching)
-* RFC-HAL-039 (Scene Diff Compression)
-* RFC-HAL-048–050 (Text & Glyph Atlas Infrastructure)
+* SPEC-HAL-001 (Core Architecture)
+* SPEC-HAL-027 (SceneGraph Batching)
+* SPEC-HAL-039 (Scene Diff Compression)
+* SPEC-HAL-048–050 (Text & Glyph Atlas Infrastructure)
 
 Planned follow-ups:
 
-* RFC-HAL-0xx (High-Resolution Icon Packs)
-* RFC-HAL-0xx (Themeable Vector Assets)
+* SPEC-HAL-0xx (High-Resolution Icon Packs)
+* SPEC-HAL-0xx (Themeable Vector Assets)
 
 ---
 
@@ -22,13 +22,13 @@ Planned follow-ups:
 
 **Not implemented**
 
-Image loading, caching, and the async asset pipeline described in this RFC are not implemented. The renderer does not currently support image rendering.
+Image loading, caching, and the async asset pipeline described in this SPEC are not implemented. The renderer does not currently support image rendering.
 
 ---
 
 ## 1. Summary
 
-This RFC defines a unified **image-loading subsystem** for Halcyon, covering:
+This SPEC defines a unified **image-loading subsystem** for Halcyon, covering:
 
 * PNG/JPEG/WebP file loading
 * Runtime-provided byte buffers (memory images)
@@ -42,7 +42,7 @@ This RFC defines a unified **image-loading subsystem** for Halcyon, covering:
 
 The goal is to make images a **first-class citizen** in Halcyon: reusable, cheap, async-friendly, and consistent across all platforms.
 
-This RFC is about UI assets.
+This SPEC is about UI assets.
 It is **not** about photo editors, document formats, or HTML embedding.
 
 ---
@@ -68,7 +68,7 @@ Current situation:
 * No async task integration
 * No GPU upload scheduling
 
-This RFC establishes a stable, minimal, robust pipeline for image assets.
+This SPEC establishes a stable, minimal, robust pipeline for image assets.
 
 ---
 
@@ -245,7 +245,7 @@ ScrollViews automatically handle images like any other rendering quad.
 * Stored images are DPI-agnostic.
 * Scaling is always physical pixel → logical pixel conversion.
 * High-DPI monitors render via renderer scaling, not by re-decoding images.
-* Optional: allow multi-resolution assets later (future RFC).
+* Optional: allow multi-resolution assets later (future SPEC).
 
 ---
 

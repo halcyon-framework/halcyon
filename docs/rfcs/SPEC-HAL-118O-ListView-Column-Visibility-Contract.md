@@ -1,11 +1,11 @@
-# RFC-HAL-118O: ListView Column Visibility Contract
+# SPEC-HAL-118O: ListView Column Visibility Contract
 
 **Status:** Deprecated
 **Layer:** ListView / Column Projection
 
-> **DEPRECATED:** This RFC assumes List as substrate with columnar behavior layered on top,
-> which is architecturally invalid. The entire RFC-HAL-117/118 series is deprecated.
-> A new RFC series with a correct root abstraction is required.
+> **DEPRECATED:** This SPEC assumes List as substrate with columnar behavior layered on top,
+> which is architecturally invalid. The entire SPEC-HAL-117/118 series is deprecated.
+> A new SPEC series with a correct root abstraction is required.
 
 ---
 
@@ -17,20 +17,20 @@
 
 **Depends on:**
 
-* RFC-HAL-118B – ListView Columnar Contract
-* RFC-HAL-118C – ListView Column Presentation
-* RFC-HAL-118N – ListView Column State Externalization
-* RFC-HAL-118K – ListView Column Pinning Preparation
+* SPEC-HAL-118B – ListView Columnar Contract
+* SPEC-HAL-118C – ListView Column Presentation
+* SPEC-HAL-118N – ListView Column State Externalization
+* SPEC-HAL-118K – ListView Column Pinning Preparation
 
 ---
 
 ## 1. Purpose
 
-This RFC defines the **column visibility model** for ListView.
+This SPEC defines the **column visibility model** for ListView.
 
 It specifies how columns may be shown or hidden, how visibility interacts with layout and projection, and where authority over visibility state resides.
 
-This RFC exists to lock semantics **before** visibility becomes an implicit side effect of pinning or resizing.
+This SPEC exists to lock semantics **before** visibility becomes an implicit side effect of pinning or resizing.
 
 ---
 
@@ -49,7 +49,7 @@ Each column has a boolean visibility flag:
 * `visible = true` → column participates fully
 * `visible = false` → column is excluded entirely
 
-Visibility state is externally owned per RFC-HAL-118N.
+Visibility state is externally owned per SPEC-HAL-118N.
 
 ---
 
@@ -149,12 +149,12 @@ ListView renders only visible columns.
 
 ---
 
-## 12. Relationship to Other RFCs
+## 12. Relationship to Other SPECs
 
-* RFC-HAL-118N governs ownership
-* RFC-HAL-118D uses only visible columns for extent
-* RFC-HAL-118F resizes only visible columns
-* RFC-HAL-118K pinning applies only to visible columns
+* SPEC-HAL-118N governs ownership
+* SPEC-HAL-118D uses only visible columns for extent
+* SPEC-HAL-118F resizes only visible columns
+* SPEC-HAL-118K pinning applies only to visible columns
 
 ---
 
@@ -168,7 +168,7 @@ Retrofit visibility later and you corrupt:
 * pinning semantics
 * resize logic
 
-This RFC prevents that.
+This SPEC prevents that.
 
 ---
 

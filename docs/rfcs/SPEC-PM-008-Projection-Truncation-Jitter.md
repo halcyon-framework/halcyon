@@ -1,4 +1,4 @@
-# RFC-PM-008: **Projection Matrix Truncation Jitter at Fractional DPI**
+# SPEC-PM-008: **Projection Matrix Truncation Jitter at Fractional DPI**
 
 ### *Integer Truncation of Logical Viewport Dimensions Causes Sub-Pixel Position Drift*
 
@@ -151,7 +151,7 @@ diagnostic protocol is:
 
 # 8. Related
 
-- **RFC-PM-007** (Clip-Hash Ordering Hazard): Different bug
+- **SPEC-PM-007** (Clip-Hash Ordering Hazard): Different bug
   class — draw order instability from clip_hash tiebreaker.
   Fixed by z_index discipline. PM-008 is a coordinate
   precision bug, not an ordering bug.
@@ -164,7 +164,7 @@ diagnostic protocol is:
 
 ---
 
-# 9. Consistency Matrix (RFC-HAL-002A)
+# 9. Consistency Matrix (SPEC-HAL-002A)
 
 | Pillar | Status |
 |--------|--------|

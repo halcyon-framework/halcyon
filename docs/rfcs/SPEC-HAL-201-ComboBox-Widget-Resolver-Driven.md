@@ -1,10 +1,10 @@
-# RFC-HAL-201: ComboBox Widget (Resolver-Driven, Zero Semantics)
+# SPEC-HAL-201: ComboBox Widget (Resolver-Driven, Zero Semantics)
 
 **Status:** Binding
 **Layer:** Widget / Interaction
 **Scope:** ComboBox widget structure, input forwarding, popup lifecycle
-**Depends On:** RFC-HAL-199, RFC-HAL-002
-**Bound By:** RFC-HAL-002 §3.11 (No Interpretive Intent Resolution), §4.11 (Explicit Commit Authority); RFC-HAL-199 §6.5–6.9 (Adapter-Owned Search & Commit Policy)
+**Depends On:** SPEC-HAL-199, SPEC-HAL-002
+**Bound By:** SPEC-HAL-002 §3.11 (No Interpretive Intent Resolution), §4.11 (Explicit Commit Authority); SPEC-HAL-199 §6.5–6.9 (Adapter-Owned Search & Commit Policy)
 **Non-Goals:** Matching, filtering, ranking, commit inference, normalization, default resolver creation, async data, virtualization, hierarchy
 
 ---
@@ -179,7 +179,7 @@ The widget must not filter, hide, reorder, or modify the option list. The adapte
 
 ### 7.6 Constitutional Enforcement
 
-These prohibitions enforce RFC-HAL-002 §3.11 (No Interpretive Intent Resolution) and §4.11 (Explicit Commit Authority) within the ComboBox domain.
+These prohibitions enforce SPEC-HAL-002 §3.11 (No Interpretive Intent Resolution) and §4.11 (Explicit Commit Authority) within the ComboBox domain.
 
 ---
 
@@ -207,7 +207,7 @@ User triggers commit with no option highlighted. Widget constructs `ResolverInpu
 
 ## 9. Non-Goals
 
-The following are permanently out of scope for this RFC:
+The following are permanently out of scope for this SPEC:
 
 - "Smart" UX that anticipates user intent
 - Implicit commits (auto-accept on blur, timer-based commits)
@@ -219,7 +219,7 @@ The following are permanently out of scope for this RFC:
 - Async data loading
 - Virtualized popup lists
 
-Any of these require a separate RFC and must not be implemented by extending ComboBox widget logic.
+Any of these require a separate SPEC and must not be implemented by extending ComboBox widget logic.
 
 ---
 
@@ -252,4 +252,4 @@ The resolver is the sole authority on commit meaning. The widget can be audited 
 
 ## 12. Cross-References
 
-See RFC-HAL-202 for derived composition analysis when ComboBox is embedded as an editor widget inside ListView, TreeView, or PropertyEditor.
+See SPEC-HAL-202 for derived composition analysis when ComboBox is embedded as an editor widget inside ListView, TreeView, or PropertyEditor.

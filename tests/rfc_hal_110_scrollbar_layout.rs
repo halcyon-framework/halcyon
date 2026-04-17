@@ -1,4 +1,4 @@
-//! Normative tests for RFC-HAL-110: Scroll Overlay & Viewport Contract
+//! Normative tests for SPEC-HAL-110: Scroll Overlay & Viewport Contract
 //!
 //! These tests define specification truth for scrollbar geometry unification.
 //! All scrollbar layout, hit-test, and hover behavior MUST comply with these invariants.
@@ -10,7 +10,7 @@ use halcyon::widgets::scrollbar::{ScrollbarH, ScrollbarV};
 // INV-L1: Local-Space Coordinate Invariant
 // =============================================================================
 
-/// RFC-HAL-110 INV-L1: layout() requires local-space widget_rect (origin 0,0).
+/// SPEC-HAL-110 INV-L1: layout() requires local-space widget_rect (origin 0,0).
 /// This test verifies that layout() works correctly with local-space coordinates.
 /// A debug_assert in the implementation enforces this invariant in debug builds.
 #[test]
@@ -89,7 +89,7 @@ fn inv_l1_layout_h_non_zero_origin_violates_invariant() {
 // INV-H1: Hit Expansion Invariants
 // =============================================================================
 
-/// RFC-HAL-110 INV-H1: V-scrollbar hit_rect expands LEFT only (orthogonal to scroll).
+/// SPEC-HAL-110 INV-H1: V-scrollbar hit_rect expands LEFT only (orthogonal to scroll).
 /// Width increases by expansion amount, X shifts left.
 /// Height remains exactly track_limit (never expands vertically).
 #[test]
@@ -129,7 +129,7 @@ fn inv_h1_v_scrollbar_hit_rect_expands_left_only() {
     );
 }
 
-/// RFC-HAL-110 INV-H1: H-scrollbar hit_rect expands UPWARD only (orthogonal to scroll).
+/// SPEC-HAL-110 INV-H1: H-scrollbar hit_rect expands UPWARD only (orthogonal to scroll).
 /// Height increases by expansion amount, Y shifts up.
 /// Width remains exactly track_limit (never expands horizontally).
 #[test]
@@ -169,7 +169,7 @@ fn inv_h1_h_scrollbar_hit_rect_expands_upward_only() {
     );
 }
 
-/// RFC-HAL-110 INV-H2: Hit expansion never exceeds track_limit.
+/// SPEC-HAL-110 INV-H2: Hit expansion never exceeds track_limit.
 /// When track_limit is reduced for corner exclusion, hit_rect respects it.
 #[test]
 fn inv_h2_hit_expansion_respects_track_limit() {
@@ -197,7 +197,7 @@ fn inv_h2_hit_expansion_respects_track_limit() {
     );
 }
 
-/// RFC-HAL-110 INV-H3: Hit expansion never overlaps corner-excluded area.
+/// SPEC-HAL-110 INV-H3: Hit expansion never overlaps corner-excluded area.
 /// When both scrollbars visible, neither hit_rect enters the corner.
 #[test]
 fn inv_h3_hit_expansion_avoids_corner() {
@@ -237,7 +237,7 @@ fn inv_h3_hit_expansion_avoids_corner() {
 // INV-G2: Geometry Determinism
 // =============================================================================
 
-/// RFC-HAL-110 INV-G2: layout() produces identical geometry for paint/hit-test.
+/// SPEC-HAL-110 INV-G2: layout() produces identical geometry for paint/hit-test.
 /// Calling layout() multiple times with same params returns identical results.
 #[test]
 fn inv_g2_layout_v_is_deterministic() {
@@ -296,7 +296,7 @@ fn inv_g2_layout_h_is_deterministic() {
 //
 // This ensures the corner area is INERT across all scrollable widgets.
 
-/// RFC-HAL-110 INV-C1: Corner exclusion area is inert.
+/// SPEC-HAL-110 INV-C1: Corner exclusion area is inert.
 /// When both scrollbars are visible, the bottom-right corner must not respond
 /// to hover, drag, scroll, or pointer capture from either scrollbar.
 #[test]

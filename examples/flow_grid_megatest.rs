@@ -1,6 +1,6 @@
 // FlowGrid Megatest - Multiple constraint behaviors demonstration
 // Tests various FlowGrid and Container constraint combinations
-// RFC-HAL-018: Migrated to App + Screen pattern
+// SPEC-HAL-018: Migrated to App + Screen pattern
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::layout::FlexParams;

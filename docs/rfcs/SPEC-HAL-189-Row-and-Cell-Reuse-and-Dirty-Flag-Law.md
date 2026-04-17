@@ -1,10 +1,10 @@
-# RFC-HAL-189: Row and Cell Reuse & Dirty-Flag Law
+# SPEC-HAL-189: Row and Cell Reuse & Dirty-Flag Law
 
 **Status:** Binding
 **Layer:** Widget Lifecycle / Identity Management
 **Scope:** ListView, TreeView, Grid, PropertyEditor, all TabularSubstrate consumers
-**Parent:** RFC-HAL-187, RFC-HAL-188
-**Depends on:** RFC-HAL-164 (TabularSubstrate), RFC-HAL-187 (Lock-In Laws), RFC-HAL-188 (Data Contracts)
+**Parent:** SPEC-HAL-187, SPEC-HAL-188
+**Depends on:** SPEC-HAL-164 (TabularSubstrate), SPEC-HAL-187 (Lock-In Laws), SPEC-HAL-188 (Data Contracts)
 **Non-Goals:** Rendering details, styling, editor behavior, virtualization strategy
 
 ---
@@ -16,7 +16,7 @@ To formally lock the architectural decision that:
 **Row and cell widgets are reused by identity and updated via dirty-flagging.
 Recreation is permitted ONLY when identity dies.**
 
-This RFC exists to prevent:
+This SPEC exists to prevent:
 
 - accidental widget recreation
 - identity churn
@@ -29,9 +29,9 @@ This RFC exists to prevent:
 
 ## 2. Foundational Statement
 
-This RFC is foundational. All future work (TreeView, Grid, PropertyEditor, inline editors, nested widgets) MUST comply.
+This SPEC is foundational. All future work (TreeView, Grid, PropertyEditor, inline editors, nested widgets) MUST comply.
 
-These are not suggestions. They are architectural invariants. Violation is not a bug — it is an RFC breach.
+These are not suggestions. They are architectural invariants. Violation is not a bug — it is an SPEC breach.
 
 ---
 
@@ -92,7 +92,7 @@ Valid identity death triggers (exhaustive list):
 | Keying widgets by index | Index is ephemeral |
 | Keying widgets by visible position | Position is ephemeral |
 | Evicting widgets due to viewport exit | Identity survives viewport |
-| Diff-based index recovery logic | RFC-HAL-187 forbids this |
+| Diff-based index recovery logic | SPEC-HAL-187 forbids this |
 
 Any code performing the above is invalid by definition.
 
@@ -100,7 +100,7 @@ Any code performing the above is invalid by definition.
 
 ## 5. Dirty Flag Model (Closed Set)
 
-**INV-189-DIRTY-EXHAUSTIVE:** Dirty flags are mandatory and exhaustive. No additional flags may be introduced without amending this RFC.
+**INV-189-DIRTY-EXHAUSTIVE:** Dirty flags are mandatory and exhaustive. No additional flags may be introduced without amending this SPEC.
 
 ### 5.1 Dirty Flags
 
@@ -233,11 +233,11 @@ Tests are not optional documentation. **They are enforcement.**
 
 ## 11. Finality Clause
 
-This RFC is binding.
+This SPEC is binding.
 
 Future work must build on it. Shortcuts, exceptions, or "temporary" rebuilds are violations.
 
-If a future feature requires breaking this law, a new RFC must:
+If a future feature requires breaking this law, a new SPEC must:
 
 - Explicitly supersede this one
 - List exact breakage

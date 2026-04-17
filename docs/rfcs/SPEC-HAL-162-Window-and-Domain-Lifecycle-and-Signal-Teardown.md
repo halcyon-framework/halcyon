@@ -1,16 +1,16 @@
-**RFC-HAL-162 — Window and Domain Lifecycle and Signal Teardown**
+**SPEC-HAL-162 — Window and Domain Lifecycle and Signal Teardown**
 
 **Status:** CLOSED / Binding
 **Layer:** Core / Engine Substrate
 **Scope:** WindowId and InteractionDomainId lifecycle, signal teardown semantics
-**Depends on:** RFC-HAL-002, RFC-HAL-082A, RFC-HAL-151, RFC-HAL-161
+**Depends on:** SPEC-HAL-002, SPEC-HAL-082A, SPEC-HAL-151, SPEC-HAL-161
 **Conflicts with:** Semantic WindowManager, implicit signal rerouting, OS-driven lifecycle authority
 
 ---
 
 ## 1. Problem Statement
 
-Halcyon now supports binding-grade cross-window signaling (RFC-HAL-161).
+Halcyon now supports binding-grade cross-window signaling (SPEC-HAL-161).
 However, without explicit lifecycle and teardown semantics, the following remain undefined:
 
 * Signals targeting windows/domains that are closing or already closed
@@ -19,7 +19,7 @@ However, without explicit lifecycle and teardown semantics, the following remain
 * Whether “send-after-close” is an error, a drop, or undefined behavior
 
 These ambiguities will surface under ListView, dialog workflows, and multi-window stress.
-This RFC defines **hard lifecycle laws** so teardown behavior is deterministic, testable, and sovereign.
+This SPEC defines **hard lifecycle laws** so teardown behavior is deterministic, testable, and sovereign.
 
 ---
 
@@ -38,7 +38,7 @@ This RFC defines **hard lifecycle laws** so teardown behavior is deterministic, 
    Same sequence → same drops, every time.
 
 5. **No new authorities**
-   This RFC adds rules, not managers.
+   This SPEC adds rules, not managers.
 
 ---
 
@@ -102,7 +102,7 @@ Dropped signals are **silently discarded** in release builds.
     * Allowed (enqueue is always safe)
     * Guaranteed to be dropped at delivery
 
-This preserves enqueue safety (RFC-161) without reviving dead targets.
+This preserves enqueue safety (SPEC-161) without reviving dead targets.
 
 ---
 
@@ -150,7 +150,7 @@ The engine MUST NOT:
 * Allow OS callbacks to trigger signal delivery
 * Delay teardown to “flush” signals
 
-Any of the above requires a new RFC.
+Any of the above requires a new SPEC.
 
 ---
 
@@ -182,7 +182,7 @@ Given identical frame ordering, signal drops vs delivery MUST be identical.
 ## 10. Integration Points (Binding)
 
 * Teardown logic: window/domain destruction paths
-* Signal delivery: `core::app::deliver_signals()` (RFC-161)
+* Signal delivery: `core::app::deliver_signals()` (SPEC-161)
 * Validity checks: internal to `SignalBus` or its dispatcher
 
 No new public APIs are introduced.
@@ -191,7 +191,7 @@ No new public APIs are introduced.
 
 ## 11. Non-Goals
 
-This RFC does NOT define:
+This SPEC does NOT define:
 
 * UI close confirmations
 * Modal stack unwinding
@@ -277,10 +277,10 @@ since teardown (step 2) runs first.
 input_fusion.process_frame(...);
 for fused in fused_events.drain(..) { ... }
 
-// 2. Teardown phase (RFC-HAL-162)
+// 2. Teardown phase (SPEC-HAL-162)
 lifecycle.process_pending_teardowns();
 
-// 3. Signal delivery (RFC-HAL-161)
+// 3. Signal delivery (SPEC-HAL-161)
 deliver_signals(&mut signal_bus, &lifecycle, |envelope| { ... });
 
 // 4. Layout + Paint
@@ -338,7 +338,7 @@ run_single_frame(...);
 
 ## 14. Summary
 
-RFC-HAL-162 seals lifecycle behavior for windows and interaction domains.
+SPEC-HAL-162 seals lifecycle behavior for windows and interaction domains.
 
 It guarantees:
 
@@ -394,7 +394,7 @@ All invariant tests pass (`cargo test --release --lib -- lifecycle::tests`):
 
 ### 15.5 Closure Confirmation
 
-This RFC is formally closed with the following confirmations:
+This SPEC is formally closed with the following confirmations:
 
 1. **LifecycleRegistry is the single source of truth** for WindowId and InteractionDomainId validity.
 
@@ -410,6 +410,6 @@ This RFC is formally closed with the following confirmations:
 
 ## 16. Final Statement
 
-RFC-HAL-162 is complete. No further lifecycle or teardown semantics are permitted outside this RFC.
+SPEC-HAL-162 is complete. No further lifecycle or teardown semantics are permitted outside this SPEC.
 
-**End of RFC-HAL-162**
+**End of SPEC-HAL-162**

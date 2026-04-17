@@ -1,4 +1,4 @@
-// RFC-HAL-052 Stage 13: Grapheme & Affinity Test Suite
+// SPEC-HAL-052 Stage 13: Grapheme & Affinity Test Suite
 //
 // Canonical test module for cursor affinity and grapheme-boundary behavior.
 // This locks down how caret moves through clusters, especially at cluster edges

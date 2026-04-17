@@ -2,7 +2,7 @@
 // TabularSubstrate Guards Integration Tests
 // =============================================================================
 //
-// Tests for RFC-HAL-164/165/168: Invariant enforcement.
+// Tests for SPEC-HAL-164/165/168: Invariant enforcement.
 //
 // Note: Guard internals (FramePhaseGuard, ColumnModelGuard, RowModelGuard)
 // are implementation details not exposed via public API. These tests verify
@@ -25,7 +25,7 @@ use crate::widgets::tabular_view::{Column, ColumnGeometryTable, ColumnModel};
 #[test]
 #[should_panic(expected = "INVARIANT-5")]
 fn test_double_geometry_resolution_panics() {
-    // RFC-HAL-168 INVARIANT-5: Re-resolution within same frame is illegal
+    // SPEC-HAL-168 INVARIANT-5: Re-resolution within same frame is illegal
     let mut model = ColumnModel::new();
     model.push(Column::new(100.0));
 
@@ -37,7 +37,7 @@ fn test_double_geometry_resolution_panics() {
 #[test]
 #[should_panic(expected = "INVARIANT-6")]
 fn test_geometry_read_before_resolution_panics() {
-    // RFC-HAL-165 INVARIANT-6: Cannot read geometry before resolution
+    // SPEC-HAL-165 INVARIANT-6: Cannot read geometry before resolution
     let table = ColumnGeometryTable::new();
     let _ = table.columns(0); // Should panic
 }
@@ -65,7 +65,7 @@ fn test_geometry_resolution_resets_between_frames() {
 
 #[test]
 fn test_staleness_detection() {
-    // RFC-HAL-168 INVARIANT-7: Stale geometry detection
+    // SPEC-HAL-168 INVARIANT-7: Stale geometry detection
     let mut model = ColumnModel::new();
     model.push(Column::new(100.0));
 

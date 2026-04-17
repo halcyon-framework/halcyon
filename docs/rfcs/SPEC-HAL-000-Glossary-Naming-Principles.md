@@ -1,4 +1,4 @@
-# **RFC-HAL-000: Halcyon — Glossary, Naming Conventions & Design Principles**
+# **SPEC-HAL-000: Halcyon — Glossary, Naming Conventions & Design Principles**
 
 **Author:** JC
 **Date:** 2025-11-17
@@ -10,12 +10,12 @@
 
 ## 1. Purpose
 
-This RFC defines the **common language** of Halcyon.
+This SPEC defines the **common language** of Halcyon.
 
 Before writing any code, we establish:
 - What core terms mean
 - How to name types, modules, and variables
-- Fundamental design principles that apply across all RFCs
+- Fundamental design principles that apply across all SPECs
 
 This is a **reference document** — concise, authoritative, permanent.
 
@@ -313,7 +313,7 @@ halcyon/
 - `//` for implementation notes
 - No obvious comments (e.g., `// increment counter`)
 
-### RFC Format
+### SPEC Format
 - Problem statement first
 - Design principles
 - API examples
@@ -336,8 +336,8 @@ Breaking changes allowed before `1.0.0`.
 
 ## End
 
-This RFC establishes the **foundation language** of Halcyon.
+This SPEC establishes the **foundation language** of Halcyon.
 
-All subsequent RFCs, code, and documentation must follow these conventions.
+All subsequent SPECs, code, and documentation must follow these conventions.
 
-When in doubt, refer to RFC-HAL-000.
+When in doubt, refer to SPEC-HAL-000.

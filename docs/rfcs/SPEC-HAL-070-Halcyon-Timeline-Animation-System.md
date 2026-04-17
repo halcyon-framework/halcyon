@@ -1,6 +1,6 @@
-# **RFC-HAL-070 — Halcyon Timeline Animation System (Keyframes, Curves, Graphs)**
+# **SPEC-HAL-070 — Halcyon Timeline Animation System (Keyframes, Curves, Graphs)**
 
-**RFC-HAL-070**
+**SPEC-HAL-070**
 **Timeline Animation System**
 **Author:** Halcyon Architect
 **Status:** Draft
@@ -8,12 +8,12 @@
 
 **Depends On:**
 
-* RFC-HAL-024 Absolute Logical Space
-* RFC-HAL-034 Rendering Pass Graph
-* RFC-HAL-048 Text Layout Engine
-* RFC-HAL-066 Unified Glyph Raster Pipeline
-* RFC-HAL-068 Text Compositing Effects
-* RFC-HAL-069 Animated Text Effects
+* SPEC-HAL-024 Absolute Logical Space
+* SPEC-HAL-034 Rendering Pass Graph
+* SPEC-HAL-048 Text Layout Engine
+* SPEC-HAL-066 Unified Glyph Raster Pipeline
+* SPEC-HAL-068 Text Compositing Effects
+* SPEC-HAL-069 Animated Text Effects
 
 **Implements:**
 A **fully general animation engine** for Halcyon, powering all:
@@ -440,7 +440,7 @@ Typical UI: < 200 timelines, trivial.
 
 ### **12.2 Future Work**
 
-RFC-HAL-071:
+SPEC-HAL-071:
 
 * **Declarative animation language**
 * Visual timeline editor (future IDE)

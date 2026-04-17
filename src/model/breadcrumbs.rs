@@ -1,4 +1,4 @@
-// RFC-HAL-220: Breadcrumbs Navigation Intent Model
+// SPEC-HAL-220: Breadcrumbs Navigation Intent Model
 // External navigation intent sink. Written by widget, read by caller.
 // Widget retains zero knowledge of emitted values.
 // No persistence, no history, no binding.

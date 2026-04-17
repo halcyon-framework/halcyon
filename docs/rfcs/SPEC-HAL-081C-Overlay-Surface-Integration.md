@@ -1,16 +1,16 @@
-# RFC-HAL-081C — Overlay Surface Integration
+# SPEC-HAL-081C — Overlay Surface Integration
 
 **Status:** Compositor-Complete (upstream routing pending)
-**Extends:** RFC-HAL-081A (Compositor Enforcement, frozen base)
+**Extends:** SPEC-HAL-081A (Compositor Enforcement, frozen base)
 **Scope:** Overlay Surface Contract (compositor-level only)
 **Audience:** Compositor, Renderer, Overlay implementers
 **Depends on:**
-- RFC-HAL-081A (Compositor Enforcement, Phase-1 frozen)
-- RFC-HAL-081B (Multi-Surface Compositor, batching/renderer contracts)
-- RFC-HAL-127 (Overlay Stack and Input Capture)
-- RFC-HAL-137 (Overlay Stack Hardening)
-- RFC-HAL-137B (Overlay Focus, Capture, Modal Enforcement)
-- RFC-HAL-150 (Compositor Authority and Limits)
+- SPEC-HAL-081A (Compositor Enforcement, Phase-1 frozen)
+- SPEC-HAL-081B (Multi-Surface Compositor, batching/renderer contracts)
+- SPEC-HAL-127 (Overlay Stack and Input Capture)
+- SPEC-HAL-137 (Overlay Stack Hardening)
+- SPEC-HAL-137B (Overlay Focus, Capture, Modal Enforcement)
+- SPEC-HAL-150 (Compositor Authority and Limits)
 
 ---
 
@@ -38,7 +38,7 @@ Overlay support exists as **compositor-internal state** and stack operations:
 
 - **`SurfaceStackSnapshot<BaseContract>`** contains only `SurfaceDescriptor<BaseSurfaceTag>`
 - **Overlays are invisible to renderer** — filtered at snapshot boundary
-- **No `parent_surface` in `SurfaceDescriptor`** — ABI frozen per RFC-HAL-081A
+- **No `parent_surface` in `SurfaceDescriptor`** — ABI frozen per SPEC-HAL-081A
 
 ### Query Hardening (Snapshot & Read Paths)
 
@@ -53,7 +53,7 @@ Overlay support exists as **compositor-internal state** and stack operations:
 
 Overlay visibility is **explicit and exclusive** — only `overlay_parent()` and `overlays_of()` expose overlay information.
 
-### Hard Authority Boundaries (RFC-HAL-150)
+### Hard Authority Boundaries (SPEC-HAL-150)
 
 The compositor has **NO** authority over:
 - Input routing
@@ -69,9 +69,9 @@ The renderer has **NO** knowledge of:
 
 ### NOT IMPLEMENTED (design-only)
 
-The following remain design-only and require upstream routing layer (RFC-HAL-127/137/137B):
+The following remain design-only and require upstream routing layer (SPEC-HAL-127/137/137B):
 
-- Input capture, focus, modal behavior (compositor has no authority per RFC-HAL-150)
+- Input capture, focus, modal behavior (compositor has no authority per SPEC-HAL-150)
 - Hit-testing on overlay surfaces (upstream responsibility)
 - Dismissal logic (upstream responsibility)
 - Overlay kind semantics (Tooltip/Menu/Dialog — upstream metadata)
@@ -82,23 +82,23 @@ The following remain design-only and require upstream routing layer (RFC-HAL-127
 
 ## 1. Purpose and Scope
 
-RFC-HAL-081C defines the **surface-level contract** for overlay integration in the compositor.
+SPEC-HAL-081C defines the **surface-level contract** for overlay integration in the compositor.
 
-This RFC addresses ONLY:
+This SPEC addresses ONLY:
 - Surface role classification (Base vs Overlay)
 - Surface provenance (parent-child relationships)
 - Surface lifetime constraints
 - Z-order rules between base and overlay surfaces
 - Integration points with upstream routing
 
-This RFC does NOT address:
+This SPEC does NOT address:
 - Widget semantics (overlays are surfaces, NOT widgets)
-- Hit-testing logic (upstream responsibility per RFC-127/137/137B)
+- Hit-testing logic (upstream responsibility per SPEC-127/137/137B)
 - Input capture implementation (upstream responsibility)
 - Focus management (upstream responsibility)
 - Modal/non-modal behavior (upstream responsibility)
-- Batching/renderer contracts (see RFC-HAL-081B)
-- Scene-key partitioning (see RFC-HAL-081B)
+- Batching/renderer contracts (see SPEC-HAL-081B)
+- Scene-key partitioning (see SPEC-HAL-081B)
 
 ---
 
@@ -151,7 +151,7 @@ Compositor tracks provenance for ordering only; it does NOT interpret provenance
 `SurfaceDescriptor` exposes `parent_surface: Option<SurfaceId>` for upstream routing to inspect.
 
 **INV-PROV-06**
-Upstream routing (per RFC-127/137/137B) uses provenance to determine dismissal scope and capture boundaries.
+Upstream routing (per SPEC-127/137/137B) uses provenance to determine dismissal scope and capture boundaries.
 
 **INV-PROV-07**
 Compositor MUST NOT use provenance for dismissal, capture, or routing decisions.
@@ -228,7 +228,7 @@ Recommended: Base surfaces use z-index range [0, 999]. Overlay surfaces use z-in
 Compositor exposes overlay surfaces via `SurfaceStackSnapshot` (INV-COMP-P03).
 
 **INV-ROUTE-02**
-Upstream routing (RFC-127/137/137B) is SOLE AUTHORITY for:
+Upstream routing (SPEC-127/137/137B) is SOLE AUTHORITY for:
 - Hit-testing overlay bounds
 - Input capture decisions
 - Modal enforcement
@@ -265,7 +265,7 @@ Compositor does NOT know or care what widgets render to an overlay surface.
 Compositor does NOT distinguish tooltip vs dialog vs menu at surface level.
 
 **INV-WIDGET-04**
-Overlay "kind" (Tooltip, Menu, Dialog, etc. per RFC-137) is upstream metadata, NOT compositor state.
+Overlay "kind" (Tooltip, Menu, Dialog, etc. per SPEC-137) is upstream metadata, NOT compositor state.
 
 ### 7.2 Rendering Neutrality
 
@@ -292,7 +292,7 @@ Implementation MUST HALT immediately if any of the following occur:
 | STOP-081C-07 | Compositor interprets overlay kind (Tooltip/Menu/Dialog) |
 | STOP-081C-08 | Overlay z-index assigned below any base surface z-index |
 
-Upon STOP condition: cease implementation, file deviation report, await RFC amendment.
+Upon STOP condition: cease implementation, file deviation report, await SPEC amendment.
 
 ---
 
@@ -300,12 +300,12 @@ Upon STOP condition: cease implementation, file deviation report, await RFC amen
 
 Overlay surface integration may begin ONLY when ALL of the following are true:
 
-- [x] Phase 1 complete (Core Surfaces, RFC-HAL-081A)
+- [x] Phase 1 complete (Core Surfaces, SPEC-HAL-081A)
 - [x] SceneFrame carries SurfaceStackSnapshot
 - [x] DrawPlanBuilder consumes surface stack
 - [x] Widget paint does not iterate compositor
-- [ ] RFC-HAL-081B multi-surface batching implemented
-- [ ] Upstream routing layer exists (RFC-127/137/137B enforcement points)
+- [ ] SPEC-HAL-081B multi-surface batching implemented
+- [ ] Upstream routing layer exists (SPEC-127/137/137B enforcement points)
 - [ ] SurfaceRole and parent_surface fields added to SurfaceDescriptor
 - [ ] Marker types (BaseSurfaceTag, OverlaySurfaceTag) defined
 
@@ -328,32 +328,32 @@ Overlay surface integration is complete when ALL of the following are true:
 
 ## 11. Non-Goals
 
-This RFC explicitly does NOT cover:
+This SPEC explicitly does NOT cover:
 
 | Topic | Reason |
 |-------|--------|
 | Overlay widget implementation | Widget layer, not compositor layer |
-| Hit-test algorithms | Upstream routing (RFC-127/137/137B) |
-| Focus management | Upstream routing (RFC-137B) |
-| Modal capture logic | Upstream routing (RFC-137/137B) |
-| Dismissal behavior | Upstream routing (RFC-137) |
-| Overlay animations | Future RFC |
+| Hit-test algorithms | Upstream routing (SPEC-127/137/137B) |
+| Focus management | Upstream routing (SPEC-137B) |
+| Modal capture logic | Upstream routing (SPEC-137/137B) |
+| Dismissal behavior | Upstream routing (SPEC-137) |
+| Overlay animations | Future SPEC |
 | Overlay anchoring to widgets | Widget layer concern |
-| Batching/renderer contracts | RFC-HAL-081B |
-| Scene-key partitioning | RFC-HAL-081B |
+| Batching/renderer contracts | SPEC-HAL-081B |
+| Scene-key partitioning | SPEC-HAL-081B |
 
 ---
 
-## 12. Relationship to Other RFCs
+## 12. Relationship to Other SPECs
 
-| RFC | Relationship |
+| SPEC | Relationship |
 |-----|--------------|
-| RFC-HAL-081A | Phase-1 enforcement (frozen); 081C extends with overlay specifics |
-| RFC-HAL-081B | Multi-surface compositor contracts (batching, scene_key, renderer) |
-| RFC-HAL-127 | Upstream authority for overlay stack and input capture |
-| RFC-HAL-137 | Upstream authority for overlay hardening and modal contract |
-| RFC-HAL-137B | Upstream authority for focus/capture enforcement |
-| RFC-HAL-150 | Compositor authority limits (compositor reads, routing decides) |
+| SPEC-HAL-081A | Phase-1 enforcement (frozen); 081C extends with overlay specifics |
+| SPEC-HAL-081B | Multi-surface compositor contracts (batching, scene_key, renderer) |
+| SPEC-HAL-127 | Upstream authority for overlay stack and input capture |
+| SPEC-HAL-137 | Upstream authority for overlay hardening and modal contract |
+| SPEC-HAL-137B | Upstream authority for focus/capture enforcement |
+| SPEC-HAL-150 | Compositor authority limits (compositor reads, routing decides) |
 
 ---
 
@@ -361,7 +361,7 @@ This RFC explicitly does NOT cover:
 
 | Date | Change |
 |------|--------|
-| 2026-01-16 | **COMPOSITOR CLOSURE**. All compositor-layer overlay work complete. Query hardening verified. No further compositor changes without new RFC. |
+| 2026-01-16 | **COMPOSITOR CLOSURE**. All compositor-layer overlay work complete. Query hardening verified. No further compositor changes without new SPEC. |
 | 2026-01-16 | Added Implementation Status section. Compositor-internal overlay support verified. |
-| 2026-01-16 | Renumbered from 081B to 081C to resolve collision with Multi-Surface Compositor RFC |
+| 2026-01-16 | Renumbered from 081B to 081C to resolve collision with Multi-Surface Compositor SPEC |
 | 2026-01 | Initial draft. Overlay surface preparation (no implementation). |

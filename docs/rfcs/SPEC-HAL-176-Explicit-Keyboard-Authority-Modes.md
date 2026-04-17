@@ -1,20 +1,20 @@
-# RFC-HAL-176: Explicit Keyboard Authority Modes
+# SPEC-HAL-176: Explicit Keyboard Authority Modes
 
 **Status:** Design / Binding
 **Layer:** Interaction / Input Semantics / Focus Authority
 **Scope:** Keyboard routing modes, authority transitions, spatial navigation, hierarchical capture
 **Depends on:**
 
-* RFC-HAL-002 (Constitution)
-* RFC-HAL-020A (Action System Core Model)
-* RFC-HAL-020B (Contextual Action Resolution)
-* RFC-HAL-020C (Action Binding and Input Mapping)
-* RFC-HAL-020D (Action Execution and Scope Lifecycle)
-* RFC-HAL-038 (Focus Model & Input Routing — implemented baseline)
-* RFC-HAL-089 (Focus Memory Policy — implemented baseline)
-* RFC-HAL-126 (Focus Traversal and Tab Order Contract)
-* RFC-HAL-140 (Focus vs Capture Interaction Authority Separation)
-* RFC-HAL-151 (Multi-Window Focus and Interaction Domains)
+* SPEC-HAL-002 (Constitution)
+* SPEC-HAL-020A (Action System Core Model)
+* SPEC-HAL-020B (Contextual Action Resolution)
+* SPEC-HAL-020C (Action Binding and Input Mapping)
+* SPEC-HAL-020D (Action Execution and Scope Lifecycle)
+* SPEC-HAL-038 (Focus Model & Input Routing — implemented baseline)
+* SPEC-HAL-089 (Focus Memory Policy — implemented baseline)
+* SPEC-HAL-126 (Focus Traversal and Tab Order Contract)
+* SPEC-HAL-140 (Focus vs Capture Interaction Authority Separation)
+* SPEC-HAL-151 (Multi-Window Focus and Interaction Domains)
 
 **Non-Goals:**
 
@@ -22,7 +22,7 @@
 * Accessibility narration
 * IME behavior
 * Command palette / search UI (deferred)
-* Specific widget keybind tables (widget-level RFCs)
+* Specific widget keybind tables (widget-level SPECs)
 
 ---
 
@@ -42,7 +42,7 @@ This conflation produces:
 * ambiguous keyboard ownership
 * inability to traverse complex UIs without a mouse
 
-Halcyon already separates focus and capture at the engine level (RFC-HAL-140). What is missing is a **modal authority system** that governs how keyboard input is interpreted — navigation vs. mutation — and how transitions between these interpretations occur.
+Halcyon already separates focus and capture at the engine level (SPEC-HAL-140). What is missing is a **modal authority system** that governs how keyboard input is interpreted — navigation vs. mutation — and how transitions between these interpretations occur.
 
 ---
 
@@ -50,7 +50,7 @@ Halcyon already separates focus and capture at the engine level (RFC-HAL-140). W
 
 Halcyon introduces **Explicit Keyboard Authority Modes**.
 
-Keyboard input is always routed according to a **single active authority mode**. The mode determines which binding table layer is active (per RFC-HAL-020C). The mode is never inferred heuristically.
+Keyboard input is always routed according to a **single active authority mode**. The mode determines which binding table layer is active (per SPEC-HAL-020C). The mode is never inferred heuristically.
 
 There are exactly **two modes**.
 
@@ -77,15 +77,15 @@ There are exactly **two modes**.
 | `j` / `ArrowDown` | `action::focus_down` | Spatial: nearest focusable below |
 | `k` / `ArrowUp` | `action::focus_up` | Spatial: nearest focusable above |
 | `l` / `ArrowRight` | `action::focus_right` | Spatial: nearest focusable to the right |
-| `Tab` | `action::focus_next` | Structural: next in tree-order (RFC-126) |
-| `Shift+Tab` | `action::focus_prev` | Structural: previous in tree-order (RFC-126) |
+| `Tab` | `action::focus_next` | Structural: next in tree-order (SPEC-126) |
+| `Shift+Tab` | `action::focus_prev` | Structural: previous in tree-order (SPEC-126) |
 | `i` / `Enter` | `action::enter_widget` | Enter capture if capturable; activate if not (§4.1) |
 | `Space` | `action::activate` | Inline activation without mode change (§4.3) |
 | `Escape` | `action::exit_scope` | Pop one focus scope level (§5.2) |
 
-`hjkl` and arrow keys are **spatial** — they consult layout geometry (paint rects) to find the nearest focusable widget in the requested direction. This is a distinct resolver from Tab's structural tree-order traversal (RFC-126 INV-F3).
+`hjkl` and arrow keys are **spatial** — they consult layout geometry (paint rects) to find the nearest focusable widget in the requested direction. This is a distinct resolver from Tab's structural tree-order traversal (SPEC-126 INV-F3).
 
-`Tab`/`Shift-Tab` remain **structural** — tree-order, per RFC-126.
+`Tab`/`Shift-Tab` remain **structural** — tree-order, per SPEC-126.
 
 Both spatial and structural navigation coexist. They are not redundant — spatial is for "go to the thing I can see to my left," structural is for "go to the next thing in logical order."
 
@@ -116,7 +116,7 @@ The capture layer contains only one engine-level binding: Escape releases captur
 
 ## 4. Authority Transitions
 
-All mode transitions are **actions** resolved through RFC-HAL-020B and executed through RFC-HAL-020D. They are never raw events, never hardcoded key handlers, and never bypass InputFusion or the event router.
+All mode transitions are **actions** resolved through SPEC-HAL-020B and executed through SPEC-HAL-020D. They are never raw events, never hardcoded key handlers, and never bypass InputFusion or the event router.
 
 ### 4.1 Entering Capture Mode (`action::enter_widget`)
 
@@ -133,7 +133,7 @@ Resolved when `i` or `Enter` is pressed in Navigation Mode.
    - Active binding table switches to `capture` layer
 4. If `capture_eligible == false` and widget is a **scope container** (§6.3):
    - Push the widget's focus scope onto the scope stack
-   - Focus moves to scope's entry widget (RFC-126 INV-F9)
+   - Focus moves to scope's entry widget (SPEC-126 INV-F9)
    - Authority remains Navigation Mode (children are navigable)
 5. If `capture_eligible == false` and widget is **not** a scope container:
    - Execute `action::activate` instead (inline activation)
@@ -161,7 +161,7 @@ Resolved when `Escape` is pressed in Capture Mode.
 
 Escape means exactly one thing: release keyboard authority. The widget keeps its current state. If the user wants to undo changes, that is `Ctrl+Z` — a separate action, not Escape.
 
-This invariant is non-negotiable. Any widget that overrides Escape to clear, cancel, or revert is **in violation of this RFC**.
+This invariant is non-negotiable. Any widget that overrides Escape to clear, cancel, or revert is **in violation of this SPEC**.
 
 ### 4.3 Inline Activation (`action::activate`)
 
@@ -208,7 +208,7 @@ Mouse click on capturable widget ──→ Capture Mode (direct)
 
 ### 5.1 Scope Stack
 
-Focus scopes (RFC-126 §6, INV-F8–F10) form a **stack**. Entering a compound widget that defines a focus scope pushes a new scope level. Escape pops one level.
+Focus scopes (SPEC-126 §6, INV-F8–F10) form a **stack**. Entering a compound widget that defines a focus scope pushes a new scope level. Escape pops one level.
 
 Example flow:
 
@@ -298,7 +298,7 @@ Widgets that consume keyboard input for state mutation return `true`. Widgets th
 Compound widgets (Panel, List, Tree, TabBar) that contain focusable children define a **focus scope** rather than declaring `capture_eligible = true`. When `action::enter_widget` targets a compound widget:
 
 1. Push the widget's focus scope
-2. Focus moves to the scope's entry widget (RFC-126 INV-F9)
+2. Focus moves to the scope's entry widget (SPEC-126 INV-F9)
 3. Authority remains Navigation Mode (children are navigable)
 
 This is distinct from capture. The user navigates inside the compound widget using the same hjkl/Tab keys. Escape exits the scope.
@@ -347,7 +347,7 @@ Spatial navigation (`action::focus_left/right/up/down`) requires a **spatial foc
 
 ### 7.3 Coexistence with Structural Navigation
 
-Spatial (hjkl/arrows) and structural (Tab/Shift-Tab) navigation are independent systems. They share the focus singleton (RFC-126 INV-F0) but use different resolution algorithms. A user can freely alternate between them.
+Spatial (hjkl/arrows) and structural (Tab/Shift-Tab) navigation are independent systems. They share the focus singleton (SPEC-126 INV-F0) but use different resolution algorithms. A user can freely alternate between them.
 
 ---
 
@@ -355,7 +355,7 @@ Spatial (hjkl/arrows) and structural (Tab/Shift-Tab) navigation are independent 
 
 ### 8.1 Mode as Binding Table Layer (020C)
 
-The keyboard authority mode is implemented as a **binding table layer** per RFC-HAL-020C §E.
+The keyboard authority mode is implemented as a **binding table layer** per SPEC-HAL-020C §E.
 
 * Navigation Mode activates the `navigation` binding layer
 * Capture Mode activates the `capture` binding layer
@@ -397,28 +397,28 @@ All keyboard events enter through InputFusion. Mode state does not bypass, short
 
 ## 9. Integration with Existing Systems
 
-### 9.1 RFC-HAL-140 (Focus vs Capture Separation)
+### 9.1 SPEC-HAL-140 (Focus vs Capture Separation)
 
-RFC-176 is the **behavioral surface** of RFC-140's architectural separation. RFC-140 defines that focus and capture are distinct engine states. RFC-176 defines when and how transitions between them occur via keyboard.
+SPEC-176 is the **behavioral surface** of SPEC-140's architectural separation. SPEC-140 defines that focus and capture are distinct engine states. SPEC-176 defines when and how transitions between them occur via keyboard.
 
-RFC-140's interaction states map directly:
+SPEC-140's interaction states map directly:
 
-| RFC-140 State | RFC-176 Mode |
+| SPEC-140 State | SPEC-176 Mode |
 |--------------|--------------|
 | Focused | Navigation Mode |
 | Focused + Captured | Capture Mode |
 
-### 9.2 RFC-HAL-126 (Focus Traversal)
+### 9.2 SPEC-HAL-126 (Focus Traversal)
 
-Tab/Shift-Tab traversal (RFC-126) operates unchanged. RFC-176 adds spatial traversal as a parallel system. Both share the focus singleton.
+Tab/Shift-Tab traversal (SPEC-126) operates unchanged. SPEC-176 adds spatial traversal as a parallel system. Both share the focus singleton.
 
-RFC-126 focus scopes (INV-F8–F10) are used for the hierarchical scope stack (§5).
+SPEC-126 focus scopes (INV-F8–F10) are used for the hierarchical scope stack (§5).
 
-### 9.3 RFC-HAL-089 (Focus Memory)
+### 9.3 SPEC-HAL-089 (Focus Memory)
 
-Focus memory policy applies normally. When capture releases, focus remains on the widget (no memory restore needed). When a scope pops, focus returns to the parent scope's remembered position per RFC-089.
+Focus memory policy applies normally. When capture releases, focus remains on the widget (no memory restore needed). When a scope pops, focus returns to the parent scope's remembered position per SPEC-089.
 
-### 9.4 RFC-HAL-151 (Interaction Domains)
+### 9.4 SPEC-HAL-151 (Interaction Domains)
 
 Keyboard authority mode is per-interaction-domain (per-window). Each window independently tracks its mode state. Window deactivation does not change mode — it preserves mode for restoration on reactivation.
 
@@ -464,11 +464,11 @@ Keyboard authority mode is per-interaction-domain (per-window). Each window inde
 
 ## 12. Deferred
 
-The following are explicitly out of scope for this RFC:
+The following are explicitly out of scope for this SPEC:
 
-* **Keyboard search / jump (`/` or `f`)** — requires transient overlay UI, matching target semantics, and interaction with type-ahead (RFC-124). Separate RFC.
-* **Visual mode indicators** — how the UI signals current mode to the user. Separate RFC.
-* **Per-widget keybind tables** — widget-specific action providers are defined by widget-level RFCs, not here.
+* **Keyboard search / jump (`/` or `f`)** — requires transient overlay UI, matching target semantics, and interaction with type-ahead (SPEC-124). Separate SPEC.
+* **Visual mode indicators** — how the UI signals current mode to the user. Separate SPEC.
+* **Per-widget keybind tables** — widget-specific action providers are defined by widget-level SPECs, not here.
 * **Gamepad / controller mapping** — future input device support. Bindings are extensible via 020C.
 
 ---
@@ -489,14 +489,14 @@ The following are explicitly out of scope for this RFC:
 * Implement spatial focus resolver reading paint rects
 * Wire `action::focus_left/right/up/down` to spatial resolver
 * Wire `h/j/k/l` and arrow keys to spatial actions in navigation binding layer
-* Existing Tab/Shift-Tab remains structural (RFC-126)
+* Existing Tab/Shift-Tab remains structural (SPEC-126)
 
 ### Phase 3 — Hierarchical Scope Stack
 
 * Implement focus scope stack (push on scope entry, pop on Escape)
 * Wire `action::exit_scope` to scope pop
 * Wire `action::enter_widget` on compound widgets to scope push
-* Integrate with RFC-126 focus containment (INV-F8–F10) and RFC-089 focus memory
+* Integrate with SPEC-126 focus containment (INV-F8–F10) and SPEC-089 focus memory
 
 ### Phase 4 — Widget Integration
 

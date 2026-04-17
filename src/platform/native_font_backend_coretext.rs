@@ -1,6 +1,6 @@
-//! RFC-HAL-047 + RFC-HAL-065: macOS CoreText implementation of `NativeFontBackend`.
+//! SPEC-HAL-047 + SPEC-HAL-065: macOS CoreText implementation of `NativeFontBackend`.
 //!
-//! Per RFC-HAL-065, this backend performs RASTERIZATION ONLY.
+//! Per SPEC-HAL-065, this backend performs RASTERIZATION ONLY.
 //! All text shaping is handled by TextShaper (rustybuzz).
 //!
 //! Uses core-text crate for safe CoreText bindings.
@@ -81,7 +81,7 @@ fn print_font_identity(font: &CTFont, context: &str) {
 /// macOS CoreText implementation of `NativeFontBackend`.
 pub struct CoreTextBackend {
     font_id: u64,
-    /// Optional embedded font data for RFC-HAL-065 unified shaping.
+    /// Optional embedded font data for SPEC-HAL-065 unified shaping.
     /// When present, create_font() uses this instead of the system font.
     font_data: Option<Arc<Vec<u8>>>,
 }
@@ -113,7 +113,7 @@ impl CoreTextBackend {
 
     /// Create a CoreTextBackend from raw font data.
     ///
-    /// This is the preferred constructor for RFC-HAL-065 integration, as it ensures
+    /// This is the preferred constructor for SPEC-HAL-065 integration, as it ensures
     /// the backend rasterizes using the same font data that rustybuzz uses for shaping.
     /// This prevents glyph ID mismatches between shaping and rasterization.
     pub fn new_from_data(font_data: Arc<Vec<u8>>, font_id: u64) -> Option<Self> {

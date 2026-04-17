@@ -1,4 +1,4 @@
-//! RFC-HAL-025: Multi-line Text Layout - LineBreaker
+//! SPEC-HAL-025: Multi-line Text Layout - LineBreaker
 //!
 //! DEPRECATED: This module is maintained for backward compatibility with TextBlock.
 //! For new code, use `ParagraphLayoutEngine` from `crate::core::paragraph`.
@@ -10,7 +10,7 @@
 
 use crate::core::text_engine::{GlyphRun, TextEngine};
 
-// Re-export TextAlign from canonical location (RFC-048)
+// Re-export TextAlign from canonical location (SPEC-048)
 pub use crate::core::paragraph::TextAlign;
 
 /// A single line of text with layout information.

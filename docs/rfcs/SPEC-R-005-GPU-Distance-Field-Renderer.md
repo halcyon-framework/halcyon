@@ -1,15 +1,15 @@
-# **RFC-R-005 — GPU Distance Field Renderer (Vector SDF Pipeline v2)**
+# **SPEC-R-005 — GPU Distance Field Renderer (Vector SDF Pipeline v2)**
 
 **Author:** Halcyon Architect
-**Status:** Retired — SDF functions inlined in shadow/gradient shaders per RFC-R-013-v2. Full SDF pipeline deferred indefinitely.
+**Status:** Retired — SDF functions inlined in shadow/gradient shaders per SPEC-R-013-v2. Full SDF pipeline deferred indefinitely.
 **Version:** 1.0
 
 **Depends On:**
 
-* RFC-R-003 GPU Path Rendering Primer
-* RFC-R-004 GPU Path Renderer (MSAA Vector Pipeline v1)
-* RFC-HAL-024 Unified Coordinate Model
-* RFC-HAL-066 Unified Glyph Raster Pipeline
+* SPEC-R-003 GPU Path Rendering Primer
+* SPEC-R-004 GPU Path Renderer (MSAA Vector Pipeline v1)
+* SPEC-HAL-024 Unified Coordinate Model
+* SPEC-HAL-066 Unified Glyph Raster Pipeline
 
 ---
 
@@ -37,7 +37,7 @@ This is Halcyon's alternative vector pipeline for situations where MSAA tessella
 
 ## **1. Motivation**
 
-While **RFC-R-004 (MSAA Pipeline)** is perfect for:
+While **SPEC-R-004 (MSAA Pipeline)** is perfect for:
 
 * precise shapes
 * UI icons
@@ -59,7 +59,7 @@ Halcyon needs a **second vector path pipeline**:
 * scale-independent
 * ideal for icons, blurs, transforms, zooming, animating
 
-This RFC introduces that pipeline.
+This SPEC introduces that pipeline.
 
 ---
 

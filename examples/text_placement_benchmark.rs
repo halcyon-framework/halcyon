@@ -1,9 +1,9 @@
-// RFC-HAL-092 Text Placement Benchmark
+// SPEC-HAL-092 Text Placement Benchmark
 //
 // Purpose: Exposes whether Halcyon obeys typography + control alignment mandates.
 // Demonstrates the single shared text placement helper: compute_control_text_baseline_y
 //
-// RFC-HAL-092 Section 8A: Baseline-Anchored Control Text Placement
+// SPEC-HAL-092 Section 8A: Baseline-Anchored Control Text Placement
 // INV-TYPO-CTRL-1: Control text uses actual font metrics (ascent + descent), not line_height.
 // INV-TYPO-CTRL-2: Glyphs must be fully contained within control bounds.
 //
@@ -36,12 +36,12 @@ fn main() {
         .with_max_level(tracing::Level::INFO)
         .init();
 
-    println!("=== RFC-HAL-092 Text Placement Benchmark ===");
+    println!("=== SPEC-HAL-092 Text Placement Benchmark ===");
     println!();
     println!("This demo validates baseline alignment across controls.");
     println!("All controls use compute_control_text_baseline_y() for text placement.");
     println!();
-    println!("RFC-HAL-092 Section 8A Invariants:");
+    println!("SPEC-HAL-092 Section 8A Invariants:");
     println!("  INV-TYPO-CTRL-1: Control text uses font metrics, not line_height");
     println!("  INV-TYPO-CTRL-2: Glyphs fully contained within control bounds");
     println!();
@@ -138,7 +138,7 @@ impl Widget for DebugOverlay {
         let grid_color = Color::from_srgb(1.0, 0.2, 0.2, 0.3); // Red, semi-transparent
 
         // Draw 4U baseline grid across the entire area
-        // 4U = 4 logical units (baseline grid per RFC-HAL-090)
+        // 4U = 4 logical units (baseline grid per SPEC-HAL-090)
         let grid_step = 4.0;
         let mut y = rect.y;
         while y < rect.y + rect.height {
@@ -514,7 +514,7 @@ impl Screen for BenchmarkScreen {
             .add_child(title_row, Box::new(FixedSpacer::horizontal(16.0)), None, 0);
         cx.tree.add_child(
             title_row,
-            Box::new(Label::new("Text Placement Benchmark (RFC-HAL-092)")),
+            Box::new(Label::new("Text Placement Benchmark (SPEC-HAL-092)")),
             None,
             1,
         );

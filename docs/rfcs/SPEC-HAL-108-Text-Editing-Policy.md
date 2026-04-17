@@ -1,4 +1,4 @@
-# RFC-HAL-108: Text Editing Policy Layer
+# SPEC-HAL-108: Text Editing Policy Layer
 
 **Status:** Implemented
 **Author:** JC
@@ -29,7 +29,7 @@ Historically, ad-hoc checks lead to:
 * broken undo semantics
 * inconsistent widget behavior
 
-This RFC introduces a **Text Editing Policy Layer** — a declarative, widget-owned rule set that governs *whether* edits are allowed, without changing *how* edits work.
+This SPEC introduces a **Text Editing Policy Layer** — a declarative, widget-owned rule set that governs *whether* edits are allowed, without changing *how* edits work.
 
 ---
 
@@ -210,7 +210,7 @@ Tests must be widget-level, not substrate-level.
 
 ## 8. Migration Plan
 
-* Stage 1: Define policy struct (this RFC)
+* Stage 1: Define policy struct (this SPEC)
 * Stage 2: Wire `enabled` and `read_only`
 * Stage 3: Add `max_len`
 * Stage 4: Extend with future policies (validation hooks, filters)
@@ -221,7 +221,7 @@ No breaking changes required.
 
 ## 9. Summary
 
-This RFC establishes a **clear separation** between:
+This SPEC establishes a **clear separation** between:
 
 * *editing mechanics* (substrate)
 * *behavioral constraints* (policy)
@@ -272,8 +272,8 @@ Scrolling permission is a **policy decision**, separate from scroll mechanics.
 ### 11.2 Invariants
 
 1. Scrolling permission is policy-level.
-2. Scroll offset mechanics are **out of scope** for this RFC.
-3. Caret visibility guarantees are **not defined here** (reserved for future RFC).
+2. Scroll offset mechanics are **out of scope** for this SPEC.
+3. Caret visibility guarantees are **not defined here** (reserved for future SPEC).
 4. When `enabled == false`: scrolling is forbidden.
 5. When `read_only == true` and `scrolling_allowed == true`: scrolling is permitted.
 6. If `scrolling_allowed == false`, overflow content is clipped (not scrollable).
@@ -304,7 +304,7 @@ User-initiated resize permission is a **policy decision**.
 ### 12.2 Invariants
 
 1. Resize permission is policy-level.
-2. Pointer mechanics are **out of scope** for this RFC.
+2. Pointer mechanics are **out of scope** for this SPEC.
 3. Resize MUST NOT mutate document state.
 4. When `enabled == false`: resize is forbidden.
 5. When `user_resize_allowed == true`, resize is bounded by `min_height` / `max_height` from geometry policy.

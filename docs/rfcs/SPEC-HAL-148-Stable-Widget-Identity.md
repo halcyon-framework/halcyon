@@ -1,9 +1,9 @@
-# RFC-HAL-148: Stable Widget Identity
+# SPEC-HAL-148: Stable Widget Identity
 
 **Status:** Binding
 **Layer:** Widget Identity, Diffing, Interaction Continuity
 **Scope:** Stable, authoritative identity for widgets across frames, reflow, and virtualization
-**Depends on:** RFC-HAL-007, RFC-HAL-015, RFC-HAL-035, RFC-HAL-037, RFC-HAL-083
+**Depends on:** SPEC-HAL-007, SPEC-HAL-015, SPEC-HAL-035, SPEC-HAL-037, SPEC-HAL-083
 **Constrains:** Engine-level semantics only (no widget policy invention)
 
 ---
@@ -23,7 +23,7 @@ This is insufficient and fundamentally unsound.
 
 Halcyon requires **explicit, stable widget identity** as a first-class engine concept.
 
-This RFC defines how widget identity is created, preserved, compared, and invalidated —
+This SPEC defines how widget identity is created, preserved, compared, and invalidated —
 and makes identity loss an explicit, detectable event.
 
 ---
@@ -106,7 +106,7 @@ Identity destruction MUST be explicit and observable.
 
 ## SECTION F — Identity and Diffing
 
-The scene diff engine (RFC-HAL-083) MUST:
+The scene diff engine (SPEC-HAL-083) MUST:
 
 * match nodes by identity first
 * treat unmatched identities as removal/addition
@@ -181,7 +181,7 @@ Given identical inputs, identity assignment is deterministic.
 
 ## SECTION L — Acceptance Criteria
 
-RFC-HAL-148 is satisfied when:
+SPEC-HAL-148 is satisfied when:
 
 * [ ] All widgets have explicit stable identity
 * [ ] Diffing matches widgets by identity

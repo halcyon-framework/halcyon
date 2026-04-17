@@ -1,4 +1,4 @@
-//! RFC-HAL-103 Stage 2: Single-font text engine with generic font identity.
+//! SPEC-HAL-103 Stage 2: Single-font text engine with generic font identity.
 //!
 //! This is a lightweight, Send-safe text engine for the UI thread that:
 //! - Uses the legacy embedded Inter font (until OS font discovery is implemented)
@@ -24,12 +24,12 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 // ============================================================================
-// RFC-HAL-103 Stage 2: FontIdentity - Generic font identification
+// SPEC-HAL-103 Stage 2: FontIdentity - Generic font identification
 // ============================================================================
 
 /// Font identity descriptor for generic font ID computation.
 ///
-/// RFC-HAL-103 Stage 2: This struct captures all identity components needed
+/// SPEC-HAL-103 Stage 2: This struct captures all identity components needed
 /// to compute a stable, unique font_id. No font-specific assumptions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FontIdentity {
@@ -117,7 +117,7 @@ impl FontIdentity {
 
 /// Compute a stable font_id from identity and font data.
 ///
-/// RFC-HAL-103 Stage 2: Generic font ID computation. No font-specific assumptions.
+/// SPEC-HAL-103 Stage 2: Generic font ID computation. No font-specific assumptions.
 /// Uses the same algorithm as `FontManager::compute_font_id`.
 ///
 /// Hash inputs (in order):
@@ -196,7 +196,7 @@ struct ShapeCacheEntry {
 /// that matches what FontManager would assign for the same font bytes.
 ///
 /// Key properties:
-/// - Single font only (legacy Inter until RFC-HAL-103 OS font discovery)
+/// - Single font only (legacy Inter until SPEC-HAL-103 OS font discovery)
 /// - font_id computed via generic `compute_font_id()` with `FontIdentity`
 /// - Does NOT hold FontManager reference (lightweight, Send-safe)
 /// - Suitable for simple UI text (labels, buttons, etc.)
@@ -211,7 +211,7 @@ pub struct FontManagerTextEngine {
     units_per_em: u16,
     /// Font ID from FontManager (MUST match renderer's font_id)
     font_id: u64,
-    /// Font identity (RFC-HAL-103 Stage 2)
+    /// Font identity (SPEC-HAL-103 Stage 2)
     identity: FontIdentity,
     /// Shape cache
     shape_cache: HashMap<ShapeKey, ShapeCacheEntry>,
@@ -225,10 +225,10 @@ impl FontManagerTextEngine {
     /// The font_id is computed using the same algorithm as FontManager
     /// to ensure consistency between UI thread shaping and platform thread rasterization.
     ///
-    /// RFC-HAL-103: Currently uses legacy Inter. Future stages will try
+    /// SPEC-HAL-103: Currently uses legacy Inter. Future stages will try
     /// `load_default_system_ui_font()` first, falling back to Inter.
     pub fn new() -> Self {
-        // RFC-HAL-103 Stage 1: Use legacy Inter explicitly
+        // SPEC-HAL-103 Stage 1: Use legacy Inter explicitly
         let descriptor = system_font_provider::load_legacy_embedded_inter();
         let font_data = descriptor.data.clone();
 
@@ -243,7 +243,7 @@ impl FontManagerTextEngine {
             .map(|f| f.units_per_em())
             .unwrap_or(1000);
 
-        // RFC-HAL-103 Stage 2: Construct identity explicitly, no Inter assumptions
+        // SPEC-HAL-103 Stage 2: Construct identity explicitly, no Inter assumptions
         let identity = FontIdentity::new(
             descriptor.family_name,
             Self::extract_postscript_name(&font_data),
@@ -251,7 +251,7 @@ impl FontManagerTextEngine {
             descriptor.italic,
         );
 
-        // Compute font_id using generic compute_font_id (RFC-HAL-103 Stage 2)
+        // Compute font_id using generic compute_font_id (SPEC-HAL-103 Stage 2)
         let font_id = compute_font_id(&identity, &font_data);
 
         let engine = Self {
@@ -275,7 +275,7 @@ impl FontManagerTextEngine {
 
     /// Create a new FontManagerTextEngine, trying OS SystemUI font first.
     ///
-    /// RFC-HAL-103 Stage 3: This is the future-proof entry point.
+    /// SPEC-HAL-103 Stage 3: This is the future-proof entry point.
     /// - First attempts to load the OS system UI font via `load_default_system_ui_font()`
     /// - Falls back to legacy embedded Inter if OS font unavailable
     ///
@@ -346,7 +346,7 @@ impl FontManagerTextEngine {
             .map(|f| f.units_per_em())
             .unwrap_or(1000);
 
-        // RFC-HAL-103 Stage 2: Extract identity from font data
+        // SPEC-HAL-103 Stage 2: Extract identity from font data
         let identity = FontIdentity::from_font_data(&font_data, "Unknown");
 
         Some(Self {
@@ -362,7 +362,7 @@ impl FontManagerTextEngine {
 
     /// Compute font_id for embedded Inter font.
     ///
-    /// RFC-HAL-103 Stage 2: This is now a thin wrapper around `compute_font_id()`.
+    /// SPEC-HAL-103 Stage 2: This is now a thin wrapper around `compute_font_id()`.
     /// Kept for backward compatibility with existing call sites.
     ///
     /// This ensures the UI thread and platform thread use identical font_ids.
@@ -371,7 +371,7 @@ impl FontManagerTextEngine {
         note = "Use compute_font_id() with FontIdentity instead"
     )]
     pub fn compute_font_id_for_inter(data: &[u8]) -> u64 {
-        // RFC-HAL-103 Stage 2: Construct identity from data, use generic compute_font_id
+        // SPEC-HAL-103 Stage 2: Construct identity from data, use generic compute_font_id
         let identity = FontIdentity::new(
             "Inter",
             Self::extract_postscript_name(data),
@@ -383,7 +383,7 @@ impl FontManagerTextEngine {
 
     /// Get the legacy embedded Inter font data.
     ///
-    /// RFC-HAL-103 Stage 1: Explicitly named to indicate this is legacy Inter,
+    /// SPEC-HAL-103 Stage 1: Explicitly named to indicate this is legacy Inter,
     /// not the OS system UI font.
     pub fn legacy_inter_data() -> Arc<Vec<u8>> {
         system_font_provider::load_legacy_embedded_inter().data
@@ -400,7 +400,7 @@ impl FontManagerTextEngine {
         self.font_id
     }
 
-    /// Get the font identity (RFC-HAL-103 Stage 2).
+    /// Get the font identity (SPEC-HAL-103 Stage 2).
     pub fn identity(&self) -> &FontIdentity {
         &self.identity
     }
@@ -564,7 +564,7 @@ impl TextEngine for FontManagerTextEngine {
         backgrounds: Vec<TextBackgroundSpan>,
         sink: &mut dyn PaintSink,
     ) {
-        // RFC-EXIT-A1: Push text with background spans for selection/caret
+        // SPEC-EXIT-A1: Push text with background spans for selection/caret
         sink.push_text_with_backgrounds(run, x, y, color, backgrounds, 0, None);
     }
 
@@ -579,10 +579,10 @@ mod tests {
     use crate::platform::font_manager::FontManager;
 
     // ========================================================================
-    // RFC-HAL-103 Stage 2: FontIdentity and compute_font_id tests
+    // SPEC-HAL-103 Stage 2: FontIdentity and compute_font_id tests
     // ========================================================================
 
-    /// RFC-HAL-103 Stage 2 TEST: Same identity + same data → same ID (determinism)
+    /// SPEC-HAL-103 Stage 2 TEST: Same identity + same data → same ID (determinism)
     #[test]
     fn test_compute_font_id_determinism() {
         let data = FontManagerTextEngine::legacy_inter_data();
@@ -594,7 +594,7 @@ mod tests {
         assert_eq!(id1, id2, "compute_font_id must be deterministic");
     }
 
-    /// RFC-HAL-103 Stage 2 TEST: Same bytes + different family name → different ID
+    /// SPEC-HAL-103 Stage 2 TEST: Same bytes + different family name → different ID
     #[test]
     fn test_compute_font_id_identity_sensitivity() {
         let data = FontManagerTextEngine::legacy_inter_data();
@@ -622,7 +622,7 @@ mod tests {
         );
     }
 
-    /// RFC-HAL-103 Stage 2 TEST: Backward compatibility - Inter ID must match previous
+    /// SPEC-HAL-103 Stage 2 TEST: Backward compatibility - Inter ID must match previous
     #[test]
     #[allow(deprecated)]
     fn test_compute_font_id_backward_compatibility() {
@@ -646,7 +646,7 @@ mod tests {
         );
     }
 
-    /// RFC-HAL-103 Stage 2 TEST: FontIdentity::legacy_inter() produces correct identity
+    /// SPEC-HAL-103 Stage 2 TEST: FontIdentity::legacy_inter() produces correct identity
     #[test]
     fn test_font_identity_legacy_inter() {
         let identity = FontIdentity::legacy_inter();
@@ -656,7 +656,7 @@ mod tests {
         assert!(!identity.italic);
     }
 
-    /// RFC-HAL-103 Stage 2 TEST: FontIdentity::from_font_data extracts correct values
+    /// SPEC-HAL-103 Stage 2 TEST: FontIdentity::from_font_data extracts correct values
     #[test]
     fn test_font_identity_from_font_data() {
         let data = FontManagerTextEngine::legacy_inter_data();
@@ -673,7 +673,7 @@ mod tests {
     // Original tests (updated for Stage 2)
     // ========================================================================
 
-    /// RFC-049/051 INVARIANT TEST: FontManagerTextEngine and FontManager
+    /// SPEC-049/051 INVARIANT TEST: FontManagerTextEngine and FontManager
     /// must produce identical font_ids for the same font data.
     #[test]
     fn test_font_id_consistency_with_font_manager() {
@@ -691,7 +691,7 @@ mod tests {
             false,
         );
 
-        // CRITICAL: These MUST be equal for RFC-049/051 compliance
+        // CRITICAL: These MUST be equal for SPEC-049/051 compliance
         assert_eq!(
             text_engine_font_id, font_manager_font_id,
             "FontManagerTextEngine font_id ({}) must match FontManager font_id ({}) for same font data",
@@ -756,7 +756,7 @@ mod tests {
         );
     }
 
-    /// RFC-HAL-103 Stage 2 TEST: Engine stores and exposes identity
+    /// SPEC-HAL-103 Stage 2 TEST: Engine stores and exposes identity
     #[test]
     fn test_engine_stores_identity() {
         let engine = FontManagerTextEngine::new();
@@ -768,10 +768,10 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-103 Stage 3-4: SystemUI bootstrap tests
+    // SPEC-HAL-103 Stage 3-4: SystemUI bootstrap tests
     // ========================================================================
 
-    /// RFC-HAL-103 Stage 3 TEST: new_with_system_ui falls back to Inter on Linux
+    /// SPEC-HAL-103 Stage 3 TEST: new_with_system_ui falls back to Inter on Linux
     #[test]
     #[cfg(all(unix, not(target_os = "macos")))]
     fn test_new_with_system_ui_falls_back_to_inter() {
@@ -780,7 +780,7 @@ mod tests {
         assert_eq!(id.family_name, "Inter");
     }
 
-    /// RFC-HAL-103 Stage 4 TEST: new_with_system_ui returns Segoe UI on Windows
+    /// SPEC-HAL-103 Stage 4 TEST: new_with_system_ui returns Segoe UI on Windows
     #[test]
     #[cfg(target_os = "windows")]
     fn test_new_with_system_ui_returns_segoe_ui_on_windows() {
@@ -789,7 +789,7 @@ mod tests {
         assert_eq!(id.family_name, "Segoe UI");
     }
 
-    /// RFC-HAL-103 Stage 5 TEST: new_with_system_ui returns system font on macOS
+    /// SPEC-HAL-103 Stage 5 TEST: new_with_system_ui returns system font on macOS
     #[test]
     #[cfg(target_os = "macos")]
     fn test_new_with_system_ui_returns_system_font_on_macos() {

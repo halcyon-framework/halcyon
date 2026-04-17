@@ -1,8 +1,8 @@
-# RFC-HAL-078B: Layout Transition Authorization and Conflict Law
+# SPEC-HAL-078B: Layout Transition Authorization and Conflict Law
 
 **Status:** Implemented / Binding
 **Layer:** Layout → Animation → Rendering Boundary
-**Depends on:** RFC-HAL-078, RFC-HAL-078A
+**Depends on:** SPEC-HAL-078, SPEC-HAL-078A
 **Does NOT depend on:** Style system, animation DSL, widget policy
 **Scope:** Engine-level conflict resolution and legality rules
 **Non-Scope:** Timing, easing, interpolation math, paint mechanics
@@ -11,8 +11,8 @@
 
 ## 1. Motivation
 
-RFC-HAL-078 defines **mechanics**.
-RFC-HAL-078A defines **authorization**.
+SPEC-HAL-078 defines **mechanics**.
+SPEC-HAL-078A defines **authorization**.
 
 What remains unresolved is **conflict law**:
 what happens when *multiple lawful systems* attempt to influence geometry in incompatible ways.
@@ -32,20 +32,20 @@ Without explicit conflict law, the engine risks:
 * frame-order dependence
 * non-local bugs that cannot be reasoned about
 
-This RFC defines **hard, engine-level precedence and exclusion rules** that make conflicts **illegal by construction**.
+This SPEC defines **hard, engine-level precedence and exclusion rules** that make conflicts **illegal by construction**.
 
 ---
 
 ## 2. Architectural Position
 
-This RFC applies **after authorization (078A)** but **before visual application (Stage 3)**.
+This SPEC applies **after authorization (078A)** but **before visual application (Stage 3)**.
 
 Pipeline becomes:
 
 Stage 0 — Geometry Snapshot
 Stage 1 — Eligibility Detection
-Stage 1.5 — Authorization (RFC-HAL-078A)
-Stage 1.75 — Conflict Resolution (THIS RFC)
+Stage 1.5 — Authorization (SPEC-HAL-078A)
+Stage 1.75 — Conflict Resolution (THIS SPEC)
 Stage 2 — Transition Binding
 Stage 3 — Visual Application
 
@@ -252,7 +252,7 @@ Debug-only. No runtime cost.
 
 ## 12. Explicit Non-Goals
 
-This RFC does NOT define:
+This SPEC does NOT define:
 
 * animation blending
 * priority weights
@@ -260,15 +260,15 @@ This RFC does NOT define:
 * user configuration
 * callbacks or hooks
 
-Any such addition violates this RFC.
+Any such addition violates this SPEC.
 
 ---
 
-## 13. Relationship to Other RFCs
+## 13. Relationship to Other SPECs
 
-* RFC-HAL-078 remains purely mechanical
-* RFC-HAL-078A decides **permission**
-* RFC-HAL-078B decides **coexistence legality**
+* SPEC-HAL-078 remains purely mechanical
+* SPEC-HAL-078A decides **permission**
+* SPEC-HAL-078B decides **coexistence legality**
 
 All three are required for production safety.
 
@@ -276,7 +276,7 @@ All three are required for production safety.
 
 ## 14. Acceptance Criteria
 
-This RFC is complete when:
+This SPEC is complete when:
 
 * Conflicting systems never affect the same widget visually
 * Removing render-time scroll transforms does not break layout transitions
@@ -287,7 +287,7 @@ This RFC is complete when:
 
 ## 15. Final Statement
 
-This RFC makes layout transitions **safe in a real engine**.
+This SPEC makes layout transitions **safe in a real engine**.
 
 No ambiguity.
 No stacked motion.

@@ -1,4 +1,4 @@
-# **RFC-HAL-026: Dirty Flag System & Layout Invalidation Model**
+# **SPEC-HAL-026: Dirty Flag System & Layout Invalidation Model**
 
 **Author:** JC
 **Date:** 2025-11-24
@@ -11,7 +11,7 @@
 ## 1. Purpose
 
 Halcyon requires deterministic, high-performance layout behavior.
-This RFC defines the **dirty flag system** and the **rules for invalidation propagation** in the widget tree.
+This SPEC defines the **dirty flag system** and the **rules for invalidation propagation** in the widget tree.
 
 Goals:
 
@@ -21,7 +21,7 @@ Goals:
 * Prevent layout inconsistencies, stale heights, and overlapping content
 * Maintain predictable performance for trading-grade UIs
 
-This RFC supersedes all previous implicit behavior and provides a single authoritative specification.
+This SPEC supersedes all previous implicit behavior and provides a single authoritative specification.
 
 ---
 
@@ -320,7 +320,7 @@ None, if implemented correctly.
 
 ## 12. Conclusion
 
-This RFC defines the authoritative, deterministic dirty flag and invalidation model Halcyon must use.
+This SPEC defines the authoritative, deterministic dirty flag and invalidation model Halcyon must use.
 
 It directly fixes:
 

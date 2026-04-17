@@ -1,4 +1,4 @@
-# **RFC-HAL-027: Scene Graph Batching & Draw-Call Minimization**
+# **SPEC-HAL-027: Scene Graph Batching & Draw-Call Minimization**
 
 **Author:** JC
 **Date:** 2025-11-24
@@ -32,7 +32,7 @@ Halcyon’s renderer must sustain:
 * Zero jank during rapid UI updates (charts, orderbooks, tables)
 
 Unbatched, every widget emits standalone nodes → the renderer emits dozens or hundreds of draw calls.
-This RFC introduces deterministic **batching rules** and a unified **batched scene graph** that collapses redundant draw calls before hitting WGPU.
+This SPEC introduces deterministic **batching rules** and a unified **batched scene graph** that collapses redundant draw calls before hitting WGPU.
 
 ---
 
@@ -64,7 +64,7 @@ Halcyon needs a composable batching system.
 
 * Prepared for instancing
 * Prepared for clip batching
-* Prepared for glyph atlas (RFC-103)
+* Prepared for glyph atlas (SPEC-103)
 
 ---
 
@@ -193,7 +193,7 @@ PIPELINE_LINE      = 3
 PIPELINE_IMAGE     = 4
 ```
 
-Future RFCs may add more.
+Future SPECs may add more.
 
 ---
 
@@ -284,28 +284,28 @@ Used to guarantee batch segmentation.
 
 * Must ensure batching does not reorder nodes across Z boundaries
 * Clip boundaries must never merge
-* Glyph atlas (RFC-103) must use identical texture_id logic
+* Glyph atlas (SPEC-103) must use identical texture_id logic
 * Must update TextEngine to produce atlas ids later
 
 Everything here is deterministic and safe for Halcyon’s retained-mode architecture.
 
 ---
 
-## 12. Future RFC Interactions
+## 12. Future SPEC Interactions
 
-### RFC-103 — Glyph Atlas Cache
+### SPEC-103 — Glyph Atlas Cache
 
-This batching RFC is **mandatory** for that to work.
+This batching SPEC is **mandatory** for that to work.
 
-### RFC-102 — Modular Shader Pipeline
+### SPEC-102 — Modular Shader Pipeline
 
 Batching must match pipeline segmentation.
 
-### RFC-104 — Present Mode / Frame Pacing
+### SPEC-104 — Present Mode / Frame Pacing
 
 Batching reduces frame time, enabling stable pacing.
 
-### RFC-105 — Reactive Signals
+### SPEC-105 — Reactive Signals
 
 Pressure on layout invalidation aligns well with this.
 
@@ -313,6 +313,6 @@ Pressure on layout invalidation aligns well with this.
 
 ## 13. Conclusion
 
-This RFC establishes the new **batched scene graph** for Halcyon, minimizing draw calls and providing deterministic, trading-grade GPU performance.
+This SPEC establishes the new **batched scene graph** for Halcyon, minimizing draw calls and providing deterministic, trading-grade GPU performance.
 
 It replaces the naive per-node drawing model and prepares the renderer for atlas text, clip batching, and modular pipelines.

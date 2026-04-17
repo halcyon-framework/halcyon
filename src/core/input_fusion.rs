@@ -1,4 +1,4 @@
-// RFC-HAL-033: Input Fusion Engine
+// SPEC-HAL-033: Input Fusion Engine
 //
 // Converts raw platform input events into fused, high-level events suitable for widget routing.
 // Handles multi-click detection, drag recognition, scroll normalization, and shortcut matching.
@@ -18,7 +18,7 @@ use std::time::Instant;
 // Configuration Constants
 // ============================================================================
 
-/// RFC-HAL-036 Phase 5: Fast double-click window (milliseconds)
+/// SPEC-HAL-036 Phase 5: Fast double-click window (milliseconds)
 const DOUBLE_CLICK_THRESHOLD_MS: u128 = 200;
 
 // ============================================================================
@@ -47,7 +47,7 @@ const CLICK_DISTANCE_THRESHOLD: f32 = 4.0;
 /// Distance threshold for drag recognition (logical pixels)
 const DRAG_DISTANCE_THRESHOLD: f32 = 4.0;
 
-/// RFC-HAL-036 Phase 4: Device-aware scroll normalization constants
+/// SPEC-HAL-036 Phase 4: Device-aware scroll normalization constants
 /// Mouse wheel uses higher gain for responsive scrolling
 const MOUSE_WHEEL_PIXELS_PER_LINE: f32 = 56.0;
 /// Touchpad uses raw/minimal gain for fine-grained control
@@ -56,17 +56,17 @@ const TOUCHPAD_PIXELS_PER_LINE: f32 = 1.0;
 /// Maximum click count before reset
 const MAX_CLICK_COUNT: u8 = 3;
 
-/// RFC-HAL-036: Time threshold for scroll burst detection (milliseconds)
+/// SPEC-HAL-036: Time threshold for scroll burst detection (milliseconds)
 const SCROLL_FLUSH_THRESHOLD_MS: u128 = 6;
 
 // ============================================================================
-// RFC-HAL-036: Input Coalescing Types
+// SPEC-HAL-036: Input Coalescing Types
 // ============================================================================
 
-/// RFC-HAL-036: Pending pointer move for coalescing high-frequency events
+/// SPEC-HAL-036: Pending pointer move for coalescing high-frequency events
 #[derive(Debug, Clone)]
 struct PendingPointer {
-    /// RFC-HAL-151: Origin window
+    /// SPEC-HAL-151: Origin window
     window_id: WindowId,
     /// Latest position (replaces old)
     pos: Point,
@@ -80,10 +80,10 @@ struct PendingPointer {
     buttons: PointerButtonsState,
 }
 
-/// RFC-HAL-036: Pending scroll for coalescing scroll bursts
+/// SPEC-HAL-036: Pending scroll for coalescing scroll bursts
 #[derive(Debug, Clone)]
 struct PendingScroll {
-    /// RFC-HAL-151: Origin window
+    /// SPEC-HAL-151: Origin window
     window_id: WindowId,
     /// Accumulated delta in pixels
     delta: (f32, f32),
@@ -95,10 +95,10 @@ struct PendingScroll {
     source: ScrollSource,
 }
 
-/// RFC-HAL-036 Phase 3: Pending drag update for coalescing high-frequency drag events
+/// SPEC-HAL-036 Phase 3: Pending drag update for coalescing high-frequency drag events
 #[derive(Debug, Clone)]
 struct PendingDragUpdate {
-    /// RFC-HAL-151: Origin window
+    /// SPEC-HAL-151: Origin window
     window_id: WindowId,
     /// Drag origin (unchanged throughout drag)
     origin: Point,
@@ -127,7 +127,7 @@ struct ActiveDrag {
 }
 
 /// Per-button click tracking state
-/// RFC-HAL-DoubleClick: Coordinates stored in RAW WINDOW-LOGICAL space.
+/// SPEC-HAL-DoubleClick: Coordinates stored in RAW WINDOW-LOGICAL space.
 /// This space is invariant across capture/layout cycles.
 #[derive(Debug, Clone)]
 struct ButtonClickState {
@@ -165,7 +165,7 @@ pub struct PointerFusionState {
     /// Current button states
     buttons: PointerButtonsState,
     /// Click tracking per (device, button) - [Mouse, Touchpad] × [Primary, Secondary, Auxiliary]
-    /// RFC-HAL-DoubleClick: Decoupled from capture/session lifecycle.
+    /// SPEC-HAL-DoubleClick: Decoupled from capture/session lifecycle.
     /// This ensures multi-click detection survives pointer capture teardown.
     click_state: [[ButtonClickState; 3]; 2],
     /// Drag tracking per button
@@ -210,7 +210,7 @@ impl PointerFusionState {
     }
 
     /// Check and update click count, returns click count for this press.
-    /// RFC-HAL-DoubleClick: Now per-device AND per-button to survive capture teardown.
+    /// SPEC-HAL-DoubleClick: Now per-device AND per-button to survive capture teardown.
     /// INVARIANT: `pos_raw` must be in raw window-logical coordinates (physical / scale_factor).
     /// This coordinate space is invariant across capture/layout/scroll cycles.
     /// Multi-click detection invariant:
@@ -336,7 +336,7 @@ pub struct ScrollFusionState {
     // Reserved for future accumulation of sub-pixel deltas
     _residual_x: f32,
     _residual_y: f32,
-    /// RFC-HAL-033 Phase 2: Device scale factor for proper DPI-aware scroll normalization
+    /// SPEC-HAL-033 Phase 2: Device scale factor for proper DPI-aware scroll normalization
     scale_factor: f32,
 }
 
@@ -361,8 +361,8 @@ impl ScrollFusionState {
     }
 
     /// Normalize wheel delta to logical pixels
-    /// RFC-HAL-033 Phase 2: Multiplies by scale_factor for consistent behavior across DPI settings
-    /// RFC-HAL-036 Phase 4: Device-aware normalization for responsive scroll
+    /// SPEC-HAL-033 Phase 2: Multiplies by scale_factor for consistent behavior across DPI settings
+    /// SPEC-HAL-036 Phase 4: Device-aware normalization for responsive scroll
     fn normalize_delta(&self, delta: WheelDelta, device: PointerDevice) -> (f32, f32) {
         match delta {
             WheelDelta::Lines(x, y) => {
@@ -467,7 +467,7 @@ impl ShortcutFusionState {
 // ============================================================================
 
 // ----------------------------------------------------------------------------
-// RFC-HAL-036: Coalescing Flush Boundary Rules
+// SPEC-HAL-036: Coalescing Flush Boundary Rules
 // ----------------------------------------------------------------------------
 // These rules define when pending coalesced events must be flushed to maintain
 // correct event ordering and responsive interaction.
@@ -505,15 +505,15 @@ pub struct InputFusion {
     scroll_state: ScrollFusionState,
     shortcut_state: ShortcutFusionState,
     last_time: Instant,
-    /// RFC-HAL-151: Current window being processed (set at start of process_raw)
+    /// SPEC-HAL-151: Current window being processed (set at start of process_raw)
     current_window_id: WindowId,
 
-    // RFC-HAL-036: Coalescing state
+    // SPEC-HAL-036: Coalescing state
     /// Pending pointer move to coalesce
     pending_pointer: Option<PendingPointer>,
     /// Pending scroll to coalesce
     pending_scroll: Option<PendingScroll>,
-    /// RFC-HAL-036 Phase 3: Pending drag update to coalesce
+    /// SPEC-HAL-036 Phase 3: Pending drag update to coalesce
     pending_drag_update: Option<PendingDragUpdate>,
 }
 
@@ -535,9 +535,9 @@ impl InputFusion {
             scroll_state: ScrollFusionState::new(),
             shortcut_state: ShortcutFusionState::new(),
             last_time: Instant::now(),
-            // RFC-HAL-151: Default to PRIMARY window
+            // SPEC-HAL-151: Default to PRIMARY window
             current_window_id: WindowId::PRIMARY,
-            // RFC-HAL-036: Initialize coalescing state
+            // SPEC-HAL-036: Initialize coalescing state
             pending_pointer: None,
             pending_scroll: None,
             pending_drag_update: None,
@@ -554,17 +554,17 @@ impl InputFusion {
         self.shortcut_state.unregister(id);
     }
 
-    /// RFC-HAL-033 Phase 2: Set device scale factor for DPI-aware scroll normalization
+    /// SPEC-HAL-033 Phase 2: Set device scale factor for DPI-aware scroll normalization
     /// Call this when scale factor changes (e.g., window moved to different display)
     pub fn set_scale_factor(&mut self, scale: f32) {
         self.scroll_state.set_scale_factor(scale);
     }
 
     // ========================================================================
-    // RFC-HAL-036: Coalescing API
+    // SPEC-HAL-036: Coalescing API
     // ========================================================================
 
-    /// RFC-HAL-036: Flush any pending coalesced events
+    /// SPEC-HAL-036: Flush any pending coalesced events
     ///
     /// Emits pending pointer move and scroll events. Called automatically
     /// before non-coalescable events (button press/release, keys, etc.)
@@ -592,7 +592,7 @@ impl InputFusion {
             });
         }
 
-        // RFC-HAL-036 Phase 3: Flush pending drag update
+        // SPEC-HAL-036 Phase 3: Flush pending drag update
         if let Some(pending) = self.pending_drag_update.take() {
             out.push(FusedInputEvent::DragUpdate {
                 window_id: pending.window_id,
@@ -605,7 +605,7 @@ impl InputFusion {
         }
     }
 
-    /// RFC-HAL-042: Called once per frame, before layout/render.
+    /// SPEC-HAL-042: Called once per frame, before layout/render.
     /// Flushes all coalesced batches (pointer, scroll, drag).
     /// Pushes fused events into `out` in correct order.
     #[allow(unused_variables)]
@@ -618,7 +618,7 @@ impl InputFusion {
         self.flush(out);
     }
 
-    /// RFC-HAL-036: Check if scroll should be flushed due to time threshold
+    /// SPEC-HAL-036: Check if scroll should be flushed due to time threshold
     fn should_flush_scroll(&self, now: Instant) -> bool {
         if let Some(ref pending) = self.pending_scroll {
             let elapsed = now.duration_since(pending.time).as_millis();
@@ -628,7 +628,7 @@ impl InputFusion {
         }
     }
 
-    /// RFC-HAL-036: Flush only pending pointer move
+    /// SPEC-HAL-036: Flush only pending pointer move
     fn flush_pending_pointer(&mut self, out: &mut Vec<FusedInputEvent>) {
         if let Some(pending) = self.pending_pointer.take() {
             out.push(FusedInputEvent::PointerMove {
@@ -642,7 +642,7 @@ impl InputFusion {
         }
     }
 
-    /// RFC-HAL-036: Flush only pending scroll
+    /// SPEC-HAL-036: Flush only pending scroll
     fn flush_pending_scroll(&mut self, out: &mut Vec<FusedInputEvent>) {
         if let Some(pending) = self.pending_scroll.take() {
             out.push(FusedInputEvent::Scroll {
@@ -655,7 +655,7 @@ impl InputFusion {
         }
     }
 
-    /// RFC-HAL-036 Phase 3: Flush only pending drag update
+    /// SPEC-HAL-036 Phase 3: Flush only pending drag update
     fn flush_pending_drag_update(&mut self, out: &mut Vec<FusedInputEvent>) {
         if let Some(pending) = self.pending_drag_update.take() {
             out.push(FusedInputEvent::DragUpdate {
@@ -671,7 +671,7 @@ impl InputFusion {
 
     /// Process a raw input event, producing zero or more fused events
     pub fn process_raw(&mut self, raw: RawInputEvent, out: &mut Vec<FusedInputEvent>) {
-        // RFC-HAL-151: Extract and track window_id for all subsequent fused events
+        // SPEC-HAL-151: Extract and track window_id for all subsequent fused events
         self.current_window_id = raw.window_id();
 
         match raw {
@@ -682,7 +682,7 @@ impl InputFusion {
                 position,
                 delta,
             } => {
-                // RFC-HAL-036: Flush pending scroll (cross-type flush)
+                // SPEC-HAL-036: Flush pending scroll (cross-type flush)
                 self.flush_pending_scroll(out);
                 self.process_pointer_moved(time, device, position, delta, out);
             }
@@ -694,7 +694,7 @@ impl InputFusion {
                 state,
                 position,
             } => {
-                // RFC-HAL-036: Flush all pending events before button press/release
+                // SPEC-HAL-036: Flush all pending events before button press/release
                 self.flush(out);
                 self.process_pointer_button(time, device, button, state.into(), position, out);
             }
@@ -705,7 +705,7 @@ impl InputFusion {
                 delta,
                 position,
             } => {
-                // RFC-HAL-036: Flush pending pointer (cross-type flush)
+                // SPEC-HAL-036: Flush pending pointer (cross-type flush)
                 self.flush_pending_pointer(out);
                 self.process_pointer_wheel(time, device, delta, position, out);
             }
@@ -717,7 +717,7 @@ impl InputFusion {
                 repeat,
                 modifiers,
             } => {
-                // RFC-HAL-036: Flush all pending events before key events
+                // SPEC-HAL-036: Flush all pending events before key events
                 self.flush(out);
                 self.process_key(time, key_code, state, repeat, modifiers, out);
             }
@@ -727,7 +727,7 @@ impl InputFusion {
                 text,
                 modifiers,
             } => {
-                // RFC-HAL-036: Flush all pending events before text input
+                // SPEC-HAL-036: Flush all pending events before text input
                 self.flush(out);
                 out.push(FusedInputEvent::TextInput {
                     window_id: self.current_window_id,
@@ -741,7 +741,7 @@ impl InputFusion {
                 time,
                 focused,
             } => {
-                // RFC-HAL-036: Flush all pending events before focus change
+                // SPEC-HAL-036: Flush all pending events before focus change
                 self.flush(out);
                 // Cancel any active drag on focus loss
                 if !focused {
@@ -758,7 +758,7 @@ impl InputFusion {
                 width,
                 height,
             } => {
-                // RFC-HAL-044: Resize events update constraints AND notify screens
+                // SPEC-HAL-044: Resize events update constraints AND notify screens
                 // INV-RESIZE-SIGNAL-1: Every resize must be delivered to active Screen
                 out.push(FusedInputEvent::Resize {
                     window_id: self.current_window_id,
@@ -767,7 +767,7 @@ impl InputFusion {
                 });
             }
             RawInputEvent::ScaleFactorChanged { .. } => {
-                // RFC-HAL-266: Handled by run_ui_loop directly, not fused.
+                // SPEC-HAL-266: Handled by run_ui_loop directly, not fused.
             }
         }
         self.last_time = Instant::now();
@@ -786,7 +786,7 @@ impl InputFusion {
 
         // Check for drag start/update
         if let Some(ref drag) = self.pointer_state.active_drag {
-            // RFC-HAL-036 Phase 3: Coalesce drag updates instead of immediate emit
+            // SPEC-HAL-036 Phase 3: Coalesce drag updates instead of immediate emit
             // Extract values before calling method to avoid borrow conflict
             let origin = drag.origin;
             let button = drag.button;
@@ -804,7 +804,7 @@ impl InputFusion {
                 {
                     let distance = position.distance(press_pos);
                     if distance >= DRAG_DISTANCE_THRESHOLD {
-                        // RFC-HAL-036: Flush pending pointer before drag start
+                        // SPEC-HAL-036: Flush pending pointer before drag start
                         self.flush_pending_pointer(out);
 
                         // Start drag
@@ -844,7 +844,7 @@ impl InputFusion {
                 }
             }
 
-            // RFC-HAL-036 Phase 2: Coalesce pointer moves when not dragging
+            // SPEC-HAL-036 Phase 2: Coalesce pointer moves when not dragging
             // Events are flushed by caller before render (frame-end flush pattern)
             if !drag_started {
                 self.coalesce_pointer_move(time, device, position, delta);
@@ -852,7 +852,7 @@ impl InputFusion {
         }
     }
 
-    /// RFC-HAL-036: Coalesce pointer move event
+    /// SPEC-HAL-036: Coalesce pointer move event
     fn coalesce_pointer_move(
         &mut self,
         time: Instant,
@@ -881,7 +881,7 @@ impl InputFusion {
         }
     }
 
-    /// RFC-HAL-036 Phase 3: Coalesce drag update event
+    /// SPEC-HAL-036 Phase 3: Coalesce drag update event
     fn coalesce_drag_update(
         &mut self,
         time: Instant,
@@ -919,7 +919,7 @@ impl InputFusion {
         position: Point,
         out: &mut Vec<FusedInputEvent>,
     ) {
-        // RFC-HAL-036 Phase 4: Hard-flush all coalesced batches before any button event
+        // SPEC-HAL-036 Phase 4: Hard-flush all coalesced batches before any button event
         // This ensures crisp click/double-click detection without delay
         self.flush_pending_pointer(out);
         self.flush_pending_scroll(out);
@@ -948,7 +948,7 @@ impl InputFusion {
                 };
 
                 // Check click count
-                // RFC-HAL-DoubleClick: Pass device for per-device click tracking
+                // SPEC-HAL-DoubleClick: Pass device for per-device click tracking
                 let click_count = self
                     .pointer_state
                     .check_click(device, button, position, time);
@@ -1002,19 +1002,19 @@ impl InputFusion {
         position: Point,
         out: &mut Vec<FusedInputEvent>,
     ) {
-        // RFC-HAL-036 Phase 4: Pass device for device-aware normalization
+        // SPEC-HAL-036 Phase 4: Pass device for device-aware normalization
         let (dx, dy) = self.scroll_state.normalize_delta(delta, device);
         let source = match device {
             PointerDevice::Mouse => ScrollSource::Wheel,
             PointerDevice::Touchpad => ScrollSource::Touchpad,
         };
 
-        // RFC-HAL-036 Phase 2: Coalesce scroll events within time threshold
+        // SPEC-HAL-036 Phase 2: Coalesce scroll events within time threshold
         // Events are flushed by caller before render (frame-end flush pattern)
         self.coalesce_scroll(time, position, (dx, dy), source, out);
     }
 
-    /// RFC-HAL-036: Coalesce scroll event
+    /// SPEC-HAL-036: Coalesce scroll event
     fn coalesce_scroll(
         &mut self,
         time: Instant,
@@ -1297,7 +1297,7 @@ mod tests {
         fusion.flush(&mut out);
         assert_eq!(out.len(), 1);
         if let FusedInputEvent::Scroll { delta, .. } = &out[0] {
-            // RFC-HAL-036 Phase 4: Mouse wheel uses 56.0 px/line for responsive scroll
+            // SPEC-HAL-036 Phase 4: Mouse wheel uses 56.0 px/line for responsive scroll
             assert_eq!(delta.1, 56.0); // 1 line * 56 pixels/line (mouse wheel)
         } else {
             panic!("Expected Scroll event");
@@ -1305,13 +1305,13 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-036: Input Coalescing Tests (Phase 2)
+    // SPEC-HAL-036: Input Coalescing Tests (Phase 2)
     // Tests for the coalescing behavior with frame-synchronized flush pattern.
     // ========================================================================
 
     #[test]
     fn test_pointer_move_coalescing() {
-        // RFC-HAL-036: Feed 10 PointerMoved, expect 1 FusedInputEvent::PointerMove
+        // SPEC-HAL-036: Feed 10 PointerMoved, expect 1 FusedInputEvent::PointerMove
         let mut fusion = InputFusion::new();
         let mut out = Vec::new();
 
@@ -1357,7 +1357,7 @@ mod tests {
 
     #[test]
     fn test_scroll_coalescing() {
-        // RFC-HAL-036: Feed 5 scroll events, expect 1 Scroll with summed delta
+        // SPEC-HAL-036: Feed 5 scroll events, expect 1 Scroll with summed delta
         let mut fusion = InputFusion::new();
         let mut out = Vec::new();
 
@@ -1395,7 +1395,7 @@ mod tests {
 
     #[test]
     fn test_flush_on_interaction() {
-        // RFC-HAL-036: Moves → Down should flush coalesced move before Down
+        // SPEC-HAL-036: Moves → Down should flush coalesced move before Down
         let mut fusion = InputFusion::new();
         let mut out = Vec::new();
 
@@ -1444,7 +1444,7 @@ mod tests {
 
     #[test]
     fn test_drag_boundary_coalescing() {
-        // RFC-HAL-036: Moves before DragStart must coalesce
+        // SPEC-HAL-036: Moves before DragStart must coalesce
         let mut fusion = InputFusion::new();
         let mut out = Vec::new();
 
@@ -1562,12 +1562,12 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-036 Phase 3: Drag Update Coalescing Tests
+    // SPEC-HAL-036 Phase 3: Drag Update Coalescing Tests
     // ========================================================================
 
     #[test]
     fn test_drag_update_coalescing_basic() {
-        // RFC-HAL-036 Phase 3: Feed drag updates, expect coalescing
+        // SPEC-HAL-036 Phase 3: Feed drag updates, expect coalescing
         let mut fusion = InputFusion::new();
         let mut out = Vec::new();
 
@@ -1652,7 +1652,7 @@ mod tests {
 
     #[test]
     fn test_drag_flush_on_button_up() {
-        // RFC-HAL-036 Phase 3: Button release must flush pending drag then emit DragEnd
+        // SPEC-HAL-036 Phase 3: Button release must flush pending drag then emit DragEnd
         let mut fusion = InputFusion::new();
         let mut out = Vec::new();
 
@@ -1755,7 +1755,7 @@ mod tests {
 
     #[test]
     fn test_drag_start_order_preserved() {
-        // RFC-HAL-036 Phase 3: Regression - DragStart before DragUpdate order must be preserved
+        // SPEC-HAL-036 Phase 3: Regression - DragStart before DragUpdate order must be preserved
         let mut fusion = InputFusion::new();
         let mut out = Vec::new();
 

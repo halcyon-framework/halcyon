@@ -1,4 +1,4 @@
-//! RFC-HAL-065: Unified Text Shaping via rustybuzz
+//! SPEC-HAL-065: Unified Text Shaping via rustybuzz
 //!
 //! Platform-agnostic text shaping engine that provides:
 //! - Complete Unicode-correct shaping
@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 /// Text direction for shaping.
 ///
-/// Per RFC-HAL-065, we only support horizontal text (no TTB).
+/// Per SPEC-HAL-065, we only support horizontal text (no TTB).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TextDirection {
     #[default]

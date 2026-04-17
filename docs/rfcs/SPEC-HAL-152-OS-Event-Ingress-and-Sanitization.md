@@ -1,14 +1,14 @@
 **Filename:**
-`docs/rfcs/RFC-HAL-152-OS-Event-Ingress-and-Sanitization.md`
+`docs/SPECs/SPEC-HAL-152-OS-Event-Ingress-and-Sanitization.md`
 
 ---
 
-# RFC-HAL-152: OS Event Ingress and Sanitization
+# SPEC-HAL-152: OS Event Ingress and Sanitization
 
 **Status:** Binding
 **Layer:** Platform Boundary / Input Ingress
 **Scope:** Ingress, normalization, validation, and rejection of OS-originated events
-**Depends on:** RFC-HAL-033, RFC-HAL-038, RFC-HAL-140, RFC-HAL-151
+**Depends on:** SPEC-HAL-033, SPEC-HAL-038, SPEC-HAL-140, SPEC-HAL-151
 **Constrains:** Engine-level semantics only (no OS policy invention)
 
 ---
@@ -25,7 +25,7 @@ Operating systems deliver input as **untrusted, lossy, inconsistent streams**:
 
 If OS events enter Halcyon directly, **engine invariants are violated at the boundary**.
 
-This RFC defines a **hard ingress layer** that sanitizes, normalizes, and validates all OS events **before** they can influence interaction state.
+This SPEC defines a **hard ingress layer** that sanitizes, normalizes, and validates all OS events **before** they can influence interaction state.
 
 ---
 
@@ -118,7 +118,7 @@ OS events MUST NOT imply capture.
 **INV-OS-NO-IMPLICIT-FOCUS**
 Pointer movement MUST NOT imply focus.
 
-Capture and focus transitions are handled **only** by engine logic per RFC-HAL-140 and RFC-HAL-151.
+Capture and focus transitions are handled **only** by engine logic per SPEC-HAL-140 and SPEC-HAL-151.
 
 ---
 
@@ -168,20 +168,20 @@ Ingress MUST NOT allocate on the hot path.
 
 ---
 
-## SECTION L — Interaction with Existing RFCs
+## SECTION L — Interaction with Existing SPECs
 
-* Gesture arbitration: RFC-HAL-033
-* Focus routing: RFC-HAL-038
-* Focus vs capture: RFC-HAL-140
-* Multi-window domains: RFC-HAL-151
+* Gesture arbitration: SPEC-HAL-033
+* Focus routing: SPEC-HAL-038
+* Focus vs capture: SPEC-HAL-140
+* Multi-window domains: SPEC-HAL-151
 
-RFC-HAL-152 introduces **no new interaction behavior**, only boundary enforcement.
+SPEC-HAL-152 introduces **no new interaction behavior**, only boundary enforcement.
 
 ---
 
 ## SECTION M — Acceptance Criteria
 
-RFC-HAL-152 is satisfied when:
+SPEC-HAL-152 is satisfied when:
 
 * [ ] Raw OS events never reach engine logic
 * [ ] Invalid sequences are dropped deterministically

@@ -1,28 +1,28 @@
-# RFC-HAL-226 Amendment A: **Tooltip Wrapper — Consumer API Contract**
+# SPEC-HAL-226 Amendment A: **Tooltip Wrapper — Consumer API Contract**
 
 ### *Hover Delay, Trigger Binding, and Auto-Placement*
 
 **Author:** JC
-**Status:** Draft Amendment to RFC-HAL-226
-**Amendment Type:** B (Extending) per RFC-HAL-002A
+**Status:** Draft Amendment to SPEC-HAL-226
+**Amendment Type:** B (Extending) per SPEC-HAL-002A
 **Depends on:**
 
-* RFC-HAL-226 (Tooltip, Hint, and Help Surfaces)
-* RFC-HAL-002 (Constitution & Architectural Invariants)
+* SPEC-HAL-226 (Tooltip, Hint, and Help Surfaces)
+* SPEC-HAL-002 (Constitution & Architectural Invariants)
 
 ---
 
 # 1. Purpose
 
-RFC-HAL-226 defines the low-level `TooltipSurface` — a non-interactive overlay primitive with explicit show/hide semantics. It deliberately defers hover delay, trigger binding, and auto-placement as non-goals.
+SPEC-HAL-226 defines the low-level `TooltipSurface` — a non-interactive overlay primitive with explicit show/hide semantics. It deliberately defers hover delay, trigger binding, and auto-placement as non-goals.
 
 This amendment fills that gap by specifying the **consumer-facing API contract** that sits above `TooltipSurface`. It defines how widgets bind tooltip content, when tooltips appear and disappear, and where they are placed.
 
-This amendment does NOT weaken any RFC-226 invariant. `TooltipSurface` remains informational-only, non-interactive, timer-free, and externally driven. The amendment adds a new layer above it.
+This amendment does NOT weaken any SPEC-226 invariant. `TooltipSurface` remains informational-only, non-interactive, timer-free, and externally driven. The amendment adds a new layer above it.
 
 ---
 
-# 2. Sections Added to RFC-HAL-226
+# 2. Sections Added to SPEC-HAL-226
 
 The following sections are appended after §5 (Acceptance Criteria).
 
@@ -174,7 +174,7 @@ At most one tooltip is visible at any time. Showing a new tooltip dismisses the 
 
 ## §10. Updated Acceptance Criteria
 
-In addition to RFC-226 §5:
+In addition to SPEC-226 §5:
 
 - `cx.tooltip()` registers trigger regions without widget-level timer code.
 - Show delay defaults to 500ms, configurable in theme.
@@ -186,7 +186,7 @@ In addition to RFC-226 §5:
 
 ---
 
-## §11. Consistency Matrix (RFC-HAL-002A Required)
+## §11. Consistency Matrix (SPEC-HAL-002A Required)
 
 | Pillar | Status |
 |--------|--------|
@@ -197,4 +197,4 @@ In addition to RFC-226 §5:
 | E — GPU-First | Preserved. TooltipSurface renders via overlay pass. |
 | F — Sovereignty | Preserved. No OS tooltip APIs used. |
 
-No permanent invariants weakened. This amendment extends RFC-226 with a consumer API layer.
+No permanent invariants weakened. This amendment extends SPEC-226 with a consumer API layer.

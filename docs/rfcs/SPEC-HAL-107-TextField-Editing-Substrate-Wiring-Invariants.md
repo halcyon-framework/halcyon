@@ -1,4 +1,4 @@
-### RFC-HAL-107: TextField ↔ Editing Substrate Wiring Invariants
+### SPEC-HAL-107: TextField ↔ Editing Substrate Wiring Invariants
 
 **Status:** Implemented
 **Scope:** TextField widget only
@@ -8,22 +8,22 @@
 
 ## 1. Motivation
 
-The editing substrate (RFC-HAL-052) is complete and correct.
-TextField integration (RFC-HAL-105) is functionally incomplete due to missing **wiring invariants**, not missing logic.
+The editing substrate (SPEC-HAL-052) is complete and correct.
+TextField integration (SPEC-HAL-105) is functionally incomplete due to missing **wiring invariants**, not missing logic.
 
-This RFC exists to:
+This SPEC exists to:
 
 * Eliminate ambiguity in ownership of cursor, selection, and edits
 * Prevent regression into char-based logic
 * Make selection, navigation, and editing behavior mechanically enforceable
 
-This RFC is **not optional**. Any TextField behavior violating it is a bug.
+This SPEC is **not optional**. Any TextField behavior violating it is a bug.
 
 ---
 
 ## 2. Non-Goals
 
-This RFC explicitly does **not**:
+This SPEC explicitly does **not**:
 
 * Redesign selection behavior
 * Add IME, clipboard, or undo/redo
@@ -52,7 +52,7 @@ This RFC explicitly does **not**:
 3. **All cursor movement MUST go through substrate functions**
 4. **All document mutation MUST go through substrate functions**
 
-Any violation = RFC breach.
+Any violation = SPEC breach.
 
 ---
 
@@ -198,7 +198,7 @@ TextField MUST NOT:
 
 ## 12. Compliance Checklist (Mechanical)
 
-A TextField implementation is RFC-HAL-107 compliant **iff**:
+A TextField implementation is SPEC-HAL-107 compliant **iff**:
 
 * All navigation paths call substrate functions
 * All edits call substrate functions
@@ -208,21 +208,21 @@ A TextField implementation is RFC-HAL-107 compliant **iff**:
 
 ---
 
-## 13. Relationship to Other RFCs
+## 13. Relationship to Other SPECs
 
-* **Depends on:** RFC-HAL-052, RFC-HAL-105
-* **Constrains:** RFC-HAL-105 implementation
+* **Depends on:** SPEC-HAL-052, SPEC-HAL-105
+* **Constrains:** SPEC-HAL-105 implementation
 * **Prepares for:** IME, clipboard, undo/redo
 
 ---
 
 ## 14. Enforcement
 
-Any future TextField change violating this RFC:
+Any future TextField change violating this SPEC:
 
 * MUST be rejected
 * MUST be reverted
-* MUST reference this RFC in review
+* MUST reference this SPEC in review
 
 ---
 

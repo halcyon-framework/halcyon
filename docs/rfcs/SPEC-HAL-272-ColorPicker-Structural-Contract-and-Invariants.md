@@ -1,4 +1,4 @@
-# RFC-HAL-272: **ColorPicker — Structural Contract and Invariants**
+# SPEC-HAL-272: **ColorPicker — Structural Contract and Invariants**
 
 **Author:** Daedalus
 **Status:** Binding
@@ -6,20 +6,20 @@
 **Scope:** Inline ColorPicker and composite ColorPickerField. OpacityPicker and palette systems are deferred.
 
 **Depends on:**
-- RFC-HAL-002 (Constitution & Architectural Invariants) — §3.11 No Interpretive Intent Resolution; §4.11 Explicit Commit Authority
-- RFC-HAL-001 (Core Architecture)
-- RFC-HAL-207 (Application-Layer Value Binding & UI Boundary Law)
-- RFC-HAL-136 (Transactional Selection and Explicit Commit Semantics)
-- RFC-HAL-093A (Interactive Element States & Micro-Feedback)
-- RFC-HAL-096B (Geometry Tokenization and Theme Authority)
-- RFC-HAL-236 (Overlay Layer Composition and Hit-Test Authority)
-- RFC-HAL-265 (Iconography System and Vector Symbol Architecture)
+- SPEC-HAL-002 (Constitution & Architectural Invariants) — §3.11 No Interpretive Intent Resolution; §4.11 Explicit Commit Authority
+- SPEC-HAL-001 (Core Architecture)
+- SPEC-HAL-207 (Application-Layer Value Binding & UI Boundary Law)
+- SPEC-HAL-136 (Transactional Selection and Explicit Commit Semantics)
+- SPEC-HAL-093A (Interactive Element States & Micro-Feedback)
+- SPEC-HAL-096B (Geometry Tokenization and Theme Authority)
+- SPEC-HAL-236 (Overlay Layer Composition and Hit-Test Authority)
+- SPEC-HAL-265 (Iconography System and Vector Symbol Architecture)
 
 ---
 
 # 1. Purpose
 
-This RFC defines the **full structural contract** for the ColorPicker widget in Halcyon.
+This SPEC defines the **full structural contract** for the ColorPicker widget in Halcyon.
 
 It specifies:
 
@@ -298,13 +298,13 @@ Arrow key events are consumed by the picker while it holds focus. They do not pr
 
 ### INV-272-KBD-2: No Implicit Commit
 
-Arrow key navigation, bracket key hue adjustment, swatch click, and drag release are never commits. Per RFC-HAL-002 §4.11.
+Arrow key navigation, bracket key hue adjustment, swatch click, and drag release are never commits. Per SPEC-HAL-002 §4.11.
 
 ---
 
 # 7. Commit Model
 
-Governed by RFC-HAL-002 §4.11 (Explicit Commit Authority) and RFC-HAL-136 (Transactional Selection).
+Governed by SPEC-HAL-002 §4.11 (Explicit Commit Authority) and SPEC-HAL-136 (Transactional Selection).
 
 ### INV-272-COMMIT-1: Commit Sources
 
@@ -356,7 +356,7 @@ Popup mode is implemented by `ColorPickerField`, a composite widget that owns an
 
 The trigger surface is a fixed-height control displaying a color swatch of the current `selected` color (or a placeholder swatch when `selected` is None) plus an affordance indicator.
 
-### INV-272-POPUP-1: RFC-236 Overlay Mechanism
+### INV-272-POPUP-1: SPEC-236 Overlay Mechanism
 
 `ColorPickerField` registers two `OverlayHitRegion` entries in `paint_overlay`:
 1. Full-window backdrop (registered first, hit-tested last) — outside-click dismissal.
@@ -519,7 +519,7 @@ A calling screen may poll `state.take_changed()` directly in `flush_pending_acti
 | INV-272-COMMIT-4 | Commit is atomic: selected and dirty updated together |
 | INV-272-INLINE-1 | Fixed preferred size; no stretch |
 | INV-272-INLINE-2 | Inline picker does not shift surrounding layout |
-| INV-272-POPUP-1 | RFC-236 OverlayHitRegion mechanism (not RFC-199) |
+| INV-272-POPUP-1 | SPEC-236 OverlayHitRegion mechanism (not SPEC-199) |
 | INV-272-POPUP-2 | PopupPlacement auto-flips on screen overflow |
 | INV-272-POPUP-3 | Outside-click and Escape dismiss without commit |
 | INV-272-POPUP-4 | ColorPickerField calls request_keyboard_capture on open |
@@ -542,10 +542,10 @@ A calling screen may poll `state.take_changed()` directly in `flush_pending_acti
 
 The following are permanently forbidden.
 
-- Widget-side color normalization or nearest-valid substitution on invalid hex input — interaction is a no-op (RFC-HAL-002 §3.11)
-- Implicit commit on drag release, blur, focus loss, or popup dismissal (RFC-HAL-002 §4.11)
+- Widget-side color normalization or nearest-valid substitution on invalid hex input — interaction is a no-op (SPEC-HAL-002 §3.11)
+- Implicit commit on drag release, blur, focus loss, or popup dismissal (SPEC-HAL-002 §4.11)
 - CPU-side gradient rasterization into pixel buffers or textures
-- Direct write to `AppState` from widget event handlers (RFC-HAL-002 §3.7)
+- Direct write to `AppState` from widget event handlers (SPEC-HAL-002 §3.7)
 - Hardcoded UI chrome color values in `paint()` (INV-272-PAINT-2)
 - Geometry recomputation in `paint()` (INV-272-PAINT-3)
 - Sharing `ColorPickerState` across widget instances (INV-272-STATE-2)
@@ -567,8 +567,8 @@ The following are permanently forbidden.
 
 # 14. Deferred
 
-- **OpacityPicker**: standalone alpha-only control — separate RFC
-- **Palette / swatch library**: selectable named or saved colors — separate RFC
-- **Eyedropper**: screen pixel sampling — separate RFC; requires OS capability gating (RFC-HAL-139)
-- **Gradient builder**: multi-stop color editors — separate RFC
-- **ColorSpace**: Lab, LCH, wide-gamut — separate RFC when engine output profiles are defined
+- **OpacityPicker**: standalone alpha-only control — separate SPEC
+- **Palette / swatch library**: selectable named or saved colors — separate SPEC
+- **Eyedropper**: screen pixel sampling — separate SPEC; requires OS capability gating (SPEC-HAL-139)
+- **Gradient builder**: multi-stop color editors — separate SPEC
+- **ColorSpace**: Lab, LCH, wide-gamut — separate SPEC when engine output profiles are defined

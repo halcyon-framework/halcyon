@@ -1,22 +1,22 @@
-# RFC-HAL-261: TabularSubstrate Orchestration Boundary & Engine Contract Law
+# SPEC-HAL-261: TabularSubstrate Orchestration Boundary & Engine Contract Law
 
 **Status:** Binding
 **Layer:** Substrate / Engine Boundary Law
 **Depends On:**
-- RFC-HAL-255 (Column Geometry Engine Extraction)
-- RFC-HAL-256 (Row Topology Engine Architecture)
-- RFC-HAL-257 (Virtualization Strategy Layer)
-- RFC-HAL-258 (Engine Invalidation Graph & Data Flow Law)
+- SPEC-HAL-255 (Column Geometry Engine Extraction)
+- SPEC-HAL-256 (Row Topology Engine Architecture)
+- SPEC-HAL-257 (Virtualization Strategy Layer)
+- SPEC-HAL-258 (Engine Invalidation Graph & Data Flow Law)
 
 ---
 
 ## 1. Purpose
 
-This RFC freezes the architectural boundary between TabularSubstrate (orchestrator) and its extracted engines:
-- ColumnGeometryEngine (RFC-HAL-255)
-- RowTopologyEngine (RFC-HAL-256)
-- VirtualizationEngine (RFC-HAL-257)
-- Engine invalidation graph (RFC-HAL-258)
+This SPEC freezes the architectural boundary between TabularSubstrate (orchestrator) and its extracted engines:
+- ColumnGeometryEngine (SPEC-HAL-255)
+- RowTopologyEngine (SPEC-HAL-256)
+- VirtualizationEngine (SPEC-HAL-257)
+- Engine invalidation graph (SPEC-HAL-258)
 
 It defines:
 - Ownership of state
@@ -25,7 +25,7 @@ It defines:
 - Dirty propagation rules
 - Forbidden cross-layer behavior
 
-This RFC is not about behavior change.
+This SPEC is not about behavior change.
 It is about permanent structural boundaries.
 
 ---
@@ -264,24 +264,24 @@ The following are architectural violations:
 7. Allowing topology engine to mutate SortState.
 8. Allowing virtualization to depend on geometry.
 
-Any of the above breaks RFC-HAL-261.
+Any of the above breaks SPEC-HAL-261.
 
 ---
 
 ## 8. Extraction Status
 
-After this RFC:
+After this SPEC:
 - Column geometry extraction: structurally complete.
 - Row topology extraction: structurally complete.
 - Virtualization extraction: structurally complete.
 - Invalidation ownership separation: complete.
 
-Remaining future extractions (NOT in this RFC):
+Remaining future extractions (NOT in this SPEC):
 - Sort type relocation (blocked by ColumnId location)
 - Tree projection extraction
 - Selection extraction
 
-Those require separate RFCs.
+Those require separate SPECs.
 
 ---
 

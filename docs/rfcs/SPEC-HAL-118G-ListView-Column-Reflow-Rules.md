@@ -1,11 +1,11 @@
-# RFC-HAL-118G: ListView Column Reflow Rules
+# SPEC-HAL-118G: ListView Column Reflow Rules
 
 **Status:** Deprecated
 **Layer:** Layout Resolution / Reflow Semantics
 
-> **DEPRECATED:** This RFC assumes List as substrate with columnar behavior layered on top,
-> which is architecturally invalid. The entire RFC-HAL-117/118 series is deprecated.
-> A new RFC series with a correct root abstraction is required.
+> **DEPRECATED:** This SPEC assumes List as substrate with columnar behavior layered on top,
+> which is architecturally invalid. The entire SPEC-HAL-117/118 series is deprecated.
+> A new SPEC series with a correct root abstraction is required.
 
 ---
 
@@ -15,15 +15,15 @@
 
 ---
 **Scope:** Column positioning and reflow rules for ListView
-**Depends on:** RFC-HAL-118F
-**Enables:** RFC-HAL-118H, RFC-HAL-118K
+**Depends on:** SPEC-HAL-118F
+**Enables:** SPEC-HAL-118H, SPEC-HAL-118K
 **Non-Goals:** Animations, gestures, snapping, persistence, column hiding
 
 ---
 
 ## 1. Purpose
 
-This RFC defines **how columns are positioned and reflowed horizontally** inside `ListView`.
+This SPEC defines **how columns are positioned and reflowed horizontally** inside `ListView`.
 
 It formalizes:
 
@@ -32,7 +32,7 @@ It formalizes:
 * reflow behavior on resize and extent change
 * alignment guarantees across header, body, and footer
 
-This RFC is strictly about **layout math and invariants**, not interaction.
+This SPEC is strictly about **layout math and invariants**, not interaction.
 
 ---
 
@@ -55,7 +55,7 @@ Column positions are:
 Column order is:
 
 * exactly the order defined in `ListView` column list
-* immutable at runtime (no reordering in this RFC)
+* immutable at runtime (no reordering in this SPEC)
 
 Header, body, and footer MUST use the same order source.
 
@@ -102,7 +102,7 @@ This applies identically to:
 Reflow MUST occur when any of the following change:
 
 * column width (resize)
-* column list structure (future RFCs)
+* column list structure (future SPECs)
 * ListView horizontal extent invalidation
 
 Reflow MUST NOT occur on:
@@ -130,7 +130,7 @@ Scroll offset is applied **after** reflow during painting or traversal.
 If total column width exceeds viewport width:
 
 * horizontal overflow is reported
-* scrollbars may appear per RFC-HAL-118E
+* scrollbars may appear per SPEC-HAL-118E
 * column positions remain unchanged in content space
 
 ---
@@ -197,13 +197,13 @@ The following indicate a broken implementation:
 * column resize causes lateral jitter
 * scroll offset affects column X positions
 
-Any of these violate this RFC.
+Any of these violate this SPEC.
 
 ---
 
 ## 12. Acceptance Criteria
 
-This RFC is satisfied if:
+This SPEC is satisfied if:
 
 * column X positions are cumulative and deterministic
 * resizing a column reflows all subsequent columns correctly
@@ -214,7 +214,7 @@ This RFC is satisfied if:
 
 ## 13. Summary
 
-RFC-HAL-118G locks down **column reflow as pure layout math**.
+SPEC-HAL-118G locks down **column reflow as pure layout math**.
 
 It ensures:
 
@@ -222,4 +222,4 @@ It ensures:
 * perfect cross-band alignment
 * strict separation between layout and scrolling
 
-This RFC is a prerequisite for any advanced column features.
+This SPEC is a prerequisite for any advanced column features.

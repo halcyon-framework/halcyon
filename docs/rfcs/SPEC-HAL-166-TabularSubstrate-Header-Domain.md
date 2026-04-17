@@ -1,12 +1,12 @@
-# RFC-HAL-166: TabularSubstrate — Header Domain
+# SPEC-HAL-166: TabularSubstrate — Header Domain
 
 **Status:** Implemented / Closed
 **Layer:** Structural Domains / Interaction Routing
 **Audience:** Engine, Layout, Interaction
 **Depends on:**
-RFC-HAL-008, RFC-HAL-024, RFC-HAL-037, RFC-HAL-079, RFC-HAL-141, RFC-HAL-158
-**Parent:** RFC-HAL-164
-**Consumes:** RFC-HAL-165
+SPEC-HAL-008, SPEC-HAL-024, SPEC-HAL-037, SPEC-HAL-079, SPEC-HAL-141, SPEC-HAL-158
+**Parent:** SPEC-HAL-164
+**Consumes:** SPEC-HAL-165
 
 ---
 
@@ -82,7 +82,7 @@ Explicitly illegal:
 
 ## 10. Scope Boundaries
 
-This RFC does **not** define:
+This SPEC does **not** define:
 
 - resize drag semantics
 - sort behavior
@@ -94,21 +94,21 @@ Those are layered later.
 
 ---
 
-## 11. Relationship to Deprecated RFCs
+## 11. Relationship to Deprecated SPECs
 
-This RFC replaces header-related intent from:
+This SPEC replaces header-related intent from:
 
-- RFC-HAL-117
-- RFC-HAL-118M
-- RFC-HAL-118L
+- SPEC-HAL-117
+- SPEC-HAL-118M
+- SPEC-HAL-118L
 
 No semantics are inherited.
 
 ---
 
-## 12. Next RFC
+## 12. Next SPEC
 
-RFC-HAL-167 will define:
+SPEC-HAL-167 will define:
 
 **Body Domain, Row Projection, and Virtualization Wiring**
 
@@ -116,4 +116,4 @@ RFC-HAL-167 will define:
 
 ## 13. Closure
 
-**This RFC is fully implemented and closed.** Implementation: `src/widgets/tabular_view/header.rs` (HeaderDomain, header cell projection, hit-testing). All invariants (INVARIANT-4 through INVARIANT-7) enforced by domain isolation and intent-only interaction routing. No further work permitted under this RFC.
+**This SPEC is fully implemented and closed.** Implementation: `src/widgets/tabular_view/header.rs` (HeaderDomain, header cell projection, hit-testing). All invariants (INVARIANT-4 through INVARIANT-7) enforced by domain isolation and intent-only interaction routing. No further work permitted under this SPEC.

@@ -1,5 +1,5 @@
 // =============================================================================
-// ListView Authoritative Demo (RFC-HAL-179/179A Compliant)
+// ListView Authoritative Demo (SPEC-HAL-179/179A Compliant)
 // =============================================================================
 //
 // This demo is the SOLE proof that ListView is a usable UI component.
@@ -89,9 +89,9 @@ struct DemoColumns {
 
 /// In-memory data source for ListView demo.
 ///
-/// Implements RFC-HAL-188 DataSource trait with:
+/// Implements SPEC-HAL-188 DataSource trait with:
 /// - 10,000 rows with stable RowIds
-/// - 3 columns (Index, Name, Description) per RFC-HAL-179A
+/// - 3 columns (Index, Name, Description) per SPEC-HAL-179A
 /// - Synchronous, in-memory data (no async, no failures)
 pub struct DemoDataSource {
     /// RowId sequence (stable for demo lifetime).
@@ -313,7 +313,7 @@ impl Screen for ListViewDemoScreen {
     }
 
     fn on_enter(&mut self, _cx: &mut ScreenContext<'_>) {
-        println!("=== ListView Multi-Column Demo (RFC-HAL-179A) ===");
+        println!("=== ListView Multi-Column Demo (SPEC-HAL-179A) ===");
         println!();
         println!("Configuration:");
         println!("  - {} rows (virtualized)", ROW_COUNT);

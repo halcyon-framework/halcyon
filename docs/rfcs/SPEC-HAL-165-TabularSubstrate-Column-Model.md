@@ -1,17 +1,17 @@
-# RFC-HAL-165: TabularSubstrate — Column Model and Geometry Resolution
+# SPEC-HAL-165: TabularSubstrate — Column Model and Geometry Resolution
 
 **Status:** Implemented / Closed
 **Layer:** Structural Geometry / Layout Authority  
 **Audience:** Engine, Layout, Virtualization, Widget Authors  
 **Depends on:**  
-RFC-HAL-008, RFC-HAL-024, RFC-HAL-141, RFC-HAL-145, RFC-HAL-146, RFC-HAL-158  
-**Parent:** RFC-HAL-164
+SPEC-HAL-008, SPEC-HAL-024, SPEC-HAL-141, SPEC-HAL-145, SPEC-HAL-146, SPEC-HAL-158  
+**Parent:** SPEC-HAL-164
 
 ---
 
 ## 1. Purpose
 
-This RFC defines the **Column Model** for TabularSubstrate and establishes the **single authoritative mechanism** for column
+This SPEC defines the **Column Model** for TabularSubstrate and establishes the **single authoritative mechanism** for column
 geometry resolution.
 
 It exists to permanently prevent the previous failure mode where:
@@ -148,7 +148,7 @@ Any of the above is grounds for rejection.
 
 ## 10. Scope Boundaries
 
-This RFC does **not** define:
+This SPEC does **not** define:
 
 * resize interaction
 * sorting
@@ -160,20 +160,20 @@ Those are layered later and must consume this model unchanged.
 
 ---
 
-## 11. Relationship to Deprecated RFCs
+## 11. Relationship to Deprecated SPECs
 
-This RFC replaces all geometry-related intent from:
+This SPEC replaces all geometry-related intent from:
 
-* RFC-HAL-117
-* RFC-HAL-118B–118P
+* SPEC-HAL-117
+* SPEC-HAL-118B–118P
 
 No logic or assumptions are inherited.
 
 ---
 
-## 12. Next RFC
+## 12. Next SPEC
 
-RFC-HAL-166 will define:
+SPEC-HAL-166 will define:
 
 **Header / Body / Footer Domains and Their Wiring**
 
@@ -183,4 +183,4 @@ No interaction semantics yet.
 
 ## 13. Closure
 
-**This RFC is fully implemented and closed.** Implementation: `src/widgets/tabular_view/column.rs` (Column, ColumnId, ColumnModel). Geometry resolution via `ColumnGeometryTable` in `geometry.rs`. All invariants (INVARIANT-1 through INVARIANT-7) enforced by ownership rules and single-resolution-per-frame guards. No further work permitted under this RFC.
+**This SPEC is fully implemented and closed.** Implementation: `src/widgets/tabular_view/column.rs` (Column, ColumnId, ColumnModel). Geometry resolution via `ColumnGeometryTable` in `geometry.rs`. All invariants (INVARIANT-1 through INVARIANT-7) enforced by ownership rules and single-resolution-per-frame guards. No further work permitted under this SPEC.

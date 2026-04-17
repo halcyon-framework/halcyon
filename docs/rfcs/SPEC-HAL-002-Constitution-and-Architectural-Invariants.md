@@ -1,17 +1,17 @@
-# RFC-HAL-002: **Halcyon Constitution & Architectural Invariants**
+# SPEC-HAL-002: **Halcyon Constitution & Architectural Invariants**
 
 ### *Foundational Rules for Stability, Safety, and Long-Term Evolution*
 
 **Author:** JC
 **Status:** Foundational (Immutable except for explicit amendments)
 **Applies To:** Entire Halcyon ecosystem — engine, widgets, renderer, navigation, input, text pipeline, layout, extensions
-**Supersedes:** RFC-HAL-002 (Trading Requirements)
+**Supersedes:** SPEC-HAL-002 (Trading Requirements)
 
 ---
 
 # 1. Purpose
 
-This RFC establishes the **non-negotiable architectural laws** of the Halcyon UI Engine.
+This SPEC establishes the **non-negotiable architectural laws** of the Halcyon UI Engine.
 
 It defines:
 
@@ -19,11 +19,11 @@ It defines:
 * What Halcyon **must never do**
 * The **invariants** that protect the engine from corruption, deadlocks, borrow-checker traps, and maintainability collapse
 * The **anti-poison rules** guaranteeing Halcyon remains stable as it grows into a full, complex UI system
-* The **execution model** that all RFCs, widgets, renderers, and features must obey
+* The **execution model** that all SPECs, widgets, renderers, and features must obey
 
 This is Halcyon’s **Constitution**.
 
-If any RFC or component contradicts this document, **this document wins**.
+If any SPEC or component contradicts this document, **this document wins**.
 
 ---
 
@@ -72,7 +72,7 @@ No OS callback, platform signal, or external system may directly mutate focus, c
 
 #### Sovereignty Invariants
 
-The following invariants establish Halcyon's exclusive semantic authority. These invariants **take precedence** over any conflicting RFC text, implementation, or extension. If conflict exists, these invariants govern.
+The following invariants establish Halcyon's exclusive semantic authority. These invariants **take precedence** over any conflicting SPEC text, implementation, or extension. If conflict exists, these invariants govern.
 
 **INV-SOV-OS-TRANSPORT-ONLY**
 
@@ -152,17 +152,17 @@ Semantic state MUST be explicitly computed from Halcyon's own state model.
 
 **Precedence Statement**
 
-If any RFC, implementation, or extension implies OS semantic authority over focus, capture, modality, routing, layout, composition, draw order, or frame loop semantics, that implication is **invalid** and MUST be corrected to comply with this Constitution.
+If any SPEC, implementation, or extension implies OS semantic authority over focus, capture, modality, routing, layout, composition, draw order, or frame loop semantics, that implication is **invalid** and MUST be corrected to comply with this Constitution.
 
 **Dependent Constraints**
 
 The sovereignty invariants are enforced by and constrain:
 
-* **RFC-HAL-150** — Compositor Authority and Limits: compositor is projection-only, receives authorized geometry, does not own semantics
-* **RFC-HAL-151** — Interaction Domains: focus/capture/routing are Halcyon-scoped, not OS-scoped
-* **RFC-HAL-139** — OS Mediation / Capability Gating: Halcyon requests capabilities; OS mediates access but does not own semantic interpretation
-* **RFC-HAL-030** — Presentation Policy: visual presentation is separate from engine semantics; presentation follows engine authority
-* **RFC-HAL-081B / 081C** — Surface Stack / Overlays: surface ordering is compositor-internal, not OS-managed
+* **SPEC-HAL-150** — Compositor Authority and Limits: compositor is projection-only, receives authorized geometry, does not own semantics
+* **SPEC-HAL-151** — Interaction Domains: focus/capture/routing are Halcyon-scoped, not OS-scoped
+* **SPEC-HAL-139** — OS Mediation / Capability Gating: Halcyon requests capabilities; OS mediates access but does not own semantic interpretation
+* **SPEC-HAL-030** — Presentation Policy: visual presentation is separate from engine semantics; presentation follows engine authority
+* **SPEC-HAL-081B / 081C** — Surface Stack / Overlays: surface ordering is compositor-internal, not OS-managed
 
 **Authority Bleed Examples (Non-Normative)**
 
@@ -429,11 +429,11 @@ Transitions may modify:
 
 Rendering uses a snapshot of the animation buffer.
 
-**Authority Phase Separation (RFC-HAL-145):**
+**Authority Phase Separation (SPEC-HAL-145):**
 
 * Layout, Transition, and Paint are **mutually exclusive authority phases**
 * Transition interpolation is projection-only and non-authoritative
-* See RFC-HAL-141/145 for enforcement details
+* See SPEC-HAL-141/145 for enforcement details
 
 ---
 
@@ -570,7 +570,7 @@ All advanced text interaction must respect:
 * selections use indices
 * IME composition uses ephemeral data
 * all shaping results are frame-local
-* baselines and glyph quads are pixel-stable via RFC-HAL-104
+* baselines and glyph quads are pixel-stable via SPEC-HAL-104
 
 ---
 
@@ -582,7 +582,7 @@ The renderer must guarantee:
 * batching by material
 * no mid-draw mutation
 * scene graph immutability within a frame
-* pixel-snapped text as per RFC-HAL-104
+* pixel-snapped text as per SPEC-HAL-104
 * **never** read from WidgetTree during GPU submission
 
 ---
@@ -610,11 +610,11 @@ No extension may introduce back-pointers or cross-phase mutation.
 
 # 10. Violations and Amendment Process
 
-Any RFC or implementation that conflicts with this Constitution:
+Any SPEC or implementation that conflicts with this Constitution:
 
 * Must be corrected or amended.
 * Changes to this document require an **explicit constitutional amendment**.
-* Amendments require reviewing all dependent RFCs for consistency.
+* Amendments require reviewing all dependent SPECs for consistency.
 
 This ensures Halcyon never drifts into architectural decay.
 
@@ -622,7 +622,7 @@ This ensures Halcyon never drifts into architectural decay.
 
 # 11. Conclusion
 
-This RFC is Halcyon’s spine.
+This SPEC is Halcyon’s spine.
 
 It ensures:
 

@@ -1,6 +1,6 @@
-# **RFC-R-017 — Advanced Fill Tessellation v2 (Curves, Self-Intersections, GPU Earcut/Monotone Hybrid)**
+# **SPEC-R-017 — Advanced Fill Tessellation v2 (Curves, Self-Intersections, GPU Earcut/Monotone Hybrid)**
 
-**RFC-R-017**
+**SPEC-R-017**
 **Advanced Fill Tessellation v2**
 **Author:** Halcyon Architect
 **Status:** Deferred — After gradient pipeline (R-012-v2)
@@ -8,13 +8,13 @@
 
 **Depends On:**
 
-* RFC-R-001 Clip Stack Rework
-* RFC-R-003 GPU Path Rendering Primer
-* RFC-R-006 Path Flattening v2
-* RFC-R-010 Texture Filters & Pixel Grid Control
-* RFC-R-011 Blend Modes & Composite Operators
-* RFC-R-013 Path Boolean Ops v1
-* RFC-R-016 Stroke Tessellation v2
+* SPEC-R-001 Clip Stack Rework
+* SPEC-R-003 GPU Path Rendering Primer
+* SPEC-R-006 Path Flattening v2
+* SPEC-R-010 Texture Filters & Pixel Grid Control
+* SPEC-R-011 Blend Modes & Composite Operators
+* SPEC-R-013 Path Boolean Ops v1
+* SPEC-R-016 Stroke Tessellation v2
 
 ---
 
@@ -62,7 +62,7 @@ Modern UIs require:
 * interactive clipping based on paths
 * smooth high-DPI zoom without pixellation
 
-This RFC introduces a **hybrid**, **GPU-driven** fill tessellator.
+This SPEC introduces a **hybrid**, **GPU-driven** fill tessellator.
 
 ---
 
@@ -139,7 +139,7 @@ Earcut fallback honors fill rule for polygon splitting.
 
 ## **5.1 Stage 1 — Path Flattening (Compute Shader)**
 
-From RFC-R-006.
+From SPEC-R-006.
 
 Outputs:
 
@@ -198,7 +198,7 @@ Can be cached and reused.
 
 # **6. Handling Self-Intersections**
 
-Uses RFC-R-013 Boolean Ops:
+Uses SPEC-R-013 Boolean Ops:
 
 1. **Self-intersection detection**
    Sweep-line algorithm in compute shader.
@@ -291,7 +291,7 @@ Fragment shader applies:
 
 ## **Phase 1 — Path Flattening v2 Integration**
 
-* integrate RFC-R-006
+* integrate SPEC-R-006
 * compute metrics
 * buffer layout
 

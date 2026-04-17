@@ -1,4 +1,4 @@
-// RFC-HAL-303: Shared Order Book Types
+// SPEC-HAL-303: Shared Order Book Types
 //
 // BookLevel, BookSide, BookSideKind, LevelClassification — shared between
 // DepthBarSeries (plot) and OrderBook widget.

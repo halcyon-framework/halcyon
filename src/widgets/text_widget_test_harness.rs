@@ -1,4 +1,4 @@
-// RFC-HAL-109 Stage J: Shared Test Harness for Text Widgets
+// SPEC-HAL-109 Stage J: Shared Test Harness for Text Widgets
 //
 // This module provides a unified test interface for TextField and TextArea,
 // eliminating code duplication while preserving widget-specific functionality.

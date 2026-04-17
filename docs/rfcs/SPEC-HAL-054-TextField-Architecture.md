@@ -1,4 +1,4 @@
-# RFC-HAL-054: TextField Architecture & Editable Paragraph Node
+# SPEC-HAL-054: TextField Architecture & Editable Paragraph Node
 
 Unified Editable Text Widget, Layout/Render Integration, Editing Pipeline, IME + Cursor + Selection
 
@@ -6,26 +6,26 @@ Status: Draft
 Author: JC
 Depends on:
 
-* **RFC-HAL-048** (Paragraph & Text Layout Engine)
-* **RFC-HAL-049** (Font Collections & Fallback Rules)
-* **RFC-HAL-050** (HarfBuzz Shaping Integration)
-* **RFC-HAL-052** (Text Editing Model: Cursor & Selection)
-* **RFC-HAL-053** (IME Composition Model)
-* **RFC-HAL-033/036** (Input Fusion & Coalescing)
-* **RFC-HAL-009** (Event Routing & Hit-testing)
-* **RFC-HAL-001/007** (State Model & Widget System)
+* **SPEC-HAL-048** (Paragraph & Text Layout Engine)
+* **SPEC-HAL-049** (Font Collections & Fallback Rules)
+* **SPEC-HAL-050** (HarfBuzz Shaping Integration)
+* **SPEC-HAL-052** (Text Editing Model: Cursor & Selection)
+* **SPEC-HAL-053** (IME Composition Model)
+* **SPEC-HAL-033/036** (Input Fusion & Coalescing)
+* **SPEC-HAL-009** (Event Routing & Hit-testing)
+* **SPEC-HAL-001/007** (State Model & Widget System)
 
 Planned follow-ups:
 
-* RFC-HAL-055 (Undo/Redo Model)
-* RFC-HAL-056 (Clipboard Integration)
-* RFC-HAL-057 (Password Field + Secure Entry Mode)
+* SPEC-HAL-055 (Undo/Redo Model)
+* SPEC-HAL-056 (Clipboard Integration)
+* SPEC-HAL-057 (Password Field + Secure Entry Mode)
 
 ---
 
 ## 1. Summary
 
-This RFC defines the **TextField widget architecture** for Halcyon:
+This SPEC defines the **TextField widget architecture** for Halcyon:
 
 * Canonical editable text widget
 * Unified paragraph-based layout
@@ -37,7 +37,7 @@ This RFC defines the **TextField widget architecture** for Halcyon:
 * Event routing pipeline
 * Integration with NativeFontBackend + ParagraphEngine + IME layer
 
-With this RFC, Halcyon gains a fully optimized, battle-ready TextField built on the entire typography stack.
+With this SPEC, Halcyon gains a fully optimized, battle-ready TextField built on the entire typography stack.
 
 ---
 
@@ -54,13 +54,13 @@ Halcyon’s current text functionality:
 * No scrollable viewport
 * No event routing patterns for text widgets
 
-This RFC defines the authoritative, production-grade implementation for `TextField`, used for:
+This SPEC defines the authoritative, production-grade implementation for `TextField`, used for:
 
 * Input boxes
 * Multi-line editors
 * Search bars
 * Chat boxes
-* Code editors (later RFC)
+* Code editors (later SPEC)
 * Log viewers
 * Terminal emulators (future)
 
@@ -79,7 +79,7 @@ This RFC defines the authoritative, production-grade implementation for `TextFie
     * selection
     * movement
     * word-jump (optional follow-up)
-* R3: IME support (RFC-053).
+* R3: IME support (SPEC-053).
 * R4: Scrolling support for:
 
     * horizontal (single-line)
@@ -94,8 +94,8 @@ This RFC defines the authoritative, production-grade implementation for `TextFie
 
 * I1: EditingState is single source of truth.
 * I2: No direct text mutation; mutations go through EditingState methods.
-* I3: Cursor/selection always aligned to cluster boundaries (RFC-052).
-* I4: Composition text shown inline when IME active (RFC-053).
+* I3: Cursor/selection always aligned to cluster boundaries (SPEC-052).
+* I4: Composition text shown inline when IME active (SPEC-053).
 
 ### 3.3 Layout invariants
 
@@ -225,7 +225,7 @@ TextField::on_key_event(KeyEvent) → EditingState::apply_key
 
 ## 6. EditingState Operations
 
-TextField delegates editing to EditingState (RFC-052):
+TextField delegates editing to EditingState (SPEC-052):
 
 ### 6.1 insertion
 
@@ -323,7 +323,7 @@ RectF {
 }
 ```
 
-Blinking handled at widget/renderer level using EngineTicker (RFC-042).
+Blinking handled at widget/renderer level using EngineTicker (SPEC-042).
 
 ---
 

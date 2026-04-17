@@ -13,13 +13,13 @@ use winit::window::Window as WinitWindow;
 
 /// Application window — OS transport binding only.
 ///
-/// # MWA Authority Boundary (RFC-HAL-082A, BINDING)
+/// # MWA Authority Boundary (SPEC-HAL-082A, BINDING)
 ///
 /// This struct is **transport-only**. It provides:
 /// - OS window handle (winit_window)
 /// - Scale factor for coordinate conversion
 /// - Cursor position tracking for event conversion
-/// - Optional signal endpoint for cross-window communication (RFC-HAL-161)
+/// - Optional signal endpoint for cross-window communication (SPEC-HAL-161)
 ///
 /// This struct **MUST NOT** own, control, or reference:
 /// - Compositor (INV-MW-006)
@@ -29,10 +29,10 @@ use winit::window::Window as WinitWindow;
 /// - Focus or capture state (INV-MW-006)
 /// - EventRouter (INV-MW-006)
 ///
-/// Any field added here that grants semantic authority violates RFC-HAL-082A
-/// and the MWA closure. Such changes require explicit RFC amendment.
+/// Any field added here that grants semantic authority violates SPEC-HAL-082A
+/// and the MWA closure. Such changes require explicit SPEC amendment.
 ///
-/// # RFC-HAL-161: SignalEndpoint
+/// # SPEC-HAL-161: SignalEndpoint
 ///
 /// The `signal_endpoint` field is a **pure data handle** for addressing.
 /// It does NOT grant authority (INV-XWIN-001). It is used only for:
@@ -44,7 +44,7 @@ pub struct Window {
     pub winit_window: WinitWindow,
     pub scale_factor: f32,
     last_cursor_pos: (f32, f32),
-    /// RFC-HAL-161: Optional signal endpoint for cross-window communication.
+    /// SPEC-HAL-161: Optional signal endpoint for cross-window communication.
     /// Pure data handle; does NOT grant authority (INV-XWIN-001).
     signal_endpoint: Option<SignalEndpoint>,
 }
@@ -55,7 +55,7 @@ impl Window {
         Self::with_endpoint(event_loop, title, width, height, None)
     }
 
-    /// RFC-HAL-161: Create a new window with an optional signal endpoint.
+    /// SPEC-HAL-161: Create a new window with an optional signal endpoint.
     ///
     /// # Arguments
     ///
@@ -86,7 +86,7 @@ impl Window {
         }
     }
 
-    /// RFC-HAL-161: Get this window's signal endpoint, if any.
+    /// SPEC-HAL-161: Get this window's signal endpoint, if any.
     pub fn signal_endpoint(&self) -> Option<SignalEndpoint> {
         self.signal_endpoint
     }
@@ -138,14 +138,14 @@ impl Window {
         self.winit_window.set_cursor(winit_cursor);
     }
 
-    /// RFC-HAL-268: Show or hide the OS cursor.
+    /// SPEC-HAL-268: Show or hide the OS cursor.
     pub fn set_cursor_visible(&self, visible: bool) {
         self.winit_window.set_cursor_visible(visible);
     }
 }
 
 // ============================================================================
-// RFC-HAL-033: HalcyonEvent - Unified event wrapper for window and raw input
+// SPEC-HAL-033: HalcyonEvent - Unified event wrapper for window and raw input
 // ============================================================================
 
 /// Convert winit ModifiersState to Halcyon Modifiers
@@ -208,11 +208,11 @@ pub enum HalcyonEvent {
     RawInput(RawInputEvent),
 }
 
-/// Convert winit events to HalcyonEvent (RFC-HAL-033)
+/// Convert winit events to HalcyonEvent (SPEC-HAL-033)
 /// Returns HalcyonEvent::Window for window lifecycle events,
 /// and HalcyonEvent::RawInput for pointer/keyboard/focus events.
 ///
-/// RFC-HAL-151: All raw input events now carry window_id for multi-window support.
+/// SPEC-HAL-151: All raw input events now carry window_id for multi-window support.
 ///
 /// The `current_modifiers` parameter should be updated by tracking
 /// `WindowEvent::ModifiersChanged` events in your event loop.
@@ -227,7 +227,7 @@ pub fn convert_window_event(
 
     match event {
         // Window lifecycle events -> HalcyonEvent::Window
-        // RFC-HAL-024 Stage 5: Use coords helper for Physical → Logical conversion
+        // SPEC-HAL-024 Stage 5: Use coords helper for Physical → Logical conversion
         WinitWindowEvent::Resized(size) => {
             let logical = physical_xy_to_logical_point(
                 size.width as f64,
@@ -250,7 +250,7 @@ pub fn convert_window_event(
         }
 
         // Pointer events -> HalcyonEvent::RawInput
-        // RFC-HAL-024 Stage 5: Use coords helper for Physical → Logical conversion
+        // SPEC-HAL-024 Stage 5: Use coords helper for Physical → Logical conversion
         WinitWindowEvent::CursorMoved { position, .. } => {
             let logical_pos =
                 physical_xy_to_logical_point(position.x, position.y, scale_factor as f64);
@@ -293,7 +293,7 @@ pub fn convert_window_event(
             }))
         }
 
-        // RFC-HAL-024 Stage 5: Use coords helper for Physical → Logical conversion
+        // SPEC-HAL-024 Stage 5: Use coords helper for Physical → Logical conversion
         WinitWindowEvent::MouseWheel { delta, .. } => {
             let wheel_delta = match delta {
                 winit::event::MouseScrollDelta::LineDelta(x, y) => WheelDelta::Lines(*x, *y),

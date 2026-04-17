@@ -1,4 +1,4 @@
-# **RFC-R-001: Clip Stack Rework**
+# **SPEC-R-001: Clip Stack Rework**
 
 **Author:** JC
 **Date:** 2025-11-24
@@ -36,7 +36,7 @@
 ### Stage 4: Final Cleanup
 - Audited all `clip_rect` references (all valid: TextQuad, widget API, helpers)
 - Module doc updated to document all stages
-- Added `test_rfc_r001_batch_invariants` test (17 total batcher tests)
+- Added `test_SPEC_r001_batch_invariants` test (17 total batcher tests)
 - No legacy clip_rect fields remain in batch/primitive types
 
 ---
@@ -221,7 +221,7 @@ Batch key includes `clip_hash`.
 ## 7. Notes for Claude Code
 
 **Do not write shaders yet.**
-This RFC only defines the CPU & scene-level architecture.
+This SPEC only defines the CPU & scene-level architecture.
 
 Claude must:
 

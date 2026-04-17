@@ -1,6 +1,6 @@
-# **RFC-HAL-097 — Motion & Micro-Animation Rules**
+# **SPEC-HAL-097 — Motion & Micro-Animation Rules**
 
-**RFC-HAL-097**
+**SPEC-HAL-097**
 **Motion & Micro-Animation Rules**
 **Author:** Halcyon Architect
 **Status:** PROPOSED
@@ -8,13 +8,13 @@
 
 **Depends On:**
 
-* RFC-HAL-041 — Unified Timing & Animation Clock
-* RFC-HAL-042 — Frame Loop & Engine Ticker
-* RFC-HAL-070 — Halcyon Timeline Animation System
-* RFC-HAL-072 — Declarative Widget Style System
-* RFC-HAL-074 — Style Runtime Engine
-* RFC-HAL-090 — Logical Grid & Compact Layout System
-* RFC-HAL-093 — Visual Appearance & Radii System
+* SPEC-HAL-041 — Unified Timing & Animation Clock
+* SPEC-HAL-042 — Frame Loop & Engine Ticker
+* SPEC-HAL-070 — Halcyon Timeline Animation System
+* SPEC-HAL-072 — Declarative Widget Style System
+* SPEC-HAL-074 — Style Runtime Engine
+* SPEC-HAL-090 — Logical Grid & Compact Layout System
+* SPEC-HAL-093 — Visual Appearance & Radii System
 
 ---
 
@@ -22,7 +22,7 @@
 
 *Not implemented.*
 
-This RFC defines Halcyon’s canonical motion system:
+This SPEC defines Halcyon’s canonical motion system:
 
 * timing rules
 * easing curves
@@ -314,7 +314,7 @@ Motion must:
 * be GPU-driven
 * avoid CPU-bound layout changes
 * follow delta-time rules
-* obey frame pacing from RFC-HAL-043
+* obey frame pacing from SPEC-HAL-043
 
 Animations must not perform any heavy recomputation.
 They must be isolated to visual layers.
@@ -334,7 +334,7 @@ motion.tooltip.offset_y = 2px
 motion.menu.appear = fast_out_120ms
 ```
 
-These compile into timeline operations defined by RFC-HAL-070.
+These compile into timeline operations defined by SPEC-HAL-070.
 
 ---
 

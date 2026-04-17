@@ -1,4 +1,4 @@
-# RFC-HAL-101: TextField Widget (Single-Line Text Input)
+# SPEC-HAL-101: TextField Widget (Single-Line Text Input)
 
 Single-Line Editable Text Widget: State, Interaction, Hit-Testing, Scrolling, Painting
 
@@ -7,42 +7,42 @@ Single-Line Editable Text Widget: State, Interaction, Hit-Testing, Scrolling, Pa
 
 **Depends on:**
 
-* RFC-HAL-007 – State Model
-* RFC-HAL-009 – Event Routing & Hit Testing
-* RFC-HAL-018 – App Framework & Screens
-* RFC-HAL-020 – Action System (for “commit” hooks / bindings)
-* RFC-HAL-033/036 – Input Fusion & Coalescing
-* RFC-HAL-048 – Paragraph & Text Layout Engine
-* RFC-HAL-049 – Font Collections & Fallback Rules
-* RFC-HAL-050 – Unified Text Shaping Architecture
-* RFC-HAL-052 – Interactive Text Editing Model
-* RFC-HAL-090–099 – Layout Grid, Typography, Pointer, Input Precision
-* RFC-HAL-100 – Widget Interaction State Machine
+* SPEC-HAL-007 – State Model
+* SPEC-HAL-009 – Event Routing & Hit Testing
+* SPEC-HAL-018 – App Framework & Screens
+* SPEC-HAL-020 – Action System (for “commit” hooks / bindings)
+* SPEC-HAL-033/036 – Input Fusion & Coalescing
+* SPEC-HAL-048 – Paragraph & Text Layout Engine
+* SPEC-HAL-049 – Font Collections & Fallback Rules
+* SPEC-HAL-050 – Unified Text Shaping Architecture
+* SPEC-HAL-052 – Interactive Text Editing Model
+* SPEC-HAL-090–099 – Layout Grid, Typography, Pointer, Input Precision
+* SPEC-HAL-100 – Widget Interaction State Machine
 
 **Planned follow-ups:**
 
-* RFC-HAL-055 – Clipboard, Undo/Redo & History Model
-* RFC-HAL-056 – Widget-Level IME Composition Model
-* RFC-HAL-057 – PasswordField / SecureEntry variants
-* RFC-HAL-058 – TextField Validation & Formatting Rules
+* SPEC-HAL-055 – Clipboard, Undo/Redo & History Model
+* SPEC-HAL-056 – Widget-Level IME Composition Model
+* SPEC-HAL-057 – PasswordField / SecureEntry variants
+* SPEC-HAL-058 – TextField Validation & Formatting Rules
 
 ---
 
 ## 0. Purpose
 
-This RFC defines the **single-line TextField widget** in Halcyon:
+This SPEC defines the **single-line TextField widget** in Halcyon:
 
 * The **state** it owns (document, selection, caret, scroll offset, focus flags, config).
-* How it **maps events** (pointer + keyboard) into the RFC-HAL-052 editing substrate.
+* How it **maps events** (pointer + keyboard) into the SPEC-HAL-052 editing substrate.
 * How **hit-testing** works in widget-local coordinates.
 * How **caret + selection** are painted for a *single visual line* with horizontal scrolling.
 * How it integrates with **input fusion**, **focus**, **action system**, and **grid/typography** rules.
 
 Scope is strictly **single-line** editing with horizontal scroll, no wrapping.
-Multi-line text areas will have their own RFC; this one is the basic input box.
+Multi-line text areas will have their own SPEC; this one is the basic input box.
 
 The main goal: give the coding agent a **lossless contract** so it **never re-invents selection rules or cluster math**.
-All editing semantics live in RFC-HAL-052; TextField is just the shell.
+All editing semantics live in SPEC-HAL-052; TextField is just the shell.
 
 ---
 
@@ -58,28 +58,28 @@ TextField is the canonical:
 
 It must:
 
-* Use **cluster-safe editing** from RFC-HAL-052.
+* Use **cluster-safe editing** from SPEC-HAL-052.
 * Honor **word selection, double-click, triple-click** like a normal text input.
 * Handle **horizontal overflow** by scrolling the content, never wrapping.
 * Integrate cleanly with **focus, tab navigation, actions**.
 
 ### 1.2 Non-Goals
 
-This RFC does **not** cover:
+This SPEC does **not** cover:
 
-* Multi-line editing or soft wrapping (that will be TextEdit / TextArea RFC).
+* Multi-line editing or soft wrapping (that will be TextEdit / TextArea SPEC).
 * Rich text (spans, inline widgets, syntax highlighting).
 * IME composition details (preedit, candidate windows).
 * Clipboard and undo/redo semantics.
 * Password masking specifics beyond “masking exists”.
 
-Those are separate RFCs stacked on top of this one.
+Those are separate SPECs stacked on top of this one.
 
 ---
 
 ## 2. Data Model (TextFieldState)
 
-Everything here is widget-level state; editing logic and cluster invariants come from RFC-HAL-052.
+Everything here is widget-level state; editing logic and cluster invariants come from SPEC-HAL-052.
 
 ### 2.1 Core Types
 
@@ -91,7 +91,7 @@ pub struct TextFieldState {
     /// Editable document, single paragraph, UTF-8.
     pub document: TextDocument,        // or EditingState<SimpleTextBuffer> if we go pure-HAL-052
 
-    /// Caret and selection, per RFC-HAL-052.
+    /// Caret and selection, per SPEC-HAL-052.
     pub cursor: TextCursor,
     pub selection: Selection,
 
@@ -102,7 +102,7 @@ pub struct TextFieldState {
     pub scroll_x: f32,
 
     /// Preferred X for vertical navigation (mostly unused for single-line,
-    /// but kept for consistency with RFC-HAL-052; can be reused by future variants).
+    /// but kept for consistency with SPEC-HAL-052; can be reused by future variants).
     pub preferred_x: Option<f32>,
 
     /// Focus and interaction.
@@ -184,7 +184,7 @@ pub struct TextFieldConfig {
     /// Internal padding between widget rect and text region.
     pub padding: f32,
 
-    /// Colors, radii and thicknesses follow typography/color RFCs.
+    /// Colors, radii and thicknesses follow typography/color SPECs.
     pub colors: TextFieldColors,
 }
 ```
@@ -274,7 +274,7 @@ Given widget-local `(local_x, local_y)`:
    x_for_hit = tx + scroll_x
    ```
 
-4. Call into layout/cluster helpers (RFC-HAL-052):
+4. Call into layout/cluster helpers (SPEC-HAL-052):
 
    ```rust
    let boundaries = state.layout.boundaries();
@@ -407,7 +407,7 @@ On double-click at `(local_x, local_y)`:
 
 1. Compute `pos` via hit-test.
 
-2. Compute word boundaries per RFC-HAL-052:
+2. Compute word boundaries per SPEC-HAL-052:
 
    ```rust
    let wb = find_word_at(boundaries, text, pos);
@@ -473,7 +473,7 @@ On triple-click:
 
 1. `line_index = 0`.
 
-2. Compute logical line boundaries per RFC-HAL-052:
+2. Compute logical line boundaries per SPEC-HAL-052:
 
    ```rust
    let lb = find_line_boundary(boundaries, line_index);
@@ -517,7 +517,7 @@ On `PointerUp` (primary button):
 
 ## 6. Keyboard Semantics (Single-Line)
 
-Keyboard behavior is strictly derived from RFC-HAL-052 with **single-line constraints**.
+Keyboard behavior is strictly derived from SPEC-HAL-052 with **single-line constraints**.
 
 ### 6.1 Movement Without Shift
 
@@ -546,7 +546,7 @@ If `is_focused && is_enabled`:
     * Options:
 
         * No-op (recommended default).
-        * Or later: pass focus upward/downward via App Framework (but that’s outside this RFC).
+        * Or later: pass focus upward/downward via App Framework (but that’s outside this SPEC).
 
 After any movement without Shift:
 
@@ -556,7 +556,7 @@ After any movement without Shift:
 
 ### 6.2 Movement With Shift
 
-Same as RFC-HAL-052:
+Same as SPEC-HAL-052:
 
 * First Shift-movement:
 
@@ -734,7 +734,7 @@ Painting has three layers:
     * `border_error` if external validation marks field as invalid.
     * `border_normal` otherwise.
 
-Rounded rect and radii come from typography/layout RFCs; TextField just consumes.
+Rounded rect and radii come from typography/layout SPECs; TextField just consumes.
 
 ### 8.2 Selection Painting
 
@@ -742,7 +742,7 @@ Text selection is drawn as a solid rect under the text.
 
 Given:
 
-* `selection.start()`, `selection.end()` from RFC-HAL-052 helper.
+* `selection.start()`, `selection.end()` from SPEC-HAL-052 helper.
 * Single line `line_index = 0`.
 
 Steps:
@@ -860,7 +860,7 @@ Steps:
    let caret_rect = RectF::new(
        R.x + padding + caret_x_vis,
        R.y + padding,
-       1.5,               // caret thickness (from typography RFC)
+       1.5,               // caret thickness (from typography SPEC)
        line.height,
    );
    ```
@@ -887,7 +887,7 @@ Blinking:
     * If `max_len_bytes` is set and insertion would exceed:
 
         * Either reject whole insert, or truncate to available space.
-        * RFC decision: simplest first — reject entire insert; do not partially accept.
+        * SPEC decision: simplest first — reject entire insert; do not partially accept.
 
 3. **Non-printable characters**:
 
@@ -991,7 +991,7 @@ Every stage must compile and keep all existing tests green.
     * `update_blink()` called from `layout`.
     * `reset_blink()` called on any movement or click.
 
-* Make selection behavior match RFC-HAL-052 exactly.
+* Make selection behavior match SPEC-HAL-052 exactly.
 
 ### Stage 6 – Text Insertion & Deletion
 

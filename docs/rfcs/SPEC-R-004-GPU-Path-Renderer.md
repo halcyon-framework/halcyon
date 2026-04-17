@@ -1,4 +1,4 @@
-# **RFC-R-004 — GPU Path Renderer (MSAA Vector Pipeline v1)**
+# **SPEC-R-004 — GPU Path Renderer (MSAA Vector Pipeline v1)**
 
 **Author:** Halcyon Architect
 **Status:** Implemented (Stage 20 Complete)
@@ -6,11 +6,11 @@
 
 **Depends On:**
 
-* RFC-R-001 Clip Stack Rework
-* RFC-R-002 GPU Clip Shaders & Rounded Masks
-* RFC-R-003 GPU Path Rendering Primer
-* RFC-HAL-024 Unified Coordinate Model
-* RFC-HAL-066 Unified Glyph Raster Pipeline (for atlas reuse)
+* SPEC-R-001 Clip Stack Rework
+* SPEC-R-002 GPU Clip Shaders & Rounded Masks
+* SPEC-R-003 GPU Path Rendering Primer
+* SPEC-HAL-024 Unified Coordinate Model
+* SPEC-HAL-066 Unified Glyph Raster Pipeline (for atlas reuse)
 
 ---
 
@@ -47,7 +47,7 @@ We have:
 
 …but no actual **GPU vector pipeline**.
 
-This RFC provides the missing piece:
+This SPEC provides the missing piece:
 **MSAA + analytic coverage** vector rendering that is:
 
 * fast
@@ -214,7 +214,7 @@ output = color * coverage;
 
 ### **6.4 Blending**
 
-Standard non-premultiplied (subject to HAL’s color pipeline RFC).
+Standard non-premultiplied (subject to HAL’s color pipeline SPEC).
 
 ---
 
@@ -353,4 +353,4 @@ enum SceneNode {
 
 * Avoid dynamic tesselation on GPU (unreliable across vendors)
 * Avoid stencil-buffer vector fills (slow, synchronization-heavy)
-* Avoid signed-distance fields in this RFC (part of future R-series)
+* Avoid signed-distance fields in this SPEC (part of future R-series)

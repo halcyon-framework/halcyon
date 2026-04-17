@@ -1,5 +1,5 @@
-// RFC-HAL-011: Button (Interactive Control)
-// RFC-HAL-021: Hover animation support
+// SPEC-HAL-011: Button (Interactive Control)
+// SPEC-HAL-021: Hover animation support
 
 use std::cell::Cell;
 
@@ -34,29 +34,29 @@ pub struct Button {
     pub padding: Option<Padding>,
     pub state: ButtonState,
     pub on_click: Option<Box<dyn FnMut()>>,
-    /// RFC-HAL-141: Layout-computed bounds for hit-testing.
+    /// SPEC-HAL-141: Layout-computed bounds for hit-testing.
     /// NOT authoritative geometry - WidgetNode owns that.
     /// Written: layout phase only. Read: event handlers.
     pub layout_bounds: Size,
-    /// RFC-HAL-038: Whether this button currently has keyboard focus
+    /// SPEC-HAL-038: Whether this button currently has keyboard focus
     focused: bool,
-    /// RFC-HAL-021: Cached hover animation value [0.0, 1.0]
-    /// Uses Cell for interior mutability during paint (RFC-HAL-021 value consumption)
+    /// SPEC-HAL-021: Cached hover animation value [0.0, 1.0]
+    /// Uses Cell for interior mutability during paint (SPEC-HAL-021 value consumption)
     /// Exposed for testing.
     pub hover_t: Cell<f32>,
-    /// RFC-HAL-021: Handle to active hover animation (if any)
+    /// SPEC-HAL-021: Handle to active hover animation (if any)
     /// Uses Cell for interior mutability during paint (to clear finished animations)
     /// Exposed for testing.
     pub hover_anim: Cell<Option<TransitionHandle>>,
-    /// RFC-HAL-021-A: Cached pressed animation value [0.0, 1.0]
+    /// SPEC-HAL-021-A: Cached pressed animation value [0.0, 1.0]
     /// Visual-only, no semantic coupling. Exposed for testing.
     pub pressed_t: Cell<f32>,
-    /// RFC-HAL-021-A: Handle to active pressed animation (if any)
+    /// SPEC-HAL-021-A: Handle to active pressed animation (if any)
     /// Exposed for testing.
     pub pressed_anim: Cell<Option<TransitionHandle>>,
     focus_t: Cell<f32>,
     focus_anim: Cell<Option<TransitionHandle>>,
-    /// RFC-HAL-207: Binding for click emission via ChangeWriter.
+    /// SPEC-HAL-207: Binding for click emission via ChangeWriter.
     binding: Option<(BindingKey, ChangeWriter)>,
 }
 
@@ -94,7 +94,7 @@ impl Button {
         self
     }
 
-    /// RFC-HAL-207: Configure binding for click emission.
+    /// SPEC-HAL-207: Configure binding for click emission.
     /// On each click, emits `true` via ChangeWriter::set_bool.
     pub fn set_binding(&mut self, key: &str, writer: ChangeWriter) -> &mut Self {
         let binding_key = writer.intern(key);
@@ -133,20 +133,20 @@ impl Widget for Button {
             )
         });
 
-        // RFC-HAL-010: Use canonical box model
+        // SPEC-HAL-010: Use canonical box model
         let child_constraints =
             shrink_constraints(constraints, Margins::zero(), Borders::none(), padding);
 
         let child_size =
             if let Some((mut child_widget, child_children, _)) = cx.tree.take_widget(self.child) {
-                // RFC-HAL-086 Stage 2: Extract size from LayoutResult
+                // SPEC-HAL-086 Stage 2: Extract size from LayoutResult
                 let result = child_widget.layout(cx, child_constraints, &child_children);
                 let size = result.size;
 
                 // Disable child Label painting - Button handles text rendering with centering
                 child_widget.set_paint_disabled(true);
 
-                // RFC-HAL-010: Compute box model and position child
+                // SPEC-HAL-010: Compute box model and position child
                 let box_model = compute_box_model(size, Margins::zero(), Borders::none(), padding);
                 let new_rect = RectF::new(
                     box_model.content_offset.0,
@@ -164,13 +164,13 @@ impl Widget for Button {
 
                 size
             } else {
-                // RFC-HAL-158 INV-ZERO-2: Illegal zero-size return (ERROR classification)
+                // SPEC-HAL-158 INV-ZERO-2: Illegal zero-size return (ERROR classification)
                 // Button requires a child; missing child is a layout error.
                 // RELEASE-GRADE: This is a structural corruption - panic in ALL builds.
                 panic!(
                     "\n\
                     ╔══════════════════════════════════════════════════════════════════════╗\n\
-                    ║  RFC-HAL-158 INV-ZERO-2 VIOLATION: Button layout corruption         ║\n\
+                    ║  SPEC-HAL-158 INV-ZERO-2 VIOLATION: Button layout corruption         ║\n\
                     ╠══════════════════════════════════════════════════════════════════════╣\n\
                     ║  Button failed to take child widget for NodeId {:?}\n\
                     ║  \n\
@@ -180,26 +180,26 @@ impl Widget for Button {
                 );
             };
 
-        // RFC-HAL-010: Final size from box model
+        // SPEC-HAL-010: Final size from box model
         let box_model = compute_box_model(child_size, Margins::zero(), Borders::none(), padding);
         self.layout_bounds = box_model.size;
-        // RFC-HAL-086 Stage 2: Return LayoutResult (no overflow)
+        // SPEC-HAL-086 Stage 2: Return LayoutResult (no overflow)
         LayoutResult::fit(box_model.size)
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        // RFC-HAL-083 Phase-1: Derive stable scene key from widget ID.
+        // SPEC-HAL-083 Phase-1: Derive stable scene key from widget ID.
         // Button opts in to identity plumbing for demonstration.
         let key = SceneNodeKey::from(self.id.0);
         cx.with_scene_key(key, |cx| {
-            // RFC-HAL-146: Open paint-mutation allow window for animation state updates
+            // SPEC-HAL-146: Open paint-mutation allow window for animation state updates
             {
                 let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
                 crate::core::rect_authority::assert_paint_mutation_authorized(
                     "Button::paint: hover_t/pressed_t",
                 );
 
-                // RFC-HAL-021: Consume animation value and update cached hover_t
+                // SPEC-HAL-021: Consume animation value and update cached hover_t
                 if let Some(handle) = self.hover_anim.get() {
                     if let Some(value) = cx.get_animation::<f32>(handle) {
                         // Animation in progress: update cached value
@@ -210,7 +210,7 @@ impl Widget for Button {
                     }
                 }
 
-                // RFC-HAL-021-A: Consume pressed animation value
+                // SPEC-HAL-021-A: Consume pressed animation value
                 if let Some(handle) = self.pressed_anim.get() {
                     if let Some(value) = cx.get_animation::<f32>(handle) {
                         self.pressed_t.set(value);
@@ -229,7 +229,7 @@ impl Widget for Button {
                 }
             }
 
-            // RFC-HAL-011 Section 3.6: Draw background based on state
+            // SPEC-HAL-011 Section 3.6: Draw background based on state
             // Use dedicated control tokens for proper contrast (no accent colors)
             let bg_color = match self.state {
                 ButtonState::Pressed => cx.theme.colors.controls.background_pressed,
@@ -238,7 +238,7 @@ impl Widget for Button {
             };
 
             // ========================================================================
-            // RFC-HAL-096A: Experimental DecorationStack path
+            // SPEC-HAL-096A: Experimental DecorationStack path
             // Feature-gated to verify visual equivalence before full migration.
             //
             // INVARIANT CONTRACT (non-negotiable):
@@ -259,7 +259,7 @@ impl Widget for Button {
             {
                 // Draw background with border radius from theme
                 // rect is already absolute coordinates from paint_node()
-                // RFC-HAL-083: Only the primary primitive gets the scene key.
+                // SPEC-HAL-083: Only the primary primitive gets the scene key.
                 // Sub-primitives (border, overlays) use None to avoid duplicate keys.
                 let radius = cx.theme.geometry.button.radius;
                 let (grad_top, grad_bottom) = match self.state {
@@ -305,7 +305,7 @@ impl Widget for Button {
                     None,
                 );
 
-                // RFC-HAL-038: Draw focus ring AFTER background — animated via focus_t
+                // SPEC-HAL-038: Draw focus ring AFTER background — animated via focus_t
                 let focus_alpha = self.focus_t.get();
                 if focus_alpha > 0.001 {
                     let fr = &cx.theme.focus_ring;
@@ -323,7 +323,7 @@ impl Widget for Button {
                     );
                 }
 
-                // RFC-HAL-021-A: Draw animated pressed overlay using pressed_t as alpha
+                // SPEC-HAL-021-A: Draw animated pressed overlay using pressed_t as alpha
                 // Pressed overlay is a darkening effect (black overlay)
                 let pressed_alpha = self.pressed_t.get();
                 if pressed_alpha > 0.001 {
@@ -337,11 +337,11 @@ impl Widget for Button {
                         overlay_color,
                         RoundedCorners::uniform(cx.theme.geometry.button.radius),
                         3,
-                        None, // RFC-HAL-083: sub-primitive, no key
+                        None, // SPEC-HAL-083: sub-primitive, no key
                     );
                 }
 
-                // RFC-HAL-021: Draw animated hover overlay using hover_t as alpha
+                // SPEC-HAL-021: Draw animated hover overlay using hover_t as alpha
                 // Only draw hover overlay when NOT in Pressed state (pressed takes visual priority)
                 // This prevents double-overlay that washes out button appearance
                 let hover_alpha = self.hover_t.get();
@@ -357,12 +357,12 @@ impl Widget for Button {
                         overlay_color,
                         RoundedCorners::uniform(cx.theme.geometry.button.radius),
                         3,
-                        None, // RFC-HAL-083: sub-primitive, no key
+                        None, // SPEC-HAL-083: sub-primitive, no key
                     );
                 }
             }
 
-            // RFC-HAL-021-A: Pressed overlay now handled above
+            // SPEC-HAL-021-A: Pressed overlay now handled above
 
             // Paint text with proper vertical centering
             // Get text info from child Label if available
@@ -375,7 +375,7 @@ impl Widget for Button {
                     let horizontal_offset = (rect.width - run.width) * 0.5;
                     let label_x = rect.x + horizontal_offset;
 
-                    // RFC-HAL-092 Section 8A: Use baseline-anchored text placement
+                    // SPEC-HAL-092 Section 8A: Use baseline-anchored text placement
                     // INV-TYPO-CTRL-1: Control text uses actual font metrics, not line_height
                     // INV-TYPO-CTRL-2: Glyphs must be fully contained within control bounds
                     let metrics = cx.text_engine.font_metrics(font_size);
@@ -403,7 +403,7 @@ impl Widget for Button {
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
-        // RFC-HAL-011 Section 3.6: Full state machine with pointer capture
+        // SPEC-HAL-011 Section 3.6: Full state machine with pointer capture
         // Cancellation semantics: click fires only if pointer is inside on Up
 
         // Only handle events in Target phase
@@ -423,14 +423,14 @@ impl Widget for Button {
                         return false;
                     }
 
-                    // RFC-HAL-011: On PointerDown inside rect → Pressed + capture
+                    // SPEC-HAL-011: On PointerDown inside rect → Pressed + capture
                     tracing::info!("Button {:?}: PointerDown at {:?}", self.id.0, pe.global_pos);
                     self.state = ButtonState::Pressed;
                     if let Some(button) = pe.button {
                         cx.capture_pointer(button);
                     }
 
-                    // RFC-HAL-021-A: Start pressed-in visual transition (visual only)
+                    // SPEC-HAL-021-A: Start pressed-in visual transition (visual only)
                     let anim = Animation {
                         from: self.pressed_t.get(),
                         to: 1.0,
@@ -448,7 +448,7 @@ impl Widget for Button {
                     true
                 }
                 PointerEventKind::Move => {
-                    // RFC-HAL-038 Stage 7: Hover state now handled by on_hover_enter/leave
+                    // SPEC-HAL-038 Stage 7: Hover state now handled by on_hover_enter/leave
                     // During pointer capture: update visual state based on position (for feedback)
                     if self.state == ButtonState::Pressed {
                         let (local_x, local_y) = pe.local_pos;
@@ -470,7 +470,7 @@ impl Widget for Button {
                             self.state = ButtonState::Pressed;
                         } else {
                             self.state = ButtonState::Normal;
-                            // RFC-HAL-021-A: Clear pressed visual when leaving bounds
+                            // SPEC-HAL-021-A: Clear pressed visual when leaving bounds
                             let anim = Animation {
                                 from: self.pressed_t.get(),
                                 to: 0.0,
@@ -496,7 +496,7 @@ impl Widget for Button {
                         return false;
                     }
 
-                    // RFC-HAL-011: On PointerUp → check if inside for click
+                    // SPEC-HAL-011: On PointerUp → check if inside for click
                     // Router auto-releases capture after Up, so we don't call release_pointer()
 
                     // Check if pointer is inside bounds at release time
@@ -521,7 +521,7 @@ impl Widget for Button {
                         if let Some(callback) = &mut self.on_click {
                             callback();
                         }
-                        // RFC-HAL-207: Emit via FormBinder binding
+                        // SPEC-HAL-207: Emit via FormBinder binding
                         if let Some((key, writer)) = &self.binding {
                             writer.set_bool(*key, true);
                         }
@@ -535,7 +535,7 @@ impl Widget for Button {
                     // Always reset to Normal on Up
                     self.state = ButtonState::Normal;
 
-                    // RFC-HAL-021-A: Start pressed-out visual transition
+                    // SPEC-HAL-021-A: Start pressed-out visual transition
                     let anim = Animation {
                         from: self.pressed_t.get(),
                         to: 0.0,
@@ -554,7 +554,7 @@ impl Widget for Button {
                 }
                 _ => false,
             },
-            // RFC-HAL-038 Stage 6: Handle KeyUp to reset pressed state after keyboard activation
+            // SPEC-HAL-038 Stage 6: Handle KeyUp to reset pressed state after keyboard activation
             Event::Key(ke) if !ke.is_down => {
                 use crate::core::event::KeyCode;
                 if matches!(ke.key_code, KeyCode::Enter | KeyCode::Space) {
@@ -575,7 +575,7 @@ impl Widget for Button {
     }
 
     // ========================================================================
-    // RFC-HAL-038: Focus System
+    // SPEC-HAL-038: Focus System
     // ========================================================================
 
     fn focusable(&self) -> bool {
@@ -617,7 +617,7 @@ impl Widget for Button {
     }
 
     // ========================================================================
-    // RFC-HAL-038 Stage 6: Keyboard Activation
+    // SPEC-HAL-038 Stage 6: Keyboard Activation
     // ========================================================================
 
     fn accepts_keyboard_activation(&self) -> bool {
@@ -633,15 +633,15 @@ impl Widget for Button {
         if let Some(callback) = &mut self.on_click {
             callback();
         }
-        // RFC-HAL-207: Emit via FormBinder binding
+        // SPEC-HAL-207: Emit via FormBinder binding
         if let Some((key, writer)) = &self.binding {
             writer.set_bool(*key, true);
         }
     }
 
     // ========================================================================
-    // RFC-HAL-038 Stage 7: Hover Lifecycle
-    // RFC-HAL-021: Hover animation integration
+    // SPEC-HAL-038 Stage 7: Hover Lifecycle
+    // SPEC-HAL-021: Hover animation integration
     // ========================================================================
 
     fn on_hover_enter(&mut self, cx: &mut EventContext) {
@@ -650,7 +650,7 @@ impl Widget for Button {
             tracing::debug!("Button {:?}: hover enter", self.id.0);
             self.state = ButtonState::Hovered;
 
-            // RFC-HAL-021 Stage 2.5: Start hover fade-in animation
+            // SPEC-HAL-021 Stage 2.5: Start hover fade-in animation
             // start_animation returns Option - may be None if animation unavailable
             let anim = Animation {
                 from: self.hover_t.get(),
@@ -679,7 +679,7 @@ impl Widget for Button {
     }
 
     // ========================================================================
-    // RFC-HAL-021 Stage 7: Mount-Time Animation Reset
+    // SPEC-HAL-021 Stage 7: Mount-Time Animation Reset
     // ANIM-INV-10: All animation-backed visual state MUST be initialized
     // to neutral values at widget mount time.
     // ========================================================================

@@ -1,5 +1,5 @@
 // =============================================================================
-// RFC-HAL-165: TabularSubstrate Column Model
+// SPEC-HAL-165: TabularSubstrate Column Model
 // =============================================================================
 //
 // INVARIANT-1: Column Model is owned exclusively by TabularSubstrate.
@@ -34,7 +34,7 @@ impl Default for ColumnScrollDomain {
 
 /// Stable, opaque column identifier.
 ///
-/// RFC-HAL-165: Column identity is stable across frames, scrolling, and virtualization.
+/// SPEC-HAL-165: Column identity is stable across frames, scrolling, and virtualization.
 /// This enables header ↔ cell alignment, state externalization, and persistent
 /// user customization.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -64,7 +64,7 @@ pub const MIN_COL_WIDTH: f32 = 32.0;
 
 /// Column definition with layout constraints.
 ///
-/// RFC-HAL-165: A Column is a first-class structural unit with immutable identity.
+/// SPEC-HAL-165: A Column is a first-class structural unit with immutable identity.
 #[derive(Debug, Clone)]
 pub struct Column {
     /// Stable, opaque identifier.
@@ -143,9 +143,9 @@ impl Column {
 
 /// Column model owned by TabularSubstrate.
 ///
-/// RFC-HAL-165 INVARIANT-1: Owned exclusively by TabularSubstrate.
-/// RFC-HAL-165 INVARIANT-2: Projections may observe but not mutate.
-/// RFC-HAL-165 INVARIANT-3: No other widget may create, destroy, or reorder columns.
+/// SPEC-HAL-165 INVARIANT-1: Owned exclusively by TabularSubstrate.
+/// SPEC-HAL-165 INVARIANT-2: Projections may observe but not mutate.
+/// SPEC-HAL-165 INVARIANT-3: No other widget may create, destroy, or reorder columns.
 #[derive(Debug)]
 pub struct ColumnModel {
     /// Ordered list of columns.
@@ -208,7 +208,7 @@ impl ColumnModel {
 
     /// Add a column at the end.
     ///
-    /// RFC-HAL-165: Structural mutation, increments version.
+    /// SPEC-HAL-165: Structural mutation, increments version.
     pub fn push(&mut self, column: Column) {
         self.columns.push(column);
         self.version += 1;
@@ -216,7 +216,7 @@ impl ColumnModel {
 
     /// Insert a column at index.
     ///
-    /// RFC-HAL-165: Structural mutation, increments version.
+    /// SPEC-HAL-165: Structural mutation, increments version.
     pub fn insert(&mut self, index: usize, column: Column) {
         self.columns.insert(index, column);
         self.version += 1;
@@ -224,7 +224,7 @@ impl ColumnModel {
 
     /// Remove column by ID.
     ///
-    /// RFC-HAL-165: Structural mutation, increments version.
+    /// SPEC-HAL-165: Structural mutation, increments version.
     pub fn remove(&mut self, id: ColumnId) -> Option<Column> {
         if let Some(index) = self.index_of(id) {
             self.version += 1;
@@ -236,7 +236,7 @@ impl ColumnModel {
 
     /// Set column visibility.
     ///
-    /// RFC-HAL-165: Visibility toggling is a structural mutation and triggers
+    /// SPEC-HAL-165: Visibility toggling is a structural mutation and triggers
     /// layout invalidation.
     pub fn set_visible(&mut self, id: ColumnId, visible: bool) -> bool {
         if let Some(col) = self.columns.iter_mut().find(|c| c.id == id) {
@@ -251,7 +251,7 @@ impl ColumnModel {
 
     /// Update preferred width for a column.
     ///
-    /// RFC-HAL-165: Structural mutation, increments version.
+    /// SPEC-HAL-165: Structural mutation, increments version.
     pub fn set_preferred_width(&mut self, id: ColumnId, width: f32) -> bool {
         if let Some(col) = self.columns.iter_mut().find(|c| c.id == id) {
             col.preferred_width = width;

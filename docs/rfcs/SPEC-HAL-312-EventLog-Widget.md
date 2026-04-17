@@ -1,4 +1,4 @@
-# RFC-HAL-312: **EventLog Widget**
+# SPEC-HAL-312: **EventLog Widget**
 
 ### *Structured Entry-Level Log Viewer with Row Selection and Detail Expansion*
 
@@ -6,10 +6,10 @@
 **Status:** Draft
 **Depends on:**
 
-* RFC-HAL-002 (Constitution & Architectural Invariants)
-* RFC-HAL-118 (Virtualized ListView Contract)
-* RFC-HAL-164 (TabularSubstrate Root Abstraction)
-* RFC-HAL-188 (DataSource and Mutation Contracts)
+* SPEC-HAL-002 (Constitution & Architectural Invariants)
+* SPEC-HAL-118 (Virtualized ListView Contract)
+* SPEC-HAL-164 (TabularSubstrate Root Abstraction)
+* SPEC-HAL-188 (DataSource and Mutation Contracts)
 
 ---
 
@@ -25,7 +25,7 @@ system event viewers, structured diagnostic output.
 
 **Scope boundary:** EventLog operates on **entries as items**.
 For free-form text output where the atom is characters and spans
-(terminal output, `tail -f`, debug console), see RFC-HAL-305
+(terminal output, `tail -f`, debug console), see SPEC-HAL-305
 (Console Widget).
 
 ---
@@ -35,7 +35,7 @@ For free-form text output where the atom is characters and spans
 These are distinct widgets solving different problems. The
 distinction is architectural, not cosmetic.
 
-| Property | Console (RFC-HAL-305) | EventLog (RFC-HAL-312) |
+| Property | Console (SPEC-HAL-305) | EventLog (SPEC-HAL-312) |
 |----------|----------------------|----------------------|
 | Atom | Text (characters, spans) | Entry (structured record) |
 | Selection | Character-level, cross-entry | Row-level (click, shift-click, ctrl-click) |
@@ -124,7 +124,7 @@ pub enum EventLogLevel {
 
 ## 4.2 Data Source
 
-EventLog uses the existing `DataSource` trait from RFC-HAL-188.
+EventLog uses the existing `DataSource` trait from SPEC-HAL-188.
 The consumer implements `DataSource` with columns mapping to
 EventLogEntry fields.
 
@@ -353,7 +353,7 @@ columns and a custom cell painter.
 
 **INV-312-2:** Selection is row-level via OrderedSelectionState.
 No character-level text selection. For text selection, use
-Console (RFC-HAL-305).
+Console (SPEC-HAL-305).
 
 **INV-312-3:** Filtering produces a `sorted_indices` view. The
 underlying data source is not modified by filters.
@@ -402,7 +402,7 @@ Export selected entries.
 
 ---
 
-# 15. Consistency Matrix (RFC-HAL-002A)
+# 15. Consistency Matrix (SPEC-HAL-002A)
 
 | Pillar | Status |
 |--------|--------|

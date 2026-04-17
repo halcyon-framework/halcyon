@@ -1,5 +1,5 @@
 // =============================================================================
-// RFC-HAL-167: TabularSubstrate Row Projection
+// SPEC-HAL-167: TabularSubstrate Row Projection
 // =============================================================================
 //
 // INVARIANT-3: Row and cell identity are stable across scrolling, virtualization,
@@ -26,7 +26,7 @@ use crate::model::tabular::row_heights::RowHeights;
 
 /// Stable, opaque row identifier.
 ///
-/// RFC-HAL-167: Row identity derives from (TabularSubstrateId, RowId).
+/// SPEC-HAL-167: Row identity derives from (TabularSubstrateId, RowId).
 /// Identity is stable across scrolling, virtualization, and column visibility changes.
 /// Index-based identity is forbidden.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -58,7 +58,7 @@ impl Default for RowId {
 
 /// Row projection data.
 ///
-/// RFC-HAL-167: A Row is a projection unit, not a widget container.
+/// SPEC-HAL-167: A Row is a projection unit, not a widget container.
 /// Row height resolution may be fixed or variable but is vertically scoped only.
 #[derive(Debug, Clone, Copy)]
 pub struct RowProjection {
@@ -91,7 +91,7 @@ impl RowProjection {
 
 /// Cell identity.
 ///
-/// RFC-HAL-167: Cell identity derives from (TabularSubstrateId, RowId, ColumnId).
+/// SPEC-HAL-167: Cell identity derives from (TabularSubstrateId, RowId, ColumnId).
 ///
 /// INVARIANT-6: This identity is stable ONLY while the column is visible AND
 /// the row is realized. Any state attached to a cell (editors, focus, selection)
@@ -111,7 +111,7 @@ impl CellId {
 
 /// Cell projection data.
 ///
-/// RFC-HAL-167: For each realized row, exactly one cell is projected per visible column.
+/// SPEC-HAL-167: For each realized row, exactly one cell is projected per visible column.
 /// Cells may not span columns or rows.
 #[derive(Debug, Clone, Copy)]
 pub struct CellProjection {
@@ -143,7 +143,7 @@ impl CellProjection {
 
 /// Row realization state.
 ///
-/// RFC-HAL-167 INVARIANT-4: Only the virtualization layer decides which rows are realized.
+/// SPEC-HAL-167 INVARIANT-4: Only the virtualization layer decides which rows are realized.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowRealizationState {
     /// Row is not realized (virtualized out).
@@ -154,7 +154,7 @@ pub enum RowRealizationState {
 
 /// Row model for tracking row data and realization.
 ///
-/// RFC-HAL-167: The Body Domain owns row realization lifecycle.
+/// SPEC-HAL-167: The Body Domain owns row realization lifecycle.
 ///
 /// Composes RowHeights (engine-grade height oracle) with widget-only
 /// identity registry (rows: Vec<RowId>).

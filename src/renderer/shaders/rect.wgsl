@@ -1,20 +1,20 @@
-// RFC-HAL-085: Rect Pipeline Shader
+// SPEC-HAL-085: Rect Pipeline Shader
 // Alpha model: PREMULTIPLIED - all outputs are (r*a, g*a, b*a, a)
 // Blend state: One / OneMinusSrcAlpha (premultiplied alpha blending)
 
-// RFC-HAL-085 Section 6.1: Canonical Global Uniforms (shared across ALL pipelines)
+// SPEC-HAL-085 Section 6.1: Canonical Global Uniforms (shared across ALL pipelines)
 struct Globals {
     view_proj: mat4x4<f32>,     // Absolute Logical → NDC
     surface_size: vec2<f32>,    // physical pixels
-    time_seconds: f32,          // RFC-HAL-041
+    time_seconds: f32,          // SPEC-HAL-041
     flags: u32,                 // global debug toggles (bit 0 = rounded_clip_enabled)
 }
 
-// RFC-HAL-085 Section 7.2: Pipeline-specific resources at group(1)
+// SPEC-HAL-085 Section 7.2: Pipeline-specific resources at group(1)
 struct RoundedClip {
     rect_logical: vec4<f32>,   // x, y, w, h (logical)
     radii_logical: vec4<f32>,  // tl, tr, bl, br (logical)
-    // RFC-R-020 Stage 9: CPU-precomputed corner zone bounds
+    // SPEC-R-020 Stage 9: CPU-precomputed corner zone bounds
     inner_min: vec2<f32>,      // safe zone start (local coords)
     inner_max: vec2<f32>,      // safe zone end (local coords)
     outer_min: vec2<f32>,      // AA-expanded rect start (local coords)
@@ -25,9 +25,9 @@ struct RoundedClip {
     _pad2: f32,
 }
 
-// RFC-HAL-085 INV-SHADER-BIND-0: group(0)=Globals binding(0) ONLY
+// SPEC-HAL-085 INV-SHADER-BIND-0: group(0)=Globals binding(0) ONLY
 @group(0) @binding(0) var<uniform> globals: Globals;
-// RFC-HAL-085 INV-SHADER-BIND-1: group(1)=pipeline-specific
+// SPEC-HAL-085 INV-SHADER-BIND-1: group(1)=pipeline-specific
 @group(1) @binding(0) var<uniform> rounded_clip: RoundedClip;
 
 // Rect pipeline is a dumb, batchable quad renderer - NO shape semantics.
@@ -45,7 +45,7 @@ struct VertexOutput {
 @vertex
 fn vs_main(input: VertexInput) -> VertexOutput {
     var output: VertexOutput;
-    // RFC-HAL-085: Use view_proj matrix for Absolute Logical → NDC transform
+    // SPEC-HAL-085: Use view_proj matrix for Absolute Logical → NDC transform
     output.position = globals.view_proj * vec4<f32>(input.position, 0.0, 1.0);
     output.color = input.color;
     return output;
@@ -68,7 +68,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     // All outputs use premultiplied alpha: (r*a, g*a, b*a, a)
     let c = input.color;
 
-    // RFC-R-020: Global toggle - when disabled, skip all clipping
+    // SPEC-R-020: Global toggle - when disabled, skip all clipping
     if (!is_rounded_clip_enabled()) {
         // No rounded clipping - output premultiplied color directly
         return vec4<f32>(c.rgb * c.a, c.a);
@@ -106,7 +106,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(c.rgb * c.a, c.a);
     }
 
-    // RFC-R-020 AA-CLIP-INV-01: Per-corner + straight edge AA (only when has_rounding)
+    // SPEC-R-020 AA-CLIP-INV-01: Per-corner + straight edge AA (only when has_rounding)
     var coverage = 1.0;
 
     // Top-left corner zone

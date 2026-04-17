@@ -1,4 +1,4 @@
-//! RFC-R-004: PathRenderer facade
+//! SPEC-R-004: PathRenderer facade
 //!
 //! Stage 8: Owns PathPipeline + PathBatchOwned and provides a clean API
 //! for the renderer to accumulate path geometry, upload to GPU, and encode draws.

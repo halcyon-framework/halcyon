@@ -24,7 +24,7 @@ cargo run --release --example renderer_path_rect_parity
 ## Confirmed Facts
 
 - Issue exists in all three `renderer_*` demos
-- Issue predates RFC-HAL-159 commits (present in older history)
+- Issue predates SPEC-HAL-159 commits (present in older history)
 - Other demos (not `renderer_*`) do not exhibit this behavior
 - Dark background rect is painted at z=0 in widget's `paint()` method
 - Test shapes are painted at z=1 in the same `paint()` call

@@ -1,13 +1,13 @@
-RFC-HAL-131
+SPEC-HAL-131
 Virtualization, Projection, and Scroll Contract (Index)
 
-Status: Superseded (split into RFC-HAL-131A and RFC-HAL-131B)
+Status: Superseded (split into SPEC-HAL-131A and SPEC-HAL-131B)
 
 ────────────────────────────────────────────────────────────────────────────────
 
-This RFC has been restructured into two companion documents:
+This SPEC has been restructured into two companion documents:
 
-RFC-HAL-131A: Scroll Substrate & Input Arbitration
+SPEC-HAL-131A: Scroll Substrate & Input Arbitration
     - ScrollState formal object
     - InputGesture formal object
     - Scroll core invariants
@@ -20,7 +20,7 @@ RFC-HAL-131A: Scroll Substrate & Input Arbitration
     - IME/Text safety
     - Forbidden scroll patterns
 
-RFC-HAL-131B: Realization & Virtualization
+SPEC-HAL-131B: Realization & Virtualization
     - DatasetView formal object
     - RowId formal object
     - ViewEpoch formal object (table)
@@ -51,16 +51,16 @@ Virtualization is a consumer, not a foundation:
     - Virtualization never produces scroll state
     - Virtualization is one of many possible content types
 
-The split enforces this architectural boundary at the RFC level.
+The split enforces this architectural boundary at the SPEC level.
 
 ────────────────────────────────────────────────────────────────────────────────
 Layer Architecture
 ────────────────────────────────────────────────────────────────────────────────
 
-    Layer A: Logical Model (Data & Time)     → RFC-HAL-131B
-    Layer B: Scroll Substrate (Pure Math)    → RFC-HAL-131A
-    Layer C: Realization & Virtualization    → RFC-HAL-131B
-    Layer D: Input Arbitration               → RFC-HAL-131A
+    Layer A: Logical Model (Data & Time)     → SPEC-HAL-131B
+    Layer B: Scroll Substrate (Pure Math)    → SPEC-HAL-131A
+    Layer C: Realization & Virtualization    → SPEC-HAL-131B
+    Layer D: Input Arbitration               → SPEC-HAL-131A
 
 Data flows: A → B → C (one direction only)
 Input flows: D → B (scroll intent only)

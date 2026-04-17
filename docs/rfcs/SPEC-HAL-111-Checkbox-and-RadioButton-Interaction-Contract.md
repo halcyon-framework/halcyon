@@ -1,4 +1,4 @@
-# RFC-HAL-111
+# SPEC-HAL-111
 
 **Checkbox & RadioButton Interaction Contract**
 
@@ -19,7 +19,7 @@ Checkboxes and radio buttons appear trivial but routinely break due to:
 * incorrect grouping rules for radio buttons
 * accidental drag / pointer jitter toggles
 
-This RFC defines a **strict, invariant-driven interaction contract** for Checkbox and RadioButton widgets, ensuring deterministic behavior across mouse, keyboard, and programmatic control.
+This SPEC defines a **strict, invariant-driven interaction contract** for Checkbox and RadioButton widgets, ensuring deterministic behavior across mouse, keyboard, and programmatic control.
 
 ---
 
@@ -624,7 +624,7 @@ This stage defines **only** the emission contract and finalizes the hard ban lis
 * Disabled rules (Stage 6)
 * State transition matrix (Stage 7)
 
-**RFC-HAL-111 Checkbox contract is now closed.**
+**SPEC-HAL-111 Checkbox contract is now closed.**
 
 ---
 
@@ -911,8 +911,8 @@ Violations are bugs, not stylistic choices.
 
 ## Validation Checklist
 
-- [ ] Scope is non-overlapping with other RFCs
+- [ ] Scope is non-overlapping with other SPECs
 - [ ] Ownership boundaries are explicit
-- [ ] All cross-RFC references are valid
+- [ ] All cross-SPEC references are valid
 - [ ] Forbidden behaviors are explicitly listed
 - [ ] Behavior is mechanically testable

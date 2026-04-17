@@ -1,4 +1,4 @@
-# RFC-HAL-286: **Node Widget — Visual Processing Block**
+# SPEC-HAL-286: **Node Widget — Visual Processing Block**
 
 ### *The Rectangular Block Element in a Node Graph*
 
@@ -6,10 +6,10 @@
 **Status:** Draft (Binding upon adoption)
 **Depends on:**
 
-* RFC-HAL-002 (Constitution & Architectural Invariants)
-* RFC-HAL-284 (Infinite Canvas)
-* RFC-HAL-285 (Canvas Item Protocol)
-* RFC-HAL-287 (Port Model)
+* SPEC-HAL-002 (Constitution & Architectural Invariants)
+* SPEC-HAL-284 (Infinite Canvas)
+* SPEC-HAL-285 (Canvas Item Protocol)
+* SPEC-HAL-287 (Port Model)
 
 ---
 
@@ -127,7 +127,7 @@ pub struct NodeGeometry {
 # 5. Rendering
 
 **INV-286-R1: Background**
-Node background: `push_rect` with node color at slight opacity (0.95). Border: `push_border_rect`. Per RFC-PM-006.
+Node background: `push_rect` with node color at slight opacity (0.95). Border: `push_border_rect`. Per SPEC-PM-006.
 
 **INV-286-R2: Title Bar**
 Category stripe (thin colored rect on the left edge) + title text. Title text truncated with ellipsis if too wide.
@@ -172,13 +172,13 @@ Click collapse icon → toggle collapsed state.
 Right-click on node → context menu callback with node ID.
 
 **INV-286-I6: Port Interaction**
-Port clicks and drags are handled by the Connection Interaction protocol (RFC-289). The node delegates port events upward.
+Port clicks and drags are handled by the Connection Interaction protocol (SPEC-289). The node delegates port events upward.
 
 ---
 
 # 7. CanvasItem Implementation
 
-`NodeInstance` implements `CanvasItem` (RFC-285):
+`NodeInstance` implements `CanvasItem` (SPEC-285):
 
 ```rust
 impl CanvasItem for NodeInstance {
@@ -232,4 +232,4 @@ Node bodies do NOT contain child Halcyon widgets. They are painted directly. Thi
 - Interactive body content (widget-in-node — future extension)
 - Custom node shapes (all nodes are rectangles for v1)
 - Node resizing by drag (future extension)
-- Node grouping into sub-graphs (RFC-293 covers this)
+- Node grouping into sub-graphs (SPEC-293 covers this)

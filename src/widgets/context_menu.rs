@@ -1,5 +1,5 @@
-// RFC-HAL-217: ContextMenu Overlay Widget
-// Thin delegation to MenuSurface (RFC-HAL-223).
+// SPEC-HAL-217: ContextMenu Overlay Widget
+// Thin delegation to MenuSurface (SPEC-HAL-223).
 // Anchored to explicit position. No local hover state, keyboard logic, or dismissal rules.
 
 use crate::core::event::{Event, EventPhase};

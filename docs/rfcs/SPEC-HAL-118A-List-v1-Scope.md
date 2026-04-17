@@ -1,12 +1,12 @@
-# RFC-HAL-118A: List v1 Scope and Non-Goals
+# SPEC-HAL-118A: List v1 Scope and Non-Goals
 
 **Status:** Deprecated
 **Layer:** Widget contract (List)
 
-> **DEPRECATED:** This RFC assumes List as substrate with columnar behavior layered on top,
-> which is architecturally invalid. The entire RFC-HAL-117/118 series is deprecated.
-> A new RFC series with a correct root abstraction is required.
-**Depends on:** RFC-HAL-118, RFC-HAL-114, RFC-HAL-131A/B/C
+> **DEPRECATED:** This SPEC assumes List as substrate with columnar behavior layered on top,
+> which is architecturally invalid. The entire SPEC-HAL-117/118 series is deprecated.
+> A new SPEC series with a correct root abstraction is required.
+**Depends on:** SPEC-HAL-118, SPEC-HAL-114, SPEC-HAL-131A/B/C
 **Affects:** `src/widgets/list.rs`, `src/widgets/list_item.rs`
 **Audience:** Engine, Widget, and Demo authors
 
@@ -20,14 +20,14 @@
 
 ## 1. Purpose
 
-This RFC **explicitly constrains** the scope of the `List` widget in its first stable incarnation (**List v1**).
+This SPEC **explicitly constrains** the scope of the `List` widget in its first stable incarnation (**List v1**).
 
 Its goal is to:
 - eliminate ambiguity around List responsibilities,
 - prevent architectural drift,
 - and mechanically forbid unsupported behaviors that compromise projection correctness.
 
-This RFC is **normative**. Any behavior not explicitly allowed here is forbidden in List v1.
+This SPEC is **normative**. Any behavior not explicitly allowed here is forbidden in List v1.
 
 ---
 
@@ -156,12 +156,12 @@ Relaxing these constraints requires a **different widget**, not an extension of 
 
 ## 6. Forward Compatibility
 
-This RFC does **not** forbid future widgets that support:
+This SPEC does **not** forbid future widgets that support:
 - variable-height items,
 - measured geometry,
 - dynamic content extent.
 
-Such functionality must be introduced under a **new widget type** or a **List v2** contract with explicit RFC coverage.
+Such functionality must be introduced under a **new widget type** or a **List v2** contract with explicit SPEC coverage.
 
 ---
 
@@ -171,12 +171,12 @@ Such functionality must be introduced under a **new widget type** or a **List v2
 - Debug builds SHOULD assert on geometry violations.
 - Demos MUST NOT imply unsupported behavior.
 
-Any violation of this RFC is a contract breach.
+Any violation of this SPEC is a contract breach.
 
 ---
 
 ## 8. Status
 
-This RFC is **binding** for all List v1 implementations.
+This SPEC is **binding** for all List v1 implementations.
 
-No behavior outside this scope is permitted without a superseding RFC.
+No behavior outside this scope is permitted without a superseding SPEC.

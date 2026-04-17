@@ -1,4 +1,4 @@
-// RFC-HAL-018 Demo: DebugScreen
+// SPEC-HAL-018 Demo: DebugScreen
 //
 // Secondary screen demonstrating navigation and incremental rebuild.
 

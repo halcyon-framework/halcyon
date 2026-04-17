@@ -1,4 +1,4 @@
-// RFC-HAL-311: LinearGauge — Horizontal/Vertical Bar Meter
+// SPEC-HAL-311: LinearGauge — Horizontal/Vertical Bar Meter
 
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};

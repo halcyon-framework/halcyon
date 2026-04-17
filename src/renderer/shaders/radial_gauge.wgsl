@@ -1,4 +1,4 @@
-// RFC-HAL-278: Radial gauge shader — circular arc/ring display
+// SPEC-HAL-278: Radial gauge shader — circular arc/ring display
 //
 // Draws a circular arc on a single quad. Supports configurable arc sweep,
 // origin-based fill, needle mode, and up to 4 colored zones.

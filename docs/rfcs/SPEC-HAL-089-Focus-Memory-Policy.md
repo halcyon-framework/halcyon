@@ -1,7 +1,7 @@
-# RFC-HAL-089 — Focus Memory Policy
+# SPEC-HAL-089 — Focus Memory Policy
 
 Status: Implemented  
-Depends on: RFC-HAL-038 Focus Model  
+Depends on: SPEC-HAL-038 Focus Model  
 Author: JC  
 Version: 1
 
@@ -13,7 +13,7 @@ Define a **focus memory policy** for Halcyon:
 - When and how that focus is **restored** (or deliberately *not* restored).
 - How this interacts with **window activation**, **focus scopes**, and **destruction** of widgets.
 
-This RFC turns the ad-hoc “remember last focus on deactivation and restore on activation” behavior (currently in `FocusManager` + `EventRouter`) into a formal, testable contract.
+This SPEC turns the ad-hoc “remember last focus on deactivation and restore on activation” behavior (currently in `FocusManager` + `EventRouter`) into a formal, testable contract.
 
 ---
 
@@ -21,7 +21,7 @@ This RFC turns the ad-hoc “remember last focus on deactivation and restore on 
 
 Right now:
 
-- RFC-HAL-038 Stages 9–10 implement:
+- SPEC-HAL-038 Stages 9–10 implement:
     - Blur on window deactivation.
     - Auto-restore focus on window activation (with guards).
 - The behavior is correct, but the *policy* is implicit:
@@ -41,8 +41,8 @@ We need a **clear policy** so:
 ## 3. Non-Goals
 
 - No new visual styling or decoration.
-- No changes to Tab/Shift-Tab focus navigation semantics (RFC-HAL-038 Stages 2–3).
-- No complex “multi-slot” historical focus stacks (that’s a later RFC if ever).
+- No changes to Tab/Shift-Tab focus navigation semantics (SPEC-HAL-038 Stages 2–3).
+- No complex “multi-slot” historical focus stacks (that’s a later SPEC if ever).
 - No cross-application or OS-global behavior (strictly inside a Halcyon app window).
 
 ---
@@ -53,7 +53,7 @@ We need a **clear policy** so:
 - **Focus memory** — an internal slot storing a `TreeWidgetId` to be potentially restored later.
 - **Window deactivation** — Halcyon window loses OS focus (Alt-Tab away, click another app, etc.).
 - **Window activation** — Halcyon window regains OS focus.
-- **Focus scope** — logical focus island (modal, palette, etc.) as defined in RFC-HAL-038.
+- **Focus scope** — logical focus island (modal, palette, etc.) as defined in SPEC-HAL-038.
 
 ---
 
@@ -95,7 +95,7 @@ We need a **clear policy** so:
 
 ## 6. Current Implementation Snapshot (Baseline)
 
-This RFC starts from the behavior already implemented in RFC-HAL-038 Stage 10:
+This SPEC starts from the behavior already implemented in SPEC-HAL-038 Stage 10:
 
 - `FocusManager` has:
 
@@ -127,7 +127,7 @@ This RFC starts from the behavior already implemented in RFC-HAL-038 Stage 10:
         - Else → no-op.
     - ESC uses `clear_focus` **without writing focus memory** (good, we keep this).
 
-This RFC **codifies** that behavior and **extends it slightly**.
+This SPEC **codifies** that behavior and **extends it slightly**.
 
 ---
 
@@ -228,7 +228,7 @@ Memory should **not** automatically clear just because focus moved, *unless* tha
     - re-store the memory (current behavior: store back), or
     - drop it (if we decide the new focus breaks the chain).
 
-RFC-HAL-089 will pick one.
+SPEC-HAL-089 will pick one.
 
 ### 8.3 Final decision for user-overridden focus
 
@@ -285,7 +285,7 @@ Scope: minimal
 - Add/extend tests in:
     - `tests/focus_window_activation.rs`
     - `tests/focus_auto_restore.rs`
-- No behavior changes, just RFC + comments aligned with 089.
+- No behavior changes, just SPEC + comments aligned with 089.
 
 ### Stage 2 — Tighten user-override semantics
 
@@ -337,7 +337,7 @@ Scope: future, can be skipped for now
 
 ## 12. Acceptance Criteria
 
-RFC-HAL-089 is considered implemented (Stages 1–3) when:
+SPEC-HAL-089 is considered implemented (Stages 1–3) when:
 
 1. The behavior under:
     - Window deactivate/activate,

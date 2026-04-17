@@ -1,4 +1,4 @@
-# **RFC-HAL-040 — GPU Resource Lifetime Management**
+# **SPEC-HAL-040 — GPU Resource Lifetime Management**
 
 **Author:** JC
 **Date:** 2025-11-24
@@ -62,7 +62,7 @@ Tier 3: Ephemeral (per-draw call, auto-discard)
 
 Everything in the renderer **must** belong to exactly one tier.
 
-This RFC defines:
+This SPEC defines:
 
 * which resource goes where,
 * when it is created,
@@ -337,4 +337,4 @@ Timed expiration (for old batches / glyphs) must be explicit and safe.
 
 # **10. End**
 
-This RFC makes Halcyon's GPU layer **predictable, leak-free, and resilient**, capable of powering long-running high-frequency trading UIs without stalls, crashes, or silent corruption.
+This SPEC makes Halcyon's GPU layer **predictable, leak-free, and resilient**, capable of powering long-running high-frequency trading UIs without stalls, crashes, or silent corruption.

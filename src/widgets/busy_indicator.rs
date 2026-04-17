@@ -1,6 +1,6 @@
-// RFC-HAL-211: BusyIndicator (Indeterminate Progress)
+// SPEC-HAL-211: BusyIndicator (Indeterminate Progress)
 // Display-only observer. Renders animated indeterminate "working" state.
-// RFC-HAL-208: Integrated label support — label is owned, not a child widget.
+// SPEC-HAL-208: Integrated label support — label is owned, not a child widget.
 //
 // INV-A1: No state authority.
 // INV-A2: No async ownership.
@@ -33,7 +33,7 @@ use crate::utils::id::WidgetInternalId;
 const CYCLE_MS: u64 = 1500;
 
 // ============================================================================
-// Widget (RFC-HAL-211)
+// Widget (SPEC-HAL-211)
 // ============================================================================
 
 /// BusyIndicator widget — indeterminate progress visualization.
@@ -46,7 +46,7 @@ const CYCLE_MS: u64 = 1500;
 /// The indicator is always indeterminate by construction (INV-C1).
 pub struct BusyIndicator {
     id: WidgetInternalId,
-    /// RFC-HAL-208: Owned label text. Visual only (INV-D3).
+    /// SPEC-HAL-208: Owned label text. Visual only (INV-D3).
     label: Option<String>,
     /// Visual-only disabled state (INV-G1).
     disabled: bool,
@@ -64,7 +64,7 @@ impl BusyIndicator {
         }
     }
 
-    /// RFC-HAL-208: Set label (builder pattern). Visual only (INV-D3).
+    /// SPEC-HAL-208: Set label (builder pattern). Visual only (INV-D3).
     pub fn with_label(mut self, text: impl Into<String>) -> Self {
         self.label = Some(text.into());
         self

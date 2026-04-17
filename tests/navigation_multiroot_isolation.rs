@@ -1,4 +1,4 @@
-// RFC-HAL-237: Multiroot Navigation Isolation and Delegation Contracts
+// SPEC-HAL-237: Multiroot Navigation Isolation and Delegation Contracts
 // Integration tests proving multiple navigation roots coexist with strict isolation:
 // no cross-root surface ownership, no cross-root focus/overlay leakage.
 

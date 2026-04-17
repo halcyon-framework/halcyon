@@ -1,21 +1,21 @@
-# RFC-HAL-212: SpinBox Control Invariants
+# SPEC-HAL-212: SpinBox Control Invariants
 
 **Status:** Binding  
 **Layer:** Widget Contract  
 **Scope:** SpinBox (numeric increment / decrement control)  
-**Ground Truth:** RFC-HAL-201, RFC-HAL-206, RFC-HAL-207, RFC-HAL-208, RFC-HAL-210
+**Ground Truth:** SPEC-HAL-201, SPEC-HAL-206, SPEC-HAL-207, SPEC-HAL-208, SPEC-HAL-210
 
 ---
 
 ## 0. Purpose
 
-This RFC defines **engine-grade invariants** for the SpinBox control.
+This SPEC defines **engine-grade invariants** for the SpinBox control.
 
 A SpinBox is a **numeric value editor** with explicit increment/decrement affordances.
 It combines **direct value input semantics** with **step-based adjustment**, without hiding
 or inventing behavior.
 
-This RFC exists to prevent SpinBoxes from becoming:
+This SPEC exists to prevent SpinBoxes from becoming:
 - mini state machines
 - implicit validators
 - magic numeric widgets with hidden rules
@@ -246,13 +246,13 @@ No invariant may be violated for:
 - “platform parity”
 - “expected behavior”
 
-New behavior requires a new RFC.
+New behavior requires a new SPEC.
 
 ---
 
 ## 2. Non-Goals (Explicit)
 
-This RFC does **not** define:
+This SPEC does **not** define:
 - number formatting
 - locale rules
 - text parsing strategies
@@ -269,4 +269,4 @@ Those belong to higher-level abstractions.
 - Every change is explicit
 - Application owns meaning
 
-This RFC locks SpinBox as a **mechanical control**, not a smart one.
+This SPEC locks SpinBox as a **mechanical control**, not a smart one.

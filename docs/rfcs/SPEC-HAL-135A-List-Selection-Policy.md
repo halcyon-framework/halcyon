@@ -1,16 +1,16 @@
-## RFC-HAL-135A — List Selection Policy
+## SPEC-HAL-135A — List Selection Policy
 
 **Status:** Draft / Binding
 **Scope:** List widget — selection *meaning and outcomes*
 **Layer:** Policy (NOT mechanics, NOT event routing)
-**Depends on:** RFC-HAL-135
+**Depends on:** SPEC-HAL-135
 **Constrains:** `list_state.rs`, selection-related logic only
 
 ---
 
 ## 1. Purpose
 
-This RFC defines **what list selection means**, independently of *how* it is produced.
+This SPEC defines **what list selection means**, independently of *how* it is produced.
 
 It is authoritative for:
 
@@ -115,7 +115,7 @@ The anchor:
 
 ## 5. Drag Semantics (Policy-Level)
 
-(Concrete mechanics defined in RFC-HAL-135)
+(Concrete mechanics defined in SPEC-HAL-135)
 
 ### D.4 Shift + Drag
 
@@ -201,12 +201,12 @@ Selection changes must not trigger activation implicitly.
 
 ---
 
-## 9. Relationship to Other RFCs
+## 9. Relationship to Other SPECs
 
-* **RFC-HAL-135**
+* **SPEC-HAL-135**
   Defines *how* pointer gestures produce selection changes.
 
-* **RFC-HAL-135B (planned)**
+* **SPEC-HAL-135B (planned)**
   Will define keyboard-driven selection and anchor behavior.
 
 ---
@@ -214,7 +214,7 @@ Selection changes must not trigger activation implicitly.
 ## 10. Lock Clause
 
 ```
-RFC-HAL-135A LOCK:
-This RFC defines the authoritative meaning of list selection.
+SPEC-HAL-135A LOCK:
+This SPEC defines the authoritative meaning of list selection.
 No selection behavior may be changed without updating this document.
 ```

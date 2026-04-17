@@ -1,4 +1,4 @@
-// RFC-HAL-018 Demo: SimpleModal
+// SPEC-HAL-018 Demo: SimpleModal
 //
 // Modal screen demonstrating modal navigation and incremental rebuild.
 

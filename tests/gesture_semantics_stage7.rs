@@ -1,4 +1,4 @@
-// RFC-HAL-128 Stage 7: Pointer Type & Gesture Legality Tests
+// SPEC-HAL-128 Stage 7: Pointer Type & Gesture Legality Tests
 //
 // These tests verify the pointer-type to gesture-kind binding invariants:
 //   INV-PT1 - PointerType is Session-Scoped

@@ -1,25 +1,25 @@
-# RFC-HAL-269: Toast Notification System
+# SPEC-HAL-269: Toast Notification System
 
 **Author:** JC
 **Status:** Proposed
 **Depends on:**
-- RFC-HAL-002 (Constitution & Architectural Invariants)
-- RFC-HAL-041 (Unified Timing & Animation Clock)
-- RFC-HAL-097 (Motion & Micro-Animation Rules)
-- RFC-HAL-127 (Overlay Stack & Input Capture Contract)
-- RFC-HAL-147 (Animation as Authorized State Interpolation)
-- RFC-HAL-236 (Overlay Layer Composition & Hit-Test Authority)
+- SPEC-HAL-002 (Constitution & Architectural Invariants)
+- SPEC-HAL-041 (Unified Timing & Animation Clock)
+- SPEC-HAL-097 (Motion & Micro-Animation Rules)
+- SPEC-HAL-127 (Overlay Stack & Input Capture Contract)
+- SPEC-HAL-147 (Animation as Authorized State Interpolation)
+- SPEC-HAL-236 (Overlay Layer Composition & Hit-Test Authority)
 
 ---
 
 ## 1. Purpose
 
-This RFC defines the **Toast Notification System** for the Halcyon UI engine.
+This SPEC defines the **Toast Notification System** for the Halcyon UI engine.
 
 A Toast is a **non-modal, non-blocking, auto-dismissing notification** rendered
 as a transient overlay at the bottom-center of the screen.
 
-This RFC specifies:
+This SPEC specifies:
 - The queue model governing multiple simultaneous notifications
 - The lifecycle of individual toast entries (show → visible → dismiss)
 - Dismiss interactions (timer expiry, click, action button)
@@ -49,13 +49,13 @@ This RFC specifies:
 - System-level OS notifications
 - Rich media content (images, progress bars)
 - Multi-action toasts
-- Toast categories or severity levels (future RFC)
+- Toast categories or severity levels (future SPEC)
 
 ---
 
 ## 3. Foundational Constraints
 
-Toasts operate under the following Constitutional constraints (RFC-HAL-002):
+Toasts operate under the following Constitutional constraints (SPEC-HAL-002):
 
 **CONST-1 — No modal semantics.**
 Toast MUST NOT use `NavCommand::OpenModal`, `ModalStack`, or `OverlayRoot` modal entries.
@@ -68,16 +68,16 @@ Toast MUST NOT render a scrim or any overlay fill that occludes the base screen.
 Toast fills behind text MUST use `TextBackgroundSpan`, not `push_rect`.
 Toast MUST render at `LAYER_OVERLAY + 3` or higher (above Dialog at `LAYER_OVERLAY + 2`).
 
-**CONST-4 — Animation is visual-only (RFC-HAL-147).**
+**CONST-4 — Animation is visual-only (SPEC-HAL-147).**
 Slide and fade animation MUST NOT affect layout geometry, canonical rect, or hit-testing.
 Hit-testing uses the canonical (fully visible) rect regardless of animation progress.
 Animated geometry endpoints MUST be authorized layout states.
 
-**CONST-5 — Timer authority (RFC-HAL-041).**
+**CONST-5 — Timer authority (SPEC-HAL-041).**
 All timing MUST use `cx.frame_time_ms()` from the engine frame loop.
 `std::time::Instant` and `SystemTime` are forbidden for toast timer logic.
 
-**CONST-6 — Deferred mutation (RFC-HAL-002, Section 4.2).**
+**CONST-6 — Deferred mutation (SPEC-HAL-002, Section 4.2).**
 Toast removal from the queue MUST be deferred.
 ToastManager MUST NOT remove entries during layout or paint.
 
@@ -123,7 +123,7 @@ Exiting → Dismissed  : exit animation complete
 ```
 
 `Dismissed` entries are removed from the queue at the start of the next
-**Deferred Mutations** phase (RFC-HAL-002 Phase 2).
+**Deferred Mutations** phase (SPEC-HAL-002 Phase 2).
 
 ### 4.4 ToastAction
 
@@ -134,7 +134,7 @@ struct ToastAction {
 }
 ```
 
-Action callbacks follow the same rules as widget callbacks (RFC-HAL-002 §3.7):
+Action callbacks follow the same rules as widget callbacks (SPEC-HAL-002 §3.7):
 they MAY mutate `AppState` via `cx.update(...)` and MAY enqueue nav events.
 They MUST NOT mutate the widget tree directly.
 
@@ -245,7 +245,7 @@ position 2:                  scale 0.90, opacity 0.65
 position 3+:                 not rendered (hidden)
 ```
 
-Scale is applied as a visual-only paint-time transform (RFC-HAL-147).
+Scale is applied as a visual-only paint-time transform (SPEC-HAL-147).
 Canonical rects are never scaled. Hit-testing uses canonical rects.
 
 ### 6.3 Rendering Layers
@@ -269,7 +269,7 @@ Shadow MUST use `push_shadow`.
 
 Entry animation: **slide up + fade in**.
 
-Duration: 220ms (configurable via theme in future RFC).
+Duration: 220ms (configurable via theme in future SPEC).
 Easing: ease-out.
 
 At `t = 0` (start): toast is offset `+TOAST_H` downward, opacity 0.0.
@@ -331,11 +331,11 @@ The action button occupies the right portion of the toast pill.
 On click: invoke `ToastAction::callback`, then transition toast to `Exiting`.
 
 Action button has its own sub-rect for hit detection.
-It uses pressed visual state per RFC-HAL-093A (hover/press tint).
+It uses pressed visual state per SPEC-HAL-093A (hover/press tint).
 
 ### 8.3 No Keyboard Interaction
 
-Toasts do not participate in focus traversal (RFC-HAL-126).
+Toasts do not participate in focus traversal (SPEC-HAL-126).
 Toasts do not handle keyboard events.
 No Escape-to-dismiss.
 
@@ -427,16 +427,16 @@ fn toast_message(msg: impl Into<String>) -> ToastHandle
 
 ---
 
-## 12. Relationship to Existing RFCs
+## 12. Relationship to Existing SPECs
 
-- **RFC-HAL-127** — Toast does NOT push to `OverlayRoot`. Hit regions are
+- **SPEC-HAL-127** — Toast does NOT push to `OverlayRoot`. Hit regions are
   non-capturing. Toast is outside the modal dismissal policy.
-- **RFC-HAL-147** — Animation offsets are visual-only projections of authorized
+- **SPEC-HAL-147** — Animation offsets are visual-only projections of authorized
   layout states. No write-back to canonical geometry.
-- **RFC-HAL-041** — All timing via engine frame clock.
-- **RFC-HAL-236** — Toast respects overlay layer composition. Non-blocking by
+- **SPEC-HAL-041** — All timing via engine frame clock.
+- **SPEC-HAL-236** — Toast respects overlay layer composition. Non-blocking by
   design.
-- **RFC-HAL-002** — All mutations deferred. No cross-phase leaks. Timer state
+- **SPEC-HAL-002** — All mutations deferred. No cross-phase leaks. Timer state
   stored in `Cell<>`, not mutated during traversal.
 
 ---
@@ -446,5 +446,5 @@ fn toast_message(msg: impl Into<String>) -> ToastHandle
 1. **Theme tokens for animation duration** — hardcoded constants for now; theme
    integration deferred.
 2. **Accessibility** — toast content should be announced via accessibility layer
-   (RFC-HAL-125). Deferred to that RFC's scope.
-3. **Swipe-to-dismiss on touch** — out of scope for this RFC.
+   (SPEC-HAL-125). Deferred to that SPEC's scope.
+3. **Swipe-to-dismiss on touch** — out of scope for this SPEC.

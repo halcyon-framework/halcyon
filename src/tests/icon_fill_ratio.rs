@@ -64,7 +64,7 @@ fn test_fill_ratio_audit() {
     let registry = builtin_registry();
 
     eprintln!();
-    eprintln!("=== RFC-265A §6.3: Icon Fill Ratio Audit ===");
+    eprintln!("=== SPEC-265A §6.3: Icon Fill Ratio Audit ===");
     eprintln!(
         "{:<16}| {:>5} | {:>5} | {:>5} | {:>5} | {:>5}",
         "Icon", "10px", "12px", "14px", "16px", "20px"

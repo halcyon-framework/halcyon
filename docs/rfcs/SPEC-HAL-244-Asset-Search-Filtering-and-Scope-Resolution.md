@@ -1,4 +1,4 @@
-# RFC-HAL-244: Asset Search, Filtering, and Scope Resolution
+# SPEC-HAL-244: Asset Search, Filtering, and Scope Resolution
 
 **Status:** Draft
 **Layer:** ViewModel Query Layer / Search & Scope Binding

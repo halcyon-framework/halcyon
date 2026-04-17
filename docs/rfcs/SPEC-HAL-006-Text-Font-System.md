@@ -1,10 +1,10 @@
-**RFC-HAL-006: Text & Font System**
+**SPEC-HAL-006: Text & Font System**
 
 **Project:** Halcyon  
 **Author:** JC  
 **Date:** 2025-11-17  
 **Status:** Draft  
-**Depends on:** RFC-HAL-001/002/003/004/005  
+**Depends on:** SPEC-HAL-001/002/003/004/005  
 **Scope:** Fonts, text layout, text primitives, caching, and integration with Scene/Theme.
 
 ---
@@ -19,7 +19,7 @@ Text is the spine of a trading UI:
 - axis labels  
 - order status, logs, alerts  
 
-This RFC defines **how Halcyon handles text**:
+This SPEC defines **how Halcyon handles text**:
 
 - font loading & selection
 - text styling (sizes, weights, colors)
@@ -68,7 +68,7 @@ Existing modules touched:
 * `theme.rs` – extend with text styles
 * `scene.rs` – refine `Primitive::Text`
 * `layout.rs` – add text measurement hook to `LayoutContext`
-* `renderer_wgpu.rs` – backend implementation (later RFC wiring)
+* `renderer_wgpu.rs` – backend implementation (later SPEC wiring)
 
 ---
 
@@ -194,7 +194,7 @@ The actual implementation (glyph rasterization, atlas, etc.) lives in the render
 
 ## 5. Theme Integration — `theme.rs` Extension
 
-Extend `Theme` (from RFC-002) with text styles for typical use in trading UIs.
+Extend `Theme` (from SPEC-002) with text styles for typical use in trading UIs.
 
 ```rust
 // src/theme.rs (additions)
@@ -414,7 +414,7 @@ fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints) -> Size {
 }
 ```
 
-Integration of `Theme` into `LayoutContext` is a separate RFC; for now, assume widgets can access it somehow (e.g. via context or injection).
+Integration of `Theme` into `LayoutContext` is a separate SPEC; for now, assume widgets can access it somehow (e.g. via context or injection).
 
 ---
 
@@ -486,7 +486,7 @@ Later we can:
 
 ## 9. Backend Implementation Strategy (Renderer Side)
 
-This RFC only defines the *interfaces*. Implementation details land in `renderer_wgpu.rs` and an internal helper (e.g. `text_wgpu.rs`):
+This SPEC only defines the *interfaces*. Implementation details land in `renderer_wgpu.rs` and an internal helper (e.g. `text_wgpu.rs`):
 
 ### 9.1 Trait Impl
 

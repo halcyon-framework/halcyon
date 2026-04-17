@@ -1,19 +1,19 @@
-# RFC-HAL-187: Pre-ListView Lock-In Laws
+# SPEC-HAL-187: Pre-ListView Lock-In Laws
 
 **Status:** Binding
 **Layer:** TabularSubstrate / ListView Authority Boundary
 **Scope:** ListView, TreeView, adapters, demos, tests
-**Parent:** RFC-HAL-164 (TabularSubstrate — semantic engine authority)
-**Depends on:** RFC-HAL-164, RFC-HAL-179, RFC-HAL-180, RFC-PM-001
+**Parent:** SPEC-HAL-164 (TabularSubstrate — semantic engine authority)
+**Depends on:** SPEC-HAL-164, SPEC-HAL-179, SPEC-HAL-180, SPEC-PM-001
 **Non-Goals:** Implementation details, rendering, animation, UX polish
 
 ---
 
 ## 1. Purpose
 
-This RFC freezes four structural laws before ListView-from-scratch begins.
+This SPEC freezes four structural laws before ListView-from-scratch begins.
 
-These are not suggestions. They are architectural invariants derived from historical failures (PM-001). Violation is not a bug — it is an RFC breach.
+These are not suggestions. They are architectural invariants derived from historical failures (PM-001). Violation is not a bug — it is an SPEC breach.
 
 ---
 
@@ -106,7 +106,7 @@ This single ban eliminates ~70% of historical ListView bugs.
 
 ## 6. Acceptance Criteria
 
-RFC-HAL-187 is satisfied when:
+SPEC-HAL-187 is satisfied when:
 
 - Base order replacement bumps epoch exactly once (INV-ROW-BASE-REPLACE)
 - No code persists row indices across frames (INV-ROW-INDEX-EPHEMERAL)
@@ -117,7 +117,7 @@ RFC-HAL-187 is satisfied when:
 
 ## 7. Strategic Note (Non-Normative)
 
-This RFC exists because ListView failed twice when these rules were implicit.
+This SPEC exists because ListView failed twice when these rules were implicit.
 
 If these are not frozen now, ListView will grow "just one helper" and rot again.
 
@@ -127,4 +127,4 @@ There will not be a third attempt without this contract.
 
 ## 8. Cross-References
 
-See RFC-HAL-202 for derived composition analysis verifying virtualization and destabilization behavior for editor widgets inside tabular consumers.
+See SPEC-HAL-202 for derived composition analysis verifying virtualization and destabilization behavior for editor widgets inside tabular consumers.

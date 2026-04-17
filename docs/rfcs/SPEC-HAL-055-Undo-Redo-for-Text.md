@@ -1,4 +1,4 @@
-# RFC-HAL-055: Undo/Redo System for Text Editing
+# SPEC-HAL-055: Undo/Redo System for Text Editing
 
 Transactional Editing, History Compression, Cursor/Selection Snapshotting, Integration With TextField & IME
 
@@ -6,23 +6,23 @@ Status: Draft
 Author: JC
 Depends on:
 
-* **RFC-HAL-052** (Interactive Text Editing Model)
-* **RFC-HAL-053** (IME Composition Model)
-* **RFC-HAL-054** (TextField Architecture)
-* **RFC-HAL-048** (Paragraph & Text Layout Engine)
-* **RFC-HAL-042** (Engine Ticker, Time Model)
+* **SPEC-HAL-052** (Interactive Text Editing Model)
+* **SPEC-HAL-053** (IME Composition Model)
+* **SPEC-HAL-054** (TextField Architecture)
+* **SPEC-HAL-048** (Paragraph & Text Layout Engine)
+* **SPEC-HAL-042** (Engine Ticker, Time Model)
 
 Planned follow-ups:
 
-* RFC-HAL-056 (Clipboard Integration)
-* RFC-HAL-057 (Secure Entry / PasswordField Mode)
-* RFC-HAL-058 (Command Palette / Command-Based Editing Ops)
+* SPEC-HAL-056 (Clipboard Integration)
+* SPEC-HAL-057 (Secure Entry / PasswordField Mode)
+* SPEC-HAL-058 (Command Palette / Command-Based Editing Ops)
 
 ---
 
 ## 1. Summary
 
-This RFC introduces Halcyon’s **Undo/Redo model** for text editing:
+This SPEC introduces Halcyon’s **Undo/Redo model** for text editing:
 
 * Transaction-based history
 * Merge rules (typing bursts collapse into one undo step)
@@ -33,7 +33,7 @@ This RFC introduces Halcyon’s **Undo/Redo model** for text editing:
 * Low memory overhead
 * Works uniformly for TextField and future rich editors (CodeEditor)
 
-Undo/Redo forms the backbone of any interactive editor and must be deterministic, cluster-safe, and fully compatible with the editing architecture defined in RFC 052–054.
+Undo/Redo forms the backbone of any interactive editor and must be deterministic, cluster-safe, and fully compatible with the editing architecture defined in SPEC 052–054.
 
 ---
 
@@ -56,7 +56,7 @@ Without this, Halcyon can’t support:
 * Multi-line editing
 * Rich editing commands
 
-This RFC defines the authoritative Undo/Redo engine.
+This SPEC defines the authoritative Undo/Redo engine.
 
 ---
 
@@ -76,7 +76,7 @@ This RFC defines the authoritative Undo/Redo engine.
 
 ### 3.2 Invariants
 
-* I1: Undo boundaries always align with cluster boundaries (RFC-052).
+* I1: Undo boundaries always align with cluster boundaries (SPEC-052).
 * I2: Text integrity preserved across undo/redo.
 * I3: Composition state is cleared on undo/redo.
 * I4: Typing bursts merged automatically based on time threshold.
@@ -303,7 +303,7 @@ history.redo_stack.clear()
 
 ### 11.4 Memory efficiency
 
-* Strings may use Arc<Rope> later (future RFC).
+* Strings may use Arc<Rope> later (future SPEC).
 * Simple String copies fine for most inputs (<10 KB).
 
 ---

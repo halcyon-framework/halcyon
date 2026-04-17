@@ -1,4 +1,4 @@
-// RFC-R-012-v2 Stage 7: Gradient Pipeline Demo — Gradient Catalog
+// SPEC-R-012-v2 Stage 7: Gradient Pipeline Demo — Gradient Catalog
 //
 // Reference sheet showing gradient capabilities: linear, radial,
 // rounded corners, and practical UI use cases.

@@ -1,18 +1,18 @@
-# RFC-HAL-171: TabularSubstrate — Sort and Header Affordances
+# SPEC-HAL-171: TabularSubstrate — Sort and Header Affordances
 
 **Status:** Implemented / Closed
 **Layer:** Interaction Affordance / Intent Emission (Non-Mutating)  
 **Audience:** Engine, Interaction, State  
 **Depends on:**  
-RFC-HAL-009, RFC-HAL-037, RFC-HAL-079, RFC-HAL-140, RFC-HAL-144, RFC-HAL-158  
-**Parent:** RFC-HAL-164  
-**Consumes:** RFC-HAL-165, RFC-HAL-166
+SPEC-HAL-009, SPEC-HAL-037, SPEC-HAL-079, SPEC-HAL-140, SPEC-HAL-144, SPEC-HAL-158  
+**Parent:** SPEC-HAL-164  
+**Consumes:** SPEC-HAL-165, SPEC-HAL-166
 
 ---
 
 ## 1. Purpose
 
-This RFC defines **sorting affordances exposed through the Header Domain** and the **intent-only contract** for
+This SPEC defines **sorting affordances exposed through the Header Domain** and the **intent-only contract** for
 requesting sort changes.
 
 It exists to prevent:
@@ -148,13 +148,13 @@ During an active edit session:
 **INVARIANT-6:**
 Comparator application must not occur during active edit.
 
-See **RFC-HAL-174A** (Deferred Comparator Application During Edit) for binding mechanics.
+See **SPEC-HAL-174A** (Deferred Comparator Application During Edit) for binding mechanics.
 
 ---
 
 ## 11. Scope Boundaries
 
-This RFC does **not** define:
+This SPEC does **not** define:
 
 - data model
 - persistence
@@ -166,19 +166,19 @@ Those are layered elsewhere.
 
 ---
 
-## 12. Relationship to Deprecated RFCs
+## 12. Relationship to Deprecated SPECs
 
-This RFC replaces sort-affordance intent from:
+This SPEC replaces sort-affordance intent from:
 
-- RFC-HAL-118H
+- SPEC-HAL-118H
 
 No behavior is inherited.
 
 ---
 
-## 13. Next RFC
+## 13. Next SPEC
 
-RFC-HAL-172 will define:
+SPEC-HAL-172 will define:
 
 **Tree Projection over TabularSubstrate**
 
@@ -186,11 +186,11 @@ RFC-HAL-172 will define:
 
 ## 14. Closure
 
-**This RFC is fully implemented and closed.**
+**This SPEC is fully implemented and closed.**
 
 All invariants (INVARIANT-1 through INVARIANT-6) are enforced in code with hard guards.
 The sort → realization → virtualization pipeline is identity-stable and tested.
-No further work remains under this RFC.
+No further work remains under this SPEC.
 
 Future changes to sort semantics, sort intent routing, or sort-related identity
-guarantees require a new RFC.
+guarantees require a new SPEC.

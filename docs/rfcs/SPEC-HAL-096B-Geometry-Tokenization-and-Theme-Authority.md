@@ -1,29 +1,29 @@
-# RFC-HAL-096B — Geometry Tokenization, Literal Boundaries, and Theme Authority
+# SPEC-HAL-096B — Geometry Tokenization, Literal Boundaries, and Theme Authority
 
 **Status:** Draft  
 **Author:** JC  
 **Layer:** Core / Design System / Theme–Layout Boundary  
 **Supersedes:** None  
 **Depends on:**
-- RFC-HAL-002
-- RFC-HAL-008
-- RFC-HAL-010
-- RFC-HAL-011
-- RFC-HAL-012
-- RFC-HAL-090
-- RFC-HAL-091
-- RFC-HAL-092 / RFC-HAL-092A
-- RFC-HAL-093 / RFC-HAL-093A
-- RFC-HAL-094
-- RFC-HAL-096A
-- RFC-HAL-141
-- RFC-HAL-145
+- SPEC-HAL-002
+- SPEC-HAL-008
+- SPEC-HAL-010
+- SPEC-HAL-011
+- SPEC-HAL-012
+- SPEC-HAL-090
+- SPEC-HAL-091
+- SPEC-HAL-092 / SPEC-HAL-092A
+- SPEC-HAL-093 / SPEC-HAL-093A
+- SPEC-HAL-094
+- SPEC-HAL-096A
+- SPEC-HAL-141
+- SPEC-HAL-145
 
 ---
 
 ## 1. Purpose
 
-This RFC defines **where geometry values MUST be tokenized**, **where literals are forbidden**, and **where literals are explicitly allowed or required**.
+This SPEC defines **where geometry values MUST be tokenized**, **where literals are forbidden**, and **where literals are explicitly allowed or required**.
 
 It resolves long-standing ambiguity between:
 - layout geometry,
@@ -48,13 +48,13 @@ A value may be:
 - **interaction-bound** → must remain literal
 - **constructor-bound** → cannot access theme
 
-This RFC classifies them.
+This SPEC classifies them.
 
 ---
 
 ## 3. Authority Layers (Non-Negotiable)
 
-From RFC-HAL-002 and RFC-HAL-141:
+From SPEC-HAL-002 and SPEC-HAL-141:
 
 1. **Layout Engine (HAL-008)**  
    Owns constraints, flow, size resolution.
@@ -78,7 +78,7 @@ The following **must use tokens** and **must not hardcode literals**.
 
 ### 4.1 Spacing & Padding
 
-**Authority:** RFC-HAL-090
+**Authority:** SPEC-HAL-090
 
 Applies to:
 - spacing between sibling widgets
@@ -96,7 +96,7 @@ Rule:
 
 ### 4.2 Borders & Radii (Visual)
 
-**Authority:** RFC-HAL-093
+**Authority:** SPEC-HAL-093
 
 Applies to:
 - border thickness
@@ -114,7 +114,7 @@ Rule:
 
 ### 4.3 Component Heights (When Defined)
 
-**Authority:** RFC-HAL-094
+**Authority:** SPEC-HAL-094
 
 Applies to:
 - buttons
@@ -123,7 +123,7 @@ Applies to:
 - standard controls **only if specified**
 
 Rule:
-> If RFC-HAL-094 defines a component height, it MUST be used.
+> If SPEC-HAL-094 defines a component height, it MUST be used.
 > If not defined, literals are allowed but MUST be flagged as UNMAPPED.
 
 ---
@@ -132,7 +132,7 @@ Rule:
 
 ### 5.1 Typography Substitution
 
-**Authority:** RFC-HAL-092
+**Authority:** SPEC-HAL-092
 
 Rule:
 > Typography tokens are NOT geometry tokens.
@@ -148,7 +148,7 @@ Typography roles are semantic and **not interchangeable**.
 
 ### 5.2 Layout Constraint Math
 
-**Authority:** RFC-HAL-008
+**Authority:** SPEC-HAL-008
 
 Examples:
 - flex distribution math
@@ -163,7 +163,7 @@ Rule:
 
 ### 5.3 Hit-Testing Thresholds
 
-**Authority:** RFC-HAL-009 / HAL-099
+**Authority:** SPEC-HAL-009 / HAL-099
 
 Examples:
 - pointer tolerance
@@ -171,13 +171,13 @@ Examples:
 - resize hit zones
 
 Rule:
-> Interaction geometry MUST remain literal unless explicitly lifted into an RFC.
+> Interaction geometry MUST remain literal unless explicitly lifted into an SPEC.
 
 ---
 
 ## 6. Constructor Boundary Rule
 
-**Authority:** RFC-HAL-010
+**Authority:** SPEC-HAL-010
 
 Facts:
 - Constructors do NOT have theme access.
@@ -192,7 +192,7 @@ Rule:
 
 ## 7. Allowed Transitional State
 
-This RFC explicitly allows **temporary mixed state**:
+This SPEC explicitly allows **temporary mixed state**:
 
 - Tokens exist
 - Some widgets still use literals
@@ -210,9 +210,9 @@ Conditions:
 The following are **architectural violations**:
 
 - Introducing new hardcoded spacing where a token exists
-- Replacing literals without RFC authority
+- Replacing literals without SPEC authority
 - Rebinding typography roles to geometry
-- Introducing density scaling without RFC-HAL-091 activation
+- Introducing density scaling without SPEC-HAL-091 activation
 - Theme-driven layout reflow
 - Silent visual drift
 
@@ -220,12 +220,12 @@ The following are **architectural violations**:
 
 ## 9. Enforcement
 
-Violations of this RFC:
+Violations of this SPEC:
 - block refactors
 - invalidate PRs
 - require rollback
 
-This RFC does **not** mandate immediate cleanup.
+This SPEC does **not** mandate immediate cleanup.
 It mandates **correct direction** and **clear boundaries**.
 
 ---
@@ -240,8 +240,8 @@ It mandates **correct direction** and **clear boundaries**.
 - Constructors are special
 - Hit-testing is sacred
 
-This RFC locks the rules so future work stops oscillating.
+This SPEC locks the rules so future work stops oscillating.
 
 ---
 
-**End of RFC-HAL-096B**
+**End of SPEC-HAL-096B**

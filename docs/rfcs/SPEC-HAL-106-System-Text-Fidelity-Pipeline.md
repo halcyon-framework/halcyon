@@ -1,4 +1,4 @@
-# RFC-HAL-106: System Text Fidelity Pipeline
+# SPEC-HAL-106: System Text Fidelity Pipeline
 
 SwiftUI-Parity Text Rendering: Optical Sizes, Metrics, Gamma, and Pixel Rules
 
@@ -6,16 +6,16 @@ Status: Design
 Author: Daedalus
 Target: Renderer + Text Stack
 Depends on:
-- RFC-HAL-048 (Paragraph & Text Layout Engine)
-- RFC-HAL-050 (Shaping Integration / Complex Shaping)
-- RFC-HAL-051 (Font Loading & Runtime Injection)
-- RFC-HAL-064 (macOS Subpixel Text Renderer) if present / related
-- RFC-HAL-103 (System UI Font Discovery / Bootstrap)
+- SPEC-HAL-048 (Paragraph & Text Layout Engine)
+- SPEC-HAL-050 (Shaping Integration / Complex Shaping)
+- SPEC-HAL-051 (Font Loading & Runtime Injection)
+- SPEC-HAL-064 (macOS Subpixel Text Renderer) if present / related
+- SPEC-HAL-103 (System UI Font Discovery / Bootstrap)
 
 Related:
-- RFC-HAL-024 (Coordinate Model)
-- RFC-HAL-026 (Dirty Flag / Layout Invalidation)
-- RFC-HAL-0xx (Renderer pipelines, image/glyph atlas, batching)
+- SPEC-HAL-024 (Coordinate Model)
+- SPEC-HAL-026 (Dirty Flag / Layout Invalidation)
+- SPEC-HAL-0xx (Renderer pipelines, image/glyph atlas, batching)
 
 ---
 
@@ -29,13 +29,13 @@ Match SwiftUI-level perceived text quality on macOS and Windows under real UI co
 - different backgrounds
 - both light and dark UI
 
-This RFC is not “make it nicer”. It defines the exact *fidelity pipeline* required for parity-level results.
+This SPEC is not “make it nicer”. It defines the exact *fidelity pipeline* required for parity-level results.
 
 ---
 
 ## 1. Non-Goals
 
-- IME, selection, cursor rendering (separate RFCs)
+- IME, selection, cursor rendering (separate SPECs)
 - Variable-font axis management beyond what is needed for system font selection
 - Color font rendering (COLR/CPAL, CBDT/CBLC, sbix) unless needed for system UI
 - Arbitrary text effects (stroke, shadow) unless they break fidelity pipeline
@@ -63,7 +63,7 @@ SwiftUI parity in Halcyon means:
     - No jitter when animating/scrolling by fractional offsets
     - No per-frame pixel snapping mismatch between glyph bitmap sampling and quad placement
 
-This RFC defines the invariants and exact checks to ensure those four outcomes.
+This SPEC defines the invariants and exact checks to ensure those four outcomes.
 
 ---
 
@@ -93,7 +93,7 @@ E) **Quad placement mismatch**
 - baseline alignment wrong by fractions
 - per-run rounding differs from per-glyph rounding
 
-This RFC provides a single “system text fidelity pipeline” that locks all those down.
+This SPEC provides a single “system text fidelity pipeline” that locks all those down.
 
 ---
 
@@ -332,7 +332,7 @@ LineMetrics includes:
 
 ## 8. Stage Plan (implementation order)
 
-This RFC is executed in stages, because mixing these changes blindly is how you lose weeks.
+This SPEC is executed in stages, because mixing these changes blindly is how you lose weeks.
 
 ### Stage 1 — Plumbing and mode types
 - Add OpticalMode, MetricsMode, RasterMode, CompositingMode
@@ -454,7 +454,7 @@ Text rendering is not bit-identical across GPUs, but internal invariants can be 
 
 ## 12. Platform backend requirements
 
-### 12.1 macOS CoreText (Stage 5 of RFC-HAL-103 was introduced)
+### 12.1 macOS CoreText (Stage 5 of SPEC-HAL-103 was introduced)
 - System font selection must support Text/Display identity resolution
 - Font data extraction must produce valid font data for shaping/rasterization
 - Metrics extraction must use CoreText-provided metrics
@@ -501,7 +501,7 @@ No silent “almost worked” behavior.
 
 ## 16. Legal / IP / patents risk (project stance)
 
-This RFC targets:
+This SPEC targets:
 - platform APIs (CoreText, DirectWrite)
 - standard color-space compositing principles
 - standard font metrics usage
@@ -518,13 +518,13 @@ Risk assessment:
 - Implementing gamma-correct blending and metrics policies is standard practice and not a patent trap in itself.
 - Subpixel AA has historical patents, but today this is typically implemented via OS pipelines (DirectWrite/CoreGraphics). Halcyon’s approach should prefer using OS-provided raster outputs rather than implementing novel subpixel reconstruction tricks.
 
-If later a truly identical Apple private path is required, stop and reassess. This RFC does not require it.
+If later a truly identical Apple private path is required, stop and reassess. This SPEC does not require it.
 
 ---
 
 ## 17. Completion criteria
 
-RFC-HAL-106 is "done" when:
+SPEC-HAL-106 is "done" when:
 1) On macOS: SF system font (Text + Display selection) renders with contrast and rhythm comparable to SwiftUI in the same sizes.
 2) On Windows: Segoe UI renders with expected native clarity.
 3) No wobble under fractional scroll.
@@ -560,14 +560,14 @@ This manifests as:
 ### 17A.3 Enforcement
 
 During code review and visual QA:
-1. Controls MUST use `compute_control_text_baseline_y()` (RFC-HAL-092 Section 8A)
+1. Controls MUST use `compute_control_text_baseline_y()` (SPEC-HAL-092 Section 8A)
 2. Controls MUST NOT use `line_height` for vertical text placement
 3. Any use of `(control_height - line_height) / 2` for control text is rejected
 
 ### 17A.4 Cross-References
 
-- RFC-HAL-092 Section 8A: Canonical formula
-- RFC-HAL-094 Section 3A: Glyph containment invariant
+- SPEC-HAL-092 Section 8A: Canonical formula
+- SPEC-HAL-094 Section 3A: Glyph containment invariant
 - `src/core/text_engine.rs`: `compute_control_text_baseline_y()`
 
 ---

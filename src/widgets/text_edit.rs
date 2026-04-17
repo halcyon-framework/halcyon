@@ -1,4 +1,4 @@
-// RFC-HAL-101: TextEdit Widget Stage 1 - Minimal Widget Skeleton
+// SPEC-HAL-101: TextEdit Widget Stage 1 - Minimal Widget Skeleton
 //
 // Zero rendering. Zero selection. Zero editing.
 // Only the struct, registration in widget tree, and a dummy paint.

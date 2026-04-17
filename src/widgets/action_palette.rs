@@ -1,5 +1,5 @@
 // ============================================================================
-// RFC-HAL-020 Stage 6: Action Palette Widget
+// SPEC-HAL-020 Stage 6: Action Palette Widget
 // ============================================================================
 
 use crate::core::event::{Event, EventPhase};
@@ -166,7 +166,7 @@ impl ActionPalette {
     /// Does NOT mutate state. Does NOT close modal. Does NOT execute actions.
     /// Palette remains strictly presentation + internal state.
     ///
-    /// RFC-HAL-090 NOTE: Hardcoded values here MUST stay in sync with paint().
+    /// SPEC-HAL-090 NOTE: Hardcoded values here MUST stay in sync with paint().
     /// Theme access unavailable in this method (no context). If layout changes,
     /// update both paint() and hit_row() together.
     pub fn hit_row(&self, point: crate::core::math::Point, palette_rect: RectF) -> Option<usize> {
@@ -230,13 +230,13 @@ impl Widget for ActionPalette {
             .palette
             .height
             .clamp(constraints.min_height, constraints.max_height);
-        // RFC-HAL-086 Stage 2: Return LayoutResult (no overflow)
+        // SPEC-HAL-086 Stage 2: Return LayoutResult (no overflow)
         LayoutResult::fit(Size::new(width, height))
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // Stage 6: Minimal palette rendering
-        // RFC-HAL-090: Use spacing/padding tokens instead of hardcoded literals
+        // SPEC-HAL-090: Use spacing/padding tokens instead of hardcoded literals
         let padding_l = cx.theme.padding.l;
         let padding_m = cx.theme.padding.m;
         let spacing_s = cx.theme.spacing.s;
@@ -246,7 +246,7 @@ impl Widget for ActionPalette {
             .push_rect(rect, cx.theme.colors.surfaces.content, 0, None);
 
         // Search input area (top section)
-        // UNMAPPED: input_height = 30.0 is component-specific (needs RFC-HAL-094 spec)
+        // UNMAPPED: input_height = 30.0 is component-specific (needs SPEC-HAL-094 spec)
         let input_height = 30.0;
         let input_rect = RectF::new(
             rect.x + padding_l,
@@ -259,7 +259,7 @@ impl Widget for ActionPalette {
 
         // Render query text
         // NOTE: Hardcoded 16.0 - not using theme.typography.font_size to avoid
-        // visual drift (RFC-HAL-092 defines multiple typography roles).
+        // visual drift (SPEC-HAL-092 defines multiple typography roles).
         let text_size = 16.0;
         let text_color = cx.theme.colors.typography.primary;
         if !self.query.is_empty() {
@@ -275,7 +275,7 @@ impl Widget for ActionPalette {
 
         // Results area (below input)
         let results_y = input_rect.y + input_rect.height + padding_l;
-        // UNMAPPED: row_height = 30.0 is component-specific (needs RFC-HAL-094 spec)
+        // UNMAPPED: row_height = 30.0 is component-specific (needs SPEC-HAL-094 spec)
         let row_height = 30.0;
         let max_visible = 20; // Show first 20 results max
 
@@ -316,7 +316,7 @@ impl Widget for ActionPalette {
         self.id
     }
 
-    /// RFC-HAL-038 Stage 4: ActionPalette is a focus scope.
+    /// SPEC-HAL-038 Stage 4: ActionPalette is a focus scope.
     ///
     /// When the Action Palette Modal is open, Tab navigation is trapped
     /// within the palette's focusable descendants.

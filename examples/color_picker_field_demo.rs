@@ -1,4 +1,4 @@
-// RFC-HAL-272: ColorPickerField Demo
+// SPEC-HAL-272: ColorPickerField Demo
 // Demonstrates the compact swatch trigger with popup color picker.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};

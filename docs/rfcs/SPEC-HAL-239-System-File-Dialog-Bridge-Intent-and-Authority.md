@@ -1,4 +1,4 @@
-# RFC-HAL-239: System File Dialog Bridge — Intent and Authority
+# SPEC-HAL-239: System File Dialog Bridge — Intent and Authority
 
 **Status:** Draft
 **Layer:** Application Bridge / OS Integration Layer
@@ -10,7 +10,7 @@
 
 ## 0. Purpose
 
-This RFC defines the structural contract and authority model for interacting with system-provided file dialogs (open/save), establishing that Halcyon does not reimplement these surfaces and instead delegates to the OS.
+This SPEC defines the structural contract and authority model for interacting with system-provided file dialogs (open/save), establishing that Halcyon does not reimplement these surfaces and instead delegates to the OS.
 
 It clarifies the non-widget nature of these interactions and sets rules for intent dispatch, result resolution, and security boundaries.
 

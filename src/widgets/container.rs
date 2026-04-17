@@ -1,4 +1,4 @@
-// RFC-HAL-011: Container Widget
+// SPEC-HAL-011: Container Widget
 
 use crate::core::layout::{
     Borders, Constraints, CornerRadius, LayoutResult, Margins, Padding, compute_box_model,
@@ -83,7 +83,7 @@ impl Widget for Container {
             effective_constraints.max_height = height;
         }
 
-        // RFC-HAL-010: Use canonical box model
+        // SPEC-HAL-010: Use canonical box model
         let mut child_constraints = shrink_constraints(
             effective_constraints,
             Margins::zero(),
@@ -102,12 +102,12 @@ impl Widget for Container {
         let (child_size, child_content_size) = if let Some((mut child_widget, child_children, _)) =
             cx.tree.take_widget(self.child)
         {
-            // RFC-HAL-086 Stage 2: Extract size and content_size from LayoutResult
+            // SPEC-HAL-086 Stage 2: Extract size and content_size from LayoutResult
             let result = child_widget.layout(cx, child_constraints, &child_children);
             let size = result.size;
             let content_size = result.content_size;
 
-            // RFC-HAL-010: Compute box model and position child
+            // SPEC-HAL-010: Compute box model and position child
             let box_model = compute_box_model(size, Margins::zero(), Borders::none(), self.padding);
             let new_rect = RectF::new(
                 box_model.content_offset.0,
@@ -125,13 +125,13 @@ impl Widget for Container {
 
             (size, content_size)
         } else {
-            // RFC-HAL-158 INV-ZERO-2: Illegal zero-size return (ERROR classification)
+            // SPEC-HAL-158 INV-ZERO-2: Illegal zero-size return (ERROR classification)
             // Container requires a child; missing child is a layout error.
             // RELEASE-GRADE: This is a structural corruption - panic in ALL builds.
             panic!(
                 "\n\
                 ╔══════════════════════════════════════════════════════════════════════╗\n\
-                ║  RFC-HAL-158 INV-ZERO-2 VIOLATION: Container layout corruption      ║\n\
+                ║  SPEC-HAL-158 INV-ZERO-2 VIOLATION: Container layout corruption      ║\n\
                 ╠══════════════════════════════════════════════════════════════════════╣\n\
                 ║  Container failed to take child widget for NodeId {:?}\n\
                 ║  \n\
@@ -142,7 +142,7 @@ impl Widget for Container {
             );
         };
 
-        // RFC-HAL-010: Final size from box model, or fixed dimensions if specified
+        // SPEC-HAL-010: Final size from box model, or fixed dimensions if specified
         let box_model =
             compute_box_model(child_size, Margins::zero(), Borders::none(), self.padding);
         let size = Size::new(
@@ -166,7 +166,7 @@ impl Widget for Container {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        // RFC-HAL-010: Paint uses rect directly from traversal
+        // SPEC-HAL-010: Paint uses rect directly from traversal
         if let Some(bg_color) = self.background {
             let radius = self.radius.uniform();
 

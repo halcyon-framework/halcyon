@@ -1,4 +1,4 @@
-**RFC-HAL-102**
+**SPEC-HAL-102**
 **Halcyon Widget Template (Final Form)**
 **Author:** Halcyon Architect
 **Status:** PROPOSED
@@ -186,7 +186,7 @@ If you want, I can generate:
 
 * A **TextField Template** with all the cursor logic hooks already wired.
 * A **Composite Widget Template** (label + icon + layout rules).
-* A **State Machine Template** implementing RFC-HAL-100.
+* A **State Machine Template** implementing SPEC-HAL-100.
 * A **Theme-driven Control variant template** (primary, danger, destructive, ghost, quiet, etc.).
 
 ---

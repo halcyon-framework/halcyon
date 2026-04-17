@@ -1,4 +1,4 @@
-// RFC-HAL-275: RangeSlider Demo
+// SPEC-HAL-275: RangeSlider Demo
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{FusedInputEvent, KeyCode};

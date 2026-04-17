@@ -1,4 +1,4 @@
-// RFC-HAL-038 Stage 10: Auto-Restore Focus on Window Activation
+// SPEC-HAL-038 Stage 10: Auto-Restore Focus on Window Activation
 //
 // Tests that verify focus is automatically restored when window regains focus:
 // - Normal restoration after deactivation/reactivation
@@ -610,7 +610,7 @@ fn test_restore_blocked_by_focus_scope() {
         "Focus should not be restored when focus scope is active"
     );
 
-    // RFC-HAL-089 Stage 3: Memory must be cleared when scope blocks restore
+    // SPEC-HAL-089 Stage 3: Memory must be cleared when scope blocks restore
     assert!(
         !domain_state.focus_manager.has_remembered_focus(),
         "Memory must be cleared when scope blocks restore"
@@ -730,7 +730,7 @@ fn test_restore_skipped_if_user_reassigned_focus_early() {
         *events.borrow()
     );
 
-    // RFC-HAL-089 Stage 2: Memory must be cleared when user overrides focus
+    // SPEC-HAL-089 Stage 2: Memory must be cleared when user overrides focus
     assert!(
         !domain_state.focus_manager.has_remembered_focus(),
         "Memory must be cleared when user overrides focus"

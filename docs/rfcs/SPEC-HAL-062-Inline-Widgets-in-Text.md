@@ -1,4 +1,4 @@
-# RFC-HAL-062: Inline Widgets in RichText — Embedded Elements, Chips, Icons, Images, UI Nodes Inside Text
+# SPEC-HAL-062: Inline Widgets in RichText — Embedded Elements, Chips, Icons, Images, UI Nodes Inside Text
 
 Unified Inline Element Model for RichTextField & Document Engine
 
@@ -6,27 +6,27 @@ Status: Draft
 Author: JC
 Depends on:
 
-* **RFC-HAL-060** (RichTextField)
-* **RFC-HAL-061** (Rich Clipboard)
-* **RFC-HAL-048** (Paragraph Engine / Runs)
-* **RFC-HAL-050** (Shaping / HarfBuzz)
-* **RFC-HAL-052** (Editing Model)
-* **RFC-HAL-053** (IME)
-* **RFC-HAL-055** (Undo/Redo)
-* **RFC-HAL-054** (TextField Architecture)
+* **SPEC-HAL-060** (RichTextField)
+* **SPEC-HAL-061** (Rich Clipboard)
+* **SPEC-HAL-048** (Paragraph Engine / Runs)
+* **SPEC-HAL-050** (Shaping / HarfBuzz)
+* **SPEC-HAL-052** (Editing Model)
+* **SPEC-HAL-053** (IME)
+* **SPEC-HAL-055** (Undo/Redo)
+* **SPEC-HAL-054** (TextField Architecture)
 
 Planned follow-ups:
 
-* RFC-HAL-063 (Block-level Document Model: Paragraphs, Blocks, Lists)
-* RFC-HAL-064 (Image Loading, Caching, Async Glyphs)
-* RFC-HAL-065 (Interactive Embedded Widgets API)
-* RFC-HAL-066 (Markdown+HTML Import/Export w/ Inline Elements)
+* SPEC-HAL-063 (Block-level Document Model: Paragraphs, Blocks, Lists)
+* SPEC-HAL-064 (Image Loading, Caching, Async Glyphs)
+* SPEC-HAL-065 (Interactive Embedded Widgets API)
+* SPEC-HAL-066 (Markdown+HTML Import/Export w/ Inline Elements)
 
 ---
 
 ## 1. Summary
 
-This RFC defines **inline widgets** — arbitrary UI elements embedded directly inside text runs:
+This SPEC defines **inline widgets** — arbitrary UI elements embedded directly inside text runs:
 
 * Images (emoji-like)
 * Icons (vector or raster)
@@ -45,7 +45,7 @@ These inline elements behave like **single glyphs** for:
 * copy/paste
 * undo/redo
 
-This RFC formalizes the InlineElement model and how it integrates with the ParagraphEngine and RichTextEditingState.
+This SPEC formalizes the InlineElement model and how it integrates with the ParagraphEngine and RichTextEditingState.
 
 ---
 
@@ -358,7 +358,7 @@ Clipboard: inline elements never copied in secure mode.
 
 ## 13. Performance Considerations
 
-* Inline widgets may require off-thread image decode (future RFC-064)
+* Inline widgets may require off-thread image decode (future SPEC-064)
 * Metrics precomputed; painting cheap
 * Renderer draws inline in a separate pass
 * Large embedded images must be async-loaded

@@ -1,4 +1,4 @@
-// RFC-HAL-227: Tutorial, Coachmark, and Guided Hint Sequencing
+// SPEC-HAL-227: Tutorial, Coachmark, and Guided Hint Sequencing
 // Policy/orchestration layer only — no UI, no rendering, no timing.
 //
 // Binding invariants (mechanically true):
@@ -12,7 +12,7 @@
 // INV-227-C2: No timing authority
 // INV-227-D1: Persistence is external and optional
 // INV-227-D2: Stateless by default
-// INV-227-E1: Anchoring delegated to RFC-226
+// INV-227-E1: Anchoring delegated to SPEC-226
 
 use crate::core::math::Point;
 use crate::model::tooltip::TooltipPayload;

@@ -1,19 +1,19 @@
-# RFC-HAL-269A: Toast Stack Interaction Model
+# SPEC-HAL-269A: Toast Stack Interaction Model
 
 **Author:** JC
 **Status:** Proposed
-**Amends:** RFC-HAL-269 (Toast Notification System)
+**Amends:** SPEC-HAL-269 (Toast Notification System)
 **Amendment Type:** B — Extending (adds new invariants, new state)
 **Depends on:**
-- RFC-HAL-269 (base toast system)
-- RFC-HAL-147 (Animation as Authorized State Interpolation)
-- RFC-HAL-097 (Motion & Micro-Animation Rules)
+- SPEC-HAL-269 (base toast system)
+- SPEC-HAL-147 (Animation as Authorized State Interpolation)
+- SPEC-HAL-097 (Motion & Micro-Animation Rules)
 
 ---
 
 ## 1. Purpose
 
-RFC-HAL-269 defines the toast queue, lifecycle, and flat stacking visual model.
+SPEC-HAL-269 defines the toast queue, lifecycle, and flat stacking visual model.
 This amendment replaces Section 6.2 (Stacking Model) with a **collapsed/expanded
 state machine** and defines the full interaction contract for the toast stack.
 
@@ -21,12 +21,12 @@ state machine** and defines the full interaction contract for the toast stack.
 
 ## 2. What Is Being Replaced
 
-RFC-HAL-269 §6.2 is superseded in its entirety by this document.
+SPEC-HAL-269 §6.2 is superseded in its entirety by this document.
 
 The flat opacity/scale table (position 0/1/2 static values) is removed.
 The `needs_animation` / hover machinery described below replaces it.
 
-All other sections of RFC-HAL-269 remain in force.
+All other sections of SPEC-HAL-269 remain in force.
 
 ---
 
@@ -157,7 +157,7 @@ animated positions.
 
 ### 6.4 Animation Authority
 
-All transition animation is visual-only per RFC-HAL-147:
+All transition animation is visual-only per SPEC-HAL-147:
 - Canonical rects always reflect final layout state.
 - Hit-testing uses canonical rects.
 - Animation offset applied at paint time only.
@@ -205,7 +205,7 @@ CLEAR_ALL_GAP:      f32 = 6.0
 
 ---
 
-## 9. Updated Invariant Table (additions to RFC-HAL-269 §13)
+## 9. Updated Invariant Table (additions to SPEC-HAL-269 §13)
 
 | ID | Statement |
 |----|-----------|
@@ -219,9 +219,9 @@ CLEAR_ALL_GAP:      f32 = 6.0
 
 ---
 
-## 10. Relationship to RFC-HAL-269
+## 10. Relationship to SPEC-HAL-269
 
-All invariants in RFC-HAL-269 remain in force. This amendment:
+All invariants in SPEC-HAL-269 remain in force. This amendment:
 - Replaces §6.2 only.
 - Adds `StackState` to the data model (`ToastWidget` internal state).
 - Adds `stack_rect: Cell<RectF>`, `stack_state: Cell<StackState>`,

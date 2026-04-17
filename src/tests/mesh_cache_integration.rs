@@ -6,7 +6,7 @@ use crate::renderer::mesh_cache::MeshCache;
 use crate::renderer::path::Path;
 use std::collections::HashMap;
 
-/// RFC-HAL-264 Milestone 2: Verify mesh cache hit on repeated flatten.
+/// SPEC-HAL-264 Milestone 2: Verify mesh cache hit on repeated flatten.
 ///
 /// Creates a SceneNode::Path with no pre-computed mesh, builds a DrawPlan twice
 /// with a shared MeshCache, and asserts cache len == 1 after the second build

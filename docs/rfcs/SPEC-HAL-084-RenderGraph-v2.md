@@ -1,6 +1,6 @@
-# RFC-HAL-084 — RenderGraph v2 (GPU Pass Orchestration Law)
+# SPEC-HAL-084 — RenderGraph v2 (GPU Pass Orchestration Law)
 
-**RFC-HAL-084**
+**SPEC-HAL-084**
 **RenderGraph v2 (GPU Pass Orchestration Law)**
 **Author:** Halcyon Architect
 **Status:** Binding — Phase Boundary Enforcement: COMPLETE
@@ -8,20 +8,20 @@
 
 **Depends On:**
 
-* RFC-HAL-002 Constitution and Architectural Invariants
-* RFC-HAL-004 WGPU/Winit Integration
-* RFC-HAL-005 Scene Graph
-* RFC-HAL-024 Unified Coordinate Model
-* RFC-HAL-028 Renderer Architecture v1
-* RFC-HAL-030 Presentation Policy and Swapchain Semantics
-* RFC-HAL-040 GPU Resource Lifetime & Pools
-* RFC-HAL-041 Unified Timing & Animation Clock
-* RFC-HAL-045 GPU Triple-Buffer Scene Streaming
-* RFC-HAL-081 The Halcyon Compositor v1
-* RFC-HAL-082 Multi-Window Architecture
-* RFC-HAL-083 Unified SceneGraph Diff Engine v2
-* RFC-HAL-083A SceneCache Dispatch Mandatory Wiring
-* RFC-HAL-150 Compositor Authority and Limits
+* SPEC-HAL-002 Constitution and Architectural Invariants
+* SPEC-HAL-004 WGPU/Winit Integration
+* SPEC-HAL-005 Scene Graph
+* SPEC-HAL-024 Unified Coordinate Model
+* SPEC-HAL-028 Renderer Architecture v1
+* SPEC-HAL-030 Presentation Policy and Swapchain Semantics
+* SPEC-HAL-040 GPU Resource Lifetime & Pools
+* SPEC-HAL-041 Unified Timing & Animation Clock
+* SPEC-HAL-045 GPU Triple-Buffer Scene Streaming
+* SPEC-HAL-081 The Halcyon Compositor v1
+* SPEC-HAL-082 Multi-Window Architecture
+* SPEC-HAL-083 Unified SceneGraph Diff Engine v2
+* SPEC-HAL-083A SceneCache Dispatch Mandatory Wiring
+* SPEC-HAL-150 Compositor Authority and Limits
 
 ---
 
@@ -37,13 +37,13 @@ The formal RenderGraph pass system is not implemented. However, the critical **B
 
 See **Appendix: Phase Enforcement** for Rust mechanisms that enforce these boundaries.
 
-Further work on RenderGraph structure (pass ownership, graph topology) is deferred to RFC-HAL-085+.
+Further work on RenderGraph structure (pass ownership, graph topology) is deferred to SPEC-HAL-085+.
 
 ---
 
 ## SECTION A — Purpose
 
-This RFC defines the **binding invariants** and **authority boundaries** for the RenderGraph v2 system.
+This SPEC defines the **binding invariants** and **authority boundaries** for the RenderGraph v2 system.
 
 RenderGraph v2 is the **orchestration layer** for all GPU work in Halcyon. It receives compositor output, schedules GPU passes, and submits command buffers. It does not invent, interpret, or modify scene semantics.
 
@@ -90,7 +90,7 @@ RenderGraph may consume SceneCache **only** during the Build phase.
 * GPU callbacks accessing SceneCache
 * Any transitive read of SceneCache during Compile or Execute phases
 
-This is enforced transitively from RFC-HAL-083 and RFC-HAL-083A ordering guarantees.
+This is enforced transitively from SPEC-HAL-083 and SPEC-HAL-083A ordering guarantees.
 
 ---
 
@@ -146,7 +146,7 @@ RenderGraph does NOT decide **what** is drawn.
 
 RenderGraph decides only **when** and **where** GPU work executes.
 
-This aligns with RFC-HAL-150: RenderGraph is downstream of compositor authority. The compositor provides immutable render intent; RenderGraph schedules its execution.
+This aligns with SPEC-HAL-150: RenderGraph is downstream of compositor authority. The compositor provides immutable render intent; RenderGraph schedules its execution.
 
 ---
 
@@ -158,7 +158,7 @@ RenderGraph owns **logical resources only**:
 * Buffer descriptors
 * Texture descriptors
 
-Physical GPU resources are acquired via RFC-HAL-040 pools during Compile/Execute phases.
+Physical GPU resources are acquired via SPEC-HAL-040 pools during Compile/Execute phases.
 
 **Forbidden:**
 
@@ -175,10 +175,10 @@ All RenderGraph resources are valid for **one frame epoch** unless explicitly ma
 **Forbidden:**
 
 * Stashing GPU resources across frames
-* Caching render targets without explicit lifetime tier assignment (RFC-HAL-040)
+* Caching render targets without explicit lifetime tier assignment (SPEC-HAL-040)
 * Assuming resource validity beyond current frame
 
-Resources follow RFC-HAL-040 lifetime tiers. RenderGraph internal resources are Tier 2 (frame-bound) by default.
+Resources follow SPEC-HAL-040 lifetime tiers. RenderGraph internal resources are Tier 2 (frame-bound) by default.
 
 ---
 
@@ -206,7 +206,7 @@ RenderGraph consumes compositor output as **immutable render intent**.
 * Reinterpreting z-order
 * Applying geometry changes to compositor output
 * Modifying blend modes or opacity not specified by compositor
-* Any operation that would violate INV-COMP-NO-LIES (RFC-HAL-150)
+* Any operation that would violate INV-COMP-NO-LIES (SPEC-HAL-150)
 
 Violation equals compositor authority breach.
 
@@ -252,7 +252,7 @@ Failures must be loud, immediate, and debuggable.
 
 ### INV-RG-013 — Presentation Isolation
 
-Present-mode policy (RFC-HAL-030) is applied **after** graph execution.
+Present-mode policy (SPEC-HAL-030) is applied **after** graph execution.
 
 **Forbidden:**
 
@@ -267,7 +267,7 @@ RenderGraph produces command buffers. Presentation layer decides when and how to
 
 ### INV-RG-014 — Triple-Buffer Compatibility
 
-RenderGraph consumes exactly **one immutable SceneFrame** per execution (RFC-HAL-045).
+RenderGraph consumes exactly **one immutable SceneFrame** per execution (SPEC-HAL-045).
 
 **Invariant constraints:**
 
@@ -276,7 +276,7 @@ RenderGraph consumes exactly **one immutable SceneFrame** per execution (RFC-HAL
 * RenderGraph MUST treat SceneFrame as frozen/read-only
 * RenderGraph MUST NOT modify SceneFrame contents
 
-This preserves RFC-HAL-045 decoupling between UI and GPU threads.
+This preserves SPEC-HAL-045 decoupling between UI and GPU threads.
 
 ---
 
@@ -304,7 +304,7 @@ Executors are sandboxed to their declared inputs/outputs.
 
 ### INV-RG-016 — Extension Rule
 
-Any new behavior requires a **new RFC** and **zero reinterpretation** of these invariants.
+Any new behavior requires a **new SPEC** and **zero reinterpretation** of these invariants.
 
 New behaviors include:
 
@@ -323,25 +323,25 @@ Extensions must explicitly declare compatibility with all INV-RG-* invariants.
 RenderGraph exists in a strict authority hierarchy:
 
 ```
-RFC-HAL-002 (Constitution)
+SPEC-HAL-002 (Constitution)
     ↓
-RFC-HAL-150 (Compositor Authority)
+SPEC-HAL-150 (Compositor Authority)
     ↓
-RFC-HAL-083/083A (SceneCache/Diff Engine)
+SPEC-HAL-083/083A (SceneCache/Diff Engine)
     ↓
-RFC-HAL-084 (RenderGraph — THIS RFC)
+SPEC-HAL-084 (RenderGraph — THIS SPEC)
     ↓
-RFC-HAL-040 (GPU Resource Pools)
+SPEC-HAL-040 (GPU Resource Pools)
     ↓
-RFC-HAL-030 (Presentation Policy)
+SPEC-HAL-030 (Presentation Policy)
 ```
 
 RenderGraph:
 
-* Receives authority from compositor (RFC-HAL-150)
-* Consumes SceneCache under RFC-HAL-083A ordering constraints
-* Delegates resource allocation to RFC-HAL-040 pools
-* Defers presentation decisions to RFC-HAL-030
+* Receives authority from compositor (SPEC-HAL-150)
+* Consumes SceneCache under SPEC-HAL-083A ordering constraints
+* Delegates resource allocation to SPEC-HAL-040 pools
+* Defers presentation decisions to SPEC-HAL-030
 
 RenderGraph MUST NOT:
 
@@ -356,7 +356,7 @@ RenderGraph MUST NOT:
 
 ### D.1 Build Phase
 
-**Trigger:** Frame start, after SceneCache dispatch (RFC-HAL-083A)
+**Trigger:** Frame start, after SceneCache dispatch (SPEC-HAL-083A)
 
 **Inputs:**
 
@@ -524,7 +524,7 @@ pub enum RenderPassKind {
 ### G.1 Logical vs Physical
 
 * **Logical resources:** Declared by RenderGraph (size, format, usage)
-* **Physical resources:** Backed by WGPU textures/buffers via RFC-HAL-040 pools
+* **Physical resources:** Backed by WGPU textures/buffers via SPEC-HAL-040 pools
 
 Logical resources are graph-internal. Physical resources are pool-managed.
 
@@ -548,7 +548,7 @@ pub enum AttachmentSize {
 
 ### G.3 Lifetime Tier Assignment
 
-Per RFC-HAL-040:
+Per SPEC-HAL-040:
 
 | Resource Type | Default Tier | Notes |
 |---------------|--------------|-------|
@@ -622,13 +622,13 @@ Debugging capabilities are required for invariant verification.
 
 ## SECTION K — Acceptance Criteria
 
-RFC-HAL-084 is satisfied when:
+SPEC-HAL-084 is satisfied when:
 
 * [ ] All INV-RG-* invariants are mechanically enforceable
 * [ ] Phase separation is architecturally enforced
 * [ ] SceneCache consumption rules are respected
 * [ ] Compositor authority is never violated
-* [ ] Resource lifetimes follow RFC-HAL-040 tiers
+* [ ] Resource lifetimes follow SPEC-HAL-040 tiers
 * [ ] Failures are loud and explicit
 * [ ] Graph topology is deterministic
 * [ ] All GPU work flows through the graph
@@ -707,11 +707,11 @@ In debug builds, runtime assertions verify:
 #[cfg(debug_assertions)]
 debug_assert!(
     self.last_compile_epoch.get() == Some(current_epoch),
-    "RFC-HAL-084 VIOLATION: render() called without compile()"
+    "SPEC-HAL-084 VIOLATION: render() called without compile()"
 );
 debug_assert!(
     !self.compile_consumed.get(),
-    "RFC-HAL-084 VIOLATION: render() called twice for same compile()"
+    "SPEC-HAL-084 VIOLATION: render() called twice for same compile()"
 );
 ```
 
@@ -728,7 +728,7 @@ All GPU writes (`queue.write_buffer`, `create_buffer`, etc.) occur **only** in `
 This is enforced by code structure and documented with explicit comments:
 
 ```rust
-// RFC-HAL-084: EXECUTE PHASE — COMMAND ENCODING ONLY
+// SPEC-HAL-084: EXECUTE PHASE — COMMAND ENCODING ONLY
 // INV-COMPILE-003: This function performs ZERO buffer writes.
 ```
 

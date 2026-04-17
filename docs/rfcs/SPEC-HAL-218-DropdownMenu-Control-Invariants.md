@@ -1,19 +1,19 @@
-# RFC-HAL-218: DropdownMenu Control Invariants
+# SPEC-HAL-218: DropdownMenu Control Invariants
 
 **Status:** Binding  
 **Layer:** Control / Action Surface  
 **Scope:** DropdownMenu control only  
-**Ground Truth:** RFC-HAL-201, RFC-HAL-206, RFC-HAL-207, RFC-HAL-216, RFC-HAL-217
+**Ground Truth:** SPEC-HAL-201, SPEC-HAL-206, SPEC-HAL-207, SPEC-HAL-216, SPEC-HAL-217
 
 ---
 
 ## 0. Purpose
 
-This RFC defines **engine-grade invariants** for the DropdownMenu control.
+This SPEC defines **engine-grade invariants** for the DropdownMenu control.
 
 A DropdownMenu is an **action selector**, not a value selector.
 
-This RFC exists to prevent DropdownMenus from drifting into:
+This SPEC exists to prevent DropdownMenus from drifting into:
 - ComboBox-like value controls
 - implicit state containers
 - navigation or hierarchy authorities
@@ -236,13 +236,13 @@ No invariant may be violated for:
 - platform imitation
 - UX expectations
 
-New behavior requires a new RFC.
+New behavior requires a new SPEC.
 
 ---
 
 ## 3. Non-Goals (Explicit)
 
-This RFC does **not** define:
+This SPEC does **not** define:
 - visual styling
 - animation behavior
 - menu positioning heuristics
@@ -259,4 +259,4 @@ These are layered concerns.
 - One action → one emission → immediate close
 - Clear separation from ComboBox semantics
 
-This RFC locks DropdownMenu as a **pure, honest action selector**.
+This SPEC locks DropdownMenu as a **pure, honest action selector**.

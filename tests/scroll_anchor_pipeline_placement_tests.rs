@@ -1,4 +1,4 @@
-// RFC-HAL-131A Stage 13: Anchor Resolution Placement (Frame Pipeline Wiring) Tests
+// SPEC-HAL-131A Stage 13: Anchor Resolution Placement (Frame Pipeline Wiring) Tests
 //
 // Tests validating the pipeline placement definition for anchor resolution.
 //

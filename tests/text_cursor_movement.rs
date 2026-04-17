@@ -1,4 +1,4 @@
-// RFC-HAL-052 Stage 2: Text Cursor Movement Tests
+// SPEC-HAL-052 Stage 2: Text Cursor Movement Tests
 
 use halcyon::core::editing::{ClusterBoundary, TextCursor};
 

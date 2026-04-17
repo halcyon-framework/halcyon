@@ -10,14 +10,14 @@ All entries are PERSIST failures — present at both BASE (`fd048c0`) and HEAD.
 ### 1. test_local_pos_from_absolute_paint_rect
 - **Status**: debug-only
 - **Repro**: `cargo test --lib core::event_router::tests::test_local_pos_from_absolute_paint_rect`
-- **Failure**: `RFC-079 VIOLATION: Operation requires Routing phase but current is None`
+- **Failure**: `SPEC-079 VIOLATION: Operation requires Routing phase but current is None`
 - **Cause**: Test calls routing-phase API without establishing phase context
 - **Owner**: `core::event_router`
 
 ### 2. test_hit_test_after_scroll_targets_correct_row
 - **Status**: debug+release
 - **Repro**: `cargo test --lib widgets::tabular_view::tests::test_hit_test_after_scroll_targets_correct_row`
-- **Failure**: `RFC-HAL-168 INVARIANT-6 VIOLATION: Geometry read before resolution`
+- **Failure**: `SPEC-HAL-168 INVARIANT-6 VIOLATION: Geometry read before resolution`
 - **Cause**: Test reads column geometry before calling resolve(); missing layout phase setup
 - **Owner**: `widgets::tabular_view` / `engines::column_geometry`
 
@@ -74,23 +74,23 @@ All entries are PERSIST failures — present at both BASE (`fd048c0`) and HEAD.
 - **Cause**: Contract name constant mismatch — test expects "multi-surface" but code uses "multi-surface-contract"
 - **Owner**: `renderer::authority_firewall_guard`
 
-### 10. test_rfc_r004_stage15_path_color_from_scene_node
+### 10. test_SPEC_r004_stage15_path_color_from_scene_node
 - **Status**: debug+release
-- **Repro**: `cargo test --lib renderer::batcher::tests::test_rfc_r004_stage15_path_color_from_scene_node`
+- **Repro**: `cargo test --lib renderer::batcher::tests::test_SPEC_r004_stage15_path_color_from_scene_node`
 - **Failure**: `color.r mismatch: 0.033104762 vs 0.2`
 - **Cause**: sRGB-to-linear conversion applied to color; test expects linear input, pipeline converts
 - **Owner**: `renderer::batcher`
 
-### 11. test_rfc_r004_stage15_path_with_precomputed_mesh_color
+### 11. test_SPEC_r004_stage15_path_with_precomputed_mesh_color
 - **Status**: debug+release
-- **Repro**: `cargo test --lib renderer::batcher::tests::test_rfc_r004_stage15_path_with_precomputed_mesh_color`
+- **Repro**: `cargo test --lib renderer::batcher::tests::test_SPEC_r004_stage15_path_with_precomputed_mesh_color`
 - **Failure**: `color[0] mismatch: 0.21404114 vs 0.5`
 - **Cause**: Same sRGB-to-linear issue as #10
 - **Owner**: `renderer::batcher`
 
-### 12. test_rfc_r004_stage15_scene_builder_push_path
+### 12. test_SPEC_r004_stage15_scene_builder_push_path
 - **Status**: debug+release
-- **Repro**: `cargo test --lib renderer::batcher::tests::test_rfc_r004_stage15_scene_builder_push_path`
+- **Repro**: `cargo test --lib renderer::batcher::tests::test_SPEC_r004_stage15_scene_builder_push_path`
 - **Failure**: `color[0] mismatch: 0.07323897 vs 0.3`
 - **Cause**: Same sRGB-to-linear issue as #10
 - **Owner**: `renderer::batcher`

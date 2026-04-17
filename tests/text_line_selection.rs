@@ -1,4 +1,4 @@
-// RFC-HAL-052 Stage 5: Line Selection Tests
+// SPEC-HAL-052 Stage 5: Line Selection Tests
 
 use halcyon::core::editing::{
     ClusterBoundary, LineBoundary, find_line_boundary, line_drag_update, triple_click_selection,

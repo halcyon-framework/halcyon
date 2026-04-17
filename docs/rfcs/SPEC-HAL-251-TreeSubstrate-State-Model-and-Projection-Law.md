@@ -1,13 +1,13 @@
-# RFC-HAL-251: TreeSubstrate — State Model & Projection Law
+# SPEC-HAL-251: TreeSubstrate — State Model & Projection Law
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Data Substrate / Projection Authority
 **Depends On:**
-- RFC-HAL-002 (Constitution & Architectural Invariants)
-- RFC-HAL-158 (Layout Authority & Invalidation Law)
-- RFC-HAL-146 (Temporal Ownership of Geometry)
-- RFC-HAL-183 (Row Height Model)
-- RFC-HAL-179 (TabularSubstrate Identity Model)
+- SPEC-HAL-002 (Constitution & Architectural Invariants)
+- SPEC-HAL-158 (Layout Authority & Invalidation Law)
+- SPEC-HAL-146 (Temporal Ownership of Geometry)
+- SPEC-HAL-183 (Row Height Model)
+- SPEC-HAL-179 (TabularSubstrate Identity Model)
 
 ---
 
@@ -203,7 +203,7 @@ Effect:
 ## 9. Fixed Row Height Contract
 
 TreeSubstrate assumes:
-- Fixed row height (per RFC-HAL-183).
+- Fixed row height (per SPEC-HAL-183).
 
 TreeSubstrate does NOT:
 - Store row heights.
@@ -402,20 +402,20 @@ TreeSubstrate does NOT implement:
 - Partial projection diffs
 - Async mutation
 
-These require separate RFCs.
+These require separate SPECs.
 
 ---
 
 ## 14. Migration and Future Extensions
 
-Future RFCs MAY introduce:
+Future SPECs MAY introduce:
 - Partial projection diffing
 - Incremental subtree invalidation
 - Lazy child fetch
 - Variable-height rows
 - Virtual depth compression
 
-Such RFCs MUST:
+Such SPECs MUST:
 - Preserve deterministic projection invariant
 - Preserve identity stability
 - Preserve authority boundaries

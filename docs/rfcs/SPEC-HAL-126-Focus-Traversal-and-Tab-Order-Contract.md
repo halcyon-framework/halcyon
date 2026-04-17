@@ -1,4 +1,4 @@
-# RFC-HAL-126
+# SPEC-HAL-126
 
 **Focus Traversal and Tab Order Contract**
 
@@ -8,13 +8,13 @@
 **Layer:** Interaction / Navigation
 **Depends on:**
 
-* RFC-HAL-007 (State & Event Routing)
-* RFC-HAL-111–125 (Widget interaction contracts, Accessibility Projection)
+* SPEC-HAL-007 (State & Event Routing)
+* SPEC-HAL-111–125 (Widget interaction contracts, Accessibility Projection)
 
 **Non-Goals:**
 
 * Visual focus ring rendering
-* Accessibility narration (RFC-HAL-125)
+* Accessibility narration (SPEC-HAL-125)
 * Pointer-based focus acquisition
 * Platform-specific IME quirks
 
@@ -22,7 +22,7 @@
 
 ## 1. Purpose
 
-This RFC defines **global, invariant-based rules** for:
+This SPEC defines **global, invariant-based rules** for:
 
 * keyboard focus traversal
 * Tab / Shift+Tab behavior

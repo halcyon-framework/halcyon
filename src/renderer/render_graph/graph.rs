@@ -1,4 +1,4 @@
-//! RFC-HAL-084: RenderGraph Core
+//! SPEC-HAL-084: RenderGraph Core
 //!
 //! The RenderGraph struct that orchestrates Build/Compile/Execute phases.
 //! This is the main entry point for the render graph system.

@@ -1,7 +1,7 @@
-//! RFC-HAL-084: Background Prepass Executor
+//! SPEC-HAL-084: Background Prepass Executor
 //!
 //! Renders all non-text batches to the background texture for LCD-AA compositing.
-//! This is Phase 5 of RFC-HAL-064.
+//! This is Phase 5 of SPEC-HAL-064.
 
 use crate::renderer::batcher::PipelineId;
 use crate::renderer::render_graph::executor::PassContext;
@@ -110,7 +110,7 @@ impl PassExecutor for BackgroundPrepassExecutor {
                     }
                     rect_batch_idx += 1;
 
-                    // RFC-R-020 Stage 14: Use dynamic offset to bind per-batch clip
+                    // SPEC-R-020 Stage 14: Use dynamic offset to bind per-batch clip
                     let clip_offset = ctx
                         .draw_data
                         .rounded_clip_offsets

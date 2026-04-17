@@ -1,11 +1,11 @@
-# RFC-HAL-231: Application Navigation Guard and Resolution Override
+# SPEC-HAL-231: Application Navigation Guard and Resolution Override
 
 **Subtitle:** Pre-Execution Gate for Navigation Intents (Scenario-Owned Rules)
 **Status:** Draft (Binding upon adoption)
 **Layer:** Application Semantics / Navigation Policy Seam
 **Audience:** NavigationHost, App layer, any navigation projection or command source
-**Depends On:** RFC-HAL-002, RFC-HAL-228, RFC-HAL-229, RFC-HAL-220
-**Explicit Non-Dependencies:** Hierarchy (RFC-HAL-230), Selection models, Focus, Widgets, Rendering, Layout
+**Depends On:** SPEC-HAL-002, SPEC-HAL-228, SPEC-HAL-229, SPEC-HAL-220
+**Explicit Non-Dependencies:** Hierarchy (SPEC-HAL-230), Selection models, Focus, Widgets, Rendering, Layout
 
 ---
 
@@ -13,7 +13,7 @@
 
 Define a single, explicit seam where the application may allow, deny, or override navigation execution, including Back/Forward restrictions, without contaminating NavigationHost with scenario rules.
 
-This RFC answers only:
+This SPEC answers only:
 
 "May this resolved navigation transition execute right now, under application rules?"
 
@@ -150,7 +150,7 @@ Engine behavior on guard failure (panic/error/unavailable) MUST be explicitly de
 
 ## 7. Explicit Non-Goals
 
-This RFC does NOT define:
+This SPEC does NOT define:
 - permissions/roles/groups
 - identity/auth
 - UI affordances (disabled buttons)

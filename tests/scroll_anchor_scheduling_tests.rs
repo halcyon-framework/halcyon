@@ -1,5 +1,5 @@
-// RFC-HAL-131A Stage 10: Anchor Resolution Scheduling Tests
-// RFC-HAL-131A Stage 11: Anchor Dirtying & Re-arm Semantics (adapted)
+// SPEC-HAL-131A Stage 10: Anchor Resolution Scheduling Tests
+// SPEC-HAL-131A Stage 11: Anchor Dirtying & Re-arm Semantics (adapted)
 //
 // Tests validating the single resolution hook for the frame pipeline.
 //

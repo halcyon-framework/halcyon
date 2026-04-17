@@ -1,4 +1,4 @@
-# RFC-HAL-125
+# SPEC-HAL-125
 
 **Accessibility State Projection Layer (Non-UI)**
 
@@ -8,8 +8,8 @@
 **Layer:** Non-UI / Non-visual
 **Depends on:**
 
-* RFC-HAL-111–124 (all interaction + state RFCs)
-* RFC-HAL-126 (Focus Traversal & Tab Order)
+* SPEC-HAL-111–124 (all interaction + state SPECs)
+* SPEC-HAL-126 (Focus Traversal & Tab Order)
 
 **Non-Goals:**
 
@@ -23,7 +23,7 @@
 
 ## 1. Purpose
 
-This RFC defines a **pure projection layer** that translates internal widget state into **accessibility-relevant semantic state**.
+This SPEC defines a **pure projection layer** that translates internal widget state into **accessibility-relevant semantic state**.
 
 This layer:
 
@@ -187,9 +187,9 @@ Applies to:
 
 Selection is projected from:
 
-* RFC-HAL-114 (List)
-* RFC-HAL-116 (Tree)
-* RFC-HAL-121 (DnD reordering, if applicable)
+* SPEC-HAL-114 (List)
+* SPEC-HAL-116 (Tree)
+* SPEC-HAL-121 (DnD reordering, if applicable)
 
 ---
 

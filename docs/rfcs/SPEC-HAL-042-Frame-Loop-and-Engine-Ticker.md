@@ -1,9 +1,9 @@
-# RFC-HAL-042: Frame Loop & Engine Ticker
+# SPEC-HAL-042: Frame Loop & Engine Ticker
 
 Status: Implemented
 Author: JC / JC
-Depends on: RFC-HAL-032 (Hit-Test Acceleration), RFC-HAL-033 (Input Fusion Layer), RFC-HAL-036 (Input Coalescing)
-Planned follow-ups: RFC-HAL-043/044/045/046
+Depends on: SPEC-HAL-032 (Hit-Test Acceleration), SPEC-HAL-033 (Input Fusion Layer), SPEC-HAL-036 (Input Coalescing)
+Planned follow-ups: SPEC-HAL-043/044/045/046
 
 ---
 
@@ -11,17 +11,17 @@ Planned follow-ups: RFC-HAL-043/044/045/046
 
 **Core frame loop**: Implemented in `src/core/app.rs` `run_ui_loop()`.
 
-**EngineTicker**: Implemented with `begin_frame()` as sole `Instant::now()` source per RFC-HAL-041.
+**EngineTicker**: Implemented with `begin_frame()` as sole `Instant::now()` source per SPEC-HAL-041.
 
 **Examples**: All examples (`input_fusion_debug`, `flow_grid_*`, `shortcut_demo`) use canonical frame loop.
 
-**Animation Tick phase**: Implemented via `WidgetTree::update_scroll_animations(dt_secs)` in `run_ui_loop()` step 9, per RFC-HAL-086 Stage 4. Scroll containers' visual offsets are updated centrally; `ScrollArea::handle_event` only sets target offsets.
+**Animation Tick phase**: Implemented via `WidgetTree::update_scroll_animations(dt_secs)` in `run_ui_loop()` step 9, per SPEC-HAL-086 Stage 4. Scroll containers' visual offsets are updated centrally; `ScrollArea::handle_event` only sets target offsets.
 
 ---
 
 ## 1. Summary
 
-This RFC defines the **authoritative frame loop** for Halcyon and introduces the **Engine Ticker** as the single source of timing for:
+This SPEC defines the **authoritative frame loop** for Halcyon and introduces the **Engine Ticker** as the single source of timing for:
 
 - input fusion (including momentum)
 - animation updates (scroll smoothing, transitions)
@@ -31,7 +31,7 @@ This RFC defines the **authoritative frame loop** for Halcyon and introduces the
 
 The goal is to move from ad-hoc per-example event loops to a **single, well-specified frame contract** that all platforms, examples, and later engine layers must follow.
 
-This RFC does **not** introduce advanced throttling, timers, or multi-threaded rendering. Those are defined in RFC-HAL-043 through RFC-HAL-046 and hook into the frame loop defined here.
+This SPEC does **not** introduce advanced throttling, timers, or multi-threaded rendering. Those are defined in SPEC-HAL-043 through SPEC-HAL-046 and hook into the frame loop defined here.
 
 ---
 
@@ -136,7 +136,7 @@ while running:
     // 5) Route fused events
     event_router.route_input_event(&mut widget_tree, fused_event)
 
-    // 6) Animation Tick (NEW - RFC-HAL-086)
+    // 6) Animation Tick (NEW - SPEC-HAL-086)
     update_scroll_animations(&mut widget_tree, tick.dt.as_secs_f32())
 
     // 7) If dirty: layout, scene build
@@ -147,10 +147,10 @@ while running:
     // 8) Render & present (if focused / visible)
     renderer.render_frame(...)
 
-    // 9) Loop; ticker decides when the next frame is allowed (future RFCs)
+    // 9) Loop; ticker decides when the next frame is allowed (future SPECs)
 ````
 
-This RFC locks down **what must happen and in what order**, but leaves **how we schedule the next frame** flexible for follow-up RFCs.
+This SPEC locks down **what must happen and in what order**, but leaves **how we schedule the next frame** flexible for follow-up SPECs.
 
 ---
 
@@ -165,7 +165,7 @@ pub enum FrameReason {
     OsRedraw,
     /// At least one input event was processed since the last frame
     Input,
-    /// A timer or animation requested a frame (RFC-HAL-043/046)
+    /// A timer or animation requested a frame (SPEC-HAL-043/046)
     Timer,
     /// Periodic frame produced while idle (e.g., for subtle animations)
     Idle,
@@ -182,9 +182,9 @@ pub struct FrameTime {
 }
 ```
 
-### 5.2 EngineTicker responsibilities (in this RFC)
+### 5.2 EngineTicker responsibilities (in this SPEC)
 
-For RFC-042, `EngineTicker` is a **simple, local component**:
+For SPEC-042, `EngineTicker` is a **simple, local component**:
 
 * Keeps `last_frame_time` and computes `dt` as `now - last_frame_time`.
 * Determines a `FrameReason` based on:
@@ -200,7 +200,7 @@ It does **not** yet:
 * run a timer wheel
 * manage independent high-frequency clocks
 
-That behavior is added in RFC-HAL-043 and RFC-HAL-046.
+That behavior is added in SPEC-HAL-043 and SPEC-HAL-046.
 
 ### 5.3 Expected minimal interface
 
@@ -231,7 +231,7 @@ impl EngineTicker {
 }
 ```
 
-The exact merging priority of reasons is part of RFC-043; for 042 it is enough that:
+The exact merging priority of reasons is part of SPEC-043; for 042 it is enough that:
 
 * `Input` dominates `Idle`
 * `OsRedraw` dominates `Idle`
@@ -440,9 +440,9 @@ If the window is **not** focused:
 
 ## 7. Integration with Existing Systems
 
-### 7.1 InputFusion (RFC-HAL-036)
+### 7.1 InputFusion (SPEC-HAL-036)
 
-This RFC formalizes the place of `InputFusion` in the frame:
+This SPEC formalizes the place of `InputFusion` in the frame:
 
 1. `process_raw` is called **per event** when events are drained.
 2. `update_momentum(now, out)` is called **once per frame** with `frame_time.now`.
@@ -459,7 +459,7 @@ Event routing already exists as:
 event_router.route_input_event(&mut widget_tree, fused);
 ```
 
-The RFC requires that:
+The SPEC requires that:
 
 * Routing happens only after all fusion for the frame is complete.
 * Routing sets dirty flags and target values instead of doing layout/paint directly.
@@ -467,7 +467,7 @@ The RFC requires that:
 
 ### 7.3 ScrollContainer and Animation Tick
 
-RFC-HAL-086 introduces the dual-offset scroll model:
+SPEC-HAL-086 introduces the dual-offset scroll model:
 
 * `scroll_offset_target`: logical position set by event handlers
 * `scroll_offset_visual`: smoothed position used for rendering
@@ -498,18 +498,18 @@ The earlier Metal focus throttling fix introduced:
 * `WgpuRenderer::set_focused(bool)`
 * `WgpuRenderer::is_focused()` and early return in `render()` when unfocused
 
-This RFC simply requires that:
+This SPEC simply requires that:
 
 * The **render phase** respects these flags.
 * The frame loop never blocks on GPU if `is_focused() == false`.
 
 ---
 
-## 8. Interaction with Follow-Up RFCs
+## 8. Interaction with Follow-Up SPECs
 
-This RFC intentionally stops short of advanced behavior. The later RFCs plug into the same skeleton:
+This SPEC intentionally stops short of advanced behavior. The later SPECs plug into the same skeleton:
 
-* **RFC-HAL-043: Frame Timers, Throttling, Idle Frames**
+* **SPEC-HAL-043: Frame Timers, Throttling, Idle Frames**
 
     * Extends `EngineTicker` with:
 
@@ -517,15 +517,15 @@ This RFC intentionally stops short of advanced behavior. The later RFCs plug int
         * min/max FPS logic
         * explicit idle frame scheduling
     * Adds new `FrameReason::Timer` and `FrameReason::Idle` semantics.
-* **RFC-HAL-044: Separate UI Thread**
+* **SPEC-HAL-044: Separate UI Thread**
 
     * Moves this frame loop into a dedicated UI/engine thread.
     * Defines how platform events are forwarded and how shutdown works.
-* **RFC-HAL-045: GPU Triple-Buffer Scene Streaming**
+* **SPEC-HAL-045: GPU Triple-Buffer Scene Streaming**
 
     * Splits the render phase so scene build happens on the UI thread and GPU submission on a render thread.
     * Reuses the same `FrameTime` but changes where the scene is consumed.
-* **RFC-HAL-046: Unified High-Frequency Scheduler (for charts)**
+* **SPEC-HAL-046: Unified High-Frequency Scheduler (for charts)**
 
     * Adds high-frequency sub-tick scheduling inside the same frame envelope.
     * Uses `frame_time.dt` and timers from 043.
@@ -595,7 +595,7 @@ Manual testing:
 4. **Future changes**
 
     * Once 043–046 are implemented, the core loop will remain the same; only the ticker's internals and how frames are scheduled will change.
-    * The contract defined in Sections 6.1–6.7 must stay stable unless a future RFC explicitly revises it.
+    * The contract defined in Sections 6.1–6.7 must stay stable unless a future SPEC explicitly revises it.
 
 ---
 
@@ -642,8 +642,8 @@ marked layout-dirty so layout_tree() will process it.
 
 ### 11.3 Cross-Reference
 
-See: RFC-HAL-131A Section L.4 (canonical definition)
-See: RFC-HAL-134 Section 21.4 (virtualization-specific ordering)
+See: SPEC-HAL-131A Section L.4 (canonical definition)
+See: SPEC-HAL-134 Section 21.4 (virtualization-specific ordering)
 
 ### 11.4 Paint-Layout Epoch Invariants (Added 2025-12-23)
 
@@ -694,8 +694,8 @@ Required pattern:
 let logical_index = base_index + slot_index;
 ```
 
-See: RFC-HAL-134 Section 21.6
+See: SPEC-HAL-134 Section 21.6
 
 ---
 
-This RFC becomes the **ground truth** for how a Halcyon frame is produced. Every platform adapter, example, and future scheduling feature must follow this order and timing model.
+This SPEC becomes the **ground truth** for how a Halcyon frame is produced. Every platform adapter, example, and future scheduling feature must follow this order and timing model.

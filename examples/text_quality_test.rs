@@ -1,6 +1,6 @@
 // Text Quality Test — Visual debugging for font rendering
 // Renders 50 lines of pangram text from size 6 to 55
-// RFC-HAL-018: Migrated to App + Screen pattern
+// SPEC-HAL-018: Migrated to App + Screen pattern
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::paint::Color;
@@ -30,7 +30,7 @@ impl TextQualityScreen {
 
 impl Screen for TextQualityScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-        // RFC-HAL-011 v2.0: Use Flex::column() instead of Column
+        // SPEC-HAL-011 v2.0: Use Flex::column() instead of Column
         let root = cx.mount_child(Box::new(Flex::column().with_spacing(20.0)));
 
         // Create text blocks, sizes 6 through 55

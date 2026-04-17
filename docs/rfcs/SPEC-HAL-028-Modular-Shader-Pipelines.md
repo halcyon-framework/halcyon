@@ -1,11 +1,11 @@
-# **RFC-HAL-028: Modular Shader Pipelines**
+# **SPEC-HAL-028: Modular Shader Pipelines**
 
 **Author:** JC
 **Date:** 2025-11-24
 **Status:** Design – Not Implemented
 **Scope:** Renderer Architecture
 **Purpose:** Define a modular, state-driven shader pipeline system to replace the ad-hoc, monolithic WGPU shader setup.
-**Prerequisites:** RFC-HAL-005 (Scene Graph), RFC-HAL-026 (Dirty Flags), RFC-HAL-027 (Scene Graph Batching)
+**Prerequisites:** SPEC-HAL-005 (Scene Graph), SPEC-HAL-026 (Dirty Flags), SPEC-HAL-027 (Scene Graph Batching)
 
 ---
 
@@ -13,7 +13,7 @@
 
 **Not implemented**
 
-The renderer currently uses basic inline WGSL shaders for rect and text pipelines. The modular pipeline registry described in this RFC does not exist.
+The renderer currently uses basic inline WGSL shaders for rect and text pipelines. The modular pipeline registry described in this SPEC does not exist.
 
 ---
 
@@ -32,7 +32,7 @@ This is fine for Tier-1 widgets, but **not sufficient** for:
 * high-frequency chart primitives
 * batching that groups by material type
 
-This RFC defines the **canonical shader pipeline architecture** — every drawable in Halcyon will pass through it.
+This SPEC defines the **canonical shader pipeline architecture** — every drawable in Halcyon will pass through it.
 
 ---
 
@@ -57,7 +57,7 @@ This RFC defines the **canonical shader pipeline architecture** — every drawab
 
 * No custom DSL
 * No runtime shader generation
-* No caching system yet (handled in RFC-HAL-029)
+* No caching system yet (handled in SPEC-HAL-029)
 
 ---
 
@@ -68,9 +68,9 @@ Introduce a **Modular Shader Pipeline Layer** that sits between:
 ```
 [ Scene Graph (logical) ]
           ↓
-[ Batching (RFC-101) ]
+[ Batching (SPEC-101) ]
           ↓
-[ Modular Shader Pipelines ]   ← THIS RFC
+[ Modular Shader Pipelines ]   ← THIS SPEC
           ↓
 [ WGPU Rendering ]
 ```
@@ -79,7 +79,7 @@ The scene graph is already producing typed primitives (`RectNode`, `TextNode`, e
 Batching groups them by `PipelineKey`.
 Pipelines select the correct shader and bind groups.
 
-This RFC defines the structure of that layer.
+This SPEC defines the structure of that layer.
 
 ---
 
@@ -90,7 +90,7 @@ These are the canonical pipeline families Halcyon will support:
 | Pipeline ID         | Description                                    |
 | ------------------- | ---------------------------------------------- |
 | **SOLID_RECT**      | Flat-colored rectangles, rounded corners       |
-| **TEXT_SDF**        | Text rendering using the glyph atlas (RFC-103) |
+| **TEXT_SDF**        | Text rendering using the glyph atlas (SPEC-103) |
 | **GRADIENT_LINEAR** | Linear gradients                               |
 | **GRADIENT_RADIAL** | Radial gradients (later use)                   |
 | **OUTLINE_RECT**    | Rectangle outlines / borders                   |
@@ -104,7 +104,7 @@ These are the canonical pipeline families Halcyon will support:
 * TEXT_SDF
 * CLIP_MASK
 
-The rest come after Atlas (RFC-103).
+The rest come after Atlas (SPEC-103).
 
 ---
 
@@ -123,7 +123,7 @@ pub struct PipelineKey {
 
 ### 5.2 Why this works
 
-Because batching (RFC-101) groups primitives by `PipelineKey`, switching pipelines is minimized:
+Because batching (SPEC-101) groups primitives by `PipelineKey`, switching pipelines is minimized:
 
 ```
 [Rect, Rect, Rect, Text, Text] → 2 pipeline binds
@@ -185,7 +185,7 @@ Every pipeline has:
 * Primitive topology
 * Multisampling
 
-The RFC standardizes this:
+The SPEC standardizes this:
 
 ### 7.1 Required Defaults
 
@@ -268,7 +268,7 @@ Halcyon becomes much easier to tweak visually.
 
 * Fewer pipeline switches → **20–40% perf gain**
 * More predictable frame times
-* Enables atlas caching (RFC-103)
+* Enables atlas caching (SPEC-103)
 * Allows text batching (currently impossible)
 
 ---
@@ -287,9 +287,9 @@ Halcyon becomes much easier to tweak visually.
 ### Scene Graph Integration
 
 * [ ] Update `paint_tree()` to assign `PipelineKey` to each node
-* [ ] Ensure batching respects pipeline boundaries (RFC-101)
+* [ ] Ensure batching respects pipeline boundaries (SPEC-101)
 
-### Future Pipelines (not in this RFC)
+### Future Pipelines (not in this SPEC)
 
 * [ ] Gradients
 * [ ] Blur
@@ -298,4 +298,4 @@ Halcyon becomes much easier to tweak visually.
 
 ---
 
-## End of RFC-HAL-028
+## End of SPEC-HAL-028

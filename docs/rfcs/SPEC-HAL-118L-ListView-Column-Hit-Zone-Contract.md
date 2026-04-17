@@ -1,11 +1,11 @@
-# RFC-HAL-118L: ListView Column Hit-Zone Contract
+# SPEC-HAL-118L: ListView Column Hit-Zone Contract
 
 **Status:** Deprecated
 **Layer:** ListView / Header Interaction Geometry
 
-> **DEPRECATED:** This RFC assumes List as substrate with columnar behavior layered on top,
-> which is architecturally invalid. The entire RFC-HAL-117/118 series is deprecated.
-> A new RFC series with a correct root abstraction is required.
+> **DEPRECATED:** This SPEC assumes List as substrate with columnar behavior layered on top,
+> which is architecturally invalid. The entire SPEC-HAL-117/118 series is deprecated.
+> A new SPEC series with a correct root abstraction is required.
 
 ---
 
@@ -17,19 +17,19 @@
 
 **Depends on:**
 
-* RFC-HAL-118B – ListView Columnar Contract
-* RFC-HAL-118C – ListView Column Presentation
-* RFC-HAL-118F – ListView Column Resize Contract
-* RFC-HAL-118H – ListView Sort Affordance Contract
-* RFC-HAL-118J – ListView Column Separator Model
-* RFC-HAL-009 – Event Routing & Hit-Testing
-* RFC-HAL-128 – Pointer Capture & Gesture Arbitration
+* SPEC-HAL-118B – ListView Columnar Contract
+* SPEC-HAL-118C – ListView Column Presentation
+* SPEC-HAL-118F – ListView Column Resize Contract
+* SPEC-HAL-118H – ListView Sort Affordance Contract
+* SPEC-HAL-118J – ListView Column Separator Model
+* SPEC-HAL-009 – Event Routing & Hit-Testing
+* SPEC-HAL-128 – Pointer Capture & Gesture Arbitration
 
 ---
 
 ## 1. Purpose
 
-This RFC defines **exact, non-ambiguous hit-zones** for ListView column headers.
+This SPEC defines **exact, non-ambiguous hit-zones** for ListView column headers.
 
 Its purpose is to prevent interaction conflicts between:
 
@@ -38,16 +38,16 @@ Its purpose is to prevent interaction conflicts between:
 * separator interaction
 * inert header regions
 
-Without this contract, later RFCs silently conflict at runtime.
+Without this contract, later SPECs silently conflict at runtime.
 
-This RFC is **foundational**.
+This SPEC is **foundational**.
 All ListView header interactions MUST conform to it.
 
 ---
 
 ## 2. Scope
 
-This RFC applies **only** to the ListView **HeaderBand**.
+This SPEC applies **only** to the ListView **HeaderBand**.
 
 It explicitly does **not** affect:
 
@@ -95,7 +95,7 @@ Resize gutters are **exclusive capture zones**.
 
 ### 3.3 Separator Hit Rect
 
-If column separators are enabled (RFC-HAL-118J):
+If column separators are enabled (SPEC-HAL-118J):
 
 * Separator hit rect MUST be identical to the resize gutter rect
 
@@ -131,9 +131,9 @@ This order is **absolute** and non-negotiable.
 
 | Hit Zone          | Result                              |
 | ----------------- | ----------------------------------- |
-| Resize Gutter     | Begin resize capture (RFC-HAL-118F) |
+| Resize Gutter     | Begin resize capture (SPEC-HAL-118F) |
 | Separator         | Alias of resize behavior            |
-| Sort Hit Rect     | Emit sort intent (RFC-HAL-118H)     |
+| Sort Hit Rect     | Emit sort intent (SPEC-HAL-118H)     |
 | Header Background | Consume event, no action            |
 
 The header background MUST NEVER:
@@ -187,12 +187,12 @@ Header interactions MUST NOT propagate to the List body.
 
 ---
 
-## 9. Relationship to Other RFCs
+## 9. Relationship to Other SPECs
 
-* RFC-HAL-118F defines *what resizing means*; this RFC defines *where resizing begins*
-* RFC-HAL-118H defines *sorting semantics*; this RFC defines *where sorting is allowed*
-* RFC-HAL-118J defines *separator visuals*; this RFC defines *their interaction behavior*
-* RFC-HAL-118M (Header Interaction Routing) builds on this RFC
+* SPEC-HAL-118F defines *what resizing means*; this SPEC defines *where resizing begins*
+* SPEC-HAL-118H defines *sorting semantics*; this SPEC defines *where sorting is allowed*
+* SPEC-HAL-118J defines *separator visuals*; this SPEC defines *their interaction behavior*
+* SPEC-HAL-118M (Header Interaction Routing) builds on this SPEC
 
 ---
 
@@ -200,7 +200,7 @@ Header interactions MUST NOT propagate to the List body.
 
 Table UIs historically fail due to implicit hit-testing rules.
 
-This RFC makes header interaction geometry:
+This SPEC makes header interaction geometry:
 
 * explicit
 * measurable
@@ -214,18 +214,18 @@ No interaction roulette.
 
 ## 11. Non-Goals
 
-This RFC does not define:
+This SPEC does not define:
 
 * visual styling
 * keyboard navigation
 * touch-specific affordances
-* accessibility semantics (future RFC)
+* accessibility semantics (future SPEC)
 
 ---
 
 ## 12. Summary
 
-This RFC freezes ListView header hit geometry as **law**.
+This SPEC freezes ListView header hit geometry as **law**.
 
 All future header behavior is built **on top of it**, never around it.
 

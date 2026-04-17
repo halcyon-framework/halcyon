@@ -14,7 +14,7 @@ pixel-stable metrics.
 ## 1. The Frame Loop
 
 Every frame executes six phases in strict order. No phase may
-mutate data owned by another phase (RFC-HAL-002 §5).
+mutate data owned by another phase (SPEC-HAL-002 §5).
 
 ```
 Phase 1: OS Event Intake        — Raw pointer/keyboard events captured
@@ -173,7 +173,7 @@ cx.scene.push_path(path, color, z_index, None);
 
 ## 6. Theme System
 
-Hierarchical semantic color tokens (RFC-HAL-096):
+Hierarchical semantic color tokens (SPEC-HAL-096):
 
 ```rust
 cx.theme.colors.surfaces.base0      // Main background
@@ -373,7 +373,7 @@ DensityMode         — Compact | Regular | Comfortable
 
 ---
 
-## 12. Constitutional Rules (RFC-HAL-002)
+## 12. Constitutional Rules (SPEC-HAL-002)
 
 These are non-negotiable. Violating any of them is a bug.
 

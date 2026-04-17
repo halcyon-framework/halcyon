@@ -1,4 +1,4 @@
-# **RFC-HAL-037 — Persistent Widget Identity & Lifecycle Model**
+# **SPEC-HAL-037 — Persistent Widget Identity & Lifecycle Model**
 
 **Author:** Daedalus
 **Date:** 2025-11-24
@@ -10,15 +10,15 @@
 
 ## 1. Purpose
 
-This RFC formalizes **widget identity** and **lifecycle** in Halcyon.
+This SPEC formalizes **widget identity** and **lifecycle** in Halcyon.
 
 We already have:
 
 * a retained `WidgetTree`,
 * a `Widget` trait,
 * `WidgetId` / `NodeId` concepts in practice,
-* diffing/caching plans (RFC-HAL-015, 026, 035),
-* upcoming focus & input hierarchy (RFC-HAL-038).
+* diffing/caching plans (SPEC-HAL-015, 026, 035),
+* upcoming focus & input hierarchy (SPEC-HAL-038).
 
 What’s missing is a **clear contract**:
 
@@ -27,7 +27,7 @@ What’s missing is a **clear contract**:
 * how long do we keep its state?
 * how does this interact with diffing, focus, caching?
 
-This RFC creates that contract.
+This SPEC creates that contract.
 
 Goal:
 
@@ -52,7 +52,7 @@ Without a formal identity model, we get:
 
 3. **Broken diffing**
 
-    * RFC-HAL-035 (Widget Diff Optimizer) can't know if:
+    * SPEC-HAL-035 (Widget Diff Optimizer) can't know if:
 
         * a node moved
         * a node was removed & re-added
@@ -102,8 +102,8 @@ We distinguish between:
 * Used for:
 
     * state storage keyed by widget
-    * focus model (RFC-HAL-038)
-    * diffing / caching (RFC-HAL-015, 026, 035)
+    * focus model (SPEC-HAL-038)
+    * diffing / caching (SPEC-HAL-015, 026, 035)
     * external references (e.g. “scroll this widget into view”)
 
 **Rule:**
@@ -249,9 +249,9 @@ When a node is **moved** (not torn down):
 
 ---
 
-## 7. Interaction with Other RFCs
+## 7. Interaction with Other SPECs
 
-### 7.1. RFC-HAL-015 (Caching & Diffing)
+### 7.1. SPEC-HAL-015 (Caching & Diffing)
 
 Widget-level diffing relies on stable identity:
 
@@ -268,7 +268,7 @@ Widget-level diffing relies on stable identity:
 * layout invalidation records
 * diff results
 
-### 7.2. RFC-HAL-038 (Focus & Input Routing)
+### 7.2. SPEC-HAL-038 (Focus & Input Routing)
 
 Focus model stores a `WidgetId` as:
 
@@ -365,7 +365,7 @@ Debugging hooks:
 2. In `src/core/widget.rs`:
 
     * Add `fn id(&self) -> WidgetId;` to `Widget` trait OR ensure a base type stores it.
-    * Ensure `on_mount()` and `on_unmount()` hooks exist and match this RFC.
+    * Ensure `on_mount()` and `on_unmount()` hooks exist and match this SPEC.
 
 ### 10.2. WidgetTree wiring
 
@@ -395,7 +395,7 @@ Debugging hooks:
     * Use `WidgetId` where “logical target widget” is tracked.
     * Keep `NodeId` for geometric traversal / hit-testing only.
 
-7. (When RFC-HAL-038 is implemented)
+7. (When SPEC-HAL-038 is implemented)
 
     * Focus registry keyed by `WidgetId`.
     * On `on_unmount()`, clear focus if it points at that widget.
@@ -453,7 +453,7 @@ This ensures:
 - Children are positioned correctly BEFORE paint transforms are applied
 - No 1-frame lag between state change and layout update
 
-See: RFC-HAL-134 Section 21.2, RFC-HAL-131A Section L.2
+See: SPEC-HAL-134 Section 21.2, SPEC-HAL-131A Section L.2
 
 ### 11.4 Layout Epoch Lifecycle (Added 2025-12-23)
 
@@ -493,13 +493,13 @@ if let Some(node) = cx.tree.node_mut(child_id) {
 This applies to:
 - `List::layout()` — uses direct layout for custom child positioning
 
-See: RFC-HAL-042 Section 11.4, RFC-HAL-134 Section 21.5
+See: SPEC-HAL-042 Section 11.4, SPEC-HAL-134 Section 21.5
 
 ---
 
 ## 12. Summary
 
-This RFC locks in a **clear, mechanical contract**:
+This SPEC locks in a **clear, mechanical contract**:
 
 * NodeId = position
 * WidgetId = identity

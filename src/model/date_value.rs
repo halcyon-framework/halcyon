@@ -1,4 +1,4 @@
-// RFC-HAL-238: DateValue — timezone-neutral immutable date type.
+// SPEC-HAL-238: DateValue — timezone-neutral immutable date type.
 // Validation at construction, chronological ordering, leap-year correctness.
 
 /// Timezone-neutral date value. Immutable after construction.

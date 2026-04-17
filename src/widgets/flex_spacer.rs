@@ -1,4 +1,4 @@
-// RFC-HAL-011: FlexSpacer Widget
+// SPEC-HAL-011: FlexSpacer Widget
 // A flexible spacer that expands to fill available space.
 // Use with tree.set_flex(node, FlexParams::flexible(1.0)) for flex behavior.
 

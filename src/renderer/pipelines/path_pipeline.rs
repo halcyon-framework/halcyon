@@ -1,4 +1,4 @@
-//! RFC-R-004: GPU Path Rendering Pipeline — Stage 6
+//! SPEC-R-004: GPU Path Rendering Pipeline — Stage 6
 //!
 //! Stage 6 adds: Tessellated path upload and draw encoding.
 //! prepare_frame() now accepts PathBatch and uploads to GPU.
@@ -290,7 +290,7 @@ impl PathPipeline {
         surface_format: wgpu::TextureFormat,
     ) -> Self {
         // Create bind group layout for globals (viewport uniforms)
-        // RFC-HAL-081B: Enable dynamic offset for per-target globals binding
+        // SPEC-HAL-081B: Enable dynamic offset for per-target globals binding
         let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Path Pipeline Globals Layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -306,7 +306,7 @@ impl PathPipeline {
         });
 
         // Create bind group layout for clips (clip rectangles buffer)
-        // RFC-HAL-081B: has_dynamic_offset=true for per-target clip slabs
+        // SPEC-HAL-081B: has_dynamic_offset=true for per-target clip slabs
         let clips_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Path Pipeline Clips Layout"),
             entries: &[wgpu::BindGroupLayoutEntry {

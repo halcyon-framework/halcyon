@@ -1,11 +1,11 @@
-# RFC-HAL-120
+# SPEC-HAL-120
 
 **Tree Expand / Collapse Animation Semantics**
 
 **Status:** Design — Approved  
 **Scope:** Optional visual animation for tree expansion state changes  
 **Applies to:** Tree, TreeItem (non-virtualized and virtualized)  
-**Depends on:** RFC-HAL-116, RFC-HAL-119  
+**Depends on:** SPEC-HAL-116, SPEC-HAL-119  
 **Non-Goals:** Interaction timing, input handling, layout authority, virtualization mechanics
 
 ---
@@ -21,7 +21,7 @@ but are a common source of subtle bugs when they leak into:
 - selection
 - scroll anchoring
 
-This RFC defines **strictly visual, non-authoritative animation semantics**
+This SPEC defines **strictly visual, non-authoritative animation semantics**
 for Tree expand/collapse transitions.
 
 Animations are **optional** and **purely decorative**.
@@ -44,7 +44,7 @@ On expand or collapse:
 
 - Tree expansion state MUST update immediately
 - Visible-node ordering MUST update immediately
-- Selection and focus rules MUST execute immediately (per RFC-HAL-116)
+- Selection and focus rules MUST execute immediately (per SPEC-HAL-116)
 
 Animation MAY start afterward, but MUST NOT delay or alter state transitions.
 
@@ -109,7 +109,7 @@ On expand:
 On collapse:
 
 - Descendant nodes become logically hidden immediately
-- Selection relocation rules apply immediately (RFC-HAL-116)
+- Selection relocation rules apply immediately (SPEC-HAL-116)
 - Animation MAY visually hide nodes after state change
 
 Hidden nodes MUST NOT be focusable or selectable during animation.

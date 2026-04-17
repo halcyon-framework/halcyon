@@ -1,4 +1,4 @@
-# RFC-HAL-280: **TimeSlotPicker — Constrained Time Selection from Available Slots**
+# SPEC-HAL-280: **TimeSlotPicker — Constrained Time Selection from Available Slots**
 
 ### *Discrete Time Window Selection Widget*
 
@@ -6,15 +6,15 @@
 **Status:** Draft (Binding upon adoption)
 **Depends on:**
 
-* RFC-HAL-002 (Constitution & Architectural Invariants)
-* RFC-HAL-136 (Transactional Selection and Explicit Commit Semantics)
-* RFC-HAL-273 (TimePicker — TimeValue type)
+* SPEC-HAL-002 (Constitution & Architectural Invariants)
+* SPEC-HAL-136 (Transactional Selection and Explicit Commit Semantics)
+* SPEC-HAL-273 (TimePicker — TimeValue type)
 
 ---
 
 # 1. Purpose
 
-Define a widget for selecting a time from a discrete set of available slots. Unlike the free-form TimePicker (RFC-273) where any time can be entered, the TimeSlotPicker constrains selection to pre-defined time windows provided by the application.
+Define a widget for selecting a time from a discrete set of available slots. Unlike the free-form TimePicker (SPEC-273) where any time can be entered, the TimeSlotPicker constrains selection to pre-defined time windows provided by the application.
 
 Use cases: medical appointment booking, meeting room scheduling, restaurant reservations, trading session selection, service booking — any domain where available times are finite and externally determined.
 
@@ -128,7 +128,7 @@ Slots can be replaced at any time via `set_slots()`. Selection is cleared if the
 # 5. Interaction Invariants
 
 **INV-280-I1: Capture Model**
-Follows the same Navigation/Editing capture protocol as TimePicker (RFC-273 §6). Navigation mode: Tab/Shift+Tab moves between widgets. Enter or click enters Capture. Editing mode: keyboard navigation active.
+Follows the same Navigation/Editing capture protocol as TimePicker (SPEC-273 §6). Navigation mode: Tab/Shift+Tab moves between widgets. Enter or click enters Capture. Editing mode: keyboard navigation active.
 
 **INV-280-I2: Keyboard (Capture Mode)**
 - Up / `k` → move cursor to previous enabled slot
@@ -193,7 +193,7 @@ FlowGrid-style wrapping. Button width from theme. Rows wrap to available width. 
 # 9. Rendering
 
 **INV-280-R1: Pipeline Safety**
-`push_rect` only for backgrounds and selection highlight. Text via `push_text_with_backgrounds`. Per RFC-PM-006.
+`push_rect` only for backgrounds and selection highlight. Text via `push_text_with_backgrounds`. Per SPEC-PM-006.
 
 **INV-280-R2: Selected Slot**
 `accents.primary` background with white text.

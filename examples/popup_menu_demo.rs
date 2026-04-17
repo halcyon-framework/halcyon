@@ -1,5 +1,5 @@
-// RFC-HAL-216: PopupMenu Demo
-// RFC-HAL-018: Uses App + Screen pattern
+// SPEC-HAL-216: PopupMenu Demo
+// SPEC-HAL-018: Uses App + Screen pattern
 //
 // Demonstrates:
 // - Stateless reopen (items injected per invocation)

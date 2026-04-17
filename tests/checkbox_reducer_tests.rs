@@ -1,4 +1,4 @@
-// RFC-HAL-111 Checkbox Reducer Tests
+// SPEC-HAL-111 Checkbox Reducer Tests
 // Unit tests for the pure semantic core.
 
 use halcyon::widgets::checkbox::{CheckboxEvent, CheckboxState, reduce_checkbox};

@@ -1,21 +1,21 @@
-# RFC-HAL-217: ContextMenu Control Invariants
+# SPEC-HAL-217: ContextMenu Control Invariants
 
 **Status:** Binding  
 **Layer:** Control / Transient UI  
 **Scope:** ContextMenu control only  
-**Ground Truth:** RFC-HAL-201, RFC-HAL-206, RFC-HAL-207, RFC-HAL-208, RFC-HAL-216
+**Ground Truth:** SPEC-HAL-201, SPEC-HAL-206, SPEC-HAL-207, SPEC-HAL-208, SPEC-HAL-216
 
 ---
 
 ## 0. Purpose
 
-This RFC defines **engine-grade invariants** for the ContextMenu control.
+This SPEC defines **engine-grade invariants** for the ContextMenu control.
 
 A ContextMenu is a **pointer-invoked, contextual decision surface**.
 It exposes actions relevant to a specific target **at a specific moment**,
 without becoming a navigation system, editor, or semantic authority.
 
-This RFC exists to prevent ContextMenus from turning into:
+This SPEC exists to prevent ContextMenus from turning into:
 - hidden application controllers
 - persistent state holders
 - shortcut multiplexers
@@ -254,20 +254,20 @@ No invariant may be violated for:
 - “expected UX”
 - convenience
 
-Any extension requires a new RFC.
+Any extension requires a new SPEC.
 
 ---
 
 ## 2. Explicit Non-Goals
 
-This RFC does **not** define:
+This SPEC does **not** define:
 - keyboard navigation details
 - accessibility semantics
 - submenus
 - checkable / radio items
 - command routing logic
 
-Those require separate RFCs.
+Those require separate SPECs.
 
 ---
 
@@ -278,4 +278,4 @@ Those require separate RFCs.
 - Owns no state, no time, no logic
 - Appears briefly, then disappears
 
-This RFC locks ContextMenu as a **situational action surface**, not a controller.
+This SPEC locks ContextMenu as a **situational action surface**, not a controller.

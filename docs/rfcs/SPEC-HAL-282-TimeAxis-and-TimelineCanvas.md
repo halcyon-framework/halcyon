@@ -1,4 +1,4 @@
-# RFC-HAL-282: **TimeAxis and TimelineCanvas — Timeline Foundation Primitives**
+# SPEC-HAL-282: **TimeAxis and TimelineCanvas — Timeline Foundation Primitives**
 
 ### *Non-Opinionated Foundation for Gantt Charts, Schedulers, and Time-Series Displays*
 
@@ -6,8 +6,8 @@
 **Status:** Draft (Binding upon adoption)
 **Depends on:**
 
-* RFC-HAL-002 (Constitution & Architectural Invariants)
-* RFC-HAL-259 (HierarchicalTabularSubstrate)
+* SPEC-HAL-002 (Constitution & Architectural Invariants)
+* SPEC-HAL-259 (HierarchicalTabularSubstrate)
 * Existing: SplitPane, TreeView, ScrollArea, TabularView
 
 ---
@@ -16,7 +16,7 @@
 
 Define the non-opinionated foundation primitives for any widget that positions visual elements on a horizontal time axis. This covers Gantt charts, resource schedulers, trading timelines, appointment calendars, and any time-positioned data display.
 
-This RFC defines models and rendering substrate only. Gantt-specific semantics (dependencies, critical path, resource leveling) are application-layer concerns that consume these primitives.
+This SPEC defines models and rendering substrate only. Gantt-specific semantics (dependencies, critical path, resource leveling) are application-layer concerns that consume these primitives.
 
 ---
 
@@ -258,7 +258,7 @@ pub enum MarkerStyle {
 ### Bar Paint
 
 **INV-282-R1: Pipeline Safety**
-All bar rendering uses `push_rect` only. No `push_rounded_rect`. Per RFC-PM-006.
+All bar rendering uses `push_rect` only. No `push_rounded_rect`. Per SPEC-PM-006.
 
 **INV-282-R2: Bar Geometry**
 ```
@@ -395,7 +395,7 @@ Both panels use the same row height from the HTS. Variable row heights (summary 
 
 ---
 
-# 11. Non-Goals (This RFC)
+# 11. Non-Goals (This SPEC)
 
 - Dependency engine / CPM solver (application layer)
 - Resource leveling algorithm (application layer)
@@ -403,4 +403,4 @@ Both panels use the same row height from the HTS. Variable row heights (summary 
 - Drag-to-move / drag-to-resize (Tier 3, future)
 - What-if simulation (Tier 4, future)
 - Print/export pagination (Tier 4, future)
-- Undo/redo system (framework-level RFC, not timeline-specific)
+- Undo/redo system (framework-level SPEC, not timeline-specific)

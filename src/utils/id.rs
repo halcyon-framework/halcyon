@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 // ============================================================================
-// RFC-HAL-087 Stage 4: Type-Safe Widget Identity (Final)
+// SPEC-HAL-087 Stage 4: Type-Safe Widget Identity (Final)
 // ============================================================================
 //
 // Two distinct ID types prevent compile-time leakage of widget-internal IDs
@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // These types are intentionally NOT convertible to prevent accidental leakage.
 // ============================================================================
 
-/// RFC-HAL-087 Stage 3: Engine-managed widget identifier.
+/// SPEC-HAL-087 Stage 3: Engine-managed widget identifier.
 ///
 /// Used by all engine systems:
 /// - `WidgetTree::id_to_node` mapping
@@ -43,7 +43,7 @@ impl TreeWidgetId {
     }
 }
 
-/// RFC-HAL-087 Stage 3: Widget-internal identifier.
+/// SPEC-HAL-087 Stage 3: Widget-internal identifier.
 ///
 /// Used ONLY inside widget implementations for internal bookkeeping.
 /// Must NEVER be passed to engine APIs (hit-test, event routing, scene nodes).

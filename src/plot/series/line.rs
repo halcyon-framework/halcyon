@@ -1,4 +1,4 @@
-// RFC-HAL-296: LineSeries — Connected Line Rendering
+// SPEC-HAL-296: LineSeries — Connected Line Rendering
 //
 // Renders data points as connected line segments via the overlay
 // pipeline. Each segment is a screen-space quad (2 triangles, 6 vertices).

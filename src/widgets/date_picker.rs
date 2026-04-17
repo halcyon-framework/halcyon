@@ -1,5 +1,5 @@
-// RFC-HAL-238: DatePicker Widget — Inline calendar picker.
-// Structural contract and invariants defined in RFC-HAL-238.
+// SPEC-HAL-238: DatePicker Widget — Inline calendar picker.
+// Structural contract and invariants defined in SPEC-HAL-238.
 // Popup mode deferred — inline only.
 
 use std::cell::Cell;
@@ -460,7 +460,7 @@ impl DatePickerWidget {
         self
     }
 
-    /// RFC-HAL-207: Configure binding for date emission.
+    /// SPEC-HAL-207: Configure binding for date emission.
     pub fn set_binding(&mut self, key: &str, writer: ChangeWriter) {
         let binding_key = writer.intern(key);
         self.binding = Some((binding_key, writer));

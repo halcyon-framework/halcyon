@@ -25,7 +25,7 @@ use crate::widgets::tabular_view::data_adapter::{
 use crate::widgets::tabular_view::row::RowId;
 
 // =============================================================================
-// Test Data Source (RFC-HAL-188 compliant)
+// Test Data Source (SPEC-HAL-188 compliant)
 // =============================================================================
 
 /// Test data source with controllable invalidation.
@@ -63,7 +63,7 @@ impl TestDataSource {
 
     /// Reorder rows without changing identity (NOT BaseOrderReplaced).
     ///
-    /// RFC-HAL-189: Reorder does NOT trigger recreation.
+    /// SPEC-HAL-189: Reorder does NOT trigger recreation.
     /// This simulates a sort operation where RowIds stay the same but order changes.
     fn reorder_rows(&mut self, new_order: Vec<usize>) {
         let old_rows = self.rows.clone();
@@ -148,7 +148,7 @@ impl DataSource for TestDataSource {
 
 /// Test: Row widgets survive reorder (same RowIds, different order).
 ///
-/// RFC-HAL-189 INV-189-ROW-REUSE: Row widgets MUST be reused across reorder.
+/// SPEC-HAL-189 INV-189-ROW-REUSE: Row widgets MUST be reused across reorder.
 /// If this test fails, someone added recreation logic on reorder.
 #[test]
 fn test_row_widgets_survive_reorder() {
@@ -199,7 +199,7 @@ fn test_row_widgets_survive_reorder() {
 
 /// Test: Row widgets survive scroll.
 ///
-/// RFC-HAL-189 INV-189-FORBIDDEN: Recreating widgets on scroll is forbidden.
+/// SPEC-HAL-189 INV-189-FORBIDDEN: Recreating widgets on scroll is forbidden.
 /// If this test fails, someone added scroll-based eviction.
 #[test]
 fn test_row_widgets_survive_scroll() {
@@ -221,7 +221,7 @@ fn test_row_widgets_survive_scroll() {
     list_view.realize_row_host();
 
     // CRITICAL: Host count should be >= initial (widgets accumulated, not evicted).
-    // RFC-HAL-189: No visibility-based eviction. Widgets survive scroll.
+    // SPEC-HAL-189: No visibility-based eviction. Widgets survive scroll.
     let after_scroll_count = list_view.debug_row_host_count();
     assert!(
         after_scroll_count >= initial_count,
@@ -238,7 +238,7 @@ fn test_row_widgets_survive_scroll() {
 
 /// Test: Cell widgets survive value invalidation.
 ///
-/// RFC-HAL-189 INV-189-CELLS-INVALIDATED: CellsInvalidated → BindingDirty, not recreation.
+/// SPEC-HAL-189 INV-189-CELLS-INVALIDATED: CellsInvalidated → BindingDirty, not recreation.
 /// If this test fails, someone added recreation logic on value change.
 #[test]
 fn test_cell_widgets_survive_value_invalidation() {
@@ -288,7 +288,7 @@ fn test_cell_widgets_survive_value_invalidation() {
 
 /// Test: Cell widgets survive policy invalidation.
 ///
-/// RFC-HAL-189 INV-189-POLICY-INVALIDATED: PolicyInvalidated → PolicyDirty, not recreation.
+/// SPEC-HAL-189 INV-189-POLICY-INVALIDATED: PolicyInvalidated → PolicyDirty, not recreation.
 /// If this test fails, someone added recreation logic on capability change.
 #[test]
 fn test_cell_widgets_survive_policy_invalidation() {
@@ -335,7 +335,7 @@ fn test_cell_widgets_survive_policy_invalidation() {
 
 /// Test: Widgets are cleared ONLY on BaseOrderReplaced.
 ///
-/// RFC-HAL-189 INV-189-RECREATION: Widget recreation permitted ONLY on identity death.
+/// SPEC-HAL-189 INV-189-RECREATION: Widget recreation permitted ONLY on identity death.
 /// If this test fails, someone added recreation outside BaseOrderReplaced.
 #[test]
 fn test_widgets_recreated_only_on_identity_death() {
@@ -393,7 +393,7 @@ fn test_widgets_recreated_only_on_identity_death() {
 
 /// Test: ExtentChanged does NOT trigger recreation.
 ///
-/// RFC-HAL-189 INV-189-EXTENT-CHANGED: ExtentChanged → NO rebuild.
+/// SPEC-HAL-189 INV-189-EXTENT-CHANGED: ExtentChanged → NO rebuild.
 /// If this test fails, someone added recreation on extent change.
 #[test]
 fn test_extent_changed_no_recreation() {
@@ -441,15 +441,15 @@ fn test_extent_changed_no_recreation() {
 // INV-189-DIRTY-EXHAUSTIVE: Dirty Flags are Closed Set
 // =============================================================================
 
-/// Test: Dirty flags are the closed set defined by RFC-HAL-189.
+/// Test: Dirty flags are the closed set defined by SPEC-HAL-189.
 ///
 /// This test documents that DirtyFlags contains exactly:
 /// BINDING, POLICY, GEOMETRY, PRESENTATION
 ///
-/// If this test fails, someone added a flag without amending RFC-HAL-189.
+/// If this test fails, someone added a flag without amending SPEC-HAL-189.
 #[test]
 fn test_dirty_flags_closed_set() {
-    // All flags defined in RFC-HAL-189 §5.
+    // All flags defined in SPEC-HAL-189 §5.
     let all_flags = DirtyFlags::all();
 
     // Verify individual flags exist.
@@ -486,7 +486,7 @@ fn test_dirty_flags_closed_set() {
 
 /// Test: Clean widgets can be identified and should not be processed.
 ///
-/// RFC-HAL-189 INV-189-CLEAN-NOOP: No dirty flag ⇒ no work.
+/// SPEC-HAL-189 INV-189-CLEAN-NOOP: No dirty flag ⇒ no work.
 #[test]
 fn test_clean_widgets_identifiable() {
     let mut host = RowHost::new();
@@ -522,9 +522,9 @@ fn test_clean_widgets_identifiable() {
 
 /// Test: RowHost has no index-based API.
 ///
-/// RFC-HAL-189 INV-189-ROWHOST: Keyed strictly by RowId.
+/// SPEC-HAL-189 INV-189-ROWHOST: Keyed strictly by RowId.
 /// If this test compiles, the API is correct. If someone adds index-based methods,
-/// they should update this test with RFC justification.
+/// they should update this test with SPEC justification.
 #[test]
 fn test_row_host_no_index_api() {
     let host = RowHost::new();
@@ -548,7 +548,7 @@ fn test_row_host_no_index_api() {
 
 /// Test: CellHost has no index-based API.
 ///
-/// RFC-HAL-189 INV-189-CELLHOST: Keyed strictly by (RowId, ColumnId).
+/// SPEC-HAL-189 INV-189-CELLHOST: Keyed strictly by (RowId, ColumnId).
 #[test]
 fn test_cell_host_no_index_api() {
     let host = CellHost::new();
@@ -607,7 +607,7 @@ fn test_widget_version_proves_reuse() {
 
 /// Test: Multiple invalidation types do not trigger recreation.
 ///
-/// RFC-HAL-189: Only BaseOrderReplaced triggers recreation.
+/// SPEC-HAL-189: Only BaseOrderReplaced triggers recreation.
 #[test]
 fn test_multiple_invalidation_types_no_recreation() {
     let source = TestDataSource::with_rows(5);
@@ -657,7 +657,7 @@ fn test_multiple_invalidation_types_no_recreation() {
 // NEGATIVE ENFORCEMENT TESTS — Prove Forbidden Things Are Impossible
 // =============================================================================
 //
-// These tests verify the NEGATIVE space: that violating RFC-HAL-189 is impossible.
+// These tests verify the NEGATIVE space: that violating SPEC-HAL-189 is impossible.
 // If someone adds cheating logic later, these tests MUST fail.
 //
 // =============================================================================
@@ -705,7 +705,7 @@ fn test_dirty_set_does_not_change_identity() {
 
 /// Test: Cannot consume BINDING while GEOMETRY is dirty.
 ///
-/// RFC-HAL-189 ordering: GEOMETRY blocks BINDING.
+/// SPEC-HAL-189 ordering: GEOMETRY blocks BINDING.
 /// If this test fails, someone removed the ordering enforcement.
 #[test]
 fn test_geometry_dirty_blocks_binding() {
@@ -747,7 +747,7 @@ fn test_geometry_dirty_blocks_binding() {
 
 /// Test: Cannot consume BINDING while POLICY is dirty.
 ///
-/// RFC-HAL-189 ordering: POLICY blocks BINDING.
+/// SPEC-HAL-189 ordering: POLICY blocks BINDING.
 /// If this test fails, someone removed the ordering enforcement.
 #[test]
 fn test_policy_dirty_blocks_binding() {
@@ -785,7 +785,7 @@ fn test_policy_dirty_blocks_binding() {
 
 /// Test: Consuming BINDING does not clear POLICY.
 ///
-/// RFC-HAL-189: BINDING cannot clear POLICY. They are independent.
+/// SPEC-HAL-189: BINDING cannot clear POLICY. They are independent.
 /// If this test fails, someone coupled the flags.
 #[test]
 fn test_binding_cannot_clear_policy() {
@@ -828,7 +828,7 @@ fn test_binding_cannot_clear_policy() {
 
 /// Test: Consuming PRESENTATION does not clear any other flag.
 ///
-/// RFC-HAL-189: PRESENTATION is terminal, only clears itself.
+/// SPEC-HAL-189: PRESENTATION is terminal, only clears itself.
 /// If this test fails, someone coupled PRESENTATION to other flags.
 #[test]
 fn test_presentation_never_clears_others() {
@@ -873,7 +873,7 @@ fn test_presentation_never_clears_others() {
 
 /// Test: consume_dirty on clean widget returns Clean and does nothing.
 ///
-/// RFC-HAL-189 INV-189-CLEAN-NOOP: No dirty flag ⇒ no work.
+/// SPEC-HAL-189 INV-189-CLEAN-NOOP: No dirty flag ⇒ no work.
 /// If this test fails, someone added spurious work on clean widgets.
 #[test]
 fn test_clean_widget_consume_is_noop() {
@@ -968,7 +968,7 @@ fn test_correct_ordering_allows_binding() {
 
 /// Test: CellWidgetState has same ordering enforcement as RowWidgetState.
 ///
-/// RFC-HAL-189: Ordering rules apply uniformly to rows and cells.
+/// SPEC-HAL-189: Ordering rules apply uniformly to rows and cells.
 #[test]
 fn test_cell_ordering_enforcement() {
     let mut host = CellHost::new();
@@ -1004,7 +1004,7 @@ fn test_cell_ordering_enforcement() {
 
 /// Test: Removing a row evicts all cells for that row.
 ///
-/// RFC-HAL-189: Identity death evicts related widgets.
+/// SPEC-HAL-189: Identity death evicts related widgets.
 #[test]
 fn test_row_removal_evicts_cells() {
     let mut host = CellHost::new();
@@ -1040,7 +1040,7 @@ fn test_row_removal_evicts_cells() {
 
 /// Test: Removing a column evicts all cells for that column.
 ///
-/// RFC-HAL-189: Identity death evicts related widgets.
+/// SPEC-HAL-189: Identity death evicts related widgets.
 #[test]
 fn test_column_removal_evicts_cells() {
     let mut host = CellHost::new();
@@ -1111,7 +1111,7 @@ fn test_would_block_is_read_only() {
 
 /// Test: ListView drain sequence cannot deadlock binding.
 ///
-/// RFC-HAL-189: When GEOMETRY | POLICY | BINDING are set, the drain sequence
+/// SPEC-HAL-189: When GEOMETRY | POLICY | BINDING are set, the drain sequence
 /// (Layout → Policy → Bind → Paint) clears blockers first, then Bind.
 /// There is no perpetual Blocked state.
 ///

@@ -1,4 +1,4 @@
-// RFC-HAL-131A: TextArea AnchorResolver Tests
+// SPEC-HAL-131A: TextArea AnchorResolver Tests
 //
 // Tests for anchor-based scrolling with TextArea widgets.
 // These tests verify the public contract of AnchorResolver.

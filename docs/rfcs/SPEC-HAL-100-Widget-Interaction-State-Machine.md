@@ -1,6 +1,6 @@
-# **RFC-HAL-100 — Unified Widget Interaction State Machine**
+# **SPEC-HAL-100 — Unified Widget Interaction State Machine**
 
-**RFC-HAL-100**
+**SPEC-HAL-100**
 **Unified Widget Interaction State Machine**
 **Author:** Halcyon Architect
 **Status:** PROPOSED
@@ -8,14 +8,14 @@
 
 **Depends On:**
 
-* RFC-HAL-009 — Event Routing & Hit Testing
-* RFC-HAL-031 — Reactive Signals
-* RFC-HAL-033 — Input Fusion Layer
-* RFC-HAL-038 — Focus Model
-* RFC-HAL-072 — Declarative Widget Style System
-* RFC-HAL-097 — Motion & Micro-Animation Rules
-* RFC-HAL-098 — Cursor & Pointer System
-* RFC-HAL-099 — Input Precision & Interaction Model
+* SPEC-HAL-009 — Event Routing & Hit Testing
+* SPEC-HAL-031 — Reactive Signals
+* SPEC-HAL-033 — Input Fusion Layer
+* SPEC-HAL-038 — Focus Model
+* SPEC-HAL-072 — Declarative Widget Style System
+* SPEC-HAL-097 — Motion & Micro-Animation Rules
+* SPEC-HAL-098 — Cursor & Pointer System
+* SPEC-HAL-099 — Input Precision & Interaction Model
 
 ---
 
@@ -23,7 +23,7 @@
 
 *Not implemented.*
 
-This RFC defines the **canonical interaction state machine (ISM)** for all widgets in Halcyon.
+This SPEC defines the **canonical interaction state machine (ISM)** for all widgets in Halcyon.
 It standardizes transitions between:
 
 * Idle
@@ -104,7 +104,7 @@ A simplified representation:
 
 ```
 IDLE → HOVER → PRESSED → (click) → IDLE
-             ↘ (drag threshold reached) → DRAG_CAPTURE (ends outside this RFC)
+             ↘ (drag threshold reached) → DRAG_CAPTURE (ends outside this SPEC)
 ```
 
 Toggle widget:
@@ -165,7 +165,7 @@ The full graph is deterministic and contains no ambiguous edges.
 
 **PRESSED → DRAG_CAPTURE**
 
-* pointer movement exceeds drag threshold (RFC-HAL-099)
+* pointer movement exceeds drag threshold (SPEC-HAL-099)
 
 **ACTIVE → IDLE**
 
@@ -199,7 +199,7 @@ Each state produces predictable styling hooks.
 
 ### **HOVER**
 
-* use hover motion rules from RFC-HAL-097
+* use hover motion rules from SPEC-HAL-097
 * opacity +5–8%
 * border tone shift
 * optional minimal shadow
@@ -233,7 +233,7 @@ Each state produces predictable styling hooks.
 
 # **6. Event Routing Integration**
 
-ISM integrates directly with event routing (RFC-HAL-009):
+ISM integrates directly with event routing (SPEC-HAL-009):
 
 ### Pointer Events
 

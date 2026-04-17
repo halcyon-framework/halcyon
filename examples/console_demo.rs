@@ -1,5 +1,5 @@
 // Console Widget Demo — scrolling log output
-// RFC-HAL-305 Phase 1+2
+// SPEC-HAL-305 Phase 1+2
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;
@@ -15,7 +15,7 @@ fn main() {
         .init();
 
     let app = App::new(
-        AppConfig::new("Console Demo \u{2014} RFC-HAL-305").with_size(800.0, 600.0),
+        AppConfig::new("Console Demo \u{2014} SPEC-HAL-305").with_size(800.0, 600.0),
     );
     app.run(ConsoleDemoScreen::new());
 }

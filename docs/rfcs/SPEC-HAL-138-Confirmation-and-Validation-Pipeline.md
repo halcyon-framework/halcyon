@@ -1,9 +1,9 @@
-# RFC-HAL-138: Confirmation and Validation Pipeline
+# SPEC-HAL-138: Confirmation and Validation Pipeline
 
 **Status:** Design / Binding
 **Layer:** Interaction Control Flow (engine-owned)
 **Scope:** Explicit confirmation, cancellation, and validation of user-driven intents
-**Depends on:** RFC-HAL-127, RFC-HAL-128, RFC-HAL-137
+**Depends on:** SPEC-HAL-127, SPEC-HAL-128, SPEC-HAL-137
 **Constrains:** Overlay system, input routing, action dispatch (no widget-local confirmation logic)
 
 ---
@@ -156,8 +156,8 @@ No widget state changes before resolution.
 
 Overlays used for confirmation must obey:
 
-* RFC-HAL-127 (overlay stack)
-* RFC-HAL-128 (input capture)
+* SPEC-HAL-127 (overlay stack)
+* SPEC-HAL-128 (input capture)
 
 **INV-CONFIRM-OVERLAY-1**
 Confirmation overlays capture input exclusively.
@@ -169,7 +169,7 @@ Closing overlay without explicit choice equals Cancel.
 
 ## SECTION F — Integration with Transactional Selection
 
-Transactional selection (RFC-HAL-136) integrates as follows:
+Transactional selection (SPEC-HAL-136) integrates as follows:
 
 * selection phase → build candidate set
 * commit intent emitted
@@ -248,7 +248,7 @@ OS integration may substitute confirmation UI, but not pipeline semantics.
 
 ## SECTION K — Acceptance Criteria
 
-RFC-HAL-138 is satisfied when:
+SPEC-HAL-138 is satisfied when:
 
 * [ ] Any widget intent can opt into confirmation
 * [ ] Validation can be inserted without widget changes

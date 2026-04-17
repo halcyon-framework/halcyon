@@ -1,4 +1,4 @@
-// RFC-HAL-038 Stage 7: Hover Lifecycle Tests
+// SPEC-HAL-038 Stage 7: Hover Lifecycle Tests
 
 use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_positions};
 use halcyon::core::event::{

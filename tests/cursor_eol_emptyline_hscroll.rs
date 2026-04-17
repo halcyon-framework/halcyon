@@ -1,4 +1,4 @@
-// RFC-HAL-??? - Cursor EOL, Empty Line, and Horizontal Scroll Invariants
+// SPEC-HAL-??? - Cursor EOL, Empty Line, and Horizontal Scroll Invariants
 //
 // GI-3: Cursor legality - caret must be on existing caret stop
 // GI-4: Line existence - empty lines MUST have at least one caret stop
@@ -463,7 +463,7 @@ mod t_boundary_builder {
 }
 
 // ============================================================================
-// T-GEOM: Trailing caret geometry tests (RFC-HAL-109 Stage S.1 geometry fix)
+// T-GEOM: Trailing caret geometry tests (SPEC-HAL-109 Stage S.1 geometry fix)
 //
 // Test A: Trailing caret x is strictly after last glyph
 // Test B: Content width covers trailing caret

@@ -1,8 +1,8 @@
-# **RFC-HAL-263 — Image Pipeline & Texture Resource Architecture**
+# **SPEC-HAL-263 — Image Pipeline & Texture Resource Architecture**
 
 **Date:** 2026-02-23
 **Status:** Implemented
-**Depends on:** RFC-HAL-002, RFC-HAL-027, RFC-HAL-040, RFC-HAL-045, RFC-HAL-081A, RFC-HAL-083, RFC-HAL-084, RFC-HAL-150, RFC-HAL-158
+**Depends on:** SPEC-HAL-002, SPEC-HAL-027, SPEC-HAL-040, SPEC-HAL-045, SPEC-HAL-081A, SPEC-HAL-083, SPEC-HAL-084, SPEC-HAL-150, SPEC-HAL-158
 **Replaces:** Inert image scaffolding in SceneGraph / Batcher / Shader layer
 
 ---
@@ -345,7 +345,7 @@ Image primitives use a dedicated vertex/index buffer stream. Image batches never
 
 # **15. Result**
 
-After full implementation of RFC-HAL-263:
+After full implementation of SPEC-HAL-263:
 
 * ImageNode is fully wired.
 * `PipelineId::Image` is live.

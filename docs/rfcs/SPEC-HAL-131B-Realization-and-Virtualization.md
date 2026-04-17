@@ -1,13 +1,13 @@
-RFC-HAL-131B
+SPEC-HAL-131B
 Realization & Virtualization
 
 Status: Binding / Locked
 Locked: 2025-12-20
-Note: Any future behavior change requires a new RFC.
+Note: Any future behavior change requires a new SPEC.
 Scope: DatasetView, RealizationWindow, slot reuse, variable height handling
 Layer: Virtualization consumer (depends on scroll substrate)
-Companion: RFC-HAL-131A (Scroll Substrate & Input Arbitration)
-Depends on: RFC-HAL-131A, WidgetTree, Layout, Selection model
+Companion: SPEC-HAL-131A (Scroll Substrate & Input Arbitration)
+Depends on: SPEC-HAL-131A, WidgetTree, Layout, Selection model
 Explicit goal: Virtualization consumes scroll state, never produces it
 
 ────────────────────────────────────────────────────────────────────────────────
@@ -19,7 +19,7 @@ Virtualization has historically:
 - Managed scroll position (wrong: scroll substrate concern)
 - Conflated data identity with visual position
 
-This RFC establishes virtualization as a pure consumer of scroll state.
+This SPEC establishes virtualization as a pure consumer of scroll state.
 
 Virtualization projects data into the visible window. Nothing else.
 
@@ -37,7 +37,7 @@ DatasetView MUST provide:
     view_epoch: ViewEpoch                // Monotonic version counter
 
 INV-VIEW-REPRESENTATION
-    RFC-HAL-131B does NOT mandate concrete storage structures.
+    SPEC-HAL-131B does NOT mandate concrete storage structures.
     Implementations MAY use lazy, paged, or external-backed views.
 
 INV-VIEW-1
@@ -132,7 +132,7 @@ INV-SUBSUME-2
     Non-virtualized is the degenerate case where window equals full dataset.
 
 INV-SUBSUME-3
-    All invariants in this RFC apply equally to non-virtualized content.
+    All invariants in this SPEC apply equally to non-virtualized content.
 
 INV-SUBSUME-BOUND
     Non-virtualized equivalence is conceptual.
@@ -150,8 +150,8 @@ INV-VIRT-1
 
 INV-VIRT-2
     visible_index_range is computed solely from:
-    - scroll_offset (from RFC-HAL-131A)
-    - viewport_size (from RFC-HAL-131A)
+    - scroll_offset (from SPEC-HAL-131A)
+    - viewport_size (from SPEC-HAL-131A)
     - item metrics (heights/widths)
 
 INV-VIRT-3
@@ -203,7 +203,7 @@ INV-VIRT-SCROLL-4
 
 ────────────────────────────────────────────────────────────────────────────────
 
-D.3 Constraint-Driven Viewport (RFC-HAL-NNN Addition)
+D.3 Constraint-Driven Viewport (SPEC-HAL-NNN Addition)
 
 INV-LIST-VIEWPORT-1
     List MUST derive viewport_height from LayoutConstraints.max_height during layout().
@@ -275,7 +275,7 @@ INV-SLOT-6
     Slot widgets must not persist visual state across reuse.
 
 ────────────────────────────────────────────────────────────────────────────────
-SECTION F: Prefetch Policy (RFC-HAL-134 Phase 6)
+SECTION F: Prefetch Policy (SPEC-HAL-134 Phase 6)
 ────────────────────────────────────────────────────────────────────────────────
 
 F.1 Authority Registration
@@ -283,7 +283,7 @@ F.1 Authority Registration
 **Prefetch Authority**: `compute_realized_range_from_visible()`
 - Location: `src/widgets/list.rs`
 - Policy: Symmetric expansion by PREFETCH_ITEMS (currently 2)
-- See RFC-HAL-134 Section 16 for full specification
+- See SPEC-HAL-134 Section 16 for full specification
 
 F.2 Base Invariants
 
@@ -301,7 +301,7 @@ INV-OVERSCAN-4
 
 ────────────────────────────────────────────────────────────────────────────────
 
-F.3 Prefetch Window Invariants (Formalized in RFC-HAL-134 Phase 6)
+F.3 Prefetch Window Invariants (Formalized in SPEC-HAL-134 Phase 6)
 
 INV-PREFETCH-1 (Phase 6)
     realized_range is derived ONLY from visible_range + fixed prefetch parameters.
@@ -331,7 +331,7 @@ INV-PREFETCH-6
 
 ────────────────────────────────────────────────────────────────────────────────
 
-F.4 Secondary Expansion Prohibition (RFC-HAL-134 Phase 6)
+F.4 Secondary Expansion Prohibition (SPEC-HAL-134 Phase 6)
 
 INV-PREFETCH-NO-SECONDARY-1
     Consumers of realized_range MUST NOT re-expand the range.
@@ -342,7 +342,7 @@ INV-PREFETCH-NO-SECONDARY-2
 
 INV-PREFETCH-NO-SECONDARY-3
     If a consumer appears to need additional expansion, the correct action is:
-    1. Propose an RFC amendment to increase PREFETCH_ITEMS
+    1. Propose an SPEC amendment to increase PREFETCH_ITEMS
     2. Move the logic into compute_realized_range_from_visible()
     Secondary expansion is architecturally illegitimate.
 
@@ -373,9 +373,9 @@ INV-VIRT-COMPLETE-1
       - realized_range
       - widget identity ordering.
     This invariant is a *closure condition* — no new behavior may violate it
-    without a new RFC.
+    without a new SPEC.
 
-INV-VIRT-CONSUMER-1 (RFC-HAL-134 Phase 3)
+INV-VIRT-CONSUMER-1 (SPEC-HAL-134 Phase 3)
     Downstream consumers MUST treat realized_range as authoritative.
     Consumers MUST NOT:
     - Recompute visible_range or realized_range
@@ -470,7 +470,7 @@ INV-AXIS-GENERAL
     Vertical and horizontal virtualization MUST compose.
 
 INV-AXIS-NO-VERTICAL-ONLY
-    No invariant, data structure, or algorithm in this RFC assumes vertical-only scrolling.
+    No invariant, data structure, or algorithm in this SPEC assumes vertical-only scrolling.
     Horizontal virtualization uses identical logic with width substituted for height.
 
 ────────────────────────────────────────────────────────────────────────────────
@@ -674,7 +674,7 @@ SECTION Q: Authoritative Statements (referenced elsewhere by name)
 ────────────────────────────────────────────────────────────────────────────────
 
 AUTHORITY-1: "Virtualization consumes scroll, never produces it"
-    Realization reads scroll state from RFC-HAL-131A. It never writes it.
+    Realization reads scroll state from SPEC-HAL-131A. It never writes it.
 
 AUTHORITY-2: "Non-virtualized is a degenerate case"
     All code paths handle non-virtualized as window == full dataset.
@@ -752,7 +752,7 @@ INV-TEXT-ANCHOR-2
     Typing, deletion, or insertion preserves anchor screen position when possible.
 
 ────────────────────────────────────────────────────────────────────────────────
-SECTION R2: What This RFC Enables
+SECTION R2: What This SPEC Enables
 ────────────────────────────────────────────────────────────────────────────────
 
 - Lists with millions of items
@@ -768,7 +768,7 @@ SECTION R2: What This RFC Enables
 SECTION S: Acceptance Criteria
 ────────────────────────────────────────────────────────────────────────────────
 
-RFC-HAL-131B is complete when:
+SPEC-HAL-131B is complete when:
 
 [ ] visible_index_range(scroll_offset, viewport_size, heights) is pure function
 [ ] RealizationWindow.slot_count is constant regardless of DatasetView.len()
@@ -784,7 +784,7 @@ RFC-HAL-131B is complete when:
 [ ] Text editor mode: LineId as RowId, LineHeightModel as HeightModel passes all invariants
 
 ────────────────────────────────────────────────────────────────────────────────
-SECTION T: Consumer Audit Rules (RFC-HAL-134 Phase 4)
+SECTION T: Consumer Audit Rules (SPEC-HAL-134 Phase 4)
 ────────────────────────────────────────────────────────────────────────────────
 
 T.1 Audit Trigger
@@ -802,7 +802,7 @@ requires:
 
     - Consumer review against INV-VIRT-CONSUMER-1
     - Addition of debug_assert! in the new consumer
-    - RFC update documenting the new consumption site
+    - SPEC update documenting the new consumption site
 
 T.2 Current Consumer Registry
 
@@ -819,9 +819,9 @@ New consumers MUST NOT:
     - Apply correction or compensation
     - Reinterpret the range based on input, scroll, or layout state
 
-Violations require a new RFC to justify the deviation.
+Violations require a new SPEC to justify the deviation.
 
-T.4 No Shadow Logic Rule (RFC-HAL-134 Phase 5)
+T.4 No Shadow Logic Rule (SPEC-HAL-134 Phase 5)
 
 INV-NO-SHADOW-LOGIC-1
     Consumers MUST NOT introduce parallel logic that derives the same concept.
@@ -836,13 +836,13 @@ Forbidden patterns:
     - Maintaining shadow state that duplicates the authority chain
 
 If a consumer appears to need any of these, the correct action is to:
-    1. Propose an RFC amendment
+    1. Propose an SPEC amendment
     2. Move the logic into the authoritative source
     3. Expose additional query methods from the authority
 
 Shadow derivation is architecturally illegitimate, not merely discouraged.
 
-T.5 Slot–Index Mapping Authority (RFC-HAL-134 Phase 7)
+T.5 Slot–Index Mapping Authority (SPEC-HAL-134 Phase 7)
 
 INV-SLOT-AUTHORITY-1
     The mapping between logical indices and slot indices has ONE authoritative source:
@@ -870,7 +870,7 @@ Forbidden patterns:
 If a consumer needs slot information, it MUST call the authoritative helpers.
 Direct computation is forbidden regardless of correctness.
 
-T.6 Widget Identity Authority (RFC-HAL-134 Phase 8)
+T.6 Widget Identity Authority (SPEC-HAL-134 Phase 8)
 
 INV-ID-AUTHORITY-1
     Widget identity is determined by **logical index**, not by:
@@ -910,7 +910,7 @@ If a widget needs to preserve state across logical index changes, that state
 must be stored externally (e.g., in ListState) using stable identifiers.
 Widget-internal transient state resets on rebind.
 
-T.7 Selection & Focus Externalization (RFC-HAL-134 Phase 9)
+T.7 Selection & Focus Externalization (SPEC-HAL-134 Phase 9)
 
 INV-SEL-EXTERN-1
     Slot widgets (e.g., ListItem) MUST NOT contain internal fields for:
@@ -949,7 +949,7 @@ Forbidden patterns:
     - Selection derived from slot or pool position
     - Any selection state in the widget rather than ListState
 
-T.8 Input Projection Stability (RFC-HAL-134 Phase 10)
+T.8 Input Projection Stability (SPEC-HAL-134 Phase 10)
 
 INV-INPUT-PROJ-1
     Input dispatch ALWAYS targets LogicalItemId, never widget identity.

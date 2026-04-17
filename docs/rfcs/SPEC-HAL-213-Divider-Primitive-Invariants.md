@@ -1,21 +1,21 @@
-# RFC-HAL-213: Divider Primitive Invariants
+# SPEC-HAL-213: Divider Primitive Invariants
 
 **Status:** Binding  
 **Layer:** Visual Primitive / Layout Helper  
 **Scope:** Divider widget only  
-**Ground Truth:** RFC-HAL-201, RFC-HAL-206, RFC-HAL-207
+**Ground Truth:** SPEC-HAL-201, SPEC-HAL-206, SPEC-HAL-207
 
 ---
 
 ## 0. Purpose
 
-This RFC defines **engine-grade invariants** for the Divider primitive.
+This SPEC defines **engine-grade invariants** for the Divider primitive.
 
 A Divider is a **purely visual separation element**.
 It exists to structure layouts visually without introducing
 interaction, state, or semantics.
 
-This RFC exists to prevent Dividers from becoming:
+This SPEC exists to prevent Dividers from becoming:
 - fake widgets with input handling
 - layout hacks with hidden behavior
 - semantic separators that imply hierarchy or navigation
@@ -160,13 +160,13 @@ No invariant may be violated for:
 - convenience
 - “expected behavior”
 
-Any extension requires a new RFC.
+Any extension requires a new SPEC.
 
 ---
 
 ## 2. Non-Goals (Explicit)
 
-This RFC does **not** define:
+This SPEC does **not** define:
 - dashed lines
 - labeled separators
 - collapsible dividers
@@ -182,4 +182,4 @@ Those are separate primitives.
 - No input, no state, no semantics
 - Theme-driven, deterministic, inert
 
-This RFC locks Divider as a **safe layout primitive**.
+This SPEC locks Divider as a **safe layout primitive**.

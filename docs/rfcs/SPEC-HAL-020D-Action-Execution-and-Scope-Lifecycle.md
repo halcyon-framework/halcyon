@@ -1,13 +1,13 @@
-# RFC-HAL-020D: Action Execution and Scope Lifecycle
+# SPEC-HAL-020D: Action Execution and Scope Lifecycle
 
 **Status:** Design / Binding
 **Layer:** Action execution (post-resolution)
 **Scope:** Action invocation, scope ownership, lifecycle, cancellation, propagation
 **Depends on:**
 
-* RFC-HAL-020A (Action System Core Model and Invariants)
-* RFC-HAL-020B (Contextual Action Resolution and Dispatch Contract)
-* RFC-HAL-020C (Action Binding and Input Mapping)
+* SPEC-HAL-020A (Action System Core Model and Invariants)
+* SPEC-HAL-020B (Contextual Action Resolution and Dispatch Contract)
+* SPEC-HAL-020C (Action Binding and Input Mapping)
   **Constrains:** Event router, widget tree, overlay stack
   **Explicitly Excludes:** Input binding, action resolution logic
 
@@ -15,7 +15,7 @@
 
 ## SECTION A — Purpose
 
-This RFC defines **how an ActionId is executed** once it has been resolved.
+This SPEC defines **how an ActionId is executed** once it has been resolved.
 
 It answers:
 
@@ -213,7 +213,7 @@ Actions MUST NOT bypass scope hierarchy.
 
 ## SECTION O — Acceptance Criteria
 
-RFC-HAL-020D is satisfied when:
+SPEC-HAL-020D is satisfied when:
 
 * [ ] Each action executes in exactly one scope
 * [ ] Modal capture is enforced
@@ -223,7 +223,7 @@ RFC-HAL-020D is satisfied when:
 
 ---
 
-## SECTION P — Relationship to Other RFCs
+## SECTION P — Relationship to Other SPECs
 
 * 020A defines what actions are
 * 020B decides which action fires

@@ -8,7 +8,7 @@
 // 1. TreeRowProvider accessor correctness
 // 2. Smoke: Tree projection → RowId identity mapping
 //
-// NOTE: TabularSubstrate no longer owns tree projection (RFC-HAL-259).
+// NOTE: TabularSubstrate no longer owns tree projection (SPEC-HAL-259).
 // Tree-aware substrate tests live in hierarchical_substrate.rs.
 // =============================================================================
 
@@ -173,7 +173,7 @@ fn provider_fully_expanded() {
 // 2. Smoke: Tree projection → RowId materialization
 // =============================================================================
 //
-// NOTE: TabularSubstrate no longer owns tree projection (RFC-HAL-259).
+// NOTE: TabularSubstrate no longer owns tree projection (SPEC-HAL-259).
 // Tree-aware substrate tests live in hierarchical_substrate.rs.
 // These tests verify TreeRowProvider → RowId identity mapping only.
 

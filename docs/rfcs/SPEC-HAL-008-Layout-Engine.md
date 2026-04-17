@@ -1,5 +1,5 @@
 ````markdown
-**RFC-HAL-008: Halcyon Layout Engine & Flex Containers**
+**SPEC-HAL-008: Halcyon Layout Engine & Flex Containers**
 
 ### **IMPORTANT: ScrollArea is a fixed-width container.**
 
@@ -32,7 +32,7 @@ Layout engine must:
 - Run in **< 1 ms** for ~2000 widgets on a modern CPU.
 - Be easy to reason about: no hidden magic, no constraint solver hell.
 
-Non-goals (for this RFC):
+Non-goals (for this SPEC):
 
 - Full grid/fractional layout.
 - Constraint solver (à la Cassowary).
@@ -183,7 +183,7 @@ pub struct ChildSlot<W: Widget> {
 }
 ```
 
-For now this is just conceptual; RFC-HAL-009 or the implementation step will define exact generics/trait object story.
+For now this is just conceptual; SPEC-HAL-009 or the implementation step will define exact generics/trait object story.
 
 ---
 
@@ -440,7 +440,7 @@ impl Widget for Row {
     }
 
     fn handle_event(&mut self, event: &crate::event::Event) {
-        // Later: use hit-testing + event routing logic from RFC-HAL-009.
+        // Later: use hit-testing + event routing logic from SPEC-HAL-009.
         // For now, naive broadcast or no-op.
         let _ = event;
     }
@@ -475,18 +475,18 @@ So:
 
 ---
 
-## 9. Integration Points with Future RFCs
+## 9. Integration Points with Future SPECs
 
-### 9.1. RFC-HAL-009 (Event Routing & Hit-Testing)
+### 9.1. SPEC-HAL-009 (Event Routing & Hit-Testing)
 
 Layout and event routing must align on coordinate systems:
 
 * Each widget’s local `Rect` is used in hit testing.
 * Containers will be responsible for mapping global pointer coords into child local coords.
 
-This RFC establishes that **every widget that participates in layout must have well-defined bounds**.
+This SPEC establishes that **every widget that participates in layout must have well-defined bounds**.
 
-### 9.2. RFC-HAL-004 (Renderer Integration)
+### 9.2. SPEC-HAL-004 (Renderer Integration)
 
 Renderer will consume `Scene` primitives in **absolute coordinates** within the window.
 
@@ -495,9 +495,9 @@ Painting uses those positions to generate primitives.
 
 ---
 
-## 10. First Implementation Targets from This RFC
+## 10. First Implementation Targets from This SPEC
 
-When you start coding this RFC, the concrete TODO list is:
+When you start coding this SPEC, the concrete TODO list is:
 
 1. Extend `layout.rs` with:
 
@@ -548,4 +548,4 @@ ScrollArea is always treated as "stretch to full width" regardless of alignment.
 
 ---
 
-See also: RFC-HAL-110
+See also: SPEC-HAL-110

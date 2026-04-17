@@ -1,4 +1,4 @@
-# RFC-HAL-025 — Multi-line Text Layout (TextBlock)
+# SPEC-HAL-025 — Multi-line Text Layout (TextBlock)
 
 ## 1. Purpose
 
@@ -15,7 +15,7 @@ This provides the foundation for future rich text and editable text.
 
 ## 2. Scope
 
-This RFC defines:
+This SPEC defines:
 
 * `TextBlock` widget
 * `LineBreaker` subsystem
@@ -35,7 +35,7 @@ Not included:
 
 * layout produces a **rect** with top-left origin
 * paint uses **top-left origin** for each line
-* no baseline semantics are introduced in this RFC
+* no baseline semantics are introduced in this SPEC
 
 ## 4. Text Model
 
@@ -163,10 +163,10 @@ No special handling.
 
 ## 11. Future Extensions
 
-* RFC-HAL-032: RichText spans
-* RFC-HAL-033: Editing model (TextField v2)
-* RFC-HAL-034: Full typography overhaul
+* SPEC-HAL-032: RichText spans
+* SPEC-HAL-033: Editing model (TextField v2)
+* SPEC-HAL-034: Full typography overhaul
 
 ## 12. Summary
 
-This RFC introduces a minimal but complete multi-line text layout system using Halcyon's existing coordinate model and text engine. It preserves stability, avoids baseline semantics, and creates the necessary foundation for richer text in future RFCs.
+This SPEC introduces a minimal but complete multi-line text layout system using Halcyon's existing coordinate model and text engine. It preserves stability, avoids baseline semantics, and creates the necessary foundation for richer text in future SPECs.

@@ -1,18 +1,18 @@
-# **RFC-HAL-105: Unified Text Editing Integration**
+# **SPEC-HAL-105: Unified Text Editing Integration**
 
 **Status:** Design
 **Author:** Daedalus
 **Depends on:**
 
-* **RFC-HAL-052** (Text Editing Substrate)
-* **RFC-HAL-101** (TextField Widget)
-* **RFC-HAL-048** (Paragraph & Text Layout Engine)
-* **RFC-HAL-050** (Shaping integration)
-* **RFC-HAL-102** (Typography & Theme Contract)
+* **SPEC-HAL-052** (Text Editing Substrate)
+* **SPEC-HAL-101** (TextField Widget)
+* **SPEC-HAL-048** (Paragraph & Text Layout Engine)
+* **SPEC-HAL-050** (Shaping integration)
+* **SPEC-HAL-102** (Typography & Theme Contract)
 
 **Overview**
 
-This RFC unifies all text-editing behavior in Halcyon across:
+This SPEC unifies all text-editing behavior in Halcyon across:
 
 * cursor movement
 * selection logic
@@ -25,9 +25,9 @@ This RFC unifies all text-editing behavior in Halcyon across:
 * layout cache integration
 * configuration flags
 
-The goal is to replace ad-hoc, char-based text handling in TextField and future widgets with the canonical editing substrate defined in RFC-HAL-052, using cluster boundaries, TextCursor, and Selection.
+The goal is to replace ad-hoc, char-based text handling in TextField and future widgets with the canonical editing substrate defined in SPEC-HAL-052, using cluster boundaries, TextCursor, and Selection.
 
-The RFC defines **12 implementation stages** which must be followed in order, ensuring all existing substrate test suites pass.
+The SPEC defines **12 implementation stages** which must be followed in order, ensuring all existing substrate test suites pass.
 
 ---
 
@@ -44,15 +44,15 @@ The RFC defines **12 implementation stages** which must be followed in order, en
 
 # **Non-Objectives**
 
-* IME composition (RFC-HAL-053 will define this).
-* Multi-line TextArea (separate RFC).
+* IME composition (SPEC-HAL-053 will define this).
+* Multi-line TextArea (separate SPEC).
 * Autonomous formatting (syntax highlighting, etc).
 
 ---
 
 # **Canonical Editing Stack (Summary)**
 
-This RFC mandates the use of the following substrate components:
+This SPEC mandates the use of the following substrate components:
 
 * **TextCursor**
 
@@ -357,9 +357,9 @@ The implementation is complete when:
 
 2. TextField’s behavior matches:
 
-    * RFC-HAL-101
+    * SPEC-HAL-101
     * native OS text fields
-    * RFC-HAL-052 invariants
+    * SPEC-HAL-052 invariants
 
 3. No code path performs char-based navigation.
 
@@ -377,4 +377,4 @@ The implementation is complete when:
 * All selection modes behave as per substrate—character, word, line, paragraph.
 * Mouse + keyboard editing matches expectations of modern UI platforms.
 * All operations are cluster-correct, glyph-safe, and bidirectionally valid.
-* The widget becomes structurally ready for IME integration (RFC-053).
+* The widget becomes structurally ready for IME integration (SPEC-053).

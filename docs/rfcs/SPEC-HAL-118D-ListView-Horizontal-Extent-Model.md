@@ -1,11 +1,11 @@
-# RFC-HAL-118D: ListView Horizontal Extent Model
+# SPEC-HAL-118D: ListView Horizontal Extent Model
 
 **Status:** Deprecated
 **Layer:** Layout / Viewport Geometry
 
-> **DEPRECATED:** This RFC assumes List as substrate with columnar behavior layered on top,
-> which is architecturally invalid. The entire RFC-HAL-117/118 series is deprecated.
-> A new RFC series with a correct root abstraction is required.
+> **DEPRECATED:** This SPEC assumes List as substrate with columnar behavior layered on top,
+> which is architecturally invalid. The entire SPEC-HAL-117/118 series is deprecated.
+> A new SPEC series with a correct root abstraction is required.
 
 ---
 
@@ -15,15 +15,15 @@
 
 ---
 **Scope:** Horizontal extent, overflow, and scrolling semantics for ListView
-**Depends on:** RFC-HAL-118B, RFC-HAL-118C, RFC-HAL-118I, RFC-HAL-118J
-**Enables:** RFC-HAL-118E, RFC-HAL-118F, RFC-HAL-118G, RFC-HAL-118H, RFC-HAL-118K
+**Depends on:** SPEC-HAL-118B, SPEC-HAL-118C, SPEC-HAL-118I, SPEC-HAL-118J
+**Enables:** SPEC-HAL-118E, SPEC-HAL-118F, SPEC-HAL-118G, SPEC-HAL-118H, SPEC-HAL-118K
 **Non-Goals:** Column resizing, sorting, interaction, data semantics
 
 ---
 
 ## 1. Purpose
 
-This RFC defines how `ListView` behaves when the **total column width exceeds the available viewport width**.
+This SPEC defines how `ListView` behaves when the **total column width exceeds the available viewport width**.
 
 It formalizes:
 
@@ -56,7 +56,7 @@ The horizontal content extent of a ListView is defined as:
 
 sum(column.width for all columns)
 
-No implicit padding, margin, or separator width is added unless explicitly defined by RFC-HAL-118C.
+No implicit padding, margin, or separator width is added unless explicitly defined by SPEC-HAL-118C.
 
 ---
 
@@ -185,7 +185,7 @@ Alignment never changes `W_content`.
 
 ## 9. Forbidden Capabilities
 
-This RFC explicitly forbids:
+This SPEC explicitly forbids:
 
 * column resizing
 * drag-based scrolling
@@ -194,7 +194,7 @@ This RFC explicitly forbids:
 * elastic bounds
 * per-column overflow behavior
 
-Any such behavior requires a separate RFC.
+Any such behavior requires a separate SPEC.
 
 ---
 
@@ -209,7 +209,7 @@ Any such behavior requires a separate RFC.
 
 ## 11. Acceptance Criteria
 
-This RFC is correctly implemented if:
+This SPEC is correctly implemented if:
 
 * Horizontal scrollbar appears only when columns overflow
 * Header, body, and footer scroll together horizontally
@@ -220,7 +220,7 @@ This RFC is correctly implemented if:
 
 ## 12. Summary
 
-RFC-HAL-118D defines **when horizontal scrolling exists** and **who owns it**.
+SPEC-HAL-118D defines **when horizontal scrolling exists** and **who owns it**.
 
 It does not define how scrolling feels.
 It does not define how columns resize.

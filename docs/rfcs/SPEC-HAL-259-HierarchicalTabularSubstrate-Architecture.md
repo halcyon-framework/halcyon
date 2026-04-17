@@ -1,13 +1,13 @@
-# RFC-HAL-259: HierarchicalTabularSubstrate Architecture
+# SPEC-HAL-259: HierarchicalTabularSubstrate Architecture
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Substrate (Structural Engine)
 **Depends On:**
-- RFC-HAL-158 (Layout Authority & Invalidation Law)
-- RFC-HAL-255 (Column Geometry Engine Extraction)
-- RFC-HAL-256 (Row Topology Engine Architecture)
-- RFC-HAL-257 (Virtualization Strategy Layer)
-- RFC-HAL-258 (Engine Invalidation Graph & Data Flow Law)
+- SPEC-HAL-158 (Layout Authority & Invalidation Law)
+- SPEC-HAL-255 (Column Geometry Engine Extraction)
+- SPEC-HAL-256 (Row Topology Engine Architecture)
+- SPEC-HAL-257 (Virtualization Strategy Layer)
+- SPEC-HAL-258 (Engine Invalidation Graph & Data Flow Law)
 
 ---
 
@@ -20,7 +20,7 @@ Define HierarchicalTabularSubstrate (HTS) as a structural engine that combines:
 - Deterministic projection
 - Tree metadata propagation
 
-This RFC defines architecture only.
+This SPEC defines architecture only.
 No widget, no rendering, no styling, no UI interaction policy.
 
 HTS is a substrate-level engine.
@@ -249,7 +249,7 @@ Column resize must not trigger topology rebuild.
 
 **INV-HTS-005 — Invalidation Graph Compliance**
 
-Invalidation must follow RFC-HAL-258.
+Invalidation must follow SPEC-HAL-258.
 
 Allowed flow:
 
@@ -314,9 +314,9 @@ Both share extracted engines.
 
 ## 10. Migration Plan
 
-Phase 1: Extract ColumnGeometryEngine from TabularSubstrate (RFC-255).
+Phase 1: Extract ColumnGeometryEngine from TabularSubstrate (SPEC-255).
 
-Phase 2: Extract VirtualizationStrategy interface (RFC-257).
+Phase 2: Extract VirtualizationStrategy interface (SPEC-257).
 
 Phase 3: Refactor TabularSubstrate to use FlatRowTopology.
 
@@ -373,7 +373,7 @@ These belong to higher layers.
 
 ## 14. Architectural Commitment
 
-This RFC commits the project to:
+This SPEC commits the project to:
 
 Engine extraction before duplication.
 
@@ -383,8 +383,8 @@ Strict invalidation graph.
 
 If violated, future complexity will explode combinatorially.
 
-This RFC establishes the substrate-level foundation for hierarchical tabular systems going forward.
+This SPEC establishes the substrate-level foundation for hierarchical tabular systems going forward.
 
 ---
 
-End of RFC-HAL-259
+End of SPEC-HAL-259

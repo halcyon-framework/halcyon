@@ -1,21 +1,21 @@
-# RFC-HAL-188: Data Source & Mutation Contract Layer
+# SPEC-HAL-188: Data Source & Mutation Contract Layer
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Presentation / Data Boundary
 **Scope:** TabularSubstrate consumers (ListView, TreeView, Grid, PropertyEditor)
-**Parent:** RFC-HAL-164, RFC-HAL-187
+**Parent:** SPEC-HAL-164, SPEC-HAL-187
 **Non-Goals:** Storage model, transport, caching strategy, backend architecture
 
 ---
 
 ## 1. Purpose
 
-This RFC defines a data source abstraction layer for Halcyon.
+This SPEC defines a data source abstraction layer for Halcyon.
 
 Halcyon is a presentation system, not a data container.
 UI components MUST NOT assume where data comes from, how it is stored, or whether it is resident in memory.
 
-This RFC establishes orthogonal contracts for:
+This SPEC establishes orthogonal contracts for:
 
 - reading data
 - mutating data
@@ -50,7 +50,7 @@ All contracts are designed to co-exist with virtualization and RowId-based ident
 
 ## 3. Contract Set Overview
 
-This RFC defines six logically independent contracts:
+This SPEC defines six logically independent contracts:
 
 1. **RowUniverse** — what rows exist (Required)
 2. **CellReader** — how cell values are resolved (Required)
@@ -117,7 +117,7 @@ trait RowUniverse {
 **Rules:**
 
 - Order is provider-defined.
-- Replacement of the RowId sequence is a base-order replacement (RFC-HAL-187).
+- Replacement of the RowId sequence is a base-order replacement (SPEC-HAL-187).
 - No partial reorders.
 
 **Virtualization note:**
@@ -360,7 +360,7 @@ enum PolicyScope {
 
 **Semantic definitions:**
 
-- `BaseOrderReplaced` — The RowId sequence has been replaced. MUST trigger epoch bump (RFC-HAL-187 INV-ROW-BASE-REPLACE).
+- `BaseOrderReplaced` — The RowId sequence has been replaced. MUST trigger epoch bump (SPEC-HAL-187 INV-ROW-BASE-REPLACE).
 - `RowsAdded` — New rows exist. Optional; backend may emit `BaseOrderReplaced` instead.
 - `RowsRemoved` — Rows no longer exist. Optional; backend may emit `BaseOrderReplaced` instead.
 - `CellsInvalidated` — Specific cell values have changed. UI must re-read.
@@ -495,7 +495,7 @@ When `commit` returns `Rejected`:
 
 ## 13. Virtualization Compatibility (Explicit)
 
-All contracts in this RFC are virtualization-compatible by design.
+All contracts in this SPEC are virtualization-compatible by design.
 
 **Virtualization:**
 
@@ -532,7 +532,7 @@ Implementations MUST be testable against a reference oracle.
 
 A canonical in-memory implementation that:
 
-- Satisfies all contracts in this RFC.
+- Satisfies all contracts in this SPEC.
 - Uses synchronous, in-memory data.
 - Has no permissions (all capabilities true).
 - Has no failures (no `Error` or `Denied` states).
@@ -563,7 +563,7 @@ Used for error-path testing.
 
 ## 16. Acceptance Criteria
 
-This RFC is satisfied when it contains explicit normative definitions for:
+This SPEC is satisfied when it contains explicit normative definitions for:
 
 - ValueState model (§4)
 - Invalidation event taxonomy including BaseOrderReplaced → epoch (§9)
@@ -587,7 +587,7 @@ And when:
 
 ## 17. Strategic Note (Non-Normative)
 
-This RFC exists to prevent data assumptions from leaking into UI code.
+This SPEC exists to prevent data assumptions from leaking into UI code.
 
 Once violated, the system becomes untestable, unscalable, and hostile to real backends.
 

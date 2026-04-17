@@ -1,10 +1,10 @@
-# RFC-HAL-262
+# SPEC-HAL-262
 
 ## TreeView Widget — Surface Semantics and Parity Law
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Widget Layer (Composite over HierarchicalTabularSubstrate + Column Geometry Engine + Selection Engine)
-**Depends on:** RFC-HAL-178, 180-197, 249-259, 261
+**Depends on:** SPEC-HAL-178, 180-197, 249-259, 261
 **Peer Of:** ListView
 **Last synced:** Commit history through `33aef5f`
 
@@ -12,12 +12,12 @@
 
 ## 1. Purpose
 
-This RFC defines TreeView as a first-class tabular composite widget and establishes strict parity and ownership rules relative to ListView.
+This SPEC defines TreeView as a first-class tabular composite widget and establishes strict parity and ownership rules relative to ListView.
 
 TreeView is not a special case widget.
 It is a hierarchical specialization of the same tabular substrate stack.
 
-This RFC freezes:
+This SPEC freezes:
 
 - Authority boundaries
 - Selection integration
@@ -32,11 +32,11 @@ This RFC freezes:
 
 TreeView is a composite over:
 
-- HierarchicalTabularSubstrate (RFC-249-259)
-- Column Geometry Engine (RFC-180-197)
-- OrderedSelectionState (RFC-178)
-- Virtualization Strategy (RFC-250, 257)
-- Engine Ownership Law (RFC-261)
+- HierarchicalTabularSubstrate (SPEC-249-259)
+- Column Geometry Engine (SPEC-180-197)
+- OrderedSelectionState (SPEC-178)
+- Virtualization Strategy (SPEC-250, 257)
+- Engine Ownership Law (SPEC-261)
 
 TreeView does not own:
 
@@ -75,11 +75,11 @@ TreeView is a structural peer of ListView.
 
 TreeView MUST support:
 
-- Column reordering (RFC-182)
-- Column visibility (RFC-196)
-- Column pinning (RFC-197)
-- Column selection (RFC-198, where applicable)
-- OrderedSelectionState (RFC-178)
+- Column reordering (SPEC-182)
+- Column visibility (SPEC-196)
+- Column pinning (SPEC-197)
+- Column selection (SPEC-198, where applicable)
+- OrderedSelectionState (SPEC-178)
 - Scroll domain separation identical to ListView
 - Header behavior identical to ListView
 - Optional footer renderer hook (no fixed semantics)
@@ -100,11 +100,11 @@ TreeView does not invent a new selection model.
 
 | Requirement | Status |
 |-------------|--------|
-| Column reordering (RFC-182) | **Not implemented** in TreeView. (Also not implemented in ListView.) |
-| Column visibility (RFC-196) | **Not implemented** in TreeView. (Also not implemented in ListView.) |
-| Column pinning (RFC-197) | **Not implemented** in TreeView. (Also not implemented in ListView.) |
-| Column selection (RFC-198) | **Not implemented** in TreeView. (Also not implemented in ListView.) |
-| OrderedSelectionState (RFC-178) | **Implemented.** `TreeViewCore.selection: OrderedSelectionState<u64>` initialized with `SelectionMode::Multi`. Full reducer integration: click, Ctrl/Cmd+click, Shift+click, Shift+drag, range extend, toggle, select-all, clear. |
+| Column reordering (SPEC-182) | **Not implemented** in TreeView. (Also not implemented in ListView.) |
+| Column visibility (SPEC-196) | **Not implemented** in TreeView. (Also not implemented in ListView.) |
+| Column pinning (SPEC-197) | **Not implemented** in TreeView. (Also not implemented in ListView.) |
+| Column selection (SPEC-198) | **Not implemented** in TreeView. (Also not implemented in ListView.) |
+| OrderedSelectionState (SPEC-178) | **Implemented.** `TreeViewCore.selection: OrderedSelectionState<u64>` initialized with `SelectionMode::Multi`. Full reducer integration: click, Ctrl/Cmd+click, Shift+click, Shift+drag, range extend, toggle, select-all, clear. |
 | Scroll domain separation | **Implemented.** Header painted directly by TreeView (outside ScrollArea). Body inside ScrollArea. Footer is a separate child widget outside ScrollArea. Same architecture as ListView. |
 | Header behavior identical | **Implemented.** Per-slot clips, scroll-domain-aware visual_x, separator rendering with hover/active states. Matches ListView header paint pattern. |
 | Footer renderer hook | **Not implemented.** TreeViewFooter exists as a structural widget rendering separators only. No `set_footer_renderer()` API. |
@@ -115,7 +115,7 @@ TreeView does not invent a new selection model.
 
 ## 4. Selection Integration
 
-TreeView uses OrderedSelectionState<u64> from RFC-178.
+TreeView uses OrderedSelectionState<u64> from SPEC-178.
 
 ### INV-TV-SEL-1
 
@@ -199,8 +199,8 @@ TreeView must not mutate topology directly.
 
 TreeView projection MUST comply with:
 
-- Fixed row height virtualization (RFC-250)
-- Virtualization Strategy Layer (RFC-257)
+- Fixed row height virtualization (SPEC-250)
+- Virtualization Strategy Layer (SPEC-257)
 
 ### INV-TV-VIRT-1
 
@@ -474,7 +474,7 @@ All behaviors below are implemented and tested. "Selection" refers to `selected_
 
 ### Column Features
 
-Column reordering (RFC-182), visibility (RFC-196), pinning (RFC-197), and column selection (RFC-198) are not implemented in TreeView or ListView.
+Column reordering (SPEC-182), visibility (SPEC-196), pinning (SPEC-197), and column selection (SPEC-198) are not implemented in TreeView or ListView.
 
 ### Bulk Expansion
 

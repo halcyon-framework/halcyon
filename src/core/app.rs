@@ -95,7 +95,7 @@ fn hal_dbg_enabled(var: &str) -> bool {
 }
 
 // ============================================================================
-// RFC-HAL-131A Stage 16: Anchor Resolution Phase Tracking
+// SPEC-HAL-131A Stage 16: Anchor Resolution Phase Tracking
 // ============================================================================
 //
 // Thread-local flag to detect if realization is attempted during anchor resolution.
@@ -162,7 +162,7 @@ thread_local! {
 }
 
 // ============================================================================
-// RFC-HAL-161: SIGNAL DELIVERY PHASE GUARD
+// SPEC-HAL-161: SIGNAL DELIVERY PHASE GUARD
 // ============================================================================
 //
 // INV-XWIN-003: Signal delivery must not occur during layout/scene/paint.
@@ -246,7 +246,7 @@ pub fn stamp_subtree_epoch(tree: &mut WidgetTree, node_id: NodeId) {
     }
 }
 
-/// RFC-HAL-131A Stage 16: Check if anchor resolution is currently active.
+/// SPEC-HAL-131A Stage 16: Check if anchor resolution is currently active.
 ///
 /// Used by realization code (e.g., List::layout()) to assert that realization
 /// is not being triggered during anchor resolution phase.
@@ -622,11 +622,11 @@ fn check_containment_recursive(tree: &WidgetTree, node_id: NodeId) {
 }
 
 // ============================================================================
-// RFC-HAL-042: Frame Loop & Engine Ticker
-// RFC-HAL-043: Frame Timers, Throttling, Idle Frames (Phase 1: API surface)
+// SPEC-HAL-042: Frame Loop & Engine Ticker
+// SPEC-HAL-043: Frame Timers, Throttling, Idle Frames (Phase 1: API surface)
 // ============================================================================
 
-/// RFC-HAL-043: Reason why the current frame was triggered.
+/// SPEC-HAL-043: Reason why the current frame was triggered.
 /// Used for throttling decisions and debugging.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FrameReason {
@@ -643,7 +643,7 @@ pub enum FrameReason {
     Tick,
 }
 
-/// RFC-HAL-043 Phase 2: Engine activity state for idle detection.
+/// SPEC-HAL-043 Phase 2: Engine activity state for idle detection.
 /// Tracks whether the engine has meaningful work or is idle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum EngineActivity {
@@ -654,13 +654,13 @@ pub enum EngineActivity {
     Idle,
 }
 
-/// RFC-HAL-043 Phase 3: Target frame interval when idle (~30 FPS).
+/// SPEC-HAL-043 Phase 3: Target frame interval when idle (~30 FPS).
 /// Render is throttled to this rate when engine is idle to save CPU/GPU.
 const IDLE_FRAME_INTERVAL: Duration = Duration::from_millis(33);
 
 /// Per-frame time snapshot used by all engine subsystems.
-/// RFC-HAL-042: Single source of truth for frame timing.
-/// RFC-HAL-043: Extended with frame reason.
+/// SPEC-HAL-042: Single source of truth for frame timing.
+/// SPEC-HAL-043: Extended with frame reason.
 #[derive(Debug, Clone, Copy)]
 pub struct FrameTime {
     /// Current frame timestamp
@@ -669,25 +669,25 @@ pub struct FrameTime {
     pub dt: Duration,
     /// Monotonic frame counter
     pub frame_index: u64,
-    /// RFC-HAL-043: Why this frame was triggered
+    /// SPEC-HAL-043: Why this frame was triggered
     pub reason: FrameReason,
 }
 
-/// RFC-HAL-042: Centralized frame timing for the engine.
-/// RFC-HAL-043: Extended with frame reason, activity, and throttling.
+/// SPEC-HAL-042: Centralized frame timing for the engine.
+/// SPEC-HAL-043: Extended with frame reason, activity, and throttling.
 /// Ensures all subsystems use the same `now` and `dt`.
 pub struct EngineTicker {
-    /// RFC-HAL-101 Stage-4: Engine start time for frame_time_ms computation
+    /// SPEC-HAL-101 Stage-4: Engine start time for frame_time_ms computation
     start_time: Instant,
     last_frame_time: Instant,
     frame_index: u64,
-    /// RFC-HAL-043: Pending reason for the next frame
+    /// SPEC-HAL-043: Pending reason for the next frame
     pending_reason: FrameReason,
-    /// RFC-HAL-043 Phase 2: Previous frame's reason (for Forced→Forced detection)
+    /// SPEC-HAL-043 Phase 2: Previous frame's reason (for Forced→Forced detection)
     last_frame_reason: FrameReason,
-    /// RFC-HAL-043 Phase 2: Current engine activity state
+    /// SPEC-HAL-043 Phase 2: Current engine activity state
     activity: EngineActivity,
-    /// RFC-HAL-043 Phase 3: Last time we actually rendered (for throttling)
+    /// SPEC-HAL-043 Phase 3: Last time we actually rendered (for throttling)
     last_render_time: Instant,
 }
 
@@ -706,16 +706,16 @@ impl EngineTicker {
         }
     }
 
-    /// RFC-HAL-101 Stage-4: Get frame time in milliseconds since engine start.
+    /// SPEC-HAL-101 Stage-4: Get frame time in milliseconds since engine start.
     /// Used for caret blinking and other time-based widget state.
     pub fn frame_time_ms(&self, now: Instant) -> u64 {
         now.duration_since(self.start_time).as_millis() as u64
     }
 
-    /// RFC-HAL-043: Notify the ticker of why the next frame should run.
+    /// SPEC-HAL-043: Notify the ticker of why the next frame should run.
     /// Sets the reason that will be attached to the next FrameTime.
     /// Multiple calls before begin_frame() will overwrite; last reason wins.
-    /// RFC-HAL-043 Phase 2: Non-Tick reasons immediately mark engine as Active.
+    /// SPEC-HAL-043 Phase 2: Non-Tick reasons immediately mark engine as Active.
     pub fn notify_reason(&mut self, reason: FrameReason) {
         self.pending_reason = reason;
         // Any explicit reason (Input/Animation/Timer/Forced) marks us active
@@ -725,18 +725,18 @@ impl EngineTicker {
         }
     }
 
-    /// RFC-HAL-043 Phase 2: Returns true if the engine is currently idle.
+    /// SPEC-HAL-043 Phase 2: Returns true if the engine is currently idle.
     /// Idle means consecutive Tick frames with no input/animation/timer/forced activity.
     pub fn is_idle(&self) -> bool {
         self.activity == EngineActivity::Idle
     }
 
-    /// RFC-HAL-043 Phase 2: Returns the current engine activity state.
+    /// SPEC-HAL-043 Phase 2: Returns the current engine activity state.
     pub fn activity(&self) -> EngineActivity {
         self.activity
     }
 
-    /// RFC-HAL-043 Phase 3: Check if rendering should be throttled this frame.
+    /// SPEC-HAL-043 Phase 3: Check if rendering should be throttled this frame.
     /// Returns true if we should skip rendering (idle + interval not met).
     /// Returns false if we should render (active, or enough time passed).
     pub fn should_throttle(&self, now: Instant) -> bool {
@@ -751,11 +751,11 @@ impl EngineTicker {
     /// Begin a new frame. Returns timing info for all subsystems.
     /// Call this once at the start of each frame.
     ///
-    /// RFC-HAL-041: This is the ONLY place that calls Instant::now() for frame timing.
+    /// SPEC-HAL-041: This is the ONLY place that calls Instant::now() for frame timing.
     /// All subsystems must use the returned FrameTime, never call Instant::now() directly.
     ///
-    /// RFC-HAL-043: Includes the pending reason and resets it to Tick.
-    /// RFC-HAL-043 Phase 2: Updates activity state based on Tick→Tick detection.
+    /// SPEC-HAL-043: Includes the pending reason and resets it to Tick.
+    /// SPEC-HAL-043 Phase 2: Updates activity state based on Tick→Tick detection.
     /// NOTE: Does NOT update last_render_time; caller must call mark_rendered().
     pub fn begin_frame(&mut self) -> FrameTime {
         let now = Instant::now();
@@ -773,7 +773,7 @@ impl EngineTicker {
         self.frame_index = prev_index + 1;
         let reason = self.pending_reason;
 
-        // RFC-HAL-043 Phase 2: Update activity state
+        // SPEC-HAL-043 Phase 2: Update activity state
         // Idle ONLY after two consecutive Tick frames (no input/animation/timer/forced)
         // Forced (resize/startup) ALWAYS keeps engine Active
         if reason == FrameReason::Tick && self.last_frame_reason == FrameReason::Tick {
@@ -795,7 +795,7 @@ impl EngineTicker {
         }
     }
 
-    /// RFC-HAL-043 Phase 3: Must be called after a successful render.
+    /// SPEC-HAL-043 Phase 3: Must be called after a successful render.
     /// Updates last_render_time for throttling decisions.
     pub fn mark_rendered(&mut self, now: Instant) {
         self.last_render_time = now;
@@ -803,26 +803,26 @@ impl EngineTicker {
 }
 
 // ============================================================================
-// RFC-HAL-042 Phase-2: Engine Frame Context
+// SPEC-HAL-042 Phase-2: Engine Frame Context
 // ============================================================================
 
-/// RFC-HAL-042 Phase-2: Per-frame context for timing coordination.
+/// SPEC-HAL-042 Phase-2: Per-frame context for timing coordination.
 /// Kept minimal to avoid borrow conflicts with renderer-owned text_engine.
-/// Future RFCs (043-046) will extend with timers, throttling, etc.
+/// Future SPECs (043-046) will extend with timers, throttling, etc.
 #[derive(Debug, Clone, Copy)]
 pub struct EngineFrameContext {
     pub time: FrameTime,
 }
 
 // ============================================================================
-// RFC-HAL-044: Build Scene (CPU-only, no GPU)
+// SPEC-HAL-044: Build Scene (CPU-only, no GPU)
 // ============================================================================
 
 // ============================================================================
-// RFC-HAL-133: Pre-Layout Linked Scroll Processing
+// SPEC-HAL-133: Pre-Layout Linked Scroll Processing
 // ============================================================================
 
-/// RFC-HAL-133: Process linked scroll intents before layout.
+/// SPEC-HAL-133: Process linked scroll intents before layout.
 ///
 /// Called between input handling and layout_tree().
 /// Drains pending intents from the coordinator and propagates anchors
@@ -859,7 +859,7 @@ pub(crate) fn process_linked_scroll_intents(
             continue;
         };
 
-        // RFC-HAL-133 Phase 2: Capture axis for filtering
+        // SPEC-HAL-133 Phase 2: Capture axis for filtering
         let intent_axis = intent.axis;
 
         // Find all ScrollAreas in this group and set their anchor
@@ -871,11 +871,11 @@ pub(crate) fn process_linked_scroll_intents(
                         // Set the anchor on this ScrollArea
                         // INV-LINK-ANCHOR-2: If anchor target doesn't exist in this
                         // ScrollArea's content, resolution will no-op (handled by resolver)
-                        // RFC-HAL-133 Phase 2: Pass axis for filtering and validation
+                        // SPEC-HAL-133 Phase 2: Pass axis for filtering and validation
                         scroll_area.set_linked_anchor(anchor, intent_axis);
                     }
                 }
-                // RFC-HAL-141: Use replace_widget_only since rect is unchanged.
+                // SPEC-HAL-141: Use replace_widget_only since rect is unchanged.
                 // restore_widget requires LayoutAuthority, but this is scroll state mutation.
                 tree.replace_widget_only(node_id, widget);
             }
@@ -884,15 +884,15 @@ pub(crate) fn process_linked_scroll_intents(
 }
 
 // ============================================================================
-// RFC-HAL-131A Stage 14: Post-Layout Anchor Resolution
+// SPEC-HAL-131A Stage 14: Post-Layout Anchor Resolution
 // ============================================================================
 
-/// RFC-HAL-131A Stage 14: Resolve scroll anchors after layout, before paint.
+/// SPEC-HAL-131A Stage 14: Resolve scroll anchors after layout, before paint.
 ///
 /// This is the post-layout phase that resolves scroll anchors for all
 /// ScrollArea widgets in the tree. Called between layout_tree and paint_tree.
 ///
-/// RFC-HAL-131A Stage 14: Engine-owned post-layout anchor resolution.
+/// SPEC-HAL-131A Stage 14: Engine-owned post-layout anchor resolution.
 ///
 /// Frame ordering: layout_tree() → post_layout_resolve_scroll_anchors() → paint_tree()
 ///
@@ -903,7 +903,7 @@ pub(crate) fn process_linked_scroll_intents(
 pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
     use crate::widgets::list::List;
 
-    // RFC-HAL-131A Stage 16: Set anchor resolution phase flag
+    // SPEC-HAL-131A Stage 16: Set anchor resolution phase flag
     // INV-SCROLL-DIRTY-3: Realization code checks this flag and panics if true
     ANCHOR_RESOLUTION_ACTIVE.with(|f| f.set(true));
 
@@ -954,12 +954,12 @@ pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
     // Phase 2: Execute resolutions using split-borrow helper
     // node_and_node_mut guarantees disjoint borrows via split_at_mut
     for (scroll_id, content_id) in work {
-        // RFC-HAL-131A Stage 15: INV-REALIZE-ORDER-1
+        // SPEC-HAL-131A Stage 15: INV-REALIZE-ORDER-1
         // Content node with anchor resolver must be realized (laid out) before resolution.
         // Realization occurs during layout_tree(), so content should have valid geometry.
         // Note: Uses rect (set by layout traversal or restore_widget) rather than cached_size
         // to support test harnesses that call layout() directly without layout_tree().
-        // RFC-HAL-141: Get content_rect before split borrow to avoid borrow conflict.
+        // SPEC-HAL-141: Get content_rect before split borrow to avoid borrow conflict.
         #[cfg(debug_assertions)]
         {
             let content_rect = tree.get_rect(content_id).unwrap_or(RectF::zero());
@@ -986,11 +986,11 @@ pub fn post_layout_resolve_scroll_anchors(tree: &mut WidgetTree) {
         scroll.post_layout_resolve_anchors(resolver);
     }
 
-    // RFC-HAL-131A Stage 16: Clear anchor resolution phase flag
+    // SPEC-HAL-131A Stage 16: Clear anchor resolution phase flag
     ANCHOR_RESOLUTION_ACTIVE.with(|f| f.set(false));
 }
 
-/// RFC-HAL-134: Synchronize ScrollArea scroll offsets to descendant List widgets.
+/// SPEC-HAL-134: Synchronize ScrollArea scroll offsets to descendant List widgets.
 ///
 /// This is the engine-owned pass that propagates resolved scroll offsets from
 /// ScrollArea widgets to any List widgets in their subtrees. Lists use this
@@ -1162,10 +1162,10 @@ fn update_widget_recursive(
 }
 
 // ============================================================================
-// RFC-HAL-190: Deferred Mutation Phase
+// SPEC-HAL-190: Deferred Mutation Phase
 // ============================================================================
 
-/// RFC-HAL-190 Section 15.1: Deferred Mutation Phase.
+/// SPEC-HAL-190 Section 15.1: Deferred Mutation Phase.
 ///
 /// This phase runs after event routing and before layout. It processes
 /// all pending intents that were emitted during event handling.
@@ -1211,7 +1211,7 @@ fn run_deferred_mutation_phase(tree: &mut WidgetTree) {
     }
 }
 
-/// RFC-HAL-131C: Populates input projection snapshots for virtualizing containers.
+/// SPEC-HAL-131C: Populates input projection snapshots for virtualizing containers.
 ///
 /// INV-PROJECTION-SNAPSHOT-1: Called after layout_tree(), projections are read-only after.
 /// INV-INPUT-PROJECTION-1: Input queries projection snapshot, never realized tree.
@@ -1248,7 +1248,7 @@ pub fn post_layout_populate_input_projections(tree: &mut WidgetTree) {
         }
 
         let mut projection = InputProjection::new();
-        // RFC-HAL-141: Access geometry through WidgetTree getter (private field).
+        // SPEC-HAL-141: Access geometry through WidgetTree getter (private field).
         let abs_rect = tree
             .get_absolute_paint_rect(node_id)
             .unwrap_or(RectF::zero());
@@ -1275,17 +1275,17 @@ pub fn post_layout_populate_input_projections(tree: &mut WidgetTree) {
         // Add entries for all logical items
         let realized_range = provider.realized_range();
 
-        // RFC-HAL-134 Phase 3: Downstream consumers MUST treat realized_range as authoritative.
+        // SPEC-HAL-134 Phase 3: Downstream consumers MUST treat realized_range as authoritative.
         // INV-VIRT-DECOUPLE-1: realized_range is derived ONLY from visible_range + prefetch.
         // This function MUST NOT recompute, clamp, supplement, or reinterpret the range.
         debug_assert!(
             realized_range.start <= realized_range.end,
-            "RFC-HAL-134/131B: realized_range must be well-formed (start <= end). \
+            "SPEC-HAL-134/131B: realized_range must be well-formed (start <= end). \
              Callers must not modify or reinterpret visible_range."
         );
         debug_assert!(
             realized_range.end <= item_count,
-            "RFC-HAL-134/131B: realized_range.end ({}) must not exceed item_count ({}). \
+            "SPEC-HAL-134/131B: realized_range.end ({}) must not exceed item_count ({}). \
              Callers must not extend beyond authoritative range.",
             realized_range.end,
             item_count
@@ -1339,7 +1339,7 @@ pub fn post_layout_reveal_focused_widget(tree: &mut WidgetTree, focus_widget_id:
     };
 
     // Get the focused widget's absolute rect (computed during layout)
-    // RFC-HAL-141: Access geometry through WidgetTree getter (private field).
+    // SPEC-HAL-141: Access geometry through WidgetTree getter (private field).
     let Some(focus_rect) = tree.get_absolute_paint_rect(focus_node_id) else {
         return;
     };
@@ -1366,7 +1366,7 @@ pub fn post_layout_reveal_focused_widget(tree: &mut WidgetTree, focus_widget_id:
     };
 
     // Get ScrollArea info: absolute rect, whether it's in drag mode, has pending anchor
-    // RFC-HAL-141: Access geometry through WidgetTree getter (private field).
+    // SPEC-HAL-141: Access geometry through WidgetTree getter (private field).
     let Some(scroll_abs_rect) = tree.get_absolute_paint_rect(scroll_node_id) else {
         return;
     };
@@ -1421,12 +1421,12 @@ pub fn post_layout_reveal_focused_widget(tree: &mut WidgetTree, focus_widget_id:
     }
 }
 
-/// RFC-HAL-044: Builds a scene graph without rendering.
+/// SPEC-HAL-044: Builds a scene graph without rendering.
 ///
 /// This is a pure CPU operation that:
 /// 1. Performs layout pass (computes widget sizes and positions)
-/// 2. Post-layout input projection population (RFC-HAL-131C)
-/// 3. Post-layout anchor resolution (RFC-HAL-131A Stage 14)
+/// 2. Post-layout input projection population (SPEC-HAL-131C)
+/// 3. Post-layout anchor resolution (SPEC-HAL-131A Stage 14)
 /// 4. Post-layout focus reveal (scrolls focused widget into view)
 /// 5. Performs paint pass (builds scene graph from widget tree)
 ///
@@ -1434,12 +1434,12 @@ pub fn post_layout_reveal_focused_widget(tree: &mut WidgetTree, focus_widget_id:
 ///
 /// Note: Input processing must be done BEFORE calling this function.
 ///
-/// RFC-HAL-101 Stage-4C: Added frame_time_ms for caret blinking.
-/// RFC-HAL-021: Added timeline for animation value consumption during paint.
-/// RFC-HAL-078 Stage 3: Added active_layout_transitions for paint-time interpolation.
-/// RFC-HAL-145: Pre-computes interpolated rects under TransitionAuthority before paint.
-/// RFC-HAL-078 FIX: Candidate collection/binding now happens AFTER layout (inside this function).
-/// RFC-HAL-226A: Tooltip render state passed from the frame loop into paint_tree.
+/// SPEC-HAL-101 Stage-4C: Added frame_time_ms for caret blinking.
+/// SPEC-HAL-021: Added timeline for animation value consumption during paint.
+/// SPEC-HAL-078 Stage 3: Added active_layout_transitions for paint-time interpolation.
+/// SPEC-HAL-145: Pre-computes interpolated rects under TransitionAuthority before paint.
+/// SPEC-HAL-078 FIX: Candidate collection/binding now happens AFTER layout (inside this function).
+/// SPEC-HAL-226A: Tooltip render state passed from the frame loop into paint_tree.
 pub(crate) struct TooltipRenderState {
     pub anchor: crate::core::math::Point,
     pub content: crate::model::tooltip::TooltipPayload,
@@ -1464,7 +1464,7 @@ pub fn build_scene(
     tooltip_render: Option<&TooltipRenderState>,
 ) -> SceneGraph {
     // =========================================================================
-    // RFC-HAL-131A/C ENGINE LAW: Frame Pipeline Ordering
+    // SPEC-HAL-131A/C ENGINE LAW: Frame Pipeline Ordering
     // =========================================================================
     // The following sequence is a STABLE INVARIANT. Reordering is forbidden
     // (except for pre-layout sync which is a targeted fix for virtualization).
@@ -1504,18 +1504,18 @@ pub fn build_scene(
     pre_layout_sync_scroll_to_lists(widget_tree);
 
     // 0c. Per-frame widget update (time-based state changes like auto-scroll)
-    // RFC-HAL-146: Update phase is the only legal time for visual state mutations.
+    // SPEC-HAL-146: Update phase is the only legal time for visual state mutations.
     {
         let _update_authority = UpdateAuthorityGuard::enter();
         pre_layout_update_widgets(widget_tree, root, frame_dt, transition_layer);
     }
 
-    // RFC-HAL-021: Mark layout phase started (debug invariant ANIM-INV-4).
+    // SPEC-HAL-021: Mark layout phase started (debug invariant ANIM-INV-4).
     // After this point, Timeline must not be mutated until paint completes.
     #[cfg(debug_assertions)]
     crate::core::animation::debug_mark_layout_started();
 
-    // RFC-HAL-141: Enter layout authority scope.
+    // SPEC-HAL-141: Enter layout authority scope.
     // All rect mutations must happen within this scope.
     let _layout_authority = LayoutAuthorityGuard::enter();
 
@@ -1528,10 +1528,10 @@ pub fn build_scene(
     dump_layout_snapshot(widget_tree, root);
     assert_containment(widget_tree, root);
 
-    // 2. Post-layout input projection population (RFC-HAL-131C)
+    // 2. Post-layout input projection population (SPEC-HAL-131C)
     post_layout_populate_input_projections(widget_tree);
 
-    // 3. Post-layout anchor resolution (RFC-HAL-131A Stage 14)
+    // 3. Post-layout anchor resolution (SPEC-HAL-131A Stage 14)
     post_layout_resolve_scroll_anchors(widget_tree);
 
     // 4. Post-layout focus reveal (scroll focused widget into view)
@@ -1539,14 +1539,14 @@ pub fn build_scene(
         post_layout_reveal_focused_widget(widget_tree, focus_id);
     }
 
-    // 5. Post-layout scroll→List sync (RFC-HAL-134)
+    // 5. Post-layout scroll→List sync (SPEC-HAL-134)
     post_layout_sync_scroll_to_lists(widget_tree);
 
-    // RFC-HAL-141: Exit layout authority scope before transition/paint.
+    // SPEC-HAL-141: Exit layout authority scope before transition/paint.
     // Only layout phase may mutate rects via set_rect.
     drop(_layout_authority);
 
-    // RFC-HAL-021: Mark layout phase ended (debug invariant ANIM-INV-4).
+    // SPEC-HAL-021: Mark layout phase ended (debug invariant ANIM-INV-4).
     // Timeline can now be mutated again — transition binding may start animations.
     // Moved here from after paint: layout is done when LayoutAuthority drops.
     // Transition binding (below) legally starts animations post-layout.
@@ -1554,7 +1554,7 @@ pub fn build_scene(
     crate::core::animation::debug_mark_layout_ended();
 
     // =========================================================================
-    // RFC-HAL-078 FIX: Candidate Collection/Binding (AFTER layout)
+    // SPEC-HAL-078 FIX: Candidate Collection/Binding (AFTER layout)
     // =========================================================================
     // Candidates are now collected AFTER layout so `to_rect` equals authoritative
     // post-layout geometry. This fixes the stale `to_rect` bug.
@@ -1592,7 +1592,7 @@ pub fn build_scene(
         );
 
         // FIX 3: Reflow safety gate - filter out candidates whose widgets have dirty_layout
-        // RFC-HAL-145/146: If a widget participated in reflow, don't bind transition.
+        // SPEC-HAL-145/146: If a widget participated in reflow, don't bind transition.
         // dirty_layout == true after layout means widget was skipped or has stale geometry.
         let safe_candidates: Vec<_> = resolved_candidates
             .candidates()
@@ -1614,7 +1614,7 @@ pub fn build_scene(
     }
 
     // =========================================================================
-    // RFC-HAL-145: Transition Interpolation Phase
+    // SPEC-HAL-145: Transition Interpolation Phase
     // =========================================================================
     // Pre-compute interpolated visual rects for all active layout transitions.
     // This phase runs AFTER layout and BEFORE paint, under TransitionAuthority.
@@ -1635,8 +1635,8 @@ pub fn build_scene(
     };
 
     // 6. Build scene
-    // RFC-HAL-145: Paint uses pre-computed interpolated rects, no rect authority active.
-    // RFC-HAL-146: Paint phase authority permits visual state mutations (animation reads, caret blink).
+    // SPEC-HAL-145: Paint uses pre-computed interpolated rects, no rect authority active.
+    // SPEC-HAL-146: Paint phase authority permits visual state mutations (animation reads, caret blink).
     // INV-PAINT-NO-RECT-MUTATE: Paint phase may not mutate rects under any authority.
     let (scene, overlay_hit_regions) = {
         let _paint_authority = PaintAuthorityGuard::enter();
@@ -1656,17 +1656,17 @@ pub fn build_scene(
         )
     };
 
-    // RFC-HAL-086 Stage 8: Set overlay hit regions from paint-collected data
+    // SPEC-HAL-086 Stage 8: Set overlay hit regions from paint-collected data
     widget_tree.set_overlay_hit_regions(overlay_hit_regions);
 
-    // RFC-HAL-087 Stage 2: Verify tree consistency after scene build
+    // SPEC-HAL-087 Stage 2: Verify tree consistency after scene build
     #[cfg(debug_assertions)]
     widget_tree.verify_all_nodes_consistent();
 
     scene
 }
 
-/// RFC-HAL-042 Phase-2: Executes a full engine frame.
+/// SPEC-HAL-042 Phase-2: Executes a full engine frame.
 ///
 /// Canonical frame order:
 /// 1. Layout (computes widget sizes and positions)
@@ -1676,8 +1676,8 @@ pub fn build_scene(
 /// Note: Input processing (InputFusion::process_frame + event routing) must be
 /// called BEFORE this function. This function handles layout → paint → render only.
 ///
-/// RFC-HAL-044: Now delegates to build_scene for layout/paint, then renders.
-/// RFC-HAL-084: DrawPlanBuilder now owns Build phase (SceneGraph consumption).
+/// SPEC-HAL-044: Now delegates to build_scene for layout/paint, then renders.
+/// SPEC-HAL-084: DrawPlanBuilder now owns Build phase (SceneGraph consumption).
 ///
 /// # Arguments
 ///
@@ -1693,13 +1693,13 @@ pub fn run_single_frame(
     draw_plan_builder: &mut crate::renderer::DrawPlanBuilder,
     compositor: &crate::compositor::Compositor,
 ) {
-    // RFC-HAL-161: Enter frame critical section (signal delivery forbidden)
+    // SPEC-HAL-161: Enter frame critical section (signal delivery forbidden)
     frame_critical_section_enter();
 
     // Build scene (layout + paint)
     // Note: frame_time_ms = 0 since this is a single-frame render without ticker
-    // RFC-HAL-021 Stage 3: Empty TransitionLayer for single-frame render (no animations)
-    // RFC-HAL-078 Stage 3: Empty ActiveLayoutTransitions for single-frame render
+    // SPEC-HAL-021 Stage 3: Empty TransitionLayer for single-frame render (no animations)
+    // SPEC-HAL-078 Stage 3: Empty ActiveLayoutTransitions for single-frame render
     let mut transition_layer = crate::core::transition::TransitionLayer::new();
     let mut active_layout_transitions = ActiveLayoutTransitions::new();
     let scene = {
@@ -1725,12 +1725,12 @@ pub fn run_single_frame(
         )
     };
 
-    // RFC-HAL-081B: Use caller's compositor for multi-surface rendering
+    // SPEC-HAL-081B: Use caller's compositor for multi-surface rendering
     // The compositor must have a surface whose ID matches a registered render target.
     let surface_stack = compositor.snapshot_multi();
 
     // ========================================================================
-    // RFC-HAL-163: Per-surface scene ownership (INV-SCENE-001)
+    // SPEC-HAL-163: Per-surface scene ownership (INV-SCENE-001)
     // ========================================================================
     // INVARIANT: SceneGraphs must NEVER be cloned across surfaces.
     // Any reintroduction of `scene.clone()` here is an invariant violation.
@@ -1747,7 +1747,7 @@ pub fn run_single_frame(
         surface_scenes.insert(surface_desc.id, surface_scene);
     }
 
-    // RFC-HAL-081B + RFC-HAL-163: Build phase — consume scenes to produce DrawPlan
+    // SPEC-HAL-081B + SPEC-HAL-163: Build phase — consume scenes to produce DrawPlan
     let frame_counter = renderer.frame_counter();
     let sf = surface_stack
         .iter()
@@ -1761,10 +1761,10 @@ pub fn run_single_frame(
         sf,
         frame_counter,
     );
-    // RFC-HAL-081B: Compile phase — GPU buffer uploads (multi-target)
+    // SPEC-HAL-081B: Compile phase — GPU buffer uploads (multi-target)
     match renderer.compile_multi(&draw_plan) {
         Ok(Some(compiled)) => {
-            // RFC-HAL-081B: Execute phase — command encoding per target
+            // SPEC-HAL-081B: Execute phase — command encoding per target
             let outputs = renderer.render_multi(compiled);
             // Platform-layer submission (INV-RG-013) for each target
             for output in outputs {
@@ -1790,22 +1790,22 @@ pub fn run_single_frame(
         }
     }
 
-    // RFC-HAL-161: Exit frame critical section
+    // SPEC-HAL-161: Exit frame critical section
     frame_critical_section_exit();
 }
 
 // ============================================================================
-// RFC-HAL-161: Signal Delivery Phase
+// SPEC-HAL-161: Signal Delivery Phase
 // ============================================================================
 
-/// RFC-HAL-161: Deliver pending cross-window signals.
-/// RFC-HAL-162: Validates target lifecycle before delivery.
+/// SPEC-HAL-161: Deliver pending cross-window signals.
+/// SPEC-HAL-162: Validates target lifecycle before delivery.
 ///
 /// # Phase Placement (BINDING)
 ///
 /// This function MUST be called in the **Signal Delivery Phase**:
 /// - AFTER: `input_fusion.process_frame()` + `event_router.route_input_event()` loop
-/// - AFTER: teardown phase (RFC-HAL-162)
+/// - AFTER: teardown phase (SPEC-HAL-162)
 /// - BEFORE: `run_single_frame()` (layout + scene + paint)
 ///
 /// # Invariants Enforced
@@ -1829,10 +1829,10 @@ pub fn run_single_frame(
 ///     event_router.route_input_event(...);
 /// }
 ///
-/// // 3. Teardown phase (RFC-HAL-162)
+/// // 3. Teardown phase (SPEC-HAL-162)
 /// // lifecycle.process_pending_teardowns();
 ///
-/// // 4. Signal Delivery Phase (RFC-HAL-161 + RFC-HAL-162)
+/// // 4. Signal Delivery Phase (SPEC-HAL-161 + SPEC-HAL-162)
 /// deliver_signals(&mut signal_bus, &lifecycle, |envelope| {
 ///     // Handle signal - may enqueue deferred mutations
 ///     // MUST NOT call routing/layout/scene/paint
@@ -1880,7 +1880,7 @@ pub fn deliver_signals<F>(
             // INV-LIFE-004: Silent drop in release, log in debug.
             #[cfg(debug_assertions)]
             tracing::debug!(
-                "RFC-HAL-162: Signal dropped — target {:?} not alive (source: {:?})",
+                "SPEC-HAL-162: Signal dropped — target {:?} not alive (source: {:?})",
                 envelope.target,
                 envelope.source
             );
@@ -1891,11 +1891,11 @@ pub fn deliver_signals<F>(
 }
 
 /// Perform layout on the entire widget tree
-/// RFC-HAL-024: Layout computes ONLY relative coordinates
-/// RFC-HAL-024 Stage 2: Also computes absolute_xy for each node after layout
-/// RFC-HAL-024 Stage 3: Also computes absolute_paint_rect for each node after layout
-/// RFC-HAL-026: Honors dirty flags for incremental layout
-/// RFC-HAL-088 Stage 2: Also computes viewport for each node after absolute rects
+/// SPEC-HAL-024: Layout computes ONLY relative coordinates
+/// SPEC-HAL-024 Stage 2: Also computes absolute_xy for each node after layout
+/// SPEC-HAL-024 Stage 3: Also computes absolute_paint_rect for each node after layout
+/// SPEC-HAL-026: Honors dirty flags for incremental layout
+/// SPEC-HAL-088 Stage 2: Also computes viewport for each node after absolute rects
 pub fn layout_tree(
     tree: &mut WidgetTree,
     root: NodeId,
@@ -1929,20 +1929,20 @@ pub fn layout_tree(
 
     let size = layout_node(tree, root, constraints, theme, text_engine, signals);
 
-    // RFC-HAL-024 Stage 2: absolute_xy (layout-only, no scroll)
+    // SPEC-HAL-024 Stage 2: absolute_xy (layout-only, no scroll)
     compute_absolute_positions(tree, root, Point::zero());
 
-    // RFC-HAL-024 Stage 3B: absolute_paint_rect (visual position + scroll)
+    // SPEC-HAL-024 Stage 3B: absolute_paint_rect (visual position + scroll)
     compute_absolute_paint_rects(tree, root, Point::zero());
 
-    // RFC-HAL-088 Stage 2: viewport propagation (ancestor clipping)
+    // SPEC-HAL-088 Stage 2: viewport propagation (ancestor clipping)
     tree.compute_viewports(root);
 
     size
 }
 
-/// RFC-HAL-024: Layout computes ONLY relative coordinates, no absolutes
-/// RFC-HAL-026: Skips layout for clean widgets with unchanged constraints
+/// SPEC-HAL-024: Layout computes ONLY relative coordinates, no absolutes
+/// SPEC-HAL-026: Skips layout for clean widgets with unchanged constraints
 fn layout_node(
     tree: &mut WidgetTree,
     node_id: NodeId,
@@ -1951,8 +1951,8 @@ fn layout_node(
     text_engine: &mut dyn TextEngine,
     signals: Option<&mut SignalStore>,
 ) -> Size {
-    // RFC-HAL-026: Check if we can skip layout (clean widget with same constraints)
-    // RFC-HAL-141: Access geometry through WidgetTree getter (private field).
+    // SPEC-HAL-026: Check if we can skip layout (clean widget with same constraints)
+    // SPEC-HAL-141: Access geometry through WidgetTree getter (private field).
     {
         let skip_result = tree.node(node_id).and_then(|node| {
             if !node.dirty_layout {
@@ -1975,8 +1975,8 @@ fn layout_node(
     // HAL_DEBUG_RESIZE_LAYOUT: Count layout passes
     debug_increment_layout_pass();
 
-    // RFC-HAL-026: Remember size before layout for change detection
-    // RFC-HAL-141: Use getter for private geometry field
+    // SPEC-HAL-026: Remember size before layout for change detection
+    // SPEC-HAL-141: Use getter for private geometry field
     let size_before = tree.get_cached_size(node_id).unwrap_or(Size::zero());
     let parent_id = tree.node(node_id).and_then(|n| n.parent);
 
@@ -1984,7 +1984,7 @@ fn layout_node(
     let (mut widget, children, rect) = match tree.take_widget(node_id) {
         Some(data) => data,
         None => {
-            // RFC-HAL-158 INV-ZERO-2: Illegal zero-size return (ERROR classification)
+            // SPEC-HAL-158 INV-ZERO-2: Illegal zero-size return (ERROR classification)
             // Missing node in layout_node is a layout error, not an intentional zero.
             debug_assert!(
                 false,
@@ -2005,16 +2005,16 @@ fn layout_node(
         None => LayoutContext::new(tree, text_engine, theme),
     };
 
-    // RFC-HAL-134: Engine-controlled pre-layout hook.
+    // SPEC-HAL-134: Engine-controlled pre-layout hook.
     // INV-PHASE-TRANSITION-1: Phase transitions happen in pre_layout(), not in layout().
     widget.pre_layout();
 
-    // RFC-HAL-154: Sealing enforcement is handled by LayoutContext dispatchers
+    // SPEC-HAL-154: Sealing enforcement is handled by LayoutContext dispatchers
     // (layout_child, layout_child_full, relayout_child_with_size, relayout_child_with_constraints)
     // which are the actual paths through which widgets get laid out.
     // Root widget sealing happens when it's laid out as a child of the window.
 
-    // RFC-HAL-086 Stage 2: Call layout with children slice, extract size from LayoutResult
+    // SPEC-HAL-086 Stage 2: Call layout with children slice, extract size from LayoutResult
     let result = widget.layout(&mut cx, constraints, &children);
     let size = result.size;
 
@@ -2024,12 +2024,12 @@ fn layout_node(
     // Restore widget back into tree
     tree.restore_widget(node_id, widget, new_rect);
 
-    // RFC-HAL-026: Update cached values and clear dirty flag
-    // RFC-HAL-141: Use guarded setter for geometry field
+    // SPEC-HAL-026: Update cached values and clear dirty flag
+    // SPEC-HAL-141: Use guarded setter for geometry field
     tree.set_cached_size(node_id, size);
     // Store content_size for scroll extent aggregation by parent widgets
     tree.set_content_size(node_id, result.content_size);
-    // RFC-HAL-086 Stage 5: Store scroll_offset from layout result for position computation
+    // SPEC-HAL-086 Stage 5: Store scroll_offset from layout result for position computation
     if let Some(node) = tree.node_mut(node_id) {
         node.last_constraints = Some(constraints);
         node.dirty_layout = false;
@@ -2041,7 +2041,7 @@ fn layout_node(
         }
     }
 
-    // RFC-HAL-026: Size change propagation - mark parent dirty if size changed
+    // SPEC-HAL-026: Size change propagation - mark parent dirty if size changed
     if size != size_before {
         if let Some(pid) = parent_id {
             tree.mark_layout_dirty(pid);
@@ -2051,12 +2051,12 @@ fn layout_node(
     size
 }
 
-/// RFC-HAL-024 Stage 2: Compute absolute_xy for all nodes in the tree.
+/// SPEC-HAL-024 Stage 2: Compute absolute_xy for all nodes in the tree.
 ///
 /// This is called after layout completes, traversing the tree to compute
 /// each node's absolute position from parent.absolute_xy + node.rect.(x, y).
 ///
-/// RFC-HAL-086 Stage 7: Scroll offset is NO LONGER applied here.
+/// SPEC-HAL-086 Stage 7: Scroll offset is NO LONGER applied here.
 /// Scroll transforms are now part of the scene graph via ScrollNode.
 /// This function computes canonical absolute positions (unscrolled).
 ///
@@ -2073,10 +2073,10 @@ pub fn compute_absolute_positions(tree: &mut WidgetTree, node_id: NodeId, parent
         (abs_xy, tree.children(node_id))
     };
 
-    // Store the absolute position (RFC-HAL-141: uses guarded setter)
+    // Store the absolute position (SPEC-HAL-141: uses guarded setter)
     tree.set_absolute_xy(node_id, abs_xy);
 
-    // RFC-HAL-086 Stage 7: Children use parent's absolute position directly.
+    // SPEC-HAL-086 Stage 7: Children use parent's absolute position directly.
     // Scroll offset is NOT applied here - it's in the scene graph.
 
     // Recurse into children with the computed parent_abs
@@ -2085,13 +2085,13 @@ pub fn compute_absolute_positions(tree: &mut WidgetTree, node_id: NodeId, parent
     }
 }
 
-/// RFC-HAL-024 Stage 3B: Compute `absolute_paint_rect` for all nodes.
+/// SPEC-HAL-024 Stage 3B: Compute `absolute_paint_rect` for all nodes.
 ///
 /// This function mirrors paint traversal semantics:
 /// - Uses layout-relative `rect` plus a propagated `parent_abs` position.
 /// - `absolute_paint_rect` is the **logical** rect used by paint.
 ///
-/// RFC-HAL-086 Stage 7: Scroll offsets are NO LONGER applied here.
+/// SPEC-HAL-086 Stage 7: Scroll offsets are NO LONGER applied here.
 /// Scroll transforms are now part of the scene graph via ScrollNode.
 /// The batcher applies scroll offsets during primitive insertion.
 ///
@@ -2103,7 +2103,7 @@ pub fn compute_absolute_paint_rects(tree: &mut WidgetTree, node_id: NodeId, pare
             Some(n) => n,
             None => return,
         };
-        // RFC-HAL-141: Use getter for private geometry field
+        // SPEC-HAL-141: Use getter for private geometry field
         let rect = tree.get_rect(node_id).unwrap_or(RectF::zero());
         let widget_id = node.id;
         let children = tree.children(node_id);
@@ -2119,15 +2119,15 @@ pub fn compute_absolute_paint_rects(tree: &mut WidgetTree, node_id: NodeId, pare
         rect.height,
     );
 
-    // Write absolute_paint_rect (RFC-HAL-141: uses guarded setter).
-    // RFC-HAL-088 Stage 2: viewport is computed separately by compute_viewports().
+    // Write absolute_paint_rect (SPEC-HAL-141: uses guarded setter).
+    // SPEC-HAL-088 Stage 2: viewport is computed separately by compute_viewports().
     tree.set_absolute_paint_rect(node_id, abs_rect);
 
-    // RFC-HAL-078 Stage 0: Record authoritative geometry for transition tracking.
+    // SPEC-HAL-078 Stage 0: Record authoritative geometry for transition tracking.
     // LT-INV-5: Keyed strictly by TreeWidgetId.
     tree.record_layout_transition(widget_id, abs_rect);
 
-    // RFC-HAL-086 Stage 7: Children use parent's absolute position directly.
+    // SPEC-HAL-086 Stage 7: Children use parent's absolute position directly.
     // Scroll offset is NOT applied here - it's applied during scene building/batching.
     let child_parent_abs = Point::new(abs_rect.x, abs_rect.y);
 
@@ -2139,16 +2139,16 @@ pub fn compute_absolute_paint_rects(tree: &mut WidgetTree, node_id: NodeId, pare
 
 /// Paint the entire widget tree into a scene graph
 ///
-/// RFC-HAL-035: Caller MUST invoke `tree.recompute_dirty_flags()` before calling
+/// SPEC-HAL-035: Caller MUST invoke `tree.recompute_dirty_flags()` before calling
 /// this function to enable the widget diff optimization. If not called, all nodes
 /// will be treated as dirty (safe but suboptimal).
 ///
-/// RFC-HAL-024 Stage 7: Uses `absolute_paint_rect` as canonical geometry.
+/// SPEC-HAL-024 Stage 7: Uses `absolute_paint_rect` as canonical geometry.
 /// Caller MUST have called `compute_absolute_paint_rects()` after layout.
 ///
-/// RFC-HAL-101 Stage-4C: Added frame_time_ms for caret blinking.
-/// RFC-HAL-078 Stage 3: Added active_layout_transitions for paint-time interpolation.
-/// RFC-HAL-145: Now receives pre-computed interpolated rects (transition phase already completed).
+/// SPEC-HAL-101 Stage-4C: Added frame_time_ms for caret blinking.
+/// SPEC-HAL-078 Stage 3: Added active_layout_transitions for paint-time interpolation.
+/// SPEC-HAL-145: Now receives pre-computed interpolated rects (transition phase already completed).
 pub fn paint_tree(
     tree: &WidgetTree,
     root: NodeId,
@@ -2185,11 +2185,11 @@ pub fn paint_tree(
             tooltip_triggers,
         );
 
-        // RFC-HAL-024 Stage 7: Paint uses pre-computed absolute_paint_rect
-        // RFC-HAL-035: Start with ancestor_dirty=false; root determines its own dirtiness
+        // SPEC-HAL-024 Stage 7: Paint uses pre-computed absolute_paint_rect
+        // SPEC-HAL-035: Start with ancestor_dirty=false; root determines its own dirtiness
         paint_node(root, &mut cx, tree.any_widget_needs_animation());
 
-        // RFC-HAL-241: Paint drag proxy ghost after all widgets
+        // SPEC-HAL-241: Paint drag proxy ghost after all widgets
         if let Some(drag) = active_drag {
             if drag.ghost_alpha > 0.001 {
                 if let Some(node_id) = cx.tree.find_node_by_widget_id(drag.source_widget) {
@@ -2207,7 +2207,7 @@ pub fn paint_tree(
             }
         }
 
-        // RFC-HAL-226A: Paint tooltip overlay from manager state.
+        // SPEC-HAL-226A: Paint tooltip overlay from manager state.
         if let Some(tooltip) = tooltip_render {
             crate::widgets::tooltip_surface::TooltipSurface::paint_standalone(
                 &mut cx,
@@ -2220,11 +2220,11 @@ pub fn paint_tree(
     (scene_builder.build(), overlay_hit_regions)
 }
 
-/// THE HALCYON COORDINATE MODEL - RFC-HAL-024 Stage 7
+/// THE HALCYON COORDINATE MODEL - SPEC-HAL-024 Stage 7
 /// Paint traversal uses `absolute_paint_rect` as the single source of truth.
 /// Scroll offset is already baked into `absolute_paint_rect` by `compute_absolute_paint_rects()`.
 ///
-/// RFC-HAL-035: ancestor_dirty indicates whether any ancestor is dirty.
+/// SPEC-HAL-035: ancestor_dirty indicates whether any ancestor is dirty.
 /// If this node AND all ancestors are Unchanged, we can skip painting entirely.
 fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
     // Get node
@@ -2248,7 +2248,7 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
         );
     }
 
-    // RFC-HAL-035: Check dirty flags for skip optimization
+    // SPEC-HAL-035: Check dirty flags for skip optimization
     let dirty_flags = node.dirty_flags;
     let this_dirty = dirty_flags != WidgetDirty::Unchanged;
     let mut subtree_dirty = ancestor_dirty || this_dirty;
@@ -2258,7 +2258,7 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
     // every frame (live data, ongoing animation).
     subtree_dirty = subtree_dirty || node.widget.needs_animation();
 
-    // RFC-HAL-035: If neither this node nor any ancestor is dirty, skip entirely
+    // SPEC-HAL-035: If neither this node nor any ancestor is dirty, skip entirely
     // This is a conservative check - we only skip when we're certain nothing changed
     if !subtree_dirty {
         // HAL_DEBUG_BG_PREPASS: Log paint skip
@@ -2271,23 +2271,23 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
         return;
     }
 
-    // RFC-HAL-024 Stage 7: Use pre-computed absolute_paint_rect as canonical geometry
-    // RFC-HAL-086 Stage 7: This rect is in absolute logical coordinates WITHOUT scroll applied.
+    // SPEC-HAL-024 Stage 7: Use pre-computed absolute_paint_rect as canonical geometry
+    // SPEC-HAL-086 Stage 7: This rect is in absolute logical coordinates WITHOUT scroll applied.
     // Scroll transforms are now in the scene graph via ScrollNode, not baked into positions.
-    // RFC-HAL-141: Use getter for private geometry field
+    // SPEC-HAL-141: Use getter for private geometry field
     let abs_rect = cx
         .tree
         .get_absolute_paint_rect(node_id)
         .unwrap_or(RectF::zero());
 
-    // RFC-HAL-078 Stage 3: Store widget ID for paint-time interpolation lookup
+    // SPEC-HAL-078 Stage 3: Store widget ID for paint-time interpolation lookup
     let widget_id = node.id;
 
-    // RFC-HAL-088 Stage 5: Check if node needs viewport-based clipping
+    // SPEC-HAL-088 Stage 5: Check if node needs viewport-based clipping
     // Emit clip node if overflow == Clip OR node is a scroll container
-    let rfc088_clip = node.overflow == OverflowMode::Clip || node.layout_scroll_offset.is_some();
-    // RFC-HAL-141: Use getter for private geometry field
-    let rfc088_viewport = cx.tree.get_viewport(node_id).unwrap_or(RectF::zero());
+    let SPEC088_clip = node.overflow == OverflowMode::Clip || node.layout_scroll_offset.is_some();
+    // SPEC-HAL-141: Use getter for private geometry field
+    let SPEC088_viewport = cx.tree.get_viewport(node_id).unwrap_or(RectF::zero());
 
     // Get children before calling widget.paint (to avoid borrow conflicts)
     let children = cx.tree.children(node_id);
@@ -2295,20 +2295,20 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
     // Check if widget needs clipping and/or scrolling for its children
     let (clip_bounds, clip_rounded, scroll_offset) = if let Some(node) = cx.tree.node(node_id) {
         let bounds = node.widget.clip_bounds();
-        // RFC-R-020 Stage 5: Query rounded corners only if clipping is active
+        // SPEC-R-020 Stage 5: Query rounded corners only if clipping is active
         let rounded = if bounds.is_some() {
             node.widget.clip_bounds_rounded()
         } else {
             None
         };
-        // RFC-HAL-086 Stage 7: Get scroll offset for scene graph scroll node
+        // SPEC-HAL-086 Stage 7: Get scroll offset for scene graph scroll node
         let scroll = node.widget.scroll_offset();
         (bounds, rounded, scroll)
     } else {
         (None, None, None)
     };
 
-    // RFC-HAL-078 Stage 3: Compute visual rect for paint (may be interpolated)
+    // SPEC-HAL-078 Stage 3: Compute visual rect for paint (may be interpolated)
     // LT-INV-30: Layout remains authoritative (abs_rect unchanged)
     // LT-INV-31: Interpolation is paint-only (only affects visual_rect)
     // LT-INV-32: Input & hit-testing use non-interpolated geometry
@@ -2318,42 +2318,42 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
     // Widget must paint ONLY itself, NOT its children
     // LT-INV-33: No mutation of WidgetTree during paint
     if let Some(node) = cx.tree.node(node_id) {
-        // RFC-HAL-154: Centralized paint guard (debug-only).
+        // SPEC-HAL-154: Centralized paint guard (debug-only).
         crate::core::deferred_wiring::assert_sealed_for_phase(node.widget.as_ref(), "paint");
 
-        // RFC-HAL-190: Set current node for authority lookup.
+        // SPEC-HAL-190: Set current node for authority lookup.
         cx.set_current_node(node_id);
 
-        // RFC-HAL-083 Phase-9: Set current painting widget for key emission tracking
+        // SPEC-HAL-083 Phase-9: Set current painting widget for key emission tracking
         #[cfg(debug_assertions)]
         cx.scene.set_current_painting_widget(widget_id.0);
 
         node.widget.paint(cx, visual_rect, &children);
 
-        // RFC-HAL-083 Phase-9: Clear current painting widget after paint
+        // SPEC-HAL-083 Phase-9: Clear current painting widget after paint
         #[cfg(debug_assertions)]
         cx.scene.clear_current_painting_widget();
     }
 
-    // RFC-HAL-088 Stage 5: Emit viewport clip for overflow=Clip or scroll containers
+    // SPEC-HAL-088 Stage 5: Emit viewport clip for overflow=Clip or scroll containers
     // This is the unified viewport clipping - use node.viewport computed in Stage 4
-    if rfc088_clip {
-        // [VP RFC088] instrumentation: log RFC-088 viewport clip (for ALL rfc088 clips)
+    if SPEC088_clip {
+        // [VP SPEC088] instrumentation: log SPEC-088 viewport clip (for ALL SPEC088 clips)
         {
-            static VP_RFC088_LOGGED: std::sync::atomic::AtomicBool =
+            static VP_SPEC088_LOGGED: std::sync::atomic::AtomicBool =
                 std::sync::atomic::AtomicBool::new(false);
-            if !VP_RFC088_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            if !VP_SPEC088_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
                 eprintln!(
-                    "[VP RFC088] viewport=({:.1},{:.1},{:.1},{:.1}) layout_scroll_offset={:?}",
-                    rfc088_viewport.x,
-                    rfc088_viewport.y,
-                    rfc088_viewport.width,
-                    rfc088_viewport.height,
+                    "[VP SPEC088] viewport=({:.1},{:.1},{:.1},{:.1}) layout_scroll_offset={:?}",
+                    SPEC088_viewport.x,
+                    SPEC088_viewport.y,
+                    SPEC088_viewport.width,
+                    SPEC088_viewport.height,
                     node.layout_scroll_offset
                 );
             }
         }
-        cx.scene.begin_clip(rfc088_viewport, None);
+        cx.scene.begin_clip(SPEC088_viewport, None);
     }
 
     // SPEC Section 5: Paint traversal applies clipping, not widgets
@@ -2373,7 +2373,7 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
                 std::sync::atomic::AtomicBool::new(false);
             if !VP_CLIP_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
                 eprintln!(
-                    "[VP CLIP] widget_rect=({:.1},{:.1},{:.1},{:.1}) clip_rect=({:.1},{:.1},{:.1},{:.1}) scroll_offset=({:.1},{:.1}) rfc088_clip={} node.layout_scroll_offset={:?}",
+                    "[VP CLIP] widget_rect=({:.1},{:.1},{:.1},{:.1}) clip_rect=({:.1},{:.1},{:.1},{:.1}) scroll_offset=({:.1},{:.1}) SPEC088_clip={} node.layout_scroll_offset={:?}",
                     abs_rect.x,
                     abs_rect.y,
                     abs_rect.width,
@@ -2384,7 +2384,7 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
                     abs_clip.height,
                     scroll_offset.unwrap().0,
                     scroll_offset.unwrap().1,
-                    rfc088_clip,
+                    SPEC088_clip,
                     node.layout_scroll_offset
                 );
             }
@@ -2439,25 +2439,25 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
             );
         }
 
-        // RFC-R-020 Stage 5: Pass rounded corners to scene builder
+        // SPEC-R-020 Stage 5: Pass rounded corners to scene builder
         cx.scene.begin_clip(abs_clip, clip_rounded);
     }
 
-    // RFC-HAL-086 Stage 7: If widget has scroll offset, wrap children in ScrollNode
+    // SPEC-HAL-086 Stage 7: If widget has scroll offset, wrap children in ScrollNode
     // ScrollNode applies translation during batcher flattening, not during layout
     if let Some(offset) = scroll_offset {
         cx.scene.begin_scroll(offset);
     }
 
-    // RFC-HAL-024 Stage 7: Children already have their own absolute_paint_rect
-    // RFC-HAL-086 Stage 7: Children's absolute_paint_rect no longer has scroll baked in.
+    // SPEC-HAL-024 Stage 7: Children already have their own absolute_paint_rect
+    // SPEC-HAL-086 Stage 7: Children's absolute_paint_rect no longer has scroll baked in.
     // Scroll transform is applied by ScrollNode during batcher flattening.
-    // RFC-HAL-035: Propagate subtree_dirty to children
+    // SPEC-HAL-035: Propagate subtree_dirty to children
     for child_id in children {
         paint_node(child_id, cx, subtree_dirty);
     }
 
-    // RFC-HAL-086 Stage 7: End scroll transform if we started one
+    // SPEC-HAL-086 Stage 7: End scroll transform if we started one
     if scroll_offset.is_some() {
         cx.scene.end_scroll();
     }
@@ -2467,8 +2467,8 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
         cx.scene.end_clip();
     }
 
-    // RFC-HAL-088 Stage 5: End viewport clip if we started one
-    if rfc088_clip {
+    // SPEC-HAL-088 Stage 5: End viewport clip if we started one
+    if SPEC088_clip {
         cx.scene.end_clip();
     }
 
@@ -2481,10 +2481,10 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
 }
 
 // ============================================================================
-// RFC-HAL-044: UI Engine - Dedicated UI Thread Abstraction
+// SPEC-HAL-044: UI Engine - Dedicated UI Thread Abstraction
 // ============================================================================
 
-/// RFC-HAL-044: Configuration for spawning a UI thread.
+/// SPEC-HAL-044: Configuration for spawning a UI thread.
 ///
 /// Contains only Send-able configuration. The widget tree is built inside
 /// the UI thread via a builder closure, so widgets don't need to be Send.
@@ -2495,16 +2495,16 @@ pub struct UiThreadConfig {
     pub text_engine: Box<dyn TextEngine + Send>,
     /// Initial layout constraints
     pub initial_constraints: Constraints,
-    /// RFC-HAL-018 Stage 14: Optional initial screen builder.
+    /// SPEC-HAL-018 Stage 14: Optional initial screen builder.
     /// If provided, this closure is called inside the UI thread to create
     /// the initial screen, which is then pushed onto the screen stack.
     /// The closure runs in the UI thread, so the Screen doesn't need to be Send.
     pub initial_screen: Option<Box<dyn FnOnce() -> Box<dyn Screen> + Send>>,
-    /// RFC-HAL-266: Initial device pixel ratio from the OS window.
+    /// SPEC-HAL-266: Initial device pixel ratio from the OS window.
     pub initial_scale_factor: f32,
 }
 
-/// RFC-HAL-044/045: Spawn a UI thread that runs the engine loop.
+/// SPEC-HAL-044/045: Spawn a UI thread that runs the engine loop.
 ///
 /// The widget tree is built inside the UI thread via the `builder` closure,
 /// so widgets don't need to implement Send. Only the configuration and
@@ -2514,7 +2514,7 @@ pub struct UiThreadConfig {
 /// - `config`: Send-able configuration (theme, text engine, constraints)
 /// - `builder`: Closure that builds the widget tree inside the UI thread
 /// - `input_rx`: Receiver for raw input events from platform thread
-/// - `scene_swapchain`: Triple-buffer swapchain for scene frames (RFC-HAL-045)
+/// - `scene_swapchain`: Triple-buffer swapchain for scene frames (SPEC-HAL-045)
 ///
 /// # Returns
 /// A `JoinHandle` for the spawned UI thread.
@@ -2532,7 +2532,7 @@ where
     })
 }
 
-/// RFC-HAL-176: Dispatch engine-level actions from keyboard events.
+/// SPEC-HAL-176: Dispatch engine-level actions from keyboard events.
 ///
 /// Checks KeyDown and TextInput events against the binding registry.
 /// If an engine action (ActionId 100..199) matches, dispatches it via EventRouter.
@@ -2567,11 +2567,11 @@ fn dispatch_engine_action(
                         domain_state.keyboard_mode = KeyboardAuthorityMode::Navigation;
                         event_router.notify_capture_leave(widget_tree, domain_state);
                         tracing::debug!(
-                            "RFC-HAL-176: Escape released capture, returned to Navigation"
+                            "SPEC-HAL-176: Escape released capture, returned to Navigation"
                         );
                     } else {
                         tracing::debug!(
-                            "RFC-HAL-176: Escape consumed by widget (internal zone switch)"
+                            "SPEC-HAL-176: Escape consumed by widget (internal zone switch)"
                         );
                     }
                     true
@@ -2628,7 +2628,7 @@ fn dispatch_engine_action(
     false
 }
 
-/// RFC-HAL-044/045: Run the UI thread loop (called from within the UI thread).
+/// SPEC-HAL-044/045: Run the UI thread loop (called from within the UI thread).
 ///
 /// This is an infinite loop that:
 /// 1. Drains all available `RawInputEvent` from `input_rx`
@@ -2636,7 +2636,7 @@ fn dispatch_engine_action(
 /// 3. Processes frame timing via ticker
 /// 4. Processes input fusion and routes events
 /// 5. Builds scene if not throttled
-/// 6. Publishes `SceneFrame` to triple-buffer swapchain (RFC-HAL-045)
+/// 6. Publishes `SceneFrame` to triple-buffer swapchain (SPEC-HAL-045)
 ///
 /// The loop exits when the input channel is disconnected.
 pub fn run_ui_loop<F>(
@@ -2652,10 +2652,10 @@ pub fn run_ui_loop<F>(
 
     let mut theme = config.theme.clone();
 
-    // RFC-HAL-018 Stage 3: AppRoot now owns the active render root.
+    // SPEC-HAL-018 Stage 3: AppRoot now owns the active render root.
     let mut app_root = AppRoot::new(AppContext::new(theme.clone()), root);
 
-    // RFC-HAL-018 Stage 14: Push initial screen if provided via config.
+    // SPEC-HAL-018 Stage 14: Push initial screen if provided via config.
     // The initial_screen builder runs in the UI thread, so Screen doesn't need Send.
     if let Some(screen_builder) = config.initial_screen {
         let initial_screen = screen_builder();
@@ -2668,36 +2668,36 @@ pub fn run_ui_loop<F>(
     let mut ticker = EngineTicker::new(Instant::now());
     let mut input_fusion = InputFusion::new();
     let mut event_router = EventRouter::new();
-    // RFC-HAL-151: Interaction domains own per-window interaction state
+    // SPEC-HAL-151: Interaction domains own per-window interaction state
     let mut interaction_domains = InteractionDomains::new();
-    // RFC-HAL-046: High-frequency scheduler for animations/charts
+    // SPEC-HAL-046: High-frequency scheduler for animations/charts
     let mut scheduler = HighFreqScheduler::default_120hz();
-    // RFC-HAL-133: Scroll link coordinator for synchronized scrolling
+    // SPEC-HAL-133: Scroll link coordinator for synchronized scrolling
     let mut scroll_link = ScrollLinkCoordinator::new();
-    // RFC-HAL-021 Stage 3: TransitionLayer owns animation timelines and policy
+    // SPEC-HAL-021 Stage 3: TransitionLayer owns animation timelines and policy
     // INV-TL-4: TransitionLayer is the sole animation policy owner
     let mut transition_layer = TransitionLayer::new();
     let mut frame_id: u64 = 0;
     let mut fused_events = Vec::new();
-    // RFC-HAL-078 Stage 2: Engine-owned storage for active layout transitions
-    // RFC-HAL-078 FIX: Candidate collection buffer now local to build_scene
+    // SPEC-HAL-078 Stage 2: Engine-owned storage for active layout transitions
+    // SPEC-HAL-078 FIX: Candidate collection buffer now local to build_scene
     let mut active_layout_transitions = ActiveLayoutTransitions::new();
-    // RFC-HAL-265 M8: Icon registry for paint-time icon lookup
+    // SPEC-HAL-265 M8: Icon registry for paint-time icon lookup
     let icon_registry = crate::core::icons::builtin_registry();
-    // RFC-HAL-266: Track current scale factor for scene build
+    // SPEC-HAL-266: Track current scale factor for scene build
     let mut scale_factor = config.initial_scale_factor;
-    // RFC-HAL-081A: Single-window compositor for surface ordering
+    // SPEC-HAL-081A: Single-window compositor for surface ordering
     let viewport_rect = RectF::new(0.0, 0.0, constraints.max_width, constraints.max_height);
     let mut compositor = Compositor::new(viewport_rect);
     // Create base surface covering the viewport (scene_key 1 = main scene content)
     let base_surface = compositor.create_surface(0, viewport_rect, SceneKey::BASE);
 
-    // RFC-HAL-248: Optional navigation orchestrator for projection pull.
-    // None until navigation is configured via app setup (future RFC).
+    // SPEC-HAL-248: Optional navigation orchestrator for projection pull.
+    // None until navigation is configured via app setup (future SPEC).
     // When Some, projection is pulled each frame and stored in ScreenHost.
     let nav_orchestrator: Option<NavigationSurfaceOrchestrator> = None;
 
-    // RFC-HAL-226A: Framework-level tooltip manager
+    // SPEC-HAL-226A: Framework-level tooltip manager
     let mut tooltip_manager =
         crate::model::tooltip::TooltipManager::new(crate::model::tooltip::TooltipTiming {
             show_delay_ms: theme.tooltip.show_delay_ms,
@@ -2713,17 +2713,17 @@ pub fn run_ui_loop<F>(
             match input_rx.try_recv() {
                 Ok(raw_event) => {
                     had_input = true;
-                    // RFC-HAL-044: Handle resize events to update constraints
+                    // SPEC-HAL-044: Handle resize events to update constraints
                     if let RawInputEvent::Resize { width, height, .. } = &raw_event {
                         constraints = Constraints::loose(Size::new(*width, *height));
-                        // RFC-HAL-081A: Update compositor viewport only.
+                        // SPEC-HAL-081A: Update compositor viewport only.
                         // INV-RSZ-002: Do NOT call set_surface_bounds here - the render thread
                         // path handles it atomically with resize_render_target to prevent race
                         // conditions where an older resize event overwrites correct bounds.
                         let new_viewport = RectF::new(0.0, 0.0, *width, *height);
                         compositor.set_viewport(new_viewport);
                     }
-                    // RFC-HAL-266: Track scale factor changes for scene build
+                    // SPEC-HAL-266: Track scale factor changes for scene build
                     if let RawInputEvent::ScaleFactorChanged {
                         scale_factor: sf, ..
                     } = &raw_event
@@ -2745,43 +2745,43 @@ pub fn run_ui_loop<F>(
             ticker.notify_reason(FrameReason::Input);
         }
         // 3. Begin frame timing
-        // RFC-HAL-041: begin_frame() is the ONLY place that calls Instant::now()
+        // SPEC-HAL-041: begin_frame() is the ONLY place that calls Instant::now()
         // All timing below uses frame_time.now exclusively
         let frame_time = ticker.begin_frame();
 
-        // RFC-HAL-133: Begin linked scroll frame (clears seen tokens)
+        // SPEC-HAL-133: Begin linked scroll frame (clears seen tokens)
         scroll_link.begin_frame();
 
-        // RFC-HAL-078 Stage 0: Begin layout transition frame (swap geometry buffers)
+        // SPEC-HAL-078 Stage 0: Begin layout transition frame (swap geometry buffers)
         // Must occur before any compute_absolute_paint_rects calls.
         widget_tree.begin_layout_transition_frame();
 
-        // 4. RFC-HAL-046: Run high-frequency scheduler (animations, charts)
+        // 4. SPEC-HAL-046: Run high-frequency scheduler (animations, charts)
         scheduler.run(&frame_time);
 
-        // 4.5 RFC-HAL-088 Stage 3: Update scroll animations BEFORE event routing
+        // 4.5 SPEC-HAL-088 Stage 3: Update scroll animations BEFORE event routing
         //     so that hit-testing uses viewports matching the displayed content.
         //     This advances visual offsets toward targets set in PREVIOUS frame.
-        //     RFC-HAL-146: Visual state mutations require UpdateAuthorityGuard.
+        //     SPEC-HAL-146: Visual state mutations require UpdateAuthorityGuard.
         let dt_secs = frame_time.dt.as_secs_f32();
         {
             let _update_authority = UpdateAuthorityGuard::enter();
             widget_tree.update_scroll_animations(dt_secs);
         }
 
-        // 4.55 RFC-HAL-021 Stage 3: Advance TransitionLayer BEFORE layout.
+        // 4.55 SPEC-HAL-021 Stage 3: Advance TransitionLayer BEFORE layout.
         //      INV-TL-3: Timeline does not request frames; caller decides when to call.
         //      ANIM-INV-4: Must complete before layout begins.
         let now_secs = ticker.frame_time_ms(frame_time.now) as f64 / 1000.0;
         transition_layer.advance(now_secs);
 
-        // RFC-HAL-078 Stage 2: Clean up completed layout transitions
+        // SPEC-HAL-078 Stage 2: Clean up completed layout transitions
         // LT-INV-22: Timeline is the only time authority.
         active_layout_transitions.cleanup_completed(&transition_layer);
 
-        // 4.6 RFC-HAL-088 Stage 3: Recompute positions and viewports for hit-testing
+        // 4.6 SPEC-HAL-088 Stage 3: Recompute positions and viewports for hit-testing
         //     This ensures hit-test regions match what's currently displayed.
-        //     RFC-HAL-141: Must hold Layout authority for geometry mutations.
+        //     SPEC-HAL-141: Must hold Layout authority for geometry mutations.
         {
             let _layout_authority = LayoutAuthorityGuard::enter();
             let active_root = app_root.active_root_node();
@@ -2790,27 +2790,27 @@ pub fn run_ui_loop<F>(
             widget_tree.compute_viewports(active_root);
         }
 
-        // RFC-HAL-078 FIX: Candidate collection/binding moved to build_scene (AFTER layout)
+        // SPEC-HAL-078 FIX: Candidate collection/binding moved to build_scene (AFTER layout)
         // This ensures to_rect equals post-layout authoritative geometry.
 
-        // RFC-HAL-086 Stage 12: Signal animation needed if any scroll is active
+        // SPEC-HAL-086 Stage 12: Signal animation needed if any scroll is active
         // This ensures drag mode gets continuous frames (not just input-driven).
         if widget_tree.any_scroll_needs_animation() {
             ticker.notify_reason(FrameReason::Animation);
         }
 
-        // RFC-HAL-101 Stage-4C: Signal animation if any widget needs continuous frames
+        // SPEC-HAL-101 Stage-4C: Signal animation if any widget needs continuous frames
         // (e.g., TextField caret blinking while focused)
         if widget_tree.any_widget_needs_animation() {
             ticker.notify_reason(FrameReason::Animation);
         }
 
-        // RFC-HAL-021 / RFC-HAL-078: keep frames alive while transitions are active
+        // SPEC-HAL-021 / SPEC-HAL-078: keep frames alive while transitions are active
         if transition_layer.has_active_animations() {
             ticker.notify_reason(FrameReason::Animation);
         }
 
-        // RFC-HAL-241: Update drag ghost smoothing
+        // SPEC-HAL-241: Update drag ghost smoothing
         if let Some(session) = interaction_domains
             .primary_state_mut()
             .drag_drop
@@ -2833,14 +2833,14 @@ pub fn run_ui_loop<F>(
         //    2. Base screen (handle_input)
         //    3. AppRoot (global shortcuts, ESC)
         //    4. Widget tree
-        // RFC-HAL-038 Stage 2: Get active root for Tab navigation
+        // SPEC-HAL-038 Stage 2: Get active root for Tab navigation
         let active_root = app_root.active_root_node();
 
-        // RFC-HAL-101 Stage-4: Set frame time for caret blinking
+        // SPEC-HAL-101 Stage-4: Set frame time for caret blinking
         event_router.set_frame_time_ms(ticker.frame_time_ms(frame_time.now));
 
         for event in fused_events.drain(..) {
-            // RFC-HAL-226A: Track pointer position for tooltip hover detection
+            // SPEC-HAL-226A: Track pointer position for tooltip hover detection
             match &event {
                 FusedInputEvent::PointerMove { pos, .. }
                 | FusedInputEvent::PointerDown { pos, .. }
@@ -2849,7 +2849,7 @@ pub fn run_ui_loop<F>(
                 }
                 _ => {}
             }
-            // RFC-HAL-226A: Dismiss tooltip on pointer-down or Escape
+            // SPEC-HAL-226A: Dismiss tooltip on pointer-down or Escape
             if matches!(&event, FusedInputEvent::PointerDown { .. }) {
                 tooltip_manager.pointer_down();
             }
@@ -2859,17 +2859,17 @@ pub fn run_ui_loop<F>(
                 }
             }
 
-            // RFC-HAL-151: Active-window gate - drop events from non-active windows
+            // SPEC-HAL-151: Active-window gate - drop events from non-active windows
             // except FocusChanged, Resize, and Tick which are always routed
             if !interaction_domains.should_route_event(&event) {
                 tracing::debug!(
-                    "RFC-HAL-151: Dropped event from non-active window {:?}",
+                    "SPEC-HAL-151: Dropped event from non-active window {:?}",
                     event.window_id().0
                 );
                 continue;
             }
 
-            // RFC-HAL-151: Handle FocusChanged specially for domain teardown
+            // SPEC-HAL-151: Handle FocusChanged specially for domain teardown
             let domain_state = if let FusedInputEvent::FocusChanged {
                 window_id, focused, ..
             } = &event
@@ -2878,20 +2878,20 @@ pub fn run_ui_loop<F>(
                     Some(state) => state,
                     None => {
                         tracing::debug!(
-                            "RFC-HAL-151: No domain for window {:?}, dropping FocusChanged",
+                            "SPEC-HAL-151: No domain for window {:?}, dropping FocusChanged",
                             window_id.0
                         );
                         continue;
                     }
                 }
             } else {
-                // RFC-HAL-151: Resolve domain from window_id
+                // SPEC-HAL-151: Resolve domain from window_id
                 let window_id = event.window_id();
                 match interaction_domains.resolve_window_mut(window_id) {
                     Some(state) => state,
                     None => {
                         tracing::debug!(
-                            "RFC-HAL-151: No domain for window {:?}, dropping event",
+                            "SPEC-HAL-151: No domain for window {:?}, dropping event",
                             window_id.0
                         );
                         continue;
@@ -2904,7 +2904,7 @@ pub fn run_ui_loop<F>(
                 continue;
             }
 
-            // RFC-HAL-176: Engine action dispatch (shared with App::run)
+            // SPEC-HAL-176: Engine action dispatch (shared with App::run)
             if dispatch_engine_action(
                 &event,
                 &mut app_root.context.registry.binding_registry,
@@ -2917,8 +2917,8 @@ pub fn run_ui_loop<F>(
             }
 
             // Fallback: normal widget routing
-            // RFC-HAL-038 Stage 2: Pass root for Tab navigation
-            // RFC-HAL-021 Stage 4: Inject animation capability ONLY for PointerMove (hover)
+            // SPEC-HAL-038 Stage 2: Pass root for Tab navigation
+            // SPEC-HAL-021 Stage 4: Inject animation capability ONLY for PointerMove (hover)
             // INV-TL-2: Router accepts animation capability but does not own or create it
             let animation = if matches!(event, FusedInputEvent::PointerMove { .. }) {
                 Some(transition_layer.animation_context())
@@ -2935,28 +2935,28 @@ pub fn run_ui_loop<F>(
             );
         }
 
-        // 7. RFC-HAL-018 Stage 9: Process queued navigation commands
+        // 7. SPEC-HAL-018 Stage 9: Process queued navigation commands
         //    Screens/modals can queue navigation via ScreenContext helpers (nav_push_screen, etc.)
         //    Commands are processed here, after input but before rebuild.
         app_root.process_nav_queue();
 
-        // 7.5 RFC-HAL-248: Pull navigation projection into ScreenHost.
+        // 7.5 SPEC-HAL-248: Pull navigation projection into ScreenHost.
         //     When an orchestrator is present, pull projection and apply to compositor.
         //     ScreenHost is the sole runtime consumer of projection data.
         if let Some(ref orch) = nav_orchestrator {
             pull_navigation_projection(orch, &compositor, &mut widget_tree, root);
         }
 
-        // 8. RFC-HAL-018 Stage 4: Rebuild app view under ScreenHost root (screens + modals)
+        // 8. SPEC-HAL-018 Stage 4: Rebuild app view under ScreenHost root (screens + modals)
         //    This calls Screen::build() for active screen and all modals,
         //    populating the ScreenHost's children before layout/paint.
         app_root.rebuild_active_view(&mut widget_tree);
 
-        // 8.1 RFC-HAL-128 Stage 5: Lifecycle cleanup for destroyed widgets
+        // 8.1 SPEC-HAL-128 Stage 5: Lifecycle cleanup for destroyed widgets
         //     After rebuild, widgets may have been removed. Drain pending removals
         //     and notify EventRouter to clean up gesture/capture state.
         //
-        // RFC-HAL-151: Single widget tree belongs to PRIMARY window.
+        // SPEC-HAL-151: Single widget tree belongs to PRIMARY window.
         // Multi-window requires per-window widget trees (not yet implemented).
         debug_assert!(
             interaction_domains.active_window() == Some(WindowId::PRIMARY)
@@ -2991,7 +2991,7 @@ pub fn run_ui_loop<F>(
                 }
             }
         }
-        // RFC-HAL-031: Clean up signal subscriptions for removed nodes
+        // SPEC-HAL-031: Clean up signal subscriptions for removed nodes
         let removed_node_ids = widget_tree.drain_pending_node_removals();
         if !removed_node_ids.is_empty() {
             app_root
@@ -3000,11 +3000,11 @@ pub fn run_ui_loop<F>(
                 .remove_subscribers(&removed_node_ids);
         }
 
-        // 8.5 RFC-HAL-038 Stage 3: Sync focus scopes with modal state
+        // 8.5 SPEC-HAL-038 Stage 3: Sync focus scopes with modal state
         //     After rebuild, modals have their mounted_nodes set.
         //     Sync the scope stack to match current modal stack.
         //
-        // RFC-HAL-151: Focus scopes are primary-window-only until per-window trees exist.
+        // SPEC-HAL-151: Focus scopes are primary-window-only until per-window trees exist.
         debug_assert!(
             interaction_domains.active_window() == Some(WindowId::PRIMARY)
                 || interaction_domains.active_window().is_none(),
@@ -3018,7 +3018,7 @@ pub fn run_ui_loop<F>(
         );
 
         // 9. Check throttling - sleep to avoid busy-spinning when idle
-        // RFC-HAL-041: Use frame_time.now, not a separate Instant::now() call
+        // SPEC-HAL-041: Use frame_time.now, not a separate Instant::now() call
         if ticker.should_throttle(frame_time.now) {
             // Sleep briefly instead of busy-spinning. 4ms keeps input latency low
             // while reducing idle CPU from 100% to ~1%.
@@ -3032,13 +3032,13 @@ pub fn run_ui_loop<F>(
             widget_tree.mark_subtree_dirty(root);
         }
 
-        // 9.2 RFC-HAL-031: Apply signal-driven dirty marks before layout
+        // 9.2 SPEC-HAL-031: Apply signal-driven dirty marks before layout
         let dirty_nodes = app_root.context.signals.take_pending_dirty();
         for node_id in dirty_nodes {
             widget_tree.mark_layout_dirty(node_id);
         }
 
-        // 9.5 RFC-HAL-133: Process linked scroll intents
+        // 9.5 SPEC-HAL-133: Process linked scroll intents
         //     INV-LINK-ORDER-1: Occurs before layout_tree()
         //     INV-LINK-ORDER-2: Pure scroll-state mutation only
         //     INV-LINK-ORDER-3: No anchor resolution (that happens after layout)
@@ -3047,17 +3047,17 @@ pub fn run_ui_loop<F>(
 
         // 10. Build scene
         // Note: active_root already computed for Tab navigation at step 6
-        // RFC-HAL-101 Stage-4C: Pass frame_time_ms for caret blinking
-        // RFC-HAL-021 Stage 3: Pass timeline from TransitionLayer for animation value consumption
-        // RFC-HAL-078 Stage 3: Pass active_layout_transitions for paint-time interpolation
-        // RFC-HAL-078 FIX: transition_layer and active_layout_transitions now mutable for binding
+        // SPEC-HAL-101 Stage-4C: Pass frame_time_ms for caret blinking
+        // SPEC-HAL-021 Stage 3: Pass timeline from TransitionLayer for animation value consumption
+        // SPEC-HAL-078 Stage 3: Pass active_layout_transitions for paint-time interpolation
+        // SPEC-HAL-078 FIX: transition_layer and active_layout_transitions now mutable for binding
         // INV-TL-1: Widgets query values via handles, not references
         let frame_time_ms = ticker.frame_time_ms(frame_time.now);
         let frame_dt = frame_time.dt.as_secs_f32();
         // Take pending focus reveal for post-layout scroll adjustment
         let pending_focus_reveal = event_router.take_pending_focus_reveal();
         let active_drag = interaction_domains.primary_state().drag_drop.session();
-        // RFC-HAL-226A: Tick tooltip timer BEFORE build_scene so paint can render the tooltip.
+        // SPEC-HAL-226A: Tick tooltip timer BEFORE build_scene so paint can render the tooltip.
         tooltip_manager.tick(frame_dt, frame_time_ms);
         let tooltip_render = if tooltip_manager.is_visible() {
             if let (Some(content), Some(trigger_rect)) = (
@@ -3107,9 +3107,9 @@ pub fn run_ui_loop<F>(
             tooltip_render.as_ref(),
         );
 
-        // RFC-HAL-226A: Update tooltip manager from this frame's triggers (for NEXT frame).
+        // SPEC-HAL-226A: Update tooltip manager from this frame's triggers (for NEXT frame).
         // Only replace triggers when new ones were collected (widgets painted).
-        // Paint-skip optimization (RFC-HAL-035) may skip clean widgets, leaving
+        // Paint-skip optimization (SPEC-HAL-035) may skip clean widgets, leaving
         // tooltip_triggers empty even though valid triggers exist from a prior frame.
         // Stale triggers are safe: if layout hasn't changed, positions are valid.
         // When the tree rebuilds (screen push, widget mutation), all widgets repaint
@@ -3125,25 +3125,25 @@ pub fn run_ui_loop<F>(
             );
         }
 
-        // RFC-HAL-226A: Request continuous frames while tooltip timer is running
+        // SPEC-HAL-226A: Request continuous frames while tooltip timer is running
         if tooltip_manager.needs_tick() {
             ticker.notify_reason(FrameReason::Timer);
         }
 
-        // 11. Create and publish SceneFrame to swapchain (RFC-HAL-045)
-        // RFC-HAL-041: Use frame_time.now for scene timestamp
-        // RFC-HAL-081B: surface_stack is MANDATORY (MultiSurfaceContract)
+        // 11. Create and publish SceneFrame to swapchain (SPEC-HAL-045)
+        // SPEC-HAL-041: Use frame_time.now for scene timestamp
+        // SPEC-HAL-081B: surface_stack is MANDATORY (MultiSurfaceContract)
         let surface_snapshot = compositor.snapshot_multi();
         let frame = SceneFrame::new(frame_time.now, frame_id, scene, surface_snapshot);
 
         frame_id += 1;
 
-        // RFC-HAL-045: Publish to triple-buffer swapchain
+        // SPEC-HAL-045: Publish to triple-buffer swapchain
         // Non-blocking - always succeeds, overwrites oldest slot
         scene_swapchain.publish(frame);
 
         // 12. Mark rendered
-        // RFC-HAL-041: Use frame_time.now consistently
+        // SPEC-HAL-041: Use frame_time.now consistently
         ticker.mark_rendered(frame_time.now);
 
         // Brief sleep to avoid busy-spinning on frames that completed quickly.
@@ -3153,10 +3153,10 @@ pub fn run_ui_loop<F>(
 }
 
 // ============================================================================
-// RFC-HAL-248: Navigation Projection Pull
+// SPEC-HAL-248: Navigation Projection Pull
 // ============================================================================
 
-/// RFC-HAL-248: Pull navigation projection from orchestrator and apply to ScreenHost.
+/// SPEC-HAL-248: Pull navigation projection from orchestrator and apply to ScreenHost.
 ///
 /// This is the canonical projection pull path for the frame loop.
 /// ScreenHost is the sole runtime consumer — no other widget or subsystem reads projection data.
@@ -3186,13 +3186,13 @@ fn pull_navigation_projection(
 }
 
 // ============================================================================
-// RFC-HAL-018: App Framework - Stage 1
+// SPEC-HAL-018: App Framework - Stage 1
 // Screens, Navigation Stack, Modal Stack, App Context, Global Shortcuts
 // ============================================================================
 
-/// RFC-HAL-018: Application-level events.
+/// SPEC-HAL-018: Application-level events.
 ///
-/// Stage 1: only a simple custom marker; extended by later RFCs when
+/// Stage 1: only a simple custom marker; extended by later SPECs when
 /// concrete app-level events are introduced.
 #[derive(Debug, Clone)]
 pub enum AppEvent {
@@ -3200,7 +3200,7 @@ pub enum AppEvent {
     Custom(&'static str),
 }
 
-/// RFC-HAL-018 Stage 9: Navigation commands queued by screens/modals.
+/// SPEC-HAL-018 Stage 9: Navigation commands queued by screens/modals.
 ///
 /// Screens request navigation via ScreenContext helpers (nav_push_screen, etc.).
 /// Commands are queued in AppContext and processed by AppRoot::process_nav_queue()
@@ -3218,25 +3218,25 @@ pub enum NavCommand {
     CloseAllModals,
 }
 
-/// RFC-HAL-018: Global application context.
+/// SPEC-HAL-018: Global application context.
 ///
-/// In the full RFC this also holds settings, workspace state, data bus,
+/// In the full SPEC this also holds settings, workspace state, data bus,
 /// trading API, session info, etc. Stage 1 only models `theme` so it can
 /// be wired to existing engine code without pulling in placeholder types.
 ///
 /// Stage 9: Added nav_queue for deferred navigation commands.
-/// RFC-HAL-020 Stage 1: Added registry for action system (placeholder, unused yet).
+/// SPEC-HAL-020 Stage 1: Added registry for action system (placeholder, unused yet).
 pub struct AppContext {
     pub theme: Theme,
-    /// RFC-HAL-018 Stage 9: Queue of navigation commands to be processed by AppRoot.
+    /// SPEC-HAL-018 Stage 9: Queue of navigation commands to be processed by AppRoot.
     nav_queue: Vec<NavCommand>,
-    /// RFC-HAL-020 Stage 1: Action registry (placeholder, not yet used in event routing).
+    /// SPEC-HAL-020 Stage 1: Action registry (placeholder, not yet used in event routing).
     pub registry: ActionRegistry,
-    /// RFC-HAL-031: Reactive signals for targeted widget invalidation.
+    /// SPEC-HAL-031: Reactive signals for targeted widget invalidation.
     pub signals: SignalStore,
-    /// RFC-HAL-269: Shared toast manager for non-modal notifications.
+    /// SPEC-HAL-269: Shared toast manager for non-modal notifications.
     pub toast_manager: Rc<RefCell<ToastManager>>,
-    /// RFC-HAL-270: Persistent notification log.
+    /// SPEC-HAL-270: Persistent notification log.
     pub notification_manager: Rc<RefCell<NotificationManager>>,
     /// Exit request flag - when true, App::run will exit the event loop.
     exit_requested: bool,
@@ -3244,7 +3244,7 @@ pub struct AppContext {
     theme_changed: bool,
     /// Screen invalidation requested during handle_input/flush (deferred because entry is popped).
     screen_invalidate_requested: bool,
-    /// RFC-HAL-295: GPU resources for widgets that perform custom rendering.
+    /// SPEC-HAL-295: GPU resources for widgets that perform custom rendering.
     /// None until the renderer is created (populated by App::run).
     gpu_resources: Option<crate::renderer::wgpu_renderer::GpuResources>,
 }
@@ -3276,14 +3276,14 @@ impl AppContext {
         std::mem::take(&mut self.theme_changed)
     }
 
-    /// RFC-HAL-295: Get GPU resources for custom widget rendering.
+    /// SPEC-HAL-295: Get GPU resources for custom widget rendering.
     ///
     /// Returns None if the renderer hasn't been created yet (headless mode).
     pub fn gpu_resources(&self) -> Option<&crate::renderer::wgpu_renderer::GpuResources> {
         self.gpu_resources.as_ref()
     }
 
-    /// RFC-HAL-295: Set GPU resources (called by App::run after renderer creation).
+    /// SPEC-HAL-295: Set GPU resources (called by App::run after renderer creation).
     pub fn set_gpu_resources(&mut self, gpu: crate::renderer::wgpu_renderer::GpuResources) {
         self.gpu_resources = Some(gpu);
     }
@@ -3298,7 +3298,7 @@ impl AppContext {
         std::mem::take(&mut self.screen_invalidate_requested)
     }
 
-    /// RFC-HAL-018 Stage 9: Queue a navigation command for processing.
+    /// SPEC-HAL-018 Stage 9: Queue a navigation command for processing.
     ///
     /// Called by ScreenContext helpers (nav_push_screen, nav_pop_screen, etc.).
     /// Commands are processed by AppRoot::process_nav_queue() once per frame.
@@ -3306,7 +3306,7 @@ impl AppContext {
         self.nav_queue.push(cmd);
     }
 
-    /// RFC-HAL-018 Stage 9: Take all queued navigation commands.
+    /// SPEC-HAL-018 Stage 9: Take all queued navigation commands.
     ///
     /// Called by AppRoot::process_nav_queue() to drain the queue.
     pub fn take_nav_queue(&mut self) -> Vec<NavCommand> {
@@ -3327,7 +3327,7 @@ impl AppContext {
         self.exit_requested
     }
 
-    /// RFC-HAL-269: Push a toast notification.
+    /// SPEC-HAL-269: Push a toast notification.
     pub fn push_toast(
         &mut self,
         message: impl Into<String>,
@@ -3339,7 +3339,7 @@ impl AppContext {
             .push(message, duration_ms, action)
     }
 
-    /// RFC-HAL-270: Push a persistent notification to the log.
+    /// SPEC-HAL-270: Push a persistent notification to the log.
     pub fn push_notification(
         &mut self,
         level: NotificationLevel,
@@ -3354,7 +3354,7 @@ impl AppContext {
     }
 }
 
-/// RFC-HAL-018: Per-screen context.
+/// SPEC-HAL-018: Per-screen context.
 ///
 /// Stage 1: gives access to app context, screen stack, and modal stack.
 /// Global shortcuts are *not* exposed through `ScreenContext` yet to avoid
@@ -3371,7 +3371,7 @@ pub struct ScreenContext<'a> {
     pub tree: Option<&'a mut WidgetTree>,
 }
 
-// RFC-HAL-018 Stage 9: Navigation helper methods for ScreenContext
+// SPEC-HAL-018 Stage 9: Navigation helper methods for ScreenContext
 impl<'a> ScreenContext<'a> {
     /// Queue a push_screen navigation command.
     ///
@@ -3424,7 +3424,7 @@ impl<'a> ScreenContext<'a> {
         self.app.queue_nav(NavCommand::CloseAllModals);
     }
 
-    /// RFC-HAL-018 Stage 12: Request a rebuild of the current screen.
+    /// SPEC-HAL-018 Stage 12: Request a rebuild of the current screen.
     ///
     /// Call this from handle_input when screen state changes require a rebuild.
     /// The rebuild will happen on the next frame in rebuild_active_view.
@@ -3433,7 +3433,7 @@ impl<'a> ScreenContext<'a> {
         self.screens.mark_top_rebuild();
     }
 
-    /// RFC-HAL-018 Stage 12B: Alias for request_screen_rebuild().
+    /// SPEC-HAL-018 Stage 12B: Alias for request_screen_rebuild().
     ///
     /// Shorthand for requesting a rebuild of the current screen.
     /// Equivalent to `request_screen_rebuild()`.
@@ -3441,7 +3441,7 @@ impl<'a> ScreenContext<'a> {
         self.request_screen_rebuild();
     }
 
-    /// RFC-HAL-018 Stage 12: Request a rebuild of the top modal.
+    /// SPEC-HAL-018 Stage 12: Request a rebuild of the top modal.
     ///
     /// Call this from handle_input when modal state changes require a rebuild.
     /// The rebuild will happen on the next frame in rebuild_active_view.
@@ -3472,7 +3472,7 @@ impl<'a> ScreenContext<'a> {
         self.app.set_theme(new_theme);
     }
 
-    /// RFC-HAL-269: Push a toast notification.
+    /// SPEC-HAL-269: Push a toast notification.
     pub fn push_toast(
         &mut self,
         message: impl Into<String>,
@@ -3482,7 +3482,7 @@ impl<'a> ScreenContext<'a> {
         self.app.push_toast(message, duration_ms, action)
     }
 
-    /// RFC-HAL-270: Push a persistent notification to the log.
+    /// SPEC-HAL-270: Push a persistent notification to the log.
     pub fn push_notification(
         &mut self,
         level: NotificationLevel,
@@ -3495,13 +3495,13 @@ impl<'a> ScreenContext<'a> {
             .push_notification(level, message, title, action, timestamp_ms)
     }
 
-    /// RFC-HAL-270: Read access to the notification log.
+    /// SPEC-HAL-270: Read access to the notification log.
     pub fn notification_manager(&self) -> std::cell::Ref<'_, NotificationManager> {
         self.app.notification_manager.borrow()
     }
 }
 
-/// RFC-HAL-018 Stage 4: Build-time context for Screen::build().
+/// SPEC-HAL-018 Stage 4: Build-time context for Screen::build().
 ///
 /// This context is used ONLY during the build phase (constructing widget trees).
 /// It deliberately excludes screens/modals to avoid borrow conflicts.
@@ -3510,14 +3510,14 @@ impl<'a> ScreenContext<'a> {
 /// Stage 10: Extended with tree access for widget mounting.
 pub struct ScreenFrameContext<'a> {
     pub app: &'a mut AppContext,
-    /// RFC-HAL-018 Stage 10: Tree access for mounting widgets.
+    /// SPEC-HAL-018 Stage 10: Tree access for mounting widgets.
     pub tree: &'a mut WidgetTree,
-    /// RFC-HAL-018 Stage 10: Parent node to mount screen widgets under.
+    /// SPEC-HAL-018 Stage 10: Parent node to mount screen widgets under.
     pub parent_node: NodeId,
 }
 
 impl<'a> ScreenFrameContext<'a> {
-    /// RFC-HAL-018 Stage 10: Mount a widget as a child of the current parent node.
+    /// SPEC-HAL-018 Stage 10: Mount a widget as a child of the current parent node.
     ///
     /// Called by Screen::build() implementations to add their root widget
     /// (and its subtree) to the tree under ScreenHost.
@@ -3528,7 +3528,7 @@ impl<'a> ScreenFrameContext<'a> {
     }
 }
 
-/// RFC-HAL-018: A full-screen UI state.
+/// SPEC-HAL-018: A full-screen UI state.
 ///
 /// Each screen owns its own widget tree and exposes its root widget via
 /// `build()`. Navigation and app-level logic go through `ScreenContext`.
@@ -3615,7 +3615,7 @@ pub trait Screen {
     /// Handle application-level events not routed through the widget tree.
     fn handle_app_event(&mut self, _event: &AppEvent, _cx: &mut ScreenContext<'_>) {}
 
-    /// RFC-HAL-018 Stage 7: Handle fused input events before widget tree routing.
+    /// SPEC-HAL-018 Stage 7: Handle fused input events before widget tree routing.
     ///
     /// Called on modals (top-first) and base screen before global shortcuts.
     /// Return true if the event was fully consumed and should not propagate.
@@ -3641,7 +3641,7 @@ pub trait Screen {
     /// Do NOT call request_redraw() from this method.
     fn flush_pending_actions(&mut self, _cx: &mut ScreenContext<'_>) {}
 
-    /// RFC-HAL-018 Stage 8: Return true if this modal covers the given logical point.
+    /// SPEC-HAL-018 Stage 8: Return true if this modal covers the given logical point.
     ///
     /// This is used for modal hit-test shielding. When a modal is open, pointer
     /// events that fall outside the modal's coverage area are consumed (blocked)
@@ -3660,7 +3660,7 @@ pub trait Screen {
         true
     }
 
-    /// RFC-HAL-127 Stage 4: Return the dismiss policy for this modal.
+    /// SPEC-HAL-127 Stage 4: Return the dismiss policy for this modal.
     ///
     /// S4.INV1: OverlayRoot uses this to decide when to dismiss the modal.
     /// Modal code must not decide dismissal itself.
@@ -3671,13 +3671,13 @@ pub trait Screen {
         DismissPolicy::modal_default()
     }
 
-    /// RFC-HAL-018 Stage 12: Mark this screen for rebuild.
+    /// SPEC-HAL-018 Stage 12: Mark this screen for rebuild.
     ///
     /// Called when screen state changes require a rebuild. Override to track
     /// internal state for incremental rebuild behavior.
     fn mark_rebuild(&mut self) {}
 
-    /// RFC-HAL-018 Stage 12: Check and consume the rebuild flag.
+    /// SPEC-HAL-018 Stage 12: Check and consume the rebuild flag.
     ///
     /// Default returns true (always rebuild). Screens that want incremental
     /// behavior should override to track and return their internal needs_rebuild state.
@@ -3693,7 +3693,7 @@ pub trait Screen {
     fn update(&mut self, _tree: &mut crate::core::widget_tree::WidgetTree) {}
 }
 
-/// RFC-HAL-018 Stage 12: Wrapper for screens/modals with rebuild tracking.
+/// SPEC-HAL-018 Stage 12: Wrapper for screens/modals with rebuild tracking.
 ///
 /// Each entry tracks whether the screen needs to be rebuilt on the next frame.
 /// This enables incremental rebuilds: only screens that changed are rebuilt.
@@ -3717,7 +3717,7 @@ impl ScreenEntry {
         }
     }
 
-    /// RFC-HAL-127 Stage 3: Read-only covers_point check for shielding.
+    /// SPEC-HAL-127 Stage 3: Read-only covers_point check for shielding.
     ///
     /// S3.INV3: Delegates to Screen::covers_point without mutation.
     pub(crate) fn covers_point(&self, pos: Point) -> bool {
@@ -3725,7 +3725,7 @@ impl ScreenEntry {
     }
 }
 
-/// RFC-HAL-018: Stack of screens for navigation.
+/// SPEC-HAL-018: Stack of screens for navigation.
 ///
 /// Represents the primary "where am I" navigation stack: dashboards,
 /// detail views, etc.
@@ -3777,7 +3777,7 @@ impl ScreenStack {
         result
     }
 
-    /// RFC-HAL-018 Stage 12/15: Mark the top screen for rebuild.
+    /// SPEC-HAL-018 Stage 12/15: Mark the top screen for rebuild.
     ///
     /// Called when screen state changes require a rebuild.
     /// Stage 15: Also calls screen.mark_rebuild() to sync internal flag.
@@ -3788,14 +3788,14 @@ impl ScreenStack {
         }
     }
 
-    /// RFC-HAL-018 Stage 12: Pop the top entry (screen + rebuild flag).
+    /// SPEC-HAL-018 Stage 12: Pop the top entry (screen + rebuild flag).
     ///
     /// Used by rebuild_active_view for conditional rebuild logic.
     pub(crate) fn pop_entry(&mut self) -> Option<ScreenEntry> {
         self.stack.pop()
     }
 
-    /// RFC-HAL-018 Stage 12: Push an entry back (screen + rebuild flag).
+    /// SPEC-HAL-018 Stage 12: Push an entry back (screen + rebuild flag).
     ///
     /// Used by rebuild_active_view after building.
     pub(crate) fn push_entry(&mut self, entry: ScreenEntry) {
@@ -3809,10 +3809,10 @@ impl Default for ScreenStack {
     }
 }
 
-/// RFC-HAL-018: Stack of modal overlays.
+/// SPEC-HAL-018: Stack of modal overlays.
 ///
 /// Stage 1 models modals as screens layered above the active screen,
-/// which matches the conceptual RFC design.
+/// which matches the conceptual SPEC design.
 pub struct ModalStack {
     stack: Vec<ScreenEntry>,
 }
@@ -3835,7 +3835,7 @@ impl ModalStack {
         self.stack.last_mut().map(|e| &mut e.screen)
     }
 
-    /// RFC-HAL-127 Stage 3: Read-only access to top entry for shielding checks.
+    /// SPEC-HAL-127 Stage 3: Read-only access to top entry for shielding checks.
     ///
     /// S3.INV3: This method allows shielding checks without ModalStack mutation.
     pub(crate) fn top_entry(&self) -> Option<&ScreenEntry> {
@@ -3864,7 +3864,7 @@ impl ModalStack {
         self.stack.pop().map(|e| e.screen)
     }
 
-    /// RFC-HAL-018 Stage 12: Pop the top entry (modal + rebuild flag).
+    /// SPEC-HAL-018 Stage 12: Pop the top entry (modal + rebuild flag).
     ///
     /// Used by rebuild_active_view for conditional rebuild logic.
     pub(crate) fn pop_entry(&mut self) -> Option<ScreenEntry> {
@@ -3887,7 +3887,7 @@ impl ModalStack {
         self.stack.iter_mut().map(|e| &mut e.screen)
     }
 
-    /// RFC-HAL-018 Stage 12/15: Mark the top modal for rebuild.
+    /// SPEC-HAL-018 Stage 12/15: Mark the top modal for rebuild.
     ///
     /// Called when modal state changes require a rebuild.
     /// Stage 15: Also calls screen.mark_rebuild() to sync internal flag.
@@ -3898,7 +3898,7 @@ impl ModalStack {
         }
     }
 
-    /// RFC-HAL-018 Stage 12: Drain all entries, returning them in reverse order.
+    /// SPEC-HAL-018 Stage 12: Drain all entries, returning them in reverse order.
     ///
     /// Used by close_all_modals to get mounted_nodes for cleanup.
     pub(crate) fn drain_entries_reverse(&mut self) -> Vec<ScreenEntry> {
@@ -3907,7 +3907,7 @@ impl ModalStack {
         result
     }
 
-    /// RFC-HAL-038 Stage 3: Get mounted nodes of all modals in stack order.
+    /// SPEC-HAL-038 Stage 3: Get mounted nodes of all modals in stack order.
     ///
     /// Returns NodeIds in bottom-to-top order, suitable for focus scope sync.
     /// Only includes modals that have been mounted (have mounted_node set).
@@ -3925,7 +3925,7 @@ impl Default for ModalStack {
     }
 }
 
-/// RFC-HAL-018: Keyboard shortcut (key + modifier state).
+/// SPEC-HAL-018: Keyboard shortcut (key + modifier state).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Shortcut {
     pub key: crate::core::event::KeyCode,
@@ -3946,13 +3946,13 @@ impl Shortcut {
     }
 }
 
-/// RFC-HAL-018: Shortcut handler.
+/// SPEC-HAL-018: Shortcut handler.
 ///
 /// Uses a higher-ranked lifetime so a single handler can operate with any
 /// temporary `ScreenContext<'_>` constructed by the caller.
 pub type ShortcutHandler = Box<dyn for<'a> Fn(&mut ScreenContext<'a>) -> bool>;
 
-/// RFC-HAL-018: Global keyboard shortcuts registry.
+/// SPEC-HAL-018: Global keyboard shortcuts registry.
 ///
 /// Stage 1: simple linear scan, no grouping or categories.
 pub struct GlobalShortcuts {
@@ -4007,7 +4007,7 @@ impl Default for GlobalShortcuts {
     }
 }
 
-/// RFC-HAL-018: Application root container.
+/// SPEC-HAL-018: Application root container.
 ///
 /// Owns global context, screen stack, modal stack, and shortcuts.
 /// Stage 3: Also owns the active render root NodeId.
@@ -4016,7 +4016,7 @@ pub struct AppRoot {
     pub screens: ScreenStack,
     pub modals: ModalStack,
     pub shortcuts: GlobalShortcuts,
-    /// RFC-HAL-127: The single authoritative overlay stack.
+    /// SPEC-HAL-127: The single authoritative overlay stack.
     ///
     /// Stage 1: Structure only. Not wired to input routing yet.
     /// ModalStack remains the storage of modal screens.
@@ -4024,11 +4024,11 @@ pub struct AppRoot {
     /// and input capture semantics.
     pub overlay_root: OverlayRoot,
     root_node: NodeId,
-    /// RFC-HAL-018 Stage 12: The currently mounted base screen widget.
+    /// SPEC-HAL-018 Stage 12: The currently mounted base screen widget.
     /// Only ONE base screen widget should be in the tree at a time.
     /// When the screen stack changes (push/pop/replace), this is updated.
     base_screen_node: Option<NodeId>,
-    /// RFC-HAL-018 Stage 12 / RFC-HAL-127 Stage 4.2: Pending widget teardowns.
+    /// SPEC-HAL-018 Stage 12 / SPEC-HAL-127 Stage 4.2: Pending widget teardowns.
     ///
     /// When modals are closed, their mounted NodeIds are queued here for
     /// deferred removal from the widget tree.
@@ -4041,16 +4041,16 @@ pub struct AppRoot {
     /// On rebuild_active_view:
     ///   - For each pending teardown: remove widget from tree (unmount)
     pending_widget_teardowns: Vec<NodeId>,
-    /// RFC-HAL-269: Mounted toast widget node (non-modal overlay).
+    /// SPEC-HAL-269: Mounted toast widget node (non-modal overlay).
     toast_widget_node: Option<NodeId>,
 }
 
 impl AppRoot {
     /// Create a new AppRoot with the given context and initial root node.
     ///
-    /// RFC-HAL-020 Stage 3: Automatically registers built-in actions.
+    /// SPEC-HAL-020 Stage 3: Automatically registers built-in actions.
     pub fn new(mut context: AppContext, root_node: NodeId) -> Self {
-        // RFC-HAL-020 Stage 3: Register built-in actions at startup
+        // SPEC-HAL-020 Stage 3: Register built-in actions at startup
         crate::runtime::register_builtin_actions(&mut context.registry);
 
         Self {
@@ -4081,7 +4081,7 @@ impl AppRoot {
     }
 
     // ========================================================================
-    // RFC-HAL-018 Stage 6: Screen Stack Operations (with lifecycle)
+    // SPEC-HAL-018 Stage 6: Screen Stack Operations (with lifecycle)
     // ========================================================================
 
     /// Push a new screen onto the stack.
@@ -4218,7 +4218,7 @@ impl AppRoot {
     }
 
     // ========================================================================
-    // RFC-HAL-018 Stage 6: Modal Stack Operations (with lifecycle)
+    // SPEC-HAL-018 Stage 6: Modal Stack Operations (with lifecycle)
     // ========================================================================
 
     /// Open a new modal on top of the stack.
@@ -4317,7 +4317,7 @@ impl AppRoot {
         self.overlay_root.assert_in_sync(self.modals.len());
     }
 
-    /// RFC-HAL-020 Stage 7: Open the action palette modal.
+    /// SPEC-HAL-020 Stage 7: Open the action palette modal.
     ///
     /// Convenience method for opening the action palette as a modal overlay.
     /// The palette allows searching and executing actions via keyboard shortcuts.
@@ -4350,7 +4350,7 @@ impl AppRoot {
         }
     }
 
-    /// RFC-HAL-018 Stage 4/10/12: Rebuild the subtree under `root_node` to reflect
+    /// SPEC-HAL-018 Stage 4/10/12: Rebuild the subtree under `root_node` to reflect
     /// the current base screen + modals.
     ///
     /// Model A1: stateless host, screens own their internal widget state.
@@ -4506,7 +4506,7 @@ impl AppRoot {
             }
         }
 
-        // RFC-HAL-269: Mount/unmount ToastWidget based on queue state
+        // SPEC-HAL-269: Mount/unmount ToastWidget based on queue state
         let has_active_toasts = self.context.toast_manager.borrow().has_active();
         if has_active_toasts && self.toast_widget_node.is_none() {
             let widget = ToastWidget::new(Rc::clone(&self.context.toast_manager));
@@ -4530,7 +4530,7 @@ impl AppRoot {
     }
 
     // ========================================================================
-    // RFC-HAL-127 STAGE 4.1 INVARIANTS — AppRoot Dismissal Semantics
+    // SPEC-HAL-127 STAGE 4.1 INVARIANTS — AppRoot Dismissal Semantics
     // ========================================================================
     //
     // **S4.1.INV1 — One Event → At Most One Modal Close**
@@ -4557,7 +4557,7 @@ impl AppRoot {
     //   Only one path fires per event.
     // ========================================================================
 
-    /// RFC-HAL-018 Stage 2+5: High-level input routing (shortcuts + ESC).
+    /// SPEC-HAL-018 Stage 2+5: High-level input routing (shortcuts + ESC).
     ///
     /// Returns true if the event was fully handled at the app layer and
     /// should NOT be routed further into the widget tree.
@@ -4590,7 +4590,7 @@ impl AppRoot {
                 return true;
             }
 
-            // 2. RFC-HAL-127 Stage 4: ESC closes top modal (if policy allows)
+            // 2. SPEC-HAL-127 Stage 4: ESC closes top modal (if policy allows)
             // S4.INV1: OverlayRoot owns dismissal policy
             // S4.INV2: Modal code must not decide dismissal
             if *key_code == KeyCode::Escape && !self.overlay_root.is_empty() {
@@ -4611,7 +4611,7 @@ impl AppRoot {
         false
     }
 
-    /// RFC-HAL-018 Stage 7+8: Modal-priority input routing with pointer shielding.
+    /// SPEC-HAL-018 Stage 7+8: Modal-priority input routing with pointer shielding.
     ///
     /// Returns true if the event was fully handled and should NOT be routed
     /// to the widget tree.
@@ -4687,7 +4687,7 @@ impl AppRoot {
             return true;
         }
 
-        // 4. RFC-HAL-020 Stage 2: Action system shortcut dispatch
+        // 4. SPEC-HAL-020 Stage 2: Action system shortcut dispatch
         //    After global shortcuts but before modal pointer shielding.
         //    Only handles KeyDown events.
         if let FusedInputEvent::KeyDown {
@@ -4696,12 +4696,12 @@ impl AppRoot {
             ..
         } = event
         {
-            // RFC-HAL-020C: Layered binding lookup
+            // SPEC-HAL-020C: Layered binding lookup
             let pattern = crate::runtime::binding_registry::InputPattern::from_key_modifiers(
                 *key_code, *modifiers,
             );
             // Look up action via binding_registry (mutable for lazy resolve), then copy handler.
-            // RFC-HAL-176: Skip engine-level actions (100..199) — they are dispatched by
+            // SPEC-HAL-176: Skip engine-level actions (100..199) — they are dispatched by
             // the event router which has full context (tree, domain_state, focus).
             let handler_opt = {
                 let action_id = self.context.registry.binding_registry.lookup(&pattern);
@@ -4717,7 +4717,7 @@ impl AppRoot {
             }
         }
 
-        // 5. RFC-HAL-127 Stage 4: Modal pointer/scroll shielding + outside-click dismissal
+        // 5. SPEC-HAL-127 Stage 4: Modal pointer/scroll shielding + outside-click dismissal
         //    S3.INV2: OverlayRoot is the authority for modal presence
         //    S3.INV3: No ModalStack mutation during shielding checks
         //    S3.INV4: Same path for pointer and scroll events
@@ -4812,7 +4812,7 @@ impl AppRoot {
         }
     }
 
-    /// RFC-HAL-018 Stage 9: Process navigation commands queued by screens/modals.
+    /// SPEC-HAL-018 Stage 9: Process navigation commands queued by screens/modals.
     ///
     /// Executes commands using existing lifecycle-aware methods:
     /// push_screen/pop_screen/replace_screen/clear_screens,
@@ -4856,10 +4856,10 @@ impl AppRoot {
     }
 
     // ========================================================================
-    // RFC-HAL-038 Stage 3: Focus Scope Integration
+    // SPEC-HAL-038 Stage 3: Focus Scope Integration
     // ========================================================================
 
-    /// RFC-HAL-038 Stage 3: Get the mounted nodes of all open modals.
+    /// SPEC-HAL-038 Stage 3: Get the mounted nodes of all open modals.
     ///
     /// Returns modal nodes in stack order (bottom-to-top), suitable for
     /// passing to EventRouter::sync_focus_scopes().
@@ -4872,10 +4872,10 @@ impl AppRoot {
 }
 
 // ============================================================================
-// RFC-HAL-018 Stage 16: App Facade for Simplified Example Setup
+// SPEC-HAL-018 Stage 16: App Facade for Simplified Example Setup
 // ============================================================================
 
-/// RFC-HAL-018 Stage 16: Configuration for the App facade.
+/// SPEC-HAL-018 Stage 16: Configuration for the App facade.
 ///
 /// Allows customizing window title, size, and theme before running.
 pub struct AppConfig {
@@ -4923,7 +4923,7 @@ impl AppConfig {
     }
 }
 
-/// RFC-HAL-018 Stage 16: Simplified App facade for examples.
+/// SPEC-HAL-018 Stage 16: Simplified App facade for examples.
 ///
 /// Provides a high-level API for running Halcyon applications:
 /// ```ignore
@@ -4983,10 +4983,10 @@ impl App {
             physical_size.height,
         ));
 
-        // RFC-HAL-081B: Create wgpu surface for the window and register as render target
+        // SPEC-HAL-081B: Create wgpu surface for the window and register as render target
         let wgpu_surface = renderer.create_surface_for_window(window.clone());
 
-        // RFC-HAL-084: DrawPlanBuilder owns Build phase (consumes SceneGraph, produces DrawPlan)
+        // SPEC-HAL-084: DrawPlanBuilder owns Build phase (consumes SceneGraph, produces DrawPlan)
         let mut draw_plan_builder: DrawPlanBuilder<crate::compositor::MultiSurfaceContract> =
             DrawPlanBuilder::new();
 
@@ -5012,29 +5012,29 @@ impl App {
         app_root.rebuild_active_view(&mut widget_tree);
 
         let mut event_router = EventRouter::new();
-        // RFC-HAL-151: Interaction domains own per-window interaction state
+        // SPEC-HAL-151: Interaction domains own per-window interaction state
         let mut interaction_domains = InteractionDomains::new();
         let mut input_fusion = crate::core::input_fusion::InputFusion::new();
         let mut ticker = EngineTicker::new(Instant::now());
         let mut fused_events = Vec::new();
         let mut last_cursor_pos = (0.0, 0.0);
         let mut current_modifiers = Modifiers::default();
-        // RFC-HAL-021 Stage 3: TransitionLayer owns animation timelines and policy
+        // SPEC-HAL-021 Stage 3: TransitionLayer owns animation timelines and policy
         // INV-TL-4: TransitionLayer is the sole animation policy owner
         let mut transition_layer = crate::core::transition::TransitionLayer::new();
-        // RFC-HAL-078 Stage 3: Engine-owned storage for active layout transitions
-        // RFC-HAL-078 FIX: Now mutable since binding happens inside build_scene
+        // SPEC-HAL-078 Stage 3: Engine-owned storage for active layout transitions
+        // SPEC-HAL-078 FIX: Now mutable since binding happens inside build_scene
         let mut active_layout_transitions = ActiveLayoutTransitions::new();
-        // RFC-HAL-265 M8: Icon registry for paint-time icon lookup
+        // SPEC-HAL-265 M8: Icon registry for paint-time icon lookup
         let icon_registry = crate::core::icons::builtin_registry();
-        // RFC-HAL-081B: Create compositor for surface-ordered rendering
+        // SPEC-HAL-081B: Create compositor for surface-ordered rendering
         // Multi-surface contract: base surface covering viewport with scene_key=BASE
         let viewport_rect = RectF::new(0.0, 0.0, self.config.width, self.config.height);
         let mut compositor = crate::compositor::Compositor::new(viewport_rect);
         let base_surface_id =
             compositor.create_surface(0, viewport_rect, crate::compositor::SceneKey::BASE);
 
-        // RFC-HAL-081B: Register the render target for the base surface
+        // SPEC-HAL-081B: Register the render target for the base surface
         renderer
             .register_render_target(
                 base_surface_id,
@@ -5042,13 +5042,13 @@ impl App {
                 (physical_size.width, physical_size.height),
                 scale_factor as f32,
             )
-            .expect("RFC-HAL-081B: Failed to register render target");
-        // RFC-HAL-083 Phase-4: Identity-only snapshot for scene diff (no heavy data)
+            .expect("SPEC-HAL-081B: Failed to register render target");
+        // SPEC-HAL-083 Phase-4: Identity-only snapshot for scene diff (no heavy data)
         // Only used in debug builds for diff logging.
         #[cfg(debug_assertions)]
         let mut prev_scene_keys: Option<Vec<SceneNodeKey>> = None;
 
-        // RFC-HAL-083 Phase-16: Scene cache and consumers
+        // SPEC-HAL-083 Phase-16: Scene cache and consumers
         // Cache stores entries keyed by SceneNodeKey. Consumers process diff events.
         #[cfg(debug_assertions)]
         let mut scene_cache = SceneCache::new();
@@ -5096,7 +5096,7 @@ impl App {
         // translates it into at most one window.request_redraw() per vsync cadence.
         let mut pending_render: bool = false;
 
-        // RFC-HAL-226A: Framework-level tooltip manager
+        // SPEC-HAL-226A: Framework-level tooltip manager
         let mut tooltip_manager =
             crate::model::tooltip::TooltipManager::new(crate::model::tooltip::TooltipTiming {
                 show_delay_ms: theme.tooltip.show_delay_ms,
@@ -5324,7 +5324,7 @@ impl App {
                                         );
                                     }
 
-                                    // RFC-HAL-081B: Resize via render target registry
+                                    // SPEC-HAL-081B: Resize via render target registry
                                     let resize_target_start = Instant::now();
                                     let _ = renderer
                                         .resize_render_target(base_surface_id, (size.width, size.height));
@@ -5389,11 +5389,11 @@ impl App {
                                     }
                                 }
 
-                                // RFC-HAL-041/042: Canonical frame timing
+                                // SPEC-HAL-041/042: Canonical frame timing
                                 let frame_time = ticker.begin_frame();
 
-                                // RFC-HAL-088 Stage 3: Update scroll animations BEFORE event routing
-                                // RFC-HAL-146: Must hold Update authority for visual state mutations.
+                                // SPEC-HAL-088 Stage 3: Update scroll animations BEFORE event routing
+                                // SPEC-HAL-146: Must hold Update authority for visual state mutations.
                                 let dt_secs = frame_time.dt.as_secs_f32();
                                 {
                                     let _update_authority = UpdateAuthorityGuard::enter();
@@ -5403,8 +5403,8 @@ impl App {
                                 // Get active root for this frame (used by geometry update, event routing, and scene building)
                                 let active_root = app_root.active_root_node();
 
-                                // RFC-HAL-088 Stage 3: Recompute positions and viewports for hit-testing
-                                // RFC-HAL-141: Must hold Layout authority for geometry mutations.
+                                // SPEC-HAL-088 Stage 3: Recompute positions and viewports for hit-testing
+                                // SPEC-HAL-141: Must hold Layout authority for geometry mutations.
                                 {
                                     let _layout_authority = LayoutAuthorityGuard::enter();
                                     compute_absolute_positions(
@@ -5420,12 +5420,12 @@ impl App {
                                     widget_tree.compute_viewports(active_root);
                                 }
 
-                                // RFC-HAL-086 Stage 12: Signal animation when scroll needs continuous frames
+                                // SPEC-HAL-086 Stage 12: Signal animation when scroll needs continuous frames
                                 if widget_tree.any_scroll_needs_animation() {
                                     ticker.notify_reason(FrameReason::Animation);
                                 }
 
-                                // RFC-HAL-101 Stage-4C: Signal animation if any widget needs continuous frames
+                                // SPEC-HAL-101 Stage-4C: Signal animation if any widget needs continuous frames
                                 if widget_tree.any_widget_needs_animation() {
                                     ticker.notify_reason(FrameReason::Animation);
                                 }
@@ -5435,7 +5435,7 @@ impl App {
                                     || widget_tree.any_widget_needs_animation()
                                     || transition_layer.has_active_animations();
 
-                                // RFC-HAL-241: Update drag ghost smoothing
+                                // SPEC-HAL-241: Update drag ghost smoothing
                                 if let Some(session) = interaction_domains.primary_state_mut().drag_drop.session_mut() {
                                     session.update(dt_secs);
                                     ticker.notify_reason(FrameReason::Animation);
@@ -5449,13 +5449,13 @@ impl App {
                                     &mut fused_events,
                                 );
 
-                                // RFC-HAL-101 Stage-4: Set frame time for caret blinking
+                                // SPEC-HAL-101 Stage-4: Set frame time for caret blinking
                                 event_router
                                     .set_frame_time_ms(ticker.frame_time_ms(frame_time.now));
 
                                 // Route events through AppRoot first
                                 for event in fused_events.drain(..) {
-                                    // RFC-HAL-226A: Track pointer position for tooltip hover detection
+                                    // SPEC-HAL-226A: Track pointer position for tooltip hover detection
                                     match &event {
                                         FusedInputEvent::PointerMove { pos, .. }
                                         | FusedInputEvent::PointerDown { pos, .. }
@@ -5464,7 +5464,7 @@ impl App {
                                         }
                                         _ => {}
                                     }
-                                    // RFC-HAL-226A: Dismiss tooltip on pointer-down or Escape
+                                    // SPEC-HAL-226A: Dismiss tooltip on pointer-down or Escape
                                     if matches!(&event, FusedInputEvent::PointerDown { .. }) {
                                         tooltip_manager.pointer_down();
                                     }
@@ -5474,17 +5474,17 @@ impl App {
                                         }
                                     }
 
-                                    // RFC-HAL-151: Active-window gate - drop events from non-active windows
+                                    // SPEC-HAL-151: Active-window gate - drop events from non-active windows
                                     // except FocusChanged, Resize, and Tick which are always routed
                                     if !interaction_domains.should_route_event(&event) {
                                         tracing::debug!(
-                                            "RFC-HAL-151: Dropped event from non-active window {:?}",
+                                            "SPEC-HAL-151: Dropped event from non-active window {:?}",
                                             event.window_id().0
                                         );
                                         continue;
                                     }
 
-                                    // RFC-HAL-151: Handle FocusChanged specially for domain teardown
+                                    // SPEC-HAL-151: Handle FocusChanged specially for domain teardown
                                     let domain_state =
                                         if let FusedInputEvent::FocusChanged { window_id, focused, .. } =
                                             &event
@@ -5494,20 +5494,20 @@ impl App {
                                                 Some(state) => state,
                                                 None => {
                                                     tracing::debug!(
-                                                        "RFC-HAL-151: No domain for window {:?}, dropping FocusChanged",
+                                                        "SPEC-HAL-151: No domain for window {:?}, dropping FocusChanged",
                                                         window_id.0
                                                     );
                                                     continue;
                                                 }
                                             }
                                         } else {
-                                            // RFC-HAL-151: Resolve domain from window_id
+                                            // SPEC-HAL-151: Resolve domain from window_id
                                             let window_id = event.window_id();
                                             match interaction_domains.resolve_window_mut(window_id) {
                                                 Some(state) => state,
                                                 None => {
                                                     tracing::debug!(
-                                                        "RFC-HAL-151: No domain for window {:?}, dropping event",
+                                                        "SPEC-HAL-151: No domain for window {:?}, dropping event",
                                                         window_id.0
                                                     );
                                                     continue;
@@ -5520,7 +5520,7 @@ impl App {
                                     {
                                         continue;
                                     }
-                                    // RFC-HAL-176: Engine action dispatch (shared with run_ui_loop)
+                                    // SPEC-HAL-176: Engine action dispatch (shared with run_ui_loop)
                                     if dispatch_engine_action(
                                         &event,
                                         &mut app_root.context.registry.binding_registry,
@@ -5531,7 +5531,7 @@ impl App {
                                     ) {
                                         continue;
                                     }
-                                    // RFC-HAL-021 Stage 4: Inject animation capability ONLY for PointerMove
+                                    // SPEC-HAL-021 Stage 4: Inject animation capability ONLY for PointerMove
                                     // INV-TL-2: Router accepts but does not own animation
                                     let animation =
                                         if matches!(event, FusedInputEvent::PointerMove { .. }) {
@@ -5555,7 +5555,7 @@ impl App {
                                 // smoothing paths like drag-resize.
                                 app_root.flush_pending_actions_all(&mut widget_tree);
 
-                                // RFC-HAL-269: Flush dismissed toasts in Phase 2
+                                // SPEC-HAL-269: Flush dismissed toasts in Phase 2
                                 app_root.context.toast_manager.borrow_mut().flush_dismissed();
 
                                 // Stage 42I: Immediate redraw after event routing when continuous frames needed.
@@ -5575,7 +5575,7 @@ impl App {
                                 }
 
                                 // INV-CURSOR-EPHEMERAL: Apply cursor request from widgets.
-                                // RFC-HAL-268: Sticky cursor-hidden state — Hidden persists across
+                                // SPEC-HAL-268: Sticky cursor-hidden state — Hidden persists across
                                 // events that don't explicitly request a cursor.
                                 let explicit_request = event_router.take_requested_cursor();
 
@@ -5615,9 +5615,9 @@ impl App {
                                 // Rebuild active view
                                 app_root.rebuild_active_view(&mut widget_tree);
 
-                                // RFC-HAL-128 Stage 5: Lifecycle cleanup for destroyed widgets
+                                // SPEC-HAL-128 Stage 5: Lifecycle cleanup for destroyed widgets
                                 //
-                                // RFC-HAL-151: Single widget tree belongs to PRIMARY window.
+                                // SPEC-HAL-151: Single widget tree belongs to PRIMARY window.
                                 // Multi-window requires per-window widget trees (not yet implemented).
                                 debug_assert!(
                                     interaction_domains.active_window() == Some(WindowId::PRIMARY)
@@ -5655,7 +5655,7 @@ impl App {
                                         }
                                     }
                                 }
-                                // RFC-HAL-031: Clean up signal subscriptions for removed nodes
+                                // SPEC-HAL-031: Clean up signal subscriptions for removed nodes
                                 let removed_node_ids = widget_tree.drain_pending_node_removals();
                                 if !removed_node_ids.is_empty() {
                                     app_root.context.signals.remove_subscribers(&removed_node_ids);
@@ -5663,7 +5663,7 @@ impl App {
 
                                 // Sync focus scopes with modal state
                                 //
-                                // RFC-HAL-151: Focus scopes are primary-window-only until per-window trees exist.
+                                // SPEC-HAL-151: Focus scopes are primary-window-only until per-window trees exist.
                                 debug_assert!(
                                     interaction_domains.active_window() == Some(WindowId::PRIMARY)
                                         || interaction_domains.active_window().is_none(),
@@ -5673,7 +5673,7 @@ impl App {
                                 event_router
                                     .sync_focus_scopes(&mut widget_tree, &modal_nodes, interaction_domains.primary_state_mut());
 
-                                // RFC-HAL-226A: Keep engine active while tooltip timer runs.
+                                // SPEC-HAL-226A: Keep engine active while tooltip timer runs.
                                 // notify_reason prevents throttle-skipping the frame.
                                 // animation_needed drives AboutToWait → request_redraw → next frame.
                                 // Both are required: one prevents skipping, the other causes delivery.
@@ -5693,22 +5693,22 @@ impl App {
                                     widget_tree.mark_subtree_dirty(active_root);
                                 }
 
-                                // RFC-HAL-031: Apply signal-driven dirty marks before layout
+                                // SPEC-HAL-031: Apply signal-driven dirty marks before layout
                                 let dirty_nodes = app_root.context.signals.take_pending_dirty();
                                 for node_id in dirty_nodes {
                                     widget_tree.mark_layout_dirty(node_id);
                                 }
 
-                                // RFC-HAL-190: Deferred Mutation Phase
+                                // SPEC-HAL-190: Deferred Mutation Phase
                                 // Process intents emitted during event routing before layout runs.
                                 // This allows authority owners to mutate their state in response to
                                 // child widget intents, with changes reflected in the upcoming layout.
                                 run_deferred_mutation_phase(&mut widget_tree);
 
                                 // Build and render scene
-                                // RFC-HAL-021 Stage 3: Advance TransitionLayer and pass timeline to build_scene
-                                // RFC-HAL-078 Stage 3: Pass active_layout_transitions for paint-time interpolation
-                                // RFC-HAL-078 FIX: transition_layer and active_layout_transitions now mutable
+                                // SPEC-HAL-021 Stage 3: Advance TransitionLayer and pass timeline to build_scene
+                                // SPEC-HAL-078 Stage 3: Pass active_layout_transitions for paint-time interpolation
+                                // SPEC-HAL-078 FIX: transition_layer and active_layout_transitions now mutable
                                 // INV-TL-3: Timeline does not request frames; caller decides when to call
                                 let now_secs = ticker.frame_time_ms(frame_time.now) as f64 / 1000.0;
                                 transition_layer.advance(now_secs);
@@ -5716,7 +5716,7 @@ impl App {
                                 let frame_dt = frame_time.dt.as_secs_f32();
                                 // Take pending focus reveal for post-layout scroll adjustment
                                 let pending_focus_reveal = event_router.take_pending_focus_reveal();
-                                // RFC-HAL-078 Stage 0: Swap layout transition geometry buffers.
+                                // SPEC-HAL-078 Stage 0: Swap layout transition geometry buffers.
                                 // begin_layout_transition_frame() clears the current-frame geometry
                                 // map and moves it to previous. Without this, the map grows unboundedly
                                 // (~69 entries per frame) and collect_rect_change_candidates() becomes
@@ -5726,7 +5726,7 @@ impl App {
                                 let build_scene_start = Instant::now();
                                 let active_drag = interaction_domains.primary_state().drag_drop.session();
 
-                                // RFC-HAL-226A: Tick tooltip timer BEFORE build_scene.
+                                // SPEC-HAL-226A: Tick tooltip timer BEFORE build_scene.
                                 tooltip_manager.tick(frame_dt, frame_time_ms);
                                 let tooltip_render = if tooltip_manager.is_visible() {
                                     if let (Some(content), Some(trigger_rect)) = (
@@ -5777,7 +5777,7 @@ impl App {
                                 );
                                 resize_profiler::add_build_scene_time_us(build_scene_start.elapsed().as_micros() as u64);
 
-                                // RFC-HAL-226A: Update tooltip manager from this frame's triggers.
+                                // SPEC-HAL-226A: Update tooltip manager from this frame's triggers.
                                 {
                                     if !tooltip_triggers.is_empty() {
                                         *tooltip_manager.triggers_mut() = tooltip_triggers;
@@ -5812,7 +5812,7 @@ impl App {
                                 }
 
                                 // ============================================================
-                                // RFC-HAL-083 Phase-4: Scene Diff at UI→Render Handoff
+                                // SPEC-HAL-083 Phase-4: Scene Diff at UI→Render Handoff
                                 //
                                 // Compute identity-based diff. NO behavior change.
                                 // Logging only when HALCYON_TRACE_SCENE_DIFF=1 (debug builds).
@@ -5827,22 +5827,22 @@ impl App {
                                     if std::env::var("HALCYON_TRACE_SCENE_DIFF").is_ok() && !delta.is_empty()
                                     {
                                         tracing::debug!(
-                                            "RFC-HAL-083 SceneDiff: +{} -{} ~{}",
+                                            "SPEC-HAL-083 SceneDiff: +{} -{} ~{}",
                                             delta.inserts.len(),
                                             delta.removes.len(),
                                             delta.updates.len()
                                         );
                                     }
 
-                                    // RFC-HAL-083 Phase-11: Identity consumption dry-run
+                                    // SPEC-HAL-083 Phase-11: Identity consumption dry-run
                                     // Logs detailed identity changes when HALCYON_TRACE_SCENE_IDENTITY=1
                                     trace_identity_changes(&delta, &current_keys);
 
-                                    // RFC-HAL-083 Phase-12: Identity stability assertions
+                                    // SPEC-HAL-083 Phase-12: Identity stability assertions
                                     // Verifies stable keys maintain widget affinity across frames
                                     assert_identity_stability(&delta, scene.key_widget_map());
 
-                                    // RFC-HAL-083 Phase-16: Dispatch cache operations
+                                    // SPEC-HAL-083 Phase-16: Dispatch cache operations
                                     // After diff, before render. Mode is Disabled by default.
                                     dispatch_cache_operations(
                                         SceneCacheExecutionMode::Disabled,
@@ -5855,12 +5855,12 @@ impl App {
                                     prev_scene_keys = Some(current_keys);
                                 }
 
-                                // RFC-HAL-081B + RFC-HAL-163: Build phase — consume scene to produce DrawPlan
+                                // SPEC-HAL-081B + SPEC-HAL-163: Build phase — consume scene to produce DrawPlan
                                 // Multi-surface path via snapshot_multi() and build_multi()
                                 let surface_stack = compositor.snapshot_multi();
 
                                 // ============================================================
-                                // RFC-HAL-163: Per-surface scene ownership (INV-SCENE-001)
+                                // SPEC-HAL-163: Per-surface scene ownership (INV-SCENE-001)
                                 // ============================================================
                                 // INVARIANT: SceneGraphs must NEVER be cloned across surfaces.
                                 // Any reintroduction of `scene.clone()` here is an invariant violation.
@@ -5877,7 +5877,7 @@ impl App {
                                     surface_scenes.insert(surface_desc.id, surface_scene);
                                 }
 
-                                // RFC-HAL-295: Process deferred texture registrations.
+                                // SPEC-HAL-295: Process deferred texture registrations.
                                 // Widgets (e.g., Plot) push registrations during layout.
                                 // Drain before compile so the renderer knows about new textures.
                                 renderer.drain_pending_image_registrations();
@@ -5895,14 +5895,14 @@ impl App {
                                 let draw_plan_us = draw_plan_start.elapsed().as_micros();
                                 resize_profiler::add_draw_plan_time_us(draw_plan_us as u64);
 
-                                // RFC-HAL-081B: Compile phase — GPU buffer uploads (multi-target)
+                                // SPEC-HAL-081B: Compile phase — GPU buffer uploads (multi-target)
                                 let compile_start = Instant::now();
                                 match renderer.compile_multi(&draw_plan) {
                                     Ok(Some(compiled)) => {
                                         let compile_us = compile_start.elapsed().as_micros();
                                         resize_profiler::add_compile_time_us(compile_us as u64);
 
-                                        // RFC-HAL-081B: Execute phase — command encoding per target
+                                        // SPEC-HAL-081B: Execute phase — command encoding per target
                                         let render_start = Instant::now();
                                         let outputs = renderer.render_multi(compiled);
                                         let render_us = render_start.elapsed().as_micros();

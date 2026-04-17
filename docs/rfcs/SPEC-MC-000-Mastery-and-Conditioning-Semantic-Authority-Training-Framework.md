@@ -1,7 +1,7 @@
-# RFC-MC-000: Mastery & Conditioning — Semantic Authority Training Framework
+# SPEC-MC-000: Mastery & Conditioning — Semantic Authority Training Framework
 
 **Status:** Draft (Binding upon adoption)  
-**Series:** RFC-MC  
+**Series:** SPEC-MC  
 **Layer:** Cognitive / Architectural Reasoning Discipline  
 **Owner:** Core Architecture (Human Operator)  
 **Applies To:** All MC sessions, drills, survival zones, and scoring events  
@@ -11,12 +11,12 @@
 
 ## 1. Purpose
 
-This RFC establishes a formal framework for **training semantic mastery** in complex technical domains.
+This SPEC establishes a formal framework for **training semantic mastery** in complex technical domains.
 
 The goal is not knowledge accumulation.  
 The goal is **internal model correction** under pressure.
 
-RFC-MC defines a controlled environment where:
+SPEC-MC defines a controlled environment where:
 - Meaning is treated as a **load-bearing structure**.
 - Ambiguity is eliminated by constraint.
 - Incorrect internal models are exposed, scored, and corrected.
@@ -30,7 +30,7 @@ This series exists to condition the human operator to:
 
 ## 2. Definition: Meaning (Binding)
 
-Within RFC-MC, **meaning** is defined as:
+Within SPEC-MC, **meaning** is defined as:
 
 > The authoritative interpretation that determines which actions are valid and which are forbidden inside a domain.
 
@@ -127,7 +127,7 @@ Failure triggers:
 
 ## 7. Non-Goals
 
-RFC-MC explicitly does **not** aim to:
+SPEC-MC explicitly does **not** aim to:
 - Be friendly.
 - Be motivational.
 - Be comprehensive.
@@ -140,10 +140,10 @@ MC optimizes for **clarity through pressure**, not throughput.
 
 ## 8. Relationship to Halcyon
 
-RFC-MC is **orthogonal** to Halcyon’s runtime architecture.
+SPEC-MC is **orthogonal** to Halcyon’s runtime architecture.
 
 However:
-- All Halcyon RFC language around *semantic authority*, *ownership*, *truth*, and *meaning* is grounded here.
+- All Halcyon SPEC language around *semantic authority*, *ownership*, *truth*, and *meaning* is grounded here.
 - MC exists to train the human operator to **think in the same invariants Halcyon enforces in code**.
 
 MC is the **human-side enforcement layer**.
@@ -174,11 +174,11 @@ Both outcomes are valid.
 
 ---
 
-## 11. Authority of This RFC
+## 11. Authority of This SPEC
 
-RFC-MC-000 is **constitutional**.
+SPEC-MC-000 is **constitutional**.
 
-All RFC-MC documents:
+All SPEC-MC documents:
 - Must comply with this framework.
 - May not weaken scoring.
 - May not soften failure definitions.

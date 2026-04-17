@@ -1,11 +1,11 @@
-# RFC-HAL-196: Column Visibility and Recovery Mechanisms
+# SPEC-HAL-196: Column Visibility and Recovery Mechanisms
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** TabularSubstrate Column Model / ListView Semantics
 **Owner:** TabularSubstrate (state), ListView (presentation semantics), Host (UI exposure)
 **Audience:** Engine, Widget, Interaction, Layout, Demo/Examples
 **Scope:** ListView, TreeView projection over TabularSubstrate, Grid-like views consuming TabularSubstrate
-**Depends On:** RFC-HAL-179A, RFC-HAL-195 (Authority), TabularSubstrate geometry/column model
+**Depends On:** SPEC-HAL-179A, SPEC-HAL-195 (Authority), TabularSubstrate geometry/column model
 **Non-Goals:** Multi-level headers, spanning, column groups, banded headers, pivot-style projections
 
 ---
@@ -157,7 +157,7 @@ A view that supports hiding MUST also support recovery. Recovery may be delivere
 - A dedicated "Column chooser" panel/sheet
 - A host-provided command surface (programmatic API) if the view is embedded without chrome
 
-This RFC mandates existence, not UI aesthetics.
+This SPEC mandates existence, not UI aesthetics.
 
 ### 4.3 Minimum Visible Columns Policy
 
@@ -195,7 +195,7 @@ When a column is hidden:
 - Total content width is computed over visible columns only.
 - Any cached geometry epochs must invalidate appropriately (same as width change).
 
-This RFC does not prescribe the internal geometry table representation, only outputs.
+This SPEC does not prescribe the internal geometry table representation, only outputs.
 
 ---
 
@@ -212,7 +212,7 @@ Policy must be chosen and made consistent:
 - **Policy A (Recommended):** Keep sort active. Sorting remains, indicators are absent because column is hidden. When column is shown again, indicator returns.
 - **Policy B:** Clear sort. Hiding a sorted column clears sorting state.
 
-This RFC allows either, but requires it be documented in the consumer's RFC or implementation notes. No silent flip-flopping.
+This SPEC allows either, but requires it be documented in the consumer's SPEC or implementation notes. No silent flip-flopping.
 
 ### 7.2 Column Selection
 
@@ -267,12 +267,12 @@ Minimum verification for any consumer implementing visibility:
 
 ---
 
-## 11. Notes for Later RFCs
+## 11. Notes for Later SPECs
 
-This RFC intentionally limits scope. Future RFCs may build on it:
+This SPEC intentionally limits scope. Future SPECs may build on it:
 
-- Column pinning over scroll domains (RFC-HAL-197)
-- Column selection model (RFC-HAL-198)
+- Column pinning over scroll domains (SPEC-HAL-197)
+- Column selection model (SPEC-HAL-198)
 - Sorting semantics (future)
 - Column reordering (future)
 

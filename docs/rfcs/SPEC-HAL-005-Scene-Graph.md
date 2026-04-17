@@ -1,18 +1,18 @@
-# **RFC-HAL-005: Halcyon — Scene Graph 2.0 (Batching, Layers, Z-Order, Clipping, Render-Ready Nodes)**
+# **SPEC-HAL-005: Halcyon — Scene Graph 2.0 (Batching, Layers, Z-Order, Clipping, Render-Ready Nodes)**
 
 **Author:** JC
 **Date:** 2025-11-16
 **Status:** Draft
 **Scope:** The final, production-grade scene graph model that Halcyon widgets output before GPU rendering.
 **Primary Use-Case:** High-frequency trading UIs requiring predictable Z-order, clipping, layers, batch-friendly primitives, and fast diffing.
-**This RFC defines the core data model that the future renderer (RFC-HAL-006+) consumes.**
+**This SPEC defines the core data model that the future renderer (SPEC-HAL-006+) consumes.**
 
 ---
 
 # **1. Purpose**
 
-The scene graph in RFC-HAL-003 was a minimal skeleton.
-This RFC upgrades it into a **true GPU-ready rendering tree**, capable of:
+The scene graph in SPEC-HAL-003 was a minimal skeleton.
+This SPEC upgrades it into a **true GPU-ready rendering tree**, capable of:
 
 * Massive batching (100k+ primitives)
 * Arbitrary Z-order without CPU sorting
@@ -223,7 +223,7 @@ pub struct TransformNode {
 ```
 
 But we **do NOT enable it in the base**.
-This is RFC-HAL-009 territory.
+This is SPEC-HAL-009 territory.
 
 ---
 

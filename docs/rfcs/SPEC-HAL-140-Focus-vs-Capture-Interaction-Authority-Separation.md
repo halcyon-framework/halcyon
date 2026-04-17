@@ -1,9 +1,9 @@
-# RFC-HAL-140: Focus vs Capture — Interaction Authority Separation
+# SPEC-HAL-140: Focus vs Capture — Interaction Authority Separation
 
 **Status:** Binding  
 **Layer:** Input & Interaction Model  
 **Scope:** Separation of navigational focus and exclusive input authority  
-**Depends on:** RFC-HAL-038, RFC-HAL-033, RFC-HAL-131A, RFC-HAL-128  
+**Depends on:** SPEC-HAL-038, SPEC-HAL-033, SPEC-HAL-131A, SPEC-HAL-128  
 **Constrains:** Engine-level semantics only (no widget policy invention)
 
 ---
@@ -25,7 +25,7 @@ a **formal, binding separation** between:
 * *what is focused* (semantic / navigational target)
 * *what has capture* (exclusive authority over input streams)
 
-This RFC defines that separation and makes violations **architecturally illegal**.
+This SPEC defines that separation and makes violations **architecturally illegal**.
 
 ---
 
@@ -144,14 +144,14 @@ The following are categorically forbidden:
 
 ---
 
-## SECTION J — Interaction with Existing RFCs
+## SECTION J — Interaction with Existing SPECs
 
-* Focus routing governed by RFC-HAL-038
-* Gesture arbitration governed by RFC-HAL-033
-* Scroll substrate governed by RFC-HAL-131A
-* Pointer capture governed by RFC-HAL-128
+* Focus routing governed by SPEC-HAL-038
+* Gesture arbitration governed by SPEC-HAL-033
+* Scroll substrate governed by SPEC-HAL-131A
+* Pointer capture governed by SPEC-HAL-128
 
-RFC-HAL-140 introduces **no new mechanics**, only binding constraints.
+SPEC-HAL-140 introduces **no new mechanics**, only binding constraints.
 
 ---
 
@@ -177,7 +177,7 @@ User intent must always be recoverable.
 
 ## SECTION M — Acceptance Criteria
 
-RFC-HAL-140 is satisfied when:
+SPEC-HAL-140 is satisfied when:
 
 * [ ] Focus never causes scroll or value mutation
 * [ ] Scroll occurs only under capture

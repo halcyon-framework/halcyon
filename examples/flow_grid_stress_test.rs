@@ -1,6 +1,6 @@
 // FlowGrid Stress Test - 100 Buttons in a responsive grid
 // Tests FlowGrid wrapping behavior as window width changes
-// RFC-HAL-018: Migrated to App + Screen pattern
+// SPEC-HAL-018: Migrated to App + Screen pattern
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::paint::Color;
@@ -68,7 +68,7 @@ impl FlowGridStressScreen {
 
 impl Screen for FlowGridStressScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-        // INV-SCROLL-TIGHT-CONSTRAINTS (RFC-HAL-088 Section 15):
+        // INV-SCROLL-TIGHT-CONSTRAINTS (SPEC-HAL-088 Section 15):
         // ScrollArea MUST be wrapped in Flex to receive tight constraints.
         // Without this, ScrollArea only gets loose constraints (min=0, max=inf),
         // never hits final-pass, and max_scroll stays 0 → scrolling breaks.

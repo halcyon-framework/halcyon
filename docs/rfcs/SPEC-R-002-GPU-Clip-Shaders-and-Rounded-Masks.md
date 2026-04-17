@@ -1,8 +1,8 @@
-# **RFC-R-002: GPU Clip Shader Implementation & Rounded Rect Masking**
+# **SPEC-R-002: GPU Clip Shader Implementation & Rounded Rect Masking**
 
 **Author:** JC
 **Date:** 2025-11-24
-**Status:** Retired — Superseded by RFC-R-020 (GPU Scissoring & Stencilless Clip Regions)
+**Status:** Retired — Superseded by SPEC-R-020 (GPU Scissoring & Stencilless Clip Regions)
 **Scope:** GPU-level implementation of clip masks
 **Purpose:** Implement shader-side clipping and introduce GPU-fast rounded-rect masking for all clipped regions.
 
@@ -18,7 +18,7 @@ GPU-side clip shaders and rounded-rect masking are not implemented.
 
 ## 1. Problem Statement
 
-RFC-HAL-032 introduced the CPU architecture:
+SPEC-HAL-032 introduced the CPU architecture:
 
 * ClipNode (PushClip / PopClip)
 * Renderer clip stack
@@ -32,7 +32,7 @@ Now we must **actually implement the GPU clip logic**, which requires:
 
 Without GPU-side clipping, the clip stack is non-functional.
 
-This RFC defines the shader model and renderer bindings.
+This SPEC defines the shader model and renderer bindings.
 
 ---
 

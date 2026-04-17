@@ -1,6 +1,6 @@
-# **RFC-HAL-074 — Style Runtime Engine (Cascade Resolver, Live Updates, Dirty Propagation)**
+# **SPEC-HAL-074 — Style Runtime Engine (Cascade Resolver, Live Updates, Dirty Propagation)**
 
-**RFC-HAL-074**
+**SPEC-HAL-074**
 **Style Runtime Engine — Cascade Resolver & Live Updates**
 **Author:** Halcyon Architect
 **Status:** Draft
@@ -8,13 +8,13 @@
 
 **Depends On:**
 
-* RFC-HAL-046 Widget Model v2
-* RFC-HAL-071 Animation DSL
-* RFC-HAL-072 Declarative StyleSheets
-* RFC-HAL-073 Composition & Nesting Model
-* RFC-HAL-009 Event Routing
-* RFC-HAL-024 Absolute Logical Space
-* RFC-HAL-091 Adaptive Density Modes
+* SPEC-HAL-046 Widget Model v2
+* SPEC-HAL-071 Animation DSL
+* SPEC-HAL-072 Declarative StyleSheets
+* SPEC-HAL-073 Composition & Nesting Model
+* SPEC-HAL-009 Event Routing
+* SPEC-HAL-024 Absolute Logical Space
+* SPEC-HAL-091 Adaptive Density Modes
 
 **Implements:**
 The **runtime system** that takes all declarative + inherited + variant + mixin rules and turns them into **actual effective runtime styles**, including:
@@ -27,7 +27,7 @@ The **runtime system** that takes all declarative + inherited + variant + mixin 
 * subtree invalidation
 * dynamic updates (theme change, variant toggle, hover/focus/pressed/etc.)
 
-This RFC defines the **real engine** that makes the styling system actually work at runtime.
+This SPEC defines the **real engine** that makes the styling system actually work at runtime.
 
 ---
 
@@ -73,7 +73,7 @@ Without this engine, styling is static and unusable.
 
 ### **Secondary**
 
-* Trigger animation rules (RFC-071)
+* Trigger animation rules (SPEC-071)
 * Allow instant theme switching
 * Allow live variant toggles (e.g., dark mode)
 * Dirty bounding-box propagation (layout/pixel)
@@ -106,7 +106,7 @@ This object is computed once per update → cached → used for layout/paint.
 
 ### **3.2 StyleContext**
 
-From RFC-073:
+From SPEC-073:
 
 ```
 struct StyleContext {
@@ -263,7 +263,7 @@ Only that widget is dirty.
 
 ---
 
-# **8. Animation Integration (RFC-071)**
+# **8. Animation Integration (SPEC-071)**
 
 The style engine produces **diffs**, animation engine consumes diffs.
 
@@ -380,7 +380,7 @@ During the traversal:
 
 ### **Phase 2 — Context Propagation**
 
-Implement from RFC-073.
+Implement from SPEC-073.
 
 ### **Phase 3 — Cascade Resolver**
 

@@ -1,15 +1,15 @@
-# RFC-HAL-208: Labeled Controls — Ownership, Layout, and Interaction Invariants
+# SPEC-HAL-208: Labeled Controls — Ownership, Layout, and Interaction Invariants
 
 **Status:** Binding  
 **Layer:** Widget Contract / Interaction  
 **Scope:** Checkbox, RadioButton, RadioGroup (future: Switch, Toggle)  
-**Ground Truth:** RFC-HAL-021, RFC-HAL-141, RFC-HAL-188A, RFC-HAL-206, RFC-HAL-207
+**Ground Truth:** SPEC-HAL-021, SPEC-HAL-141, SPEC-HAL-188A, SPEC-HAL-206, SPEC-HAL-207
 
 ---
 
 ## 0. Purpose
 
-This RFC defines **binding invariants** for controls that present a **binary or discrete indicator paired with textual label content**.
+This SPEC defines **binding invariants** for controls that present a **binary or discrete indicator paired with textual label content**.
 
 It formalizes how labels are:
 - owned,
@@ -20,7 +20,7 @@ It formalizes how labels are:
 
 without introducing composite widget trees, synthetic children, or implicit event routing.
 
-This RFC is **not** a styling guide and **not** a layout algorithm description.
+This SPEC is **not** a styling guide and **not** a layout algorithm description.
 It is **law** governing authority boundaries and behavioral guarantees.
 
 ---
@@ -294,14 +294,14 @@ is forbidden.
 
 9. Summary (Non-Normative)
 
-This RFC establishes that:
+This SPEC establishes that:
 	•	Labels are not decoration.
 	•	Labels are not layout glue.
 	•	Labels are part of the control.
 
 Checkboxes and radio buttons without integrated labels are structurally incomplete controls.
 
-This RFC locks that door permanently.
+This SPEC locks that door permanently.
 
 ⸻
 

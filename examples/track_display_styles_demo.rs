@@ -1,4 +1,4 @@
-// RFC-HAL-278: Track Display Styles Demo — Track vs Bar vs Pill vs Radial
+// SPEC-HAL-278: Track Display Styles Demo — Track vs Bar vs Pill vs Radial
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{FusedInputEvent, KeyCode};

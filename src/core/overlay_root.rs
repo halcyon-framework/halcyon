@@ -1,5 +1,5 @@
 // ============================================================================
-// RFC-HAL-127: Overlay Stack & Input Capture Contract
+// SPEC-HAL-127: Overlay Stack & Input Capture Contract
 // Stage 4: Centralized Dismissal Policy
 // ============================================================================
 //
@@ -8,14 +8,14 @@
 // of dismissal policy (outside-click, Escape), preventing modals from
 // deciding when to close themselves.
 //
-// **Reference RFCs:**
-// - RFC-HAL-127: Overlay Stack & Input Capture Contract (primary)
-// - RFC-HAL-128: Pointer Capture & Gesture Arbitration
-// - RFC-HAL-126: Focus Traversal & Tab Order Contract
-// - RFC-HAL-110: Unified Scroll Overlay & Viewport Contract
-// - RFC-HAL-018: App Framework (ScreenStack/ModalStack)
-// - RFC-HAL-038: Focus/Input Routing
-// - RFC-HAL-089: Focus Memory Policy
+// **Reference SPECs:**
+// - SPEC-HAL-127: Overlay Stack & Input Capture Contract (primary)
+// - SPEC-HAL-128: Pointer Capture & Gesture Arbitration
+// - SPEC-HAL-126: Focus Traversal & Tab Order Contract
+// - SPEC-HAL-110: Unified Scroll Overlay & Viewport Contract
+// - SPEC-HAL-018: App Framework (ScreenStack/ModalStack)
+// - SPEC-HAL-038: Focus/Input Routing
+// - SPEC-HAL-089: Focus Memory Policy
 //
 // ============================================================================
 // STAGE 1 INVARIANTS — Mechanically Checkable
@@ -207,7 +207,7 @@
 // ============================================================================
 //
 // ============================================================================
-// RFC-HAL-127 STAGE 4.3 INVARIANTS — Immediate Parity & Deferred Widget Cleanup
+// SPEC-HAL-127 STAGE 4.3 INVARIANTS — Immediate Parity & Deferred Widget Cleanup
 // ============================================================================
 //
 // **S4.3.INV1 — Immediate Parity**
@@ -387,7 +387,7 @@ impl OverlayEntry {
 // OverlayRoot — The Single Authority Container
 // ============================================================================
 
-/// RFC-HAL-127: The single authoritative overlay stack for the application.
+/// SPEC-HAL-127: The single authoritative overlay stack for the application.
 ///
 /// `OverlayRoot` owns the ordered stack of active overlays. It is the **only**
 /// component that may determine overlay stacking order.

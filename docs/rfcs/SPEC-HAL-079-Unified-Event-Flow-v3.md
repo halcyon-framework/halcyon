@@ -1,6 +1,6 @@
-# **RFC-HAL-079 — Unified Event Flow v3 (Predictable Pointer & Gesture System)**
+# **SPEC-HAL-079 — Unified Event Flow v3 (Predictable Pointer & Gesture System)**
 
-**RFC-HAL-079**
+**SPEC-HAL-079**
 **Unified Event Flow v3 — Pointer, Gesture & Capture Model**
 **Author:** Halcyon Architect
 **Status:** Draft
@@ -8,14 +8,14 @@
 
 **Depends On:**
 
-* RFC-HAL-009 Event Routing v2
-* RFC-HAL-033 Input Fusion Layer
-* RFC-HAL-036 Input Coalescing
-* RFC-HAL-074 Style Runtime
-* RFC-HAL-076 StyleCache v2
-* RFC-HAL-077 Style Animations
-* RFC-HAL-078 Layout Transitions
-* RFC-HAL-115 Unified Timing & Animation Clock
+* SPEC-HAL-009 Event Routing v2
+* SPEC-HAL-033 Input Fusion Layer
+* SPEC-HAL-036 Input Coalescing
+* SPEC-HAL-074 Style Runtime
+* SPEC-HAL-076 StyleCache v2
+* SPEC-HAL-077 Style Animations
+* SPEC-HAL-078 Layout Transitions
+* SPEC-HAL-115 Unified Timing & Animation Clock
 
 **Implements:**
 A deterministic, Flutter-grade input system with **pointer identity**, **gesture recognizers**, **capture rules**, and **event phases** that remain stable under layout transitions, animations, and reflow.
@@ -199,7 +199,7 @@ This provides deterministic gesture resolution.
 
 ### **6.1 Coalesced + Predicted Positions**
 
-From RFC-036:
+From SPEC-036:
 
 ```
 PointerMove {
@@ -230,7 +230,7 @@ Includes:
 
 ---
 
-# **7. Integration With Layout Transitions (RFC-078)**
+# **7. Integration With Layout Transitions (SPEC-078)**
 
 Critical rule:
 

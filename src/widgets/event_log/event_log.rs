@@ -1,4 +1,4 @@
-// RFC-HAL-312: EventLog — ListView composition.
+// SPEC-HAL-312: EventLog — ListView composition.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -13,7 +13,7 @@ use super::types::EventLogEntry;
 
 // ─── Policy & Config ─────────────────────────────────────
 
-/// RFC-HAL-312 §7: Interaction policy.
+/// SPEC-HAL-312 §7: Interaction policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EventLogPolicy {
     /// Read-only display, no interaction.
@@ -30,7 +30,7 @@ impl Default for EventLogPolicy {
     }
 }
 
-/// RFC-HAL-312 §6.4: Expansion policy. Reserved for Phase 2; value is
+/// SPEC-HAL-312 §6.4: Expansion policy. Reserved for Phase 2; value is
 /// stored but ignored in Phase 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExpansionPolicy {
@@ -45,7 +45,7 @@ impl Default for ExpansionPolicy {
     }
 }
 
-/// Column widths per RFC-HAL-312 §5.
+/// Column widths per SPEC-HAL-312 §5.
 const SEVERITY_COLUMN_WIDTH: f32 = 24.0;
 const TIMESTAMP_COLUMN_WIDTH: f32 = 110.0;
 const SOURCE_COLUMN_WIDTH: f32 = 120.0;
@@ -61,7 +61,7 @@ pub struct EventLogConfig {
     pub expansion_policy: ExpansionPolicy,
     /// Height of the detail panel when a row is expanded.
     /// Total expanded row height = row_height + detail_panel_height.
-    /// RFC-HAL-312A INV-312A-EXACT-HEIGHT.
+    /// SPEC-HAL-312A INV-312A-EXACT-HEIGHT.
     pub detail_panel_height: f32,
     /// Maximum entries. Phase 1 uses unbounded Vec; capacity is stored for
     /// future ring-buffer enforcement.
@@ -136,7 +136,7 @@ impl EventLog {
             config.expansion_policy,
         );
 
-        // RFC-HAL-312A: Install expansion-aware painter with all column IDs.
+        // SPEC-HAL-312A: Install expansion-aware painter with all column IDs.
         let painter = EventLogCellPainter::new(
             severity_id,
             timestamp_id,
@@ -146,7 +146,7 @@ impl EventLog {
         );
         list_view.set_cell_painter(Box::new(painter));
 
-        // RFC-HAL-312A: Wire activation callback for expansion toggle.
+        // SPEC-HAL-312A: Wire activation callback for expansion toggle.
         // Captures a clone of the source Rc. When Enter fires on a focused row,
         // this toggles expansion via the DataSource, which emits
         // DataInvalidationEvent::RowHeightsChanged picked up by the next

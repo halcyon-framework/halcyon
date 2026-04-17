@@ -1,5 +1,5 @@
 // =============================================================================
-// RFC-HAL-173: Cell Content Projection Contract
+// SPEC-HAL-173: Cell Content Projection Contract
 // =============================================================================
 //
 // INVARIANT-1: CellContentProjection is pure data — no behavior, no ownership,
@@ -20,7 +20,7 @@ use crate::core::math::RectF;
 
 /// Pure data descriptor for cell content projection.
 ///
-/// RFC-HAL-173: Defines the usable content rect within a cell.
+/// SPEC-HAL-173: Defines the usable content rect within a cell.
 /// This is the contract given to embedded widgets (checkboxes, editors,
 /// pickers, custom widgets) — they own layout, state, and focus inside
 /// this rect.
@@ -39,7 +39,7 @@ pub struct CellContentProjection {
 
 /// Project cell content from a realized cell.
 ///
-/// RFC-HAL-173 INV-173-2: content_rect is copied directly from cell.rect.
+/// SPEC-HAL-173 INV-173-2: content_rect is copied directly from cell.rect.
 /// No independent geometry derivation. No additional inputs.
 pub fn project_from_cell(cell: &CellProjection) -> CellContentProjection {
     CellContentProjection {

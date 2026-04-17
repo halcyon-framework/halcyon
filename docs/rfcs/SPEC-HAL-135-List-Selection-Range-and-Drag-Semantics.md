@@ -1,13 +1,13 @@
-Agreed. Below is the **same RFC form, tone, and structural rigor**, adapted cleanly to **List selection semantics**. No fluff, no commentary — just binding law.
+Agreed. Below is the **same SPEC form, tone, and structural rigor**, adapted cleanly to **List selection semantics**. No fluff, no commentary — just binding law.
 
 ---
 
-# RFC-HAL-135: List Selection, Range, and Drag Semantics
+# SPEC-HAL-135: List Selection, Range, and Drag Semantics
 
 **Status:** Design / Binding
 **Layer:** Widget behavior (input → selection policy)
 **Scope:** `List` widget selection only (mouse + keyboard modifiers)
-**Depends on:** RFC-HAL-052, RFC-HAL-107, RFC-HAL-128, RFC-HAL-131
+**Depends on:** SPEC-HAL-052, SPEC-HAL-107, SPEC-HAL-128, SPEC-HAL-131
 **Constrains:** `src/widgets/list.rs` behavior only (no engine/router refactors)
 
 ---
@@ -230,7 +230,7 @@ Shift-based gestures never activate items.
 
 ## SECTION G — Keyboard Interaction (Out of Scope but Constrained)
 
-This RFC does not redefine keyboard selection, but constrains compatibility.
+This SPEC does not redefine keyboard selection, but constrains compatibility.
 
 **INV-LIST-KEY-COMPAT-1**
 Persistent anchor semantics must remain compatible with existing keyboard range logic.
@@ -265,7 +265,7 @@ Selection semantics must not depend on event phase (Capture vs Target).
 
 ## SECTION J — Acceptance Criteria
 
-RFC-HAL-135 is satisfied when:
+SPEC-HAL-135 is satisfied when:
 
 * [ ] Plain click selects one item and clears others
 * [ ] Ctrl/Cmd click toggles without anchor change
@@ -294,7 +294,7 @@ RFC-HAL-135 is satisfied when:
 If you want, next steps are cleanly separable:
 
 * derive **test invariants** directly from Section D (table-driven)
-* produce a **Claude task** that literally enumerates violations of this RFC
+* produce a **Claude task** that literally enumerates violations of this SPEC
 * audit Claude’s last patch against each INV one by one
 
-But this RFC is now the lock.
+But this SPEC is now the lock.

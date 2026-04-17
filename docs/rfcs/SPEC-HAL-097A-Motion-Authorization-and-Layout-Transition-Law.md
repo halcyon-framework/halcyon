@@ -1,20 +1,20 @@
-**RFC-HAL-097A — Motion Authorization & Layout Transition Law**
+**SPEC-HAL-097A — Motion Authorization & Layout Transition Law**
 
 **Status:** PROPOSED
 **Layer:** Engine Law / Motion Authorization
 **Scope:** All motion that affects spatial position, size, or layout continuity
 **Depends On:**
 
-* RFC-HAL-078 — Layout Transitions (core mechanism)
-* RFC-HAL-078A — Layout Transition Authorization
-* RFC-HAL-078B — Layout Transition Conflict Law
-* RFC-HAL-097 — Motion & Micro-Animation Rules
+* SPEC-HAL-078 — Layout Transitions (core mechanism)
+* SPEC-HAL-078A — Layout Transition Authorization
+* SPEC-HAL-078B — Layout Transition Conflict Law
+* SPEC-HAL-097 — Motion & Micro-Animation Rules
 
 ---
 
 ## 1. Purpose
 
-This RFC defines **when motion is legally allowed to occur**.
+This SPEC defines **when motion is legally allowed to occur**.
 
 It does **not** define:
 
@@ -24,9 +24,9 @@ It does **not** define:
 * durations
 * stylistic rules
 
-Those remain fully owned by **RFC-HAL-097**.
+Those remain fully owned by **SPEC-HAL-097**.
 
-This RFC exists to prevent **illegal motion**, **double authority**, and **spatial lies**.
+This SPEC exists to prevent **illegal motion**, **double authority**, and **spatial lies**.
 
 ---
 
@@ -49,7 +49,7 @@ Unauthorized motion is **architecturally illegal**, even if visually subtle.
 
 ## 3. Motion Classes
 
-This RFC classifies motion into two legal categories:
+This SPEC classifies motion into two legal categories:
 
 ### 3.1 Non-Spatial Motion (Always Allowed)
 
@@ -69,7 +69,7 @@ These motions:
 
 * do not require layout transition authorization
 * do not participate in conflict resolution
-* are governed solely by RFC-HAL-097
+* are governed solely by SPEC-HAL-097
 
 ---
 
@@ -102,10 +102,10 @@ All spatial motion **must** satisfy the following pipeline:
 
 ```
 Rect Change
-  → RFC-HAL-078 Stage 1: Candidate Detection
-  → RFC-HAL-078A: Authorization
-  → RFC-HAL-078B: Conflict Resolution
-  → RFC-HAL-078 Stage 2+: Binding & Execution
+  → SPEC-HAL-078 Stage 1: Candidate Detection
+  → SPEC-HAL-078A: Authorization
+  → SPEC-HAL-078B: Conflict Resolution
+  → SPEC-HAL-078 Stage 2+: Binding & Execution
 ```
 
 If a motion cannot enter this pipeline, it **must not exist**.
@@ -154,16 +154,16 @@ Widgets participating in:
 * menus
 * transient UI layers
 
-may not receive layout transitions unless explicitly authorized by a future RFC.
+may not receive layout transitions unless explicitly authorized by a future SPEC.
 
 ---
 
-## 6. Relationship to RFC-HAL-097
+## 6. Relationship to SPEC-HAL-097
 
-RFC-HAL-097 defines **how motion looks**.
-RFC-HAL-097A defines **whether motion is allowed to exist**.
+SPEC-HAL-097 defines **how motion looks**.
+SPEC-HAL-097A defines **whether motion is allowed to exist**.
 
-Rules from RFC-HAL-097 **only apply after** authorization succeeds.
+Rules from SPEC-HAL-097 **only apply after** authorization succeeds.
 
 If authorization fails:
 
@@ -178,7 +178,7 @@ The motion simply does not occur.
 
 ## 7. Determinism Guarantee
 
-This RFC enforces:
+This SPEC enforces:
 
 * single spatial authority per axis
 * deterministic motion outcomes
@@ -203,12 +203,12 @@ Authorization must be cheaper than animation itself.
 
 ## 9. Non-Goals
 
-This RFC does **not**:
+This SPEC does **not**:
 
 * define new animation APIs
 * add new motion types
 * permit additional effects
-* soften restrictions from RFC-HAL-097
+* soften restrictions from SPEC-HAL-097
 * introduce heuristics or guesses
 
 ---

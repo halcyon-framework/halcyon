@@ -1,9 +1,9 @@
-// RFC-HAL-275: RangeSlider Widget
+// SPEC-HAL-275: RangeSlider Widget
 // Dual-handle slider for selecting a value range [low, high] within a bounded domain.
 // Extends Slider architecture with second handle and range-fill semantics.
 // Reuses SliderDomain and SliderGeometry — no new theme geometry.
 //
-// RFC-HAL-278: Bar display style — filled rectangle with edge handles and center-drag.
+// SPEC-HAL-278: Bar display style — filled rectangle with edge handles and center-drag.
 
 use std::cell::Cell;
 
@@ -30,7 +30,7 @@ pub enum RangeHandle {
 }
 
 // ============================================================================
-// Drag Mode (RFC-HAL-278)
+// Drag Mode (SPEC-HAL-278)
 // ============================================================================
 
 #[derive(Clone, Copy, PartialEq, Debug)]

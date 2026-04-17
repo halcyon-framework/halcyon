@@ -1,6 +1,6 @@
-//! RFC-HAL-047 + RFC-HAL-065: Glyphon compatibility backend.
+//! SPEC-HAL-047 + SPEC-HAL-065: Glyphon compatibility backend.
 //!
-//! Per RFC-HAL-065, this backend performs RASTERIZATION ONLY.
+//! Per SPEC-HAL-065, this backend performs RASTERIZATION ONLY.
 //! All text shaping is handled by TextShaper (rustybuzz).
 //!
 //! Used as fallback for unsupported platforms and during migration.

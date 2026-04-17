@@ -1,4 +1,4 @@
-// RFC-HAL-246: SurfaceStack → Navigation Projection Contract
+// SPEC-HAL-246: SurfaceStack → Navigation Projection Contract
 // Integration tests proving NavigationProjection is a pure, idempotent,
 // zero-authority snapshot of orchestrator state.
 

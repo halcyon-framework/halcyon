@@ -1,16 +1,16 @@
-# RFC-HAL-237: Multiroot Navigation Isolation and Delegation Contracts
+# SPEC-HAL-237: Multiroot Navigation Isolation and Delegation Contracts
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Navigation Authority / Application Orchestration
 **Owner:** Core Architecture
-**Depends On:** RFC-HAL-002, RFC-HAL-228, RFC-HAL-229, RFC-HAL-231, RFC-HAL-232, RFC-HAL-235
+**Depends On:** SPEC-HAL-002, SPEC-HAL-228, SPEC-HAL-229, SPEC-HAL-231, SPEC-HAL-232, SPEC-HAL-235
 **Applies To:** Multi-pane applications, split views, embedded workflows, inspectors, tool panels, nested navigation contexts
 
 ---
 
 ## 1. Purpose
 
-This RFC defines multiroot navigation isolation and delegation in Halcyon.
+This SPEC defines multiroot navigation isolation and delegation in Halcyon.
 
 It formalizes how multiple navigation roots can coexist within a single application, how they are isolated from one another, and how (and when) navigation authority may be delegated across roots.
 
@@ -23,13 +23,13 @@ The objective is to prevent:
 
 ## 2. Scope
 
-This RFC governs:
+This SPEC governs:
 - definition of navigation roots
 - isolation guarantees between roots
 - explicit delegation contracts
 - interaction between roots and focus / overlays
 
-This RFC does not define:
+This SPEC does not define:
 - surface rendering
 - layout composition
 - widget-level navigation triggers
@@ -146,7 +146,7 @@ When delegation occurs:
 - focus is transferred to the target root
 - source root focus is suspended
 
-This must align with RFC-HAL-235.
+This must align with SPEC-HAL-235.
 
 ---
 
@@ -209,7 +209,7 @@ No implicit root activation.
 
 ## 13. Non-Goals
 
-This RFC does not address:
+This SPEC does not address:
 - window management
 - cross-process navigation
 - persistence or restoration of roots

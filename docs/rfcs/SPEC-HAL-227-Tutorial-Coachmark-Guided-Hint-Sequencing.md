@@ -1,10 +1,10 @@
-# RFC-HAL-227: Tutorial, Coachmark, and Guided Hint Sequencing
+# SPEC-HAL-227: Tutorial, Coachmark, and Guided Hint Sequencing
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Policy / UX Orchestration
 **Scope:** Tutorial flows, coachmarks, guided hints
 **Applies To:** Onboarding, tutorials, contextual guidance
-**Ground Truth:** RFC-HAL-201, RFC-HAL-206, RFC-HAL-207, RFC-HAL-208, RFC-HAL-226
+**Ground Truth:** SPEC-HAL-201, SPEC-HAL-206, SPEC-HAL-207, SPEC-HAL-208, SPEC-HAL-226
 
 ---
 
@@ -12,7 +12,7 @@
 
 Define engine-grade invariants for sequenced instructional guidance built on top of tooltip-like surfaces, without turning guidance into UI controls or hidden state machines.
 
-This RFC exists to prevent:
+This SPEC exists to prevent:
 - tutorials embedding behavior into widgets
 - guidance systems owning application logic
 - implicit timing, heuristics, or "smart" UX engines
@@ -30,7 +30,7 @@ A Guided Hint System is an orchestration layer that:
 - never executes application actions
 
 It does not render UI directly.
-It commands informational surfaces defined by RFC-HAL-226.
+It commands informational surfaces defined by SPEC-HAL-226.
 
 ---
 
@@ -38,11 +38,11 @@ It commands informational surfaces defined by RFC-HAL-226.
 
 | Layer | Responsibility |
 |-------|----------------|
-| RFC-HAL-226 | Render informational overlays |
-| RFC-HAL-227 | Decide which overlay appears when |
+| SPEC-HAL-226 | Render informational overlays |
+| SPEC-HAL-227 | Decide which overlay appears when |
 | Application | Decide why and if guidance exists |
 
-RFC-HAL-227 owns ordering and visibility policy only.
+SPEC-HAL-227 owns ordering and visibility policy only.
 
 ---
 
@@ -55,7 +55,7 @@ Guided Hint systems must not:
 - issue paint commands
 - create overlay geometry
 
-They only instruct RFC-226 surfaces.
+They only instruct SPEC-226 surfaces.
 
 ---
 
@@ -161,7 +161,7 @@ Each step provides:
 - an anchor (point or rect)
 - content payload
 
-Rendering and placement are handled by RFC-226 surfaces.
+Rendering and placement are handled by SPEC-226 surfaces.
 
 ---
 
@@ -186,7 +186,7 @@ No input handling.
 
 ## 4. Explicit Non-Goals
 
-RFC-HAL-227 does not define:
+SPEC-HAL-227 does not define:
 - tooltip visuals
 - animations
 - input capture
@@ -209,9 +209,9 @@ Those are separate layers.
 
 ## 6. Summary (Non-Normative)
 
-- RFC-227 is policy only
+- SPEC-227 is policy only
 - It sequences informational overlays
 - It owns no UI, no logic, no time
 - It cannot "help too much"
 
-This RFC locks tutorials as explicit, deterministic guidance, not magic UX.
+This SPEC locks tutorials as explicit, deterministic guidance, not magic UX.

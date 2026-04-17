@@ -1,11 +1,11 @@
-# RFC-HAL-116
+# SPEC-HAL-116
 
 **Tree & TreeItem Interaction Model**
 
 **Status:** Design — Approved
 **Scope:** Hierarchical tree structure interaction semantics
 **Applies to:** Tree, TreeItem, Tree (non-virtualized)
-**Non-Goals:** Virtualization (RFC-HAL-118), columnar layout (RFC-HAL-117), drag-and-drop, node reordering, styling
+**Non-Goals:** Virtualization (SPEC-HAL-118), columnar layout (SPEC-HAL-117), drag-and-drop, node reordering, styling
 
 ---
 
@@ -19,7 +19,7 @@ Tree widgets fail due to:
 * unclear parent-child hit-testing
 * navigation edge cases at tree boundaries
 
-This RFC defines a **strict interaction contract** for hierarchical tree structures, focusing on expand/collapse behavior and keyboard traversal.
+This SPEC defines a **strict interaction contract** for hierarchical tree structures, focusing on expand/collapse behavior and keyboard traversal.
 
 ---
 
@@ -66,7 +66,7 @@ Each TreeItem MUST have a 1:1 relationship with a logical tree node.
 - No projection
 - No viewport-based realization
 
-Virtualized trees are defined exclusively in RFC-HAL-118.
+Virtualized trees are defined exclusively in SPEC-HAL-118.
 
 ---
 
@@ -331,7 +331,7 @@ This is the **only** automatic focus relocation permitted.
 
 Visual expansion/collapse animation is a rendering concern, not an interaction concern.
 
-This RFC does not define animation timing or behavior.
+This SPEC does not define animation timing or behavior.
 
 ---
 
@@ -425,7 +425,7 @@ Default: programmatic calls emit events unless explicitly silenced.
 * Layout system: determines node rects and indentation
 * Scroll container: handles overflow
 * Application: provides tree data model
-* RFC-HAL-114: selection model semantics
+* SPEC-HAL-114: selection model semantics
 
 ---
 
@@ -479,11 +479,11 @@ Any Tree implementation MUST include tests for:
 
 Planned widgets: `Tree`, `TreeItem`
 
-Related RFCs:
+Related SPECs:
 
-* RFC-HAL-114 (List Selection — flat selection model)
-* RFC-HAL-117 (Columnar Views — tree + columns)
-* RFC-HAL-118 (Virtualization — virtualized trees)
+* SPEC-HAL-114 (List Selection — flat selection model)
+* SPEC-HAL-117 (Columnar Views — tree + columns)
+* SPEC-HAL-118 (Virtualization — virtualized trees)
 
 ---
 
@@ -523,7 +523,7 @@ Tracing lines MUST be rendered behind or orthogonal to these regions.
 
 - Line style (solid, dotted, opacity, color) is a theming concern
 - Presence or absence of lines MUST NOT change behavior
-- Disabling lines MUST NOT affect any invariant in this RFC
+- Disabling lines MUST NOT affect any invariant in this SPEC
 
 ---
 
@@ -537,8 +537,8 @@ Any implementation that conflates expansion with selection, or allows focus on h
 
 ## Validation Checklist
 
-- [ ] Scope is non-overlapping with other RFCs
+- [ ] Scope is non-overlapping with other SPECs
 - [ ] Ownership boundaries are explicit
-- [ ] All cross-RFC references are valid
+- [ ] All cross-SPEC references are valid
 - [ ] Forbidden behaviors are explicitly listed
 - [ ] Behavior is mechanically testable

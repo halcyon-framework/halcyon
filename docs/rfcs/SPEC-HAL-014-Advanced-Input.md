@@ -1,4 +1,4 @@
-**RFC-HAL-014: Halcyon — Advanced Input Model (Trading-Critical Gestures & High-Precision Interaction Layer)**
+**SPEC-HAL-014: Halcyon — Advanced Input Model (Trading-Critical Gestures & High-Precision Interaction Layer)**
 **Author:** JC
 **Date:** 2025-11-17
 **Status:** Draft
@@ -6,11 +6,11 @@
 **Purpose:** Extend HAL-009 (Event Routing & Hit-Testing) with domain-specific gestures and interaction guarantees essential for serious trading systems.
 **Dependencies:** HAL-009 (routing), HAL-010 (widget system), HAL-011 (basic widgets), HAL-013 (TextField focus rules).
 
-This RFC is about **interaction richness**, not rendering, not layout.
+This SPEC is about **interaction richness**, not rendering, not layout.
 
 ---
 
-# 1. Why This RFC Exists
+# 1. Why This SPEC Exists
 
 Trading systems require:
 
@@ -291,7 +291,7 @@ All must cancel appropriately.
 
 # 12. Trading-Specific Guarantees
 
-Everything in this RFC is shaped by real trading UIs:
+Everything in this SPEC is shaped by real trading UIs:
 
 ### 12.1 Zero-miss drag
 
@@ -370,7 +370,7 @@ Add a demo showing:
 
 # 14. Outcome
 
-After RFC-HAL-013 is implemented:
+After SPEC-HAL-013 is implemented:
 
 Halcyon becomes:
 
@@ -381,6 +381,6 @@ Halcyon becomes:
 * selection-ready
 * gesture-rich
 
-This RFC gives Halcyon the *precision interactivity* layer required for any real trading interface.
+This SPEC gives Halcyon the *precision interactivity* layer required for any real trading interface.
 
 Charts, DOM, blotters, position tables, and range tools will behave exactly like professional terminals.

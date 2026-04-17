@@ -1,4 +1,4 @@
-// RFC-HAL-220: Breadcrumbs Navigation Control
+// SPEC-HAL-220: Breadcrumbs Navigation Control
 // Pure navigation selector. Emits explicit navigation intents.
 // No routing, no history, no content ownership, no state.
 //
@@ -10,7 +10,7 @@
 // INV-C1: Explicit activation only (pointer + keyboard).
 // INV-C2: Current crumb is non-navigational by default.
 // INV-C3: Optional dropdown on current crumb (explicit).
-// INV-D1: Dropdown follows RFC-HAL-218 + RFC-HAL-216.
+// INV-D1: Dropdown follows SPEC-HAL-218 + SPEC-HAL-216.
 // INV-D2: No hidden navigation logic.
 // INV-D3: Dropdown does not change breadcrumb state.
 // INV-E1: Crumbs are visual labels.
@@ -71,7 +71,7 @@ pub struct Breadcrumbs {
     dropdown_sink: Option<Rc<Cell<Option<MenuItemId>>>>,
     /// Dropdown items (explicitly provided, never inferred — INV-D2).
     dropdown_items: Vec<MenuItem>,
-    /// Overlay renderer for dropdown popup (INV-D1: follows RFC-HAL-218).
+    /// Overlay renderer for dropdown popup (INV-D1: follows SPEC-HAL-218).
     overlay: MenuSurfaceOverlay,
     /// Cached rect of the current crumb (absolute coords) for anchoring dropdown.
     cached_current_rect: Cell<RectF>,
@@ -389,7 +389,7 @@ impl Widget for Breadcrumbs {
 
         let dropdown_open = self.is_dropdown_open();
 
-        // If dropdown is open, delegate to overlay first (INV-D1: follows RFC-HAL-218).
+        // If dropdown is open, delegate to overlay first (INV-D1: follows SPEC-HAL-218).
         if dropdown_open {
             if let Some(ref controller) = self.dropdown_controller {
                 let mut ctrl = controller.borrow_mut();

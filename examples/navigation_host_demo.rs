@@ -1,5 +1,5 @@
-// RFC-HAL-228: NavigationHost Demo
-// RFC-HAL-018: Uses App + Screen pattern
+// SPEC-HAL-228: NavigationHost Demo
+// SPEC-HAL-018: Uses App + Screen pattern
 //
 // Demonstrates:
 // - NavigationHost as sole navigation state authority
@@ -20,7 +20,7 @@ fn main() {
         .with_max_level(tracing::Level::INFO)
         .init();
 
-    println!("=== NavigationHost Demo (RFC-HAL-228) ===");
+    println!("=== NavigationHost Demo (SPEC-HAL-228) ===");
     println!("1-4   — NavigateTo node 1-4");
     println!("B     — NavigateBack");
     println!("Escape to exit");
@@ -66,7 +66,7 @@ impl Screen for NavigationHostDemoScreen {
             .add_child(root, Box::new(FixedSpacer::vertical(24.0)), None, 0);
         cx.tree.add_child(
             root,
-            Box::new(Label::new("NavigationHost Demo (RFC-HAL-228)")),
+            Box::new(Label::new("NavigationHost Demo (SPEC-HAL-228)")),
             None,
             1,
         );

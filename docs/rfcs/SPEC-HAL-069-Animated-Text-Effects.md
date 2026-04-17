@@ -1,6 +1,6 @@
-# **RFC-HAL-069 — Animated Text Effects (Shadows, Outlines, Glows, Pulses)**
+# **SPEC-HAL-069 — Animated Text Effects (Shadows, Outlines, Glows, Pulses)**
 
-**RFC-HAL-069**
+**SPEC-HAL-069**
 **Animated Text Effects**
 **Author:** Halcyon Architect
 **Status:** Design – Not Implemented
@@ -8,12 +8,12 @@
 
 **Depends On:**
 
-* RFC-HAL-024 Absolute Logical Space
-* RFC-HAL-048 Text Layout Engine
-* RFC-HAL-066 Unified Glyph Raster Pipeline
-* RFC-HAL-067 Subpixel & SDF Text Rendering v2
-* RFC-HAL-068 Text Compositing Effects
-* RFC-HAL-104 Pixel-Stable Text Metrics & Glyph Quad Normalization
+* SPEC-HAL-024 Absolute Logical Space
+* SPEC-HAL-048 Text Layout Engine
+* SPEC-HAL-066 Unified Glyph Raster Pipeline
+* SPEC-HAL-067 Subpixel & SDF Text Rendering v2
+* SPEC-HAL-068 Text Compositing Effects
+* SPEC-HAL-104 Pixel-Stable Text Metrics & Glyph Quad Normalization
 
 ---
 
@@ -25,21 +25,21 @@ Animated text effects are not implemented.
 
 ---
 
-## **RFC-HAL-104 Stability Invariant**
+## **SPEC-HAL-104 Stability Invariant**
 
-All animated text effects defined in this RFC operate on top of RFC-HAL-104-compliant glyph quads. Base text geometry MUST already satisfy RFC-HAL-104's pixel stability rules before any effects are applied.
+All animated text effects defined in this SPEC operate on top of SPEC-HAL-104-compliant glyph quads. Base text geometry MUST already satisfy SPEC-HAL-104's pixel stability rules before any effects are applied.
 
 ### Invariant Requirements
 
-1. Base glyph quad positions (prior to applying FX) are **integer physical pixels** as per RFC-HAL-104 Rule 5.
+1. Base glyph quad positions (prior to applying FX) are **integer physical pixels** as per SPEC-HAL-104 Rule 5.
 2. Effect systems are allowed to apply **fractional offsets** to the rendered vertices for visual animation.
 3. These fractional offsets are considered purely visual and MUST NOT feed back into any cached metrics, layout, or hit-testing.
 
 ### No Feedback Loop Rule
 
-Animated offsets MUST NOT be used as input to any metric, layout, or baseline computation. Any sampling of text geometry for layout or measurement MUST use the unmodified RFC-HAL-104 base positions.
+Animated offsets MUST NOT be used as input to any metric, layout, or baseline computation. Any sampling of text geometry for layout or measurement MUST use the unmodified SPEC-HAL-104 base positions.
 
-This ensures that animated effects remain purely cosmetic and do not compromise the stability guarantees established by RFC-HAL-104.
+This ensures that animated effects remain purely cosmetic and do not compromise the stability guarantees established by SPEC-HAL-104.
 
 ### Phase Isolation Rule
 
@@ -58,13 +58,13 @@ Time-based and state-based animated text effects, fully GPU-driven:
 6. Event-driven effect triggers
 7. Deterministic per-frame evaluation
 
-This RFC introduces **no new glyph rasterization** — all animation happens at the GPU compositor layer.
+This SPEC introduces **no new glyph rasterization** — all animation happens at the GPU compositor layer.
 
 ---
 
 ## **1. Motivation**
 
-Static effects (RFC-068) are useful but limited.
+Static effects (SPEC-068) are useful but limited.
 
 UI needs animated effects for:
 
@@ -143,7 +143,7 @@ Each effect may use its own animation state or share a common time.
 
 ```
 pub struct AnimatedTextEffect {
-    pub base: TextEffect,            // from RFC-068
+    pub base: TextEffect,            // from SPEC-068
     pub animation: TextEffectAnim,   // new
 }
 ```
@@ -242,7 +242,7 @@ scale = base_radius * (1.0 + amplitude * curve_pulse(time+phase, frequency));
 
 ### Purely Visual Offset Rule
 
-Fractional offsets applied for animation are visual only. They MUST NOT be incorporated into layout, hit-testing, caret placement, or measurement. All of those use the unmodified RFC-HAL-104 integer-aligned quads.
+Fractional offsets applied for animation are visual only. They MUST NOT be incorporated into layout, hit-testing, caret placement, or measurement. All of those use the unmodified SPEC-HAL-104 integer-aligned quads.
 
 #### **Breathing Outline**
 
@@ -258,7 +258,7 @@ offset = vec2(dx, dy) * curve_sin(time+phase, frequency);
 quad_position += offset;  // Fractional offset applied at render time only
 ```
 
-Note: This offset is purely visual. The base `quad_position` remains the RFC-HAL-104-compliant integer pixel position. The animated offset is applied only during vertex emission to the GPU and does not affect layout, hit-testing, or cached geometry.
+Note: This offset is purely visual. The base `quad_position` remains the SPEC-HAL-104-compliant integer pixel position. The animated offset is applied only during vertex emission to the GPU and does not affect layout, hit-testing, or cached geometry.
 
 #### **Color Shift**
 
@@ -278,7 +278,7 @@ Each text node:
 * stores AnimatedTextEffect list
 * updates its instance buffer every frame (only effects)
 
-### **7.2 Pipelines (same as RFC-068)**
+### **7.2 Pipelines (same as SPEC-068)**
 
 * text_effect_pass (renders animated FX)
 * text_main_pass (same as before, static)
@@ -384,7 +384,7 @@ Widgets may define defaults:
 
 ### **11.2 Future Work**
 
-RFC-HAL-070 will introduce:
+SPEC-HAL-070 will introduce:
 
 * Multi-stage keyframe systems
 * Timeline-based UI animations

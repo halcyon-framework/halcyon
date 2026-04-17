@@ -1,4 +1,4 @@
-# RFC-HAL-266: **Device Pixel Ratio Propagation into Scene Build Phase**
+# SPEC-HAL-266: **Device Pixel Ratio Propagation into Scene Build Phase**
 
 ### *Completing DPR Availability for Pixel-Accurate Scene Construction*
 
@@ -6,11 +6,11 @@
 **Status:** Active
 **Depends on:**
 
-* **RFC-HAL-002** (Constitution & Architectural Invariants)
-* **RFC-HAL-001** (Core Architecture — Phase Model)
-* **RFC-HAL-024** (Coordinate Model)
-* **RFC-HAL-104** (Pixel-Stable Text Metrics)
-* **RFC-HAL-265A** (Icon Visual Rendering Contract §7.2)
+* **SPEC-HAL-002** (Constitution & Architectural Invariants)
+* **SPEC-HAL-001** (Core Architecture — Phase Model)
+* **SPEC-HAL-024** (Coordinate Model)
+* **SPEC-HAL-104** (Pixel-Stable Text Metrics)
+* **SPEC-HAL-265A** (Icon Visual Rendering Contract §7.2)
 
 ---
 
@@ -36,7 +36,7 @@ However, DPR is **absent** from the scene build phase:
 
 This means widgets painting during Phase 5 (Scene Build) cannot perform DPR-aware operations:
 
-* Icon position snapping (RFC-HAL-265A §7.2)
+* Icon position snapping (SPEC-HAL-265A §7.2)
 * Sub-pixel–aware border alignment
 * DPR-correct rounded corner radius quantization
 * Any future pixel-grid–aligned painting
@@ -51,7 +51,7 @@ The DPR is available **before** scene build (from Window/renderer) and **after**
 
 DPR originates from the OS via `winit::Window::scale_factor()`. This is already captured in `platform::Window::scale_factor` at window creation and updated via `ScaleFactorChanged` events.
 
-Per RFC-HAL-002 Pillar F (Sovereignty), the OS value is an **advisory input**. Halcyon accepts it into engine state but is not obligated to use it verbatim. The engine-owned DPR is the value stored in `MultiTargets` per surface.
+Per SPEC-HAL-002 Pillar F (Sovereignty), the OS value is an **advisory input**. Halcyon accepts it into engine state but is not obligated to use it verbatim. The engine-owned DPR is the value stored in `MultiTargets` per surface.
 
 ### 2.2 Propagation Path
 
@@ -109,7 +109,7 @@ If `renderer.scale_factor()` returns `None` (no surface registered), default to 
 
 # 3. Consumers
 
-### 3.1 Icon Position Snapping (RFC-HAL-265A §7.2)
+### 3.1 Icon Position Snapping (SPEC-HAL-265A §7.2)
 
 In `SceneBuilder::push_icon`:
 
@@ -130,7 +130,7 @@ fn push_icon(&mut self, def: &IconDefinition, x: f32, y: f32, size: f32, color: 
 * Divider/separator pixel alignment
 * Any widget requiring physical-pixel-grid awareness during paint
 
-These are not part of this RFC's scope. This RFC only establishes the propagation path. Each consumer defines its own snapping policy.
+These are not part of this SPEC's scope. This SPEC only establishes the propagation path. Each consumer defines its own snapping policy.
 
 ---
 
@@ -140,7 +140,7 @@ These are not part of this RFC's scope. This RFC only establishes the propagatio
 
 `SceneBuilder::scale_factor` MUST NOT be mutated after construction. It is set once when the builder is created and remains constant for the entire Phase 5 (Scene Build) pass.
 
-*Rationale:* RFC-HAL-002 Pillar B (Phase Separation). No mid-phase mutation.
+*Rationale:* SPEC-HAL-002 Pillar B (Phase Separation). No mid-phase mutation.
 
 **INV-DPR-002: Positive Finite Value**
 
@@ -152,13 +152,13 @@ These are not part of this RFC's scope. This RFC only establishes the propagatio
 
 In multi-window configurations, each surface has its own DPR. The SceneBuilder's `scale_factor` reflects the **target surface** for the current paint pass. Widgets MUST NOT assume a global DPR.
 
-*Rationale:* RFC-HAL-082 (Multi-Window Architecture). Monitors may have different DPRs.
+*Rationale:* SPEC-HAL-082 (Multi-Window Architecture). Monitors may have different DPRs.
 
 **INV-DPR-004: No Semantic Authority**
 
 DPR on PaintSink is a **read-only projection** of renderer state into the scene build phase. It does not grant widgets authority over scaling, resolution, or presentation policy.
 
-*Rationale:* RFC-HAL-002 Pillar D (Pure Data In, Explicit Actions Out). Widgets read DPR; they do not set it.
+*Rationale:* SPEC-HAL-002 Pillar D (Pure Data In, Explicit Actions Out). Widgets read DPR; they do not set it.
 
 **INV-DPR-005: Test Sink Default**
 
@@ -178,26 +178,26 @@ Widgets MUST NOT mutate DPR through any mechanism during Phase 5. `PaintSink::sc
 
 Widgets MUST NOT read DPR from the OS, Window, or renderer directly. The only legal source during paint is `PaintSink::scale_factor()`.
 
-*Rationale:* RFC-HAL-002 §3.10 (No Hidden Global State). Single source of truth within each phase.
+*Rationale:* SPEC-HAL-002 §3.10 (No Hidden Global State). Single source of truth within each phase.
 
 **FORBID-DPR-003: No DPR in Layout Phase**
 
-This RFC does NOT propagate DPR into the layout phase (Phase 4). Layout operates in logical coordinates. If DPR is ever needed in layout, that requires a separate RFC with its own invariants.
+This SPEC does NOT propagate DPR into the layout phase (Phase 4). Layout operates in logical coordinates. If DPR is ever needed in layout, that requires a separate SPEC with its own invariants.
 
-*Rationale:* Scope containment. Layout purity (RFC-HAL-002 §4.7).
+*Rationale:* Scope containment. Layout purity (SPEC-HAL-002 §4.7).
 
 ---
 
 # 6. Relationship to Existing Systems
 
-| RFC | Relationship |
+| SPEC | Relationship |
 |-----|-------------|
-| RFC-HAL-002 | Governing constitution. DPR propagation obeys phase separation, no mid-phase mutation, read-only in paint. |
-| RFC-HAL-024 | Coordinate model. DPR converts between logical and physical coordinate spaces. This RFC does not change the coordinate model — it makes an existing value accessible. |
-| RFC-HAL-104 | Text pixel stability. Text already receives DPR via `GlyphQuadParams`. This RFC makes the same value available to non-text painting. |
-| RFC-HAL-265A §7.2 | Icon position snapping. Primary immediate consumer. |
-| RFC-HAL-082 | Multi-window. Per-surface DPR (INV-DPR-003). |
-| RFC-HAL-030 | Presentation policy. DPR is presentation metadata, not semantic authority. |
+| SPEC-HAL-002 | Governing constitution. DPR propagation obeys phase separation, no mid-phase mutation, read-only in paint. |
+| SPEC-HAL-024 | Coordinate model. DPR converts between logical and physical coordinate spaces. This SPEC does not change the coordinate model — it makes an existing value accessible. |
+| SPEC-HAL-104 | Text pixel stability. Text already receives DPR via `GlyphQuadParams`. This SPEC makes the same value available to non-text painting. |
+| SPEC-HAL-265A §7.2 | Icon position snapping. Primary immediate consumer. |
+| SPEC-HAL-082 | Multi-window. Per-surface DPR (INV-DPR-003). |
+| SPEC-HAL-030 | Presentation policy. DPR is presentation metadata, not semantic authority. |
 
 ---
 
@@ -223,7 +223,7 @@ The frame loop (`main.rs`, `app.rs`) must pass `renderer.scale_factor(surface_id
 
 # 8. Implementation Scope
 
-This RFC is deliberately narrow:
+This SPEC is deliberately narrow:
 
 * Add one field to `SceneBuilder`
 * Add one method to `PaintSink`

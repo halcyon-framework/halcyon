@@ -1,9 +1,9 @@
 // =============================================================================
-// RFC-HAL-259: TreeView — Hierarchical Widget on Engine Composition
+// SPEC-HAL-259: TreeView — Hierarchical Widget on Engine Composition
 // =============================================================================
 //
 // TreeView renders hierarchical data using HierarchicalTabularSubstrate
-// (RFC-HAL-259) as the single source of truth for topology, geometry, and
+// (SPEC-HAL-259) as the single source of truth for topology, geometry, and
 // virtualization.
 //
 // Composition (mirrors ListView):
@@ -11,7 +11,7 @@
 //
 // INV-TREE-1: Single Topology Authority — only engines/hierarchical for UI.
 // INV-TREE-2: No TreeProjection in TabularSubstrate.
-// INV-TREE-4: Rendering reads projection metadata only from RFC-HAL-259 outputs.
+// INV-TREE-4: Rendering reads projection metadata only from SPEC-HAL-259 outputs.
 // INV-TREE-5: Tree input events route to hierarchical engine.
 //
 // =============================================================================

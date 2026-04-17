@@ -1,5 +1,5 @@
-// RFC-HAL-218: DropdownMenu Controller
-// Action selector, not value control. Delegates interaction to MenuSurface (RFC-HAL-223).
+// SPEC-HAL-218: DropdownMenu Controller
+// Action selector, not value control. Delegates interaction to MenuSurface (SPEC-HAL-223).
 // Emits exactly one action per selection.
 // Selection emitted to external sink immediately. Zero memory after emission.
 

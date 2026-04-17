@@ -1,4 +1,4 @@
-// RFC-HAL-310 S5: ItemPainter delegate for custom item rendering.
+// SPEC-HAL-310 S5: ItemPainter delegate for custom item rendering.
 
 use crate::core::math::RectF;
 use crate::core::widget::PaintContext;

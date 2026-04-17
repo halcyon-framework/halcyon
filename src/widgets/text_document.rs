@@ -1,4 +1,4 @@
-//! RFC-HAL-052 Consumer: Simple UTF-8 Text Document
+//! SPEC-HAL-052 Consumer: Simple UTF-8 Text Document
 //!
 //! A minimal text buffer for the TextEdit widget.
 //! Stores UTF-8 text with change tracking for layout invalidation.

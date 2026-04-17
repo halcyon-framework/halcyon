@@ -1,16 +1,16 @@
-# RFC-HAL-136: Transactional Selection and Explicit Commit Semantics
+# SPEC-HAL-136: Transactional Selection and Explicit Commit Semantics
 
 **Status:** Design / Binding
 **Layer:** Interaction semantics (widget-level, non-render)
 **Scope:** `List`, `Table`, future multi-item selectors
-**Depends on:** RFC-HAL-135
+**Depends on:** SPEC-HAL-135
 **Constrains:** Selection logic, keyboard/mouse interaction only (no rendering, no layout)
 
 ---
 
 ## SECTION A — Problem Statement
 
-RFC-HAL-135 defines **immediate selection semantics**:
+SPEC-HAL-135 defines **immediate selection semantics**:
 
 * click mutates selection
 * modifiers extend or toggle
@@ -29,7 +29,7 @@ We need a **non-destructive selection model** that:
 * allows incremental construction of a selection
 * survives navigation, focus, and activation
 * requires **explicit user commit**
-* coexists with RFC-HAL-135 without altering it
+* coexists with SPEC-HAL-135 without altering it
 
 ---
 
@@ -45,7 +45,7 @@ No implicit commit on click, blur, or activation.
 Accidental pointer actions must not destroy accumulated selection.
 
 **PRINCIPLE-4: Orthogonal to selection mechanics**
-Transactional behavior layers on top of RFC-HAL-135, not instead of it.
+Transactional behavior layers on top of SPEC-HAL-135, not instead of it.
 
 ---
 
@@ -99,8 +99,8 @@ Introduce a new orthogonal axis:
 
 ```rust
 enum SelectionInteractionModel {
-    Immediate,        // RFC-HAL-135
-    Transactional,    // RFC-HAL-136
+    Immediate,        // SPEC-HAL-135
+    Transactional,    // SPEC-HAL-136
 }
 ```
 
@@ -115,8 +115,8 @@ This is **independent of**:
 
 ### E.1 Immediate Mode (Reference)
 
-Defined fully by RFC-HAL-135.
-This RFC does not modify it.
+Defined fully by SPEC-HAL-135.
+This SPEC does not modify it.
 
 ---
 
@@ -157,7 +157,7 @@ Enter MUST NOT commit unless explicitly bound as a commit action.
 Drag selection edits working selection, not committed state.
 
 **INV-SEL-TXN-DRAG-2**
-Drag MUST NOT change persistent anchor semantics defined in RFC-135.
+Drag MUST NOT change persistent anchor semantics defined in SPEC-135.
 
 ---
 
@@ -200,7 +200,7 @@ In transactional mode:
 
 #### Range Finalization (Cross-Reference)
 
-**INV-RANGE-FINALIZE-1** (defined in RFC-HAL-135)
+**INV-RANGE-FINALIZE-1** (defined in SPEC-HAL-135)
 
 After completing any range selection (Shift+Drag):
 
@@ -331,14 +331,14 @@ Transactional selection MUST NOT trigger layout, paint, or widget tree rebuilds.
 
 ### K.2 Completion Criteria
 
-RFC-HAL-136 is satisfied when:
+SPEC-HAL-136 is satisfied when:
 
 * [ ] Selection can be built incrementally without loss
 * [ ] Click navigation does not destroy selection
 * [ ] Space toggles focused items
 * [ ] Commit is explicit and observable
 * [ ] Cancel restores clean state
-* [ ] RFC-HAL-135 behavior remains untouched
+* [ ] SPEC-HAL-135 behavior remains untouched
 
 ---
 

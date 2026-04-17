@@ -1,9 +1,9 @@
-# RFC-HAL-020A: Action System Core Model and Invariants
+# SPEC-HAL-020A: Action System Core Model and Invariants
 
 **Status:** Design / Binding
 **Layer:** Core interaction model (engine + widgets)
 **Scope:** Action identity, definition, exposure, core state, invariants (NO dispatch, NO bindings, NO OS)
-**Depends on:** RFC-HAL-038 (focus/input routing baseline), RFC-HAL-127/137 (overlay boundaries, where relevant)
+**Depends on:** SPEC-HAL-038 (focus/input routing baseline), SPEC-HAL-127/137 (overlay boundaries, where relevant)
 **Constrains:** `src/core/*` action registry/resolution types, widget action exposure API surface
 
 ---
@@ -18,9 +18,9 @@ Halcyon needs a single, uniform “action” abstraction to represent intent tha
 * bound to inputs later (keyboard/mouse/etc.)
 * used by command palette / menus / contextual hotkeys / accessibility tooling
 
-This RFC defines what an action *is*, how it is identified, and what invariants the entire system must obey.
+This SPEC defines what an action *is*, how it is identified, and what invariants the entire system must obey.
 
-This RFC does **not** define:
+This SPEC does **not** define:
 
 * contextual resolution order
 * dispatch routing
@@ -28,7 +28,7 @@ This RFC does **not** define:
 * execution lifecycle / async / cancellation
 * OS integration
 
-Those belong to RFC-HAL-020B/C/D.
+Those belong to SPEC-HAL-020B/C/D.
 
 ---
 
@@ -237,7 +237,7 @@ Global registries MAY exist for indexing/search, but MUST NOT be required for co
 
 ## SECTION I — Acceptance Criteria
 
-RFC-HAL-020A is satisfied when:
+SPEC-HAL-020A is satisfied when:
 
 * [ ] Action identity is stable, semantic, and non-ephemeral.
 * [ ] Action enumeration and availability are observational and side-effect free.
@@ -254,5 +254,5 @@ Explicitly out of scope for 020A:
 * contextual resolution ordering and priority (020B)
 * key/chord mapping and binding tables (020C)
 * execution, lifecycle, async, cancellations, scope teardown (020D)
-* OS accelerator integration, windowing hooks (later RFC)
+* OS accelerator integration, windowing hooks (later SPEC)
 

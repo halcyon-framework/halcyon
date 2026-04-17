@@ -2,7 +2,7 @@
 // TabularSubstrate Intents Integration Tests
 // =============================================================================
 //
-// Tests for RFC-HAL-169, 171, 174, 175: Intent directives.
+// Tests for SPEC-HAL-169, 171, 174, 175: Intent directives.
 // All tests use only public APIs.
 // =============================================================================
 

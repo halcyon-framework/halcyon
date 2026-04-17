@@ -1,17 +1,17 @@
-# RFC-HAL-002A: **Constitution Amendment Guidelines**
+# SPEC-HAL-002A: **Constitution Amendment Guidelines**
 
 ### *Procedures for Modifying Foundational Invariants*
 
 **Author:** JC
-**Status:** Permanent Appendix to RFC-HAL-002
-**Depends on:** RFC-HAL-002 (Constitution & Architectural Invariants)
+**Status:** Permanent Appendix to SPEC-HAL-002
+**Depends on:** SPEC-HAL-002 (Constitution & Architectural Invariants)
 **Purpose:** Define the only lawful method of modifying, extending, or suspending constitutional invariants.
 
 ---
 
 # 1. Purpose
 
-This RFC establishes the **rules and process** by which Halcyon’s Constitution (RFC-HAL-002) may be amended.
+This SPEC establishes the **rules and process** by which Halcyon’s Constitution (SPEC-HAL-002) may be amended.
 
 The Constitution defines the core safety model of the engine.
 This amendment guideline ensures:
@@ -84,7 +84,7 @@ Safe by default.
 * Modify ordering of operations
 * Introduce new architectural pillars
 
-Requires full compatibility review with all RFCs.
+Requires full compatibility review with all SPECs.
 
 ### **Type D — Emergency Correction**
 
@@ -96,14 +96,14 @@ Requires additional validation steps (Section 6).
 
 # 4. Required Steps for Any Amendment
 
-To propose any amendment to RFC-HAL-002:
+To propose any amendment to SPEC-HAL-002:
 
 ### **Step 1 — Explicit Declaration**
 
 The amendment must begin with:
 
 ```
-Proposal: Constitutional Amendment to RFC-HAL-002
+Proposal: Constitutional Amendment to SPEC-HAL-002
 Amendment Type: A/B/C/D
 ```
 
@@ -118,16 +118,16 @@ Must list:
 
 ### **Step 3 — Dependencies Review**
 
-The proposer must review all RFCs that depend on 002:
+The proposer must review all SPECs that depend on 002:
 
 * 001 (core architecture)
 * 018 (App/Screen)
 * 047–068 (text & font)
 * 092 (typography grid)
 * 103–104 (fonts & pixel stability)
-* Navigation RFC (future)
-* WidgetTree and Identity RFCs
-* Renderer RFCs
+* Navigation SPEC (future)
+* WidgetTree and Identity SPECs
+* Renderer SPECs
 
 Any inconsistencies must be identified.
 
@@ -157,9 +157,9 @@ The amendment must explicitly show how it satisfies or strengthens:
 
 Once the amendment passes the above checks:
 
-* The original RFC-HAL-002 is updated in-place
+* The original SPEC-HAL-002 is updated in-place
 * The amendment is archived but considered resolved
-* All affected RFCs are patched for alignment
+* All affected SPECs are patched for alignment
 
 ---
 
@@ -174,12 +174,12 @@ Used only when a structural rule is discovered to be:
 
 Protocol:
 
-1. Freeze all RFC work that depends on the invalid rule
+1. Freeze all SPEC work that depends on the invalid rule
 2. Draft minimal correction amendment
 3. Validate correction with the Consistency Matrix
-4. Update RFC-HAL-002
-5. Re-run dependency updates for all affected RFCs
-6. Resume normal RFC development
+4. Update SPEC-HAL-002
+5. Re-run dependency updates for all affected SPECs
+6. Resume normal SPEC development
 
 ---
 
@@ -188,7 +188,7 @@ Protocol:
 Every N months (or after major subsystem additions), the Constitution must undergo:
 
 * **Structural audit** — verify invariants still align with engine model
-* **Compliance audit** — check new RFCs do not violate invariants
+* **Compliance audit** — check new SPECs do not violate invariants
 * **Safety audit** — check no drifting architectural patterns emerged
 * **Navigation & mutation audit** — detect any newly introduced prohibited behaviors
 
@@ -208,13 +208,13 @@ It can only be:
 
 Never weakened.
 
-Any subsystem or RFC contradicting the Constitution is automatically invalid until corrected.
+Any subsystem or SPEC contradicting the Constitution is automatically invalid until corrected.
 
 ---
 
 # 8. Conclusion
 
-RFC-HAL-002A ensures Halcyon’s architecture remains:
+SPEC-HAL-002A ensures Halcyon’s architecture remains:
 
 * safe
 * consistent

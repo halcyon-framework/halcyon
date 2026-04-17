@@ -1,4 +1,4 @@
-// RFC-HAL-296 §22: PlotRenderer — GPU rendering engine for a single Plot.
+// SPEC-HAL-296 §22: PlotRenderer — GPU rendering engine for a single Plot.
 //
 // Phase 3: PlotRenderPool. Renderer is wrapped in Arc<Mutex> and shared
 // with a pool of worker threads. Generation counters skip stale jobs.
@@ -45,7 +45,7 @@ pub(crate) struct RenderParams {
     pub color_scheme: PlotColorScheme,
 }
 
-/// RFC-HAL-296 §22: GPU rendering engine for a single Plot.
+/// SPEC-HAL-296 §22: GPU rendering engine for a single Plot.
 ///
 /// Owns the offscreen texture, overlay pipeline, and all GPU buffers.
 /// Receives render parameters from Plot; produces completed frames.

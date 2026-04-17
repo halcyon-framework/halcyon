@@ -1,4 +1,4 @@
-# RFC-HAL-194: ListView Spatial Delegation Invariant
+# SPEC-HAL-194: ListView Spatial Delegation Invariant
 
 ## Status
 
@@ -6,9 +6,9 @@
 
 ## Purpose
 
-This RFC codifies the spatial authority boundary between ListView and TabularSubstrate.
+This SPEC codifies the spatial authority boundary between ListView and TabularSubstrate.
 
-ListView has historically contained manual coordinate arithmetic (`+ header_height`, `- scroll_y`, viewport origin computation). This RFC declares such computation **forbidden** and establishes TabularSubstrate as the sole spatial authority.
+ListView has historically contained manual coordinate arithmetic (`+ header_height`, `- scroll_y`, viewport origin computation). This SPEC declares such computation **forbidden** and establishes TabularSubstrate as the sole spatial authority.
 
 This is a law, not a design proposal. No implementation guidance. No refactors. No new abstractions.
 
@@ -121,7 +121,7 @@ A source scan test MAY verify absence of forbidden patterns:
 
 ## 5. Non-Goals
 
-This RFC explicitly does NOT:
+This SPEC explicitly does NOT:
 
 | Non-Goal | Clarification |
 |----------|---------------|
@@ -131,18 +131,18 @@ This RFC explicitly does NOT:
 | Mandate substrate API changes | Existing substrate API is sufficient |
 | Require refactoring | This is diagnostic/preventive, not a refactor mandate |
 
-**INV-194-NO-REDESIGN**: This RFC exists to prevent reintroduction of manual coordinate math. It does not mandate any architectural change.
+**INV-194-NO-REDESIGN**: This SPEC exists to prevent reintroduction of manual coordinate math. It does not mandate any architectural change.
 
 ---
 
-## 6. Relationship to Other RFCs
+## 6. Relationship to Other SPECs
 
-| RFC | Relationship |
+| SPEC | Relationship |
 |-----|--------------|
-| RFC-HAL-186 | Defines header/body/footer partition; this RFC locks delegation of that partition |
-| RFC-HAL-190 | Defines authority projection; this RFC declares spatial authority belongs to substrate |
-| RFC-HAL-192 | Locks ListView as closed composite; this RFC specifies what "closed" means for spatial reasoning |
-| RFC-HAL-193 | Locks external extension points; this RFC locks internal spatial delegation |
+| SPEC-HAL-186 | Defines header/body/footer partition; this SPEC locks delegation of that partition |
+| SPEC-HAL-190 | Defines authority projection; this SPEC declares spatial authority belongs to substrate |
+| SPEC-HAL-192 | Locks ListView as closed composite; this SPEC specifies what "closed" means for spatial reasoning |
+| SPEC-HAL-193 | Locks external extension points; this SPEC locks internal spatial delegation |
 
 ---
 
@@ -153,4 +153,4 @@ This RFC explicitly does NOT:
 | INV-LISTVIEW-SPATIAL-DELEGATION | ListView delegates all spatial computation to TabularSubstrate |
 | INV-194-FORBIDDEN-MATH | Arithmetic with header_height, scroll_y, viewport.y in ListView is forbidden |
 | INV-194-SOLE-AUTHORITY | TabularSubstrate is sole spatial authority; ListView consumes, never infers |
-| INV-194-NO-REDESIGN | This RFC is diagnostic/preventive, not a refactor mandate |
+| INV-194-NO-REDESIGN | This SPEC is diagnostic/preventive, not a refactor mandate |

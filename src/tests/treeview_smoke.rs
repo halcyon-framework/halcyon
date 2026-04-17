@@ -1,4 +1,4 @@
-//! TreeView smoke tests (RFC-HAL-259)
+//! TreeView smoke tests (SPEC-HAL-259)
 //!
 //! Validates that TreeView is driven by HierarchicalTabularSubstrate
 //! and correctly exposes tree state via engine composition.

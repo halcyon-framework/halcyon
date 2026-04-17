@@ -1,4 +1,4 @@
-# RFC-HAL-059: Virtual Keyboard & Touch Text Editing Model
+# SPEC-HAL-059: Virtual Keyboard & Touch Text Editing Model
 
 Mobile/Tablet Input, Touch Selection Handles, Auto-Scroll, Soft Keyboard Control, Long-Press Actions
 
@@ -6,25 +6,25 @@ Status: Draft
 Author: Daedalus
 Depends on:
 
-* **RFC-HAL-052** (Editing Model)
-* **RFC-HAL-053** (IME Composition)
-* **RFC-HAL-054** (TextField Architecture)
-* **RFC-HAL-055** (Undo/Redo)
-* **RFC-HAL-056** (Clipboard)
-* **RFC-HAL-057** (SecureEntry Mode)
-* **RFC-HAL-058** (Word Navigation & Commands)
+* **SPEC-HAL-052** (Editing Model)
+* **SPEC-HAL-053** (IME Composition)
+* **SPEC-HAL-054** (TextField Architecture)
+* **SPEC-HAL-055** (Undo/Redo)
+* **SPEC-HAL-056** (Clipboard)
+* **SPEC-HAL-057** (SecureEntry Mode)
+* **SPEC-HAL-058** (Word Navigation & Commands)
 * Platform integration layer (Halcyon Mobile Port — future module)
 
 Planned follow-ups:
 
-* RFC-HAL-060 (RichTextField / Inline Formatting)
-* RFC-HAL-061 (Halcyon Text Editing Tooling / Inspector)
+* SPEC-HAL-060 (RichTextField / Inline Formatting)
+* SPEC-HAL-061 (Halcyon Text Editing Tooling / Inspector)
 
 ---
 
 ## 1. Summary
 
-This RFC defines Halcyon’s **touch-based text editing model** and virtual keyboard interaction mechanics for mobile/tablet platforms:
+This SPEC defines Halcyon’s **touch-based text editing model** and virtual keyboard interaction mechanics for mobile/tablet platforms:
 
 * Soft keyboard invocation & dismissal
 * Touch caret placement
@@ -52,7 +52,7 @@ Touch interaction differs fundamentally from mouse/keyboard:
 * Cursor must always remain visible, auto-scrolling
 * IME composition is always active on mobile
 
-This RFC standardizes the expected UX and integrates with the existing editing stack.
+This SPEC standardizes the expected UX and integrates with the existing editing stack.
 
 ---
 
@@ -74,7 +74,7 @@ This RFC standardizes the expected UX and integrates with the existing editing s
 ### 3.2 Structural invariants
 
 * I1: Cursor/selection always align to cluster boundaries
-* I2: Long-press selection uses word boundary rules (RFC-058)
+* I2: Long-press selection uses word boundary rules (SPEC-058)
 * I3: Selection handles map to cluster boundaries
 * I4: Keyboard overlay offset applied after layout
 * I5: Multi-line TextField scrolls vertically to keep caret visible
@@ -118,7 +118,7 @@ Pipeline:
 2. After threshold without movement:
 
     * hit-test cluster
-    * select word at cluster (RFC-058)
+    * select word at cluster (SPEC-058)
     * show selection handles
     * show context menu (OS-provided or Halcyon’s)
 
@@ -249,7 +249,7 @@ Mobile always uses IME for typing.
 
 ### 8.1 IME composition pipeline
 
-Same as RFC-053:
+Same as SPEC-053:
 
 * pre-edit visible (masked if secure mode)
 * caret inside composition
@@ -274,7 +274,7 @@ Used for candidate windows.
 
 ## 9. Clipboard Interaction
 
-Same as RFC-056, but available via:
+Same as SPEC-056, but available via:
 
 * Long-press context menu
 * OS-provided action sheets
@@ -295,7 +295,7 @@ Instead of double-click, touch provides:
 * Long-press → select word
 * Drag handles → extend
 
-Word boundaries are identical to RFC-058.
+Word boundaries are identical to SPEC-058.
 
 ---
 

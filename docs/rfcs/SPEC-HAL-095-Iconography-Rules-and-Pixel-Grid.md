@@ -1,21 +1,21 @@
-# **RFC-HAL-095 — Iconography Rules & Pixel Grid Alignment**
+# **SPEC-HAL-095 — Iconography Rules & Pixel Grid Alignment**
 
-**RFC-HAL-095**
+**SPEC-HAL-095**
 **Iconography Rules & Pixel Grid Alignment**
 **Author:** Halcyon Architect
-**Status:** PROPOSED (§1–10 active; §11–12 superseded by RFC-HAL-264 + RFC-HAL-265)
+**Status:** PROPOSED (§1–10 active; §11–12 superseded by SPEC-HAL-264 + SPEC-HAL-265)
 **Version:** 2.0
 
 **Depends On:**
 
-* RFC-HAL-072 — Declarative Widget Style System
-* RFC-HAL-074 — Style Runtime Engine
-* RFC-HAL-090 — Logical Grid & Compact Layout Rules
-* RFC-HAL-091 — Adaptive Density Modes
-* RFC-HAL-092 — Unified Typography Rules
-* RFC-HAL-093 — Visual Appearance & Radii System
-* RFC-HAL-094 — Component Geometry Specification
-* RFC-HAL-096 — Color System & Semantic Palette
+* SPEC-HAL-072 — Declarative Widget Style System
+* SPEC-HAL-074 — Style Runtime Engine
+* SPEC-HAL-090 — Logical Grid & Compact Layout Rules
+* SPEC-HAL-091 — Adaptive Density Modes
+* SPEC-HAL-092 — Unified Typography Rules
+* SPEC-HAL-093 — Visual Appearance & Radii System
+* SPEC-HAL-094 — Component Geometry Specification
+* SPEC-HAL-096 — Color System & Semantic Palette
 
 ---
 
@@ -23,7 +23,7 @@
 
 *Not implemented.*
 
-This RFC defines the **canonical icon system for Halcyon**, including:
+This SPEC defines the **canonical icon system for Halcyon**, including:
 
 * pixel grid
 * icon sizes
@@ -58,7 +58,7 @@ Halcyon must be:
 * consistent across controls and densities
 
 Inconsistent iconography is one of the fastest ways to make an otherwise clean UI look amateurish.
-This RFC defines the **mathematical and optical rules** for all icons.
+This SPEC defines the **mathematical and optical rules** for all icons.
 
 ---
 
@@ -283,7 +283,7 @@ Menu items without icons: indent text to align with items that have icons.
 
 # **8. Color Model for Icons**
 
-Icons must follow the theme's semantic color tokens (RFC-HAL-096):
+Icons must follow the theme's semantic color tokens (SPEC-HAL-096):
 
 | Token          | Usage                          |
 |----------------|--------------------------------|
@@ -377,7 +377,7 @@ Widget geometry pulls these automatically; widgets must not override them manual
 
 * Generate SDF at 4× logical size minimum
 * Store in texture atlas
-* Per RFC-HAL-066 subpixel binning rules
+* Per SPEC-HAL-066 subpixel binning rules
 
 ### 11.3 Raster Fallback
 

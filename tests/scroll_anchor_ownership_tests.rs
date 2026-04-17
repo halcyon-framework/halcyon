@@ -1,4 +1,4 @@
-// RFC-HAL-131A Stage 8: Anchor Ownership & Call-Site Enforcement Tests
+// SPEC-HAL-131A Stage 8: Anchor Ownership & Call-Site Enforcement Tests
 //
 // Tests validating the intent-named wrappers for explicit anchor lifecycle ownership.
 //

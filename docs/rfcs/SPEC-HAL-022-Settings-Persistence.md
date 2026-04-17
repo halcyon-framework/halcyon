@@ -1,11 +1,11 @@
-**RFC-HAL-022: Halcyon — Settings, Persistence & Configuration Layer**
+**SPEC-HAL-022: Halcyon — Settings, Persistence & Configuration Layer**
 **Author:** JC
 **Date:** 2025-11-17
 **Status:** Draft
 **Scope:** App settings, UI layout persistence, widget configuration storage, profile system, JSON/TOML schema, autosave/restore.
 **Purpose:** Make Halcyon apps *stateful*, persistent, and user-friendly without turning the system into a bloated “mega framework.”
 
-This RFC defines the **entire persistence layer** Halcyon needs so that:
+This SPEC defines the **entire persistence layer** Halcyon needs so that:
 
 * your trading workspace
 * chart layout
@@ -454,7 +454,7 @@ Everything must be instantly restorable.
 
 # 15. Result
 
-After implementing RFC-HAL-021:
+After implementing SPEC-HAL-021:
 
 * Halcyon becomes a *real* application framework
 * Trading dashboards restore perfectly

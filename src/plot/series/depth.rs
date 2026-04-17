@@ -1,4 +1,4 @@
-// RFC-HAL-300: DepthBarSeries — Horizontal Depth Bars
+// SPEC-HAL-300: DepthBarSeries — Horizontal Depth Bars
 //
 // Projection-only. Does not own book state, reconcile updates,
 // track history, or classify levels. Consumer's book engine

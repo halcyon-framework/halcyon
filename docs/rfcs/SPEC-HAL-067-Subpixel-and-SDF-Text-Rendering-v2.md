@@ -1,6 +1,6 @@
-# **RFC-HAL-067 — Subpixel & SDF Text Rendering v2**
+# **SPEC-HAL-067 — Subpixel & SDF Text Rendering v2**
 
-**RFC-HAL-067**
+**SPEC-HAL-067**
 **Subpixel & SDF Text Rendering v2**
 **Author:** Halcyon Architect
 **Status:** Design – Not Implemented
@@ -8,14 +8,14 @@
 
 **Depends On:**
 
-* RFC-HAL-047 Native Text Backends
-* RFC-HAL-048 Text Layout Engine
-* RFC-HAL-049 Font Resolution
-* RFC-HAL-050 HarfBuzz Complex Shaping
-* RFC-HAL-051 Font Loading / Hot-Swap
-* RFC-HAL-066 Unified Glyph Raster Pipeline
-* RFC-HAL-092 Unified Typography Rules
-* RFC-HAL-104 Pixel-Stable Text Metrics
+* SPEC-HAL-047 Native Text Backends
+* SPEC-HAL-048 Text Layout Engine
+* SPEC-HAL-049 Font Resolution
+* SPEC-HAL-050 HarfBuzz Complex Shaping
+* SPEC-HAL-051 Font Loading / Hot-Swap
+* SPEC-HAL-066 Unified Glyph Raster Pipeline
+* SPEC-HAL-092 Unified Typography Rules
+* SPEC-HAL-104 Pixel-Stable Text Metrics
 
 ---
 
@@ -48,7 +48,7 @@ Both paths share:
 
 ## **1. Motivation**
 
-RFC-066 completes the raster → atlas → quad pipeline.
+SPEC-066 completes the raster → atlas → quad pipeline.
 
 Remaining issues:
 
@@ -60,7 +60,7 @@ Remaining issues:
 * No SDF/MSDF support for titles, editors, vector zooming
 * No deterministic path selection
 
-This RFC defines the **Text Rendering v2** subsystem:
+This SPEC defines the **Text Rendering v2** subsystem:
 Subpixel AA for small/medium UI text, SDF/MSDF for large/dynamic text.
 
 ---
@@ -130,7 +130,7 @@ Subpixel AA for small/medium UI text, SDF/MSDF for large/dynamic text.
 
 * Subpixel RGB glyphs MUST be rasterized and cached per `SubpixelBinX` to ensure stable sampling of LCD subpixels.
 * Rendering the same glyph at different bins MUST result in different bitmaps keyed by `SubpixelBinX`.
-* The atlas key MUST include `subpixel_bin_x` as defined in RFC-HAL-066 Section 5.4.
+* The atlas key MUST include `subpixel_bin_x` as defined in SPEC-HAL-066 Section 5.4.
 
 #### Supported backends:
 
@@ -140,7 +140,7 @@ Subpixel AA for small/medium UI text, SDF/MSDF for large/dynamic text.
 
 #### No Feedback Loop Rule
 
-Subpixel phase, sampling offsets, and bin selection influence rendering output only. They MUST NOT feed back into layout, shaping, or metric calculations. No render-time values may be used as layout inputs (RFC-HAL-002).
+Subpixel phase, sampling offsets, and bin selection influence rendering output only. They MUST NOT feed back into layout, shaping, or metric calculations. No render-time values may be used as layout inputs (SPEC-HAL-002).
 
 ### **4.3 SDF/MSDF Path**
 
@@ -199,7 +199,7 @@ Subpixel variants and raster outputs are frame-local assets. They MUST NOT be pe
 
 ### **5.1 Trait Extension**
 
-Existing interface from RFC-066 extended with new format:
+Existing interface from SPEC-066 extended with new format:
 
 ```
 pub enum GlyphFormat {
@@ -241,7 +241,7 @@ SDFAtlas    → RGBA8 (MSDF)
 
 ### **6.2 Keying**
 
-Extended RFC-066 key:
+Extended SPEC-066 key:
 
 ```
 (font_id, glyph_id, px_size, format)
@@ -257,7 +257,7 @@ Extended RFC-066 key:
 
 ## **7. Quad Builder Integration**
 
-Unchanged from RFC-066 except:
+Unchanged from SPEC-066 except:
 
 ```
 GlyphQuad includes:
@@ -298,7 +298,7 @@ Renderer maintains two pipelines:
 
 ### **8.2 Instance Layout**
 
-Same as RFC-066 plus a mode flag.
+Same as SPEC-066 plus a mode flag.
 
 ```
 struct TextInstance {
@@ -347,7 +347,7 @@ alpha = max(cov.r, cov.g, cov.b)
 
 ---
 
-## **9. Interaction with Text Layout (RFC-048)**
+## **9. Interaction with Text Layout (SPEC-048)**
 
 No changes.
 
@@ -427,13 +427,13 @@ No changes.
 
 ### **12.1 Compatibility**
 
-* Works with existing shaping (RFC-050)
-* Works with unified raster pipeline (RFC-066)
+* Works with existing shaping (SPEC-050)
+* Works with unified raster pipeline (SPEC-066)
 * No changes to ParagraphEngine
 
-### **12.2 RFC-HAL-104 Pipeline Integration**
+### **12.2 SPEC-HAL-104 Pipeline Integration**
 
-RFC-HAL-104 considers `SubpixelBinX` when mapping physical X positions to atlas entries, and relies on RFC-HAL-067's guarantee that subpixel-aware formats have correct per-bin rasters. Without this guarantee, RFC-HAL-104's stability guarantees for subpixel text do not hold.
+SPEC-HAL-104 considers `SubpixelBinX` when mapping physical X positions to atlas entries, and relies on SPEC-HAL-067's guarantee that subpixel-aware formats have correct per-bin rasters. Without this guarantee, SPEC-HAL-104's stability guarantees for subpixel text do not hold.
 
 Summary of format-specific `SubpixelBinX` requirements:
 
@@ -443,7 +443,7 @@ Summary of format-specific `SubpixelBinX` requirements:
 | SubpixelRgb    | **Mandatory** (per-bin rasterization)     |
 | SDF/MSDF       | Fixed to `Zero` (shader handles phase)    |
 
-### **12.3 Future RFCs**
+### **12.3 Future SPECs**
 
-* RFC-HAL-068 — Text Compositing Effects
-* RFC-HAL-069 — Text Animations & Morphing
+* SPEC-HAL-068 — Text Compositing Effects
+* SPEC-HAL-069 — Text Animations & Morphing

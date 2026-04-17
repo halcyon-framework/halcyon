@@ -1,4 +1,4 @@
-//! RFC-HAL-081A: Surface Stack Ordering Authority Demo
+//! SPEC-HAL-081A: Surface Stack Ordering Authority Demo
 //!
 //! This demo proves that the compositor surface stack is authoritative for
 //! draw submission order (INV-COMP-P04).
@@ -12,7 +12,7 @@
 //! # Current Contract Constraints
 //!
 //! Current contract uses a single base surface (scene_key=1) covering the viewport.
-//! Multi-scene_key routing is future RFC scope (not implemented).
+//! Multi-scene_key routing is future SPEC scope (not implemented).
 //!
 //! # Visual Result
 //!
@@ -41,7 +41,7 @@ use halcyon::prelude::Label;
 use halcyon::utils::id::WidgetInternalId;
 
 fn main() {
-    println!("=== RFC-HAL-081A: Surface Stack Ordering Authority Demo ===");
+    println!("=== SPEC-HAL-081A: Surface Stack Ordering Authority Demo ===");
     println!();
     println!("This demo proves surface stack is authoritative for draw order.");
     println!();
@@ -182,7 +182,7 @@ impl Widget for SurfaceOrderDemoWidget {
         // Info text
         cx.scene.push_text_probe(
             (20.0, 30.0),
-            "RFC-HAL-081A: Surface Stack Ordering Authority",
+            "SPEC-HAL-081A: Surface Stack Ordering Authority",
             16.0,
             Color::WHITE,
             100,

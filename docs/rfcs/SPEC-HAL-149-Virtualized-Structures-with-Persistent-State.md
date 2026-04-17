@@ -1,9 +1,9 @@
-# RFC-HAL-149: Virtualized Structures with Persistent State
+# SPEC-HAL-149: Virtualized Structures with Persistent State
 
 **Status:** Binding
 **Layer:** Structural Virtualization, State Continuity
 **Scope:** Virtualized lists, trees, and grids with stable interaction, focus, and selection state
-**Depends on:** RFC-HAL-083, RFC-HAL-135, RFC-HAL-136, RFC-HAL-148
+**Depends on:** SPEC-HAL-083, SPEC-HAL-135, SPEC-HAL-136, SPEC-HAL-148
 **Constrains:** Engine-level semantics only (no widget policy invention)
 
 ---
@@ -23,7 +23,7 @@ This is structurally wrong.
 
 Halcyon requires virtualization to preserve **logical continuity**, not visual coincidence.
 
-This RFC defines how virtualized structures retain **persistent state** across creation,
+This SPEC defines how virtualized structures retain **persistent state** across creation,
 destruction, reuse, and reflow — without ghost state or implicit coupling.
 
 ---
@@ -68,7 +68,7 @@ Examples:
 
 Each logical item in a virtualized structure MUST have:
 
-* a stable logical identity (RFC-HAL-148)
+* a stable logical identity (SPEC-HAL-148)
 * independent of viewport presence
 
 **INV-VIRT-ID-STABLE**
@@ -173,7 +173,7 @@ Virtualization behavior MUST be deterministic under identical inputs.
 
 ## SECTION M — Acceptance Criteria
 
-RFC-HAL-149 is satisfied when:
+SPEC-HAL-149 is satisfied when:
 
 * [ ] Virtualized lists preserve focus and selection off-screen
 * [ ] Reordering does not reset interaction state

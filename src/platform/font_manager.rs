@@ -1,5 +1,5 @@
-//! RFC-HAL-051: Unified Font Loading & Asset Management
-//! RFC-HAL-049: Font Collections, Fallback Rules & Font Resolution
+//! SPEC-HAL-051: Unified Font Loading & Asset Management
+//! SPEC-HAL-049: Font Collections, Fallback Rules & Font Resolution
 //!
 //! Provides the single, universal font pipeline for Halcyon:
 //! - Loading fonts from file, memory, embedded assets
@@ -61,10 +61,10 @@ impl FontWeight {
 }
 
 // =============================================================================
-// RFC-HAL-049: Font Collections, Fallback Rules & Font Resolution
+// SPEC-HAL-049: Font Collections, Fallback Rules & Font Resolution
 // =============================================================================
 
-/// Logical font family for style resolution (RFC-049 §4.1).
+/// Logical font family for style resolution (SPEC-049 §4.1).
 ///
 /// Used by FontResolver to map logical families to concrete LoadedFontFace objects.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -88,7 +88,7 @@ impl FontFamily {
     }
 }
 
-/// Ordered font family stack for fallback resolution (RFC-049 §4.2).
+/// Ordered font family stack for fallback resolution (SPEC-049 §4.2).
 ///
 /// Families are tried in order: primary → fallbacks.
 #[derive(Debug, Clone, Default)]
@@ -127,7 +127,7 @@ impl FontStack {
     }
 }
 
-/// High-level style descriptor for font resolution (RFC-049 §4.3).
+/// High-level style descriptor for font resolution (SPEC-049 §4.3).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct FontDescriptor {
     /// Font family
@@ -149,7 +149,7 @@ impl FontDescriptor {
     }
 }
 
-/// Font source classification (RFC-049).
+/// Font source classification (SPEC-049).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FontSource {
     /// System-installed font
@@ -158,7 +158,7 @@ pub enum FontSource {
     Custom,
 }
 
-/// Unicode coverage map for fallback resolution (RFC-049 §6.2).
+/// Unicode coverage map for fallback resolution (SPEC-049 §6.2).
 ///
 /// Tracks which codepoints a font supports for efficient fallback lookup.
 /// Built at font load time by inspecting the font's cmap table.
@@ -271,7 +271,7 @@ impl CoverageMap {
     }
 }
 
-/// Logical grouping of font faces under a family name (RFC-051 §4.2).
+/// Logical grouping of font faces under a family name (SPEC-051 §4.2).
 #[derive(Debug, Clone)]
 pub struct FontCollection {
     /// Family name
@@ -347,7 +347,7 @@ impl std::fmt::Debug for PlatformFontHandle {
     }
 }
 
-/// Fully constructed font with shaper and platform state (RFC-051 §4.3).
+/// Fully constructed font with shaper and platform state (SPEC-051 §4.3).
 ///
 /// This is the ONLY object backend code ever interacts with.
 /// Guarantees: same bytes for shaping (rustybuzz) and rasterization (backend).
@@ -371,11 +371,11 @@ pub struct LoadedFontFace {
     pub shaper: Arc<TextShaper>,
     /// Platform-specific handle for rasterization
     pub platform_handle: PlatformFontHandle,
-    /// Unicode coverage map for fallback resolution (RFC-049)
+    /// Unicode coverage map for fallback resolution (SPEC-049)
     pub coverage_map: CoverageMap,
 }
 
-/// Lightweight resolved font face returned by FontResolver (RFC-049 §4.4).
+/// Lightweight resolved font face returned by FontResolver (SPEC-049 §4.4).
 ///
 /// Always derived from a LoadedFontFace. Contains the subset of fields
 /// needed for shaping and rasterization decisions.
@@ -487,7 +487,7 @@ impl FontManager {
         // Create platform handle (platform-specific)
         let platform_handle = Self::create_platform_handle(asset.data.clone())?;
 
-        // Build coverage map for fallback resolution (RFC-049)
+        // Build coverage map for fallback resolution (SPEC-049)
         let coverage_map = CoverageMap::from_font_data(&asset.data);
 
         let loaded_face = LoadedFontFace {
@@ -634,21 +634,21 @@ impl FontManager {
         self.loaded.values()
     }
 
-    /// Enumerate all faces (RFC-049 requirement for fallback logic).
+    /// Enumerate all faces (SPEC-049 requirement for fallback logic).
     ///
     /// Alias for `all_faces()`.
     pub fn faces(&self) -> impl Iterator<Item = &Arc<LoadedFontFace>> {
         self.loaded.values()
     }
 
-    /// Look up a face by id (RFC-049 requirement for renderer/backends).
+    /// Look up a face by id (SPEC-049 requirement for renderer/backends).
     ///
     /// Alias for `get()`.
     pub fn get_face(&self, font_id: u64) -> Option<Arc<LoadedFontFace>> {
         self.get(font_id)
     }
 
-    /// Register a font from raw bytes (RFC-049 required API).
+    /// Register a font from raw bytes (SPEC-049 required API).
     ///
     /// Convenience method that wraps `load_font_memory`.
     pub fn load_font_bytes(
@@ -673,7 +673,7 @@ impl FontManager {
         self.families.keys()
     }
 
-    /// Compute a stable font_id from font properties (RFC-049 §10).
+    /// Compute a stable font_id from font properties (SPEC-049 §10).
     ///
     /// Uses SHA-256 of the full font data for deterministic, cross-platform identity.
     fn compute_font_id(

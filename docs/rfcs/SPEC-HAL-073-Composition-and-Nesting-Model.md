@@ -1,6 +1,6 @@
-# **RFC-HAL-073 — Composition & Nesting Model for Declarative Styles (Variant Trees v1)**
+# **SPEC-HAL-073 — Composition & Nesting Model for Declarative Styles (Variant Trees v1)**
 
-**RFC-HAL-073**
+**SPEC-HAL-073**
 **Composition & Nesting Model for Declarative StyleSheets (Variant Trees v1)**
 **Author:** Halcyon Architect
 **Status:** Draft
@@ -8,11 +8,11 @@
 
 **Depends On:**
 
-* RFC-HAL-046 Widget Model v2
-* RFC-HAL-071 Animation DSL
-* RFC-HAL-072 Declarative StyleSheets
-* RFC-HAL-024 Absolute Logical Space
-* RFC-HAL-092 Unified Typography Rules
+* SPEC-HAL-046 Widget Model v2
+* SPEC-HAL-071 Animation DSL
+* SPEC-HAL-072 Declarative StyleSheets
+* SPEC-HAL-024 Absolute Logical Space
+* SPEC-HAL-092 Unified Typography Rules
 
 **Implements:**
 A deterministic, hierarchical **style inheritance & composition system** that allows:
@@ -41,7 +41,7 @@ StyleSheets (072) cover per-widget styling, but **real UI design requires compos
 
 The current system has only flat selectors — not enough.
 
-RFC-073 adds:
+SPEC-073 adds:
 
 * hierarchical style scopes
 * parent-driven defaults
@@ -132,7 +132,7 @@ Propagation is:
 
 Some widgets (e.g. TextField) want internal styling that does NOT leak to children.
 
-RFC-073 introduces:
+SPEC-073 introduces:
 
 ```
 shadow scope

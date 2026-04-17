@@ -1,4 +1,4 @@
-# RFC-HAL-242: Asset Metadata Overlay and Affordance Contracts
+# SPEC-HAL-242: Asset Metadata Overlay and Affordance Contracts
 
 **Status:** Draft
 **Layer:** ViewModel Overlay / Visual Affordance Composition
@@ -73,7 +73,7 @@ Rich hover overlays (e.g., full metadata cards) must be triggered explicitly by 
 
 ## 4. Out of Scope
 
-- Editing asset metadata (separate RFC)
+- Editing asset metadata (separate SPEC)
 - Global asset tag system
 - Remote metadata fetch
 - Drag/drop overlays (see HAL-243)

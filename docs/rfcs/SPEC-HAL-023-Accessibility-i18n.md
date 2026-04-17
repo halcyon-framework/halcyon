@@ -1,11 +1,11 @@
-**RFC-HAL-023: Halcyon — Accessibility & Localization Layer (Optional but Future-Proof)**
+**SPEC-HAL-023: Halcyon — Accessibility & Localization Layer (Optional but Future-Proof)**
 **Author:** JC
 **Date:** 2025-11-17
 **Status:** Draft
 **Scope:** Accessibility tree, keyboard-only operability, localization hooks, text measurement for multi-locale UI, optional but structured.
 **Purpose:** Provide a minimal blueprint so Halcyon can *eventually* support accessibility and localization without architectural disruption — but **without** implementing any of this now.
 
-This RFC exists so future work does not require redesigning core systems.
+This SPEC exists so future work does not require redesigning core systems.
 
 ---
 
@@ -25,7 +25,7 @@ Halcyon must not get bloated.
 
 ---
 
-# 2. What This RFC Does NOT Do
+# 2. What This SPEC Does NOT Do
 
 No screen reader bridges.
 No ARIA tree.
@@ -176,7 +176,7 @@ No magic. No runtime patching.
 
 # 6. Text Measurement for Locales
 
-Halcyon’s text system (RFC-HAL-007) must expose:
+Halcyon’s text system (SPEC-HAL-007) must expose:
 
 ```rust
 fn measure_text_localized(
@@ -233,7 +233,7 @@ In `settings.json`:
 }
 ```
 
-Profile system from RFC-HAL-020 handles this automatically.
+Profile system from SPEC-HAL-020 handles this automatically.
 
 ---
 
@@ -278,7 +278,7 @@ All implemented lazily.
 
 # 11. Result
 
-This RFC ensures that **if someday you want Halcyon to have accessibility and localization**, the architecture won’t block you.
+This SPEC ensures that **if someday you want Halcyon to have accessibility and localization**, the architecture won’t block you.
 
 But it does not burden you now.
 The system stays lightweight, fast, and code-first.

@@ -1,4 +1,4 @@
-// RFC-HAL-272: ColorPicker Demo
+// SPEC-HAL-272: ColorPicker Demo
 // Demonstrates the interactive HSV color picker widget.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};

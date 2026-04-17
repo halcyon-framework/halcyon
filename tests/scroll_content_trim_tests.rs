@@ -1,4 +1,4 @@
-// RFC-HAL-131A: Content Trim Contract Tests (Model 3: Bidirectional Removal)
+// SPEC-HAL-131A: Content Trim Contract Tests (Model 3: Bidirectional Removal)
 //
 // Tests validating the scroll content trim contract for memory-bounded
 // virtualized feeds that discard off-screen content.

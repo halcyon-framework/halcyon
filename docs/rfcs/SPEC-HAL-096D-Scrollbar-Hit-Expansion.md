@@ -1,9 +1,9 @@
-# RFC-HAL-096D — Scrollbar Hit Expansion Geometry
+# SPEC-HAL-096D — Scrollbar Hit Expansion Geometry
 
 **Status:** Draft
 **Layer:** Theme / Geometry Authority
 **Scope:** Interaction Geometry (Hit-Testing Only)
-**Related RFCs:** RFC-HAL-096B, RFC-HAL-096C
+**Related SPECs:** SPEC-HAL-096B, SPEC-HAL-096C
 **Affects:** Scrollbar (V/H)
 **Does NOT affect:** Layout, Paint, Visual Geometry, Scroll Math
 
@@ -19,7 +19,7 @@ Currently, scrollbar hit expansion is implemented as a **hardcoded literal** ins
 * an authority violation (literal vs theme)
 * inconsistency with the rest of scrollbar geometry (thickness, radius, min thumb), which are already theme-backed
 
-This RFC formalizes scrollbar hit expansion as a **theme-owned interaction geometry token**, without altering any existing behavior.
+This SPEC formalizes scrollbar hit expansion as a **theme-owned interaction geometry token**, without altering any existing behavior.
 
 ---
 
@@ -104,7 +104,7 @@ It MUST NOT:
 
 ## 6. Non-Goals (Explicitly Forbidden)
 
-This RFC does **not** introduce:
+This SPEC does **not** introduce:
 
 * density-based scaling
 * adaptive hit expansion
@@ -113,7 +113,7 @@ This RFC does **not** introduce:
 * reuse of spacing or padding tokens
 * automatic accessibility heuristics
 
-Any such behavior requires a separate RFC.
+Any such behavior requires a separate SPEC.
 
 ---
 
@@ -133,13 +133,13 @@ Implementation will:
 2. Sync it alongside existing scrollbar geometry in layout
 3. Replace the existing literal at hit-test sites
 
-**Implementation is out of scope for this RFC.**
+**Implementation is out of scope for this SPEC.**
 
 ---
 
 ## 9. Summary
 
-This RFC:
+This SPEC:
 
 * closes the last unowned scrollbar geometry literal
 * preserves all existing behavior

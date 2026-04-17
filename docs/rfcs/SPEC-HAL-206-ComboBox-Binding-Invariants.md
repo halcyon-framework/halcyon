@@ -1,19 +1,19 @@
-# RFC-HAL-206: ComboBox Binding Invariants
+# SPEC-HAL-206: ComboBox Binding Invariants
 
 **Status:** Binding
 **Layer:** Widget Contract
 **Scope:** ComboBox only
-**Ground Truth:** RFC-HAL-201, RFC-HAL-188A, RFC-HAL-203, RFC-HAL-204
+**Ground Truth:** SPEC-HAL-201, SPEC-HAL-188A, SPEC-HAL-203, SPEC-HAL-204
 
 ---
 
 ## 0. Purpose
 
-This RFC defines engine-grade invariants for ComboBox.
+This SPEC defines engine-grade invariants for ComboBox.
 These invariants are binding law, not documentation.
 They must survive refactors, async providers, and future features.
 
-No implementation changes in this RFC.
+No implementation changes in this SPEC.
 Only invariant specification.
 
 ---

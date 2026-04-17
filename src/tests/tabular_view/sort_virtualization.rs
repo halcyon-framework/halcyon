@@ -2,7 +2,7 @@
 // TabularSubstrate Sort Virtualization Integration Tests
 // =============================================================================
 //
-// Tests for RFC-HAL-171: Sort order affecting row realization.
+// Tests for SPEC-HAL-171: Sort order affecting row realization.
 // All tests use only public APIs via TabularSubstrate.
 // =============================================================================
 
@@ -227,7 +227,7 @@ fn test_clear_sort_for_different_column_is_noop() {
 }
 
 // =============================================================================
-// RFC-HAL-171 INVARIANT-SORT-4 Identity Stability Tests
+// SPEC-HAL-171 INVARIANT-SORT-4 Identity Stability Tests
 // =============================================================================
 //
 // These tests verify that sorting affects ONLY realization order, never
@@ -236,7 +236,7 @@ fn test_clear_sort_for_different_column_is_noop() {
 
 #[test]
 fn test_sort_never_mutates_rowmodel_order() {
-    // RFC-HAL-171 INVARIANT-SORT-4: RowId identity mapping is stable.
+    // SPEC-HAL-171 INVARIANT-SORT-4: RowId identity mapping is stable.
     // Sorting must not reorder, copy, or reshuffle rows in RowModel.
 
     let mut view = TabularSubstrate::new().with_comparator(ReverseComparator);
@@ -398,7 +398,7 @@ fn test_sort_clear_preserves_rowmodel() {
 }
 
 // =============================================================================
-// RFC-HAL-171: Sort Realization + Virtualization Identity Stability
+// SPEC-HAL-171: Sort Realization + Virtualization Identity Stability
 // =============================================================================
 //
 // Verifies the full pipeline:
@@ -409,7 +409,7 @@ fn test_sort_clear_preserves_rowmodel() {
 
 #[test]
 fn test_sort_realization_identity_stable_and_order_differs() {
-    // RFC-HAL-171 INVARIANT-SORT-4: Sorting affects ONLY realization order.
+    // SPEC-HAL-171 INVARIANT-SORT-4: Sorting affects ONLY realization order.
     // RowModel identity must be stable; realized row order must differ.
 
     let mut row_model = RowModel::with_fixed_height(30.0);
@@ -466,7 +466,7 @@ fn test_sort_realization_identity_stable_and_order_differs() {
 
 #[test]
 fn test_sorted_virtualization_respects_scroll() {
-    // RFC-HAL-171: Virtualized window must respect sorted order when scrolled.
+    // SPEC-HAL-171: Virtualized window must respect sorted order when scrolled.
 
     let mut row_model = RowModel::with_fixed_height(30.0);
     let row_ids: Vec<RowId> = (0..10)

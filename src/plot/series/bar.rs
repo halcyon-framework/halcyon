@@ -1,4 +1,4 @@
-// RFC-HAL-296: BarSeries — Vertical Bar Rendering
+// SPEC-HAL-296: BarSeries — Vertical Bar Rendering
 //
 // Renders data points as vertical bars anchored to a baseline.
 // Used for volume, histograms, divergence indicators.

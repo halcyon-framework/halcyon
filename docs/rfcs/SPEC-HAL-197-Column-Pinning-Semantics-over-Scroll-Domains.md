@@ -1,11 +1,11 @@
-# RFC-HAL-197: Column Pinning Semantics over Scroll Domains
+# SPEC-HAL-197: Column Pinning Semantics over Scroll Domains
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** TabularSubstrate Column Model / Scroll Semantics
 **Owner:** TabularSubstrate (state), ScrollArea (scroll domains), ListView (presentation semantics)
 **Audience:** Engine, Widget, Interaction, Layout
 **Scope:** ListView, TreeView projection over TabularSubstrate, Grid-like views
-**Depends On:** RFC-HAL-196 (Column Visibility), RFC-HAL-195 (Authority), RFC-HAL-179A
+**Depends On:** SPEC-HAL-196 (Column Visibility), SPEC-HAL-195 (Authority), SPEC-HAL-179A
 **Non-Goals:** Column grouping, multi-level headers, spanning, frozen rows, spreadsheet-style panes
 
 ---
@@ -16,7 +16,7 @@ Define column pinning as a structural relationship between columns and horizonta
 
 Pinning allows selected columns to remain visible while horizontal scrolling occurs, without duplicating geometry, breaking identity, or corrupting interaction semantics.
 
-This RFC defines what pinning means, where it lives, and what it is allowed to affect.
+This SPEC defines what pinning means, where it lives, and what it is allowed to affect.
 
 ---
 
@@ -40,11 +40,11 @@ Each column belongs to exactly one horizontal domain:
 enum ColumnScrollDomain {
     PinnedLeft,
     Scrollable,
-    // (future extension: PinnedRight — explicitly NOT part of this RFC)
+    // (future extension: PinnedRight — explicitly NOT part of this SPEC)
 }
 ```
 
-Only `PinnedLeft` is defined by this RFC.
+Only `PinnedLeft` is defined by this SPEC.
 
 ---
 
@@ -176,7 +176,7 @@ The total horizontal layout is composed as:
 - Scrollable domain is clipped to the remaining viewport width.
 - Domains must not overlap.
 
-This RFC does not mandate how many scene nodes or widgets are used, only the semantic result.
+This SPEC does not mandate how many scene nodes or widgets are used, only the semantic result.
 
 ---
 
@@ -210,7 +210,7 @@ Rationale:
 - That boundary is structural, not a resizable boundary.
 - Allowing resize there creates ambiguous behavior.
 
-If a future RFC allows cross-domain resize, it must explicitly override this invariant.
+If a future SPEC allows cross-domain resize, it must explicitly override this invariant.
 
 ---
 
@@ -244,7 +244,7 @@ Pinned columns may be selected independently from scrollable columns.
 
 ### 9.3 Visibility
 
-Visibility rules from RFC-HAL-196 apply unchanged.
+Visibility rules from SPEC-HAL-196 apply unchanged.
 
 ---
 
@@ -283,7 +283,7 @@ Minimum required verification:
 
 ---
 
-## 13. Notes for Future RFCs
+## 13. Notes for Future SPECs
 
 Possible extensions (not covered here):
 

@@ -1,5 +1,5 @@
 // =============================================================================
-// RFC-HAL-255: Compatibility shim — engine extracted to src/engines/column_geometry.rs
+// SPEC-HAL-255: Compatibility shim — engine extracted to src/engines/column_geometry.rs
 // =============================================================================
 //
 // All column geometry types now live in crate::engines::column_geometry.

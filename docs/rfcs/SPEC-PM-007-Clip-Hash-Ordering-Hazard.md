@@ -1,4 +1,4 @@
-# RFC-PM-007: **Clip-Hash Ordering Hazard — Z-Index Discipline**
+# SPEC-PM-007: **Clip-Hash Ordering Hazard — Z-Index Discipline**
 
 ### *Preventing Draw Order Instability Across Clip Boundaries*
 
@@ -161,18 +161,18 @@ or any element that must render on top of a background.
 
 # 7. Detection
 
-New widgets should be audited during RFC review for this
+New widgets should be audited during SPEC review for this
 pattern. The check is: "Does this widget paint primitives
 at the same z_index in different clip states?" If yes, the
 lower-layer primitives must use a lower z_index.
 
 A compile-time or runtime check is not feasible (clip state
 is dynamic). This is a design-time discipline enforced by
-review and by this RFC.
+review and by this SPEC.
 
 ---
 
-# 8. Consistency Matrix (RFC-HAL-002A)
+# 8. Consistency Matrix (SPEC-HAL-002A)
 
 | Pillar | Status |
 |--------|--------|

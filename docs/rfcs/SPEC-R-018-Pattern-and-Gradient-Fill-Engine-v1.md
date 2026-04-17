@@ -1,6 +1,6 @@
-# **RFC-R-018 — Pattern & Gradient Fill Engine v1 (Linear, Radial, Angular, Image Patterns)**
+# **SPEC-R-018 — Pattern & Gradient Fill Engine v1 (Linear, Radial, Angular, Image Patterns)**
 
-**RFC-R-018**
+**SPEC-R-018**
 **Pattern & Gradient Fill Engine v1**
 **Author:** Halcyon Architect
 **Status:** Deferred — After gradient pipeline (R-012-v2)
@@ -8,14 +8,14 @@
 
 **Depends On:**
 
-* RFC-R-001 Clip Stack Rework
-* RFC-R-002 GPU Clip Shaders & Rounded Masks
-* RFC-R-003 GPU Path Rendering Primer
-* RFC-R-006 Path Flattening v2
-* RFC-R-010 Texture Filters & Pixel Grid Control
-* RFC-R-011 Blend Modes & Composite Operators
-* RFC-R-016 Stroke Tessellation v2
-* RFC-R-017 Advanced Fill Tessellation v2
+* SPEC-R-001 Clip Stack Rework
+* SPEC-R-002 GPU Clip Shaders & Rounded Masks
+* SPEC-R-003 GPU Path Rendering Primer
+* SPEC-R-006 Path Flattening v2
+* SPEC-R-010 Texture Filters & Pixel Grid Control
+* SPEC-R-011 Blend Modes & Composite Operators
+* SPEC-R-016 Stroke Tessellation v2
+* SPEC-R-017 Advanced Fill Tessellation v2
 
 ---
 
@@ -38,7 +38,7 @@ A unified pattern/gradient fill subsystem supporting:
 * style inheritance for UI elements
 * integration with fills, strokes, clips
 
-This RFC defines the rendering model and shader-level behavior.
+This SPEC defines the rendering model and shader-level behavior.
 
 ---
 
@@ -55,7 +55,7 @@ Flat colors aren’t enough for modern UI work:
 
 Current renderer only knows **solid colors**.
 
-This RFC introduces:
+This SPEC introduces:
 
 * GPU-driven gradients & patterns
 * unified transform model

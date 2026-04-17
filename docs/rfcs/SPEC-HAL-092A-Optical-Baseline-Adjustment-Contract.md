@@ -1,8 +1,8 @@
-# RFC-HAL-092A — Optical Baseline Adjustment Contract
+# SPEC-HAL-092A — Optical Baseline Adjustment Contract
 
 **Status:** Binding  
 **Layer:** Typography / Text Placement  
-**Amends:** RFC-HAL-092 (Unified Typography Rules)  
+**Amends:** SPEC-HAL-092 (Unified Typography Rules)  
 **Applies to:** All control text rendered inside bounded UI geometry (buttons, list items, inputs, headers)  
 **Scope:** Cross-platform baseline placement correctness
 
@@ -10,7 +10,7 @@
 
 ## 1. Problem Statement
 
-RFC-HAL-092 defines baseline-driven text placement using font metrics (ascent, descent) and geometric centering.  
+SPEC-HAL-092 defines baseline-driven text placement using font metrics (ascent, descent) and geometric centering.  
 This is **necessary but not sufficient** to guarantee *visually correct* placement across platforms.
 
 Empirical evidence shows that identical metric-based placement produces **systematic vertical bias** depending on:
@@ -44,7 +44,7 @@ Therefore:
 
 ## 3. New Authority Introduced
 
-This RFC introduces a **controlled optical correction layer** that operates *after* metric-based placement.
+This SPEC introduces a **controlled optical correction layer** that operates *after* metric-based placement.
 
 This correction is:
 - Explicit
@@ -125,7 +125,7 @@ final_baseline_y = metric_baseline_y + optical_baseline_adjust_y
 
 ## 6. Expected Magnitude
 
-This RFC does **not** mandate a specific value.
+This SPEC does **not** mandate a specific value.
 
 Observed ranges (informative, non-binding):
 - 0.0 px (Windows / DirectWrite)
@@ -150,7 +150,7 @@ This applies **only** to control text, not free-flowing text layout.
 
 ## 8. Non-Goals
 
-This RFC explicitly does NOT:
+This SPEC explicitly does NOT:
 - Change text layout algorithms
 - Modify glyph shaping
 - Affect text measurement APIs
@@ -161,12 +161,12 @@ The goal is *consistent perceived alignment*, not identical raster output.
 
 ---
 
-## 9. Relationship to Existing RFCs
+## 9. Relationship to Existing SPECs
 
-- **RFC-HAL-092** remains authoritative for typography rules
-- **RFC-HAL-104** governs pixel stability, not optical balance
-- **RFC-HAL-106** consumes the result, does not define placement
-- This RFC refines, not replaces, baseline semantics
+- **SPEC-HAL-092** remains authoritative for typography rules
+- **SPEC-HAL-104** governs pixel stability, not optical balance
+- **SPEC-HAL-106** consumes the result, does not define placement
+- This SPEC refines, not replaces, baseline semantics
 
 ---
 

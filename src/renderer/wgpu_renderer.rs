@@ -1,4 +1,4 @@
-// RFC-HAL-081A: Renderer (frozen contract).
+// SPEC-HAL-081A: Renderer (frozen contract).
 
 use crate::compositor::SurfaceId;
 use crate::core::glyph_quad::{GlyphToQuadParams, build_quad_from_glyph};
@@ -36,7 +36,7 @@ use bytemuck::{Pod, Zeroable};
 use std::sync::Arc;
 
 // ============================================================================
-// RFC-R-020 Stage 14: Dynamic Uniform Buffer Constants for Per-Batch Clips
+// SPEC-R-020 Stage 14: Dynamic Uniform Buffer Constants for Per-Batch Clips
 // ============================================================================
 
 /// Maximum number of unique rounded clips per frame.
@@ -48,17 +48,17 @@ const MAX_ROUNDED_CLIPS_PER_FRAME: usize = 64;
 /// RoundedClipUniform is 64 bytes, so each slot is padded to 256 bytes.
 const ROUNDED_CLIP_UNIFORM_ALIGNMENT: u64 = 256;
 
-/// RFC-HAL-081B: Alignment for globals uniform buffer dynamic offsets.
+/// SPEC-HAL-081B: Alignment for globals uniform buffer dynamic offsets.
 /// WGPU's default `min_uniform_buffer_offset_alignment` is 256 bytes.
 /// Globals is 80 bytes, so each slot is padded to 256 bytes.
 const GLOBALS_UNIFORM_ALIGNMENT: u64 = 256;
 
-/// RFC-HAL-081B: Alignment for path clips storage buffer dynamic offsets.
+/// SPEC-HAL-081B: Alignment for path clips storage buffer dynamic offsets.
 /// WGPU's default `min_storage_buffer_offset_alignment` is 256 bytes.
 /// Each target's clips are padded to this alignment for dynamic offset binding.
 const PATH_CLIPS_SLAB_ALIGNMENT: u64 = 256;
 
-/// RFC-HAL-081B: Swapchain maximum frame latency.
+/// SPEC-HAL-081B: Swapchain maximum frame latency.
 ///
 /// Controls how many unpresented frames wgpu queues before blocking the next
 /// `get_current_texture()` call. Lower values reduce input latency and prevent
@@ -68,28 +68,28 @@ const PATH_CLIPS_SLAB_ALIGNMENT: u64 = 256;
 /// Value of 1: acquire blocks for at most one vsync interval (6.9ms on 144Hz).
 pub const SWAPCHAIN_MAX_FRAME_LATENCY: u32 = 1;
 
-/// RFC-R-013-v2: Shadow shader source.
+/// SPEC-R-013-v2: Shadow shader source.
 const SHADOW_SHADER_SRC: &str = include_str!("shaders/shadow.wgsl");
 
-/// RFC-R-012-v2: Gradient shader source.
+/// SPEC-R-012-v2: Gradient shader source.
 const GRADIENT_SHADER_SRC: &str = include_str!("shaders/gradient.wgsl");
-/// RFC-HAL-272: ColorPicker SV shader source.
+/// SPEC-HAL-272: ColorPicker SV shader source.
 const COLOR_PICKER_SV_SHADER_SRC: &str = include_str!("shaders/color_picker_sv.wgsl");
-/// RFC-HAL-278: RadialGauge shader source.
+/// SPEC-HAL-278: RadialGauge shader source.
 const RADIAL_GAUGE_SHADER_SRC: &str = include_str!("shaders/radial_gauge.wgsl");
-/// RFC-R-022: SDF RoundedRect shader source.
+/// SPEC-R-022: SDF RoundedRect shader source.
 const SDF_RECT_SHADER_SRC: &str = include_str!("shaders/sdf_rect.wgsl");
 
-/// RFC-R-013-v2: Maximum number of unique shadow param sets per frame.
+/// SPEC-R-013-v2: Maximum number of unique shadow param sets per frame.
 /// Each takes one aligned slot (256 bytes) in the shadow params buffer.
 const MAX_SHADOW_PARAMS_PER_FRAME: usize = 64;
 
-/// RFC-HAL-081B: Per-target slot size for path clips slab buffer.
+/// SPEC-HAL-081B: Per-target slot size for path clips slab buffer.
 /// 1024 bytes = 64 ClipRectUniforms (63 actual clips + 1 fullscreen).
 /// Must be a multiple of PATH_CLIPS_SLAB_ALIGNMENT.
 const PATH_CLIPS_SLOT_SIZE: u64 = 1024;
 
-/// RFC-HAL-081B: Initial number of per-target slots in path clips slab.
+/// SPEC-HAL-081B: Initial number of per-target slots in path clips slab.
 const INITIAL_PATH_CLIPS_SLAB_CAPACITY: u32 = 4;
 
 // ============================================================================
@@ -128,15 +128,15 @@ fn hal_dbg_enabled(var: &str) -> bool {
     result
 }
 
-// RectVertex moved to crate::renderer::draw_plan (RFC-HAL-084)
+// RectVertex moved to crate::renderer::draw_plan (SPEC-HAL-084)
 
 // ============================================================================
-// RFC-R-004: Path Pipeline Uniform Types
+// SPEC-R-004: Path Pipeline Uniform Types
 // ============================================================================
 
 /// Uniform buffer for path pipeline globals.
 /// Must match WGSL: struct Globals { viewport_size: vec2<f32>, scale_factor: f32, _padding: f32 }
-/// RFC-R-004 Stage 14: Added scale_factor for transform pipeline.
+/// SPEC-R-004 Stage 14: Added scale_factor for transform pipeline.
 /// R-010C: Text globals uniform for per-channel LCD subpixel rendering
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
@@ -147,7 +147,7 @@ struct TextGlobalsUniform {
     _pad: f32,
 }
 
-// RFC-HAL-085: PathGlobalsUniform is now replaced by shared Globals struct
+// SPEC-HAL-085: PathGlobalsUniform is now replaced by shared Globals struct
 // Path pipeline uses the same Globals as rect pipeline
 
 /// Clip rectangle for path pipeline.
@@ -160,10 +160,10 @@ struct ClipRectUniform {
 }
 
 // ============================================================================
-// RFC-HAL-085: Global Uniform Types (Shared Across All Pipelines)
+// SPEC-HAL-085: Global Uniform Types (Shared Across All Pipelines)
 // ============================================================================
 
-/// RFC-HAL-085 Section 6.1: Canonical Global Uniforms
+/// SPEC-HAL-085 Section 6.1: Canonical Global Uniforms
 /// Must match WGSL: struct Globals
 ///
 /// This is shared by ALL pipelines at @group(0) @binding(0).
@@ -175,7 +175,7 @@ struct Globals {
     view_proj: [[f32; 4]; 4],
     /// Physical surface size in pixels
     surface_size: [f32; 2],
-    /// Frame time in seconds (RFC-HAL-041)
+    /// Frame time in seconds (SPEC-HAL-041)
     time_seconds: f32,
     /// Global debug flags:
     /// - bit 0: rounded_clip_enabled
@@ -217,8 +217,8 @@ impl Globals {
 
 /// Rounded clip parameters for rect pipeline.
 /// Must match WGSL: struct RoundedClip
-/// RFC-HAL-085: Pipeline-specific resources at @group(1) @binding(0)
-/// RFC-R-020 Stage 9: Added precomputed corner zone bounds for GPU optimization
+/// SPEC-HAL-085: Pipeline-specific resources at @group(1) @binding(0)
+/// SPEC-R-020 Stage 9: Added precomputed corner zone bounds for GPU optimization
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 struct RoundedClipUniform {
@@ -226,26 +226,26 @@ struct RoundedClipUniform {
     rect_logical: [f32; 4],
     /// Corner radii in logical coordinates: [tl, tr, bl, br]
     radii_logical: [f32; 4],
-    /// RFC-R-020 Stage 9: Precomputed inner safe zone start (local coords)
+    /// SPEC-R-020 Stage 9: Precomputed inner safe zone start (local coords)
     /// inner_min.x = max(tl, bl), inner_min.y = max(tl, tr)
     inner_min: [f32; 2],
-    /// RFC-R-020 Stage 9: Precomputed inner safe zone end (local coords)
+    /// SPEC-R-020 Stage 9: Precomputed inner safe zone end (local coords)
     /// inner_max.x = width - max(tr, br), inner_max.y = height - max(bl, br)
     inner_max: [f32; 2],
-    /// RFC-R-020 Stage 9: Precomputed outer bounds start (local coords, AA-expanded)
+    /// SPEC-R-020 Stage 9: Precomputed outer bounds start (local coords, AA-expanded)
     /// outer_min = [-aa, -aa] where aa = 1.0
     outer_min: [f32; 2],
-    /// RFC-R-020 Stage 9: Precomputed outer bounds end (local coords, AA-expanded)
+    /// SPEC-R-020 Stage 9: Precomputed outer bounds end (local coords, AA-expanded)
     /// outer_max = [width + aa, height + aa] where aa = 1.0
     outer_max: [f32; 2],
-    /// RFC-HAL-085: AA radius moved from globals to pipeline-specific
+    /// SPEC-HAL-085: AA radius moved from globals to pipeline-specific
     aa_radius_logical: f32,
     /// Alignment padding to reach 80 bytes (WGSL uniform 16-byte alignment)
     _padding: [f32; 3],
 }
 
 impl RoundedClipUniform {
-    /// RFC-R-020 Stage 9+12+13: Construct uniform with CPU-precomputed corner zone bounds
+    /// SPEC-R-020 Stage 9+12+13: Construct uniform with CPU-precomputed corner zone bounds
     ///
     /// # Arguments
     /// * `rect_logical` - [x, y, width, height] in logical coordinates
@@ -292,7 +292,7 @@ impl RoundedClipUniform {
     }
 }
 
-/// RFC-R-013-v2: Shadow pipeline per-batch uniform.
+/// SPEC-R-013-v2: Shadow pipeline per-batch uniform.
 /// Must match WGSL: struct ShadowParams
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
@@ -311,7 +311,7 @@ struct ShadowParamsUniform {
     spread: f32,
 }
 
-/// RFC-R-012-v2: Gradient stop for GPU uniform.
+/// SPEC-R-012-v2: Gradient stop for GPU uniform.
 /// Must match WGSL: struct GradientStop
 /// 32 bytes per stop (vec4 color + f32 offset + 3x padding)
 #[repr(C)]
@@ -324,7 +324,7 @@ struct GradientStopUniform {
     _pad2: f32,
 }
 
-/// RFC-R-012-v2: Gradient pipeline per-batch uniform.
+/// SPEC-R-012-v2: Gradient pipeline per-batch uniform.
 /// Must match WGSL: struct GradientParams
 /// Total size: 32 (header) + 256 (8 stops × 32) = 288 bytes
 /// Padded to 512 bytes per slot for dynamic offset binding (next power of 2 above 288,
@@ -343,7 +343,7 @@ struct GradientParamsUniform {
     stops: [GradientStopUniform; 8],
 }
 
-/// RFC-HAL-272: Per-instance uniform for the color-picker SV pipeline.
+/// SPEC-HAL-272: Per-instance uniform for the color-picker SV pipeline.
 /// Size: 32 bytes (8 × f32). Aligned slot: 256 bytes.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -355,7 +355,7 @@ struct ColorPickerSvParamsUniform {
     _pad: [f32; 2],
 }
 
-/// RFC-HAL-278: Per-instance uniform for the radial gauge pipeline.
+/// SPEC-HAL-278: Per-instance uniform for the radial gauge pipeline.
 /// Size: 240 bytes. Aligned slot: 256 bytes.
 /// Zone ranges are vec4 (xy=range, zw=unused) to match WGSL vec4 alignment.
 #[repr(C)]
@@ -389,29 +389,29 @@ struct RadialGaugeParamsUniform {
     tick_color: [f32; 4],   // 16 @ 224 — total: 240
 }
 
-/// RFC-R-012-v2: Maximum number of unique gradient param sets per frame.
+/// SPEC-R-012-v2: Maximum number of unique gradient param sets per frame.
 const MAX_GRADIENT_PARAMS_PER_FRAME: usize = 512;
 
-/// RFC-R-012-v2: Alignment for gradient params uniform buffer.
+/// SPEC-R-012-v2: Alignment for gradient params uniform buffer.
 /// GradientParamsUniform is 288 bytes. Next aligned boundary at 512 bytes
 /// (must be multiple of min_uniform_buffer_offset_alignment = 256).
 const GRADIENT_PARAMS_UNIFORM_ALIGNMENT: u64 = 512;
 
-/// RFC-HAL-272: Maximum number of unique color-picker SV param sets per frame.
+/// SPEC-HAL-272: Maximum number of unique color-picker SV param sets per frame.
 const MAX_COLOR_PICKER_SV_PARAMS_PER_FRAME: usize = 64;
 
-/// RFC-HAL-272: Aligned slot size for color-picker SV params buffer.
+/// SPEC-HAL-272: Aligned slot size for color-picker SV params buffer.
 /// ColorPickerSvParamsUniform is 32 bytes. Aligned to 256 bytes.
 const COLOR_PICKER_SV_PARAMS_UNIFORM_ALIGNMENT: u64 = 256;
 
-/// RFC-HAL-278: Maximum number of unique radial gauge param sets per frame.
+/// SPEC-HAL-278: Maximum number of unique radial gauge param sets per frame.
 const MAX_RADIAL_GAUGE_PARAMS_PER_FRAME: usize = 64;
 
-/// RFC-HAL-278: Aligned slot size for radial gauge params buffer.
+/// SPEC-HAL-278: Aligned slot size for radial gauge params buffer.
 /// RadialGaugeParamsUniform is 64 bytes (vec4s first for WGSL alignment). Aligned to 256 bytes.
 const RADIAL_GAUGE_PARAMS_UNIFORM_ALIGNMENT: u64 = 256;
 
-/// RFC-HAL-272: Vertex type for the color-picker SV pipeline (position only).
+/// SPEC-HAL-272: Vertex type for the color-picker SV pipeline (position only).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 struct ColorPickerSvVertex {
@@ -432,7 +432,7 @@ impl ColorPickerSvVertex {
     }
 }
 
-/// RFC-HAL-278: Vertex type for the radial gauge pipeline (position only).
+/// SPEC-HAL-278: Vertex type for the radial gauge pipeline (position only).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 struct RadialGaugeVertex {
@@ -454,10 +454,10 @@ impl RadialGaugeVertex {
 }
 
 // ============================================================================
-// RFC-HAL-029: Text Vertex imported from pipelines::text_pipeline
+// SPEC-HAL-029: Text Vertex imported from pipelines::text_pipeline
 // ============================================================================
 
-/// RFC-HAL-039: GPU buffer update strategy for a frame.
+/// SPEC-HAL-039: GPU buffer update strategy for a frame.
 enum GpuUpdate {
     /// Allocate (or reallocate) buffers and upload entire contents.
     FullRebuild {
@@ -478,7 +478,7 @@ enum GpuUpdate {
 
 /// WGPU-based renderer
 ///
-/// # Multi-Surface Architecture (RFC-HAL-081B)
+/// # Multi-Surface Architecture (SPEC-HAL-081B)
 ///
 /// The renderer operates in multi-surface mode only. All rendering goes through
 /// registered render targets via `compile_multi()` / `render_multi()`.
@@ -490,7 +490,7 @@ enum GpuUpdate {
 /// 4. Compile: `renderer.compile_multi(&draw_plan)`
 /// 5. Render: `renderer.render_multi(compiled)`
 
-/// RFC-HAL-263: Per-texture GPU resource entry.
+/// SPEC-HAL-263: Per-texture GPU resource entry.
 ///
 /// Owns all GPU handles for an image texture: Texture + TextureView + BindGroup.
 /// Single `image_textures: HashMap<u64, ImageTextureEntry>` is the source of truth.
@@ -504,14 +504,14 @@ struct ImageTextureEntry {
     bind_group: wgpu::BindGroup,
 }
 
-/// RFC-HAL-295: GPU resource handles for widgets that perform custom rendering.
+/// SPEC-HAL-295: GPU resource handles for widgets that perform custom rendering.
 ///
 /// Contains Arc-cloned handles to the shared Device and Queue, plus
 /// the surface format. Multiple widgets can hold their own GpuResources
 /// simultaneously — the Arc clones are cheap and non-exclusive.
 ///
 /// Obtained via `WgpuRenderer::gpu_resources()`.
-/// RFC-HAL-295: Pending texture registration for deferred processing.
+/// SPEC-HAL-295: Pending texture registration for deferred processing.
 ///
 /// Widgets that create offscreen textures (e.g., Plot) push entries
 /// here during layout. The frame loop drains them before compile,
@@ -536,7 +536,7 @@ pub struct GpuResources {
 }
 
 pub struct WgpuRenderer {
-    // RFC-HAL-081B: Persistent instance for creating additional surfaces (multi-window)
+    // SPEC-HAL-081B: Persistent instance for creating additional surfaces (multi-window)
     instance: wgpu::Instance,
     device: Arc<wgpu::Device>,
     queue: Arc<wgpu::Queue>,
@@ -546,17 +546,17 @@ pub struct WgpuRenderer {
     default_present_mode: wgpu::PresentMode,
     default_alpha_mode: wgpu::CompositeAlphaMode,
     rect_pipeline: wgpu::RenderPipeline,
-    // RFC-R-020 Stage 4: Rect pipeline uniform buffers and bind groups
+    // SPEC-R-020 Stage 4: Rect pipeline uniform buffers and bind groups
     rect_globals_buffer: wgpu::Buffer,
     rect_globals_bind_group: wgpu::BindGroup,
     // DEBUG: Store layout for per-draw buffer test
     rect_globals_layout: wgpu::BindGroupLayout,
-    // RFC-HAL-081B: Current capacity of globals slab buffer (in aligned slots).
+    // SPEC-HAL-081B: Current capacity of globals slab buffer (in aligned slots).
     // Grows dynamically to accommodate any number of render targets.
     globals_slab_capacity: usize,
     rounded_clip_buffer: wgpu::Buffer,
     rounded_clip_bind_group: wgpu::BindGroup,
-    // RFC-R-013-v2: Shadow pipeline
+    // SPEC-R-013-v2: Shadow pipeline
     shadow_pipeline: wgpu::RenderPipeline,
     shadow_params_buffer: wgpu::Buffer,
     shadow_params_bind_group: wgpu::BindGroup,
@@ -564,7 +564,7 @@ pub struct WgpuRenderer {
     shadow_index_buffer: Option<wgpu::Buffer>,
     shadow_vertex_capacity: u32,
     shadow_index_capacity: u32,
-    // RFC-R-012-v2: Gradient pipeline
+    // SPEC-R-012-v2: Gradient pipeline
     gradient_pipeline: wgpu::RenderPipeline,
     gradient_params_buffer: wgpu::Buffer,
     gradient_params_bind_group: wgpu::BindGroup,
@@ -572,7 +572,7 @@ pub struct WgpuRenderer {
     gradient_index_buffer: Option<wgpu::Buffer>,
     gradient_vertex_capacity: u32,
     gradient_index_capacity: u32,
-    // RFC-HAL-272: ColorPicker SV pipeline
+    // SPEC-HAL-272: ColorPicker SV pipeline
     color_picker_sv_pipeline: wgpu::RenderPipeline,
     color_picker_sv_params_buffer: wgpu::Buffer,
     color_picker_sv_params_bind_group: wgpu::BindGroup,
@@ -580,7 +580,7 @@ pub struct WgpuRenderer {
     color_picker_sv_index_buffer: Option<wgpu::Buffer>,
     color_picker_sv_vertex_capacity: u32,
     color_picker_sv_index_capacity: u32,
-    // RFC-HAL-278: RadialGauge pipeline
+    // SPEC-HAL-278: RadialGauge pipeline
     radial_gauge_pipeline: wgpu::RenderPipeline,
     radial_gauge_params_buffer: wgpu::Buffer,
     radial_gauge_params_bind_group: wgpu::BindGroup,
@@ -588,7 +588,7 @@ pub struct WgpuRenderer {
     radial_gauge_index_buffer: Option<wgpu::Buffer>,
     radial_gauge_vertex_capacity: u32,
     radial_gauge_index_capacity: u32,
-    // RFC-R-022: SDF RoundedRect pipeline
+    // SPEC-R-022: SDF RoundedRect pipeline
     sdf_rect_pipeline: Option<wgpu::RenderPipeline>,
     sdf_rect_vertex_buffer: Option<wgpu::Buffer>,
     sdf_rect_index_buffer: Option<wgpu::Buffer>,
@@ -603,7 +603,7 @@ pub struct WgpuRenderer {
     #[cfg(target_arch = "wasm32")]
     text_engine: BackendTextEngine<GlyphonBackend>,
 
-    // RFC-HAL-039: Persistent batched geometry buffers (rect pipeline)
+    // SPEC-HAL-039: Persistent batched geometry buffers (rect pipeline)
     vertex_buffer: Option<wgpu::Buffer>,
     index_buffer: Option<wgpu::Buffer>,
 
@@ -611,37 +611,37 @@ pub struct WgpuRenderer {
     vertex_capacity: u32,
     index_capacity: u32,
 
-    // RFC-HAL-263: Dedicated image pipeline geometry buffers
+    // SPEC-HAL-263: Dedicated image pipeline geometry buffers
     image_vertex_buffer: Option<wgpu::Buffer>,
     image_index_buffer: Option<wgpu::Buffer>,
     image_vertex_capacity: u32,
     image_index_capacity: u32,
 
-    // RFC-HAL-263: Image pipeline (texture-sampled quads)
+    // SPEC-HAL-263: Image pipeline (texture-sampled quads)
     image_pipeline: wgpu::RenderPipeline,
     image_bind_group_layout: wgpu::BindGroupLayout,
     image_sampler: wgpu::Sampler,
     nearest_sampler: wgpu::Sampler,
-    /// RFC-HAL-263: Per-texture GPU resources (single source of truth).
+    /// SPEC-HAL-263: Per-texture GPU resources (single source of truth).
     /// Each entry owns Texture + TextureView + BindGroup.
     /// Invariant: image_textures.len() == number of registered textures.
     image_textures: std::collections::HashMap<u64, ImageTextureEntry>,
     /// Shared registration queue (same Arc as GpuResources clones)
     pending_registrations: std::sync::Arc<std::sync::Mutex<Vec<PendingImageRegistration>>>,
 
-    // Last frame's batch layout, for RFC-039 diffing
+    // Last frame's batch layout, for SPEC-039 diffing
     last_batches: Option<FrameBatches>,
 
     // Window focus state - skip rendering when unfocused to avoid macOS 1s throttle
     window_focused: bool,
 
-    // RFC-R-020 Stage 10: Global toggle for GPU rounded clipping
+    // SPEC-R-020 Stage 10: Global toggle for GPU rounded clipping
     gpu_rounded_clips_enabled: bool,
 
-    // RFC-R-020 Stage 12: AA radius for rounded clips, in logical pixels
+    // SPEC-R-020 Stage 12: AA radius for rounded clips, in logical pixels
     rounded_clip_aa_radius: f32,
 
-    // RFC-HAL-029: Glyph atlas and text rendering pipeline
+    // SPEC-HAL-029: Glyph atlas and text rendering pipeline
     glyph_atlas: GlyphAtlas,
     text_pipeline: TextPipeline,
     // NOTE: text_bind_group is now per-surface, stored in RenderTargetRegistry.
@@ -651,7 +651,7 @@ pub struct WgpuRenderer {
     text_vertex_capacity: u32,
     text_index_capacity: u32,
 
-    // RFC-HAL-064 Phase 5: Background prepass for LCD-AA compositing
+    // SPEC-HAL-064 Phase 5: Background prepass for LCD-AA compositing
     // NOTE: text_bg_texture/view are now per-surface, stored in RenderTargetRegistry.
     // This eliminates cross-window coupling and max-size waste.
     // Dedicated sampler for background (NOT atlas sampler)
@@ -660,29 +660,29 @@ pub struct WgpuRenderer {
     // R-010: Text globals buffer for gamma-aware rendering
     text_globals_buffer: wgpu::Buffer,
 
-    // RFC-R-004: Path rendering (owns PathPipeline + PathBatchOwned)
+    // SPEC-R-004: Path rendering (owns PathPipeline + PathBatchOwned)
     path_renderer: PathRenderer,
     // Bind groups for path rendering
     path_globals_buffer: wgpu::Buffer,
     path_globals_bind_group: wgpu::BindGroup,
     path_clips_buffer: wgpu::Buffer,
     path_clips_bind_group: wgpu::BindGroup,
-    /// RFC-R-004 Stage 13: Current capacity of path clips buffer (in ClipRectUniform count)
+    /// SPEC-R-004 Stage 13: Current capacity of path clips buffer (in ClipRectUniform count)
     path_clips_capacity: u32,
-    /// RFC-HAL-081B: Number of per-target clip slots in the slab buffer.
+    /// SPEC-HAL-081B: Number of per-target clip slots in the slab buffer.
     /// Each slot is PATH_CLIPS_SLAB_ALIGNMENT bytes and contains one target's clips.
     path_clips_slab_capacity: u32,
 
-    // RFC-HAL-264: Vector mesh cache (content-addressed tessellation cache)
+    // SPEC-HAL-264: Vector mesh cache (content-addressed tessellation cache)
     mesh_cache: MeshCache,
-    // RFC-HAL-264: Frame counter for mesh cache LRU eviction
+    // SPEC-HAL-264: Frame counter for mesh cache LRU eviction
     frame_counter: u64,
 
-    // RFC-HAL-029: Rasterization counter for debugging
+    // SPEC-HAL-029: Rasterization counter for debugging
     #[cfg(debug_assertions)]
     rasterization_count: std::cell::Cell<u32>,
 
-    // RFC-HAL-084: Phase ordering enforcement (debug only).
+    // SPEC-HAL-084: Phase ordering enforcement (debug only).
     // Tracks the epoch at which compile_multi() was last called, and whether render_multi() consumed it.
     // Invariants:
     // - compile_multi() must be called before render_multi() in a frame
@@ -692,19 +692,19 @@ pub struct WgpuRenderer {
     #[cfg(debug_assertions)]
     compile_consumed: std::cell::Cell<bool>,
 
-    // RFC-HAL-040 Stage 1: Frame Epoch — monotonically increasing per successful GPU frame.
-    // This is the canonical source of truth for resource lifetimes in later stages of RFC-HAL-040.
+    // SPEC-HAL-040 Stage 1: Frame Epoch — monotonically increasing per successful GPU frame.
+    // This is the canonical source of truth for resource lifetimes in later stages of SPEC-HAL-040.
     frame_epoch: FrameEpoch,
 
-    // RFC-HAL-040 Stage 2: Unified GPU resource arena for tracking resource lifetimes.
+    // SPEC-HAL-040 Stage 2: Unified GPU resource arena for tracking resource lifetimes.
     // This is the central registry for all GPU resources - holds metadata only, not actual handles.
     gpu_arena: GpuResourceArena,
 
-    // RFC-HAL-040 Stage 4: Staging buffer pool for CPU→GPU uploads.
+    // SPEC-HAL-040 Stage 4: Staging buffer pool for CPU→GPU uploads.
     // Reuses buffers across frames instead of allocating new ones each time.
     staging_pool: StagingBufferPool,
 
-    // RFC-HAL-040 Stage 7: Pipeline & BindGroup revalidation tracking.
+    // SPEC-HAL-040 Stage 7: Pipeline & BindGroup revalidation tracking.
     // Incremented when any event occurs that may invalidate pipelines/bind groups.
     pipeline_generation: u64,
     // The generation at which pipelines were last validated/rebuilt.
@@ -715,7 +715,7 @@ pub struct WgpuRenderer {
     last_surface_format: wgpu::TextureFormat,
 
     // ========================================================================
-    // RFC-HAL-081B: Multi-Surface Rendering (Unified Path)
+    // SPEC-HAL-081B: Multi-Surface Rendering (Unified Path)
     // ========================================================================
     //
     // All rendering goes through registered render targets.
@@ -725,7 +725,7 @@ pub struct WgpuRenderer {
     multi_targets: crate::renderer::render_target::RenderTargetRegistry,
 }
 
-/// RFC-R-020 Stage 11: Detect if CPU fallback for rounded clips is needed.
+/// SPEC-R-020 Stage 11: Detect if CPU fallback for rounded clips is needed.
 ///
 /// Returns true when the GPU adapter is known to have issues with discard-heavy
 /// fragment shaders or other features required for GPU rounded clipping.
@@ -791,7 +791,7 @@ impl WgpuRenderer {
             .await
             .unwrap();
 
-        // RFC-R-020 Stage 11: Detect if CPU fallback is needed for this adapter
+        // SPEC-R-020 Stage 11: Detect if CPU fallback is needed for this adapter
         let use_cpu_fallback = should_use_cpu_fallback(&adapter);
         if use_cpu_fallback {
             tracing::warn!("Halcyon: GPU rounded clipping disabled — CPU fallback active");
@@ -811,7 +811,7 @@ impl WgpuRenderer {
         let device = Arc::new(device);
         let queue = Arc::new(queue);
 
-        // RFC-HAL-081B: Query surface capabilities for format selection.
+        // SPEC-HAL-081B: Query surface capabilities for format selection.
         // The temporary surface is used only for adapter/format discovery.
         // Actual render targets are registered via register_render_target().
         let surface_caps = surface.get_capabilities(&adapter);
@@ -826,7 +826,7 @@ impl WgpuRenderer {
         let default_present_mode = wgpu::PresentMode::AutoVsync;
         let default_alpha_mode = surface_caps.alpha_modes[0];
 
-        // RFC-HAL-081B: Drop the temporary surface - all rendering goes through
+        // SPEC-HAL-081B: Drop the temporary surface - all rendering goes through
         // registered render targets. The surface was only used for adapter selection
         // and capability querying.
         drop(surface);
@@ -913,8 +913,8 @@ impl WgpuRenderer {
         let (rect_pipeline, rect_globals_layout, rect_rounded_clip_layout) =
             Self::create_rect_pipeline(&device, surface_format);
 
-        // RFC-HAL-085: Create shared globals buffer (used by all pipelines)
-        // RFC-HAL-081B: Initial capacity of 1 slot (one window), grows dynamically
+        // SPEC-HAL-085: Create shared globals buffer (used by all pipelines)
+        // SPEC-HAL-081B: Initial capacity of 1 slot (one window), grows dynamically
         // Each target gets its own aligned slot for dynamic offset binding
         const INITIAL_GLOBALS_SLAB_CAPACITY: usize = 1;
         let rect_globals_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -924,7 +924,7 @@ impl WgpuRenderer {
             mapped_at_creation: false,
         });
 
-        // RFC-HAL-081B: Bind only one uniform-sized window for dynamic offset
+        // SPEC-HAL-081B: Bind only one uniform-sized window for dynamic offset
         let rect_globals_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Rect Globals Bind Group"),
             layout: &rect_globals_layout,
@@ -940,7 +940,7 @@ impl WgpuRenderer {
             }],
         });
 
-        // RFC-R-020 Stage 14: Create buffer sized for multiple clips with alignment
+        // SPEC-R-020 Stage 14: Create buffer sized for multiple clips with alignment
         // Each clip uses ROUNDED_CLIP_UNIFORM_ALIGNMENT bytes (256), not sizeof(RoundedClipUniform)
         let rounded_clip_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Rounded Clip Buffer"),
@@ -949,7 +949,7 @@ impl WgpuRenderer {
             mapped_at_creation: false,
         });
 
-        // RFC-R-020 Stage 14: Bind only one uniform-sized window for dynamic offset
+        // SPEC-R-020 Stage 14: Bind only one uniform-sized window for dynamic offset
         let rounded_clip_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Rounded Clip Bind Group"),
             layout: &rect_rounded_clip_layout,
@@ -966,19 +966,19 @@ impl WgpuRenderer {
             }],
         });
 
-        // RFC-HAL-040: Initialize arena and epoch early so GlyphAtlas can register its texture
+        // SPEC-HAL-040: Initialize arena and epoch early so GlyphAtlas can register its texture
         let mut gpu_arena = GpuResourceArena::new();
         let frame_epoch = FrameEpoch::zero();
 
-        // RFC-HAL-029: Create glyph atlas and text pipeline
-        // RFC-HAL-040 Stage 5: Pass arena/epoch for texture registration
+        // SPEC-HAL-029: Create glyph atlas and text pipeline
+        // SPEC-HAL-040 Stage 5: Pass arena/epoch for texture registration
         let glyph_atlas = GlyphAtlas::new(&device, 1024, 1024, &mut gpu_arena, frame_epoch);
-        // RFC-HAL-040 Stage 7: Capture texture ID before moving glyph_atlas
+        // SPEC-HAL-040 Stage 7: Capture texture ID before moving glyph_atlas
         let initial_atlas_texture_id = glyph_atlas.texture_id;
-        // RFC-HAL-085: Text pipeline uses shared globals layout
+        // SPEC-HAL-085: Text pipeline uses shared globals layout
         let text_pipeline = create_text_pipeline(&device, surface_format, &rect_globals_layout);
 
-        // RFC-HAL-064 Phase 5: Create dedicated background sampler
+        // SPEC-HAL-064 Phase 5: Create dedicated background sampler
         // MUST be separate from atlas sampler - Linear filtering, ClampToEdge
         // NOTE: text_bg_texture/view are now per-surface (RenderTargetRegistry).
         // NOTE: text_bind_group is now per-surface (includes per-surface bg_view).
@@ -1006,7 +1006,7 @@ impl WgpuRenderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
 
-        // RFC-HAL-103 Stage 3: Bootstrap text engine with SystemUI (falls back to Inter)
+        // SPEC-HAL-103 Stage 3: Bootstrap text engine with SystemUI (falls back to Inter)
         // Renderer consumes the engine's identity verbatim - no recomputation
         let bootstrap_engine =
             crate::platform::font_manager_text_engine::FontManagerTextEngine::new_with_system_ui();
@@ -1036,12 +1036,12 @@ impl WgpuRenderer {
         text_engine.set_scale(scale_factor);
         text_engine.set_shaper(shaper, font_id);
 
-        // RFC-R-004: Create path renderer and its bind groups
+        // SPEC-R-004: Create path renderer and its bind groups
         let path_renderer = PathRenderer::new(&device, &queue, surface_format);
 
         // Create globals buffer for path rendering
-        // RFC-HAL-085: Path pipeline uses same Globals struct as rect pipeline
-        // RFC-HAL-081B: Multi-target slab buffer (same as rect globals)
+        // SPEC-HAL-085: Path pipeline uses same Globals struct as rect pipeline
+        // SPEC-HAL-081B: Multi-target slab buffer (same as rect globals)
         let path_globals_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Path Globals Buffer (Multi-Target Slab)"),
             size: INITIAL_GLOBALS_SLAB_CAPACITY as u64 * GLOBALS_UNIFORM_ALIGNMENT,
@@ -1049,7 +1049,7 @@ impl WgpuRenderer {
             mapped_at_creation: false,
         });
 
-        // RFC-HAL-081B: Bind only one uniform-sized window for dynamic offset
+        // SPEC-HAL-081B: Bind only one uniform-sized window for dynamic offset
         let path_globals_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Path Globals Bind Group"),
             layout: &path_renderer.pipeline().bind_group_layouts().globals,
@@ -1065,8 +1065,8 @@ impl WgpuRenderer {
             }],
         });
 
-        // RFC-R-004 Stage 13: Create clips buffer for path rendering with initial capacity
-        // RFC-HAL-081B: Use slab-style buffer for per-target clips with dynamic offsets
+        // SPEC-R-004 Stage 13: Create clips buffer for path rendering with initial capacity
+        // SPEC-HAL-081B: Use slab-style buffer for per-target clips with dynamic offsets
         let path_clips_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Path Clips Buffer (Multi-Target Slab)"),
             size: INITIAL_PATH_CLIPS_SLAB_CAPACITY as u64 * PATH_CLIPS_SLOT_SIZE,
@@ -1074,7 +1074,7 @@ impl WgpuRenderer {
             mapped_at_creation: false,
         });
 
-        // RFC-HAL-081B: Bind entire buffer for dynamic offset binding
+        // SPEC-HAL-081B: Bind entire buffer for dynamic offset binding
         let path_clips_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Path Clips Bind Group"),
             layout: &path_renderer.pipeline().bind_group_layouts().clips,
@@ -1084,7 +1084,7 @@ impl WgpuRenderer {
             }],
         });
 
-        // RFC-HAL-263: Create image pipeline and sampler (no dummy texture — RFC requires
+        // SPEC-HAL-263: Create image pipeline and sampler (no dummy texture — SPEC requires
         // debug panic / release skip for missing texture_id, not placeholder rendering)
         let (image_pipeline, image_bind_group_layout) =
             Self::create_image_pipeline(&device, surface_format, &rect_globals_layout);
@@ -1110,7 +1110,7 @@ impl WgpuRenderer {
             ..Default::default()
         });
 
-        // RFC-R-013-v2: Shadow pipeline
+        // SPEC-R-013-v2: Shadow pipeline
         let (shadow_pipeline, shadow_params_layout) =
             Self::create_shadow_pipeline(&device, surface_format, &rect_globals_layout);
 
@@ -1140,7 +1140,7 @@ impl WgpuRenderer {
             }],
         });
 
-        // RFC-R-012-v2: Gradient pipeline
+        // SPEC-R-012-v2: Gradient pipeline
         let (gradient_pipeline, gradient_params_layout) =
             Self::create_gradient_pipeline(&device, surface_format, &rect_globals_layout);
 
@@ -1169,7 +1169,7 @@ impl WgpuRenderer {
             }],
         });
 
-        // RFC-HAL-272: ColorPicker SV pipeline
+        // SPEC-HAL-272: ColorPicker SV pipeline
         let (color_picker_sv_pipeline, color_picker_sv_params_layout) =
             Self::create_color_picker_sv_pipeline(&device, surface_format, &rect_globals_layout);
 
@@ -1200,7 +1200,7 @@ impl WgpuRenderer {
                 }],
             });
 
-        // RFC-HAL-278: RadialGauge pipeline
+        // SPEC-HAL-278: RadialGauge pipeline
         let (radial_gauge_pipeline, radial_gauge_params_layout) =
             Self::create_radial_gauge_pipeline(&device, surface_format, &rect_globals_layout);
 
@@ -1229,7 +1229,7 @@ impl WgpuRenderer {
             }],
         });
 
-        // RFC-R-022: SDF RoundedRect pipeline
+        // SPEC-R-022: SDF RoundedRect pipeline
         let sdf_rect_pipeline =
             Self::create_sdf_rect_pipeline(&device, surface_format, &rect_globals_layout);
 
@@ -1297,8 +1297,8 @@ impl WgpuRenderer {
             pending_registrations: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             last_batches: None,
             window_focused: true,
-            gpu_rounded_clips_enabled: !use_cpu_fallback, // RFC-R-020 Stage 10+11: Disabled on fallback
-            rounded_clip_aa_radius: 1.0,                  // RFC-R-020 Stage 12: Default AA radius
+            gpu_rounded_clips_enabled: !use_cpu_fallback, // SPEC-R-020 Stage 10+11: Disabled on fallback
+            rounded_clip_aa_radius: 1.0,                  // SPEC-R-020 Stage 12: Default AA radius
             glyph_atlas,
             text_pipeline,
             // NOTE: text_bind_group is now per-surface (RenderTargetRegistry)
@@ -1306,7 +1306,7 @@ impl WgpuRenderer {
             text_index_buffer: None,
             text_vertex_capacity: 0,
             text_index_capacity: 0,
-            // RFC-HAL-064 Phase 5: Background sampler only (texture/view per-surface)
+            // SPEC-HAL-064 Phase 5: Background sampler only (texture/view per-surface)
             text_bg_sampler,
             // R-010: Text globals buffer
             text_globals_buffer,
@@ -1327,17 +1327,17 @@ impl WgpuRenderer {
             last_compile_epoch: std::cell::Cell::new(None),
             #[cfg(debug_assertions)]
             compile_consumed: std::cell::Cell::new(true),
-            // RFC-HAL-040: Use arena/epoch created earlier (glyph atlas texture already registered)
+            // SPEC-HAL-040: Use arena/epoch created earlier (glyph atlas texture already registered)
             frame_epoch,
             gpu_arena,
-            // RFC-HAL-040 Stage 4: Initialize empty staging buffer pool
+            // SPEC-HAL-040 Stage 4: Initialize empty staging buffer pool
             staging_pool: StagingBufferPool::new(),
-            // RFC-HAL-040 Stage 7: Pipeline revalidation tracking
+            // SPEC-HAL-040 Stage 7: Pipeline revalidation tracking
             pipeline_generation: 0,
             last_validated_pipeline_generation: 0,
             last_atlas_texture_id: initial_atlas_texture_id,
             last_surface_format: surface_format,
-            // RFC-HAL-081B: Multi-surface is the only mode
+            // SPEC-HAL-081B: Multi-surface is the only mode
             multi_targets: crate::renderer::render_target::RenderTargetRegistry::new(),
         }
     }
@@ -1364,8 +1364,8 @@ impl WgpuRenderer {
         wgpu::BindGroupLayout,
         wgpu::BindGroupLayout,
     ) {
-        // RFC-R-020 Stage 4: Create bind group layouts for rect pipeline uniforms
-        // RFC-HAL-081B: Enable dynamic offset for per-target globals in multi-surface mode
+        // SPEC-R-020 Stage 4: Create bind group layouts for rect pipeline uniforms
+        // SPEC-HAL-081B: Enable dynamic offset for per-target globals in multi-surface mode
         let globals_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("Rect Globals Bind Group Layout"),
@@ -1381,7 +1381,7 @@ impl WgpuRenderer {
                 }],
             });
 
-        // RFC-R-020 Stage 14: Enable dynamic offsets for per-batch clip binding
+        // SPEC-R-020 Stage 14: Enable dynamic offsets for per-batch clip binding
         let rounded_clip_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("Rounded Clip Bind Group Layout"),
@@ -1452,7 +1452,7 @@ impl WgpuRenderer {
         )
     }
 
-    /// RFC-HAL-263: Create image pipeline with texture+sampler bind group.
+    /// SPEC-HAL-263: Create image pipeline with texture+sampler bind group.
     ///
     /// Bind group layout:
     /// - group(0) = Globals (shared with rect, passed as `globals_layout`)
@@ -1464,7 +1464,7 @@ impl WgpuRenderer {
         format: wgpu::TextureFormat,
         globals_layout: &wgpu::BindGroupLayout,
     ) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout) {
-        // group(1): texture + sampler + rounded_clip_ubo (RFC-HAL-263 Section 6.1)
+        // group(1): texture + sampler + rounded_clip_ubo (SPEC-HAL-263 Section 6.1)
         let image_bind_group_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("Image Bind Group Layout"),
@@ -1488,7 +1488,7 @@ impl WgpuRenderer {
                         count: None,
                     },
                     // @binding(2) rounded_clip: uniform with dynamic offset
-                    // Same model as Rect pipeline (RFC-HAL-263 Section 6.1)
+                    // Same model as Rect pipeline (SPEC-HAL-263 Section 6.1)
                     wgpu::BindGroupLayoutEntry {
                         binding: 2,
                         visibility: wgpu::ShaderStages::FRAGMENT,
@@ -1551,7 +1551,7 @@ impl WgpuRenderer {
         (pipeline, image_bind_group_layout)
     }
 
-    /// RFC-R-013-v2: Create shadow pipeline.
+    /// SPEC-R-013-v2: Create shadow pipeline.
     ///
     /// Bind group layout:
     ///   group(0) = Globals (shared, reused from rect pipeline)
@@ -1627,7 +1627,7 @@ impl WgpuRenderer {
         (pipeline, shadow_params_layout)
     }
 
-    /// RFC-R-012-v2: Create gradient pipeline.
+    /// SPEC-R-012-v2: Create gradient pipeline.
     ///
     /// Bind group layout:
     ///   group(0) = Globals (shared)
@@ -1783,7 +1783,7 @@ impl WgpuRenderer {
         (pipeline, params_bind_group_layout)
     }
 
-    /// RFC-HAL-278: Create the radial gauge render pipeline.
+    /// SPEC-HAL-278: Create the radial gauge render pipeline.
     fn create_radial_gauge_pipeline(
         device: &wgpu::Device,
         surface_format: wgpu::TextureFormat,
@@ -1864,7 +1864,7 @@ impl WgpuRenderer {
         (pipeline, params_bind_group_layout)
     }
 
-    /// RFC-HAL-263: Create a bind group for a specific image texture.
+    /// SPEC-HAL-263: Create a bind group for a specific image texture.
     ///
     /// Each per-texture bind group contains:
     /// - binding(0): texture_view for this texture_id
@@ -1909,7 +1909,7 @@ impl WgpuRenderer {
     // NOTE: create_bg_texture removed - BG texture creation is now per-surface
     // in RenderTargetRegistry::ensure_bg_attachment()
 
-    /// RFC-HAL-064 Phase 5: Create bind group for text pipeline with 4 bindings.
+    /// SPEC-HAL-064 Phase 5: Create bind group for text pipeline with 4 bindings.
     ///
     /// @binding(0) atlas_tex - glyph atlas texture
     /// @binding(1) atlas_sampler - atlas sampler
@@ -1956,7 +1956,7 @@ impl WgpuRenderer {
         })
     }
 
-    /// RFC-R-020 Stage 10: Enable or disable GPU rounded clipping globally.
+    /// SPEC-R-020 Stage 10: Enable or disable GPU rounded clipping globally.
     ///
     /// When disabled, the shader takes a trivial pass-through path and clipping
     /// degenerates to scissor-only (using existing scissor logic).
@@ -1966,7 +1966,7 @@ impl WgpuRenderer {
         self.gpu_rounded_clips_enabled = enabled;
     }
 
-    /// RFC-R-020 Stage 12: Set AA radius for GPU rounded clips (in logical pixels).
+    /// SPEC-R-020 Stage 12: Set AA radius for GPU rounded clips (in logical pixels).
     ///
     /// Value is clamped to [0.25, 4.0] logical pixels to avoid artifacts.
     /// Default is 1.0.
@@ -1991,7 +1991,7 @@ impl WgpuRenderer {
             .write_buffer(&self.text_globals_buffer, 0, bytemuck::bytes_of(&globals));
     }
 
-    /// RFC-HAL-040 Stage 7: Central pipeline/bind group validation.
+    /// SPEC-HAL-040 Stage 7: Central pipeline/bind group validation.
     ///
     /// Checks if any GPU resource has changed in a way that requires pipeline
     /// or bind group rebuilding. If `pipeline_generation` has advanced since
@@ -2088,8 +2088,8 @@ impl WgpuRenderer {
         self.rect_pipeline = rect_pipeline;
         self.rect_globals_layout = rect_globals_layout;
 
-        // RFC-R-020 Stage 4: Recreate rect bind groups with new layouts
-        // RFC-HAL-081B: Bind only one uniform-sized window for dynamic offset
+        // SPEC-R-020 Stage 4: Recreate rect bind groups with new layouts
+        // SPEC-HAL-081B: Bind only one uniform-sized window for dynamic offset
         self.rect_globals_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Rect Globals Bind Group"),
             layout: &self.rect_globals_layout,
@@ -2105,7 +2105,7 @@ impl WgpuRenderer {
             }],
         });
 
-        // RFC-R-020 Stage 14: Bind only one uniform-sized window for dynamic offset
+        // SPEC-R-020 Stage 14: Bind only one uniform-sized window for dynamic offset
         self.rounded_clip_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Rounded Clip Bind Group"),
             layout: &rect_rounded_clip_layout,
@@ -2122,11 +2122,11 @@ impl WgpuRenderer {
             }],
         });
 
-        // RFC-HAL-085: Rebuild text pipeline with shared globals layout
+        // SPEC-HAL-085: Rebuild text pipeline with shared globals layout
         self.text_pipeline =
             create_text_pipeline(&self.device, self.surface_format, &self.rect_globals_layout);
 
-        // RFC-HAL-263: Rebuild image pipeline with shared globals layout
+        // SPEC-HAL-263: Rebuild image pipeline with shared globals layout
         let (image_pipeline, image_bind_group_layout) = Self::create_image_pipeline(
             &self.device,
             self.surface_format,
@@ -2134,14 +2134,14 @@ impl WgpuRenderer {
         );
         self.image_pipeline = image_pipeline;
         self.image_bind_group_layout = image_bind_group_layout;
-        // RFC-HAL-263 Section 10: Device loss / format change invalidates all GPU resources.
+        // SPEC-HAL-263 Section 10: Device loss / format change invalidates all GPU resources.
         // Clear entire image_textures — textures and bind groups are both invalid.
         // Callers must re-register via register_image_rgba8_srgb().
         self.image_textures.clear();
         // INV-VMP-008: Device loss invalidates all cached meshes.
         self.mesh_cache.clear();
 
-        // RFC-HAL-081B: Per-surface BG attachment management
+        // SPEC-HAL-081B: Per-surface BG attachment management
         // Each surface gets its own BG texture sized to its configured physical size.
         // This eliminates cross-window coupling and max-size waste.
         let surface_ids: Vec<_> = self.multi_targets.surface_ids().collect();
@@ -2207,7 +2207,7 @@ impl WgpuRenderer {
 
     /// Set window focus state.
     ///
-    /// RFC-HAL-082A: The renderer does NOT use this to gate rendering.
+    /// SPEC-HAL-082A: The renderer does NOT use this to gate rendering.
     /// This is provided for the App layer to query via `is_focused()` when
     /// deciding whether to call compile/render (e.g., to avoid macOS 1-second
     /// throttle on `get_current_texture()` when unfocused).
@@ -2217,13 +2217,13 @@ impl WgpuRenderer {
 
     /// Returns whether the window is currently focused.
     ///
-    /// RFC-HAL-082A: The renderer is execution-only and does not use this
+    /// SPEC-HAL-082A: The renderer is execution-only and does not use this
     /// internally. The App layer should check this before calling compile/render.
     pub fn is_focused(&self) -> bool {
         self.window_focused
     }
 
-    /// RFC-HAL-081B: Ensure globals slab buffer can hold at least `required_slots` targets.
+    /// SPEC-HAL-081B: Ensure globals slab buffer can hold at least `required_slots` targets.
     ///
     /// If the current capacity is insufficient, the buffer is reallocated to the
     /// next power of 2 >= required_slots. The bind group is recreated to reference
@@ -2242,7 +2242,7 @@ impl WgpuRenderer {
         let new_capacity = required_slots.max(1).next_power_of_two();
 
         tracing::debug!(
-            "RFC-HAL-081B: Growing globals slab {} -> {} slots",
+            "SPEC-HAL-081B: Growing globals slab {} -> {} slots",
             self.globals_slab_capacity,
             new_capacity
         );
@@ -2273,7 +2273,7 @@ impl WgpuRenderer {
             }],
         });
 
-        // RFC-HAL-081B: Also grow path globals buffer (same multi-target slab)
+        // SPEC-HAL-081B: Also grow path globals buffer (same multi-target slab)
         self.path_globals_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Path Globals Buffer (Multi-Target Slab)"),
             size: new_size,
@@ -2300,7 +2300,7 @@ impl WgpuRenderer {
         self.globals_slab_capacity = new_capacity;
     }
 
-    /// RFC-HAL-081B: Ensure path clips slab buffer has capacity for the given number of targets.
+    /// SPEC-HAL-081B: Ensure path clips slab buffer has capacity for the given number of targets.
     fn ensure_path_clips_slab_capacity(&mut self, required_slots: usize) {
         if required_slots <= self.path_clips_slab_capacity as usize {
             return;
@@ -2310,7 +2310,7 @@ impl WgpuRenderer {
         let new_capacity = required_slots.max(1).next_power_of_two() as u32;
 
         tracing::debug!(
-            "RFC-HAL-081B: Growing path clips slab {} -> {} slots",
+            "SPEC-HAL-081B: Growing path clips slab {} -> {} slots",
             self.path_clips_slab_capacity,
             new_capacity
         );
@@ -2338,44 +2338,44 @@ impl WgpuRenderer {
         self.path_clips_slab_capacity = new_capacity;
     }
 
-    /// RFC-HAL-084: Advance frame epoch after successful GPU submission.
+    /// SPEC-HAL-084: Advance frame epoch after successful GPU submission.
     ///
     /// This MUST be called by the platform layer after:
     /// 1. queue.submit() with the command buffer
     /// 2. surface_output.present()
     ///
-    /// # RFC-HAL-040 Semantics
+    /// # SPEC-HAL-040 Semantics
     ///
     /// - Epoch advances exactly once per successful GPU frame
     /// - Epoch is the canonical source of truth for resource lifetimes
     /// - Metadata GC runs after epoch advancement
     pub fn advance_frame(&mut self) {
-        // RFC-HAL-040 Stage 1: Advance epoch exactly once per successful GPU frame.
+        // SPEC-HAL-040 Stage 1: Advance epoch exactly once per successful GPU frame.
         self.frame_epoch = self.frame_epoch.next();
 
-        // RFC-HAL-040 Stage 3: Run metadata GC after advancing epoch.
+        // SPEC-HAL-040 Stage 3: Run metadata GC after advancing epoch.
         // Removes metadata entries whose destruction epoch has matured.
         self.gpu_arena.collect_garbage(self.frame_epoch);
 
-        // RFC-HAL-264: Evict stale mesh cache entries.
+        // SPEC-HAL-264: Evict stale mesh cache entries.
         // Paths with changing data (sparklines, animated shapes) generate new
         // cache keys every frame. Without eviction, the cache grows unboundedly.
         self.frame_counter += 1;
         self.mesh_cache.evict_stale(self.frame_counter, 120, 64);
     }
 
-    /// RFC-HAL-264: Access the mesh cache for passing to DrawPlanBuilder::build_multi().
+    /// SPEC-HAL-264: Access the mesh cache for passing to DrawPlanBuilder::build_multi().
     /// INV-VMP-001: MeshCache is renderer-owned.
     pub fn mesh_cache(&mut self) -> &mut MeshCache {
         &mut self.mesh_cache
     }
 
-    /// RFC-HAL-264: Current frame counter for mesh cache LRU tracking.
+    /// SPEC-HAL-264: Current frame counter for mesh cache LRU tracking.
     pub fn frame_counter(&self) -> u64 {
         self.frame_counter
     }
 
-    /// RFC-HAL-084 / INV-RG-013: Submit a rendered output and present it.
+    /// SPEC-HAL-084 / INV-RG-013: Submit a rendered output and present it.
     ///
     /// Submits the command buffer to the GPU queue and presents the surface texture.
     /// This replaces direct queue access — the renderer owns all GPU handle interactions.
@@ -2384,7 +2384,7 @@ impl WgpuRenderer {
         output.surface_output.present();
     }
 
-    /// RFC-HAL-081B: Clip rect to scissor with explicit target dimensions.
+    /// SPEC-HAL-081B: Clip rect to scissor with explicit target dimensions.
     ///
     /// Same logic as clip_rect_to_scissor but takes dimensions as parameters
     /// for multi-surface support where each target has different dimensions.
@@ -2402,13 +2402,13 @@ impl WgpuRenderer {
                 {
                     debug_assert!(
                         rect.x.is_finite() && rect.y.is_finite(),
-                        "RFC-R-001: scissor input position must be finite, got ({}, {})",
+                        "SPEC-R-001: scissor input position must be finite, got ({}, {})",
                         rect.x,
                         rect.y
                     );
                     debug_assert!(
                         rect.width.is_finite() && rect.height.is_finite(),
-                        "RFC-R-001: scissor input size must be finite, got ({}, {})",
+                        "SPEC-R-001: scissor input size must be finite, got ({}, {})",
                         rect.width,
                         rect.height
                     );
@@ -2442,7 +2442,7 @@ impl WgpuRenderer {
                 {
                     debug_assert!(
                         sx + sw <= physical_width && sy + sh <= physical_height,
-                        "RFC-R-001: scissor rect ({}, {}, {}, {}) exceeds physical bounds ({}, {})",
+                        "SPEC-R-001: scissor rect ({}, {}, {}, {}) exceeds physical bounds ({}, {})",
                         sx,
                         sy,
                         sw,
@@ -2458,7 +2458,7 @@ impl WgpuRenderer {
         }
     }
 
-    /// RFC-HAL-039: Decide whether we can reuse GPU buffers or must rebuild.
+    /// SPEC-HAL-039: Decide whether we can reuse GPU buffers or must rebuild.
     ///
     /// Strategy v1 ("full_overwrite_same_layout"):
     /// - If there is no previous frame: FullRebuild.
@@ -2512,7 +2512,7 @@ impl WgpuRenderer {
         }
     }
 
-    /// RFC-HAL-039: Apply a GPU update to persistent buffers.
+    /// SPEC-HAL-039: Apply a GPU update to persistent buffers.
     ///
     /// - FullRebuild: (re)allocate buffers sized exactly to the data.
     /// - OverwriteRange: write into existing buffers via queue.write_buffer.
@@ -2604,8 +2604,8 @@ impl WgpuRenderer {
         }
     }
 
-    /// RFC-HAL-029: Build text vertex and index buffers from text quads.
-    /// RFC-HAL-064 Phase 5: Now computes screen_uv on CPU for pixel-perfect background sampling.
+    /// SPEC-HAL-029: Build text vertex and index buffers from text quads.
+    /// SPEC-HAL-064 Phase 5: Now computes screen_uv on CPU for pixel-perfect background sampling.
     /// INV-SIZE-001: Takes explicit parameters for per-target rendering.
     fn build_text_buffers(
         text_quads: &[TextQuad],
@@ -2637,7 +2637,7 @@ impl WgpuRenderer {
             let u1 = quad.uv.x + quad.uv.width;
             let v1 = quad.uv.y + quad.uv.height;
 
-            // RFC-HAL-064 Phase 5: Compute screen_uv on CPU for pixel-perfect background sampling
+            // SPEC-HAL-064 Phase 5: Compute screen_uv on CPU for pixel-perfect background sampling
             // Convert quad position to physical pixels, then normalize to [0,1]
             let px_x = quad.pos.x * scale_factor;
             let px_y = quad.pos.y * scale_factor;
@@ -2687,7 +2687,7 @@ impl WgpuRenderer {
         (vertices, indices)
     }
 
-    /// RFC-HAL-029: Update text GPU buffers.
+    /// SPEC-HAL-029: Update text GPU buffers.
     fn update_text_gpu_buffers(&mut self, vertices: &[TextVertex], indices: &[u16]) {
         let vertex_count = vertices.len() as u32;
         let index_count = indices.len() as u32;
@@ -2771,7 +2771,7 @@ impl WgpuRenderer {
         indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
     }
 
-    /// RFC-HAL-263: Emit 4 image vertices + 6 indices for one image quad.
+    /// SPEC-HAL-263: Emit 4 image vertices + 6 indices for one image quad.
     fn add_image_quad(
         rect: &RectF,
         uv_rect: &RectF,
@@ -2816,7 +2816,7 @@ impl WgpuRenderer {
         indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
     }
 
-    /// RFC-HAL-263: Build image vertex/index buffers from a surface's primitives.
+    /// SPEC-HAL-263: Build image vertex/index buffers from a surface's primitives.
     fn build_image_buffers_from_surface_primitives(
         primitives: &[crate::renderer::batcher::FlatPrimitive],
     ) -> (Vec<ImageVertex>, Vec<u16>) {
@@ -2838,7 +2838,7 @@ impl WgpuRenderer {
         (vertices, indices)
     }
 
-    /// RFC-HAL-263: Upload image vertex/index data to dedicated GPU buffers.
+    /// SPEC-HAL-263: Upload image vertex/index data to dedicated GPU buffers.
     fn update_image_gpu_buffers(&mut self, vertices: &[ImageVertex], indices: &[u16]) {
         let vertex_count = vertices.len() as u32;
         let index_count = indices.len() as u32;
@@ -2883,7 +2883,7 @@ impl WgpuRenderer {
         }
     }
 
-    /// RFC-R-013-v2: Build shadow vertex/index buffers AND collect unique shadow params.
+    /// SPEC-R-013-v2: Build shadow vertex/index buffers AND collect unique shadow params.
     fn build_shadow_buffers_from_surface_primitives(
         primitives: &[crate::renderer::batcher::FlatPrimitive],
     ) -> (Vec<ShadowVertex>, Vec<u16>, Vec<(u64, ShadowParamsUniform)>) {
@@ -2957,7 +2957,7 @@ impl WgpuRenderer {
         (vertices, indices, params_vec)
     }
 
-    /// RFC-R-013-v2: Upload shadow vertex/index data to dedicated GPU buffers.
+    /// SPEC-R-013-v2: Upload shadow vertex/index data to dedicated GPU buffers.
     fn update_shadow_gpu_buffers(&mut self, vertices: &[ShadowVertex], indices: &[u16]) {
         let vertex_count = vertices.len() as u32;
         let index_count = indices.len() as u32;
@@ -3002,7 +3002,7 @@ impl WgpuRenderer {
         }
     }
 
-    /// RFC-R-013-v2: Upload unique shadow params to uniform buffer.
+    /// SPEC-R-013-v2: Upload unique shadow params to uniform buffer.
     /// Returns hash→byte_offset map for dynamic binding.
     fn upload_shadow_params(
         &self,
@@ -3038,7 +3038,7 @@ impl WgpuRenderer {
         offsets
     }
 
-    /// RFC-R-012-v2: Build gradient vertex/index buffers AND collect unique gradient params.
+    /// SPEC-R-012-v2: Build gradient vertex/index buffers AND collect unique gradient params.
     fn build_gradient_buffers_from_surface_primitives(
         primitives: &[crate::renderer::batcher::FlatPrimitive],
     ) -> (
@@ -3109,7 +3109,7 @@ impl WgpuRenderer {
         (vertices, indices, params_vec)
     }
 
-    /// RFC-R-012-v2: Upload gradient vertex/index data to dedicated GPU buffers.
+    /// SPEC-R-012-v2: Upload gradient vertex/index data to dedicated GPU buffers.
     fn update_gradient_gpu_buffers(&mut self, vertices: &[GradientVertex], indices: &[u16]) {
         let vertex_count = vertices.len() as u32;
         let index_count = indices.len() as u32;
@@ -3156,7 +3156,7 @@ impl WgpuRenderer {
         }
     }
 
-    /// RFC-R-012-v2: Upload unique gradient params to uniform buffer.
+    /// SPEC-R-012-v2: Upload unique gradient params to uniform buffer.
     fn upload_gradient_params(
         &self,
         unique_params: &[(u64, GradientParamsUniform)],
@@ -3190,7 +3190,7 @@ impl WgpuRenderer {
         offsets
     }
 
-    /// RFC-HAL-272: Build CPU-side vertex/index buffers and params map for all
+    /// SPEC-HAL-272: Build CPU-side vertex/index buffers and params map for all
     /// ColorPickerSv primitives in the given primitive list.
     fn build_color_picker_sv_buffers_from_surface_primitives(
         primitives: &[crate::renderer::batcher::FlatPrimitive],
@@ -3249,7 +3249,7 @@ impl WgpuRenderer {
         (vertices, indices, params_map)
     }
 
-    /// RFC-HAL-272: Upload ColorPickerSv vertex/index data to GPU, lazily reallocating.
+    /// SPEC-HAL-272: Upload ColorPickerSv vertex/index data to GPU, lazily reallocating.
     fn update_color_picker_sv_gpu_buffers(
         &mut self,
         vertices: &[ColorPickerSvVertex],
@@ -3299,7 +3299,7 @@ impl WgpuRenderer {
         );
     }
 
-    /// RFC-HAL-272: Write ColorPickerSv params to the uniform buffer.
+    /// SPEC-HAL-272: Write ColorPickerSv params to the uniform buffer.
     /// Returns hue_bits → dynamic_offset_bytes map for draw-time binding.
     fn upload_color_picker_sv_params(
         &self,
@@ -3318,7 +3318,7 @@ impl WgpuRenderer {
         offsets
     }
 
-    /// RFC-HAL-278: Build CPU-side vertex/index buffers and params map for all
+    /// SPEC-HAL-278: Build CPU-side vertex/index buffers and params map for all
     /// RadialGauge primitives in the given primitive list.
     fn build_radial_gauge_buffers_from_surface_primitives(
         primitives: &[crate::renderer::batcher::FlatPrimitive],
@@ -3414,7 +3414,7 @@ impl WgpuRenderer {
         (vertices, indices, params_map)
     }
 
-    /// RFC-HAL-278: Upload RadialGauge vertex/index data to GPU, lazily reallocating.
+    /// SPEC-HAL-278: Upload RadialGauge vertex/index data to GPU, lazily reallocating.
     fn update_radial_gauge_gpu_buffers(&mut self, vertices: &[RadialGaugeVertex], indices: &[u32]) {
         if vertices.is_empty() {
             return;
@@ -3460,7 +3460,7 @@ impl WgpuRenderer {
         );
     }
 
-    /// RFC-HAL-278: Write RadialGauge params to the uniform buffer.
+    /// SPEC-HAL-278: Write RadialGauge params to the uniform buffer.
     /// Returns param_hash → dynamic_offset_bytes map for draw-time binding.
     fn upload_radial_gauge_params(
         &self,
@@ -3479,7 +3479,7 @@ impl WgpuRenderer {
         offsets
     }
 
-    /// RFC-R-022: Create the SDF rounded rect pipeline.
+    /// SPEC-R-022: Create the SDF rounded rect pipeline.
     /// Only uses globals at group(0) — all shape params are per-vertex.
     fn create_sdf_rect_pipeline(
         device: &wgpu::Device,
@@ -3533,7 +3533,7 @@ impl WgpuRenderer {
         })
     }
 
-    /// RFC-R-022: Build SDF rect vertex/index data from surface primitives.
+    /// SPEC-R-022: Build SDF rect vertex/index data from surface primitives.
     fn build_sdf_rect_buffers_from_surface_primitives(
         primitives: &[crate::renderer::batcher::FlatPrimitive],
     ) -> (Vec<SdfRectVertex>, Vec<u16>) {
@@ -3592,7 +3592,7 @@ impl WgpuRenderer {
         (vertices, indices)
     }
 
-    /// RFC-R-022: Upload SDF rect vertex/index data to dedicated GPU buffers.
+    /// SPEC-R-022: Upload SDF rect vertex/index data to dedicated GPU buffers.
     fn update_sdf_rect_gpu_buffers(&mut self, vertices: &[SdfRectVertex], indices: &[u16]) {
         let vertex_count = vertices.len() as u32;
         let index_count = indices.len() as u32;
@@ -3708,10 +3708,10 @@ impl WgpuRenderer {
     }
 
     // ========================================================================
-    // RFC-HAL-295: GPU Resource Accessors for Custom Rendering
+    // SPEC-HAL-295: GPU Resource Accessors for Custom Rendering
     // ========================================================================
 
-    /// RFC-HAL-295: Get a clone of the shared Device handle.
+    /// SPEC-HAL-295: Get a clone of the shared Device handle.
     ///
     /// Used by widgets that perform custom GPU rendering (Plot, custom
     /// render passes). The Arc clone is cheap and allows the widget to
@@ -3720,7 +3720,7 @@ impl WgpuRenderer {
         self.device.clone()
     }
 
-    /// RFC-HAL-295: Get a clone of the shared Queue handle.
+    /// SPEC-HAL-295: Get a clone of the shared Queue handle.
     ///
     /// Used by widgets that perform custom GPU rendering. The Arc clone
     /// allows the widget to submit command buffers independently of
@@ -3729,7 +3729,7 @@ impl WgpuRenderer {
         self.queue.clone()
     }
 
-    /// RFC-HAL-295: Get the surface texture format.
+    /// SPEC-HAL-295: Get the surface texture format.
     ///
     /// Used by widgets creating custom render pipelines — the pipeline's
     /// color target format must match the surface format.
@@ -3737,7 +3737,7 @@ impl WgpuRenderer {
         self.surface_format
     }
 
-    /// RFC-HAL-295: Get all GPU resources needed for custom rendering.
+    /// SPEC-HAL-295: Get all GPU resources needed for custom rendering.
     ///
     /// Convenience method that bundles device, queue, and format into
     /// a single struct for widget initialization.
@@ -3751,14 +3751,14 @@ impl WgpuRenderer {
         }
     }
 
-    /// RFC-HAL-040 Stage 1: Get the current frame epoch.
+    /// SPEC-HAL-040 Stage 1: Get the current frame epoch.
     ///
     /// This is a read-only view of the monotonically increasing frame counter.
     /// The epoch advances by exactly 1 via `advance_frame()` after each successful
     /// frame that submits GPU work. It does NOT advance on skipped frames (unfocused,
     /// surface error before submit).
     ///
-    /// Later stages of RFC-HAL-040 will use this for:
+    /// Later stages of SPEC-HAL-040 will use this for:
     /// - Tagging resource creation epoch
     /// - Tracking last-used epoch
     /// - Determining safe destruction epoch
@@ -3766,7 +3766,7 @@ impl WgpuRenderer {
         self.frame_epoch
     }
 
-    /// RFC-HAL-040 Stage 2: Get read-only access to the GPU resource arena.
+    /// SPEC-HAL-040 Stage 2: Get read-only access to the GPU resource arena.
     ///
     /// The arena holds metadata for all registered GPU resources, including
     /// their creation epoch and last-used epoch. This is useful for debugging
@@ -3775,7 +3775,7 @@ impl WgpuRenderer {
         &self.gpu_arena
     }
 
-    /// RFC-HAL-040 Stage 2: Get mutable access to the GPU resource arena.
+    /// SPEC-HAL-040 Stage 2: Get mutable access to the GPU resource arena.
     ///
     /// Used internally for registering new resources and updating last-used epochs.
     /// Stage 2 does NOT call this anywhere - actual integration with resource
@@ -3784,7 +3784,7 @@ impl WgpuRenderer {
         &mut self.gpu_arena
     }
 
-    /// RFC-HAL-040 Stage 4: Get mutable access to the staging buffer pool.
+    /// SPEC-HAL-040 Stage 4: Get mutable access to the staging buffer pool.
     ///
     /// Used internally for allocating and recycling staging buffers during
     /// CPU→GPU uploads.
@@ -3794,10 +3794,10 @@ impl WgpuRenderer {
     }
 
     // ========================================================================
-    // RFC-HAL-263: Image Texture Registration API
+    // SPEC-HAL-263: Image Texture Registration API
     // ========================================================================
 
-    /// RFC-HAL-263: Register an image texture for use by the Image pipeline.
+    /// SPEC-HAL-263: Register an image texture for use by the Image pipeline.
     ///
     /// This is the ONLY legal way to make a `texture_id` usable by ImageNode.
     /// Must be called before any scene references this texture_id.
@@ -3829,7 +3829,7 @@ impl WgpuRenderer {
         );
     }
 
-    /// RFC-HAL-295: Register an externally-owned texture for image display.
+    /// SPEC-HAL-295: Register an externally-owned texture for image display.
     ///
     /// Unlike `register_image_texture`, this does NOT take ownership of the
     /// wgpu::Texture. The caller (e.g., Plot) keeps the texture alive.
@@ -3856,7 +3856,7 @@ impl WgpuRenderer {
         );
     }
 
-    /// RFC-HAL-295: Register externally-owned texture with nearest filtering.
+    /// SPEC-HAL-295: Register externally-owned texture with nearest filtering.
     ///
     /// Same as register_image_from_view but uses Nearest sampler instead
     /// of Linear. Use for pixel-perfect content like charts where linear
@@ -3880,7 +3880,7 @@ impl WgpuRenderer {
         );
     }
 
-    /// RFC-HAL-295: Drain pending texture registrations.
+    /// SPEC-HAL-295: Drain pending texture registrations.
     ///
     /// Called by the frame loop between build_scene and compile_multi.
     /// Processes all registrations queued by widgets during layout.
@@ -3902,7 +3902,7 @@ impl WgpuRenderer {
         }
     }
 
-    /// RFC-HAL-263: Unregister an image texture, releasing all GPU resources.
+    /// SPEC-HAL-263: Unregister an image texture, releasing all GPU resources.
     ///
     /// Removes the Texture + TextureView + BindGroup immediately.
     /// Any subsequent frame that references this texture_id will trigger
@@ -3913,7 +3913,7 @@ impl WgpuRenderer {
         self.image_textures.remove(&texture_id);
     }
 
-    /// RFC-HAL-263: Register an image texture from raw RGBA8 sRGB pixel data.
+    /// SPEC-HAL-263: Register an image texture from raw RGBA8 sRGB pixel data.
     ///
     /// Creates a GPU texture internally, uploads the pixel data, and registers it
     /// for use by the Image pipeline. This is the preferred high-level API — callers
@@ -3933,7 +3933,7 @@ impl WgpuRenderer {
         assert_eq!(
             rgba.len(),
             (w * h * 4) as usize,
-            "RFC-HAL-263: RGBA8 data length mismatch: expected {}x{}x4={}, got {}",
+            "SPEC-HAL-263: RGBA8 data length mismatch: expected {}x{}x4={}, got {}",
             w,
             h,
             w * h * 4,
@@ -4018,7 +4018,7 @@ impl WgpuRenderer {
         // Invalidate glyph atlas - all glyphs are scale-dependent
         self.glyph_atlas.clear(&self.queue);
 
-        // RFC-HAL-081B: Per-surface text_bind_groups need recreation (atlas cleared).
+        // SPEC-HAL-081B: Per-surface text_bind_groups need recreation (atlas cleared).
         // Trigger pipeline validation which will recreate all per-surface bind groups.
         self.pipeline_generation += 1;
 
@@ -4027,7 +4027,7 @@ impl WgpuRenderer {
     }
 
     // ========================================================================
-    // RFC-R-020 Stage 14: Rounded Clip Ring Buffer Preparation
+    // SPEC-R-020 Stage 14: Rounded Clip Ring Buffer Preparation
     // ========================================================================
 
     /// Prepare rounded clips for a frame: collect unique clips, upload to ring buffer.
@@ -4136,10 +4136,10 @@ impl WgpuRenderer {
     }
 
     // ========================================================================
-    // RFC-R-004: Path Pipeline Uniform Uploads
+    // SPEC-R-004: Path Pipeline Uniform Uploads
     // ========================================================================
 
-    /// RFC-HAL-085: Upload shared Globals to path globals buffer.
+    /// SPEC-HAL-085: Upload shared Globals to path globals buffer.
     /// Uses same Globals struct as rect pipeline for consistency.
     ///
     /// # Arguments
@@ -4150,7 +4150,7 @@ impl WgpuRenderer {
     /// * `physical_width` - Target physical width
     /// * `physical_height` - Target physical height
     ///
-    /// RFC-HAL-081B: Takes per-target offset and dimensions for multi-surface support.
+    /// SPEC-HAL-081B: Takes per-target offset and dimensions for multi-surface support.
     fn upload_path_globals(
         &self,
         globals_offset: u32,
@@ -4177,7 +4177,7 @@ impl WgpuRenderer {
         );
     }
 
-    /// RFC-HAL-081B: Upload path clip rects for a specific target to GPU slab buffer.
+    /// SPEC-HAL-081B: Upload path clip rects for a specific target to GPU slab buffer.
     ///
     /// - Index 0 is always the fullscreen clip (for paths with clip_id=0, i.e., no clipping).
     /// - Indices 1..N correspond to path_clips[0..N-1].
@@ -4245,7 +4245,7 @@ impl WgpuRenderer {
         );
     }
 
-    /// RFC-R-004 Stage 12: Build path batch from frame's path draws.
+    /// SPEC-R-004 Stage 12: Build path batch from frame's path draws.
     ///
     /// Iterates over all PathDraw entries in the frame and flattens them into
     /// the path renderer's owned batch (vertices, indices, instances).
@@ -4323,10 +4323,10 @@ impl WgpuRenderer {
     }
 
     // ========================================================================
-    // RFC-HAL-081B: Multi-Surface Rendering APIs
+    // SPEC-HAL-081B: Multi-Surface Rendering APIs
     // ========================================================================
 
-    /// RFC-HAL-081B: Create a wgpu::Surface for an OS window.
+    /// SPEC-HAL-081B: Create a wgpu::Surface for an OS window.
     ///
     /// This is transport infrastructure for multi-window rendering. The returned
     /// surface can be passed to `register_render_target()` to enable rendering
@@ -4349,10 +4349,10 @@ impl WgpuRenderer {
     ) -> wgpu::Surface<'static> {
         self.instance
             .create_surface(window)
-            .expect("RFC-HAL-081B: Failed to create surface for window")
+            .expect("SPEC-HAL-081B: Failed to create surface for window")
     }
 
-    /// RFC-HAL-081B: Register a render target for rendering.
+    /// SPEC-HAL-081B: Register a render target for rendering.
     ///
     /// # Arguments
     ///
@@ -4393,7 +4393,7 @@ impl WgpuRenderer {
             .register(surface_id, bundle, physical_size, scale_factor)
     }
 
-    /// RFC-HAL-081B: Unregister a render target.
+    /// SPEC-HAL-081B: Unregister a render target.
     ///
     /// # Returns
     ///
@@ -4407,7 +4407,7 @@ impl WgpuRenderer {
         self.multi_targets.unregister(surface_id).map(|_| ())
     }
 
-    /// RFC-HAL-081B: Resize a registered render target.
+    /// SPEC-HAL-081B: Resize a registered render target.
     ///
     /// Renderer builds the full configuration and passes it to the registry.
     /// The registry applies it verbatim.
@@ -4485,7 +4485,7 @@ impl WgpuRenderer {
         Ok(())
     }
 
-    /// RFC-HAL-081B: Get the number of registered render targets (debug-only).
+    /// SPEC-HAL-081B: Get the number of registered render targets (debug-only).
     ///
     /// This is a diagnostic helper for debug assertions only.
     /// Production code should not reason about registry cardinality.
@@ -4494,7 +4494,7 @@ impl WgpuRenderer {
         self.multi_targets.len()
     }
 
-    /// RFC-HAL-081B: Check if a render target is registered (debug-only).
+    /// SPEC-HAL-081B: Check if a render target is registered (debug-only).
     ///
     /// This is a diagnostic helper for debug assertions only.
     /// Production code should not query registration state.
@@ -4503,7 +4503,7 @@ impl WgpuRenderer {
         self.multi_targets.contains(surface_id)
     }
 
-    /// RFC-HAL-081B: Compile draw plan for rendering.
+    /// SPEC-HAL-081B: Compile draw plan for rendering.
     ///
     /// Acquires textures from all registered render targets that appear in the
     /// compositor snapshot. One window is simply N=1 targets.
@@ -4522,7 +4522,7 @@ impl WgpuRenderer {
     ///
     /// * In debug builds, panics if a SurfaceId from the snapshot has no registered render target
     ///
-    /// # RFC-HAL-163: Surface-Scoped Scene Partitioning
+    /// # SPEC-HAL-163: Surface-Scoped Scene Partitioning
     ///
     /// Each surface's scene is compiled independently (INV-SCENE-004: Renderer never sees a mixed scene).
     /// Per-surface data is stored in `MultiTargetDrawPlan.surface_data`.
@@ -4536,24 +4536,24 @@ impl WgpuRenderer {
         use crate::renderer::render_target::TargetDescriptor;
         use std::collections::HashMap;
 
-        // RFC-HAL-082A: Focus gating removed from renderer (sovereignty fix).
+        // SPEC-HAL-082A: Focus gating removed from renderer (sovereignty fix).
         // The renderer is execution-only; "should we render" decisions belong
         // in the App layer where InteractionDomains / focus events live.
 
-        // RFC-HAL-081B: Ensure globals slab can hold all targets from snapshot.
+        // SPEC-HAL-081B: Ensure globals slab can hold all targets from snapshot.
         // No fixed upper bound - grows dynamically to any size until alloc fails.
         let required_slots = draw_plan.surface_stack.len();
         self.ensure_globals_slab_capacity(required_slots);
         self.ensure_path_clips_slab_capacity(required_slots);
 
-        // RFC-HAL-084: Track compile_multi() invocation for phase ordering enforcement
+        // SPEC-HAL-084: Track compile_multi() invocation for phase ordering enforcement
         #[cfg(debug_assertions)]
         {
             self.last_compile_epoch.set(Some(self.frame_epoch.value()));
             self.compile_consumed.set(false);
         }
 
-        // RFC-HAL-163: Build per-surface compiled data
+        // SPEC-HAL-163: Build per-surface compiled data
         let mut surface_data: HashMap<SurfaceId, SurfaceCompiledData> = HashMap::new();
 
         // Build target descriptors for each base surface in the snapshot.
@@ -4571,24 +4571,24 @@ impl WgpuRenderer {
         // and NOT derived from bounds × scale_factor (which causes float drift).
         let mut target_descriptors = Vec::new();
 
-        // RFC-HAL-163: Track vertex/index offsets for shared buffer accumulation
+        // SPEC-HAL-163: Track vertex/index offsets for shared buffer accumulation
         let mut global_vertex_offset: u32 = 0;
         let mut global_index_offset: u32 = 0;
-        // RFC-HAL-263: Per-pipeline offset tracking for image buffer
+        // SPEC-HAL-263: Per-pipeline offset tracking for image buffer
         let mut global_image_vertex_offset: u32 = 0;
         let mut global_image_index_offset: u32 = 0;
         let mut all_vertices: Vec<RectVertex> = Vec::new();
         let mut all_indices: Vec<u16> = Vec::new();
-        // RFC-HAL-263: Separate image vertex/index accumulation
+        // SPEC-HAL-263: Separate image vertex/index accumulation
         let mut all_image_vertices: Vec<ImageVertex> = Vec::new();
         let mut all_image_indices: Vec<u16> = Vec::new();
-        // RFC-R-013-v2: Separate shadow vertex/index accumulation
+        // SPEC-R-013-v2: Separate shadow vertex/index accumulation
         let mut all_shadow_vertices: Vec<ShadowVertex> = Vec::new();
         let mut all_shadow_indices: Vec<u16> = Vec::new();
-        // RFC-R-012-v2: Separate gradient vertex/index accumulation
+        // SPEC-R-012-v2: Separate gradient vertex/index accumulation
         let mut all_gradient_vertices: Vec<GradientVertex> = Vec::new();
         let mut all_gradient_indices: Vec<u16> = Vec::new();
-        // RFC-R-022: Separate SDF rect vertex/index accumulation
+        // SPEC-R-022: Separate SDF rect vertex/index accumulation
         let mut all_sdf_rect_vertices: Vec<SdfRectVertex> = Vec::new();
         let mut all_sdf_rect_indices: Vec<u16> = Vec::new();
 
@@ -4602,7 +4602,7 @@ impl WgpuRenderer {
             {
                 if !self.multi_targets.contains(surface_id) {
                     panic!(
-                        "RFC-HAL-081B: No render target registered for SurfaceId {:?}. \
+                        "SPEC-HAL-081B: No render target registered for SurfaceId {:?}. \
                          All surfaces in compositor snapshot must have registered targets.",
                         surface_id
                     );
@@ -4692,7 +4692,7 @@ impl WgpuRenderer {
             // INV-SCALE-001: Use per-target scale factor from registry
             let scale_factor = self.multi_targets.scale_factor(surface_id).unwrap_or(1.0);
 
-            // RFC-HAL-081B: Compute offset for this target's globals in the slab buffer
+            // SPEC-HAL-081B: Compute offset for this target's globals in the slab buffer
             // Capacity was ensured above via ensure_globals_slab_capacity()
             let target_index = target_descriptors.len();
             let globals_offset = (target_index as u64 * GLOBALS_UNIFORM_ALIGNMENT) as u32;
@@ -4718,7 +4718,7 @@ impl WgpuRenderer {
                 );
             }
 
-            // RFC-HAL-081B: Upload this target's globals to its distinct offset
+            // SPEC-HAL-081B: Upload this target's globals to its distinct offset
             // This must happen during compile, not render, because all command buffers
             // will be submitted together and must reference different buffer regions.
             let proj_logical_w = physical_size.0 as f32 / scale_factor;
@@ -4740,7 +4740,7 @@ impl WgpuRenderer {
                 &globals_data,
             );
 
-            // RFC-HAL-081B: Upload path globals at same offset (both use Globals struct)
+            // SPEC-HAL-081B: Upload path globals at same offset (both use Globals struct)
             self.upload_path_globals(
                 globals_offset,
                 proj_logical_w,
@@ -4749,10 +4749,10 @@ impl WgpuRenderer {
                 physical_size.1 as f32,
             );
 
-            // RFC-HAL-163: Get this surface's scene data (INV-SCENE-001: surface-scoped)
+            // SPEC-HAL-163: Get this surface's scene data (INV-SCENE-001: surface-scoped)
             let surface_scene = draw_plan.surface_data.get(&surface_id);
 
-            // RFC-HAL-081B: Upload path clips for this target at its slot offset
+            // SPEC-HAL-081B: Upload path clips for this target at its slot offset
             let path_clips_offset = (target_index as u64 * PATH_CLIPS_SLOT_SIZE) as u32;
             if let Some(scene) = surface_scene {
                 self.upload_path_clips_at_offset(
@@ -4773,14 +4773,14 @@ impl WgpuRenderer {
                 path_clips_offset,
             });
 
-            // RFC-HAL-163: Build per-surface vertices/indices and adjust batch ranges
+            // SPEC-HAL-163: Build per-surface vertices/indices and adjust batch ranges
             if let Some(scene) = surface_scene {
                 // Build vertices/indices from this surface's primitives
                 let (surf_vertices, surf_indices) =
                     self.build_buffers_from_surface_primitives(&scene.primitives);
 
                 // Adjust batch ranges for global buffer offset and clone
-                // RFC-HAL-263: Per-pipeline offset adjustment
+                // SPEC-HAL-263: Per-pipeline offset adjustment
                 let mut adjusted_batches = scene.batches.clone();
                 for batch in &mut adjusted_batches {
                     match batch.key.pipeline {
@@ -4794,7 +4794,7 @@ impl WgpuRenderer {
                         crate::renderer::batcher::PipelineId::Gradient => {}
                         crate::renderer::batcher::PipelineId::ColorPickerSv => {}
                         crate::renderer::batcher::PipelineId::RadialGauge => {}
-                        crate::renderer::batcher::PipelineId::SdfRect => {} // RFC-R-022: dedicated SDF rect buffers
+                        crate::renderer::batcher::PipelineId::SdfRect => {} // SPEC-R-022: dedicated SDF rect buffers
                         _ => {
                             batch.vertex_range.start += global_vertex_offset;
                             batch.index_range.start += global_index_offset;
@@ -4866,27 +4866,27 @@ impl WgpuRenderer {
                 all_vertices.extend(surf_vertices);
                 all_indices.extend(surf_indices);
 
-                // RFC-HAL-263: Build and accumulate image vertices for this surface
+                // SPEC-HAL-263: Build and accumulate image vertices for this surface
                 let (surf_image_verts, surf_image_idxs) =
                     Self::build_image_buffers_from_surface_primitives(&scene.primitives);
                 all_image_vertices.extend(surf_image_verts);
                 all_image_indices.extend(surf_image_idxs);
 
-                // RFC-R-013-v2: Build and accumulate shadow vertices for this surface
+                // SPEC-R-013-v2: Build and accumulate shadow vertices for this surface
                 let (surf_shadow_verts, surf_shadow_idxs, surf_shadow_params) =
                     Self::build_shadow_buffers_from_surface_primitives(&scene.primitives);
                 let shadow_params_offsets = self.upload_shadow_params(&surf_shadow_params);
                 all_shadow_vertices.extend(surf_shadow_verts);
                 all_shadow_indices.extend(surf_shadow_idxs);
 
-                // RFC-R-012-v2: Build and accumulate gradient vertices for this surface
+                // SPEC-R-012-v2: Build and accumulate gradient vertices for this surface
                 let (surf_gradient_verts, surf_gradient_idxs, surf_gradient_params) =
                     Self::build_gradient_buffers_from_surface_primitives(&scene.primitives);
                 let gradient_params_offsets = self.upload_gradient_params(&surf_gradient_params);
                 all_gradient_vertices.extend(surf_gradient_verts);
                 all_gradient_indices.extend(surf_gradient_idxs);
 
-                // RFC-HAL-272: Build and accumulate color picker SV vertices for this surface
+                // SPEC-HAL-272: Build and accumulate color picker SV vertices for this surface
                 let (surf_cp_sv_verts, surf_cp_sv_idxs, surf_cp_sv_params) =
                     Self::build_color_picker_sv_buffers_from_surface_primitives(
                         &scene.primitives,
@@ -4898,7 +4898,7 @@ impl WgpuRenderer {
                     self.update_color_picker_sv_gpu_buffers(&surf_cp_sv_verts, &surf_cp_sv_idxs);
                 }
 
-                // RFC-HAL-278: Build and accumulate radial gauge vertices for this surface
+                // SPEC-HAL-278: Build and accumulate radial gauge vertices for this surface
                 let (surf_rg_verts, surf_rg_idxs, surf_rg_params) =
                     Self::build_radial_gauge_buffers_from_surface_primitives(
                         &scene.primitives,
@@ -4909,7 +4909,7 @@ impl WgpuRenderer {
                     self.update_radial_gauge_gpu_buffers(&surf_rg_verts, &surf_rg_idxs);
                 }
 
-                // RFC-R-022: Build and accumulate SDF rect vertices for this surface
+                // SPEC-R-022: Build and accumulate SDF rect vertices for this surface
                 let (surf_sdf_verts, surf_sdf_idxs) =
                     Self::build_sdf_rect_buffers_from_surface_primitives(&scene.primitives);
                 all_sdf_rect_vertices.extend(surf_sdf_verts);
@@ -4967,11 +4967,11 @@ impl WgpuRenderer {
             return Ok(None);
         }
 
-        // RFC-HAL-040 Stage 7: Validate pipelines before buffer operations
+        // SPEC-HAL-040 Stage 7: Validate pipelines before buffer operations
         self.validate_pipelines();
 
         // ========================================================================
-        // RFC-HAL-163: TRANSITIONAL COMPATIBILITY LAYER
+        // SPEC-HAL-163: TRANSITIONAL COMPATIBILITY LAYER
         // ========================================================================
         //
         // This combined FrameBatches exists ONLY to feed the legacy GPU buffer
@@ -4995,7 +4995,7 @@ impl WgpuRenderer {
         let mut combined_paths = Vec::new();
         let mut combined_path_clips = Vec::new();
         // ====================================================================
-        // RFC-HAL-163 (INV-SCENE-004): DETERMINISTIC ITERATION REQUIRED
+        // SPEC-HAL-163 (INV-SCENE-004): DETERMINISTIC ITERATION REQUIRED
         // ====================================================================
         // MUST iterate in surface_stack order, NOT HashMap::values().
         // HashMap iteration is nondeterministic and violates INV-SCENE-004.
@@ -5021,7 +5021,7 @@ impl WgpuRenderer {
             overlay_start_batch_idx: 0,
         };
 
-        // RFC-HAL-039: Update GPU buffers with combined data
+        // SPEC-HAL-039: Update GPU buffers with combined data
         let update = self.build_gpu_update(
             self.last_batches.as_ref(),
             &combined_frame_batches,
@@ -5030,16 +5030,16 @@ impl WgpuRenderer {
         );
         self.apply_gpu_update(update);
 
-        // RFC-HAL-263: Upload image geometry to dedicated GPU buffers
+        // SPEC-HAL-263: Upload image geometry to dedicated GPU buffers
         self.update_image_gpu_buffers(&all_image_vertices, &all_image_indices);
 
-        // RFC-R-013-v2: Upload shadow geometry to dedicated GPU buffers
+        // SPEC-R-013-v2: Upload shadow geometry to dedicated GPU buffers
         self.update_shadow_gpu_buffers(&all_shadow_vertices, &all_shadow_indices);
 
-        // RFC-R-012-v2: Upload gradient geometry to dedicated GPU buffers
+        // SPEC-R-012-v2: Upload gradient geometry to dedicated GPU buffers
         self.update_gradient_gpu_buffers(&all_gradient_vertices, &all_gradient_indices);
 
-        // RFC-R-022: Upload SDF rect geometry to dedicated GPU buffers
+        // SPEC-R-022: Upload SDF rect geometry to dedicated GPU buffers
         self.update_sdf_rect_gpu_buffers(&all_sdf_rect_vertices, &all_sdf_rect_indices);
 
         // INV-SIZE-001: Use first target's dimensions for text rendering
@@ -5055,7 +5055,7 @@ impl WgpuRenderer {
                 (1.0, 1, 1)
             };
 
-        // RFC-HAL-163: TRANSITIONAL - Build combined text quads for GPU buffer upload
+        // SPEC-HAL-163: TRANSITIONAL - Build combined text quads for GPU buffer upload
         // Same rationale as combined FrameBatches above - legacy text buffer path
         // expects a single Vec<TextQuad> for the entire frame.
         // MUST iterate in surface_stack order (deterministic), NOT HashMap::values().
@@ -5075,7 +5075,7 @@ impl WgpuRenderer {
         );
         self.update_text_gpu_buffers(&text_vertices, &text_indices);
 
-        // RFC-R-004: Prepare path batch (clips already uploaded per-target above)
+        // SPEC-R-004: Prepare path batch (clips already uploaded per-target above)
         self.build_path_batch_from_frame(&combined_frame_batches);
         self.path_renderer.prepare_frame(&self.device, &self.queue);
 
@@ -5090,7 +5090,7 @@ impl WgpuRenderer {
         }))
     }
 
-    /// RFC-HAL-163: Build vertex/index buffers from a surface's primitives.
+    /// SPEC-HAL-163: Build vertex/index buffers from a surface's primitives.
     ///
     /// INV-SCENE-001: Each surface's primitives are processed independently.
     fn build_buffers_from_surface_primitives(
@@ -5134,23 +5134,23 @@ impl WgpuRenderer {
                     self.add_rect(rect, color, &mut vertices, &mut indices);
                 }
                 PrimitiveData::Text { .. } => {}
-                PrimitiveData::Image { .. } => {} // RFC-HAL-263: emitted via build_image_buffers
+                PrimitiveData::Image { .. } => {} // SPEC-HAL-263: emitted via build_image_buffers
                 PrimitiveData::Circle { .. } => {}
                 PrimitiveData::Ellipse { .. } => {}
                 PrimitiveData::Line { .. } => {}
                 PrimitiveData::Polyline { .. } => {}
-                PrimitiveData::Shadow { .. } => {} // RFC-R-013-v2: separate shadow buffers
-                PrimitiveData::GradientRect { .. } => {} // RFC-R-012-v2: separate gradient buffers
-                PrimitiveData::ColorPickerSv { .. } => {} // RFC-HAL-272: separate SV buffers
-                PrimitiveData::RadialGauge { .. } => {} // RFC-HAL-278: separate radial gauge buffers
-                PrimitiveData::SdfRect { .. } => {}     // RFC-R-022: separate SDF rect buffers
+                PrimitiveData::Shadow { .. } => {} // SPEC-R-013-v2: separate shadow buffers
+                PrimitiveData::GradientRect { .. } => {} // SPEC-R-012-v2: separate gradient buffers
+                PrimitiveData::ColorPickerSv { .. } => {} // SPEC-HAL-272: separate SV buffers
+                PrimitiveData::RadialGauge { .. } => {} // SPEC-HAL-278: separate radial gauge buffers
+                PrimitiveData::SdfRect { .. } => {}     // SPEC-R-022: separate SDF rect buffers
             }
         }
 
         (vertices, indices)
     }
 
-    /// RFC-HAL-163: Build text quads from a surface's primitives.
+    /// SPEC-HAL-163: Build text quads from a surface's primitives.
     ///
     /// INV-SCENE-001: Each surface's primitives are processed independently.
     /// INV-SIZE-001: Takes scale_factor parameter for per-target rendering.
@@ -5177,7 +5177,7 @@ impl WgpuRenderer {
                     Some(prim.clip_state.rect)
                 };
 
-                // RFC-EXIT-A1: Emit background quads FIRST (selection/caret)
+                // SPEC-EXIT-A1: Emit background quads FIRST (selection/caret)
                 // Background quads use downsample_u = -1.0 to signal solid color mode
                 for bg in backgrounds {
                     let bg_rect = RectF::new(
@@ -5204,11 +5204,11 @@ impl WgpuRenderer {
                     .backend_mut()
                     .font_metrics(*font_size, scale_factor);
 
-                // RFC-066 Fix: single-snap model - snap origin ONCE here
+                // SPEC-066 Fix: single-snap model - snap origin ONCE here
                 let origin_phys_x = (position.x * scale_factor).floor();
                 let origin_phys_y = (position.y * scale_factor).floor();
 
-                // RFC-HAL-066: Build quad params once per text primitive
+                // SPEC-HAL-066: Build quad params once per text primitive
                 let quad_params = GlyphToQuadParams {
                     origin_phys_x,
                     origin_phys_y,
@@ -5286,7 +5286,7 @@ impl WgpuRenderer {
         text_quads
     }
 
-    /// RFC-HAL-081B: Render multi-target draw plan.
+    /// SPEC-HAL-081B: Render multi-target draw plan.
     ///
     /// Produces one command buffer per render target. The caller must submit
     /// each command buffer and present each surface.
@@ -5304,22 +5304,22 @@ impl WgpuRenderer {
     ) -> Vec<crate::renderer::compiled_draw_plan::MultiTargetRenderOutput> {
         use crate::renderer::compiled_draw_plan::MultiTargetRenderOutput;
 
-        // RFC-HAL-264: Advance frame counter and evict stale mesh cache entries
+        // SPEC-HAL-264: Advance frame counter and evict stale mesh cache entries
         self.frame_counter += 1;
         self.mesh_cache.evict_stale(self.frame_counter, 120, 16);
 
-        // RFC-HAL-084: Phase ordering enforcement (debug only)
+        // SPEC-HAL-084: Phase ordering enforcement (debug only)
         #[cfg(debug_assertions)]
         {
             let current_epoch = self.frame_epoch.value();
             debug_assert!(
                 self.last_compile_epoch.get() == Some(current_epoch),
-                "RFC-HAL-084 VIOLATION: render_multi() called without compile_multi() for epoch {}",
+                "SPEC-HAL-084 VIOLATION: render_multi() called without compile_multi() for epoch {}",
                 current_epoch
             );
             debug_assert!(
                 !self.compile_consumed.get(),
-                "RFC-HAL-084 VIOLATION: render_multi() called twice for epoch {}",
+                "SPEC-HAL-084 VIOLATION: render_multi() called twice for epoch {}",
                 current_epoch
             );
             self.compile_consumed.set(true);
@@ -5354,7 +5354,7 @@ impl WgpuRenderer {
                 Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
                     // Surface needs reconfiguration - skip this target
                     tracing::warn!(
-                        "RFC-HAL-081B: Surface {:?} lost/outdated, skipping",
+                        "SPEC-HAL-081B: Surface {:?} lost/outdated, skipping",
                         surface_id
                     );
                     continue;
@@ -5380,7 +5380,7 @@ impl WgpuRenderer {
                 .texture
                 .create_view(&wgpu::TextureViewDescriptor::default());
 
-            // RFC-HAL-081B: Globals were uploaded to distinct offsets during compile_multi().
+            // SPEC-HAL-081B: Globals were uploaded to distinct offsets during compile_multi().
             // We just use the pre-computed offset for dynamic uniform binding.
 
             let mut encoder = self
@@ -5397,7 +5397,7 @@ impl WgpuRenderer {
                 .map(|s| s.scene_key)
                 .unwrap_or(0);
 
-            // RFC-HAL-163: Get per-surface compiled data (INV-SCENE-004)
+            // SPEC-HAL-163: Get per-surface compiled data (INV-SCENE-004)
             let surface_compiled = match compiled.surface_data.get(&surface_id) {
                 Some(data) => data,
                 None => {
@@ -5449,7 +5449,7 @@ impl WgpuRenderer {
         outputs
     }
 
-    /// RFC-HAL-081B: Encode render passes for a single target.
+    /// SPEC-HAL-081B: Encode render passes for a single target.
     ///
     /// This is the core rendering logic, used by `render_multi()` for each target
     /// in the render target set (N ≥ 1).
@@ -5533,7 +5533,7 @@ impl WgpuRenderer {
         // ====================================================================
         // Background Prepass (non-text batches for LCD-AA)
         // ====================================================================
-        // RFC-HAL-081B: Get per-surface BG attachment
+        // SPEC-HAL-081B: Get per-surface BG attachment
         let bg_view = self
             .multi_targets
             .get_bg_view(surface_id)
@@ -5951,7 +5951,7 @@ impl WgpuRenderer {
                         self.path_renderer.pipeline().instance_buffer(),
                     ) {
                         bg_pass.set_pipeline(self.path_renderer.pipeline().render_pipeline());
-                        // RFC-HAL-081B: Use per-target offset for path globals and clips
+                        // SPEC-HAL-081B: Use per-target offset for path globals and clips
                         bg_pass.set_bind_group(0, &self.path_globals_bind_group, &[globals_offset]);
                         bg_pass.set_bind_group(
                             1,
@@ -6408,7 +6408,7 @@ impl WgpuRenderer {
                         self.path_renderer.pipeline().instance_buffer(),
                     ) {
                         main_pass.set_pipeline(self.path_renderer.pipeline().render_pipeline());
-                        // RFC-HAL-081B: Use per-target offset for path globals and clips
+                        // SPEC-HAL-081B: Use per-target offset for path globals and clips
                         main_pass.set_bind_group(
                             0,
                             &self.path_globals_bind_group,
@@ -6490,7 +6490,7 @@ impl WgpuRenderer {
             main_pass.set_scissor_rect(0, 0, physical_size.0, physical_size.1);
 
             if !text_quads.is_empty() {
-                // RFC-HAL-081B: Get per-surface text bind group (includes per-surface bg_view)
+                // SPEC-HAL-081B: Get per-surface text bind group (includes per-surface bg_view)
                 let text_bind_group = self
                     .multi_targets
                     .get_text_bind_group(surface_id)
@@ -6918,7 +6918,7 @@ mod tests {
 
     #[test]
     fn test_globals_uniform_layout() {
-        // RFC-HAL-085: Globals struct is shared across all pipelines
+        // SPEC-HAL-085: Globals struct is shared across all pipelines
         let globals = Globals::new(960.0, 540.0, 1920.0, 1080.0, true);
         assert_eq!(globals.surface_size, [1920.0, 1080.0]);
         assert_eq!(globals.flags, 1);
@@ -6938,10 +6938,10 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-024 Stage 7: Logical→Physical Conversion Contract Tests
+    // SPEC-HAL-024 Stage 7: Logical→Physical Conversion Contract Tests
     // ========================================================================
 
-    /// RFC-HAL-024 Stage 7: Test helper to verify logical→physical conversion
+    /// SPEC-HAL-024 Stage 7: Test helper to verify logical→physical conversion
     /// without requiring GPU initialization.
     ///
     /// This mirrors the logic in `clip_rect_to_scissor` for testing purposes.
@@ -6968,7 +6968,7 @@ mod tests {
         (sx, sy, sw, sh)
     }
 
-    /// RFC-HAL-024 Stage 7: Given an absolute_paint_rect in logical coords,
+    /// SPEC-HAL-024 Stage 7: Given an absolute_paint_rect in logical coords,
     /// verify the physical conversion is exactly (logical * scale_factor).
     #[test]
     fn test_stage7_logical_to_physical_conversion() {
@@ -6996,7 +6996,7 @@ mod tests {
         );
     }
 
-    /// RFC-HAL-024 Stage 7: Verify clamping behavior at viewport boundaries.
+    /// SPEC-HAL-024 Stage 7: Verify clamping behavior at viewport boundaries.
     #[test]
     fn test_stage7_clamp_to_viewport() {
         // Rect extends beyond viewport (logical viewport is 100x100)
@@ -7016,7 +7016,7 @@ mod tests {
         assert_eq!(phys_h, 15);
     }
 
-    /// RFC-HAL-024 Stage 7: Negative coords get clamped to 0.
+    /// SPEC-HAL-024 Stage 7: Negative coords get clamped to 0.
     #[test]
     fn test_stage7_clamp_negative_coords() {
         let abs_rect = RectF::new(-10.0, -5.0, 50.0, 30.0);
@@ -7036,10 +7036,10 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-081B: Globals Slab Capacity Growth Tests
+    // SPEC-HAL-081B: Globals Slab Capacity Growth Tests
     // ========================================================================
 
-    /// RFC-HAL-081B: Verify globals slab capacity growth formula has no arbitrary cap.
+    /// SPEC-HAL-081B: Verify globals slab capacity growth formula has no arbitrary cap.
     ///
     /// This tests the power-of-two growth logic used by `ensure_globals_slab_capacity()`
     /// without requiring GPU initialization. Ensures >8 targets work without panic.
@@ -7075,7 +7075,7 @@ mod tests {
         assert_eq!(buffer_size, 256 * 256); // 256 slots * 256 bytes/slot = 64KB
     }
 
-    /// RFC-HAL-081B: Verify GLOBALS_UNIFORM_ALIGNMENT is appropriate for dynamic offsets.
+    /// SPEC-HAL-081B: Verify GLOBALS_UNIFORM_ALIGNMENT is appropriate for dynamic offsets.
     #[test]
     fn test_globals_uniform_alignment() {
         // WGPU requires min_uniform_buffer_offset_alignment of 256 bytes

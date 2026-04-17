@@ -1,7 +1,7 @@
-# RFC-PM-001: Virtualization, Identity, and the “Invisible Selection” Failure
+# SPEC-PM-001: Virtualization, Identity, and the “Invisible Selection” Failure
 
 **Status:** Active  
-**Series:** RFC-PM (Pathology & Mistake Prevention)  
+**Series:** SPEC-PM (Pathology & Mistake Prevention)  
 **Layer:** Meta-Architecture / Failure Law  
 **Owner:** Core Architecture  
 **Audience:** Engine, Widget, Interaction  
@@ -182,7 +182,7 @@ This pathology applies to:
 - PropertyEditor
 - Any virtualized or hierarchical collection
 
-If a system can hide items without deleting them, **this RFC applies**.
+If a system can hide items without deleting them, **this SPEC applies**.
 
 ---
 
@@ -197,19 +197,19 @@ The following patterns are forbidden:
 - “Selection index == render index”
 - “Selection lives in row widget”
 
-Any appearance of these patterns is an RFC-PM-001 violation.
+Any appearance of these patterns is an SPEC-PM-001 violation.
 
 ---
 
-## 9. Relationship to Existing RFCs
+## 9. Relationship to Existing SPECs
 
-This RFC constrains and overrides assumptions in:
+This SPEC constrains and overrides assumptions in:
 
-- RFC-HAL-167 (Body and Row Projection)
-- RFC-HAL-172 (Tree Projection)
-- RFC-HAL-178 (Selection Semantics)
+- SPEC-HAL-167 (Body and Row Projection)
+- SPEC-HAL-172 (Tree Projection)
+- SPEC-HAL-178 (Selection Semantics)
 
-If any interpretation of those RFCs allows visibility-driven selection logic, **that interpretation is invalid**.
+If any interpretation of those SPECs allows visibility-driven selection logic, **that interpretation is invalid**.
 
 ---
 
@@ -225,7 +225,7 @@ The response is **not debugging**.
 
 The response is:
 
-> “We violated RFC-PM-001.”
+> “We violated SPEC-PM-001.”
 
 Fix the architecture. Do not patch symptoms.
 

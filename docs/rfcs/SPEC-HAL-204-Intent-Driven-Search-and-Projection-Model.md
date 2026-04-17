@@ -1,4 +1,4 @@
-# RFC-HAL-204: Search Intent & Projection Derivation Contract
+# SPEC-HAL-204: Search Intent & Projection Derivation Contract
 
 **Status:** Draft (Foundational)
 **Layer:** Data Semantics / Projection / Widget-Data Boundary
@@ -9,7 +9,7 @@
 
 ## 0. Purpose
 
-This RFC formalizes search as a projection derivation problem, not a widget feature.
+This SPEC formalizes search as a projection derivation problem, not a widget feature.
 
 It defines a strict contract between:
 
@@ -185,11 +185,11 @@ Violations of these rules reintroduce hidden scale coupling.
 
 ---
 
-## 10. Relationship to Other RFCs
+## 10. Relationship to Other SPECs
 
-- RFC-HAL-203: Defines Selector / ComboBox behavior as a concrete application
-- RFC-PM series: Will record historical failures prevented by this contract
-- TabularSubstrate RFCs: Projection rendering substrate, not derivation
+- SPEC-HAL-203: Defines Selector / ComboBox behavior as a concrete application
+- SPEC-PM series: Will record historical failures prevented by this contract
+- TabularSubstrate SPECs: Projection rendering substrate, not derivation
 
 ---
 
@@ -200,4 +200,4 @@ Violations of these rules reintroduce hidden scale coupling.
 - Widgets render, never decide
 - Scale is externalized permanently
 
-This RFC establishes a single mental model for all future search-driven UI in Halcyon.
+This SPEC establishes a single mental model for all future search-driven UI in Halcyon.

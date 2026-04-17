@@ -1,4 +1,4 @@
-# RFC-HAL-301: **Heatmap Series**
+# SPEC-HAL-301: **Heatmap Series**
 
 ### *Grid-Based Color-Mapped Data Visualization for Plot*
 
@@ -6,13 +6,13 @@
 **Status:** Draft
 **Depends on:**
 
-* RFC-HAL-296 (Plot — Coordinate-Authority Rendering System)
+* SPEC-HAL-296 (Plot — Coordinate-Authority Rendering System)
 
 ---
 
 # 1. Purpose
 
-This RFC defines HeatmapSeries — a Series type that renders a 2D
+This SPEC defines HeatmapSeries — a Series type that renders a 2D
 grid of colored cells where X and Y are spatial coordinates and
 color encodes a third dimension (Z value). Used for liquidity
 heatmaps, order flow footprint charts, volume profiles over time,

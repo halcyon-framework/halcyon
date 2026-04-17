@@ -1,20 +1,20 @@
-# RFC-HAL-220: Breadcrumbs Navigation Control Invariants
+# SPEC-HAL-220: Breadcrumbs Navigation Control Invariants
 
 **Status:** Binding
 **Layer:** Navigation Control
 **Scope:** Breadcrumbs control only
-**Ground Truth:** RFC-HAL-201, RFC-HAL-206, RFC-HAL-207, RFC-HAL-208, RFC-HAL-216, RFC-HAL-218, RFC-HAL-228
+**Ground Truth:** SPEC-HAL-201, SPEC-HAL-206, SPEC-HAL-207, SPEC-HAL-208, SPEC-HAL-216, SPEC-HAL-218, SPEC-HAL-228
 
 ---
 
 ## 0. Purpose
 
-This RFC defines **engine-grade invariants** for the Breadcrumbs navigation control.
+This SPEC defines **engine-grade invariants** for the Breadcrumbs navigation control.
 
 Breadcrumbs provide **contextual navigation visibility** and **explicit jump-back affordances**
 within a resolved navigation path.
 
-This RFC exists to prevent Breadcrumbs from turning into:
+This SPEC exists to prevent Breadcrumbs from turning into:
 - hidden routers
 - stateful navigation controllers
 - implicit history managers
@@ -26,7 +26,7 @@ Breadcrumbs **expose a resolved path**, they do not **own navigation** or **repr
 
 ## 1. Conceptual Definition (Binding)
 
-Breadcrumbs represent the **resolved navigation path** as produced by NavigationHost (RFC-HAL-228).
+Breadcrumbs represent the **resolved navigation path** as produced by NavigationHost (SPEC-HAL-228).
 
 The path is ordered by **navigation resolution**, not by taxonomy, hierarchy, or category structure.
 
@@ -166,8 +166,8 @@ This behavior is **opt-in** and **never implicit**.
 ### INV-D1: Dropdown Is a Separate Control
 
 The dropdown attached to a crumb:
-- follows RFC-HAL-218 (DropdownMenu)
-- follows RFC-HAL-216 (PopupMenu semantics)
+- follows SPEC-HAL-218 (DropdownMenu)
+- follows SPEC-HAL-216 (PopupMenu semantics)
 
 Breadcrumbs do not reimplement menu behavior.
 
@@ -285,7 +285,7 @@ No invariant may be violated for:
 - platform imitation
 - feature parity
 
-New behavior requires a new RFC.
+New behavior requires a new SPEC.
 
 ---
 
@@ -313,11 +313,11 @@ Breadcrumbs show: `Home / Electronics / Laptops / Library`
 
 This path is **valid**. Library is not a child of Laptops. There is no parent/child relationship implied. The path records navigation resolution order — nothing more.
 
-A hierarchical UI would show Library under a different parent entirely. That is a different concept, a different control, and a different RFC.
+A hierarchical UI would show Library under a different parent entirely. That is a different concept, a different control, and a different SPEC.
 
 ### Terminology Lock-In
 
-Any UI component that represents canonical hierarchy, taxonomy, or category location is **not Breadcrumbs** and requires a separate model and RFC.
+Any UI component that represents canonical hierarchy, taxonomy, or category location is **not Breadcrumbs** and requires a separate model and SPEC.
 
 This boundary is permanent.
 
@@ -325,14 +325,14 @@ This boundary is permanent.
 
 ## 4. Non-Goals (Explicit)
 
-This RFC does **not** define:
+This SPEC does **not** define:
 - routing implementation
 - history stacks
 - breadcrumb auto-generation
 - deep-linking or URLs
 - hierarchical structure representation
 
-Those belong to higher-level navigation systems or separate RFCs.
+Those belong to higher-level navigation systems or separate SPECs.
 
 ---
 
@@ -345,4 +345,4 @@ Those belong to higher-level navigation systems or separate RFCs.
 - Optional dropdown on the current crumb is allowed — **only if declared**
 - Breadcrumbs are permanently **not hierarchy**
 
-This RFC locks Breadcrumbs as a **transparent navigation surface**, not a controller, and not a structural indicator.
+This SPEC locks Breadcrumbs as a **transparent navigation surface**, not a controller, and not a structural indicator.

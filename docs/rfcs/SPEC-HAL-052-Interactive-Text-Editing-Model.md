@@ -1,4 +1,4 @@
-# RFC-HAL-052: Interactive Text Editing Model
+# SPEC-HAL-052: Interactive Text Editing Model
 
 Cursor, Selection, Graphemes, Clusters, Navigation, Editing Semantics
 
@@ -6,27 +6,27 @@ Status: Implemented
 Author: JC
 Depends on:
 
-* RFC-HAL-007 – State Model
-* RFC-HAL-009 – Event Routing & Hit Testing
-* RFC-HAL-033/036 – Input Fusion & Coalescing
-* RFC-HAL-048 – Paragraph & Text Layout Engine
-* RFC-HAL-049 – Font Collections & Fallback Rules
-* RFC-HAL-050 – Unified Text Shaping Architecture
-* RFC-HAL-065 – Complex Text Shaping (rustybuzz)
-* RFC-HAL-090–099 – Layout Grid, Typography, Pointer, Input Precision
-* RFC-HAL-100 – Widget Interaction State Machine
+* SPEC-HAL-007 – State Model
+* SPEC-HAL-009 – Event Routing & Hit Testing
+* SPEC-HAL-033/036 – Input Fusion & Coalescing
+* SPEC-HAL-048 – Paragraph & Text Layout Engine
+* SPEC-HAL-049 – Font Collections & Fallback Rules
+* SPEC-HAL-050 – Unified Text Shaping Architecture
+* SPEC-HAL-065 – Complex Text Shaping (rustybuzz)
+* SPEC-HAL-090–099 – Layout Grid, Typography, Pointer, Input Precision
+* SPEC-HAL-100 – Widget Interaction State Machine
 
 Planned follow-ups:
 
-* RFC-HAL-053 – IME Composition Model
-* RFC-HAL-054 – TextField Architecture & Editable Paragraph Widget
-* RFC-HAL-055 – Clipboard, Undo/Redo & History Model
+* SPEC-HAL-053 – IME Composition Model
+* SPEC-HAL-054 – TextField Architecture & Editable Paragraph Widget
+* SPEC-HAL-055 – Clipboard, Undo/Redo & History Model
 
 ---
 
 ## 0. Purpose
 
-This RFC defines the **authoritative text editing model** for Halcyon:
+This SPEC defines the **authoritative text editing model** for Halcyon:
 
 * Cursor representation and movement
 * Selection model and semantics
@@ -38,7 +38,7 @@ This RFC defines the **authoritative text editing model** for Halcyon:
 
 This is **foundational**. All future editable widgets (single-line, multi-line, code editor, rich text) must obey this model.
 
-IME, clipboard, undo/redo, and widget-specific visuals are explicitly out of scope here, and covered in their own RFCs.
+IME, clipboard, undo/redo, and widget-specific visuals are explicitly out of scope here, and covered in their own SPECs.
 
 ---
 
@@ -413,7 +413,7 @@ Question of including the newline:
 * Default for Halcyon:
 
     * Selection **does not include** the `\n` by default.
-    * RFC-055 (clipboard/undo) may define “copy line with newline” behavior.
+    * SPEC-055 (clipboard/undo) may define “copy line with newline” behavior.
 
 ### 4.6 Triple-click + drag (line-wise selection)
 
@@ -460,7 +460,7 @@ After move:
 
 ### 5.2 Ctrl/Alt + Left/Right (word-wise movement)
 
-Platform mapping is outside this RFC; semantic is the same.
+Platform mapping is outside this SPEC; semantic is the same.
 
 * Ctrl+Left:
 
@@ -684,9 +684,9 @@ This hit-test **always** returns a valid caret position between 0 and `text.len(
 
 ---
 
-## 10. Integration with RFCs 090–100
+## 10. Integration with SPECs 090–100
 
-This RFC defines semantics; 090–100 define constraints it must obey.
+This SPEC defines semantics; 090–100 define constraints it must obey.
 
 * 090 – Logical Grid System
 
@@ -707,12 +707,12 @@ This RFC defines semantics; 090–100 define constraints it must obey.
 * 093 – Visual Appearance & Radii
 
     * Selection highlight, caret thickness, rounding of selection corners.
-    * Visual only; selection ranges controlled by this RFC.
+    * Visual only; selection ranges controlled by this SPEC.
 
 * 094 – Component Geometry & Layout
 
     * TextField internal padding, margins, scrollable content area.
-    * Hit-test map `(pointer_x, pointer_y)` into paragraph-local `(x,y)` before applying this RFC.
+    * Hit-test map `(pointer_x, pointer_y)` into paragraph-local `(x,y)` before applying this SPEC.
 
 * 095 – Iconography & Pixel Grid
 
@@ -720,7 +720,7 @@ This RFC defines semantics; 090–100 define constraints it must obey.
 
 * 096 – Color System & Semantic Palette
 
-    * Caret color, selection colors come from semantic palette; this RFC only requires:
+    * Caret color, selection colors come from semantic palette; this SPEC only requires:
 
         * caret must be visibly distinct from selection
         * selection must honor contrast requirements.
@@ -735,12 +735,12 @@ This RFC defines semantics; 090–100 define constraints it must obey.
 
         * text I-beam over editable areas
         * default arrow outside
-    * This RFC defines where the text area is editable; 098 defines cursor shapes.
+    * This SPEC defines where the text area is editable; 098 defines cursor shapes.
 
 * 099 – Input Precision & Interaction Model
 
     * Interaction thresholds (minimum drag distance, multi-click timing).
-    * This RFC assumes the higher layer already resolves:
+    * This SPEC assumes the higher layer already resolves:
 
         * single vs double vs triple click
         * drag start vs click
@@ -836,9 +836,9 @@ This is the concrete sequence you give Claude. Each stage must compile and keep 
 
 * These functions accept pre-computed hit-test info (cluster/line indices); they don’t know about pixels directly.
 
-### Stage 6 – Integration (RFC-054)
+### Stage 6 – Integration (SPEC-054)
 
-* RFC-054 will wire this into a TextField widget using:
+* SPEC-054 will wire this into a TextField widget using:
 
     * Fused key events → editing ops
     * Fused text input events → `insert_text`

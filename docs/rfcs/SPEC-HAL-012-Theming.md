@@ -1,4 +1,4 @@
-**RFC-HAL-012: Halcyon — Theming 2.0 (Real Skinning, Component Styles, Animations, Runtime Switching)**
+**SPEC-HAL-012: Halcyon — Theming 2.0 (Real Skinning, Component Styles, Animations, Runtime Switching)**
 **Author:** Daedalus
 **Date:** 2025-11-17
 **Status:** Draft
@@ -6,7 +6,7 @@
 **Purpose:** Give Halcyon a *real* aesthetic layer—clean, modern, deeply customizable, and trading-grade.
 **Dependency Chain:** Builds on Scene Graph 2.0 (HAL-005), State Model (HAL-007), Text/Fonts (HAL-006), Widgets Tier 1 (HAL-011).
 
-This RFC defines the entire skinning model that every widget uses.
+This SPEC defines the entire skinning model that every widget uses.
 
 ---
 
@@ -510,7 +510,7 @@ Store time in SceneGraph nodes.
 
 # 15. End Result
 
-With RFC-HAL-012 implemented:
+With SPEC-HAL-012 implemented:
 
 * Halcyon will have **real** skinning
 * Widgets will look modern and professional

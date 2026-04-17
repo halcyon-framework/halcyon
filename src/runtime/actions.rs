@@ -1,5 +1,5 @@
 // ============================================================================
-// RFC-HAL-020: Action System - Stage 1 (Core Types & Registry)
+// SPEC-HAL-020: Action System - Stage 1 (Core Types & Registry)
 // Stage 2: Action Handlers & Execution
 // ============================================================================
 
@@ -20,7 +20,7 @@ use std::collections::HashMap;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ActionId(pub u64);
 
-/// RFC-HAL-176: Well-known engine action IDs.
+/// SPEC-HAL-176: Well-known engine action IDs.
 ///
 /// These IDs are reserved for engine-level actions that are executed
 /// directly by the event router (which has full context: tree, domain_state,
@@ -29,25 +29,25 @@ pub struct ActionId(pub u64);
 ///
 /// App-level actions (theme toggle, command palette) use IDs starting at 1000+.
 impl ActionId {
-    // -- Spatial navigation (RFC-HAL-176 §6) --
+    // -- Spatial navigation (SPEC-HAL-176 §6) --
     pub const FOCUS_LEFT: Self = Self(100);
     pub const FOCUS_RIGHT: Self = Self(101);
     pub const FOCUS_UP: Self = Self(102);
     pub const FOCUS_DOWN: Self = Self(103);
 
-    // -- Structural navigation (RFC-HAL-126) --
+    // -- Structural navigation (SPEC-HAL-126) --
     pub const FOCUS_NEXT: Self = Self(110);
     pub const FOCUS_PREV: Self = Self(111);
 
-    // -- Mode transitions (RFC-HAL-176 §5) --
+    // -- Mode transitions (SPEC-HAL-176 §5) --
     pub const ENTER_WIDGET: Self = Self(120);
     pub const RELEASE_CAPTURE: Self = Self(121);
     pub const EXIT_SCOPE: Self = Self(122);
 
-    // -- Activation (RFC-HAL-176 §5.4) --
+    // -- Activation (SPEC-HAL-176 §5.4) --
     pub const ACTIVATE: Self = Self(130);
 
-    // -- Plot actions (RFC-HAL-297) --
+    // -- Plot actions (SPEC-HAL-297) --
     // Range 2000-2099 reserved for Plot/Chart tools.
     // 2000-2009: Tool activation
     pub const PLOT_TOOL_POINTER: Self = Self(2000);
@@ -247,7 +247,7 @@ pub struct ActionRegistry {
     pub shortcut_map: HashMap<Shortcut, ActionId>,
     /// Stage 4: Ordered list of action IDs for stable iteration and search.
     pub list: Vec<ActionId>,
-    /// RFC-HAL-020C: Layered binding tables with conflict resolution.
+    /// SPEC-HAL-020C: Layered binding tables with conflict resolution.
     pub binding_registry: BindingRegistry,
 }
 
@@ -273,7 +273,7 @@ impl ActionRegistry {
         if let Some(shortcut) = action.shortcut {
             self.shortcut_map.insert(shortcut, id);
 
-            // RFC-HAL-020C: Also register in binding_registry as System/Normal
+            // SPEC-HAL-020C: Also register in binding_registry as System/Normal
             self.binding_registry.add(Binding {
                 pattern: InputPattern::from(&shortcut),
                 action_id: id,

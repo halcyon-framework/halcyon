@@ -1,16 +1,16 @@
-# RFC-HAL-109: TextArea ↔ Editing Substrate & Viewport Wiring Invariants
+# SPEC-HAL-109: TextArea ↔ Editing Substrate & Viewport Wiring Invariants
 
 **Status:** Implemented
 **Scope:** TextArea widget only
 **Layer:** Widget wiring (NOT substrate, NOT policy)
-**Depends on:** RFC-HAL-052, RFC-HAL-107, RFC-HAL-108
+**Depends on:** SPEC-HAL-052, SPEC-HAL-107, SPEC-HAL-108
 **Constrains:** `src/widgets/text_area.rs`
 
 ---
 
 ## 1. Motivation
 
-The editing substrate (RFC-HAL-052) and editor invariants (RFC-HAL-107) are **complete and correct**.
+The editing substrate (SPEC-HAL-052) and editor invariants (SPEC-HAL-107) are **complete and correct**.
 
 The current TextArea implementation is **functionally broken** due to missing and incorrect **wiring invariants**, including:
 
@@ -22,7 +22,7 @@ The current TextArea implementation is **functionally broken** due to missing an
 These failures are **not algorithmic**.
 They are **ownership and wiring violations**.
 
-This RFC exists to **lock down exactly how TextArea must connect**:
+This SPEC exists to **lock down exactly how TextArea must connect**:
 
 * editing substrate
 * scrolling container
@@ -30,7 +30,7 @@ This RFC exists to **lock down exactly how TextArea must connect**:
 * layout cache
 * rendering viewport
 
-This RFC is **binding**.
+This SPEC is **binding**.
 Any TextArea behavior violating it is a bug.
 
 ---
@@ -39,7 +39,7 @@ Any TextArea behavior violating it is a bug.
 
 TextArea **inherits all editor-level invariants** defined in:
 
-* **RFC-HAL-107 (TextField ↔ Editing Substrate Wiring Invariants)**
+* **SPEC-HAL-107 (TextField ↔ Editing Substrate Wiring Invariants)**
 
 Including but not limited to:
 
@@ -51,15 +51,15 @@ Including but not limited to:
 * deletion modifier semantics
 * “Nothing Weird Happens” guarantees
 
-RFC-HAL-109 **does not restate or redefine** those rules.
+SPEC-HAL-109 **does not restate or redefine** those rules.
 
-This RFC defines **only what is different for TextArea**.
+This SPEC defines **only what is different for TextArea**.
 
 ---
 
 ## 3. Non-Goals
 
-This RFC explicitly does **not**:
+This SPEC explicitly does **not**:
 
 * redesign editor semantics
 * modify substrate algorithms
@@ -67,7 +67,7 @@ This RFC explicitly does **not**:
 * define scrolling math
 * define scrollbar rendering
 * define text shaping or layout algorithms
-* introduce policy (see RFC-HAL-108)
+* introduce policy (see SPEC-HAL-108)
 
 ---
 
@@ -76,7 +76,7 @@ This RFC explicitly does **not**:
 * **Viewport**: the visible clipped region of the TextArea
 * **Scroll Offset**: logical offset applied to layout output
 * **Content Height**: total layout height of text content
-* **Geometry Policy**: as defined in RFC-HAL-108
+* **Geometry Policy**: as defined in SPEC-HAL-108
 * **Substrate**: `src/core/editing.rs`
 
 ---
@@ -89,7 +89,7 @@ This RFC explicitly does **not**:
 4. **All edits and navigation MUST go through substrate APIs**
 5. **Viewport, scrolling, and clipping MUST NOT affect document state**
 
-Any violation = RFC breach.
+Any violation = SPEC breach.
 
 ---
 
@@ -190,7 +190,7 @@ Failure to see caret or selection = wiring bug.
     * arrows
     * Home / End
     * Ctrl/Opt + arrows
-2. Modifier semantics MUST match RFC-HAL-107
+2. Modifier semantics MUST match SPEC-HAL-107
 3. TextArea MUST NOT block navigation due to:
 
     * scrolling
@@ -212,7 +212,7 @@ If Ctrl/Opt + Arrow does nothing, wiring is broken.
     * at end of line
     * on empty lines
 2. Consecutive newlines MUST be allowed
-3. Enter behavior MUST obey RFC-HAL-107 invariants
+3. Enter behavior MUST obey SPEC-HAL-107 invariants
 4. TextArea MUST NOT impose artificial newline limits
 
 If substrate allows it and TextArea blocks it → bug.
@@ -254,15 +254,15 @@ TextArea MUST NOT:
 * invent scroll-based cursor movement
 * silently clamp edits
 * special-case newlines
-* diverge from RFC-HAL-107 semantics
+* diverge from SPEC-HAL-107 semantics
 
 ---
 
 ## 15. Compliance Checklist (Mechanical)
 
-A TextArea implementation is RFC-HAL-109 compliant **iff**:
+A TextArea implementation is SPEC-HAL-109 compliant **iff**:
 
-* RFC-HAL-107 invariants hold unchanged
+* SPEC-HAL-107 invariants hold unchanged
 * Geometry growth is policy-bound
 * Overflow is clipped or scrolled, never grown
 * Caret and selection remain visible
@@ -273,11 +273,11 @@ A TextArea implementation is RFC-HAL-109 compliant **iff**:
 
 ## 16. Enforcement
 
-Any future TextArea change violating this RFC:
+Any future TextArea change violating this SPEC:
 
 * MUST be rejected
 * MUST be reverted
-* MUST reference this RFC during review
+* MUST reference this SPEC during review
 
 ---
 
@@ -292,7 +292,7 @@ If TextArea "mostly works" but:
 
 then **TextArea is broken**, regardless of demo appearance.
 
-This RFC exists to prevent exactly that.
+This SPEC exists to prevent exactly that.
 
 ---
 

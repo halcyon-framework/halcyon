@@ -1,7 +1,7 @@
-# RFC-PM-009: Dual-Source Geometry Drift in Variable-Height Virtualization
+# SPEC-PM-009: Dual-Source Geometry Drift in Variable-Height Virtualization
 
 **Status:** Active
-**Series:** RFC-PM (Pathology & Mistake Prevention)
+**Series:** SPEC-PM (Pathology & Mistake Prevention)
 **Layer:** Meta-Architecture / Failure Law
 **Owner:** Core Architecture
 **Audience:** Engine, Widget, Interaction
@@ -181,7 +181,7 @@ This pathology applies to:
 - PropertyEditor (nested content)
 - Any widget where row height is not uniform
 
-If a widget's rows have variable height, **this RFC applies**.
+If a widget's rows have variable height, **this SPEC applies**.
 
 ---
 
@@ -209,7 +209,7 @@ The following patterns are forbidden:
   Cache not invalidated when view mode changes / snapshot taken / scroll jumps
 - "Cache is only used for paint so invalidation isn't critical"
 
-Any appearance of these patterns is an RFC-PM-009 violation.
+Any appearance of these patterns is an SPEC-PM-009 violation.
 
 ---
 
@@ -227,16 +227,16 @@ If these invariants fail, dual-source drift is occurring.
 
 ---
 
-## 10. Relationship to Existing RFCs
+## 10. Relationship to Existing SPECs
 
-This RFC constrains and overrides assumptions in:
+This SPEC constrains and overrides assumptions in:
 
-- RFC-HAL-118 (Virtualized ListView Contract) — if implementations independently compute row geometry
-- RFC-HAL-164 (TabularSubstrate) — variable-height paths
-- RFC-HAL-305 (Console Widget) — wrap mode geometry
-- RFC-HAL-312 (EventLog Widget) — expandable row heights
+- SPEC-HAL-118 (Virtualized ListView Contract) — if implementations independently compute row geometry
+- SPEC-HAL-164 (TabularSubstrate) — variable-height paths
+- SPEC-HAL-305 (Console Widget) — wrap mode geometry
+- SPEC-HAL-312 (EventLog Widget) — expandable row heights
 
-If any interpretation of those RFCs permits independent geometry computation across measurement/paint/hit-test, **that interpretation is invalid**.
+If any interpretation of those SPECs permits independent geometry computation across measurement/paint/hit-test, **that interpretation is invalid**.
 
 ---
 
@@ -252,7 +252,7 @@ The response is **not debugging**.
 
 The response is:
 
-> "We violated RFC-PM-009."
+> "We violated SPEC-PM-009."
 
 Unify the geometry source. Do not patch symptoms path-by-path.
 

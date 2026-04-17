@@ -1,7 +1,7 @@
 // =============================================================================
-// RFC-HAL-251: TreeSubstrate State Model & Projection Law
-// RFC-HAL-252: TreeSubstrate Adapter Contract
-// RFC-HAL-254: TreeSubstrate Internal State Structure & Storage Layout
+// SPEC-HAL-251: TreeSubstrate State Model & Projection Law
+// SPEC-HAL-252: TreeSubstrate Adapter Contract
+// SPEC-HAL-254: TreeSubstrate Internal State Structure & Storage Layout
 // =============================================================================
 //
 // Tree substrate types: identity, adapter contract, projection record,
@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Stable, opaque tree node identifier.
 ///
-/// RFC-HAL-251 §3: Nodes are uniquely identified and stable across frames
+/// SPEC-HAL-251 §3: Nodes are uniquely identified and stable across frames
 /// unless explicitly removed. Identity preserved across expand, collapse,
 /// reorder, and data refresh.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -46,7 +46,7 @@ impl Default for TreeNodeId {
 
 /// A node in the linear visible projection.
 ///
-/// RFC-HAL-254 §4: Minimal by design. No parent pointers, no sibling
+/// SPEC-HAL-254 §4: Minimal by design. No parent pointers, no sibling
 /// pointers, no subtree sizes. All topology queries go through adapter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProjectedNode {
@@ -56,7 +56,7 @@ pub struct ProjectedNode {
 
 /// Adapter trait for tree topology supply.
 ///
-/// RFC-HAL-252 §6: The adapter is authority for node existence, stable
+/// SPEC-HAL-252 §6: The adapter is authority for node existence, stable
 /// identity, parent/child ordering, and expandability hints.
 ///
 /// Adapter MUST NOT encode expansion state, projection state, or UI
@@ -77,13 +77,13 @@ pub trait TreeAdapter {
 
     /// Monotonically increasing revision token.
     /// Must increment when roots/children ordering or membership changes.
-    /// RFC-HAL-252 §7: INV-ADP-005 Revision Monotonicity.
+    /// SPEC-HAL-252 §7: INV-ADP-005 Revision Monotonicity.
     fn revision(&self) -> u64;
 }
 
 /// Expansion operations for TreeSubstrate.
 ///
-/// RFC-HAL-253 §3.1: Routed via action system.
+/// SPEC-HAL-253 §3.1: Routed via action system.
 /// TreeSubstrate is sole authority over expansion state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TreeExpansionOp {

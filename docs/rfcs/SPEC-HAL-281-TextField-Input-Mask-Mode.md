@@ -1,16 +1,16 @@
-# RFC-HAL-281: **Input Mask Mode for TextField**
+# SPEC-HAL-281: **Input Mask Mode for TextField**
 
 ### *Pattern-Driven Formatted Text Entry as a TextField Configuration*
 
 **Author:** JC
 **Status:** Draft (Binding upon adoption)
-**Amends:** RFC-HAL-101 (TextField Widget), RFC-HAL-054 (TextField Architecture)
+**Amends:** SPEC-HAL-101 (TextField Widget), SPEC-HAL-054 (TextField Architecture)
 **Depends on:**
 
-* RFC-HAL-002 (Constitution & Architectural Invariants)
-* RFC-HAL-101 (TextField Widget — Single-Line Text Input)
-* RFC-HAL-054 (TextField Architecture)
-* RFC-HAL-108 (Text Editing Policy)
+* SPEC-HAL-002 (Constitution & Architectural Invariants)
+* SPEC-HAL-101 (TextField Widget — Single-Line Text Input)
+* SPEC-HAL-054 (TextField Architecture)
+* SPEC-HAL-108 (Text Editing Policy)
 
 ---
 
@@ -95,7 +95,7 @@ Unfilled editable positions show `placeholder_char` (default `_`). Literals alwa
 
 ### TextFieldConfig Extension
 
-Add to `TextFieldConfig` (RFC-HAL-101 §2):
+Add to `TextFieldConfig` (SPEC-HAL-101 §2):
 
 ```rust
 pub struct TextFieldConfig {
@@ -131,7 +131,7 @@ Clears the character at the current position without moving cursor.
 Move to first/last editable position (skipping literals).
 
 **INV-281-B9: Editing Substrate Bypass**
-When a mask is active, the standard editing substrate (RFC-HAL-052/105/107) cursor movement and text insertion logic is bypassed. The mask engine handles cursor positioning and character insertion directly. This is a controlled exception to RFC-HAL-107's wiring rules — the mask is a simpler, fixed-width model that doesn't need cluster-aware editing.
+When a mask is active, the standard editing substrate (SPEC-HAL-052/105/107) cursor movement and text insertion logic is bypassed. The mask engine handles cursor positioning and character insertion directly. This is a controlled exception to SPEC-HAL-107's wiring rules — the mask is a simpler, fixed-width model that doesn't need cluster-aware editing.
 
 ---
 
@@ -192,9 +192,9 @@ Blinking vertical bar at the current editable position. Same as standard TextFie
 
 ---
 
-# 9. Relationship to RFC-HAL-273A (TimeInputField)
+# 9. Relationship to SPEC-HAL-273A (TimeInputField)
 
-RFC-HAL-273A defines a smart time input field that accepts flexible formats (`950`, `9am`, `0950pm`). This is MORE flexible than a strict mask — a mask enforces fixed positions, but the time parser accepts variable-length input.
+SPEC-HAL-273A defines a smart time input field that accepts flexible formats (`950`, `9am`, `0950pm`). This is MORE flexible than a strict mask — a mask enforces fixed positions, but the time parser accepts variable-length input.
 
 TimeInputField MAY use the mask engine for display formatting (showing `__:__` placeholder), but the parsing logic is custom. The mask mode defined here is the general-purpose substrate; TimeInputField is a specialized consumer.
 

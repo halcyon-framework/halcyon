@@ -1,4 +1,4 @@
-# RFC-HAL-276 v3: **TagInput — Multi-Value Selection and Tag Creation Widget**
+# SPEC-HAL-276 v3: **TagInput — Multi-Value Selection and Tag Creation Widget**
 
 ### *Unified Specification: Selection, Filtering, Ghost Completion, Custom Tags, Polish*
 
@@ -7,12 +7,12 @@
 **Version:** 3 — updates v2 to reflect implemented polish features
 **Depends on:**
 
-* RFC-HAL-002 (Constitution & Architectural Invariants)
-* RFC-HAL-136 (Transactional Selection and Explicit Commit Semantics)
-* RFC-HAL-199 (Popup & Anchored Selection Controls)
-* RFC-HAL-265 (Icon System — multi-layer icons for affordances)
+* SPEC-HAL-002 (Constitution & Architectural Invariants)
+* SPEC-HAL-136 (Transactional Selection and Explicit Commit Semantics)
+* SPEC-HAL-199 (Popup & Anchored Selection Controls)
+* SPEC-HAL-265 (Icon System — multi-layer icons for affordances)
 
-**Supersedes:** RFC-HAL-276 v1, RFC-HAL-276 v2, RFC-HAL-276A, RFC-HAL-276B, RFC-HAL-276C, RFC-HAL-277
+**Supersedes:** SPEC-HAL-276 v1, SPEC-HAL-276 v2, SPEC-HAL-276A, SPEC-HAL-276B, SPEC-HAL-276C, SPEC-HAL-277
 
 ---
 
@@ -271,7 +271,7 @@ When input text doesn't prefix-match any item:
 **INV-276-CR1: Explicit Trigger Only**
 
 Tags created only on explicit action (Enter, configured trigger keys).
-No auto-creation on blur, timeout, or focus loss. Per RFC-HAL-002 §4.11.
+No auto-creation on blur, timeout, or focus loss. Per SPEC-HAL-002 §4.11.
 
 **INV-276-CR2: Whitespace Trimming**
 
@@ -620,7 +620,7 @@ TagInput::new()
 
 ---
 
-# 23. Consistency Matrix (RFC-HAL-002A Required)
+# 23. Consistency Matrix (SPEC-HAL-002A Required)
 
 | Pillar | Status |
 |--------|--------|

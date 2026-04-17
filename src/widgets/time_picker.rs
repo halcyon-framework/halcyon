@@ -1,4 +1,4 @@
-// RFC-HAL-273: TimePicker — Column-based time selection widget.
+// SPEC-HAL-273: TimePicker — Column-based time selection widget.
 // Monolithic widget (no child composition). Renders hour:minute[:second] columns directly.
 
 use std::cell::Cell;

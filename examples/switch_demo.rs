@@ -1,6 +1,6 @@
-// RFC-HAL-209 + RFC-HAL-208: Switch Demo
+// SPEC-HAL-209 + SPEC-HAL-208: Switch Demo
 // Demonstrates Switch widget with integrated labels, toggle callback, and binding.
-// RFC-HAL-018: Uses App + Screen pattern
+// SPEC-HAL-018: Uses App + Screen pattern
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{FusedInputEvent, KeyCode};

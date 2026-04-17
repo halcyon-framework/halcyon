@@ -1,5 +1,5 @@
-// RFC-HAL-107 §7.6 — Mouse-Initiated Caret + Selection Semantics
-// Any failing test indicates a violation of RFC-HAL-107.
+// SPEC-HAL-107 §7.6 — Mouse-Initiated Caret + Selection Semantics
+// Any failing test indicates a violation of SPEC-HAL-107.
 // Demo behavior is non-authoritative.
 
 use halcyon::core::editing::{
@@ -69,12 +69,12 @@ fn click_shift(
 }
 
 // ============================================================================
-// RFC-HAL-107 §7.6.1 — Single Click (No Modifiers)
+// SPEC-HAL-107 §7.6.1 — Single Click (No Modifiers)
 // ============================================================================
 
 #[test]
-fn single_click_places_caret_at_resolved_boundary_rfc_107_7_6() {
-    // RFC-HAL-107 §7.6: Single click places caret deterministically at resolved boundary.
+fn single_click_places_caret_at_resolved_boundary_SPEC_107_7_6() {
+    // SPEC-HAL-107 §7.6: Single click places caret deterministically at resolved boundary.
 
     let text = "ABCDE\nFGHIJ\nKLMNO";
     let boundaries = make_multiline_boundaries(text);
@@ -90,14 +90,14 @@ fn single_click_places_caret_at_resolved_boundary_rfc_107_7_6() {
     let is_valid = boundaries.iter().any(|b| b.byte_start == cursor.pos);
     assert!(
         is_valid,
-        "RFC-HAL-107 §7.6: cursor.pos {} must be a valid boundary byte_start",
+        "SPEC-HAL-107 §7.6: cursor.pos {} must be a valid boundary byte_start",
         cursor.pos
     );
 }
 
 #[test]
-fn single_click_collapses_selection_rfc_107_7_6() {
-    // RFC-HAL-107 §7.6: Single click collapses selection (anchor == head == caret).
+fn single_click_collapses_selection_SPEC_107_7_6() {
+    // SPEC-HAL-107 §7.6: Single click collapses selection (anchor == head == caret).
 
     let text = "ABCDE\nFGHIJ";
     let boundaries = make_multiline_boundaries(text);
@@ -115,15 +115,15 @@ fn single_click_collapses_selection_rfc_107_7_6() {
     // Selection must be collapsed
     assert!(
         selection.is_empty(),
-        "RFC-HAL-107 §7.6: Single click must collapse selection. anchor={}, head={}",
+        "SPEC-HAL-107 §7.6: Single click must collapse selection. anchor={}, head={}",
         selection.anchor,
         selection.head
     );
 }
 
 #[test]
-fn single_click_anchor_equals_head_equals_caret_rfc_107_7_6() {
-    // RFC-HAL-107 §7.6: After single click, anchor == head == cursor.pos.
+fn single_click_anchor_equals_head_equals_caret_SPEC_107_7_6() {
+    // SPEC-HAL-107 §7.6: After single click, anchor == head == cursor.pos.
 
     let text = "ABCDE\nFGHIJ";
     let boundaries = make_multiline_boundaries(text);
@@ -137,18 +137,18 @@ fn single_click_anchor_equals_head_equals_caret_rfc_107_7_6() {
     // All three must be equal
     assert_eq!(
         selection.anchor, cursor.pos,
-        "RFC-HAL-107 §7.6: anchor must equal cursor.pos after single click"
+        "SPEC-HAL-107 §7.6: anchor must equal cursor.pos after single click"
     );
     assert_eq!(
         selection.head, cursor.pos,
-        "RFC-HAL-107 §7.6: head must equal cursor.pos after single click"
+        "SPEC-HAL-107 §7.6: head must equal cursor.pos after single click"
     );
 }
 
 #[test]
-fn single_click_updates_preferred_x_from_click_rfc_107_7_6() {
-    // RFC-HAL-107 §7.6: preferred_x updated from click X coordinate.
-    // NOTE: Current implementation clears preferred_x. RFC may require setting it.
+fn single_click_updates_preferred_x_from_click_SPEC_107_7_6() {
+    // SPEC-HAL-107 §7.6: preferred_x updated from click X coordinate.
+    // NOTE: Current implementation clears preferred_x. SPEC may require setting it.
 
     let text = "ABCDE\nFGHIJ";
     let boundaries = make_multiline_boundaries(text);
@@ -160,7 +160,7 @@ fn single_click_updates_preferred_x_from_click_rfc_107_7_6() {
     // Click at x=25 (between 'C' at x=20 and 'D' at x=30)
     click_no_modifier(25.0, 0.0, &boundaries, &mut cursor, &mut selection);
 
-    // RFC-HAL-107 §7.6: The spec says "preferred_x updated from click X"
+    // SPEC-HAL-107 §7.6: The spec says "preferred_x updated from click X"
     // This could mean:
     // (a) Set to clicked X position, OR
     // (b) Set to the resolved boundary's x_logical, OR
@@ -171,17 +171,17 @@ fn single_click_updates_preferred_x_from_click_rfc_107_7_6() {
     // behavior is at least consistent (cleared).
     assert!(
         cursor.preferred_x.is_none(),
-        "RFC-HAL-107 §7.6: Mouse click should clear preferred_x (current behavior)"
+        "SPEC-HAL-107 §7.6: Mouse click should clear preferred_x (current behavior)"
     );
 }
 
 // ============================================================================
-// RFC-HAL-107 §7.6.2 — Shift + Click
+// SPEC-HAL-107 §7.6.2 — Shift + Click
 // ============================================================================
 
 #[test]
-fn shift_click_anchor_remains_at_previous_caret_rfc_107_7_6() {
-    // RFC-HAL-107 §7.6: Shift+click preserves anchor at previous caret position.
+fn shift_click_anchor_remains_at_previous_caret_SPEC_107_7_6() {
+    // SPEC-HAL-107 §7.6: Shift+click preserves anchor at previous caret position.
 
     let text = "ABCDE\nFGHIJ";
     let boundaries = make_multiline_boundaries(text);
@@ -198,14 +198,14 @@ fn shift_click_anchor_remains_at_previous_caret_rfc_107_7_6() {
     // Anchor must remain at original position (2)
     assert_eq!(
         selection.anchor, original_anchor,
-        "RFC-HAL-107 §7.6: Shift+click must preserve anchor at original position ({}), got {}",
+        "SPEC-HAL-107 §7.6: Shift+click must preserve anchor at original position ({}), got {}",
         original_anchor, selection.anchor
     );
 }
 
 #[test]
-fn shift_click_extends_selection_to_clicked_position_rfc_107_7_6() {
-    // RFC-HAL-107 §7.6: Shift+click extends selection to clicked position.
+fn shift_click_extends_selection_to_clicked_position_SPEC_107_7_6() {
+    // SPEC-HAL-107 §7.6: Shift+click extends selection to clicked position.
 
     let text = "ABCDE\nFGHIJ";
     let boundaries = make_multiline_boundaries(text);
@@ -220,19 +220,19 @@ fn shift_click_extends_selection_to_clicked_position_rfc_107_7_6() {
     // Head should have moved to clicked position
     assert_eq!(
         selection.head, cursor.pos,
-        "RFC-HAL-107 §7.6: head must follow cursor to clicked position"
+        "SPEC-HAL-107 §7.6: head must follow cursor to clicked position"
     );
 
     // Selection should be non-empty (anchor=1, head=~3)
     assert!(
         !selection.is_empty(),
-        "RFC-HAL-107 §7.6: Selection must be non-empty after Shift+click"
+        "SPEC-HAL-107 §7.6: Selection must be non-empty after Shift+click"
     );
 }
 
 #[test]
-fn shift_click_direction_reversal_preserves_anchor_rfc_107_7_6() {
-    // RFC-HAL-107 §7.6: Shift+click in opposite direction preserves anchor.
+fn shift_click_direction_reversal_preserves_anchor_SPEC_107_7_6() {
+    // SPEC-HAL-107 §7.6: Shift+click in opposite direction preserves anchor.
 
     let text = "ABCDEFGHIJ";
     let boundaries = make_multiline_boundaries(text);
@@ -251,22 +251,22 @@ fn shift_click_direction_reversal_preserves_anchor_rfc_107_7_6() {
     // Anchor must STILL be at original position (5)
     assert_eq!(
         selection.anchor, 5,
-        "RFC-HAL-107 §7.6: Direction reversal must preserve anchor at 5, got {}",
+        "SPEC-HAL-107 §7.6: Direction reversal must preserve anchor at 5, got {}",
         selection.anchor
     );
 
     // Head should now be left of anchor
     assert!(
         selection.head < selection.anchor,
-        "RFC-HAL-107 §7.6: After reversal, head ({}) should be left of anchor ({})",
+        "SPEC-HAL-107 §7.6: After reversal, head ({}) should be left of anchor ({})",
         selection.head,
         selection.anchor
     );
 }
 
 #[test]
-fn shift_click_updates_preferred_x_from_click_rfc_107_7_6() {
-    // RFC-HAL-107 §7.6: Shift+click updates preferred_x from click X.
+fn shift_click_updates_preferred_x_from_click_SPEC_107_7_6() {
+    // SPEC-HAL-107 §7.6: Shift+click updates preferred_x from click X.
     // NOTE: Current click_shift helper doesn't set preferred_x.
 
     let text = "ABCDE\nFGHIJ";
@@ -283,17 +283,17 @@ fn shift_click_updates_preferred_x_from_click_rfc_107_7_6() {
     // Horizontal intent is keyboard-specific behavior
     assert!(
         cursor.preferred_x.is_none(),
-        "RFC-HAL-107 §7.6: Shift+click should clear preferred_x (current behavior)"
+        "SPEC-HAL-107 §7.6: Shift+click should clear preferred_x (current behavior)"
     );
 }
 
 // ============================================================================
-// RFC-HAL-107 §7.6.3 — Click on Empty Line
+// SPEC-HAL-107 §7.6.3 — Click on Empty Line
 // ============================================================================
 
 #[test]
-fn click_on_empty_line_lands_at_line_start_rfc_107_7_6() {
-    // RFC-HAL-107 §7.6: Click on empty line lands at line start (byte position of that line).
+fn click_on_empty_line_lands_at_line_start_SPEC_107_7_6() {
+    // SPEC-HAL-107 §7.6: Click on empty line lands at line start (byte position of that line).
 
     // Text: "ABCDE\n\nFGHIJ"
     // Line 0: A(0) B(1) C(2) D(3) E(4) \n(5)
@@ -313,14 +313,14 @@ fn click_on_empty_line_lands_at_line_start_rfc_107_7_6() {
     // Should land at line 1 start (byte 6 = the newline character on empty line)
     assert_eq!(
         cursor.pos, 6,
-        "RFC-HAL-107 §7.6: Click on empty line must land at line start (byte 6), got {}",
+        "SPEC-HAL-107 §7.6: Click on empty line must land at line start (byte 6), got {}",
         cursor.pos
     );
 }
 
 #[test]
-fn shift_click_on_empty_line_includes_empty_line_in_selection_rfc_107_7_6() {
-    // RFC-HAL-107 §7.6: Shift+click on empty line includes it in selection range.
+fn shift_click_on_empty_line_includes_empty_line_in_selection_SPEC_107_7_6() {
+    // SPEC-HAL-107 §7.6: Shift+click on empty line includes it in selection range.
 
     // Text: "ABCDE\n\nFGHIJ"
     // Line 0: A(0) B(1) C(2) D(3) E(4) \n(5)
@@ -340,7 +340,7 @@ fn shift_click_on_empty_line_includes_empty_line_in_selection_rfc_107_7_6() {
     assert_eq!(selection.anchor, 2, "Anchor should remain at 2");
     assert_eq!(
         selection.head, 6,
-        "RFC-HAL-107 §7.6: Shift+click on empty line should include it. head={}, expected 6",
+        "SPEC-HAL-107 §7.6: Shift+click on empty line should include it. head={}, expected 6",
         selection.head
     );
 
@@ -349,8 +349,8 @@ fn shift_click_on_empty_line_includes_empty_line_in_selection_rfc_107_7_6() {
 }
 
 #[test]
-fn click_on_empty_line_no_phantom_horizontal_carryover_rfc_107_7_6() {
-    // RFC-HAL-107 §7.6: No phantom horizontal carryover from previous line.
+fn click_on_empty_line_no_phantom_horizontal_carryover_SPEC_107_7_6() {
+    // SPEC-HAL-107 §7.6: No phantom horizontal carryover from previous line.
     // Clicking on empty line should land at x=0 position, regardless of clicked X.
 
     // Text: "ABCDE\n\nFGHIJ"
@@ -374,17 +374,17 @@ fn click_on_empty_line_no_phantom_horizontal_carryover_rfc_107_7_6() {
     // The x_logical of the landing position should be 0 (line start)
     assert_eq!(
         boundary.x_logical, 0.0,
-        "RFC-HAL-107 §7.6: Empty line click must land at x=0, no phantom horizontal carryover"
+        "SPEC-HAL-107 §7.6: Empty line click must land at x=0, no phantom horizontal carryover"
     );
 }
 
 // ============================================================================
-// RFC-HAL-107 §7.6.4 — Click Above / Below Text Bounds
+// SPEC-HAL-107 §7.6.4 — Click Above / Below Text Bounds
 // ============================================================================
 
 #[test]
-fn click_above_first_line_clamps_to_document_start_rfc_107_7_6() {
-    // RFC-HAL-107 §7.6: Click above first line clamps caret to document start.
+fn click_above_first_line_clamps_to_document_start_SPEC_107_7_6() {
+    // SPEC-HAL-107 §7.6: Click above first line clamps caret to document start.
 
     let text = "ABCDE\nFGHIJ";
     let boundaries = make_multiline_boundaries(text);
@@ -402,13 +402,13 @@ fn click_above_first_line_clamps_to_document_start_rfc_107_7_6() {
         .unwrap();
     assert_eq!(
         boundary.line_index, 0,
-        "RFC-HAL-107 §7.6: Click above first line must clamp to line 0"
+        "SPEC-HAL-107 §7.6: Click above first line must clamp to line 0"
     );
 }
 
 #[test]
-fn click_below_last_line_clamps_to_document_end_rfc_107_7_6() {
-    // RFC-HAL-107 §7.6: Click below last line clamps caret to document end.
+fn click_below_last_line_clamps_to_document_end_SPEC_107_7_6() {
+    // SPEC-HAL-107 §7.6: Click below last line clamps caret to document end.
 
     let text = "ABCDE\nFGHIJ";
     let boundaries = make_multiline_boundaries(text);
@@ -427,14 +427,14 @@ fn click_below_last_line_clamps_to_document_end_rfc_107_7_6() {
         .unwrap();
     assert_eq!(
         boundary.line_index, max_line,
-        "RFC-HAL-107 §7.6: Click below last line must clamp to last line ({}), got {}",
+        "SPEC-HAL-107 §7.6: Click below last line must clamp to last line ({}), got {}",
         max_line, boundary.line_index
     );
 }
 
 #[test]
-fn shift_click_above_first_line_extends_to_document_start_rfc_107_7_6() {
-    // RFC-HAL-107 §7.6: Shift+click above first line extends selection to document start.
+fn shift_click_above_first_line_extends_to_document_start_SPEC_107_7_6() {
+    // SPEC-HAL-107 §7.6: Shift+click above first line extends selection to document start.
 
     let text = "ABCDE\nFGHIJ";
     let boundaries = make_multiline_boundaries(text);
@@ -456,13 +456,13 @@ fn shift_click_above_first_line_extends_to_document_start_rfc_107_7_6() {
         .unwrap();
     assert_eq!(
         boundary.line_index, 0,
-        "RFC-HAL-107 §7.6: Shift+click above first line must extend to line 0"
+        "SPEC-HAL-107 §7.6: Shift+click above first line must extend to line 0"
     );
 }
 
 #[test]
-fn shift_click_below_last_line_extends_to_document_end_rfc_107_7_6() {
-    // RFC-HAL-107 §7.6: Shift+click below last line extends selection to document end.
+fn shift_click_below_last_line_extends_to_document_end_SPEC_107_7_6() {
+    // SPEC-HAL-107 §7.6: Shift+click below last line extends selection to document end.
 
     let text = "ABCDE\nFGHIJ";
     let boundaries = make_multiline_boundaries(text);
@@ -485,17 +485,17 @@ fn shift_click_below_last_line_extends_to_document_end_rfc_107_7_6() {
         .unwrap();
     assert_eq!(
         boundary.line_index, max_line,
-        "RFC-HAL-107 §7.6: Shift+click below last line must extend to last line"
+        "SPEC-HAL-107 §7.6: Shift+click below last line must extend to last line"
     );
 }
 
 // ============================================================================
-// RFC-HAL-107 §7.6.5 — Repeated Clicks (Stability)
+// SPEC-HAL-107 §7.6.5 — Repeated Clicks (Stability)
 // ============================================================================
 
 #[test]
-fn clicking_same_position_twice_is_idempotent_rfc_107_7_6() {
-    // RFC-HAL-107 §7.6: Clicking same position twice produces identical result.
+fn clicking_same_position_twice_is_idempotent_SPEC_107_7_6() {
+    // SPEC-HAL-107 §7.6: Clicking same position twice produces identical result.
 
     let text = "ABCDE\nFGHIJ";
     let boundaries = make_multiline_boundaries(text);
@@ -515,21 +515,21 @@ fn clicking_same_position_twice_is_idempotent_rfc_107_7_6() {
     // Result must be identical
     assert_eq!(
         cursor.pos, pos_after_first,
-        "RFC-HAL-107 §7.6: Repeated click must be idempotent (cursor.pos)"
+        "SPEC-HAL-107 §7.6: Repeated click must be idempotent (cursor.pos)"
     );
     assert_eq!(
         selection.anchor, anchor_after_first,
-        "RFC-HAL-107 §7.6: Repeated click must be idempotent (anchor)"
+        "SPEC-HAL-107 §7.6: Repeated click must be idempotent (anchor)"
     );
     assert_eq!(
         selection.head, head_after_first,
-        "RFC-HAL-107 §7.6: Repeated click must be idempotent (head)"
+        "SPEC-HAL-107 §7.6: Repeated click must be idempotent (head)"
     );
 }
 
 #[test]
-fn repeated_clicks_no_anchor_drift_rfc_107_7_6() {
-    // RFC-HAL-107 §7.6: Repeated clicks do not cause anchor drift.
+fn repeated_clicks_no_anchor_drift_SPEC_107_7_6() {
+    // SPEC-HAL-107 §7.6: Repeated clicks do not cause anchor drift.
 
     let text = "ABCDEFGHIJ";
     let boundaries = make_multiline_boundaries(text);
@@ -545,17 +545,17 @@ fn repeated_clicks_no_anchor_drift_rfc_107_7_6() {
     // Anchor should equal head and cursor.pos (collapsed selection)
     assert_eq!(
         selection.anchor, selection.head,
-        "RFC-HAL-107 §7.6: No anchor drift after repeated clicks"
+        "SPEC-HAL-107 §7.6: No anchor drift after repeated clicks"
     );
     assert_eq!(
         selection.anchor, cursor.pos,
-        "RFC-HAL-107 §7.6: anchor must equal cursor.pos after repeated clicks"
+        "SPEC-HAL-107 §7.6: anchor must equal cursor.pos after repeated clicks"
     );
 }
 
 #[test]
-fn repeated_clicks_no_preferred_x_corruption_rfc_107_7_6() {
-    // RFC-HAL-107 §7.6: Repeated clicks do not corrupt preferred_x.
+fn repeated_clicks_no_preferred_x_corruption_SPEC_107_7_6() {
+    // SPEC-HAL-107 §7.6: Repeated clicks do not corrupt preferred_x.
 
     let text = "ABCDEFGHIJ";
     let boundaries = make_multiline_boundaries(text);
@@ -572,6 +572,6 @@ fn repeated_clicks_no_preferred_x_corruption_rfc_107_7_6() {
     // preferred_x should be consistently None after mouse clicks
     assert!(
         cursor.preferred_x.is_none(),
-        "RFC-HAL-107 §7.6: preferred_x should be None after repeated clicks (no corruption)"
+        "SPEC-HAL-107 §7.6: preferred_x should be None after repeated clicks (no corruption)"
     );
 }

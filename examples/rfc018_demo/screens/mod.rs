@@ -1,6 +1,6 @@
-// RFC-HAL-018 Stage 14: Example screens
+// SPEC-HAL-018 Stage 14: Example screens
 //
-// Screen implementations for the rfc018_demo example.
+// Screen implementations for the SPEC018_demo example.
 
 pub mod debug_screen;
 pub mod main_screen;

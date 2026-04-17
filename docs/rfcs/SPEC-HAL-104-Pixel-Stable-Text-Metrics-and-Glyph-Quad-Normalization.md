@@ -1,35 +1,35 @@
-# **RFC-HAL-104: Pixel-Stable Text Metrics & Glyph Quad Normalization**
+# **SPEC-HAL-104: Pixel-Stable Text Metrics & Glyph Quad Normalization**
 
 **Status:** Draft
 **Author:** JC
 **Depends on:**
 
-* RFC-HAL-006 — Text & Font System
-* RFC-HAL-024 — Coordinate Model
-* RFC-HAL-025 — Multi-line Text Layout
-* RFC-HAL-029 — Glyph Atlas Cache
-* RFC-HAL-048 — Paragraph & Text Layout Engine
-* RFC-HAL-050 — HarfBuzz Shaping Integration
-* RFC-HAL-051 — Font Loading & Asset Management
-* RFC-HAL-065 — Shaping Implementation
-* RFC-HAL-066 — Unified Glyph Raster Pipeline
-* RFC-HAL-067 — Subpixel & SDF Text Rendering v2
-* RFC-HAL-092 — Unified Typography Rules
-* RFC-HAL-103 — System UI Font Default
+* SPEC-HAL-006 — Text & Font System
+* SPEC-HAL-024 — Coordinate Model
+* SPEC-HAL-025 — Multi-line Text Layout
+* SPEC-HAL-029 — Glyph Atlas Cache
+* SPEC-HAL-048 — Paragraph & Text Layout Engine
+* SPEC-HAL-050 — HarfBuzz Shaping Integration
+* SPEC-HAL-051 — Font Loading & Asset Management
+* SPEC-HAL-065 — Shaping Implementation
+* SPEC-HAL-066 — Unified Glyph Raster Pipeline
+* SPEC-HAL-067 — Subpixel & SDF Text Rendering v2
+* SPEC-HAL-092 — Unified Typography Rules
+* SPEC-HAL-103 — System UI Font Default
 
 ---
 
 # 1. **Overview & Normative Role**
 
-RFC-HAL-104 is the **normative pixel-stability layer** for the Halcyon text pipeline. It sits on top of:
+SPEC-HAL-104 is the **normative pixel-stability layer** for the Halcyon text pipeline. It sits on top of:
 
-* **RFC-HAL-048** — Paragraph & Text Layout Engine
-* **RFC-HAL-050 / RFC-HAL-065** — HarfBuzz shaping
-* **RFC-HAL-066 / RFC-HAL-067** — Glyph raster pipeline & atlas formats
-* **RFC-HAL-092** — Unified typography grid (logical)
-* **RFC-HAL-103** — System UI font defaults
+* **SPEC-HAL-048** — Paragraph & Text Layout Engine
+* **SPEC-HAL-050 / SPEC-HAL-065** — HarfBuzz shaping
+* **SPEC-HAL-066 / SPEC-HAL-067** — Glyph raster pipeline & atlas formats
+* **SPEC-HAL-092** — Unified typography grid (logical)
+* **SPEC-HAL-103** — System UI font defaults
 
-This RFC does **not** alter shaping semantics. It constrains:
+This SPEC does **not** alter shaping semantics. It constrains:
 
 * Metric normalization (vertical)
 * Physical-pixel coordinate accumulation (horizontal)
@@ -38,7 +38,7 @@ This RFC does **not** alter shaping semantics. It constrains:
 
 ## 1.1 Guarantees
 
-This RFC guarantees:
+This SPEC guarantees:
 
 * **Stable baselines** across runs and frames for identical typography tokens.
 * **No weight wobble** for repeated glyphs at the same size.
@@ -46,7 +46,7 @@ This RFC guarantees:
 * **Deterministic mapping** from shaped clusters → glyph quads.
 * **Pixel-identical output** for the same input text, font, size, and scale factor.
 
-All text geometry MUST conform to these rules. Implementations that bypass this RFC produce non-compliant output.
+All text geometry MUST conform to these rules. Implementations that bypass this SPEC produce non-compliant output.
 
 ---
 
@@ -117,9 +117,9 @@ This stabilizes the vertical baseline globally.
 
 ---
 
-## **Rule 2 — RFC-HAL-092 Baseline Grid Compliance**
+## **Rule 2 — SPEC-HAL-092 Baseline Grid Compliance**
 
-RFC-HAL-104 MUST derive normalized metrics in a way that respects RFC-HAL-092's 4-unit baseline grid.
+SPEC-HAL-104 MUST derive normalized metrics in a way that respects SPEC-HAL-092's 4-unit baseline grid.
 
 ### 2.1 Line Height Calculation
 
@@ -129,7 +129,7 @@ Define `line_height_logical` (in logical px) as:
 line_height_logical = ascent_rounded_logical - descent_rounded_logical + line_gap_rounded_logical
 ```
 
-**Requirement:** `line_height_logical` MUST be a multiple of 4 logical units as defined by RFC-HAL-092.
+**Requirement:** `line_height_logical` MUST be a multiple of 4 logical units as defined by SPEC-HAL-092.
 
 ### 2.2 Grid Snapping Behavior
 
@@ -143,13 +143,13 @@ When the raw font metrics do not align perfectly to the 4-unit grid:
 
 All text rows for a given typography token (e.g., T-S, T-M, etc.) MUST use the same snapped `line_height_logical` based on this rule. Mixed fonts (emoji, fallback) MUST NOT change the line-height; they can only adjust internal glyph positioning within the established line box.
 
-See RFC-HAL-092 Section 2 (Baseline Grid) for the logical grid definition.
+See SPEC-HAL-092 Section 2 (Baseline Grid) for the logical grid definition.
 
 ---
 
 ## **Rule 3 — Physical Pixel Accumulation (X-axis Layout)**
 
-The layout engine (RFC-HAL-048) MUST accumulate horizontal advances in **physical pixel space**, not logical space.
+The layout engine (SPEC-HAL-048) MUST accumulate horizontal advances in **physical pixel space**, not logical space.
 
 ### 3.1 Horizontal Cursor Model
 
@@ -181,7 +181,7 @@ This removes floating-point conversion drift between logical/physical domains.
 
 ## **Rule 4 — Raster-Time Offset Baking (Atlas Consistency)**
 
-The rasterizer (RFC-HAL-066/067) MUST bake the following into the atlas metadata:
+The rasterizer (SPEC-HAL-066/067) MUST bake the following into the atlas metadata:
 
 * bitmap origin
 * baseline offset
@@ -194,7 +194,7 @@ Each atlas entry MUST contain:
 
 * `bitmap_width_px`, `bitmap_height_px` — integer bitmap dimensions
 * `offset_px = (offset_x_px, offset_y_px)` — from the line origin/baseline to the bitmap's top-left
-* `subpixel_bin_x` — horizontal subpixel phase reference (see RFC-HAL-066 Section on Subpixel Quantization)
+* `subpixel_bin_x` — horizontal subpixel phase reference (see SPEC-HAL-066 Section on Subpixel Quantization)
 
 ### 4.2 Single Source Authority
 
@@ -266,7 +266,7 @@ origin_phys_y = round(origin_phys_y)
 
 ### 6.3 Grid Compatibility
 
-This snapping does not violate RFC-HAL-092's baseline grid; it aligns the logical grid to the actual framebuffer pixel grid. The baseline grid remains intact in logical space while physical rendering achieves pixel alignment.
+This snapping does not violate SPEC-HAL-092's baseline grid; it aligns the logical grid to the actual framebuffer pixel grid. The baseline grid remains intact in logical space while physical rendering achieves pixel alignment.
 
 ---
 
@@ -276,7 +276,7 @@ The normalized model modifies pipeline stages:
 
 ---
 
-## **Stage A — Font Load (RFC-HAL-006/051 Integration)**
+## **Stage A — Font Load (SPEC-HAL-006/051 Integration)**
 
 Compute normalized metrics once per font+size+scale factor.
 
@@ -300,7 +300,7 @@ NormalizedFontMetrics {
 2. Convert to physical px using device scale **once**.
 3. Round each of ascent/descent/line_gap to nearest physical pixel.
 4. Compute `line_height_px` from those values.
-5. Snap `line_height_px` to the nearest multiple of `(4 * pixels_per_logical_unit)` to satisfy RFC-HAL-092.
+5. Snap `line_height_px` to the nearest multiple of `(4 * pixels_per_logical_unit)` to satisfy SPEC-HAL-092.
 6. Compute `baseline_offset_px` so that the font baseline remains visually consistent.
 
 ### A.3 Post-Normalization Invariant
@@ -309,15 +309,15 @@ All later stages MUST use `NormalizedFontMetrics` as the only vertical metrics s
 
 ### A.4 Identity Constraint
 
-NormalizedFontMetrics MUST be keyed only by (font_id, size, dpi_scale). They MUST NOT contain references into any shaping, layout, or paragraph structures. No persistent cross-structure references are allowed (RFC-HAL-002: Identity-by-ID Only).
+NormalizedFontMetrics MUST be keyed only by (font_id, size, dpi_scale). They MUST NOT contain references into any shaping, layout, or paragraph structures. No persistent cross-structure references are allowed (SPEC-HAL-002: Identity-by-ID Only).
 
 ### A.5 Constitutional Phase Constraint
 
-All normalization and metric computation occur in Phase 4 (Layout) and Phase 5 (Scene Build) as defined by RFC-HAL-001. No AppState, WidgetState, or WidgetTree mutation is allowed during these phases (RFC-HAL-002 Rule: No Mid-Frame Mutation).
+All normalization and metric computation occur in Phase 4 (Layout) and Phase 5 (Scene Build) as defined by SPEC-HAL-001. No AppState, WidgetState, or WidgetTree mutation is allowed during these phases (SPEC-HAL-002 Rule: No Mid-Frame Mutation).
 
 ---
 
-## **Stage B — Shaping Output Adjustment (RFC-HAL-050/065 Integration)**
+## **Stage B — Shaping Output Adjustment (SPEC-HAL-050/065 Integration)**
 
 Shaping still produces:
 
@@ -339,7 +339,7 @@ Shaping outputs (clusters, glyph runs, line breaks) are ephemeral. They MUST NOT
 
 ---
 
-## **Stage C — Multi-line Layout (RFC-HAL-025/048 Integration)**
+## **Stage C — Multi-line Layout (SPEC-HAL-025/048 Integration)**
 
 All line heights become:
 
@@ -351,7 +351,7 @@ This value MUST be grid-snapped per Rule 2. Zero drift between lines.
 
 ---
 
-## **Stage D — Atlas Lookup (RFC-HAL-029/066/067 Integration)**
+## **Stage D — Atlas Lookup (SPEC-HAL-029/066/067 Integration)**
 
 Return stable baked offset to quad generator:
 
@@ -361,7 +361,7 @@ atlas_size   = baked_bitmap_size_px
 subpixel_bin = atlas_entry.subpixel_bin_x
 ```
 
-No independent bearing math. See RFC-HAL-066 for subpixel bin definitions.
+No independent bearing math. See SPEC-HAL-066 for subpixel bin definitions.
 
 ---
 
@@ -416,7 +416,7 @@ The new model guarantees:
 * Does **not** remove ligatures.
 * Does **not** remove GPOS kerning.
 * Does **not** introduce fallback simplifications.
-* Does **not** degrade RFC-HAL-067 SDF pipeline.
+* Does **not** degrade SPEC-HAL-067 SDF pipeline.
 * Does **not** alter paragraph line breaking rules.
 
 ---
@@ -443,7 +443,7 @@ Introduce round() snapping in glyph quad builder.
 
 Use normalized metrics in line layout.
 
-### **Stage 6 — Integration Into RFC-HAL-092 Typography Rules**
+### **Stage 6 — Integration Into SPEC-HAL-092 Typography Rules**
 
 Extend Unified Typography Rules to define Halcyon's pixel-aligned model.
 
@@ -465,27 +465,27 @@ Add galley/text-block origin snapping before quad generation.
 
 # 10. **Cross-References**
 
-* **RFC-HAL-092** — Defines the logical 4-unit baseline grid that this RFC implements in physical pixels.
-* **RFC-HAL-066** — Defines glyph raster pipeline and subpixel bin model used by Stage D.
-* **RFC-HAL-067** — Defines SDF/subpixel rendering formats compatible with this pipeline.
-* **RFC-HAL-069** — Defines animated text effects that operate on top of RFC-HAL-104-compliant geometry.
+* **SPEC-HAL-092** — Defines the logical 4-unit baseline grid that this SPEC implements in physical pixels.
+* **SPEC-HAL-066** — Defines glyph raster pipeline and subpixel bin model used by Stage D.
+* **SPEC-HAL-067** — Defines SDF/subpixel rendering formats compatible with this pipeline.
+* **SPEC-HAL-069** — Defines animated text effects that operate on top of SPEC-HAL-104-compliant geometry.
 
 ---
 
 # 11. **Note: Control Text Placement Invariants**
 
-Control text placement invariants (RFC-HAL-092 Section 8A) rely on the glyph metric
-definitions and normalization guarantees defined in this RFC.
+Control text placement invariants (SPEC-HAL-092 Section 8A) rely on the glyph metric
+definitions and normalization guarantees defined in this SPEC.
 
 Specifically:
 * `NormalizedFontMetrics.ascent_px` and `descent_px` are the authoritative values
   for control text vertical placement.
 * Controls MUST use these metrics (via `compute_control_text_baseline_y()`) rather
   than `line_height` for glyph containment within control bounds.
-* The glyph containment guarantee (INV-GEOM-CTRL-TEXT-1 in RFC-HAL-094) depends on
+* The glyph containment guarantee (INV-GEOM-CTRL-TEXT-1 in SPEC-HAL-094) depends on
   the normalized metrics being accurate and stable.
 
 See:
-* RFC-HAL-092 Section 8A — Canonical control text placement formula
-* RFC-HAL-094 Section 3A — Glyph containment invariant
-* RFC-HAL-106 Section 17A — Fidelity enforcement rule
+* SPEC-HAL-092 Section 8A — Canonical control text placement formula
+* SPEC-HAL-094 Section 3A — Glyph containment invariant
+* SPEC-HAL-106 Section 17A — Fidelity enforcement rule

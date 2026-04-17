@@ -1,9 +1,9 @@
-# RFC-HAL-155: Resizable Separator & Gutter Interaction Contract
+# SPEC-HAL-155: Resizable Separator & Gutter Interaction Contract
 
 **Status:** Draft
 **Layer:** Layout + Interaction Primitives
 **Scope:** Engine-level layout interaction, not a widget
-**Depends on:** RFC-HAL-024 (Coordinate Model), RFC-HAL-038 (Layout), RFC-HAL-140 (Focus vs Capture)
+**Depends on:** SPEC-HAL-024 (Coordinate Model), SPEC-HAL-038 (Layout), SPEC-HAL-140 (Focus vs Capture)
 **Constrains:** No widget-specific behavior, no rendering policy
 
 ---
@@ -24,7 +24,7 @@ That approach fails because:
 * resizing must respect **min/max constraints**
 * resizing must be **transactional and reversible**
 
-This RFC defines a **Resizable Separator** as a **layout interaction primitive**, not a widget.
+This SPEC defines a **Resizable Separator** as a **layout interaction primitive**, not a widget.
 
 ---
 
@@ -120,7 +120,7 @@ Redistribution, if desired, is explicit policy (out of scope here).
 
 **INV-SEP-CAP-1:** Separator gutter acquires **exclusive pointer capture** during drag.
 
-**INV-SEP-CAP-2:** Focus is irrelevant (RFC-HAL-140).
+**INV-SEP-CAP-2:** Focus is irrelevant (SPEC-HAL-140).
 
 ---
 
@@ -183,7 +183,7 @@ All resize logic lives at:
 
 ## SECTION J — Non-Goals
 
-This RFC does **not** define:
+This SPEC does **not** define:
 
 * visual appearance
 * snapping
@@ -197,7 +197,7 @@ Those belong to higher-level components.
 
 ## SECTION K — Motivation (Why This Exists)
 
-This RFC allows:
+This SPEC allows:
 
 * ListView column resizing
 * Split panes

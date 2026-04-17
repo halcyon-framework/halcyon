@@ -1,4 +1,4 @@
-//! RFC-HAL-246 / RFC-HAL-248: Navigation Projection Boundary Guard
+//! SPEC-HAL-246 / SPEC-HAL-248: Navigation Projection Boundary Guard
 //!
 //! This file performs real source scanning of Rust files as text. This is intentional.
 //!
@@ -26,8 +26,8 @@
 //! the architecture is already broken, regardless of the developer's intent.
 //!
 //! If someone feels tempted to "upgrade" this to AST parsing, they are attempting to relax
-//! a hard architectural law into a soft convention. That is a violation of RFC-HAL-246 and
-//! RFC-HAL-248, not an improvement.
+//! a hard architectural law into a soft convention. That is a violation of SPEC-HAL-246 and
+//! SPEC-HAL-248, not an improvement.
 //!
 //! ## Guards enforced
 //!
@@ -125,7 +125,7 @@ fn no_widget_except_screen_host_imports_projected_surface_view() {
         panic!(
             "\n\nINV-248-04 VIOLATION: Widget other than ScreenHost references ProjectedSurfaceView\n\n{}\n\n\
              Only ScreenHost may import or reference ProjectedSurfaceView.\n\
-             See: RFC-HAL-248 §5 INV-248-04, §6 FP-248-04\n",
+             See: SPEC-HAL-248 §5 INV-248-04, §6 FP-248-04\n",
             violations.join("\n")
         );
     }
@@ -187,9 +187,9 @@ fn renderer_has_no_projection_imports() {
 
     if !violations.is_empty() {
         panic!(
-            "\n\nRFC-HAL-248 VIOLATION: Renderer references projection or navigation types\n\n{}\n\n\
+            "\n\nSPEC-HAL-248 VIOLATION: Renderer references projection or navigation types\n\n{}\n\n\
              The renderer is a blind executor. It must not access projection or navigation types.\n\
-             See: RFC-HAL-248 §6 FP-248-04, FP-248-06\n",
+             See: SPEC-HAL-248 §6 FP-248-04, FP-248-06\n",
             violations.join("\n\n")
         );
     }
@@ -249,7 +249,7 @@ fn no_widget_imports_navigation_types() {
         panic!(
             "\n\nINV-248-07 VIOLATION: Widget references navigation types\n\n{}\n\n\
              Widgets must not import or reference navigation types.\n\
-             See: RFC-HAL-248 §5 INV-248-07, §6 FP-248-06\n",
+             See: SPEC-HAL-248 §5 INV-248-07, §6 FP-248-06\n",
             violations.join("\n\n")
         );
     }
@@ -300,7 +300,7 @@ fn screen_host_has_zero_navigation_imports() {
             "\n\nINV-248-07 VIOLATION: ScreenHost contains navigation imports\n\n{}\n\n\
              ScreenHost must import zero navigation types.\n\
              Its only projection-related import is crate::compositor::ProjectedSurfaceView.\n\
-             See: RFC-HAL-248 §5 INV-248-07\n",
+             See: SPEC-HAL-248 §5 INV-248-07\n",
             violations.join("\n")
         );
     }
@@ -407,7 +407,7 @@ fn project_called_from_single_runtime_location() {
 
     assert!(
         !app_hits.is_empty(),
-        "RFC-HAL-248: Expected orchestrator.project() call in src/core/app.rs but found none"
+        "SPEC-HAL-248: Expected orchestrator.project() call in src/core/app.rs but found none"
     );
 
     if !non_app_hits.is_empty() {
@@ -418,7 +418,7 @@ fn project_called_from_single_runtime_location() {
         panic!(
             "\n\nFP-248-08 VIOLATION: orchestrator.project() called outside pull_navigation_projection()\n\n{}\n\n\
              orchestrator.project() must only be called from pull_navigation_projection() in app.rs.\n\
-             See: RFC-HAL-248 §3, §6 FP-248-08\n",
+             See: SPEC-HAL-248 §3, §6 FP-248-08\n",
             msgs.join("\n")
         );
     }
@@ -446,7 +446,7 @@ fn apply_projection_called_from_single_runtime_location() {
 
     assert!(
         !app_hits.is_empty(),
-        "RFC-HAL-248: Expected compositor.apply_projection() call in src/core/app.rs but found none"
+        "SPEC-HAL-248: Expected compositor.apply_projection() call in src/core/app.rs but found none"
     );
 
     if !non_app_hits.is_empty() {
@@ -457,7 +457,7 @@ fn apply_projection_called_from_single_runtime_location() {
         panic!(
             "\n\nFP-248-08 VIOLATION: compositor.apply_projection() called outside pull_navigation_projection()\n\n{}\n\n\
              Compositor::apply_projection() must only be called from pull_navigation_projection() in app.rs.\n\
-             See: RFC-HAL-248 §3, §6 FP-248-08\n",
+             See: SPEC-HAL-248 §3, §6 FP-248-08\n",
             msgs.join("\n")
         );
     }
@@ -485,7 +485,7 @@ fn set_projected_view_called_from_single_runtime_location() {
 
     assert!(
         !app_hits.is_empty(),
-        "RFC-HAL-248: Expected sh.set_projected_view() call in src/core/app.rs but found none"
+        "SPEC-HAL-248: Expected sh.set_projected_view() call in src/core/app.rs but found none"
     );
 
     if !non_app_hits.is_empty() {
@@ -496,7 +496,7 @@ fn set_projected_view_called_from_single_runtime_location() {
         panic!(
             "\n\nFP-248-08 VIOLATION: set_projected_view() called outside pull_navigation_projection()\n\n{}\n\n\
              ScreenHost::set_projected_view() must only be called from pull_navigation_projection() in app.rs.\n\
-             See: RFC-HAL-248 §3, §6 FP-248-08\n",
+             See: SPEC-HAL-248 §3, §6 FP-248-08\n",
             msgs.join("\n")
         );
     }
@@ -618,7 +618,7 @@ fn no_cached_projection_state() {
         panic!(
             "\n\nFP-248-03 VIOLATION: Cached projection state detected\n\n{}\n\n\
              Projection must not be cached across frames. Each frame pulls fresh.\n\
-             See: RFC-HAL-248 §6 FP-248-03, FP-248-07\n",
+             See: SPEC-HAL-248 §6 FP-248-03, FP-248-07\n",
             violations.join("\n\n")
         );
     }

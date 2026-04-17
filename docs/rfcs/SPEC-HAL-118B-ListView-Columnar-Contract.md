@@ -1,11 +1,11 @@
-# RFC-HAL-118B: ListView — Columnar List Contract
+# SPEC-HAL-118B: ListView — Columnar List Contract
 
 **Status:** Deprecated
 **Layer:** Widget (Tier-1 Composite)
 
-> **DEPRECATED:** This RFC assumes List as substrate with columnar behavior layered on top,
-> which is architecturally invalid. The entire RFC-HAL-117/118 series is deprecated.
-> A new RFC series with a correct root abstraction is required.
+> **DEPRECATED:** This SPEC assumes List as substrate with columnar behavior layered on top,
+> which is architecturally invalid. The entire SPEC-HAL-117/118 series is deprecated.
+> A new SPEC series with a correct root abstraction is required.
 
 ---
 
@@ -17,13 +17,13 @@
 
 **Depends on:**
 
-* RFC-HAL-010 (Widget System)
-* RFC-HAL-011 (Tier-1 Widgets)
-* RFC-HAL-079 (Unified Event Flow)
-* RFC-HAL-086 (Scroll and Viewport System)
-* RFC-HAL-114 (List and ListItem Selection Model)
-* RFC-HAL-118 / RFC-HAL-118A (List / List v1 Scope)
-* RFC-HAL-135 / 135A / 135B / 136 (Selection Semantics)
+* SPEC-HAL-010 (Widget System)
+* SPEC-HAL-011 (Tier-1 Widgets)
+* SPEC-HAL-079 (Unified Event Flow)
+* SPEC-HAL-086 (Scroll and Viewport System)
+* SPEC-HAL-114 (List and ListItem Selection Model)
+* SPEC-HAL-118 / SPEC-HAL-118A (List / List v1 Scope)
+* SPEC-HAL-135 / 135A / 135B / 136 (Selection Semantics)
 
 **Does NOT depend on:**
 Tree, hierarchy, expand/collapse, sorting, column resize, grouping, data models, view containers.
@@ -32,7 +32,7 @@ Tree, hierarchy, expand/collapse, sorting, column resize, grouping, data models,
 
 ## 1. Purpose
 
-This RFC defines **ListView** as a **columnar, table-like view** built **strictly on top of List**.
+This SPEC defines **ListView** as a **columnar, table-like view** built **strictly on top of List**.
 
 ListView introduces **columns and headers** only.
 It **does not** introduce hierarchy, collapse/expand, or new interaction semantics.
@@ -64,7 +64,7 @@ ListView **MUST NOT**:
 * Introduce data models or adapters
 * Perform policy decisions
 
-Violations invalidate this RFC.
+Violations invalidate this SPEC.
 
 ---
 
@@ -257,7 +257,7 @@ ListView **does not** render selection visuals directly.
 
 ## 13. Input Routing
 
-* Input routing follows RFC-HAL-079
+* Input routing follows SPEC-HAL-079
 * Hit testing:
 
     * Row hit → List
@@ -332,11 +332,11 @@ ListView must fail fast (debug) if:
 
 ## 19. Future Extensions (Explicitly Deferred)
 
-* Column resize → separate RFC
-* Sorting → separate RFC
-* Grouping → separate RFC
-* TreeView → separate RFC
-* Sticky headers → separate RFC
+* Column resize → separate SPEC
+* Sorting → separate SPEC
+* Grouping → separate SPEC
+* TreeView → separate SPEC
+* Sticky headers → separate SPEC
 
 No placeholders permitted in code.
 
@@ -403,4 +403,4 @@ ListView is implemented as a composite widget with three child containers: `List
 
 ---
 
-**End of RFC-HAL-118B**
+**End of SPEC-HAL-118B**

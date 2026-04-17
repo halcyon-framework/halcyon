@@ -27,7 +27,7 @@ use crate::widgets::tabular_view::view_config::{ViewConfigKey, ViewConfigStore};
 use super::cell_painter::{CellPainter, DefaultCellPainter};
 
 // =============================================================================
-// Resize State Machine (RFC-HAL-192)
+// Resize State Machine (SPEC-HAL-192)
 // =============================================================================
 //
 // ## States
@@ -89,7 +89,7 @@ pub struct ListViewCore<S: DataSource> {
     /// Embedded TabularSubstrate (selection/focus/navigation authority).
     pub substrate: TabularSubstrate,
 
-    /// Data adapter (RFC-HAL-188 integration seam).
+    /// Data adapter (SPEC-HAL-188 integration seam).
     pub adapter: DataAdapter<S>,
 
     /// Column titles (presentation layer, keyed by ColumnId).
@@ -141,7 +141,7 @@ pub struct ListViewCore<S: DataSource> {
     /// INV-RESIZE-HSCROLL-2: While dragging, scroll_x is frozen.
     pub horizontal_scroll_freeze: Option<Rc<Cell<bool>>>,
 
-    /// RFC-HAL-200: Declarative intent policy for interaction interpretation.
+    /// SPEC-HAL-200: Declarative intent policy for interaction interpretation.
     /// INV-INTENT-SINGLE-1: Exactly one policy per substrate.
     pub intent_policy: TabularIntentPolicy,
 
@@ -194,7 +194,7 @@ pub struct ListViewCore<S: DataSource> {
     /// out of the borrow before invocation, avoiding re-entrant borrow panics
     /// if the callback mutates anything reachable via Rc.
     ///
-    /// RFC-HAL-312A INV-312A-ACTIVATION-AUTHORITY.
+    /// SPEC-HAL-312A INV-312A-ACTIVATION-AUTHORITY.
     pub activation_callback: Option<std::rc::Rc<dyn Fn(RowId)>>,
 
     /// Cached scale factor for physical pixel snapping.
@@ -684,8 +684,8 @@ impl<S: DataSource> ListViewCore<S> {
     /// resolve_layout_geometry. This is the only place where DataSource
     /// mutations (push, clear, height changes) reach the substrate.
     ///
-    /// RFC-HAL-312A: Wires the DataAdapter invalidation pipeline that was
-    /// designed (RFC-HAL-188) but never connected.
+    /// SPEC-HAL-312A: Wires the DataAdapter invalidation pipeline that was
+    /// designed (SPEC-HAL-188) but never connected.
     pub fn sync_data_source(&mut self) {
         let result = self.adapter.process_invalidation();
         if !result.has_changes() {
@@ -703,7 +703,7 @@ impl<S: DataSource> ListViewCore<S> {
             self.row_ids = row_ids;
         }
 
-        // RFC-HAL-312A: Apply height changes.
+        // SPEC-HAL-312A: Apply height changes.
         if result.row_heights_changed {
             // Promote to variable-height mode on first height change
             // (INV-312A-VARIABLE-SWITCH).

@@ -1,8 +1,8 @@
-// RFC-HAL-130 RadioGroup Core Reducer
+// SPEC-HAL-130 RadioGroup Core Reducer
 // Pure semantic core. No widget. No paint. No input mapping.
 
 // ============================================================================
-// RadioId Type (RFC-HAL-130 Stage 1)
+// RadioId Type (SPEC-HAL-130 Stage 1)
 // ============================================================================
 
 /// Opaque identifier for a radio group member.
@@ -10,10 +10,10 @@
 pub struct RadioId(pub u32);
 
 // ============================================================================
-// Core State (RFC-HAL-130 Stage 1)
+// Core State (SPEC-HAL-130 Stage 1)
 // ============================================================================
 
-/// RadioGroup state vector (RFC-HAL-130 Stage 1)
+/// RadioGroup state vector (SPEC-HAL-130 Stage 1)
 ///
 /// Selection is group-owned, not member-owned.
 /// Individual RadioButton members are stateless projections.
@@ -41,10 +41,10 @@ impl Default for RadioGroupState {
 }
 
 // ============================================================================
-// Semantic Events (RFC-HAL-130 Stage 2) — CLOSED
+// Semantic Events (SPEC-HAL-130 Stage 2) — CLOSED
 // ============================================================================
 
-/// Semantic events for RadioGroup (RFC-HAL-130 Stage 2 + Stage 3)
+/// Semantic events for RadioGroup (SPEC-HAL-130 Stage 2 + Stage 3)
 ///
 /// This is the complete, closed set of events the group processes.
 /// No other event type is legal input (INV-E1).
@@ -65,10 +65,10 @@ pub enum RadioGroupEvent {
 }
 
 // ============================================================================
-// Core Reducer (RFC-HAL-130 Stages 3 + 4)
+// Core Reducer (SPEC-HAL-130 Stages 3 + 4)
 // ============================================================================
 
-/// Pure reducer implementing RFC-HAL-130 Stages 3 + 4.
+/// Pure reducer implementing SPEC-HAL-130 Stages 3 + 4.
 ///
 /// Mutates `state` synchronously.
 /// Returns `Some(new_selected)` only when `selected` actually changes.

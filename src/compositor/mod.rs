@@ -9,17 +9,17 @@
 //! The Multi-Window Architecture (MWA) layer is procedurally closed.
 //! This includes: Compositor, Multi-Surface, Overlay, and Interaction Domain isolation.
 //!
-//! **Any modification to this module requires explicit RFC amendment.**
+//! **Any modification to this module requires explicit SPEC amendment.**
 //!
 //! See `docs/MWA-AUDIT-REPORT.md` for the binding audit and invariant list.
 //!
 //! # Contract Selection
 //!
-//! - **BaseContract (RFC-HAL-081A)**: Single base surface only. Use `snapshot()`.
-//! - **MultiSurfaceContract (RFC-HAL-081B)**: Multiple base surfaces permitted.
+//! - **BaseContract (SPEC-HAL-081A)**: Single base surface only. Use `snapshot()`.
+//! - **MultiSurfaceContract (SPEC-HAL-081B)**: Multiple base surfaces permitted.
 //!   Use `snapshot_multi()` for multi-window rendering.
 //!
-//! # Authority Boundaries (RFC-HAL-081A, RFC-HAL-150)
+//! # Authority Boundaries (SPEC-HAL-081A, SPEC-HAL-150)
 //!
 //! The compositor MUST NOT:
 //! - Perform hit-testing at any level (INV-COMP-N11)
@@ -43,7 +43,7 @@
 //! # Module Structure
 //!
 //! - `surface.rs`: Frozen core (SurfaceId, SurfaceDescriptor, etc.)
-//! - `surface_role.rs`: Future RFC additive contract (SurfaceRole, provenance, markers)
+//! - `surface_role.rs`: Future SPEC additive contract (SurfaceRole, provenance, markers)
 //! - `stack.rs`: Surface stack management
 
 mod abi_guard;
@@ -64,21 +64,21 @@ pub use contract::{
 pub use stack::{ProjectedSurfaceView, SurfaceStackSnapshot};
 pub use surface::{SurfaceDescriptor, SurfaceId, SurfaceVisibility};
 
-// RFC-HAL-081B: Surface role type exports (type-level enforcement)
+// SPEC-HAL-081B: Surface role type exports (type-level enforcement)
 pub use surface_role::{BaseSurfaceTag, OverlaySurfaceTag, SurfaceRole};
 
-// RFC-HAL-081A Lockdown: SurfaceStack is pub(crate) only.
+// SPEC-HAL-081A Lockdown: SurfaceStack is pub(crate) only.
 // External code must go through Compositor → snapshot() path.
 // The only way to get renderable surface data is via SurfaceStackSnapshot.
 pub(crate) use stack::SurfaceStack;
 
 // ============================================================================
-// Future RFC Exports (Additive Contract - RFC-HAL-081C)
+// Future SPEC Exports (Additive Contract - SPEC-HAL-081C)
 // ============================================================================
 //
 // These types are scaffolding for future overlay integration.
 // They are NOT embedded in current contract structs. They compile but are unused
-// until future RFC implementation begins.
+// until future SPEC implementation begins.
 
 pub use surface_role::{SurfaceProvenance, SurfaceRoleKind};
 
@@ -86,7 +86,7 @@ use crate::core::math::RectF;
 
 /// Compositor state for a single window.
 ///
-/// RFC-HAL-081A: Core surfaces only.
+/// SPEC-HAL-081A: Core surfaces only.
 /// Manages an ordered stack of surfaces for composition.
 ///
 /// # Invariants
@@ -206,7 +206,7 @@ impl Compositor {
     /// Active, overlay, and focused surface fields are passed through verbatim.
     /// SurfaceStack does not retain any projection data.
     ///
-    /// RFC-HAL-246 consumption entry point. Zero navigation imports.
+    /// SPEC-HAL-246 consumption entry point. Zero navigation imports.
     pub fn apply_projection(
         &self,
         navigation_surfaces: &[SurfaceId],
@@ -233,7 +233,7 @@ impl Compositor {
     /// (EventFlow, RenderGraph). The compositor exposes descriptors
     /// but does not execute routing or rendering.
     ///
-    /// # Contract Enforcement (RFC-HAL-081A)
+    /// # Contract Enforcement (SPEC-HAL-081A)
     ///
     /// Enforces single base surface constraint. Panics in debug builds
     /// if more than one base surface exists.
@@ -242,7 +242,7 @@ impl Compositor {
         self.stack.snapshot()
     }
 
-    /// Get a snapshot of the surface stack for multi-surface rendering (RFC-HAL-081B).
+    /// Get a snapshot of the surface stack for multi-surface rendering (SPEC-HAL-081B).
     ///
     /// Returns `SurfaceStackSnapshot<MultiSurfaceContract>`, which permits
     /// multiple base surfaces. Overlay surfaces are still filtered out.
@@ -279,13 +279,13 @@ impl Compositor {
     /// Returns `None` if the surface does not exist OR if it is an overlay surface.
     /// Note: This creates a temporary descriptor. For batch access, use `snapshot()`.
     ///
-    /// # Overlay Isolation (RFC-HAL-081C)
+    /// # Overlay Isolation (SPEC-HAL-081C)
     ///
     /// This method returns ONLY base surface descriptors. Overlay surfaces
     /// are not accessible through this path - use `overlay_parent()` and
     /// `overlays_of()` for explicit overlay queries.
     pub fn get_surface(&self, id: SurfaceId) -> Option<SurfaceDescriptor> {
-        // RFC-HAL-081C: Filter to base surfaces only (matches snapshot() contract).
+        // SPEC-HAL-081C: Filter to base surfaces only (matches snapshot() contract).
         // Overlay queries must use explicit overlay API (overlay_parent, overlays_of).
         self.stack
             .get_state(id)
@@ -294,12 +294,12 @@ impl Compositor {
     }
 
     // ========================================================================
-    // RFC-HAL-081C: Overlay Surface API
+    // SPEC-HAL-081C: Overlay Surface API
     // ========================================================================
 
     /// Create an overlay surface attached to a parent base surface.
     ///
-    /// RFC-HAL-081C: Overlay surfaces are compositor-internal and do not
+    /// SPEC-HAL-081C: Overlay surfaces are compositor-internal and do not
     /// appear in renderer-facing snapshots.
     ///
     /// # Arguments
@@ -319,7 +319,7 @@ impl Compositor {
     /// # Authority Boundary
     ///
     /// This method provides surface lifecycle only. No input/capture/focus/modal
-    /// semantics (RFC-HAL-150 boundary).
+    /// semantics (SPEC-HAL-150 boundary).
     pub fn create_overlay_surface(
         &mut self,
         parent: SurfaceId,
@@ -333,7 +333,7 @@ impl Compositor {
 
     /// Get the parent surface of an overlay.
     ///
-    /// RFC-HAL-081C: Read-only query for overlay provenance.
+    /// SPEC-HAL-081C: Read-only query for overlay provenance.
     ///
     /// # Returns
     ///
@@ -352,7 +352,7 @@ impl Compositor {
 
     /// Get all overlay children of a base surface.
     ///
-    /// RFC-HAL-081C: Read-only query for overlay enumeration.
+    /// SPEC-HAL-081C: Read-only query for overlay enumeration.
     ///
     /// # Returns
     ///
@@ -379,7 +379,7 @@ impl Compositor {
 /// This is a documentation marker. Actual enforcement is via code review
 /// and the module structure itself (no `use` statements for forbidden modules).
 ///
-/// Forbidden imports (RFC-HAL-081A STOP-08):
+/// Forbidden imports (SPEC-HAL-081A STOP-08):
 /// - crate::core::widget (widget ownership)
 /// - crate::core::event_router (input routing)
 /// - crate::core::layout (layout participation)
@@ -388,10 +388,10 @@ impl Compositor {
 /// The compositor module has NO imports from these modules.
 /// Any future import would be a STOP-08 violation.
 ///
-/// # RFC-HAL-082A Override (Binding)
+/// # SPEC-HAL-082A Override (Binding)
 ///
-/// RFC-HAL-082 described per-window compositors, renderers, widget trees.
-/// RFC-HAL-082A **overrides** this: windows are transport-only, non-authoritative.
+/// SPEC-HAL-082 described per-window compositors, renderers, widget trees.
+/// SPEC-HAL-082A **overrides** this: windows are transport-only, non-authoritative.
 /// The compositor is surface-scoped, not window-scoped. This is intentional.
 /// Do NOT add window-ownership semantics to the compositor.
 #[doc(hidden)]
@@ -400,16 +400,16 @@ mod _authority_firewall {
     // It contains no code.
     //
     // If you need to add an import to the compositor module, check
-    // RFC-HAL-081A first. Imports from widget/event_router/layout/style
-    // are FORBIDDEN and require RFC amendment.
+    // SPEC-HAL-081A first. Imports from widget/event_router/layout/style
+    // are FORBIDDEN and require SPEC amendment.
 }
 
 // ============================================================================
-// MWA Deferred Items — Explicitly Sealed (RFC-HAL-082A Non-Goals)
+// MWA Deferred Items — Explicitly Sealed (SPEC-HAL-082A Non-Goals)
 // ============================================================================
 //
 // The following features are EXPLICITLY OUT OF SCOPE for the MWA layer.
-// They are not "left for later" — they are forbidden without RFC amendment.
+// They are not "left for later" — they are forbidden without SPEC amendment.
 //
 // SEALED-MWA-001: Multi-monitor placement policy
 //   - NO monitor enumeration in compositor
@@ -429,15 +429,15 @@ mod _authority_firewall {
 // SEALED-MWA-004: Cross-window drag-and-drop
 //   - NO drag context migration in compositor
 //   - NO cross-surface pointer handoff semantics
-//   - Drag is interaction-domain scoped (RFC-HAL-151)
+//   - Drag is interaction-domain scoped (SPEC-HAL-151)
 //
 // SEALED-MWA-005: Per-window independent widget trees
 //   - NO WidgetTree ownership in compositor or window
 //   - Current: single shared tree, multiple surfaces
-//   - Per-window trees require explicit RFC
+//   - Per-window trees require explicit SPEC
 //
 // Any attempt to implement these features in the compositor module
-// violates the MWA closure and requires RFC amendment.
+// violates the MWA closure and requires SPEC amendment.
 
 #[cfg(test)]
 mod tests {
@@ -502,10 +502,10 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-081C: Compositor Overlay API Tests
+    // SPEC-HAL-081C: Compositor Overlay API Tests
     // ========================================================================
 
-    /// RFC-HAL-081C: Overlay creation succeeds with valid parent.
+    /// SPEC-HAL-081C: Overlay creation succeeds with valid parent.
     #[test]
     fn compositor_create_overlay_surface_success() {
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
@@ -533,7 +533,7 @@ mod tests {
         assert_eq!(compositor.overlay_parent(base_id), None);
     }
 
-    /// RFC-HAL-081C: Overlay creation rejects nonexistent parent.
+    /// SPEC-HAL-081C: Overlay creation rejects nonexistent parent.
     #[test]
     fn compositor_create_overlay_surface_rejects_nonexistent_parent() {
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
@@ -557,7 +557,7 @@ mod tests {
         );
     }
 
-    /// RFC-HAL-081C: Overlay creation rejects overlay as parent.
+    /// SPEC-HAL-081C: Overlay creation rejects overlay as parent.
     #[test]
     fn compositor_create_overlay_surface_rejects_overlay_parent() {
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
@@ -588,7 +588,7 @@ mod tests {
         );
     }
 
-    /// RFC-HAL-081C: Overlay creation rejects z_index <= parent.
+    /// SPEC-HAL-081C: Overlay creation rejects z_index <= parent.
     #[test]
     fn compositor_create_overlay_surface_rejects_low_z() {
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
@@ -622,7 +622,7 @@ mod tests {
         );
     }
 
-    /// RFC-HAL-081C: overlays_of returns children sorted by z-index.
+    /// SPEC-HAL-081C: overlays_of returns children sorted by z-index.
     #[test]
     fn compositor_overlays_of_returns_sorted_by_z() {
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
@@ -665,7 +665,7 @@ mod tests {
         assert_eq!(overlays[2], overlay_z30, "Third overlay should be z=30");
     }
 
-    /// RFC-HAL-081C: Destroying base cascades to all overlays.
+    /// SPEC-HAL-081C: Destroying base cascades to all overlays.
     #[test]
     fn compositor_destroy_base_cascades_to_overlays() {
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
@@ -714,7 +714,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-081C: Snapshot & Query Hardening Tests
+    // SPEC-HAL-081C: Snapshot & Query Hardening Tests
     // ========================================================================
 
     /// INVARIANT: No snapshot path ever returns overlay surfaces.

@@ -1,4 +1,4 @@
-// RFC-HAL-241: Drag and Drop Demo
+// SPEC-HAL-241: Drag and Drop Demo
 // Demonstrates list item reorder via drag-and-drop.
 // DraggableItem widgets produce drag payloads and accept drops,
 // communicating reorder events via FormBinder.
@@ -20,7 +20,7 @@ fn main() {
         .with_max_level(tracing::Level::INFO)
         .init();
 
-    println!("=== Drag & Drop Demo (RFC-HAL-241) ===");
+    println!("=== Drag & Drop Demo (SPEC-HAL-241) ===");
     println!("Drag items to reorder | Escape to exit");
     println!("======================================\n");
 
@@ -134,7 +134,7 @@ impl Widget for DraggableItem {
         "DraggableItem"
     }
 
-    // RFC-HAL-241: Drag payload = source index
+    // SPEC-HAL-241: Drag payload = source index
     fn drag_payload(&self) -> Option<Box<dyn std::any::Any>> {
         Some(Box::new(self.index))
     }
@@ -180,7 +180,7 @@ impl Widget for DraggableItem {
         );
     }
 
-    // RFC-HAL-241: Accept drops of usize (item index)
+    // SPEC-HAL-241: Accept drops of usize (item index)
     fn accepts_drop(&self, payload_type: std::any::TypeId) -> bool {
         payload_type == std::any::TypeId::of::<usize>()
     }
@@ -250,7 +250,7 @@ impl Screen for DragDropScreen {
         // Title
         cx.tree.add_child(
             root,
-            Box::new(Label::new("Drag & Drop Demo (RFC-HAL-241)")),
+            Box::new(Label::new("Drag & Drop Demo (SPEC-HAL-241)")),
             None,
             1,
         );

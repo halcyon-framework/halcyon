@@ -1,4 +1,4 @@
-// RFC-HAL-052 Stage 8: Text Insertion Ops Tests
+// SPEC-HAL-052 Stage 8: Text Insertion Ops Tests
 
 use halcyon::core::editing::{
     ClusterBoundary, Selection, TextCursor, TextEditOp, apply_edit_op, apply_insert_op,

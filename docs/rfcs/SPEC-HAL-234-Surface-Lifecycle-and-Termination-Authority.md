@@ -1,16 +1,16 @@
-# RFC-HAL-234: Surface Lifecycle and Termination Authority
+# SPEC-HAL-234: Surface Lifecycle and Termination Authority
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Navigation / Surface Orchestration Authority
 **Owner:** Core Architecture
-**Depends On:** RFC-HAL-150, RFC-HAL-163, RFC-HAL-228
-**Enables:** RFC-HAL-233, RFC-HAL-235, RFC-HAL-236, RFC-HAL-237
+**Depends On:** SPEC-HAL-150, SPEC-HAL-163, SPEC-HAL-228
+**Enables:** SPEC-HAL-233, SPEC-HAL-235, SPEC-HAL-236, SPEC-HAL-237
 
 ---
 
 ## 1. Purpose
 
-This RFC defines surface lifecycle and termination authority in Halcyon.
+This SPEC defines surface lifecycle and termination authority in Halcyon.
 
 It establishes:
 - which subsystem may request surface termination
@@ -18,7 +18,7 @@ It establishes:
 - when termination is legal
 - when termination is forbidden
 
-This RFC explicitly prevents lifecycle logic from leaking into the compositor and prevents widgets, focus logic, or overlays from destroying surfaces.
+This SPEC explicitly prevents lifecycle logic from leaking into the compositor and prevents widgets, focus logic, or overlays from destroying surfaces.
 
 ---
 
@@ -64,7 +64,7 @@ The following subsystems may request termination:
 | Subsystem | May Request | Notes |
 |---|---|---|
 | NavigationHost | Yes | Via navigation path change |
-| Step Controller (RFC-233) | Yes | Semantic only |
+| Step Controller (SPEC-233) | Yes | Semantic only |
 | Application Layer | Yes | Through navigation intents |
 | Focus System | No | Explicitly forbidden |
 | Widget Layer | No | Explicitly forbidden |
@@ -168,7 +168,7 @@ NavigationHost must not call compositor APIs.
 
 ## 8. Compositor Boundary Guarantee
 
-This RFC does not add:
+This SPEC does not add:
 - lifecycle state to compositor
 - semantic flags to compositor
 - navigation knowledge to compositor
@@ -196,7 +196,7 @@ No subsystem may infer lifecycle transitions from compositor state alone.
 
 ## 10. Non-Goals
 
-This RFC does not define:
+This SPEC does not define:
 - animation
 - visual transitions
 - timing

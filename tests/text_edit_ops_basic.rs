@@ -1,4 +1,4 @@
-// RFC-HAL-052 Stage 7: Basic Editing Ops Tests
+// SPEC-HAL-052 Stage 7: Basic Editing Ops Tests
 
 use halcyon::core::editing::{ClusterBoundary, Selection, TextCursor, TextEditOp, apply_edit_op};
 

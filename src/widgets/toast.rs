@@ -1,4 +1,4 @@
-// RFC-HAL-269A: Toast Stack Interaction Model — Widget
+// SPEC-HAL-269A: Toast Stack Interaction Model — Widget
 //
 // Self-rendering overlay widget. No modal. No scrim. No pointer capture.
 // All bg fills use TextBackgroundSpan (INV-BG-FILL).

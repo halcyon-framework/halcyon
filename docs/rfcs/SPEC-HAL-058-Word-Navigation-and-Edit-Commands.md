@@ -1,4 +1,4 @@
-# RFC-HAL-058: Word Navigation, Word Deletion & Granular Text Commands
+# SPEC-HAL-058: Word Navigation, Word Deletion & Granular Text Commands
 
 Double-Click Selection, Ctrl+Arrow Movement, Ctrl+Backspace/Delete, Home/End, Select-All
 
@@ -6,23 +6,23 @@ Status: Draft
 Author: Daedalus
 Depends on:
 
-* **RFC-HAL-052** (Editing Model)
-* **RFC-HAL-054** (TextField Architecture)
-* **RFC-HAL-055** (Undo/Redo System)
-* **RFC-HAL-056** (Clipboard)
-* **RFC-HAL-057** (SecureEntry Mode)
-* **RFC-HAL-048** (Paragraph & Line Layout)
+* **SPEC-HAL-052** (Editing Model)
+* **SPEC-HAL-054** (TextField Architecture)
+* **SPEC-HAL-055** (Undo/Redo System)
+* **SPEC-HAL-056** (Clipboard)
+* **SPEC-HAL-057** (SecureEntry Mode)
+* **SPEC-HAL-048** (Paragraph & Line Layout)
 
 Planned follow-ups:
 
-* RFC-HAL-059 (Touch / Virtual Keyboard Navigation)
-* RFC-HAL-060 (RichTextField / Inline Formatting)
+* SPEC-HAL-059 (Touch / Virtual Keyboard Navigation)
+* SPEC-HAL-060 (RichTextField / Inline Formatting)
 
 ---
 
 ## 1. Summary
 
-This RFC defines advanced text editing commands familiar from modern editors:
+This SPEC defines advanced text editing commands familiar from modern editors:
 
 * Ctrl+← / Ctrl+→ — jump by “word”
 * Ctrl+Backspace — delete previous word
@@ -34,20 +34,20 @@ This RFC defines advanced text editing commands familiar from modern editors:
 * Shift+ variants for selection extension
 * Cluster-safe, Unicode-aware behavior
 
-This RFC creates a **complete high-level text command layer**, making Halcyon usable for serious editing beyond single-character operations.
+This SPEC creates a **complete high-level text command layer**, making Halcyon usable for serious editing beyond single-character operations.
 
 ---
 
 ## 2. Motivation
 
-Current text model supports cluster-level movement (RFC-052), which is correct but inconvenient for users:
+Current text model supports cluster-level movement (SPEC-052), which is correct but inconvenient for users:
 
 * Jumping letter-by-letter is slow
 * Deleting words requires repeated Backspace
 * Selecting words manually is annoying
 * Modern apps rely on Ctrl+Arrow, Ctrl+Backspace, double-click
 
-This RFC adds a high-level semantic layer without disturbing:
+This SPEC adds a high-level semantic layer without disturbing:
 
 * underlying cluster model
 * IME rules

@@ -1,6 +1,6 @@
-# **RFC-HAL-075 — Style Property Indexing & SIMD Merge Engine**
+# **SPEC-HAL-075 — Style Property Indexing & SIMD Merge Engine**
 
-**RFC-HAL-075**
+**SPEC-HAL-075**
 **Style Property Indexing & SIMD Merge Engine**
 **Author:** Halcyon Architect
 **Status:** Draft
@@ -8,10 +8,10 @@
 
 **Depends On:**
 
-* RFC-HAL-072 Declarative StyleSheets
-* RFC-HAL-073 Composition & Inheritance Model
-* RFC-HAL-074 Style Runtime Engine
-* RFC-HAL-046 Widget Model v2
+* SPEC-HAL-072 Declarative StyleSheets
+* SPEC-HAL-073 Composition & Inheritance Model
+* SPEC-HAL-074 Style Runtime Engine
+* SPEC-HAL-046 Widget Model v2
 
 **Implements:**
 The **low-level engine** that makes Halcyon’s style system fast, deterministic, and zero-branch in the hot path:
@@ -23,7 +23,7 @@ The **low-level engine** that makes Halcyon’s style system fast, deterministic
 * property metadata tables
 * inheritance and animatability tables
 
-This RFC defines the **machine-level backbone** under 072–074.
+This SPEC defines the **machine-level backbone** under 072–074.
 Without 075, the style engine would be slow, branchy, and unpredictable.
 
 ---
@@ -250,7 +250,7 @@ diff.mask[i] = (old[i] != new[i])
 
 SIMD “not equal” across all f32 and f32x4 slots.
 
-This immediately produces diff for RFC-074.
+This immediately produces diff for SPEC-074.
 
 ---
 

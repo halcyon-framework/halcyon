@@ -1,21 +1,21 @@
 // =============================================================================
-// RFC-HAL-164/165/168: TabularSubstrate Invariant Enforcement Guards
+// SPEC-HAL-164/165/168: TabularSubstrate Invariant Enforcement Guards
 // =============================================================================
 //
 // This module provides guards that enforce TabularSubstrate invariants:
 //
-// RFC-HAL-164:
+// SPEC-HAL-164:
 // - INVARIANT-1: Column geometry resolved once per evaluation.
 // - INVARIANT-2: Header/Body/Footer must not compute column widths independently.
 // - INVARIANT-3: No projection may mutate column geometry during paint or input.
 //
-// RFC-HAL-165:
+// SPEC-HAL-165:
 // - INVARIANT-1: Column Model owned exclusively by TabularSubstrate.
 // - INVARIANT-4: Column geometry resolved at most once per evaluation.
 // - INVARIANT-5: Cannot read geometry before resolution.
 // - INVARIANT-6: Cannot re-resolve geometry after resolution.
 //
-// RFC-HAL-168:
+// SPEC-HAL-168:
 // - INVARIANT-1: Horizontal geometry resolution owned by TabularSubstrate layout phase.
 // - INVARIANT-4: Horizontal geometry resolved exactly once per layout pass.
 // =============================================================================
@@ -37,7 +37,7 @@ pub enum FramePhase {
 
 /// Guard for tracking evaluation phase and enforcing phase-specific invariants.
 ///
-/// RFC-HAL-164/165/168: Ensures geometry operations happen in the correct phase.
+/// SPEC-HAL-164/165/168: Ensures geometry operations happen in the correct phase.
 #[derive(Debug)]
 pub struct EvaluationPhaseGuard {
     /// Current evaluation phase.
@@ -84,25 +84,25 @@ impl EvaluationPhaseGuard {
 
     /// Enter layout phase.
     ///
-    /// RFC-HAL-168 INVARIANT-1: Only TabularSubstrate layout phase may resolve geometry.
+    /// SPEC-HAL-168 INVARIANT-1: Only TabularSubstrate layout phase may resolve geometry.
     pub fn enter_layout(&self) {
         debug_assert_eq!(
             self.phase.get(),
             FramePhase::PreLayout,
-            "RFC-HAL-168: Layout phase must be entered from PreLayout"
+            "SPEC-HAL-168: Layout phase must be entered from PreLayout"
         );
         self.phase.set(FramePhase::Layout);
     }
 
     /// Mark geometry as resolved.
     ///
-    /// RFC-HAL-165 INVARIANT-4: Geometry resolved at most once per evaluation.
+    /// SPEC-HAL-165 INVARIANT-4: Geometry resolved at most once per evaluation.
     pub fn mark_geometry_resolved(&self) {
         if self.geometry_resolved.get() {
             panic!(
                 "\n\
                 ╔══════════════════════════════════════════════════════════════════════╗\n\
-                ║  RFC-HAL-165 INVARIANT-4 VIOLATION: Double geometry resolution       ║\n\
+                ║  SPEC-HAL-165 INVARIANT-4 VIOLATION: Double geometry resolution       ║\n\
                 ╠══════════════════════════════════════════════════════════════════════╣\n\
                 ║  Column geometry was already resolved for evaluation {}.            \n\
                 ║  Geometry must be resolved at most once per evaluation.              ║\n\
@@ -117,7 +117,7 @@ impl EvaluationPhaseGuard {
     pub fn enter_paint(&self) {
         debug_assert!(
             self.phase.get() == FramePhase::Layout || self.phase.get() == FramePhase::PreLayout,
-            "RFC-HAL-164: Paint phase must follow Layout phase"
+            "SPEC-HAL-164: Paint phase must follow Layout phase"
         );
         self.phase.set(FramePhase::Paint);
     }
@@ -129,13 +129,13 @@ impl EvaluationPhaseGuard {
 
     /// Assert that geometry can be read.
     ///
-    /// RFC-HAL-165 INVARIANT-5: Cannot read geometry before resolution.
+    /// SPEC-HAL-165 INVARIANT-5: Cannot read geometry before resolution.
     pub fn assert_geometry_readable(&self) {
         if !self.geometry_resolved.get() {
             panic!(
                 "\n\
                 ╔══════════════════════════════════════════════════════════════════════╗\n\
-                ║  RFC-HAL-165 INVARIANT-5 VIOLATION: Geometry read before resolution  ║\n\
+                ║  SPEC-HAL-165 INVARIANT-5 VIOLATION: Geometry read before resolution  ║\n\
                 ╠══════════════════════════════════════════════════════════════════════╣\n\
                 ║  Column geometry was accessed before resolve() was called.           ║\n\
                 ║  Geometry must be resolved during layout phase before any reads.     ║\n\
@@ -146,14 +146,14 @@ impl EvaluationPhaseGuard {
 
     /// Assert that geometry can be mutated.
     ///
-    /// RFC-HAL-164 INVARIANT-3: No projection may mutate geometry during paint or input.
+    /// SPEC-HAL-164 INVARIANT-3: No projection may mutate geometry during paint or input.
     pub fn assert_geometry_mutable(&self) {
         let phase = self.phase.get();
         if phase != FramePhase::Layout && phase != FramePhase::PreLayout {
             panic!(
                 "\n\
                 ╔══════════════════════════════════════════════════════════════════════╗\n\
-                ║  RFC-HAL-164 INVARIANT-3 VIOLATION: Geometry mutation outside layout ║\n\
+                ║  SPEC-HAL-164 INVARIANT-3 VIOLATION: Geometry mutation outside layout ║\n\
                 ╠══════════════════════════════════════════════════════════════════════╣\n\
                 ║  Attempted to mutate column geometry during {:?} phase.            \n\
                 ║  Geometry may only be mutated during Layout phase.                   ║\n\
@@ -165,13 +165,13 @@ impl EvaluationPhaseGuard {
 
     /// Assert that we are in layout phase.
     ///
-    /// RFC-HAL-168 INVARIANT-1: Geometry resolution owned by layout phase.
+    /// SPEC-HAL-168 INVARIANT-1: Geometry resolution owned by layout phase.
     pub fn assert_layout_phase(&self) {
         if self.phase.get() != FramePhase::Layout {
             panic!(
                 "\n\
                 ╔══════════════════════════════════════════════════════════════════════╗\n\
-                ║  RFC-HAL-168 INVARIANT-1 VIOLATION: Operation outside layout phase   ║\n\
+                ║  SPEC-HAL-168 INVARIANT-1 VIOLATION: Operation outside layout phase   ║\n\
                 ╠══════════════════════════════════════════════════════════════════════╣\n\
                 ║  This operation is only legal during the Layout phase.               ║\n\
                 ║  Current phase: {:?}                                                \n\
@@ -190,8 +190,8 @@ impl Default for EvaluationPhaseGuard {
 
 /// Guard for ensuring column model ownership.
 ///
-/// RFC-HAL-165 INVARIANT-1: Column Model owned exclusively by TabularSubstrate.
-/// RFC-HAL-165 INVARIANT-2: Projections may observe but not mutate.
+/// SPEC-HAL-165 INVARIANT-1: Column Model owned exclusively by TabularSubstrate.
+/// SPEC-HAL-165 INVARIANT-2: Projections may observe but not mutate.
 #[derive(Debug)]
 pub struct ColumnModelGuard {
     /// Whether mutation is currently allowed.
@@ -218,13 +218,13 @@ impl ColumnModelGuard {
 
     /// Assert that mutation is allowed.
     ///
-    /// RFC-HAL-165 INVARIANT-2: Projections may observe but not mutate.
+    /// SPEC-HAL-165 INVARIANT-2: Projections may observe but not mutate.
     pub fn assert_mutation_allowed(&self) {
         if !self.mutation_allowed.get() {
             panic!(
                 "\n\
                 ╔══════════════════════════════════════════════════════════════════════╗\n\
-                ║  RFC-HAL-165 INVARIANT-2 VIOLATION: Column model mutation from proj  ║\n\
+                ║  SPEC-HAL-165 INVARIANT-2 VIOLATION: Column model mutation from proj  ║\n\
                 ╠══════════════════════════════════════════════════════════════════════╣\n\
                 ║  A projection attempted to mutate the column model.                  ║\n\
                 ║  Projections may observe column state but must not mutate it.        ║\n\
@@ -247,7 +247,7 @@ impl Default for ColumnModelGuard {
 
 /// Guard for ensuring row model ownership.
 ///
-/// RFC-HAL-167 INVARIANT-4: Only virtualization layer decides which rows are realized.
+/// SPEC-HAL-167 INVARIANT-4: Only virtualization layer decides which rows are realized.
 #[derive(Debug)]
 pub struct RowModelGuard {
     /// Whether realization changes are allowed.
@@ -274,13 +274,13 @@ impl RowModelGuard {
 
     /// Assert that realization changes are allowed.
     ///
-    /// RFC-HAL-167 INVARIANT-4: Only virtualization layer decides realization.
+    /// SPEC-HAL-167 INVARIANT-4: Only virtualization layer decides realization.
     pub fn assert_realization_allowed(&self) {
         if !self.realization_allowed.get() {
             panic!(
                 "\n\
                 ╔══════════════════════════════════════════════════════════════════════╗\n\
-                ║  RFC-HAL-167 INVARIANT-4 VIOLATION: Row realization outside virt     ║\n\
+                ║  SPEC-HAL-167 INVARIANT-4 VIOLATION: Row realization outside virt     ║\n\
                 ╠══════════════════════════════════════════════════════════════════════╣\n\
                 ║  Attempted to change row realization outside virtualization layer.   ║\n\
                 ║  Only the virtualization layer may decide which rows are realized.   ║\n\
@@ -298,7 +298,7 @@ impl Default for RowModelGuard {
 
 /// Guard for ensuring row identity stability during sort processing.
 ///
-/// RFC-HAL-171 INVARIANT-SORT-4: Sorting never changes RowId identity mapping
+/// SPEC-HAL-171 INVARIANT-SORT-4: Sorting never changes RowId identity mapping
 /// for a given underlying data row; it only changes realization order.
 ///
 /// This guard prevents structural mutations to RowModel (push, remove, reorder)
@@ -319,14 +319,14 @@ impl SortProcessingGuard {
 
     /// Begin sort processing (locks RowModel mutation).
     ///
-    /// RFC-HAL-171: Called before compute_sorted_indices and realization.
+    /// SPEC-HAL-171: Called before compute_sorted_indices and realization.
     pub fn begin_sort_processing(&self) {
         self.sort_processing.set(true);
     }
 
     /// End sort processing (unlocks RowModel mutation).
     ///
-    /// RFC-HAL-171: Called after realization is complete.
+    /// SPEC-HAL-171: Called after realization is complete.
     pub fn end_sort_processing(&self) {
         self.sort_processing.set(false);
     }
@@ -338,14 +338,14 @@ impl SortProcessingGuard {
 
     /// Assert that RowModel mutation is allowed.
     ///
-    /// RFC-HAL-171 INVARIANT-SORT-4: Panics if called during sort processing.
+    /// SPEC-HAL-171 INVARIANT-SORT-4: Panics if called during sort processing.
     /// RowModel must not be structurally mutated during the sort → realization pipeline.
     pub fn assert_row_mutation_allowed(&self) {
         if self.sort_processing.get() {
             panic!(
                 "\n\
                 ╔══════════════════════════════════════════════════════════════════════╗\n\
-                ║  RFC-HAL-171 INVARIANT-SORT-4 VIOLATION: RowModel mutation during    ║\n\
+                ║  SPEC-HAL-171 INVARIANT-SORT-4 VIOLATION: RowModel mutation during    ║\n\
                 ║  sort processing                                                      ║\n\
                 ╠══════════════════════════════════════════════════════════════════════╣\n\
                 ║  Attempted to mutate RowModel during sort → realization pipeline.    ║\n\

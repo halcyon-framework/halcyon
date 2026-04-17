@@ -1,4 +1,4 @@
-# RFC-HAL-290: **Node Selection and Multi-Select**
+# SPEC-HAL-290: **Node Selection and Multi-Select**
 
 ### *Single, Multi, and Rubber-Band Selection for Canvas Items*
 
@@ -6,9 +6,9 @@
 **Status:** Draft (Binding upon adoption)
 **Depends on:**
 
-* RFC-HAL-002 (Constitution & Architectural Invariants)
-* RFC-HAL-284 (Infinite Canvas)
-* RFC-HAL-285 (Canvas Item Protocol)
+* SPEC-HAL-002 (Constitution & Architectural Invariants)
+* SPEC-HAL-284 (Infinite Canvas)
+* SPEC-HAL-285 (Canvas Item Protocol)
 
 ---
 
@@ -16,7 +16,7 @@
 
 Define the selection model and bulk operations for items on the infinite canvas. Selection is the gateway to all manipulation — move, delete, duplicate, copy/paste, align, group.
 
-Note: The CanvasItemList (RFC-285) provides the selection storage. This RFC defines the interaction rules and bulk operations built on top.
+Note: The CanvasItemList (SPEC-285) provides the selection storage. This SPEC defines the interaction rules and bulk operations built on top.
 
 ---
 
@@ -134,4 +134,4 @@ on_items_duplicated: Option<Box<dyn FnMut(&[(u64, u64)])>>,  // (old_id, new_id)
 
 - Lasso selection (freeform polygon instead of rectangle — future)
 - Alignment tools (future extension)
-- Grouping into visual containers (RFC-292 handles frames)
+- Grouping into visual containers (SPEC-292 handles frames)

@@ -1,4 +1,4 @@
-// RFC-HAL-312 §4.3: Data Source Adapter
+// SPEC-HAL-312 §4.3: Data Source Adapter
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -53,7 +53,7 @@ pub struct EventLogDataSource {
     message_column: Option<ColumnId>,
     timestamp_formatter: TimestampFormatter,
     pending_events: Vec<DataInvalidationEvent>,
-    /// RFC-HAL-312A: Currently expanded row IDs.
+    /// SPEC-HAL-312A: Currently expanded row IDs.
     /// INV-312A-SINGLE-SOURCE: This is the sole owner of expansion state.
     expanded: HashSet<RowId>,
     /// Collapsed row height (from EventLogConfig).

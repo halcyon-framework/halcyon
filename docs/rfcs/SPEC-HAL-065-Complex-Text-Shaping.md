@@ -1,4 +1,4 @@
-# **RFC-HAL-065 — Complex Text Shaping (rustybuzz Integration)**
+# **SPEC-HAL-065 — Complex Text Shaping (rustybuzz Integration)**
 
 **Cross-Platform Unicode Shaping for All Scripts**
 
@@ -6,10 +6,10 @@
 **Author:** JC
 **Depends on:**
 
-* **RFC-HAL-049** (Font Resolution & Fallback)
-* **RFC-HAL-051** (Unified Font Loading & Platform Font Handles)
-* **RFC-HAL-048** (Paragraph & Text Layout)
-* **RFC-HAL-047** (Native Text Rendering Backends)
+* **SPEC-HAL-049** (Font Resolution & Fallback)
+* **SPEC-HAL-051** (Unified Font Loading & Platform Font Handles)
+* **SPEC-HAL-048** (Paragraph & Text Layout)
+* **SPEC-HAL-047** (Native Text Rendering Backends)
 
 **Provides:**
 
@@ -29,7 +29,7 @@
 
 Shaping = turning text (`&str`) into **glyph clusters** with exact positions in physical pixels.
 
-This RFC defines:
+This SPEC defines:
 
 1. The **engine’s unified shaping pipeline**, used on all platforms
 2. **rustybuzz** as the official shaping engine (pure Rust HarfBuzz)
@@ -59,7 +59,7 @@ rustybuzz is:
 * No native dependencies
 * WASM-safe
 * Byte-for-byte identical shaping behavior to HarfBuzz
-* Works directly with `Arc<Vec<u8>>` from RFC-051
+* Works directly with `Arc<Vec<u8>>` from SPEC-051
 
 Exactly what we need.
 
@@ -87,7 +87,7 @@ Each shaping run uses exactly **one** LoadedFontFace.
 
 If missing glyphs are detected:
 
-* RFC-049 fallback logic splits a new run with a fallback face.
+* SPEC-049 fallback logic splits a new run with a fallback face.
 
 ### **3.3 Coordinate invariant**
 
@@ -139,7 +139,7 @@ pub fn shape(
 ) -> Vec<ShapedCluster>;
 ```
 
-Direction comes from RFC-049 / ParagraphEngine.
+Direction comes from SPEC-049 / ParagraphEngine.
 
 ---
 
@@ -154,7 +154,7 @@ LeftToRight
 RightToLeft
 ```
 
-RFC-065 disallows TTB (Top-to-Bottom); not relevant for UI.
+SPEC-065 disallows TTB (Top-to-Bottom); not relevant for UI.
 
 Direction detection rules:
 
@@ -182,7 +182,7 @@ No script guessing from HarfBuzz—rustybuzz handles subtables automatically.
 
 ```
 ParagraphEngine
-    ↓ resolve run (RFC-049)
+    ↓ resolve run (SPEC-049)
 LoadedFontFace
     ↓
 TextShaper (rustybuzz)
@@ -204,7 +204,7 @@ NativeFontBackend rasterization
 
 ### **6.3 No font fallback in rustybuzz**
 
-Fallback is upstream in RFC-049.
+Fallback is upstream in SPEC-049.
 Each cluster belongs to exactly one face.
 
 ---
@@ -234,8 +234,8 @@ No extra logic required.
 
 We rely on:
 
-* coverage maps (RFC-051)
-* fallback (RFC-049)
+* coverage maps (SPEC-051)
+* fallback (SPEC-049)
 
 If emoji unsupported → fallback to color glyph font → fallback to BW glyph font.
 
@@ -267,7 +267,7 @@ using their platform handle (DirectWrite/CT/FT).
 
 # **10. Missing-Glyph Fallback Logic**
 
-Placed in RFC-049:
+Placed in SPEC-049:
 
 * rustybuzz doesn’t do fallback
 * ParagraphEngine checks coverage map
@@ -372,7 +372,7 @@ Shaping always uses TextShaper.
 
 # **15. Security**
 
-* Input font bytes validated in RFC-051
+* Input font bytes validated in SPEC-051
 * rustybuzz is memory-safe
 * No raw pointer exposure
 * No platform shaping APIs invoked

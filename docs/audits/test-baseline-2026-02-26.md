@@ -39,7 +39,7 @@ Release has no valid BASE comparison; HEAD release shows 38 failures.
 
 ## Regression Fix Applied
 
-**Test**: `renderer::batcher::tests::test_rfc_r004_stage14_transform_preserved_through_batcher`
+**Test**: `renderer::batcher::tests::test_SPEC_r004_stage14_transform_preserved_through_batcher`
 
 - Introduced in `9adbaf5` (PM-004 enforcement) with transform `[2.0, 0.5, 100.0, -0.5, 2.0, 200.0]`
 - Assertion added in same commit asserts `transform[2]` and `transform[5]` must be near zero (PM-004 contract)
@@ -72,7 +72,7 @@ These fail in debug but pass in release:
 
 4. **`core::event_router::tests::test_local_pos_from_absolute_paint_rect`** *(debug-only)*
    - Type: invariant violation
-   - `RFC-079 VIOLATION: Operation requires Routing phase but current is None` at event_router.rs:188
+   - `SPEC-079 VIOLATION: Operation requires Routing phase but current is None` at event_router.rs:188
 
 ### platform (2)
 
@@ -90,15 +90,15 @@ These fail in debug but pass in release:
    - Type: assert mismatch
    - `left: "multi-surface-contract" / right: "multi-surface"` at authority_firewall_guard.rs:272
 
-8. **`renderer::batcher::tests::test_rfc_r004_stage15_path_color_from_scene_node`**
+8. **`renderer::batcher::tests::test_SPEC_r004_stage15_path_color_from_scene_node`**
    - Type: assert mismatch
    - `color.r mismatch: 0.033104762 vs 0.2` at batcher.rs:3211
 
-9. **`renderer::batcher::tests::test_rfc_r004_stage15_path_with_precomputed_mesh_color`**
+9. **`renderer::batcher::tests::test_SPEC_r004_stage15_path_with_precomputed_mesh_color`**
    - Type: assert mismatch
    - `color[0] mismatch: 0.21404114 vs 0.5` at batcher.rs:3348
 
-10. **`renderer::batcher::tests::test_rfc_r004_stage15_scene_builder_push_path`**
+10. **`renderer::batcher::tests::test_SPEC_r004_stage15_scene_builder_push_path`**
     - Type: assert mismatch
     - `color[0] mismatch: 0.07323897 vs 0.3` at batcher.rs:3386
 
@@ -147,7 +147,7 @@ All fail with assert mismatches in `src/tests/treeview_smoke.rs`:
 
 39. **`widgets::tabular_view::tests::test_hit_test_after_scroll_targets_correct_row`**
     - Type: invariant violation
-    - `RFC-HAL-168 INVARIANT-6 VIOLATION: Geometry read before resolution` at column_geometry/mod.rs:593
+    - `SPEC-HAL-168 INVARIANT-6 VIOLATION: Geometry read before resolution` at column_geometry/mod.rs:593
 
 40. **`widgets::tabular_view::tests::test_update_visible_range_from_scroll_returns_changed`** *(debug-only)*
     - Type: invariant violation

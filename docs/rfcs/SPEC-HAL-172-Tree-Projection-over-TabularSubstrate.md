@@ -1,18 +1,18 @@
-# RFC-HAL-172: Tree Projection over TabularSubstrate
+# SPEC-HAL-172: Tree Projection over TabularSubstrate
 
 **Status:** Implemented / Closed
 **Layer:** Structural Projection / Indentation Semantics  
 **Audience:** Engine, Layout, Virtualization  
 **Depends on:**  
-RFC-HAL-008, RFC-HAL-024, RFC-HAL-037, RFC-HAL-131A/B/C, RFC-HAL-141, RFC-HAL-145, RFC-HAL-146, RFC-HAL-158  
-**Parent:** RFC-HAL-164  
-**Consumes:** RFC-HAL-165, RFC-HAL-167, RFC-HAL-168
+SPEC-HAL-008, SPEC-HAL-024, SPEC-HAL-037, SPEC-HAL-131A/B/C, SPEC-HAL-141, SPEC-HAL-145, SPEC-HAL-146, SPEC-HAL-158  
+**Parent:** SPEC-HAL-164  
+**Consumes:** SPEC-HAL-165, SPEC-HAL-167, SPEC-HAL-168
 
 ---
 
 ## 1. Purpose
 
-This RFC defines how **tree semantics are projected over TabularSubstrate** without modifying its core abstractions.
+This SPEC defines how **tree semantics are projected over TabularSubstrate** without modifying its core abstractions.
 
 It exists to ensure:
 
@@ -117,7 +117,7 @@ Explicitly illegal:
 
 ## 9. Scope Boundaries
 
-This RFC does **not** define:
+This SPEC does **not** define:
 
 - drag-and-drop reparenting
 - animated expand/collapse
@@ -128,13 +128,13 @@ Those are layered separately.
 
 ---
 
-## 10. Relationship to Deprecated RFCs
+## 10. Relationship to Deprecated SPECs
 
-This RFC replaces tree-over-list intent from:
+This SPEC replaces tree-over-list intent from:
 
-- RFC-HAL-116
-- RFC-HAL-118
-- RFC-HAL-119–121 (structural aspects only)
+- SPEC-HAL-116
+- SPEC-HAL-118
+- SPEC-HAL-119–121 (structural aspects only)
 
 No substrate assumptions are inherited.
 
@@ -142,15 +142,15 @@ No substrate assumptions are inherited.
 
 ## 11. Completion
 
-This RFC completes the **TabularSubstrate base series (164–172)**.
+This SPEC completes the **TabularSubstrate base series (164–172)**.
 
-Further extensions must not modify RFC-HAL-164 invariants.
+Further extensions must not modify SPEC-HAL-164 invariants.
 
 ---
 
 ## 12. Closure
 
-**This RFC is fully implemented and closed.**
+**This SPEC is fully implemented and closed.**
 
 Implementation: `src/widgets/tabular_view/tree.rs`, `tree_paint.rs`, body integration in `body.rs`.
 
@@ -166,4 +166,4 @@ Enforcement:
 
 45 integration tests across `tree_projection.rs`, `tree_intents.rs`, `sort_tree_composition.rs`.
 
-Future changes to tree semantics, parent-child ordering, or tree-driven layout require a new RFC.
+Future changes to tree semantics, parent-child ordering, or tree-driven layout require a new SPEC.

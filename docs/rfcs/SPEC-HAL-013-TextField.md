@@ -1,4 +1,4 @@
-**RFC-HAL-013: TextField — Full Specification (Cursor, Selection, IME, Scrolling, Validation)**
+**SPEC-HAL-013: TextField — Full Specification (Cursor, Selection, IME, Scrolling, Validation)**
 **Author:** JC
 **Date:** 2025-11-17
 **Status:** Draft
@@ -6,7 +6,7 @@
 **Purpose:** Establish the exact behavior, internal state, event handling, layout rules, painting, IME flow, and validation hooks.
 **Primary Use-Case:** Trading UIs (order quantity, limit price, quick hotkey entry), config forms, code/text editing primitives.
 
-This is the most complex Tier-1 widget. This RFC is long, strict, and exhaustive.
+This is the most complex Tier-1 widget. This SPEC is long, strict, and exhaustive.
 
 ---
 
@@ -34,7 +34,7 @@ A proper text field requires:
 
 This is unavoidable. Any half-baked TextField ruins an entire UI framework.
 
-This RFC defines the **minimum correct TextField that never needs a rewrite**.
+This SPEC defines the **minimum correct TextField that never needs a rewrite**.
 
 ---
 
@@ -334,7 +334,7 @@ TextField scrolls horizontally automatically.
 
 ### Measuring text:
 
-Use font subsystem (RFC-HAL-006) for:
+Use font subsystem (SPEC-HAL-006) for:
 
 ```rust
 measure_text(&str, size) -> f32
@@ -373,7 +373,7 @@ Selection is a simple tuple: `(start, end)`.
 
 ---
 
-# 12. Clipboard (Later RFC)
+# 12. Clipboard (Later SPEC)
 
 TextField needs:
 
@@ -474,7 +474,7 @@ Used for numeric fields in trading UI:
 
 # 16. Result
 
-When RFC-HAL-011 is implemented, Halcyon will have:
+When SPEC-HAL-011 is implemented, Halcyon will have:
 
 * a trading-grade TextField
 * precise cursor & selection mechanics

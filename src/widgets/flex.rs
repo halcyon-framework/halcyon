@@ -307,7 +307,7 @@ impl Flex {
         }
         // Note: total_final_main may exceed main_max_space (content overflow).
         // This is valid in scroll contexts where ScrollArea passes bounded viewport
-        // constraints (RFC-HAL-086 Stage 8) and non-shrinkable children exceed
+        // constraints (SPEC-HAL-086 Stage 8) and non-shrinkable children exceed
         // available space. Overflow is reported via LayoutResult.content_size;
         // returned size is clamped to constraints below.
 

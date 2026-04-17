@@ -1,17 +1,17 @@
-# RFC-HAL-192: ListView Closed-Composite Lock
+# SPEC-HAL-192: ListView Closed-Composite Lock
 
 **Status:** Binding
 **Layer:** Widget Architecture
 **Scope:** ListView only
-**Depends on:** RFC-HAL-190 Appendix A
+**Depends on:** SPEC-HAL-190 Appendix A
 
 ---
 
 ## 1. Purpose
 
-This RFC permanently locks ListView's architectural status as a closed composite.
+This SPEC permanently locks ListView's architectural status as a closed composite.
 
-Any future modification that violates this lock requires an explicit RFC overturning RFC-HAL-192.
+Any future modification that violates this lock requires an explicit SPEC overturning SPEC-HAL-192.
 
 ---
 
@@ -19,7 +19,7 @@ Any future modification that violates this lock requires an explicit RFC overtur
 
 ### INV-LISTVIEW-CLOSED-1: Closed Composite
 
-ListView is a **closed composite** per RFC-HAL-190 Appendix A.
+ListView is a **closed composite** per SPEC-HAL-190 Appendix A.
 
 - All internal structure is fixed at implementation time
 - No external widgets are plugged in as children
@@ -56,17 +56,17 @@ ListView MUST NOT use:
 | `cx.emit_intent()` | ListView processes intents directly via `self.substrate.handle_intent()` |
 | `AuthorityOwner` trait | ListView is not an authority provider to external children |
 
-**Note:** Tests may reference RFC-HAL-190 types for verification purposes. This lock applies to production ListView code only.
+**Note:** Tests may reference SPEC-HAL-190 types for verification purposes. This lock applies to production ListView code only.
 
 ---
 
 ## 4. Enforcement
 
-Violation of any invariant in §2 or §3 is an **RFC breach**, not a bug.
+Violation of any invariant in §2 or §3 is an **SPEC breach**, not a bug.
 
 To modify ListView in a way that violates this lock:
 
-1. Write a new RFC explicitly overturning RFC-HAL-192
+1. Write a new SPEC explicitly overturning SPEC-HAL-192
 2. State the architectural justification
 3. Obtain approval before implementation
 
@@ -78,7 +78,7 @@ ListView works. It is the canonical example of a closed composite done right.
 
 This lock exists to prevent:
 
-- Cargo-culting RFC-HAL-190 machinery into a widget that does not need it
+- Cargo-culting SPEC-HAL-190 machinery into a widget that does not need it
 - Accidental complexity from indirect authority lookups
 - Architectural drift during maintenance
 
@@ -86,10 +86,10 @@ This lock exists to prevent:
 
 ## 6. Scope Limitation
 
-This RFC says nothing about:
+This SPEC says nothing about:
 
 - TreeView, Grid, or future composites
-- RFC-HAL-190 applicability elsewhere
+- SPEC-HAL-190 applicability elsewhere
 - ListView feature additions that preserve the closed-composite pattern
 
 Only the invariants in §2 and §3 are locked.

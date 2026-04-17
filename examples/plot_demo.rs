@@ -1,4 +1,4 @@
-//! RFC-HAL-296: Plot Demo — Direct Surface Rendering
+//! SPEC-HAL-296: Plot Demo — Direct Surface Rendering
 //!
 //! Standalone wgpu app. Renders CandleSeries directly to the window
 //! surface — no offscreen texture, no Halcyon renderer, no sampler.
@@ -19,7 +19,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Window, WindowAttributes, WindowId};
 
 fn main() {
-    println!("=== RFC-HAL-296: Plot Demo (Direct Surface) ===");
+    println!("=== SPEC-HAL-296: Plot Demo (Direct Surface) ===");
     println!("2M candles, pixel-perfect rendering");
     println!("Left drag = pan, scroll = zoom, right drag = box zoom");
     println!("Double-click = reset to latest, Escape = exit");
@@ -510,7 +510,7 @@ impl ApplicationHandler for App {
             event_loop
                 .create_window(
                     WindowAttributes::default()
-                        .with_title("RFC-HAL-296: Plot Demo")
+                        .with_title("SPEC-HAL-296: Plot Demo")
                         .with_inner_size(PhysicalSize::new(1280u32, 800u32)),
                 )
                 .unwrap(),

@@ -1,4 +1,4 @@
-// RFC-HAL-310 §7: NavigatorDataSource — hierarchical extension
+// SPEC-HAL-310 §7: NavigatorDataSource — hierarchical extension
 // of the FROZEN DataSource trait.
 
 use crate::model::navigation_host::NavigationNodeId;

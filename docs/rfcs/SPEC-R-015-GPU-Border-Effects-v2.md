@@ -1,17 +1,17 @@
-# RFC-R-015-v2: Border Effects & Visual Affordances
+# SPEC-R-015-v2: Border Effects & Visual Affordances
 
 ### *Per-Side Borders, Focus Ring Integration, Border Radius Polish*
 
 **Author:** JC
 **Status:** Design
 **Version:** 2.0
-**Supersedes:** RFC-R-015 (GPU Border Effects v2)
+**Supersedes:** SPEC-R-015 (GPU Border Effects v2)
 
 **Depends On:**
 
-* RFC-R-001 Clip Stack Rework (Complete)
-* RFC-R-004 GPU Path Renderer (Complete)
-* RFC-R-013-v2 Shadow Pipeline (focus ring rendered via shadow shader)
+* SPEC-R-001 Clip Stack Rework (Complete)
+* SPEC-R-004 GPU Path Renderer (Complete)
+* SPEC-R-013-v2 Shadow Pipeline (focus ring rendered via shadow shader)
 
 ---
 
@@ -20,10 +20,10 @@
 Polish Halcyon's border system from the current minimal implementation to production quality. Three areas:
 
 1. **Per-side border width** — top/right/bottom/left independently. Required for table cells, card headers, dividers with emphasis.
-2. **Focus ring integration** — wire RFC-R-013-v2's ShadowMode::Ring into the framework paint system. Automatic, theme-driven, overridable.
+2. **Focus ring integration** — wire SPEC-R-013-v2's ShadowMode::Ring into the framework paint system. Automatic, theme-driven, overridable.
 3. **Border radius consistency** — per-corner radius on BorderRect, consistent rendering between straight and rounded borders.
 
-This RFC does NOT introduce dash patterns, join styles, double borders, or animated transitions. Those are deferred to a future revision when actual widget demand justifies them.
+This SPEC does NOT introduce dash patterns, join styles, double borders, or animated transitions. Those are deferred to a future revision when actual widget demand justifies them.
 
 ---
 
@@ -151,7 +151,7 @@ fn border_right(mut self, w: f32) -> Self
 
 ## 4. Focus Ring Integration
 
-Focus ring rendering is defined in RFC-R-013-v2 Section 7.2. This section specifies the framework integration.
+Focus ring rendering is defined in SPEC-R-013-v2 Section 7.2. This section specifies the framework integration.
 
 ### 4.1 Paint Traversal Hook
 
@@ -199,7 +199,7 @@ pub struct FocusRingParams {
 pub trait Widget {
     // ... existing methods ...
 
-    /// RFC-R-015-v2: Override focus ring behavior.
+    /// SPEC-R-015-v2: Override focus ring behavior.
     /// Return None to use framework default.
     fn focus_ring_style(&self) -> Option<FocusRingStyle> {
         None
@@ -343,7 +343,7 @@ fn corner_radius_bottom(mut self, r: f32) -> Self
 
 ---
 
-## 7. What This RFC Does NOT Cover
+## 7. What This SPEC Does NOT Cover
 
 - Dash patterns (deferred — no current widget demand)
 - Join styles (deferred — rounded joins from path tessellation are sufficient)

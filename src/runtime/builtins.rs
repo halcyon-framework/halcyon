@@ -1,5 +1,5 @@
 // ============================================================================
-// RFC-HAL-020: Built-in Actions - Stage 3
+// SPEC-HAL-020: Built-in Actions - Stage 3
 // ============================================================================
 
 use crate::core::event::KeyCode;
@@ -45,7 +45,7 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
     });
 
     // ========================================================================
-    // RFC-HAL-176: Engine-level actions (dispatched by event router, not handler)
+    // SPEC-HAL-176: Engine-level actions (dispatched by event router, not handler)
     // ========================================================================
 
     let noop: ActionHandler = |_cx| {};
@@ -149,7 +149,7 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
     });
 
     // ========================================================================
-    // RFC-HAL-176: Default Navigation-mode bindings (tagged "navigation")
+    // SPEC-HAL-176: Default Navigation-mode bindings (tagged "navigation")
     // ========================================================================
 
     // Spatial: hjkl (vim) — Navigation mode only

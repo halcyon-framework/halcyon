@@ -1,16 +1,16 @@
-# RFC-HAL-236: Overlay Layer Composition and Hit-Test Authority
+# SPEC-HAL-236: Overlay Layer Composition and Hit-Test Authority
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Overlay Composition / Input Routing / Hit-Test Authority
 **Owner:** Core Architecture
-**Depends On:** RFC-HAL-002, RFC-HAL-150, RFC-HAL-228, RFC-HAL-231, RFC-HAL-232, RFC-HAL-235
+**Depends On:** SPEC-HAL-002, SPEC-HAL-150, SPEC-HAL-228, SPEC-HAL-231, SPEC-HAL-232, SPEC-HAL-235
 **Applies To:** Menus, popups, context menus, dropdowns, tooltips, transient overlays, modal layers
 
 ---
 
 ## 1. Purpose
 
-This RFC defines overlay layer composition and hit-test authority in Halcyon.
+This SPEC defines overlay layer composition and hit-test authority in Halcyon.
 
 It establishes:
 - how overlays are composed relative to base surfaces,
@@ -24,13 +24,13 @@ The goal is to eliminate implicit z-order hacks, widget-local hit-test logic, an
 
 ## 2. Scope
 
-This RFC governs:
+This SPEC governs:
 - overlay stacking and ordering
 - hit-test ownership and routing
 - overlay activation and dismissal
 - interaction between overlays and focus domains
 
-This RFC does not define:
+This SPEC does not define:
 - overlay visuals or animations
 - rendering order within a surface
 - gesture recognition semantics
@@ -130,7 +130,7 @@ When an overlay becomes active:
 - underlying focus domains are suspended
 
 When an overlay is dismissed:
-- focus is restored according to RFC-HAL-235 rules
+- focus is restored according to SPEC-HAL-235 rules
 
 ---
 
@@ -220,11 +220,11 @@ No overlay persistence without declared ownership.
 
 ## 13. Non-Goals
 
-This RFC does not cover:
+This SPEC does not cover:
 - accessibility hit-testing
 - gesture arbitration
 - pointer capture semantics
-- drag-and-drop (see RFC-HAL-241)
+- drag-and-drop (see SPEC-HAL-241)
 
 ---
 

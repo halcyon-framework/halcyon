@@ -1,4 +1,4 @@
-// RFC-HAL-018 Demo: Navigation and Screen Architecture
+// SPEC-HAL-018 Demo: Navigation and Screen Architecture
 //
 // This example demonstrates:
 // - ScreenHost as root widget
@@ -30,7 +30,7 @@ fn main() {
     let event_loop = create_event_loop();
     let window_obj = Window::new(
         &event_loop,
-        "RFC-HAL-018 Demo: Screens & Navigation",
+        "SPEC-HAL-018 Demo: Screens & Navigation",
         1280,
         720,
     );
@@ -45,14 +45,14 @@ fn main() {
         physical_size.height,
     ));
 
-    // RFC-HAL-081B: Multi-surface setup
+    // SPEC-HAL-081B: Multi-surface setup
     // Create wgpu surface, but defer registration until we receive the first frame
     // from the UI thread to get the correct surface_id.
     let mut wgpu_surface = Some(renderer.create_surface_for_window(window.clone()));
     let mut render_target_registered = false;
     let mut base_surface_id = None;
 
-    // RFC-HAL-084: DrawPlanBuilder owns Build phase
+    // SPEC-HAL-084: DrawPlanBuilder owns Build phase
     let mut draw_plan_builder = DrawPlanBuilder::new();
 
     // Channel and swapchain setup
@@ -70,9 +70,9 @@ fn main() {
         theme: Theme::dark(),
         text_engine: Box::new(FontManagerTextEngine::new_with_system_ui()),
         initial_constraints,
-        // RFC-HAL-018: Provide initial screen via builder closure
+        // SPEC-HAL-018: Provide initial screen via builder closure
         initial_screen: Some(Box::new(|| Box::new(MainScreen::new()))),
-        // RFC-HAL-266: Pass initial DPR from OS window
+        // SPEC-HAL-266: Pass initial DPR from OS window
         initial_scale_factor: window_obj.scale_factor,
     };
 
@@ -178,7 +178,7 @@ fn main() {
                             let logical_w = physical_size.width as f32 / scale_factor;
                             let logical_h = physical_size.height as f32 / scale_factor;
 
-                            // RFC-HAL-266: Send scale factor change to UI thread
+                            // SPEC-HAL-266: Send scale factor change to UI thread
                             let _ = input_tx.send(RawInputEvent::ScaleFactorChanged {
                                 window_id: WindowId::PRIMARY,
                                 scale_factor: new_scale_factor as f32,
@@ -194,7 +194,7 @@ fn main() {
                         }
                         WinitWindowEvent::RedrawRequested => {
                             if let Some(frame) = scene_swapchain.latest() {
-                                // RFC-HAL-081B: Register render target on first frame
+                                // SPEC-HAL-081B: Register render target on first frame
                                 // We use the surface_id from the UI thread's compositor to ensure IDs match.
                                 if !render_target_registered {
                                     if let Some(first_surface) = frame.surface_stack.iter().next() {
@@ -210,16 +210,16 @@ fn main() {
                                                 scale_factor,
                                             )
                                             .expect(
-                                                "RFC-HAL-081B: Failed to register render target",
+                                                "SPEC-HAL-081B: Failed to register render target",
                                             );
                                         base_surface_id = Some(id);
                                         render_target_registered = true;
                                     }
                                 }
 
-                                // RFC-HAL-084: Build phase
-                                // RFC-HAL-081B: Use frame's surface_stack (MultiSurfaceContract)
-                                // RFC-HAL-163: Create per-surface scene map
+                                // SPEC-HAL-084: Build phase
+                                // SPEC-HAL-081B: Use frame's surface_stack (MultiSurfaceContract)
+                                // SPEC-HAL-163: Create per-surface scene map
                                 let surface_scenes: HashMap<_, _> = frame
                                     .surface_stack
                                     .iter()
@@ -233,10 +233,10 @@ fn main() {
                                     1.0,
                                     fc,
                                 );
-                                // RFC-HAL-084: Compile phase (multi-target)
+                                // SPEC-HAL-084: Compile phase (multi-target)
                                 match renderer.compile_multi(&draw_plan) {
                                     Ok(Some(compiled)) => {
-                                        // RFC-HAL-084: Execute phase (multi-target)
+                                        // SPEC-HAL-084: Execute phase (multi-target)
                                         let outputs = renderer.render_multi(compiled);
                                         for output in outputs {
                                             renderer.submit_and_present(output);

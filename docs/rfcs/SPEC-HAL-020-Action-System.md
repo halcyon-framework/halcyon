@@ -1,9 +1,9 @@
-# RFC-HAL-020: Action System and Contextual Command Routing
+# SPEC-HAL-020: Action System and Contextual Command Routing
 
 **Status:** Design / Binding
 **Layer:** Engine input & command routing
 **Scope:** All widgets, screens, overlays, and applications
-**Depends on:** RFC-HAL-018, RFC-HAL-127, RFC-HAL-128, RFC-HAL-135, RFC-HAL-136
+**Depends on:** SPEC-HAL-018, SPEC-HAL-127, SPEC-HAL-128, SPEC-HAL-135, SPEC-HAL-136
 **Constrains:** No rendering, no layout, no widget mutation outside action handlers
 
 ---
@@ -147,7 +147,7 @@ If unhandled, ESC does nothing.
 
 ---
 
-## SECTION H — Relationship to Transactional Selection (RFC-136)
+## SECTION H — Relationship to Transactional Selection (SPEC-136)
 
 Transactional selection **registers actions**:
 
@@ -207,7 +207,7 @@ Actions MUST NOT infer commit or cancel implicitly.
 
 ## SECTION L — Acceptance Criteria
 
-RFC-HAL-020 is complete when:
+SPEC-HAL-020 is complete when:
 
 * [ ] ESC no longer exits demos by default
 * [ ] Lists use actions for commit/cancel

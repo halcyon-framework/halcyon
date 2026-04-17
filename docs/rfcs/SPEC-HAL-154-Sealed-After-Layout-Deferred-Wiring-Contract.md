@@ -1,4 +1,4 @@
-# RFC-HAL-154 — Sealed After Layout Deferred Wiring Contract
+# SPEC-HAL-154 — Sealed After Layout Deferred Wiring Contract
 
 **Status:** Binding
 **Layer:** Core Widget Construction / Structural Integrity
@@ -106,7 +106,7 @@ A widget must not enter stable operation if required wiring is missing. “It ki
 
 ## SECTION E — Minimal API Shape
 
-This RFC does not prescribe exact file location, but the semantics are mandatory.
+This SPEC does not prescribe exact file location, but the semantics are mandatory.
 
 `Deferred<T>` MUST expose:
 
@@ -136,7 +136,7 @@ This allows expressive demo-building without permitting runtime structural mutat
 
 ## SECTION G — Applicability
 
-This RFC applies immediately to:
+This SPEC applies immediately to:
 
 * `ListView` (header/content/footer wiring)
 * `ListViewContentContainer` (scroll_area wiring) if that wiring is not known at construction
@@ -152,8 +152,8 @@ If an existing widget currently uses ad-hoc setters (`set_header`, `set_scroll_a
 
 ## SECTION I — Non-Goals
 
-* This RFC does not define selection semantics, scrolling semantics, or column behavior.
-* This RFC does not change widget tree APIs; it constrains how widgets store and mutate structural references.
+* This SPEC does not define selection semantics, scrolling semantics, or column behavior.
+* This SPEC does not change widget tree APIs; it constrains how widgets store and mutate structural references.
 
 ---
 

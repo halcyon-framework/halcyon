@@ -1,4 +1,4 @@
-// RFC-HAL-128 Stage 3: Gesture Arbitration & Commit Tests
+// SPEC-HAL-128 Stage 3: Gesture Arbitration & Commit Tests
 //
 // These tests verify the gesture arbitration invariants:
 //   INV-GA3 - Single Winner Rule
@@ -101,7 +101,7 @@ impl Widget for CommitTestWidget {
         self.internal_id
     }
 
-    /// RFC-HAL-128 Stage 8: Static gesture surface declaration.
+    /// SPEC-HAL-128 Stage 8: Static gesture surface declaration.
     fn gesture_surface(&self) -> &'static [GestureKind] {
         match self.register_kind {
             Some(GestureKind::Drag) => &[GestureKind::Drag],
@@ -349,14 +349,14 @@ fn priority_resolution_is_deterministic() {
         TreeWidgetId(3),
         GestureKind::Scroll,
     );
-    // RFC-HAL-128 Stage 7: Use Select instead of Custom (Custom is not legal for Mouse)
+    // SPEC-HAL-128 Stage 7: Use Select instead of Custom (Custom is not legal for Mouse)
     let select = halcyon::core::event::GestureCandidate::new_with_id(
         custom_id,
         TreeWidgetId(4),
         GestureKind::Select,
     );
 
-    // RFC-HAL-128 Stage 7: Drag is the PRIMARY gesture for Mouse, so it wins over all others
+    // SPEC-HAL-128 Stage 7: Drag is the PRIMARY gesture for Mouse, so it wins over all others
     // Priority order for Mouse: Drag (primary=0), Resize(1), Scroll(3), Select(4)
     let candidates: Vec<&halcyon::core::event::GestureCandidate> =
         vec![&drag, &scroll, &resize, &select];
@@ -832,7 +832,7 @@ impl Widget for PriorityTestWidget {
         self.internal_id
     }
 
-    /// RFC-HAL-128 Stage 8: Static gesture surface declaration.
+    /// SPEC-HAL-128 Stage 8: Static gesture surface declaration.
     fn gesture_surface(&self) -> &'static [GestureKind] {
         match self.register_kind {
             Some(GestureKind::Drag) => &[GestureKind::Drag],
@@ -898,7 +898,7 @@ impl Widget for PriorityTestWidget {
     }
 }
 
-/// RFC-HAL-128 Stage 3 Fix: Priority resolution works regardless of dispatch order.
+/// SPEC-HAL-128 Stage 3 Fix: Priority resolution works regardless of dispatch order.
 ///
 /// This test creates a nested tree structure:
 ///   Root

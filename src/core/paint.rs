@@ -257,7 +257,7 @@ impl Default for RoundedCorners {
 // BORDER WIDTHS (per-side border thickness)
 // ============================================================================
 
-/// RFC-R-015-v2: Per-side border widths.
+/// SPEC-R-015-v2: Per-side border widths.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BorderWidths {
     pub top: f32,
@@ -349,10 +349,10 @@ pub const LAYER_SCROLLBAR: ZIndex = 7;
 pub const LAYER_OVERLAY: ZIndex = 1000;
 
 // ============================================================================
-// TRACK DISPLAY STYLE (RFC-HAL-278)
+// TRACK DISPLAY STYLE (SPEC-HAL-278)
 // ============================================================================
 
-/// RFC-HAL-278: Display style for track-based widgets (Slider, RangeSlider, ProgressBar).
+/// SPEC-HAL-278: Display style for track-based widgets (Slider, RangeSlider, ProgressBar).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TrackDisplayStyle {
     /// Thin track line with circle thumb(s). Classic slider look.
@@ -370,7 +370,7 @@ pub enum TrackDisplayStyle {
 // SHADOW MODE (owned by paint, not scene)
 // ============================================================================
 
-/// RFC-R-013-v2: Shadow rendering mode (paint-layer definition).
+/// SPEC-R-013-v2: Shadow rendering mode (paint-layer definition).
 /// Used by widgets to specify shadow type when calling push_shadow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
@@ -387,7 +387,7 @@ pub enum ShadowMode {
 // GRADIENT TYPES (owned by paint, not scene)
 // ============================================================================
 
-/// RFC-R-012-v2: Gradient type.
+/// SPEC-R-012-v2: Gradient type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
 pub enum GradientKind {
@@ -397,7 +397,7 @@ pub enum GradientKind {
     Radial = 1,
 }
 
-/// RFC-R-012-v2: A single color stop in a gradient.
+/// SPEC-R-012-v2: A single color stop in a gradient.
 #[derive(Debug, Clone, Copy)]
 pub struct ColorStop {
     /// Position along gradient [0.0 .. 1.0]
@@ -406,7 +406,7 @@ pub struct ColorStop {
     pub color: Color,
 }
 
-/// RFC-R-012-v2: Gradient definition.
+/// SPEC-R-012-v2: Gradient definition.
 /// Coordinates p0/p1 are in normalized rect-local space [0..1].
 #[derive(Debug, Clone)]
 pub struct GradientDef {
@@ -435,10 +435,10 @@ pub struct GradientDef {
 /// - Widgets never import SceneBuilder directly
 pub trait PaintSink {
     // ========================================================================
-    // Device Pixel Ratio (RFC-HAL-266)
+    // Device Pixel Ratio (SPEC-HAL-266)
     // ========================================================================
 
-    /// RFC-HAL-266: Device pixel ratio for the current render target.
+    /// SPEC-HAL-266: Device pixel ratio for the current render target.
     /// Widgets use this for DPR-aware snapping (icons, borders, etc.).
     fn scale_factor(&self) -> f32;
 
@@ -499,7 +499,7 @@ pub trait PaintSink {
         key: Option<SceneNodeKey>,
     );
 
-    /// RFC-R-013-v2: Push an analytical shadow effect.
+    /// SPEC-R-013-v2: Push an analytical shadow effect.
     fn push_shadow(
         &mut self,
         shape_rect: RectF,
@@ -513,7 +513,7 @@ pub trait PaintSink {
         key: Option<SceneNodeKey>,
     );
 
-    /// RFC-R-012-v2: Push a gradient-filled rectangle.
+    /// SPEC-R-012-v2: Push a gradient-filled rectangle.
     fn push_gradient_rect(
         &mut self,
         rect: RectF,
@@ -523,7 +523,7 @@ pub trait PaintSink {
         key: Option<SceneNodeKey>,
     );
 
-    /// RFC-HAL-272: Push a color picker saturation/value area.
+    /// SPEC-HAL-272: Push a color picker saturation/value area.
     fn push_color_picker_sv(
         &mut self,
         rect: RectF,
@@ -533,7 +533,7 @@ pub trait PaintSink {
         key: Option<SceneNodeKey>,
     );
 
-    /// RFC-HAL-278: Push a radial gauge (circular arc/ring).
+    /// SPEC-HAL-278: Push a radial gauge (circular arc/ring).
     fn push_radial_gauge(
         &mut self,
         rect: RectF,
@@ -615,7 +615,7 @@ pub trait PaintSink {
     // Image Drawing
     // ========================================================================
 
-    /// RFC-HAL-295: Push a textured image quad.
+    /// SPEC-HAL-295: Push a textured image quad.
     ///
     /// Used for offscreen textures (Plot, custom render passes) and
     /// any pre-rendered image content. The texture must be registered

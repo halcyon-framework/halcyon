@@ -1,12 +1,12 @@
-// RFC-HAL-085: Text Pipeline Shader (Non-macOS LCD-AA)
+// SPEC-HAL-085: Text Pipeline Shader (Non-macOS LCD-AA)
 // Alpha model: PREMULTIPLIED - all outputs are (r*a, g*a, b*a, a)
 // Blend state: One / OneMinusSrcAlpha (premultiplied alpha blending)
 
-// RFC-HAL-085 Section 6.1: Canonical Global Uniforms (shared across ALL pipelines)
+// SPEC-HAL-085 Section 6.1: Canonical Global Uniforms (shared across ALL pipelines)
 struct Globals {
     view_proj: mat4x4<f32>,     // Absolute Logical → NDC
     surface_size: vec2<f32>,    // physical pixels
-    time_seconds: f32,          // RFC-HAL-041
+    time_seconds: f32,          // SPEC-HAL-041
     flags: u32,                 // global debug toggles
 }
 
@@ -34,11 +34,11 @@ struct VSOut {
     @location(3) downsample_u: f32,
 }
 
-// RFC-HAL-085 INV-SHADER-BIND-0: group(0)=Globals binding(0) ONLY
+// SPEC-HAL-085 INV-SHADER-BIND-0: group(0)=Globals binding(0) ONLY
 @group(0) @binding(0)
 var<uniform> globals: Globals;
 
-// RFC-HAL-085 INV-SHADER-BIND-1: group(1)=pipeline-specific resources
+// SPEC-HAL-085 INV-SHADER-BIND-1: group(1)=pipeline-specific resources
 @group(1) @binding(0)
 var atlas_tex: texture_2d<f32>;
 
@@ -68,7 +68,7 @@ fn vs_main(input: VertexInput) -> VSOut {
 // R-010C: TRUE SUBPIXEL LCD RENDERING (RGB MASK MODE)
 // Per-channel subpixel sampling matching CoreText / Quartz
 //
-// RFC-EXIT-A1: Solid color mode for text backgrounds.
+// SPEC-EXIT-A1: Solid color mode for text backgrounds.
 // When downsample_u < 0, render as solid vertex color (no atlas sampling).
 // This enables selection/caret backgrounds to render in the text pass.
 //
@@ -78,7 +78,7 @@ fn vs_main(input: VertexInput) -> VSOut {
 fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     let offset = in.downsample_u;
 
-    // RFC-EXIT-A1: Solid color mode for text backgrounds
+    // SPEC-EXIT-A1: Solid color mode for text backgrounds
     // When downsample_u < 0, skip texture sampling and output solid color
     // ALPHA FIX: Premultiply for correct blending
     if (offset < 0.0) {

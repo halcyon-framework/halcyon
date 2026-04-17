@@ -1,17 +1,17 @@
-# RFC-HAL-230: Hierarchy / Taxonomy Structural Authority
+# SPEC-HAL-230: Hierarchy / Taxonomy Structural Authority
 
 **Subtitle:** Logical Structural Model (Non-Interactive, Policy-Free)
 **Status:** Draft (Binding upon adoption)
 **Layer:** Application Semantics / Structural Authority
 **Audience:** Core Architecture, Data Model, Widgets (Consumers Only)
-**Depends On:** RFC-HAL-002 (Constitution), RFC-HAL-001 (Core Architecture)
+**Depends On:** SPEC-HAL-002 (Constitution), SPEC-HAL-001 (Core Architecture)
 **Explicit Non-Dependencies:** NavigationHost, Breadcrumbs, Selection models, Focus, Permissions, UI widgets
 
 ---
 
 ## 0. Purpose
 
-This RFC defines a Hierarchy / Taxonomy Authority whose sole responsibility is to own and validate logical structural relationships between entities.
+This SPEC defines a Hierarchy / Taxonomy Authority whose sole responsibility is to own and validate logical structural relationships between entities.
 
 This authority exists to answer exactly one class of questions:
 
@@ -237,13 +237,13 @@ It does not:
 
 Permissions belong to:
 - application logic, or
-- a separate Policy / Access Authority RFC.
+- a separate Policy / Access Authority SPEC.
 
 ---
 
 ## 11. Explicit Non-Goals
 
-This RFC does NOT define:
+This SPEC does NOT define:
 - tree widgets,
 - locators,
 - path bars,
@@ -253,7 +253,7 @@ This RFC does NOT define:
 - access control,
 - navigation flows.
 
-Each requires a separate RFC.
+Each requires a separate SPEC.
 
 ---
 

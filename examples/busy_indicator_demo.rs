@@ -1,7 +1,7 @@
-// RFC-HAL-211: BusyIndicator Demo
+// SPEC-HAL-211: BusyIndicator Demo
 // Demonstrates indeterminate busy indicator with frame-driven animation,
 // optional labels, and disabled state.
-// RFC-HAL-018: Uses App + Screen pattern
+// SPEC-HAL-018: Uses App + Screen pattern
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{FusedInputEvent, KeyCode};

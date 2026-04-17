@@ -1,4 +1,4 @@
-# RFC-HAL-053: IME Composition Model
+# SPEC-HAL-053: IME Composition Model
 
 Inline Composition, Pre-Edit Text, Candidate Windows, Commit/Cancel Semantics
 
@@ -6,32 +6,32 @@ Status: Design – Not Implemented
 Author: Daedalus
 Depends on:
 
-* **RFC-HAL-052** (Interactive Text Editing Model)
-* **RFC-HAL-048** (Paragraph & Text Layout Engine)
-* **RFC-HAL-065** (Complex Text Shaping – rustybuzz)
-* **RFC-HAL-033/036** (Input Fusion & Coalescing)
-* **RFC-HAL-009** (Event Routing)
+* **SPEC-HAL-052** (Interactive Text Editing Model)
+* **SPEC-HAL-048** (Paragraph & Text Layout Engine)
+* **SPEC-HAL-065** (Complex Text Shaping – rustybuzz)
+* **SPEC-HAL-033/036** (Input Fusion & Coalescing)
+* **SPEC-HAL-009** (Event Routing)
 
 Planned follow-ups:
 
-* RFC-HAL-054 (TextField Architecture & Editable Paragraph Node)
-* RFC-HAL-055 (Undo/Redo Model)
-* RFC-HAL-056 (Clipboard Integration)
+* SPEC-HAL-054 (TextField Architecture & Editable Paragraph Node)
+* SPEC-HAL-055 (Undo/Redo Model)
+* SPEC-HAL-056 (Clipboard Integration)
 
 ---
 
 ## Implementation Status
 
-This RFC describes the **planned** IME composition model for Halcyon. It is a pure design specification.
+This SPEC describes the **planned** IME composition model for Halcyon. It is a pure design specification.
 
 Current implementation status:
 
 | Component | Status |
 |-----------|--------|
-| Paragraph layout (RFC-HAL-048) | Implemented |
-| Font resolution & fallback (RFC-HAL-049) | Implemented |
-| Shaping architecture (RFC-HAL-065) | Implemented |
-| Interactive editing model (RFC-HAL-052) | **Not implemented** |
+| Paragraph layout (SPEC-HAL-048) | Implemented |
+| Font resolution & fallback (SPEC-HAL-049) | Implemented |
+| Shaping architecture (SPEC-HAL-065) | Implemented |
+| Interactive editing model (SPEC-HAL-052) | **Not implemented** |
 | IME composition engine | **Not implemented** |
 | CompositionState type | **Not implemented** |
 | Pre-edit text rendering | **Not implemented** |
@@ -44,7 +44,7 @@ Current implementation status:
 
 ## 1. Summary
 
-This RFC defines Halcyon's **IME (Input Method Editor) composition model**, specifying:
+This SPEC defines Halcyon's **IME (Input Method Editor) composition model**, specifying:
 
 * Pre-edit text (ongoing composition)
 * Composition spans and temporary shaping
@@ -63,7 +63,7 @@ IME is required for:
 * Predictive composition
 * OS-provided autocorrect / candidate systems
 
-This RFC defines **how Halcyon must treat IME events**, and how they will integrate into the authoritative editing model defined in RFC-HAL-052.
+This SPEC defines **how Halcyon must treat IME events**, and how they will integrate into the authoritative editing model defined in SPEC-HAL-052.
 
 ---
 
@@ -169,7 +169,7 @@ These indicate IME visual feedback (platform-dependent).
 
 ### 4.3 EditingState extension
 
-> Status: Planned extension to the EditingState type defined in RFC-HAL-052. Not present in the current codebase.
+> Status: Planned extension to the EditingState type defined in SPEC-HAL-052. Not present in the current codebase.
 
 This struct defines the contract that future editing state management must implement.
 
@@ -434,7 +434,7 @@ Underline, highlight, IME-caret.
 
 ### Phase 6 — Full TextField integration
 
-Finish in RFC-HAL-054.
+Finish in SPEC-HAL-054.
 
 ---
 
@@ -471,14 +471,14 @@ Finish in RFC-HAL-054.
 
 ## 16. Relationships
 
-| RFC | Description | Status |
+| SPEC | Description | Status |
 |-----|-------------|--------|
-| RFC-HAL-048 | Paragraph & Text Layout Engine | Implemented |
-| RFC-HAL-049 | Font Collections & Fallback Rules | Implemented |
-| RFC-HAL-050 | Unified Text Shaping Architecture | Implemented |
-| RFC-HAL-065 | Complex Text Shaping (rustybuzz) | Implemented |
-| RFC-HAL-052 | Interactive Text Editing Model | Design – depends on this RFC for IME events |
-| RFC-HAL-054 | TextField Widget | Future – will consume this RFC's composition model |
-| RFC-HAL-055 | Clipboard & Undo/Redo | Future |
+| SPEC-HAL-048 | Paragraph & Text Layout Engine | Implemented |
+| SPEC-HAL-049 | Font Collections & Fallback Rules | Implemented |
+| SPEC-HAL-050 | Unified Text Shaping Architecture | Implemented |
+| SPEC-HAL-065 | Complex Text Shaping (rustybuzz) | Implemented |
+| SPEC-HAL-052 | Interactive Text Editing Model | Design – depends on this SPEC for IME events |
+| SPEC-HAL-054 | TextField Widget | Future – will consume this SPEC's composition model |
+| SPEC-HAL-055 | Clipboard & Undo/Redo | Future |
 
-This RFC (053) serves as the **design foundation** for IME composition handling. It defines contracts and invariants that RFC-054 (TextField) and future editing implementations must follow.
+This SPEC (053) serves as the **design foundation** for IME composition handling. It defines contracts and invariants that SPEC-054 (TextField) and future editing implementations must follow.

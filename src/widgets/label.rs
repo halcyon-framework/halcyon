@@ -1,4 +1,4 @@
-// RFC-HAL-011: Label (Text Display)
+// SPEC-HAL-011: Label (Text Display)
 
 use crate::core::event::{Event, EventPhase};
 use crate::core::layout::{Constraints, LayoutResult};
@@ -69,7 +69,7 @@ impl Widget for Label {
         // Cache for text_info() which lacks theme access
         self.resolved_font_size = font_size;
 
-        // RFC-HAL-011 Section 3.5: Use LayoutContext text metrics to measure text
+        // SPEC-HAL-011 Section 3.5: Use LayoutContext text metrics to measure text
         let (width, _) = cx.text_engine.measure(&self.text, font_size);
 
         // Get accurate font metrics for height
@@ -96,14 +96,14 @@ impl Widget for Label {
         // Resolve font size: explicit override or theme default
         let font_size = self.size.unwrap_or(cx.theme.typography.font_size);
 
-        // RFC-HAL-011 Section 3.5: Single text draw at rect.x/y (top-left origin)
+        // SPEC-HAL-011 Section 3.5: Single text draw at rect.x/y (top-left origin)
         let run = cx.text_engine.shape(&self.text, font_size);
         let color = self.color.unwrap_or(cx.theme.colors.typography.primary);
         cx.text_engine.draw(&run, rect.x, rect.y, color, cx.scene);
     }
 
     fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
-        // RFC-HAL-011 Section 3.5: No event handling
+        // SPEC-HAL-011 Section 3.5: No event handling
         false
     }
 

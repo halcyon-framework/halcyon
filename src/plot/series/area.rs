@@ -1,4 +1,4 @@
-// RFC-HAL-302: AreaSeries — Filled Region Between Two Curves
+// SPEC-HAL-302: AreaSeries — Filled Region Between Two Curves
 //
 // Renders a triangle strip between upper and lower Y values at each
 // X point. Uses the overlay pipeline (same Vertex + OVERLAY_SHADER

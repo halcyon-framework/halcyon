@@ -1,11 +1,11 @@
-# RFC-HAL-118I: ListView Column Alignment Contract
+# SPEC-HAL-118I: ListView Column Alignment Contract
 
 **Status:** Deprecated
 **Scope:** ListView only
 
-> **DEPRECATED:** This RFC assumes List as substrate with columnar behavior layered on top,
-> which is architecturally invalid. The entire RFC-HAL-117/118 series is deprecated.
-> A new RFC series with a correct root abstraction is required.
+> **DEPRECATED:** This SPEC assumes List as substrate with columnar behavior layered on top,
+> which is architecturally invalid. The entire SPEC-HAL-117/118 series is deprecated.
+> A new SPEC series with a correct root abstraction is required.
 
 ---
 
@@ -15,9 +15,9 @@
 
 ---
 **Layer:** Column presentation semantics
-**Depends on:** RFC-HAL-118B, RFC-HAL-118C
-**Enables:** RFC-HAL-118D, RFC-HAL-118E, RFC-HAL-118F, RFC-HAL-118G, RFC-HAL-118H, RFC-HAL-118K
-**Related:** RFC-HAL-118J
+**Depends on:** SPEC-HAL-118B, SPEC-HAL-118C
+**Enables:** SPEC-HAL-118D, SPEC-HAL-118E, SPEC-HAL-118F, SPEC-HAL-118G, SPEC-HAL-118H, SPEC-HAL-118K
+**Related:** SPEC-HAL-118J
 **Out of scope:** Sorting logic, resizing mechanics, pinning, text formatting rules
 
 ---
@@ -32,7 +32,7 @@ ListView columns must render content with **predictable, uniform alignment** acr
 
 Without a binding alignment contract, alignment logic leaks into renderers, becomes inconsistent across bands, and blocks future extensions such as column pinning, numeric formatting, or auto-layout strategies.
 
-This RFC defines **alignment as a column-level property**, not a renderer concern.
+This SPEC defines **alignment as a column-level property**, not a renderer concern.
 
 ---
 
@@ -44,7 +44,7 @@ Each column defines a single **horizontal alignment mode** that applies uniforml
 * body cells
 * footer cells
 
-Vertical alignment is **not** handled by this RFC.
+Vertical alignment is **not** handled by this SPEC.
 
 ---
 
@@ -93,7 +93,7 @@ Render callbacks receive:
 
 Renderers are responsible only for **painting within the provided rect**.
 
-Any renderer that performs its own horizontal alignment is in violation of this RFC.
+Any renderer that performs its own horizontal alignment is in violation of this SPEC.
 
 ---
 
@@ -107,22 +107,22 @@ Defaults are applied at column construction time and are immutable unless explic
 
 ---
 
-## 7. Interaction With Other RFCs
+## 7. Interaction With Other SPECs
 
-* **RFC-HAL-118F (Column Resize):**
+* **SPEC-HAL-118F (Column Resize):**
   Alignment does not change during resize; only the aligned rect width changes.
 
-* **RFC-HAL-118G (Column Reflow):**
+* **SPEC-HAL-118G (Column Reflow):**
   Alignment is preserved across reflow operations.
 
-* **RFC-HAL-118H (Sort Affordance):**
+* **SPEC-HAL-118H (Sort Affordance):**
   Sort indicators are rendered within the aligned header cell rect.
 
 ---
 
 ## 8. Non-Goals
 
-This RFC explicitly does NOT define:
+This SPEC explicitly does NOT define:
 
 * text formatting rules (numeric, locale-aware, etc.)
 * per-row or per-cell alignment overrides
@@ -130,7 +130,7 @@ This RFC explicitly does NOT define:
 * baseline alignment
 * auto-alignment based on data type
 
-Each of these requires a separate RFC.
+Each of these requires a separate SPEC.
 
 ---
 

@@ -1,17 +1,17 @@
-# RFC-HAL-047: Native Text Rendering Backends
+# SPEC-HAL-047: Native Text Rendering Backends
 
 DirectWrite / CoreText / FreeType
 
 Status: Draft
 Author: JC
-Depends on: RFC-HAL-006 (Text & Font System), RFC-HAL-001 (Core Architecture), Renderer RFCs (040–041)
-Planned follow-ups: RFC-HAL-048 (Paragraph/Layout Engine), RFC-HAL-049 (Font Fallback & Collections), RFC-HAL-050 (HarfBuzz Integration)
+Depends on: SPEC-HAL-006 (Text & Font System), SPEC-HAL-001 (Core Architecture), Renderer SPECs (040–041)
+Planned follow-ups: SPEC-HAL-048 (Paragraph/Layout Engine), SPEC-HAL-049 (Font Fallback & Collections), SPEC-HAL-050 (HarfBuzz Integration)
 
 ---
 
 ## 1. Summary
 
-This RFC defines Halcyon’s **native typography backend architecture**.
+This SPEC defines Halcyon’s **native typography backend architecture**.
 
 Halcyon moves away from the prototype Glyphon pipeline and introduces a **stable, cross-platform text subsystem** built around a single trait:
 
@@ -26,7 +26,7 @@ Backend implementations:
 * **FreeTypeBackend** (Linux / BSD / other)
 * **GlyphonBackend** (compatibility fallback)
 
-This RFC also introduces:
+This SPEC also introduces:
 
 * `BackendTextEngine<B>` → a thin wrapper implementing the existing `TextEngine` interface.
 * A unified glyph pipeline (shape → rasterize → atlas).
@@ -60,7 +60,7 @@ Halcyon needs a **first-class** text system that:
 4. Does not leak platform-specific details into the render pipeline.
 5. Preserves Halcyon’s logical/physical coordinate split.
 
-This RFC defines that system.
+This SPEC defines that system.
 
 ---
 
@@ -86,7 +86,7 @@ This RFC defines that system.
 
 * P1: Windows → DirectWrite for shaping + raster.
 * P2: macOS → CoreText for shaping, CoreGraphics for raster.
-* P3: Linux → FreeType for raster, HarfBuzz for shaping (later RFC).
+* P3: Linux → FreeType for raster, HarfBuzz for shaping (later SPEC).
 * P4: Fallback → GlyphonBackend for unsupported platforms or debugging.
 
 ### 3.3 Ordering & structural invariants
@@ -132,7 +132,7 @@ This RFC defines that system.
 
 ## 5. Target Architecture Overview
 
-The RFC introduces three absolutely central types:
+The SPEC introduces three absolutely central types:
 
 ```
 NativeFontBackend
@@ -313,7 +313,7 @@ Font identity:
 
 Shaping:
 
-* Requires HarfBuzz (RFC-HAL-050).
+* Requires HarfBuzz (SPEC-HAL-050).
 * Extract glyph positions and cluster info.
 
 Raster:
@@ -386,7 +386,7 @@ Renderer code is identical across all platforms.
 ### Phase 4 — Add FreeTypeBackend (Linux/BSD)
 
 * Implement shaping/rasterization.
-* Integrate HarfBuzz (RFC-050).
+* Integrate HarfBuzz (SPEC-050).
 
 ### Phase 5 — Remove glyphon from renderer entirely
 

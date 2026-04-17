@@ -1,7 +1,7 @@
-# RFC-PM-003: Post-Reconciliation Behavioral Test Debt
+# SPEC-PM-003: Post-Reconciliation Behavioral Test Debt
 
 **Status:** Active
-**Series:** RFC-PM (Pathology & Mistake Prevention)
+**Series:** SPEC-PM (Pathology & Mistake Prevention)
 **Layer:** Meta-Architecture / Test Integrity
 **Owner:** Core Architecture
 **Audience:** Engine, Widget, Interaction, Renderer
@@ -11,19 +11,19 @@
 
 ## 0. Purpose
 
-This RFC permanently records the 20 behavioral test failures that remain after the test corpus reconciliation (commit 6020105).
+This SPEC permanently records the 20 behavioral test failures that remain after the test corpus reconciliation (commit 6020105).
 
 These failures are not API drift. They are behavioral ambiguities or bugs in production code, exposed but not caused by reconciliation.
 
-This RFC exists to prevent these failures from being forgotten, misattributed, or silently normalized.
+This SPEC exists to prevent these failures from being forgotten, misattributed, or silently normalized.
 
 ---
 
 ## 1. Non-Scope (Binding)
 
-- This RFC does not propose fixes
-- This RFC does not reinterpret expected behavior
-- This RFC does not downgrade failures to flakiness
+- This SPEC does not propose fixes
+- This SPEC does not reinterpret expected behavior
+- This SPEC does not downgrade failures to flakiness
 
 ---
 
@@ -33,9 +33,9 @@ All API-level test failures have been resolved. The test corpus now fully matche
 
 - InteractionDomainState ownership of focus, capture, and gesture state
 - EventRouter as stateless dispatcher
-- LayoutAuthorityGuard enforcement (RFC-HAL-141/145)
+- LayoutAuthorityGuard enforcement (SPEC-HAL-141/145)
 - Current TextEngine and paint APIs
-- Current build_multi surface model (RFC-HAL-163)
+- Current build_multi surface model (SPEC-HAL-163)
 
 Remaining failures are behavioral. They pre-existed reconciliation and were merely exposed by it.
 
@@ -79,13 +79,13 @@ These test failures must not be deleted, `#[ignore]`d, or disabled. Each test as
 
 Each failure category requires either:
 - A targeted bugfix with a test-specific explanation, or
-- A future RFC that redefines the expected behavior with justification
+- A future SPEC that redefines the expected behavior with justification
 
 No silent resolution. No bulk "cleanup" that removes assertions.
 
 ### PM-003-R3: Traceability
 
-Any future fix for a failure listed here must explicitly reference RFC-PM-003 and state which category (3.1 through 3.6) it resolves.
+Any future fix for a failure listed here must explicitly reference SPEC-PM-003 and state which category (3.1 through 3.6) it resolves.
 
 ### PM-003-R4: No Reattribution
 
@@ -93,16 +93,16 @@ These failures must not be attributed to reconciliation. They are pre-existing b
 
 ---
 
-## 5. Relationship to Other RFCs
+## 5. Relationship to Other SPECs
 
-This RFC does not constrain or override other RFCs. It records facts.
+This SPEC does not constrain or override other SPECs. It records facts.
 
-Fixes for failures listed here may require new RFC-HAL entries (for behavioral redefinition) or RFC-PM entries (if investigation reveals a repeating pathology class).
+Fixes for failures listed here may require new SPEC-HAL entries (for behavioral redefinition) or SPEC-PM entries (if investigation reveals a repeating pathology class).
 
 ---
 
 ## 6. Closure
 
-This RFC closes when all 20 failures are resolved, each with explicit traceability per PM-003-R3.
+This SPEC closes when all 20 failures are resolved, each with explicit traceability per PM-003-R3.
 
 Until then, this document stands as the authoritative registry of known behavioral test debt.

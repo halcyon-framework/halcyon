@@ -1,12 +1,12 @@
-# RFC-HAL-175: TabularSubstrate — Cell Focus and Navigation Semantics
+# SPEC-HAL-175: TabularSubstrate — Cell Focus and Navigation Semantics
 
 **Status:** Implemented / Closed
 **Layer:** Focus Projection / Navigation Semantics
 **Audience:** Engine, Interaction, Accessibility
 **Depends on:**
-RFC-HAL-009, RFC-HAL-037, RFC-HAL-038, RFC-HAL-079, RFC-HAL-140, RFC-HAL-158
-**Parent:** RFC-HAL-164
-**Consumes:** RFC-HAL-167, RFC-HAL-173, RFC-HAL-174
+SPEC-HAL-009, SPEC-HAL-037, SPEC-HAL-038, SPEC-HAL-079, SPEC-HAL-140, SPEC-HAL-158
+**Parent:** SPEC-HAL-164
+**Consumes:** SPEC-HAL-167, SPEC-HAL-173, SPEC-HAL-174
 
 ---
 
@@ -26,7 +26,7 @@ RFC-HAL-009, RFC-HAL-037, RFC-HAL-038, RFC-HAL-079, RFC-HAL-140, RFC-HAL-158
 
 **INV-175-7:** Sort is honored: navigation operates over `effective_row_order()` which applies `compute_sorted_order()` to the visible row set.
 
-**INV-175-8:** While editing (RFC-HAL-174), any focus/navigation intent triggers `cancel_edit_for_destabilization()` first, then proceeds normally.
+**INV-175-8:** While editing (SPEC-HAL-174), any focus/navigation intent triggers `cancel_edit_for_destabilization()` first, then proceeds normally.
 
 **INV-175-9:** No RowModel identity mutation. No ColumnModel mutation. No geometry table mutation. `resolve_navigation()` takes `&mut self` solely for tree dirty-flag housekeeping in `effective_row_order()`; no structural mutation occurs.
 
@@ -34,7 +34,7 @@ RFC-HAL-009, RFC-HAL-037, RFC-HAL-038, RFC-HAL-079, RFC-HAL-140, RFC-HAL-158
 
 ## 2. Purpose
 
-This RFC defines **focus projection and navigation semantics within TabularSubstrate**.
+This SPEC defines **focus projection and navigation semantics within TabularSubstrate**.
 
 It exists to prevent:
 
@@ -58,7 +58,7 @@ pub struct FocusState {
 ```
 
 - `focused`: The single focused cell, or None.
-- `anchor`: Reserved for range selection (future RFC).
+- `anchor`: Reserved for range selection (future SPEC).
 - `version`: Monotonic counter, incremented exactly once per accepted focus change.
 
 ---
@@ -134,7 +134,7 @@ It is only cleared explicitly via `RequestClearFocus` or by `cancel_edit_for_des
 
 ---
 
-## 9. Focus and Inline Editing (RFC-HAL-174)
+## 9. Focus and Inline Editing (SPEC-HAL-174)
 
 INV-175-8: `handle_intent()` calls `cancel_edit_for_destabilization()` before dispatching to `handle_focus_intent()` when `is_editing()` is true.
 
@@ -143,7 +143,7 @@ This means:
 - `RequestFocus` during edit → edit cancelled → focus set to requested cell.
 - `RequestClearFocus` during edit → edit cancelled → focus cleared.
 
-Navigation must not implicitly commit edits. Commit/cancel is explicit via RFC-HAL-174 intents.
+Navigation must not implicitly commit edits. Commit/cancel is explicit via SPEC-HAL-174 intents.
 
 ---
 
@@ -175,7 +175,7 @@ Explicitly illegal:
 
 ## 12. Scope Boundaries
 
-This RFC does **not** define:
+This SPEC does **not** define:
 
 - selection semantics
 - clipboard behavior
@@ -189,7 +189,7 @@ Those are layered elsewhere.
 
 ## 13. Closure
 
-**This RFC is fully implemented and closed.**
+**This SPEC is fully implemented and closed.**
 
 Implementation: `src/widgets/tabular_view/mod.rs` (FocusState, handle_focus_intent, resolve_navigation, effective_row_order, page_size).
 
@@ -207,4 +207,4 @@ Enforcement:
 
 Integration tests in `focus_navigation.rs` (32 tests covering all invariants).
 
-Future changes to focus semantics, multi-focus, selection, or navigation wrapping require a new RFC.
+Future changes to focus semantics, multi-focus, selection, or navigation wrapping require a new SPEC.

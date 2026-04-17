@@ -1,4 +1,4 @@
-// RFC-HAL-133: Linked and Synchronized Scrolling (Phase 1: Anchor-Based)
+// SPEC-HAL-133: Linked and Synchronized Scrolling (Phase 1: Anchor-Based)
 //
 // Engine-level coordinator for propagating scroll anchors between
 // linked ScrollArea instances.
@@ -28,7 +28,7 @@ use crate::core::scroll_state::{ScrollAnchor, ScrollGroupId};
 
 /// Scroll axis for linked scrolling.
 ///
-/// RFC-HAL-133: Anchors can be axis-specific.
+/// SPEC-HAL-133: Anchors can be axis-specific.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScrollAxis {
     Vertical,
@@ -38,7 +38,7 @@ pub enum ScrollAxis {
 
 /// Scroll sync mode.
 ///
-/// RFC-HAL-133 Phase 1: AnchorSync is the ONLY supported mode.
+/// SPEC-HAL-133 Phase 1: AnchorSync is the ONLY supported mode.
 /// INV-LINK-ANCHOR-1: No offset-based sync, no fallback.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScrollSyncMode {
@@ -49,7 +49,7 @@ pub enum ScrollSyncMode {
 
 /// Scroll intent for linked scrolling.
 ///
-/// RFC-HAL-133: Represents a scroll action to be propagated to linked targets.
+/// SPEC-HAL-133: Represents a scroll action to be propagated to linked targets.
 ///
 /// - `axis`: Which axis this intent affects
 /// - `mode`: Sync mode (AnchorSync only in Phase 1)
@@ -73,7 +73,7 @@ pub struct ScrollIntent {
 impl ScrollIntent {
     /// Create a new anchor-based scroll intent.
     ///
-    /// RFC-HAL-133: AnchorSync mode only.
+    /// SPEC-HAL-133: AnchorSync mode only.
     pub fn anchor_sync(anchor: Option<ScrollAnchor>, delta: (f32, f32), token: u64) -> Self {
         Self {
             axis: ScrollAxis::Vertical,
@@ -122,7 +122,7 @@ struct PendingIntent {
 
 /// Scroll link coordinator for synchronized scrolling.
 ///
-/// RFC-HAL-133: Engine-owned subsystem that propagates scroll anchors
+/// SPEC-HAL-133: Engine-owned subsystem that propagates scroll anchors
 /// between ScrollArea instances in the same group.
 ///
 /// LIFECYCLE: Engine-owned, lives as long as the app.
@@ -158,7 +158,7 @@ impl ScrollLinkCoordinator {
 
     /// Begin a new frame.
     ///
-    /// RFC-HAL-133: Clears seen tokens for new cycle.
+    /// SPEC-HAL-133: Clears seen tokens for new cycle.
     /// INV-LINK-LOOP-1: Each frame starts with fresh loop detection.
     pub fn begin_frame(&mut self) {
         self.seen_tokens.clear();
@@ -167,7 +167,7 @@ impl ScrollLinkCoordinator {
 
     /// Generate a new unique token.
     ///
-    /// RFC-HAL-133: Tokens are monotonically increasing.
+    /// SPEC-HAL-133: Tokens are monotonically increasing.
     /// Used for loop prevention.
     pub fn generate_token(&mut self) -> u64 {
         let token = self.next_token;
@@ -182,7 +182,7 @@ impl ScrollLinkCoordinator {
 
     /// Emit a scroll intent from a source.
     ///
-    /// RFC-HAL-133: Called when a ScrollArea in a group initiates scroll.
+    /// SPEC-HAL-133: Called when a ScrollArea in a group initiates scroll.
     ///
     /// INV-LINK-LOOP-1: Token is recorded to prevent re-processing.
     /// INV-LINK-ANCHOR-1: Only anchor-based intents accepted.
@@ -202,14 +202,14 @@ impl ScrollLinkCoordinator {
 
     /// Check if a token has already been seen this frame.
     ///
-    /// RFC-HAL-133: Used for external loop detection.
+    /// SPEC-HAL-133: Used for external loop detection.
     pub fn has_seen_token(&self, token: u64) -> bool {
         self.seen_tokens.contains(&token)
     }
 
     /// Process all pending intents, returning targets and their anchors.
     ///
-    /// RFC-HAL-133: Called before layout_tree().
+    /// SPEC-HAL-133: Called before layout_tree().
     ///
     /// Returns: Vec of (group_id, anchor) pairs for ScrollAreas to consume.
     ///

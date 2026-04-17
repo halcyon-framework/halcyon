@@ -1,16 +1,16 @@
-// RFC-HAL-263: Image Pipeline Shader
+// SPEC-HAL-263: Image Pipeline Shader
 // Alpha model: PREMULTIPLIED - all outputs are (r*a, g*a, b*a, a)
 // Blend state: One / OneMinusSrcAlpha (premultiplied alpha blending)
 
-// RFC-HAL-085 Section 6.1: Canonical Global Uniforms
+// SPEC-HAL-085 Section 6.1: Canonical Global Uniforms
 struct Globals {
     view_proj: mat4x4<f32>,     // Absolute Logical → NDC
     surface_size: vec2<f32>,    // physical pixels
-    time_seconds: f32,          // RFC-HAL-041
+    time_seconds: f32,          // SPEC-HAL-041
     flags: u32,                 // global debug toggles (bit 0 = rounded_clip_enabled)
 }
 
-// RFC-HAL-263 Section 6.1: Rounded Clip UBO (identical to rect.wgsl)
+// SPEC-HAL-263 Section 6.1: Rounded Clip UBO (identical to rect.wgsl)
 struct RoundedClip {
     rect_logical: vec4<f32>,   // x, y, w, h (logical)
     radii_logical: vec4<f32>,  // tl, tr, bl, br (logical)
@@ -24,11 +24,11 @@ struct RoundedClip {
     _pad2: f32,
 }
 
-// RFC-HAL-085 INV-SHADER-BIND-0: group(0)=Globals binding(0) ONLY
+// SPEC-HAL-085 INV-SHADER-BIND-0: group(0)=Globals binding(0) ONLY
 @group(0) @binding(0)
 var<uniform> globals: Globals;
 
-// RFC-HAL-263 Section 6.1: Image pipeline resources at group(1)
+// SPEC-HAL-263 Section 6.1: Image pipeline resources at group(1)
 @group(1) @binding(0)
 var image_tex: texture_2d<f32>;
 
@@ -38,7 +38,7 @@ var image_sampler: sampler;
 @group(1) @binding(2)
 var<uniform> rounded_clip: RoundedClip;
 
-// RFC-HAL-263: Vertex input for image quads
+// SPEC-HAL-263: Vertex input for image quads
 struct VertexInput {
     @location(0) position: vec2<f32>,  // Absolute Logical coords
     @location(1) uv: vec2<f32>,        // Texture coordinates
@@ -70,7 +70,7 @@ fn get_scale_factor() -> f32 {
     return globals.view_proj[0][0] * globals.surface_size.x / 2.0;
 }
 
-// RFC-HAL-263: Compute rounded clip coverage (identical to rect.wgsl)
+// SPEC-HAL-263: Compute rounded clip coverage (identical to rect.wgsl)
 fn compute_rounded_clip_coverage(frag_position: vec4<f32>) -> f32 {
     if (!is_rounded_clip_enabled()) {
         return 1.0;
@@ -185,7 +185,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         input.color.a * tex_color.a
     ) * tex_color;
 
-    // RFC-HAL-263: Apply rounded clip coverage (identical model to rect pipeline)
+    // SPEC-HAL-263: Apply rounded clip coverage (identical model to rect pipeline)
     let coverage = compute_rounded_clip_coverage(input.position);
     if (coverage <= 0.0) { discard; }
 

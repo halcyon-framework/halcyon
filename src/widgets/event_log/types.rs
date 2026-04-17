@@ -1,10 +1,10 @@
-// RFC-HAL-312 §4: Data Model
+// SPEC-HAL-312 §4: Data Model
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Stable opaque identifier for an event log entry.
 ///
-/// RFC-HAL-312 §4.1: Identity is monotonic and never reused.
+/// SPEC-HAL-312 §4.1: Identity is monotonic and never reused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct EventLogEntryId(pub u64);
 
@@ -16,7 +16,7 @@ impl EventLogEntryId {
     }
 }
 
-/// Severity level per RFC-HAL-312 §4.2.
+/// Severity level per SPEC-HAL-312 §4.2.
 ///
 /// Ordering is significant: Trace < Debug < Info < Warning < Error < Critical.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -43,7 +43,7 @@ impl EventLogLevel {
     }
 }
 
-/// Event log entry (RFC-HAL-312 §4.1).
+/// Event log entry (SPEC-HAL-312 §4.1).
 #[derive(Debug, Clone)]
 pub struct EventLogEntry {
     pub id: EventLogEntryId,

@@ -1,4 +1,4 @@
-// RFC-HAL-276: TagInput Demo
+// SPEC-HAL-276: TagInput Demo
 // Demonstrates TagInput with Full, CountBadge, and ToggleOnly modes.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};

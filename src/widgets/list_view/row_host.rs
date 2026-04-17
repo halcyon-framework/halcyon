@@ -1,5 +1,5 @@
 // =============================================================================
-// RFC-HAL-187/188/189: RowHost — Row Widget Lifecycle Manager
+// SPEC-HAL-187/188/189: RowHost — Row Widget Lifecycle Manager
 // =============================================================================
 //
 // RowHost manages the lifecycle of row widgets for ListView.
@@ -7,7 +7,7 @@
 // ## Responsibilities
 //
 // - Create row widgets keyed by RowId (NOT by index)
-// - Track dirty flags (Binding, Policy, Geometry, Presentation) per RFC-HAL-189
+// - Track dirty flags (Binding, Policy, Geometry, Presentation) per SPEC-HAL-189
 // - Rebind row widgets on invalidation (by RowId)
 // - Clear all widgets ONLY on identity death (BaseOrderReplaced)
 //
@@ -20,7 +20,7 @@
 // - No reorder-based eviction
 // - No widget pooling by index
 //
-// ## RFC-HAL-189 Invariants Enforced
+// ## SPEC-HAL-189 Invariants Enforced
 //
 // - INV-189-ROW-IDENTITY: Row widget keyed by RowId
 // - INV-189-ROW-REUSE: Survives scroll, reorder, value/policy updates
@@ -35,12 +35,12 @@ use std::collections::HashMap;
 use crate::widgets::tabular_view::row::RowId;
 
 // =============================================================================
-// Update Phase (RFC-HAL-189 §5 enforcement)
+// Update Phase (SPEC-HAL-189 §5 enforcement)
 // =============================================================================
 
 /// Update phase for dirty consumption.
 ///
-/// RFC-HAL-189: Dirty flags are consumed in a specific order, enforced by phase.
+/// SPEC-HAL-189: Dirty flags are consumed in a specific order, enforced by phase.
 /// Each phase clears only its corresponding flag(s).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UpdatePhase {
@@ -70,12 +70,12 @@ pub enum UpdatePhase {
 }
 
 // =============================================================================
-// Dirty Outcome (RFC-HAL-189 §5 enforcement)
+// Dirty Outcome (SPEC-HAL-189 §5 enforcement)
 // =============================================================================
 
 /// Outcome of dirty consumption.
 ///
-/// RFC-HAL-189: consume_dirty() returns explicit outcome, not boolean.
+/// SPEC-HAL-189: consume_dirty() returns explicit outcome, not boolean.
 /// This allows the caller to know exactly what happened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DirtyOutcome {
@@ -109,14 +109,14 @@ impl DirtyOutcome {
 }
 
 // =============================================================================
-// Dirty Flags (RFC-HAL-189 §5)
+// Dirty Flags (SPEC-HAL-189 §5)
 // =============================================================================
 
 bitflags::bitflags! {
-    /// Dirty flags per RFC-HAL-189 §5.
+    /// Dirty flags per SPEC-HAL-189 §5.
     ///
     /// These flags drive widget updates. No additional flags may be introduced
-    /// without amending RFC-HAL-189.
+    /// without amending SPEC-HAL-189.
     ///
     /// INV-189-DIRTY-EXHAUSTIVE: This is a closed set.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -150,7 +150,7 @@ bitflags::bitflags! {
 impl DirtyFlags {
     /// Composite dirtiness (all flags).
     ///
-    /// RFC-HAL-189: FullDirty is equivalent to all above flags.
+    /// SPEC-HAL-189: FullDirty is equivalent to all above flags.
     /// Still does NOT permit recreation.
     pub fn full() -> Self {
         Self::all()
@@ -166,14 +166,14 @@ impl DirtyFlags {
 /// In a full implementation, this would hold actual child widget references.
 /// For the current implementation, we track existence and dirty state only.
 ///
-/// RFC-HAL-189: Dirty flags drive updates, not recreation.
+/// SPEC-HAL-189: Dirty flags drive updates, not recreation.
 #[derive(Debug)]
 pub struct RowWidgetState {
     /// The RowId this widget represents.
     row_id: RowId,
     /// Version counter for rebind tracking.
     version: u64,
-    /// Dirty flags per RFC-HAL-189.
+    /// Dirty flags per SPEC-HAL-189.
     dirty: DirtyFlags,
 }
 
@@ -209,18 +209,18 @@ impl RowWidgetState {
 
     /// Check if clean (no work needed).
     ///
-    /// RFC-HAL-189 INV-189-CLEAN-NOOP: Clean widgets MUST NOT be touched.
+    /// SPEC-HAL-189 INV-189-CLEAN-NOOP: Clean widgets MUST NOT be touched.
     pub fn is_clean(&self) -> bool {
         self.dirty.is_empty()
     }
 
     // =========================================================================
-    // Dirty Flag Setters (per RFC-HAL-189 §5)
+    // Dirty Flag Setters (per SPEC-HAL-189 §5)
     // =========================================================================
 
     /// Mark binding dirty (value changed).
     ///
-    /// RFC-HAL-189: BindingDirty means underlying data value changed.
+    /// SPEC-HAL-189: BindingDirty means underlying data value changed.
     /// Requires rebind to existing widget. Does NOT affect identity or geometry.
     pub fn mark_binding_dirty(&mut self) {
         self.dirty.insert(DirtyFlags::BINDING);
@@ -228,7 +228,7 @@ impl RowWidgetState {
 
     /// Mark policy dirty (capabilities changed).
     ///
-    /// RFC-HAL-189: PolicyDirty means permissions/capabilities/editability changed.
+    /// SPEC-HAL-189: PolicyDirty means permissions/capabilities/editability changed.
     /// Requires capability re-evaluation. Does NOT recreate widgets.
     pub fn mark_policy_dirty(&mut self) {
         self.dirty.insert(DirtyFlags::POLICY);
@@ -236,7 +236,7 @@ impl RowWidgetState {
 
     /// Mark geometry dirty (layout change).
     ///
-    /// RFC-HAL-189: GeometryDirty means layout-affecting change (row height, column width).
+    /// SPEC-HAL-189: GeometryDirty means layout-affecting change (row height, column width).
     /// Requires layout recomputation. Does NOT recreate widgets.
     pub fn mark_geometry_dirty(&mut self) {
         self.dirty.insert(DirtyFlags::GEOMETRY);
@@ -244,7 +244,7 @@ impl RowWidgetState {
 
     /// Mark presentation dirty (visual change).
     ///
-    /// RFC-HAL-189: PresentationDirty means purely visual change (theme, style, selection).
+    /// SPEC-HAL-189: PresentationDirty means purely visual change (theme, style, selection).
     /// Requires repaint only. Does NOT recreate widgets.
     pub fn mark_presentation_dirty(&mut self) {
         self.dirty.insert(DirtyFlags::PRESENTATION);
@@ -252,7 +252,7 @@ impl RowWidgetState {
 
     /// Mark all dirty (composite).
     ///
-    /// RFC-HAL-189: FullDirty is equivalent to all flags. Still does NOT permit recreation.
+    /// SPEC-HAL-189: FullDirty is equivalent to all flags. Still does NOT permit recreation.
     pub fn mark_full_dirty(&mut self) {
         self.dirty = DirtyFlags::all();
     }
@@ -299,12 +299,12 @@ impl RowWidgetState {
     }
 
     // =========================================================================
-    // Authoritative Dirty Consumption (RFC-HAL-189 §5 enforcement)
+    // Authoritative Dirty Consumption (SPEC-HAL-189 §5 enforcement)
     // =========================================================================
 
     /// Consume dirty flag for the given phase.
     ///
-    /// RFC-HAL-189: This is the SINGLE authoritative path for clearing dirty flags.
+    /// SPEC-HAL-189: This is the SINGLE authoritative path for clearing dirty flags.
     /// No ad-hoc `if dirty.contains(...)` followed by clear is permitted outside this function.
     ///
     /// ## Ordering Rules (enforced via debug_assert)
@@ -323,7 +323,7 @@ impl RowWidgetState {
         match phase {
             UpdatePhase::Bind => {
                 // Precondition: GEOMETRY and POLICY must be clean.
-                // RFC-HAL-189: Ordering violation is reported via Blocked return, not panic.
+                // SPEC-HAL-189: Ordering violation is reported via Blocked return, not panic.
                 let blockers = self.dirty & (DirtyFlags::GEOMETRY | DirtyFlags::POLICY);
                 if !blockers.is_empty() {
                     return DirtyOutcome::Blocked(blockers);
@@ -414,7 +414,7 @@ impl RowWidgetState {
 
 /// RowHost manages row widget lifecycle.
 ///
-/// RFC-HAL-189 INV-189-ROWHOST: Keyed by RowId, not by index.
+/// SPEC-HAL-189 INV-189-ROWHOST: Keyed by RowId, not by index.
 /// No index storage, no visibility-based eviction, survives scroll/reorder.
 /// Cleared ONLY on identity death (BaseOrderReplaced).
 ///
@@ -440,7 +440,7 @@ impl RowHost {
     /// This is the ONLY entry point for widget creation.
     /// If the widget exists, returns it (reuse). Otherwise creates a new one.
     ///
-    /// RFC-HAL-189 INV-189-ROW-REUSE: Existing widgets are reused.
+    /// SPEC-HAL-189 INV-189-ROW-REUSE: Existing widgets are reused.
     pub fn get_or_create(&mut self, row_id: RowId) -> &mut RowWidgetState {
         self.widgets
             .entry(row_id)
@@ -458,13 +458,13 @@ impl RowHost {
     }
 
     // =========================================================================
-    // Dirty Flag Propagation (RFC-HAL-189 §6)
+    // Dirty Flag Propagation (SPEC-HAL-189 §6)
     // =========================================================================
 
     /// Mark a row's binding dirty.
     ///
     /// Called when CellsInvalidated affects this row.
-    /// RFC-HAL-189 INV-189-CELLS-INVALIDATED: CellsInvalidated → BindingDirty.
+    /// SPEC-HAL-189 INV-189-CELLS-INVALIDATED: CellsInvalidated → BindingDirty.
     pub fn mark_binding_dirty(&mut self, row_id: RowId) {
         if let Some(widget) = self.widgets.get_mut(&row_id) {
             widget.mark_binding_dirty();
@@ -474,7 +474,7 @@ impl RowHost {
     /// Mark a row's policy dirty.
     ///
     /// Called when PolicyInvalidated affects this row.
-    /// RFC-HAL-189 INV-189-POLICY-INVALIDATED: PolicyInvalidated → PolicyDirty.
+    /// SPEC-HAL-189 INV-189-POLICY-INVALIDATED: PolicyInvalidated → PolicyDirty.
     pub fn mark_policy_dirty(&mut self, row_id: RowId) {
         if let Some(widget) = self.widgets.get_mut(&row_id) {
             widget.mark_policy_dirty();
@@ -535,12 +535,12 @@ impl RowHost {
     }
 
     // =========================================================================
-    // Identity Death (RFC-HAL-189 §3.3)
+    // Identity Death (SPEC-HAL-189 §3.3)
     // =========================================================================
 
     /// Clear all widgets.
     ///
-    /// RFC-HAL-189 INV-189-RECREATION: Called ONLY on identity death.
+    /// SPEC-HAL-189 INV-189-RECREATION: Called ONLY on identity death.
     /// Valid triggers: BaseOrderReplaced, full data source replacement.
     ///
     /// **WARNING:** Do NOT call this for scroll, reorder, visibility, or invalidation.
@@ -551,7 +551,7 @@ impl RowHost {
 
     /// Remove a specific row (row identity death).
     ///
-    /// RFC-HAL-189: Called when RowId is removed from data source.
+    /// SPEC-HAL-189: Called when RowId is removed from data source.
     pub fn remove(&mut self, row_id: RowId) {
         self.widgets.remove(&row_id);
     }

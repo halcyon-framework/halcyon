@@ -1,11 +1,11 @@
-# RFC-HAL-121
+# SPEC-HAL-121
 
 **Tree Drag-and-Drop Reordering Contract**
 
 **Status:** Design — Approved  
 **Scope:** Structural reordering of tree nodes via pointer drag-and-drop  
 **Applies to:** Tree, TreeItem (non-virtualized); VirtualizedTreeView (extension)  
-**Depends on:** RFC-HAL-116 (Tree & TreeItem Interaction Model), RFC-HAL-110 (Scroll Overlay & Viewport)  
+**Depends on:** SPEC-HAL-116 (Tree & TreeItem Interaction Model), SPEC-HAL-110 (Scroll Overlay & Viewport)  
 **Non-Goals:** Visual styling, animations, auto-layout heuristics, cross-widget drag-and-drop
 
 ---
@@ -20,7 +20,7 @@ Tree drag-and-drop is a **high-risk interaction** that frequently corrupts state
 * focus loss during drag
 * scroll interference during drag
 
-This RFC defines a **strict, invariant-based contract** for tree node reordering that prevents structural ambiguity and guarantees deterministic outcomes.
+This SPEC defines a **strict, invariant-based contract** for tree node reordering that prevents structural ambiguity and guarantees deterministic outcomes.
 
 If an implementation violates this contract, it is **incorrect by definition**.
 
@@ -134,7 +134,7 @@ While dragging:
 * horizontal scroll MUST NOT auto-trigger
 * scroll MUST NOT change drop semantics
 
-Scroll follows RFC-HAL-110.
+Scroll follows SPEC-HAL-110.
 
 ---
 
@@ -256,7 +256,7 @@ Any implementation MUST include tests for:
 ## 14. Reference Implementation
 
 Planned widget: `Tree` (non-virtualized)  
-Future extension: `VirtualizedTreeView` (RFC-HAL-118)
+Future extension: `VirtualizedTreeView` (SPEC-HAL-118)
 
 ---
 

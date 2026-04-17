@@ -1,4 +1,4 @@
-//! RFC-HAL-084: Pass Executor Implementations
+//! SPEC-HAL-084: Pass Executor Implementations
 //!
 //! Concrete pass executors for the RenderGraph. Each executor implements
 //! PassExecutor and encodes GPU commands for a specific rendering pass.

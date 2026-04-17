@@ -1,4 +1,4 @@
-// RFC-HAL-052 Stage 10: Vertical Navigation Tests
+// SPEC-HAL-052 Stage 10: Vertical Navigation Tests
 
 use halcyon::core::editing::{
     ClusterBoundary, Selection, TextCursor, find_best_x_match, find_cluster_index, move_down,
@@ -332,7 +332,7 @@ fn test_preferred_x_preserved_after_line_0_clamp() {
 
     // Clamped to start of line 0
     assert_eq!(cursor.pos, 0);
-    // RFC-HAL-107 §7.4: preferred_x is preserved at edge, NOT reset to 0
+    // SPEC-HAL-107 §7.4: preferred_x is preserved at edge, NOT reset to 0
     assert_eq!(cursor.preferred_x, Some(10.0));
 }
 

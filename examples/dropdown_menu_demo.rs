@@ -1,5 +1,5 @@
-// RFC-HAL-218: DropdownMenu Demo
-// RFC-HAL-018: Uses App + Screen pattern
+// SPEC-HAL-218: DropdownMenu Demo
+// SPEC-HAL-018: Uses App + Screen pattern
 //
 // Demonstrates:
 // - Trigger button opens action menu anchored below

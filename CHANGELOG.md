@@ -5,12 +5,12 @@ All notable changes to the Halcyon UI framework.
 ## [Unreleased]
 
 ### Added
-- **Sparkline widget** (RFC-HAL-308) — Phase 1 fill mode. Miniature inline chart via scene graph Path. No GPU pipeline overhead.
+- **Sparkline widget** (SPEC-HAL-308) — Phase 1 fill mode. Miniature inline chart via scene graph Path. No GPU pipeline overhead.
 - **PlotColorScheme** — Plot-owned dark/light color presets. Plot's visual theme is independent of the widget theme.
 - **Chart info coloring** — OHLCV labels dim, values bright, Close colored green/red by candle direction. Instrument name brightened.
 - **OrderBook spread percentages** — bid/ask percentage labels at edges of the spread ratio bar.
 - **OrderBook mirrored zebra** — stripe pattern continuous across spread row boundary.
-- **RFCs 305-308** — Console Widget, Pie/Donut Chart, Gauge Widget, Sparkline Widget.
+- **SPECs 305-308** — Console Widget, Pie/Donut Chart, Gauge Widget, Sparkline Widget.
 
 ### Changed
 - **OrderBook visual overhaul** — 12px font, 19px rows, no headers, no bottom bar, spread row as green/red ratio bar with centered delta.

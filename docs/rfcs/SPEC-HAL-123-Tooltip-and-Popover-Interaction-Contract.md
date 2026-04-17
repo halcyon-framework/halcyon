@@ -1,4 +1,4 @@
-# RFC-HAL-123
+# SPEC-HAL-123
 
 **Tooltip & Popover Interaction Contract**
 
@@ -19,7 +19,7 @@ Tooltips and popovers routinely break UI integrity due to:
 * inconsistent dismissal rules
 * misuse as lightweight dialogs
 
-This RFC defines **strict behavioral separation** between:
+This SPEC defines **strict behavioral separation** between:
 
 * **Tooltip** — passive, non-interactive, informational
 * **Popover** — transient, optionally interactive, focus-aware
@@ -207,11 +207,11 @@ Planned widgets:
 * `Popover`
 * `HoverCard`
 
-Related RFCs:
+Related SPECs:
 
-* RFC-HAL-115 (Dropdown & ComboBox — popup focus handling)
-* RFC-HAL-122 (Menu — transient overlay focus traps)
-* RFC-HAL-110 (Scroll Overlay & Viewport Contract)
+* SPEC-HAL-115 (Dropdown & ComboBox — popup focus handling)
+* SPEC-HAL-122 (Menu — transient overlay focus traps)
+* SPEC-HAL-110 (Scroll Overlay & Viewport Contract)
 
 ---
 

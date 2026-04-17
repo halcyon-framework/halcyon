@@ -1,11 +1,11 @@
-# RFC-HAL-115
+# SPEC-HAL-115
 
 **Dropdown & ComboBox Contract**
 
 **Status:** Design — Approved
 **Scope:** Popup-based single-selection controls
 **Applies to:** Dropdown, ComboBox, Select
-**Non-Goals:** Multi-selection (use List), generic collection semantics (RFC-114), styling, animation
+**Non-Goals:** Multi-selection (use List), generic collection semantics (SPEC-114), styling, animation
 
 ---
 
@@ -19,7 +19,7 @@ Dropdown and ComboBox widgets routinely fail due to:
 * broken keyboard navigation inside popups
 * focus management failures on close
 
-This RFC defines a **strict interaction contract** for popup-based selection controls, covering the full lifecycle from trigger to selection commit.
+This SPEC defines a **strict interaction contract** for popup-based selection controls, covering the full lifecycle from trigger to selection commit.
 
 ---
 
@@ -328,7 +328,7 @@ Dropdown/ComboBox MUST expose:
 
 * Anchor system: popup positioning and viewport constraint
 * Focus system: focus trap management
-* RFC-HAL-114: selection semantics for option list
+* SPEC-HAL-114: selection semantics for option list
 
 ---
 
@@ -376,10 +376,10 @@ Any Dropdown/ComboBox implementation MUST include tests for:
 
 Planned widgets: `Dropdown`, `ComboBox`, `Select`
 
-Related RFCs:
+Related SPECs:
 
-* RFC-HAL-112 (Button Interaction — activation timing)
-* RFC-HAL-114 (List Selection — option list semantics)
+* SPEC-HAL-112 (Button Interaction — activation timing)
+* SPEC-HAL-114 (List Selection — option list semantics)
 
 ---
 
@@ -393,8 +393,8 @@ Any implementation that leaks focus, commits on hover, or fails to restore focus
 
 ## Validation Checklist
 
-- [ ] Scope is non-overlapping with other RFCs
+- [ ] Scope is non-overlapping with other SPECs
 - [ ] Ownership boundaries are explicit
-- [ ] All cross-RFC references are valid
+- [ ] All cross-SPEC references are valid
 - [ ] Forbidden behaviors are explicitly listed
 - [ ] Behavior is mechanically testable

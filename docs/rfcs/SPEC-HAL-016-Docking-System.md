@@ -1,4 +1,4 @@
-**RFC-HAL-016: Halcyon — Window & Docking System**
+**SPEC-HAL-016: Halcyon — Window & Docking System**
 **Author:** Daedalus
 **Date:** 2025-11-17
 **Status:** Draft
@@ -445,7 +445,7 @@ The architecture allows:
 * One `Workspace` per OS window (multi-window support).
 * Panels may move between workspaces.
 
-RFC-015 only defines **in-window docking**. Multi-window extension will be another RFC; layout model is already compatible.
+SPEC-015 only defines **in-window docking**. Multi-window extension will be another SPEC; layout model is already compatible.
 
 ---
 

@@ -1,4 +1,4 @@
-// RFC-HAL-272: ColorPicker SV square shader.
+// SPEC-HAL-272: ColorPicker SV square shader.
 // Renders a saturation/value square for a fixed hue.
 // Vertex input: position in physical pixels (NDC transform via globals).
 // Fragment: UV → HSV(hue, s=u, v=1-v) → RGB.

@@ -12,7 +12,7 @@ use crate::core::style::StyleSpec;
 //   - runtime-synced from theme (cached in layout(), consumed elsewhere)
 //   - explicitly invariant (documented with INV-* comments)
 // Demo/test widgets are exempt (see widgets/list/demo.rs).
-// Future geometry changes require RFC process.
+// Future geometry changes require SPEC process.
 //
 // ============================================================================
 
@@ -92,7 +92,7 @@ pub struct CheckboxGeometry {
     pub checkmark_inset: f32,
     pub checkmark_thickness: f32,
     pub checkmark_leg_ratio: f32,
-    /// RFC-HAL-208: Horizontal gap between indicator and label text.
+    /// SPEC-HAL-208: Horizontal gap between indicator and label text.
     /// Used by Checkbox and RadioButton when labels are present.
     pub label_gap: f32,
 }
@@ -125,7 +125,7 @@ pub struct ComboBoxGeometry {
     pub radius: f32,
 }
 
-/// Switch / Toggle geometry values (RFC-HAL-209)
+/// Switch / Toggle geometry values (SPEC-HAL-209)
 #[derive(Debug, Clone, Copy)]
 pub struct SwitchGeometry {
     pub track_width: f32,
@@ -133,11 +133,11 @@ pub struct SwitchGeometry {
     pub thumb_diameter: f32,
     pub thumb_inset: f32,
     pub border_thickness: f32,
-    /// RFC-HAL-208: Horizontal gap between track and label text.
+    /// SPEC-HAL-208: Horizontal gap between track and label text.
     pub label_gap: f32,
 }
 
-/// Slider geometry values (RFC-HAL-210)
+/// Slider geometry values (SPEC-HAL-210)
 #[derive(Debug, Clone, Copy)]
 pub struct SliderGeometry {
     pub track_length: f32,
@@ -148,7 +148,7 @@ pub struct SliderGeometry {
     pub label_gap: f32,
 }
 
-/// ProgressBar geometry values (RFC-HAL-211)
+/// ProgressBar geometry values (SPEC-HAL-211)
 #[derive(Debug, Clone, Copy)]
 pub struct ProgressBarGeometry {
     pub track_length: f32,
@@ -159,7 +159,7 @@ pub struct ProgressBarGeometry {
     pub label_gap: f32,
 }
 
-/// BusyIndicator geometry values (RFC-HAL-211)
+/// BusyIndicator geometry values (SPEC-HAL-211)
 #[derive(Debug, Clone, Copy)]
 pub struct BusyIndicatorGeometry {
     pub track_length: f32,
@@ -172,7 +172,7 @@ pub struct BusyIndicatorGeometry {
     pub label_gap: f32,
 }
 
-/// SpinBox geometry values (RFC-HAL-212)
+/// SpinBox geometry values (SPEC-HAL-212)
 #[derive(Debug, Clone, Copy)]
 pub struct SpinBoxGeometry {
     pub height: f32,
@@ -184,7 +184,7 @@ pub struct SpinBoxGeometry {
     pub label_gap: f32,
 }
 
-/// Divider geometry values (RFC-HAL-213)
+/// Divider geometry values (SPEC-HAL-213)
 #[derive(Debug, Clone, Copy)]
 pub struct DividerGeometry {
     pub thickness: f32,
@@ -212,7 +212,7 @@ pub struct ColorPickerGeometry {
     pub popup_padding: f32,
 }
 
-/// SegmentedControl geometry values (RFC-HAL-274)
+/// SegmentedControl geometry values (SPEC-HAL-274)
 #[derive(Debug, Clone, Copy)]
 pub struct SegmentedControlGeometry {
     /// Height of the control.
@@ -227,7 +227,7 @@ pub struct SegmentedControlGeometry {
     pub separator_width: f32,
 }
 
-/// TimePicker geometry values (RFC-HAL-273)
+/// TimePicker geometry values (SPEC-HAL-273)
 #[derive(Debug, Clone, Copy)]
 pub struct TimePickerGeometry {
     /// Width of each time column (hour, minute).
@@ -248,7 +248,7 @@ pub struct TimePickerGeometry {
     pub popup_padding: f32,
 }
 
-/// RFC-HAL-278: Bar-style track widget geometry.
+/// SPEC-HAL-278: Bar-style track widget geometry.
 #[derive(Debug, Clone, Copy)]
 pub struct TrackBarGeometry {
     /// Height of the bar (vertical extent).
@@ -261,7 +261,7 @@ pub struct TrackBarGeometry {
     pub radius: f32,
 }
 
-/// RFC-HAL-276: TagInput widget geometry.
+/// SPEC-HAL-276: TagInput widget geometry.
 #[derive(Debug, Clone, Copy)]
 pub struct TagInputGeometry {
     pub chip_height: f32,
@@ -338,7 +338,7 @@ pub struct GeometrySpec {
 impl GeometrySpec {
     /// Factory method: create geometry spec for a given density mode and typography.
     ///
-    /// # Control Height Contract (RFC-HAL-092)
+    /// # Control Height Contract (SPEC-HAL-092)
     ///
     /// Control heights are DERIVED from typography, not hardcoded:
     /// ```text
@@ -380,15 +380,15 @@ impl GeometrySpec {
                         height: control_height,
                         padding_x: 4.0,
                         padding_y,
-                        radius: 2.0, // RFC-HAL-093: R-XS
+                        radius: 2.0, // SPEC-HAL-093: R-XS
                         icon_size: 14.0,
                         min_hit_size: control_height,
                     },
                     button: ButtonGeometry {
                         height: control_height, // 28px — LOCKED (do not override)
-                        padding_x: 6.0,         // RFC-HAL-094: P-S
+                        padding_x: 6.0,         // SPEC-HAL-094: P-S
                         padding_y,
-                        radius: 2.0, // RFC-HAL-093: R-XS (tight)
+                        radius: 2.0, // SPEC-HAL-093: R-XS (tight)
                     },
                     checkbox: CheckboxGeometry {
                         size: 14.0,
@@ -510,13 +510,13 @@ impl GeometrySpec {
                         height: control_height,
                         padding_x: 6.0,
                         padding_y,
-                        radius: 2.0, // RFC-HAL-094: R-XS
+                        radius: 2.0, // SPEC-HAL-094: R-XS
                         icon_size: 16.0,
                         min_hit_size: control_height,
                     },
                     button: ButtonGeometry {
                         height: control_height,
-                        padding_x: 6.0, // RFC-HAL-094: P-S
+                        padding_x: 6.0, // SPEC-HAL-094: P-S
                         padding_y,
                         radius: 2.0, // Tightened: barely perceptible rounding
                     },
@@ -791,7 +791,7 @@ pub struct TypographySpec {
 impl Default for TypographySpec {
     fn default() -> Self {
         // =====================================================================
-        // ENTERPRISEGRID TYPOGRAPHY BASELINE (RFC-HAL-092 + RFC-HAL-092A)
+        // ENTERPRISEGRID TYPOGRAPHY BASELINE (SPEC-HAL-092 + SPEC-HAL-092A)
         // =====================================================================
         // This is the canonical typography configuration for dense desktop UI.
         // These values are LOCKED as a set — do not tune individually.
@@ -800,9 +800,9 @@ impl Default for TypographySpec {
         // Anti-target: Touch UI, web comfort spacing
         // =====================================================================
         Self {
-            font_size: 13.0,   // T-M token (RFC-HAL-092 §4)
-            line_height: 20.0, // 5×4U grid (RFC-HAL-092 §3)
-            // RFC-HAL-092A: Optical baseline correction.
+            font_size: 13.0,   // T-M token (SPEC-HAL-092 §4)
+            line_height: 20.0, // 5×4U grid (SPEC-HAL-092 §3)
+            // SPEC-HAL-092A: Optical baseline correction.
             // Negative = move text up slightly to counteract visual sinking.
             // Applied at paint time via compute_control_text_baseline_y().
             baseline_offset: -1.0,
@@ -817,10 +817,10 @@ impl Default for TypographySpec {
 }
 
 // ============================================================================
-// ColorSpec: RFC-HAL-096 Hierarchical Semantic Color Tokens
+// ColorSpec: SPEC-HAL-096 Hierarchical Semantic Color Tokens
 // ============================================================================
 
-/// Surface colors — background layers per RFC-HAL-096 Section 2
+/// Surface colors — background layers per SPEC-HAL-096 Section 2
 #[derive(Debug, Clone, Copy)]
 pub struct SurfaceColors {
     /// Window frame, title bar, toolbar backgrounds
@@ -837,7 +837,7 @@ pub struct SurfaceColors {
     pub level3: Color,
 }
 
-/// Text colors — typography per RFC-HAL-096 Section 3.1
+/// Text colors — typography per SPEC-HAL-096 Section 3.1
 #[derive(Debug, Clone, Copy)]
 pub struct TextColors {
     /// Body text, data, labels
@@ -850,7 +850,7 @@ pub struct TextColors {
     pub inverse: Color,
 }
 
-/// Icon colors — per RFC-HAL-096 Section 3.2
+/// Icon colors — per SPEC-HAL-096 Section 3.2
 #[derive(Debug, Clone, Copy)]
 pub struct IconColors {
     /// Default icon color
@@ -867,7 +867,7 @@ pub struct IconColors {
     pub file: Color,
 }
 
-/// Border colors — per RFC-HAL-096 Section 3.3
+/// Border colors — per SPEC-HAL-096 Section 3.3
 #[derive(Debug, Clone, Copy)]
 pub struct BorderColors {
     /// Panel dividers, inactive separators
@@ -880,7 +880,7 @@ pub struct BorderColors {
     pub focus: Color,
 }
 
-/// Accent colors — per RFC-HAL-096 Section 3.4
+/// Accent colors — per SPEC-HAL-096 Section 3.4
 #[derive(Debug, Clone, Copy)]
 pub struct AccentColors {
     /// Primary actions, active selections
@@ -893,7 +893,7 @@ pub struct AccentColors {
     pub background: Color,
 }
 
-/// Semantic state colors — per RFC-HAL-096 Section 3.5
+/// Semantic state colors — per SPEC-HAL-096 Section 3.5
 #[derive(Debug, Clone, Copy)]
 pub struct SemanticColors {
     /// Confirmations, valid states
@@ -906,7 +906,7 @@ pub struct SemanticColors {
     pub info: Color,
 }
 
-/// Scrollbar colors — per RFC-HAL-096 Section 8
+/// Scrollbar colors — per SPEC-HAL-096 Section 8
 #[derive(Debug, Clone, Copy)]
 pub struct ScrollbarColors {
     /// Scrollbar background
@@ -993,7 +993,7 @@ pub struct GaugeColors {
     pub tick_label: Color,
 }
 
-/// RFC-HAL-096 compliant hierarchical color specification.
+/// SPEC-HAL-096 compliant hierarchical color specification.
 ///
 /// Colors are organized by semantic role using plural-named groups:
 /// - **surfaces**: Background layers (chrome, base0, content, level1-3)
@@ -1020,7 +1020,7 @@ pub struct ColorSpec {
 }
 
 impl ColorSpec {
-    /// Dark theme color spec — Halcyon Dark (RFC-HAL-096 Section 9)
+    /// Dark theme color spec — Halcyon Dark (SPEC-HAL-096 Section 9)
     pub fn dark() -> Self {
         // Pure neutral dark — no blue tint, no grey cast
         let surfaces = SurfaceColors {
@@ -1119,9 +1119,9 @@ impl ColorSpec {
         }
     }
 
-    /// Light theme color spec — Halcyon Light (RFC-HAL-096 Section 10)
+    /// Light theme color spec — Halcyon Light (SPEC-HAL-096 Section 10)
     pub fn light() -> Self {
-        // Build hierarchical structures with RFC-096 exact values
+        // Build hierarchical structures with SPEC-096 exact values
         let surfaces = SurfaceColors {
             chrome: Color::from_hex(0xE8EAED),  // Title bar, window frame
             base0: Color::from_hex(0xE4E5E5),   // Main canvas background
@@ -1222,15 +1222,15 @@ impl ColorSpec {
 }
 
 // ============================================================================
-// SpacingSpec: RFC-HAL-090 Spacing Tokens
+// SpacingSpec: SPEC-HAL-090 Spacing Tokens
 // ============================================================================
 
-/// RFC-HAL-090 spacing tokens (Balanced mode values).
+/// SPEC-HAL-090 spacing tokens (Balanced mode values).
 ///
 /// All values in logical pixels (1U = 1px @ 96 DPI).
 /// Widgets MUST use these tokens instead of hardcoding pixel values.
 ///
-/// TODO: Density mode scaling (RFC-HAL-091) is future work. Currently only
+/// TODO: Density mode scaling (SPEC-HAL-091) is future work. Currently only
 /// Balanced mode defaults are wired. Do not implement density switching until
 /// explicit user request.
 #[derive(Debug, Clone, Copy)]
@@ -1253,31 +1253,31 @@ pub struct SpacingSpec {
 
 impl SpacingSpec {
     // =========================================================================
-    // RFC-HAL-094 Spacing Aliases
+    // SPEC-HAL-094 Spacing Aliases
     // =========================================================================
-    // RFC-HAL-094 uses S-XS/S-S/S-M/S-L naming. These are pure aliases to
-    // RFC-HAL-090 tokens with NO new numeric values.
+    // SPEC-HAL-094 uses S-XS/S-S/S-M/S-L naming. These are pure aliases to
+    // SPEC-HAL-090 tokens with NO new numeric values.
 
-    /// RFC-HAL-094 S-XS = RFC-HAL-090 XS (4U)
+    /// SPEC-HAL-094 S-XS = SPEC-HAL-090 XS (4U)
     #[inline]
     pub fn s_xs(&self) -> f32 {
         self.xs
     }
 
-    /// RFC-HAL-094 S-S = RFC-HAL-090 S (6U)
+    /// SPEC-HAL-094 S-S = SPEC-HAL-090 S (6U)
     #[inline]
     pub fn s_s(&self) -> f32 {
         self.s
     }
 
-    /// RFC-HAL-094 S-M = RFC-HAL-090 M (8U)
+    /// SPEC-HAL-094 S-M = SPEC-HAL-090 M (8U)
     #[inline]
     pub fn s_m(&self) -> f32 {
         self.m
     }
 
-    /// RFC-HAL-094 S-L = RFC-HAL-090 XL (12U)
-    /// Note: RFC-HAL-094's S-L is 12U, which corresponds to RFC-HAL-090's XL.
+    /// SPEC-HAL-094 S-L = SPEC-HAL-090 XL (12U)
+    /// Note: SPEC-HAL-094's S-L is 12U, which corresponds to SPEC-HAL-090's XL.
     #[inline]
     pub fn s_l(&self) -> f32 {
         self.xl
@@ -1286,7 +1286,7 @@ impl SpacingSpec {
 
 impl Default for SpacingSpec {
     fn default() -> Self {
-        // RFC-HAL-090 Section 3.1: Balanced mode values
+        // SPEC-HAL-090 Section 3.1: Balanced mode values
         Self {
             xxs: 2.0,
             xs: 4.0,
@@ -1300,10 +1300,10 @@ impl Default for SpacingSpec {
 }
 
 // ============================================================================
-// PaddingSpec: RFC-HAL-090 Padding Tokens
+// PaddingSpec: SPEC-HAL-090 Padding Tokens
 // ============================================================================
 
-/// RFC-HAL-090 padding tokens.
+/// SPEC-HAL-090 padding tokens.
 ///
 /// Padding is specialized spacing for internal element boundaries.
 /// All values in logical pixels (1U = 1px @ 96 DPI).
@@ -1321,7 +1321,7 @@ pub struct PaddingSpec {
 
 impl Default for PaddingSpec {
     fn default() -> Self {
-        // RFC-HAL-090 Section 4: Padding tokens
+        // SPEC-HAL-090 Section 4: Padding tokens
         Self {
             xs: 4.0,
             s: 6.0,
@@ -1332,13 +1332,13 @@ impl Default for PaddingSpec {
 }
 
 // ============================================================================
-// BorderSpec: RFC-HAL-093 Border Thickness Tokens
+// BorderSpec: SPEC-HAL-093 Border Thickness Tokens
 // ============================================================================
 
-/// RFC-HAL-093 border thickness tokens.
+/// SPEC-HAL-093 border thickness tokens.
 ///
 /// Border thicknesses for controls and containers.
-/// B-0/B-1/B-2 as defined in RFC-HAL-093.
+/// B-0/B-1/B-2 as defined in SPEC-HAL-093.
 #[derive(Debug, Clone, Copy)]
 pub struct BorderSpec {
     /// B-0 = 0px — No border
@@ -1359,7 +1359,7 @@ impl BorderSpec {
 
 impl Default for BorderSpec {
     fn default() -> Self {
-        // RFC-HAL-093 border thickness tokens
+        // SPEC-HAL-093 border thickness tokens
         Self {
             b0: 0.0,
             b1: 1.0,
@@ -1369,12 +1369,12 @@ impl Default for BorderSpec {
 }
 
 // ============================================================================
-// RadiusSpec: RFC-HAL-093 Corner Radius Tokens
+// RadiusSpec: SPEC-HAL-093 Corner Radius Tokens
 // ============================================================================
 
-/// RFC-HAL-093 corner radius tokens.
+/// SPEC-HAL-093 corner radius tokens.
 ///
-/// R-0 through R-L as defined in RFC-HAL-093.
+/// R-0 through R-L as defined in SPEC-HAL-093.
 #[derive(Debug, Clone, Copy)]
 pub struct RadiusSpec {
     /// R-0 = 0px — No rounding (sharp corners)
@@ -1391,7 +1391,7 @@ pub struct RadiusSpec {
 
 impl Default for RadiusSpec {
     fn default() -> Self {
-        // RFC-HAL-093 corner radius tokens (Balanced mode)
+        // SPEC-HAL-093 corner radius tokens (Balanced mode)
         Self {
             r0: 0.0,
             xs: 2.0,
@@ -1403,7 +1403,7 @@ impl Default for RadiusSpec {
 }
 
 // ============================================================================
-// ScrollbarGeometrySpec: RFC-HAL-094 Scrollbar Geometry Tokens
+// ScrollbarGeometrySpec: SPEC-HAL-094 Scrollbar Geometry Tokens
 // ============================================================================
 
 /// Scrollbar geometry values.
@@ -1417,7 +1417,7 @@ pub struct ScrollbarGeometrySpec {
     pub min_thumb_size: f32,
     /// Corner radius for rounded thumb ends
     pub corner_radius: f32,
-    /// Hit area expansion for easier clicking (RFC-HAL-096D)
+    /// Hit area expansion for easier clicking (SPEC-HAL-096D)
     /// Extends hit-test region beyond visual bounds; does NOT affect layout or paint
     pub hit_expansion: f32,
 }
@@ -1434,7 +1434,7 @@ impl Default for ScrollbarGeometrySpec {
 }
 
 // ============================================================================
-// ListGeometrySpec: RFC-HAL-094 List Item Geometry Tokens
+// ListGeometrySpec: SPEC-HAL-094 List Item Geometry Tokens
 // ============================================================================
 
 /// List item geometry values.
@@ -1516,7 +1516,7 @@ impl Default for InteractionSpec {
 // ShadowSpec + FocusRingSpec: Theme-owned shadow and focus ring constants
 // ============================================================================
 
-/// RFC-R-013-v2: Shadow elevation parameters.
+/// SPEC-R-013-v2: Shadow elevation parameters.
 /// Each elevation level defines near (sharp) and far (soft) layer params.
 #[derive(Debug, Clone, Copy)]
 pub struct ElevationLevel {
@@ -1528,7 +1528,7 @@ pub struct ElevationLevel {
     pub far_alpha: f32,
 }
 
-/// RFC-R-013-v2: Shadow configuration.
+/// SPEC-R-013-v2: Shadow configuration.
 #[derive(Debug, Clone, Copy)]
 pub struct ShadowSpec {
     /// Elevation levels 0-4 (0 = no shadow)
@@ -1549,7 +1549,7 @@ pub struct ShadowSpec {
     pub tooltip_alpha: f32,
 }
 
-/// RFC-HAL-226A: Tooltip timing and gap configuration.
+/// SPEC-HAL-226A: Tooltip timing and gap configuration.
 #[derive(Debug, Clone, Copy)]
 pub struct TooltipSpec {
     pub show_delay_ms: u32,
@@ -1628,7 +1628,7 @@ impl Default for ShadowSpec {
     }
 }
 
-/// RFC-R-015-v2: Focus ring configuration.
+/// SPEC-R-015-v2: Focus ring configuration.
 #[derive(Debug, Clone, Copy)]
 pub struct FocusRingSpec {
     pub spread: f32,
@@ -1666,25 +1666,25 @@ pub struct Theme {
     pub typography: TypographySpec,
     pub colors: ColorSpec,
     pub interaction: InteractionSpec,
-    /// RFC-HAL-096A: Style primitives defaults
+    /// SPEC-HAL-096A: Style primitives defaults
     pub styles: StyleSpec,
-    /// RFC-HAL-090: Spacing tokens (XS/S/M/L/XL/2XL)
+    /// SPEC-HAL-090: Spacing tokens (XS/S/M/L/XL/2XL)
     pub spacing: SpacingSpec,
-    /// RFC-HAL-090: Padding tokens (P-XS/P-S/P-M/P-L)
+    /// SPEC-HAL-090: Padding tokens (P-XS/P-S/P-M/P-L)
     pub padding: PaddingSpec,
-    /// RFC-HAL-093: Border thickness tokens (B-0/B-1/B-2)
+    /// SPEC-HAL-093: Border thickness tokens (B-0/B-1/B-2)
     pub borders: BorderSpec,
-    /// RFC-HAL-093: Corner radius tokens (R-0/R-XS/R-S/R-M/R-L)
+    /// SPEC-HAL-093: Corner radius tokens (R-0/R-XS/R-S/R-M/R-L)
     pub radii: RadiusSpec,
-    /// RFC-HAL-094: Scrollbar geometry tokens
+    /// SPEC-HAL-094: Scrollbar geometry tokens
     pub scrollbar_geom: ScrollbarGeometrySpec,
-    /// RFC-HAL-094: List item geometry tokens
+    /// SPEC-HAL-094: List item geometry tokens
     pub list_geom: ListGeometrySpec,
-    /// RFC-R-013-v2: Shadow parameters
+    /// SPEC-R-013-v2: Shadow parameters
     pub shadows: ShadowSpec,
-    /// RFC-R-015-v2: Focus ring parameters
+    /// SPEC-R-015-v2: Focus ring parameters
     pub focus_ring: FocusRingSpec,
-    /// RFC-HAL-226A: Tooltip timing and gap
+    /// SPEC-HAL-226A: Tooltip timing and gap
     pub tooltip: TooltipSpec,
     /// Track whether this is a dark theme (for toggle logic)
     is_dark: bool,

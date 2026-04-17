@@ -1,4 +1,4 @@
-# RFC-HAL-112
+# SPEC-HAL-112
 
 **Button Interaction & Activation Contract**
 
@@ -19,7 +19,7 @@ Buttons are deceptively simple but frequently broken due to:
 * inconsistent disabled behavior
 * focus and capture edge cases
 
-This RFC defines a **strict, invariant interaction contract** for all button-like widgets to ensure **single, deterministic activation** across input modalities.
+This SPEC defines a **strict, invariant interaction contract** for all button-like widgets to ensure **single, deterministic activation** across input modalities.
 
 ---
 
@@ -278,11 +278,11 @@ Any Button implementation MUST have tests covering:
 ## 15. Reference Implementation
 
 Reference widget: `Button` (Tier 1)
-Related RFCs:
+Related SPECs:
 
-* RFC-HAL-010 (Widget System)
-* RFC-HAL-011 (Tier 1 Widgets)
-* RFC-HAL-086 (Input Fusion)
+* SPEC-HAL-010 (Widget System)
+* SPEC-HAL-011 (Tier 1 Widgets)
+* SPEC-HAL-086 (Input Fusion)
 
 ---
 
@@ -296,14 +296,14 @@ Any deviation from this contract results in:
 * broken keyboard UX
 * nondeterministic behavior
 
-From this point forward, any button-like widget violating this RFC is **incorrect by definition**.
+From this point forward, any button-like widget violating this SPEC is **incorrect by definition**.
 
 ---
 
 ## Validation Checklist
 
-- [ ] Scope is non-overlapping with other RFCs
+- [ ] Scope is non-overlapping with other SPECs
 - [ ] Ownership boundaries are explicit
-- [ ] All cross-RFC references are valid
+- [ ] All cross-SPEC references are valid
 - [ ] Forbidden behaviors are explicitly listed
 - [ ] Behavior is mechanically testable

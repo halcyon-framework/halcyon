@@ -1,4 +1,4 @@
-// RFC-HAL-230: Hierarchy / Taxonomy Structural Authority
+// SPEC-HAL-230: Hierarchy / Taxonomy Structural Authority
 // Logical structural model — non-interactive, policy-free, atemporal.
 //
 // Binding invariants (mechanically true):
@@ -72,7 +72,7 @@ pub enum HierarchyError {
     ReorderMismatch { parent: HierarchyNodeId },
 }
 
-/// Hierarchy / Taxonomy Structural Authority (RFC-HAL-230).
+/// Hierarchy / Taxonomy Structural Authority (SPEC-HAL-230).
 ///
 /// Owns all nodes and edges. Validates all mutations.
 /// Exposes read-only snapshots. No UI, no navigation, no permissions.
@@ -379,7 +379,7 @@ impl HierarchyAuthority {
     }
 }
 
-/// Read-only structural snapshot (RFC-HAL-230 §8).
+/// Read-only structural snapshot (SPEC-HAL-230 §8).
 /// Side-effect free. No mutation handles. No "current" or "active" node.
 pub struct HierarchySnapshot<'a> {
     authority: &'a HierarchyAuthority,

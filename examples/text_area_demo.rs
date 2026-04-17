@@ -1,6 +1,6 @@
-// RFC-HAL-108: TextArea Demo
+// SPEC-HAL-108: TextArea Demo
 // Validates: multi-line editing, vertical scrolling, selection across lines
-// RFC-HAL-018: Uses App + Screen pattern
+// SPEC-HAL-018: Uses App + Screen pattern
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;

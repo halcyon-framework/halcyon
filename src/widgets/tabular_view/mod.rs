@@ -1,24 +1,24 @@
 // =============================================================================
-// RFC-HAL-164: TabularSubstrate — Root Abstraction
+// SPEC-HAL-164: TabularSubstrate — Root Abstraction
 // =============================================================================
 //
 // TabularSubstrate is a FIRST-CLASS columnar structure with explicit geometry domains.
 // It is NOT a List with columns. ListView, TableView, and TreeView are projections
 // over TabularSubstrate, not extensions of List.
 //
-// RFC-HAL-164 INVARIANT-1: Column geometry resolved once per evaluation.
-// RFC-HAL-164 INVARIANT-2: Header/Body/Footer must not compute column widths independently.
-// RFC-HAL-164 INVARIANT-3: No projection may mutate column geometry during paint or input.
+// SPEC-HAL-164 INVARIANT-1: Column geometry resolved once per evaluation.
+// SPEC-HAL-164 INVARIANT-2: Header/Body/Footer must not compute column widths independently.
+// SPEC-HAL-164 INVARIANT-3: No projection may mutate column geometry during paint or input.
 //
 // This module provides foundation structure only - no visuals, no behaviors
-// beyond what is explicitly mandated by the RFCs.
+// beyond what is explicitly mandated by the SPECs.
 // =============================================================================
 //
 // =============================================================================
-// SEALED BASE: RFC-HAL-164 through RFC-HAL-178
+// SEALED BASE: SPEC-HAL-164 through SPEC-HAL-178
 // =============================================================================
 //
-// The following RFCs form the sealed TabularSubstrate base layer:
+// The following SPECs form the sealed TabularSubstrate base layer:
 //
 //   164 — Root Abstraction and Invariants
 //   165 — Column Model and Geometry Resolution
@@ -35,9 +35,9 @@
 //   177 — Deferred Intent Queue Semantics
 //   178 — Row Selection Semantics
 //
-// These RFCs are CLOSED. No mutation of their invariants, semantics, or
-// structural contracts is permitted. Extensions must layer via new RFCs only.
-// Any change to behavior governed by 164–178 requires an explicit new RFC.
+// These SPECs are CLOSED. No mutation of their invariants, semantics, or
+// structural contracts is permitted. Extensions must layer via new SPECs only.
+// Any change to behavior governed by 164–178 requires an explicit new SPEC.
 //
 // =============================================================================
 
@@ -74,7 +74,7 @@ use crate::utils::id::WidgetInternalId;
 
 /// Active edit session data.
 ///
-/// RFC-HAL-174: Tracks which cell is being edited and the focus state
+/// SPEC-HAL-174: Tracks which cell is being edited and the focus state
 /// prior to edit entry. Used to enforce exclusive edit authority and
 /// restore focus on cancel.
 #[derive(Debug, Clone, PartialEq)]
@@ -97,7 +97,7 @@ impl EditSession {
 
 /// Edit lifecycle state.
 ///
-/// RFC-HAL-174 INV-174-2: Explicit lifecycle: Idle → Armed → Editing → Idle.
+/// SPEC-HAL-174 INV-174-2: Explicit lifecycle: Idle → Armed → Editing → Idle.
 /// No implicit transitions.
 ///
 /// INV-174-1: Exactly one CellId at a time. No multi-edit.
@@ -138,7 +138,7 @@ impl EditState {
 
 /// Cell focus state.
 ///
-/// RFC-HAL-175: Stores focused cell and anchor for navigation/selection.
+/// SPEC-HAL-175: Stores focused cell and anchor for navigation/selection.
 /// Only mutated via FocusIntent in handle_intent(). Sort and tree intents
 /// must NOT mutate FocusState.
 #[derive(Debug, Clone, Default)]
@@ -180,7 +180,7 @@ impl FocusState {
 
 /// Selection state for TabularSubstrate.
 ///
-/// RFC-HAL-178: Selection is a set of RowId identities.
+/// SPEC-HAL-178: Selection is a set of RowId identities.
 /// Independent of FocusState (INV-178-2). Never mutates focus.
 /// Identity-sticky across sort/tree/scroll (INV-178-3).
 #[derive(Debug, Clone, Default)]
@@ -232,14 +232,14 @@ impl SelectionState {
 
 /// Engine invalidation state owned by the substrate orchestrator.
 ///
-/// RFC-HAL-258: All engine invalidation must flow through the substrate.
+/// SPEC-HAL-258: All engine invalidation must flow through the substrate.
 /// No engine may invalidate another engine directly (INV-IG-1).
 /// The substrate is the single coordination point (INV-IG-2).
 ///
 /// Allowed invalidation direction (INV-IG-3):
 ///   Model/Intent → Substrate flags → Geometry resolve → Viewport realization → Paint
 ///
-/// Invalidation direction contract (RFC-HAL-258):
+/// Invalidation direction contract (SPEC-HAL-258):
 ///
 ///   ALLOWED:
 ///     - COLUMN MODEL change → invalidates GEOMETRY
@@ -258,7 +258,7 @@ impl SelectionState {
 #[derive(Debug)]
 struct EngineInvalidation {
     // =========================================================================
-    // INVALIDATION LAYERING (RFC-HAL-258)
+    // INVALIDATION LAYERING (SPEC-HAL-258)
     // =========================================================================
     //
     // GEOMETRY invalidation must NOT trigger:
@@ -331,7 +331,7 @@ enum EvaluationMode {
 
 /// TabularSubstrate widget — root abstraction for columnar views.
 ///
-/// RFC-HAL-164: TabularSubstrate is a structural coordinator, not a content container.
+/// SPEC-HAL-164: TabularSubstrate is a structural coordinator, not a content container.
 /// It defines column geometry, resolves horizontal extents, coordinates vertical
 /// projection, and exposes stable identity hooks for projections.
 ///
@@ -357,34 +357,34 @@ pub struct TabularSubstrate {
 
     /// Sort state (owned exclusively by TabularSubstrate).
     ///
-    /// RFC-HAL-171 INVARIANT-SORT-1: Sort state owned exclusively here.
+    /// SPEC-HAL-171 INVARIANT-SORT-1: Sort state owned exclusively here.
     sort_state: SortState,
 
     /// Row comparator for sorting.
     ///
-    /// RFC-HAL-171 INVARIANT-SORT-6: If None or returns None, sorting is no-op.
+    /// SPEC-HAL-171 INVARIANT-SORT-6: If None or returns None, sorting is no-op.
     comparator: Option<Box<dyn RowComparator + Send + Sync>>,
 
-    /// Deferred comparator change (RFC-HAL-174A).
+    /// Deferred comparator change (SPEC-HAL-174A).
     ///
-    /// RFC-HAL-174A: Comparator changes are configuration, not intents.
+    /// SPEC-HAL-174A: Comparator changes are configuration, not intents.
     /// During active edit, set_comparator defers here instead of applying.
     /// Applied immediately when edit session ends (commit or cancel).
     pending_comparator: Option<Box<dyn RowComparator + Send + Sync>>,
 
-    /// Cell focus state (RFC-HAL-175).
+    /// Cell focus state (SPEC-HAL-175).
     ///
-    /// RFC-HAL-175: Only mutated via FocusIntent in handle_intent().
+    /// SPEC-HAL-175: Only mutated via FocusIntent in handle_intent().
     /// Sort and tree intents must not touch this.
     focus_state: FocusState,
 
-    /// Edit lifecycle state (RFC-HAL-174).
+    /// Edit lifecycle state (SPEC-HAL-174).
     ///
-    /// RFC-HAL-174 INV-174-3: Owned by TabularSubstrate, not embedded widgets.
+    /// SPEC-HAL-174 INV-174-3: Owned by TabularSubstrate, not embedded widgets.
     /// INV-174-5: Sort/tree/scroll/column-hide during edit → Cancel.
     edit_state: EditState,
 
-    /// Selection state (RFC-HAL-178).
+    /// Selection state (SPEC-HAL-178).
     ///
     /// # DEPRECATED — DO NOT USE FOR NEW CODE
     ///
@@ -398,7 +398,7 @@ pub struct TabularSubstrate {
     /// **Reads:** Use `ordered_selection()` for new code. This field will be removed
     /// once all consumers migrate.
     ///
-    /// RFC-HAL-178: Row-level selection, identity-sticky.
+    /// SPEC-HAL-178: Row-level selection, identity-sticky.
     /// Independent of FocusState. Cleared on edit begin.
     selection_state: SelectionState,
 
@@ -425,7 +425,7 @@ pub struct TabularSubstrate {
     /// Row realization guard.
     row_guard: RowModelGuard,
 
-    /// Sort processing guard (RFC-HAL-171 identity stability).
+    /// Sort processing guard (SPEC-HAL-171 identity stability).
     sort_guard: SortProcessingGuard,
 
     /// Pending intents emitted during the current frame.
@@ -434,13 +434,13 @@ pub struct TabularSubstrate {
     /// External intent handler callback.
     on_intent: Option<Box<dyn Fn(&TabularIntent) + Send + Sync>>,
 
-    /// RFC-HAL-258: Engine invalidation graph owned by the orchestrator.
+    /// SPEC-HAL-258: Engine invalidation graph owned by the orchestrator.
     engine_invalidation: EngineInvalidation,
 
-    /// RFC-HAL-256: Row topology engine — owns sorted indices, versions, dirty flag.
+    /// SPEC-HAL-256: Row topology engine — owns sorted indices, versions, dirty flag.
     row_topology: Box<dyn crate::engines::row_topology::TopologyEngine>,
 
-    /// RFC-HAL-257: Virtualization engine — owns visible range computation.
+    /// SPEC-HAL-257: Virtualization engine — owns visible range computation.
     virtualization: Box<dyn crate::engines::virtualization::VirtualizationStrategy>,
 
     /// Single-use cached visible range from VirtualizationEngine.
@@ -553,7 +553,7 @@ impl TabularSubstrate {
 
     /// Set row comparator for sorting.
     ///
-    /// RFC-HAL-171: The comparator is called during sort order computation.
+    /// SPEC-HAL-171: The comparator is called during sort order computation.
     /// If not set, sorting is a no-op (natural order preserved).
     pub fn with_comparator<C>(mut self, comparator: C) -> Self
     where
@@ -564,7 +564,7 @@ impl TabularSubstrate {
     }
 
     // =========================================================================
-    // Column Model Access (RFC-HAL-165)
+    // Column Model Access (SPEC-HAL-165)
     // =========================================================================
 
     /// Get immutable reference to column model.
@@ -586,8 +586,8 @@ impl TabularSubstrate {
 
     /// Add a column.
     ///
-    /// RFC-HAL-165 INVARIANT-1: Column Model owned exclusively by TabularSubstrate.
-    /// RFC-HAL-165: Structural mutation, increments version.
+    /// SPEC-HAL-165 INVARIANT-1: Column Model owned exclusively by TabularSubstrate.
+    /// SPEC-HAL-165: Structural mutation, increments version.
     pub fn add_column(&mut self, column: Column) {
         self.column_guard.assert_mutation_allowed();
         self.column_model.push(column);
@@ -596,9 +596,9 @@ impl TabularSubstrate {
 
     /// Set column visibility.
     ///
-    /// RFC-HAL-164 INVARIANT-A1: Routes through intent pipeline.
-    /// RFC-HAL-165: Visibility toggling triggers layout invalidation.
-    /// RFC-HAL-174 INV-174-5: Hiding the editing column → Cancel (handled in handle_intent).
+    /// SPEC-HAL-164 INVARIANT-A1: Routes through intent pipeline.
+    /// SPEC-HAL-165: Visibility toggling triggers layout invalidation.
+    /// SPEC-HAL-174 INV-174-5: Hiding the editing column → Cancel (handled in handle_intent).
     pub fn set_column_visible(&mut self, id: ColumnId, visible: bool) -> bool {
         let version_before = self.column_model.version();
         self.handle_intent(&TabularIntent::Visibility(
@@ -623,8 +623,8 @@ impl TabularSubstrate {
 
     /// Update column preferred width.
     ///
-    /// RFC-HAL-164 INVARIANT-A1: Routes through intent pipeline.
-    /// RFC-HAL-165: Structural mutation, increments version.
+    /// SPEC-HAL-164 INVARIANT-A1: Routes through intent pipeline.
+    /// SPEC-HAL-165: Structural mutation, increments version.
     pub fn set_column_width(&mut self, id: ColumnId, width: f32) -> bool {
         let version_before = self.column_model.version();
         self.handle_intent(&TabularIntent::Width(intents::WidthIntent::SetWidth {
@@ -671,12 +671,12 @@ impl TabularSubstrate {
     }
 
     // =========================================================================
-    // Geometry Access (RFC-HAL-168)
+    // Geometry Access (SPEC-HAL-168)
     // =========================================================================
 
     /// Get epoch-safe geometry view.
     ///
-    /// RFC-HAL-168: All geometry reads go through this view, which enforces:
+    /// SPEC-HAL-168: All geometry reads go through this view, which enforces:
     /// - INVARIANT-6: Panics if geometry not resolved
     /// - INVARIANT-7: Panics (in debug) if geometry is stale
     ///
@@ -717,7 +717,7 @@ impl TabularSubstrate {
     }
 
     // =========================================================================
-    // Row Model Access (RFC-HAL-167)
+    // Row Model Access (SPEC-HAL-167)
     // =========================================================================
 
     /// Get immutable reference to row model.
@@ -737,7 +737,7 @@ impl TabularSubstrate {
 
     /// Add a row.
     ///
-    /// RFC-HAL-171 INVARIANT-SORT-4: Panics if called during sort processing.
+    /// SPEC-HAL-171 INVARIANT-SORT-4: Panics if called during sort processing.
     /// INV-ROW-ORDER-EPOCH-1: Bumps base_row_order_epoch (structural row mutation).
     pub fn add_row(&mut self, id: RowId) {
         self.sort_guard.assert_row_mutation_allowed();
@@ -747,7 +747,7 @@ impl TabularSubstrate {
 
     /// Add a row with specific height.
     ///
-    /// RFC-HAL-171 INVARIANT-SORT-4: Panics if called during sort processing.
+    /// SPEC-HAL-171 INVARIANT-SORT-4: Panics if called during sort processing.
     /// INV-ROW-ORDER-EPOCH-1: Bumps base_row_order_epoch (structural row mutation).
     pub fn add_row_with_height(&mut self, id: RowId, height: f32) {
         self.sort_guard.assert_row_mutation_allowed();
@@ -757,7 +757,7 @@ impl TabularSubstrate {
 
     /// Clear all rows.
     ///
-    /// RFC-HAL-171 INVARIANT-SORT-4: Panics if called during sort processing.
+    /// SPEC-HAL-171 INVARIANT-SORT-4: Panics if called during sort processing.
     /// INV-ROW-ORDER-EPOCH-1: Bumps base_row_order_epoch (structural row mutation).
     pub fn clear_rows(&mut self) {
         self.sort_guard.assert_row_mutation_allowed();
@@ -790,7 +790,7 @@ impl TabularSubstrate {
 
     /// Get header domain reference (mutable).
     ///
-    /// RFC-HAL-186 INV-PART-INTENT-2: Header emits intents only.
+    /// SPEC-HAL-186 INV-PART-INTENT-2: Header emits intents only.
     /// Mutable access is needed for resize lifecycle (begin/commit/cancel)
     /// which maintains internal resize state.
     pub fn header_mut(&mut self) -> &mut HeaderDomain {
@@ -835,7 +835,7 @@ impl TabularSubstrate {
 
     /// Centralized topology orchestration.
     ///
-    /// RFC-HAL-261 INVARIANT-261-RT-1: Engine owns ALL gating.
+    /// SPEC-HAL-261 INVARIANT-261-RT-1: Engine owns ALL gating.
     /// This is the single place that builds the sorting closure,
     /// calls ensure_sorted_order, clears sort_state, and sets
     /// virtualization_dirty.
@@ -876,7 +876,7 @@ impl TabularSubstrate {
     /// # Panics
     /// Panics if body viewport has zero height (must call set_body_viewport first).
     pub fn prepare_evaluation(&mut self, available_width: f32, scale_factor: f32) {
-        // Step 0: Process topology — engine owns ALL gating (RFC-HAL-258).
+        // Step 0: Process topology — engine owns ALL gating (SPEC-HAL-258).
         self.ensure_topology();
 
         // Step 1: Resolve column geometry (only if not already resolved this evaluation)
@@ -974,27 +974,27 @@ impl TabularSubstrate {
     /// has run. This method also drains any pre-existing VisibleRangeToken to
     /// prevent INV-VZ-34 in subsequent frames.
     pub(crate) fn resolve_layout_geometry(&mut self, available_width: f32, scale_factor: f32) {
-        // RFC-HAL-164: Begin new evaluation frame.
+        // SPEC-HAL-164: Begin new evaluation frame.
         self.evaluation_guard.begin_evaluation();
         self.evaluation_guard.enter_layout();
 
         // Process any pending intents (including sort intents).
         self.process_pending_intents();
 
-        // RFC-HAL-171: Lock RowModel mutation when sort is active.
+        // SPEC-HAL-171: Lock RowModel mutation when sort is active.
         let projection_active = self.sort_state.is_active() || self.sort_state.is_dirty();
         if projection_active {
             self.sort_guard.begin_sort_processing();
         }
 
-        // RFC-HAL-171/258: Ensure sorted order via topology engine.
+        // SPEC-HAL-171/258: Ensure sorted order via topology engine.
         self.ensure_topology();
 
-        // RFC-HAL-168: Resolve column geometry — unconditional, no conditional
+        // SPEC-HAL-168: Resolve column geometry — unconditional, no conditional
         // based on virtualization or dirty flags.
         self.resolve_geometry(available_width, scale_factor);
 
-        // RFC-HAL-166: Project header cells from resolved geometry.
+        // SPEC-HAL-166: Project header cells from resolved geometry.
         let epoch = self.evaluation_guard.evaluation_epoch();
         self.column_guard.lock();
         self.header
@@ -1006,7 +1006,7 @@ impl TabularSubstrate {
         self.evaluation_mode = EvaluationMode::LayoutHandled;
         drop(self.visible_range.take());
 
-        // RFC-HAL-167: Realize visible rows from body's current scroll state.
+        // SPEC-HAL-167: Realize visible rows from body's current scroll state.
         // Body viewport was set by parent widget (ListView::layout) before this runs.
         self.row_guard.unlock();
         let body_height = self.body.viewport().height;
@@ -1029,23 +1029,23 @@ impl TabularSubstrate {
 
         self.row_guard.lock();
 
-        // RFC-HAL-171: End sort processing.
+        // SPEC-HAL-171: End sort processing.
         if projection_active {
             self.sort_guard.end_sort_processing();
         }
         debug_assert!(
             !self.sort_guard.is_sort_processing(),
-            "RFC-HAL-171: SortProcessingGuard stuck in locked state after layout"
+            "SPEC-HAL-171: SortProcessingGuard stuck in locked state after layout"
         );
     }
 
     // =========================================================================
-    // Scroll Control (RFC-HAL-168)
+    // Scroll Control (SPEC-HAL-168)
     // =========================================================================
 
     /// Set horizontal scroll offset.
     ///
-    /// RFC-HAL-168 INVARIANT-7/8: Scroll is a pure transform applied after resolution.
+    /// SPEC-HAL-168 INVARIANT-7/8: Scroll is a pure transform applied after resolution.
     pub fn set_scroll_x(&mut self, offset: f32) {
         self.header.set_scroll_x(offset);
         self.body.set_scroll_x(offset);
@@ -1053,7 +1053,7 @@ impl TabularSubstrate {
 
     /// Set vertical scroll offset.
     ///
-    /// RFC-HAL-174 INV-174-5: Scroll during editing → Cancel.
+    /// SPEC-HAL-174 INV-174-5: Scroll during editing → Cancel.
     pub fn set_scroll_y(&mut self, offset: f32) {
         if self.is_editing() && offset != self.body.scroll_y() {
             self.cancel_edit_for_destabilization();
@@ -1081,12 +1081,12 @@ impl TabularSubstrate {
     ///
     /// Returns true if scroll_y changed (caller should mark layout dirty).
     ///
-    /// RFC-HAL-174 INV-174-5: Scroll during editing → Cancel.
+    /// SPEC-HAL-174 INV-174-5: Scroll during editing → Cancel.
     pub(crate) fn set_scroll_y_from_scroll_area(&mut self, scroll_y: f32) -> bool {
         if scroll_y == self.body.scroll_y() {
             return false;
         }
-        // RFC-HAL-174 INV-174-5: Scroll during editing → Cancel.
+        // SPEC-HAL-174 INV-174-5: Scroll during editing → Cancel.
         if self.is_editing() {
             self.cancel_edit_for_destabilization();
         }
@@ -1109,7 +1109,7 @@ impl TabularSubstrate {
     /// INV-VZ-1/VZ-5: Uses VirtualizationEngine for O(1) fixed / O(log N) variable
     /// mapping instead of linear scan from row 0.
     ///
-    /// RFC-HAL-174 INV-174-5: Scroll during editing → Cancel.
+    /// SPEC-HAL-174 INV-174-5: Scroll during editing → Cancel.
     pub fn update_visible_range_from_scroll(&mut self, scroll_y: f32) -> bool {
         #[cfg(debug_assertions)]
         {
@@ -1162,12 +1162,12 @@ impl TabularSubstrate {
     }
 
     // =========================================================================
-    // Sort State Access (RFC-HAL-171)
+    // Sort State Access (SPEC-HAL-171)
     // =========================================================================
 
     /// Get sort state (read-only).
     ///
-    /// RFC-HAL-171 INVARIANT-SORT-1: Sort state is owned by TabularSubstrate.
+    /// SPEC-HAL-171 INVARIANT-SORT-1: Sort state is owned by TabularSubstrate.
     /// Header and Body may observe but not mutate.
     pub fn sort_state(&self) -> &SortState {
         &self.sort_state
@@ -1193,7 +1193,7 @@ impl TabularSubstrate {
     }
 
     // =========================================================================
-    // Scroll-to-Reveal Computation (RFC-HAL-131E equivalent for TabularSubstrate)
+    // Scroll-to-Reveal Computation (SPEC-HAL-131E equivalent for TabularSubstrate)
     // =========================================================================
 
     /// Compute the scroll_y needed to make a row visible.
@@ -1294,8 +1294,8 @@ impl TabularSubstrate {
 
     /// Set row comparator.
     ///
-    /// RFC-HAL-171: The comparator is called during sort order computation.
-    /// RFC-HAL-174A: During active edit, the comparator change is deferred
+    /// SPEC-HAL-171: The comparator is called during sort order computation.
+    /// SPEC-HAL-174A: During active edit, the comparator change is deferred
     /// to `pending_comparator` and applied when the edit session ends.
     pub fn set_comparator<C>(&mut self, comparator: C)
     where
@@ -1303,7 +1303,7 @@ impl TabularSubstrate {
     {
         debug_assert!(
             !self.is_editing(),
-            "RFC-HAL-174: set_comparator forbidden during active edit session"
+            "SPEC-HAL-174: set_comparator forbidden during active edit session"
         );
         if self.is_editing() {
             self.pending_comparator = Some(Box::new(comparator));
@@ -1327,12 +1327,12 @@ impl TabularSubstrate {
 
     // =========================================================================
     // =========================================================================
-    // Focus State (RFC-HAL-175)
+    // Focus State (SPEC-HAL-175)
     // =========================================================================
 
     /// Get focus state (read-only).
     ///
-    /// RFC-HAL-175: Focus state is only mutated via FocusIntent.
+    /// SPEC-HAL-175: Focus state is only mutated via FocusIntent.
     pub fn focus_state(&self) -> &FocusState {
         &self.focus_state
     }
@@ -1353,7 +1353,7 @@ impl TabularSubstrate {
     ///
     /// This method will be removed once all consumers migrate.
     ///
-    /// RFC-HAL-178: Selection is independent of focus.
+    /// SPEC-HAL-178: Selection is independent of focus.
     #[deprecated(note = "Use ordered_selection() instead. This is a legacy compatibility mirror.")]
     pub fn legacy_selection_state(&self) -> &SelectionState {
         &self.selection_state
@@ -1544,33 +1544,33 @@ impl TabularSubstrate {
     }
 
     // =========================================================================
-    // Edit State (RFC-HAL-174)
+    // Edit State (SPEC-HAL-174)
     // =========================================================================
 
     /// Get edit state (read-only).
     ///
-    /// RFC-HAL-174 INV-174-2: Explicit lifecycle Idle/Armed/Editing.
+    /// SPEC-HAL-174 INV-174-2: Explicit lifecycle Idle/Armed/Editing.
     pub fn edit_state(&self) -> &EditState {
         &self.edit_state
     }
 
     /// Get edit session state (read-only).
     ///
-    /// RFC-HAL-174: Returns Some if in Editing state.
+    /// SPEC-HAL-174: Returns Some if in Editing state.
     pub fn edit_session(&self) -> Option<&EditSession> {
         self.edit_state.session()
     }
 
     /// Check if an edit session is active.
     ///
-    /// RFC-HAL-174 INV-174-1: Exactly one CellId at a time.
+    /// SPEC-HAL-174 INV-174-1: Exactly one CellId at a time.
     pub fn is_editing(&self) -> bool {
         self.edit_state.is_active()
     }
 
     /// Get the content projection for the currently editing cell.
     ///
-    /// RFC-HAL-174 INV-174-4: CellContentProjection is the ONLY geometry
+    /// SPEC-HAL-174 INV-174-4: CellContentProjection is the ONLY geometry
     /// source for editor placement.
     pub fn editing_content_projection(&self) -> Option<&CellContentProjection> {
         let cell_id = self.edit_state.editing_cell()?;
@@ -1582,7 +1582,7 @@ impl TabularSubstrate {
 
     /// Cancel the current edit due to a destabilizing operation.
     ///
-    /// RFC-HAL-174 INV-174-5: Scroll, sort, tree collapse, column hide
+    /// SPEC-HAL-174 INV-174-5: Scroll, sort, tree collapse, column hide
     /// during editing deterministically resolve to Cancel.
     /// Restores pre-edit focus, applies pending comparator.
     fn cancel_edit_for_destabilization(&mut self) {
@@ -1599,7 +1599,7 @@ impl TabularSubstrate {
     }
 
     // =========================================================================
-    // Hit Testing (RFC-HAL-172)
+    // Hit Testing (SPEC-HAL-172)
     // =========================================================================
 
     /// Hit-test the body domain.
@@ -1707,7 +1707,7 @@ impl TabularSubstrate {
     // Intent Handling
     // =========================================================================
     //
-    // INTENT AUTHORITY INVARIANTS (RFC-HAL-174):
+    // INTENT AUTHORITY INVARIANTS (SPEC-HAL-174):
     //
     // * INV-174-5: Sort/tree/focus intents during edit → cancel edit first,
     //   then apply the intent normally.
@@ -1726,7 +1726,7 @@ impl TabularSubstrate {
 
     /// Emit an intent into the pending queue.
     ///
-    /// RFC-HAL-174 INV-174-5: All intents are accepted into the queue.
+    /// SPEC-HAL-174 INV-174-5: All intents are accepted into the queue.
     /// Destabilization cancel happens at handle_intent time, not at queue entry.
     fn emit_intent(&mut self, intent: TabularIntent) {
         if let Some(handler) = &self.on_intent {
@@ -1737,10 +1737,10 @@ impl TabularSubstrate {
 
     /// Process a resize intent from header interaction.
     ///
-    /// RFC-HAL-180 INV-COL-RESIZE-1: Two-column delta transfer.
-    /// RFC-HAL-180 INV-COL-RESIZE-2: Last column right edge immovable.
-    /// RFC-HAL-180 INV-COL-RESIZE-3: Hard minimum on neighbor.
-    /// RFC-HAL-169 INVARIANT-5: Substrate applies clamping, not interaction code.
+    /// SPEC-HAL-180 INV-COL-RESIZE-1: Two-column delta transfer.
+    /// SPEC-HAL-180 INV-COL-RESIZE-2: Last column right edge immovable.
+    /// SPEC-HAL-180 INV-COL-RESIZE-3: Hard minimum on neighbor.
+    /// SPEC-HAL-169 INVARIANT-5: Substrate applies clamping, not interaction code.
     fn handle_resize_intent(&mut self, intent: &intents::ResizeIntent) {
         match intent {
             intents::ResizeIntent::Commit {
@@ -1768,7 +1768,7 @@ impl TabularSubstrate {
 
     /// Process a visibility intent.
     ///
-    /// RFC-HAL-164 INVARIANT-A1: Visibility mutations route through intent pipeline.
+    /// SPEC-HAL-164 INVARIANT-A1: Visibility mutations route through intent pipeline.
     fn handle_visibility_intent(&mut self, intent: &intents::VisibilityIntent) {
         match intent {
             intents::VisibilityIntent::SetVisible { column_id, visible } => {
@@ -1781,7 +1781,7 @@ impl TabularSubstrate {
 
     /// Process a width intent.
     ///
-    /// RFC-HAL-164 INVARIANT-A1: Width mutations route through intent pipeline.
+    /// SPEC-HAL-164 INVARIANT-A1: Width mutations route through intent pipeline.
     fn handle_reorder_intent(&mut self, intent: &intents::ReorderIntent) {
         match intent {
             intents::ReorderIntent::Apply { new_order } => {
@@ -1806,8 +1806,8 @@ impl TabularSubstrate {
 
     /// Process a sort intent.
     ///
-    /// RFC-HAL-171 INVARIANT-SORT-2: Sort changes happen ONLY via SortIntent.
-    /// RFC-HAL-171 INVARIANT-SORT-5: May only be called in update/handle_intent path,
+    /// SPEC-HAL-171 INVARIANT-SORT-2: Sort changes happen ONLY via SortIntent.
+    /// SPEC-HAL-171 INVARIANT-SORT-5: May only be called in update/handle_intent path,
     /// not during paint/input phases.
     fn handle_sort_intent(&mut self, intent: &intents::SortIntent) {
         self.sort_state.apply_intent(intent);
@@ -1815,7 +1815,7 @@ impl TabularSubstrate {
 
     /// Process a focus/navigation intent.
     ///
-    /// RFC-HAL-175: FocusState is only mutated here.
+    /// SPEC-HAL-175: FocusState is only mutated here.
     /// Sort and tree intents never call this path.
     fn handle_focus_intent(&mut self, intent: &intents::FocusIntent) {
         match intent {
@@ -1842,7 +1842,7 @@ impl TabularSubstrate {
 
     /// Process a selection intent.
     ///
-    /// RFC-HAL-178: SelectionState is only mutated here.
+    /// SPEC-HAL-178: SelectionState is only mutated here.
     /// Focus, sort, tree intents never call this path.
     /// INV-178-2: FocusState is never mutated here.
     ///
@@ -1960,7 +1960,7 @@ impl TabularSubstrate {
 
     /// Compute all rows between anchor and target in effective order.
     ///
-    /// RFC-HAL-178 INV-178-7: Range computed over effective_row_order().
+    /// SPEC-HAL-178 INV-178-7: Range computed over effective_row_order().
     fn compute_row_range(&mut self, anchor: row::RowId, target: row::RowId) -> Vec<row::RowId> {
         let row_order = self.effective_row_order();
         let anchor_pos = row_order
@@ -1987,7 +1987,7 @@ impl TabularSubstrate {
 
     /// Resolve navigation direction to a target cell.
     ///
-    /// RFC-HAL-175: Uses effective row order (tree + sort aware) and
+    /// SPEC-HAL-175: Uses effective row order (tree + sort aware) and
     /// visible columns. Clamps to bounds, never panics.
     /// If focus is None, defaults to top-left visible cell.
     fn resolve_navigation(
@@ -2050,7 +2050,7 @@ impl TabularSubstrate {
 
     /// Compute effective row order from sort state.
     ///
-    /// RFC-HAL-175/178: Navigation and selection use this ordering.
+    /// SPEC-HAL-175/178: Navigation and selection use this ordering.
     ///
     /// INV-TS-ORDERING-SINGLE-SOURCE: sorted_indices is the only source of row ordering.
     /// This method returns sorted_indices — never generates implicit ordering.
@@ -2058,7 +2058,7 @@ impl TabularSubstrate {
     /// INV-ROW-ORDER-EPOCH-3: Self-healing — recomputes if stale, never panics from
     /// caller forgetting to precompute. Postcondition asserts epoch correctness.
     pub(crate) fn effective_row_order(&mut self) -> Vec<usize> {
-        // RFC-HAL-261 INVARIANT-261-RT-1: Engine owns ALL gating.
+        // SPEC-HAL-261 INVARIANT-261-RT-1: Engine owns ALL gating.
         self.ensure_topology();
 
         // Postcondition: epoch must now match
@@ -2094,8 +2094,8 @@ impl TabularSubstrate {
 
     /// Handle an intent from the pending queue.
     ///
-    /// RFC-HAL-171/172/174: Called during update phase to process accumulated intents.
-    /// RFC-HAL-174 INV-174-5: Sort/Tree/Focus intents during edit → cancel edit,
+    /// SPEC-HAL-171/172/174: Called during update phase to process accumulated intents.
+    /// SPEC-HAL-174 INV-174-5: Sort/Tree/Focus intents during edit → cancel edit,
     /// then apply the intent normally. Resize passes through.
     pub fn handle_intent(&mut self, intent: &TabularIntent) {
         // NOTE: Interaction model locking is NOT done here.
@@ -2129,13 +2129,13 @@ impl TabularSubstrate {
                 self.handle_selection_intent(sel);
             }
             TabularIntent::Activation(_) => {
-                // RFC-HAL-200: Activation intents are forwarded to the consumer
+                // SPEC-HAL-200: Activation intents are forwarded to the consumer
                 // (ListView, List, etc.) via callback. The substrate does not
                 // handle activation directly — it has no knowledge of what
                 // "activate" means for a given row.
             }
             TabularIntent::Visibility(vis) => {
-                // RFC-HAL-174 INV-174-5: Hiding edited column cancels edit.
+                // SPEC-HAL-174 INV-174-5: Hiding edited column cancels edit.
                 if let intents::VisibilityIntent::SetVisible {
                     column_id,
                     visible: false,
@@ -2162,11 +2162,11 @@ impl TabularSubstrate {
     }
 
     // -------------------------------------------------------------------------
-    // EDIT SESSION INVARIANTS (RFC-HAL-174 + RFC-HAL-174A):
+    // EDIT SESSION INVARIANTS (SPEC-HAL-174 + SPEC-HAL-174A):
     //
     // * Comparator changes are configuration, not intents.
     //   They do NOT flow through handle_intent or emit_intent.
-    // * During active edit, set_comparator defers to pending_comparator (RFC-HAL-174A).
+    // * During active edit, set_comparator defers to pending_comparator (SPEC-HAL-174A).
     //   Sort state is never dirtied while is_editing() == true.
     // * On edit end (commit/cancel), apply_pending_comparator is called.
     //   This is the sole post-edit comparator application path.
@@ -2177,7 +2177,7 @@ impl TabularSubstrate {
 
     /// Process an edit intent.
     ///
-    /// RFC-HAL-174 INV-174-2: Explicit lifecycle transitions.
+    /// SPEC-HAL-174 INV-174-2: Explicit lifecycle transitions.
     /// BeginEdit: Idle → Editing (Armed → Editing immediate). Nested begin forbidden.
     /// CommitEdit: Editing → Idle. Focus remains on edited cell. Target must match.
     /// CancelEdit: Editing → Idle. Restores pre-edit focus. Target must match.
@@ -2186,7 +2186,7 @@ impl TabularSubstrate {
             intents::EditIntent::RequestBeginEdit { row_id, column_id } => {
                 debug_assert!(
                     !self.is_editing(),
-                    "RFC-HAL-174 INV-174-1: nested RequestBeginEdit forbidden"
+                    "SPEC-HAL-174 INV-174-1: nested RequestBeginEdit forbidden"
                 );
                 if self.is_editing() {
                     return;
@@ -2201,7 +2201,7 @@ impl TabularSubstrate {
                 // Focus moves to the edited cell
                 self.focus_state.focused = Some(cell);
                 self.focus_state.version += 1;
-                // RFC-HAL-178 INV-178-5: Beginning edit clears selection
+                // SPEC-HAL-178 INV-178-5: Beginning edit clears selection
                 // Clear ordered_selection_state (authoritative), then mirror to legacy
                 if !self.ordered_selection_state.selected_keys.is_empty()
                     || self.ordered_selection_state.anchor_key.is_some()
@@ -2218,7 +2218,7 @@ impl TabularSubstrate {
                     let target = row::CellId::new(*row_id, *column_id);
                     debug_assert!(
                         session.editing_cell == target,
-                        "RFC-HAL-174: commit target mismatch (expected {:?}, got {:?})",
+                        "SPEC-HAL-174: commit target mismatch (expected {:?}, got {:?})",
                         session.editing_cell,
                         target
                     );
@@ -2241,7 +2241,7 @@ impl TabularSubstrate {
                     let target = row::CellId::new(*row_id, *column_id);
                     debug_assert!(
                         session.editing_cell == target,
-                        "RFC-HAL-174: cancel target mismatch (expected {:?}, got {:?})",
+                        "SPEC-HAL-174: cancel target mismatch (expected {:?}, got {:?})",
                         session.editing_cell,
                         target
                     );
@@ -2263,7 +2263,7 @@ impl TabularSubstrate {
 
     /// Apply a deferred comparator change after edit session ends.
     ///
-    /// RFC-HAL-174A: Sole post-edit application path for deferred comparators.
+    /// SPEC-HAL-174A: Sole post-edit application path for deferred comparators.
     /// Re-dirties sort state for the next layout recomputation.
     fn apply_pending_comparator(&mut self) {
         if let Some(comparator) = self.pending_comparator.take() {
@@ -2293,7 +2293,7 @@ impl TabularSubstrate {
 
     /// Sort a set of row indices in-place using the current sort state.
     ///
-    /// RFC-HAL-171: Applies sort ordering to an arbitrary index set.
+    /// SPEC-HAL-171: Applies sort ordering to an arbitrary index set.
     /// Used when tree projection filters rows before sort.
     fn sort_visible_indices(&self, indices: &mut Vec<usize>) {
         let (column_id, direction) =
@@ -2319,19 +2319,19 @@ impl TabularSubstrate {
 
     /// Resolve column geometry for the current frame.
     ///
-    /// RFC-HAL-168: This is the SINGLE resolution point.
+    /// SPEC-HAL-168: This is the SINGLE resolution point.
     /// Called exactly once per layout pass.
     ///
-    /// RFC-HAL-258: Substrate decides recompute vs epoch-stamp.
+    /// SPEC-HAL-258: Substrate decides recompute vs epoch-stamp.
     /// No engine autonomy — all full recompute triggers are substrate-driven.
     fn resolve_geometry(&mut self, available_width: f32, scale_factor: f32) {
-        // RFC-HAL-258: Topology → Virtualization invalidation invariant.
+        // SPEC-HAL-258: Topology → Virtualization invalidation invariant.
         debug_assert!(
             !self.row_topology.is_topology_dirty() || self.engine_invalidation.virtualization_dirty,
             "INV-HAL-258: topology_dirty requires virtualization_dirty"
         );
 
-        // RFC-HAL-258: Detect container width change → mark geometry dirty.
+        // SPEC-HAL-258: Detect container width change → mark geometry dirty.
         let snapped = available_width.round();
         if snapped != self.engine_invalidation.last_geometry_width {
             self.engine_invalidation.geometry_dirty = true;
@@ -2340,7 +2340,7 @@ impl TabularSubstrate {
 
         let epoch = self.evaluation_guard.evaluation_epoch();
 
-        // RFC-HAL-258: Substrate decides recompute vs epoch-stamp.
+        // SPEC-HAL-258: Substrate decides recompute vs epoch-stamp.
         if self.engine_invalidation.geometry_dirty {
             self.geometry_table
                 .resolve(&self.column_model, available_width, epoch, scale_factor);
@@ -2354,7 +2354,7 @@ impl TabularSubstrate {
 
     /// Logical row count — single query surface for all row count reads.
     ///
-    /// RFC-HAL-256: Delegates through RowTopologyEngine. The engine is a
+    /// SPEC-HAL-256: Delegates through RowTopologyEngine. The engine is a
     /// pure passthrough today; future extraction will intercept here.
     fn logical_row_count(&self) -> usize {
         let count = self.body.row_model().len();
@@ -2363,7 +2363,7 @@ impl TabularSubstrate {
 
     /// Visible row range — single query surface for virtualization reads.
     ///
-    /// RFC-HAL-257: Delegates through VirtualizationEngine. The engine is a
+    /// SPEC-HAL-257: Delegates through VirtualizationEngine. The engine is a
     /// pure passthrough today; future extraction will intercept here.
     fn visible_row_range(&self, start: usize, end: usize) -> (usize, usize) {
         self.virtualization.visible_range_from(start, end)
@@ -2398,7 +2398,7 @@ impl TabularSubstrate {
 
     /// Test accessor: resolve geometry (routes through substrate resolve_geometry).
     ///
-    /// RFC-HAL-258: Uses the substrate's dirty-flag-aware path, not the engine directly.
+    /// SPEC-HAL-258: Uses the substrate's dirty-flag-aware path, not the engine directly.
     /// This also calls mark_geometry_resolved() internally.
     pub(crate) fn test_resolve_geometry(&mut self, available_width: f32) {
         self.resolve_geometry(available_width, 1.0);
@@ -2445,7 +2445,7 @@ impl TabularSubstrate {
         );
     }
 
-    /// Test accessor: set topology dirty flag (RFC-HAL-258: engine-owned).
+    /// Test accessor: set topology dirty flag (SPEC-HAL-258: engine-owned).
     pub(crate) fn test_set_topology_dirty(&mut self, dirty: bool) {
         self.row_topology.set_topology_dirty(dirty);
     }
@@ -2472,12 +2472,12 @@ impl TabularSubstrate {
         )
     }
 
-    /// Test accessor: set virtualization dirty flag (RFC-HAL-258 placeholder).
+    /// Test accessor: set virtualization dirty flag (SPEC-HAL-258 placeholder).
     pub(crate) fn test_set_virtualization_dirty(&mut self, dirty: bool) {
         self.engine_invalidation.virtualization_dirty = dirty;
     }
 
-    /// Test accessor: set selection dirty flag (RFC-HAL-258 placeholder).
+    /// Test accessor: set selection dirty flag (SPEC-HAL-258 placeholder).
     pub(crate) fn test_set_selection_dirty(&mut self, dirty: bool) {
         self.engine_invalidation.selection_dirty = dirty;
     }
@@ -2510,35 +2510,35 @@ impl Widget for TabularSubstrate {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        // RFC-HAL-164: Begin new frame
+        // SPEC-HAL-164: Begin new frame
         self.evaluation_guard.begin_evaluation();
         self.evaluation_guard.enter_layout();
 
         // Process any pending intents (including sort intents)
         self.process_pending_intents();
 
-        // RFC-HAL-171: Lock RowModel mutation when sort is active.
+        // SPEC-HAL-171: Lock RowModel mutation when sort is active.
         let projection_active = self.sort_state.is_active() || self.sort_state.is_dirty();
         if projection_active {
             self.sort_guard.begin_sort_processing();
         }
 
-        // RFC-HAL-171/258: Compute sorted indices — engine owns ALL gating.
+        // SPEC-HAL-171/258: Compute sorted indices — engine owns ALL gating.
         self.ensure_topology();
 
-        // RFC-HAL-168: Resolve column geometry - single resolution point
+        // SPEC-HAL-168: Resolve column geometry - single resolution point
         let available_width = constraints.max_width;
         self.resolve_geometry(available_width, 1.0);
 
-        // RFC-HAL-166: Project header cells from resolved geometry
-        // RFC-HAL-168: Use GeometryView for epoch-safe access
+        // SPEC-HAL-166: Project header cells from resolved geometry
+        // SPEC-HAL-168: Use GeometryView for epoch-safe access
         let epoch = self.evaluation_guard.evaluation_epoch();
         self.column_guard.lock();
         self.header
             .project(GeometryView::new(&self.geometry_table, epoch));
         self.column_guard.unlock();
 
-        // RFC-HAL-167: Set body viewport and realize visible rows
+        // SPEC-HAL-167: Set body viewport and realize visible rows
         let header_height = self.header.height();
         let body_height = (constraints.max_height - header_height).max(0.0);
         let total_width = self.geometry_table.total_width(epoch);
@@ -2546,7 +2546,7 @@ impl Widget for TabularSubstrate {
         self.body
             .set_viewport(RectF::new(0.0, header_height, total_width, body_height));
 
-        // RFC-HAL-171: Realize with sorted order via VirtualizationEngine.
+        // SPEC-HAL-171: Realize with sorted order via VirtualizationEngine.
         self.evaluation_mode = EvaluationMode::LayoutHandled;
         drop(self.visible_range.take());
         self.row_guard.unlock();
@@ -2572,14 +2572,14 @@ impl Widget for TabularSubstrate {
 
         self.row_guard.lock();
 
-        // RFC-HAL-171: End sort processing - unlocks RowModel mutation.
+        // SPEC-HAL-171: End sort processing - unlocks RowModel mutation.
         if projection_active {
             self.sort_guard.end_sort_processing();
         }
         // Safety net: assert guard is never stuck locked after layout completes
         debug_assert!(
             !self.sort_guard.is_sort_processing(),
-            "RFC-HAL-171: SortProcessingGuard stuck in locked state after layout"
+            "SPEC-HAL-171: SortProcessingGuard stuck in locked state after layout"
         );
 
         // Calculate final size
@@ -2594,10 +2594,10 @@ impl Widget for TabularSubstrate {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        // RFC-HAL-164: Paint phase - geometry is read-only
+        // SPEC-HAL-164: Paint phase - geometry is read-only
         let epoch = self.evaluation_guard.evaluation_epoch();
 
-        // RFC-HAL-170: Paint column separators.
+        // SPEC-HAL-170: Paint column separators.
         // INV-170-1: Derived from Column Geometry Table only.
         // INV-170-2: No persistent state; computed fresh each frame.
         // INV-170-3: Hard guard — columns() panics if geometry unresolved.
@@ -2625,7 +2625,7 @@ impl Widget for TabularSubstrate {
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
-        // RFC-HAL-164: Event phase - geometry is read-only
+        // SPEC-HAL-164: Event phase - geometry is read-only
         self.evaluation_guard.enter_event();
 
         // Foundation pass: wire intent emission paths but don't implement resolution logic
@@ -2681,7 +2681,7 @@ pub use view_config::{
     reset_column_config, save_column_config,
 };
 
-// RFC-HAL-188 Data Adapter exports
+// SPEC-HAL-188 Data Adapter exports
 pub use data_adapter::{
     AdapterInvalidationResult, CellCapabilities, CellValue, ColumnInvalidationScope, DataAdapter,
     DataInvalidationEvent, DataSource, Extent, PolicyInvalidationScope, UniverseMode, ValueState,
@@ -2689,19 +2689,19 @@ pub use data_adapter::{
 
 /// Tree indentation step in pixels per depth level.
 ///
-/// RFC-HAL-172 INVARIANT-TREE-3: This is a content offset only.
+/// SPEC-HAL-172 INVARIANT-TREE-3: This is a content offset only.
 /// Column geometry is invariant.
 pub const TREE_INDENT_STEP: f32 = 16.0;
 
 /// Tree control zone width in pixels.
 ///
-/// RFC-HAL-172: The disclosure toggle affordance occupies this width
+/// SPEC-HAL-172: The disclosure toggle affordance occupies this width
 /// at the left side of the first column's indented cell rect.
 pub const TREE_CONTROL_WIDTH: f32 = 16.0;
 
 /// Tree guide line width in pixels.
 ///
-/// RFC-HAL-172: Width of vertical/horizontal guide line segments.
+/// SPEC-HAL-172: Width of vertical/horizontal guide line segments.
 pub const TREE_GUIDE_LINE_WIDTH: f32 = 1.0;
 
 // =============================================================================
@@ -2730,7 +2730,7 @@ mod tests {
     }
 
     // =========================================================================
-    // RFC-HAL-174: Intent queue and destabilization cancel
+    // SPEC-HAL-174: Intent queue and destabilization cancel
     // =========================================================================
 
     #[test]
@@ -3278,7 +3278,7 @@ mod tests {
     }
 
     // =========================================================================
-    // RFC-HAL-257: Virtualization stress test — multi-mutation single-frame integrity
+    // SPEC-HAL-257: Virtualization stress test — multi-mutation single-frame integrity
     // =========================================================================
 
     #[test]

@@ -1,5 +1,5 @@
 // =============================================================================
-// TreeView Stress Demo (RFC-HAL-259)
+// TreeView Stress Demo (SPEC-HAL-259)
 // =============================================================================
 //
 // 5,000-node tree, depth up to 6, random expansion pattern.
@@ -226,7 +226,7 @@ impl Screen for TreeViewDemoScreen {
     }
 
     fn on_enter(&mut self, _cx: &mut ScreenContext<'_>) {
-        println!("=== TreeView Stress Demo (RFC-HAL-259) ===");
+        println!("=== TreeView Stress Demo (SPEC-HAL-259) ===");
         println!();
         println!("Tree: {} nodes, max depth {}", NODE_COUNT, MAX_DEPTH);
         println!();
@@ -256,7 +256,7 @@ fn main() {
         .init();
 
     let app = App::new(
-        AppConfig::new("TreeView Stress Demo (RFC-HAL-259)").with_size(WINDOW_WIDTH, WINDOW_HEIGHT),
+        AppConfig::new("TreeView Stress Demo (SPEC-HAL-259)").with_size(WINDOW_WIDTH, WINDOW_HEIGHT),
     );
     app.run(TreeViewDemoScreen::new());
 }

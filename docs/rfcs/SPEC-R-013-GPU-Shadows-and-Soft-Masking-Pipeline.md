@@ -1,18 +1,18 @@
-# RFC-R-013-v2: Shadow Pipeline (Analytical Single-Pass)
+# SPEC-R-013-v2: Shadow Pipeline (Analytical Single-Pass)
 
 ### *Unified Drop Shadow, Inner Shadow, and Focus Ring Rendering*
 
 **Author:** JC
 **Status:** Design
 **Version:** 2.0
-**Supersedes:** RFC-R-013 (GPU Shadows & Soft Masking Pipeline), RFC-R-014 (GPU Drop Shadows & Ambient Soft Shadows)
+**Supersedes:** SPEC-R-013 (GPU Shadows & Soft Masking Pipeline), SPEC-R-014 (GPU Drop Shadows & Ambient Soft Shadows)
 
 **Depends On:**
 
-* RFC-R-001 Clip Stack Rework (Complete)
-* RFC-R-020 GPU Scissoring & Stencilless Clip Regions (Complete)
+* SPEC-R-001 Clip Stack Rework (Complete)
+* SPEC-R-020 GPU Scissoring & Stencilless Clip Regions (Complete)
 
-**No other dependencies.** This RFC is deliberately self-contained. It does not depend on R-005 (SDF renderer), R-007 (blend engine), R-008 (composition graph), or any other unimplemented R-series RFC.
+**No other dependencies.** This SPEC is deliberately self-contained. It does not depend on R-005 (SDF renderer), R-007 (blend engine), R-008 (composition graph), or any other unimplemented R-series SPEC.
 
 ---
 
@@ -52,7 +52,7 @@ All three are analytical single-pass fragment shader effects. No offscreen rende
 pub enum SceneNode {
     // ... existing variants ...
 
-    /// RFC-R-013-v2: Analytical shadow effect
+    /// SPEC-R-013-v2: Analytical shadow effect
     Shadow(ShadowNode),
 }
 ```
@@ -224,7 +224,7 @@ pub enum PipelineId {
     Image = 4,
     Shape = 5,
     Path = 6,
-    /// RFC-R-013-v2: Analytical shadow pipeline
+    /// SPEC-R-013-v2: Analytical shadow pipeline
     Shadow = 7,
 }
 ```
@@ -501,7 +501,7 @@ At 2× DPI, a 4.0 logical pixel blur renders with 8 physical pixels of falloff �
 
 ---
 
-## 13. What This RFC Does NOT Cover
+## 13. What This SPEC Does NOT Cover
 
 - Shadows on arbitrary vector paths (deferred — rounded rects sufficient)
 - Soft masking / alpha masks (separate concern)

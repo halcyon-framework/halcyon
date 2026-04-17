@@ -1,8 +1,8 @@
-# RFC-HAL-188A: Presentation Snapshot Ownership and Adapter Boundary Clarification
+# SPEC-HAL-188A: Presentation Snapshot Ownership and Adapter Boundary Clarification
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Presentation / Data Boundary (Clarification Addendum)
-**Parent:** RFC-HAL-188, RFC-HAL-002
+**Parent:** SPEC-HAL-188, SPEC-HAL-002
 **Scope:** All widgets and presentation-layer consumers of adapter-provided data (including ComboBox, menus, palettes, pickers, inspectors)
 **Non-Goals:** New data contracts, new engine APIs, borrowed-props plumbing, modal/popup infrastructure
 
@@ -10,14 +10,14 @@
 
 ## 1. Purpose
 
-RFC-HAL-188 defines the data contract layer and the adapter integration seam for TabularSubstrate consumers.
+SPEC-HAL-188 defines the data contract layer and the adapter integration seam for TabularSubstrate consumers.
 
 This addendum clarifies a missing rule that becomes critical in retained-mode UI:
 
 - Widgets and presentation layers MAY own presentation snapshots derived from adapter/data-layer outputs.
-- Owning a snapshot is not "owning domain data" and does not violate RFC-HAL-188 §2.1.
+- Owning a snapshot is not "owning domain data" and does not violate SPEC-HAL-188 §2.1.
 
-This RFC exists to prevent false "purity blockers" that incorrectly demand borrowed-per-pass data injection into the Widget API.
+This SPEC exists to prevent false "purity blockers" that incorrectly demand borrowed-per-pass data injection into the Widget API.
 
 ---
 
@@ -27,7 +27,7 @@ This RFC exists to prevent false "purity blockers" that incorrectly demand borro
 
 "Domain data" is data that is authoritative to the application's model and semantics (e.g., row universe, cell values, capability policy, sort/filter semantics, mutation outcomes).
 
-Domain data authority belongs to the data layer (RFC-HAL-188 §2.6).
+Domain data authority belongs to the data layer (SPEC-HAL-188 §2.6).
 
 ### 2.2 Presentation Snapshot
 
@@ -53,9 +53,9 @@ A snapshot is defined by these properties:
 
 ### 3.1 Adapter is the Only Data Contract Client for Substrates
 
-Where RFC-HAL-188 establishes an adapter seam (e.g., `DataAdapter<S>`), that seam remains the only client of the RFC-HAL-188 data contracts for the relevant substrate.
+Where SPEC-HAL-188 establishes an adapter seam (e.g., `DataAdapter<S>`), that seam remains the only client of the SPEC-HAL-188 data contracts for the relevant substrate.
 
-- TabularSubstrate consumers MUST NOT call data contracts directly (RFC-HAL-188 §12).
+- TabularSubstrate consumers MUST NOT call data contracts directly (SPEC-HAL-188 §12).
 - Widgets that are not substrates MUST NOT "reach around" the adapter to become contract clients.
 
 ### 3.2 Widgets Are Snapshot Consumers
@@ -82,14 +82,14 @@ Widgets MUST NOT treat snapshots as:
 
 Owning a presentation snapshot in a widget is allowed and expected in a retained-mode UI.
 
-This does not violate "No data ownership" (RFC-HAL-188 §2.1), because that rule applies to domain data authority, not to owned render snapshots.
+This does not violate "No data ownership" (SPEC-HAL-188 §2.1), because that rule applies to domain data authority, not to owned render snapshots.
 
 ### 4.2 Replace-Only Update Law
 
 If a widget stores a snapshot:
 
 - The snapshot MUST be updated by replacement (e.g., `clear + extend`, `= new_vec`, or equivalent).
-- The widget MUST NOT apply semantic diffs (filtering, ranking, matching, sorting, normalization) to the snapshot unless a governing RFC for that widget explicitly grants such authority (default: forbidden).
+- The widget MUST NOT apply semantic diffs (filtering, ranking, matching, sorting, normalization) to the snapshot unless a governing SPEC for that widget explicitly grants such authority (default: forbidden).
 
 ### 4.3 No Snapshot-Derived Authority
 
@@ -101,7 +101,7 @@ This includes (non-exhaustive):
 - Deciding meaning of user input by "matching" strings
 - Applying normalization/heuristics to interpret user actions
 
-This reinforces RFC-HAL-002 §3.11 (No Interpretive Intent Resolution).
+This reinforces SPEC-HAL-002 §3.11 (No Interpretive Intent Resolution).
 
 ---
 
@@ -112,9 +112,9 @@ Halcyon's Widget trait does not accept arbitrary borrowed external props per tra
 Therefore:
 
 - Borrowed-per-pass data injection is not a baseline requirement for widgets.
-- Requiring widgets to operate only on borrowed slices would force engine-level API changes and is not implied by RFC-HAL-188.
+- Requiring widgets to operate only on borrowed slices would force engine-level API changes and is not implied by SPEC-HAL-188.
 
-This RFC explicitly endorses the retained-mode snapshot approach as the conforming default.
+This SPEC explicitly endorses the retained-mode snapshot approach as the conforming default.
 
 ---
 
@@ -123,7 +123,7 @@ This RFC explicitly endorses the retained-mode snapshot approach as the conformi
 The following are architecturally illegal for widgets consuming presentation snapshots:
 
 1. **Semantic transformation of the snapshot** — Filtering, ranking, sorting, fuzzy matching, normalization, case-folding, heuristic merging.
-2. **Becoming a data contract client** — Calling RFC-HAL-188 contracts directly (`RowUniverse`/`CellReader`/etc.) from ordinary widgets.
+2. **Becoming a data contract client** — Calling SPEC-HAL-188 contracts directly (`RowUniverse`/`CellReader`/etc.) from ordinary widgets.
 3. **Index authority leakage** — Treating snapshot indices as stable identities or storing index-based selections that outlive snapshot replacement.
 4. **Intent inference from state inspection** — Selecting CommitSource or "user meaning" from incidental state (e.g., "highlight exists so it must be selection intent").
 
@@ -152,23 +152,23 @@ If a snapshot is replaced while a widget is interacting:
 
 ## 8. Relationship to ComboBox / Resolver Architecture (Normative)
 
-For resolver-driven selection controls (RFC-HAL-199 / RFC-HAL-201):
+For resolver-driven selection controls (SPEC-HAL-199 / SPEC-HAL-201):
 
 - Option lists stored in widgets are presentation snapshots.
 - The widget may build transient borrowed views (e.g., `&str` from owned `String`) at the moment of forwarding to the resolver.
 - The widget MUST NOT interpret labels; labels are render-only.
-- Commit meaning remains resolver-owned (RFC-HAL-199; RFC-HAL-002 §3.11, §4.11).
+- Commit meaning remains resolver-owned (SPEC-HAL-199; SPEC-HAL-002 §3.11, §4.11).
 
-This RFC does not grant ComboBox any semantic authority. It only clarifies that storing render snapshots is allowed.
+This SPEC does not grant ComboBox any semantic authority. It only clarifies that storing render snapshots is allowed.
 
 ---
 
 ## 9. Non-Goals (Binding)
 
-This RFC does NOT:
+This SPEC does NOT:
 
 - Add new data contracts
-- Change RFC-HAL-188 semantics
+- Change SPEC-HAL-188 semantics
 - Require or design borrowed-props injection
 - Add typemap/props to EventContext/PaintContext/AppContext
 - Introduce popup infrastructure or modal changes
@@ -178,16 +178,16 @@ This RFC does NOT:
 
 ## 10. Acceptance Criteria
 
-This RFC is satisfied when it:
+This SPEC is satisfied when it:
 
 - Defines "presentation snapshot" as owned, inert, replace-only, authority-free data.
 - States that widget snapshot ownership is allowed and expected in retained-mode UI.
 - Preserves adapter authority and keeps widgets out of data contracts.
 - Enumerates explicit prohibitions preventing semantics from creeping into widgets.
-- Aligns with RFC-HAL-002 §3.11 and §4.11 and does not contradict RFC-HAL-188.
+- Aligns with SPEC-HAL-002 §3.11 and §4.11 and does not contradict SPEC-HAL-188.
 
 ---
 
 ## 11. Cross-References
 
-See RFC-HAL-202 for derived composition analysis documenting how snapshot ownership composes inside editor widgets embedded in tabular consumers.
+See SPEC-HAL-202 for derived composition analysis documenting how snapshot ownership composes inside editor widgets embedded in tabular consumers.

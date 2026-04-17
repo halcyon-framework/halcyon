@@ -1,5 +1,5 @@
 // ============================================================================
-// RFC-HAL-046: Unified High-Frequency Scheduler (UHFS)
+// SPEC-HAL-046: Unified High-Frequency Scheduler (UHFS)
 // ============================================================================
 //
 // Fixed-step accumulator scheduler for high-frequency jobs (animations, charts).
@@ -137,7 +137,7 @@ struct HighFreqJob {
 // HighFreqScheduler
 // ============================================================================
 
-/// RFC-HAL-046: Unified High-Frequency Scheduler.
+/// SPEC-HAL-046: Unified High-Frequency Scheduler.
 ///
 /// Fixed-step accumulator scheduler running at a configurable frequency.
 /// Jobs receive a context with fixed dt and virtual time.
@@ -223,7 +223,7 @@ impl HighFreqScheduler {
         &mut self.event_bus
     }
 
-    /// RFC-HAL-046: Run the scheduler for this frame.
+    /// SPEC-HAL-046: Run the scheduler for this frame.
     ///
     /// Computes how many fixed steps to run based on elapsed time,
     /// caps to max_catchup_steps, and calls all active jobs for each step.

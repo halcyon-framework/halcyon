@@ -1,4 +1,4 @@
-// RFC-HAL-274: SegmentedControl Demo
+// SPEC-HAL-274: SegmentedControl Demo
 
 use std::cell::Cell;
 use std::rc::Rc;

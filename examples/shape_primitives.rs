@@ -1,4 +1,4 @@
-//! RFC-R-003: Shape Primitives Example (Stage 1)
+//! SPEC-R-003: Shape Primitives Example (Stage 1)
 //!
 //! Demonstrates creating shape nodes (circles, ellipses, lines, polylines).
 //! Stage 1: Shapes are created and propagate through scene → batcher,
@@ -10,7 +10,7 @@ use halcyon::prelude::*;
 
 fn main() {
     println!("\n========================================");
-    println!("RFC-R-003: Shape Primitives Example");
+    println!("SPEC-R-003: Shape Primitives Example");
     println!("Stage 1: Non-rendering scaffold");
     println!("========================================\n");
 

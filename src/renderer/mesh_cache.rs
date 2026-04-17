@@ -1,4 +1,4 @@
-//! RFC-HAL-264: Vector Mesh Cache
+//! SPEC-HAL-264: Vector Mesh Cache
 //!
 //! Content-addressed tessellation cache for GPU-ready vector geometry.
 //! Eliminates per-frame tessellation for stable paths (icons, decorations, repeated shapes).
@@ -16,7 +16,7 @@ use super::path::PathMesh;
 
 /// Pixel snap strategy for cached vector meshes.
 ///
-/// RFC-HAL-264 §8.3: Controls how tessellated vertices align to the physical pixel grid.
+/// SPEC-HAL-264 §8.3: Controls how tessellated vertices align to the physical pixel grid.
 /// Default: `Center` for fills, `Edge` for strokes.
 #[derive(Clone, Copy, Hash, Eq, PartialEq, Debug)]
 pub enum PixelSnapMode {
@@ -36,7 +36,7 @@ pub enum PixelSnapMode {
 
 /// Content-addressed key for cached tessellated meshes.
 ///
-/// RFC-HAL-264 §4: Captures every parameter affecting tessellation output.
+/// SPEC-HAL-264 §4: Captures every parameter affecting tessellation output.
 /// INV-VMP-002: Equal keys produce identical tessellation output.
 #[derive(Clone, Hash, Eq, PartialEq, Debug)]
 pub struct MeshCacheKey {
@@ -79,7 +79,7 @@ impl MeshCacheKey {
 
 /// Internal cache entry storing tessellated mesh and access metadata.
 ///
-/// RFC-HAL-264 §5: Stores geometry only — no color, tint, or theme data.
+/// SPEC-HAL-264 §5: Stores geometry only — no color, tint, or theme data.
 struct MeshCacheEntry {
     mesh: PathMesh,
     last_used_frame: u64,
@@ -91,7 +91,7 @@ struct MeshCacheEntry {
 
 /// Centralized tessellation cache for GPU-ready vector geometry.
 ///
-/// RFC-HAL-264 §6: Content-addressed, DPR-aware, with LRU eviction.
+/// SPEC-HAL-264 §6: Content-addressed, DPR-aware, with LRU eviction.
 /// INV-VMP-001: Renderer-owned exclusively.
 /// INV-VMP-003: If a cache entry exists, `to_mesh()` must not be called.
 pub struct MeshCache {
@@ -132,7 +132,7 @@ impl MeshCache {
 
     /// Evict stale entries not accessed for `max_age_frames` frames.
     ///
-    /// RFC-HAL-264 §6.3: Bounded eviction to avoid latency spikes.
+    /// SPEC-HAL-264 §6.3: Bounded eviction to avoid latency spikes.
     /// Removes up to `max_evictions` entries per call.
     pub fn evict_stale(&mut self, current_frame: u64, max_age_frames: u64, max_evictions: usize) {
         let mut evicted = 0;

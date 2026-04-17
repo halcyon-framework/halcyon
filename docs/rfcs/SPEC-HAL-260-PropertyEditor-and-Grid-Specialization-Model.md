@@ -1,13 +1,13 @@
-# RFC-HAL-260: PropertyEditor & Grid Specialization Model
+# SPEC-HAL-260: PropertyEditor & Grid Specialization Model
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Substrate Specialization
 **Depends On:**
-- RFC-HAL-255 (Column Geometry Engine Extraction)
-- RFC-HAL-256 (Row Topology Engine Architecture)
-- RFC-HAL-257 (Virtualization Strategy Layer)
-- RFC-HAL-258 (Engine Invalidation Graph & Data Flow Law)
-- RFC-HAL-259 (HierarchicalTabularSubstrate Architecture)
+- SPEC-HAL-255 (Column Geometry Engine Extraction)
+- SPEC-HAL-256 (Row Topology Engine Architecture)
+- SPEC-HAL-257 (Virtualization Strategy Layer)
+- SPEC-HAL-258 (Engine Invalidation Graph & Data Flow Law)
+- SPEC-HAL-259 (HierarchicalTabularSubstrate Architecture)
 
 ---
 
@@ -19,7 +19,7 @@ Define how:
 
 are built as specializations of extracted structural engines, not as forks of ListView or ad-hoc widget branches.
 
-This RFC formalizes:
+This SPEC formalizes:
 - Engine composition
 - Topology specialization
 - Navigation specialization
@@ -47,10 +47,10 @@ No substrate may depend on ListView internals.
 ## 3. Shared Engine Baseline
 
 All specializations share:
-- ColumnGeometryEngine (RFC-255)
+- ColumnGeometryEngine (SPEC-255)
 - SelectionEngine
 - ScrollState
-- InvalidationGraph (RFC-258)
+- InvalidationGraph (SPEC-258)
 
 They diverge only at:
 - RowTopologyEngine
@@ -322,9 +322,9 @@ No full-table scan allowed per frame.
 
 ## 17. Migration Path
 
-1. Extract ColumnGeometryEngine (RFC-255)
-2. Introduce RowTopology abstraction (RFC-256)
-3. Introduce VirtualizationStrategy abstraction (RFC-257)
+1. Extract ColumnGeometryEngine (SPEC-255)
+2. Introduce RowTopology abstraction (SPEC-256)
+3. Introduce VirtualizationStrategy abstraction (SPEC-257)
 4. Refactor TabularSubstrate to FlatRowTopology
 5. Implement HierarchicalTabularSubstrate
 6. Implement PropertyEditorSubstrate
@@ -336,15 +336,15 @@ Each step must preserve invariants.
 
 ## 18. Architectural Commitment
 
-This RFC establishes:
+This SPEC establishes:
 - PropertyEditor is not a specialized ListView.
 - Grid is not a more advanced ListView.
 - Both are engine compositions with specialized topology.
 
 If this separation is violated, the framework will collapse under combinatorial special cases.
 
-This RFC formalizes the specialization path for future complex components.
+This SPEC formalizes the specialization path for future complex components.
 
 ---
 
-End of RFC-HAL-260
+End of SPEC-HAL-260

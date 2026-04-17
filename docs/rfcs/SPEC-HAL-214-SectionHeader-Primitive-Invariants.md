@@ -1,21 +1,21 @@
-# RFC-HAL-214: SectionHeader Primitive Invariants
+# SPEC-HAL-214: SectionHeader Primitive Invariants
 
 **Status:** Binding
 **Layer:** Visual Primitive / Layout Structure
 **Scope:** SectionHeader widget only
-**Ground Truth:** RFC-HAL-201, RFC-HAL-206, RFC-HAL-207, RFC-HAL-208, RFC-HAL-213
+**Ground Truth:** SPEC-HAL-201, SPEC-HAL-206, SPEC-HAL-207, SPEC-HAL-208, SPEC-HAL-213
 
 ---
 
 ## 0. Purpose
 
-This RFC defines **engine-grade invariants** for the SectionHeader primitive.
+This SPEC defines **engine-grade invariants** for the SectionHeader primitive.
 
 A SectionHeader provides **visual structure and labeling**
 for grouped content without introducing interaction,
 navigation, or hierarchy semantics.
 
-This RFC exists to prevent SectionHeaders from turning into:
+This SPEC exists to prevent SectionHeaders from turning into:
 - collapsible containers
 - navigational elements
 - implicit grouping authorities
@@ -136,7 +136,7 @@ never inline, trailing, or between primary and secondary text.
 
 The divider is **visually bound to the header**, not to surrounding content.
 It belongs to the header's visual affordance even when implemented
-as a separate Divider widget (RFC-HAL-213).
+as a separate Divider widget (SPEC-HAL-213).
 
 ---
 
@@ -210,13 +210,13 @@ No invariant may be violated for:
 - platform imitation
 - convenience
 
-Extensions require a new RFC.
+Extensions require a new SPEC.
 
 ---
 
 ## 2. Non-Goals (Explicit)
 
-This RFC does **not** define:
+This SPEC does **not** define:
 - collapsible sections
 - navigation headers
 - anchors or IDs
@@ -235,4 +235,4 @@ Those are separate concerns.
 - Spacing is invariant-bound and theme-derived
 - Improves structure without owning it
 
-This RFC locks SectionHeader as a **safe structural primitive**.
+This SPEC locks SectionHeader as a **safe structural primitive**.

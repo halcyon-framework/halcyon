@@ -1,5 +1,5 @@
 // ============================================================================
-// RFC-HAL-020 Stage 7-8: Action Palette Modal
+// SPEC-HAL-020 Stage 7-8: Action Palette Modal
 // ============================================================================
 
 use crate::core::app::{Screen, ScreenContext, ScreenFrameContext};
@@ -49,7 +49,7 @@ impl Widget for DimLayerWidget {
         _children: &[NodeId],
     ) -> LayoutResult {
         // Fill available space (entire window)
-        // RFC-HAL-086 Stage 2: Return LayoutResult (no overflow)
+        // SPEC-HAL-086 Stage 2: Return LayoutResult (no overflow)
         LayoutResult::fit(Size::new(constraints.max_width, constraints.max_height))
     }
 
@@ -125,7 +125,7 @@ impl Screen for ActionPaletteModal {
         // Stage 8: Mount palette second (appears on top)
         let _palette_id = cx.mount_child(Box::new(ActionPalette::new()));
 
-        // RFC-HAL-141: Rect mutations are forbidden during build().
+        // SPEC-HAL-141: Rect mutations are forbidden during build().
         // ScreenHost::layout will position children at (0,0) anyway.
         // We compute the centered rect here only for hit-testing purposes.
         // TODO: The actual palette renders at (0,0), creating a hit-test mismatch.
@@ -249,7 +249,7 @@ impl Screen for ActionPaletteModal {
         false
     }
 
-    /// RFC-HAL-127 Stage 4: ActionPalette dismisses on outside click and Escape.
+    /// SPEC-HAL-127 Stage 4: ActionPalette dismisses on outside click and Escape.
     ///
     /// S4.INV1: OverlayRoot uses this to decide when to dismiss.
     fn dismiss_policy(&self) -> DismissPolicy {

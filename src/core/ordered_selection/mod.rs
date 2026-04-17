@@ -9,7 +9,7 @@
 // - No widget/UI policy (click-empty-space, hover, pressed, activation side effects)
 // - Pure reducer pattern: action + state -> (state', result)
 //
-// RFC lineage: RFC-HAL-114, RFC-HAL-135, RFC-HAL-136, RFC-HAL-142
+// SPEC lineage: SPEC-HAL-114, SPEC-HAL-135, SPEC-HAL-136, SPEC-HAL-142
 //
 // =============================================================================
 // ARCHITECTURE INVARIANTS — READ BEFORE MODIFYING
@@ -87,7 +87,7 @@ pub trait OrderedIndex<ItemKey> {
 
 /// Selection mode for an ordered collection.
 ///
-/// Mode is typically immutable at runtime per RFC-HAL-114.
+/// Mode is typically immutable at runtime per SPEC-HAL-114.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
 pub enum SelectionMode {
     /// No selection allowed. Selection is always empty, focus is allowed.
@@ -105,15 +105,15 @@ pub enum SelectionMode {
 
 /// Selection interaction model.
 ///
-/// RFC-HAL-136: Orthogonal to SelectionMode.
+/// SPEC-HAL-136: Orthogonal to SelectionMode.
 /// - Immediate: Click mutates selection directly
 /// - Transactional: Working set with explicit commit/cancel
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
 pub enum SelectionInteractionModel {
-    /// RFC-HAL-135: Selection mutates immediately on input.
+    /// SPEC-HAL-135: Selection mutates immediately on input.
     #[default]
     Immediate,
-    /// RFC-HAL-136: Selection is a working set, requires explicit commit.
+    /// SPEC-HAL-136: Selection is a working set, requires explicit commit.
     Transactional,
 }
 
@@ -185,7 +185,7 @@ where
     range_last_range: Option<(usize, usize)>,
 
     // =========================================================================
-    // Transaction State (RFC-HAL-136)
+    // Transaction State (SPEC-HAL-136)
     // =========================================================================
     /// Selection interaction model.
     pub interaction_model: SelectionInteractionModel,

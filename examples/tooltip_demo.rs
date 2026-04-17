@@ -1,5 +1,5 @@
-// RFC-HAL-226A: Tooltip Demo
-// RFC-HAL-018: Uses App + Screen pattern
+// SPEC-HAL-226A: Tooltip Demo
+// SPEC-HAL-018: Uses App + Screen pattern
 //
 // Demonstrates:
 // - Hover-based tooltips with framework-managed delay (500ms)
@@ -24,12 +24,12 @@ fn main() {
         .with_max_level(tracing::Level::INFO)
         .init();
 
-    println!("=== Tooltip Demo (RFC-HAL-226A) ===");
+    println!("=== Tooltip Demo (SPEC-HAL-226A) ===");
     println!("Hover over labels to see tooltips");
     println!("Click or press Escape to dismiss");
     println!("===================================\n");
 
-    let app = App::new(AppConfig::new("Tooltip Demo (RFC-HAL-226A)").with_size(500.0, 300.0));
+    let app = App::new(AppConfig::new("Tooltip Demo (SPEC-HAL-226A)").with_size(500.0, 300.0));
     app.run(TooltipDemoScreen::new());
 }
 
@@ -124,7 +124,7 @@ impl Screen for TooltipDemoScreen {
             .add_child(root, Box::new(FixedSpacer::vertical(24.0)), None, 0);
         cx.tree.add_child(
             root,
-            Box::new(Label::new("Tooltip Demo (RFC-HAL-226A)")),
+            Box::new(Label::new("Tooltip Demo (SPEC-HAL-226A)")),
             None,
             1,
         );

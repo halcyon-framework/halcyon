@@ -1,4 +1,4 @@
-// RFC-HAL-310 prerequisite: CellPainter delegate for custom cell rendering.
+// SPEC-HAL-310 prerequisite: CellPainter delegate for custom cell rendering.
 //
 // Default: text rendering (current behavior).
 // Consumer overrides for specific columns or all columns.

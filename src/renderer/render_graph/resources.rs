@@ -1,7 +1,7 @@
-//! RFC-HAL-084: Logical Resource Descriptors
+//! SPEC-HAL-084: Logical Resource Descriptors
 //!
 //! RenderGraph owns logical resources (descriptors) only.
-//! Physical GPU resources are acquired from RFC-HAL-040 pools during Compile phase.
+//! Physical GPU resources are acquired from SPEC-HAL-040 pools during Compile phase.
 
 use wgpu::TextureFormat;
 

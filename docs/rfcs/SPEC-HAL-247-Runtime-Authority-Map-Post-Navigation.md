@@ -1,7 +1,7 @@
-# RFC-HAL-247: Runtime Authority Map (Post-Navigation)
+# SPEC-HAL-247: Runtime Authority Map (Post-Navigation)
 
 **Status:** Binding
-**Series:** RFC-HAL (Governance)
+**Series:** SPEC-HAL (Governance)
 **Layer:** Runtime / Authority Classification
 **Scope:** Audit and codification of runtime-resident subsystems after Navigation v2 completion
 
@@ -168,9 +168,9 @@ The boundary between navigation authority and rendering execution is sealed. Nav
 
 This boundary is enforced by:
 - Type-level isolation: the renderer imports zero navigation or projection types.
-- Guard tests in `src/tests/navigation_projection_boundary_guard.rs` (RFC-HAL-246, RFC-HAL-248).
-- The governance constitution (RFC-HAL-232 §7).
+- Guard tests in `src/tests/navigation_projection_boundary_guard.rs` (SPEC-HAL-246, SPEC-HAL-248).
+- The governance constitution (SPEC-HAL-232 §7).
 
-Any change to this boundary requires an explicit new RFC. No incidental edit, refactor, or "cleanup" may introduce navigation awareness into the renderer.
+Any change to this boundary requires an explicit new SPEC. No incidental edit, refactor, or "cleanup" may introduce navigation awareness into the renderer.
 
-Cross-references: RFC-HAL-232 §7, RFC-HAL-246 §8, RFC-HAL-248 §9.
+Cross-references: SPEC-HAL-232 §7, SPEC-HAL-246 §8, SPEC-HAL-248 §9.

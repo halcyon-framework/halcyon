@@ -1,4 +1,4 @@
-# **RFC-R-008 — GPU Composition Graph v1 (Multi-Pass, Ordering, Subpass Fusion)**
+# **SPEC-R-008 — GPU Composition Graph v1 (Multi-Pass, Ordering, Subpass Fusion)**
 
 **Author:** Halcyon Architect
 **Status:** Retired — No current consumer. Composition handled by existing scene graph and batcher.
@@ -6,15 +6,15 @@
 
 **Depends On:**
 
-* RFC-R-001 Clip Stack Rework
-* RFC-R-002 GPU Clip Shaders & Rounded Masks
-* RFC-R-003 GPU Path Rendering Primer
-* RFC-R-004 GPU Path Renderer (MSAA Vector Pipeline v1)
-* RFC-R-005 GPU Distance Field Renderer (SDF Pipeline v2)
-* RFC-R-006 GPU Vector Stroke Engine
-* RFC-R-007 GPU Blend Engine v1
-* RFC-HAL-024 Unified Coordinate Model
-* RFC-HAL-066 Unified Glyph Raster Pipeline
+* SPEC-R-001 Clip Stack Rework
+* SPEC-R-002 GPU Clip Shaders & Rounded Masks
+* SPEC-R-003 GPU Path Rendering Primer
+* SPEC-R-004 GPU Path Renderer (MSAA Vector Pipeline v1)
+* SPEC-R-005 GPU Distance Field Renderer (SDF Pipeline v2)
+* SPEC-R-006 GPU Vector Stroke Engine
+* SPEC-R-007 GPU Blend Engine v1
+* SPEC-HAL-024 Unified Coordinate Model
+* SPEC-HAL-066 Unified Glyph Raster Pipeline
 
 ---
 
@@ -93,7 +93,7 @@ A formal **Composition Graph** solves this by:
 
 * Full Vulkan-style render pass API
 * Tiling or deferred rendering
-* HDR pipeline (future RFC)
+* HDR pipeline (future SPEC)
 
 ---
 
@@ -348,7 +348,7 @@ Each pass must specify:
 
 ## **11. Implementation Notes**
 
-* Composition Graph unlocks future optimization RFCs
+* Composition Graph unlocks future optimization SPECs
 * Subpass fusion is a major win for Halcyon’s batching model
 * Isolation layers become trivial
 * Backdrop filters become first-class

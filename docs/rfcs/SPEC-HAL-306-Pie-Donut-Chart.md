@@ -1,10 +1,10 @@
-# RFC-HAL-306: **Pie / Donut Chart Widget**
+# SPEC-HAL-306: **Pie / Donut Chart Widget**
 
 ### *Radial Segment Chart with Labels and Optional Center Value*
 
 **Author:** JC
 **Status:** Draft
-**Depends on:** RFC-HAL-002 (Constitution)
+**Depends on:** SPEC-HAL-002 (Constitution)
 
 ---
 
@@ -197,7 +197,7 @@ overlap avoidance.
 
 ---
 
-# 10. Consistency Matrix (RFC-HAL-002A)
+# 10. Consistency Matrix (SPEC-HAL-002A)
 
 | Pillar | Status |
 |--------|--------|

@@ -1,7 +1,7 @@
-# RFC-PM-010: Incremental Cache Fragility in Ring-Buffered Virtualization
+# SPEC-PM-010: Incremental Cache Fragility in Ring-Buffered Virtualization
 
 **Status:** Active
-**Series:** RFC-PM (Pathology & Mistake Prevention)
+**Series:** SPEC-PM (Pathology & Mistake Prevention)
 **Layer:** Meta-Architecture / Failure Law
 **Owner:** Core Architecture
 **Audience:** Engine, Widget, Interaction
@@ -178,7 +178,7 @@ This pathology applies to:
 - Any widget caching per-entry layout, shaping, or geometry
 - Any widget with multiple view modes over the same underlying data
 
-If a widget caches anything per-entry and evicts entries at capacity, **this RFC applies**.
+If a widget caches anything per-entry and evicts entries at capacity, **this SPEC applies**.
 
 ---
 
@@ -208,7 +208,7 @@ state.wrap_last_push_count = 0;  // Reset so next layout rebuilds
 (The existence of these resets indicates the incremental scheme is fragile.)
 
 **Arithmetic eviction counting:**
-Any formula that derives which cache positions to evict from counter deltas is an RFC-PM-010 violation.
+Any formula that derives which cache positions to evict from counter deltas is an SPEC-PM-010 violation.
 
 ---
 
@@ -226,17 +226,17 @@ If these invariants fail over time, steady-state invalidation blindness is activ
 
 ---
 
-## 10. Relationship to Existing RFCs
+## 10. Relationship to Existing SPECs
 
-This RFC constrains and overrides assumptions in:
+This SPEC constrains and overrides assumptions in:
 
-- RFC-HAL-118 (Virtualized ListView Contract) — any cache-backed height strategy
-- RFC-HAL-164 (TabularSubstrate) — per-row cached state
-- RFC-HAL-305 (Console Widget) — wrap height caching at capacity
-- RFC-HAL-312 (EventLog Widget) — expansion state caching
+- SPEC-HAL-118 (Virtualized ListView Contract) — any cache-backed height strategy
+- SPEC-HAL-164 (TabularSubstrate) — per-row cached state
+- SPEC-HAL-305 (Console Widget) — wrap height caching at capacity
+- SPEC-HAL-312 (EventLog Widget) — expansion state caching
 
 Cross-reference:
-- **RFC-PM-009** (Dual-Source Geometry Drift) — dual-source failures often emerge from attempts to patch PM-010 violations
+- **SPEC-PM-009** (Dual-Source Geometry Drift) — dual-source failures often emerge from attempts to patch PM-010 violations
 
 ---
 
@@ -252,7 +252,7 @@ The response is **not adding another invalidation trigger**.
 
 The response is:
 
-> "We violated RFC-PM-010."
+> "We violated SPEC-PM-010."
 
 Replace incremental invalidation with visible-slice rebuild, full rebuild, or identity-keyed caching.
 

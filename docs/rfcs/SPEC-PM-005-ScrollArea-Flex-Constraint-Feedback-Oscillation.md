@@ -1,12 +1,12 @@
-# RFC-PM-005: Layout Feedback Oscillation from Scrollbar Visibility Toggling
+# SPEC-PM-005: Layout Feedback Oscillation from Scrollbar Visibility Toggling
 
 **Status:** Active
-**Series:** RFC-PM (Pathology & Mistake Prevention)
+**Series:** SPEC-PM (Pathology & Mistake Prevention)
 **Layer:** Meta-Architecture / Failure Law
 **Owner:** Core Architecture
 **Audience:** Engine, Widget, Layout
 **Applies To:** ScrollArea, Flex, any scrollable container wrapping content with shrinkable children
-**Discovered:** RFC-267 SplitPane + ScrollArea integration testing
+**Discovered:** SPEC-267 SplitPane + ScrollArea integration testing
 
 ---
 
@@ -158,7 +158,7 @@ let max_h = if self.enable_scrollbar_v && !needs_bounded {
 
 Flex with finite children + INFINITY max_height → no shrink occurs → content overflows naturally → finite content_size returned → ScrollArea sees overflow → scrollbar appears. The downstream `content_size.is_finite()` assertion holds because all child widgets are finite.
 
-Width remains bounded per RFC-HAL-086 Stage 8 (child must report content_size.width).
+Width remains bounded per SPEC-HAL-086 Stage 8 (child must report content_size.width).
 
 ### Secondary Fix (Flex content_size — already applied)
 
@@ -177,8 +177,8 @@ Width remains bounded per RFC-HAL-086 Stage 8 (child must report content_size.wi
 
 ---
 
-## 9. Relationship to Existing RFCs
+## 9. Relationship to Existing SPECs
 
-- **RFC-HAL-086 Stage 8**: ScrollArea constraint model. The bounded height constraint is intentional for virtualization. PM-005 fix preserves this contract — Flex still receives bounded constraints, but reports natural size via content_size.
-- **RFC-HAL-267**: SplitPane. Not the cause — SplitPane correctly passes constraints to children. PM-005 manifests whenever ScrollArea wraps a Flex, regardless of parent widget.
+- **SPEC-HAL-086 Stage 8**: ScrollArea constraint model. The bounded height constraint is intentional for virtualization. PM-005 fix preserves this contract — Flex still receives bounded constraints, but reports natural size via content_size.
+- **SPEC-HAL-267**: SplitPane. Not the cause — SplitPane correctly passes constraints to children. PM-005 manifests whenever ScrollArea wraps a Flex, regardless of parent widget.
 - **INV-LAYOUT-AUTHORITY-1**: "Layout constraints are authoritative." PM-005 does not violate this — constraints still govern the rendered size. content_size is a separate reporting channel for scroll extent.

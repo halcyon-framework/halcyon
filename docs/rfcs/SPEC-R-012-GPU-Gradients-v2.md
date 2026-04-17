@@ -1,17 +1,17 @@
-# RFC-R-012-v2: Gradient Pipeline (Linear & Radial, Multi-Stop)
+# SPEC-R-012-v2: Gradient Pipeline (Linear & Radial, Multi-Stop)
 
 ### *Single-Pass Analytical Gradient Rendering*
 
 **Author:** JC
 **Status:** Design
 **Version:** 2.0
-**Supersedes:** RFC-R-009 (GPU Gradient Pipeline v1), RFC-R-012 (GPU Gradients v2)
+**Supersedes:** SPEC-R-009 (GPU Gradient Pipeline v1), SPEC-R-012 (GPU Gradients v2)
 
 **Depends On:**
 
-* RFC-R-001 Clip Stack Rework (Complete)
+* SPEC-R-001 Clip Stack Rework (Complete)
 
-**No other dependencies.** Does not depend on R-005 (SDF), R-007 (blend engine), R-008 (composition graph), R-010 (texture filters), R-011 (blend modes), or any other unimplemented R-series RFC.
+**No other dependencies.** Does not depend on R-005 (SDF), R-007 (blend engine), R-008 (composition graph), R-010 (texture filters), R-011 (blend modes), or any other unimplemented R-series SPEC.
 
 ---
 
@@ -50,7 +50,7 @@ Multi-stop (up to 8 stops). Gamma-correct interpolation in linear color space. S
 pub enum SceneNode {
     // ... existing variants ...
 
-    /// RFC-R-012-v2: Gradient-filled rectangle
+    /// SPEC-R-012-v2: Gradient-filled rectangle
     GradientRect(GradientRectNode),
 }
 ```
@@ -282,8 +282,8 @@ pub enum PipelineId {
     Image = 4,
     Shape = 5,
     Path = 6,
-    Shadow = 7,   // RFC-R-013-v2
-    /// RFC-R-012-v2: Gradient-filled rectangles
+    Shadow = 7,   // SPEC-R-013-v2
+    /// SPEC-R-012-v2: Gradient-filled rectangles
     Gradient = 8,
 }
 ```
@@ -469,7 +469,7 @@ The corner radius alpha masking (Section 4.5) handles the gradient rect's own ro
 
 ---
 
-## 10. Future Extensions (Not In This RFC)
+## 10. Future Extensions (Not In This SPEC)
 
 - **Angular/conical gradients** — add `GradientKind::Angular = 2`, compute t from `atan2`. Same shader structure, different t computation.
 - **Elliptical gradients** — non-uniform scaling of radial distance. Minor shader change.
@@ -477,7 +477,7 @@ The corner radius alpha masking (Section 4.5) handles the gradient rect's own ro
 - **Gradient on arbitrary paths** — gradient as fill for path pipeline. Requires passing gradient params to path instances.
 - **More than 8 stops** — replace uniform with storage buffer. Shader unchanged.
 
-All extensions are additive. This RFC's shader structure accommodates them without rewrite.
+All extensions are additive. This SPEC's shader structure accommodates them without rewrite.
 
 ---
 

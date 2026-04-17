@@ -1,15 +1,15 @@
-# RFC-HAL-117
+# SPEC-HAL-117
 
 **Columnar Views, Headers & Resize Contract**
 
 **Status:** Deprecated
 **Scope:** Column layout, header interaction, and column resizing
 
-> **DEPRECATED:** This RFC assumes List as substrate with columnar behavior layered on top,
-> which is architecturally invalid. The entire RFC-HAL-117/118 series is deprecated.
-> A new RFC series with a correct root abstraction is required.
+> **DEPRECATED:** This SPEC assumes List as substrate with columnar behavior layered on top,
+> which is architecturally invalid. The entire SPEC-HAL-117/118 series is deprecated.
+> A new SPEC series with a correct root abstraction is required.
 **Applies to:** ColumnHeader, ColumnView, TableHeader
-**Non-Goals:** Tree semantics (RFC-116), selection logic (RFC-114), virtualization (RFC-118), sorting UI, styling
+**Non-Goals:** Tree semantics (SPEC-116), selection logic (SPEC-114), virtualization (SPEC-118), sorting UI, styling
 
 ---
 
@@ -23,7 +23,7 @@ Columnar views fail due to:
 * unclear ownership of column geometry
 * resize handle ambiguity at column boundaries
 
-This RFC defines a **strict contract** for column headers, column geometry ownership, and resize interaction.
+This SPEC defines a **strict contract** for column headers, column geometry ownership, and resize interaction.
 
 ---
 
@@ -286,9 +286,9 @@ Behavior MUST be explicitly configured.
 
 ## 7. Column Reordering (Out of Scope)
 
-Column drag-to-reorder is out of scope for this RFC.
+Column drag-to-reorder is out of scope for this SPEC.
 
-If implemented, it requires a separate RFC.
+If implemented, it requires a separate SPEC.
 
 ---
 
@@ -390,15 +390,15 @@ The following are explicitly forbidden:
 
 ## 13. Future Extensions (Out of Scope)
 
-The following features are explicitly OUT OF SCOPE and require separate RFCs:
+The following features are explicitly OUT OF SCOPE and require separate SPECs:
 
-* **Grouped Headers** — hierarchical column headers require RFC-HAL-XXX
-* **Column Reordering** — drag-to-reorder columns requires RFC-HAL-XXX
-* **Sorting Logic** — sort implementation is application responsibility; this RFC defines visual indicators only
-* **Column Filtering** — filter UI and logic require separate RFC
-* **Column Freezing/Pinning** — frozen columns require separate RFC
+* **Grouped Headers** — hierarchical column headers require SPEC-HAL-XXX
+* **Column Reordering** — drag-to-reorder columns requires SPEC-HAL-XXX
+* **Sorting Logic** — sort implementation is application responsibility; this SPEC defines visual indicators only
+* **Column Filtering** — filter UI and logic require separate SPEC
+* **Column Freezing/Pinning** — frozen columns require separate SPEC
 
-Any implementation of these features without corresponding RFC is FORBIDDEN.
+Any implementation of these features without corresponding SPEC is FORBIDDEN.
 
 ---
 
@@ -421,11 +421,11 @@ Any ColumnView implementation MUST include tests for:
 
 Planned widgets: `ColumnHeader`, `ColumnView`, `TableHeader`
 
-Related RFCs:
+Related SPECs:
 
-* RFC-HAL-114 (List Selection — row interaction)
-* RFC-HAL-116 (Tree Interaction — hierarchical content)
-* RFC-HAL-118 (Virtualization — large datasets)
+* SPEC-HAL-114 (List Selection — row interaction)
+* SPEC-HAL-116 (Tree Interaction — hierarchical content)
+* SPEC-HAL-118 (Virtualization — large datasets)
 
 ---
 
@@ -439,8 +439,8 @@ Any implementation where header and content column widths can diverge is **incor
 
 ## Validation Checklist
 
-- [ ] Scope is non-overlapping with other RFCs
+- [ ] Scope is non-overlapping with other SPECs
 - [ ] Ownership boundaries are explicit
-- [ ] All cross-RFC references are valid
+- [ ] All cross-SPEC references are valid
 - [ ] Forbidden behaviors are explicitly listed
 - [ ] Behavior is mechanically testable

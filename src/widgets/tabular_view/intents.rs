@@ -1,5 +1,5 @@
 // =============================================================================
-// RFC-HAL-169, 171, 174, 175: TabularSubstrate Intent Directives
+// SPEC-HAL-169, 171, 174, 175: TabularSubstrate Intent Directives
 // =============================================================================
 //
 // All interactions in TabularSubstrate are expressed as intent directives.
@@ -11,19 +11,19 @@ use super::column::ColumnId;
 use super::row::RowId;
 
 // =============================================================================
-// RFC-HAL-169: Column Resize Intents
+// SPEC-HAL-169: Column Resize Intents
 // =============================================================================
 
 /// Column resize intent lifecycle phase.
 ///
-/// RFC-HAL-169: Resize is modeled as a three-phase intent lifecycle.
+/// SPEC-HAL-169: Resize is modeled as a three-phase intent lifecycle.
 /// All phases emit intent directives only. No geometry mutation occurs
 /// inside interaction handlers.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ResizeIntent {
     /// Begin resize operation.
     ///
-    /// RFC-HAL-169 INVARIANT-2: Must reference exactly one column_id.
+    /// SPEC-HAL-169 INVARIANT-2: Must reference exactly one column_id.
     Begin {
         column_id: ColumnId,
         /// Initial column width at drag start (snapshot).
@@ -32,7 +32,7 @@ pub enum ResizeIntent {
 
     /// Update resize with delta.
     ///
-    /// RFC-HAL-169 INVARIANT-4: Must not read or write column geometry.
+    /// SPEC-HAL-169 INVARIANT-4: Must not read or write column geometry.
     /// May only reference initial_width (snapshot) and pointer delta.
     Update {
         column_id: ColumnId,
@@ -42,9 +42,9 @@ pub enum ResizeIntent {
 
     /// Commit resize operation.
     ///
-    /// RFC-HAL-169: On commit, a structural mutation request is emitted,
+    /// SPEC-HAL-169: On commit, a structural mutation request is emitted,
     /// layout invalidation is triggered upstream.
-    /// RFC-HAL-169 INVARIANT-5: Interaction code emits proposed_width only.
+    /// SPEC-HAL-169 INVARIANT-5: Interaction code emits proposed_width only.
     /// TabularSubstrate decides final clamped width.
     Commit {
         column_id: ColumnId,
@@ -54,7 +54,7 @@ pub enum ResizeIntent {
 
     /// Cancel resize operation.
     ///
-    /// RFC-HAL-169: On cancel, no mutation occurs.
+    /// SPEC-HAL-169: On cancel, no mutation occurs.
     Cancel { column_id: ColumnId },
 }
 
@@ -71,12 +71,12 @@ impl ResizeIntent {
 }
 
 // =============================================================================
-// RFC-HAL-164 INVARIANT-A1: Visibility Intent
+// SPEC-HAL-164 INVARIANT-A1: Visibility Intent
 // =============================================================================
 
 /// Column visibility intent directive.
 ///
-/// RFC-HAL-164 INVARIANT-A1: All semantic mutations must flow through handle_intent.
+/// SPEC-HAL-164 INVARIANT-A1: All semantic mutations must flow through handle_intent.
 /// Visibility changes are no exception — they route through the intent pipeline
 /// so that edit-session destabilization and guard checks are centralized.
 #[derive(Debug, Clone, PartialEq)]
@@ -86,12 +86,12 @@ pub enum VisibilityIntent {
 }
 
 // =============================================================================
-// RFC-HAL-164 INVARIANT-A1: Width Intent
+// SPEC-HAL-164 INVARIANT-A1: Width Intent
 // =============================================================================
 
 /// Column width intent directive.
 ///
-/// RFC-HAL-164 INVARIANT-A1: Programmatic width changes route through handle_intent
+/// SPEC-HAL-164 INVARIANT-A1: Programmatic width changes route through handle_intent
 /// so that guard checks are centralized.
 #[derive(Debug, Clone, PartialEq)]
 pub enum WidthIntent {
@@ -100,7 +100,7 @@ pub enum WidthIntent {
 }
 
 // =============================================================================
-// RFC-HAL-171: Sort Intents
+// SPEC-HAL-171: Sort Intents
 // =============================================================================
 
 /// Sort direction.
@@ -122,14 +122,14 @@ impl SortDirection {
 
 /// Sort intent directive.
 ///
-/// RFC-HAL-171: Sort is expressed via intent directives only.
+/// SPEC-HAL-171: Sort is expressed via intent directives only.
 /// No mutation occurs in the Header Domain. Upstream resolution decides
 /// final direction, multi-column behavior, data reordering, persistence.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SortIntent {
     /// Request sort on a column.
     ///
-    /// RFC-HAL-171 INVARIANT-1: Must reference exactly one column_id.
+    /// SPEC-HAL-171 INVARIANT-1: Must reference exactly one column_id.
     RequestSort {
         column_id: ColumnId,
         /// Explicit direction or None for toggle.
@@ -151,7 +151,7 @@ impl SortIntent {
 }
 
 // =============================================================================
-// RFC-HAL-174: Inline Edit Intents
+// SPEC-HAL-174: Inline Edit Intents
 // =============================================================================
 //
 // INTENDED EXCLUSIVE AUTHORITY RULES (not yet mechanically enforced):
@@ -177,18 +177,18 @@ impl SortIntent {
 
 /// Edit intent directive.
 ///
-/// RFC-HAL-174: All edit actions are expressed as intent directives.
+/// SPEC-HAL-174: All edit actions are expressed as intent directives.
 /// TabularSubstrate does not own edit state. Editing is a mode, not a structure.
 #[derive(Debug, Clone, PartialEq)]
 pub enum EditIntent {
     /// Request to begin editing a cell.
     ///
-    /// RFC-HAL-174 INVARIANT-4: Must not mutate data, selection, geometry, or focus.
+    /// SPEC-HAL-174 INVARIANT-4: Must not mutate data, selection, geometry, or focus.
     RequestBeginEdit { row_id: RowId, column_id: ColumnId },
 
     /// Request to commit edit with payload.
     ///
-    /// RFC-HAL-174: TabularSubstrate does not interpret payloads.
+    /// SPEC-HAL-174: TabularSubstrate does not interpret payloads.
     /// Upstream state decides validation, data mutation, persistence.
     RequestCommitEdit {
         row_id: RowId,
@@ -223,7 +223,7 @@ impl EditIntent {
 
 /// Edit payload - opaque value container.
 ///
-/// RFC-HAL-174: TabularSubstrate does not interpret payloads.
+/// SPEC-HAL-174: TabularSubstrate does not interpret payloads.
 #[derive(Debug, Clone, PartialEq)]
 pub enum EditPayload {
     /// String value.
@@ -243,7 +243,7 @@ impl Default for EditPayload {
 }
 
 // =============================================================================
-// RFC-HAL-175: Focus and Navigation Intents
+// SPEC-HAL-175: Focus and Navigation Intents
 // =============================================================================
 
 /// Navigation direction.
@@ -269,7 +269,7 @@ pub enum NavigationDirection {
 
 /// Focus/navigation intent directive.
 ///
-/// RFC-HAL-175: Navigation is expressed via intent directives only.
+/// SPEC-HAL-175: Navigation is expressed via intent directives only.
 /// Upstream logic decides wrapping behavior, column skipping rules,
 /// tree-aware movement, interaction with selection policies.
 #[derive(Debug, Clone, PartialEq)]
@@ -279,7 +279,7 @@ pub enum FocusIntent {
 
     /// Request to navigate in a direction.
     ///
-    /// RFC-HAL-175: Emitted intents reference target cell coordinates, not widgets.
+    /// SPEC-HAL-175: Emitted intents reference target cell coordinates, not widgets.
     RequestNavigate {
         /// Current focused cell (if any).
         from: Option<(RowId, ColumnId)>,
@@ -292,12 +292,12 @@ pub enum FocusIntent {
 }
 
 // =============================================================================
-// RFC-HAL-172: Tree Intents
+// SPEC-HAL-172: Tree Intents
 // =============================================================================
 
 /// Tree intent directive.
 ///
-/// RFC-HAL-172: Tree expansion/collapse is expressed via intent directives only.
+/// SPEC-HAL-172: Tree expansion/collapse is expressed via intent directives only.
 /// Hit-test paths must NOT directly mutate tree state.
 /// Intent carries `row_index` (RowModel index), not RowId.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -322,12 +322,12 @@ impl TreeIntent {
 }
 
 // =============================================================================
-// RFC-HAL-178: Selection Intents
+// SPEC-HAL-178: Selection Intents
 // =============================================================================
 
 /// Selection intent directive.
 ///
-/// RFC-HAL-178: Selection is expressed via intent directives only.
+/// SPEC-HAL-178: Selection is expressed via intent directives only.
 /// Selection operates on RowId identity (INV-178-1).
 /// Selection never mutates FocusState (INV-178-2).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -359,12 +359,12 @@ pub enum SelectionIntent {
 }
 
 // =============================================================================
-// RFC-HAL-200: Activation Intents
+// SPEC-HAL-200: Activation Intents
 // =============================================================================
 
 /// Activation intent directive.
 ///
-/// RFC-HAL-200: Activation is semantically distinct from selection.
+/// SPEC-HAL-200: Activation is semantically distinct from selection.
 /// Selection marks; activation opens, runs, or invokes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ActivationIntent {
@@ -373,12 +373,12 @@ pub enum ActivationIntent {
 }
 
 // =============================================================================
-// RFC-HAL-182: Column Reorder Intents
+// SPEC-HAL-182: Column Reorder Intents
 // =============================================================================
 
 /// Column reorder intent directive.
 ///
-/// RFC-HAL-182: Reorder operations are expressed via intent directives.
+/// SPEC-HAL-182: Reorder operations are expressed via intent directives.
 /// Upstream resolution applies the new column order via ColumnModel::reorder().
 #[derive(Debug, Clone, PartialEq)]
 pub enum ReorderIntent {
@@ -401,13 +401,13 @@ pub enum TabularIntent {
     Focus(FocusIntent),
     Tree(TreeIntent),
     Selection(SelectionIntent),
-    /// RFC-HAL-200: Activation intent (open, run, invoke).
+    /// SPEC-HAL-200: Activation intent (open, run, invoke).
     Activation(ActivationIntent),
-    /// RFC-HAL-164 INVARIANT-A1: Column visibility mutation via intent pipeline.
+    /// SPEC-HAL-164 INVARIANT-A1: Column visibility mutation via intent pipeline.
     Visibility(VisibilityIntent),
-    /// RFC-HAL-164 INVARIANT-A1: Column width mutation via intent pipeline.
+    /// SPEC-HAL-164 INVARIANT-A1: Column width mutation via intent pipeline.
     Width(WidthIntent),
-    /// RFC-HAL-182: Column reorder via intent pipeline.
+    /// SPEC-HAL-182: Column reorder via intent pipeline.
     Reorder(ReorderIntent),
 }
 

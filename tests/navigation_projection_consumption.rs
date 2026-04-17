@@ -1,4 +1,4 @@
-// RFC-HAL-246: SurfaceStack Navigation Projection Consumption
+// SPEC-HAL-246: SurfaceStack Navigation Projection Consumption
 // Integration tests proving SurfaceStack is a pure consumer of projection data.
 // No inference. No reordering. No recomputation.
 

@@ -1,5 +1,5 @@
 // ============================================================================
-// RFC-HAL-127 Stage 4.1: AppRoot-Level Dismissal Semantics Tests
+// SPEC-HAL-127 Stage 4.1: AppRoot-Level Dismissal Semantics Tests
 // ============================================================================
 //
 // These tests verify that dismissal semantics work correctly at the AppRoot

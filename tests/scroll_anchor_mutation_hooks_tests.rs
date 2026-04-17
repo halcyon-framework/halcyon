@@ -1,4 +1,4 @@
-// RFC-HAL-131A Stage 12: Anchor Invalidation Sources Tests
+// SPEC-HAL-131A Stage 12: Anchor Invalidation Sources Tests
 //
 // Tests validating the explicit invalidation hooks for content mutations.
 //

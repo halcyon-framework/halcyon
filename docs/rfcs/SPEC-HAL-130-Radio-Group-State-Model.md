@@ -1,4 +1,4 @@
-# RFC-HAL-130
+# SPEC-HAL-130
 
 **Radio Group State Model & Interaction Contract**
 
@@ -18,7 +18,7 @@ Radio mutual exclusion requires a group-owned selection state. Without a defined
 * focus and active states leak across members
 * disabled behavior is inconsistent
 
-This RFC defines a **strict, group-owned state model** for Radio selection (1-of-N), independent of visuals and per-button widget state.
+This SPEC defines a **strict, group-owned state model** for Radio selection (1-of-N), independent of visuals and per-button widget state.
 
 ---
 
@@ -457,6 +457,6 @@ This stage defines **only** the emission contract and finalizes the hard ban lis
 * Pointer/keyboard mapping (future stage or external)
 * Layout, styling, animation
 
-**RFC-HAL-130 RadioGroup contract is now closed.**
+**SPEC-HAL-130 RadioGroup contract is now closed.**
 
 ---

@@ -1,11 +1,11 @@
-# RFC-HAL-114
+# SPEC-HAL-114
 
 **List & ListItem Selection Model**
 
 **Status:** Design — Approved
 **Scope:** Non-virtualized, non-columnar list selection and interaction
 **Applies to:** List, ListItem (non-virtual, non-columnar)
-**Non-Goals:** Virtualization (RFC-HAL-118), columnar layout (RFC-HAL-117), tree semantics (RFC-HAL-116)
+**Non-Goals:** Virtualization (SPEC-HAL-118), columnar layout (SPEC-HAL-117), tree semantics (SPEC-HAL-116)
 
 ---
 
@@ -19,7 +19,7 @@ Simple list widgets fail due to:
 * undefined empty-space click behavior
 * selection logic entangled with rendering
 
-This RFC defines a **strict selection and interaction model** for non-virtualized, non-columnar List widgets, providing the foundation upon which columnar and virtualized variants are built.
+This SPEC defines a **strict selection and interaction model** for non-virtualized, non-columnar List widgets, providing the foundation upon which columnar and virtualized variants are built.
 
 ---
 
@@ -165,7 +165,7 @@ Selection occurs on pointer release, not press.
 * press inside → release inside → select
 * press inside → release outside → cancel
 
-Follows RFC-HAL-112 timing principles.
+Follows SPEC-HAL-112 timing principles.
 
 ---
 
@@ -403,7 +403,7 @@ List MUST NOT:
 * mutate selection on layout changes
 * select items as side effect of any non-selection operation
 
-The following are explicitly forbidden in this RFC:
+The following are explicitly forbidden in this SPEC:
 
 - Column headers or multi-column layout
 - Item virtualization or recycling
@@ -433,13 +433,13 @@ Any List implementation MUST include tests for:
 
 Planned widget: `List`, `ListItem`
 
-Related RFCs:
+Related SPECs:
 
-* RFC-HAL-111 (Checkbox & RadioButton — toggle/selection semantics reference)
-* RFC-HAL-112 (Button Interaction Contract — timing principles)
-* RFC-HAL-116 (Tree & TreeItem — hierarchical extension)
-* RFC-HAL-117 (Columnar Views — column extension)
-* RFC-HAL-118 (Virtualization — performance extension)
+* SPEC-HAL-111 (Checkbox & RadioButton — toggle/selection semantics reference)
+* SPEC-HAL-112 (Button Interaction Contract — timing principles)
+* SPEC-HAL-116 (Tree & TreeItem — hierarchical extension)
+* SPEC-HAL-117 (Columnar Views — column extension)
+* SPEC-HAL-118 (Virtualization — performance extension)
 
 ---
 
@@ -455,7 +455,7 @@ Any List implementation where selection logic leaks into ListItems is **incorrec
 
 ## 17. Virtualization Extension Stages
 
-RFC-HAL-114 extends to support list virtualization through the following stages:
+SPEC-HAL-114 extends to support list virtualization through the following stages:
 
 ### Stage 2 — ListState Binding
 
@@ -511,8 +511,8 @@ Where `logical_index = visible_range.start + i`.
 
 ## Validation Checklist
 
-- [ ] Scope is non-overlapping with other RFCs
+- [ ] Scope is non-overlapping with other SPECs
 - [ ] Ownership boundaries are explicit
-- [ ] All cross-RFC references are valid
+- [ ] All cross-SPEC references are valid
 - [ ] Forbidden behaviors are explicitly listed
 - [ ] Behavior is mechanically testable

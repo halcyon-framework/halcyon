@@ -2,7 +2,7 @@
 // TabularSubstrate Substrate Invariant Tests (White-Box)
 // =============================================================================
 //
-// RFC-HAL-164 substrate verification: 10k-row scroll/hit-test/navigation/selection.
+// SPEC-HAL-164 substrate verification: 10k-row scroll/hit-test/navigation/selection.
 //
 // These are ENGINE-INTERNAL tests requiring pub(crate) access.
 // For black-box API tests, see tests/tabular_substrate.rs
@@ -122,7 +122,7 @@ fn inv_a2_scroll_hit_test_consistency() {
 }
 
 // inv_a3_hit_test_tree_consistency: REMOVED
-// Tree-aware hit-testing is now handled by TreeView (RFC-HAL-259).
+// Tree-aware hit-testing is now handled by TreeView (SPEC-HAL-259).
 // TabularSubstrate is flat-only; no tree_projection_ref() exists.
 
 // =============================================================================
@@ -617,7 +617,7 @@ fn inv_e7_range_selection_uses_effective_order() {
 }
 
 // =============================================================================
-// RFC-HAL-255: Geometry Lifecycle Isolation Proof
+// SPEC-HAL-255: Geometry Lifecycle Isolation Proof
 // =============================================================================
 
 /// A) Stable frames: full resolve == 1, short-circuits accumulate.
@@ -790,7 +790,7 @@ fn geometry_isolation_reorder_triggers() {
 }
 
 // =============================================================================
-// RFC-HAL-258: Invalidation Graph Enforcement
+// SPEC-HAL-258: Invalidation Graph Enforcement
 // =============================================================================
 
 /// Proves the engine dirty flag mechanism:
@@ -801,7 +801,7 @@ fn geometry_isolation_reorder_triggers() {
 /// - Non-geometry dirty flags (topology, virtualization, selection) do NOT
 ///   influence geometry recompute
 ///
-/// RFC-HAL-257 alignment: each frame drives the full evaluation protocol
+/// SPEC-HAL-257 alignment: each frame drives the full evaluation protocol
 /// (begin → resolve geometry → produce token → prepare_evaluation) so that
 /// EvaluationMode is never None when prepare_evaluation checks it.
 #[test]
@@ -890,14 +890,14 @@ fn geometry_barrier_panics_before_resolve() {
 }
 
 // =============================================================================
-// RFC-HAL-258: Substrate Gate Correctness
+// SPEC-HAL-258: Substrate Gate Correctness
 // =============================================================================
 
 /// Proves the substrate gate works: clean frames use stamp_epoch() (short-circuit),
 /// not resolve() (full recompute). The short_circuit_count increments while
 /// full_resolve_count stays at 1.
 ///
-/// RFC-HAL-257 alignment: each frame drives the full evaluation protocol
+/// SPEC-HAL-257 alignment: each frame drives the full evaluation protocol
 /// (begin → resolve geometry → produce token → prepare_evaluation) so that
 /// EvaluationMode is never None when prepare_evaluation checks it.
 #[test]
@@ -938,7 +938,7 @@ fn stable_frame_stamps_epoch_not_full_recompute() {
 }
 
 // =============================================================================
-// RFC-HAL-257: Token Overwrite + Embedded Scroll Discipline Regression Tests
+// SPEC-HAL-257: Token Overwrite + Embedded Scroll Discipline Regression Tests
 // =============================================================================
 
 /// Test 1: Embedded ListView scroll does not produce tokens.

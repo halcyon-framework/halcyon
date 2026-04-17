@@ -1,8 +1,8 @@
-# RFC-HAL-078A: Layout Transition Authorization & Policy Gate (v1)
+# SPEC-HAL-078A: Layout Transition Authorization & Policy Gate (v1)
 
 **Status:** Implemented / Binding
 **Layer:** Layout → Animation Boundary
-**Depends on:** RFC-HAL-078
+**Depends on:** SPEC-HAL-078
 **Does NOT depend on:** Style, easing, widget policy, animation DSL
 **Scope:** Engine-level authorization only
 **Non-Scope:** Timing, easing, interpolation, paint mechanics
@@ -11,7 +11,7 @@
 
 ## 1. Motivation
 
-RFC-HAL-078 intentionally implements **mechanics without policy**:
+SPEC-HAL-078 intentionally implements **mechanics without policy**:
 
 * geometry snapshot
 * eligibility detection
@@ -27,7 +27,7 @@ Without an explicit **authorization layer**, layout transitions become:
 * hard to reason about
 * impossible to globally disable or audit
 
-This RFC introduces a **mandatory policy gate** that decides:
+This SPEC introduces a **mandatory policy gate** that decides:
 
 > *Which eligible layout transitions are allowed to become visual animations.*
 
@@ -37,12 +37,12 @@ No authorization → **no animation**, even if mechanics exist.
 
 ## 2. Architectural Positioning
 
-This RFC inserts a **strict filter phase**:
+This SPEC inserts a **strict filter phase**:
 
 ```
 Stage 0  Geometry Snapshot
 Stage 1  Eligibility Detection (rect changed)
-Stage 1.5  AUTHORIZATION  ← (this RFC)
+Stage 1.5  AUTHORIZATION  ← (this SPEC)
 Stage 2  Transition Binding
 Stage 3  Visual Application
 ```
@@ -78,7 +78,7 @@ No widget-local heuristics. No callbacks. No user code.
 
 ## 4. Terminology
 
-* **Candidate** — output of RFC-HAL-078 Stage 1
+* **Candidate** — output of SPEC-HAL-078 Stage 1
 * **Authorized Transition** — candidate allowed to animate
 * **Denied Transition** — candidate rejected (still layouts correctly)
 
@@ -242,7 +242,7 @@ No logging. No panics.
 
 ## 11. Non-Goals (Explicit)
 
-This RFC does **not** define:
+This SPEC does **not** define:
 
 * animation duration
 * easing curves
@@ -282,9 +282,9 @@ This is a safe failure.
 
 ---
 
-## 14. Relationship to RFC-HAL-078
+## 14. Relationship to SPEC-HAL-078
 
-* RFC-HAL-078 remains **unchanged**
+* SPEC-HAL-078 remains **unchanged**
 * 078A is strictly additive
 * 078 can be frozen after this
 
@@ -305,7 +305,7 @@ Those are explicitly out of scope.
 
 ## 16. Acceptance Criteria
 
-RFC-HAL-078A is complete when:
+SPEC-HAL-078A is complete when:
 
 * Authorization is enforced before Stage 2
 * All hard denial rules are implemented
@@ -316,7 +316,7 @@ RFC-HAL-078A is complete when:
 
 ## 17. Final Statement
 
-This RFC converts layout transitions from a **mechanical side-effect**
+This SPEC converts layout transitions from a **mechanical side-effect**
 into a **governed engine feature**.
 
 No surprises. No magic. No regrets.

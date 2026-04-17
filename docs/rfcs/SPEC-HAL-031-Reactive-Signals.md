@@ -1,4 +1,4 @@
-# **RFC-HAL-031: Reactive Signals Layer**
+# **SPEC-HAL-031: Reactive Signals Layer**
 
 **Author:** JC
 **Date:** 2025-11-24
@@ -12,9 +12,9 @@
 
 Halcyon already has:
 
-* A state model (RFC-HAL-007)
-* Caching/diffing and dirty flags (RFC-HAL-015, RFC-HAL-026)
-* A retained widget tree (RFC-HAL-010)
+* A state model (SPEC-HAL-007)
+* Caching/diffing and dirty flags (SPEC-HAL-015, SPEC-HAL-026)
+* A retained widget tree (SPEC-HAL-010)
 
 What’s missing is a **clean way to connect data changes to UI invalidation** without:
 
@@ -22,7 +22,7 @@ What’s missing is a **clean way to connect data changes to UI invalidation** w
 * full-blown FRP / streams / async graph hell
 * hidden observers or global “signals” runtime
 
-This RFC defines a **small, local signals layer**:
+This SPEC defines a **small, local signals layer**:
 
 * Simple value signals (`Signal<T>`)
 * Widget-local subscriptions
@@ -241,7 +241,7 @@ Implementation notes:
 widget_tree.mark_node_dirty(node_id);
 ```
 
-This ties directly into RFC-HAL-026 (dirty layout/paint invalidation).
+This ties directly into SPEC-HAL-026 (dirty layout/paint invalidation).
 
 ### 5.3 Subscribing from Widgets
 
@@ -279,7 +279,7 @@ let value = cx.watch(self.price_signal);
 
 ---
 
-## 6. Integration with Dirty Flags (RFC-HAL-026)
+## 6. Integration with Dirty Flags (SPEC-HAL-026)
 
 ### 6.1 When Signal Changes
 
@@ -435,11 +435,11 @@ Widgets that care about dark mode subscribe in layout and adjust their theme usa
 
 * Signals are **not** a global app state system; they are local reactive cells
 * They are intended mainly for **UI-critical** values (prices, selections, modes)
-* Full state modeling remains in RFC-HAL-007 (structs, stores, reducers, whatever you choose there)
+* Full state modeling remains in SPEC-HAL-007 (structs, stores, reducers, whatever you choose there)
 
-Future RFCs can extend this with:
+Future SPECs can extend this with:
 
 * Derived signals (computed from others)
 * Batched updates (coalescing multiple changes per tick)
 
-But this RFC must land first as a **minimal, predictable base**.
+But this SPEC must land first as a **minimal, predictable base**.

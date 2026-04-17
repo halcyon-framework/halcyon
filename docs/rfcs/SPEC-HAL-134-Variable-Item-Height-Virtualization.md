@@ -1,9 +1,9 @@
-# RFC-HAL-134: Variable Item Height Virtualization Invariants
+# SPEC-HAL-134: Variable Item Height Virtualization Invariants
 
 Status: Phase 1 + Phase 2 Implemented / Binding
 Layer: Virtualization Core
 Applies to: List, VirtualList, any widget using heterogeneous item heights
-Depends on: RFC-HAL-131B
+Depends on: SPEC-HAL-131B
 Supersedes: None
 Closure Level: Hard (engine-grade)
 
@@ -11,7 +11,7 @@ Closure Level: Hard (engine-grade)
 
 ## 1. Scope
 
-This RFC defines engine-grade invariants for virtualization when item heights are non-uniform and only partially known.
+This SPEC defines engine-grade invariants for virtualization when item heights are non-uniform and only partially known.
 
 It formalizes:
 
@@ -32,7 +32,7 @@ Prediction, speculation, and heuristic guessing are forbidden.
 * **Height table** — indexed storage of measured heights
 * **Cumulative height table** — prefix sum over heights (measured + defaults)
 * **Visible range** — logical item indices intersecting the viewport
-* **Realized range** — logical indices instantiated (per RFC-HAL-131B)
+* **Realized range** — logical indices instantiated (per SPEC-HAL-131B)
 
 ---
 
@@ -174,7 +174,7 @@ The following are explicitly forbidden:
 * Coupling realization to measurement order
 * Measuring outside layout
 
-Violations require a new RFC.
+Violations require a new SPEC.
 
 ---
 
@@ -189,15 +189,15 @@ Variable height virtualization is considered complete iff:
 * repeated layout with identical inputs is idempotent
 * no scroll, input, or layout side effects leak across layers
 
-Any change violating this invariant requires an explicit RFC amendment.
+Any change violating this invariant requires an explicit SPEC amendment.
 
 ---
 
-## 12. Relationship to Other RFCs
+## 12. Relationship to Other SPECs
 
-* RFC-HAL-131B defines base virtualization and realization purity
-* RFC-HAL-134 extends it to heterogeneous geometry
-* Future RFCs may layer optimizations but MUST preserve these invariants
+* SPEC-HAL-131B defines base virtualization and realization purity
+* SPEC-HAL-134 extends it to heterogeneous geometry
+* Future SPECs may layer optimizations but MUST preserve these invariants
 
 ---
 
@@ -432,12 +432,12 @@ scroll_offset → visible_range → realized_range → projections
 
 This chain is **closed**. Each link has exactly one authoritative source:
 
-| Concept         | Authority                                  | RFC            |
+| Concept         | Authority                                  | SPEC            |
 |-----------------|---------------------------------------------|----------------|
-| scroll_offset   | ScrollState (RFC-HAL-131A)                 | RFC-HAL-131A   |
-| visible_range   | List.update_visible_range_from_scroll()    | RFC-HAL-134    |
-| realized_range  | visible_range + prefetch policy            | RFC-HAL-131B   |
-| projections     | post_layout_populate_input_projections()   | RFC-HAL-131C   |
+| scroll_offset   | ScrollState (SPEC-HAL-131A)                 | SPEC-HAL-131A   |
+| visible_range   | List.update_visible_range_from_scroll()    | SPEC-HAL-134    |
+| realized_range  | visible_range + prefetch policy            | SPEC-HAL-131B   |
+| projections     | post_layout_populate_input_projections()   | SPEC-HAL-131C   |
 
 ### 15.2 Reinterpretation Prohibition
 
@@ -447,7 +447,7 @@ No intermediate layer may reinterpret upstream data:
 - `realized_range` MUST NOT reinterpret, extend, or re-derive `visible_range`
 - `projections` MUST NOT recompute `realized_range` or apply post-hoc corrections
 
-Any deviation from this chain requires a **new RFC**, not an extension.
+Any deviation from this chain requires a **new SPEC**, not an extension.
 
 ### 15.3 Deviation Gate
 
@@ -458,7 +458,7 @@ Future changes that would:
 - Reinterpret data between links
 - Add parallel derivation paths
 
-are **forbidden** without explicit RFC justification and approval.
+are **forbidden** without explicit SPEC justification and approval.
 
 ---
 
@@ -987,9 +987,9 @@ Coverage (14 tests):
 - `test_focus_to_does_not_change_selection` — FocusTo semantics
 - `test_focus_navigation_updates_selection_in_single_mode` — Navigation semantics
 
-### 20.6 RFC Update
+### 20.6 SPEC Update
 
-RFC-HAL-131B Section T.8 added with:
+SPEC-HAL-131B Section T.8 added with:
 - INV-INPUT-PROJ-1 through INV-INPUT-PROJ-5
 - Audit triggers for capture and dispatch routing
 - Forbidden patterns
@@ -1016,7 +1016,7 @@ Applies to:
 - Any future virtualized container
 - Any widget performing realization windows
 
-See: RFC-HAL-131A Section L.2
+See: SPEC-HAL-131A Section L.2
 
 ### 21.2 Layout Dirty on Geometry-Relevant State Change
 
@@ -1054,11 +1054,11 @@ scroll state that MUST NOT be overwritten by parent sync.
 
 Traversal explicitly stops at nested ScrollAreas. This is intentional.
 
-See: RFC-HAL-131A Section L.5, INV-SCROLL-SYNC-SCOPE-1
+See: SPEC-HAL-131A Section L.5, INV-SCROLL-SYNC-SCOPE-1
 
 ### 21.4 Relationship to Frame Pipeline
 
-The full frame pipeline ordering is documented in RFC-HAL-131A Section L.4:
+The full frame pipeline ordering is documented in SPEC-HAL-131A Section L.4:
 
 ```
 0. pre_layout_sync_scroll_to_lists()       — sync scroll BEFORE layout
@@ -1110,7 +1110,7 @@ Any widget that:
 
 MUST also update the child's cache state including `layout_epoch`.
 
-See: RFC-HAL-042 Section 11.4, RFC-HAL-037 Section 11.4
+See: SPEC-HAL-042 Section 11.4, SPEC-HAL-037 Section 11.4
 
 ### 21.6 Logical Index Source Invariants (Added 2025-12-23)
 
@@ -1151,7 +1151,7 @@ Reasons:
 - Multiple logical items can have `rect.y ≈ 0` at different times
 - Geometry ≠ data identity (fundamental virtualization principle)
 
-See: RFC-HAL-042 Section 11.5
+See: SPEC-HAL-042 Section 11.5
 
 ---
 
@@ -1166,7 +1166,7 @@ This section formally marks the end of virtualization as an open concern.
 
 The following subsystems are **closed concerns**:
 
-1. **Realization** — visible_range → realized_range mapping (RFC-HAL-131B)
+1. **Realization** — visible_range → realized_range mapping (SPEC-HAL-131B)
 2. **Slot Reuse** — widget pool management, slot↔index mapping (Phase 7)
 3. **Selection** — external authority in ListState (Phase 9)
 4. **Focus** — external authority in ListState (Phase 9)
@@ -1186,7 +1186,7 @@ Any future change touching:
 - Input projection routing
 - Widget identity semantics
 
-**MUST open a new RFC**. Amendments to this RFC are forbidden.
+**MUST open a new SPEC**. Amendments to this SPEC are forbidden.
 
 ### 22.3 Gesture / Drag Isolation
 
@@ -1197,7 +1197,7 @@ The upcoming gesture and drag work:
 - **MUST NOT** store interaction state in ListItem
 
 Gesture work operates on top of the closed virtualization substrate.
-Violations require explicit RFC justification and user approval.
+Violations require explicit SPEC justification and user approval.
 
 ### 22.4 What Phase 10 Does NOT Cover
 
@@ -1213,4 +1213,4 @@ These are preparation markers for the next phase, not implementation targets.
 
 ---
 
-End of RFC-HAL-134
+End of SPEC-HAL-134

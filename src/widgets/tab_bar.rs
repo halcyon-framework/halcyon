@@ -1,4 +1,4 @@
-// RFC-HAL-219: TabBar Control
+// SPEC-HAL-219: TabBar Control
 // Pure navigation selector. Emits explicit selection intents.
 // No content ownership, no layout authority, no routing.
 //

@@ -1,5 +1,5 @@
 // =============================================================================
-// RFC-HAL-255: Extracted Structural Engines
+// SPEC-HAL-255: Extracted Structural Engines
 // =============================================================================
 //
 // Engine modules extracted from widget-specific substrate code.

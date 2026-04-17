@@ -1,4 +1,4 @@
-// RFC-HAL-130/131 Stage 2: RadioGroup Widget Tests
+// SPEC-HAL-130/131 Stage 2: RadioGroup Widget Tests
 // Tests for the widget shell (not reducer — see radio_group_reducer_tests.rs).
 
 use halcyon::core::math::RectF;

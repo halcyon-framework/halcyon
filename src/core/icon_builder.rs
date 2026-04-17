@@ -1,4 +1,4 @@
-//! RFC-HAL-265: IconBuilder — high-level icon authoring API.
+//! SPEC-HAL-265: IconBuilder — high-level icon authoring API.
 //!
 //! Constructs `IconDefinition` values from geometric primitives
 //! instead of raw path commands.

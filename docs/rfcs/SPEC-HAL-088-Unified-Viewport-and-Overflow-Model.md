@@ -1,12 +1,12 @@
-# **RFC-HAL-088 — Unified Viewport, Overflow, and Scroll Boundary Model**
+# **SPEC-HAL-088 — Unified Viewport, Overflow, and Scroll Boundary Model**
 
 **Status:** Implemented
 **Depends on:**
 
-* RFC-HAL-008 (Layout Engine)
-* RFC-HAL-024 (Coordinate Model)
-* RFC-HAL-009 (Event Routing / Hit-Testing)
-* RFC-HAL-086 (Scroll Container & Visual Interpolation)
+* SPEC-HAL-008 (Layout Engine)
+* SPEC-HAL-024 (Coordinate Model)
+* SPEC-HAL-009 (Event Routing / Hit-Testing)
+* SPEC-HAL-086 (Scroll Container & Visual Interpolation)
 
 **Purpose:**
 Halcyon currently has *correct* local behaviors in isolation:
@@ -29,7 +29,7 @@ What we *do not yet have* is:
     * how nested scrollables interact
 4. A clear contract for **layout → scene → event mapping**, so no subsystem drifts.
 
-RFC-088 seals this gap.
+SPEC-088 seals this gap.
 
 ---
 
@@ -43,7 +43,7 @@ Halcyon maintains three distinct rects:
 2. **absolute_rect** — Positioned in global logical coordinates.
 3. **absolute_paint_rect** — After scroll offsets applied; used for painting.
 
-RFC-088 formalizes their relationships.
+SPEC-088 formalizes their relationships.
 
 ---
 
@@ -101,7 +101,7 @@ Scroll containers are the first widgets that introduce **coordinate transform** 
 child_absolute_paint_rect = parent_absolute_paint_rect + (child_layout_offset - scroll_offset)
 ```
 
-RFC-086 handles dynamics; RFC-088 defines boundaries.
+SPEC-086 handles dynamics; SPEC-088 defines boundaries.
 
 ### **4.1 Scroll Boundary = scrollport**
 
@@ -123,7 +123,7 @@ Event routing must detect when pointer motion delta should:
 * bubble to outer scroll area
   (based on boundary tests and overscroll conditions)
 
-RFC-088 defines the geometry; 086 defines dynamics.
+SPEC-088 defines the geometry; 086 defines dynamics.
 
 ---
 
@@ -265,7 +265,7 @@ Insert PushClip/PopClip around:
 
 ---
 
-# **11. Why This RFC Matters**
+# **11. Why This SPEC Matters**
 
 It prevents:
 
@@ -276,7 +276,7 @@ It prevents:
 * broken nested scroll
 * inconsistent popups
 
-This RFC ties layout, scroll, paint, and events into one geometric model.
+This SPEC ties layout, scroll, paint, and events into one geometric model.
 
 ---
 
@@ -294,7 +294,7 @@ Pure structural geometry.
 
 # **13. Result**
 
-After RFC-088 implementation:
+After SPEC-088 implementation:
 
 * Scroll containers behave 100% correctly.
 * Nested scrollers interact deterministically.
@@ -354,7 +354,7 @@ architectural dependencies.
 **Files Modified:**
 - `src/core/widget_tree.rs`: Updated `hit_test_node_with_path()`, `hit_test_node()`, and `collect_hit_test_nodes_recursive_static()` to use viewport for containment tests
 - Added `set_overflow()` method for setting node overflow mode
-- Added 3 tests: `test_rfc088_clip_parent_blocks_child_hit`, `test_rfc088_nested_clip_scopes`, `test_rfc088_visible_parent_preserves_old_behavior`
+- Added 3 tests: `test_SPEC088_clip_parent_blocks_child_hit`, `test_SPEC088_nested_clip_scopes`, `test_SPEC088_visible_parent_preserves_old_behavior`
 
 **Behavior Changes:**
 - Hit-testing now uses `node.viewport` instead of `node.absolute_paint_rect` for containment checks
@@ -394,9 +394,9 @@ architectural dependencies.
 - `inside_scrollport` flag tracks traversal state to skip rect intersection for descendants
 
 **Tests Added:**
-- `test_rfc088_scrollport_basic`: Button at y=1200 inside 600px scrollport gets viewport height=600
-- `test_rfc088_scrollport_nested`: Nested scroll containers create nested scrollports
-- `test_rfc088_scrollport_nonscroll_unchanged`: Non-scroll containers behave as Stage 2
+- `test_SPEC088_scrollport_basic`: Button at y=1200 inside 600px scrollport gets viewport height=600
+- `test_SPEC088_scrollport_nested`: Nested scroll containers create nested scrollports
+- `test_SPEC088_scrollport_nonscroll_unchanged`: Non-scroll containers behave as Stage 2
 
 ## Stage 5 Implementation Details
 
@@ -409,10 +409,10 @@ architectural dependencies.
 - WGPU renderer already handles `ClipNode` with scissor conversion via `clip_rect_to_scissor()`
 
 **Tests Added:**
-- `test_rfc088_clip_node_for_scroll_container`: Scroll container emits ClipNode with viewport
-- `test_rfc088_clip_node_for_overflow_clip`: Overflow=Clip emits ClipNode with viewport
-- `test_rfc088_clip_node_nesting`: Nested scroll containers create nested ClipNodes
-- `test_rfc088_clip_node_no_duplicate_push`: Single clip per widget (OR condition, not AND)
+- `test_SPEC088_clip_node_for_scroll_container`: Scroll container emits ClipNode with viewport
+- `test_SPEC088_clip_node_for_overflow_clip`: Overflow=Clip emits ClipNode with viewport
+- `test_SPEC088_clip_node_nesting`: Nested scroll containers create nested ClipNodes
+- `test_SPEC088_clip_node_no_duplicate_push`: Single clip per widget (OR condition, not AND)
 
 ---
 
@@ -467,4 +467,4 @@ The warning is rate-limited to once per ScrollArea instance until a final pass s
 
 ## Why This Design
 
-Stage 2.8 of RFC-HAL-086 established that scroll state updates are gated to final passes to avoid premature clamping during Flex measurement passes. This is correct behavior, but creates a silent failure mode when the embedding structure never produces tight constraints. This section locks the invariant so future developers understand the requirement.
+Stage 2.8 of SPEC-HAL-086 established that scroll state updates are gated to final passes to avoid premature clamping during Flex measurement passes. This is correct behavior, but creates a silent failure mode when the embedding structure never produces tight constraints. This section locks the invariant so future developers understand the requirement.

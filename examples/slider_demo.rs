@@ -1,7 +1,7 @@
-// RFC-HAL-210: Slider Demo
+// SPEC-HAL-210: Slider Demo
 // Demonstrates Slider widget with continuous updates, stepping, value display,
 // FormBinder binding, and disabled state.
-// RFC-HAL-018: Uses App + Screen pattern
+// SPEC-HAL-018: Uses App + Screen pattern
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{FusedInputEvent, KeyCode};

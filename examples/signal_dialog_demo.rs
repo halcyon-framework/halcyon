@@ -1,4 +1,4 @@
-//! RFC-HAL-161 Signal Semantics Demo
+//! SPEC-HAL-161 Signal Semantics Demo
 //!
 //! This demo exercises **real cross-window signal semantics**, not just multi-window rendering.
 //!
@@ -32,7 +32,7 @@
 //! - Text requires background prepass (INV-BG-PREPASS)
 //! - Per-surface text requires per-surface background prepass
 //!
-//! Widget-based per-window UI is deferred to a future RFC. The signal semantics
+//! Widget-based per-window UI is deferred to a future SPEC. The signal semantics
 //! demonstrated here are fully functional regardless of rendering approach.
 //!
 //! # Architecture Compliance
@@ -83,7 +83,7 @@ struct ChildWindowState {
 }
 
 fn main() {
-    println!("=== RFC-HAL-161: Signal Dialog Demo ===");
+    println!("=== SPEC-HAL-161: Signal Dialog Demo ===");
     println!();
     println!("This demo validates cross-window signaling with a real dialog flow.");
     println!();
@@ -109,36 +109,36 @@ fn main() {
     println!();
     println!("[State] Record name: '{}'", record.name);
 
-    // RFC-HAL-161: Create signal bus for cross-window communication
+    // SPEC-HAL-161: Create signal bus for cross-window communication
     let mut signal_bus = SignalBus::new();
 
-    // RFC-HAL-162: Create lifecycle registry for target validation
+    // SPEC-HAL-162: Create lifecycle registry for target validation
     let mut lifecycle = LifecycleRegistry::new();
 
     // Create event loop
     let event_loop = EventLoop::new().unwrap();
 
     // Create parent window
-    let parent_window_obj = Window::new(&event_loop, "Parent Window - RFC-HAL-161", 400, 200);
+    let parent_window_obj = Window::new(&event_loop, "Parent Window - SPEC-HAL-161", 400, 200);
     let parent_window = Arc::new(parent_window_obj.winit_window);
     let parent_winit_id = parent_window.id();
     let parent_window_id = WindowId(0);
     let scale_factor_parent = parent_window.scale_factor() as f32;
     let physical_size_parent = parent_window.inner_size();
 
-    // RFC-HAL-162: Register and activate parent window
+    // SPEC-HAL-162: Register and activate parent window
     lifecycle.register_window(parent_window_id);
     lifecycle.activate_window(parent_window_id);
 
     // Create child window upfront (winit API limitation)
-    let child_window_obj = Window::new(&event_loop, "Edit Dialog - RFC-HAL-161", 350, 150);
+    let child_window_obj = Window::new(&event_loop, "Edit Dialog - SPEC-HAL-161", 350, 150);
     let child_window = Arc::new(child_window_obj.winit_window);
     let child_winit_id = child_window.id();
     let child_window_id = WindowId(1);
     let scale_factor_child = child_window.scale_factor() as f32;
     let physical_size_child = child_window.inner_size();
 
-    // RFC-HAL-162: Register and activate child window
+    // SPEC-HAL-162: Register and activate child window
     lifecycle.register_window(child_window_id);
     lifecycle.activate_window(child_window_id);
 
@@ -376,15 +376,15 @@ fn main() {
 
                         WinitWindowEvent::RedrawRequested => {
                             // ============================================================
-                            // RFC-HAL-161/162: SIGNAL DELIVERY PHASE
+                            // SPEC-HAL-161/162: SIGNAL DELIVERY PHASE
                             // AFTER: input processing + teardown phase
                             // BEFORE: layout + paint
                             // ============================================================
                             halcyon::core::app::deliver_signals(&mut signal_bus, &lifecycle, |envelope| {
-                                // RFC-HAL-161: Explicit addressing visible in output
+                                // SPEC-HAL-161: Explicit addressing visible in output
                                 println!();
                                 println!("╔════════════════════════════════════════════════════╗");
-                                println!("║  RFC-HAL-161 SIGNAL DELIVERY                       ║");
+                                println!("║  SPEC-HAL-161 SIGNAL DELIVERY                       ║");
                                 println!("╠════════════════════════════════════════════════════╣");
                                 println!("║  Source: {:?}", envelope.source);
                                 println!("║  Target: {:?}", envelope.target);
@@ -425,13 +425,13 @@ fn main() {
                             // ============================================================
                             // RENDER PHASE - Scene-only (no widgets)
                             //
-                            // RFC-HAL-163: Surface-scoped scene partitioning.
+                            // SPEC-HAL-163: Surface-scoped scene partitioning.
                             // Each surface gets its own SceneGraph with its own clear_color.
                             // This demo validates signal semantics; visual rendering is secondary.
                             // ============================================================
                             let snapshot = compositor.snapshot_multi();
 
-                            // RFC-HAL-163: Create per-surface scenes (INV-SCENE-001)
+                            // SPEC-HAL-163: Create per-surface scenes (INV-SCENE-001)
                             let mut surface_scenes: HashMap<
                                 halcyon::compositor::SurfaceId,
                                 SceneGraph,

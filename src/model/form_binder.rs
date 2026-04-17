@@ -1,4 +1,4 @@
-//! RFC-HAL-207: Application-layer value binding.
+//! SPEC-HAL-207: Application-layer value binding.
 //!
 //! FormBinder mediates between widget-produced changes and application model fields.
 //! Widgets write via ChangeWriter; application code reads via FormBinder::bind().

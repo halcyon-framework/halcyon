@@ -1,4 +1,4 @@
-//! RFC-HAL-052 Stage 1-15: Cluster Map, Caret Boundaries, Movement, Selection, Word, Line, Paragraph Selection, Editing, Vertical Nav, Hit-Testing, Paragraph Movement, Multi-Paragraph Navigation & Soft-Wrap Grid
+//! SPEC-HAL-052 Stage 1-15: Cluster Map, Caret Boundaries, Movement, Selection, Word, Line, Paragraph Selection, Editing, Vertical Nav, Hit-Testing, Paragraph Movement, Multi-Paragraph Navigation & Soft-Wrap Grid
 //!
 //! Editing substrate: cluster boundary extraction, legal caret positions,
 //! cursor movement operations, selection model, word/line/paragraph selection,
@@ -1382,7 +1382,7 @@ pub fn move_up(cursor: &mut TextCursor, selection: &mut Selection, boundaries: &
 
     if current_line == 0 {
         // At first visual line - move to start of line
-        // RFC-HAL-107 §7.4: Do NOT overwrite preferred_x at edge
+        // SPEC-HAL-107 §7.4: Do NOT overwrite preferred_x at edge
         if let Some(start_idx) = grid.line_start(0) {
             cursor.pos = boundaries[start_idx].byte_start;
         }
@@ -1846,7 +1846,7 @@ pub fn move_right_collapse(
     // Normal right movement
     // K2.INV3: Allow crossing lines when on a newline boundary (byte_end = byte_start + 1
     // and next boundary is on a different line). This replaces the old constraint that
-    // blocked all line crossings (RFC-HAL-107 §7.1 was for single-line TextField).
+    // blocked all line crossings (SPEC-HAL-107 §7.1 was for single-line TextField).
     let i = find_cluster_index(boundaries, cursor.pos);
     if i + 1 < boundaries.len() {
         let current = &boundaries[i];
@@ -2654,7 +2654,7 @@ pub fn hit_test(boundaries: &[ClusterBoundary], lines: &[Line], x: f32, y: f32) 
         return boundaries.first().map(|b| b.byte_start).unwrap_or(0);
     }
 
-    // RFC-HAL-107 §6.3.6: Use per-line vertical bounds, not average-height mapping
+    // SPEC-HAL-107 §6.3.6: Use per-line vertical bounds, not average-height mapping
     // Compute cumulative y_offset and find line containing y
     let mut y_offset = 0.0_f32;
     let mut target_line = 0;

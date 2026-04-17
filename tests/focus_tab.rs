@@ -1,4 +1,4 @@
-// RFC-HAL-038 Stage 2: Tab Navigation Tests
+// SPEC-HAL-038 Stage 2: Tab Navigation Tests
 
 use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_positions};
 use halcyon::core::event::{

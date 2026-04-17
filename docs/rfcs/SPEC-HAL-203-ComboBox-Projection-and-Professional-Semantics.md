@@ -1,16 +1,16 @@
-# RFC-HAL-203: ComboBox Projection Model & Professional Semantics
+# SPEC-HAL-203: ComboBox Projection Model & Professional Semantics
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Widget Semantics / Projection Consumption
 **Owner:** Widget Architecture
 **Applies To:** ComboBox, future Selector widgets
-**Depends On:** RFC-HAL-164, RFC-HAL-179, RFC-HAL-188, RFC-HAL-188A
+**Depends On:** SPEC-HAL-164, SPEC-HAL-179, SPEC-HAL-188, SPEC-HAL-188A
 
 ---
 
 ## 0. Purpose
 
-This RFC defines the non-negotiable professional semantics of ComboBox in Halcyon.
+This SPEC defines the non-negotiable professional semantics of ComboBox in Halcyon.
 
 It formalizes ComboBox as:
 
@@ -253,7 +253,7 @@ ComboBox MUST:
 
 ## 9. Non-Goals (Explicit)
 
-This RFC intentionally does NOT define:
+This SPEC intentionally does NOT define:
 
 - rendering style
 - animations
@@ -261,7 +261,7 @@ This RFC intentionally does NOT define:
 - accessibility semantics
 - backend protocol
 
-Those belong to separate RFCs.
+Those belong to separate SPECs.
 
 ---
 

@@ -1,4 +1,4 @@
-// RFC-HAL-215: CollapsibleSection Controller
+// SPEC-HAL-215: CollapsibleSection Controller
 // Plain boolean controller for expanded/collapsed state.
 // Not a widget. No implicit behavior. No side effects.
 

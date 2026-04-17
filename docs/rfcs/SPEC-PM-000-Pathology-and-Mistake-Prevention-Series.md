@@ -1,17 +1,17 @@
-# RFC-PM-000: Pathology & Mistake Prevention (PM) Series — Purpose and Law
+# SPEC-PM-000: Pathology & Mistake Prevention (PM) Series — Purpose and Law
 
 **Status:** Active / Foundational  
-**Series:** RFC-PM (Pathology & Mistake Prevention)  
+**Series:** SPEC-PM (Pathology & Mistake Prevention)  
 **Layer:** Meta-Architecture / Engineering Process  
 **Owner:** Core Architecture  
 **Audience:** Engine, Widget, Interaction, Renderer  
-**Applies To:** All HAL / E / R RFCs and implementations
+**Applies To:** All HAL / E / R SPECs and implementations
 
 ---
 
 ## 0. Purpose
 
-The RFC-PM series exists to **capture, formalize, and permanently prevent known engineering failures** that repeatedly reappear despite correct local fixes.
+The SPEC-PM series exists to **capture, formalize, and permanently prevent known engineering failures** that repeatedly reappear despite correct local fixes.
 
 This series is **not design** and **not feature specification**.
 
@@ -21,16 +21,16 @@ If a bug class already burned time, cognition, or trust once, it **must never be
 
 ---
 
-## 1. What RFC-PM Is (and Is Not)
+## 1. What SPEC-PM Is (and Is Not)
 
-### RFC-PM IS:
+### SPEC-PM IS:
 - A record of **real failures that actually occurred**
 - A set of **hard rules derived from post-mortems**
 - A **cross-cutting constraint layer** that applies to multiple subsystems
 - A way to encode “this almost ruined us” into law
 
-### RFC-PM IS NOT:
-- A replacement for RFC-HAL / RFC-E / RFC-R
+### SPEC-PM IS NOT:
+- A replacement for SPEC-HAL / SPEC-E / SPEC-R
 - A feature proposal
 - A refactor plan
 - A tutorial or explanation for beginners
@@ -41,9 +41,9 @@ If something belongs in “we already stepped on this rake”, it **is PM**.
 
 ---
 
-## 2. When an RFC-PM Is Required
+## 2. When an SPEC-PM Is Required
 
-An RFC-PM entry **must** be written when **any** of the following occur:
+An SPEC-PM entry **must** be written when **any** of the following occur:
 
 1. A bug reappears after being “fixed” previously
 2. A failure spans multiple widgets (List, ListView, TreeView, etc.)
@@ -52,28 +52,28 @@ An RFC-PM entry **must** be written when **any** of the following occur:
 5. The same conceptual mistake required explanation more than once
 6. A correct invariant existed mentally but not in writing
 
-If an engineer says *“we already solved this once”*, and there is no RFC-PM entry, that is a process failure.
+If an engineer says *“we already solved this once”*, and there is no SPEC-PM entry, that is a process failure.
 
 ---
 
 ## 3. Authority and Precedence
 
-RFC-PM has **binding authority**.
+SPEC-PM has **binding authority**.
 
-Rules defined in RFC-PM:
+Rules defined in SPEC-PM:
 
 - Override local widget assumptions
-- Constrain future RFC-HAL / RFC-E / RFC-R designs
+- Constrain future SPEC-HAL / SPEC-E / SPEC-R designs
 - Cannot be bypassed by “special cases”
-- Cannot be weakened without a **new RFC-PM**
+- Cannot be weakened without a **new SPEC-PM**
 
-If an implementation technically satisfies an RFC-HAL but violates RFC-PM, the implementation is **invalid**.
+If an implementation technically satisfies an SPEC-HAL but violates SPEC-PM, the implementation is **invalid**.
 
 ---
 
-## 4. Structure of the RFC-PM Series
+## 4. Structure of the SPEC-PM Series
 
-Each RFC-PM document:
+Each SPEC-PM document:
 
 - Describes **one failure class**
 - Names the **exact pathology**
@@ -86,9 +86,9 @@ No implementation details unless required to forbid a pattern.
 
 ---
 
-## 5. Scope of the RFC-PM Series
+## 5. Scope of the SPEC-PM Series
 
-RFC-PM may address failures involving:
+SPEC-PM may address failures involving:
 
 - Virtualization
 - Identity vs visibility
@@ -108,43 +108,43 @@ If the bug only exists because **human memory is unreliable**, it belongs here.
 
 ## 6. Series Naming and Position
 
-The RFC namespace is now:
+The SPEC namespace is now:
 
-- **RFC-HAL-XXX** — Core engine architecture and law
-- **RFC-E-XXX** — Extensibility and composition
-- **RFC-R-XXX** — Renderer / backend specifics
-- **RFC-PM-XXX** — Pathology & mistake prevention (this series)
+- **SPEC-HAL-XXX** — Core engine architecture and law
+- **SPEC-E-XXX** — Extensibility and composition
+- **SPEC-R-XXX** — Renderer / backend specifics
+- **SPEC-PM-XXX** — Pathology & mistake prevention (this series)
 
-RFC-PM documents are **orthogonal** to the others and may reference any of them.
+SPEC-PM documents are **orthogonal** to the others and may reference any of them.
 
 ---
 
 ## 7. Enforcement Rule
 
-> If a future system (ListView, TreeView, Grid, PropertyEditor, etc.) reintroduces a pathology already covered by RFC-PM, **the failure is considered preventable and unacceptable**.
+> If a future system (ListView, TreeView, Grid, PropertyEditor, etc.) reintroduces a pathology already covered by SPEC-PM, **the failure is considered preventable and unacceptable**.
 
 The correct response is not debugging.
 
 The correct response is:  
-**“Which RFC-PM rule did we violate?”**
+**“Which SPEC-PM rule did we violate?”**
 
 ---
 
 ## 8. Initial State
 
-This RFC establishes the series.
+This SPEC establishes the series.
 
 The **first concrete pathology document** will be:
 
-**RFC-PM-001 — Virtualization, Identity, and the ‘Invisible Selection’ Failure**
+**SPEC-PM-001 — Virtualization, Identity, and the ‘Invisible Selection’ Failure**
 
-No other RFC-PM entries may be written before RFC-PM-001.
+No other SPEC-PM entries may be written before SPEC-PM-001.
 
 ---
 
 ## 9. Closure
 
-RFC-PM-000 is foundational and **never closes**.
+SPEC-PM-000 is foundational and **never closes**.
 
 It defines *why* this series exists and *when* it must be used.
 

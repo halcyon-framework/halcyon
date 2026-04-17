@@ -1,7 +1,7 @@
-# RFC-HAL-021-A: Pressed Visual Phase (Button Only)
+# SPEC-HAL-021-A: Pressed Visual Phase (Button Only)
 
 **Status:** Draft / Binding Amendment
-**Applies to:** RFC-HAL-021 (Animation & Transition System)
+**Applies to:** SPEC-HAL-021 (Animation & Transition System)
 **Scope:** Visual feedback only
 **Initial Target Widget:** Button
 **Non-goals:** Input semantics, gesture arbitration, state transitions
@@ -91,7 +91,7 @@ Pressed visuals must end deterministically on PointerUp, Cancel, or Leave.
 No widget logic may branch on the presence or absence of pressed visuals.
 
 ### PV-INV-5 — Button-Only (Initial)
-Only Button may implement this phase until explicitly extended by RFC.
+Only Button may implement this phase until explicitly extended by SPEC.
 
 ---
 
@@ -129,7 +129,7 @@ This amendment intentionally leaves room for:
 - Accessibility-aligned pressed visuals
 - Themed press responses
 
-Any extension requires a new RFC amendment.
+Any extension requires a new SPEC amendment.
 
 ---
 

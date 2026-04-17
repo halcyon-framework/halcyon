@@ -1,12 +1,12 @@
-# RFC-HAL-253: Tree Expansion Event Contract & Action Routing Model
+# SPEC-HAL-253: Tree Expansion Event Contract & Action Routing Model
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Interaction / Action System / Projection Authority
 **Depends On:**
-- RFC-HAL-002 (Constitution & Architectural Invariants)
-- RFC-HAL-079 (Unified Event Flow v3)
-- RFC-HAL-080 (Halcyon Interaction Engine)
-- RFC-HAL-128 (Pointer Capture & Gesture Arbitration)
+- SPEC-HAL-002 (Constitution & Architectural Invariants)
+- SPEC-HAL-079 (Unified Event Flow v3)
+- SPEC-HAL-080 (Halcyon Interaction Engine)
+- SPEC-HAL-128 (Pointer Capture & Gesture Arbitration)
 
 ---
 
@@ -115,7 +115,7 @@ Expansion gesture MUST NOT interfere with:
 - Drag-reorder
 - Resize
 
-Gesture arbitration must follow RFC-HAL-128.
+Gesture arbitration must follow SPEC-HAL-128.
 
 Expand hit region must be disjoint from drag-reorder region.
 
@@ -145,7 +145,7 @@ Pointer example:
 
 ```
 PointerEvent
-→ EventRouter (RFC-HAL-079)
+→ EventRouter (SPEC-HAL-079)
 → TreeView::handle_pointer
 → detect affordance hit
 → emit TreeViewAction::Expansion(Toggle(node))
@@ -265,11 +265,11 @@ If collapsing node N hides focused node F:
 
 ## 10. Explicit Non-Goals
 
-Not in this RFC:
+Not in this SPEC:
 - Async loading
 - Lazy child fetch
 - Virtualized subtree partial loading
 - Animated expand/collapse
 - Variable row height
 
-Those require separate RFC.
+Those require separate SPEC.

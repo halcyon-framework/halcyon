@@ -1,6 +1,6 @@
-// RFC-HAL-218: DropdownMenu Widget
+// SPEC-HAL-218: DropdownMenu Widget
 // Action selector with integrated trigger + overlay popup.
-// Trigger is button-like (label + caret). Popup delegates to MenuSurface (RFC-HAL-223).
+// Trigger is button-like (label + caret). Popup delegates to MenuSurface (SPEC-HAL-223).
 // No value display, no selection memory. Emits action to external sink.
 
 use std::cell::Cell;

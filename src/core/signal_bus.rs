@@ -1,4 +1,4 @@
-//! RFC-HAL-161: Cross-Window Communication and Signals
+//! SPEC-HAL-161: Cross-Window Communication and Signals
 //!
 //! A minimal, sovereign, deterministic, and safe cross-window signaling substrate.
 //!
@@ -17,7 +17,7 @@
 //! - BEFORE: `run_single_frame()` (layout + scene + paint)
 //!
 //! Wiring location: `RedrawRequested` handler in application event loop.
-//! See RFC-HAL-161 § 6.2 for binding semantics.
+//! See SPEC-HAL-161 § 6.2 for binding semantics.
 
 use crate::core::event::{InteractionDomainId, WindowId};
 use std::collections::VecDeque;
@@ -30,7 +30,7 @@ use std::collections::VecDeque;
 pub const SIGNAL_BUS_DEFAULT_CAPACITY: usize = 256;
 
 // ============================================================================
-// Addressing Types (RFC-HAL-161 § 4.2, § 5.2, § 5.3)
+// Addressing Types (SPEC-HAL-161 § 4.2, § 5.2, § 5.3)
 // ============================================================================
 
 /// Signal source identifier.
@@ -73,14 +73,14 @@ pub enum SignalKind {
 }
 
 // ============================================================================
-// Payload Types (RFC-HAL-161 § 5.5 — Typed Payload Law)
+// Payload Types (SPEC-HAL-161 § 5.5 — Typed Payload Law)
 // ============================================================================
 
 /// INV-XWIN-007: Typed payload law.
 ///
 /// Payloads MUST be stable and inspectable. No `Any`, no trait-object downcasting.
 ///
-/// This enum is closed and extensible only via RFC amendment.
+/// This enum is closed and extensible only via SPEC amendment.
 /// Application-defined messages use `Custom { id, data }` with numeric ID + byte payload.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SignalPayload {
@@ -115,7 +115,7 @@ pub enum SignalPayload {
 }
 
 // ============================================================================
-// Envelope (RFC-HAL-161 § 5.1)
+// Envelope (SPEC-HAL-161 § 5.1)
 // ============================================================================
 
 /// Signal envelope wrapping source, target, kind, and payload.
@@ -186,7 +186,7 @@ impl SignalEnvelope {
 }
 
 // ============================================================================
-// Signal Bus (RFC-HAL-161 § 4.1)
+// Signal Bus (SPEC-HAL-161 § 4.1)
 // ============================================================================
 
 /// System-scoped signal bus for cross-window communication.
@@ -332,7 +332,7 @@ impl Default for SignalBus {
 }
 
 // ============================================================================
-// Signal Endpoint (RFC-HAL-161 § 4.3)
+// Signal Endpoint (SPEC-HAL-161 § 4.3)
 // ============================================================================
 
 /// A pure data handle identifying a signal receiver.
@@ -640,7 +640,7 @@ mod tests {
         // The phase correctness invariant (INV-XWIN-003) is structurally enforced:
         // - SignalBus has no layout/scene/paint dependencies
         // - deliver_signals() is the only correct call site (see core::app)
-        // - Wiring is documented in RFC-HAL-161 § 6.2
+        // - Wiring is documented in SPEC-HAL-161 § 6.2
     }
 
     /// INV-XWIN-006: Isolation compatibility — signals do not affect focus/capture/modality.
@@ -674,7 +674,7 @@ mod tests {
             // - InputEvent
             // - WidgetId (for focus/capture target)
             //
-            // This is enforced by the closed enum (no new variants without RFC amendment).
+            // This is enforced by the closed enum (no new variants without SPEC amendment).
             // Pattern matching proves exhaustiveness.
             match payload {
                 SignalPayload::Empty => {}
@@ -720,10 +720,10 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-161: Cross-Window Signal Flow Regression Test
+    // SPEC-HAL-161: Cross-Window Signal Flow Regression Test
     // ========================================================================
 
-    /// RFC-HAL-161 REGRESSION: Headless cross-window signal flow.
+    /// SPEC-HAL-161 REGRESSION: Headless cross-window signal flow.
     ///
     /// Validates the complete enqueue → deliver → state mutation cycle
     /// without renderer, windows, or winit. This is CI-safe and deterministic.
@@ -731,7 +731,7 @@ mod tests {
     /// Scenario: Parent window opens dialog, dialog sends confirm with value,
     /// parent receives and updates state.
     #[test]
-    fn rfc_hal_161_cross_window_signal_flow() {
+    fn SPEC_hal_161_cross_window_signal_flow() {
         // Application state (simulates record being edited)
         let mut record_name = "Initial".to_string();
 
@@ -784,11 +784,11 @@ mod tests {
         assert!(bus.is_empty(), "Bus should be empty after delivery");
     }
 
-    /// RFC-HAL-161 REGRESSION: Bidirectional signal flow (request/response).
+    /// SPEC-HAL-161 REGRESSION: Bidirectional signal flow (request/response).
     ///
     /// Validates request → response pattern without visual infrastructure.
     #[test]
-    fn rfc_hal_161_request_response_pattern() {
+    fn SPEC_hal_161_request_response_pattern() {
         let window_a = WindowId(10);
         let window_b = WindowId(20);
 
@@ -841,11 +841,11 @@ mod tests {
         }
     }
 
-    /// RFC-HAL-161 REGRESSION: DialogCancel signal flow.
+    /// SPEC-HAL-161 REGRESSION: DialogCancel signal flow.
     ///
     /// Validates cancel path preserves original state.
     #[test]
-    fn rfc_hal_161_dialog_cancel_preserves_state() {
+    fn SPEC_hal_161_dialog_cancel_preserves_state() {
         let mut record_name = "Original".to_string();
         let parent = WindowId(0);
         let dialog = WindowId(1);

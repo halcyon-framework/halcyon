@@ -22,21 +22,21 @@
 //!
 //! ## Current Tests
 //!
-//! - `authority_probe`: RFC-HAL-190 usage validation (composite widget exercising full flow)
-//! - `authority_probe_engine`: RFC-HAL-190 engine-level phase enforcement
-//! - `authority_projection`: RFC-HAL-190 authority projection unit tests
+//! - `authority_probe`: SPEC-HAL-190 usage validation (composite widget exercising full flow)
+//! - `authority_probe_engine`: SPEC-HAL-190 engine-level phase enforcement
+//! - `authority_projection`: SPEC-HAL-190 authority projection unit tests
 //! - `focus_scroll_neutrality`: first focus does not trigger scroll reveal
-//! - `event_log_expansion`: RFC-HAL-312A row expansion toggle API + event emission
+//! - `event_log_expansion`: SPEC-HAL-312A row expansion toggle API + event emission
 //! - `linked_scroll_engine`: private linked scroll intent processing
 //! - `interaction_domain_isolation`: per-window domain isolation
 //! - `tabular_substrate`: 10k-row scroll/hit-test/navigation/selection invariants
 //! - `listview_smoke`: ListView skeleton rendering, invalidation, substrate authority
 //! - `listview_dirty_enforcement`: row/cell reuse + dirty flag enforcement
 //! - `listview_data_contract`: ListView data contract wiring verification
-//! - `listview_closed_composite_lock`: RFC-HAL-192 forbidden API source scan
-//! - `navigation_projection_boundary_guard`: RFC-HAL-246/248 projection boundary enforcement
+//! - `listview_closed_composite_lock`: SPEC-HAL-192 forbidden API source scan
+//! - `navigation_projection_boundary_guard`: SPEC-HAL-246/248 projection boundary enforcement
 //! - `treeview_smoke`: TreeView skeleton validation (second substrate consumer)
-//! - `tree_substrate`: RFC-HAL-251/254 TreeSubstrate projection/expansion invariants
+//! - `tree_substrate`: SPEC-HAL-251/254 TreeSubstrate projection/expansion invariants
 //! - `tree`: Tree model (substrate + focus + navigation) tests
 //! - `tree_row_provider`: Tree ↔ ListView projection contract + substrate integration
 

@@ -1,12 +1,12 @@
-**Status: Historical. Superseded by RFC-HAL-085A. Not binding.**
+**Status: Historical. Superseded by SPEC-HAL-085A. Not binding.**
 
-# RFC-HAL-085 — Halcyon Shader Suite v1
+# SPEC-HAL-085 — Halcyon Shader Suite v1
 
 **Status:** Draft
 **Layer:** Renderer / GPU Substrate
 **Severity:** Structural
 **Enforcement:** Mandatory
-**Related RFCs:** RFC-HAL-002, RFC-HAL-004, RFC-HAL-024, RFC-HAL-028, RFC-HAL-030, RFC-HAL-040, RFC-HAL-083, RFC-HAL-083A, RFC-HAL-084, RFC-HAL-150, RFC-R-020, RFC-R-021
+**Related SPECs:** SPEC-HAL-002, SPEC-HAL-004, SPEC-HAL-024, SPEC-HAL-028, SPEC-HAL-030, SPEC-HAL-040, SPEC-HAL-083, SPEC-HAL-083A, SPEC-HAL-084, SPEC-HAL-150, SPEC-R-020, SPEC-R-021
 
 ---
 
@@ -26,18 +26,18 @@ This causes silent divergence: new visual features accrete one-off shader conven
 
 ## 2. Scope
 
-This RFC governs:
+This SPEC governs:
 
 * The canonical WGSL shader modules that Halcyon is allowed to use for UI rendering.
 * Vertex formats, bind group layouts, uniforms, and blend contracts for those modules.
 * Mandatory conventions shared across all pipelines (coordinates, color, premultiply).
 
-This RFC does NOT define:
+This SPEC does NOT define:
 
-* RenderGraph topology or pass graph structure (RFC-HAL-084).
-* Compositor behavior beyond “shader-visible” constraints (RFC-HAL-150).
-* Text shaping, paragraph layout, glyph atlas construction (text RFCs).
-* High-level widget semantics (widgets produce scene primitives; this RFC consumes them).
+* RenderGraph topology or pass graph structure (SPEC-HAL-084).
+* Compositor behavior beyond “shader-visible” constraints (SPEC-HAL-150).
+* Text shaping, paragraph layout, glyph atlas construction (text SPECs).
+* High-level widget semantics (widgets produce scene primitives; this SPEC consumes them).
 
 ---
 
@@ -75,7 +75,7 @@ The shader suite consists of these WGSL modules:
 * `src/renderer/shaders/clip.wgsl`   (clip/mask application path)
 * `src/renderer/shaders/debug.wgsl`  (overlays/visualizers; never used for UI semantics)
 
-If a pipeline is needed that is not representable by these modules, this RFC must be amended (or a v2 introduced). No “one-off wgsl in a Rust string” is permitted.
+If a pipeline is needed that is not representable by these modules, this SPEC must be amended (or a v2 introduced). No “one-off wgsl in a Rust string” is permitted.
 
 ---
 
@@ -84,7 +84,7 @@ If a pipeline is needed that is not representable by these modules, this RFC mus
 ### 5.1 Coordinate Convention
 
 **INV-SHADER-COORD-1**
-All CPU-provided positions and rects feeding shaders are in **Absolute Logical** coordinates per RFC-HAL-024.
+All CPU-provided positions and rects feeding shaders are in **Absolute Logical** coordinates per SPEC-HAL-024.
 
 **INV-SHADER-COORD-2**
 Only the vertex shader is allowed to convert Absolute Logical → NDC, using the canonical `Globals` transform.
@@ -97,7 +97,7 @@ No pipeline may invent its own coordinate space or apply ad-hoc scaling.
 All color math inside shaders is performed in linear space.
 
 **INV-SHADER-COLOR-2**
-The swapchain target is treated as sRGB by the presentation pipeline (RFC-HAL-030). Shader code must not apply double conversions.
+The swapchain target is treated as sRGB by the presentation pipeline (SPEC-HAL-030). Shader code must not apply double conversions.
 
 If a texture is sRGB, it must be sampled as sRGB (or explicitly linearized once), and never “half-corrected”.
 
@@ -115,7 +115,7 @@ The default blending model for non-opaque UI primitives is premultiplied source-
 * color: `src = 1`, `dst = 1 - src.a`
 * alpha: `src = 1`, `dst = 1 - src.a`
 
-Any other blend mode requires an explicit, named contract in this RFC (or a later amendment).
+Any other blend mode requires an explicit, named contract in this SPEC (or a later amendment).
 
 ---
 
@@ -130,7 +130,7 @@ All pipelines MUST use the same global uniform layout:
 struct Globals {
     view_proj    : mat4x4<f32>, // Absolute Logical → NDC
     surface_size : vec2<f32>,   // physical pixels
-    time_seconds : f32,         // RFC-HAL-041
+    time_seconds : f32,         // SPEC-HAL-041
     flags        : u32,         // global debug toggles (must not affect semantics)
 };
 
@@ -300,7 +300,7 @@ Debug rendering must be gated (feature flag or debug build) and must never be re
 
 ## 10. Phase Separation Constraints (RenderGraph Compatibility)
 
-RenderGraph v2 phase walls are law (RFC-HAL-084). Shader suite must not punch holes through them.
+RenderGraph v2 phase walls are law (SPEC-HAL-084). Shader suite must not punch holes through them.
 
 **INV-SHADER-PHASE-1**
 Shader modules and pipeline layouts are created at initialization or during an explicit renderer “pipeline build” step that is not the Execute phase.
@@ -325,7 +325,7 @@ Per-feature bespoke vertex formats outside the canonical schemas (Section 6.2).
 Non-premultiplied output blending for UI primitives.
 
 **FORBIDDEN-SHADER-4**
-Shader paths that “fix” logical bugs visually (violates compositor/render truth; see RFC-HAL-150).
+Shader paths that “fix” logical bugs visually (violates compositor/render truth; see SPEC-HAL-150).
 
 **FORBIDDEN-SHADER-5**
 Debug shader usage for UI semantics (e.g., relying on debug overlay for readability).
@@ -362,7 +362,7 @@ A test that asserts blend states for non-opaque pipelines are premultiplied sour
 
 ## 13. Acceptance Criteria
 
-RFC-HAL-085 is satisfied when:
+SPEC-HAL-085 is satisfied when:
 
 * [ ] The shader suite module set exists at the canonical paths.
 * [ ] All production pipelines use `vs_main/fs_main` entry points from suite modules.
@@ -370,7 +370,7 @@ RFC-HAL-085 is satisfied when:
 * [ ] Bind group layouts conform to Section 7 with no deviations.
 * [ ] Premultiplied alpha contract is enforced by blend state and test coverage.
 * [ ] Execute phase performs command encoding only (no pipeline/shader creation).
-* [ ] Any new shader/pipeline addition requires an RFC amendment (no silent additions).
+* [ ] Any new shader/pipeline addition requires an SPEC amendment (no silent additions).
 
 ---
 

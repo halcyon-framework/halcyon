@@ -1,4 +1,4 @@
-# RFC-HAL-291: **Node Search / Quick Add**
+# SPEC-HAL-291: **Node Search / Quick Add**
 
 ### *Fuzzy-Search Overlay for Adding Nodes to the Canvas*
 
@@ -6,10 +6,10 @@
 **Status:** Draft (Binding upon adoption)
 **Depends on:**
 
-* RFC-HAL-002 (Constitution & Architectural Invariants)
-* RFC-HAL-284 (Infinite Canvas)
-* RFC-HAL-286 (Node Widget)
-* RFC-HAL-287 (Port Model)
+* SPEC-HAL-002 (Constitution & Architectural Invariants)
+* SPEC-HAL-284 (Infinite Canvas)
+* SPEC-HAL-286 (Node Widget)
+* SPEC-HAL-287 (Port Model)
 
 ---
 
@@ -31,7 +31,7 @@ Tab key (when no item is focused) → open search overlay at viewport center.
 Double-click on empty canvas → open search overlay at click position.
 
 **INV-291-T4: Dangling Wire Drop**
-When a connection drag (RFC-289) is dropped on empty space, the search overlay opens at the drop position. The search is **pre-filtered** to node types that have a compatible port for the dangling wire. Selecting a node creates it AND connects the wire in one action.
+When a connection drag (SPEC-289) is dropped on empty space, the search overlay opens at the drop position. The search is **pre-filtered** to node types that have a compatible port for the dangling wire. Selecting a node creates it AND connects the wire in one action.
 
 ---
 
@@ -136,7 +136,7 @@ If the canvas is panned or zoomed while the overlay is open, the overlay closes 
 # 7. Rendering
 
 **INV-291-R1: Pipeline Safety**
-Overlay uses `push_rect` for background/borders and `push_text_with_backgrounds` for text. Per RFC-PM-006.
+Overlay uses `push_rect` for background/borders and `push_text_with_backgrounds` for text. Per SPEC-PM-006.
 
 **INV-291-R2: Theme**
 Background: `surfaces.overlay`. Border: `borders.default`. Selected result: `accents.primary` background. Text: standard typography colors.

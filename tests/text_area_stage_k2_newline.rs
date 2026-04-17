@@ -1,4 +1,4 @@
-//! RFC-HAL-109 Stage K.2: Newline Semantics & Caret Progression Tests
+//! SPEC-HAL-109 Stage K.2: Newline Semantics & Caret Progression Tests
 //!
 //! These tests verify:
 //! - K2.INV1: Newline is a real boundary (byte_start = index of '\n', byte_end = byte_start + 1)

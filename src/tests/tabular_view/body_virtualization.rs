@@ -2,7 +2,7 @@
 // TabularSubstrate Body Virtualization Integration Tests
 // =============================================================================
 //
-// Tests for RFC-HAL-167: Body domain and row virtualization.
+// Tests for SPEC-HAL-167: Body domain and row virtualization.
 // All tests use only public APIs.
 // =============================================================================
 

@@ -1,18 +1,18 @@
 Status Note:
 
-This RFC defines the original intent and goals of Halcyon’s multi-window architecture.
+This SPEC defines the original intent and goals of Halcyon’s multi-window architecture.
 
-Structural ownership and authority semantics in this RFC are partially superseded by:
+Structural ownership and authority semantics in this SPEC are partially superseded by:
 
-- RFC-HAL-082A (Multi-Window Architecture Amendment)
-- RFC-HAL-002 (Constitution)
-- RFC-HAL-150, RFC-HAL-151, RFC-HAL-081B, RFC-HAL-081C, RFC-HAL-030, RFC-HAL-154
+- SPEC-HAL-082A (Multi-Window Architecture Amendment)
+- SPEC-HAL-002 (Constitution)
+- SPEC-HAL-150, SPEC-HAL-151, SPEC-HAL-081B, SPEC-HAL-081C, SPEC-HAL-030, SPEC-HAL-154
 
-This RFC remains authoritative for intent only.
+This SPEC remains authoritative for intent only.
 
-# **RFC-HAL-082 — Multi-Window Architecture (Halcyon Windowing v1)**
+# **SPEC-HAL-082 — Multi-Window Architecture (Halcyon Windowing v1)**
 
-**RFC-HAL-082**
+**SPEC-HAL-082**
 **Multi-Window Architecture — Halcyon Windowing v1**
 **Author:** Halcyon Architect
 **Status:** Draft
@@ -20,15 +20,15 @@ This RFC remains authoritative for intent only.
 
 **Depends On:**
 
-* RFC-HAL-024 Unified Coordinate Model
-* RFC-HAL-033 Input Fusion Layer
-* RFC-HAL-036 Input Coalescing
-* RFC-HAL-074 Style Runtime
-* RFC-HAL-075 Layout Stability Guarantees
-* RFC-HAL-078 Layout Transitions
-* RFC-HAL-079 Unified Event Flow v3
-* RFC-HAL-080 Interaction Engine
-* RFC-HAL-081 Halcyon Compositor
+* SPEC-HAL-024 Unified Coordinate Model
+* SPEC-HAL-033 Input Fusion Layer
+* SPEC-HAL-036 Input Coalescing
+* SPEC-HAL-074 Style Runtime
+* SPEC-HAL-075 Layout Stability Guarantees
+* SPEC-HAL-078 Layout Transitions
+* SPEC-HAL-079 Unified Event Flow v3
+* SPEC-HAL-080 Interaction Engine
+* SPEC-HAL-081 Halcyon Compositor
 
 **Implements:**
 A unified, platform-independent **multi-window system** for Halcyon, enabling:
@@ -40,7 +40,7 @@ A unified, platform-independent **multi-window system** for Halcyon, enabling:
 * multi-monitor aware positioning
 * cross-window event and focus synchronization
 
-This is the formalization required before introducing docking (RFC-083) and editor-style workspace systems.
+This is the formalization required before introducing docking (SPEC-083) and editor-style workspace systems.
 
 ---
 
@@ -65,10 +65,10 @@ Modern UI frameworks require robust multi-window support.
 
 # **2. Window vs. Surface (Critical Distinction)**
 
-**Surface** (RFC-081):
+**Surface** (SPEC-081):
 Logical fragment of UI rendered inside a single window.
 
-**Window** (RFC-082):
+**Window** (SPEC-082):
 OS-level top-level container containing **its own compositor**, **scene**, **input pipeline**, and **render loop**.
 
 One window contains many surfaces.
@@ -225,9 +225,9 @@ This triggers:
 
 The pipeline is stable due to:
 
-* RFC-074 Style Runtime
-* RFC-075 Layout Stability
-* RFC-066 Unified Glyph Pipeline
+* SPEC-074 Style Runtime
+* SPEC-075 Layout Stability
+* SPEC-066 Unified Glyph Pipeline
 
 ---
 
@@ -244,7 +244,7 @@ Per-window focus scopes manage:
 * modal focus
 * keyboard navigation
 
-### **Drag & Drop (future RFC)**
+### **Drag & Drop (future SPEC)**
 
 Cross-window drag:
 
@@ -327,7 +327,7 @@ Each window:
 * runs full layout pipeline
 * has its own style cascade
 * computes animations independently
-* has its own Animation Clock (RFC-115)
+* has its own Animation Clock (SPEC-115)
 
 Style invalidations do not propagate across windows.
 

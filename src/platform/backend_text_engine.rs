@@ -1,7 +1,7 @@
-//! RFC-HAL-047 + RFC-HAL-065: BackendTextEngine<B> adapter.
+//! SPEC-HAL-047 + SPEC-HAL-065: BackendTextEngine<B> adapter.
 //!
 //! Wraps any `NativeFontBackend` to implement the existing `TextEngine` trait.
-//! Per RFC-HAL-065, shaping is handled by TextShaper (rustybuzz), not the backend.
+//! Per SPEC-HAL-065, shaping is handled by TextShaper (rustybuzz), not the backend.
 //! Widgets and layout code continue using `TextEngine` unchanged.
 
 use crate::core::math::Point;
@@ -55,7 +55,7 @@ struct ShapeCacheEntry {
 
 /// Adapter that implements `TextEngine` by delegating to a `NativeFontBackend`.
 ///
-/// Per RFC-HAL-065, shaping is done via TextShaper (rustybuzz), and backends
+/// Per SPEC-HAL-065, shaping is done via TextShaper (rustybuzz), and backends
 /// only handle rasterization. This allows consistent Unicode shaping across platforms.
 pub struct BackendTextEngine<B: NativeFontBackend> {
     backend: B,
@@ -166,7 +166,7 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
         // Shape text using rustybuzz
         let shaped_clusters = shaper.shape_auto(text, font_size, self.scale);
 
-        // RFC-HAL-104: Convert ShapedCluster to Glyph using INTEGER accumulation
+        // SPEC-HAL-104: Convert ShapedCluster to Glyph using INTEGER accumulation
         // Use f32 accumulation to preserve subpixel precision
         // Integer truncation caused horizontal quantization artifacts (staircase pattern)
         let mut glyphs = Vec::with_capacity(shaped_clusters.len());
@@ -263,7 +263,7 @@ impl<B: NativeFontBackend> TextEngine for BackendTextEngine<B> {
         backgrounds: Vec<TextBackgroundSpan>,
         sink: &mut dyn PaintSink,
     ) {
-        // RFC-EXIT-A1: Push text with background spans for selection/caret
+        // SPEC-EXIT-A1: Push text with background spans for selection/caret
         sink.push_text_with_backgrounds(run, x, y, color, backgrounds, 0, None);
     }
 

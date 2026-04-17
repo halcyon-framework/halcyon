@@ -1,4 +1,4 @@
-// RFC-HAL-296: Plot Dashboard Demo
+// SPEC-HAL-296: Plot Dashboard Demo
 // 20 independent Plot widgets in a 5×4 grid.
 // Stress-tests threaded rendering architecture.
 

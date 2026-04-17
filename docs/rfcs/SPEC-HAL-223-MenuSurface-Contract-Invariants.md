@@ -1,15 +1,15 @@
-# RFC-HAL-223: MenuSurface Contract Invariants
+# SPEC-HAL-223: MenuSurface Contract Invariants
 
 **Status:** Binding  
 **Layer:** Surface / Interaction Contract  
 **Scope:** MenuSurface only  
-**Ground Truth:** RFC-HAL-201, RFC-HAL-206, RFC-HAL-207, RFC-HAL-222
+**Ground Truth:** SPEC-HAL-201, SPEC-HAL-206, SPEC-HAL-207, SPEC-HAL-222
 
 ---
 
 ## 0. Purpose
 
-This RFC defines **engine-grade contract invariants** for MenuSurface.
+This SPEC defines **engine-grade contract invariants** for MenuSurface.
 
 MenuSurface is the **structural and behavioral host** for menu presentation.
 It is the only entity allowed to:
@@ -18,7 +18,7 @@ It is the only entity allowed to:
 - manage menu lifetime and dismissal
 - coordinate pointer / keyboard routing inside menus
 
-This RFC exists to prevent:
+This SPEC exists to prevent:
 - MenuItem-driven behavior
 - widget-level menu logic
 - duplicated popup / context / dropdown mechanics
@@ -76,8 +76,8 @@ It coordinates interaction only.
 
 MenuSurface may contain only:
 - MenuItem
-- MenuSeparator (RFC-HAL-224)
-- MenuHeader (RFC-HAL-225)
+- MenuSeparator (SPEC-HAL-224)
+- MenuHeader (SPEC-HAL-225)
 
 No arbitrary widgets.
 
@@ -246,13 +246,13 @@ No invariant may be violated for:
 - perceived UX norms
 - convenience
 
-Extensions require a new RFC.
+Extensions require a new SPEC.
 
 ---
 
 ## 2. Non-Goals (Explicit)
 
-This RFC does **not** define:
+This SPEC does **not** define:
 - visual styling
 - animation curves
 - menu item semantics
@@ -270,4 +270,4 @@ Those belong elsewhere.
 - Submenus are surfaces, not children
 - Input capture is absolute and deterministic
 
-This RFC locks MenuSurface as a **strict interaction boundary**.
+This SPEC locks MenuSurface as a **strict interaction boundary**.

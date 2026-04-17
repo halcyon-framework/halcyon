@@ -1,17 +1,17 @@
-# RFC-HAL-137B: Overlay Focus, Capture, and Modal Boundary Enforcement
+# SPEC-HAL-137B: Overlay Focus, Capture, and Modal Boundary Enforcement
 
 **Status:** Binding / Enforcement  
 **Layer:** Engine (input routing, focus, capture)  
 **Scope:** Runtime overlay behavior (modal correctness)  
-**Depends on:** RFC-HAL-127, RFC-HAL-128, RFC-HAL-137  
+**Depends on:** SPEC-HAL-127, SPEC-HAL-128, SPEC-HAL-137  
 **Constrains:** `OverlayRoot`, `EventRouter`, `FocusManager`, pointer capture subsystem
 
 ---
 
 ## SECTION A — Purpose
 
-RFC-HAL-137 defined the **structural model** of overlays and introduced hardening rules.  
-This RFC **locks runtime enforcement** of the most critical invariants that were previously specified but not fully implemented.
+SPEC-HAL-137 defined the **structural model** of overlays and introduced hardening rules.  
+This SPEC **locks runtime enforcement** of the most critical invariants that were previously specified but not fully implemented.
 
 This document is **not additive**.  
 It converts existing expectations into **mandatory, testable, engine-enforced rules**.
@@ -20,7 +20,7 @@ It converts existing expectations into **mandatory, testable, engine-enforced ru
 
 ## SECTION B — Scope Clarification
 
-RFC-HAL-137B addresses **only** the following classes of failure:
+SPEC-HAL-137B addresses **only** the following classes of failure:
 
 1. Focus loss or leakage across modal boundaries
 2. Pointer capture survival across modal activation
@@ -84,7 +84,7 @@ Focus restoration MUST NOT trigger layout, realization, or focus traversal.
 When a modal overlay becomes active, **all pointer capture sessions MUST be cancelled immediately**.
 
 This includes:
-- RFC-HAL-128 `PointerCaptureManager`
+- SPEC-HAL-128 `PointerCaptureManager`
 - any legacy pointer capture paths
 
 ---
@@ -132,12 +132,12 @@ No input modality is privileged.
 
 ## SECTION G — Escape and Gesture Interaction (Clarification)
 
-This RFC does not redefine Escape semantics but **clarifies ordering**:
+This SPEC does not redefine Escape semantics but **clarifies ordering**:
 
 **INV-OVL-ESCAPE-ORDER-1**  
 Escape MUST cancel active pointer/gesture sessions before modal dismissal logic executes.
 
-This preserves RFC-HAL-128 guarantees.
+This preserves SPEC-HAL-128 guarantees.
 
 ---
 
@@ -156,7 +156,7 @@ Focus assignment outside an active modal boundary is forbidden.
 
 ## SECTION I — Test Requirements
 
-RFC-HAL-137B is not satisfied unless all of the following are test-proven:
+SPEC-HAL-137B is not satisfied unless all of the following are test-proven:
 
 1. Focus is restored to the exact pre-modal widget after dismissal
 2. Pointer capture is cancelled on modal open
@@ -168,7 +168,7 @@ RFC-HAL-137B is not satisfied unless all of the following are test-proven:
 
 ## SECTION J — Performance Guarantees
 
-All enforcement in this RFC is:
+All enforcement in this SPEC is:
 
 - O(1) per modal transition
 - free of layout or realization
@@ -191,11 +191,11 @@ No per-frame cost is introduced.
 
 ---
 
-## SECTION L — Relationship to Future RFCs
+## SECTION L — Relationship to Future SPECs
 
-RFC-HAL-137B is a **hard prerequisite** for:
+SPEC-HAL-137B is a **hard prerequisite** for:
 
-- RFC-HAL-138 (Confirmation & Validation Pipeline)
-- RFC-HAL-139 (OS Mediation & System Integration)
+- SPEC-HAL-138 (Confirmation & Validation Pipeline)
+- SPEC-HAL-139 (OS Mediation & System Integration)
 
-Those RFCs assume modal correctness as a given.
+Those SPECs assume modal correctness as a given.

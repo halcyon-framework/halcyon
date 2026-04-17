@@ -4,7 +4,7 @@
 //! coordinate spaces. All logical ↔ physical conversions should go through this module,
 //! not hand-rolled `* scale` math.
 //!
-//! See RFC-HAL-024 Layer C for the canonical coordinate space definitions.
+//! See SPEC-HAL-024 Layer C for the canonical coordinate space definitions.
 
 use crate::core::math::{Point, RectF};
 
@@ -88,7 +88,7 @@ pub fn physical_point_to_logical(point: Point, dpi: DpiScale) -> Point {
 
 /// Convert physical (x, y) coordinates to a logical Point.
 ///
-/// RFC-HAL-024 Stage 5: This is the canonical helper for converting winit
+/// SPEC-HAL-024 Stage 5: This is the canonical helper for converting winit
 /// physical pointer positions to absolute logical coordinates at the platform
 /// boundary. All pointer coordinate conversion should go through this function.
 ///
@@ -179,7 +179,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-024 Stage 5: Tests for physical_xy_to_logical_point
+    // SPEC-HAL-024 Stage 5: Tests for physical_xy_to_logical_point
     // ========================================================================
 
     #[test]

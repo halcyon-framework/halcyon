@@ -1,4 +1,4 @@
-# RFC-HAL-283: **TreeMap — Hierarchical Area-Proportional Visualization**
+# SPEC-HAL-283: **TreeMap — Hierarchical Area-Proportional Visualization**
 
 ### *Space-Filling Display of Hierarchical Weighted Data*
 
@@ -6,8 +6,8 @@
 **Status:** Draft (Binding upon adoption)
 **Depends on:**
 
-* RFC-HAL-002 (Constitution & Architectural Invariants)
-* RFC-PM-006 (Rendering Pre-Flight Checklist)
+* SPEC-HAL-002 (Constitution & Architectural Invariants)
+* SPEC-PM-006 (Rendering Pre-Flight Checklist)
 
 ---
 
@@ -171,7 +171,7 @@ TreeMap::new(root_node)
 # 6. Rendering
 
 **INV-283-R1: Pipeline Safety**
-All cell rendering uses `push_rect` only. Cell borders use `push_border_rect`. Text uses `push_text_with_backgrounds`. Per RFC-PM-006.
+All cell rendering uses `push_rect` only. Cell borders use `push_border_rect`. Text uses `push_text_with_backgrounds`. Per SPEC-PM-006.
 
 **INV-283-R2: Cell Content**
 - Large cells: label + detail text, centered

@@ -1,5 +1,5 @@
-// RFC-HAL-217: ContextMenu Controller
-// Visibility coordinator. Delegates interaction to MenuSurface (RFC-HAL-223).
+// SPEC-HAL-217: ContextMenu Controller
+// Visibility coordinator. Delegates interaction to MenuSurface (SPEC-HAL-223).
 // Anchor + items injected at show(), cleared at dismiss().
 // Selection emitted to external sink immediately. Zero memory after emission.
 // One invocation, one instance: callers create new handle + sink each time.

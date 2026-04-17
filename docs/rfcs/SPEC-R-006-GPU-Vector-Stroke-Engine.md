@@ -1,16 +1,16 @@
-# **RFC-R-006 — GPU Vector Stroke Engine (Analytic Thick Strokes v1)**
+# **SPEC-R-006 — GPU Vector Stroke Engine (Analytic Thick Strokes v1)**
 
 **Author:** Halcyon Architect
-**Status:** Retired — Stroke rendering handled by RFC-R-004 path pipeline tessellation. Dedicated stroke engine deferred indefinitely.
+**Status:** Retired — Stroke rendering handled by SPEC-R-004 path pipeline tessellation. Dedicated stroke engine deferred indefinitely.
 **Version:** 1.0
 
 **Depends On:**
 
-* RFC-R-003 GPU Path Rendering Primer
-* RFC-R-004 GPU Path Renderer (MSAA Vector Pipeline v1)
-* RFC-R-005 GPU Distance Field Renderer (SDF Pipeline v2)
-* RFC-HAL-024 Unified Coordinate Model
-* RFC-HAL-066 Unified Glyph Raster Pipeline
+* SPEC-R-003 GPU Path Rendering Primer
+* SPEC-R-004 GPU Path Renderer (MSAA Vector Pipeline v1)
+* SPEC-R-005 GPU Distance Field Renderer (SDF Pipeline v2)
+* SPEC-HAL-024 Unified Coordinate Model
+* SPEC-HAL-066 Unified Glyph Raster Pipeline
 
 ---
 

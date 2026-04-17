@@ -1,4 +1,4 @@
-// RFC-R-015-v2 Demo: Border & Focus Ring Catalog
+// SPEC-R-015-v2 Demo: Border & Focus Ring Catalog
 //
 // Demonstrates FocusStyle::ShadowRing, BorderWidths, and RoundedCorners
 // extensions. Custom demo widgets only — no production widgets modified.
@@ -22,7 +22,7 @@ fn main() {
         .init();
 
     println!("=== Border & Focus Ring Catalog ===");
-    println!("RFC-R-015-v2 infrastructure demo.");
+    println!("SPEC-R-015-v2 infrastructure demo.");
     println!("Press Escape to exit");
     println!("===================================\n");
 

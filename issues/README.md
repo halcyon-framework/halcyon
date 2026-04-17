@@ -13,9 +13,9 @@ Issues are:
 
 The directory is the index. Use `ls issues/` to see active issues.
 
-## How Issues Differ from RFCs
+## How Issues Differ from SPECs
 
-| Aspect | Issue | RFC |
+| Aspect | Issue | SPEC |
 |--------|-------|-----|
 | Lifespan | Temporary | Permanent |
 | Guarantees | None | Binding |
@@ -23,7 +23,7 @@ The directory is the index. Use `ls issues/` to see active issues.
 | Deletion | Expected | Never |
 
 Issues MUST NOT introduce new architecture.
-If an issue requires architecture, it is promoted to an RFC.
+If an issue requires architecture, it is promoted to an SPEC.
 
 ## Allowed Content
 
@@ -43,38 +43,38 @@ Issues must NOT contain:
 - Design rationale
 - Long-term commitments
 
-## Relationship to RFCs
+## Relationship to SPECs
 
-Issues MAY reference RFCs for:
+Issues MAY reference SPECs for:
 
 - Violated invariants
 - Expected behavior
 - Contractual guarantees
 
-Referencing an RFC:
+Referencing an SPEC:
 
 - Does NOT make the issue architectural
-- Does NOT reopen or modify the RFC
+- Does NOT reopen or modify the SPEC
 
 Issues document:
 
-- Failures to meet RFC contracts
-- Uncertainties around RFC application
+- Failures to meet SPEC contracts
+- Uncertainties around SPEC application
 
 **Promotion Rule:**
 
-> If resolving an Issue requires changing, extending, or redefining an RFC,
-> the Issue MUST be closed and replaced by a new RFC.
+> If resolving an Issue requires changing, extending, or redefining an SPEC,
+> the Issue MUST be closed and replaced by a new SPEC.
 
 Issues may cite:
 
-- RFC numbers
+- SPEC numbers
 - Invariant IDs
 - Section headers
 
 Issues MUST NOT:
 
-- Redefine RFC language
+- Redefine SPEC language
 - Invent new invariants
 - Patch architecture inline
 

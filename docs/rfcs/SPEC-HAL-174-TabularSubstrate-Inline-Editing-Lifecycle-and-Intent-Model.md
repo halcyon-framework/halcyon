@@ -1,19 +1,19 @@
-# RFC-HAL-174: TabularSubstrate — Inline Editing Lifecycle and Intent Model
+# SPEC-HAL-174: TabularSubstrate — Inline Editing Lifecycle and Intent Model
 
 **Status:** Implemented / Closed
 **Layer:** Interaction Semantics / Intent Routing (Non-Mutating)
 **Audience:** Engine, Interaction, State
 **Depends on:**
-RFC-HAL-009, RFC-HAL-037, RFC-HAL-079, RFC-HAL-140, RFC-HAL-144, RFC-HAL-158
-**Parent:** RFC-HAL-164
-**Consumes:** RFC-HAL-167, RFC-HAL-173
-**Addenda:** RFC-HAL-174A (Deferred Comparator Application During Edit)
+SPEC-HAL-009, SPEC-HAL-037, SPEC-HAL-079, SPEC-HAL-140, SPEC-HAL-144, SPEC-HAL-158
+**Parent:** SPEC-HAL-164
+**Consumes:** SPEC-HAL-167, SPEC-HAL-173
+**Addenda:** SPEC-HAL-174A (Deferred Comparator Application During Edit)
 
 ---
 
 ## 1. Purpose
 
-This RFC defines the **inline editing model** for TabularSubstrate as a strictly **intent-driven, projection-only**
+This SPEC defines the **inline editing model** for TabularSubstrate as a strictly **intent-driven, projection-only**
 mechanism.
 
 It exists to prevent:
@@ -101,13 +101,13 @@ Armed → Editing is immediate (synchronous). Armed exists as a state for future
 **Commit:**
 - Edit session ends
 - Focus remains on the edited cell
-- Pending comparator applied (RFC-HAL-174A)
+- Pending comparator applied (SPEC-HAL-174A)
 - TabularSubstrate does not interpret payload
 
 **Cancel:**
 - Edit session ends
 - Focus restored to pre-edit state
-- Pending comparator applied (RFC-HAL-174A)
+- Pending comparator applied (SPEC-HAL-174A)
 - No data mutation
 
 **Destabilization cancel:**
@@ -149,7 +149,7 @@ Explicitly illegal:
 
 ## 10. Scope Boundaries
 
-This RFC does **not** define:
+This SPEC does **not** define:
 
 - editor widget APIs
 - validation rules
@@ -160,20 +160,20 @@ Those are layered elsewhere.
 
 ---
 
-## 11. Relationship to Deprecated RFCs
+## 11. Relationship to Deprecated SPECs
 
-This RFC replaces inline-edit assumptions from:
+This SPEC replaces inline-edit assumptions from:
 
-- RFC-HAL-118*
-- RFC-HAL-135*
+- SPEC-HAL-118*
+- SPEC-HAL-135*
 
 No semantics are inherited.
 
 ---
 
-## 12. Next RFC
+## 12. Next SPEC
 
-RFC-HAL-175 will define:
+SPEC-HAL-175 will define:
 
 **Cell Focus and Navigation Semantics**
 
@@ -181,7 +181,7 @@ RFC-HAL-175 will define:
 
 ## 13. Closure
 
-**This RFC is fully implemented and closed.**
+**This SPEC is fully implemented and closed.**
 
 Implementation: `src/widgets/tabular_view/mod.rs` (EditState enum, lifecycle transitions, destabilization cancel).
 
@@ -194,14 +194,14 @@ Enforcement:
 - **INV-174-5:** `handle_intent` cancels edit before applying sort/tree/focus. `set_scroll_y` and `set_column_visible` cancel edit on destabilization.
 - **INV-174-6:** No RowModel mutation in any edit lifecycle path.
 - **INV-174-7:** No rendering logic in EditState or handle_edit_intent.
-- **Deferred comparator:** RFC-HAL-174A `apply_pending_comparator()` called on both commit and cancel.
+- **Deferred comparator:** SPEC-HAL-174A `apply_pending_comparator()` called on both commit and cancel.
 
 Integration tests in `edit_focus_separation.rs` and `edit_lifecycle.rs`.
 
-Future changes to edit lifecycle, multi-cell editing, or editor widget embedding require a new RFC.
+Future changes to edit lifecycle, multi-cell editing, or editor widget embedding require a new SPEC.
 
 ---
 
 ## 14. Cross-References
 
-See RFC-HAL-202 for derived composition analysis tracing edit-session behavior when editor widgets (ComboBox) are embedded in tabular consumers.
+See SPEC-HAL-202 for derived composition analysis tracing edit-session behavior when editor widgets (ComboBox) are embedded in tabular consumers.

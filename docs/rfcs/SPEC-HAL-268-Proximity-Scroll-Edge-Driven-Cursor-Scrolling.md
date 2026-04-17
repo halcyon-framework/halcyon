@@ -1,4 +1,4 @@
-# RFC-HAL-268: Proximity Scroll (Anchor-Displacement Cursor Scrolling)
+# SPEC-HAL-268: Proximity Scroll (Anchor-Displacement Cursor Scrolling)
 
 **Status:** Active
 **Supersedes:** Original edge-proximity design (v1)

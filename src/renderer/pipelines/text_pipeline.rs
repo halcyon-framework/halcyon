@@ -1,10 +1,10 @@
 //! Text Rendering Pipeline
 //!
-//! RFC-HAL-085: Uses shared globals at group(0) and text resources at group(1).
+//! SPEC-HAL-085: Uses shared globals at group(0) and text resources at group(1).
 //!
 //! Platform-specific shader selection:
 //! - macOS: Simple grayscale mask shader (CoreText provides native AA)
-//! - Other: LCD-AA with background sampling (RFC-HAL-064 Phase 5)
+//! - Other: LCD-AA with background sampling (SPEC-HAL-064 Phase 5)
 
 pub use crate::renderer::text_vertex::TextVertex;
 
@@ -14,21 +14,21 @@ pub use crate::renderer::text_vertex::TextVertex;
 #[cfg(target_os = "macos")]
 const TEXT_SHADER: &str = include_str!("../shaders/text_macos.wgsl");
 
-/// Non-macOS: LCD-AA shader with background sampling (RFC-HAL-064 Phase 5)
+/// Non-macOS: LCD-AA shader with background sampling (SPEC-HAL-064 Phase 5)
 #[cfg(not(target_os = "macos"))]
 const TEXT_SHADER: &str = include_str!("../shaders/text.wgsl");
 
 /// Text rendering pipeline with bind group layout.
-/// RFC-HAL-085: Uses shared globals at group(0), text resources at group(1).
+/// SPEC-HAL-085: Uses shared globals at group(0), text resources at group(1).
 /// The globals bind group layout is shared and owned by WgpuRenderer.
 pub struct TextPipeline {
     pub pipeline: wgpu::RenderPipeline,
-    /// RFC-HAL-085: Text-specific resources bind group layout (group 1)
+    /// SPEC-HAL-085: Text-specific resources bind group layout (group 1)
     pub resources_bind_group_layout: wgpu::BindGroupLayout,
 }
 
 /// Create the text rendering pipeline.
-/// RFC-HAL-085: Now takes a shared globals layout to ensure consistency.
+/// SPEC-HAL-085: Now takes a shared globals layout to ensure consistency.
 pub fn create_text_pipeline(
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
@@ -39,7 +39,7 @@ pub fn create_text_pipeline(
         source: wgpu::ShaderSource::Wgsl(TEXT_SHADER.into()),
     });
 
-    // RFC-HAL-085: Text resources bind group layout (group 1)
+    // SPEC-HAL-085: Text resources bind group layout (group 1)
     // Contains atlas texture, samplers, bg texture, and text params
     let resources_bind_group_layout =
         device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -95,7 +95,7 @@ pub fn create_text_pipeline(
             ],
         });
 
-    // RFC-HAL-085: Pipeline uses two bind groups - globals at 0, resources at 1
+    // SPEC-HAL-085: Pipeline uses two bind groups - globals at 0, resources at 1
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("Text Pipeline Layout"),
         bind_group_layouts: &[globals_bind_group_layout, &resources_bind_group_layout],

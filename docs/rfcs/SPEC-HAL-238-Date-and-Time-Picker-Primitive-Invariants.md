@@ -1,28 +1,28 @@
-# RFC-HAL-238: **DatePicker — Structural Contract and Invariants**
+# SPEC-HAL-238: **DatePicker — Structural Contract and Invariants**
 
 ### *Full Rewrite — March 10, 2026*
 
 **Author:** JC
 **Status:** Binding
-**Supersedes:** RFC-HAL-238 (Date and Time Picker Primitive Invariants — Draft)
+**Supersedes:** SPEC-HAL-238 (Date and Time Picker Primitive Invariants — Draft)
 **Layer:** Widget Primitives / Value Controls
-**Scope:** DatePicker only. TimePicker and DateTimePicker are deferred to separate RFCs.
+**Scope:** DatePicker only. TimePicker and DateTimePicker are deferred to separate SPECs.
 
 **Depends on:**
-- RFC-HAL-002 (Constitution & Architectural Invariants) — §3.11 No Interpretive Intent Resolution; §4.11 Explicit Commit Authority
-- RFC-HAL-001 (Core Architecture)
-- RFC-HAL-199 (Popup, ComboBox, and Anchored Selection Controls) — ComboBox pattern reference
-- RFC-HAL-207 (Application-Layer Value Binding & UI Boundary Law)
-- RFC-HAL-136 (Transactional Selection and Explicit Commit Semantics)
-- RFC-HAL-093A (Interactive Element States & Micro-Feedback)
-- RFC-HAL-096B (Geometry Tokenization and Theme Authority)
-- RFC-HAL-236 (Overlay Layer Composition and Hit-Test Authority)
+- SPEC-HAL-002 (Constitution & Architectural Invariants) — §3.11 No Interpretive Intent Resolution; §4.11 Explicit Commit Authority
+- SPEC-HAL-001 (Core Architecture)
+- SPEC-HAL-199 (Popup, ComboBox, and Anchored Selection Controls) — ComboBox pattern reference
+- SPEC-HAL-207 (Application-Layer Value Binding & UI Boundary Law)
+- SPEC-HAL-136 (Transactional Selection and Explicit Commit Semantics)
+- SPEC-HAL-093A (Interactive Element States & Micro-Feedback)
+- SPEC-HAL-096B (Geometry Tokenization and Theme Authority)
+- SPEC-HAL-236 (Overlay Layer Composition and Hit-Test Authority)
 
 ---
 
 # 1. Purpose
 
-This RFC defines the **full structural contract** for the DatePicker widget in Halcyon.
+This SPEC defines the **full structural contract** for the DatePicker widget in Halcyon.
 
 It specifies:
 
@@ -33,7 +33,7 @@ It specifies:
 - Inline and popup rendering modes — layer authority, anchor model, dismissal
 - Phase compliance — which state is mutated in which phase
 - Value binding — FormBinder integration, emission timing
-- Visual state contract — per RFC-HAL-093A cell state definitions
+- Visual state contract — per SPEC-HAL-093A cell state definitions
 - All invariants in enumerated, enforceable form
 
 **TimePicker and DateTimePicker are explicitly out of scope.**
@@ -46,7 +46,7 @@ It specifies:
 
 - Gregorian calendar date selection (year, month, day)
 - Inline mode: calendar embedded directly in parent layout
-- Popup mode: calendar as an overlay anchored to a trigger widget, using the RFC-HAL-236 overlay mechanism
+- Popup mode: calendar as an overlay anchored to a trigger widget, using the SPEC-HAL-236 overlay mechanism
 - Min/max date constraints (disabled days)
 - Month and year navigation within the calendar view
 - Full keyboard navigation within the calendar grid
@@ -59,9 +59,9 @@ It specifies:
 
 ## 2.2 Explicitly Out of Scope
 
-- Time selection (hours, minutes, seconds) — separate RFC
-- Combined date+time picker — separate RFC
-- Date range selection — separate RFC
+- Time selection (hours, minutes, seconds) — separate SPEC
+- Combined date+time picker — separate SPEC
+- Date range selection — separate SPEC
 - Week picker, fiscal calendars, non-Gregorian systems
 - Time zone display or conversion
 - Locale-aware day/month formatting — the widget uses raw ordinals; format display is a caller responsibility
@@ -202,7 +202,7 @@ First-day-of-week (Sunday-first or Monday-first) is configured at construction a
 
 ### INV-238-GRID-3: Geometry Authority
 
-The widget owns all calendar geometry: cell size, cell padding, header height, navigation arrow positions, total preferred size. No external geometry authority exists for these values. All sizing uses RFC-HAL-096B geometry tokens.
+The widget owns all calendar geometry: cell size, cell padding, header height, navigation arrow positions, total preferred size. No external geometry authority exists for these values. All sizing uses SPEC-HAL-096B geometry tokens.
 
 ### INV-238-GRID-4: Preferred Size Stability
 
@@ -237,11 +237,11 @@ Keyboard navigation is fully scoped to the DatePicker widget. Arrow keys do not 
 
 ### INV-238-KBD-2: Cursor Independence
 
-Arrow key navigation moves `kbd_cursor` only. It does not move `selected`. This is the Transactional Selection pattern per RFC-HAL-136 §B Principle 1: "Selection can be a working set, not an action."
+Arrow key navigation moves `kbd_cursor` only. It does not move `selected`. This is the Transactional Selection pattern per SPEC-HAL-136 §B Principle 1: "Selection can be a working set, not an action."
 
 ### INV-238-KBD-3: Commit Is Explicit
 
-Selection commits only on Enter or Space. Per RFC-HAL-002 §4.11 and RFC-HAL-136 §F, commits must be explicit and user-driven. No implicit commit occurs on focus loss, blur, or popup dismissal.
+Selection commits only on Enter or Space. Per SPEC-HAL-002 §4.11 and SPEC-HAL-136 §F, commits must be explicit and user-driven. No implicit commit occurs on focus loss, blur, or popup dismissal.
 
 | Key | Action |
 |---|---|
@@ -274,7 +274,7 @@ Min/max constraints restrict which days are selectable, not which months are nav
 
 ### INV-238-CON-3: No Interpretive Defaults
 
-The widget must not silently select the nearest valid date when the user interacts with a disabled day. The interaction is a no-op. Per RFC-HAL-002 §3.11, the widget must not infer intent.
+The widget must not silently select the nearest valid date when the user interacts with a disabled day. The interaction is a no-op. Per SPEC-HAL-002 §3.11, the widget must not infer intent.
 
 ## 5.4 Date Policy
 
@@ -359,7 +359,7 @@ Single-digit input sets the cursor to that day (if valid) and starts a 600ms win
 
 # 6. Commit Model
 
-The DatePicker commit model is governed by RFC-HAL-002 §4.11 (Explicit Commit Authority) and RFC-HAL-136 (Transactional Selection).
+The DatePicker commit model is governed by SPEC-HAL-002 §4.11 (Explicit Commit Authority) and SPEC-HAL-136 (Transactional Selection).
 
 ### INV-238-COMMIT-1: Two Explicit Commit Sources
 
@@ -409,9 +409,9 @@ The calendar does not shift or reflow surrounding layout. It is a leaf-sized wid
 
 Popup mode is implemented by `DatePickerField`, a composite widget that owns an embedded `DatePickerWidget` and manages a trigger surface + anchored popup overlay.
 
-The popup mechanism uses `paint_overlay` + `OverlayHitRegion` per RFC-HAL-236 (Overlay Layer Composition and Hit-Test Authority), not the RFC-HAL-199 Popup primitive.
+The popup mechanism uses `paint_overlay` + `OverlayHitRegion` per SPEC-HAL-236 (Overlay Layer Composition and Hit-Test Authority), not the SPEC-HAL-199 Popup primitive.
 
-### INV-238-POPUP-1: RFC-236 Overlay Mechanism
+### INV-238-POPUP-1: SPEC-236 Overlay Mechanism
 
 `DatePickerField` registers two `OverlayHitRegion` entries in `paint_overlay`:
 1. A full-window backdrop (registered first, hit-tested last) — catches outside clicks for dismissal.
@@ -456,11 +456,11 @@ All filled regions — calendar background, day cell highlights, header area, se
 
 ### INV-238-PAINT-2: Paint Purity
 
-`paint()` and `paint_overlay()` are pure. No `DatePickerState` mutation occurs in these methods. Animation `Cell` updates are permitted per RFC-HAL-146.
+`paint()` and `paint_overlay()` are pure. No `DatePickerState` mutation occurs in these methods. Animation `Cell` updates are permitted per SPEC-HAL-146.
 
 ### INV-238-PAINT-3: Theme Compliance
 
-No hardcoded color literals. All colors sourced from `cx.theme.colors.*` semantic tokens per RFC-HAL-096B.
+No hardcoded color literals. All colors sourced from `cx.theme.colors.*` semantic tokens per SPEC-HAL-096B.
 
 | Element | Token |
 |---|---|
@@ -545,7 +545,7 @@ The calling screen owns value extraction. The widget does not write into `AppSta
 
 ### INV-238-BIND-3: Unidirectional Binding
 
-FormBinder binding is widget → application. The application may initialize `selected` via `DatePickerState::new(Some(date), ...)` at widget construction. After construction, the application does not push values back into the widget via FormBinder. This follows RFC-HAL-207 §3 (Widgets Emit Values, Not Effects).
+FormBinder binding is widget → application. The application may initialize `selected` via `DatePickerState::new(Some(date), ...)` at widget construction. After construction, the application does not push values back into the widget via FormBinder. This follows SPEC-HAL-207 §3 (Widgets Emit Values, Not Effects).
 
 ### INV-238-BIND-4: FormBinder Not Required
 
@@ -587,7 +587,7 @@ FormBinder is the canonical pattern, but not mandatory. A calling screen may pol
 | INV-238-COMMIT-4 | Committing the already-selected date does not set dirty |
 | INV-238-INLINE-1 | Inline mode has fixed preferred size |
 | INV-238-INLINE-2 | Inline mode does not shift surrounding layout |
-| INV-238-POPUP-1 | Popup mode uses RFC-HAL-236 overlay mechanism |
+| INV-238-POPUP-1 | Popup mode uses SPEC-HAL-236 overlay mechanism |
 | INV-238-POPUP-2 | Popup anchors to trigger widget rect; flips on screen overflow |
 | INV-238-POPUP-3 | Outside-click and Escape dismiss without commit |
 | INV-238-POPUP-4 | Popup mode is not a nav_open_modal screen |
@@ -616,11 +616,11 @@ FormBinder is the canonical pattern, but not mandatory. A calling screen may pol
 
 # 11. Explicit Prohibitions
 
-The following are permanently forbidden. No RFC-238 amendment may lift these without a constitutional amendment to RFC-HAL-002.
+The following are permanently forbidden. No SPEC-238 amendment may lift these without a constitutional amendment to SPEC-HAL-002.
 
-- Widget-side date normalization or "nearest valid date" substitution on commit (RFC-HAL-002 §3.11)
-- Implicit commit on blur, focus loss, popup dismiss, or navigation (RFC-HAL-002 §4.11)
-- Direct write to `AppState` from widget event handlers (RFC-HAL-002 §3.7)
+- Widget-side date normalization or "nearest valid date" substitution on commit (SPEC-HAL-002 §3.11)
+- Implicit commit on blur, focus loss, popup dismiss, or navigation (SPEC-HAL-002 §4.11)
+- Direct write to `AppState` from widget event handlers (SPEC-HAL-002 §3.7)
 - Locale-automatic formatting inside the widget rendering layer
 - Hardcoded color values in `paint()` (INV-238-PAINT-3)
 - Geometry recomputation inside `paint()` (INV-238-PAINT-5)
@@ -645,8 +645,8 @@ The following are permanently forbidden. No RFC-238 amendment may lift these wit
 
 # 13. Out of Scope (Deferred)
 
-- **TimePicker** — separate RFC
-- **DateTimePicker** — separate RFC
-- **Date range selection** — separate RFC
-- **Week picker** — separate RFC
+- **TimePicker** — separate SPEC
+- **DateTimePicker** — separate SPEC
+- **Date range selection** — separate SPEC
+- **Week picker** — separate SPEC
 - **Locale-aware day/month name formatting** — caller responsibility; format adapter system to be defined separately if needed

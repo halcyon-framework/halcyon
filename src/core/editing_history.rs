@@ -1,4 +1,4 @@
-//! RFC-HAL-055: Undo/Redo for Text Editing
+//! SPEC-HAL-055: Undo/Redo for Text Editing
 //!
 //! Provides undo/redo history tracking for text editing operations.
 //! Stage 1: Single-line TextField support with full string snapshots.
@@ -208,7 +208,7 @@ pub struct UndoHistory {
     max_levels: usize,
     /// Merge window for consecutive edits (milliseconds)
     merge_window_ms: u64,
-    /// RFC-HAL-055 Stage 1.1: Suspended during IME composition
+    /// SPEC-HAL-055 Stage 1.1: Suspended during IME composition
     suspended: bool,
 }
 
@@ -242,7 +242,7 @@ impl UndoHistory {
     }
 
     // =========================================================================
-    // RFC-HAL-055 Stage 1.1: IME suspension
+    // SPEC-HAL-055 Stage 1.1: IME suspension
     // =========================================================================
 
     /// Suspend history recording (for IME composition).
@@ -300,7 +300,7 @@ impl UndoHistory {
         kind: EditKind,
         timestamp_ms: u64,
     ) -> bool {
-        // RFC-HAL-055 Stage 1.1: No-op during IME composition
+        // SPEC-HAL-055 Stage 1.1: No-op during IME composition
         if self.suspended {
             return false;
         }

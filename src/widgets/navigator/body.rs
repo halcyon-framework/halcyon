@@ -1,4 +1,4 @@
-// RFC-HAL-310: NavigatorBody — Item painter for the grid.
+// SPEC-HAL-310: NavigatorBody — Item painter for the grid.
 //
 // Phases 1-6: Static grid, selection, keyboard nav, hover, drag-to-reorder,
 // multi-item drag.
@@ -445,7 +445,7 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
                 }
                 let hit_index = self.hit_test_item(pe.local_pos.0, pe.local_pos.1, &state);
                 let is_dragging = state.drag.is_some();
-                let is_reorderable = false; // Reorder deferred (RFC-HAL-310 §14)
+                let is_reorderable = false; // Reorder deferred (SPEC-HAL-310 §14)
                 drop(state);
 
                 match pe.kind {
@@ -544,7 +544,7 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
                         if is_dragging {
                             let mut state = self.state.borrow_mut();
                             if let Some(_drag) = state.drag.take() {
-                                // Reorder events deferred (RFC-HAL-310 §14)
+                                // Reorder events deferred (SPEC-HAL-310 §14)
                                 state.shift_offsets.clear();
                                 state.drag_arm = None;
                             }

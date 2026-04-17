@@ -1,8 +1,8 @@
-// RFC-HAL-101: TextField Widget
-// RFC-HAL-105: Stage 1 — State Unification (Cleanup)
+// SPEC-HAL-101: TextField Widget
+// SPEC-HAL-105: Stage 1 — State Unification (Cleanup)
 //
 // ============================================================================
-// HORIZONTAL FOCUS VISIBILITY INVARIANTS (RFC-HAL-109 Stage H.1)
+// HORIZONTAL FOCUS VISIBILITY INVARIANTS (SPEC-HAL-109 Stage H.1)
 // ============================================================================
 //
 // INV-H.VIS1 — Focus X visibility:
@@ -105,11 +105,11 @@ pub struct TextFieldState {
     pub cursor: TextCursor,
     pub selection: Selection,
     pub layout_cache: TextLayoutCache,
-    pub scroll_x: f32, // RFC-HAL-141: Layout-owned, no Cell (mutated only in layout/event phase)
+    pub scroll_x: f32, // SPEC-HAL-141: Layout-owned, no Cell (mutated only in layout/event phase)
     pub drag_mode: TextFieldDragMode,
-    /// RFC-HAL-055: Undo/redo history
+    /// SPEC-HAL-055: Undo/redo history
     pub undo_history: UndoHistory,
-    /// RFC-HAL-055 Stage 1.1: Snapshot before IME composition started (for atomic undo)
+    /// SPEC-HAL-055 Stage 1.1: Snapshot before IME composition started (for atomic undo)
     pub ime_pre_composition_snapshot: Option<EditSnapshot>,
 }
 
@@ -127,12 +127,12 @@ impl TextFieldState {
         }
     }
 
-    /// RFC-HAL-055 Stage 1.1: Check if IME composition is active.
+    /// SPEC-HAL-055 Stage 1.1: Check if IME composition is active.
     pub fn is_composing(&self) -> bool {
         self.ime_pre_composition_snapshot.is_some()
     }
 
-    /// RFC-HAL-055 Stage 1.1: Clear IME composition state.
+    /// SPEC-HAL-055 Stage 1.1: Clear IME composition state.
     pub fn clear_composition(&mut self) {
         self.ime_pre_composition_snapshot = None;
     }
@@ -150,7 +150,7 @@ impl Default for TextFieldState {
 
 /// Single-line editable text widget.
 ///
-/// RFC-HAL-105 Stage 1: State unification complete.
+/// SPEC-HAL-105 Stage 1: State unification complete.
 /// Uses TextDocument, TextCursor, Selection from editing substrate.
 pub struct TextField {
     id: WidgetInternalId,
@@ -158,14 +158,14 @@ pub struct TextField {
     focused: bool,
     hover: bool,
     in_capture: bool,
-    /// RFC-HAL-159: Visual-only blink state. Mutated during paint with AllowPaintMutationGuard.
+    /// SPEC-HAL-159: Visual-only blink state. Mutated during paint with AllowPaintMutationGuard.
     blink_last_ms: Cell<u64>,
-    /// RFC-HAL-159: Visual-only blink state. Mutated during paint with AllowPaintMutationGuard.
+    /// SPEC-HAL-159: Visual-only blink state. Mutated during paint with AllowPaintMutationGuard.
     blink_caret_visible: Cell<bool>,
     config: TextFieldConfig,
-    // RFC-HAL-109 Stage F: Single-line vs multi-line editing policy
+    // SPEC-HAL-109 Stage F: Single-line vs multi-line editing policy
     editing_policy: TextEditingPolicy,
-    // RFC-HAL-107: Layout dirty flag - set by editing events, cleared by layout()
+    // SPEC-HAL-107: Layout dirty flag - set by editing events, cleared by layout()
     layout_dirty: Cell<bool>,
     // Cached metrics for paint (computed in layout)
     ascent: f32,
@@ -199,7 +199,7 @@ impl TextField {
         }
     }
 
-    /// RFC-HAL-101 Stage-4: Update caret blink state using frame time.
+    /// SPEC-HAL-101 Stage-4: Update caret blink state using frame time.
     fn update_caret_blink(&self, cx: &EventContext, blink_interval_ms: u64) {
         delegate::update_caret_blink(
             self.focused,
@@ -210,7 +210,7 @@ impl TextField {
         );
     }
 
-    /// RFC-HAL-101 Stage-4C: Update caret blink from raw frame time.
+    /// SPEC-HAL-101 Stage-4C: Update caret blink from raw frame time.
     fn update_caret_blink_from_frame_time(&self, now_ms: u64, blink_interval_ms: u64) {
         delegate::update_caret_blink(
             self.focused,
@@ -284,7 +284,7 @@ impl TextField {
 
     /// Set the text content.
     ///
-    /// RFC-HAL-158B INV-DIRTY-TEXT-1: This setter MUST propagate dirty to the widget tree.
+    /// SPEC-HAL-158B INV-DIRTY-TEXT-1: This setter MUST propagate dirty to the widget tree.
     /// Callers must provide tree context to ensure layout invalidation.
     pub fn set_text(&mut self, text: impl Into<String>, tree: &mut WidgetTree, node_id: NodeId) {
         self.state.document.set_text(text);
@@ -293,7 +293,7 @@ impl TextField {
         if self.state.cursor.pos > len {
             self.state.cursor.pos = len;
         }
-        // RFC-HAL-158B: Propagate dirty to tree
+        // SPEC-HAL-158B: Propagate dirty to tree
         tree.mark_layout_dirty(node_id);
     }
 
@@ -311,7 +311,7 @@ impl TextField {
     }
 
     // =========================================================================
-    // RFC-HAL-055: Undo/Redo helpers
+    // SPEC-HAL-055: Undo/Redo helpers
     // =========================================================================
 
     /// Capture current state as an EditSnapshot for undo/redo.
@@ -341,7 +341,7 @@ impl TextField {
     /// Perform undo operation.
     ///
     /// Returns true if undo was performed, false if nothing to undo.
-    /// RFC-HAL-055 Stage 1.1: Clears any active IME composition.
+    /// SPEC-HAL-055 Stage 1.1: Clears any active IME composition.
     fn perform_undo(&mut self, cx: &mut EventContext) -> bool {
         let performed = delegate::perform_undo(
             &mut self.state.ime_pre_composition_snapshot,
@@ -365,7 +365,7 @@ impl TextField {
     /// Perform redo operation.
     ///
     /// Returns true if redo was performed, false if nothing to redo.
-    /// RFC-HAL-055 Stage 1.1: Clears any active IME composition.
+    /// SPEC-HAL-055 Stage 1.1: Clears any active IME composition.
     fn perform_redo(&mut self, cx: &mut EventContext) -> bool {
         let performed = delegate::perform_redo(
             &mut self.state.ime_pre_composition_snapshot,
@@ -390,9 +390,9 @@ impl TextField {
     // Scrolling helpers
     // =========================================================================
 
-    /// RFC-HAL-107: Single-line TextField uses huge width to prevent wrapping.
+    /// SPEC-HAL-107: Single-line TextField uses huge width to prevent wrapping.
     /// Paragraph engine will never wrap at this width, ensuring single visual line.
-    /// RFC-HAL-109 Stage F: Used when editing_policy.single_line is true.
+    /// SPEC-HAL-109 Stage F: Used when editing_policy.single_line is true.
     const SINGLE_LINE_LAYOUT_WIDTH: f32 = 100_000.0;
 
     /// Get layout width based on editing policy.
@@ -404,7 +404,7 @@ impl TextField {
         }
     }
 
-    /// RFC-HAL-107: Get caret x_logical from boundaries (no shaping)
+    /// SPEC-HAL-107: Get caret x_logical from boundaries (no shaping)
     fn caret_x_from_boundaries(&self, caret_idx: usize) -> f32 {
         let boundaries = self.state.layout_cache.boundaries();
         // Find boundary where byte_start == caret_idx
@@ -448,7 +448,7 @@ impl TextField {
         boundaries.last().map(|b| b.x_logical).unwrap_or(0.0)
     }
 
-    /// RFC-HAL-107: Get total text width from boundaries (sentinel's x_logical)
+    /// SPEC-HAL-107: Get total text width from boundaries (sentinel's x_logical)
     fn text_width_from_boundaries(&self) -> f32 {
         let boundaries = self.state.layout_cache.boundaries();
         // Sentinel is the last boundary on line 0 - its x_logical is the line width
@@ -456,7 +456,7 @@ impl TextField {
     }
 
     // =========================================================================
-    // Focus target helpers (RFC-HAL-109 Stage H.1)
+    // Focus target helpers (SPEC-HAL-109 Stage H.1)
     // =========================================================================
 
     /// Caret X position in content coordinates (INV-H.FOCUS1).
@@ -485,13 +485,13 @@ impl TextField {
     }
 
     // =========================================================================
-    // Horizontal scroll visibility (RFC-HAL-109 Stage H.1)
+    // Horizontal scroll visibility (SPEC-HAL-109 Stage H.1)
     // =========================================================================
 
     /// Ensure focus target is visible within text viewport.
-    /// RFC-HAL-107: Uses boundary lookup instead of prefix-shaping.
-    /// RFC-HAL-109 Stage H.1: Uses unified focus target (INV-H.FOCUS1).
-    /// RFC-HAL-141: Takes &mut self - called from layout/event phase only, not paint.
+    /// SPEC-HAL-107: Uses boundary lookup instead of prefix-shaping.
+    /// SPEC-HAL-109 Stage H.1: Uses unified focus target (INV-H.FOCUS1).
+    /// SPEC-HAL-141: Takes &mut self - called from layout/event phase only, not paint.
     fn ensure_focus_visible(&mut self, text_viewport: RectF, caret_margin: f32) {
         let viewport_width = text_viewport.width;
         let content_width = self.text_width_from_boundaries();
@@ -555,7 +555,7 @@ impl TextField {
     }
 
     /// Compute caret X position with scroll offset applied
-    /// RFC-HAL-107: Uses boundary lookup instead of prefix-shaping.
+    /// SPEC-HAL-107: Uses boundary lookup instead of prefix-shaping.
     fn caret_x_scrolled(&self, caret_idx: usize, text_viewport: RectF) -> f32 {
         let text_start_x = text_viewport.x;
         let caret_x_raw = text_start_x + self.caret_x_from_boundaries(caret_idx);
@@ -668,7 +668,7 @@ impl Widget for TextField {
         let doc = &self.state.document;
         let doc_version = doc.version();
 
-        // RFC-HAL-109 Stage F: Get layout width from policy
+        // SPEC-HAL-109 Stage F: Get layout width from policy
         let layout_width = self.layout_width_for_policy(text_width);
 
         // INV-TEXT-GEOM-PHASE: Track layout width for synchronous rebuild
@@ -680,7 +680,7 @@ impl Widget for TextField {
         cache.set_color(cx.theme.colors.typography.primary); // use the main text color
         cache.set_caret_thickness(cx.theme.typography.caret_thickness);
 
-        // RFC-HAL-107: Rebuild if layout_dirty OR cache needs rebuild
+        // SPEC-HAL-107: Rebuild if layout_dirty OR cache needs rebuild
         // layout_dirty is set by editing events in handle_event()
         if self.layout_dirty.get() || cache.needs_rebuild(doc_version, layout_width) {
             cache.rebuild(doc.text(), doc_version, layout_width, cx.text_engine);
@@ -718,7 +718,7 @@ impl Widget for TextField {
         let height = padding_y * 2.0 + line_height;
         let width = constraints.max_width;
 
-        // RFC-HAL-141: Compute scroll visibility in layout phase (not paint).
+        // SPEC-HAL-141: Compute scroll visibility in layout phase (not paint).
         // This ensures scroll_x is set before paint reads it.
         let text_viewport = RectF::new(padding_x, padding_y, text_width, line_height);
         let caret_margin = cx.theme.typography.caret_margin;
@@ -758,7 +758,7 @@ impl Widget for TextField {
                 None,
             );
 
-            // RFC-R-013-v2: Subtle inner shadow for recessed input appearance
+            // SPEC-R-013-v2: Subtle inner shadow for recessed input appearance
             let s = &cx.theme.shadows;
             cx.paint_inner_shadow(
                 rect,
@@ -777,7 +777,7 @@ impl Widget for TextField {
         let descent = self.descent;
 
         let text_viewport = self.text_viewport(rect, padding_x, padding_y);
-        // RFC-HAL-092 Section 8A: Use baseline-anchored text placement
+        // SPEC-HAL-092 Section 8A: Use baseline-anchored text placement
         // INV-TYPO-CTRL-1: Control text uses actual font metrics, not line_height
         // INV-TYPO-CTRL-2: Glyphs must be fully contained within control bounds
         let baseline_y =
@@ -788,7 +788,7 @@ impl Widget for TextField {
         // Get current caret position (for rendering)
         let caret_idx = self.state.cursor.pos;
 
-        // RFC-HAL-141: ensure_focus_visible is now called from layout, not paint.
+        // SPEC-HAL-141: ensure_focus_visible is now called from layout, not paint.
         // Paint only reads scroll_x, never writes it.
 
         // Text X with scroll offset applied
@@ -913,7 +913,7 @@ impl Widget for TextField {
         // Reset caret to visible on any user activity (event phase, not paint phase)
         self.reset_caret_blink_on_activity(cx);
 
-        // RFC-HAL-108 §13: Centralized policy enforcement (focused Key/Text only)
+        // SPEC-HAL-108 §13: Centralized policy enforcement (focused Key/Text only)
         if self.in_capture && matches!(event, Event::Key(_) | Event::Text(_)) {
             let policy = TextEditPolicy {
                 enabled: self.config.is_enabled,
@@ -953,7 +953,7 @@ impl Widget for TextField {
                         let x_logical = pe.local_pos.0 - padding_x + scroll_x;
                         let hit_pos = hit_test_x_y(boundaries, x_logical, 0.0);
 
-                        // RFC-HAL-107 §6.7: Selection reset rules
+                        // SPEC-HAL-107 §6.7: Selection reset rules
                         self.state.cursor.pos = hit_pos;
                         self.state.cursor.preferred_x = None; // §6.7.3: click clears preferred_x
                         if pe.modifiers.shift {
@@ -1048,7 +1048,7 @@ impl Widget for TextField {
                     _ => false,
                 }
             }
-            // RFC-HAL-107: Key handling via substrate (no char-based helpers)
+            // SPEC-HAL-107: Key handling via substrate (no char-based helpers)
             Event::Key(KeyEvent {
                 key_code,
                 modifiers,
@@ -1182,7 +1182,7 @@ impl Widget for TextField {
                 }
                 cursor_moved
             }
-            // RFC-HAL-107: Text input via substrate
+            // SPEC-HAL-107: Text input via substrate
             Event::Text(text_event) if self.in_capture => {
                 // Clipboard and selection shortcuts: Cmd (macOS) or Ctrl (Windows/Linux)
                 #[cfg(target_os = "macos")]
@@ -1201,7 +1201,7 @@ impl Widget for TextField {
                     return true;
                 }
 
-                // RFC-HAL-055: Undo - Cmd/Ctrl + Z (without Shift)
+                // SPEC-HAL-055: Undo - Cmd/Ctrl + Z (without Shift)
                 if shortcut_mod
                     && !text_event.modifiers.shift
                     && (text_event.text == "z" || text_event.text == "Z")
@@ -1210,7 +1210,7 @@ impl Widget for TextField {
                     return true;
                 }
 
-                // RFC-HAL-055: Redo - Shift+Cmd+Z (macOS) or Ctrl+Y / Ctrl+Shift+Z (Windows/Linux)
+                // SPEC-HAL-055: Redo - Shift+Cmd+Z (macOS) or Ctrl+Y / Ctrl+Shift+Z (Windows/Linux)
                 #[cfg(target_os = "macos")]
                 {
                     if text_event.modifiers.meta
@@ -1239,7 +1239,7 @@ impl Widget for TextField {
                     }
                 }
 
-                // RFC-HAL-056: Copy - Cmd/Ctrl + C
+                // SPEC-HAL-056: Copy - Cmd/Ctrl + C
                 if shortcut_mod && (text_event.text == "c" || text_event.text == "C") {
                     if let Some(selected_text) = delegate::get_selection_text(
                         self.state.document.text(),
@@ -1250,7 +1250,7 @@ impl Widget for TextField {
                     return true;
                 }
 
-                // RFC-HAL-056: Cut - Cmd/Ctrl + X
+                // SPEC-HAL-056: Cut - Cmd/Ctrl + X
                 if shortcut_mod && (text_event.text == "x" || text_event.text == "X") {
                     // Copy selected text to clipboard first
                     if let Some(selected_text) = delegate::get_selection_text(
@@ -1282,10 +1282,10 @@ impl Widget for TextField {
                     return true;
                 }
 
-                // RFC-HAL-056: Paste - Cmd/Ctrl + V
+                // SPEC-HAL-056: Paste - Cmd/Ctrl + V
                 if shortcut_mod && (text_event.text == "v" || text_event.text == "V") {
                     if let Some(clipboard_text) = cx.clipboard_get_text() {
-                        // RFC-HAL-109 Stage F: Policy-controlled newline normalization
+                        // SPEC-HAL-109 Stage F: Policy-controlled newline normalization
                         let paste_text = if self.editing_policy.normalize_paste_newlines {
                             delegate::normalize_paste_newlines(clipboard_text)
                         } else {
@@ -1346,7 +1346,7 @@ impl Widget for TextField {
                 cx.invalidate_layout();
                 true
             }
-            // RFC-HAL-055 Stage 1.1: IME composition events
+            // SPEC-HAL-055 Stage 1.1: IME composition events
             Event::Ime(ime_event) if self.in_capture => {
                 match ime_event {
                     ImeEvent::PreEdit { text, cursor: _ } => {
@@ -1434,7 +1434,7 @@ impl Widget for TextField {
         self.blink_caret_visible.set(false);
         // Clear drag mode on blur
         self.state.drag_mode = TextFieldDragMode::None;
-        // RFC-HAL-055 Stage 1.1: Clear IME composition on blur
+        // SPEC-HAL-055 Stage 1.1: Clear IME composition on blur
         self.state.clear_composition();
         self.state.undo_history.resume();
     }
@@ -1467,7 +1467,7 @@ impl Widget for TextField {
 }
 
 // ============================================================================
-// Test Harness (RFC-HAL-109 Stage J: Consolidated)
+// Test Harness (SPEC-HAL-109 Stage J: Consolidated)
 // ============================================================================
 
 #[cfg(any(test, feature = "test-harness"))]
@@ -1535,7 +1535,7 @@ impl TextField {
     }
 
     /// Call ensure_focus_visible with test viewport.
-    /// RFC-HAL-141: Now requires &mut self since ensure_focus_visible mutates scroll_x.
+    /// SPEC-HAL-141: Now requires &mut self since ensure_focus_visible mutates scroll_x.
     pub fn ensure_visible_for_test(&mut self, viewport_width: f32) {
         let viewport = self.text_viewport_for_test(viewport_width);
         // Use default caret_margin (4.0) for tests

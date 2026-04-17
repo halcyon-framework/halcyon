@@ -1,5 +1,5 @@
-// RFC-HAL-107-V
-// Any failing test indicates a violation of RFC-HAL-107.
+// SPEC-HAL-107-V
+// Any failing test indicates a violation of SPEC-HAL-107.
 // Demo behavior is non-authoritative.
 //
 // NOTE:
@@ -57,12 +57,12 @@ fn make_utf8_boundaries(text: &str) -> Vec<ClusterBoundary> {
 }
 
 // ============================================================================
-// RFC-HAL-107 §1.1 — Cursor is a byte index
+// SPEC-HAL-107 §1.1 — Cursor is a byte index
 // ============================================================================
 
 #[test]
-fn cursor_is_byte_index_rfc_107_1_1() {
-    // RFC-HAL-107 §1.1: cursor.pos is a byte index into the document.
+fn cursor_is_byte_index_SPEC_107_1_1() {
+    // SPEC-HAL-107 §1.1: cursor.pos is a byte index into the document.
 
     let text = String::from("Hello");
 
@@ -84,12 +84,12 @@ fn cursor_is_byte_index_rfc_107_1_1() {
 }
 
 // ============================================================================
-// RFC-HAL-107 §1.2 — Cursor bounds
+// SPEC-HAL-107 §1.2 — Cursor bounds
 // ============================================================================
 
 #[test]
-fn cursor_within_bounds_after_insert_rfc_107_1_2() {
-    // RFC-HAL-107 §1.2: 0 <= cursor.pos <= text.len() always holds.
+fn cursor_within_bounds_after_insert_SPEC_107_1_2() {
+    // SPEC-HAL-107 §1.2: 0 <= cursor.pos <= text.len() always holds.
 
     let mut text = String::from("AB");
     let boundaries = make_ascii_boundaries(&text);
@@ -110,8 +110,8 @@ fn cursor_within_bounds_after_insert_rfc_107_1_2() {
 }
 
 #[test]
-fn cursor_within_bounds_after_delete_rfc_107_1_2() {
-    // RFC-HAL-107 §1.2: 0 <= cursor.pos <= text.len() always holds.
+fn cursor_within_bounds_after_delete_SPEC_107_1_2() {
+    // SPEC-HAL-107 §1.2: 0 <= cursor.pos <= text.len() always holds.
 
     let mut text = String::from("ABCDE");
     let boundaries = make_ascii_boundaries(&text);
@@ -138,12 +138,12 @@ fn cursor_within_bounds_after_delete_rfc_107_1_2() {
 }
 
 // ============================================================================
-// RFC-HAL-107 §1.3 — UTF-8 safety
+// SPEC-HAL-107 §1.3 — UTF-8 safety
 // ============================================================================
 
 #[test]
-fn cursor_never_splits_utf8_codepoint_rfc_107_1_3() {
-    // RFC-HAL-107 §1.3: cursor.pos never lands inside a UTF-8 codepoint.
+fn cursor_never_splits_utf8_codepoint_SPEC_107_1_3() {
+    // SPEC-HAL-107 §1.3: cursor.pos never lands inside a UTF-8 codepoint.
 
     // Text with multi-byte characters: "Héllo" where é is 2 bytes
     let mut text = String::from("Héllo");
@@ -167,8 +167,8 @@ fn cursor_never_splits_utf8_codepoint_rfc_107_1_3() {
 }
 
 #[test]
-fn cursor_at_char_boundary_after_utf8_insert_rfc_107_1_3() {
-    // RFC-HAL-107 §1.3: After inserting multi-byte char, cursor is at valid boundary.
+fn cursor_at_char_boundary_after_utf8_insert_SPEC_107_1_3() {
+    // SPEC-HAL-107 §1.3: After inserting multi-byte char, cursor is at valid boundary.
 
     let mut text = String::from("AB");
     let boundaries = make_ascii_boundaries(&text);
@@ -188,12 +188,12 @@ fn cursor_at_char_boundary_after_utf8_insert_rfc_107_1_3() {
 }
 
 // ============================================================================
-// RFC-HAL-107 §1.4 — Cursor stability (no implicit movement)
+// SPEC-HAL-107 §1.4 — Cursor stability (no implicit movement)
 // ============================================================================
 
 #[test]
-fn cursor_stable_without_operation_rfc_107_1_4() {
-    // RFC-HAL-107 §1.4: Cursor does not move unless explicitly instructed.
+fn cursor_stable_without_operation_SPEC_107_1_4() {
+    // SPEC-HAL-107 §1.4: Cursor does not move unless explicitly instructed.
 
     let text = String::from("Hello");
     let cursor = TextCursor::at(3);
@@ -205,12 +205,12 @@ fn cursor_stable_without_operation_rfc_107_1_4() {
 }
 
 // ============================================================================
-// RFC-HAL-107 §1.5 — No-op stability
+// SPEC-HAL-107 §1.5 — No-op stability
 // ============================================================================
 
 #[test]
-fn backspace_at_start_is_noop_rfc_107_1_5() {
-    // RFC-HAL-107 §1.5: Backspace at document start does nothing.
+fn backspace_at_start_is_noop_SPEC_107_1_5() {
+    // SPEC-HAL-107 §1.5: Backspace at document start does nothing.
 
     let mut text = String::from("Hello");
     let boundaries = make_ascii_boundaries(&text);
@@ -238,8 +238,8 @@ fn backspace_at_start_is_noop_rfc_107_1_5() {
 }
 
 #[test]
-fn delete_at_end_is_noop_rfc_107_1_5() {
-    // RFC-HAL-107 §1.5: Delete at document end does nothing.
+fn delete_at_end_is_noop_SPEC_107_1_5() {
+    // SPEC-HAL-107 §1.5: Delete at document end does nothing.
 
     let mut text = String::from("Hello");
     let boundaries = make_ascii_boundaries(&text);
@@ -265,12 +265,12 @@ fn delete_at_end_is_noop_rfc_107_1_5() {
 }
 
 // ============================================================================
-// RFC-HAL-107 §1.6 — Insertion delta
+// SPEC-HAL-107 §1.6 — Insertion delta
 // ============================================================================
 
 #[test]
-fn cursor_advances_by_inserted_length_rfc_107_1_6() {
-    // RFC-HAL-107 §1.6: After insertion, cursor.pos == old_pos + inserted_len.
+fn cursor_advances_by_inserted_length_SPEC_107_1_6() {
+    // SPEC-HAL-107 §1.6: After insertion, cursor.pos == old_pos + inserted_len.
 
     let mut text = String::from("AB");
     let boundaries = make_ascii_boundaries(&text);
@@ -301,8 +301,8 @@ fn cursor_advances_by_inserted_length_rfc_107_1_6() {
 }
 
 #[test]
-fn cursor_advances_by_multibyte_insert_length_rfc_107_1_6() {
-    // RFC-HAL-107 §1.6: Multi-byte insertion advances cursor by byte count.
+fn cursor_advances_by_multibyte_insert_length_SPEC_107_1_6() {
+    // SPEC-HAL-107 §1.6: Multi-byte insertion advances cursor by byte count.
 
     let mut text = String::from("AB");
     let boundaries = make_ascii_boundaries(&text);
@@ -333,12 +333,12 @@ fn cursor_advances_by_multibyte_insert_length_rfc_107_1_6() {
 }
 
 // ============================================================================
-// RFC-HAL-107 §1.7 — Deletion delta
+// SPEC-HAL-107 §1.7 — Deletion delta
 // ============================================================================
 
 #[test]
-fn cursor_moves_back_on_backspace_rfc_107_1_7() {
-    // RFC-HAL-107 §1.7: Backspace moves cursor back by deleted cluster size.
+fn cursor_moves_back_on_backspace_SPEC_107_1_7() {
+    // SPEC-HAL-107 §1.7: Backspace moves cursor back by deleted cluster size.
 
     let mut text = String::from("ABCDE");
     let boundaries = make_ascii_boundaries(&text);
@@ -365,8 +365,8 @@ fn cursor_moves_back_on_backspace_rfc_107_1_7() {
 }
 
 #[test]
-fn cursor_stays_on_delete_rfc_107_1_7() {
-    // RFC-HAL-107 §1.7: Delete removes char at cursor but cursor stays in place.
+fn cursor_stays_on_delete_SPEC_107_1_7() {
+    // SPEC-HAL-107 §1.7: Delete removes char at cursor but cursor stays in place.
 
     let mut text = String::from("ABCDE");
     let boundaries = make_ascii_boundaries(&text);
@@ -392,12 +392,12 @@ fn cursor_stays_on_delete_rfc_107_1_7() {
 }
 
 // ============================================================================
-// RFC-HAL-107 §1.8 — Selection collapse after edit
+// SPEC-HAL-107 §1.8 — Selection collapse after edit
 // ============================================================================
 
 #[test]
-fn selection_collapses_to_cursor_after_insert_rfc_107_1_8() {
-    // RFC-HAL-107 §1.8: After insertion, selection collapses to cursor position.
+fn selection_collapses_to_cursor_after_insert_SPEC_107_1_8() {
+    // SPEC-HAL-107 §1.8: After insertion, selection collapses to cursor position.
 
     let mut text = String::from("ABCDEF");
     let boundaries = make_ascii_boundaries(&text);
@@ -422,8 +422,8 @@ fn selection_collapses_to_cursor_after_insert_rfc_107_1_8() {
 }
 
 #[test]
-fn selection_collapses_to_cursor_after_delete_rfc_107_1_8() {
-    // RFC-HAL-107 §1.8: After deletion, selection collapses to cursor position.
+fn selection_collapses_to_cursor_after_delete_SPEC_107_1_8() {
+    // SPEC-HAL-107 §1.8: After deletion, selection collapses to cursor position.
 
     let mut text = String::from("ABCDEF");
     let boundaries = make_ascii_boundaries(&text);
@@ -454,12 +454,12 @@ fn selection_collapses_to_cursor_after_delete_rfc_107_1_8() {
 }
 
 // ============================================================================
-// RFC-HAL-107 §1.9 — Boundary validity after operations
+// SPEC-HAL-107 §1.9 — Boundary validity after operations
 // ============================================================================
 
 #[test]
-fn cursor_at_valid_boundary_after_insert_rfc_107_1_9() {
-    // RFC-HAL-107 §1.9: After insert, cursor.pos is a valid boundary position.
+fn cursor_at_valid_boundary_after_insert_SPEC_107_1_9() {
+    // SPEC-HAL-107 §1.9: After insert, cursor.pos is a valid boundary position.
 
     let mut text = String::from("Hello");
     let boundaries = make_ascii_boundaries(&text);
@@ -486,8 +486,8 @@ fn cursor_at_valid_boundary_after_insert_rfc_107_1_9() {
 }
 
 #[test]
-fn cursor_at_valid_boundary_after_delete_rfc_107_1_9() {
-    // RFC-HAL-107 §1.9: After delete, cursor.pos is a valid boundary position.
+fn cursor_at_valid_boundary_after_delete_SPEC_107_1_9() {
+    // SPEC-HAL-107 §1.9: After delete, cursor.pos is a valid boundary position.
 
     let mut text = String::from("Hello");
     let boundaries = make_ascii_boundaries(&text);

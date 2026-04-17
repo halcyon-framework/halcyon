@@ -1,6 +1,6 @@
-# **RFC-HAL-076 — StyleCache v2 (Hot-Path Caching for Layout & Paint)**
+# **SPEC-HAL-076 — StyleCache v2 (Hot-Path Caching for Layout & Paint)**
 
-**RFC-HAL-076**
+**SPEC-HAL-076**
 **StyleCache v2 — Hot-Path Style Snapshot Caching**
 **Author:** Halcyon Architect
 **Status:** Draft
@@ -8,11 +8,11 @@
 
 **Depends On:**
 
-* RFC-HAL-072 Declarative StyleSheets
-* RFC-HAL-073 Composition & Inheritance
-* RFC-HAL-074 Style Runtime Engine
-* RFC-HAL-075 SIMD Merge Engine
-* RFC-HAL-046 Widget Model v2
+* SPEC-HAL-072 Declarative StyleSheets
+* SPEC-HAL-073 Composition & Inheritance
+* SPEC-HAL-074 Style Runtime Engine
+* SPEC-HAL-075 SIMD Merge Engine
+* SPEC-HAL-046 Widget Model v2
 
 **Implements:**
 A **multi-layer caching system** that prevents redundant style merges or recomputation during layout/paint.
@@ -22,7 +22,7 @@ Designed for extremely large UI trees (100k+ nodes) with real-time theme switchi
 
 # **1. Motivation**
 
-The merge engine in RFC-075 is fast, but not free.
+The merge engine in SPEC-075 is fast, but not free.
 
 Some trees won’t need full merges on every traversal:
 
@@ -53,7 +53,7 @@ To avoid unnecessary CPU load, Halcyon needs a **tiered StyleCache** that:
 
 ### **Secondary**
 
-* Baseline for Style Animations (upcoming RFC)
+* Baseline for Style Animations (upcoming SPEC)
 * Integrate with Flex/Layout engines
 * Provide constant-time “should I layout?” checks
 
@@ -68,7 +68,7 @@ StyleSheet + Mixin + Variant + Inherit
          ↓
    StyleCache.lookup(hash)
          ↓             ↘ no
-   cached_snapshot? ———→ merge via RFC-075 → snapshot
+   cached_snapshot? ———→ merge via SPEC-075 → snapshot
          ↓
    store snapshot in LRU
          ↓
@@ -157,7 +157,7 @@ Checked via hash mismatch or diff.
 ### **6.2 Layout Dirty**
 
 Layout-affecting bits changed.
-From RFC-075 `LAYOUT_AFFECTING`.
+From SPEC-075 `LAYOUT_AFFECTING`.
 
 ### **6.3 Paint Dirty**
 
@@ -193,7 +193,7 @@ Allows de-duping large static UI structures.
 076 sets up fields needed for animation system:
 
 * `animatable_mask` tells which properties are animatable
-* future RFC will create a live “AnimatedLayer” overlay
+* future SPEC will create a live “AnimatedLayer” overlay
 * diff + animatable_mask drive animation triggers
 
 ---

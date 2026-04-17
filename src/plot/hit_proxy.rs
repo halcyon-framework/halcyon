@@ -1,4 +1,4 @@
-// RFC-HAL-296 Phase 2b: HitProxy — Main-Thread Hit-Test Data
+// SPEC-HAL-296 Phase 2b: HitProxy — Main-Thread Hit-Test Data
 //
 // Pure coordinate math for hit-testing, selection rects, and Y-range queries.
 // No GPU types, no wgpu — lives entirely on the main thread.

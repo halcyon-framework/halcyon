@@ -1,4 +1,4 @@
-// RFC-HAL-236: Overlay Layer Composition and Hit-Test Authority
+// SPEC-HAL-236: Overlay Layer Composition and Hit-Test Authority
 // Integration tests proving overlay surfaces are explicitly layered, LIFO-ordered,
 // and auto-terminated by navigation path changes.
 

@@ -1,4 +1,4 @@
-# RFC-HAL-124
+# SPEC-HAL-124
 
 **Keyboard Type-Ahead Search Contract**
 
@@ -8,16 +8,16 @@
 **Layer:** Interaction / Navigation
 **Depends on:**
 
-* RFC-HAL-114 (List & ListItem Selection Model)
-* RFC-HAL-116 (Tree & TreeItem Interaction Model)
-* RFC-HAL-118 (Virtualized ListView & TreeView Contract)
+* SPEC-HAL-114 (List & ListItem Selection Model)
+* SPEC-HAL-116 (Tree & TreeItem Interaction Model)
+* SPEC-HAL-118 (Virtualized ListView & TreeView Contract)
 
 **Non-Goals:**
 
 * Text input fields
 * Full-text search UI
 * IME composition
-* Accessibility narration (handled by RFC-HAL-125)
+* Accessibility narration (handled by SPEC-HAL-125)
 
 ---
 
@@ -25,7 +25,7 @@
 
 Type-ahead search enables **fast, keyboard-only navigation** by typing character sequences that match item labels.
 
-This RFC defines a **shared, deterministic contract** for type-ahead behavior across list- and tree-based widgets.
+This SPEC defines a **shared, deterministic contract** for type-ahead behavior across list- and tree-based widgets.
 
 If type-ahead changes selection, expands nodes, or activates items implicitly, the implementation is **incorrect by definition**.
 
@@ -225,8 +225,8 @@ Programmatic triggering of type-ahead is forbidden.
 
 ### Delegated:
 
-* focus changes → focus system (RFC-HAL-126)
-* scrolling → scroll overlay (RFC-HAL-110)
+* focus changes → focus system (SPEC-HAL-126)
+* scrolling → scroll overlay (SPEC-HAL-110)
 
 ---
 

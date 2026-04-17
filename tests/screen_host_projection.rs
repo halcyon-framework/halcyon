@@ -1,4 +1,4 @@
-// RFC-HAL-248: ScreenHost → NavigationRoot Projection Pull
+// SPEC-HAL-248: ScreenHost → NavigationRoot Projection Pull
 // Integration tests proving ScreenHost is a pure, pull-only consumer of projection data.
 // Navigation state changes are invisible to ScreenHost until an explicit projection pull.
 

@@ -1,15 +1,15 @@
-# RFC-HAL-096C — Geometry Token Enforcement and Migration Law
+# SPEC-HAL-096C — Geometry Token Enforcement and Migration Law
 
 **Status:** Draft
 **Layer:** Architecture / Enforcement
 **Depends on:**
 
-* RFC-HAL-002 (Constitution and Architectural Invariants)
-* RFC-HAL-090 (Logical Grid System and Compact Layout Rules)
-* RFC-HAL-093 (Visual Appearance and Radii System)
-* RFC-HAL-094 (Component Geometry and Layout Rules)
-* RFC-HAL-096A (Style Primitives and Decoration Stack)
-* RFC-HAL-096B (Geometry Tokens and Canonical Metrics)
+* SPEC-HAL-002 (Constitution and Architectural Invariants)
+* SPEC-HAL-090 (Logical Grid System and Compact Layout Rules)
+* SPEC-HAL-093 (Visual Appearance and Radii System)
+* SPEC-HAL-094 (Component Geometry and Layout Rules)
+* SPEC-HAL-096A (Style Primitives and Decoration Stack)
+* SPEC-HAL-096B (Geometry Tokens and Canonical Metrics)
 
 **Supersedes:** None
 **Scope:** Widget layout, paint, hit-testing, and geometry literals
@@ -19,7 +19,7 @@
 
 ## 1. Purpose
 
-This RFC makes **geometry token usage mandatory** and **hardcoded geometry literals illegal** in Halcyon widget code, except for explicitly enumerated exceptions.
+This SPEC makes **geometry token usage mandatory** and **hardcoded geometry literals illegal** in Halcyon widget code, except for explicitly enumerated exceptions.
 
 This document is **enforcement-only**.
 
@@ -31,7 +31,7 @@ It introduces:
 * and a review gate.
 
 No new geometry tokens are defined here.
-No visual behavior is changed by this RFC.
+No visual behavior is changed by this SPEC.
 
 ---
 
@@ -56,7 +56,7 @@ A value sourced from theme-level specs defined in:
 * `Theme.padding`
 * `Theme.borders`
 * `Theme.radii`
-* component geometry tables defined by RFC-HAL-094
+* component geometry tables defined by SPEC-HAL-094
 
 **Token-Available Context**
 Any code path where `Theme` is accessible (layout/paint contexts, widget runtime).
@@ -67,7 +67,7 @@ Any code path where `Theme` is accessible (layout/paint contexts, widget runtime
 
 ### 3.1 New Hardcoded Geometry (Hard Law)
 
-After adoption of this RFC:
+After adoption of this SPEC:
 
 > **No new geometry literals may be introduced** in any widget layout, paint, or hit-testing code when a token exists or could exist.
 
@@ -121,7 +121,7 @@ Such literals must be marked with:
 
 ```rust
 // UNMAPPED-GEOMETRY: <reason>
-// RFC-HAL-096C
+// SPEC-HAL-096C
 ```
 
 ---
@@ -135,9 +135,9 @@ These may use literals freely but **must not be copy-pasted into production widg
 
 ---
 
-### 4.3 Pre-RFC Legacy Code (Temporary)
+### 4.3 Pre-SPEC Legacy Code (Temporary)
 
-Existing literals predating this RFC are tolerated **only until migrated** under Section 6.
+Existing literals predating this SPEC are tolerated **only until migrated** under Section 6.
 
 No new usage is allowed.
 
@@ -145,13 +145,13 @@ No new usage is allowed.
 
 ## 5. Token Authority Resolution
 
-When multiple RFCs appear relevant, authority resolves as follows:
+When multiple SPECs appear relevant, authority resolves as follows:
 
-1. **RFC-HAL-002** — absolute invariants
-2. **RFC-HAL-094** — component geometry (heights, structural dimensions)
-3. **RFC-HAL-093** — borders, radii, visual appearance
-4. **RFC-HAL-090** — spacing, padding, grid system
-5. **RFC-HAL-096B** — token definitions and aliases
+1. **SPEC-HAL-002** — absolute invariants
+2. **SPEC-HAL-094** — component geometry (heights, structural dimensions)
+3. **SPEC-HAL-093** — borders, radii, visual appearance
+4. **SPEC-HAL-090** — spacing, padding, grid system
+5. **SPEC-HAL-096B** — token definitions and aliases
 
 Lower layers may not override higher ones.
 
@@ -177,30 +177,30 @@ let border = cx.theme.borders.b1;
 
 ---
 
-### Phase 2 — Token Missing but RFC-Defined
+### Phase 2 — Token Missing but SPEC-Defined
 
-If the geometry is specified by an RFC but not yet wired into `Theme`:
+If the geometry is specified by an SPEC but not yet wired into `Theme`:
 
 * Leave the literal,
 * Add `UNMAPPED-GEOMETRY`,
-* Reference the governing RFC.
+* Reference the governing SPEC.
 
 Example:
 
 ```rust
 // UNMAPPED-GEOMETRY: Scrollbar thumb min size
-// Governed by RFC-HAL-094, token not yet wired
+// Governed by SPEC-HAL-094, token not yet wired
 let min_thumb = 22.0;
 ```
 
 ---
 
-### Phase 3 — No RFC Coverage
+### Phase 3 — No SPEC Coverage
 
-If no RFC defines the value:
+If no SPEC defines the value:
 
 * The literal is allowed,
-* **But a new RFC is REQUIRED** before generalization.
+* **But a new SPEC is REQUIRED** before generalization.
 
 Ad-hoc reuse is forbidden.
 
@@ -221,8 +221,8 @@ Any PR that:
 3. Any UNMAPPED geometry clearly marked and justified.
 4. PR description references:
 
-    * `RFC-HAL-096B`
-    * `RFC-HAL-096C`
+    * `SPEC-HAL-096B`
+    * `SPEC-HAL-096C`
 
 Failure on any point is a **hard reject**.
 
@@ -230,7 +230,7 @@ Failure on any point is a **hard reject**.
 
 ## 8. Enforcement Model
 
-This RFC is enforced by:
+This SPEC is enforced by:
 
 * code review,
 * architectural audits,
@@ -243,7 +243,7 @@ The rule is not.
 
 ## 9. Non-Goals
 
-This RFC does **not**:
+This SPEC does **not**:
 
 * introduce new tokens,
 * redesign widgets,

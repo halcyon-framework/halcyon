@@ -171,7 +171,7 @@ fn test_listview_uses_adapter_abstraction() {
 
 /// Test: CellsInvalidated → BindingDirty on affected rows.
 ///
-/// RFC-HAL-188 §9 + RFC-HAL-189 §6: CellsInvalidated drives BindingDirty, not recreation.
+/// SPEC-HAL-188 §9 + SPEC-HAL-189 §6: CellsInvalidated drives BindingDirty, not recreation.
 #[test]
 fn test_cells_invalidated_drives_binding_dirty() {
     let source = ContractTestSource::with_rows(5);
@@ -239,7 +239,7 @@ fn test_cells_invalidated_all_drives_binding_dirty_all() {
 
 /// Test: PolicyInvalidated → PolicyDirty on affected rows.
 ///
-/// RFC-HAL-188 §9 + RFC-HAL-189 §6: PolicyInvalidated drives PolicyDirty.
+/// SPEC-HAL-188 §9 + SPEC-HAL-189 §6: PolicyInvalidated drives PolicyDirty.
 #[test]
 fn test_policy_invalidated_drives_policy_dirty() {
     let source = ContractTestSource::with_rows(5);
@@ -302,7 +302,7 @@ fn test_policy_invalidated_all_drives_policy_dirty_all() {
 
 /// Test: BaseOrderReplaced → identity death → hosts cleared.
 ///
-/// RFC-HAL-189 INV-189-BASE-ORDER-REPLACED: This is the ONLY valid path for clearing hosts.
+/// SPEC-HAL-189 INV-189-BASE-ORDER-REPLACED: This is the ONLY valid path for clearing hosts.
 #[test]
 fn test_base_order_replaced_triggers_identity_death() {
     let source = ContractTestSource::with_rows(5);
@@ -343,7 +343,7 @@ fn test_base_order_replaced_triggers_identity_death() {
 
 /// Test: Non-identity invalidation never clears hosts.
 ///
-/// RFC-HAL-189: CellsInvalidated, PolicyInvalidated, ExtentChanged do NOT clear hosts.
+/// SPEC-HAL-189: CellsInvalidated, PolicyInvalidated, ExtentChanged do NOT clear hosts.
 #[test]
 fn test_non_identity_invalidation_never_clears_hosts() {
     let source = ContractTestSource::with_rows(5);

@@ -1,4 +1,4 @@
-# RFC-HAL-302: **Indicator Series Types**
+# SPEC-HAL-302: **Indicator Series Types**
 
 ### *AreaSeries, HistogramSeries, and Indicator Convenience Builders*
 
@@ -6,13 +6,13 @@
 **Status:** Draft
 **Depends on:**
 
-* RFC-HAL-296 (Plot — Coordinate-Authority Rendering System)
+* SPEC-HAL-296 (Plot — Coordinate-Authority Rendering System)
 
 ---
 
 # 1. Purpose
 
-This RFC defines additional Series types needed for technical
+This SPEC defines additional Series types needed for technical
 indicator visualization: filled areas between two lines (Bollinger
 Bands, Ichimoku Cloud, channels), positive/negative histogram bars
 (MACD histogram, momentum), and convenience builders that compose

@@ -1,5 +1,5 @@
 // =============================================================================
-// RFC-HAL-200: Tabular Intent Policy
+// SPEC-HAL-200: Tabular Intent Policy
 // =============================================================================
 //
 // Substrate-level, declarative intent policy that governs interaction
@@ -42,7 +42,7 @@ use crate::core::ordered_selection::{SelectionInteractionModel, SelectionMode};
 
 /// When activation callbacks fire.
 ///
-/// RFC-HAL-200 §7.2: Activation is distinct from selection.
+/// SPEC-HAL-200 §7.2: Activation is distinct from selection.
 /// Activation opens, runs, or invokes. Selection marks for batch operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActivationMode {
@@ -56,7 +56,7 @@ pub enum ActivationMode {
 
 /// Whether Shift+click/Shift+nav performs range selection.
 ///
-/// RFC-HAL-200 §7.3.
+/// SPEC-HAL-200 §7.3.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RangePolicy {
     /// Shift has no special behavior.
@@ -67,7 +67,7 @@ pub enum RangePolicy {
 
 /// Whether pointer drag performs range selection.
 ///
-/// RFC-HAL-200 §7.4.
+/// SPEC-HAL-200 §7.4.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DragPolicy {
     /// Drag has no selection effect.
@@ -78,7 +78,7 @@ pub enum DragPolicy {
 
 /// Whether clicking a subcontrol selects the parent row.
 ///
-/// RFC-HAL-200 §7.5.
+/// SPEC-HAL-200 §7.5.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SubcontrolBehavior {
     /// Clicking anywhere in the row (including subcontrols) selects it.
@@ -93,7 +93,7 @@ pub enum SubcontrolBehavior {
 
 /// Semantic input abstraction.
 ///
-/// RFC-HAL-200 §8.1: Widgets translate raw PointerEvent/KeyEvent into this
+/// SPEC-HAL-200 §8.1: Widgets translate raw PointerEvent/KeyEvent into this
 /// before consulting the policy. Widgets are responsible for hit-testing
 /// coordinates to RowId, detecting click vs double-click vs drag, and
 /// classifying subcontrol hits. Widgets are NOT responsible for interpreting
@@ -124,7 +124,7 @@ pub enum IntentInput {
 
 /// State snapshot provided at interpretation time.
 ///
-/// RFC-HAL-200 §8.2: Read-only context. The policy never writes to it.
+/// SPEC-HAL-200 §8.2: Read-only context. The policy never writes to it.
 /// Widgets/substrate populate this before calling interpret().
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IntentContext {
@@ -156,7 +156,7 @@ impl IntentContext {
 
 /// Declarative intent policy for all tabular consumers.
 ///
-/// RFC-HAL-200 §7: All fields are configuration values set at construction time.
+/// SPEC-HAL-200 §7: All fields are configuration values set at construction time.
 /// None are mutated at runtime.
 ///
 /// FORBID-INTENT-3: This struct MUST NOT contain Cell, RefCell, Rc, Arc,
@@ -216,7 +216,7 @@ impl TabularIntentPolicy {
 
     /// Interpret a semantic input event into zero or more tabular intents.
     ///
-    /// RFC-HAL-200 §8: Single interpretation entry point.
+    /// SPEC-HAL-200 §8: Single interpretation entry point.
     /// Returns a Vec<TabularIntent>; a single input may produce multiple intents.
     ///
     /// INV-INTENT-PURE-1: This method is a pure function. It reads input and
@@ -230,7 +230,7 @@ impl TabularIntentPolicy {
             } => self.interpret_click(*target, *modifiers, *is_subcontrol),
             IntentInput::DoubleClick { target } => self.interpret_double_click(*target),
             IntentInput::DragStart { .. } => {
-                // RFC-HAL-200 §8.5: Drag state (active, anchor) is owned by the widget.
+                // SPEC-HAL-200 §8.5: Drag state (active, anchor) is owned by the widget.
                 // DragStart does not produce selection intents from the policy.
                 Vec::new()
             }
@@ -243,7 +243,7 @@ impl TabularIntentPolicy {
     }
 
     // =========================================================================
-    // Pointer interpretation — RFC-HAL-200 §8.3
+    // Pointer interpretation — SPEC-HAL-200 §8.3
     // =========================================================================
 
     fn interpret_click(
@@ -325,7 +325,7 @@ impl TabularIntentPolicy {
     }
 
     // =========================================================================
-    // Drag interpretation — RFC-HAL-200 §8.5
+    // Drag interpretation — SPEC-HAL-200 §8.5
     // =========================================================================
 
     fn interpret_drag_move(&self, target: RowId) -> Vec<TabularIntent> {
@@ -340,7 +340,7 @@ impl TabularIntentPolicy {
     }
 
     // =========================================================================
-    // Keyboard interpretation — RFC-HAL-200 §8.4
+    // Keyboard interpretation — SPEC-HAL-200 §8.4
     // =========================================================================
 
     fn interpret_key_press(

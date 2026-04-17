@@ -1,11 +1,11 @@
-# RFC-HAL-113
+# SPEC-HAL-113
 
 **ToggleSwitch Behavior Contract**
 
 **Status:** Design — Approved
 **Scope:** Binary visual switch controls
 **Applies to:** ToggleSwitch
-**Non-Goals:** Checkbox semantics (RFC-111), RadioButton semantics (RFC-111), visual styling, animation, theming
+**Non-Goals:** Checkbox semantics (SPEC-111), RadioButton semantics (SPEC-111), visual styling, animation, theming
 
 ---
 
@@ -18,7 +18,7 @@ ToggleSwitch widgets are commonly confused with checkboxes but have distinct int
 * distinct accessibility semantics
 * often used for immediate-effect settings
 
-This RFC defines a **strict interaction contract** for ToggleSwitch, building upon the activation semantics of RFC-HAL-112 while clarifying ToggleSwitch-specific behavior.
+This SPEC defines a **strict interaction contract** for ToggleSwitch, building upon the activation semantics of SPEC-HAL-112 while clarifying ToggleSwitch-specific behavior.
 
 ---
 
@@ -46,11 +46,11 @@ State transitions are **discrete**, not animated (animation is a visual concern,
 
 ---
 
-## 3. Inheritance from RFC-HAL-112
+## 3. Inheritance from SPEC-HAL-112
 
 ### INV-TS1 — Timing Semantics Inheritance
 
-ToggleSwitch **inherits** all activation timing rules from RFC-HAL-112 (Button Interaction Contract):
+ToggleSwitch **inherits** all activation timing rules from SPEC-HAL-112 (Button Interaction Contract):
 
 * activation on release, not press
 * pointer capture during press
@@ -58,7 +58,7 @@ ToggleSwitch **inherits** all activation timing rules from RFC-HAL-112 (Button I
 * single activation per interaction
 * disabled state handling
 
-All invariants from RFC-HAL-112 sections 4-9 apply unless explicitly overridden below.
+All invariants from SPEC-HAL-112 sections 4-9 apply unless explicitly overridden below.
 
 ---
 
@@ -66,12 +66,12 @@ All invariants from RFC-HAL-112 sections 4-9 apply unless explicitly overridden 
 
 ### INV-TS2 — Space-Only Activation
 
-ToggleSwitch **overrides** RFC-HAL-112 INV-K2 (Activation Keys):
+ToggleSwitch **overrides** SPEC-HAL-112 INV-K2 (Activation Keys):
 
 * `Space` activates ToggleSwitch
 * `Enter` MUST NOT activate ToggleSwitch
 
-Rationale: Consistency with RFC-HAL-111 (Checkbox/RadioButton), which reserves Enter for default button activation.
+Rationale: Consistency with SPEC-HAL-111 (Checkbox/RadioButton), which reserves Enter for default button activation.
 
 ---
 
@@ -107,15 +107,15 @@ ToggleSwitch activates via press-release cycle:
 * press inside → release outside → cancel
 * press outside → release inside → no activation
 
-Identical to RFC-HAL-112 pointer semantics.
+Identical to SPEC-HAL-112 pointer semantics.
 
 ---
 
 ### INV-TS6 — No Drag Toggle (Current Scope)
 
-Drag-based toggle (sliding the switch) is **out of scope** for this RFC.
+Drag-based toggle (sliding the switch) is **out of scope** for this SPEC.
 
-If implemented in the future, it must be defined in a separate RFC or amendment.
+If implemented in the future, it must be defined in a separate SPEC or amendment.
 
 ---
 
@@ -142,7 +142,7 @@ When disabled:
 * no hover effects
 * no keyboard interaction
 
-Inherits INV-D1 from RFC-HAL-112.
+Inherits INV-D1 from SPEC-HAL-112.
 
 ---
 
@@ -180,7 +180,7 @@ Programmatic changes:
 
 * Layout system: determines widget rect
 * Input system: delivers normalized input events
-* RFC-HAL-112: activation timing semantics (inherited)
+* SPEC-HAL-112: activation timing semantics (inherited)
 
 ---
 
@@ -227,11 +227,11 @@ Any ToggleSwitch implementation MUST include tests for:
 
 Planned widget: `ToggleSwitch`
 
-Related RFCs:
+Related SPECs:
 
-* RFC-HAL-111 (Checkbox & RadioButton Contract)
-* RFC-HAL-112 (Button Interaction Contract)
-* RFC-HAL-086 (Input Fusion)
+* SPEC-HAL-111 (Checkbox & RadioButton Contract)
+* SPEC-HAL-112 (Button Interaction Contract)
+* SPEC-HAL-086 (Input Fusion)
 
 ---
 
@@ -245,8 +245,8 @@ It is a distinct control with specific semantics. Any implementation that confla
 
 ## Validation Checklist
 
-- [ ] Scope is non-overlapping with other RFCs
+- [ ] Scope is non-overlapping with other SPECs
 - [ ] Ownership boundaries are explicit
-- [ ] All cross-RFC references are valid
+- [ ] All cross-SPEC references are valid
 - [ ] Forbidden behaviors are explicitly listed
 - [ ] Behavior is mechanically testable

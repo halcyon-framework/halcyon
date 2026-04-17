@@ -1,19 +1,19 @@
-# RFC-HAL-167: TabularSubstrate — Body Domain and Row Projection
+# SPEC-HAL-167: TabularSubstrate — Body Domain and Row Projection
 
 **Status:** Implemented / Closed
 **Layer:** Structural Domains / Virtualization Projection  
 **Audience:** Engine, Layout, Virtualization  
 **Depends on:**  
-RFC-HAL-008, RFC-HAL-024, RFC-HAL-037, RFC-HAL-086, RFC-HAL-131A/B/C, RFC-HAL-141, RFC-HAL-145, RFC-HAL-146,
-RFC-HAL-158  
-**Parent:** RFC-HAL-164  
-**Consumes:** RFC-HAL-165, RFC-HAL-166
+SPEC-HAL-008, SPEC-HAL-024, SPEC-HAL-037, SPEC-HAL-086, SPEC-HAL-131A/B/C, SPEC-HAL-141, SPEC-HAL-145, SPEC-HAL-146,
+SPEC-HAL-158  
+**Parent:** SPEC-HAL-164  
+**Consumes:** SPEC-HAL-165, SPEC-HAL-166
 
 ---
 
 ## 1. Purpose
 
-This RFC defines the **Body Domain** and the **Row Projection** mechanism for TabularSubstrate.
+This SPEC defines the **Body Domain** and the **Row Projection** mechanism for TabularSubstrate.
 
 It exists to enforce:
 
@@ -166,7 +166,7 @@ Explicitly illegal:
 
 ## 11. Scope Boundaries
 
-This RFC does **not** define:
+This SPEC does **not** define:
 
 - selection semantics
 - inline editors
@@ -178,21 +178,21 @@ Those are layered later.
 
 ---
 
-## 12. Relationship to Deprecated RFCs
+## 12. Relationship to Deprecated SPECs
 
-This RFC replaces body/row intent from:
+This SPEC replaces body/row intent from:
 
-- RFC-HAL-118
-- RFC-HAL-118B
-- RFC-HAL-118P
+- SPEC-HAL-118
+- SPEC-HAL-118B
+- SPEC-HAL-118P
 
 No behavior is inherited.
 
 ---
 
-## 13. Next RFC
+## 13. Next SPEC
 
-RFC-HAL-168 will define:
+SPEC-HAL-168 will define:
 
 **Horizontal Geometry Resolution and Scroll Coupling**
 
@@ -200,4 +200,4 @@ RFC-HAL-168 will define:
 
 ## 14. Closure
 
-**This RFC is fully implemented and closed.** Implementation: `src/widgets/tabular_view/body.rs` (BodyDomain, RowProjection, CellProjection), `row.rs` (RowId, RowModel, CellId). All invariants (INVARIANT-1 through INVARIANT-6) enforced by structural domain separation, identity-based row/cell projection, and virtualization lifecycle. No further work permitted under this RFC.
+**This SPEC is fully implemented and closed.** Implementation: `src/widgets/tabular_view/body.rs` (BodyDomain, RowProjection, CellProjection), `row.rs` (RowId, RowModel, CellId). All invariants (INVARIANT-1 through INVARIANT-6) enforced by structural domain separation, identity-based row/cell projection, and virtualization lifecycle. No further work permitted under this SPEC.

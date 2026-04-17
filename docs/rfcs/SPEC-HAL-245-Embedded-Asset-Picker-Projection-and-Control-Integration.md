@@ -1,4 +1,4 @@
-# RFC-HAL-245: Embedded Asset Picker — Projection and Control Integration
+# SPEC-HAL-245: Embedded Asset Picker — Projection and Control Integration
 
 **Status:** Draft
 **Layer:** UI Composition / ViewModel Integration / Control Embedding

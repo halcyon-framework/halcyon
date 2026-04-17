@@ -1,6 +1,6 @@
-# **RFC-HAL-091 — Adaptive Density Modes**
+# **SPEC-HAL-091 — Adaptive Density Modes**
 
-**RFC-HAL-091**
+**SPEC-HAL-091**
 **Adaptive Density Modes**
 **Author:** Halcyon Architect
 **Status:** PROPOSED
@@ -8,17 +8,17 @@
 
 **Depends On:**
 
-* RFC-HAL-008 — Layout Engine
-* RFC-HAL-012 — Theming System
-* RFC-HAL-072 — Declarative Widget Style System
-* RFC-HAL-090 — Logical Grid & Compact Layout Rules
+* SPEC-HAL-008 — Layout Engine
+* SPEC-HAL-012 — Theming System
+* SPEC-HAL-072 — Declarative Widget Style System
+* SPEC-HAL-090 — Logical Grid & Compact Layout Rules
 
 **Referenced By:**
 
-* RFC-HAL-092 — Unified Typography Rules
-* RFC-HAL-093 — Visual Appearance & Radii System
-* RFC-HAL-094 — Component Geometry Specification
-* RFC-HAL-095 — Iconography Rules
+* SPEC-HAL-092 — Unified Typography Rules
+* SPEC-HAL-093 — Visual Appearance & Radii System
+* SPEC-HAL-094 — Component Geometry Specification
+* SPEC-HAL-095 — Iconography Rules
 
 ---
 
@@ -80,7 +80,7 @@ Mode can be:
 
 # **3. Spacing Token Scaling**
 
-Each mode defines multipliers over Logical Grid tokens (RFC-HAL-090):
+Each mode defines multipliers over Logical Grid tokens (SPEC-HAL-090):
 
 | Token | Base Value | Compact | Balanced | Comfortable |
 |-------|------------|---------|----------|-------------|
@@ -96,7 +96,7 @@ Compact mode shrinks larger tokens slightly; small tokens remain unchanged to pr
 
 # **4. Typography Scaling**
 
-Typography uses adaptive multipliers applied to base token sizes (RFC-HAL-092):
+Typography uses adaptive multipliers applied to base token sizes (SPEC-HAL-092):
 
 | Token | Base Size | Compact | Balanced | Comfortable |
 |-------|-----------|---------|----------|-------------|
@@ -117,7 +117,7 @@ When font size increases, line height rounds to the nearest multiple of 4U:
 
 # **5. Component Heights**
 
-All heights in logical pixels (RFC-HAL-094):
+All heights in logical pixels (SPEC-HAL-094):
 
 | Component      | Compact | Balanced | Comfortable |
 |----------------|---------|----------|-------------|
@@ -137,7 +137,7 @@ All heights in logical pixels (RFC-HAL-094):
 
 # **6. Visual Appearance Scaling**
 
-Corner radii adapt per mode (RFC-HAL-093):
+Corner radii adapt per mode (SPEC-HAL-093):
 
 | Token | Compact | Balanced | Comfortable |
 |-------|---------|----------|-------------|
@@ -160,7 +160,7 @@ Shadow intensity scales slightly:
 
 # **7. Icon Sizing**
 
-Icon sizes per context and density mode (RFC-HAL-095):
+Icon sizes per context and density mode (SPEC-HAL-095):
 
 | Context        | Compact | Balanced | Comfortable |
 |----------------|---------|----------|-------------|

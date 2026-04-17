@@ -1,4 +1,4 @@
-// RFC-HAL-131A: Anchor Invalidation Contract Tests (Model 4)
+// SPEC-HAL-131A: Anchor Invalidation Contract Tests (Model 4)
 //
 // Tests validating the explicit anchor invalidation contract.
 //

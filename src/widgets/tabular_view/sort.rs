@@ -1,5 +1,5 @@
 // =============================================================================
-// RFC-HAL-171: TabularSubstrate Sort State
+// SPEC-HAL-171: TabularSubstrate Sort State
 // =============================================================================
 //
 // INVARIANT-SORT-1 (Authority): Sort state is owned exclusively by TabularSubstrate.
@@ -27,7 +27,7 @@ use super::intents::{SortDirection, SortIntent};
 
 /// Sort state owned exclusively by TabularSubstrate.
 ///
-/// RFC-HAL-171: Single-column sort only. Multi-sort is explicitly excluded.
+/// SPEC-HAL-171: Single-column sort only. Multi-sort is explicitly excluded.
 #[derive(Debug, Clone)]
 pub struct SortState {
     /// Currently sorted column (None = unsorted).
@@ -85,7 +85,7 @@ impl SortState {
 
     /// Apply a sort intent.
     ///
-    /// RFC-HAL-171: This is the ONLY mutation path for sort state.
+    /// SPEC-HAL-171: This is the ONLY mutation path for sort state.
     /// INVARIANT-SORT-2: All changes happen via SortIntent.
     pub fn apply_intent(&mut self, intent: &SortIntent) {
         match intent {
@@ -132,7 +132,7 @@ impl Default for SortState {
 
 /// Trait for providing row comparison during sort.
 ///
-/// RFC-HAL-171: TabularSubstrate does not own data. The comparator is provided
+/// SPEC-HAL-171: TabularSubstrate does not own data. The comparator is provided
 /// externally and called during sort order computation.
 ///
 /// INVARIANT-SORT-6: If compare_rows returns None, sorting falls back to
@@ -168,8 +168,8 @@ impl RowComparator for NullComparator {
 
 /// Compute sorted realization order from sort state and comparator.
 ///
-/// RFC-HAL-171 INVARIANT-SORT-3: Given same inputs, output is deterministic.
-/// RFC-HAL-171 INVARIANT-SORT-4: RowIds are not changed, only order.
+/// SPEC-HAL-171 INVARIANT-SORT-3: Given same inputs, output is deterministic.
+/// SPEC-HAL-171 INVARIANT-SORT-4: RowIds are not changed, only order.
 ///
 /// Returns a Vec<usize> of row indices in sorted order.
 pub fn compute_sorted_order<C: RowComparator + ?Sized>(

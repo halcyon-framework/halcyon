@@ -1,10 +1,10 @@
-# RFC-HAL-200: Tabular Intent Policy
+# SPEC-HAL-200: Tabular Intent Policy
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Interaction Semantics / Intent Interpretation
 **Scope:** TabularSubstrate and all tabular consumers
 **Applies To:** ListView, List, TreeView, Grid, Dropdown (ComboBox popup)
-**Depends On:** RFC-HAL-169, RFC-HAL-171, RFC-HAL-174, RFC-HAL-175, RFC-HAL-178, RFC-HAL-179
+**Depends On:** SPEC-HAL-169, SPEC-HAL-171, SPEC-HAL-174, SPEC-HAL-175, SPEC-HAL-178, SPEC-HAL-179
 **Supersedes:** `ListInteractionPolicy` (widget-scoped, deleted upon adoption)
 
 > **Note:** "List" refers to the sole list implementation (TabularSubstrate-backed). Prior v1/v2 distinctions are obsolete.
@@ -13,7 +13,7 @@
 
 ## 1. Purpose
 
-This RFC defines a **substrate-level, declarative intent policy** that governs interaction semantics for all tabular widgets.
+This SPEC defines a **substrate-level, declarative intent policy** that governs interaction semantics for all tabular widgets.
 
 The policy interprets raw input events (pointer, keyboard, modifiers) into semantic intents. It does not own state, mutate data, or depend on geometry. Widgets forward events to the policy; the substrate executes the resulting intents.
 
@@ -21,14 +21,14 @@ The policy interprets raw input events (pointer, keyboard, modifiers) into seman
 
 ## 2. Non-Goals
 
-This RFC does NOT define:
+This SPEC does NOT define:
 
-- ComboBox widget design (see RFC-HAL-199)
-- TreeView-specific disclosure mechanics (see RFC-HAL-172)
-- Column pinning or visibility interaction (see RFC-HAL-196, RFC-HAL-197)
+- ComboBox widget design (see SPEC-HAL-199)
+- TreeView-specific disclosure mechanics (see SPEC-HAL-172)
+- Column pinning or visibility interaction (see SPEC-HAL-196, SPEC-HAL-197)
 - Visual feedback or rendering rules
 - Async or data-layer changes
-- Inline edit lifecycle (see RFC-HAL-174)
+- Inline edit lifecycle (see SPEC-HAL-174)
 
 ---
 
@@ -89,7 +89,7 @@ There is exactly one `TabularIntentPolicy` per substrate instance. No per-widget
 
 ### 6.1 Existing Intent Infrastructure
 
-`TabularIntent` already exists in `src/widgets/tabular_view/intents.rs` (RFC-HAL-169, 171, 174, 175, 178):
+`TabularIntent` already exists in `src/widgets/tabular_view/intents.rs` (SPEC-HAL-169, 171, 174, 175, 178):
 
 ```rust
 pub enum TabularIntent {
@@ -114,7 +114,7 @@ pub enum SelectionIntent {
 }
 ```
 
-This RFC does not replace or extend these enums. It defines the **policy that maps input events to them**.
+This SPEC does not replace or extend these enums. It defines the **policy that maps input events to them**.
 
 ### 6.2 Activation Intent (New)
 
@@ -473,7 +473,7 @@ Keyboard handling in `list_view.rs:230-282` follows the same pattern: construct 
 
 TreeView, Grid, and Dropdown (ComboBox popup) consume the same `TabularIntentPolicy` with appropriate factory presets:
 
-- **TreeView:** `TabularIntentPolicy::single()` with `DisclosureIntent` handled separately (RFC-HAL-172).
+- **TreeView:** `TabularIntentPolicy::single()` with `DisclosureIntent` handled separately (SPEC-HAL-172).
 - **Grid:** `TabularIntentPolicy::single()` with cell-level navigation and editing.
 - **Dropdown:** `TabularIntentPolicy::single()` with `ActivationMode::OnClick`, no range, no drag, no multi-selection.
 
@@ -483,7 +483,7 @@ TreeView, Grid, and Dropdown (ComboBox popup) consume the same `TabularIntentPol
 
 ### 11.1 `ListInteractionPolicy` (Immediate Deletion)
 
-Upon adoption of this RFC:
+Upon adoption of this SPEC:
 
 - `src/widgets/list_interaction_policy.rs` is deleted entirely.
 - `pub mod list_interaction_policy;` is removed from `src/widgets/mod.rs`.
@@ -567,7 +567,7 @@ All tests run without instantiating any widget, substrate, or renderer.
 
 ## 14. Acceptance Criteria
 
-This RFC is accepted when:
+This SPEC is accepted when:
 
 - `TabularIntentPolicy` is the sole policy struct for all tabular consumers.
 - `TabularIntentPolicy::interpret()` is the sole entry point for input-to-intent mapping.

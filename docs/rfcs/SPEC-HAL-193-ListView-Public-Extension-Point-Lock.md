@@ -1,4 +1,4 @@
-# RFC-HAL-193: ListView Public Extension Point Lock
+# SPEC-HAL-193: ListView Public Extension Point Lock
 
 ## Status
 
@@ -6,8 +6,8 @@
 
 ## Purpose
 
-RFC-HAL-192 locks ListView's internal architecture (closed composite, direct substrate).
-This RFC locks ListView's **external surface** — what traits it implements, what configuration paths exist, and what is explicitly forbidden from future extension.
+SPEC-HAL-192 locks ListView's internal architecture (closed composite, direct substrate).
+This SPEC locks ListView's **external surface** — what traits it implements, what configuration paths exist, and what is explicitly forbidden from future extension.
 
 Without this, complexity can re-enter legally via "just one hook" or "just one trait impl".
 
@@ -32,13 +32,13 @@ ListView MUST NOT implement:
 
 | Trait | Rationale |
 |-------|-----------|
-| `AuthorityOwner` | RFC-HAL-192 lock; ListView is not an authority provider |
+| `AuthorityOwner` | SPEC-HAL-192 lock; ListView is not an authority provider |
 | `Container` (if exists) | ListView has no pluggable children |
 | `Extensible<T>` / `Extension<T>` | No plugin/hook mechanism |
 | `EventSink` / `EventSource` | No pub/sub; intents are forwarded to substrate |
 | Custom listener/callback traits | No on_select, on_scroll, etc. |
 
-**INV-193-TRAIT-LOCK**: Any new trait implementation on ListView requires RFC overturn.
+**INV-193-TRAIT-LOCK**: Any new trait implementation on ListView requires SPEC overturn.
 
 ---
 
@@ -144,11 +144,11 @@ Mutable accessors (use with care):
 
 ## 6. Future Change Requirements
 
-Any change to this RFC requires:
+Any change to this SPEC requires:
 
-1. **Explicit RFC overturn** referencing RFC-HAL-193
+1. **Explicit SPEC overturn** referencing SPEC-HAL-193
 2. **Justification** why the closed composite model is insufficient
-3. **Update** to RFC-HAL-192 if internal architecture is affected
+3. **Update** to SPEC-HAL-192 if internal architecture is affected
 4. **Source scan test update** if new forbidden patterns emerge
 
 ---
@@ -157,7 +157,7 @@ Any change to this RFC requires:
 
 | ID | Statement |
 |----|-----------|
-| INV-193-TRAIT-LOCK | New trait impls on ListView require RFC overturn |
+| INV-193-TRAIT-LOCK | New trait impls on ListView require SPEC overturn |
 | INV-193-CTOR-LOCK | Only listed constructor/config methods permitted |
 | INV-193-ROW-SEALED | Row rendering is internal, no external customization |
 | INV-193-CELL-SEALED | Cell rendering is internal, no external customization |
@@ -167,9 +167,9 @@ Any change to this RFC requires:
 
 ---
 
-## 8. Relationship to Other RFCs
+## 8. Relationship to Other SPECs
 
-- **RFC-HAL-190**: Defines when authority machinery is required (ListView: not required)
-- **RFC-HAL-191**: Defines ListView-to-TreeView generalization boundary
-- **RFC-HAL-192**: Locks ListView's internal architecture (closed composite)
-- **RFC-HAL-193** (this): Locks ListView's external extension surface
+- **SPEC-HAL-190**: Defines when authority machinery is required (ListView: not required)
+- **SPEC-HAL-191**: Defines ListView-to-TreeView generalization boundary
+- **SPEC-HAL-192**: Locks ListView's internal architecture (closed composite)
+- **SPEC-HAL-193** (this): Locks ListView's external extension surface

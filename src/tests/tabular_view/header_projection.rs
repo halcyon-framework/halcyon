@@ -2,7 +2,7 @@
 // TabularSubstrate Header Projection Integration Tests
 // =============================================================================
 //
-// Tests for RFC-HAL-166: Header domain projection and interactions.
+// Tests for SPEC-HAL-166: Header domain projection and interactions.
 // All tests use only public APIs.
 // =============================================================================
 

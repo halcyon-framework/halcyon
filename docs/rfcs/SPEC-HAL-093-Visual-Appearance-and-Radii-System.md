@@ -1,6 +1,6 @@
-# **RFC-HAL-093 — Visual Appearance & Radii System**
+# **SPEC-HAL-093 — Visual Appearance & Radii System**
 
-**RFC-HAL-093**
+**SPEC-HAL-093**
 **Visual Appearance & Radii System**
 **Author:** Halcyon Architect
 **Status:** PROPOSED
@@ -8,11 +8,11 @@
 
 **Depends On:**
 
-* RFC-HAL-072 — Declarative Widget Style System
-* RFC-HAL-074 — Style Runtime Engine
-* RFC-HAL-078 — Layout Transitions v1
-* RFC-HAL-090 — Logical Grid & Compact Layout Rules
-* RFC-HAL-092 — Unified Typography Rules
+* SPEC-HAL-072 — Declarative Widget Style System
+* SPEC-HAL-074 — Style Runtime Engine
+* SPEC-HAL-078 — Layout Transitions v1
+* SPEC-HAL-090 — Logical Grid & Compact Layout Rules
+* SPEC-HAL-092 — Unified Typography Rules
 
 ---
 
@@ -20,7 +20,7 @@
 
 *Not implemented.*
 
-This RFC defines Halcyon's **canonical visual language**:
+This SPEC defines Halcyon's **canonical visual language**:
 
 * corner radii
 * shadows
@@ -49,7 +49,7 @@ Halcyon requires:
 * mathematically predictable borders
 * extremely subtle shadows (if any)
 * strict layering rules
-* compatibility with GPU pipelines (R-series RFCs)
+* compatibility with GPU pipelines (R-series SPECs)
 
 Halcyon's look should resemble:
 
@@ -122,7 +122,7 @@ else → round to nearest integer
 
 ### Border Color Roles
 
-Border colors are defined in RFC-HAL-096:
+Border colors are defined in SPEC-HAL-096:
 
 * **Border-Subtle** — dividers, inactive separators
 * **Border-Default** — inputs, buttons, containers
@@ -165,7 +165,7 @@ Gaussian blur kernel size derived from blur value.
 
 # **5. Surfaces & Layering**
 
-Halcyon uses **5 surface tones** (defined in RFC-HAL-096):
+Halcyon uses **5 surface tones** (defined in SPEC-HAL-096):
 
 | Surface        | Role                                    |
 |----------------|-----------------------------------------|
@@ -278,7 +278,7 @@ Physical positions snap to pixel grid before rasterization.
 
 # **8. Integration With Density Modes**
 
-Visual tokens adapt according to RFC-HAL-091:
+Visual tokens adapt according to SPEC-HAL-091:
 
 | Mode        | Radii    | Border    | Shadow              |
 |-------------|----------|-----------|---------------------|

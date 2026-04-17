@@ -1,16 +1,16 @@
-# RFC-HAL-190: Authority Projection & Composite Widget Coordination
+# SPEC-HAL-190: Authority Projection & Composite Widget Coordination
 
 **Status:** Draft
 **Layer:** Core Architecture / Widget Model
 **Audience:** Engine, Widget Tree, Layout, Event Routing
-**Supersedes:** Conceptual scope previously attempted in RFC-E series
-**Related:** RFC-HAL-001, RFC-HAL-002, RFC-HAL-079, RFC-HAL-145, RFC-HAL-150
+**Supersedes:** Conceptual scope previously attempted in SPEC-E series
+**Related:** SPEC-HAL-001, SPEC-HAL-002, SPEC-HAL-079, SPEC-HAL-145, SPEC-HAL-150
 
 ---
 
 ## 1. Purpose
 
-This RFC defines the missing architectural primitive required to build complex, composite widgets in Halcyon without:
+This SPEC defines the missing architectural primitive required to build complex, composite widgets in Halcyon without:
 
 - monolithic widgets,
 - duplicated layout systems,
@@ -22,7 +22,7 @@ The primitive is called **Authority Projection**.
 
 Authority Projection allows a single parent widget to own authoritative state and expose controlled, phase-bound access to that state to multiple child widgets, while preserving all Halcyon constitutional invariants.
 
-This RFC exists to permanently close the design gap that caused repeated compensation attempts (including the deprecated RFC-E series).
+This SPEC exists to permanently close the design gap that caused repeated compensation attempts (including the deprecated SPEC-E series).
 
 ---
 
@@ -35,7 +35,7 @@ Halcyon enforces:
 - strict phase separation,
 - single-owner state authority.
 
-However, prior to this RFC, Halcyon lacked a lawful mechanism for:
+However, prior to this SPEC, Halcyon lacked a lawful mechanism for:
 
 - a parent widget owning shared state, and
 - multiple child widgets reading that state concurrently, and
@@ -535,9 +535,9 @@ If tempted to create dozens of authorities, ownership is unclear or semantics ar
 
 ---
 
-## 11. Relationship to Deprecated RFC-E Series
+## 11. Relationship to Deprecated SPEC-E Series
 
-The RFC-E series attempted to solve composite coordination by introducing:
+The SPEC-E series attempted to solve composite coordination by introducing:
 
 - containers,
 - panels,
@@ -546,9 +546,9 @@ The RFC-E series attempted to solve composite coordination by introducing:
 
 Those approaches are now obsolete.
 
-This RFC provides the correct resolution point inside the widget model itself.
+This SPEC provides the correct resolution point inside the widget model itself.
 
-RFC-E documents are superseded and should be archived as historical context only.
+SPEC-E documents are superseded and should be archived as historical context only.
 
 ---
 
@@ -640,7 +640,7 @@ All are instances of the same pattern:
 
 ## Part Inseparability
 
-**INV-RFC-190-UNITY:**
+**INV-SPEC-190-UNITY:**
 Part I (invariants and principles, Sections 1-12) and Part II (mechanisms, Sections 13-20) are a SINGLE UNIT.
 
 Partial adoption is FORBIDDEN.
@@ -649,7 +649,7 @@ Partial adoption is FORBIDDEN.
 - You MUST NOT claim Part I compliance while omitting Part II mechanisms.
 - You MUST NOT implement a "simplified version" that skips Projection wrappers, intent buffers, or deferred mutation.
 
-Either implement RFC-HAL-190 in full, or do not implement it at all.
+Either implement SPEC-HAL-190 in full, or do not implement it at all.
 
 This is not negotiable. Partial implementations create coordination gaps that are worse than no implementation.
 
@@ -996,7 +996,7 @@ This is acceptable because:
 
 ---
 
-### 16.2 Why sync_scroll Does Not Violate RFC-190
+### 16.2 Why sync_scroll Does Not Violate SPEC-190
 
 sync_scroll is lawful because:
 
@@ -1128,7 +1128,7 @@ Children never self-invalidate based on authority changes. They read current sta
 
 ## 19. Summary
 
-RFC-HAL-190 introduces Authority Projection as a first-class architectural primitive.
+SPEC-HAL-190 introduces Authority Projection as a first-class architectural primitive.
 
 It allows Halcyon to support arbitrarily complex composite widgets while preserving:
 
@@ -1137,7 +1137,7 @@ It allows Halcyon to support arbitrarily complex composite widgets while preserv
 - strict phase separation,
 - and constitutional invariants.
 
-With this RFC, no parallel UI architectures are required.
+With this SPEC, no parallel UI architectures are required.
 
 ---
 
@@ -1372,7 +1372,7 @@ Insert new phase between event routing and layout:
 - Build ListView using Authority Projection (TabularSubstrate as authority).
 - Verify header/body/footer read column geometry via projection.
 - Verify selection intent flow: click → emit intent → owner mutates → children repaint.
-- Verify no RFC-190 invariant violations.
+- Verify no SPEC-190 invariant violations.
 
 **Verification:** `listview_demo` runs correctly with authority-based implementation.
 
@@ -1392,9 +1392,9 @@ After implementation, verify:
 
 ---
 
-## Appendix A: When RFC-HAL-190 Is Required (and When It Is Not)
+## Appendix A: When SPEC-HAL-190 Is Required (and When It Is Not)
 
-This appendix clarifies the boundary between closed composites (which do NOT need RFC-HAL-190 runtime machinery) and open composites (which DO).
+This appendix clarifies the boundary between closed composites (which do NOT need SPEC-HAL-190 runtime machinery) and open composites (which DO).
 
 ---
 
@@ -1421,16 +1421,16 @@ ListView is the canonical closed composite:
 This is **correct and preferred** for closed composites.
 
 **INV-CLOSED-COMPOSITE-1:**
-Closed composites SHOULD use direct substrate ownership and method calls, not RFC-HAL-190 projection mechanisms.
+Closed composites SHOULD use direct substrate ownership and method calls, not SPEC-HAL-190 projection mechanisms.
 
 **INV-CLOSED-COMPOSITE-2:**
-ListView, TreeView, and Grid — when implemented as closed composites — are exempt from RFC-HAL-190 runtime machinery.
+ListView, TreeView, and Grid — when implemented as closed composites — are exempt from SPEC-HAL-190 runtime machinery.
 
 ---
 
-### A.2 When RFC-HAL-190 Is REQUIRED
+### A.2 When SPEC-HAL-190 Is REQUIRED
 
-RFC-HAL-190 projection and intent machinery is **required** only when at least ONE of the following is true:
+SPEC-HAL-190 projection and intent machinery is **required** only when at least ONE of the following is true:
 
 | Condition | Example |
 |-----------|---------|
@@ -1446,26 +1446,26 @@ In these cases, direct substrate passing is impossible because:
 - External code cannot access private `&self.substrate`
 - Coordination requires ancestor-mediated authority lookup
 
-**INV-RFC-190-TRIGGER-1:**
-RFC-HAL-190 machinery is required ONLY when coordination crosses widget ownership boundaries.
+**INV-SPEC-190-TRIGGER-1:**
+SPEC-HAL-190 machinery is required ONLY when coordination crosses widget ownership boundaries.
 
 ---
 
-### A.3 Non-Goal: RFC-HAL-190 Is Not Internal Plumbing
+### A.3 Non-Goal: SPEC-HAL-190 Is Not Internal Plumbing
 
-**RFC-HAL-190 is infrastructure for cross-composite coordination, not a replacement for direct method calls inside a widget.**
+**SPEC-HAL-190 is infrastructure for cross-composite coordination, not a replacement for direct method calls inside a widget.**
 
 Forbidden reasoning:
 
-> "ListView should use `cx.authority<TabularSubstrate>()` because RFC-HAL-190 says authority access goes through projections."
+> "ListView should use `cx.authority<TabularSubstrate>()` because SPEC-HAL-190 says authority access goes through projections."
 
-This is wrong. RFC-HAL-190 defines how **children** access **ancestor-owned** authority. ListView owns its substrate — there is no ancestor lookup.
+This is wrong. SPEC-HAL-190 defines how **children** access **ancestor-owned** authority. ListView owns its substrate — there is no ancestor lookup.
 
-**INV-RFC-190-SCOPE-1:**
-RFC-HAL-190 mechanisms are for parent→child authority sharing, not for a widget accessing its own fields.
+**INV-SPEC-190-SCOPE-1:**
+SPEC-HAL-190 mechanisms are for parent→child authority sharing, not for a widget accessing its own fields.
 
-**INV-RFC-190-SCOPE-2:**
-Cargo-culting RFC-HAL-190 into closed composites adds complexity without benefit and violates the principle of simplest correct implementation.
+**INV-SPEC-190-SCOPE-2:**
+Cargo-culting SPEC-HAL-190 into closed composites adds complexity without benefit and violates the principle of simplest correct implementation.
 
 ---
 
@@ -1476,13 +1476,13 @@ Does the widget own all semantic state internally?
 │
 ├─ YES → Does it have externally pluggable children?
 │        │
-│        ├─ NO  → CLOSED COMPOSITE: Direct substrate passing. No RFC-HAL-190.
+│        ├─ NO  → CLOSED COMPOSITE: Direct substrate passing. No SPEC-HAL-190.
 │        │
-│        └─ YES → OPEN COMPOSITE: RFC-HAL-190 required for child coordination.
+│        └─ YES → OPEN COMPOSITE: SPEC-HAL-190 required for child coordination.
 │
 └─ NO  → Is the semantic state owned by an ancestor?
          │
-         ├─ YES → AUTHORITY CONSUMER: Use cx.authority<T>() per RFC-HAL-190.
+         ├─ YES → AUTHORITY CONSUMER: Use cx.authority<T>() per SPEC-HAL-190.
          │
          └─ NO  → ARCHITECTURE ERROR: Clarify ownership before proceeding.
 ```
@@ -1491,7 +1491,7 @@ Does the widget own all semantic state internally?
 
 ### A.5 Canonical Classification
 
-| Widget | Type | RFC-HAL-190 |
+| Widget | Type | SPEC-HAL-190 |
 |--------|------|-------------|
 | ListView | Closed composite | NOT REQUIRED |
 | TreeView | Closed composite | NOT REQUIRED |
@@ -1506,10 +1506,10 @@ Does the widget own all semantic state internally?
 
 Without this distinction:
 
-1. Future implementers cargo-cult RFC-HAL-190 into simple widgets
+1. Future implementers cargo-cult SPEC-HAL-190 into simple widgets
 2. Simple composites acquire unnecessary machinery
 3. Performance degrades from indirect authority lookups
 4. Codebase becomes harder to understand
-5. The actual use case for RFC-HAL-190 (cross-widget coordination) gets diluted
+5. The actual use case for SPEC-HAL-190 (cross-widget coordination) gets diluted
 
 ListView remains the canonical example of "closed composite done right" — sovereign, self-contained, zero external dependencies, maximum simplicity.

@@ -1,4 +1,4 @@
-# **RFC-HAL-041 — Unified Timing / Animation Clock**
+# **SPEC-HAL-041 — Unified Timing / Animation Clock**
 
 **Author:** JC
 **Date:** 2025-11-24
@@ -149,11 +149,11 @@ No more direct timestamp calls.
 * Double-click & triple-click windows
 * Continuous pointer repeat
 
-## **6.2 Input Coalescing (RFC-HAL-036)**
+## **6.2 Input Coalescing (SPEC-HAL-036)**
 
 Uses `dt` to merge high-frequency events.
 
-## **6.3 Frame Pacing (RFC-HAL-030)**
+## **6.3 Frame Pacing (SPEC-HAL-030)**
 
 Ensures stable frame rhythm.
 
@@ -215,7 +215,7 @@ dt_secs = frame_time.dt.as_secs_f32()
 
 **Widgets must not perform animation, smoothing, or momentum inside event handlers.**
 
-All time-based progression is executed by the frame loop's global **Animation Tick** phase (see RFC-HAL-042 Section 6.5).
+All time-based progression is executed by the frame loop's global **Animation Tick** phase (see SPEC-HAL-042 Section 6.5).
 
 Widgets express only the **target state** (e.g., scroll target offset). The Animation Tick updates **visual state** globally each frame.
 
@@ -317,7 +317,7 @@ All smoothing/animation happens in Animation Tick phase, not inside widget code.
 
 * [ ] Update all `Event` structs to store internal timestamps
 * [ ] Replace all timestamp logic with `frame_time.now`
-* [ ] Integrate with Input Coalescing (RFC-HAL-036)
+* [ ] Integrate with Input Coalescing (SPEC-HAL-036)
 
 ### Animation
 
@@ -339,5 +339,5 @@ All smoothing/animation happens in Animation Tick phase, not inside widget code.
 
 # **14. End**
 
-This RFC unifies **the entire timing system** under one deterministic, monotonic clock — eliminating jitter, stutter, desync, and timestamp fragmentation.
+This SPEC unifies **the entire timing system** under one deterministic, monotonic clock — eliminating jitter, stutter, desync, and timestamp fragmentation.
 It is the **final pillar** that makes Halcyon's event/input/animation model coherent and production-grade.

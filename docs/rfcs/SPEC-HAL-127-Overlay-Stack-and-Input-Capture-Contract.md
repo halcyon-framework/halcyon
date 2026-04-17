@@ -1,4 +1,4 @@
-# RFC-HAL-127
+# SPEC-HAL-127
 
 **Overlay Stack & Input Capture Contract**
 
@@ -8,15 +8,15 @@
 **Layer:** Input routing / Focus / Event arbitration
 **Depends on:**
 
-* RFC-HAL-126 (Focus Traversal & Tab Order Contract)
-* RFC-HAL-110 (Unified Scroll Overlay & Viewport Contract)
+* SPEC-HAL-126 (Focus Traversal & Tab Order Contract)
+* SPEC-HAL-110 (Unified Scroll Overlay & Viewport Contract)
 
 **Non-Goals:**
 
 * Visual styling or animation
 * Layout of overlay contents
-* Accessibility narration (RFC-HAL-125)
-* Drag-and-drop semantics (RFC-HAL-121)
+* Accessibility narration (SPEC-HAL-125)
+* Drag-and-drop semantics (SPEC-HAL-121)
 
 ---
 
@@ -29,7 +29,7 @@ Overlays fail when input routing is **implicit**, **distributed**, or **order-de
 * scroll events reaching background widgets
 * inconsistent dismissal behavior
 
-This RFC defines a **single authoritative overlay stack** and a **strict input-capture model**.
+This SPEC defines a **single authoritative overlay stack** and a **strict input-capture model**.
 
 Any widget bypassing this contract is **incorrect by definition**.
 
@@ -224,7 +224,7 @@ When an overlay is active:
 * background scroll is blocked
 * wheel events MUST NOT leak
 
-Scroll behavior inside overlay follows RFC-HAL-110.
+Scroll behavior inside overlay follows SPEC-HAL-110.
 
 ---
 

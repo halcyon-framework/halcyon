@@ -1,6 +1,6 @@
-//! RFC-HAL-081A: Compositor Single-Surface Demo
+//! SPEC-HAL-081A: Compositor Single-Surface Demo
 //!
-//! **RFC-HAL-081A is the frozen compositor contract.**
+//! **SPEC-HAL-081A is the frozen compositor contract.**
 //!
 //! This example demonstrates the compositor with correct architecture:
 //! - Single base surface (current contract: exactly 1 surface)
@@ -8,11 +8,11 @@
 //! - Compositor snapshot flows to renderer via SceneFrame (one-way data flow)
 //! - No input routing, capture, or focus logic in compositor
 //!
-//! # RFC-HAL-081A Contract Constraints
+//! # SPEC-HAL-081A Contract Constraints
 //!
 //! Current contract enforces single-surface rendering:
 //! - Maximum 1 surface (enforced at type level and runtime)
-//! - Multi-surface composition requires future RFC implementation (081B)
+//! - Multi-surface composition requires future SPEC implementation (081B)
 //! - Compositor snapshot is MANDATORY for all rendering paths
 //!
 //! # Architectural Correctness
@@ -40,7 +40,7 @@ use halcyon::prelude::Label;
 use halcyon::utils::id::WidgetInternalId;
 
 fn main() {
-    println!("=== RFC-HAL-081A: Compositor Single-Surface Demo ===");
+    println!("=== SPEC-HAL-081A: Compositor Single-Surface Demo ===");
     println!();
     println!("This demo shows compositor with single-surface constraint.");
     println!();
@@ -82,7 +82,7 @@ impl Screen for CompositorDemoScreen {
     }
 }
 
-/// RFC-HAL-081A: Widget stores surface info from creation.
+/// SPEC-HAL-081A: Widget stores surface info from creation.
 ///
 /// Architectural correctness:
 /// - Widget creates surfaces at construction (stores IDs and properties)
@@ -107,8 +107,8 @@ impl CompositorDemoWidget {
         let viewport = RectF::new(0.0, 0.0, 600.0, 500.0);
         let mut compositor = Compositor::new(viewport);
 
-        // RFC-HAL-081A: Create exactly ONE surface
-        // Multi-surface composition requires future RFC implementation
+        // SPEC-HAL-081A: Create exactly ONE surface
+        // Multi-surface composition requires future SPEC implementation
 
         // Base surface: covers viewport (single surface for current contract)
         let base_bounds = RectF::new(0.0, 0.0, 600.0, 500.0);
@@ -166,7 +166,7 @@ impl Widget for CompositorDemoWidget {
     }
 
     fn paint(&self, cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
-        // RFC-HAL-081A:
+        // SPEC-HAL-081A:
         // Widget pushes content using STORED surface properties, NOT by iterating compositor.
         // Compositor snapshot flows to renderer separately (via SceneFrame).
         // Single surface, z-ordering via scene primitive z-index.
@@ -187,7 +187,7 @@ impl Widget for CompositorDemoWidget {
         cx.scene.push_rect(red_rect, red, 2, cx.scene_key);
 
         // NOTE: Single compositor surface; z-ordering is via scene primitives.
-        // Future RFC (081B) will add multi-surface composition for overlay, modal, etc.
+        // Future SPEC (081B) will add multi-surface composition for overlay, modal, etc.
         // Widget does NOT iterate compositor during paint - this is architectural correctness.
 
         // Label showing compositor info
@@ -218,7 +218,7 @@ impl Widget for CompositorDemoWidget {
             // Architecture note
             cx.scene.push_text_probe(
                 (20.0, 470.0),
-                "RFC-HAL-081A: Widget does NOT iterate compositor during paint",
+                "SPEC-HAL-081A: Widget does NOT iterate compositor during paint",
                 12.0,
                 Color::from_srgb(0.5, 0.5, 0.5, 1.0),
                 100,

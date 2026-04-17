@@ -1,10 +1,10 @@
-# RFC-HAL-160 — High-Throughput Interactive Text Log Substrate
+# SPEC-HAL-160 — High-Throughput Interactive Text Log Substrate
 
 **Status:** Draft (Exploratory / Future)
 **Layer:** Core Architecture / Text & Data Presentation
 **Severity:** Structural (Prospective)
 **Enforcement:** Mandatory if implemented
-**Related RFCs:** RFC-HAL-010, RFC-HAL-104, RFC-HAL-118, RFC-HAL-141, RFC-HAL-146, RFC-HAL-159
+**Related SPECs:** SPEC-HAL-010, SPEC-HAL-104, SPEC-HAL-118, SPEC-HAL-141, SPEC-HAL-146, SPEC-HAL-159
 
 ---
 
@@ -29,20 +29,20 @@ Without a dedicated architectural model, such features devolve into:
 * broken selection semantics
 * UI stalls during bursts
 
-This RFC defines a **future-facing architectural contract** for such a subsystem.
+This SPEC defines a **future-facing architectural contract** for such a subsystem.
 
 ---
 
 ## 2. Scope
 
-This RFC governs:
+This SPEC governs:
 
 * High-throughput append-only or append-dominant text streams
 * Interactive selection over large, mutable text histories
 * Integration with layout, scrolling, and clipping
 * Memory and lifecycle constraints for unbounded data
 
-This RFC does **not** define:
+This SPEC does **not** define:
 
 * Typography, shaping, or glyph rasterization
 * Concrete widgets or APIs
@@ -158,7 +158,7 @@ The following are **forbidden**:
 
 ## 8. Architectural Consequences
 
-If implemented, this RFC implies:
+If implemented, this SPEC implies:
 
 * A dedicated text data model distinct from text widgets
 * Snapshot or epoch-based views for layout consumption
@@ -181,7 +181,7 @@ If adopted:
 
 ## 10. Rationale
 
-This RFC exists to **reserve architectural ground**.
+This SPEC exists to **reserve architectural ground**.
 
 High-performance professional software repeatedly reinvents this subsystem poorly.
 Halcyon should not accidentally lock itself into a model that makes such features impossible or fragile.
@@ -192,7 +192,7 @@ By defining constraints early, future implementation remains viable without retr
 
 ## 11. Non-Goals
 
-This RFC does NOT:
+This SPEC does NOT:
 
 * Mandate implementation
 * Specify APIs or widgets

@@ -1,4 +1,4 @@
-# RFC-HAL-312A: **EventLog Row Expansion**
+# SPEC-HAL-312A: **EventLog Row Expansion**
 
 ### *Phase 2 — Deterministic Row Expansion for EventLog*
 
@@ -6,15 +6,15 @@
 **Status:** Draft
 **Depends on:**
 
-* RFC-HAL-312 (EventLog Phase 1)
-* RFC-HAL-188 (DataSource / DataInvalidationEvent)
-* RFC-HAL-200 (IntentPolicy / ActivationIntent)
+* SPEC-HAL-312 (EventLog Phase 1)
+* SPEC-HAL-188 (DataSource / DataInvalidationEvent)
+* SPEC-HAL-200 (IntentPolicy / ActivationIntent)
 
 ---
 
 # 1. Purpose
 
-This RFC defines the row expansion model for EventLog Phase 2: the ability to expand a row to reveal its detail content (full message text, stack traces, metadata), and collapse it back.
+This SPEC defines the row expansion model for EventLog Phase 2: the ability to expand a row to reveal its detail content (full message text, stack traces, metadata), and collapse it back.
 
 The expansion model is **fully deterministic**. Every height in the system is known exactly at toggle time. No measurement, no approximation, no width-dependent computation, no per-frame recalculation. This is the critical property that distinguishes EventLog expansion from Console's variable-height wrap mode.
 
@@ -43,7 +43,7 @@ Nothing fundamental needs to be built from scratch. Phase 2 is integration work:
 
 # 3. Design Principle: Deterministic Heights
 
-Console (RFC-HAL-305) wrap mode was hard because heights were **content-dependent and width-dependent** — a row's height changed whenever the viewport width changed, requiring per-frame measurement, dual-source geometry management, and the pathology patterns documented in RFC-PM-009 and RFC-PM-010.
+Console (SPEC-HAL-305) wrap mode was hard because heights were **content-dependent and width-dependent** — a row's height changed whenever the viewport width changed, requiring per-frame measurement, dual-source geometry management, and the pathology patterns documented in SPEC-PM-009 and SPEC-PM-010.
 
 EventLog expansion is fundamentally different:
 
@@ -312,7 +312,7 @@ pub struct EventLogConfig {
 
 **FORBID-312A-MEASURE**: No measurement pass for detail content height. Height is a config constant, not computed from content.
 
-**FORBID-312A-WIDTH-DEPENDENT**: No row height may depend on column width or viewport width. This eliminates the dual-source geometry drift (RFC-PM-009) and incremental cache fragility (RFC-PM-010) pathologies by construction.
+**FORBID-312A-WIDTH-DEPENDENT**: No row height may depend on column width or viewport width. This eliminates the dual-source geometry drift (SPEC-PM-009) and incremental cache fragility (SPEC-PM-010) pathologies by construction.
 
 **FORBID-312A-DIRECT-ROWMODEL**: EventLog must not reach into RowModel directly. Height changes flow through DataInvalidationEvent → DataAdapter → Substrate → RowModel. This respects the TabularView authority boundary.
 

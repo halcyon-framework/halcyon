@@ -1,23 +1,23 @@
 //! Surface types for the compositor.
 //!
-//! RFC-HAL-081A: Core surface descriptors.
-//! RFC-HAL-081B: Surface role type parameter (type-level only, no runtime change).
-//! RFC-HAL-081C: Overlay surface support (compositor-internal only).
+//! SPEC-HAL-081A: Core surface descriptors.
+//! SPEC-HAL-081B: Surface role type parameter (type-level only, no runtime change).
+//! SPEC-HAL-081C: Overlay surface support (compositor-internal only).
 //!
-//! # Type-Level Extension (RFC-HAL-081B)
+//! # Type-Level Extension (SPEC-HAL-081B)
 //!
 //! `SurfaceDescriptor<R>` carries a surface role marker at the type level.
 //! Under `BaseContract`, only `SurfaceDescriptor<BaseSurfaceTag>` is constructible.
 //! The default type parameter preserves backward compatibility.
 //!
-//! # Overlay Extension (RFC-HAL-081C)
+//! # Overlay Extension (SPEC-HAL-081C)
 //!
 //! `SurfaceState` tracks `parent_surface` for overlay support.
 //! Overlay-ness is inferred structurally: `parent_surface.is_some()` = overlay.
 //! `SurfaceDescriptor` is UNCHANGED - no runtime fields added.
 //! Overlay provenance exists only in compositor-internal state.
 //!
-//! # Field Freeze (RFC-HAL-081A)
+//! # Field Freeze (SPEC-HAL-081A)
 //!
 //! DO NOT add new runtime fields to SurfaceDescriptor.
 //! Type parameters are permitted; new data fields are not.
@@ -80,7 +80,7 @@ pub enum SurfaceVisibility {
 /// It contains only the information needed for composition and routing,
 /// without any widget or scene ownership.
 ///
-/// # Type Parameter (RFC-HAL-081B)
+/// # Type Parameter (SPEC-HAL-081B)
 ///
 /// The `R` parameter encodes the surface role at the type level:
 /// - `SurfaceDescriptor<BaseSurfaceTag>` - Base surface (default)
@@ -162,14 +162,14 @@ impl<R: SurfaceRole> SurfaceDescriptor<R> {
 /// This is separate from SurfaceDescriptor to allow mutation
 /// while keeping the public API immutable.
 ///
-/// # RFC-HAL-081C Extension
+/// # SPEC-HAL-081C Extension
 ///
 /// Added `parent_surface` field for overlay support.
 /// Overlay-ness is structurally inferred: `parent_surface.is_some()` = overlay.
 /// No runtime role enum - role is determined by construction path.
 ///
-/// ABI FREEZE (RFC-HAL-081A)
-/// Any structural change requires a new RFC and a new module.
+/// ABI FREEZE (SPEC-HAL-081A)
+/// Any structural change requires a new SPEC and a new module.
 /// Note: SurfaceState is compositor-internal, not part of frozen SurfaceDescriptor ABI.
 #[derive(Debug, Clone)]
 pub(super) struct SurfaceState {
@@ -180,7 +180,7 @@ pub(super) struct SurfaceState {
     pub visibility: SurfaceVisibility,
     pub opacity: f32,
     pub scene_key: u64,
-    /// RFC-HAL-081C: Parent surface for overlays. None for base surfaces.
+    /// SPEC-HAL-081C: Parent surface for overlays. None for base surfaces.
     /// Overlay-ness is structurally inferred: Some(_) = overlay, None = base.
     pub parent_surface: Option<SurfaceId>,
 }
@@ -208,7 +208,7 @@ impl SurfaceState {
         }
     }
 
-    /// RFC-HAL-081C: Create a new overlay SurfaceState.
+    /// SPEC-HAL-081C: Create a new overlay SurfaceState.
     ///
     /// # Contract
     ///
@@ -281,7 +281,7 @@ impl SurfaceState {
         }
     }
 
-    /// RFC-HAL-081C: Convert to an overlay surface descriptor.
+    /// SPEC-HAL-081C: Convert to an overlay surface descriptor.
     ///
     /// This method is compositor-internal only. Overlay descriptors
     /// MUST NOT reach renderer code.

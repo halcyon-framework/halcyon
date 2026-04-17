@@ -1,11 +1,11 @@
-# RFC-HAL-118H: ListView Sort Affordance Contract
+# SPEC-HAL-118H: ListView Sort Affordance Contract
 
 **Status:** Deprecated
 **Layer:** Interaction Affordance / UI Signaling
 
-> **DEPRECATED:** This RFC assumes List as substrate with columnar behavior layered on top,
-> which is architecturally invalid. The entire RFC-HAL-117/118 series is deprecated.
-> A new RFC series with a correct root abstraction is required.
+> **DEPRECATED:** This SPEC assumes List as substrate with columnar behavior layered on top,
+> which is architecturally invalid. The entire SPEC-HAL-117/118 series is deprecated.
+> A new SPEC series with a correct root abstraction is required.
 
 ---
 
@@ -15,7 +15,7 @@
 
 ---
 **Scope:** Sort affordances and signaling for ListView columns
-**Depends on:** RFC-HAL-118C, RFC-HAL-118G
+**Depends on:** SPEC-HAL-118C, SPEC-HAL-118G
 **Explicitly Does NOT Depend On:** Data model, sorting execution, query logic
 **Non-Goals:** Implementing sorting, multi-key sorting logic, filtering, persistence
 
@@ -23,7 +23,7 @@
 
 ## 1. Purpose
 
-This RFC defines how **ListView exposes sorting affordances** on columns and how it
+This SPEC defines how **ListView exposes sorting affordances** on columns and how it
 **signals sort intent** to the outside world.
 
 It deliberately does **not** define how sorting is performed.
@@ -184,7 +184,7 @@ Sortable headers MUST:
 
 ## 11. Non-Goals (Explicit)
 
-This RFC does NOT define:
+This SPEC does NOT define:
 
 * sorting algorithms
 * data access patterns

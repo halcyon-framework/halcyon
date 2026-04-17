@@ -1,21 +1,21 @@
-# RFC-HAL-049: Font Collections, Fallback Rules & Font Resolution
+# SPEC-HAL-049: Font Collections, Fallback Rules & Font Resolution
 
 Status: Implemented
 Author: Daedalus
 
 Depends on:
 
-* **RFC-HAL-006** (Text & Font System)
-* **RFC-HAL-047** (Native Text Rendering Backends)
-* **RFC-HAL-048** (Paragraph & Text Layout Engine)
-* **RFC-HAL-051** (Font Loading, Runtime Injection & Asset Management)
-* **RFC-HAL-065** (TextShaper / rustybuzz)
+* **SPEC-HAL-006** (Text & Font System)
+* **SPEC-HAL-047** (Native Text Rendering Backends)
+* **SPEC-HAL-048** (Paragraph & Text Layout Engine)
+* **SPEC-HAL-051** (Font Loading, Runtime Injection & Asset Management)
+* **SPEC-HAL-065** (TextShaper / rustybuzz)
 
 ---
 
 ## 1. Summary
 
-This RFC defines the **authoritative mechanism** for resolving fonts in Halcyon:
+This SPEC defines the **authoritative mechanism** for resolving fonts in Halcyon:
 
 * From **logical family names** to **concrete LoadedFontFace objects**
 * Across **custom fonts** and **embedded fonts**
@@ -25,7 +25,7 @@ This RFC defines the **authoritative mechanism** for resolving fonts in Halcyon:
   * rustybuzz (shaping via TextShaper)
   * NativeFontBackend (rasterization)
 
-FontManager (RFC-051) is the **single source of truth for all fonts**.
+FontManager (SPEC-051) is the **single source of truth for all fonts**.
 
 ---
 
@@ -138,7 +138,7 @@ pub struct ResolvedFontFace {
 
 **Note**: ResolvedFontFace does not carry platform handles. Use `FontManager::get_face(font_id)` to access the full LoadedFontFace.
 
-### 4.5 LoadedFontFace (from RFC-051)
+### 4.5 LoadedFontFace (from SPEC-051)
 
 ```rust
 pub struct LoadedFontFace {

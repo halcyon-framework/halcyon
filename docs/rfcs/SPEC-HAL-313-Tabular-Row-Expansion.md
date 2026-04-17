@@ -4,14 +4,14 @@
 
 **Author:** Daedalus
 **Status:** Active
-**Supersedes:** RFC-HAL-312A §4–§8 (expansion state, policy, height propagation, activation, cell-painter detail rendering)
+**Supersedes:** SPEC-HAL-312A §4–§8 (expansion state, policy, height propagation, activation, cell-painter detail rendering)
 **Depends on:**
 
-* RFC-HAL-188 (DataSource / DataInvalidationEvent)
-* RFC-HAL-200 (IntentPolicy / ActivationIntent)
-* RFC-HAL-176 (Keyboard Authority Modes)
+* SPEC-HAL-188 (DataSource / DataInvalidationEvent)
+* SPEC-HAL-200 (IntentPolicy / ActivationIntent)
+* SPEC-HAL-176 (Keyboard Authority Modes)
 
-**Preserves from RFC-HAL-312A:**
+**Preserves from SPEC-HAL-312A:**
 
 * `RowHeights::set_height` height plumbing
 * `DataInvalidationEvent::RowHeightsChanged` pipeline
@@ -211,7 +211,7 @@ list_view
 
 **Phase A (this SPEC):** `Expand`, `Collapse`, `Toggle` are fully functional via `l`, `h`, `Enter`, `Space`, double-click. `ToggleWithCapture` behaves as `Toggle` — expands the row but does not push a focus scope. A `tracing::warn!` fires on every `ToggleWithCapture` invocation documenting the stub.
 
-**Phase B (RFC-HAL-176 Phase 3):** When focus scopes land, `ToggleWithCapture` pushes a scope into the expanded child's subtree. Escape pops the scope. No SPEC-HAL-313 code changes required beyond removing the stub guard.
+**Phase B (SPEC-HAL-176 Phase 3):** When focus scopes land, `ToggleWithCapture` pushes a scope into the expanded child's subtree. Escape pops the scope. No SPEC-HAL-313 code changes required beyond removing the stub guard.
 
 ---
 
@@ -252,7 +252,7 @@ No invisible widget subtrees persist in the tree.
 
 ---
 
-# 9. Migration from RFC-HAL-312A Phase 2
+# 9. Migration from SPEC-HAL-312A Phase 2
 
 | Phase 2 artifact | Disposition |
 |---|---|

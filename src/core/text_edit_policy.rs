@@ -1,4 +1,4 @@
-// RFC-HAL-108 §13: Text Editing Policy Enforcement
+// SPEC-HAL-108 §13: Text Editing Policy Enforcement
 //
 // Centralized policy decision function for TextField and TextArea.
 // Widgets call this for focused Key/Text events only.
@@ -6,7 +6,7 @@
 use crate::core::event::{Event, KeyCode, KeyEvent};
 
 // ============================================================================
-// RFC-HAL-109 Stage F: Single-line vs Multi-line Editing Policy
+// SPEC-HAL-109 Stage F: Single-line vs Multi-line Editing Policy
 // ============================================================================
 
 /// Policy governing single-line vs multi-line editing behavior.
@@ -60,7 +60,7 @@ impl Default for TextEditingPolicy {
 
 /// Policy configuration for text editing widgets.
 ///
-/// This mirrors the conceptual TextEditPolicy from RFC-HAL-108.
+/// This mirrors the conceptual TextEditPolicy from SPEC-HAL-108.
 /// Widgets may construct this from their config fields.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TextEditPolicy {
@@ -81,7 +81,7 @@ pub enum PolicyDecision {
 
 /// Evaluate policy against an event.
 ///
-/// Decision rules (RFC-HAL-108 §13):
+/// Decision rules (SPEC-HAL-108 §13):
 /// 1. enabled == false → DenyBubble
 /// 2. enabled == true AND read_only == true AND event is mutation → DenyConsume
 /// 3. Otherwise → Allow

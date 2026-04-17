@@ -1,8 +1,8 @@
-# RFC-HAL-082A — Multi-Window Architecture Amendment
+# SPEC-HAL-082A — Multi-Window Architecture Amendment
 
 **Status:** Binding
-**Amends:** RFC-HAL-082 — Multi-Window Architecture
-**Authority:** RFC-HAL-002 (Constitution and Architectural Invariants)
+**Amends:** SPEC-HAL-082 — Multi-Window Architecture
+**Authority:** SPEC-HAL-002 (Constitution and Architectural Invariants)
 **Scope:** Authority, ownership, and sovereignty clarification
 **Non-Goal:** No implementation steps are mandated by this amendment
 
@@ -10,10 +10,10 @@
 
 ## 0. Status Declaration
 
-RFC-HAL-082 remains authoritative **for intent and goals only**.
+SPEC-HAL-082 remains authoritative **for intent and goals only**.
 
-All structural, ownership, and authority semantics in RFC-HAL-082 are **overridden** where they conflict with binding
-RFCs listed in this amendment.
+All structural, ownership, and authority semantics in SPEC-HAL-082 are **overridden** where they conflict with binding
+SPECs listed in this amendment.
 
 This document is a **constitutional amendment** and is binding.
 
@@ -21,17 +21,17 @@ This document is a **constitutional amendment** and is binding.
 
 ## 1. Superseded Semantics
 
-RFC-HAL-082 **MUST yield** to the following binding RFCs wherever conflicts exist:
+SPEC-HAL-082 **MUST yield** to the following binding SPECs wherever conflicts exist:
 
-* **RFC-HAL-002** — Constitution and Architectural Invariants
-* **RFC-HAL-150** — Compositor Authority and Limits
-* **RFC-HAL-151** — Multi-Window Focus and Interaction Domains
-* **RFC-HAL-081B** — Multi-Surface Compositor
-* **RFC-HAL-081C** — Overlay Surface Integration
-* **RFC-HAL-030** — Presentation Policy and Swapchain Semantics
-* **RFC-HAL-154** — Sealed-After-Layout Deferred Wiring Contract
+* **SPEC-HAL-002** — Constitution and Architectural Invariants
+* **SPEC-HAL-150** — Compositor Authority and Limits
+* **SPEC-HAL-151** — Multi-Window Focus and Interaction Domains
+* **SPEC-HAL-081B** — Multi-Surface Compositor
+* **SPEC-HAL-081C** — Overlay Surface Integration
+* **SPEC-HAL-030** — Presentation Policy and Swapchain Semantics
+* **SPEC-HAL-154** — Sealed-After-Layout Deferred Wiring Contract
 
-Any interpretation of RFC-HAL-082 that violates the above is **invalid**.
+Any interpretation of SPEC-HAL-082 that violates the above is **invalid**.
 
 ---
 
@@ -54,13 +54,13 @@ A window **MUST NOT** own, control, or mutate:
 * interaction routing
 * focus, capture, or modality semantics
 
-All such authority is governed exclusively by Halcyon RFCs.
+All such authority is governed exclusively by Halcyon SPECs.
 
 ---
 
 ## 3. OS Sovereignty Boundary (Binding)
 
-Per **RFC-HAL-002 — Engine Sovereignty**:
+Per **SPEC-HAL-002 — Engine Sovereignty**:
 
 * The operating system provides **transport primitives only**.
 * OS signals (focus, activation, visibility) are **advisory inputs**.
@@ -80,10 +80,10 @@ If a `HalcyonWindow` aggregate exists, it is:
 
 `HalcyonWindow` **MUST NOT** own, implicitly construct, or mutate any state governed by:
 
-* interaction (RFC-HAL-151)
-* layout (RFC-HAL-142 / 145 / 146 / 158)
-* composition (RFC-HAL-150 / RFC-HAL-081B / RFC-HAL-081C)
-* rendering or presentation (RFC-HAL-030)
+* interaction (SPEC-HAL-151)
+* layout (SPEC-HAL-142 / 145 / 146 / 158)
+* composition (SPEC-HAL-150 / SPEC-HAL-081B / SPEC-HAL-081C)
+* rendering or presentation (SPEC-HAL-030)
 
 Any such ownership is illegal.
 
@@ -114,7 +114,7 @@ Violation constitutes authority bleed.
 
 The **only mandatory per-window state** is:
 
-* `InteractionDomainState` as defined by **RFC-HAL-151**
+* `InteractionDomainState` as defined by **SPEC-HAL-151**
 
 All other state is:
 
@@ -169,11 +169,11 @@ No behavior in these areas is implied.
 
 ## 10. Intent Preservation
 
-This amendment does **not** change the intent of RFC-HAL-082.
+This amendment does **not** change the intent of SPEC-HAL-082.
 
-It clarifies authority boundaries to align RFC-HAL-082 with the binding Halcyon Constitution and the current engine
+It clarifies authority boundaries to align SPEC-HAL-082 with the binding Halcyon Constitution and the current engine
 architecture.
 
 ---
 
-**End of RFC-HAL-082A**
+**End of SPEC-HAL-082A**

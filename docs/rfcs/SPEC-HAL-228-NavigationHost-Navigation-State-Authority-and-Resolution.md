@@ -1,10 +1,10 @@
-# RFC-HAL-228: NavigationHost — Navigation State Authority & Resolution
+# SPEC-HAL-228: NavigationHost — Navigation State Authority & Resolution
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Application Navigation / State Authority
 **Scope:** Navigation state ownership and resolution
 **Applies To:** Breadcrumbs, TabBar, future NavigationRail, navigation-aware content
-**Ground Truth:** RFC-HAL-201, RFC-HAL-207, RFC-HAL-219, RFC-HAL-220
+**Ground Truth:** SPEC-HAL-201, SPEC-HAL-207, SPEC-HAL-219, SPEC-HAL-220
 
 ---
 
@@ -14,7 +14,7 @@ Define a single, explicit authority responsible for navigation state, separating
 - navigation intent emission (controls)
 - from navigation state ownership and resolution (application policy)
 
-This RFC exists to prevent:
+This SPEC exists to prevent:
 - navigation controls drifting out of sync
 - widgets guessing or caching navigation state
 - implicit navigation "fixups" inside UI components
@@ -26,7 +26,7 @@ The Breadcrumbs double-click bug is a direct consequence of this authority not e
 
 ## 1. Problem Statement (Observed Failure)
 
-With RFC-219 (TabBar) and RFC-220 (Breadcrumbs):
+With SPEC-219 (TabBar) and SPEC-220 (Breadcrumbs):
 - Controls emit navigation intents correctly
 - Controls do not own navigation state (by design)
 
@@ -153,7 +153,7 @@ No rendering.
 
 ## 5. Non-Goals
 
-RFC-HAL-228 does NOT define:
+SPEC-HAL-228 does NOT define:
 - routing tables
 - URL handling
 - history persistence

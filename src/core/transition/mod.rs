@@ -1,5 +1,5 @@
 // ============================================================================
-// RFC-HAL-021 Stage 3: Transition Layer Module
+// SPEC-HAL-021 Stage 3: Transition Layer Module
 // ============================================================================
 //
 // This module provides the TransitionLayer subsystem, which owns animation

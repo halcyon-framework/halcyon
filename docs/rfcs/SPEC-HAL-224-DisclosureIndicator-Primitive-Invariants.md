@@ -1,20 +1,20 @@
-# RFC-HAL-224: DisclosureIndicator Primitive Invariants
+# SPEC-HAL-224: DisclosureIndicator Primitive Invariants
 
 **Status:** Binding  
 **Layer:** Visual Primitive  
 **Scope:** DisclosureIndicator only  
-**Ground Truth:** RFC-HAL-201, RFC-HAL-206, RFC-HAL-207, RFC-HAL-223
+**Ground Truth:** SPEC-HAL-201, SPEC-HAL-206, SPEC-HAL-207, SPEC-HAL-223
 
 ---
 
 ## 0. Purpose
 
-This RFC defines **engine-grade invariants** for the DisclosureIndicator primitive.
+This SPEC defines **engine-grade invariants** for the DisclosureIndicator primitive.
 
 A DisclosureIndicator is a **purely visual affordance** used to signal that
 *additional content, actions, or hierarchy exists elsewhere*.
 
-This RFC exists to prevent DisclosureIndicators from becoming:
+This SPEC exists to prevent DisclosureIndicators from becoming:
 - interactive toggles
 - state holders
 - expansion controllers
@@ -161,13 +161,13 @@ No invariant may be violated for:
 - platform imitation
 - convenience
 
-New behavior requires a new RFC.
+New behavior requires a new SPEC.
 
 ---
 
 ## 2. Non-Goals (Explicit)
 
-This RFC does **not** define:
+This SPEC does **not** define:
 - indicator shapes
 - animation curves
 - expansion logic
@@ -184,4 +184,4 @@ Those belong to higher-level controllers.
 - It never reacts, only reflects
 - Control always lives elsewhere
 
-This RFC locks DisclosureIndicator as a **strictly passive visual primitive**.
+This SPEC locks DisclosureIndicator as a **strictly passive visual primitive**.

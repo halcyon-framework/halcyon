@@ -1,16 +1,16 @@
-# RFC-HAL-131C: Input Projection Contract
+# SPEC-HAL-131C: Input Projection Contract
 
 **Status:** Implemented
 **Layer:** Engine coordination (input routing)
 **Scope:** Virtualization → Input hit-testing bridge
-**Depends on:** RFC-HAL-131A, RFC-HAL-131B
+**Depends on:** SPEC-HAL-131A, SPEC-HAL-131B
 **Constrains:** Hit-testing, pointer events, focus targeting
 
 ---
 
 ## SECTION A — Problem Statement
 
-RFC-HAL-131A/B established virtualization correctness: realization during `layout_tree()`, anchor resolution post-layout, no realization from scroll writes.
+SPEC-HAL-131A/B established virtualization correctness: realization during `layout_tree()`, anchor resolution post-layout, no realization from scroll writes.
 
 What is missing is the **input → virtualization boundary**:
 
@@ -69,7 +69,7 @@ Input targets logical identity, stable across realization churn.
 ### INV-PROJECTION-SNAPSHOT-1: Computed During Layout
 Projection computed during `layout_tree()`, read-only after.
 
-### INV-PROJECTION-CONSUMER-1: Authoritative Range (RFC-HAL-134 Phase 3)
+### INV-PROJECTION-CONSUMER-1: Authoritative Range (SPEC-HAL-134 Phase 3)
 `post_layout_populate_input_projections()` MUST treat `realized_range` as authoritative.
 The function MUST NOT recompute, clamp, extend, or reinterpret the range.
 Enforcement: Debug assertions in `src/core/app.rs`.
@@ -216,7 +216,7 @@ Required tests (all passing):
 
 ## SECTION J — Acceptance Criteria
 
-RFC-HAL-131C is satisfied when:
+SPEC-HAL-131C is satisfied when:
 
 * [x] InputProjection type and storage added to WidgetTree
 * [x] InputProjectionProvider trait defined
@@ -259,7 +259,7 @@ A nested ScrollArea produces a separate InputProjection.
 Scroll offset from one ScrollArea MUST NOT affect input projection
 calculations for a nested ScrollArea.
 
-**See also:** RFC-HAL-131A Section L.5
+**See also:** SPEC-HAL-131A Section L.5
 
 ---
 

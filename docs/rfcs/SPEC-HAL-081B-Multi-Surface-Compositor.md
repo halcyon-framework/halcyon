@@ -1,26 +1,26 @@
-# RFC-HAL-081B: Multi-Surface Compositor
+# SPEC-HAL-081B: Multi-Surface Compositor
 
 **Status:** CLOSED (Fully Implemented)
 **Closure Date:** 2026-01-18
 **Freeze Date:** 2026-01-16
 **Author:** Design Document
 **Date:** 2026-01-16
-**Depends On:** RFC-HAL-081A (closed)
-**Related:** RFC-HAL-081C (Overlay Surface Integration)
+**Depends On:** SPEC-HAL-081A (closed)
+**Related:** SPEC-HAL-081C (Overlay Surface Integration)
 
-> **CLOSURE NOTICE:** This RFC is fully implemented and permanently closed as of 2026-01-18.
+> **CLOSURE NOTICE:** This SPEC is fully implemented and permanently closed as of 2026-01-18.
 > The multi-window rendering execution model is complete. No provisional state remains.
-> No changes permitted without a new RFC explicitly reopening this area.
+> No changes permitted without a new SPEC explicitly reopening this area.
 
 ## Abstract
 
-This RFC defines the multi-surface compositor execution model. It specifies the routing model, batcher
+This SPEC defines the multi-surface compositor execution model. It specifies the routing model, batcher
 changes, renderer contract, and compile-time boundaries.
 
 **Scope clarification:**
 
-- This RFC (081B) covers: batching, scene_key partitioning, renderer contracts, render target registry
-- Overlay surface contract (roles, provenance, lifetime, z-order) is defined in RFC-HAL-081C
+- This SPEC (081B) covers: batching, scene_key partitioning, renderer contracts, render target registry
+- Overlay surface contract (roles, provenance, lifetime, z-order) is defined in SPEC-HAL-081C
 
 ## Implementation Status
 
@@ -56,9 +56,9 @@ Phase-2 implementation may begin ONLY when ALL of the following are true:
    not exist and cannot be referenced.
 2. **Explicit compositor API fork**: Phase-2 APIs (e.g., `snapshot_phase2()`, `build_partitioned()`) must be distinct
    from Phase-1 APIs. No modification of existing Phase-1 signatures.
-3. **Zero changes to 081A**: RFC-HAL-081A is frozen. Phase-2 work must not amend, relax, or redefine any 081A invariant.
-   If 081A blocks progress, file an RFC amendment request.
-4. **081C entry criteria met**: All entry criteria listed in RFC-HAL-081C Section 9 must be satisfied before overlay
+3. **Zero changes to 081A**: SPEC-HAL-081A is frozen. Phase-2 work must not amend, relax, or redefine any 081A invariant.
+   If 081A blocks progress, file an SPEC amendment request.
+4. **081C entry criteria met**: All entry criteria listed in SPEC-HAL-081C Section 9 must be satisfied before overlay
    surfaces are integrated.
 
 Violation of any entry condition is a STOP condition.
@@ -341,7 +341,7 @@ Forbidden:
 
 Violation is a renderer bug.
 
-Cross-reference: RFC-R-020 (GPU Scissoring) for scissor validity requirements.
+Cross-reference: SPEC-R-020 (GPU Scissoring) for scissor validity requirements.
 
 ---
 
@@ -437,21 +437,21 @@ These are deferred to implementation phase.
 | **By whom** is scene_key assigned?              | Compositor creates surfaces; widget tree binds content to surfaces via PaintContext |
 | **How** does renderer consume?                  | Pre-partitioned HashMap lookup, O(1) per surface                                    |
 
-Phase-1 remains frozen. This RFC defines Phase-2 contracts without implementation.
+Phase-1 remains frozen. This SPEC defines Phase-2 contracts without implementation.
 
 ---
 
-## 10. RFC Authority Boundaries
+## 10. SPEC Authority Boundaries
 
 ### 10.1 Ownership Table
 
-| RFC      | Owns                                                                        | Does NOT Own                                                      |
+| SPEC      | Owns                                                                        | Does NOT Own                                                      |
 |----------|-----------------------------------------------------------------------------|-------------------------------------------------------------------|
 | **081A** | Enforcement, guards, compile-time constraints, phase gates, STOP conditions | Batching internals, renderer contracts, overlay surface contract  |
 | **081B** | Batching, scene_key partitioning, renderer contracts, DrawPlan structure    | Enforcement invariants (081A), overlay roles/lifetime (081C)      |
 | **081C** | Overlay roles, provenance, lifetime, z-order, routing boundaries            | Batching (081B), enforcement (081A), hit-testing/focus (upstream) |
 
-### 10.2 Cross-RFC Reference Rules
+### 10.2 Cross-SPEC Reference Rules
 
 | Reference Pattern | Allowed                                          | Forbidden                                               |
 |-------------------|--------------------------------------------------|---------------------------------------------------------|
@@ -462,7 +462,7 @@ Phase-1 remains frozen. This RFC defines Phase-2 contracts without implementatio
 
 ### 10.3 Invariant Namespace Ownership
 
-Each RFC owns distinct invariant prefixes. Cross-RFC invariant duplication is FORBIDDEN.
+Each SPEC owns distinct invariant prefixes. Cross-SPEC invariant duplication is FORBIDDEN.
 
 | Prefix                 | Owner | Description                                 |
 |------------------------|-------|---------------------------------------------|
@@ -483,9 +483,9 @@ Each RFC owns distinct invariant prefixes. Cross-RFC invariant duplication is FO
 
 ### 10.4 Authority Question Test
 
-A reader should be able to answer: *"If this breaks, which RFC is violated?"*
+A reader should be able to answer: *"If this breaks, which SPEC is violated?"*
 
-| Symptom                            | Violated RFC                       |
+| Symptom                            | Violated SPEC                       |
 |------------------------------------|------------------------------------|
 | Compositor mutates widget geometry | 081A (INV-COMP-N01)                |
 | Batch has wrong scene_key          | 081B (INV-P2-001, INV-P2-002)      |

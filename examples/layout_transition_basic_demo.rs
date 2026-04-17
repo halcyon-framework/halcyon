@@ -1,4 +1,4 @@
-// RFC-HAL-078 Stage 3: Layout Transition Basic Demo
+// SPEC-HAL-078 Stage 3: Layout Transition Basic Demo
 //
 // Demonstrates layout transitions by toggling widget sizes.
 // Layout transitions require:
@@ -29,7 +29,7 @@ fn main() {
         .with_max_level(tracing::Level::INFO)
         .init();
 
-    println!("=== RFC-HAL-078 Stage 3: Layout Transition Demo ===");
+    println!("=== SPEC-HAL-078 Stage 3: Layout Transition Demo ===");
     println!();
     println!("INSTRUCTIONS:");
     println!("  Click 'Toggle Panel' button to expand/collapse the panel.");
@@ -84,7 +84,7 @@ impl Screen for LayoutTransitionScreen {
         // Title
         cx.tree.add_child(
             root,
-            Box::new(Label::new("RFC-HAL-078: Layout Transition Demo")),
+            Box::new(Label::new("SPEC-HAL-078: Layout Transition Demo")),
             None,
             0,
         );

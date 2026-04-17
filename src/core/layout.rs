@@ -2,15 +2,15 @@ use crate::core::math::Size;
 use crate::core::paint::Color;
 
 // ============================================================================
-// RFC-HAL-086 Stage 2: Viewport-Aware Layout Protocol
+// SPEC-HAL-086 Stage 2: Viewport-Aware Layout Protocol
 // ============================================================================
 
 /// Result of widget layout computation.
 ///
-/// RFC-HAL-086 Stage 2: Extends layout protocol to report both the rendered
+/// SPEC-HAL-086 Stage 2: Extends layout protocol to report both the rendered
 /// viewport size and the natural content size (which may overflow).
 ///
-/// RFC-HAL-086 Stage 5: Adds viewport_size and scroll_offset for scroll containers.
+/// SPEC-HAL-086 Stage 5: Adds viewport_size and scroll_offset for scroll containers.
 /// These enable the layout engine to apply scroll offsets during position computation.
 ///
 /// - `size`: The final rendered size of this widget (respects constraints)
@@ -26,9 +26,9 @@ pub struct LayoutResult {
     pub size: Size,
     /// Natural content size (may overflow the rendered size)
     pub content_size: Size,
-    /// RFC-HAL-086 Stage 5: Viewport size for scroll containers (None for non-scroll widgets)
+    /// SPEC-HAL-086 Stage 5: Viewport size for scroll containers (None for non-scroll widgets)
     pub viewport_size: Option<Size>,
-    /// RFC-HAL-086 Stage 5: Current visual scroll offset (None for non-scroll widgets)
+    /// SPEC-HAL-086 Stage 5: Current visual scroll offset (None for non-scroll widgets)
     pub scroll_offset: Option<(f32, f32)>,
 }
 
@@ -44,7 +44,7 @@ impl LayoutResult {
         }
     }
 
-    /// RFC-HAL-086 Stage 5: Create a LayoutResult for a scroll container.
+    /// SPEC-HAL-086 Stage 5: Create a LayoutResult for a scroll container.
     /// Reports viewport size, content size, and current scroll offset.
     pub const fn scroll(
         viewport_size: Size,
@@ -337,7 +337,7 @@ impl EdgeInsets {
 }
 
 // ============================================================================
-// Box Model Types (RFC-HAL-010)
+// Box Model Types (SPEC-HAL-010)
 // ============================================================================
 
 /// Margin (external spacing around widget)

@@ -1,4 +1,4 @@
-// RFC-HAL-018 Demo: MainScreen
+// SPEC-HAL-018 Demo: MainScreen
 //
 // Primary application screen for the navigation demo.
 
@@ -51,7 +51,7 @@ impl Screen for MainScreen {
 
         // Subtitle label
         let subtitle_label = Box::new(
-            Label::new("RFC-045: Triple-Buffer Scene Streaming")
+            Label::new("SPEC-045: Triple-Buffer Scene Streaming")
                 .with_size(18.0)
                 .with_color(Color::from_hex(0xff4d4f)),
         );

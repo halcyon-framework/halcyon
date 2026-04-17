@@ -1,6 +1,6 @@
-//! RFC-HAL-190: Authority Projection Usage Validation
+//! SPEC-HAL-190: Authority Projection Usage Validation
 //!
-//! This module proves RFC-HAL-190 is usable, sufficient, and non-leaky by
+//! This module proves SPEC-HAL-190 is usable, sufficient, and non-leaky by
 //! exercising authority projection + intent emission + deferred mutation
 //! in a minimal composite widget structure.
 //!
@@ -19,7 +19,7 @@
 //! 4. Phase Proof: Layout reflects updated counter only after deferred mutation
 //!
 //! NOTE: Full end-to-end widget tree integration is tested separately.
-//! These tests focus on the RFC-HAL-190 types and trait implementations.
+//! These tests focus on the SPEC-HAL-190 types and trait implementations.
 
 #![cfg(test)]
 
@@ -32,7 +32,7 @@ use crate::core::authority::{Authority, AuthorityOwner, Intent, Projection};
 // ProbeAuthority (the authority type)
 // =============================================================================
 
-/// Test authority type for RFC-HAL-190 validation.
+/// Test authority type for SPEC-HAL-190 validation.
 ///
 /// INV-AUTH-QUALIFY-1: This type qualifies as authority because:
 /// - Multiple consumers need to read it (HeaderProbe, FooterProbe)
@@ -97,7 +97,7 @@ impl Intent for IncrementCounterIntent {
 /// Implements AuthorityOwner to receive and process intents during
 /// deferred mutation phase.
 ///
-/// NOTE: This is a stub for testing RFC-HAL-190 mechanics only.
+/// NOTE: This is a stub for testing SPEC-HAL-190 mechanics only.
 /// Full Widget trait implementation is not needed for these tests.
 pub struct AuthorityProbeComposite {
     /// The authority owned by this composite.

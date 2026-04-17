@@ -1,15 +1,15 @@
-# RFC-HAL-205: Projection Lifetime, Stability & Invalidation Semantics
+# SPEC-HAL-205: Projection Lifetime, Stability & Invalidation Semantics
 
 **Status:** Draft (Foundational)
 **Layer:** Data Semantics / Projection Lifecycle
 **Audience:** Data providers, Widget authors, Interaction layer
-**Applies To:** All widgets and systems consuming projections derived from search intent (RFC-HAL-204)
+**Applies To:** All widgets and systems consuming projections derived from search intent (SPEC-HAL-204)
 
 ---
 
 ## 0. Purpose
 
-This RFC defines how long projections live, when they are valid, and how they must be discarded.
+This SPEC defines how long projections live, when they are valid, and how they must be discarded.
 
 It exists to prevent:
 
@@ -18,7 +18,7 @@ It exists to prevent:
 - false stability assumptions
 - accidental state coupling across intent changes
 
-This RFC closes the search-projection model introduced in RFC-HAL-204.
+This SPEC closes the search-projection model introduced in SPEC-HAL-204.
 
 ---
 
@@ -155,7 +155,7 @@ Any such assumption re-introduces hidden scale coupling.
 
 ## 10. Termination Clause (Important)
 
-Together, RFC-HAL-204 + RFC-HAL-205 fully define:
+Together, SPEC-HAL-204 + SPEC-HAL-205 fully define:
 
 - what search is (intent)
 - what results are (projections)
@@ -165,11 +165,11 @@ Together, RFC-HAL-204 + RFC-HAL-205 fully define:
 
 After this point:
 
-- no more generic "search architecture" RFCs are needed
+- no more generic "search architecture" SPECs are needed
 - all future work is application-specific (ComboBox, Selector, CommandPalette, etc.)
-- violations belong in the RFC-PM (Pathology & Mistake Prevention) series, not new core RFCs
+- violations belong in the SPEC-PM (Pathology & Mistake Prevention) series, not new core SPECs
 
-This RFC ends the conceptual model.
+This SPEC ends the conceptual model.
 
 ---
 

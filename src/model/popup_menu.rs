@@ -1,5 +1,5 @@
-// RFC-HAL-216: PopupMenu Controller
-// Visibility coordinator. Delegates interaction to MenuSurface (RFC-HAL-223).
+// SPEC-HAL-216: PopupMenu Controller
+// Visibility coordinator. Delegates interaction to MenuSurface (SPEC-HAL-223).
 // Selection emitted to external sink immediately. Zero memory after emission.
 
 use std::cell::{Cell, RefCell};

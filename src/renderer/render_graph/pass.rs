@@ -1,4 +1,4 @@
-//! RFC-HAL-084: Render Pass Nodes and Executors
+//! SPEC-HAL-084: Render Pass Nodes and Executors
 //!
 //! Every GPU pass corresponds to a RenderPassNode in the graph.
 //! Pass executors receive constrained context (no Device/Queue/pools).

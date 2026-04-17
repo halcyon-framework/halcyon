@@ -1,4 +1,4 @@
-// RFC-HAL-052 Stage 4: Word Selection Tests
+// SPEC-HAL-052 Stage 4: Word Selection Tests
 
 use halcyon::core::editing::{ClusterBoundary, Selection, TextCursor, WordBoundary, find_word_at};
 

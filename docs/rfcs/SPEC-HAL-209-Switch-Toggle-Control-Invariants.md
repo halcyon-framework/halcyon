@@ -1,21 +1,21 @@
-# RFC-HAL-209: Switch / Toggle Control Invariants
+# SPEC-HAL-209: Switch / Toggle Control Invariants
 
 **Status:** Binding  
 **Layer:** Widget Contract  
 **Scope:** Switch / Toggle control only  
-**Ground Truth:** RFC-HAL-111, RFC-HAL-201, RFC-HAL-206, RFC-HAL-207, RFC-HAL-208
+**Ground Truth:** SPEC-HAL-111, SPEC-HAL-201, SPEC-HAL-206, SPEC-HAL-207, SPEC-HAL-208
 
 ---
 
 ## 0. Purpose
 
-This RFC defines **engine-grade binding invariants** for a Switch / Toggle control.
+This SPEC defines **engine-grade binding invariants** for a Switch / Toggle control.
 
 The Switch is a **semantic sibling of Checkbox**, not a visual variant.
 It exists to represent **binary state with continuous affordance** (sliding / on-off),
 while preserving the same binding, ownership, and determinism laws.
 
-This RFC specifies **what must never change**, regardless of animation,
+This SPEC specifies **what must never change**, regardless of animation,
 theme, platform, or future extensions.
 
 No implementation details beyond invariant-relevant structure.
@@ -28,7 +28,7 @@ A **Switch** is a binary control with:
 
 - exactly two semantic states: `on` / `off`
 - a **continuous visual affordance** (track + thumb)
-- **explicit label ownership** (same model as RFC-HAL-208)
+- **explicit label ownership** (same model as SPEC-HAL-208)
 
 The Switch **does not introduce new state semantics** beyond Checkbox.
 It introduces **new visual language only**.
@@ -69,7 +69,7 @@ Switch **owns its label directly**.
 - Label is not a sibling widget
 - Label is not externally composed
 
-This mirrors RFC-HAL-208 (Checkbox / Radio).
+This mirrors SPEC-HAL-208 (Checkbox / Radio).
 
 ---
 
@@ -128,7 +128,7 @@ No overlap. No clipping. No hardcoded spacing.
 Label text must be baseline-aligned using:
 
 - font ascent / descent
-- control baseline rules (RFC-HAL-092 / 208)
+- control baseline rules (SPEC-HAL-092 / 208)
 
 ---
 
@@ -240,13 +240,13 @@ No invariant may be violated to:
 - “simplify animation”
 - “match platform behavior”
 
-New behavior requires new RFCs.
+New behavior requires new SPECs.
 
 ---
 
 ## 2. Non-Goals (Explicit)
 
-This RFC **does not define**:
+This SPEC **does not define**:
 
 - visual style
 - animation curves
@@ -262,7 +262,7 @@ Those are layered above this contract.
 
 - Switch is **semantically identical to Checkbox**
 - Visual continuity does not imply semantic continuity
-- Label ownership and binding rules are identical to RFC-HAL-208
+- Label ownership and binding rules are identical to SPEC-HAL-208
 - Animation is decoration, never logic
 
-This RFC locks the Switch into a **safe, deterministic, composable primitive**.
+This SPEC locks the Switch into a **safe, deterministic, composable primitive**.

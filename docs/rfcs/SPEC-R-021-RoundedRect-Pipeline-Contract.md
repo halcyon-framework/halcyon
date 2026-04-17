@@ -1,4 +1,4 @@
-# RFC-R-021 — RoundedRect Pipeline Contract
+# SPEC-R-021 — RoundedRect Pipeline Contract
 
 **Author:** Halcyon Architect
 **Status:** Active (Binding)
@@ -6,17 +6,17 @@
 
 **Depends On:**
 
-* RFC-R-001 Clip Stack Rework
-* RFC-R-004 GPU Path Renderer
-* RFC-R-020 GPU Scissoring
+* SPEC-R-001 Clip Stack Rework
+* SPEC-R-004 GPU Path Renderer
+* SPEC-R-020 GPU Scissoring
 
 ---
 
 ## 1. Purpose
 
-This RFC establishes a **binding contract** for RoundedRect primitive rendering to prevent regression of the clip bleed bug (commit `a0e0a1f`, January 2026).
+This SPEC establishes a **binding contract** for RoundedRect primitive rendering to prevent regression of the clip bleed bug (commit `a0e0a1f`, January 2026).
 
-This document is authoritative. Violations require explicit RFC amendment.
+This document is authoritative. Violations require explicit SPEC amendment.
 
 ---
 
@@ -123,7 +123,7 @@ If perceptible small-radius rounding is required, the solution is:
 - Apply engine-wide, deterministically
 - No artifacts, no pipeline side effects
 
-This is out of scope for this RFC and requires separate approval.
+This is out of scope for this SPEC and requires separate approval.
 
 ---
 
@@ -132,17 +132,17 @@ This is out of scope for this RFC and requires separate approval.
 - [x] `add_rounded_rect()` uses `PrimitiveData::RoundedRect` (rect pipeline)
 - [x] No `Path::rounded_rect()` routing in batcher
 - [x] Regression guard example created
-- [x] Contract documented (this RFC)
+- [x] Contract documented (this SPEC)
 
 ---
 
 ## 6. Amendment Process
 
-This RFC may only be amended when:
+This SPEC may only be amended when:
 
 1. Path pipeline implements per-batch GPU scissor clipping
 2. Regression guard passes with path pipeline routing
-3. Explicit RFC amendment is approved
+3. Explicit SPEC amendment is approved
 
 Until then, this contract is BINDING.
 

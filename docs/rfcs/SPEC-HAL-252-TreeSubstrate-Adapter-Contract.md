@@ -1,8 +1,8 @@
-# RFC-HAL-252: TreeSubstrate Adapter Contract
+# SPEC-HAL-252: TreeSubstrate Adapter Contract
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Data Adapter / Identity & Topology Supply
-**Depends On:** RFC-HAL-002 (Constitution & Architectural Invariants), RFC-HAL-037 (Widget Identity & Lifecycle)
+**Depends On:** SPEC-HAL-002 (Constitution & Architectural Invariants), SPEC-HAL-037 (Widget Identity & Lifecycle)
 
 ---
 
@@ -109,7 +109,7 @@ Binding notes:
 - Returning slices implies adapter owns storage.
 - Adapter must keep returned slices valid until next mutation/revision boundary (see §7).
 
-If your existing ecosystem can't return slices safely, use `fn children_vec(&self, node) -> SmallVec<[TreeNodeId; N]>` instead; but do not change this RFC unless necessary.
+If your existing ecosystem can't return slices safely, use `fn children_vec(&self, node) -> SmallVec<[TreeNodeId; N]>` instead; but do not change this SPEC unless necessary.
 
 ---
 

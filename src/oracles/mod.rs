@@ -1,12 +1,12 @@
-//! RFC-HAL-188 Data Oracles
+//! SPEC-HAL-188 Data Oracles
 //!
-//! This module contains canonical oracle implementations for the RFC-HAL-188
+//! This module contains canonical oracle implementations for the SPEC-HAL-188
 //! data adapter contract. These oracles serve as behavior references for testing
 //! and as drop-in data sources for simple use cases.
 //!
 //! ## Architectural Boundary
 //!
-//! Oracles are **reference implementations** of RFC-HAL-188 contracts. They exist
+//! Oracles are **reference implementations** of SPEC-HAL-188 contracts. They exist
 //! to provide ground-truth behavior for testing and to serve as examples.
 //!
 //! **Allowed consumers:**
@@ -25,7 +25,7 @@
 //!
 //! ## Available Oracles
 //!
-//! - `BaselineDataOracle`: RFC-188 §15.1 baseline oracle — synchronous, in-memory,
+//! - `BaselineDataOracle`: SPEC-188 §15.1 baseline oracle — synchronous, in-memory,
 //!   no permissions barriers, no failures, `Exact` extent, `Live` mode.
 
 mod baseline_data_oracle;

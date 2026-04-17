@@ -2,7 +2,7 @@
 // TabularSubstrate Focus + Navigation Integration Tests
 // =============================================================================
 //
-// Tests for RFC-HAL-175: Cell focus and keyboard navigation as intents.
+// Tests for SPEC-HAL-175: Cell focus and keyboard navigation as intents.
 //
 // Key invariants under test:
 // - Focus set via FocusIntent only (no direct mutation in hit-test or paint).

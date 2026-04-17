@@ -1,5 +1,5 @@
-// RFC-HAL-107 §6 — Mouse Hit-Testing & Caret Placement Invariants
-// Any failing test indicates a violation of RFC-HAL-107.
+// SPEC-HAL-107 §6 — Mouse Hit-Testing & Caret Placement Invariants
+// Any failing test indicates a violation of SPEC-HAL-107.
 // Demo behavior is non-authoritative.
 
 use halcyon::core::editing::{ClusterBoundary, Selection, TextCursor, hit_test, hit_test_x_y};
@@ -120,11 +120,11 @@ fn resolve_click_multiline(
 }
 
 // =============================================================================
-// RFC-HAL-107 §6.1 — Coordinate → Boundary Mapping
+// SPEC-HAL-107 §6.1 — Coordinate → Boundary Mapping
 // =============================================================================
 
 #[test]
-fn mouse_click_resolves_to_single_boundary_rfc_107_6_1() {
+fn mouse_click_resolves_to_single_boundary_SPEC_107_6_1() {
     // Any mouse click must resolve to exactly one boundary
     let text = "Hello";
     let boundaries = make_ascii_boundaries(text);
@@ -150,7 +150,7 @@ fn mouse_click_resolves_to_single_boundary_rfc_107_6_1() {
 }
 
 #[test]
-fn mouse_click_never_lands_between_boundaries_rfc_107_6_1() {
+fn mouse_click_never_lands_between_boundaries_SPEC_107_6_1() {
     // Resolution must land ON a boundary, not between them
     let text = "abc";
     let boundaries = make_ascii_boundaries(text);
@@ -171,7 +171,7 @@ fn mouse_click_never_lands_between_boundaries_rfc_107_6_1() {
 }
 
 #[test]
-fn caret_position_equals_boundary_byte_start_rfc_107_6_1() {
+fn caret_position_equals_boundary_byte_start_SPEC_107_6_1() {
     // After mouse click, cursor.pos must equal some boundary.byte_start
     let text = "Test";
     let boundaries = make_ascii_boundaries(text);
@@ -191,7 +191,7 @@ fn caret_position_equals_boundary_byte_start_rfc_107_6_1() {
 }
 
 #[test]
-fn mouse_click_never_lands_inside_utf8_codepoint_rfc_107_6_1() {
+fn mouse_click_never_lands_inside_utf8_codepoint_SPEC_107_6_1() {
     // UTF-8 multi-byte: "日本" (3 bytes each)
     let text = "日本"; // 6 bytes total
     let mut boundaries = Vec::new();
@@ -231,11 +231,11 @@ fn mouse_click_never_lands_inside_utf8_codepoint_rfc_107_6_1() {
 }
 
 // =============================================================================
-// RFC-HAL-107 §6.2 — Horizontal Resolution (X axis)
+// SPEC-HAL-107 §6.2 — Horizontal Resolution (X axis)
 // =============================================================================
 
 #[test]
-fn mouse_click_x_maps_to_nearest_boundary_rfc_107_6_2() {
+fn mouse_click_x_maps_to_nearest_boundary_SPEC_107_6_2() {
     let text = "ab"; // boundaries at x=0, x=10, x=20
     let boundaries = make_ascii_boundaries(text);
 
@@ -257,7 +257,7 @@ fn mouse_click_x_maps_to_nearest_boundary_rfc_107_6_2() {
 }
 
 #[test]
-fn mouse_click_x_clamps_left_of_line_start_rfc_107_6_2() {
+fn mouse_click_x_clamps_left_of_line_start_SPEC_107_6_2() {
     let text = "abc";
     let boundaries = make_ascii_boundaries(text);
 
@@ -270,7 +270,7 @@ fn mouse_click_x_clamps_left_of_line_start_rfc_107_6_2() {
 }
 
 #[test]
-fn mouse_click_x_clamps_right_of_line_end_rfc_107_6_2() {
+fn mouse_click_x_clamps_right_of_line_end_SPEC_107_6_2() {
     let text = "abc"; // boundaries at 0,10,20,30 (sentinel)
     let boundaries = make_ascii_boundaries(text);
 
@@ -284,11 +284,11 @@ fn mouse_click_x_clamps_right_of_line_end_rfc_107_6_2() {
 }
 
 // =============================================================================
-// RFC-HAL-107 §6.3 — Vertical Resolution (Y axis)
+// SPEC-HAL-107 §6.3 — Vertical Resolution (Y axis)
 // =============================================================================
 
 #[test]
-fn mouse_click_y_resolves_to_single_line_rfc_107_6_3() {
+fn mouse_click_y_resolves_to_single_line_SPEC_107_6_3() {
     let text = "abc\ndef\nghi";
     let boundaries = make_multiline_boundaries(text);
     let lines = make_lines(text);
@@ -302,7 +302,7 @@ fn mouse_click_y_resolves_to_single_line_rfc_107_6_3() {
 }
 
 #[test]
-fn mouse_click_y_clamps_above_first_line_rfc_107_6_3() {
+fn mouse_click_y_clamps_above_first_line_SPEC_107_6_3() {
     let text = "abc\ndef";
     let boundaries = make_multiline_boundaries(text);
     let lines = make_lines(text);
@@ -319,7 +319,7 @@ fn mouse_click_y_clamps_above_first_line_rfc_107_6_3() {
 }
 
 #[test]
-fn mouse_click_y_clamps_below_last_line_rfc_107_6_3() {
+fn mouse_click_y_clamps_below_last_line_SPEC_107_6_3() {
     let text = "abc\ndef";
     let boundaries = make_multiline_boundaries(text);
     let lines = make_lines(text);
@@ -336,8 +336,8 @@ fn mouse_click_y_clamps_below_last_line_rfc_107_6_3() {
 }
 
 #[test]
-fn mouse_click_y_uses_per_line_bounds_not_average_rfc_107_6_3() {
-    // RFC-HAL-107 §6.3.6: Y resolution must use per-line vertical bounds, not average height
+fn mouse_click_y_uses_per_line_bounds_not_average_SPEC_107_6_3() {
+    // SPEC-HAL-107 §6.3.6: Y resolution must use per-line vertical bounds, not average height
     //
     // Setup: Two lines with UNEQUAL heights
     // - Line 0: height=40 (tall), spans y=0..40
@@ -433,11 +433,11 @@ fn mouse_click_y_uses_per_line_bounds_not_average_rfc_107_6_3() {
 }
 
 // =============================================================================
-// RFC-HAL-107 §6.4 — Combined X/Y Resolution
+// SPEC-HAL-107 §6.4 — Combined X/Y Resolution
 // =============================================================================
 
 #[test]
-fn mouse_click_resolves_line_before_x_rfc_107_6_4() {
+fn mouse_click_resolves_line_before_x_SPEC_107_6_4() {
     let text = "short\nlongerline";
     let boundaries = make_multiline_boundaries(text);
     let lines = make_lines(text);
@@ -454,7 +454,7 @@ fn mouse_click_resolves_line_before_x_rfc_107_6_4() {
 }
 
 #[test]
-fn mouse_click_never_crosses_lines_rfc_107_6_4() {
+fn mouse_click_never_crosses_lines_SPEC_107_6_4() {
     let text = "aa\nbbbbbbbb";
     let boundaries = make_multiline_boundaries(text);
     let lines = make_lines(text);
@@ -471,8 +471,8 @@ fn mouse_click_never_crosses_lines_rfc_107_6_4() {
 }
 
 #[test]
-fn mouse_click_x_must_not_escape_resolved_line_rfc_107_6_4() {
-    // RFC-HAL-107 §6.4: X resolution is strictly constrained to resolved line
+fn mouse_click_x_must_not_escape_resolved_line_SPEC_107_6_4() {
+    // SPEC-HAL-107 §6.4: X resolution is strictly constrained to resolved line
     //
     // Setup:
     // - Line 0: "ab" (2 chars, boundaries at x=0, x=10, x=20)
@@ -593,12 +593,12 @@ fn mouse_click_x_must_not_escape_resolved_line_rfc_107_6_4() {
 }
 
 // =============================================================================
-// RFC-HAL-107 §6.5 — Newline Semantics
+// SPEC-HAL-107 §6.5 — Newline Semantics
 // =============================================================================
 
 #[test]
-fn mouse_click_after_line_end_places_caret_before_newline_rfc_107_6_5() {
-    // RFC-HAL-107 §6.5 Invariant A: End-of-line click
+fn mouse_click_after_line_end_places_caret_before_newline_SPEC_107_6_5() {
+    // SPEC-HAL-107 §6.5 Invariant A: End-of-line click
     // Clicking past visual end of line must land BEFORE newline, on last boundary of that line
     //
     // Setup: "abc\ndef"
@@ -695,8 +695,8 @@ fn mouse_click_after_line_end_places_caret_before_newline_rfc_107_6_5() {
 }
 
 #[test]
-fn mouse_click_on_newline_boundary_is_owned_by_previous_line_rfc_107_6_5() {
-    // RFC-HAL-107 §6.5 Invariant B: Newline boundary legality
+fn mouse_click_on_newline_boundary_is_owned_by_previous_line_SPEC_107_6_5() {
+    // SPEC-HAL-107 §6.5 Invariant B: Newline boundary legality
     // The newline character's boundary is part of the PRECEDING line
     // It must have line_index of the line it terminates, not the next line
     //
@@ -782,8 +782,8 @@ fn mouse_click_on_newline_boundary_is_owned_by_previous_line_rfc_107_6_5() {
 }
 
 #[test]
-fn mouse_click_must_not_skip_newline_to_next_line_rfc_107_6_5() {
-    // RFC-HAL-107 §6.5 Invariant C: No implicit newline skipping
+fn mouse_click_must_not_skip_newline_to_next_line_SPEC_107_6_5() {
+    // SPEC-HAL-107 §6.5 Invariant C: No implicit newline skipping
     // Mouse hit-testing must NEVER skip over a newline to reach a "closer" glyph on next line
     //
     // Setup: Short line followed by line starting at x=0
@@ -885,12 +885,12 @@ fn mouse_click_must_not_skip_newline_to_next_line_rfc_107_6_5() {
 }
 
 // =============================================================================
-// RFC-HAL-107 §6.6 — Empty / Short Line Handling
+// SPEC-HAL-107 §6.6 — Empty / Short Line Handling
 // =============================================================================
 
 #[test]
-fn mouse_click_on_empty_line_places_caret_at_line_start_rfc_107_6_6() {
-    // RFC-HAL-107 §6.6 Invariant A: Empty line ownership
+fn mouse_click_on_empty_line_places_caret_at_line_start_SPEC_107_6_6() {
+    // SPEC-HAL-107 §6.6 Invariant A: Empty line ownership
     // If a line has no glyph boundaries except newline, caret lands at line start
     //
     // Setup: "a\n\nb" — line 1 is empty (just a newline at byte 2)
@@ -973,8 +973,8 @@ fn mouse_click_on_empty_line_places_caret_at_line_start_rfc_107_6_6() {
 }
 
 #[test]
-fn mouse_click_on_consecutive_empty_lines_is_deterministic_rfc_107_6_6() {
-    // RFC-HAL-107 §6.6 Invariant C: Determinism across multiple empty lines
+fn mouse_click_on_consecutive_empty_lines_is_deterministic_SPEC_107_6_6() {
+    // SPEC-HAL-107 §6.6 Invariant C: Determinism across multiple empty lines
     // For "a\n\n\nb", clicking on empty line 1 vs empty line 2 must be distinct
     //
     // Setup: "a\n\n\nb"
@@ -1087,8 +1087,8 @@ fn mouse_click_on_consecutive_empty_lines_is_deterministic_rfc_107_6_6() {
 }
 
 #[test]
-fn mouse_click_on_zero_width_line_does_not_jump_rfc_107_6_6() {
-    // RFC-HAL-107 §6.6 Invariant D: Zero-width line safety
+fn mouse_click_on_zero_width_line_does_not_jump_SPEC_107_6_6() {
+    // SPEC-HAL-107 §6.6 Invariant D: Zero-width line safety
     // If a line's layout width is 0.0, caret still lands at line start, never escapes
     //
     // Setup: Line with width=0 but valid boundary
@@ -1195,7 +1195,7 @@ fn mouse_click_on_zero_width_line_does_not_jump_rfc_107_6_6() {
 }
 
 #[test]
-fn mouse_click_past_short_line_clamps_to_last_boundary_rfc_107_6_6() {
+fn mouse_click_past_short_line_clamps_to_last_boundary_SPEC_107_6_6() {
     // Short line (not empty) — clicking past end clamps to last boundary on that line
     //
     // Setup: "ab\ncdefgh"
@@ -1298,11 +1298,11 @@ fn mouse_click_past_short_line_clamps_to_last_boundary_rfc_107_6_6() {
 }
 
 // =============================================================================
-// RFC-HAL-107 §6.7 — Selection Reset Rules
+// SPEC-HAL-107 §6.7 — Selection Reset Rules
 // =============================================================================
 
 #[test]
-fn mouse_plain_click_collapses_selection_rfc_107_6_7() {
+fn mouse_plain_click_collapses_selection_SPEC_107_6_7() {
     let text = "Hello";
     let boundaries = make_ascii_boundaries(text);
     let mut cursor = TextCursor::default();
@@ -1323,7 +1323,7 @@ fn mouse_plain_click_collapses_selection_rfc_107_6_7() {
 }
 
 #[test]
-fn mouse_shift_click_preserves_anchor_rfc_107_6_7() {
+fn mouse_shift_click_preserves_anchor_SPEC_107_6_7() {
     let text = "Hello";
     let boundaries = make_ascii_boundaries(text);
     let mut cursor = TextCursor::default();
@@ -1348,7 +1348,7 @@ fn mouse_shift_click_preserves_anchor_rfc_107_6_7() {
 }
 
 #[test]
-fn mouse_click_clears_preferred_x_rfc_107_6_7() {
+fn mouse_click_clears_preferred_x_SPEC_107_6_7() {
     let text = "Hello";
     let boundaries = make_ascii_boundaries(text);
     let mut cursor = TextCursor {
@@ -1368,11 +1368,11 @@ fn mouse_click_clears_preferred_x_rfc_107_6_7() {
 }
 
 // =============================================================================
-// RFC-HAL-107 §6.8 — Stability & Determinism
+// SPEC-HAL-107 §6.8 — Stability & Determinism
 // =============================================================================
 
 #[test]
-fn identical_clicks_produce_identical_results_rfc_107_6_8() {
+fn identical_clicks_produce_identical_results_SPEC_107_6_8() {
     let text = "Test string";
     let boundaries = make_ascii_boundaries(text);
 
@@ -1386,7 +1386,7 @@ fn identical_clicks_produce_identical_results_rfc_107_6_8() {
 }
 
 #[test]
-fn mouse_resolution_independent_of_previous_cursor_position_rfc_107_6_8() {
+fn mouse_resolution_independent_of_previous_cursor_position_SPEC_107_6_8() {
     let text = "abcdef";
     let boundaries = make_ascii_boundaries(text);
 
@@ -1418,11 +1418,11 @@ fn mouse_resolution_independent_of_previous_cursor_position_rfc_107_6_8() {
 }
 
 // =============================================================================
-// RFC-HAL-107 §6.9 — UTF-8 Safety
+// SPEC-HAL-107 §6.9 — UTF-8 Safety
 // =============================================================================
 
 #[test]
-fn mouse_click_never_lands_inside_utf8_codepoint_rfc_107_6_9() {
+fn mouse_click_never_lands_inside_utf8_codepoint_SPEC_107_6_9() {
     // Test with emoji: "👋" is 4 bytes
     let text = "a👋b"; // bytes: a(1), 👋(4), b(1) = 6 total
     let mut boundaries = Vec::new();
@@ -1469,11 +1469,11 @@ fn mouse_click_never_lands_inside_utf8_codepoint_rfc_107_6_9() {
 }
 
 // =============================================================================
-// RFC-HAL-107 §6.10 — Boundary Authority
+// SPEC-HAL-107 §6.10 — Boundary Authority
 // =============================================================================
 
 #[test]
-fn mouse_hit_testing_uses_only_existing_boundaries_rfc_107_6_10() {
+fn mouse_hit_testing_uses_only_existing_boundaries_SPEC_107_6_10() {
     // Create sparse boundaries (not every byte)
     let boundaries = vec![
         ClusterBoundary {
@@ -1508,7 +1508,7 @@ fn mouse_hit_testing_uses_only_existing_boundaries_rfc_107_6_10() {
 }
 
 #[test]
-fn mouse_hit_testing_must_not_compute_new_positions_rfc_107_6_10() {
+fn mouse_hit_testing_must_not_compute_new_positions_SPEC_107_6_10() {
     // Even with unusual x_logical spacing, hit_test must use boundaries as-is
     let boundaries = vec![
         ClusterBoundary {

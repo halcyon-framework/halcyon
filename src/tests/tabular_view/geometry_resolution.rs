@@ -2,7 +2,7 @@
 // TabularSubstrate Geometry Resolution Integration Tests
 // =============================================================================
 //
-// Tests for RFC-HAL-168: Horizontal geometry resolution.
+// Tests for SPEC-HAL-168: Horizontal geometry resolution.
 // All tests use only public APIs via TabularSubstrate.
 // =============================================================================
 
@@ -104,7 +104,7 @@ fn test_geometry_view_access() {
 }
 
 // =============================================================================
-// RFC-HAL-180 Law Enforcement Tests
+// SPEC-HAL-180 Law Enforcement Tests
 // =============================================================================
 
 #[test]

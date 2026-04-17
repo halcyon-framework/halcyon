@@ -1,6 +1,6 @@
-// RFC-HAL-130/131 + RFC-HAL-208: RadioButton Demo
+// SPEC-HAL-130/131 + SPEC-HAL-208: RadioButton Demo
 // Demonstrates RadioGroup widget with integrated labels and selection callback.
-// RFC-HAL-018: Uses App + Screen pattern
+// SPEC-HAL-018: Uses App + Screen pattern
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{FusedInputEvent, KeyCode};
@@ -66,7 +66,7 @@ impl Screen for RadioButtonDemoScreen {
         cx.tree
             .add_child(root, Box::new(Label::new("Select a color:")), None, 3);
 
-        // RFC-HAL-208: RadioGroup with integrated labels — no parallel label columns
+        // SPEC-HAL-208: RadioGroup with integrated labels — no parallel label columns
         let selection_count = self.selection_count.clone();
         let color_group = RadioGroup::with_labeled_options(
             RadioGroupId(1),

@@ -17,10 +17,10 @@ use std::any::TypeId;
 use std::collections::{HashMap, HashSet};
 
 // ============================================================================
-// RFC-HAL-088: Unified Viewport and Overflow Model - Stage 1
+// SPEC-HAL-088: Unified Viewport and Overflow Model - Stage 1
 // ============================================================================
 
-/// RFC-HAL-088: Overflow mode for widget clipping behavior.
+/// SPEC-HAL-088: Overflow mode for widget clipping behavior.
 ///
 /// Determines how a widget's children are clipped relative to its layout rect.
 /// Stage 1 adds the enum and storage; actual clipping behavior is implemented
@@ -32,16 +32,16 @@ pub enum OverflowMode {
     #[default]
     Visible,
     /// Children are conceptually clipped to this node's layout rect.
-    /// Actual clipping will be enforced in Stage 4 of RFC-088 (SceneGraph clip nodes).
+    /// Actual clipping will be enforced in Stage 4 of SPEC-088 (SceneGraph clip nodes).
     /// Used by ScrollArea, Panel, and other containers that need visual boundaries.
     Clip,
 }
 
 // ============================================================================
-// RFC-HAL-035: Widget Diff Optimizer Types
+// SPEC-HAL-035: Widget Diff Optimizer Types
 // ============================================================================
 
-/// RFC-HAL-035: Per-node dirty classification for the widget diff optimizer.
+/// SPEC-HAL-035: Per-node dirty classification for the widget diff optimizer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WidgetDirty {
     /// Widget + subtree unchanged since last frame.
@@ -56,7 +56,7 @@ pub enum WidgetDirty {
     Replaced,
 }
 
-/// RFC-HAL-035: Snapshot of widget-related state used by the diff optimizer.
+/// SPEC-HAL-035: Snapshot of widget-related state used by the diff optimizer.
 #[derive(Debug, Clone)]
 pub struct NodeSnapshot {
     pub rect: RectF,
@@ -78,11 +78,11 @@ pub enum WidgetKey {
 }
 
 /// A node in the widget tree
-/// RFC-HAL-024: Stores ONLY relative logical coordinates (rect)
-/// RFC-HAL-024 Stage 2: Also stores absolute_xy computed during layout traversal
-/// RFC-HAL-024 Stage 3: Also stores absolute_paint_rect (absolute_xy + size)
-/// RFC-HAL-026: Stores dirty flags for layout invalidation
-/// RFC-HAL-086 Stage 5: Stores layout_scroll_offset for scroll-aware position computation
+/// SPEC-HAL-024: Stores ONLY relative logical coordinates (rect)
+/// SPEC-HAL-024 Stage 2: Also stores absolute_xy computed during layout traversal
+/// SPEC-HAL-024 Stage 3: Also stores absolute_paint_rect (absolute_xy + size)
+/// SPEC-HAL-026: Stores dirty flags for layout invalidation
+/// SPEC-HAL-086 Stage 5: Stores layout_scroll_offset for scroll-aware position computation
 pub struct WidgetNode {
     pub id: TreeWidgetId,
     pub key: Option<WidgetKey>,
@@ -90,46 +90,46 @@ pub struct WidgetNode {
     pub parent: Option<NodeId>,
     pub first_child: Option<NodeId>,
     pub next_sibling: Option<NodeId>,
-    rect: RectF, // Relative to parent, in logical pixels (RFC-HAL-141: private)
+    rect: RectF, // Relative to parent, in logical pixels (SPEC-HAL-141: private)
     pub z_order: i16,
     /// Flex layout parameters for this node
     pub flex: FlexParams,
-    // RFC-HAL-024 Stage 2: Absolute Logical position (top-left)
+    // SPEC-HAL-024 Stage 2: Absolute Logical position (top-left)
     // Computed during layout traversal: parent.absolute_xy + self.rect.(x,y)
     // Written during layout, not read by other systems yet (Stage 2 plumbing)
-    absolute_xy: Point, // RFC-HAL-141: private
-    /// RFC-HAL-024 Stage 3: Absolute Logical paint rect (top-left and size).
+    absolute_xy: Point, // SPEC-HAL-141: private
+    /// SPEC-HAL-024 Stage 3: Absolute Logical paint rect (top-left and size).
     /// Derived from `absolute_xy` and `rect.width/height` after layout.
-    absolute_paint_rect: RectF, // RFC-HAL-141: private
-    // RFC-HAL-026: Dirty flag fields for layout invalidation
+    absolute_paint_rect: RectF, // SPEC-HAL-141: private
+    // SPEC-HAL-026: Dirty flag fields for layout invalidation
     /// Whether this widget needs layout recomputation
     pub dirty_layout: bool,
     /// Constraints from last layout pass (for change detection)
     pub last_constraints: Option<Constraints>,
     /// Cached size from last layout pass
-    cached_size: Size, // RFC-HAL-141: private
+    cached_size: Size, // SPEC-HAL-141: private
     /// Content size from last layout pass (for scroll extent calculation)
     /// This is the intrinsic content size, which may exceed cached_size
     content_size: Size,
-    // RFC-HAL-035: Widget diff optimizer fields
+    // SPEC-HAL-035: Widget diff optimizer fields
     /// Snapshot from previous frame for diffing. None if never diffed.
     pub last_snapshot: Option<NodeSnapshot>,
     /// Last computed dirty classification for this node.
     pub dirty_flags: WidgetDirty,
-    /// RFC-HAL-086 Stage 5: Scroll offset from layout result.
+    /// SPEC-HAL-086 Stage 5: Scroll offset from layout result.
     /// Used during absolute position computation to shift children.
     /// None for non-scroll widgets.
     pub layout_scroll_offset: Option<(f32, f32)>,
-    // RFC-HAL-088 Stage 1: Overflow and viewport fields
-    /// RFC-HAL-088: Overflow mode for this node's children.
+    // SPEC-HAL-088 Stage 1: Overflow and viewport fields
+    /// SPEC-HAL-088: Overflow mode for this node's children.
     /// Determines whether children can paint outside the node's layout rect.
     /// Stage 1: Always initialized to Visible; per-widget overrides come in later stages.
     pub overflow: OverflowMode,
-    /// RFC-HAL-088: Computed viewport rect for this node.
+    /// SPEC-HAL-088: Computed viewport rect for this node.
     /// After layout, this equals `absolute_rect`. Stage 2 will implement
     /// ancestor-intersection logic to compute the true visible region.
     /// Used by hit-testing (Stage 3) and scene clipping (Stage 4).
-    viewport: RectF, // RFC-HAL-141: private
+    viewport: RectF, // SPEC-HAL-141: private
     /// DEBUG: Layout epoch for paint-without-layout detection.
     /// Stamped when layout() runs. Checked in paint_node() to ensure
     /// no node is painted without having been laid out in current frame.
@@ -155,21 +155,21 @@ impl WidgetNode {
             rect: RectF::zero(),
             z_order,
             flex: FlexParams::default(),
-            // RFC-HAL-024 Stage 2: Initialize absolute position to origin
+            // SPEC-HAL-024 Stage 2: Initialize absolute position to origin
             absolute_xy: Point::zero(),
-            // RFC-HAL-024 Stage 3: Initialize absolute paint rect to zero
+            // SPEC-HAL-024 Stage 3: Initialize absolute paint rect to zero
             absolute_paint_rect: RectF::zero(),
-            // RFC-HAL-026: Initialize dirty flags
+            // SPEC-HAL-026: Initialize dirty flags
             dirty_layout: true,         // New nodes always need initial layout
             last_constraints: None,     // No constraints yet
             cached_size: Size::zero(),  // No cached size yet
             content_size: Size::zero(), // No content size yet
-            // RFC-HAL-035: Initialize diff optimizer fields
+            // SPEC-HAL-035: Initialize diff optimizer fields
             last_snapshot: None, // No snapshot yet (first frame)
             dirty_flags: WidgetDirty::LayoutAndPaint, // Treat as fully dirty initially
-            // RFC-HAL-086 Stage 5: Initialize scroll offset to None
+            // SPEC-HAL-086 Stage 5: Initialize scroll offset to None
             layout_scroll_offset: None,
-            // RFC-HAL-088 Stage 1: Initialize overflow and viewport
+            // SPEC-HAL-088 Stage 1: Initialize overflow and viewport
             overflow: OverflowMode::Visible, // Default: children can paint outside
             viewport: RectF::zero(),         // Updated during compute_absolute_paint_rects
             // DEBUG: Initialize layout_epoch to 0 (never laid out)
@@ -179,7 +179,7 @@ impl WidgetNode {
     }
 }
 
-/// RFC-HAL-086 Stage 8: Overlay hit region for scrollbar hit-testing
+/// SPEC-HAL-086 Stage 8: Overlay hit region for scrollbar hit-testing
 #[derive(Debug, Clone, Copy)]
 pub struct OverlayHitRegion {
     /// Absolute rect of the overlay (scrollbar track)
@@ -198,38 +198,38 @@ pub struct WidgetTree {
     next_widget_id: u64,
     next_node_id: usize,
     free_list: Vec<usize>,
-    /// RFC-HAL-032: Optional hit-test acceleration grid
+    /// SPEC-HAL-032: Optional hit-test acceleration grid
     hit_test_grid: Option<HitTestGrid>,
-    /// RFC-HAL-032: Flattened list of hit-testable nodes for the current frame
+    /// SPEC-HAL-032: Flattened list of hit-testable nodes for the current frame
     hit_test_nodes: Vec<(NodeId, RectF)>,
-    /// RFC-HAL-086 Stage 8: Overlay hit regions (scrollbars) for hit-testing
+    /// SPEC-HAL-086 Stage 8: Overlay hit regions (scrollbars) for hit-testing
     /// Populated from SceneGraph after paint, checked first in hit_test()
     overlay_hit_regions: Vec<OverlayHitRegion>,
-    /// RFC-HAL-018 Stage 16: Track root creation count for debugging.
+    /// SPEC-HAL-018 Stage 16: Track root creation count for debugging.
     /// Calling create_root() multiple times indicates improper tree setup.
     root_creation_count: usize,
-    /// RFC-HAL-128 Stage 5 INV-WL1: Pending widget removals for EventRouter notification.
+    /// SPEC-HAL-128 Stage 5 INV-WL1: Pending widget removals for EventRouter notification.
     /// Widgets removed via remove_node are collected here for later cleanup.
     pending_widget_removals: Vec<TreeWidgetId>,
-    /// RFC-HAL-031: Pending node removals for signal subscription cleanup.
+    /// SPEC-HAL-031: Pending node removals for signal subscription cleanup.
     /// Populated alongside pending_widget_removals during remove_node.
     pending_node_removals: Vec<NodeId>,
-    /// RFC-HAL-131A Stage 14: Typed index of ScrollArea nodes for post-layout anchor resolution.
+    /// SPEC-HAL-131A Stage 14: Typed index of ScrollArea nodes for post-layout anchor resolution.
     /// Populated during node insertion by concrete type check (downcast to ScrollArea).
     /// Used by post_layout_resolve_scroll_anchors() to iterate only ScrollArea nodes.
     scroll_anchor_nodes: Vec<NodeId>,
-    /// RFC-HAL-131C: Input projection snapshots for virtualizing containers.
+    /// SPEC-HAL-131C: Input projection snapshots for virtualizing containers.
     /// INV-PROJECTION-SNAPSHOT-1: Computed during layout_tree(), read-only after.
     /// Maps container NodeId -> InputProjection for all registered virtualizing containers.
     input_projections: HashMap<NodeId, InputProjection>,
-    /// RFC-HAL-078 Stage 0: Persistent storage for last-frame authoritative geometry.
+    /// SPEC-HAL-078 Stage 0: Persistent storage for last-frame authoritative geometry.
     /// Updated during compute_absolute_paint_rects, queried for transition detection.
     /// LT-INV-12: Zero cost when idle (buffer reuse, no per-frame allocation).
     layout_transition_store: LayoutTransitionStore,
-    /// RFC-HAL-190: Authority registry mapping NodeId to provided TypeIds.
+    /// SPEC-HAL-190: Authority registry mapping NodeId to provided TypeIds.
     /// Updated on tree mutations (add/remove nodes), not per frame.
     authority_registry: AuthorityRegistry,
-    /// RFC-HAL-190: Intent buffers for deferred mutation phase.
+    /// SPEC-HAL-190: Intent buffers for deferred mutation phase.
     /// Keyed by TreeWidgetId of authority owner.
     intent_buffers: IntentBuffers,
 }
@@ -276,7 +276,7 @@ impl WidgetTree {
 
     /// Create root widget.
     ///
-    /// RFC-HAL-018 Stage 16: Examples should use `App::run()` which creates the root
+    /// SPEC-HAL-018 Stage 16: Examples should use `App::run()` which creates the root
     /// via AppRoot. Direct calls to `create_root()` bypass the proper constraint
     /// propagation pipeline and result in incorrect ScrollArea dimensions.
     ///
@@ -288,10 +288,10 @@ impl WidgetTree {
         key: Option<WidgetKey>,
         z_order: i16,
     ) -> NodeId {
-        // RFC-HAL-018 Stage 16: Track root creation count
+        // SPEC-HAL-018 Stage 16: Track root creation count
         self.root_creation_count += 1;
 
-        // RFC-HAL-018 Stage 16: Debug warning when root already exists
+        // SPEC-HAL-018 Stage 16: Debug warning when root already exists
         if self.root.is_some() {
             tracing::warn!(
                 "create_root() called {} times - multiple roots detected. \
@@ -300,7 +300,7 @@ impl WidgetTree {
             );
         }
 
-        // RFC-HAL-018 Stage 16: Panic on multiple roots in debug builds
+        // SPEC-HAL-018 Stage 16: Panic on multiple roots in debug builds
         debug_assert!(
             self.root_creation_count <= 1,
             "create_root() called {} times. Only one root is allowed per WidgetTree. \
@@ -312,7 +312,7 @@ impl WidgetTree {
         let widget_id = self.alloc_widget_id();
         let node_id = self.alloc_node_id();
 
-        // RFC-HAL-131A Stage 14: Check for ScrollArea using concrete type (no Widget trait query)
+        // SPEC-HAL-131A Stage 14: Check for ScrollArea using concrete type (no Widget trait query)
         let is_scroll_area = widget.as_any().downcast_ref::<ScrollArea>().is_some();
 
         let mut node = WidgetNode::new(widget_id, widget, key, z_order);
@@ -322,19 +322,19 @@ impl WidgetTree {
         self.id_to_node.insert(widget_id, node_id);
         self.root = Some(node_id);
 
-        // RFC-HAL-131A Stage 14: Register ScrollArea in typed index
+        // SPEC-HAL-131A Stage 14: Register ScrollArea in typed index
         if is_scroll_area {
             self.scroll_anchor_nodes.push(node_id);
         }
 
-        // RFC-HAL-190: Register authority if widget provides one
+        // SPEC-HAL-190: Register authority if widget provides one
         if let Some(node) = self.nodes[node_id.0].as_ref() {
             if let Some((_, type_id)) = node.widget.provided_authority() {
                 self.authority_registry.register(node_id, type_id);
             }
         }
 
-        // RFC-HAL-087 Stage 2: Verify newly created root node
+        // SPEC-HAL-087 Stage 2: Verify newly created root node
         #[cfg(debug_assertions)]
         debug_assert!(self.verify_tree_widget_id(widget_id));
 
@@ -352,7 +352,7 @@ impl WidgetTree {
         let widget_id = self.alloc_widget_id();
         let node_id = self.alloc_node_id();
 
-        // RFC-HAL-131A Stage 14: Check for ScrollArea using concrete type (no Widget trait query)
+        // SPEC-HAL-131A Stage 14: Check for ScrollArea using concrete type (no Widget trait query)
         let is_scroll_area = widget.as_any().downcast_ref::<ScrollArea>().is_some();
 
         let mut node = WidgetNode::new(widget_id, widget, key, z_order);
@@ -380,19 +380,19 @@ impl WidgetTree {
         self.nodes[node_id.0] = Some(node);
         self.id_to_node.insert(widget_id, node_id);
 
-        // RFC-HAL-131A Stage 14: Register ScrollArea in typed index
+        // SPEC-HAL-131A Stage 14: Register ScrollArea in typed index
         if is_scroll_area {
             self.scroll_anchor_nodes.push(node_id);
         }
 
-        // RFC-HAL-190: Register authority if widget provides one
+        // SPEC-HAL-190: Register authority if widget provides one
         if let Some(node) = self.nodes[node_id.0].as_ref() {
             if let Some((_, type_id)) = node.widget.provided_authority() {
                 self.authority_registry.register(node_id, type_id);
             }
         }
 
-        // RFC-HAL-087 Stage 2: Verify newly created node
+        // SPEC-HAL-087 Stage 2: Verify newly created node
         #[cfg(debug_assertions)]
         debug_assert!(self.verify_tree_widget_id(widget_id));
 
@@ -401,7 +401,7 @@ impl WidgetTree {
 
     /// Remove a node and all its children
     ///
-    /// RFC-HAL-128 Stage 5 INV-WL1: Collects removed widget IDs in pending_widget_removals
+    /// SPEC-HAL-128 Stage 5 INV-WL1: Collects removed widget IDs in pending_widget_removals
     /// for EventRouter to clean up gesture/capture state. Call drain_pending_removals()
     /// after tree modifications to get the list and notify EventRouter.
     pub fn remove_node(&mut self, node_id: NodeId) {
@@ -436,19 +436,19 @@ impl WidgetTree {
         let mut to_remove = vec![node_id];
 
         while let Some(current_id) = to_remove.pop() {
-            // RFC-HAL-131A Stage 14: Unregister from typed index
+            // SPEC-HAL-131A Stage 14: Unregister from typed index
             self.scroll_anchor_nodes.retain(|&id| id != current_id);
 
-            // RFC-HAL-190: Unregister authority from registry
+            // SPEC-HAL-190: Unregister authority from registry
             self.authority_registry.unregister(current_id);
 
             if let Some(mut node) = self.nodes[current_id.0].take() {
                 node.widget.on_unmount();
                 self.id_to_node.remove(&node.id);
 
-                // RFC-HAL-128 Stage 5 INV-WL1: Track removed widget for EventRouter cleanup
+                // SPEC-HAL-128 Stage 5 INV-WL1: Track removed widget for EventRouter cleanup
                 self.pending_widget_removals.push(node.id);
-                // RFC-HAL-031: Track removed NodeId for signal subscription cleanup
+                // SPEC-HAL-031: Track removed NodeId for signal subscription cleanup
                 self.pending_node_removals.push(current_id);
 
                 let mut child_id = node.first_child;
@@ -476,12 +476,12 @@ impl WidgetTree {
         self.nodes.get_mut(node_id.0).and_then(|n| n.as_mut())
     }
 
-    /// RFC-HAL-078B: Iterate over all active nodes.
+    /// SPEC-HAL-078B: Iterate over all active nodes.
     ///
     /// **ENGINE-INTERNAL / CONFLICT-LAW ONLY**
     ///
     /// This helper exists exclusively for layout transition conflict resolution
-    /// (RFC-HAL-078B CONFLICT-COND-1). It must NOT be used for:
+    /// (SPEC-HAL-078B CONFLICT-COND-1). It must NOT be used for:
     /// - Widget behavior or policy logic
     /// - Runtime mutation of tree structure
     /// - General-purpose tree enumeration
@@ -501,7 +501,7 @@ impl WidgetTree {
     /// anchor resolution where content node provides resolver and scroll node
     /// receives the resolved offset).
     ///
-    /// RFC-HAL-131A: Safe split-borrow helper using split_at_mut.
+    /// SPEC-HAL-131A: Safe split-borrow helper using split_at_mut.
     /// Returns None if read == write (same node cannot be borrowed both ways).
     ///
     /// # Invariants
@@ -567,7 +567,7 @@ impl WidgetTree {
         result
     }
 
-    /// RFC-HAL-018 Stage 10: Remove all children of a node, keeping the node itself.
+    /// SPEC-HAL-018 Stage 10: Remove all children of a node, keeping the node itself.
     ///
     /// Used by ScreenHost to clear old screen/modal subtrees before rebuilding.
     /// Each child subtree is fully removed (including their descendants).
@@ -586,7 +586,7 @@ impl WidgetTree {
         }
     }
 
-    /// RFC-HAL-128 Stage 5 INV-WL1: Drain pending widget removals.
+    /// SPEC-HAL-128 Stage 5 INV-WL1: Drain pending widget removals.
     ///
     /// Returns all widget IDs that were removed since the last drain.
     /// Call this after tree modifications and pass to EventRouter::on_widgets_destroyed()
@@ -595,16 +595,16 @@ impl WidgetTree {
         std::mem::take(&mut self.pending_widget_removals)
     }
 
-    /// RFC-HAL-031: Drain pending node removals for signal subscription cleanup.
+    /// SPEC-HAL-031: Drain pending node removals for signal subscription cleanup.
     pub fn drain_pending_node_removals(&mut self) -> Vec<NodeId> {
         std::mem::take(&mut self.pending_node_removals)
     }
 
     // ========================================================================
-    // RFC-HAL-131A Stage 14: Post-Layout Anchor Resolution Support
+    // SPEC-HAL-131A Stage 14: Post-Layout Anchor Resolution Support
     // ========================================================================
 
-    /// RFC-HAL-131A Stage 14: Get typed index of ScrollArea nodes.
+    /// SPEC-HAL-131A Stage 14: Get typed index of ScrollArea nodes.
     ///
     /// Returns NodeIds of ScrollArea widgets for post-layout anchor resolution.
     /// This list is maintained during tree operations, not computed by scanning.
@@ -613,7 +613,7 @@ impl WidgetTree {
         &self.scroll_anchor_nodes
     }
 
-    /// RFC-HAL-131A Stage 14 INV-B5: Iterate all nodes in stable order.
+    /// SPEC-HAL-131A Stage 14 INV-B5: Iterate all nodes in stable order.
     ///
     /// Calls `f` for each valid node in the tree, in Vec index order.
     /// Order is deterministic across runs for the same tree.
@@ -633,10 +633,10 @@ impl WidgetTree {
     }
 
     // ========================================================================
-    // RFC-HAL-190: Authority Projection Lookup
+    // SPEC-HAL-190: Authority Projection Lookup
     // ========================================================================
 
-    /// RFC-HAL-190: Look up authority by walking the ancestor chain.
+    /// SPEC-HAL-190: Look up authority by walking the ancestor chain.
     ///
     /// Returns a Projection to the nearest ancestor that provides authority of type A.
     ///
@@ -680,7 +680,7 @@ impl WidgetTree {
         None // No ancestor provides this authority type
     }
 
-    /// RFC-HAL-190: Find the authority owner (TreeWidgetId) for a given authority type.
+    /// SPEC-HAL-190: Find the authority owner (TreeWidgetId) for a given authority type.
     ///
     /// Used by emit_intent to find which owner's buffer to push to.
     ///
@@ -707,14 +707,14 @@ impl WidgetTree {
         None
     }
 
-    /// RFC-HAL-190: Get mutable access to intent buffers.
+    /// SPEC-HAL-190: Get mutable access to intent buffers.
     ///
     /// Used during event handling to push intents.
     pub fn intent_buffers_mut(&mut self) -> &mut IntentBuffers {
         &mut self.intent_buffers
     }
 
-    /// RFC-HAL-190: Drain all intent buffers for deferred mutation phase.
+    /// SPEC-HAL-190: Drain all intent buffers for deferred mutation phase.
     ///
     /// Returns vec of (owner_id, intents) pairs. Clears all buffers.
     pub fn drain_intent_buffers(
@@ -723,7 +723,7 @@ impl WidgetTree {
         self.intent_buffers.drain_all()
     }
 
-    /// RFC-HAL-038 Stage 3: Check if a node is a descendant of an ancestor.
+    /// SPEC-HAL-038 Stage 3: Check if a node is a descendant of an ancestor.
     ///
     /// Returns true if `node_id` is a descendant of `ancestor_id`.
     /// A node is NOT considered a descendant of itself.
@@ -740,7 +740,7 @@ impl WidgetTree {
         false
     }
 
-    /// RFC-HAL-038 Stage 7: Check if a widget is a descendant of or equal to an ancestor node.
+    /// SPEC-HAL-038 Stage 7: Check if a widget is a descendant of or equal to an ancestor node.
     ///
     /// Takes a TreeWidgetId and resolves it to a NodeId, then checks ancestry.
     /// Returns true if the widget's node is equal to or a descendant of `ancestor_id`.
@@ -758,7 +758,7 @@ impl WidgetTree {
         self.is_descendant(node_id, ancestor_id)
     }
 
-    /// RFC-HAL-038 Stage 4: Filter nodes to only those that are focus scopes.
+    /// SPEC-HAL-038 Stage 4: Filter nodes to only those that are focus scopes.
     ///
     /// Returns NodeIds from the input that have widgets returning `is_focus_scope() == true`.
     /// Preserves input order. Skips nodes that don't exist or aren't mounted.
@@ -778,12 +778,12 @@ impl WidgetTree {
 
     /// Set rect for a node (called during layout).
     ///
-    /// RFC-HAL-141: Rect mutations require layout authority.
+    /// SPEC-HAL-141: Rect mutations require layout authority.
     ///
     /// # Panics
     /// Panics in ALL BUILDS if called outside the layout phase (no LayoutAuthorityGuard active).
     pub fn set_rect(&mut self, node_id: NodeId, rect: RectF) {
-        // RFC-HAL-141 INV-RECT-AUTH-ENFORCED: Verify rect mutation is authorized (ALL BUILDS)
+        // SPEC-HAL-141 INV-RECT-AUTH-ENFORCED: Verify rect mutation is authorized (ALL BUILDS)
         assert_rect_mutation_authorized("WidgetTree::set_rect");
 
         if let Some(node) = self.node_mut(node_id) {
@@ -832,7 +832,7 @@ impl WidgetTree {
             .unwrap_or(false)
     }
 
-    /// RFC-HAL-088 Stage 3: Set overflow mode for a node.
+    /// SPEC-HAL-088 Stage 3: Set overflow mode for a node.
     /// Controls whether this node clips its children during hit-testing and painting.
     pub fn set_overflow(&mut self, node_id: NodeId, overflow: OverflowMode) {
         if let Some(node) = self.node_mut(node_id) {
@@ -840,7 +840,7 @@ impl WidgetTree {
         }
     }
 
-    /// RFC-HAL-088 Stage 4: Set layout scroll offset for a node.
+    /// SPEC-HAL-088 Stage 4: Set layout scroll offset for a node.
     /// Makes this node a scroll container for viewport computation purposes.
     pub fn set_layout_scroll_offset(&mut self, node_id: NodeId, offset: Option<(f32, f32)>) {
         if let Some(node) = self.node_mut(node_id) {
@@ -849,17 +849,17 @@ impl WidgetTree {
     }
 
     // ========================================================================
-    // RFC-HAL-141: Guarded Geometry Setters
+    // SPEC-HAL-141: Guarded Geometry Setters
     // ========================================================================
     //
-    // These methods enforce rect mutation authority per RFC-HAL-141.
+    // These methods enforce rect mutation authority per SPEC-HAL-141.
     // All geometry writes MUST go through these methods (or the existing
     // set_rect) to ensure proper authorization checks.
     //
     // INVARIANT: Unauthorized mutation panics in ALL builds.
     // ========================================================================
 
-    /// RFC-HAL-141: Set absolute_xy for a node (called during layout).
+    /// SPEC-HAL-141: Set absolute_xy for a node (called during layout).
     ///
     /// # Panics
     /// Panics in ALL BUILDS if called outside the layout phase.
@@ -870,12 +870,12 @@ impl WidgetTree {
         }
     }
 
-    /// RFC-HAL-141: Get absolute_xy for a node.
+    /// SPEC-HAL-141: Get absolute_xy for a node.
     pub fn get_absolute_xy(&self, node_id: NodeId) -> Option<Point> {
         self.node(node_id).map(|n| n.absolute_xy)
     }
 
-    /// RFC-HAL-141: Set absolute_paint_rect for a node (called during layout).
+    /// SPEC-HAL-141: Set absolute_paint_rect for a node (called during layout).
     ///
     /// # Panics
     /// Panics in ALL BUILDS if called outside the layout phase.
@@ -886,12 +886,12 @@ impl WidgetTree {
         }
     }
 
-    /// RFC-HAL-141: Get absolute_paint_rect for a node.
+    /// SPEC-HAL-141: Get absolute_paint_rect for a node.
     pub fn get_absolute_paint_rect(&self, node_id: NodeId) -> Option<RectF> {
         self.node(node_id).map(|n| n.absolute_paint_rect)
     }
 
-    /// RFC-HAL-141: Set viewport for a node (called during layout).
+    /// SPEC-HAL-141: Set viewport for a node (called during layout).
     ///
     /// # Panics
     /// Panics in ALL BUILDS if called outside the layout phase.
@@ -902,12 +902,12 @@ impl WidgetTree {
         }
     }
 
-    /// RFC-HAL-141: Get viewport for a node.
+    /// SPEC-HAL-141: Get viewport for a node.
     pub fn get_viewport(&self, node_id: NodeId) -> Option<RectF> {
         self.node(node_id).map(|n| n.viewport)
     }
 
-    /// RFC-HAL-141: Set cached_size for a node (called during layout).
+    /// SPEC-HAL-141: Set cached_size for a node (called during layout).
     ///
     /// # Panics
     /// Panics in ALL BUILDS if called outside the layout phase.
@@ -918,7 +918,7 @@ impl WidgetTree {
         }
     }
 
-    /// RFC-HAL-141: Get cached_size for a node.
+    /// SPEC-HAL-141: Get cached_size for a node.
     pub fn get_cached_size(&self, node_id: NodeId) -> Option<Size> {
         self.node(node_id).map(|n| n.cached_size)
     }
@@ -942,12 +942,12 @@ impl WidgetTree {
         self.id_to_node.get(&widget_id).copied()
     }
 
-    /// RFC-HAL-241: Query drag payload from a widget (read-only).
+    /// SPEC-HAL-241: Query drag payload from a widget (read-only).
     pub fn query_drag_payload(&self, node_id: NodeId) -> Option<Box<dyn std::any::Any>> {
         self.nodes[node_id.0].as_ref()?.widget.drag_payload()
     }
 
-    /// RFC-HAL-241: Check if widget accepts a drop of the given payload type.
+    /// SPEC-HAL-241: Check if widget accepts a drop of the given payload type.
     pub fn query_accepts_drop(&self, node_id: NodeId, payload_type: std::any::TypeId) -> bool {
         self.nodes[node_id.0]
             .as_ref()
@@ -955,16 +955,16 @@ impl WidgetTree {
             .unwrap_or(false)
     }
 
-    /// RFC-HAL-241: Get TreeWidgetId for a node.
+    /// SPEC-HAL-241: Get TreeWidgetId for a node.
     pub fn widget_id_for_node(&self, node_id: NodeId) -> Option<TreeWidgetId> {
         self.nodes[node_id.0].as_ref().map(|n| n.id)
     }
 
     // ========================================================================
-    // RFC-HAL-087 Stage 2: Identity Verification Guards
+    // SPEC-HAL-087 Stage 2: Identity Verification Guards
     // ========================================================================
 
-    /// RFC-HAL-087 Stage 2: Verify a TreeWidgetId is valid in the tree.
+    /// SPEC-HAL-087 Stage 2: Verify a TreeWidgetId is valid in the tree.
     ///
     /// Checks:
     /// - ID exists in `id_to_node`
@@ -1009,7 +1009,7 @@ impl WidgetTree {
         true
     }
 
-    /// RFC-HAL-087 Stage 2: Verify all nodes are consistent.
+    /// SPEC-HAL-087 Stage 2: Verify all nodes are consistent.
     ///
     /// Validates:
     /// - Every node.id is unique
@@ -1075,23 +1075,23 @@ impl WidgetTree {
         // No-op in release builds
     }
 
-    /// RFC-HAL-087 Stage 2: Report an identity violation.
+    /// SPEC-HAL-087 Stage 2: Report an identity violation.
     ///
     /// In debug builds: logs error via tracing.
     /// With HALCYON_STRICT_IDENTITY=1: panics.
     #[cold]
     fn identity_violation(msg: &str) {
-        tracing::error!("RFC-HAL-087 IDENTITY VIOLATION: {}", msg);
+        tracing::error!("SPEC-HAL-087 IDENTITY VIOLATION: {}", msg);
 
         if std::env::var("HALCYON_STRICT_IDENTITY")
             .map(|v| v == "1")
             .unwrap_or(false)
         {
-            panic!("RFC-HAL-087 STRICT MODE: {}", msg);
+            panic!("SPEC-HAL-087 STRICT MODE: {}", msg);
         }
     }
 
-    /// RFC-HAL-086 Stage 7: Compute cumulative scroll offset from root to a node.
+    /// SPEC-HAL-086 Stage 7: Compute cumulative scroll offset from root to a node.
     ///
     /// Walks from the node up to the root, accumulating scroll offsets from
     /// all ancestor scroll containers. Returns the total scroll offset that
@@ -1124,11 +1124,11 @@ impl WidgetTree {
     }
 
     // ========================================================================
-    // RFC-HAL-026: Dirty Flag Layout Invalidation
+    // SPEC-HAL-026: Dirty Flag Layout Invalidation
     // ========================================================================
 
     /// Mark a node as needing layout, propagating dirty flag up to ancestors
-    /// RFC-HAL-026 Rule 4: Upward propagation stops at already-dirty ancestor or root
+    /// SPEC-HAL-026 Rule 4: Upward propagation stops at already-dirty ancestor or root
     pub fn mark_layout_dirty(&mut self, node_id: NodeId) {
         // HAL_AUDIT_INVALIDATION: Track invalidation calls
         crate::core::app::profiler_inc_invalidation(
@@ -1171,7 +1171,7 @@ impl WidgetTree {
     }
 
     /// Mark a node and all descendants as needing layout (downward only)
-    /// RFC-HAL-026: Used for window resize / global invalidation
+    /// SPEC-HAL-026: Used for window resize / global invalidation
     pub fn mark_subtree_dirty(&mut self, node_id: NodeId) {
         let mut stack = vec![node_id];
 
@@ -1202,7 +1202,7 @@ impl WidgetTree {
     }
 
     // ========================================================================
-    // RFC-HAL-035: Widget Diff Optimizer
+    // SPEC-HAL-035: Widget Diff Optimizer
     // ========================================================================
 
     /// Build a snapshot of the current state for a node (for diffing).
@@ -1250,7 +1250,7 @@ impl WidgetTree {
         }
     }
 
-    /// RFC-HAL-035: Recompute per-node dirty classification for this frame.
+    /// SPEC-HAL-035: Recompute per-node dirty classification for this frame.
     ///
     /// This does not change layout or paint state by itself; it only updates
     /// `last_snapshot` and `dirty_flags` for each node.
@@ -1281,7 +1281,7 @@ impl WidgetTree {
     }
 
     // ========================================================================
-    // RFC-HAL-032: Hit-Test Acceleration
+    // SPEC-HAL-032: Hit-Test Acceleration
     // ========================================================================
 
     /// Count total nodes in the tree (excluding free slots).
@@ -1291,7 +1291,7 @@ impl WidgetTree {
 
     /// Rebuild the hit-test acceleration grid for a given viewport.
     ///
-    /// RFC-HAL-032: Must be called once per frame after layout, before events.
+    /// SPEC-HAL-032: Must be called once per frame after layout, before events.
     /// If node_count < HIT_TEST_ACCEL_THRESHOLD, the grid is not built and
     /// hit-testing falls back to the naive DFS path.
     pub fn rebuild_hit_test_grid(&mut self, viewport: RectF) {
@@ -1338,7 +1338,7 @@ impl WidgetTree {
     pub fn set_overlay_hit_regions(&mut self, regions: Vec<OverlayHitRegion>) {
         self.overlay_hit_regions = regions;
 
-        // RFC-HAL-087 Stage 2: Verify all overlay regions have valid tree IDs
+        // SPEC-HAL-087 Stage 2: Verify all overlay regions have valid tree IDs
         #[cfg(debug_assertions)]
         for region in &self.overlay_hit_regions {
             if !self.verify_tree_widget_id(region.widget_id) {
@@ -1353,9 +1353,9 @@ impl WidgetTree {
     /// Recursively collect (NodeId, abs_rect) pairs for hit-testable nodes.
     ///
     /// Traverses in paint order (back to front within z-order groups).
-    /// RFC-HAL-024: Computes absolute coordinates during traversal.
+    /// SPEC-HAL-024: Computes absolute coordinates during traversal.
     /// Static version to avoid borrow conflicts with self.hit_test_nodes.
-    /// RFC-HAL-088 Stage 3: Collect nodes for hit-test grid using viewport.
+    /// SPEC-HAL-088 Stage 3: Collect nodes for hit-test grid using viewport.
     ///
     /// The grid stores viewport rects (clipped visible regions) so that
     /// the grid-accelerated path respects ancestor clipping.
@@ -1406,7 +1406,7 @@ impl WidgetTree {
     }
 
     // ========================================================================
-    // RFC-HAL-011: Take/Restore Pattern for Layout/Paint
+    // SPEC-HAL-011: Take/Restore Pattern for Layout/Paint
     // ========================================================================
 
     /// Temporarily take widget out of tree for layout/paint
@@ -1429,10 +1429,10 @@ impl WidgetTree {
 
     /// Restore widget back into tree after layout/paint
     ///
-    /// RFC-HAL-087: The node keeps its tree-managed TreeWidgetId (from alloc_widget_id).
+    /// SPEC-HAL-087: The node keeps its tree-managed TreeWidgetId (from alloc_widget_id).
     /// Only the widget instance and rect are replaced. Node.id is NEVER modified.
     ///
-    /// RFC-HAL-141: Rect mutations require layout authority.
+    /// SPEC-HAL-141: Rect mutations require layout authority.
     ///
     /// # Panics
     /// Panics in ALL BUILDS if called outside the layout phase (no LayoutAuthorityGuard active).
@@ -1442,10 +1442,10 @@ impl WidgetTree {
     /// This is expected and harmless - the tree-managed ID is the source of truth
     /// for event routing, hit-testing, and scene graph overlay nodes.
     pub fn restore_widget(&mut self, node_id: NodeId, widget: Box<dyn Widget>, rect: RectF) {
-        // RFC-HAL-141 INV-RECT-AUTH-ENFORCED: Verify rect mutation is authorized (ALL BUILDS)
+        // SPEC-HAL-141 INV-RECT-AUTH-ENFORCED: Verify rect mutation is authorized (ALL BUILDS)
         assert_rect_mutation_authorized("WidgetTree::restore_widget");
 
-        // RFC-HAL-087 Stage 2: Capture node.id for verification after mutable borrow ends
+        // SPEC-HAL-087 Stage 2: Capture node.id for verification after mutable borrow ends
         #[cfg(debug_assertions)]
         let tree_widget_id = self
             .nodes
@@ -1454,7 +1454,7 @@ impl WidgetTree {
             .map(|n| n.id);
 
         if let Some(node) = self.nodes.get_mut(node_id.0).and_then(|n| n.as_mut()) {
-            // RFC-HAL-087 Stage 3: widget.id() returns WidgetInternalId (widget's own ID)
+            // SPEC-HAL-087 Stage 3: widget.id() returns WidgetInternalId (widget's own ID)
             // while node.id is TreeWidgetId (engine-assigned). These are intentionally
             // different types and cannot be compared. The tree-managed ID (node.id) is
             // the source of truth for event routing, hit-testing, and pointer capture.
@@ -1465,7 +1465,7 @@ impl WidgetTree {
             // id_to_node mapping stays unchanged since node.id doesn't change
         }
 
-        // RFC-HAL-087 Stage 2: Verify node identity after restore
+        // SPEC-HAL-087 Stage 2: Verify node identity after restore
         #[cfg(debug_assertions)]
         if let Some(wid) = tree_widget_id {
             debug_assert!(self.verify_tree_widget_id(wid));
@@ -1484,7 +1484,7 @@ impl WidgetTree {
     }
 
     // ========================================================================
-    // RFC-HAL-024: Absolute Coordinate Computation
+    // SPEC-HAL-024: Absolute Coordinate Computation
     // ========================================================================
 
     /// Compute absolute bounds for a widget by walking up to root
@@ -1534,31 +1534,31 @@ impl WidgetTree {
     }
 
     // ========================================================================
-    // RFC-HAL-131C: Input Projection for Virtualization
+    // SPEC-HAL-131C: Input Projection for Virtualization
     // ========================================================================
 
-    /// RFC-HAL-131C: Clear all input projections (called at start of frame).
+    /// SPEC-HAL-131C: Clear all input projections (called at start of frame).
     ///
     /// INV-INPUT-PROJECTION-2: Projections are rebuilt each frame during layout.
     pub fn clear_input_projections(&mut self) {
         self.input_projections.clear();
     }
 
-    /// RFC-HAL-131C: Register or update an input projection for a container.
+    /// SPEC-HAL-131C: Register or update an input projection for a container.
     ///
     /// INV-PROJECTION-SNAPSHOT-1: Called during layout_tree() only.
     pub fn set_input_projection(&mut self, container_id: NodeId, projection: InputProjection) {
         self.input_projections.insert(container_id, projection);
     }
 
-    /// RFC-HAL-131C: Get input projection for a container (immutable).
+    /// SPEC-HAL-131C: Get input projection for a container (immutable).
     ///
     /// INV-INPUT-PROJECTION-1: Input queries projection snapshot, never realized tree.
     pub fn get_input_projection(&self, container_id: NodeId) -> Option<&InputProjection> {
         self.input_projections.get(&container_id)
     }
 
-    /// RFC-HAL-131C: Hit-test with projection awareness.
+    /// SPEC-HAL-131C: Hit-test with projection awareness.
     ///
     /// For virtualizing containers, this returns a ProjectedHitResult that includes
     /// the logical item identity (stable across realization cycles).
@@ -1620,9 +1620,9 @@ impl WidgetTree {
     }
 
     // ========================================================================
-    // RFC-HAL-009: Hit-Testing
-    // RFC-HAL-088 Stage 3: Hit-testing uses viewport (accounts for ancestor clipping)
-    // RFC-HAL-032: Grid-accelerated hit-testing
+    // SPEC-HAL-009: Hit-Testing
+    // SPEC-HAL-088 Stage 3: Hit-testing uses viewport (accounts for ancestor clipping)
+    // SPEC-HAL-032: Grid-accelerated hit-testing
     // ========================================================================
 
     /// Hit-test a point against the widget tree.
@@ -1635,15 +1635,15 @@ impl WidgetTree {
     /// The deepest widget that contains the point, along with local coordinates.
     ///
     /// # Traversal
-    /// RFC-HAL-086 Stage 8: First checks overlay hit regions (scrollbars).
+    /// SPEC-HAL-086 Stage 8: First checks overlay hit regions (scrollbars).
     /// Then walks widgets in paint order / z-order (highest z first for top-most).
     ///
-    /// # RFC-HAL-088 Stage 3
+    /// # SPEC-HAL-088 Stage 3
     /// Uses `node.viewport` (computed during layout) for containment tests.
     /// Viewport accounts for ancestor clipping, so nodes outside their
     /// clipped visible region are not hittable.
     pub fn hit_test(&self, x: f32, y: f32) -> Option<HitTestResult> {
-        // RFC-HAL-086 Stage 8: Check overlay hit regions FIRST (scrollbars)
+        // SPEC-HAL-086 Stage 8: Check overlay hit regions FIRST (scrollbars)
         // Overlays are rendered on top and should intercept hits before content
         for overlay in self.overlay_hit_regions.iter().rev() {
             if overlay.abs_rect.contains(Point::new(x, y)) {
@@ -1666,7 +1666,7 @@ impl WidgetTree {
 
         let root_id = self.root?;
 
-        // RFC-HAL-032: If we have a grid AND node count is above threshold, use accelerated path
+        // SPEC-HAL-032: If we have a grid AND node count is above threshold, use accelerated path
         if let Some(ref grid) = self.hit_test_grid {
             let point = Point::new(x, y);
             let bucket = grid.query(point);
@@ -1706,7 +1706,7 @@ impl WidgetTree {
                 let local_x = x - abs_rect.x;
                 let local_y = y - abs_rect.y;
 
-                // RFC-HAL-087 Stage 2: Verify ID before returning
+                // SPEC-HAL-087 Stage 2: Verify ID before returning
                 #[cfg(debug_assertions)]
                 debug_assert!(self.verify_tree_widget_id(node.id));
 
@@ -1721,12 +1721,12 @@ impl WidgetTree {
         }
 
         // Fallback: original DFS path (for small trees or edge cases)
-        // RFC-HAL-024 Stage 4: No longer pass parent_abs; use absolute_paint_rect directly
-        // RFC-HAL-086 Stage 7: Start with (0,0) scroll offset
+        // SPEC-HAL-024 Stage 4: No longer pass parent_abs; use absolute_paint_rect directly
+        // SPEC-HAL-086 Stage 7: Start with (0,0) scroll offset
         let mut path: Vec<(NodeId, RectF)> = Vec::new();
         let result = self.hit_test_node_with_path(root_id, x, y, (0.0, 0.0), &mut path);
 
-        // RFC-HAL-087 Stage 2: Verify DFS result
+        // SPEC-HAL-087 Stage 2: Verify DFS result
         #[cfg(debug_assertions)]
         if let Some(ref r) = result {
             debug_assert!(self.verify_tree_widget_id(r.widget_id));
@@ -1735,7 +1735,7 @@ impl WidgetTree {
         result
     }
 
-    /// RFC-HAL-018 Stage 8: Hit-test restricted to a specific subtree.
+    /// SPEC-HAL-018 Stage 8: Hit-test restricted to a specific subtree.
     ///
     /// When a modal is active, hit-testing should be restricted to the modal's
     /// subtree to prevent hits on widgets underneath the modal.
@@ -1758,12 +1758,12 @@ impl WidgetTree {
         subtree_root: NodeId,
     ) -> Option<HitTestResult> {
         // Use the DFS path starting from subtree_root instead of tree root
-        // RFC-HAL-086 Stage 7: Start with (0,0) scroll offset
+        // SPEC-HAL-086 Stage 7: Start with (0,0) scroll offset
         // Note: If subtree is inside a scroll container, caller should compute cumulative offset
         let mut path: Vec<(NodeId, RectF)> = Vec::new();
         let result = self.hit_test_node_with_path(subtree_root, x, y, (0.0, 0.0), &mut path);
 
-        // RFC-HAL-087 Stage 2: Verify subtree result
+        // SPEC-HAL-087 Stage 2: Verify subtree result
         #[cfg(debug_assertions)]
         if let Some(ref r) = result {
             debug_assert!(self.verify_tree_widget_id(r.widget_id));
@@ -1815,11 +1815,11 @@ impl WidgetTree {
 
     /// Hit-test with path tracking for debugging.
     ///
-    /// RFC-HAL-088 Stage 3: Uses `node.viewport` for containment tests, which
+    /// SPEC-HAL-088 Stage 3: Uses `node.viewport` for containment tests, which
     /// accounts for ancestor clipping. Nodes outside their clipped region
     /// are not hittable.
     ///
-    /// RFC-HAL-086 Stage 7: Takes cumulative scroll offset to transform pointer
+    /// SPEC-HAL-086 Stage 7: Takes cumulative scroll offset to transform pointer
     /// coordinates when testing inside scroll containers.
     fn hit_test_node_with_path(
         &self,
@@ -1951,7 +1951,7 @@ impl WidgetTree {
         }
 
         // This node is the target
-        // RFC-HAL-086 Stage 7: local_pos is in content coordinates relative to abs_rect
+        // SPEC-HAL-086 Stage 7: local_pos is in content coordinates relative to abs_rect
         let local_x = content_x - abs_rect.x;
         let local_y = content_y - abs_rect.y;
 
@@ -2005,7 +2005,7 @@ impl WidgetTree {
 
     /// Recursive hit-test helper (unused, kept for reference).
     ///
-    /// RFC-HAL-088 Stage 3: Uses `node.viewport` for containment tests.
+    /// SPEC-HAL-088 Stage 3: Uses `node.viewport` for containment tests.
     #[allow(dead_code)]
     fn hit_test_node(
         &self,
@@ -2015,7 +2015,7 @@ impl WidgetTree {
     ) -> Option<HitTestResult> {
         let node = self.node(node_id)?;
 
-        // RFC-HAL-088 Stage 3: Use viewport for hit-testing (accounts for ancestor clipping)
+        // SPEC-HAL-088 Stage 3: Use viewport for hit-testing (accounts for ancestor clipping)
         let viewport = node.viewport;
         let abs_rect = node.absolute_paint_rect;
 
@@ -2067,16 +2067,16 @@ impl WidgetTree {
     }
 
     // ========================================================================
-    // RFC-HAL-086 Stage 4: Global Scroll Animation Tick
+    // SPEC-HAL-086 Stage 4: Global Scroll Animation Tick
     // ========================================================================
 
     /// Update visual scroll offsets for all scrollable widgets in the tree.
     ///
-    /// RFC-HAL-086 Stage 4: This is called once per frame during the Animation Tick
+    /// SPEC-HAL-086 Stage 4: This is called once per frame during the Animation Tick
     /// phase, after event routing and before layout/scene build. It advances the
     /// visual scroll offset toward the target offset using exponential smoothing.
     ///
-    /// RFC-HAL-086 Stage 6: Frame-driven drag visual updates. This is the ONLY place
+    /// SPEC-HAL-086 Stage 6: Frame-driven drag visual updates. This is the ONLY place
     /// that updates visual_offset. Event handlers only set target_offset, never visual.
     /// In Drag mode, visual instantly tracks target; in Normal mode, smooth interpolation.
     ///
@@ -2093,7 +2093,7 @@ impl WidgetTree {
         }
     }
 
-    /// RFC-HAL-086 Stage 12: Check if any scroll container needs continuous frame updates.
+    /// SPEC-HAL-086 Stage 12: Check if any scroll container needs continuous frame updates.
     /// Returns true if any scroll is in Drag mode or has active inertia.
     pub fn any_scroll_needs_animation(&self) -> bool {
         for idx in 0..self.nodes.len() {
@@ -2108,7 +2108,7 @@ impl WidgetTree {
         false
     }
 
-    /// RFC-HAL-101 Stage-4C: Check if any widget needs continuous animation frames.
+    /// SPEC-HAL-101 Stage-4C: Check if any widget needs continuous animation frames.
     /// Returns true if any widget's needs_animation() returns true.
     /// Used for caret blinking in focused TextFields.
     pub fn any_widget_needs_animation(&self) -> bool {
@@ -2123,10 +2123,10 @@ impl WidgetTree {
     }
 
     // ========================================================================
-    // RFC-HAL-088 Stage 2: Viewport Propagation
+    // SPEC-HAL-088 Stage 2: Viewport Propagation
     // ========================================================================
 
-    /// RFC-HAL-088 Stage 2: Compute viewport for all nodes in the tree.
+    /// SPEC-HAL-088 Stage 2: Compute viewport for all nodes in the tree.
     ///
     /// Viewport represents the actual visible region of a node, based on
     /// ancestor clipping boundaries. This is a top-down DFS traversal that:
@@ -2149,7 +2149,7 @@ impl WidgetTree {
         self.compute_viewports_dfs(root, root_rect, false);
     }
 
-    /// RFC-HAL-088 Stage 2/4: DFS helper for viewport computation.
+    /// SPEC-HAL-088 Stage 2/4: DFS helper for viewport computation.
     ///
     /// - `incoming_clip`: The clip region inherited from ancestors
     /// - `inside_scrollport`: True if we're inside a scroll container (children inherit scrollport as viewport)
@@ -2170,7 +2170,7 @@ impl WidgetTree {
                 None => return,
             };
 
-            // RFC-HAL-088 Stage 4: Detect scroll containers
+            // SPEC-HAL-088 Stage 4: Detect scroll containers
             let is_scroll_container = node.layout_scroll_offset.is_some();
 
             if is_scroll_container {
@@ -2183,7 +2183,7 @@ impl WidgetTree {
                     .intersection(&scrollport)
                     .unwrap_or(RectF::zero());
 
-                // RFC-HAL-146: Assert layout authority before viewport mutation
+                // SPEC-HAL-146: Assert layout authority before viewport mutation
                 assert_rect_mutation_authorized("compute_viewports_dfs: scroll container viewport");
                 node.viewport = node_viewport;
 
@@ -2194,7 +2194,7 @@ impl WidgetTree {
                 // Inside a scroll container: viewport = scrollport (incoming_clip)
                 // Do NOT intersect with own absolute_paint_rect - content may be outside
                 // window bounds in layout space but scrollable into view
-                // RFC-HAL-146: Assert layout authority before viewport mutation
+                // SPEC-HAL-146: Assert layout authority before viewport mutation
                 assert_rect_mutation_authorized(
                     "compute_viewports_dfs: inside scrollport viewport",
                 );
@@ -2208,7 +2208,7 @@ impl WidgetTree {
                     .intersection(&node.absolute_paint_rect)
                     .unwrap_or(RectF::zero());
 
-                // RFC-HAL-146: Assert layout authority before viewport mutation
+                // SPEC-HAL-146: Assert layout authority before viewport mutation
                 assert_rect_mutation_authorized("compute_viewports_dfs: normal viewport");
                 node.viewport = node_viewport;
 
@@ -2235,10 +2235,10 @@ impl WidgetTree {
     }
 
     // ========================================================================
-    // RFC-HAL-078 Stage 0: Layout Transition Geometry Snapshot
+    // SPEC-HAL-078 Stage 0: Layout Transition Geometry Snapshot
     // ========================================================================
 
-    /// RFC-HAL-078 Stage 0: Begin a new frame for layout transition tracking.
+    /// SPEC-HAL-078 Stage 0: Begin a new frame for layout transition tracking.
     ///
     /// Swaps previous/current geometry buffers and clears current.
     /// Must be called once per frame BEFORE layout begins.
@@ -2247,7 +2247,7 @@ impl WidgetTree {
         self.layout_transition_store.begin_frame();
     }
 
-    /// RFC-HAL-078 Stage 0: Record a widget's authoritative geometry.
+    /// SPEC-HAL-078 Stage 0: Record a widget's authoritative geometry.
     ///
     /// Called during compute_absolute_paint_rects for each node.
     /// LT-INV-5: Keyed strictly by TreeWidgetId.
@@ -2256,7 +2256,7 @@ impl WidgetTree {
         self.layout_transition_store.record(id, rect);
     }
 
-    /// RFC-HAL-078 Stage 1: Collect widgets eligible for layout transition.
+    /// SPEC-HAL-078 Stage 1: Collect widgets eligible for layout transition.
     ///
     /// Caller provides and reuses the output buffer to avoid per-frame allocation.
     /// Called after layout completes; result is frame-local (dropped before next frame).
@@ -2265,7 +2265,7 @@ impl WidgetTree {
             .collect_rect_change_candidates(out);
     }
 
-    /// RFC-HAL-078A: Get reference to the layout transition store.
+    /// SPEC-HAL-078A: Get reference to the layout transition store.
     ///
     /// Used for building AuthorizationContext in the unified resolver.
     pub fn layout_transition_store(&self) -> &LayoutTransitionStore {
@@ -2273,10 +2273,10 @@ impl WidgetTree {
     }
 
     // ========================================================================
-    // RFC-HAL-078B Stage 1.75: Conflict Flags Computation
+    // SPEC-HAL-078B Stage 1.75: Conflict Flags Computation
     // ========================================================================
 
-    /// RFC-HAL-078B: Compute conflict flags for all widgets.
+    /// SPEC-HAL-078B: Compute conflict flags for all widgets.
     ///
     /// Called once per frame after layout completes. Populates the output HashMap
     /// with flags for each widget, enabling O(1) conflict resolution.
@@ -2302,7 +2302,7 @@ impl WidgetTree {
             .map(|r| r.widget_id)
             .collect();
 
-        // RFC-HAL-078B CONFLICT-4: Build set of NodeIds for scroll containers with pending anchor resolution.
+        // SPEC-HAL-078B CONFLICT-4: Build set of NodeIds for scroll containers with pending anchor resolution.
         // Widgets inside these scroll containers have their transitions denied because anchor
         // preservation has higher priority than animation.
         //
@@ -2353,7 +2353,7 @@ impl WidgetTree {
             // Check if overlay participant
             let is_overlay_participant = overlay_ids.contains(&widget_id);
 
-            // RFC-HAL-078B CONFLICT-4: Check if inside a scroll container with pending anchor resolution
+            // SPEC-HAL-078B CONFLICT-4: Check if inside a scroll container with pending anchor resolution
             let has_anchor_compensation = self.has_anchor_compensated_ancestor(
                 NodeId(idx),
                 &anchor_compensated_scroll_containers,
@@ -2371,7 +2371,7 @@ impl WidgetTree {
         }
     }
 
-    /// RFC-HAL-078B: Check if a node or any ancestor has layout_scroll_offset.
+    /// SPEC-HAL-078B: Check if a node or any ancestor has layout_scroll_offset.
     ///
     /// Walks the parent chain until root is reached or a scroll container is found.
     /// Returns true if this node is inside a scroll container (including being one).
@@ -2393,7 +2393,7 @@ impl WidgetTree {
         false
     }
 
-    /// RFC-HAL-078B CONFLICT-4: Check if a node or any ancestor is in the anchor-compensated set.
+    /// SPEC-HAL-078B CONFLICT-4: Check if a node or any ancestor is in the anchor-compensated set.
     ///
     /// Walks the parent chain until root is reached or a compensated scroll container is found.
     /// Returns true if this node is inside a scroll container with pending anchor resolution.
@@ -2419,12 +2419,12 @@ impl WidgetTree {
         false
     }
 
-    /// RFC-HAL-078B CONFLICT-COND-1: Find the scroll container for a given node.
+    /// SPEC-HAL-078B CONFLICT-COND-1: Find the scroll container for a given node.
     ///
     /// **ENGINE-INTERNAL / CONFLICT-LAW ONLY**
     ///
     /// This helper exists exclusively for layout transition conflict resolution
-    /// (RFC-HAL-078B CONFLICT-COND-1). It must NOT be used for:
+    /// (SPEC-HAL-078B CONFLICT-COND-1). It must NOT be used for:
     /// - Widget behavior or policy logic
     /// - Scroll routing decisions (use ScrollArea::get_scroll_state instead)
     /// - General-purpose tree traversal
@@ -2449,12 +2449,12 @@ impl WidgetTree {
         None
     }
 
-    /// RFC-HAL-078B CONFLICT-COND-1: Check if node_a is an ancestor of node_b.
+    /// SPEC-HAL-078B CONFLICT-COND-1: Check if node_a is an ancestor of node_b.
     ///
     /// **ENGINE-INTERNAL / CONFLICT-LAW ONLY**
     ///
     /// This helper exists exclusively for layout transition conflict resolution
-    /// (RFC-HAL-078B CONFLICT-COND-1). It must NOT be used for:
+    /// (SPEC-HAL-078B CONFLICT-COND-1). It must NOT be used for:
     /// - Widget behavior or policy logic
     /// - Focus traversal logic
     /// - General-purpose tree hierarchy checks
@@ -2513,7 +2513,7 @@ impl Widget for DummyWidget {
         _constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        // RFC-HAL-086 Stage 2: Return LayoutResult (no overflow)
+        // SPEC-HAL-086 Stage 2: Return LayoutResult (no overflow)
         LayoutResult::zero()
     }
 
@@ -2525,7 +2525,7 @@ impl Widget for DummyWidget {
 }
 
 // ============================================================================
-// RFC-HAL-024 Stage 2: Tests for absolute_xy computation
+// SPEC-HAL-024 Stage 2: Tests for absolute_xy computation
 // ============================================================================
 
 #[cfg(test)]
@@ -2534,7 +2534,7 @@ mod tests {
     use crate::core::rect_authority::LayoutAuthorityGuard;
 
     /// Test widget for absolute position tests
-    /// RFC-HAL-087 Stage 3: Uses WidgetInternalId for widget-internal ID
+    /// SPEC-HAL-087 Stage 3: Uses WidgetInternalId for widget-internal ID
     struct TestWidget {
         internal_id: WidgetInternalId,
     }
@@ -2563,7 +2563,7 @@ mod tests {
             _constraints: Constraints,
             _children: &[NodeId],
         ) -> LayoutResult {
-            // RFC-HAL-086 Stage 2: Return LayoutResult (no overflow)
+            // SPEC-HAL-086 Stage 2: Return LayoutResult (no overflow)
             LayoutResult::fit(Size::new(100.0, 50.0))
         }
 
@@ -2656,10 +2656,10 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-024 Stage 4: Tests for hit_test using absolute_paint_rect
+    // SPEC-HAL-024 Stage 4: Tests for hit_test using absolute_paint_rect
     // ========================================================================
 
-    /// RFC-HAL-024 Stage 4: Verify hit_test uses absolute_paint_rect
+    /// SPEC-HAL-024 Stage 4: Verify hit_test uses absolute_paint_rect
     #[test]
     fn test_hit_test_uses_absolute_paint_rect() {
         let _guard = LayoutAuthorityGuard::enter();
@@ -2707,7 +2707,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-024 Stage 3: Tests for absolute_paint_rect computation
+    // SPEC-HAL-024 Stage 3: Tests for absolute_paint_rect computation
     // ========================================================================
 
     /// Test A: absolute_paint_rect matches absolute position + size
@@ -2755,12 +2755,12 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-088 Stage 3: Tests for viewport-based hit-testing
+    // SPEC-HAL-088 Stage 3: Tests for viewport-based hit-testing
     // ========================================================================
 
-    /// RFC-HAL-088 Stage 3: A child fully outside its clipped parent's area is not hittable.
+    /// SPEC-HAL-088 Stage 3: A child fully outside its clipped parent's area is not hittable.
     #[test]
-    fn test_rfc088_clip_parent_blocks_child_hit() {
+    fn test_SPEC088_clip_parent_blocks_child_hit() {
         let _guard = LayoutAuthorityGuard::enter();
         let mut tree = WidgetTree::new();
 
@@ -2808,9 +2808,9 @@ mod tests {
         // If None, that's also acceptable (point outside all visible widgets)
     }
 
-    /// RFC-HAL-088 Stage 3: Nested clip scopes correctly constrain hits.
+    /// SPEC-HAL-088 Stage 3: Nested clip scopes correctly constrain hits.
     #[test]
-    fn test_rfc088_nested_clip_scopes() {
+    fn test_SPEC088_nested_clip_scopes() {
         let _guard = LayoutAuthorityGuard::enter();
         let mut tree = WidgetTree::new();
 
@@ -2862,9 +2862,9 @@ mod tests {
         );
     }
 
-    /// RFC-HAL-088 Stage 3: Non-clipping (Visible) parents preserve original behavior.
+    /// SPEC-HAL-088 Stage 3: Non-clipping (Visible) parents preserve original behavior.
     #[test]
-    fn test_rfc088_visible_parent_preserves_old_behavior() {
+    fn test_SPEC088_visible_parent_preserves_old_behavior() {
         let _guard = LayoutAuthorityGuard::enter();
         let mut tree = WidgetTree::new();
 
@@ -2911,9 +2911,9 @@ mod tests {
         );
     }
 
-    /// RFC-HAL-088 Stage 4: Basic scrollport - scroll container clips children to its viewport.
+    /// SPEC-HAL-088 Stage 4: Basic scrollport - scroll container clips children to its viewport.
     #[test]
-    fn test_rfc088_scrollport_basic() {
+    fn test_SPEC088_scrollport_basic() {
         let _guard = LayoutAuthorityGuard::enter();
         let mut tree = WidgetTree::new();
 
@@ -2962,9 +2962,9 @@ mod tests {
         );
     }
 
-    /// RFC-HAL-088 Stage 4: Nested scrollports propagate correctly.
+    /// SPEC-HAL-088 Stage 4: Nested scrollports propagate correctly.
     #[test]
-    fn test_rfc088_scrollport_nested() {
+    fn test_SPEC088_scrollport_nested() {
         let _guard = LayoutAuthorityGuard::enter();
         let mut tree = WidgetTree::new();
 
@@ -3006,9 +3006,9 @@ mod tests {
         );
     }
 
-    /// RFC-HAL-088 Stage 4: Non-scroll widgets remain unaffected.
+    /// SPEC-HAL-088 Stage 4: Non-scroll widgets remain unaffected.
     #[test]
-    fn test_rfc088_scrollport_nonscroll_unchanged() {
+    fn test_SPEC088_scrollport_nonscroll_unchanged() {
         let _guard = LayoutAuthorityGuard::enter();
         let mut tree = WidgetTree::new();
 
@@ -3049,7 +3049,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-088 Stage 5: SceneGraph Clip Node Tests
+    // SPEC-HAL-088 Stage 5: SceneGraph Clip Node Tests
     // ========================================================================
 
     use crate::core::paint::{Color, PaintSink, TextBackgroundSpan};
@@ -3157,9 +3157,9 @@ mod tests {
         None
     }
 
-    /// RFC-HAL-088 Stage 5: Scroll container emits clip node with viewport rect.
+    /// SPEC-HAL-088 Stage 5: Scroll container emits clip node with viewport rect.
     #[test]
-    fn test_rfc088_clip_node_for_scroll_container() {
+    fn test_SPEC088_clip_node_for_scroll_container() {
         let _guard = LayoutAuthorityGuard::enter();
         let mut tree = WidgetTree::new();
 
@@ -3185,7 +3185,7 @@ mod tests {
         let theme = Theme::default();
         let mut text_engine = NullTextEngine;
         let timeline = crate::core::animation::Timeline::new();
-        // RFC-HAL-145: Empty interpolated rects (no active transitions in this test)
+        // SPEC-HAL-145: Empty interpolated rects (no active transitions in this test)
         let interpolated_rects = std::collections::HashMap::new();
         let icon_registry = crate::core::icons::builtin_registry();
         let (scene, _overlay_regions) = crate::core::app::paint_tree(
@@ -3219,9 +3219,9 @@ mod tests {
         assert_eq!(clip_rect.height, 600.0, "Clip height should match viewport");
     }
 
-    /// RFC-HAL-088 Stage 5: Overflow::Clip node emits clip node with viewport rect.
+    /// SPEC-HAL-088 Stage 5: Overflow::Clip node emits clip node with viewport rect.
     #[test]
-    fn test_rfc088_clip_node_for_overflow_clip() {
+    fn test_SPEC088_clip_node_for_overflow_clip() {
         let _guard = LayoutAuthorityGuard::enter();
         let mut tree = WidgetTree::new();
 
@@ -3247,7 +3247,7 @@ mod tests {
         let theme = Theme::default();
         let mut text_engine = NullTextEngine;
         let timeline = crate::core::animation::Timeline::new();
-        // RFC-HAL-145: Empty interpolated rects (no active transitions in this test)
+        // SPEC-HAL-145: Empty interpolated rects (no active transitions in this test)
         let interpolated_rects = std::collections::HashMap::new();
         let icon_registry = crate::core::icons::builtin_registry();
         let (scene, _overlay_regions) = crate::core::app::paint_tree(
@@ -3289,9 +3289,9 @@ mod tests {
         );
     }
 
-    /// RFC-HAL-088 Stage 5: Nested scroll containers create nested clip nodes.
+    /// SPEC-HAL-088 Stage 5: Nested scroll containers create nested clip nodes.
     #[test]
-    fn test_rfc088_clip_node_nesting() {
+    fn test_SPEC088_clip_node_nesting() {
         let _guard = LayoutAuthorityGuard::enter();
         let mut tree = WidgetTree::new();
 
@@ -3322,7 +3322,7 @@ mod tests {
         let theme = Theme::default();
         let mut text_engine = NullTextEngine;
         let timeline = crate::core::animation::Timeline::new();
-        // RFC-HAL-145: Empty interpolated rects (no active transitions in this test)
+        // SPEC-HAL-145: Empty interpolated rects (no active transitions in this test)
         let interpolated_rects = std::collections::HashMap::new();
         let icon_registry = crate::core::icons::builtin_registry();
         let (scene, _overlay_regions) = crate::core::app::paint_tree(
@@ -3364,9 +3364,9 @@ mod tests {
         assert_eq!(inner_rect.height, 300.0);
     }
 
-    /// RFC-HAL-088 Stage 5: Widget with both scroll and overflow doesn't emit duplicate clips.
+    /// SPEC-HAL-088 Stage 5: Widget with both scroll and overflow doesn't emit duplicate clips.
     #[test]
-    fn test_rfc088_clip_node_no_duplicate_push() {
+    fn test_SPEC088_clip_node_no_duplicate_push() {
         let _guard = LayoutAuthorityGuard::enter();
         let mut tree = WidgetTree::new();
 
@@ -3375,7 +3375,7 @@ mod tests {
         tree.set_rect(root, RectF::new(0.0, 0.0, 800.0, 600.0));
 
         // Scroll container with both overflow=Clip AND layout_scroll_offset
-        // Should emit only ONE clip node from RFC-088, not two
+        // Should emit only ONE clip node from SPEC-088, not two
         let scroll = tree.add_child(root, Box::new(TestWidget::new(2)), None, 0);
         tree.set_rect(scroll, RectF::new(0.0, 0.0, 800.0, 600.0));
         tree.set_layout_scroll_offset(scroll, Some((0.0, 0.0)));
@@ -3394,7 +3394,7 @@ mod tests {
         let theme = Theme::default();
         let mut text_engine = NullTextEngine;
         let timeline = crate::core::animation::Timeline::new();
-        // RFC-HAL-145: Empty interpolated rects (no active transitions in this test)
+        // SPEC-HAL-145: Empty interpolated rects (no active transitions in this test)
         let interpolated_rects = std::collections::HashMap::new();
         let icon_registry = crate::core::icons::builtin_registry();
         let (scene, _overlay_regions) = crate::core::app::paint_tree(
@@ -3413,9 +3413,9 @@ mod tests {
         );
 
         // The condition (overflow==Clip OR layout_scroll_offset.is_some()) should
-        // result in exactly 1 clip from RFC-088 logic (the OR, not AND)
+        // result in exactly 1 clip from SPEC-088 logic (the OR, not AND)
         // Note: There may be additional clips from widget clip_bounds, but the
-        // RFC-088 clip should be singular per widget
+        // SPEC-088 clip should be singular per widget
         let clip_count = count_clip_nodes(&scene.root);
         // For this test, we just verify at least 1 clip exists
         // The exact count depends on widget clip_bounds which is separate

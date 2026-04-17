@@ -1,4 +1,4 @@
-// RFC-HAL-299: Price Levels — horizontal markers with tags.
+// SPEC-HAL-299: Price Levels — horizontal markers with tags.
 
 use crate::core::paint::Color;
 

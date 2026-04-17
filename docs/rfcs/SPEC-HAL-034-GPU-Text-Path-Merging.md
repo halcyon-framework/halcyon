@@ -1,14 +1,14 @@
-# RFC-HAL-034: GPU Text Path Merging
+# SPEC-HAL-034: GPU Text Path Merging
 
 **Author:** JC
 **Date:** 2025-11-24
 **Status:** Design – Not Implemented
 **Depends on:**
 
-* RFC-HAL-005 – Scene Graph
-* RFC-HAL-006 – Text & Font System
-* RFC-HAL-027 – SceneGraph Batching
-* RFC-HAL-029 – Glyph Atlas Cache
+* SPEC-HAL-005 – Scene Graph
+* SPEC-HAL-006 – Text & Font System
+* SPEC-HAL-027 – SceneGraph Batching
+* SPEC-HAL-029 – Glyph Atlas Cache
 
 ---
 
@@ -16,7 +16,7 @@
 
 **Not implemented**
 
-Text nodes are collected individually in `collect_text_quads`. The advanced merging and path optimization described in this RFC is not implemented.
+Text nodes are collected individually in `collect_text_quads`. The advanced merging and path optimization described in this SPEC is not implemented.
 
 ---
 
@@ -25,10 +25,10 @@ Text nodes are collected individually in `collect_text_quads`. The advanced merg
 Define how Halcyon **merges multiple text draws** into **minimal GPU paths**:
 
 * Reduce the number of text draw calls and state changes.
-* Exploit the glyph atlas (RFC-HAL-029) to batch text with shared resources.
+* Exploit the glyph atlas (SPEC-HAL-029) to batch text with shared resources.
 * Keep **widget semantics intact** (no change in layout, hit-testing, or visual output).
 
-This RFC is **renderer-facing**. Widgets keep emitting normal `TextNode`s; the batching/merging happens in the scene → GPU path.
+This SPEC is **renderer-facing**. Widgets keep emitting normal `TextNode`s; the batching/merging happens in the scene → GPU path.
 
 ---
 
@@ -60,16 +60,16 @@ We need a **path merging strategy** that:
 * Rules for merging `TextNode` → `TextBatchNode`.
 * Integration with:
 
-    * Glyph atlas (RFC-HAL-029).
-    * SceneGraph batching (RFC-HAL-027).
+    * Glyph atlas (SPEC-HAL-029).
+    * SceneGraph batching (SPEC-HAL-027).
 * Clear constraints when **NOT** to merge.
 
 ### Out of scope
 
-* Changing text layout itself (that's RFC-HAL-025).
+* Changing text layout itself (that's SPEC-HAL-025).
 * Per-glyph subpixel tuning, hinting, etc.
-* Localization/i18n (RFC-HAL-023).
-* Signed distance field (SDF) fonts (future RFC if needed).
+* Localization/i18n (SPEC-HAL-023).
+* Signed distance field (SDF) fonts (future SPEC if needed).
 
 ---
 
@@ -119,7 +119,7 @@ pub struct TextNode {
     pub text: String,         // the actual string
     pub font_size: f32,
     pub color: Color,
-    pub z: i32,               // z-layer (RFC-HAL-005)
+    pub z: i32,               // z-layer (SPEC-HAL-005)
 }
 ```
 
@@ -179,14 +179,14 @@ Two `TextNode`s `A` and `B` are mergeable into the same batch if:
 
 4. **Same clip stack fingerprint:**
 
-    * Whatever representation RFC-HAL-028 uses to express current clip stack, we treat it as part of the batch key:
+    * Whatever representation SPEC-HAL-028 uses to express current clip stack, we treat it as part of the batch key:
 
       ```rust
       pub struct TextBatchKey {
           pub font_size: f32,
           pub color: Color,
           pub z: i32,
-          pub clip_id: ClipStackId, // derived from RFC-HAL-028
+          pub clip_id: ClipStackId, // derived from SPEC-HAL-028
       }
       ```
 
@@ -257,7 +257,7 @@ Important: we preserve **ordering constraints**:
 * We **never** move text across non-text nodes that share the same z-layer and clip. If the renderer expects strict ordering, we either:
 
     * keep batches local (per “run” of compatible nodes); or
-    * enforce that all nodes in a given z-lane are reorderable (if we decide that in RFC-HAL-027).
+    * enforce that all nodes in a given z-lane are reorderable (if we decide that in SPEC-HAL-027).
 
 For safety, initial implementation: **local batching only**:
 
@@ -280,7 +280,7 @@ match node {
 }
 ```
 
-After this RFC:
+After this SPEC:
 
 ```rust
 match node {
@@ -295,7 +295,7 @@ match node {
 
 `draw_text_batch()` will:
 
-* Use the glyph atlas (RFC-HAL-029) to ensure all chars are resident.
+* Use the glyph atlas (SPEC-HAL-029) to ensure all chars are resident.
 * Build **one vertex buffer** (or streaming buffer) concatenating all glyphs for this batch.
 * Issue **one draw call** per batch (per `TextBatchKey`, per clip, per z).
 
@@ -419,7 +419,7 @@ Check:
 
 ## 12. Claude Code Implementation Checklist
 
-When you implement this RFC:
+When you implement this SPEC:
 
 1. **Scene types**
 

@@ -1,7 +1,7 @@
-// RFC-HAL-214: SectionHeader Primitive
+// SPEC-HAL-214: SectionHeader Primitive
 // Visual label for grouped content. Descriptive only — not operative.
 // No interaction, no children, no hierarchy, no navigation.
-// No divider rendering — separation is handled by Divider (RFC-HAL-213).
+// No divider rendering — separation is handled by Divider (SPEC-HAL-213).
 // INV-E3: Primary text emphasized (larger size), secondary regular.
 
 use crate::core::event::{Event, EventPhase};

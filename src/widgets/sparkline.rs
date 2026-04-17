@@ -1,4 +1,4 @@
-// RFC-HAL-308: Sparkline Widget — Miniature Inline Chart
+// SPEC-HAL-308: Sparkline Widget — Miniature Inline Chart
 //
 // Display-only. Renders a filled area or line from consumer data.
 // No GPU pipeline, no offscreen texture — scene graph Path only.

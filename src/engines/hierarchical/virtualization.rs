@@ -1,5 +1,5 @@
 // =============================================================================
-// RFC-HAL-259: HierarchicalBlockVirtualization — Hierarchical Virtualization Strategy
+// SPEC-HAL-259: HierarchicalBlockVirtualization — Hierarchical Virtualization Strategy
 // =============================================================================
 //
 // Implements VirtualizationStrategy for hierarchical row topology.
@@ -24,11 +24,11 @@ use crate::model::tabular::row_heights::RowHeights;
 
 /// Hierarchical block virtualization strategy.
 ///
-/// RFC-HAL-259 §5.3: Windowing visible rows with awareness of collapsed subtrees
+/// SPEC-HAL-259 §5.3: Windowing visible rows with awareness of collapsed subtrees
 /// as single virtual blocks. Initially operates as flat virtualization over
 /// projected (post-tree-filtering) rows.
 ///
-/// INV-HTS-005: Invalidation follows RFC-HAL-258. Scroll → Virtualization only.
+/// INV-HTS-005: Invalidation follows SPEC-HAL-258. Scroll → Virtualization only.
 /// No backward dependency to topology or geometry.
 #[derive(Debug)]
 pub(crate) struct HierarchicalBlockVirtualization {

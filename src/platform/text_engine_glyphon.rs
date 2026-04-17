@@ -48,7 +48,7 @@ struct ShapeCacheEntry {
 /// Glyphon-based text engine implementation
 /// All shaping and metric computation is cached by ShapeCache.
 /// measure() and metrics() are derived from the same shaping pipeline.
-/// draw() uses top-left origin; baseline may be introduced in future RFC.
+/// draw() uses top-left origin; baseline may be introduced in future SPEC.
 pub struct GlyphonTextEngine {
     font_system: FontSystem,
     swash_cache: SwashCache,
@@ -391,7 +391,7 @@ impl TextEngine for GlyphonTextEngine {
         backgrounds: Vec<TextBackgroundSpan>,
         sink: &mut dyn PaintSink,
     ) {
-        // RFC-EXIT-A1: Push text with background spans for selection/caret
+        // SPEC-EXIT-A1: Push text with background spans for selection/caret
         sink.push_text_with_backgrounds(run, x, y, color, backgrounds, 0, None);
     }
 }

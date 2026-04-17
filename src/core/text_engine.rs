@@ -121,7 +121,7 @@ pub fn text_top_y_centered(container_y: f32, container_height: f32, text_height:
 /// - Button, TextField, Tag, Dropdown, or any control text placement
 /// - When glyph containment within control bounds is required
 ///
-/// Per RFC-HAL-092 Section 8 (Control Text Placement) - **SUPERSEDED by Section 8A**:
+/// Per SPEC-HAL-092 Section 8 (Control Text Placement) - **SUPERSEDED by Section 8A**:
 /// ```ignore
 /// text_top_y = (control_height - line_height) / 2 + baseline_correction
 /// ```
@@ -142,7 +142,7 @@ pub fn compute_control_text_top_y(
 
 /// Compute baseline Y for control text placement.
 ///
-/// # INV-TYPO-CTRL-1 (RFC-HAL-092 Section 8A)
+/// # INV-TYPO-CTRL-1 (SPEC-HAL-092 Section 8A)
 /// Control text vertical placement MUST be computed from actual font metrics
 /// (ascent + descent), not from line_height.
 ///
@@ -178,7 +178,7 @@ pub fn compute_control_text_top_y(
 /// cx.text_engine.draw(&run, x, text_top_y, color, scene);
 /// ```
 ///
-/// # CANONICAL HELPER (RFC-HAL-092 Section 8A)
+/// # CANONICAL HELPER (SPEC-HAL-092 Section 8A)
 /// All controls (Button, TextField, Tag, Dropdown, etc.) MUST use this function.
 /// No widget should compute control text placement manually.
 /// Using line_height for control placement is architecturally invalid.
@@ -244,7 +244,7 @@ pub trait TextEngine {
     /// Baseline-origin semantics will be introduced in the typography overhaul.
     fn draw(&mut self, run: &GlyphRun, x: f32, y: f32, color: Color, sink: &mut dyn PaintSink);
 
-    /// RFC-EXIT-A1: Draw a shaped glyph run with background spans.
+    /// SPEC-EXIT-A1: Draw a shaped glyph run with background spans.
     ///
     /// Background spans are rendered BEFORE glyphs in the text pass, ensuring
     /// selection highlights and carets appear behind text without z-index hacks.

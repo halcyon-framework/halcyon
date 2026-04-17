@@ -1,4 +1,4 @@
-// RFC-HAL-270: Notification Log — Model Layer
+// SPEC-HAL-270: Notification Log — Model Layer
 //
 // NotificationManager owns a fixed-capacity ring buffer of NotificationEntry
 // values backed by crate::core::series::Series<NotificationEntry>.

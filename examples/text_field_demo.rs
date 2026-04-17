@@ -1,7 +1,7 @@
-// RFC-HAL-101 Stage-4: TextField Demo
+// SPEC-HAL-101 Stage-4: TextField Demo
 // Validates: proper caret timing via EngineTicker, vertical alignment
 // NO selection, NO editing
-// RFC-HAL-018: Migrated to App + Screen pattern
+// SPEC-HAL-018: Migrated to App + Screen pattern
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;

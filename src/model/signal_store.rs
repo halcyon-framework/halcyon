@@ -1,4 +1,4 @@
-//! RFC-HAL-031: Reactive signal store for targeted widget invalidation.
+//! SPEC-HAL-031: Reactive signal store for targeted widget invalidation.
 //!
 //! Signals are flat, synchronous cells. When application code sets a signal value,
 //! only widgets that subscribed (via `watch()`) are marked dirty. No propagation

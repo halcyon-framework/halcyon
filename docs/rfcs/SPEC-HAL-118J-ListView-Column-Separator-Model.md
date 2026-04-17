@@ -1,11 +1,11 @@
-# RFC-HAL-118J: ListView Column Separator Model
+# SPEC-HAL-118J: ListView Column Separator Model
 
 **Status:** Deprecated
 **Scope:** ListView only
 
-> **DEPRECATED:** This RFC assumes List as substrate with columnar behavior layered on top,
-> which is architecturally invalid. The entire RFC-HAL-117/118 series is deprecated.
-> A new RFC series with a correct root abstraction is required.
+> **DEPRECATED:** This SPEC assumes List as substrate with columnar behavior layered on top,
+> which is architecturally invalid. The entire SPEC-HAL-117/118 series is deprecated.
+> A new SPEC series with a correct root abstraction is required.
 
 ---
 
@@ -15,9 +15,9 @@
 
 ---
 **Layer:** Column presentation / visual structure
-**Depends on:** RFC-HAL-118B, RFC-HAL-118C
-**Enables:** RFC-HAL-118D, RFC-HAL-118E, RFC-HAL-118F, RFC-HAL-118G, RFC-HAL-118H, RFC-HAL-118K
-**Related:** RFC-HAL-118I
+**Depends on:** SPEC-HAL-118B, SPEC-HAL-118C
+**Enables:** SPEC-HAL-118D, SPEC-HAL-118E, SPEC-HAL-118F, SPEC-HAL-118G, SPEC-HAL-118H, SPEC-HAL-118K
+**Related:** SPEC-HAL-118I
 **Out of scope:** Interactive resize mechanics, hit-testing, theming system, row separators
 
 ---
@@ -33,7 +33,7 @@ Without a binding model, separators tend to:
 * interfere with resizing and reflow,
 * or become impossible to reason about once horizontal scrolling is introduced.
 
-This RFC defines column separators as a **first-class column boundary concept**, owned by ListView layout, not by renderers.
+This SPEC defines column separators as a **first-class column boundary concept**, owned by ListView layout, not by renderers.
 
 ---
 
@@ -46,7 +46,7 @@ Separators are:
 * column-boundary–derived
 * layout-resolved
 * uniform across header, body, and footer bands
-* visually passive (non-interactive in this RFC)
+* visually passive (non-interactive in this SPEC)
 
 ---
 
@@ -109,7 +109,7 @@ Separators MAY be rendered in the following bands:
 * Body
 * Footer
 
-This RFC defines the default policy:
+This SPEC defines the default policy:
 
 * Body: **enabled**
 * Header: **enabled**
@@ -133,22 +133,22 @@ Separators MUST NOT overpaint body content during scrolling.
 
 ---
 
-## 8. Interaction With Other RFCs
+## 8. Interaction With Other SPECs
 
-* **RFC-HAL-118F (Column Resize):**
+* **SPEC-HAL-118F (Column Resize):**
   Separator position updates live with column width changes.
 
-* **RFC-HAL-118G (Column Reflow):**
+* **SPEC-HAL-118G (Column Reflow):**
   Separators reflow exactly with their associated column boundaries.
 
-* **RFC-HAL-118I (Column Alignment):**
+* **SPEC-HAL-118I (Column Alignment):**
   Alignment has no effect on separator placement.
 
 ---
 
 ## 9. Non-Goals
 
-This RFC explicitly does NOT define:
+This SPEC explicitly does NOT define:
 
 * draggable resize handles
 * hover or active states
@@ -156,7 +156,7 @@ This RFC explicitly does NOT define:
 * row separators
 * styling or theming APIs
 
-Those require separate RFCs.
+Those require separate SPECs.
 
 ---
 
@@ -169,4 +169,4 @@ Column separators are:
 * uniform across bands
 * independent of scrolling and alignment
 
-This RFC establishes the minimal, immutable separator model required before resizing and advanced table behavior can be safely layered on top.
+This SPEC establishes the minimal, immutable separator model required before resizing and advanced table behavior can be safely layered on top.

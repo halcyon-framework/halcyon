@@ -1,5 +1,5 @@
 // =============================================================================
-// RFC-HAL-170: Column Separators and Visual Guides
+// SPEC-HAL-170: Column Separators and Visual Guides
 // =============================================================================
 //
 // Pure computation helper that derives separator geometry from resolved column
@@ -30,7 +30,7 @@ pub const SEPARATOR_HOVER_COLOR: Color = Color::from_linear(0.5, 0.5, 0.5, 0.9);
 
 /// A separator segment to be painted.
 ///
-/// RFC-HAL-170: Separators are visual guides with no identity or state.
+/// SPEC-HAL-170: Separators are visual guides with no identity or state.
 /// Each segment is a vertical rect at a column boundary.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SeparatorSegment {
@@ -40,7 +40,7 @@ pub struct SeparatorSegment {
 
 /// Emit column separator segments for all visible column boundaries.
 ///
-/// RFC-HAL-170: Derives separator positions from resolved column geometry.
+/// SPEC-HAL-170: Derives separator positions from resolved column geometry.
 /// Calls `emit` for each separator with its rect and color.
 ///
 /// # Arguments
@@ -87,7 +87,7 @@ pub fn emit_column_separators<F>(
 
     debug_assert_eq!(
         emitted, expected_count,
-        "RFC-HAL-170 INV-170-4 VIOLATION: emitted {} separators, expected {}",
+        "SPEC-HAL-170 INV-170-4 VIOLATION: emitted {} separators, expected {}",
         emitted, expected_count
     );
 }

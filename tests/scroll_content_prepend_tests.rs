@@ -1,4 +1,4 @@
-// RFC-HAL-131A: Content Prepend Contract Tests (Model 2: Top Extension / History Prepend)
+// SPEC-HAL-131A: Content Prepend Contract Tests (Model 2: Top Extension / History Prepend)
 //
 // Tests validating the scroll content prepend contract for virtualized feeds
 // where older content is loaded above the viewport (e.g., chat history).

@@ -1,4 +1,4 @@
-**RFC-HAL-019: Halcyon — Clipboard, Drag & Drop, and OS Integration**
+**SPEC-HAL-019: Halcyon — Clipboard, Drag & Drop, and OS Integration**
 **Author:** JC
 **Date:** 2025-11-17
 **Status:** Draft
@@ -18,7 +18,7 @@ Trading workflows depend on:
 * Drag & drop inside the app (panels, widgets, lists).
 * Drag & drop from OS (files into a chart or workspace).
 
-This RFC defines the required features and how Halcyon interacts with the OS through `winit`.
+This SPEC defines the required features and how Halcyon interacts with the OS through `winit`.
 
 No bloat. No “desktop app” framework nonsense. Just what is required to function as a serious trading workstation.
 
@@ -68,7 +68,7 @@ cx.clipboard.set("BTCUSDT");
 * `Ctrl+C` → copy selection
 * `Ctrl+X` → cut selection
 * `Ctrl+V` → paste clipboard contents
-* Implemented fully in RFC-HAL-013 (TextField) using this clipboard API.
+* Implemented fully in SPEC-HAL-013 (TextField) using this clipboard API.
 
 ### Other widgets
 
@@ -318,7 +318,7 @@ Cursor updates:
 
 # 10. Result
 
-With RFC-HAL-018 implemented:
+With SPEC-HAL-018 implemented:
 
 * Text fields finally behave like real editors (copy/paste).
 * Charting widget can copy price/time ranges.

@@ -45,7 +45,7 @@ mod sealed {
 #[doc(hidden)]
 pub use sealed::WidgetDowncast;
 
-/// RFC-HAL-035: Stable, cheap key for widget paint/content state.
+/// SPEC-HAL-035: Stable, cheap key for widget paint/content state.
 /// Widgets that don't care can just return None from content_key().
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct WidgetContentKey(pub u64);
@@ -55,9 +55,9 @@ pub struct LayoutContext<'a> {
     pub tree: &'a mut WidgetTree,
     pub text_engine: &'a mut dyn TextEngine,
     pub theme: &'a Theme,
-    /// RFC-HAL-190: Current node being laid out, for authority lookup.
+    /// SPEC-HAL-190: Current node being laid out, for authority lookup.
     current_node: Option<crate::core::widget_tree::NodeId>,
-    /// RFC-HAL-031: Signal store for reactive subscriptions.
+    /// SPEC-HAL-031: Signal store for reactive subscriptions.
     signals: Option<&'a mut SignalStore>,
 }
 
@@ -91,7 +91,7 @@ impl<'a> LayoutContext<'a> {
         }
     }
 
-    /// RFC-HAL-190: Set the current node being laid out.
+    /// SPEC-HAL-190: Set the current node being laid out.
     ///
     /// Called by layout_child before invoking widget.layout().
     /// Used for authority lookup.
@@ -106,7 +106,7 @@ impl<'a> LayoutContext<'a> {
         self.current_node
     }
 
-    /// RFC-HAL-031: Subscribe to a signal and get its current value.
+    /// SPEC-HAL-031: Subscribe to a signal and get its current value.
     /// The current widget node is automatically subscribed to receive
     /// targeted invalidation when the signal value changes.
     pub fn watch<T: 'static + Clone>(&mut self, signal: SignalHandle<T>) -> T {
@@ -119,7 +119,7 @@ impl<'a> LayoutContext<'a> {
             .watch(signal, node_id)
     }
 
-    /// RFC-HAL-190: Look up authority from the nearest ancestor.
+    /// SPEC-HAL-190: Look up authority from the nearest ancestor.
     ///
     /// Returns a Projection to the authority if an ancestor provides it.
     ///
@@ -140,15 +140,15 @@ impl<'a> LayoutContext<'a> {
 
     /// Layout a child widget with given constraints
     /// Returns the size the child wants to be
-    /// RFC-HAL-026: Honors dirty flags - skips re-layout if child is clean and constraints unchanged
-    /// RFC-HAL-086 Stage 2: Internally uses LayoutResult, returns .size for compatibility
+    /// SPEC-HAL-026: Honors dirty flags - skips re-layout if child is clean and constraints unchanged
+    /// SPEC-HAL-086 Stage 2: Internally uses LayoutResult, returns .size for compatibility
     pub fn layout_child(
         &mut self,
         child_id: crate::core::widget_tree::NodeId,
         constraints: Constraints,
     ) -> Size {
-        // RFC-HAL-026: Check if we can skip layout (clean widget with same constraints)
-        // RFC-HAL-141: Use getter for private geometry field
+        // SPEC-HAL-026: Check if we can skip layout (clean widget with same constraints)
+        // SPEC-HAL-141: Use getter for private geometry field
         let skip_result = self.tree.node(child_id).and_then(|node| {
             if !node.dirty_layout {
                 if let Some(last) = node.last_constraints {
@@ -173,13 +173,13 @@ impl<'a> LayoutContext<'a> {
         let (mut widget, children, rect) = match self.tree.take_widget(child_id) {
             Some(data) => data,
             None => {
-                // RFC-HAL-158 INV-ZERO-2: Illegal zero-size return (ERROR classification)
+                // SPEC-HAL-158 INV-ZERO-2: Illegal zero-size return (ERROR classification)
                 // Missing child node is a layout error, not an intentional zero.
                 // RELEASE-GRADE: This is a structural corruption - panic in ALL builds.
                 panic!(
                     "\n\
                     ╔══════════════════════════════════════════════════════════════════════╗\n\
-                    ║  RFC-HAL-158 INV-ZERO-2 VIOLATION: Layout structural corruption     ║\n\
+                    ║  SPEC-HAL-158 INV-ZERO-2 VIOLATION: Layout structural corruption     ║\n\
                     ╠══════════════════════════════════════════════════════════════════════╣\n\
                     ║  layout_child() failed to take widget for NodeId {:?}\n\
                     ║  \n\
@@ -192,36 +192,36 @@ impl<'a> LayoutContext<'a> {
             }
         };
 
-        // RFC-HAL-134: Engine-controlled pre-layout hook.
+        // SPEC-HAL-134: Engine-controlled pre-layout hook.
         // INV-PHASE-TRANSITION-1: Phase transitions happen in pre_layout(), not in layout().
         widget.pre_layout();
 
-        // RFC-HAL-154: Enforce deferred wiring (seals + validates) before layout.
+        // SPEC-HAL-154: Enforce deferred wiring (seals + validates) before layout.
         if let Some(dw) = widget.deferred_wiring_mut() {
             crate::core::deferred_wiring::enforce_deferred_wiring(dw);
         }
 
-        // RFC-HAL-190: Set current node for authority lookup.
+        // SPEC-HAL-190: Set current node for authority lookup.
         let prev_node = self.current_node;
         self.current_node = Some(child_id);
 
-        // RFC-HAL-086 Stage 2: Call layout on child, returns LayoutResult
+        // SPEC-HAL-086 Stage 2: Call layout on child, returns LayoutResult
         let result = widget.layout(self, constraints, &children);
         let size = result.size;
 
-        // RFC-HAL-190: Restore previous current node.
+        // SPEC-HAL-190: Restore previous current node.
         self.current_node = prev_node;
 
         // Restore widget with placeholder rect (Flex will set final rect)
         let new_rect = RectF::new(rect.x, rect.y, size.width, size.height);
         self.tree.restore_widget(child_id, widget, new_rect);
 
-        // RFC-HAL-026: Update cached values and clear dirty flag
-        // RFC-HAL-141: Use guarded setter for geometry field
+        // SPEC-HAL-026: Update cached values and clear dirty flag
+        // SPEC-HAL-141: Use guarded setter for geometry field
         self.tree.set_cached_size(child_id, size);
         // Store content_size for scroll extent aggregation by parent widgets
         self.tree.set_content_size(child_id, result.content_size);
-        // RFC-HAL-086 Stage 5: Store scroll_offset from layout result (must match layout_node in app.rs)
+        // SPEC-HAL-086 Stage 5: Store scroll_offset from layout result (must match layout_node in app.rs)
         if let Some(node) = self.tree.node_mut(child_id) {
             node.last_constraints = Some(constraints);
             node.dirty_layout = false;
@@ -236,7 +236,7 @@ impl<'a> LayoutContext<'a> {
         size
     }
 
-    /// RFC-HAL-134: Layout a child widget, returning the full LayoutResult.
+    /// SPEC-HAL-134: Layout a child widget, returning the full LayoutResult.
     ///
     /// Like `layout_child()` but returns the full LayoutResult instead of just Size.
     /// Used by ScrollArea to access `content_size` for virtualized scroll extent.
@@ -254,13 +254,13 @@ impl<'a> LayoutContext<'a> {
         let (mut widget, children, rect) = match self.tree.take_widget(child_id) {
             Some(data) => data,
             None => {
-                // RFC-HAL-158 INV-ZERO-2: Illegal zero-size return (ERROR classification)
+                // SPEC-HAL-158 INV-ZERO-2: Illegal zero-size return (ERROR classification)
                 // Missing child node is a layout error, not an intentional zero.
                 // RELEASE-GRADE: This is a structural corruption - panic in ALL builds.
                 panic!(
                     "\n\
                     ╔══════════════════════════════════════════════════════════════════════╗\n\
-                    ║  RFC-HAL-158 INV-ZERO-2 VIOLATION: Layout structural corruption     ║\n\
+                    ║  SPEC-HAL-158 INV-ZERO-2 VIOLATION: Layout structural corruption     ║\n\
                     ╠══════════════════════════════════════════════════════════════════════╣\n\
                     ║  layout_child_full() failed to take widget for NodeId {:?}\n\
                     ║  \n\
@@ -273,35 +273,35 @@ impl<'a> LayoutContext<'a> {
             }
         };
 
-        // RFC-HAL-134: Engine-controlled pre-layout hook.
+        // SPEC-HAL-134: Engine-controlled pre-layout hook.
         // INV-PHASE-TRANSITION-1: Phase transitions happen in pre_layout(), not in layout().
         widget.pre_layout();
 
-        // RFC-HAL-154: Enforce deferred wiring (seals + validates) before layout.
+        // SPEC-HAL-154: Enforce deferred wiring (seals + validates) before layout.
         if let Some(dw) = widget.deferred_wiring_mut() {
             crate::core::deferred_wiring::enforce_deferred_wiring(dw);
         }
 
-        // RFC-HAL-190: Set current node for authority lookup.
+        // SPEC-HAL-190: Set current node for authority lookup.
         let prev_node = self.current_node;
         self.current_node = Some(child_id);
 
         // Call layout on child, returns full LayoutResult
         let result = widget.layout(self, constraints, &children);
 
-        // RFC-HAL-190: Restore previous current node.
+        // SPEC-HAL-190: Restore previous current node.
         self.current_node = prev_node;
 
         // Restore widget with updated rect
         let new_rect = RectF::new(rect.x, rect.y, result.size.width, result.size.height);
         self.tree.restore_widget(child_id, widget, new_rect);
 
-        // RFC-HAL-026: Update cached values and clear dirty flag
-        // RFC-HAL-141: Use guarded setter for geometry field
+        // SPEC-HAL-026: Update cached values and clear dirty flag
+        // SPEC-HAL-141: Use guarded setter for geometry field
         self.tree.set_cached_size(child_id, result.size);
         // Store content_size for scroll extent aggregation by parent widgets
         self.tree.set_content_size(child_id, result.content_size);
-        // RFC-HAL-086 Stage 5: Store scroll_offset from layout result (must match layout_node in app.rs)
+        // SPEC-HAL-086 Stage 5: Store scroll_offset from layout result (must match layout_node in app.rs)
         if let Some(node) = self.tree.node_mut(child_id) {
             node.last_constraints = Some(constraints);
             node.dirty_layout = false;
@@ -324,8 +324,8 @@ impl<'a> LayoutContext<'a> {
     /// Re-layout a child with tight constraints matching its final rect size
     /// Used for two-pass layout: pass 1 measures, pass 2 re-layouts with final sizes
     /// This preserves x/y position, only recomputes internal layout of child
-    /// RFC-HAL-026: Updates cache after relayout
-    /// RFC-HAL-086 Stage 2: Internally uses LayoutResult
+    /// SPEC-HAL-026: Updates cache after relayout
+    /// SPEC-HAL-086 Stage 2: Internally uses LayoutResult
     pub fn relayout_child_with_size(
         &mut self,
         child_id: crate::core::widget_tree::NodeId,
@@ -346,15 +346,15 @@ impl<'a> LayoutContext<'a> {
             None => return,
         };
 
-        // RFC-HAL-134: Engine-controlled pre-layout hook.
+        // SPEC-HAL-134: Engine-controlled pre-layout hook.
         widget.pre_layout();
 
-        // RFC-HAL-154: Enforce deferred wiring (seals + validates) before layout.
+        // SPEC-HAL-154: Enforce deferred wiring (seals + validates) before layout.
         if let Some(dw) = widget.deferred_wiring_mut() {
             crate::core::deferred_wiring::enforce_deferred_wiring(dw);
         }
 
-        // RFC-HAL-190: Set current node for authority lookup.
+        // SPEC-HAL-190: Set current node for authority lookup.
         let prev_node = self.current_node;
         self.current_node = Some(child_id);
 
@@ -362,19 +362,19 @@ impl<'a> LayoutContext<'a> {
         let constraints = Constraints::tight(size);
         let result = widget.layout(self, constraints, &children);
 
-        // RFC-HAL-190: Restore previous current node.
+        // SPEC-HAL-190: Restore previous current node.
         self.current_node = prev_node;
 
         // Restore widget with same x/y, new width/height
         let new_rect = RectF::new(old_rect.x, old_rect.y, size.width, size.height);
         self.tree.restore_widget(child_id, widget, new_rect);
 
-        // RFC-HAL-026: Update cached values and clear dirty flag
-        // RFC-HAL-141: Use guarded setter for geometry field
+        // SPEC-HAL-026: Update cached values and clear dirty flag
+        // SPEC-HAL-141: Use guarded setter for geometry field
         self.tree.set_cached_size(child_id, size);
         // Store content_size for scroll extent aggregation by parent widgets
         self.tree.set_content_size(child_id, result.content_size);
-        // RFC-HAL-086 Stage 5: Store scroll_offset from layout result (must match layout_node in app.rs)
+        // SPEC-HAL-086 Stage 5: Store scroll_offset from layout result (must match layout_node in app.rs)
         if let Some(node) = self.tree.node_mut(child_id) {
             node.last_constraints = Some(constraints);
             node.dirty_layout = false;
@@ -390,8 +390,8 @@ impl<'a> LayoutContext<'a> {
     /// Re-layout a child with custom constraints
     /// Used for Flex v2 pass 2: tight width, loose height so child can compute own height
     /// This preserves x/y position from the old rect
-    /// RFC-HAL-026: Updates cache after relayout
-    /// RFC-HAL-086 Stage 2: Internally uses LayoutResult
+    /// SPEC-HAL-026: Updates cache after relayout
+    /// SPEC-HAL-086 Stage 2: Internally uses LayoutResult
     pub fn relayout_child_with_constraints(
         &mut self,
         child_id: crate::core::widget_tree::NodeId,
@@ -412,35 +412,35 @@ impl<'a> LayoutContext<'a> {
             None => return,
         };
 
-        // RFC-HAL-134: Engine-controlled pre-layout hook.
+        // SPEC-HAL-134: Engine-controlled pre-layout hook.
         widget.pre_layout();
 
-        // RFC-HAL-154: Enforce deferred wiring (seals + validates) before layout.
+        // SPEC-HAL-154: Enforce deferred wiring (seals + validates) before layout.
         if let Some(dw) = widget.deferred_wiring_mut() {
             crate::core::deferred_wiring::enforce_deferred_wiring(dw);
         }
 
-        // RFC-HAL-190: Set current node for authority lookup.
+        // SPEC-HAL-190: Set current node for authority lookup.
         let prev_node = self.current_node;
         self.current_node = Some(child_id);
 
-        // RFC-HAL-086 Stage 2: Re-layout with provided constraints, extract size
+        // SPEC-HAL-086 Stage 2: Re-layout with provided constraints, extract size
         let result = widget.layout(self, constraints, &children);
         let size = result.size;
 
-        // RFC-HAL-190: Restore previous current node.
+        // SPEC-HAL-190: Restore previous current node.
         self.current_node = prev_node;
 
         // Restore widget with same x/y, new computed size
         let new_rect = RectF::new(old_rect.x, old_rect.y, size.width, size.height);
         self.tree.restore_widget(child_id, widget, new_rect);
 
-        // RFC-HAL-026: Update cached values and clear dirty flag
-        // RFC-HAL-141: Use guarded setter for geometry field
+        // SPEC-HAL-026: Update cached values and clear dirty flag
+        // SPEC-HAL-141: Use guarded setter for geometry field
         self.tree.set_cached_size(child_id, size);
         // Store content_size for scroll extent aggregation by parent widgets
         self.tree.set_content_size(child_id, result.content_size);
-        // RFC-HAL-086 Stage 5: Store scroll_offset from layout result (must match layout_node in app.rs)
+        // SPEC-HAL-086 Stage 5: Store scroll_offset from layout result (must match layout_node in app.rs)
         if let Some(node) = self.tree.node_mut(child_id) {
             node.last_constraints = Some(constraints);
             node.dirty_layout = false;
@@ -453,7 +453,7 @@ impl<'a> LayoutContext<'a> {
         }
     }
 
-    /// RFC-HAL-026: Mark this widget as needing layout, propagating up to ancestors
+    /// SPEC-HAL-026: Mark this widget as needing layout, propagating up to ancestors
     /// NOTE: Takes TreeWidgetId, not WidgetInternalId. Widgets should use EventContext::invalidate_layout().
     pub fn invalidate_layout(&mut self, widget_id: TreeWidgetId) {
         self.tree.mark_layout_dirty_by_widget_id(widget_id);
@@ -467,11 +467,11 @@ pub struct PaintContext<'a> {
     pub theme: &'a Theme,
     pub text_engine: &'a mut dyn TextEngine,
     pub icon_registry: &'a IconRegistry,
-    /// RFC-HAL-101 Stage-4C: Frame time in milliseconds for caret blinking
+    /// SPEC-HAL-101 Stage-4C: Frame time in milliseconds for caret blinking
     frame_time_ms: u64,
-    /// RFC-HAL-021: Animation timeline for reading interpolated values
+    /// SPEC-HAL-021: Animation timeline for reading interpolated values
     timeline: &'a crate::core::animation::Timeline,
-    /// RFC-HAL-145: Pre-computed interpolated rects from the transition phase.
+    /// SPEC-HAL-145: Pre-computed interpolated rects from the transition phase.
     /// Computed under TransitionAuthority BEFORE paint begins.
     /// LT-INV-31: Interpolation is paint-only (read-only access here).
     interpolated_rects: &'a crate::core::layout_transition::InterpolatedVisualRects,
@@ -479,25 +479,25 @@ pub struct PaintContext<'a> {
     /// Widgets register these directly instead of extracting from scene.
     overlay_hit_regions: &'a mut Vec<OverlayHitRegion>,
     // ========================================================================
-    // RFC-HAL-083 Phase-2/10: Identity Plumbing (FROZEN)
+    // SPEC-HAL-083 Phase-2/10: Identity Plumbing (FROZEN)
     //
     // This identity API is structurally frozen. Any extension requires
-    // explicit RFC-HAL-083 Phase-3.
+    // explicit SPEC-HAL-083 Phase-3.
     //
     // - Identity is WIDGET-OWNED ONLY. PaintContext just passes it through.
     // - PaintSink NEVER invents identity.
     // - `scene_key == None` means ephemeral nodes (recreated every frame).
     // - Phase-10: Identity scopes must not be nested or cross-widget.
     // ========================================================================
-    /// RFC-HAL-083: Current scene node key for identity plumbing.
+    /// SPEC-HAL-083: Current scene node key for identity plumbing.
     /// Set by widgets via `with_scene_key`, default is `None`.
     pub scene_key: Option<SceneNodeKey>,
-    /// RFC-HAL-083 Phase-10: Guard against nested `with_scene_key` calls (debug-only).
+    /// SPEC-HAL-083 Phase-10: Guard against nested `with_scene_key` calls (debug-only).
     #[cfg(debug_assertions)]
     scene_key_active: bool,
-    /// RFC-HAL-190: Current node being painted, for authority lookup.
+    /// SPEC-HAL-190: Current node being painted, for authority lookup.
     current_node: Option<crate::core::widget_tree::NodeId>,
-    /// RFC-HAL-226A: Tooltip trigger regions registered during this paint frame.
+    /// SPEC-HAL-226A: Tooltip trigger regions registered during this paint frame.
     tooltip_triggers: &'a mut Vec<TooltipTrigger>,
 }
 
@@ -532,7 +532,7 @@ impl<'a> PaintContext<'a> {
         }
     }
 
-    /// RFC-HAL-190: Set the current node being painted.
+    /// SPEC-HAL-190: Set the current node being painted.
     ///
     /// Called by paint_node before invoking widget.paint().
     /// Used for authority lookup.
@@ -540,7 +540,7 @@ impl<'a> PaintContext<'a> {
         self.current_node = Some(node_id);
     }
 
-    /// RFC-HAL-190: Look up authority from the nearest ancestor.
+    /// SPEC-HAL-190: Look up authority from the nearest ancestor.
     ///
     /// Returns a Projection to the authority if an ancestor provides it.
     ///
@@ -567,7 +567,7 @@ impl<'a> PaintContext<'a> {
         self.overlay_hit_regions.push(region);
     }
 
-    /// RFC-HAL-226A: Register a tooltip for the given trigger rect.
+    /// SPEC-HAL-226A: Register a tooltip for the given trigger rect.
     /// The framework manages the lifecycle — the widget does NOT manage
     /// timers, visibility, or placement.
     pub fn register_tooltip(&mut self, trigger_rect: RectF, content: TooltipPayload) {
@@ -582,12 +582,12 @@ impl<'a> PaintContext<'a> {
         }
     }
 
-    /// RFC-HAL-083: Temporarily set a scene node key for all push_* calls within `f`.
+    /// SPEC-HAL-083: Temporarily set a scene node key for all push_* calls within `f`.
     /// Restores the previous key after `f` completes.
     ///
     /// This is the ONLY way to set identity. PaintContext never invents keys.
     ///
-    /// ## RFC-HAL-083 Phase-9 Invariant
+    /// ## SPEC-HAL-083 Phase-9 Invariant
     ///
     /// **A widget may emit many primitives, but at most one may carry a `SceneNodeKey` per frame.**
     ///
@@ -597,7 +597,7 @@ impl<'a> PaintContext<'a> {
     ///
     /// Debug builds panic if a widget emits more than one keyed primitive per frame.
     ///
-    /// ## RFC-HAL-083 Phase-10 Invariant
+    /// ## SPEC-HAL-083 Phase-10 Invariant
     ///
     /// **A `SceneNodeKey` identifies the widget's visual root for the frame.
     /// It must not be nested, stacked, or reused for subtrees.**
@@ -609,12 +609,12 @@ impl<'a> PaintContext<'a> {
     where
         F: FnOnce(&mut PaintContext) -> R,
     {
-        // RFC-HAL-083 Phase-10: Prevent nested identity scopes
+        // SPEC-HAL-083 Phase-10: Prevent nested identity scopes
         #[cfg(debug_assertions)]
         {
             assert!(
                 !self.scene_key_active,
-                "RFC-HAL-083 Phase-10: Nested or cross-widget SceneNodeKey emission detected. \
+                "SPEC-HAL-083 Phase-10: Nested or cross-widget SceneNodeKey emission detected. \
                  with_scene_key may only be called once per widget paint, not nested."
             );
             self.scene_key_active = true;
@@ -625,7 +625,7 @@ impl<'a> PaintContext<'a> {
         let result = f(self);
         self.scene_key = prev_key;
 
-        // RFC-HAL-083 Phase-10: Restore guard state
+        // SPEC-HAL-083 Phase-10: Restore guard state
         #[cfg(debug_assertions)]
         {
             self.scene_key_active = false;
@@ -634,12 +634,12 @@ impl<'a> PaintContext<'a> {
         result
     }
 
-    /// RFC-HAL-101 Stage-4C: Get frame time in milliseconds for animations.
+    /// SPEC-HAL-101 Stage-4C: Get frame time in milliseconds for animations.
     pub fn frame_time_ms(&self) -> u64 {
         self.frame_time_ms
     }
 
-    /// RFC-HAL-021: Get an animation value from the timeline.
+    /// SPEC-HAL-021: Get an animation value from the timeline.
     ///
     /// Returns the current interpolated value for the given handle, or None
     /// if the animation has completed or was cancelled.
@@ -650,12 +650,12 @@ impl<'a> PaintContext<'a> {
         self.timeline.get(handle)
     }
 
-    /// RFC-HAL-078 Stage 3 / RFC-HAL-145: Get the visual rect for paint.
+    /// SPEC-HAL-078 Stage 3 / SPEC-HAL-145: Get the visual rect for paint.
     ///
     /// Returns the pre-computed interpolated rect if one exists for this widget,
     /// otherwise returns the authoritative rect.
     ///
-    /// RFC-HAL-145: Interpolation is computed BEFORE paint (transition phase),
+    /// SPEC-HAL-145: Interpolation is computed BEFORE paint (transition phase),
     /// under TransitionAuthority. Paint just reads the pre-computed result.
     ///
     /// LT-INV-30: Layout remains authoritative - this only affects paint.
@@ -666,13 +666,13 @@ impl<'a> PaintContext<'a> {
         widget_id: TreeWidgetId,
         authoritative_rect: RectF,
     ) -> RectF {
-        // RFC-HAL-145: Look up pre-computed interpolated rect from transition phase.
+        // SPEC-HAL-145: Look up pre-computed interpolated rect from transition phase.
         // If not found, use the authoritative rect (no active transition).
         let interpolated = self.interpolated_rects.get(&widget_id).copied();
         interpolated.unwrap_or(authoritative_rect)
     }
 
-    /// RFC-R-013-v2: Emit a drop shadow behind a rect/rounded rect.
+    /// SPEC-R-013-v2: Emit a drop shadow behind a rect/rounded rect.
     /// Shadow is drawn at z_index - 1 (below the shape).
     pub fn paint_drop_shadow(
         &mut self,
@@ -697,7 +697,7 @@ impl<'a> PaintContext<'a> {
         );
     }
 
-    /// RFC-R-013-v2: Emit a drop shadow with spread.
+    /// SPEC-R-013-v2: Emit a drop shadow with spread.
     pub fn paint_drop_shadow_spread(
         &mut self,
         shape_rect: RectF,
@@ -722,7 +722,7 @@ impl<'a> PaintContext<'a> {
         );
     }
 
-    /// RFC-R-013-v2: Emit an inner shadow inside a rect.
+    /// SPEC-R-013-v2: Emit an inner shadow inside a rect.
     pub fn paint_inner_shadow(
         &mut self,
         shape_rect: RectF,
@@ -745,7 +745,7 @@ impl<'a> PaintContext<'a> {
         );
     }
 
-    /// RFC-R-012-v2: Emit a linear gradient rectangle.
+    /// SPEC-R-012-v2: Emit a linear gradient rectangle.
     pub fn paint_linear_gradient(
         &mut self,
         rect: RectF,
@@ -770,7 +770,7 @@ impl<'a> PaintContext<'a> {
         );
     }
 
-    /// RFC-R-012-v2: Emit a vertical gradient (top color to bottom color).
+    /// SPEC-R-012-v2: Emit a vertical gradient (top color to bottom color).
     pub fn paint_vertical_gradient(
         &mut self,
         rect: RectF,
@@ -804,7 +804,7 @@ impl<'a> PaintContext<'a> {
         );
     }
 
-    /// RFC-R-012-v2: Emit a radial gradient rectangle.
+    /// SPEC-R-012-v2: Emit a radial gradient rectangle.
     pub fn paint_radial_gradient(
         &mut self,
         rect: RectF,
@@ -829,7 +829,7 @@ impl<'a> PaintContext<'a> {
         );
     }
 
-    /// RFC-HAL-272: Emit a color picker saturation/value area.
+    /// SPEC-HAL-272: Emit a color picker saturation/value area.
     pub fn paint_color_picker_sv(
         &mut self,
         rect: RectF,
@@ -841,7 +841,7 @@ impl<'a> PaintContext<'a> {
             .push_color_picker_sv(rect, hue, radius, z_index, self.scene_key);
     }
 
-    /// RFC-R-013-v2: Emit a multi-layered elevation shadow.
+    /// SPEC-R-013-v2: Emit a multi-layered elevation shadow.
     ///
     /// Stacks 2-3 shadow layers for natural-looking elevation:
     /// - Near layer: sharp, higher alpha, small offset (edge definition)
@@ -889,7 +889,7 @@ impl<'a> PaintContext<'a> {
         );
     }
 
-    /// RFC-R-013-v2: Emit a shadow color-matched to the surface it falls on.
+    /// SPEC-R-013-v2: Emit a shadow color-matched to the surface it falls on.
     ///
     /// Instead of pure black shadows, derives a darker, more saturated version
     /// of the background color. This makes shadows look integrated into the
@@ -931,26 +931,26 @@ impl<'a> PaintContext<'a> {
     }
 }
 
-/// Context provided during event handling (RFC-HAL-009)
+/// Context provided during event handling (SPEC-HAL-009)
 /// Allows widgets to request pointer capture and keyboard focus
 pub struct EventContext<'a> {
     pub widget_id: TreeWidgetId,
     capture_requested: Option<crate::core::event::PointerButton>,
-    /// RFC-HAL-079: Capture mode for requested capture.
+    /// SPEC-HAL-079: Capture mode for requested capture.
     /// Defaults to Hard if not specified.
     capture_mode_requested: crate::core::event::CaptureMode,
     focus_requested: bool,
     keyboard_capture_requested: bool,
     keyboard_capture_release_requested: bool,
     release_capture: bool,
-    /// RFC-HAL-026: Raw pointer to tree for layout invalidation from event handlers
+    /// SPEC-HAL-026: Raw pointer to tree for layout invalidation from event handlers
     tree: *mut WidgetTree,
     _phantom: std::marker::PhantomData<&'a ()>,
 
-    /// RFC-HAL-101 Stage-4: Frame time in milliseconds from EngineTicker
+    /// SPEC-HAL-101 Stage-4: Frame time in milliseconds from EngineTicker
     frame_time_ms: u64,
 
-    /// RFC-HAL-056: Clipboard access for copy/paste
+    /// SPEC-HAL-056: Clipboard access for copy/paste
     clipboard: *mut crate::platform::clipboard::Clipboard,
 
     /// INV-TEXT-GEOM-PHASE: Text engine for synchronous layout cache rebuild.
@@ -959,7 +959,7 @@ pub struct EventContext<'a> {
     /// None for events not routed through route_input_event (focus/blur callbacks).
     text_engine: Option<&'a mut dyn TextEngine>,
 
-    // RFC-HAL-033 Phase 2: Fused event fields (internal, not exposed to widgets yet)
+    // SPEC-HAL-033 Phase 2: Fused event fields (internal, not exposed to widgets yet)
     /// Global cursor/pointer position
     fused_global_pos: Option<crate::core::math::Point>,
     /// Local position relative to widget bounds
@@ -973,16 +973,16 @@ pub struct EventContext<'a> {
     /// Current keyboard modifiers
     fused_modifiers: Option<crate::core::event::Modifiers>,
 
-    /// RFC-HAL-128 Stage 3: Pending gesture commit request.
+    /// SPEC-HAL-128 Stage 3: Pending gesture commit request.
     /// INV-GA5: Commit only happens when explicitly requested.
     pending_gesture_commit: bool,
 
-    /// RFC-HAL-021 Stage 2.5: Optional animation capability.
+    /// SPEC-HAL-021 Stage 2.5: Optional animation capability.
     /// Animation is a utility, not a first-class routing primitive.
     /// This capability may be absent in layout-only paths or tests.
     animation: Option<crate::core::animation::AnimationContext<'a>>,
 
-    /// RFC-HAL-038 / INV-INTERACTION-STATE-5: Whether this widget has pointer capture.
+    /// SPEC-HAL-038 / INV-INTERACTION-STATE-5: Whether this widget has pointer capture.
     /// Used by widgets to check capture state before consuming scroll input.
     has_pointer_capture: bool,
 
@@ -1001,7 +1001,7 @@ pub struct EventContext<'a> {
     /// Widgets set this during hover to show resize/text/pointer cursors.
     /// The event router collects the last request and applies it after dispatch.
     cursor_requested: Option<crate::core::event::CursorIcon>,
-    /// RFC-HAL-268: True when Ctrl was double-tapped and is held
+    /// SPEC-HAL-268: True when Ctrl was double-tapped and is held
     ctrl_double_tap_active: bool,
 }
 
@@ -1029,29 +1029,29 @@ impl<'a> EventContext<'a> {
             frame_time_ms,
             clipboard,
             text_engine,
-            // RFC-HAL-033 Phase 2: Initialize fused fields
+            // SPEC-HAL-033 Phase 2: Initialize fused fields
             fused_global_pos: None,
             fused_local_pos: None,
             fused_delta: None,
             fused_click_count: None,
             fused_buttons: None,
             fused_modifiers: None,
-            // RFC-HAL-128 Stage 3: No commit request initially
+            // SPEC-HAL-128 Stage 3: No commit request initially
             pending_gesture_commit: false,
-            // RFC-HAL-021 Stage 2.5: Optional animation capability
+            // SPEC-HAL-021 Stage 2.5: Optional animation capability
             animation,
-            // RFC-HAL-038 / INV-INTERACTION-STATE-5: Capture state for scroll authority
+            // SPEC-HAL-038 / INV-INTERACTION-STATE-5: Capture state for scroll authority
             has_pointer_capture,
             // Stage 42G: No continuous frames requested initially
             request_continuous_frames: false,
             // INV-CURSOR-EPHEMERAL: No cursor requested initially
             cursor_requested: None,
-            // RFC-HAL-268: Double-tap Ctrl state
+            // SPEC-HAL-268: Double-tap Ctrl state
             ctrl_double_tap_active,
         }
     }
 
-    /// RFC-HAL-033 Phase 2: Create EventContext with fused event data populated
+    /// SPEC-HAL-033 Phase 2: Create EventContext with fused event data populated
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn with_fused_data(
         widget_id: TreeWidgetId,
@@ -1087,17 +1087,17 @@ impl<'a> EventContext<'a> {
             fused_click_count: click_count,
             fused_buttons: buttons,
             fused_modifiers: modifiers,
-            // RFC-HAL-128 Stage 3: No commit request initially
+            // SPEC-HAL-128 Stage 3: No commit request initially
             pending_gesture_commit: false,
-            // RFC-HAL-021 Stage 2.5: Optional animation capability
+            // SPEC-HAL-021 Stage 2.5: Optional animation capability
             animation,
-            // RFC-HAL-038 / INV-INTERACTION-STATE-5: Capture state for scroll authority
+            // SPEC-HAL-038 / INV-INTERACTION-STATE-5: Capture state for scroll authority
             has_pointer_capture,
             // Stage 42G: No continuous frames requested initially
             request_continuous_frames: false,
             // INV-CURSOR-EPHEMERAL: No cursor requested initially
             cursor_requested: None,
-            // RFC-HAL-268: Not propagated through fused path
+            // SPEC-HAL-268: Not propagated through fused path
             ctrl_double_tap_active: false,
         }
     }
@@ -1108,7 +1108,7 @@ impl<'a> EventContext<'a> {
         self.capture_mode_requested = crate::core::event::CaptureMode::Hard;
     }
 
-    /// RFC-HAL-079: Request pointer capture with explicit mode.
+    /// SPEC-HAL-079: Request pointer capture with explicit mode.
     ///
     /// INV-PC-MODE-EXPLICIT: Capture mode is explicitly specified.
     pub fn capture_pointer_with_mode(
@@ -1120,7 +1120,7 @@ impl<'a> EventContext<'a> {
         self.capture_mode_requested = mode;
     }
 
-    /// RFC-HAL-079: Get the requested capture mode.
+    /// SPEC-HAL-079: Get the requested capture mode.
     pub fn capture_mode_requested(&self) -> crate::core::event::CaptureMode {
         self.capture_mode_requested
     }
@@ -1172,7 +1172,7 @@ impl<'a> EventContext<'a> {
         self.release_capture
     }
 
-    /// RFC-HAL-038 / INV-INTERACTION-STATE-5: Check if this widget has pointer capture.
+    /// SPEC-HAL-038 / INV-INTERACTION-STATE-5: Check if this widget has pointer capture.
     ///
     /// Widgets MUST check this before consuming scroll input. A widget that does not
     /// have capture MUST NOT consume scroll events.
@@ -1182,17 +1182,17 @@ impl<'a> EventContext<'a> {
         self.has_pointer_capture
     }
 
-    /// RFC-HAL-268: Whether Ctrl was double-tapped and is held (proximity scroll trigger)
+    /// SPEC-HAL-268: Whether Ctrl was double-tapped and is held (proximity scroll trigger)
     pub fn ctrl_double_tap_active(&self) -> bool {
         self.ctrl_double_tap_active
     }
 
     // ========================================================================
-    // RFC-HAL-128 Stage 3: Gesture Commit Request
-    // RFC-HAL-128 Stage 8: Direct registration removed (INV-GS3)
+    // SPEC-HAL-128 Stage 3: Gesture Commit Request
+    // SPEC-HAL-128 Stage 8: Direct registration removed (INV-GS3)
     // ========================================================================
 
-    /// RFC-HAL-128 Stage 3/8: Request to commit this widget's gesture.
+    /// SPEC-HAL-128 Stage 3/8: Request to commit this widget's gesture.
     ///
     /// Widgets call this during PointerMove handling when movement threshold is
     /// exceeded and they want to commit their gesture.
@@ -1201,7 +1201,7 @@ impl<'a> EventContext<'a> {
     /// INV-GA6: On successful commit, pointer is captured for this widget.
     /// INV-GA7: Losing candidates are cancelled.
     ///
-    /// RFC-HAL-128 Stage 8: The system registers candidates based on the widget's
+    /// SPEC-HAL-128 Stage 8: The system registers candidates based on the widget's
     /// `gesture_surface()` declaration. Widgets no longer register directly.
     /// After commit resolution:
     /// - Winner receives `on_gesture_commit()` callback
@@ -1210,7 +1210,7 @@ impl<'a> EventContext<'a> {
         self.pending_gesture_commit = true;
     }
 
-    /// RFC-HAL-128 Stage 3: Take pending gesture commit request.
+    /// SPEC-HAL-128 Stage 3: Take pending gesture commit request.
     ///
     /// Called by EventRouter after dispatch to check for commit requests.
     /// Returns true if commit was requested, false otherwise.
@@ -1223,7 +1223,7 @@ impl<'a> EventContext<'a> {
         self.fused_click_count.unwrap_or(1)
     }
 
-    /// RFC-HAL-101 Stage-4: Get frame time in milliseconds from EngineTicker.
+    /// SPEC-HAL-101 Stage-4: Get frame time in milliseconds from EngineTicker.
     /// Used for caret blinking and other time-based widget state.
     pub fn frame_time_ms(&self) -> u64 {
         self.frame_time_ms
@@ -1250,7 +1250,7 @@ impl<'a> EventContext<'a> {
         )
     }
 
-    /// RFC-HAL-021 Stage 2.5: Start an animation on the timeline.
+    /// SPEC-HAL-021 Stage 2.5: Start an animation on the timeline.
     ///
     /// Returns a TransitionHandle that can be used to query the animated value.
     /// The widget should store this handle and the current value in its state.
@@ -1264,7 +1264,7 @@ impl<'a> EventContext<'a> {
         self.animation.as_mut().map(|ctx| ctx.start(animation))
     }
 
-    /// RFC-HAL-021 Stage 4: Check if animation capability is available.
+    /// SPEC-HAL-021 Stage 4: Check if animation capability is available.
     ///
     /// Returns true if this EventContext has animation capability injected.
     /// Hover enter/leave events receive capability; other events do not.
@@ -1272,7 +1272,7 @@ impl<'a> EventContext<'a> {
         self.animation.is_some()
     }
 
-    /// RFC-HAL-026: Mark this widget as needing layout from event handler
+    /// SPEC-HAL-026: Mark this widget as needing layout from event handler
     /// Propagates dirty flag up to ancestors
     pub fn invalidate_layout(&mut self) {
         // Safety: tree pointer is valid for duration of event dispatch
@@ -1283,7 +1283,7 @@ impl<'a> EventContext<'a> {
         }
     }
 
-    /// RFC-HAL-026: Mark a specific widget as needing layout by its TreeWidgetId.
+    /// SPEC-HAL-026: Mark a specific widget as needing layout by its TreeWidgetId.
     /// Propagates dirty flag up to ancestors.
     ///
     /// Use when a widget needs to invalidate a descendant (e.g., ListView invalidating Body
@@ -1297,7 +1297,7 @@ impl<'a> EventContext<'a> {
         }
     }
 
-    /// RFC-HAL-026: Mark this widget dirty, plus its ancestors (upward) and
+    /// SPEC-HAL-026: Mark this widget dirty, plus its ancestors (upward) and
     /// all its descendants (downward).
     ///
     /// Use when an event changes state that affects the geometry of descendant
@@ -1368,7 +1368,7 @@ impl<'a> EventContext<'a> {
         self.cursor_requested
     }
 
-    /// RFC-HAL-086 Stage 10: Get the widget's global rect (absolute_paint_rect).
+    /// SPEC-HAL-086 Stage 10: Get the widget's global rect (absolute_paint_rect).
     ///
     /// Returns the canonical global coordinates for this widget, computed during
     /// `compute_absolute_paint_rects()` after layout. Use this for coordinate
@@ -1377,7 +1377,7 @@ impl<'a> EventContext<'a> {
     /// Returns None if the widget node cannot be found.
     pub fn widget_global_rect(&self) -> Option<RectF> {
         // Safety: tree pointer is valid for duration of event dispatch
-        // RFC-HAL-141: Use getter for private geometry field
+        // SPEC-HAL-141: Use getter for private geometry field
         unsafe {
             let tree = self.tree.as_ref()?;
             let node_id = tree.find_by_id(self.widget_id)?;
@@ -1385,7 +1385,7 @@ impl<'a> EventContext<'a> {
         }
     }
 
-    /// RFC-HAL-056: Get text from clipboard.
+    /// SPEC-HAL-056: Get text from clipboard.
     ///
     /// Returns None if clipboard is empty, unavailable, or contains non-text data.
     pub fn clipboard_get_text(&mut self) -> Option<String> {
@@ -1393,7 +1393,7 @@ impl<'a> EventContext<'a> {
         unsafe { self.clipboard.as_mut().and_then(|c| c.get_text()) }
     }
 
-    /// RFC-HAL-056: Set text to clipboard.
+    /// SPEC-HAL-056: Set text to clipboard.
     ///
     /// Returns true if successful, false otherwise.
     pub fn clipboard_set_text(&mut self, text: &str) -> bool {
@@ -1407,10 +1407,10 @@ impl<'a> EventContext<'a> {
     }
 
     // ========================================================================
-    // RFC-HAL-190: Authority Projection
+    // SPEC-HAL-190: Authority Projection
     // ========================================================================
 
-    /// RFC-HAL-190: Look up authority from the nearest ancestor.
+    /// SPEC-HAL-190: Look up authority from the nearest ancestor.
     ///
     /// Returns a Projection to the authority if an ancestor provides it.
     ///
@@ -1433,7 +1433,7 @@ impl<'a> EventContext<'a> {
         }
     }
 
-    /// RFC-HAL-190: Emit an intent to the nearest ancestor authority owner of type A.
+    /// SPEC-HAL-190: Emit an intent to the nearest ancestor authority owner of type A.
     ///
     /// The intent is buffered; the owner processes it during deferred mutation phase.
     ///
@@ -1483,12 +1483,12 @@ impl<'a> EventContext<'a> {
 }
 
 // ============================================================================
-// UpdateContext (RFC-HAL-146: Update Phase Animation Capability)
+// UpdateContext (SPEC-HAL-146: Update Phase Animation Capability)
 // ============================================================================
 
 /// Context available to widgets during the update phase.
 ///
-/// RFC-HAL-146: The update phase is the only legal time
+/// SPEC-HAL-146: The update phase is the only legal time
 /// for visual state mutations. This context provides
 /// animation capability so widgets can start transitions
 /// in response to detected state changes.
@@ -1520,7 +1520,7 @@ impl<'a> UpdateContext<'a> {
 pub trait Widget: Any + sealed::WidgetDowncast {
     /// Compute layout given constraints.
     ///
-    /// RFC-HAL-086 Stage 2: Returns LayoutResult containing both:
+    /// SPEC-HAL-086 Stage 2: Returns LayoutResult containing both:
     /// - `size`: the final rendered size (respects constraints)
     /// - `content_size`: natural content size (may overflow for scrollables)
     ///
@@ -1575,7 +1575,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     }
 
     /// Get widget's internal ID (for widget-internal bookkeeping only)
-    /// RFC-HAL-087: Returns WidgetInternalId, NOT TreeWidgetId
+    /// SPEC-HAL-087: Returns WidgetInternalId, NOT TreeWidgetId
     fn id(&self) -> WidgetInternalId;
 
     /// Whether this widget should participate in hit-testing
@@ -1597,7 +1597,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         None
     }
 
-    /// RFC-R-020 Stage 5: Return rounded corners for clip region if needed
+    /// SPEC-R-020 Stage 5: Return rounded corners for clip region if needed
     /// Returns None for no rounding (fast scissor path)
     /// Returns Some(RoundedCorners) for GPU-based rounded clipping
     /// Only called when clip_bounds() returns Some(_)
@@ -1607,24 +1607,24 @@ pub trait Widget: Any + sealed::WidgetDowncast {
 
     /// Return scroll offsets if this widget scrolls its children
     /// Traversal applies these when descending into children
-    /// RFC-HAL-024: Scroll offsets applied ONLY by traversal, never in layout
+    /// SPEC-HAL-024: Scroll offsets applied ONLY by traversal, never in layout
     fn scroll_offset(&self) -> Option<(f32, f32)> {
         None
     }
 
-    /// RFC-HAL-086 Stage 1: Return reference to scroll container if this widget is scrollable
+    /// SPEC-HAL-086 Stage 1: Return reference to scroll container if this widget is scrollable
     /// Used by compute_absolute_paint_rects() to get scroll offset from unified container
     fn scroll_container(&self) -> Option<&ScrollContainer> {
         None
     }
 
-    /// RFC-HAL-086 Stage 1: Return mutable reference to scroll container
+    /// SPEC-HAL-086 Stage 1: Return mutable reference to scroll container
     /// Used for programmatic scroll offset manipulation
     fn scroll_container_mut(&mut self) -> Option<&mut ScrollContainer> {
         None
     }
 
-    /// RFC-HAL-078B: Query if this scroll container has pending anchor resolution.
+    /// SPEC-HAL-078B: Query if this scroll container has pending anchor resolution.
     ///
     /// Used by conflict resolution to detect viewport anchor compensation.
     /// Returns true if this widget is a scroll container with an anchor that
@@ -1712,7 +1712,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     /// Optional: called once when widget node is removed from the tree
     fn on_unmount(&mut self) {}
 
-    /// RFC-HAL-134: Engine-controlled pre-layout hook.
+    /// SPEC-HAL-134: Engine-controlled pre-layout hook.
     ///
     /// Called by the engine immediately before `layout()`. Widgets that need
     /// phase separation (like List) use this to transition into layout phase.
@@ -1721,13 +1721,13 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     /// Default: no-op for widgets without phase separation.
     fn pre_layout(&mut self) {}
 
-    /// RFC-HAL-131A: Return reference to AnchorResolver if this widget supports anchor resolution.
+    /// SPEC-HAL-131A: Return reference to AnchorResolver if this widget supports anchor resolution.
     /// Used by ScrollArea to resolve anchors before layout.
     fn as_anchor_resolver(&self) -> Option<&dyn crate::core::scroll_state::AnchorResolver> {
         None
     }
 
-    /// RFC-HAL-131C: Return reference to InputProjectionProvider if this widget virtualizes content.
+    /// SPEC-HAL-131C: Return reference to InputProjectionProvider if this widget virtualizes content.
     /// Used by the engine to build input projection during layout.
     fn as_input_projection_provider(
         &self,
@@ -1746,7 +1746,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     /// Default implementation does nothing; Label overrides to skip paint
     fn set_paint_disabled(&mut self, _disabled: bool) {}
 
-    /// RFC-HAL-035: Optional stable content key used by the widget diff optimizer.
+    /// SPEC-HAL-035: Optional stable content key used by the widget diff optimizer.
     ///
     /// Semantics:
     /// - Same key between frames ⇒ paint output is assumed identical
@@ -1759,10 +1759,10 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     }
 
     // ========================================================================
-    // RFC-HAL-038 Stage 1: Focus System
+    // SPEC-HAL-038 Stage 1: Focus System
     // ========================================================================
 
-    /// RFC-HAL-038: Whether this widget can receive keyboard focus.
+    /// SPEC-HAL-038: Whether this widget can receive keyboard focus.
     ///
     /// Widgets that return true will:
     /// - Receive focus when clicked (pointer-down)
@@ -1774,7 +1774,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         false
     }
 
-    /// RFC-HAL-101 Stage-4C: Whether this widget needs continuous animation frames.
+    /// SPEC-HAL-101 Stage-4C: Whether this widget needs continuous animation frames.
     ///
     /// Widgets that return true will cause the engine to continue running
     /// at full frame rate (via FrameReason::Animation) instead of throttling.
@@ -1789,13 +1789,13 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         false
     }
 
-    /// RFC-HAL-038: Called when this widget gains keyboard focus.
+    /// SPEC-HAL-038: Called when this widget gains keyboard focus.
     ///
     /// Use this to update visual state (e.g., show focus ring, cursor).
     /// Only called on widgets where focusable() returns true.
     fn on_focus(&mut self, _cx: &mut EventContext) {}
 
-    /// RFC-HAL-038: Called when this widget loses keyboard focus.
+    /// SPEC-HAL-038: Called when this widget loses keyboard focus.
     ///
     /// Use this to update visual state (e.g., hide focus ring, cursor).
     /// Only called on widgets where focusable() returns true.
@@ -1828,10 +1828,10 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     }
 
     // ========================================================================
-    // RFC-HAL-038 Stage 3: Focus Scopes
+    // SPEC-HAL-038 Stage 3: Focus Scopes
     // ========================================================================
 
-    /// RFC-HAL-038 Stage 3: Whether this widget defines a focus scope.
+    /// SPEC-HAL-038 Stage 3: Whether this widget defines a focus scope.
     ///
     /// When true, this widget becomes a focus scope root. Tab navigation
     /// will cycle only through focusable descendants of this widget, not
@@ -1849,10 +1849,10 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     }
 
     // ========================================================================
-    // RFC-HAL-038 Stage 6: Keyboard Activation
+    // SPEC-HAL-038 Stage 6: Keyboard Activation
     // ========================================================================
 
-    /// RFC-HAL-038 Stage 6: Whether this widget accepts keyboard activation.
+    /// SPEC-HAL-038 Stage 6: Whether this widget accepts keyboard activation.
     ///
     /// When true and the widget is focused, pressing Enter or Space will
     /// trigger `on_keyboard_activate()`. This provides keyboard accessibility
@@ -1863,7 +1863,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         false
     }
 
-    /// RFC-HAL-038 Stage 6: Called when widget is activated via keyboard.
+    /// SPEC-HAL-038 Stage 6: Called when widget is activated via keyboard.
     ///
     /// This is called when the widget is focused and the user presses
     /// Enter or Space. The widget should perform the same action as
@@ -1873,10 +1873,10 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     fn on_keyboard_activate(&mut self, _cx: &mut EventContext) {}
 
     // ========================================================================
-    // RFC-HAL-176: Keyboard Authority Declarations
+    // SPEC-HAL-176: Keyboard Authority Declarations
     // ========================================================================
 
-    /// RFC-HAL-176: Whether this widget can enter Capture mode.
+    /// SPEC-HAL-176: Whether this widget can enter Capture mode.
     ///
     /// Widgets that return true will transition the keyboard authority mode
     /// from Navigation to Capture when activated via `enter_widget` action.
@@ -1895,7 +1895,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         false
     }
 
-    /// RFC-HAL-176: Whether this widget defines a focus scope boundary.
+    /// SPEC-HAL-176: Whether this widget defines a focus scope boundary.
     ///
     /// Widgets that return true act as focus scope containers. When entered
     /// via `enter_widget` action in Navigation mode, a new focus scope is
@@ -1912,17 +1912,17 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     }
 
     // ========================================================================
-    // RFC-HAL-038 Stage 7: Hover Lifecycle
+    // SPEC-HAL-038 Stage 7: Hover Lifecycle
     // ========================================================================
 
-    /// RFC-HAL-038 Stage 7: Called when the pointer enters this widget's bounds.
+    /// SPEC-HAL-038 Stage 7: Called when the pointer enters this widget's bounds.
     ///
     /// Use this to update visual state (e.g., show hover effect).
     /// This is a lifecycle method, not an event - it does not participate
     /// in event capture/bubble phases.
     fn on_hover_enter(&mut self, _cx: &mut EventContext) {}
 
-    /// RFC-HAL-038 Stage 7: Called when the pointer leaves this widget's bounds.
+    /// SPEC-HAL-038 Stage 7: Called when the pointer leaves this widget's bounds.
     ///
     /// Use this to reset visual state (e.g., remove hover effect).
     /// This is a lifecycle method, not an event - it does not participate
@@ -1934,10 +1934,10 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     fn on_hover_leave(&mut self, _cx: &mut EventContext) {}
 
     // ========================================================================
-    // RFC-HAL-128 Stage 8: Declarative Gesture Surfaces
+    // SPEC-HAL-128 Stage 8: Declarative Gesture Surfaces
     // ========================================================================
 
-    /// RFC-HAL-128 Stage 8 INV-GS1: Static gesture surface declaration.
+    /// SPEC-HAL-128 Stage 8 INV-GS1: Static gesture surface declaration.
     ///
     /// Returns the gesture kinds this widget supports. This declaration:
     /// - MUST be static (determinable without runtime input state)
@@ -1959,7 +1959,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         &[]
     }
 
-    /// RFC-HAL-128 Stage 8 INV-GS8: Called when a gesture is committed to this widget.
+    /// SPEC-HAL-128 Stage 8 INV-GS8: Called when a gesture is committed to this widget.
     ///
     /// The system calls this after arbitration when this widget wins.
     /// The widget:
@@ -1979,7 +1979,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     ) {
     }
 
-    /// RFC-HAL-128 Stage 8 INV-GS9: Called when a gesture candidate is cancelled.
+    /// SPEC-HAL-128 Stage 8 INV-GS9: Called when a gesture candidate is cancelled.
     ///
     /// The system calls this when:
     /// - Another gesture won arbitration (this widget lost)
@@ -2002,10 +2002,10 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     }
 
     // ========================================================================
-    // RFC-HAL-131E: Projected Action Routing
+    // SPEC-HAL-131E: Projected Action Routing
     // ========================================================================
 
-    /// RFC-HAL-131E: Handle a projected action for an unrealized item.
+    /// SPEC-HAL-131E: Handle a projected action for an unrealized item.
     ///
     /// Called when a virtualizing container receives an action for an item
     /// that is not currently realized (no widget exists). The container
@@ -2035,7 +2035,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     }
 
     // ========================================================================
-    // RFC-HAL-154: Deferred Wiring Access
+    // SPEC-HAL-154: Deferred Wiring Access
     // ========================================================================
     //
     // CONTRACT: If a widget returns Some(_) from deferred_wiring_mut,
@@ -2043,7 +2043,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     // Violating this contract silently bypasses paint/event guards.
     // ========================================================================
 
-    /// RFC-HAL-154: Return mutable access to DeferredWiring if this widget uses deferred wiring.
+    /// SPEC-HAL-154: Return mutable access to DeferredWiring if this widget uses deferred wiring.
     ///
     /// The engine uses this hook to:
     /// - INV-SEAL-ENG-1: Verify wiring is complete before first layout
@@ -2059,7 +2059,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         None
     }
 
-    /// RFC-HAL-154: Return immutable access to DeferredWiring for assertion checks.
+    /// SPEC-HAL-154: Return immutable access to DeferredWiring for assertion checks.
     ///
     /// Used by paint/event guards to verify INV-SEAL-ENG-NO-PAINT-BEFORE-SEAL
     /// and INV-SEAL-ENG-NO-EVENT-BEFORE-SEAL without requiring mutable access.
@@ -2071,14 +2071,14 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     }
 
     // ========================================================================
-    // RFC-HAL-190: Authority Projection
+    // SPEC-HAL-190: Authority Projection
     // ========================================================================
     //
     // Widgets that own authority state (TabularSubstrate, SelectionSet, etc.)
     // implement these methods to declare their authority ownership.
     // ========================================================================
 
-    /// RFC-HAL-190: Return a type-erased reference to the authority this widget provides.
+    /// SPEC-HAL-190: Return a type-erased reference to the authority this widget provides.
     ///
     /// Called by the engine during tree traversal to build the authority registry.
     /// The registry maps NodeId to TypeId for efficient ancestor lookup.
@@ -2098,7 +2098,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         None
     }
 
-    /// RFC-HAL-190: Return a mutable type-erased reference to the authority.
+    /// SPEC-HAL-190: Return a mutable type-erased reference to the authority.
     ///
     /// Used by the deferred mutation phase to allow authority owners to mutate
     /// their state after processing intents.
@@ -2113,7 +2113,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         None
     }
 
-    /// RFC-HAL-190: Return self as AuthorityOwner if this widget owns authority.
+    /// SPEC-HAL-190: Return self as AuthorityOwner if this widget owns authority.
     ///
     /// This method enables mechanical enforcement of INV-AUTH-SINGLE-OWNER:
     /// only widgets that implement AuthorityOwner can receive intents during
@@ -2139,7 +2139,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     }
 
     // ========================================================================
-    // RFC-HAL-241: Drag and Drop
+    // SPEC-HAL-241: Drag and Drop
     // ========================================================================
 
     /// Return drag payload if this widget supports being dragged.
@@ -2176,7 +2176,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
 }
 
 // ============================================================================
-// RFC-HAL-158: Release-Grade Layout Invariant Tests
+// SPEC-HAL-158: Release-Grade Layout Invariant Tests
 // ============================================================================
 //
 // INV-ZERO-2 enforcement is tested by verifying the panic message exists.
@@ -2193,7 +2193,7 @@ pub trait Widget: Any + sealed::WidgetDowncast {
 
 #[cfg(test)]
 mod layout_invariant_tests {
-    /// RFC-HAL-158 INV-ZERO-2: Verify enforcement message exists in panic strings.
+    /// SPEC-HAL-158 INV-ZERO-2: Verify enforcement message exists in panic strings.
     ///
     /// This is a compile-time verification that the enforcement is in place.
     /// The actual panic behavior is tested by attempting invalid operations.
@@ -2212,7 +2212,7 @@ mod layout_invariant_tests {
         assert!(panel_msg.contains("INV-ZERO-2"));
     }
 
-    /// RFC-HAL-158: Verify take_widget on invalid node returns None.
+    /// SPEC-HAL-158: Verify take_widget on invalid node returns None.
     ///
     /// The enforcement relies on take_widget returning None for invalid nodes,
     /// which then triggers the panic in layout_child.

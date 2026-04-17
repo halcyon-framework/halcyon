@@ -1,4 +1,4 @@
-# RFC-HAL-001: **Core Architecture**
+# SPEC-HAL-001: **Core Architecture**
 
 ### *Definitive Specification of the Halcyon UI Engine*
 
@@ -6,21 +6,21 @@
 **Status:** Foundational
 **Depends on:**
 
-* **RFC-HAL-002** (Constitution & Architectural Invariants)
-* **RFC-HAL-002A** (Amendment Guidelines)
-* RFC-HAL-018 (App/Screen framework)
-* RFC-HAL-007 (State Model)
-* RFC-HAL-009 (Event Routing)
-* RFC-HAL-024/026 (Coordinate & Layout Invalidation Models)
-* RFC-HAL-047–067 (Text & Font System)
-* RFC-HAL-092 (Unified Typography Rules)
-* RFC-HAL-103/104 (Font Metrics & Pixel Stability)
+* **SPEC-HAL-002** (Constitution & Architectural Invariants)
+* **SPEC-HAL-002A** (Amendment Guidelines)
+* SPEC-HAL-018 (App/Screen framework)
+* SPEC-HAL-007 (State Model)
+* SPEC-HAL-009 (Event Routing)
+* SPEC-HAL-024/026 (Coordinate & Layout Invalidation Models)
+* SPEC-HAL-047–067 (Text & Font System)
+* SPEC-HAL-092 (Unified Typography Rules)
+* SPEC-HAL-103/104 (Font Metrics & Pixel Stability)
 
 ---
 
 # 1. Purpose
 
-This RFC defines the **core architectural model** of the Halcyon UI Engine.
+This SPEC defines the **core architectural model** of the Halcyon UI Engine.
 
 It documents:
 
@@ -33,7 +33,7 @@ It documents:
 * How safety and determinism are enforced
 * How rendering is derived from pure state
 
-This RFC is the **central authoritative overview** that all later RFCs refine.
+This SPEC is the **central authoritative overview** that all later SPECs refine.
 
 ---
 
@@ -48,7 +48,7 @@ Halcyon is a **retained-mode, GPU-first UI framework** designed for:
 * high-performance text systems
 * complex application flows
 
-The architecture is built around **Constitutional invariants** (RFC-HAL-002) that prevent all known failure modes of Rust UI engines.
+The architecture is built around **Constitutional invariants** (SPEC-HAL-002) that prevent all known failure modes of Rust UI engines.
 
 At the highest level, Halcyon is composed of:
 
@@ -98,17 +98,17 @@ No OS callback, platform signal, or external system may directly mutate these se
 
 ### 2.5.3 Precedence
 
-If any RFC, implementation, or extension implies OS semantic authority over any domain listed above, that implication is **invalid** under RFC-HAL-002 (Constitution).
+If any SPEC, implementation, or extension implies OS semantic authority over any domain listed above, that implication is **invalid** under SPEC-HAL-002 (Constitution).
 
-### 2.5.4 Dependent RFCs
+### 2.5.4 Dependent SPECs
 
 The sovereignty boundary constrains and is enforced by:
 
-* **RFC-HAL-150** — Compositor authority limits (compositor is projection-only)
-* **RFC-HAL-151** — Interaction domains (focus scoped to Halcyon, not OS)
-* **RFC-HAL-139** — OS mediation / capability gating (Halcyon requests capabilities; OS mediates but does not own semantics)
-* **RFC-HAL-030** — Presentation policy (visual presentation separate from engine semantics)
-* **RFC-HAL-081B / 081C** — Surface stack / overlays (compositor-internal, not OS-managed)
+* **SPEC-HAL-150** — Compositor authority limits (compositor is projection-only)
+* **SPEC-HAL-151** — Interaction domains (focus scoped to Halcyon, not OS)
+* **SPEC-HAL-139** — OS mediation / capability gating (Halcyon requests capabilities; OS mediates but does not own semantics)
+* **SPEC-HAL-030** — Presentation policy (visual presentation separate from engine semantics)
+* **SPEC-HAL-081B / 081C** — Surface stack / overlays (compositor-internal, not OS-managed)
 
 ---
 
@@ -150,7 +150,7 @@ Screens:
 * May mutate AppState during callbacks
 * Are rebuilt whenever navigated to
 
-Navigation is entirely **event-driven**, per RFC-HAL-018 and Constitution.
+Navigation is entirely **event-driven**, per SPEC-HAL-018 and Constitution.
 
 Screens must obey:
 
@@ -286,7 +286,7 @@ Navigation events are applied only during Deferred Mutation phase.
 
 # 9. The Frame Phases
 
-Every frame is organized strictly as defined in RFC-HAL-002:
+Every frame is organized strictly as defined in SPEC-HAL-002:
 
 ### **Phase 1 — Intake**
 
@@ -360,8 +360,8 @@ The renderer must always operate on a **frozen snapshot**.
 
 Halcyon’s text engine integrates:
 
-* HarfBuzz shaping (RFC-050)
-* Paragraph layout engine (RFC-048)
+* HarfBuzz shaping (SPEC-050)
+* Paragraph layout engine (SPEC-048)
 * Font management (047–051)
 * Pixel-stable metrics (103 & 104)
 * Unified typography rules (092)
@@ -400,9 +400,9 @@ Widget IDs must never be reused within a single rebuild cycle.
 
 ---
 
-# 13. Coordination with Constitution (RFC-HAL-002)
+# 13. Coordination with Constitution (SPEC-HAL-002)
 
-RFC-HAL-001 must always be interpreted in compliance with RFC-HAL-002:
+SPEC-HAL-001 must always be interpreted in compliance with SPEC-HAL-002:
 
 * No cross-widget references
 * No mutation during traversal
@@ -438,13 +438,13 @@ All extensions must obey constitutional invariants:
 * ephemeral layout products
 * snapshot-based rendering
 
-No extension may weaken RFC-HAL-002.
+No extension may weaken SPEC-HAL-002.
 
 ---
 
 # 15. Conclusion
 
-RFC-HAL-001 defines the **complete, modern core architecture** of Halcyon:
+SPEC-HAL-001 defines the **complete, modern core architecture** of Halcyon:
 
 * App as conductor
 * Screens as pure factories
@@ -457,4 +457,4 @@ RFC-HAL-001 defines the **complete, modern core architecture** of Halcyon:
 * Text pipeline designed for absolute pixel stability
 * Constitution guarding architectural safety
 
-This RFC forms the stable foundation for the entire system.
+This SPEC forms the stable foundation for the entire system.

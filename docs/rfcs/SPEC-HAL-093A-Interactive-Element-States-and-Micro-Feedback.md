@@ -1,23 +1,23 @@
-# **RFC-HAL-093A — Interactive Element States & Micro-Feedback**
+# **SPEC-HAL-093A — Interactive Element States & Micro-Feedback**
 
-**RFC-HAL-093A**
+**SPEC-HAL-093A**
 **Interactive Element States & Micro-Feedback**
 **Author:** Halcyon Architect
 **Status:** PROPOSED
 **Version:** 1.0
 
-**Extends:** RFC-HAL-093 — Visual Appearance & Radii System
+**Extends:** SPEC-HAL-093 — Visual Appearance & Radii System
 
 **Depends On:**
 
-* RFC-HAL-090 — Logical Grid & Compact Layout Rules
-* RFC-HAL-093 — Visual Appearance & Radii System
-* RFC-HAL-094 — Component Geometry Specification
-* RFC-HAL-095 — Iconography Rules
-* RFC-HAL-096 — Color System & Semantic Palette
-* RFC-HAL-097 — Motion & Micro-Animation Rules
-* RFC-HAL-098 — Cursor and Pointer System
-* RFC-HAL-100 — Widget Interaction State Machine
+* SPEC-HAL-090 — Logical Grid & Compact Layout Rules
+* SPEC-HAL-093 — Visual Appearance & Radii System
+* SPEC-HAL-094 — Component Geometry Specification
+* SPEC-HAL-095 — Iconography Rules
+* SPEC-HAL-096 — Color System & Semantic Palette
+* SPEC-HAL-097 — Motion & Micro-Animation Rules
+* SPEC-HAL-098 — Cursor and Pointer System
+* SPEC-HAL-100 — Widget Interaction State Machine
 
 ---
 
@@ -25,7 +25,7 @@
 
 *Not implemented.*
 
-This RFC extends RFC-HAL-093 with detailed **visual appearance of micro-interaction states** across all Halcyon components:
+This SPEC extends SPEC-HAL-093 with detailed **visual appearance of micro-interaction states** across all Halcyon components:
 
 * resize handles and splitters
 * column/row manipulation in grids
@@ -56,7 +56,7 @@ Professional desktop applications require pixel-perfect feedback for every inter
 
 Missing or inconsistent micro-feedback makes software feel unfinished.
 
-This RFC covers the "last 10%" of visual polish that separates amateur UI from professional tools.
+This SPEC covers the "last 10%" of visual polish that separates amateur UI from professional tools.
 
 ---
 
@@ -122,7 +122,7 @@ States mirror column resize.
 | Visual indicator   | None (invisible grip)              |
 
 No visible resize grip marks — cursor change is the only affordance.
-Cursor definitions per RFC-HAL-098.
+Cursor definitions per SPEC-HAL-098.
 
 ### **2.5 Dialog/Panel Resize**
 

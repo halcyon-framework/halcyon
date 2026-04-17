@@ -1,4 +1,4 @@
-# RFC-HAL-271: **MenuSurfaceOverlay Hover Animation**
+# SPEC-HAL-271: **MenuSurfaceOverlay Hover Animation**
 
 ### *Frame-Driven Highlight Interpolation for Menu Item Rows*
 
@@ -7,15 +7,15 @@
 **Layer:** Overlay Rendering
 **Scope:** `MenuSurfaceOverlay` only
 **Depends on:**
-- RFC-HAL-002 (Constitution & Architectural Invariants)
-- RFC-HAL-223 (MenuSurface Contract Invariants)
-- RFC-HAL-222 (MenuItem Primitive Invariants)
+- SPEC-HAL-002 (Constitution & Architectural Invariants)
+- SPEC-HAL-223 (MenuSurface Contract Invariants)
+- SPEC-HAL-222 (MenuItem Primitive Invariants)
 
 ---
 
 # 1. Purpose
 
-This RFC defines the **hover animation contract** for `MenuSurfaceOverlay`.
+This SPEC defines the **hover animation contract** for `MenuSurfaceOverlay`.
 
 It specifies:
 
@@ -28,7 +28,7 @@ It specifies:
 
 # 2. Motivation
 
-RFC-HAL-223 Section 2 (Non-Goals) explicitly defers visual styling and animation curves to other RFCs. This is that RFC for highlight animation.
+SPEC-HAL-223 Section 2 (Non-Goals) explicitly defers visual styling and animation curves to other SPECs. This is that SPEC for highlight animation.
 
 Without animation, `highlighted_index` changes propagate as instant background color swaps — perceptually jarring as the pointer moves between items. A short fade-in smooths the highlight without introducing any semantic ambiguity.
 
@@ -120,9 +120,9 @@ No allocation. No heap. No per-item state. O(1) storage regardless of item count
 - dismissal logic
 - keyboard navigation
 
-Complies with RFC-HAL-223 INV-G1.
+Complies with SPEC-HAL-223 INV-G1.
 
-**INV-HAL271-NO-TIMER** — Animation MUST NOT use timers, deferred events, or callbacks to advance state. It advances solely by reading `cx.frame_time_ms()` in `paint()`. Complies with RFC-HAL-223 INV-G2.
+**INV-HAL271-NO-TIMER** — Animation MUST NOT use timers, deferred events, or callbacks to advance state. It advances solely by reading `cx.frame_time_ms()` in `paint()`. Complies with SPEC-HAL-223 INV-G2.
 
 **INV-HAL271-NO-ANIM-HANDLE** — Animation MUST NOT use the engine's `AnimationHandle` / `start_animation` system. Frame-time sampling in `paint()` is sufficient and avoids cross-phase state.
 
@@ -140,9 +140,9 @@ Complies with RFC-HAL-223 INV-G1.
 
 **Pillar E — GPU-First Rendering**: `hover_t` is computed from frame time and baked into the color value passed to the scene graph. The scene graph receives a static color — no animated handles, no mid-frame mutation.
 
-**RFC-HAL-223 INV-G1**: Animation affects appearance only. Routing, activation, and dismissal are unaffected.
+**SPEC-HAL-223 INV-G1**: Animation affects appearance only. Routing, activation, and dismissal are unaffected.
 
-**RFC-HAL-223 INV-G2**: No timers. Time is read from `cx.frame_time_ms()` at paint time only.
+**SPEC-HAL-223 INV-G2**: No timers. Time is read from `cx.frame_time_ms()` at paint time only.
 
 ---
 

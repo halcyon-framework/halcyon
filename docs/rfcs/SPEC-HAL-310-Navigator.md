@@ -1,13 +1,13 @@
-# RFC-HAL-310: **Navigator — Multi-View Content Browser**
+# SPEC-HAL-310: **Navigator — Multi-View Content Browser**
 
 ### *Configurable Data Browser with View Modes and Hierarchical Navigation*
 
 **Author:** Daedalus
 **Status:** Draft (v3)
-**Depends on:** RFC-HAL-002 (Constitution), RFC-HAL-188 (DataSource),
-RFC-HAL-086 (ScrollArea), RFC-HAL-135 (Selection),
-RFC-HAL-136 (Transactional Selection),
-RFC-HAL-228 (NavigationHost), RFC-HAL-231 (Navigation Guard)
+**Depends on:** SPEC-HAL-002 (Constitution), SPEC-HAL-188 (DataSource),
+SPEC-HAL-086 (ScrollArea), SPEC-HAL-135 (Selection),
+SPEC-HAL-136 (Transactional Selection),
+SPEC-HAL-228 (NavigationHost), SPEC-HAL-231 (Navigation Guard)
 
 ---
 
@@ -37,9 +37,9 @@ composed AROUND Navigator by the consumer.
 # 2. Architectural Position
 
 ```
-NavigationHost (RFC-HAL-228 — framework core)
+NavigationHost (SPEC-HAL-228 — framework core)
     ↕ NavigationIntent / NavigationState
-Navigator (this RFC — content projection widget)
+Navigator (this SPEC — content projection widget)
     ├── policy: NavigatorPolicy (struct — composable)
     ├── data: Rc<RefCell<dyn NavigatorDataSource>>
     ├── painter: Rc<dyn CardPainter> (for grid-based modes)
@@ -771,7 +771,7 @@ change re-queries data.
 
 # 19. Acceptance Criteria
 
-All original GridView criteria (1-13 from RFC-HAL-310 v1)
+All original GridView criteria (1-13 from SPEC-HAL-310 v1)
 remain valid, plus:
 
 14. Policy struct controls all interaction axes independently
@@ -791,7 +791,7 @@ remain valid, plus:
 
 ---
 
-# 20. Consistency Matrix (RFC-HAL-002A)
+# 20. Consistency Matrix (SPEC-HAL-002A)
 
 | Pillar | Status |
 |--------|--------|
@@ -799,7 +799,7 @@ remain valid, plus:
 | B — Phase Separation | Preserved. Navigation in update(). Mode change in rebuild. Paint pure. |
 | C — ID-based Identity | Preserved. Items by RowId. Locations by NavigationNodeId. |
 | D — Pure Data | Preserved. DataSource is pure. CardPainter is pure rendering. |
-| E — GPU-First | Preserved. Standard scene graph primitives. SDF borders (RFC-R-022). |
+| E — GPU-First | Preserved. Standard scene graph primitives. SDF borders (SPEC-R-022). |
 | F — Sovereignty | Preserved. NavigationHost is Halcyon-owned, not OS. |
 
 ---
@@ -808,18 +808,18 @@ remain valid, plus:
 
 | Component | Relationship |
 |-----------|-------------|
-| `DataSource` (RFC-188) | **Extended.** `NavigatorDataSource` adds hierarchy. FROZEN contract unchanged. |
-| `NavigationHost` (RFC-228) | **Integrated.** Navigator participates on the bus. Does not own it. |
-| `NavigationGuard` (RFC-231) | **Respected.** All navigation goes through guard-gated `apply()`. |
-| `OrderedSelectionState` (RFC-135) | **Reused.** Governed by policy. Shared across view modes. |
-| `SelectionInteractionModel` (RFC-136) | **Reused.** Policy selects Immediate vs Transactional. |
-| `TabularIntentPolicy` (RFC-200) | **Pattern reference.** Navigator policy follows same composable struct pattern. |
-| `ScrollArea` (RFC-086) | **Reused.** Vertical scroll container. |
+| `DataSource` (SPEC-188) | **Extended.** `NavigatorDataSource` adds hierarchy. FROZEN contract unchanged. |
+| `NavigationHost` (SPEC-228) | **Integrated.** Navigator participates on the bus. Does not own it. |
+| `NavigationGuard` (SPEC-231) | **Respected.** All navigation goes through guard-gated `apply()`. |
+| `OrderedSelectionState` (SPEC-135) | **Reused.** Governed by policy. Shared across view modes. |
+| `SelectionInteractionModel` (SPEC-136) | **Reused.** Policy selects Immediate vs Transactional. |
+| `TabularIntentPolicy` (SPEC-200) | **Pattern reference.** Navigator policy follows same composable struct pattern. |
+| `ScrollArea` (SPEC-086) | **Reused.** Vertical scroll container. |
 | `ListView` | **Used internally** for Details view mode. |
 | `List` | **Used internally** for List view mode (compact). |
 | `TabularSubstrate` | **NOT used** by grid-based modes. Used by ListView in Details mode. |
 | `FlowGrid` | **NOT related.** Layout primitive, not a data browser. |
-| `RoundedRect rendering` (RFC-R-022) | **Used.** SDF pipeline for selection/focus borders. |
-| `Breadcrumbs` (RFC-220) | **Consumer composes.** Projects NavigationHost path. |
-| `TreeView` (RFC-262) | **Consumer composes.** Sidebar that shares NavigationHost. |
-| `SegmentedControl` (RFC-274) | **Consumer composes.** View mode switcher. |
+| `RoundedRect rendering` (SPEC-R-022) | **Used.** SDF pipeline for selection/focus borders. |
+| `Breadcrumbs` (SPEC-220) | **Consumer composes.** Projects NavigationHost path. |
+| `TreeView` (SPEC-262) | **Consumer composes.** Sidebar that shares NavigationHost. |
+| `SegmentedControl` (SPEC-274) | **Consumer composes.** View mode switcher. |

@@ -1,10 +1,10 @@
-# RFC-HAL-305: **Console Widget**
+# SPEC-HAL-305: **Console Widget**
 
 ### *Virtualized Variable-Height Log Display with DataSource Backend*
 
 **Author:** Daedalus
 **Status:** Draft
-**Depends on:** RFC-HAL-002 (Constitution)
+**Depends on:** SPEC-HAL-002 (Constitution)
 
 ---
 
@@ -17,22 +17,22 @@ consumer-owned data via DataSource trait.
 Used for: application logs, system diagnostics, debug consoles,
 strategy output, any streaming text output.
 
-**This widget does NOT depend on RFC-HAL-160** (Text Log
-Substrate). RFC-160 defines aspirational substrate architecture.
-If RFC-160 materializes later, the Console can adopt its storage
+**This widget does NOT depend on SPEC-HAL-160** (Text Log
+Substrate). SPEC-160 defines aspirational substrate architecture.
+If SPEC-160 materializes later, the Console can adopt its storage
 layer without changing its public API.
 
 **Scope boundary:** Console is a **text projection surface**.
 The atom of interaction is text — characters, spans, lines.
 For structured entry-level interaction (row selection, expandable
-detail, metadata actions), see RFC-HAL-312 (EventLog Widget).
+detail, metadata actions), see SPEC-HAL-312 (EventLog Widget).
 
 ---
 
 # 2. Architecture
 
 `Console (container) → ScrollArea → ConsoleBody`. Same
-composition pattern as OrderBook (RFC-HAL-303).
+composition pattern as OrderBook (SPEC-HAL-303).
 
 Console reads from a consumer-provided `ConsoleDataSource`.
 The widget never owns the data. A `DefaultConsoleSource`
@@ -824,7 +824,7 @@ Collapse/expand toggle (future).
 
 Console uses **free-form character-level text selection** that
 spans across entry boundaries. This is distinct from row/item
-selection (which is the domain of EventLog, RFC-HAL-312).
+selection (which is the domain of EventLog, SPEC-HAL-312).
 
 ### Selection Representation
 
@@ -845,7 +845,7 @@ struct ConsoleTextPosition {
 ```
 
 Selection uses indices (entry index + byte offset), not
-references — conforming to RFC-HAL-002 §3.9 (INV-305-3).
+references — conforming to SPEC-HAL-002 §3.9 (INV-305-3).
 
 ### Interaction
 
@@ -910,7 +910,7 @@ cross-entry SGR state.
 by Space/End.
 
 **INV-305-3:** Text selection uses indices (entry index + char
-offset), not references (RFC-HAL-002 §3.9).
+offset), not references (SPEC-HAL-002 §3.9).
 
 **INV-305-4:** Span styles resolved at paint time. Level-default
 colors from theme (dark mode safe).
@@ -986,7 +986,7 @@ in paint only.
 
 **FORBID-305-7:** Console must NOT implement row-level selection
 or item-level interaction (expand, mark, action buttons). That
-is EventLog territory (RFC-HAL-312).
+is EventLog territory (SPEC-HAL-312).
 
 **FORBID-305-8:** Console must NOT re-set auto-scroll target on
 every frame. Target is set once when new content is detected.
@@ -1065,7 +1065,7 @@ Horizontal scroll for wide lines.
 
 ---
 
-# 20. Consistency Matrix (RFC-HAL-002A)
+# 20. Consistency Matrix (SPEC-HAL-002A)
 
 | Pillar | Status |
 |--------|--------|

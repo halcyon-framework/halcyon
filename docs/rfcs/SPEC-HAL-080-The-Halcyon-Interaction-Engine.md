@@ -1,6 +1,6 @@
-# **RFC-HAL-080 — The Halcyon Interaction Engine (HIE v1)**
+# **SPEC-HAL-080 — The Halcyon Interaction Engine (HIE v1)**
 
-**RFC-HAL-080**
+**SPEC-HAL-080**
 **Halcyon Interaction Engine (HIE v1)**
 **Author:** Halcyon Architect
 **Status:** Draft
@@ -8,16 +8,16 @@
 
 **Depends On:**
 
-* RFC-HAL-009 Event Routing v2
-* RFC-HAL-033 Input Fusion Layer
-* RFC-HAL-036 Input Coalescing
-* RFC-HAL-074 Style Runtime
-* RFC-HAL-075 Layout Stability Guarantees
-* RFC-HAL-076 StyleCache v2
-* RFC-HAL-077 Style Animations
-* RFC-HAL-078 Layout Transitions
-* RFC-HAL-079 Unified Event Flow v3
-* RFC-HAL-041 Unified Timing & Animation Clock
+* SPEC-HAL-009 Event Routing v2
+* SPEC-HAL-033 Input Fusion Layer
+* SPEC-HAL-036 Input Coalescing
+* SPEC-HAL-074 Style Runtime
+* SPEC-HAL-075 Layout Stability Guarantees
+* SPEC-HAL-076 StyleCache v2
+* SPEC-HAL-077 Style Animations
+* SPEC-HAL-078 Layout Transitions
+* SPEC-HAL-079 Unified Event Flow v3
+* SPEC-HAL-041 Unified Timing & Animation Clock
 
 **Implements:**
 A new internal system that unifies **events → widgets → style → animations → state → updates** under a single deterministic subsystem:
@@ -68,17 +68,17 @@ At every frame or event tick:
 ```
 1. Consume raw inputs (from OS)
 2. Pre-process (coalesce, predict, fuse)
-3. Unified Event Flow v3 (RFC-079)
+3. Unified Event Flow v3 (SPEC-079)
 4. Widget State Updates (imperative)
 5. Declarative Model Updates (if any)
-6. Style Resolution (RFC-074/076)
+6. Style Resolution (SPEC-074/076)
 7. Layout Pass (measure → arrange)
-8. Transitions & Animations (RFC-078/077)
+8. Transitions & Animations (SPEC-078/077)
 9. Render Graph Build
 10. GPU Submission
 ```
 
-All driven by **the single Halcyon Clock** (RFC-115).
+All driven by **the single Halcyon Clock** (SPEC-115).
 
 ---
 
@@ -257,8 +257,8 @@ No redundant passes.
 
 HIE coordinates animation systems:
 
-* style transitions (RFC-077)
-* layout transitions (RFC-078)
+* style transitions (SPEC-077)
+* layout transitions (SPEC-078)
 * spring/curve animations (timing subsystem)
 * gesture-driven kinetic scrolling
 

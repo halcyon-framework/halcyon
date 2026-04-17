@@ -1,32 +1,32 @@
-# RFC-HAL-050: Unified Text Shaping Architecture
+# SPEC-HAL-050: Unified Text Shaping Architecture
 
 Bidirectional Text, Ligatures, Clusters, Scripts, Emoji, OpenType Features
 
 Status: Implemented
 Author: JC
 
-Note: RFC-HAL-050 defines the high-level architecture and invariants of Halcyon's unified shaping model.
-Implementation details are defined in RFC-HAL-065 (rustybuzz integration).
-RFC-050 remains part of the active architecture stack.
+Note: SPEC-HAL-050 defines the high-level architecture and invariants of Halcyon's unified shaping model.
+Implementation details are defined in SPEC-HAL-065 (rustybuzz integration).
+SPEC-050 remains part of the active architecture stack.
 
 Depends on:
 
-* **RFC-HAL-047** (Native Text Rendering Backends)
-* **RFC-HAL-048** (Paragraph & Text Layout Engine)
-* **RFC-HAL-049** (Font Collections & Fallback Rules)
-* **RFC-HAL-006** (Text & Font System)
-* **RFC-HAL-051** (Font Loading & Runtime Font Injection)
-* **RFC-HAL-065** (Complex Text Shaping — rustybuzz)
+* **SPEC-HAL-047** (Native Text Rendering Backends)
+* **SPEC-HAL-048** (Paragraph & Text Layout Engine)
+* **SPEC-HAL-049** (Font Collections & Fallback Rules)
+* **SPEC-HAL-006** (Text & Font System)
+* **SPEC-HAL-051** (Font Loading & Runtime Font Injection)
+* **SPEC-HAL-065** (Complex Text Shaping — rustybuzz)
 
 Related:
 
-* RFC-HAL-052 (Interactive Text Editing Model: Cursor, Selection, Graphemes)
+* SPEC-HAL-052 (Interactive Text Editing Model: Cursor, Selection, Graphemes)
 
 ---
 
 ## 1. Summary
 
-This RFC defines Halcyon's **unified shaping architecture** for all complex-script and OpenType-dependent text.
+This SPEC defines Halcyon's **unified shaping architecture** for all complex-script and OpenType-dependent text.
 
 DirectWrite and CoreText provide shaping for Latin texts, but:
 
@@ -40,7 +40,7 @@ DirectWrite and CoreText provide shaping for Latin texts, but:
     * advanced OpenType features (liga, calt, kern, rlig, etc.)
     * emoji composition (ZWJ sequences)
 
-This RFC establishes:
+This SPEC establishes:
 
 * A unified **rustybuzz-based shaping path** for all backends
 * Backend-specific glyph rasterization only
@@ -65,7 +65,7 @@ Without a unifying shaping engine:
 * Multi-platform consistency is impossible.
 * ParagraphEngine cannot reason about clusters.
 * Fallback fonts intermixed with primary fonts produce unpredictable glyph mapping.
-* Cursor navigation (RFC-052) becomes unimplementable.
+* Cursor navigation (SPEC-052) becomes unimplementable.
 
 rustybuzz (pure Rust HarfBuzz port) solves all of this:
 
@@ -114,7 +114,7 @@ rustybuzz (pure Rust HarfBuzz port) solves all of this:
 ### 3.3 Backend invariants
 
 * B1: Glyph indices produced by TextShaper must correspond to glyph indices expected by backend rasterizer.
-* B2: Font fallback must occur before shaping (RFC-049).
+* B2: Font fallback must occur before shaping (SPEC-049).
 * B3: Metrics must be consistently translated from design units → physical pixels.
 
 ### 3.4 Font data invariant
@@ -123,7 +123,7 @@ rustybuzz (pure Rust HarfBuzz port) solves all of this:
 
     * TextShaper (rustybuzz::Face)
     * Platform rasterizer (PlatformFontHandle)
-* F2: FontManager (RFC-051) is the sole source of font data.
+* F2: FontManager (SPEC-051) is the sole source of font data.
 
 ---
 
@@ -137,7 +137,7 @@ Paragraph → Runs → TextShaper → Vec<ShapedCluster>
 
 ### 4.1 TextShaper setup
 
-Each LoadedFontFace (from RFC-051) provides:
+Each LoadedFontFace (from SPEC-051) provides:
 
 * `data: Arc<Vec<u8>>` — raw font bytes
 * `units_per_em: u16` — font design units
@@ -180,7 +180,7 @@ Given (span_text, LoadedFontFace):
 
 5. Produce `Vec<ShapedCluster>`
 
-See RFC-HAL-065 §4 for canonical API documentation.
+See SPEC-HAL-065 §4 for canonical API documentation.
 
 ---
 
@@ -317,7 +317,7 @@ Defaults OFF:
 
 ### Future work: Configurable features
 
-A future RFC will allow per-run feature control:
+A future SPEC will allow per-run feature control:
 
 ```rust
 TextStyle { features: Vec<OpenTypeFeature> }
@@ -329,7 +329,7 @@ Current implementation passes empty features slice to rustybuzz.
 
 ## 9. Fallback Interaction
 
-Font fallback (RFC-049) occurs **before shaping**.
+Font fallback (SPEC-049) occurs **before shaping**.
 
 ### 9.1 Primary resolution
 
@@ -355,7 +355,7 @@ for span in spans:
         runs.extend(shape_with_fallback(...))
 ```
 
-See RFC-HAL-049 §7 for implementation details.
+See SPEC-HAL-049 §7 for implementation details.
 
 ---
 
@@ -385,27 +385,27 @@ Validation harness: `examples/shaping.rs`
 
 ## 12. Security Considerations
 
-* Font data validated at load time (RFC-051)
+* Font data validated at load time (SPEC-051)
 * rustybuzz is memory-safe (no raw pointers)
 * Avoid exponential fallback loops: max fallback depth=3
 * Reject invalid UTF sequences before shaping
 
 ---
 
-## 13. Relationship to RFC-HAL-065
+## 13. Relationship to SPEC-HAL-065
 
-RFC-HAL-065 provides implementation details for rustybuzz-based shaping:
+SPEC-HAL-065 provides implementation details for rustybuzz-based shaping:
 
 * Defines `TextShaper` and `ShapedCluster` data structures
 * Documents rustybuzz integration details
 * Specifies coordinate system and scaling
 * Provides validation test suite
 
-RFC-HAL-050 defines the architecture and invariants that all implementations follow:
+SPEC-HAL-050 defines the architecture and invariants that all implementations follow:
 
 * High-level architectural context and motivation
-* Cluster invariants for cursor/selection (RFC-052 dependency)
+* Cluster invariants for cursor/selection (SPEC-052 dependency)
 * Backend integration rules (rasterization only, no shaping)
 * Future roadmap (TR #9 bidi, OpenType feature API)
 
-Both RFCs are part of the active architecture stack.
+Both SPECs are part of the active architecture stack.

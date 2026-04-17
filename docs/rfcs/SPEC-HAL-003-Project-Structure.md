@@ -1,4 +1,4 @@
-**RFC-HAL-003: Halcyon — Module & File Layout + Core Skeleton**
+**SPEC-HAL-003: Halcyon — Module & File Layout + Core Skeleton**
 
 **Author:** JC
 **Date:** 2025-11-16 (Updated: 2026-01-21)
@@ -243,7 +243,7 @@ halcyon/
     renderer_border_ring_invariant.rs
     renderer_opacity_reference.rs
     renderer_path_rect_parity.rs
-    rfc018_demo/             // Multi-screen demo
+    SPEC018_demo/             // Multi-screen demo
       main.rs
       screens/
         mod.rs
@@ -252,7 +252,7 @@ halcyon/
         simple_modal.rs
 
   docs/                      // Documentation
-    rfcs/                    // RFC specifications
+    SPECs/                    // SPEC specifications
     *.md                     // Guides and architecture docs
 
   configs/                   // Configuration files
@@ -360,18 +360,18 @@ On Linux, resize events are coalesced to one per frame via `pending_resize` to a
 
 ---
 
-## 4. Related RFCs
+## 4. Related SPECs
 
-- **RFC-HAL-004**: WGPU/Winit Integration
-- **RFC-HAL-005**: Scene Graph
-- **RFC-HAL-006**: Text/Font System
-- **RFC-HAL-007**: State Model
-- **RFC-HAL-010**: Widget System
-- **RFC-HAL-011**: Tier 1 Widgets
-- **RFC-HAL-012**: Theming
-- **RFC-HAL-013**: TextField
-- **RFC-HAL-025**: Multi-line Text Layout
-- **RFC-HAL-042**: Frame Loop & Engine Ticker
-- **RFC-HAL-048**: Text Layout Engine
-- **RFC-HAL-054**: TextField Architecture
-- **RFC-HAL-079**: Unified Event Flow
+- **SPEC-HAL-004**: WGPU/Winit Integration
+- **SPEC-HAL-005**: Scene Graph
+- **SPEC-HAL-006**: Text/Font System
+- **SPEC-HAL-007**: State Model
+- **SPEC-HAL-010**: Widget System
+- **SPEC-HAL-011**: Tier 1 Widgets
+- **SPEC-HAL-012**: Theming
+- **SPEC-HAL-013**: TextField
+- **SPEC-HAL-025**: Multi-line Text Layout
+- **SPEC-HAL-042**: Frame Loop & Engine Ticker
+- **SPEC-HAL-048**: Text Layout Engine
+- **SPEC-HAL-054**: TextField Architecture
+- **SPEC-HAL-079**: Unified Event Flow

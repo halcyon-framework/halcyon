@@ -1,4 +1,4 @@
-// RFC-HAL-128 Stage 4: Gesture Cancellation & Teardown Tests
+// SPEC-HAL-128 Stage 4: Gesture Cancellation & Teardown Tests
 //
 // These tests verify the cancellation and teardown invariants:
 //   INV-PC4 - Escape Cancels Everything
@@ -87,7 +87,7 @@ impl Widget for CancellationTestWidget {
         self.internal_id
     }
 
-    /// RFC-HAL-128 Stage 8: Static gesture surface declaration.
+    /// SPEC-HAL-128 Stage 8: Static gesture surface declaration.
     /// Returns the gesture kind this widget supports (based on register_kind).
     fn gesture_surface(&self) -> &'static [GestureKind] {
         match self.register_kind {

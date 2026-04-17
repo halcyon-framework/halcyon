@@ -1,22 +1,22 @@
-# RFC-HAL-182: Column Reorder Semantics
+# SPEC-HAL-182: Column Reorder Semantics
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** TabularSubstrate Column System / Interaction Law
 **Scope:** ListView, TabularView, TreeView projections
-**Parent:** RFC-HAL-164 (TabularSubstrate — semantic engine authority)
-**Depends on:** RFC-HAL-164, RFC-HAL-165, RFC-HAL-168, RFC-HAL-169, RFC-HAL-177, RFC-HAL-180, RFC-HAL-181
+**Parent:** SPEC-HAL-164 (TabularSubstrate — semantic engine authority)
+**Depends on:** SPEC-HAL-164, SPEC-HAL-165, SPEC-HAL-168, SPEC-HAL-169, SPEC-HAL-177, SPEC-HAL-180, SPEC-HAL-181
 **Non-Goals:** Persistence format, animation, UX polish, rendering effects
 
 ---
 
 ## 1. Purpose
 
-This RFC defines the only lawful model for column reordering.
+This SPEC defines the only lawful model for column reordering.
 
 Column reorder is not geometry manipulation.
-It is identity permutation under strict interaction arbitration rules, executed exclusively by TabularSubstrate via intent (RFC-HAL-177).
+It is identity permutation under strict interaction arbitration rules, executed exclusively by TabularSubstrate via intent (SPEC-HAL-177).
 
-This RFC exists because prior failures treated reorder as:
+This SPEC exists because prior failures treated reorder as:
 
 * index shuffling,
 * widget movement,
@@ -50,11 +50,11 @@ Reorder:
 
 **INV-COL-REORDER-AUTH-1 — Single Authority**
 
-* Column reorder is owned by TabularSubstrate (RFC-HAL-164 semantic engine authority).
+* Column reorder is owned by TabularSubstrate (SPEC-HAL-164 semantic engine authority).
 * Embedding components (ListView, TreeView) MAY emit reorder intent.
 * Embedding components MUST NOT mutate column order directly.
-* Geometry resolution remains governed by RFC-HAL-168.
-* Intent execution flows through RFC-HAL-177.
+* Geometry resolution remains governed by SPEC-HAL-168.
+* Intent execution flows through SPEC-HAL-177.
 
 There is exactly one authoritative column order at any time.
 
@@ -94,7 +94,7 @@ Column reorder follows a strict lifecycle:
     * No binding mutation
 3. **Commit**
     * `ColumnReorderIntent { permutation }` emitted
-    * Intent is queued per RFC-HAL-177
+    * Intent is queued per SPEC-HAL-177
     * Capture released
 4. **Cancel**
     * No structural changes
@@ -109,7 +109,7 @@ At no point is column order mutated directly during pointer move.
 **INV-COL-REORDER-GEOM-1 — Post-Commit Only**
 
 * Geometry recalculation occurs only after commit
-* Per RFC-HAL-168, geometry is recomputed from:
+* Per SPEC-HAL-168, geometry is recomputed from:
     * new column order
     * preferred widths
     * constraints
@@ -134,7 +134,7 @@ Column reorder MUST satisfy:
 * No widget recreation
 * No focus reassignment
 
-This is enforced by RFC-HAL-181.
+This is enforced by SPEC-HAL-181.
 
 If reorder causes widget movement, the implementation is wrong.
 
@@ -146,7 +146,7 @@ If reorder causes widget movement, the implementation is wrong.
 
 * Column reorder MUST NOT commit while inline editing is active.
 * If reorder is initiated during edit:
-    * intent MUST be deferred (RFC-HAL-177)
+    * intent MUST be deferred (SPEC-HAL-177)
     * or reorder MUST be cancelled
 
 Reorder and edit are mutually exclusive structural operations.
@@ -162,7 +162,7 @@ Reorder and edit are mutually exclusive structural operations.
     * alter comparator association
     * reorder rows
 
-Sorting semantics are owned by TabularSubstrate (RFC-HAL-171); intent mapping is governed by RFC-HAL-179A §4.2.
+Sorting semantics are owned by TabularSubstrate (SPEC-HAL-171); intent mapping is governed by SPEC-HAL-179A §4.2.
 
 Column order and row order are orthogonal.
 
@@ -182,7 +182,7 @@ The following are architecturally illegal:
 * rebuilding bindings
 * committing reorder mid-event dispatch
 
-Violations are RFC breaches, not bugs.
+Violations are SPEC breaches, not bugs.
 
 ---
 
@@ -200,7 +200,7 @@ Any compliant implementation MUST guarantee:
 
 ## 12. Acceptance Criteria
 
-RFC-HAL-182 is satisfied when:
+SPEC-HAL-182 is satisfied when:
 
 * Column reorder is identity-based, not index-based
 * Geometry changes only after commit
@@ -214,6 +214,6 @@ RFC-HAL-182 is satisfied when:
 
 Column reorder is a structural mutation with UI affordance, not a UI effect.
 
-This RFC specializes the column reorder intent execution defined by TabularSubstrate. Embedding components emit intents; TabularSubstrate owns execution. This is not a parallel authority — it is a semantic specialization under RFC-HAL-164.
+This SPEC specializes the column reorder intent execution defined by TabularSubstrate. Embedding components emit intents; TabularSubstrate owns execution. This is not a parallel authority — it is a semantic specialization under SPEC-HAL-164.
 
 If it feels "heavy", good — that means it's safe.

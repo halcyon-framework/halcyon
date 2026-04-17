@@ -1,4 +1,4 @@
-// RFC-HAL-134 Phase 2: Unit tests for compute_visible_range_from_scroll()
+// SPEC-HAL-134 Phase 2: Unit tests for compute_visible_range_from_scroll()
 //
 // This file tests the pure helper function that maps scroll_y → visible_range.
 // Tests verify INV-VIRT-HGT-10..12 properties.
@@ -28,7 +28,7 @@ fn compute_visible_range_from_scroll(
         return (0, 0);
     }
 
-    // RFC-HAL-134 Phase 2: Debug-only invariant assertions (INV-VIRT-HGT-7/8)
+    // SPEC-HAL-134 Phase 2: Debug-only invariant assertions (INV-VIRT-HGT-7/8)
     // These make violations mechanically detectable by tests, not by review.
     debug_assert!(
         cumulative_y.len() == item_count + 1,
@@ -350,7 +350,7 @@ fn test_correctness_exact_boundaries() {
 }
 
 // =============================================================================
-// RFC-HAL-134 Phase 2 Step 2: Debug-Only Invariant Assertion Tests
+// SPEC-HAL-134 Phase 2 Step 2: Debug-Only Invariant Assertion Tests
 // =============================================================================
 //
 // These tests verify that malformed inputs trigger debug_assert! panics.

@@ -1,9 +1,9 @@
-# RFC-HAL-145: Layout Transitions and Reflow — Authority Model
+# SPEC-HAL-145: Layout Transitions and Reflow — Authority Model
 
 **Status:** Implemented / Binding
 **Layer:** Layout & Geometry Engine
 **Scope:** Authority, ownership, and legality of layout transitions and reflow
-**Depends on:** RFC-HAL-008, RFC-HAL-026, RFC-HAL-078, RFC-HAL-142, RFC-HAL-142A
+**Depends on:** SPEC-HAL-008, SPEC-HAL-026, SPEC-HAL-078, SPEC-HAL-142, SPEC-HAL-142A
 **Constrains:** Engine-level semantics only (no widget policy invention)
 
 ---
@@ -28,15 +28,15 @@ This leads to:
 
 Halcyon already has:
 
-* a layout engine (RFC-HAL-008)
-* dirty-based invalidation (RFC-HAL-026)
-* layout transitions (RFC-HAL-078)
+* a layout engine (SPEC-HAL-008)
+* dirty-based invalidation (SPEC-HAL-026)
+* layout transitions (SPEC-HAL-078)
 
 What is missing is a **binding authority model** answering one question:
 
 > **Who is allowed to own geometry over time?**
 
-This RFC defines that authority and makes violations illegal.
+This SPEC defines that authority and makes violations illegal.
 
 ---
 
@@ -170,14 +170,14 @@ The following are categorically forbidden:
 
 ---
 
-## SECTION J — Interaction with Existing RFCs
+## SECTION J — Interaction with Existing SPECs
 
-* RFC-HAL-008 defines layout computation
-* RFC-HAL-026 defines invalidation mechanics
-* RFC-HAL-078 defines layout transitions
-* RFC-HAL-142 / 142A enforce state separation
+* SPEC-HAL-008 defines layout computation
+* SPEC-HAL-026 defines invalidation mechanics
+* SPEC-HAL-078 defines layout transitions
+* SPEC-HAL-142 / 142A enforce state separation
 
-RFC-HAL-145 adds **authority law**, not new features.
+SPEC-HAL-145 adds **authority law**, not new features.
 
 ---
 
@@ -193,7 +193,7 @@ Transitions and animations MUST NOT trigger hidden layout work.
 
 ## SECTION L — Acceptance Criteria
 
-RFC-HAL-145 is satisfied when:
+SPEC-HAL-145 is satisfied when:
 
 * [ ] Only layout engine produces canonical rects
 * [ ] Transitions interpolate between known layout states

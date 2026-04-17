@@ -73,7 +73,7 @@ pub struct List {
     /// Use theme row height token.
     /// When true, item_height is resolved from cx.theme.list_geom.row_height at layout.
     /// Set to false when set_item_height() is called (explicit user override).
-    /// RFC-HAL-094/RFC-HAL-096C: Row height must be token-driven, not hardcoded.
+    /// SPEC-HAL-094/SPEC-HAL-096C: Row height must be token-driven, not hardcoded.
     use_theme_row_height: bool,
 
     /// Visible range (for virtualization).
@@ -112,7 +112,7 @@ pub struct List {
     pressed_index: Option<usize>,
 
     // =========================================================================
-    // RFC-HAL-135: Drag Selection State
+    // SPEC-HAL-135: Drag Selection State
     // =========================================================================
     /// Drag selection active.
     drag_active: bool,
@@ -129,7 +129,7 @@ pub struct List {
     /// Toggle already handled in capture phase (dedup for input projection).
     ctrl_click_handled_index: Option<usize>,
 
-    /// RFC-HAL-200: Intent policy for interaction interpretation.
+    /// SPEC-HAL-200: Intent policy for interaction interpretation.
     intent_policy: TabularIntentPolicy,
 
     // =========================================================================
@@ -241,7 +241,7 @@ impl List {
     /// **INV-TV-ROW-HEIGHT-CONSISTENCY**: Updates both List's cached item_height
     /// and TabularSubstrate's RowModel to ensure paint and hit-test use the same geometry.
     ///
-    /// **RFC-HAL-094/096C**: Explicit call disables theme-driven row height.
+    /// **SPEC-HAL-094/096C**: Explicit call disables theme-driven row height.
     /// After calling this, List uses the specified height instead of theme token.
     pub fn set_item_height(&mut self, height: f32) {
         // Explicit override disables theme-driven row height.
@@ -511,7 +511,7 @@ impl List {
     }
 
     // =========================================================================
-    // Intent Policy (RFC-HAL-200)
+    // Intent Policy (SPEC-HAL-200)
     // =========================================================================
 
     fn build_intent_policy(mode: SelectionMode) -> TabularIntentPolicy {
@@ -835,7 +835,7 @@ impl Widget for List {
         _children: &[NodeId],
     ) -> LayoutResult {
         // =====================================================================
-        // RFC-HAL-094/096C: Theme-driven row height synchronization.
+        // SPEC-HAL-094/096C: Theme-driven row height synchronization.
         // Row height comes from geometry token, not hardcoded constants.
         // =====================================================================
         if self.use_theme_row_height {
@@ -1081,7 +1081,7 @@ impl Widget for List {
                     }
 
                     // =========================================================
-                    // Down: Pressed tracking + Drag start (RFC-HAL-200)
+                    // Down: Pressed tracking + Drag start (SPEC-HAL-200)
                     // =========================================================
                     PointerEventKind::Down if pe.button == Some(PointerButton::Primary) => {
                         if phase == EventPhase::Capture {
@@ -1162,7 +1162,7 @@ impl Widget for List {
                     }
 
                     // =========================================================
-                    // Up: Drag end + Activation (RFC-HAL-200)
+                    // Up: Drag end + Activation (SPEC-HAL-200)
                     // =========================================================
                     PointerEventKind::Up if pe.button == Some(PointerButton::Primary) => {
                         if phase == EventPhase::Capture || phase == EventPhase::Target {

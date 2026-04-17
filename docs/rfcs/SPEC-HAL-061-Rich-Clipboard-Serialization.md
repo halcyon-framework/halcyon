@@ -1,4 +1,4 @@
-# RFC-HAL-061: Rich Clipboard Serialization & Styled Copy/Paste
+# SPEC-HAL-061: Rich Clipboard Serialization & Styled Copy/Paste
 
 RTF / HTML / Markdown Export, Styled Paste Import, Internal Rich-Span Encoding
 
@@ -6,22 +6,22 @@ Status: Draft
 Author: JC
 Depends on:
 
-* **RFC-HAL-060** (RichTextField / Rich Editing Model)
-* **RFC-HAL-056** (Clipboard Integration)
-* **RFC-HAL-052/055** (Editing & Undo/Redo)
-* **RFC-HAL-048/050/054** (Paragraph, Shaping, TextField Architecture)
+* **SPEC-HAL-060** (RichTextField / Rich Editing Model)
+* **SPEC-HAL-056** (Clipboard Integration)
+* **SPEC-HAL-052/055** (Editing & Undo/Redo)
+* **SPEC-HAL-048/050/054** (Paragraph, Shaping, TextField Architecture)
 
 Planned follow-ups:
 
-* RFC-HAL-062 (Embedded Widgets / Inline UI Elements)
-* RFC-HAL-063 (Document Model API: Blocks, Paragraphs)
-* RFC-HAL-064 (Export/Import to external formats)
+* SPEC-HAL-062 (Embedded Widgets / Inline UI Elements)
+* SPEC-HAL-063 (Document Model API: Blocks, Paragraphs)
+* SPEC-HAL-064 (Export/Import to external formats)
 
 ---
 
 ## 1. Summary
 
-This RFC defines Halcyon’s **Rich Clipboard Model**:
+This SPEC defines Halcyon’s **Rich Clipboard Model**:
 
 * Copy/cut from RichTextField preserves styles and spans
 * Clipboard contains multiple formats simultaneously:
@@ -39,7 +39,7 @@ This RFC defines Halcyon’s **Rich Clipboard Model**:
 * SecureEntry mode disallows styled content entirely
 * Styled clipboard entries integrate into Undo/Redo as a single atomic transaction
 
-This RFC ensures Halcyon becomes a fully interoperable editor environment, not a sandbox.
+This SPEC ensures Halcyon becomes a fully interoperable editor environment, not a sandbox.
 
 ---
 

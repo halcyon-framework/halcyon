@@ -1,19 +1,19 @@
-# RFC-HAL-142A: Visual vs Interaction State — Enforcement and Invariants
+# SPEC-HAL-142A: Visual vs Interaction State — Enforcement and Invariants
 
 **Status:** Binding
 **Layer:** Interaction Engine / State Model
 **Scope:** Mechanical enforcement of visual vs interaction state separation
-**Depends on:** RFC-HAL-142, RFC-HAL-038, RFC-HAL-079, RFC-HAL-100
+**Depends on:** SPEC-HAL-142, SPEC-HAL-038, SPEC-HAL-079, SPEC-HAL-100
 **Constrains:** Engine-level invariants only (no widget policy invention)
 
 ---
 
 ## SECTION A — Purpose
 
-RFC-HAL-142 defines the **principle**:
+SPEC-HAL-142 defines the **principle**:
 visual state and interaction state are conceptually distinct.
 
-This RFC defines the **enforcement**:
+This SPEC defines the **enforcement**:
 how that separation is made **mechanically unavoidable** inside the engine.
 
 This document introduces **hard invariants, forbidden couplings, and validation rules**.
@@ -144,20 +144,20 @@ Violations SHOULD panic or assert in debug builds.
 
 ---
 
-## SECTION J — Interaction with Existing RFCs
+## SECTION J — Interaction with Existing SPECs
 
-* RFC-HAL-142 defines the conceptual separation
-* RFC-HAL-038 defines focus routing
-* RFC-HAL-079 defines unified event flow
-* RFC-HAL-100 defines interaction state machines
+* SPEC-HAL-142 defines the conceptual separation
+* SPEC-HAL-038 defines focus routing
+* SPEC-HAL-079 defines unified event flow
+* SPEC-HAL-100 defines interaction state machines
 
-RFC-HAL-142A introduces **no new behavior**, only enforcement.
+SPEC-HAL-142A introduces **no new behavior**, only enforcement.
 
 ---
 
 ## SECTION K — Acceptance Criteria
 
-RFC-HAL-142A is satisfied when:
+SPEC-HAL-142A is satisfied when:
 
 * [ ] Visual state cannot influence reducers
 * [ ] Interaction state never depends on visuals

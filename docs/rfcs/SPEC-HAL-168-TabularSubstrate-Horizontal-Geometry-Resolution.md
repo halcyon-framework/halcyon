@@ -1,18 +1,18 @@
-# RFC-HAL-168: TabularSubstrate — Horizontal Geometry Resolution
+# SPEC-HAL-168: TabularSubstrate — Horizontal Geometry Resolution
 
 **Status:** Implemented / Closed
 **Layer:** Layout Authority / Geometry Resolution  
 **Audience:** Engine, Layout, Scroll, Virtualization  
 **Depends on:**  
-RFC-HAL-008, RFC-HAL-024, RFC-HAL-086, RFC-HAL-131A/B/C, RFC-HAL-141, RFC-HAL-145, RFC-HAL-146, RFC-HAL-158  
-**Parent:** RFC-HAL-164  
-**Consumes:** RFC-HAL-165, RFC-HAL-166, RFC-HAL-167
+SPEC-HAL-008, SPEC-HAL-024, SPEC-HAL-086, SPEC-HAL-131A/B/C, SPEC-HAL-141, SPEC-HAL-145, SPEC-HAL-146, SPEC-HAL-158  
+**Parent:** SPEC-HAL-164  
+**Consumes:** SPEC-HAL-165, SPEC-HAL-166, SPEC-HAL-167
 
 ---
 
 ## 1. Purpose
 
-This RFC defines how **horizontal geometry** for TabularSubstrate is resolved, owned, and exposed.
+This SPEC defines how **horizontal geometry** for TabularSubstrate is resolved, owned, and exposed.
 
 It exists to eliminate:
 
@@ -43,7 +43,7 @@ Scroll state must not influence geometry resolution.
 Resolution inputs are:
 
 - available horizontal extent (viewport width)
-- column model constraints (RFC-HAL-165)
+- column model constraints (SPEC-HAL-165)
 - column visibility mask
 
 No content measurement may participate.
@@ -150,7 +150,7 @@ Explicitly illegal:
 
 ## 11. Scope Boundaries
 
-This RFC does **not** define:
+This SPEC does **not** define:
 
 - resize interaction semantics
 - column pinning
@@ -161,20 +161,20 @@ Those are layered later.
 
 ---
 
-## 12. Relationship to Deprecated RFCs
+## 12. Relationship to Deprecated SPECs
 
-This RFC replaces horizontal geometry intent from:
+This SPEC replaces horizontal geometry intent from:
 
-- RFC-HAL-118D
-- RFC-HAL-118E
+- SPEC-HAL-118D
+- SPEC-HAL-118E
 
 No behavior is inherited.
 
 ---
 
-## 13. Next RFC
+## 13. Next SPEC
 
-RFC-HAL-169 will define:
+SPEC-HAL-169 will define:
 
 **Column Resize Interaction Contract**
 
@@ -182,4 +182,4 @@ RFC-HAL-169 will define:
 
 ## 14. Closure
 
-**This RFC is fully implemented and closed.** Implementation: `src/widgets/tabular_view/geometry.rs` (ColumnGeometryTable, ColumnSlot, GeometryView). All invariants (INVARIANT-1 through INVARIANT-8) enforced by single-resolution architecture and epoch-guarded read access. No further work permitted under this RFC.
+**This SPEC is fully implemented and closed.** Implementation: `src/widgets/tabular_view/geometry.rs` (ColumnGeometryTable, ColumnSlot, GeometryView). All invariants (INVARIANT-1 through INVARIANT-8) enforced by single-resolution architecture and epoch-guarded read access. No further work permitted under this SPEC.

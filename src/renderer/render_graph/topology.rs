@@ -1,4 +1,4 @@
-//! RFC-HAL-084: RenderGraph Topology
+//! SPEC-HAL-084: RenderGraph Topology
 //!
 //! The Build phase output. Contains sorted passes and resource descriptors.
 //! Immutable after construction.

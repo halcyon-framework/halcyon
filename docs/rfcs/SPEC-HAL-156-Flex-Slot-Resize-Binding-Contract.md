@@ -1,8 +1,8 @@
-# RFC-HAL-156: Flex Slot Resize Binding Contract
+# SPEC-HAL-156: Flex Slot Resize Binding Contract
 
 **Status:** Draft
 **Layer:** Layout Engine / Flex System
-**Depends on:** RFC-HAL-155
+**Depends on:** SPEC-HAL-155
 **Scope:** Flex container slot sizing, resize propagation
 **Non-Goals:** Visual widgets, rendering, input routing details
 
@@ -10,7 +10,7 @@
 
 ## 1. Purpose
 
-This RFC binds **resizable separators / gutters** (RFC-HAL-155) to the **Flex layout model** explicitly.
+This SPEC binds **resizable separators / gutters** (SPEC-HAL-155) to the **Flex layout model** explicitly.
 
 It defines how dragging a separator **mutates Flex slot sizing**, not widgets directly.
 
@@ -147,7 +147,7 @@ After commit:
 
 ## 10. Non-Goals
 
-This RFC does **not** define:
+This SPEC does **not** define:
 
 * Pointer capture
 * Hit-testing
@@ -155,7 +155,7 @@ This RFC does **not** define:
 * Visual affordances
 * Animation
 
-Those belong to RFC-HAL-155 and higher interaction layers.
+Those belong to SPEC-HAL-155 and higher interaction layers.
 
 ---
 

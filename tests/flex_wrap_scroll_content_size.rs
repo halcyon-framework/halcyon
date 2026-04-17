@@ -1,4 +1,4 @@
-// RFC-HAL-131A: FlowGrid/Flex Wrapped Content Size Test
+// SPEC-HAL-131A: FlowGrid/Flex Wrapped Content Size Test
 //
 // Verifies that Flex with wrap enabled reports correct content_size
 // to ScrollArea, enabling proper scrollbar range.
@@ -17,7 +17,7 @@ use halcyon::widgets::flex::Flex;
 
 /// Test that wrapped Flex positions children correctly beyond viewport bounds.
 ///
-/// This is the core fix for FlowGrid scrolling (RFC-HAL-131A INV-EXTENT-1):
+/// This is the core fix for FlowGrid scrolling (SPEC-HAL-131A INV-EXTENT-1):
 /// - Before fix: Flex::layout_wrap() returned LayoutResult::fit(constrained_size),
 ///   which set content_size = size = viewport size. ScrollArea saw no overflow.
 /// - After fix: Flex::layout_wrap() returns LayoutResult::new(size, content_size)

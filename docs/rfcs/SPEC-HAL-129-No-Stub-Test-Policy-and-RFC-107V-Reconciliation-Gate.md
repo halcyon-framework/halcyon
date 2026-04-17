@@ -1,7 +1,7 @@
-# RFC-HAL-129: No-Stub Test Policy & RFC-HAL-107-V Reconciliation Gate
+# SPEC-HAL-129: No-Stub Test Policy & SPEC-HAL-107-V Reconciliation Gate
 
 **Status:** Binding (Tests/Process)
-**Scope:** `tests/` only (no production code changes required by this RFC)
+**Scope:** `tests/` only (no production code changes required by this SPEC)
 **Layer:** Quality Gate / Verification Law
 **Owner:** Engine integrity
 **Motivation:** Prevent “green bar” from empty `#[test] { /* TODO */ }` bodies and force reconciliation to real, assertion-based tests.
@@ -18,7 +18,7 @@
 
 **Assertion-based test**: a test that validates at least one measurable invariant via `assert!`, `assert_eq!`, `matches!`, or equivalent.
 
-**RFC-HAL-107-V test group**: tests intended to verify invariants defined by RFC-HAL-107-V (editing semantics).
+**SPEC-HAL-107-V test group**: tests intended to verify invariants defined by SPEC-HAL-107-V (editing semantics).
 
 ---
 
@@ -40,11 +40,11 @@ Minimum required detection:
 - Detect `#[test]` functions with an empty body
 - Detect `#[test]` functions containing `todo!()` / `unimplemented!()` / `panic!("TODO")` patterns
 
-### INV-129-3 — RFC-Tagged Test Files Must Prove Their Tag
-Any test file that references an RFC (e.g., contains `RFC-HAL-107-V`) must contain assertion-based tests that directly correspond to invariants from that RFC.
+### INV-129-3 — SPEC-Tagged Test Files Must Prove Their Tag
+Any test file that references an SPEC (e.g., contains `SPEC-HAL-107-V`) must contain assertion-based tests that directly correspond to invariants from that SPEC.
 
 **Forbidden:**
-- RFC label in header while tests do nothing
+- SPEC label in header while tests do nothing
 - “Skeleton suites” that only name tests
 
 ### INV-129-4 — Reconciliation Does Not Touch Production Code By Default
@@ -64,7 +64,7 @@ Any reconciliation task must output:
 
 ## 3. Targeted Cleanup Object (The Known Offenders)
 
-The following files are designated as **RFC-129 reconciliation targets** when found to be stubbed:
+The following files are designated as **SPEC-129 reconciliation targets** when found to be stubbed:
 
 - `tests/layout_order_invariants.rs`
 - `tests/line_newline_invariants.rs`
@@ -74,7 +74,7 @@ The following files are designated as **RFC-129 reconciliation targets** when fo
 - `tests/enter_key_invariants.rs`
 
 They must contain real assertion-based tests or be removed from `tests/` entirely.
-(“Removed” is allowed only if the RFC tag is also removed and the tests are replaced by a correctly-located suite elsewhere. No silent deletion.)
+(“Removed” is allowed only if the SPEC tag is also removed and the tests are replaced by a correctly-located suite elsewhere. No silent deletion.)
 
 ---
 
@@ -101,7 +101,7 @@ Minimum behavior:
 
 **Acceptance:** Gate test fails if stubs exist; passes when none exist.
 
-### Stage 129.2 — RFC-HAL-107-V reconciliation (tests-only)
+### Stage 129.2 — SPEC-HAL-107-V reconciliation (tests-only)
 - Convert the 6 target files into assertion-based suites grounded in the current editing substrate and widget wiring.
 - If an invariant is not testable with current harness APIs, the test must be `#[ignore]` with an exact missing API note.
 
@@ -109,7 +109,7 @@ Minimum behavior:
 
 ### Stage 129.3 — Long-term maintenance rule
 - Any PR adding/altering tests must pass the gate.
-- Any new RFC-tagged test file must prove the tag with asserts.
+- Any new SPEC-tagged test file must prove the tag with asserts.
 
 **Acceptance:** Gate remains enforced; no regressions.
 
@@ -117,15 +117,15 @@ Minimum behavior:
 
 ## 6. Out of Scope
 
-- Changing RFC-HAL-107-V content
+- Changing SPEC-HAL-107-V content
 - Redesigning the editing model
-- IME and complex shaping correctness (separate RFC)
+- IME and complex shaping correctness (separate SPEC)
 
 ---
 
 ## 7. Success Criteria
 
-This RFC is “Complete” when:
+This SPEC is “Complete” when:
 - `tests/no_stub_tests_gate.rs` exists and passes
 - Zero stub tests exist in `tests/`
 - The 6 target files contain assertion-based tests or have been legitimately replaced with equivalent real suites

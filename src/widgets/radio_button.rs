@@ -1,5 +1,5 @@
-// RFC-HAL-131 Stage 1: RadioButton Projection Widget
-// RFC-HAL-208: Integrated label support — label is owned, not a child widget.
+// SPEC-HAL-131 Stage 1: RadioButton Projection Widget
+// SPEC-HAL-208: Integrated label support — label is owned, not a child widget.
 // Pure stateless view over RadioGroupState. No behavior, no input, no reducer logic.
 
 use std::cell::Cell;
@@ -16,7 +16,7 @@ use crate::utils::id::WidgetInternalId;
 use crate::widgets::radio_group::{RadioGroupState, RadioId};
 
 // ============================================================================
-// Projected State (RFC-HAL-131 Stage 1)
+// Projected State (SPEC-HAL-131 Stage 1)
 // ============================================================================
 
 /// Projected state for a single RadioButton member.
@@ -31,7 +31,7 @@ pub struct RadioButtonState {
 }
 
 // ============================================================================
-// RadioButton Widget (RFC-HAL-131 Stage 1 + RFC-HAL-208)
+// RadioButton Widget (SPEC-HAL-131 Stage 1 + SPEC-HAL-208)
 // ============================================================================
 
 /// RadioButton projection widget.
@@ -40,11 +40,11 @@ pub struct RadioButtonState {
 /// from RadioGroupState. This widget is a pure, stateless view — it never
 /// owns checked/focused/active/disabled.
 ///
-/// RFC-HAL-208: Label is owned directly by this widget (INV-A1).
+/// SPEC-HAL-208: Label is owned directly by this widget (INV-A1).
 pub struct RadioButton {
     internal_id: WidgetInternalId,
     id: RadioId,
-    /// RFC-HAL-208 INV-A1: Owned label text. None = indicator-only.
+    /// SPEC-HAL-208 INV-A1: Owned label text. None = indicator-only.
     label: Option<String>,
     hover_t: Cell<f32>,
     hover_anim: Cell<Option<TransitionHandle>>,
@@ -66,7 +66,7 @@ impl RadioButton {
         }
     }
 
-    /// RFC-HAL-208: Create a RadioButton with an integrated label.
+    /// SPEC-HAL-208: Create a RadioButton with an integrated label.
     pub fn with_label(id: RadioId, label: impl Into<String>) -> Self {
         Self {
             internal_id: WidgetInternalId::new(),
@@ -194,14 +194,14 @@ impl RadioButton {
             );
         }
 
-        // RFC-HAL-208 INV-C1: Paint label text after indicator
+        // SPEC-HAL-208 INV-C1: Paint label text after indicator
         if let Some(label_text) = &self.label {
             let font_size = theme.typography.font_size;
             let run = cx.text_engine.shape(label_text, font_size);
 
             let label_x = rect.x + circle_size + geom.label_gap;
 
-            // RFC-HAL-092/208 INV-B3: Baseline-aligned label text
+            // SPEC-HAL-092/208 INV-B3: Baseline-aligned label text
             let metrics = cx.text_engine.font_metrics(font_size);
             let baseline_y = rect.y
                 + compute_control_text_baseline_y(

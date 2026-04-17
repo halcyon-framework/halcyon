@@ -1,5 +1,5 @@
 // =============================================================================
-// RFC-HAL-189: CellHost — Cell Widget Lifecycle Manager
+// SPEC-HAL-189: CellHost — Cell Widget Lifecycle Manager
 // =============================================================================
 //
 // CellHost manages the lifecycle of cell widgets for ListView (and future Grid/TreeView).
@@ -20,7 +20,7 @@
 // - No reorder-based eviction
 // - No widget pooling by index
 //
-// ## RFC-HAL-189 Invariants Enforced
+// ## SPEC-HAL-189 Invariants Enforced
 //
 // - INV-189-CELL-IDENTITY: Cell widget keyed by (RowId, ColumnId)
 // - INV-189-CELL-REUSE: Survives scroll, reorder, value/policy updates
@@ -39,7 +39,7 @@ use super::row_host::{DirtyFlags, DirtyOutcome, UpdatePhase};
 
 /// Cell widget identity key.
 ///
-/// RFC-HAL-189 INV-189-CELL-IDENTITY: Cell widget keyed by (RowId, ColumnId).
+/// SPEC-HAL-189 INV-189-CELL-IDENTITY: Cell widget keyed by (RowId, ColumnId).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CellKey {
     pub row_id: RowId,
@@ -57,14 +57,14 @@ impl CellKey {
 /// In a full implementation, this would hold actual child widget references.
 /// For the current implementation, we track existence and dirty state only.
 ///
-/// RFC-HAL-189: Dirty flags drive updates, not recreation.
+/// SPEC-HAL-189: Dirty flags drive updates, not recreation.
 #[derive(Debug)]
 pub struct CellWidgetState {
     /// The cell identity key.
     key: CellKey,
     /// Version counter for rebind tracking.
     version: u64,
-    /// Dirty flags per RFC-HAL-189.
+    /// Dirty flags per SPEC-HAL-189.
     dirty: DirtyFlags,
 }
 
@@ -110,18 +110,18 @@ impl CellWidgetState {
 
     /// Check if clean (no work needed).
     ///
-    /// RFC-HAL-189 INV-189-CLEAN-NOOP: Clean widgets MUST NOT be touched.
+    /// SPEC-HAL-189 INV-189-CLEAN-NOOP: Clean widgets MUST NOT be touched.
     pub fn is_clean(&self) -> bool {
         self.dirty.is_empty()
     }
 
     // =========================================================================
-    // Dirty Flag Setters (per RFC-HAL-189 §5)
+    // Dirty Flag Setters (per SPEC-HAL-189 §5)
     // =========================================================================
 
     /// Mark binding dirty (value changed).
     ///
-    /// RFC-HAL-189: BindingDirty means underlying data value changed.
+    /// SPEC-HAL-189: BindingDirty means underlying data value changed.
     /// Requires rebind to existing widget. Does NOT affect identity or geometry.
     pub fn mark_binding_dirty(&mut self) {
         self.dirty.insert(DirtyFlags::BINDING);
@@ -129,7 +129,7 @@ impl CellWidgetState {
 
     /// Mark policy dirty (capabilities changed).
     ///
-    /// RFC-HAL-189: PolicyDirty means permissions/capabilities/editability changed.
+    /// SPEC-HAL-189: PolicyDirty means permissions/capabilities/editability changed.
     /// Requires capability re-evaluation. Does NOT recreate widgets.
     pub fn mark_policy_dirty(&mut self) {
         self.dirty.insert(DirtyFlags::POLICY);
@@ -137,7 +137,7 @@ impl CellWidgetState {
 
     /// Mark geometry dirty (layout change).
     ///
-    /// RFC-HAL-189: GeometryDirty means layout-affecting change (row height, column width).
+    /// SPEC-HAL-189: GeometryDirty means layout-affecting change (row height, column width).
     /// Requires layout recomputation. Does NOT recreate widgets.
     pub fn mark_geometry_dirty(&mut self) {
         self.dirty.insert(DirtyFlags::GEOMETRY);
@@ -145,7 +145,7 @@ impl CellWidgetState {
 
     /// Mark presentation dirty (visual change).
     ///
-    /// RFC-HAL-189: PresentationDirty means purely visual change (theme, style, selection).
+    /// SPEC-HAL-189: PresentationDirty means purely visual change (theme, style, selection).
     /// Requires repaint only. Does NOT recreate widgets.
     pub fn mark_presentation_dirty(&mut self) {
         self.dirty.insert(DirtyFlags::PRESENTATION);
@@ -153,7 +153,7 @@ impl CellWidgetState {
 
     /// Mark all dirty (composite).
     ///
-    /// RFC-HAL-189: FullDirty is equivalent to all flags. Still does NOT permit recreation.
+    /// SPEC-HAL-189: FullDirty is equivalent to all flags. Still does NOT permit recreation.
     pub fn mark_full_dirty(&mut self) {
         self.dirty = DirtyFlags::all();
     }
@@ -200,12 +200,12 @@ impl CellWidgetState {
     }
 
     // =========================================================================
-    // Authoritative Dirty Consumption (RFC-HAL-189 §5 enforcement)
+    // Authoritative Dirty Consumption (SPEC-HAL-189 §5 enforcement)
     // =========================================================================
 
     /// Consume dirty flag for the given phase.
     ///
-    /// RFC-HAL-189: This is the SINGLE authoritative path for clearing dirty flags.
+    /// SPEC-HAL-189: This is the SINGLE authoritative path for clearing dirty flags.
     /// No ad-hoc `if dirty.contains(...)` followed by clear is permitted outside this function.
     ///
     /// ## Ordering Rules (enforced via debug_assert)
@@ -224,7 +224,7 @@ impl CellWidgetState {
         match phase {
             UpdatePhase::Bind => {
                 // Precondition: GEOMETRY and POLICY must be clean.
-                // RFC-HAL-189: Ordering violation is reported via Blocked return, not panic.
+                // SPEC-HAL-189: Ordering violation is reported via Blocked return, not panic.
                 let blockers = self.dirty & (DirtyFlags::GEOMETRY | DirtyFlags::POLICY);
                 if !blockers.is_empty() {
                     return DirtyOutcome::Blocked(blockers);
@@ -308,7 +308,7 @@ impl CellWidgetState {
 
 /// CellHost manages cell widget lifecycle.
 ///
-/// RFC-HAL-189 INV-189-CELLHOST: Keyed by (RowId, ColumnId), not by index.
+/// SPEC-HAL-189 INV-189-CELLHOST: Keyed by (RowId, ColumnId), not by index.
 /// Survives scroll, reorder, partial invalidation.
 /// Cleared ONLY on identity death (BaseOrderReplaced).
 pub struct CellHost {
@@ -332,7 +332,7 @@ impl CellHost {
     /// This is the ONLY entry point for widget creation.
     /// If the widget exists, returns it (reuse). Otherwise creates a new one.
     ///
-    /// RFC-HAL-189 INV-189-CELL-REUSE: Existing widgets are reused.
+    /// SPEC-HAL-189 INV-189-CELL-REUSE: Existing widgets are reused.
     pub fn get_or_create(&mut self, row_id: RowId, column_id: ColumnId) -> &mut CellWidgetState {
         let key = CellKey::new(row_id, column_id);
         self.widgets
@@ -353,13 +353,13 @@ impl CellHost {
     }
 
     // =========================================================================
-    // Dirty Flag Propagation (RFC-HAL-189 §6)
+    // Dirty Flag Propagation (SPEC-HAL-189 §6)
     // =========================================================================
 
     /// Mark a cell's binding dirty.
     ///
     /// Called when CellsInvalidated affects this cell.
-    /// RFC-HAL-189 INV-189-CELLS-INVALIDATED: CellsInvalidated → BindingDirty.
+    /// SPEC-HAL-189 INV-189-CELLS-INVALIDATED: CellsInvalidated → BindingDirty.
     pub fn mark_binding_dirty(&mut self, row_id: RowId, column_id: ColumnId) {
         if let Some(widget) = self.get_mut(row_id, column_id) {
             widget.mark_binding_dirty();
@@ -369,7 +369,7 @@ impl CellHost {
     /// Mark a cell's policy dirty.
     ///
     /// Called when PolicyInvalidated affects this cell.
-    /// RFC-HAL-189 INV-189-POLICY-INVALIDATED: PolicyInvalidated → PolicyDirty.
+    /// SPEC-HAL-189 INV-189-POLICY-INVALIDATED: PolicyInvalidated → PolicyDirty.
     pub fn mark_policy_dirty(&mut self, row_id: RowId, column_id: ColumnId) {
         if let Some(widget) = self.get_mut(row_id, column_id) {
             widget.mark_policy_dirty();
@@ -441,12 +441,12 @@ impl CellHost {
     }
 
     // =========================================================================
-    // Identity Death (RFC-HAL-189 §3.3)
+    // Identity Death (SPEC-HAL-189 §3.3)
     // =========================================================================
 
     /// Clear all widgets.
     ///
-    /// RFC-HAL-189 INV-189-RECREATION: Called ONLY on identity death.
+    /// SPEC-HAL-189 INV-189-RECREATION: Called ONLY on identity death.
     /// Valid triggers: BaseOrderReplaced, full data source replacement.
     ///
     /// **WARNING:** Do NOT call this for scroll, reorder, visibility, or invalidation.
@@ -457,14 +457,14 @@ impl CellHost {
 
     /// Remove widgets for a specific row (row identity death).
     ///
-    /// RFC-HAL-189: Called when RowId is removed from data source.
+    /// SPEC-HAL-189: Called when RowId is removed from data source.
     pub fn remove_row(&mut self, row_id: RowId) {
         self.widgets.retain(|key, _| key.row_id != row_id);
     }
 
     /// Remove widgets for a specific column (column identity death).
     ///
-    /// RFC-HAL-189: Called when ColumnId is removed.
+    /// SPEC-HAL-189: Called when ColumnId is removed.
     pub fn remove_column(&mut self, column_id: ColumnId) {
         self.widgets.retain(|key, _| key.column_id != column_id);
     }

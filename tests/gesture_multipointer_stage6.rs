@@ -1,4 +1,4 @@
-// RFC-HAL-128 Stage 6: Multi-Pointer Generalization Tests
+// SPEC-HAL-128 Stage 6: Multi-Pointer Generalization Tests
 //
 // These tests verify the multi-pointer isolation and concurrent session invariants:
 //   - Multiple pointers can operate simultaneously

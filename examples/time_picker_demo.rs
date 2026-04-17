@@ -1,4 +1,4 @@
-// RFC-HAL-273: TimePicker Demo
+// SPEC-HAL-273: TimePicker Demo
 // Demonstrates standalone TimePicker with 24h, 12h, seconds, and working hours modes.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};

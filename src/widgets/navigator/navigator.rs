@@ -1,4 +1,4 @@
-// RFC-HAL-310: Navigator — Virtualized Item Grid
+// SPEC-HAL-310: Navigator — Virtualized Item Grid
 //
 // INV-310-0: Uses FROZEN DataSource trait.
 // INV-310-1: Virtualized — only visible item rows painted.
@@ -30,7 +30,7 @@ use std::rc::Rc;
 
 // ─── Config ─────────────────────────────────────────────────────────────────
 
-/// RFC-HAL-310 §6: Layout configuration for grid-based modes.
+/// SPEC-HAL-310 §6: Layout configuration for grid-based modes.
 /// Contains ONLY layout geometry. No visual chrome.
 /// Visual item styling is the ItemPainter's responsibility.
 pub struct NavigatorConfig {
@@ -52,7 +52,7 @@ pub enum GridAlignment {
     Center,
 }
 
-/// RFC-HAL-310 §4: Available view modes for content projection.
+/// SPEC-HAL-310 §4: Available view modes for content projection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NavigatorViewMode {
     /// Columnar table with headers. Uses ListView internally.
@@ -73,9 +73,9 @@ pub enum NavigatorViewMode {
     Content,
 }
 
-/// RFC-HAL-310 §5: Composable interaction policy.
+/// SPEC-HAL-310 §5: Composable interaction policy.
 /// Each axis is independently configurable.
-/// Follows the TabularIntentPolicy pattern (RFC-HAL-200).
+/// Follows the TabularIntentPolicy pattern (SPEC-HAL-200).
 #[derive(Debug, Clone)]
 pub struct NavigatorPolicy {
     /// Which view modes are available. Navigator rejects
@@ -381,7 +381,7 @@ pub(crate) struct NavigatorState {
     pub scroll_y: f32,
     /// Shared painter delegate.
     pub painter: Rc<dyn ItemPainter>,
-    /// Selection state (RFC-HAL-310 §7).
+    /// Selection state (SPEC-HAL-310 §7).
     pub selection: OrderedSelectionState<RowId>,
     /// Pending events for consumer polling.
     pub pending_events: Vec<NavigatorEvent>,
@@ -402,7 +402,7 @@ pub(crate) struct NavigatorState {
     /// Used by navigate_to_index for visibility checks during
     /// rapid keypresses when smooth scroll hasn't converged.
     pub scroll_target: Option<f32>,
-    /// Optional navigation integration (RFC-HAL-310 §8).
+    /// Optional navigation integration (SPEC-HAL-310 §8).
     pub navigation: Option<NavigatorNavigation>,
 }
 
@@ -622,7 +622,7 @@ impl<S: NavigatorDataSource + 'static> Widget for Navigator<S> {
     }
 
     fn update(&mut self, dt: f32, _cx: &mut UpdateContext) {
-        // RFC-HAL-310 §8.5: Detect navigation location changes.
+        // SPEC-HAL-310 §8.5: Detect navigation location changes.
         // Re-query DataSource when NavigationHost's current node changes.
         {
             let mut state = self.state.borrow_mut();

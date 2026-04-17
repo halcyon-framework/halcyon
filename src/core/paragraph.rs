@@ -1,12 +1,12 @@
-//! RFC-HAL-048: Paragraph & Text Layout Engine
-//! RFC-HAL-049: Font Resolution Integration
+//! SPEC-HAL-048: Paragraph & Text Layout Engine
+//! SPEC-HAL-049: Font Resolution Integration
 //!
 //! Multi-line text layout with:
 //! - Per-span styling (font, size, weight, color)
 //! - Cluster-aware line breaking
 //! - Run-based shaping integration
 //! - Proper baseline alignment
-//! - FontManager-based font resolution (RFC-049)
+//! - FontManager-based font resolution (SPEC-049)
 //! - Missing glyph fallback
 //! - Text alignment (left, center, right)
 //!
@@ -26,12 +26,12 @@ use crate::platform::font_resolver::FontResolver;
 use std::ops::Range;
 
 // ============================================================================
-// Text Alignment (RFC-048 Section 4.6)
+// Text Alignment (SPEC-048 Section 4.6)
 // ============================================================================
 
 /// Text alignment options.
 ///
-/// Per RFC-048 Section 4.6. This is the CANONICAL alignment enum.
+/// Per SPEC-048 Section 4.6. This is the CANONICAL alignment enum.
 /// Alignment is applied during rendering, not during layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TextAlign {
@@ -58,7 +58,7 @@ impl TextAlign {
 }
 
 // ============================================================================
-// Data Structures (RFC-048 Section 4)
+// Data Structures (SPEC-048 Section 4)
 // ============================================================================
 
 /// Font family identifier.
@@ -105,7 +105,7 @@ impl From<String> for FontFamily {
 
 /// Text style for a span.
 ///
-/// Per RFC-048 Section 4.3.
+/// Per SPEC-048 Section 4.3.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextStyle {
     pub font_family: FontFamily,
@@ -169,7 +169,7 @@ impl TextStyle {
 
 /// A styled span within a paragraph.
 ///
-/// Per RFC-048 Section 4.2.
+/// Per SPEC-048 Section 4.2.
 #[derive(Debug, Clone)]
 pub struct Span {
     /// Byte range into paragraph text (start..end)
@@ -194,7 +194,7 @@ impl Span {
 
 /// A paragraph of text with styled spans.
 ///
-/// Per RFC-048 Section 4.1.
+/// Per SPEC-048 Section 4.1.
 #[derive(Debug, Clone)]
 pub struct Paragraph {
     /// The full text content
@@ -273,7 +273,7 @@ impl ShapedGlyph {
 
 /// A shaped run of glyphs with uniform style.
 ///
-/// Per RFC-048 Section 4.4.
+/// Per SPEC-048 Section 4.4.
 #[derive(Debug, Clone)]
 pub struct Run {
     /// Byte range into paragraph text
@@ -292,7 +292,7 @@ pub struct Run {
 
 /// A laid-out line of text.
 ///
-/// Per RFC-048 Section 4.5.
+/// Per SPEC-048 Section 4.5.
 #[derive(Debug, Clone)]
 pub struct Line {
     /// Runs in this line (in visual order)
@@ -364,11 +364,11 @@ impl Default for LayoutParams {
 
 /// Main paragraph layout engine.
 ///
-/// Implements RFC-048 + RFC-049 pipeline:
+/// Implements SPEC-048 + SPEC-049 pipeline:
 /// 1. Span segmentation (merge identical styles)
-/// 2. Font resolution (RFC-049)
+/// 2. Font resolution (SPEC-049)
 /// 3. Run creation (shape each span with resolved font)
-/// 4. Missing glyph fallback (RFC-049)
+/// 4. Missing glyph fallback (SPEC-049)
 /// 5. Line breaking (cluster-aware)
 /// 6. Line assembly (baseline alignment)
 pub struct ParagraphLayoutEngine;
@@ -493,7 +493,7 @@ impl ParagraphLayoutEngine {
         runs
     }
 
-    /// Stage 2 & 3: Create runs with font resolution and fallback (RFC-049).
+    /// Stage 2 & 3: Create runs with font resolution and fallback (SPEC-049).
     ///
     /// For each span:
     /// 1. Resolve font using FontResolver
@@ -1259,7 +1259,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-049/051 Tests: layout_with_fonts integration
+    // SPEC-049/051 Tests: layout_with_fonts integration
     // ========================================================================
 
     #[test]
@@ -1276,7 +1276,7 @@ mod tests {
         assert_eq!(lines.len(), 1, "Should produce one line");
         assert!(!lines[0].runs.is_empty(), "Line should have runs");
 
-        // RFC-049/051: All runs should have the registered font_id
+        // SPEC-049/051: All runs should have the registered font_id
         for run in &lines[0].runs {
             assert_eq!(
                 run.font_id, expected_font_id,
@@ -1346,7 +1346,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-048 Tests: TextAlign
+    // SPEC-048 Tests: TextAlign
     // ========================================================================
 
     #[test]
@@ -1378,7 +1378,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-109 Stage L.1 Tests: Empty Line Box Generation
+    // SPEC-HAL-109 Stage L.1 Tests: Empty Line Box Generation
     // ========================================================================
 
     /// L1.INV1: Leading empty lines must produce line boxes with proper height.
@@ -1561,7 +1561,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-109 Stage L.2 Tests: Canonical Line Metrics Unification
+    // SPEC-HAL-109 Stage L.2 Tests: Canonical Line Metrics Unification
     // ========================================================================
 
     /// L2.INV1-3: All lines (empty and non-empty) MUST have identical height/baseline.

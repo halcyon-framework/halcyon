@@ -1,4 +1,4 @@
-// RFC-HAL-133 Phase 2: Engine Path Verification (Caveat Closure)
+// SPEC-HAL-133 Phase 2: Engine Path Verification (Caveat Closure)
 //
 // Internal test that exercises the REAL `process_linked_scroll_intents()` function.
 // This test MUST live in src/tests/ because process_linked_scroll_intents is private.
@@ -14,7 +14,7 @@ use crate::prelude::ScrollArea;
 #[test]
 fn test_process_linked_scroll_intents_no_recursive_emission() {
     let _guard = LayoutAuthorityGuard::enter();
-    // RFC-HAL-133 Phase 2 Caveat Closure: Prove that the REAL engine path
+    // SPEC-HAL-133 Phase 2 Caveat Closure: Prove that the REAL engine path
     // `process_linked_scroll_intents()` does not cause recursive emission.
     //
     // This test exercises the actual engine function, not a manual simulation.
@@ -75,7 +75,7 @@ fn test_process_linked_scroll_intents_no_recursive_emission() {
     assert_eq!(
         coord.pending_count(),
         0,
-        "RFC-HAL-133: Coordinator must have zero pending intents after process_linked_scroll_intents. \
+        "SPEC-HAL-133: Coordinator must have zero pending intents after process_linked_scroll_intents. \
          Non-zero indicates recursive emission from engine path."
     );
 
@@ -83,7 +83,7 @@ fn test_process_linked_scroll_intents_no_recursive_emission() {
     let token_after_process = coord.current_token();
     assert_eq!(
         token_after_emit, token_after_process,
-        "RFC-HAL-133: Token counter must not change during process_linked_scroll_intents. \
+        "SPEC-HAL-133: Token counter must not change during process_linked_scroll_intents. \
          Changed from {} to {} - indicates recursive emission.",
         token_after_emit, token_after_process
     );

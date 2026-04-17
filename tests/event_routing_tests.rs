@@ -1,5 +1,5 @@
-// RFC-HAL-009 Step 8: Minimal Tests
-// RFC-HAL-087: Updated for type-safe widget identity model
+// SPEC-HAL-009 Step 8: Minimal Tests
+// SPEC-HAL-087: Updated for type-safe widget identity model
 
 use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_positions};
 use halcyon::core::event::*;
@@ -22,7 +22,7 @@ use std::time::Instant;
 // ============================================================================
 
 struct TestWidget {
-    // RFC-HAL-087: Widget-internal ID (not the tree-managed TreeWidgetId)
+    // SPEC-HAL-087: Widget-internal ID (not the tree-managed TreeWidgetId)
     id: WidgetInternalId,
     events_received: std::cell::RefCell<Vec<(EventPhase, String)>>,
     capture_on_down: bool,
@@ -66,7 +66,7 @@ impl Widget for TestWidget {
         constraints: Constraints,
         _children: &[halcyon::core::widget_tree::NodeId],
     ) -> LayoutResult {
-        // RFC-HAL-086 Stage 2: Return LayoutResult (no overflow)
+        // SPEC-HAL-086 Stage 2: Return LayoutResult (no overflow)
         LayoutResult::fit(Size::new(constraints.max_width, constraints.max_height))
     }
 
@@ -130,7 +130,7 @@ fn test_hit_testing_nested() {
     let root_widget = Box::new(TestWidget::new(false, false));
     let root = tree.create_root(root_widget, None, 0);
     tree.set_rect(root, RectF::new(0.0, 0.0, 100.0, 100.0));
-    // RFC-HAL-087: Get TreeWidgetId from tree (not from widget)
+    // SPEC-HAL-087: Get TreeWidgetId from tree (not from widget)
     let root_tree_id = tree.node(root).unwrap().id;
 
     // Create child widget at (10, 10, 50, 50)
@@ -139,10 +139,10 @@ fn test_hit_testing_nested() {
     tree.set_rect(child, RectF::new(10.0, 10.0, 50.0, 50.0));
     let child_tree_id = tree.node(child).unwrap().id;
 
-    // RFC-HAL-024 Stage 3B: Compute absolute_paint_rect for hit-testing
+    // SPEC-HAL-024 Stage 3B: Compute absolute_paint_rect for hit-testing
     compute_absolute_positions(&mut tree, root, Point::zero());
     compute_absolute_paint_rects(&mut tree, root, Point::zero());
-    // RFC-HAL-088 Stage 3: Compute viewports for hit-testing
+    // SPEC-HAL-088 Stage 3: Compute viewports for hit-testing
     tree.compute_viewports(root);
 
     // Hit test inside child
@@ -178,17 +178,17 @@ fn test_pointer_capture() {
     let widget1 = Box::new(TestWidget::new(true, false)); // Captures on down
     let root = tree.create_root(widget1, None, 0);
     tree.set_rect(root, RectF::new(0.0, 0.0, 50.0, 50.0));
-    // RFC-HAL-087: Get TreeWidgetId from tree
+    // SPEC-HAL-087: Get TreeWidgetId from tree
     let root_tree_id = tree.node(root).unwrap().id;
 
     let widget2 = Box::new(TestWidget::new(false, false));
     let child = tree.add_child(root, widget2, None, 1);
     tree.set_rect(child, RectF::new(60.0, 0.0, 50.0, 50.0));
 
-    // RFC-HAL-024 Stage 3B: Compute absolute_paint_rect for hit-testing
+    // SPEC-HAL-024 Stage 3B: Compute absolute_paint_rect for hit-testing
     compute_absolute_positions(&mut tree, root, Point::zero());
     compute_absolute_paint_rects(&mut tree, root, Point::zero());
-    // RFC-HAL-088 Stage 3: Compute viewports for hit-testing
+    // SPEC-HAL-088 Stage 3: Compute viewports for hit-testing
     tree.compute_viewports(root);
 
     // Click on widget1 (should capture)
@@ -329,7 +329,7 @@ fn test_event_phases() {
     let child_node = tree.add_child(root, child, None, 1);
     tree.set_rect(child_node, RectF::new(10.0, 10.0, 50.0, 50.0));
 
-    // RFC-HAL-024 Stage 3B: Compute absolute_paint_rect for hit-testing
+    // SPEC-HAL-024 Stage 3B: Compute absolute_paint_rect for hit-testing
     compute_absolute_positions(&mut tree, root, Point::zero());
     compute_absolute_paint_rects(&mut tree, root, Point::zero());
     tree.compute_viewports(root);

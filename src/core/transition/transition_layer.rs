@@ -1,5 +1,5 @@
 // ============================================================================
-// RFC-HAL-021 Stage 3: TransitionLayer
+// SPEC-HAL-021 Stage 3: TransitionLayer
 // ============================================================================
 //
 // TransitionLayer is the sole owner of animation policy in Halcyon.
@@ -91,7 +91,7 @@ impl TransitionLayer {
         &self.timeline
     }
 
-    /// RFC-HAL-078 Stage 2: Cancel an animation by handle.
+    /// SPEC-HAL-078 Stage 2: Cancel an animation by handle.
     ///
     /// Used by layout transition binding to cancel existing transitions
     /// before starting replacements (no blending).
@@ -154,7 +154,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-021 Stage 3: Behavioral Tests for Animation Capability
+    // SPEC-HAL-021 Stage 3: Behavioral Tests for Animation Capability
     // ========================================================================
     //
     // These tests prove:
@@ -276,7 +276,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-021 Stage 4: Animation Capability Gating Test
+    // SPEC-HAL-021 Stage 4: Animation Capability Gating Test
     // ========================================================================
     //
     // This test proves the capability gating mechanism:
@@ -286,7 +286,7 @@ mod tests {
     //
     // This is the binding test for Stage 4 implementation.
 
-    /// RFC-HAL-021 Stage 4: Prove capability gating for animation injection.
+    /// SPEC-HAL-021 Stage 4: Prove capability gating for animation injection.
     ///
     /// This test demonstrates that animation capability is selectively injected:
     /// - on_hover_enter/leave with capability can start animations

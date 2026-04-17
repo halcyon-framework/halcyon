@@ -1,4 +1,4 @@
-# RFC-HAL-274: **SegmentedControl — Structural Contract and Invariants**
+# SPEC-HAL-274: **SegmentedControl — Structural Contract and Invariants**
 
 ### *Mutually Exclusive Inline Option Set*
 
@@ -6,7 +6,7 @@
 **Status:** Draft (Binding upon adoption)
 **Depends on:**
 
-* RFC-HAL-002 (Constitution & Architectural Invariants)
+* SPEC-HAL-002 (Constitution & Architectural Invariants)
 
 ---
 
@@ -29,7 +29,7 @@ pub struct SegmentId(pub u32);
 `SegmentId` is user-assigned and stable across rebuilds. The widget does not generate or reassign IDs.
 
 **INV-274-V2: Single Selection**
-Exactly one segment is always selected. There is no deselected state and no multi-select variant at this RFC level.
+Exactly one segment is always selected. There is no deselected state and no multi-select variant at this SPEC level.
 
 **INV-274-V3: Minimum Segment Count**
 The widget requires a minimum of 2 segments. Construction with fewer than 2 is a logic error (debug panic).
@@ -143,6 +143,6 @@ A 1px border (`borders.default`) wraps the entire connected bar.
 # 9. Non-Goals
 
 - Multi-select (use a different widget — checkbox group or TagInput).
-- Vertical orientation (horizontal only at this RFC level).
+- Vertical orientation (horizontal only at this SPEC level).
 - Overflow/scroll when too many segments (constrain via segment count).
 - Icon-only segments (label is always required).

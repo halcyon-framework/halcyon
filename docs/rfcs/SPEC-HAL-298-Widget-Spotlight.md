@@ -1,4 +1,4 @@
-# RFC-HAL-298: **Widget Spotlight**
+# SPEC-HAL-298: **Widget Spotlight**
 
 ### *Temporary Focus Zoom for Dense Dashboard Layouts*
 
@@ -6,16 +6,16 @@
 **Status:** Draft
 **Depends on:**
 
-* RFC-HAL-002 (Constitution & Architectural Invariants)
-* RFC-HAL-020 (Action System)
-* RFC-HAL-030 (Presentation Policy)
-* RFC-HAL-081B/081C (Surface Stack / Overlays)
+* SPEC-HAL-002 (Constitution & Architectural Invariants)
+* SPEC-HAL-020 (Action System)
+* SPEC-HAL-030 (Presentation Policy)
+* SPEC-HAL-081B/081C (Surface Stack / Overlays)
 
 ---
 
 # 1. Purpose
 
-This RFC defines Widget Spotlight — a compositor-level feature that
+This SPEC defines Widget Spotlight — a compositor-level feature that
 temporarily promotes one or more widgets to a large overlay above
 the dashboard, allowing detailed inspection without leaving the
 layout.
@@ -234,7 +234,7 @@ alternative rect that the layout engine uses for spotlighted widgets.
 When spotlight exits, the widget receives its normal rect again.
 
 This is projection-only, analogous to transition interpolation
-(RFC-HAL-145). The authoritative layout data (SplitPane ratios,
+(SPEC-HAL-145). The authoritative layout data (SplitPane ratios,
 grid positions) is unchanged. The spotlight rect is a non-authoritative
 override applied at the last moment.
 
@@ -417,7 +417,7 @@ the widget's domain.
 
 ---
 
-# 13. Consistency Matrix (RFC-HAL-002A Required)
+# 13. Consistency Matrix (SPEC-HAL-002A Required)
 
 | Pillar | Status |
 |--------|--------|

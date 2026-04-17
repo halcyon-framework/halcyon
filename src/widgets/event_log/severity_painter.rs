@@ -1,5 +1,5 @@
-// RFC-HAL-312 §8.1: Severity Column Rendering
-// RFC-HAL-312A §6: Expansion-aware rendering (detail panel, separator)
+// SPEC-HAL-312 §8.1: Severity Column Rendering
+// SPEC-HAL-312A §6: Expansion-aware rendering (detail panel, separator)
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -17,7 +17,7 @@ use super::types::EventLogLevel;
 
 /// Paints all EventLog cells with expansion awareness.
 ///
-/// RFC-HAL-312A §6:
+/// SPEC-HAL-312A §6:
 /// - Collapsed row: severity indicator on severity column, text on others.
 /// - Expanded row: header content in the top `collapsed_height` portion;
 ///   detail text in the bottom portion of the message column only; thin

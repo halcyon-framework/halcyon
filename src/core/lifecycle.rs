@@ -1,4 +1,4 @@
-// RFC-HAL-162: Window and Domain Lifecycle and Signal Teardown
+// SPEC-HAL-162: Window and Domain Lifecycle and Signal Teardown
 //
 // This module provides the central registry for WindowId and InteractionDomainId
 // lifecycle state. It is the single source of truth for identity validity.

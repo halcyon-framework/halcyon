@@ -1,5 +1,5 @@
-// RFC-HAL-226: Tooltip Payload Model
-// RFC-HAL-226A: Tooltip Framework — Manager, Placement, Trigger Registration
+// SPEC-HAL-226: Tooltip Payload Model
+// SPEC-HAL-226A: Tooltip Framework — Manager, Placement, Trigger Registration
 
 use crate::core::math::{Point, RectF, Size};
 use crate::utils::id::TreeWidgetId;
@@ -13,7 +13,7 @@ pub enum TooltipPayload {
 }
 
 // ============================================================================
-// RFC-HAL-226A: Tooltip trigger registration
+// SPEC-HAL-226A: Tooltip trigger registration
 // ============================================================================
 
 /// A tooltip trigger region registered by a widget during paint.
@@ -24,7 +24,7 @@ pub struct TooltipTrigger {
 }
 
 // ============================================================================
-// RFC-HAL-226A: Tooltip timing configuration
+// SPEC-HAL-226A: Tooltip timing configuration
 // ============================================================================
 
 /// Tooltip timing configuration (from theme).
@@ -50,7 +50,7 @@ impl Default for TooltipTiming {
 }
 
 // ============================================================================
-// RFC-HAL-226A: Tooltip placement
+// SPEC-HAL-226A: Tooltip placement
 // ============================================================================
 
 /// Preferred tooltip placement relative to trigger rect.
@@ -150,7 +150,7 @@ pub fn compute_tooltip_anchor(
 }
 
 // ============================================================================
-// RFC-HAL-226A: Tooltip lifecycle manager
+// SPEC-HAL-226A: Tooltip lifecycle manager
 // ============================================================================
 
 struct TooltipHoverTarget {

@@ -1,15 +1,15 @@
-# RFC-HAL-207: Application-Layer Value Binding & UI Boundary Law
+# SPEC-HAL-207: Application-Layer Value Binding & UI Boundary Law
 
 **Status:** Binding
 **Layer:** Application / State Integration
 **Scope:** All widget → application data flows
-**Ground Truth:** RFC-HAL-188A, RFC-HAL-201, RFC-HAL-206, RFC-HAL-246, RFC-HAL-247
+**Ground Truth:** SPEC-HAL-188A, SPEC-HAL-201, SPEC-HAL-206, SPEC-HAL-246, SPEC-HAL-247
 
 ---
 
 ## 0. Purpose
 
-This RFC defines the only legal mechanism by which application state may consume widget-produced values.
+This SPEC defines the only legal mechanism by which application state may consume widget-produced values.
 
 It exists to:
 
@@ -19,7 +19,7 @@ It exists to:
 - make value transfer explicit, deterministic, and frame-safe
 - provide a user-facing API that is usable without leaking low-level mechanics
 
-This RFC is binding law, not a convenience API description.
+This SPEC is binding law, not a convenience API description.
 
 ---
 
@@ -109,9 +109,9 @@ Widgets:
 They do not:
 
 - store application state
-- store navigation state (owned by NavigationHost — RFC-HAL-247)
-- store focus state (owned by NavigationSurfaceOrchestrator — RFC-HAL-247)
-- store surface identity (owned by Compositor via Orchestrator — RFC-HAL-247)
+- store navigation state (owned by NavigationHost — SPEC-HAL-247)
+- store focus state (owned by NavigationSurfaceOrchestrator — SPEC-HAL-247)
+- store surface identity (owned by Compositor via Orchestrator — SPEC-HAL-247)
 - synchronize models
 - manage ownership
 - coordinate async behavior
@@ -235,7 +235,7 @@ The API must make this structurally impossible.
 
 ## 7. Required API Shape (Implications)
 
-This RFC requires the existence of:
+This SPEC requires the existence of:
 
 - an application-layer binding facade
 - string-keyed widget lookup
@@ -256,7 +256,7 @@ It forbids:
 
 No UX improvement, convenience feature, or shortcut may violate these invariants.
 
-If new behavior is needed, a new RFC must be written.
+If new behavior is needed, a new SPEC must be written.
 
 ---
 
@@ -497,7 +497,7 @@ binder.bind(cx, |b| {
 
 ## 10. Authority Rebinding (Post-Navigation v2)
 
-Every value-binding example in this RFC binds to exactly one authority.
+Every value-binding example in this SPEC binds to exactly one authority.
 
 | Example | Authority | Relationship |
 |---|---|---|
@@ -508,7 +508,7 @@ Every value-binding example in this RFC binds to exactly one authority.
 | `writer.set_bool(key, new_checked)` | ChangeWriter | Widget **derives** key from FormBinder; **owns** emission timing |
 | `form.bind(cx, \|b\| { ... })` | FormBinder | Application layer **owns** the binding pass; **consumes** all dirty slots |
 
-No binding in this RFC crosses an authority boundary. FormBinder is the sole intermediary between widget emission and application state consumption.
+No binding in this SPEC crosses an authority boundary. FormBinder is the sole intermediary between widget emission and application state consumption.
 
 ---
 
@@ -519,13 +519,13 @@ No binding in this RFC crosses an authority boundary. FormBinder is the sole int
 | Widget emits value via ChangeWriter | FormBinder | Legal | Single authority; edge-triggered |
 | Application consumes value via .sync() | FormBinder | Legal | Single authority; snapshot semantics |
 | Application consumes value via .take() | FormBinder | Legal | Single authority; exactly-once |
-| Widget reads navigation path | NavigationHost | **Illegal** | Violates INV-207-B1; navigation state owned by NavigationHost (RFC-HAL-247) |
-| Widget reads focused surface | NavigationSurfaceOrchestrator | **Illegal** | Violates INV-207-B1; focus state owned by Orchestrator (RFC-HAL-247) |
-| Widget reads compositor surface identity | Compositor | **Illegal** | Violates INV-207-B1; surface identity owned by Compositor (RFC-HAL-247) |
-| Widget reads overlay stack | NavigationSurfaceOrchestrator | **Illegal** | Violates INV-207-B1; overlay state owned by Orchestrator (RFC-HAL-247) |
-| Binding spans two surfaces | None | **Illegal** | No single authority; violates root isolation (RFC-HAL-237) |
-| FormBinder projects navigation state | NavigationHost | **Illegal** | FormBinder owns value binding only; navigation projection owned by Orchestrator (RFC-HAL-246) |
-| FormBinder consumes NavigationProjection | NavigationSurfaceOrchestrator | **Illegal** | NavigationProjection is consumed by SurfaceStack, not FormBinder (RFC-HAL-246) |
+| Widget reads navigation path | NavigationHost | **Illegal** | Violates INV-207-B1; navigation state owned by NavigationHost (SPEC-HAL-247) |
+| Widget reads focused surface | NavigationSurfaceOrchestrator | **Illegal** | Violates INV-207-B1; focus state owned by Orchestrator (SPEC-HAL-247) |
+| Widget reads compositor surface identity | Compositor | **Illegal** | Violates INV-207-B1; surface identity owned by Compositor (SPEC-HAL-247) |
+| Widget reads overlay stack | NavigationSurfaceOrchestrator | **Illegal** | Violates INV-207-B1; overlay state owned by Orchestrator (SPEC-HAL-247) |
+| Binding spans two surfaces | None | **Illegal** | No single authority; violates root isolation (SPEC-HAL-237) |
+| FormBinder projects navigation state | NavigationHost | **Illegal** | FormBinder owns value binding only; navigation projection owned by Orchestrator (SPEC-HAL-246) |
+| FormBinder consumes NavigationProjection | NavigationSurfaceOrchestrator | **Illegal** | NavigationProjection is consumed by SurfaceStack, not FormBinder (SPEC-HAL-246) |
 
 ---
 
@@ -534,11 +534,11 @@ No binding in this RFC crosses an authority boundary. FormBinder is the sole int
 The following bindings were previously unaddressed. They are now explicitly forbidden.
 
 - **Navigation path as a bindable value.** Navigation path is owned by NavigationHost. It is not a widget-emitted value. FormBinder must not consume it.
-- **Focus state as a bindable value.** Focused surface is owned by NavigationSurfaceOrchestrator. Widgets must not observe it via binding. SurfaceStack consumes it via NavigationProjection (RFC-HAL-246).
+- **Focus state as a bindable value.** Focused surface is owned by NavigationSurfaceOrchestrator. Widgets must not observe it via binding. SurfaceStack consumes it via NavigationProjection (SPEC-HAL-246).
 - **Surface identity as a bindable value.** CompositorSurfaceId is owned by Compositor via Orchestrator. It is not application state. FormBinder must not intern, store, or transfer it.
 - **Cross-surface value binding.** A FormBinder instance operates within a single surface context. Binding a widget in surface A to application state via a FormBinder in surface B is forbidden. Each surface owns its own binding scope.
 - **Overlay state as a bindable value.** Overlay stack depth, overlay kind, and overlay surface identity are owned by NavigationSurfaceOrchestrator. They are not widget-emitted values.
-- **NavigationProjection fields as bindable values.** NavigationProjection (RFC-HAL-246) is consumed by SurfaceStack. Its fields must not be re-routed through FormBinder.
+- **NavigationProjection fields as bindable values.** NavigationProjection (SPEC-HAL-246) is consumed by SurfaceStack. Its fields must not be re-routed through FormBinder.
 
 ---
 

@@ -1,4 +1,4 @@
-//! RFC-HAL-263: Image Pipeline Demo
+//! SPEC-HAL-263: Image Pipeline Demo
 //!
 //! Minimal proof-of-concept for the image pipeline:
 //! - Left: Image quad rendered under a rounded clip (16px radius)
@@ -27,7 +27,7 @@ const TEX_ID: u64 = 1;
 const TEX_SIZE: u32 = 64;
 
 fn main() {
-    println!("=== RFC-HAL-263: Image Pipeline Demo ===");
+    println!("=== SPEC-HAL-263: Image Pipeline Demo ===");
     println!("Left:  Image under rounded clip (16px radius)");
     println!("Right: Image without clip");
     println!("Escape to exit.");
@@ -73,7 +73,7 @@ impl ApplicationHandler for ImageDemoApp {
             event_loop
                 .create_window(
                     WindowAttributes::default()
-                        .with_title("RFC-HAL-263: Image Pipeline Demo")
+                        .with_title("SPEC-HAL-263: Image Pipeline Demo")
                         .with_inner_size(winit::dpi::PhysicalSize::new(WIDTH, HEIGHT)),
                 )
                 .unwrap(),

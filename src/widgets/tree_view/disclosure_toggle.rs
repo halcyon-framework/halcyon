@@ -36,7 +36,7 @@ enum ToggleState {
 
 /// Disclosure toggle: interactive expand/collapse indicator for tree nodes.
 ///
-/// Interaction model mirrors Button (RFC-HAL-011/021):
+/// Interaction model mirrors Button (SPEC-HAL-011/021):
 ///   - Down → Pressed + pointer capture
 ///   - Move during capture → visual feedback based on inside/outside
 ///   - Up inside → toggle + callback
@@ -371,7 +371,7 @@ impl Widget for DisclosureToggle {
         self.id
     }
 
-    // Hover lifecycle (mirrors Button: RFC-HAL-038 Stage 7 / RFC-HAL-021).
+    // Hover lifecycle (mirrors Button: SPEC-HAL-038 Stage 7 / SPEC-HAL-021).
 
     fn on_hover_enter(&mut self, cx: &mut EventContext) {
         if self.state != ToggleState::Pressed {

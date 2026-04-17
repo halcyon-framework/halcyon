@@ -1,21 +1,21 @@
-# RFC-HAL-185: ListView Persistence Scope Law
+# SPEC-HAL-185: ListView Persistence Scope Law
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** State / Temporal Consistency Law
 **Scope:** ListView, TreeView projection, any TabularView-backed row-centric component
-**Depends on:** RFC-HAL-179, RFC-HAL-180, RFC-HAL-181, RFC-HAL-182, RFC-HAL-183, RFC-HAL-184, RFC-HAL-158
+**Depends on:** SPEC-HAL-179, SPEC-HAL-180, SPEC-HAL-181, SPEC-HAL-182, SPEC-HAL-183, SPEC-HAL-184, SPEC-HAL-158
 **Non-Goals:** Storage backend, serialization format, user profiles, sync, migration
 
 ---
 
 ## 1. Purpose
 
-This RFC defines what ListView is allowed to persist, when persistence may be applied, and what persistence MUST NOT affect.
+This SPEC defines what ListView is allowed to persist, when persistence may be applied, and what persistence MUST NOT affect.
 
 Persistence is a temporal authority.
 If unconstrained, it breaks invariants by mutating structure at illegal phases or restoring state that violates current configuration.
 
-This RFC exists to prevent:
+This SPEC exists to prevent:
 
 * startup geometry jumps,
 * focus/selection corruption,
@@ -120,8 +120,8 @@ Direct writes to resolved geometry are forbidden.
 
 Persisted values MUST be clamped or rejected if they violate:
 
-* minimum column width invariants (RFC-HAL-180)
-* fixed row height model (RFC-HAL-183)
+* minimum column width invariants (SPEC-HAL-180)
+* fixed row height model (SPEC-HAL-183)
 * column count or identity changes
 * forbidden reorder modes
 
@@ -137,7 +137,7 @@ Persistence MUST NOT:
 
 * trigger additional layout passes beyond the initial resolution
 * cause visible geometry jumps after first paint
-* override geometry computed by RFC-HAL-168
+* override geometry computed by SPEC-HAL-168
 
 If persistence causes visible movement post-layout, the implementation is wrong.
 
@@ -149,7 +149,7 @@ If persistence causes visible movement post-layout, the implementation is wrong.
 
 Focus MUST NOT be restored from persistence.
 
-* Focus enters via explicit interaction only (RFC-HAL-184).
+* Focus enters via explicit interaction only (SPEC-HAL-184).
 * Persisted focus creates invisible, invalid anchors.
 
 **INV-PERSIST-SEL-1 — Selection Is Not Restored**
@@ -157,7 +157,7 @@ Focus MUST NOT be restored from persistence.
 Selection MUST NOT be restored automatically.
 
 * Selection is contextual and data-dependent.
-* Persisting selection violates RFC-HAL-178 and PM-001.
+* Persisting selection violates SPEC-HAL-178 and PM-001.
 
 ---
 
@@ -186,13 +186,13 @@ The following are architecturally illegal:
 * persisting by index instead of identity
 * silently coercing illegal persisted values
 
-Any occurrence is an RFC violation.
+Any occurrence is an SPEC violation.
 
 ---
 
 ## 11. Acceptance Criteria
 
-RFC-HAL-185 is satisfied when:
+SPEC-HAL-185 is satisfied when:
 
 * only the allowed state set is persisted
 * persistence is applied before first layout only

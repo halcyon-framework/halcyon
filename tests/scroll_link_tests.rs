@@ -1,4 +1,4 @@
-// RFC-HAL-133 Phase 1: Linked and Synchronized Scrolling Tests
+// SPEC-HAL-133 Phase 1: Linked and Synchronized Scrolling Tests
 //
 // Verifies anchor-based linked scrolling between ScrollArea instances.
 // Phase 1: AnchorSync mode only - no offset-based fallback.
@@ -286,7 +286,7 @@ fn test_only_anchor_sync_mode_exists() {
 }
 
 // ============================================================================
-// RFC-HAL-133 Phase 2: Engine → Widget Contract Tightening Tests
+// SPEC-HAL-133 Phase 2: Engine → Widget Contract Tightening Tests
 // ============================================================================
 
 use halcyon::core::widget_tree::NodeId;
@@ -438,7 +438,7 @@ fn test_axis_both_accepted_with_dual_support() {
 
 #[test]
 fn test_vertical_intent_filters_horizontal_components() {
-    // RFC-HAL-133 Phase 2: Vertical intent should zero out horizontal components
+    // SPEC-HAL-133 Phase 2: Vertical intent should zero out horizontal components
     let mut scroll_area = ScrollArea::new(NodeId(0))
         .with_scroll_group(ScrollGroupId::new(1))
         .enable_vertical_scrollbar(true)
@@ -460,7 +460,7 @@ fn test_vertical_intent_filters_horizontal_components() {
 
 #[test]
 fn test_horizontal_intent_filters_vertical_components() {
-    // RFC-HAL-133 Phase 2: Horizontal intent should zero out vertical components
+    // SPEC-HAL-133 Phase 2: Horizontal intent should zero out vertical components
     let mut scroll_area = ScrollArea::new(NodeId(0))
         .with_scroll_group(ScrollGroupId::new(1))
         .enable_vertical_scrollbar(false)
@@ -515,12 +515,12 @@ fn test_supported_scroll_axis_defaults_to_vertical() {
 }
 
 // ============================================================================
-// RFC-HAL-133 Phase 2: No Recursive Linked Scroll Emission
+// SPEC-HAL-133 Phase 2: No Recursive Linked Scroll Emission
 // ============================================================================
 
 #[test]
 fn test_no_recursive_linked_scroll_emission() {
-    // RFC-HAL-133 Phase 2: Prove that applying a linked anchor to a ScrollArea
+    // SPEC-HAL-133 Phase 2: Prove that applying a linked anchor to a ScrollArea
     // does NOT emit a new ScrollIntent. Linked-scroll application must be passive.
     //
     // This test uses the same engine path as production:
@@ -600,7 +600,7 @@ fn test_no_recursive_linked_scroll_emission() {
     assert_eq!(
         coord.pending_count(),
         0,
-        "RFC-HAL-133: Coordinator must have zero intents after linked anchor application. \
+        "SPEC-HAL-133: Coordinator must have zero intents after linked anchor application. \
          If non-zero, ScrollArea recursively emitted a ScrollIntent - this is FORBIDDEN."
     );
 
@@ -608,7 +608,7 @@ fn test_no_recursive_linked_scroll_emission() {
     let token_after_apply = coord.current_token();
     assert_eq!(
         token_after_drain, token_after_apply,
-        "RFC-HAL-133: No new token should be generated during linked anchor application. \
+        "SPEC-HAL-133: No new token should be generated during linked anchor application. \
          Token changed from {} to {} - indicates recursive emission.",
         token_after_drain, token_after_apply
     );

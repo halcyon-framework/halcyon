@@ -1,21 +1,21 @@
-# RFC-HAL-199: Popup, ComboBox, and Anchored Selection Controls
+# SPEC-HAL-199: Popup, ComboBox, and Anchored Selection Controls
 
 **Status:** Draft (Proposed)
 **Layer:** Core UI Primitives / Interaction Infrastructure
 **Scope:** All selection-based widgets (ListView, TreeView, GridView, Settings Panels, Context Menus)
-**Depends On:** RFC-HAL-179, RFC-HAL-195, RFC-HAL-196, RFC-HAL-197, RFC-HAL-198
-**Bound By:** RFC-HAL-002 §3.11 (No Interpretive Intent Resolution), §4.11 (Explicit Commit Authority)
+**Depends On:** SPEC-HAL-179, SPEC-HAL-195, SPEC-HAL-196, SPEC-HAL-197, SPEC-HAL-198
+**Bound By:** SPEC-HAL-002 §3.11 (No Interpretive Intent Resolution), §4.11 (Explicit Commit Authority)
 **Non-Goals:** Widget-owned search logic, widget-owned async fetching, hierarchical popup structures, multi-column popup layouts
 
 ---
 
 ## 0. Purpose
 
-This RFC introduces a foundational popup / overlay system and a feature-complete ComboBox control built on top of it.
+This SPEC introduces a foundational popup / overlay system and a feature-complete ComboBox control built on top of it.
 
 The goal is not to introduce a cosmetic widget, but to establish a reusable, authority-correct, composition-first infrastructure for all anchored, transient, selection-based UI interactions.
 
-This RFC deliberately avoids advanced features (search, async data, virtualization) while still being feature-complete for real-world use.
+This SPEC deliberately avoids advanced features (search, async data, virtualization) while still being feature-complete for real-world use.
 
 ---
 
@@ -41,14 +41,14 @@ ComboBox is the forcing function that makes these deficiencies explicit.
 
 ## 2. Non-Goals (Pandora Box Guardrails)
 
-This RFC explicitly does NOT include:
+This SPEC explicitly does NOT include:
 
 - Widget-owned search logic
 - Widget-owned async fetching
 - Hierarchical popup structures
 - Multi-column popup layouts
 
-These are deferred to future RFCs.
+These are deferred to future SPECs.
 
 ---
 
@@ -268,7 +268,7 @@ The following widget-side behaviors are permanently forbidden:
 
 Widgets MAY assist intent formation (highlighting matches, displaying suggestions, scrolling to candidates), but all assistance MUST remain reversible. Only explicit user actions produce commits.
 
-This section enforces RFC-HAL-002 §3.11 (No Interpretive Intent Resolution) and §4.11 (Explicit Commit Authority) within the ComboBox domain.
+This section enforces SPEC-HAL-002 §3.11 (No Interpretive Intent Resolution) and §4.11 (Explicit Commit Authority) within the ComboBox domain.
 
 ### 6.10 Terminology
 
@@ -319,15 +319,15 @@ Without ListView-specific logic.
 - Hierarchical menus
 - Async data adapters
 
-Each requires a separate RFC.
+Each requires a separate SPEC.
 
-Note: Input-driven selection and search-as-you-type are now architecturally permitted via §6.5-6.8. They are adapter-driven features, not widget features, and do not require a separate RFC.
+Note: Input-driven selection and search-as-you-type are now architecturally permitted via §6.5-6.8. They are adapter-driven features, not widget features, and do not require a separate SPEC.
 
 ---
 
 ## 10. Summary
 
-This RFC establishes:
+This SPEC establishes:
 
 - Popup as a first-class primitive
 - ListPopup as a reusable selection surface

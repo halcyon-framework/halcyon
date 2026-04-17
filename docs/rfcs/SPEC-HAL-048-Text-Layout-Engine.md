@@ -1,26 +1,26 @@
-# RFC-HAL-048: Paragraph & Text Layout Engine
+# SPEC-HAL-048: Paragraph & Text Layout Engine
 
 Status: Implemented
 Author: JC
 
 Depends on:
 
-* **RFC-HAL-006** (Text & Font System)
-* **RFC-HAL-047** (Native Text Rendering Backends)
-* **RFC-HAL-001** (Core Architecture)
-* **RFC-HAL-008** (Layout Engine)
+* **SPEC-HAL-006** (Text & Font System)
+* **SPEC-HAL-047** (Native Text Rendering Backends)
+* **SPEC-HAL-001** (Core Architecture)
+* **SPEC-HAL-008** (Layout Engine)
 
 Related:
 
-* **RFC-HAL-049** (Font Collections & Fallback Rules)
-* **RFC-HAL-051** (FontManager & Font Resolution)
-* **RFC-HAL-065** (TextShaper)
+* **SPEC-HAL-049** (Font Collections & Fallback Rules)
+* **SPEC-HAL-051** (FontManager & Font Resolution)
+* **SPEC-HAL-065** (TextShaper)
 
 ---
 
 ## 1. Purpose
 
-This RFC defines Halcyon's **Paragraph Layout Engine**:
+This SPEC defines Halcyon's **Paragraph Layout Engine**:
 
 * Multi-line text layout with word/cluster line breaking
 * Per-span styling (font size, weight, color)
@@ -253,7 +253,7 @@ ParagraphLayoutEngine::layout_with_fonts(
 ) -> Vec<Line>
 ```
 
-This integrates with RFC-049/RFC-051:
+This integrates with SPEC-049/SPEC-051:
 
 - Font resolution uses `FontResolver` which queries `FontManager`
 - Missing glyph detection (glyph_id == 0) triggers fallback
@@ -349,9 +349,9 @@ The following are **removed** or **deprecated**:
 
 ## 13. Future Extensions (RichText Spans)
 
-Future RFCs will add:
+Future SPECs will add:
 
-- **RFC-HAL-050**: HarfBuzz integration for complex shaping (RTL, ligatures)
+- **SPEC-HAL-050**: HarfBuzz integration for complex shaping (RTL, ligatures)
 - **Rich text spans**: Mixed styles within paragraphs with proper run splitting
 - **Inline elements**: Images, links, custom widgets within text flow
 - **Selection/editing**: Cursor positioning and text selection APIs

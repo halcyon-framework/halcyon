@@ -1,4 +1,4 @@
-// RFC-HAL-038: Button Behavior Tests - Pointer Button Filtering
+// SPEC-HAL-038: Button Behavior Tests - Pointer Button Filtering
 //
 // Tests that verify buttons only respond to Primary (left) mouse button,
 // ignoring Secondary (right) and other buttons.
@@ -95,9 +95,9 @@ fn get_event_context(tree: &mut WidgetTree, root: NodeId) -> EventContext<'_> {
         0,
         std::ptr::null_mut(),
         None,  // INV-TEXT-GEOM-PHASE: No text engine in test
-        None,  // RFC-HAL-021 Stage 2.5: Animation capability optional
+        None,  // SPEC-HAL-021 Stage 2.5: Animation capability optional
         false, // has_pointer_capture
-        false, // RFC-HAL-268: Not relevant for tests
+        false, // SPEC-HAL-268: Not relevant for tests
     )
 }
 
@@ -603,7 +603,7 @@ fn test_paint_does_not_emit_callback() {
     );
     let rect = RectF::new(0.0, 0.0, 100.0, 40.0);
 
-    // RFC-HAL-146: Enter paint authority before calling paint
+    // SPEC-HAL-146: Enter paint authority before calling paint
     enter_paint_authority();
     button.paint(&mut cx, rect, &[]);
     exit_paint_authority();
@@ -692,7 +692,7 @@ fn test_pointer_release_inside_fires() {
 }
 
 // ============================================================================
-// RFC-HAL-021-A: Pressed Visual Phase Tests
+// SPEC-HAL-021-A: Pressed Visual Phase Tests
 // ============================================================================
 
 #[test]
@@ -873,7 +873,7 @@ fn test_pressed_visual_does_not_affect_click_semantics() {
 
 #[test]
 fn test_keyboard_activation_does_not_start_pressed_animation() {
-    // Per RFC-HAL-021-A: keyboard activation must NOT trigger pressed visuals
+    // Per SPEC-HAL-021-A: keyboard activation must NOT trigger pressed visuals
     let click_count = Rc::new(RefCell::new(0u32));
     let (mut button, mut tree) = setup_button_test(click_count.clone());
     let root = tree.root.unwrap();
@@ -896,7 +896,7 @@ fn test_keyboard_activation_does_not_start_pressed_animation() {
 }
 
 // ============================================================================
-// RFC-HAL-021 Stage 7: Animation Visual State Initialization (ANIM-INV-10)
+// SPEC-HAL-021 Stage 7: Animation Visual State Initialization (ANIM-INV-10)
 // ============================================================================
 
 #[test]

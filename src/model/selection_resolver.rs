@@ -1,10 +1,10 @@
-//! RFC-HAL-199 §6.5-6.8: Selection Resolver Contract
+//! SPEC-HAL-199 §6.5-6.8: Selection Resolver Contract
 //!
 //! Defines the data-layer interface for commit resolution in selection controls
 //! (ComboBox, ListPopup, etc.). All matching, filtering, ranking, and commit
 //! policy logic lives here — never in widgets.
 //!
-//! Bound by RFC-HAL-002 §3.11 (No Interpretive Intent Resolution) and
+//! Bound by SPEC-HAL-002 §3.11 (No Interpretive Intent Resolution) and
 //! §4.11 (Explicit Commit Authority).
 //!
 //! ## Widget Boundary
@@ -60,7 +60,7 @@ pub struct OptionEntry<'a> {
 // Commit Source
 // =============================================================================
 
-/// How the commit was triggered (RFC-HAL-199 §6.6).
+/// How the commit was triggered (SPEC-HAL-199 §6.6).
 ///
 /// Two sources only. No booleans. No implicit disambiguation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,7 +117,7 @@ pub enum RejectionReason {
     Custom(String),
 }
 
-/// The resolver's decision (RFC-HAL-199 §6.5-6.8).
+/// The resolver's decision (SPEC-HAL-199 §6.5-6.8).
 ///
 /// Two states only. Commit or Reject.
 /// The resolver is called on explicit commit actions and must decide.
@@ -133,7 +133,7 @@ pub enum ResolverDecision {
 // Selection Resolver Trait
 // =============================================================================
 
-/// RFC-HAL-199 §6.5-6.8: Selection resolver contract.
+/// SPEC-HAL-199 §6.5-6.8: Selection resolver contract.
 ///
 /// Resolvers are pure, deterministic, side-effect free functions
 /// that decide what happens when a user commits in a selection control.

@@ -110,7 +110,7 @@ fn test_color_independence() {
     let key = make_key(42, 8);
     assert_eq!(key.path_hash, 42);
     // No color field exists on MeshCacheKey — this is a compile-time structural guarantee.
-    // We verify the key contains exactly the fields defined in the RFC.
+    // We verify the key contains exactly the fields defined in the SPEC.
     let _key2 = MeshCacheKey {
         path_hash: key.path_hash,
         render_width_q: key.render_width_q,

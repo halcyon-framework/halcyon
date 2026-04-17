@@ -2,7 +2,7 @@
 // TabularSubstrate Row Identity Stability Integration Tests
 // =============================================================================
 //
-// Tests for RFC-HAL-167: Row and cell identity stability.
+// Tests for SPEC-HAL-167: Row and cell identity stability.
 // All tests use only public APIs.
 // =============================================================================
 

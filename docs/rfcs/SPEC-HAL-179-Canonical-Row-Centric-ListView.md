@@ -1,18 +1,18 @@
-# RFC-HAL-179: Canonical Row-Centric ListView
+# SPEC-HAL-179: Canonical Row-Centric ListView
 
 **Status:** Draft (Foundational)
 **Layer:** Core Widget / Interaction Component
 **Scope:** ListView identity, responsibility, and boundaries
 **Supersedes:** None (first lawful definition of ListView in Halcyon)
-**Parent:** RFC-HAL-164 (TabularSubstrate — semantic engine authority)
-**Related:** RFC-HAL-164–178 (TabularSubstrate series — all semantic authorities)
+**Parent:** SPEC-HAL-164 (TabularSubstrate — semantic engine authority)
+**Related:** SPEC-HAL-164–178 (TabularSubstrate series — all semantic authorities)
 **Non-Goals:** Mechanics, APIs, rendering contracts, TreeView, Grid, editing lifecycle
 
 ---
 
 ## 1. Purpose
 
-This RFC defines ListView as a complete, canonical interaction component in Halcyon.
+This SPEC defines ListView as a complete, canonical interaction component in Halcyon.
 
 ListView is not:
 
@@ -31,8 +31,8 @@ ListView is a first-class component intended to serve as the foundation for:
 * data inspection surfaces,
 * and other row-oriented interaction structures.
 
-This RFC establishes identity, responsibility, and boundaries only.
-Mechanics, APIs, and rendering contracts are defined in subsequent RFCs or amendments.
+This SPEC establishes identity, responsibility, and boundaries only.
+Mechanics, APIs, and rendering contracts are defined in subsequent SPECs or amendments.
 
 ---
 
@@ -44,9 +44,9 @@ ListView is a row-centric interaction surface that presents an ordered set of ro
 
 ListView:
 
-* provides row identity as a composition input to TabularSubstrate (substrate owns authoritative row identity and effective row order per RFC-HAL-164)
-* provides column configuration inputs (min/max/preferred/flex/visibility) to TabularSubstrate (substrate owns Column Model and resolved geometry per RFC-HAL-165/168)
-* exposes selection at component boundary (selection semantics are owned by TabularSubstrate per RFC-HAL-178)
+* provides row identity as a composition input to TabularSubstrate (substrate owns authoritative row identity and effective row order per SPEC-HAL-164)
+* provides column configuration inputs (min/max/preferred/flex/visibility) to TabularSubstrate (substrate owns Column Model and resolved geometry per SPEC-HAL-165/168)
+* exposes selection at component boundary (selection semantics are owned by TabularSubstrate per SPEC-HAL-178)
 * maps gestures and input events to TabularSubstrate intents (selection, sort, resize, navigation)
 * coordinates horizontal and vertical scrolling
 * defines visual presentation and styling
@@ -100,7 +100,7 @@ There is no cell-centric ListView variant.
 * Header does not scroll vertically with the body.
 * Header participates in horizontal scrolling alignment.
 
-Header interaction (sorting, resizing, affordances) is implemented via intent mapping in ListView; semantic authority for these operations belongs to TabularSubstrate (RFC-HAL-164–178).
+Header interaction (sorting, resizing, affordances) is implemented via intent mapping in ListView; semantic authority for these operations belongs to TabularSubstrate (SPEC-HAL-164–178).
 
 ---
 
@@ -138,14 +138,14 @@ ListView MUST NOT duplicate or shadow TabularSubstrate semantic authority.
 
 ListView MUST NOT maintain parallel state for any substrate-owned semantic.
 
-TabularSubstrate (RFC-HAL-164–178) is the authoritative semantic engine. It owns:
+TabularSubstrate (SPEC-HAL-164–178) is the authoritative semantic engine. It owns:
 
-* Row identity and effective row order (RFC-HAL-164, RFC-HAL-171, RFC-HAL-172)
-* Column Model and resolved horizontal geometry (RFC-HAL-165, RFC-HAL-168)
-* Selection semantics (RFC-HAL-178)
-* Focus and navigation semantics (RFC-HAL-175)
-* Edit arbitration (RFC-HAL-174)
-* Intent execution (RFC-HAL-177)
+* Row identity and effective row order (SPEC-HAL-164, SPEC-HAL-171, SPEC-HAL-172)
+* Column Model and resolved horizontal geometry (SPEC-HAL-165, SPEC-HAL-168)
+* Selection semantics (SPEC-HAL-178)
+* Focus and navigation semantics (SPEC-HAL-175)
+* Edit arbitration (SPEC-HAL-174)
+* Intent execution (SPEC-HAL-177)
 
 ListView provides policy, intent mapping, and composition above the substrate. These are responsibilities, not authorities.
 
@@ -176,7 +176,7 @@ ListView guarantees:
 
 ## 7. Non-Goals (Explicit)
 
-This RFC does not define:
+This SPEC does not define:
 
 * TreeView behavior
 * Grid / spreadsheet semantics
@@ -191,7 +191,7 @@ Those are explicitly deferred.
 
 ## 8. Minimal Demo Objective (Constraint Anchor)
 
-A minimal lawful demo for this RFC MUST demonstrate:
+A minimal lawful demo for this SPEC MUST demonstrate:
 
 * A ListView with:
     * mandatory header

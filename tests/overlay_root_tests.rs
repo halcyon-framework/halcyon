@@ -1,5 +1,5 @@
 // ============================================================================
-// RFC-HAL-127 Stage 1 & 2: OverlayRoot Integration Tests
+// SPEC-HAL-127 Stage 1 & 2: OverlayRoot Integration Tests
 // ============================================================================
 //
 // These tests verify that the OverlayRoot structure is properly exported

@@ -34,10 +34,10 @@ pub use render_graph::{
 };
 
 // ============================================================================
-// RFC-HAL-040 Stage 1: Frame Epoch Model
+// SPEC-HAL-040 Stage 1: Frame Epoch Model
 // ============================================================================
 
-/// RFC-HAL-040: Monotonically increasing frame counter for GPU resource lifetimes.
+/// SPEC-HAL-040: Monotonically increasing frame counter for GPU resource lifetimes.
 ///
 /// This is the canonical source of truth for resource lifetimes in the renderer.
 /// Each successful frame rendered via `render_multi()` advances the epoch by exactly 1.

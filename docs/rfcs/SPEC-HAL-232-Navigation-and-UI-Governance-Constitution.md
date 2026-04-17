@@ -1,18 +1,18 @@
-# RFC-HAL-232: Navigation and UI Governance Constitution
+# SPEC-HAL-232: Navigation and UI Governance Constitution
 
 **Status:** Foundational / Binding
 **Layer:** System Constitution / Authority Model
 **Owner:** Core Architecture
-**Depends On:** RFC-HAL-001, RFC-HAL-002, RFC-HAL-228 through RFC-HAL-231
+**Depends On:** SPEC-HAL-001, SPEC-HAL-002, SPEC-HAL-228 through SPEC-HAL-231
 **Applies To:** All surface-hosting controls, navigation systems, and projected UI
 
 ---
 
 ## 0. Purpose
 
-This RFC seals the NavigationHost system (HAL-228–231) as the sole lawful authority for UI surface projection, navigation resolution, and structural composition across the runtime. It forbids implicit surface creation, manual view pushing, or ad-hoc resolution logic. It formalizes jurisdiction boundaries for navigation, projection, and UI lifecycle.
+This SPEC seals the NavigationHost system (HAL-228–231) as the sole lawful authority for UI surface projection, navigation resolution, and structural composition across the runtime. It forbids implicit surface creation, manual view pushing, or ad-hoc resolution logic. It formalizes jurisdiction boundaries for navigation, projection, and UI lifecycle.
 
-This RFC elevates HAL-228–231 from implementation to constitutional law.
+This SPEC elevates HAL-228–231 from implementation to constitutional law.
 
 ---
 
@@ -26,7 +26,7 @@ The introduction of NavigationHost, ApplicationGuard, and the structural overrid
 
 Such patterns fatally compromise hierarchy consistency, lifecycle safety, and resolution auditability.
 
-This RFC closes all such escape hatches.
+This SPEC closes all such escape hatches.
 
 ---
 
@@ -75,7 +75,7 @@ Projection chains must be reconstructable from NavigationHost and must leave no 
 
 ## 4. Downstream Enforcement and Dependencies
 
-All future RFCs involving:
+All future SPECs involving:
 - Wizard, Stepper, Onboarding sequences
 - Overlay, Tooltip, Coachmark, Dialog surfaces
 - Multiroot or NestedHost structures
@@ -89,7 +89,7 @@ All future RFCs involving:
 
 ## 5. Constitutional Elevation
 
-Upon adoption, HAL-232 becomes a constitutional override over any prior RFCs that suggest or permit imperative resolution, surface inference, or widget-owned view instantiation.
+Upon adoption, HAL-232 becomes a constitutional override over any prior SPECs that suggest or permit imperative resolution, surface inference, or widget-owned view instantiation.
 
 All existing components must be audited for compliance.
 
@@ -112,13 +112,13 @@ Navigation semantics — path resolution, guard evaluation, surface lifecycle de
 
 Rendering is execution-only. The renderer consumes compositor-native surface snapshots (`SurfaceStackSnapshot`) produced by `Compositor::snapshot()`. It iterates surfaces in compositor-provided order, delegates to GPU pipelines, and terminates. The renderer does not import, reference, or receive `NavigationProjection`, `ProjectedSurfaceView`, or any type from the navigation or orchestrator modules.
 
-Projection types (`NavigationProjection`, `ProjectedSurfaceView`) exist on a separate data path that terminates at ScreenHost (RFC-HAL-248). They are not part of the renderer domain. The renderer has no knowledge that projection exists.
+Projection types (`NavigationProjection`, `ProjectedSurfaceView`) exist on a separate data path that terminates at ScreenHost (SPEC-HAL-248). They are not part of the renderer domain. The renderer has no knowledge that projection exists.
 
-This boundary is sealed. Any change to it — introducing navigation awareness into the renderer, exposing projection types to rendering code, or allowing the renderer to infer navigation state from surface properties — requires an explicit new RFC that states the new boundary. Incidental edits to existing RFCs do not constitute boundary changes.
+This boundary is sealed. Any change to it — introducing navigation awareness into the renderer, exposing projection types to rendering code, or allowing the renderer to infer navigation state from surface properties — requires an explicit new SPEC that states the new boundary. Incidental edits to existing SPECs do not constitute boundary changes.
 
 Guard tests in `src/tests/navigation_projection_boundary_guard.rs` enforce this boundary at the code level.
 
-Cross-references: RFC-HAL-246 §7 (terminology note), RFC-HAL-247 §6–§7 (pipeline stage definitions, sealed boundary), RFC-HAL-248 §10 (sealed boundary: projection vs rendering).
+Cross-references: SPEC-HAL-246 §7 (terminology note), SPEC-HAL-247 §6–§7 (pipeline stage definitions, sealed boundary), SPEC-HAL-248 §10 (sealed boundary: projection vs rendering).
 
 ---
 

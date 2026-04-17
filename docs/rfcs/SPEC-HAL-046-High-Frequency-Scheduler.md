@@ -1,13 +1,13 @@
-# **RFC-HAL-046: Unified High-Frequency Scheduler (Charts, Animations, Low-Latency Systems)**
+# **SPEC-HAL-046: Unified High-Frequency Scheduler (Charts, Animations, Low-Latency Systems)**
 
 **Status:** Implemented
 **Author:** JC
 **Depends on:**
 
-* RFC-HAL-042 (Frame Loop & Engine Ticker)
-* RFC-HAL-043 (Timers, Throttling, Idle Frames)
-* RFC-HAL-044 (Dedicated UI Thread)
-* RFC-HAL-045 (Triple-Buffer Scene Streaming)
+* SPEC-HAL-042 (Frame Loop & Engine Ticker)
+* SPEC-HAL-043 (Timers, Throttling, Idle Frames)
+* SPEC-HAL-044 (Dedicated UI Thread)
+* SPEC-HAL-045 (Triple-Buffer Scene Streaming)
 
 **Planned follow-ups:**
 None — this is the top of the timing chain.
@@ -16,7 +16,7 @@ None — this is the top of the timing chain.
 
 ## **1. Summary**
 
-This RFC introduces the **Unified High-Frequency Scheduler (UHFS)** — a subsystem running *inside the UI Thread* that provides deterministic, low-jitter scheduling for:
+This SPEC introduces the **Unified High-Frequency Scheduler (UHFS)** — a subsystem running *inside the UI Thread* that provides deterministic, low-jitter scheduling for:
 
 * real-time trading charts
 * animated widgets
@@ -27,7 +27,7 @@ This RFC introduces the **Unified High-Frequency Scheduler (UHFS)** — a subsys
 
 Unlike timers (043), UHFS runs at **high frequency**, **fixed timestep**, and **independently** of frame rendering.
 
-This RFC completes Halcyon’s timing architecture.
+This SPEC completes Halcyon’s timing architecture.
 
 ---
 
@@ -77,7 +77,7 @@ UHFS solves all these.
 * No physics engine
 * No separate simulation thread
 
-This RFC is conservative, deterministic, and predictable.
+This SPEC is conservative, deterministic, and predictable.
 
 ---
 
@@ -91,7 +91,7 @@ Runs inside UI thread, before layout/scene build:
 EngineTick {
     now = Instant::now()
     frame_time = ticker.begin_frame(now)
-    scheduler.run(&frame_time)  // <-- RFC-046
+    scheduler.run(&frame_time)  // <-- SPEC-046
     input_fusion.process_frame()
     route_events()
     layout/scene/update
@@ -215,7 +215,7 @@ pub struct HFContext<'a> {
 ### **7.4 EventBus Allocation**
 
 > **NOTE:** The event bus MAY use a dynamically sized buffer (e.g., `Vec`) during the
-> initial RFC-046 implementation. Future revisions (e.g., RFC-05x) SHOULD move to
+> initial SPEC-046 implementation. Future revisions (e.g., SPEC-05x) SHOULD move to
 > a fixed-capacity or preallocated buffer to guarantee zero-allocation behavior
 > in the scheduling hot path.
 
@@ -282,7 +282,7 @@ Charts must handle dropped steps gracefully (e.g., interpolate or skip).
 
 5. **Momentum consistency test**
 
-    * RFC-036 momentum inputs should be stable under GPU load.
+    * SPEC-036 momentum inputs should be stable under GPU load.
 
 ---
 

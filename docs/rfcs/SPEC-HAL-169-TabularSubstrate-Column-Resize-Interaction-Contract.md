@@ -1,18 +1,18 @@
-# RFC-HAL-169: TabularSubstrate — Column Resize Interaction Contract
+# SPEC-HAL-169: TabularSubstrate — Column Resize Interaction Contract
 
 **Status:** Implemented / Closed
 **Layer:** Interaction / Intent Routing (Non-Mutating)  
 **Audience:** Engine, Interaction, Layout  
 **Depends on:**  
-RFC-HAL-009, RFC-HAL-024, RFC-HAL-037, RFC-HAL-128, RFC-HAL-140, RFC-HAL-145, RFC-HAL-158  
-**Parent:** RFC-HAL-164  
-**Consumes:** RFC-HAL-165, RFC-HAL-166, RFC-HAL-168
+SPEC-HAL-009, SPEC-HAL-024, SPEC-HAL-037, SPEC-HAL-128, SPEC-HAL-140, SPEC-HAL-145, SPEC-HAL-158  
+**Parent:** SPEC-HAL-164  
+**Consumes:** SPEC-HAL-165, SPEC-HAL-166, SPEC-HAL-168
 
 ---
 
 ## 1. Purpose
 
-This RFC defines **how column resize interactions are expressed, routed, and authorized** without allowing interaction
+This SPEC defines **how column resize interactions are expressed, routed, and authorized** without allowing interaction
 code to mutate layout or geometry directly.
 
 It exists to prevent:
@@ -89,7 +89,7 @@ On commit:
 
 - a **structural mutation request** is emitted
 - layout invalidation is triggered upstream
-- geometry is recomputed via RFC-HAL-168
+- geometry is recomputed via SPEC-HAL-168
 
 On cancel:
 
@@ -152,7 +152,7 @@ Explicitly illegal:
 
 ## 11. Scope Boundaries
 
-This RFC does **not** define:
+This SPEC does **not** define:
 
 - snapping
 - auto-size
@@ -164,21 +164,21 @@ Those are layered later.
 
 ---
 
-## 12. Relationship to Deprecated RFCs
+## 12. Relationship to Deprecated SPECs
 
-This RFC replaces resize intent from:
+This SPEC replaces resize intent from:
 
-- RFC-HAL-117
-- RFC-HAL-118F
-- RFC-HAL-118L
+- SPEC-HAL-117
+- SPEC-HAL-118F
+- SPEC-HAL-118L
 
 No behavior is inherited.
 
 ---
 
-## 13. Next RFC
+## 13. Next SPEC
 
-RFC-HAL-170 will define:
+SPEC-HAL-170 will define:
 
 **Column Separators and Structural Visual Guides**
 
@@ -186,4 +186,4 @@ RFC-HAL-170 will define:
 
 ## 14. Closure
 
-**This RFC is fully implemented and closed.** Implementation: `src/widgets/tabular_view/intents.rs` (ResizeIntent enum with Begin/Update/Commit/Cancel phases), `mod.rs` (handle_intent dispatch). All invariants (INVARIANT-1 through INVARIANT-5) enforced by intent-only mutation model and pointer capture arbitration. No further work permitted under this RFC.
+**This SPEC is fully implemented and closed.** Implementation: `src/widgets/tabular_view/intents.rs` (ResizeIntent enum with Begin/Update/Commit/Cancel phases), `mod.rs` (handle_intent dispatch). All invariants (INVARIANT-1 through INVARIANT-5) enforced by intent-only mutation model and pointer capture arbitration. No further work permitted under this SPEC.

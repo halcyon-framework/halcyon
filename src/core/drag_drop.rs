@@ -1,4 +1,4 @@
-//! RFC-HAL-241: Drag and Drop session management.
+//! SPEC-HAL-241: Drag and Drop session management.
 //!
 //! Centralized drag state, owned by the interaction domain.
 //! One active session at a time per INV-241.1.

@@ -1,8 +1,8 @@
 // =============================================================================
-// RFC-HAL-255: ColumnGeometryEngine — Extracted Column Geometry Resolution
+// SPEC-HAL-255: ColumnGeometryEngine — Extracted Column Geometry Resolution
 // =============================================================================
 //
-// Extracted from src/widgets/tabular_view/geometry.rs per RFC-HAL-255.
+// Extracted from src/widgets/tabular_view/geometry.rs per SPEC-HAL-255.
 // This engine owns column geometry resolution, invariants, and epoch tracking.
 //
 // INVARIANT-1: Horizontal geometry resolution is owned exclusively by this engine.
@@ -22,7 +22,7 @@ use crate::model::tabular::column::{ColumnId, ColumnModel, ColumnScrollDomain};
 
 /// Resolved geometry for a single column.
 ///
-/// RFC-HAL-168: Resolution outputs are evaluation-local, immutable, and versioned.
+/// SPEC-HAL-168: Resolution outputs are evaluation-local, immutable, and versioned.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ResolvedColumnGeometry {
     /// Column identifier (for cross-referencing).
@@ -37,7 +37,7 @@ pub struct ResolvedColumnGeometry {
 
 /// Read-only column slot projection.
 ///
-/// RFC-HAL-168: Decouples consumers (header, body, editors) from geometry internals.
+/// SPEC-HAL-168: Decouples consumers (header, body, editors) from geometry internals.
 /// Header slots and body slots are identical today, but this abstraction allows
 /// future divergence for pinned columns, group headers, or tree indentation.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -54,8 +54,8 @@ pub struct ColumnSlot {
 
 /// Column Geometry Engine.
 ///
-/// RFC-HAL-255: Extracted from TabularSubstrate as a standalone structural engine.
-/// RFC-HAL-168: Produced by the single resolution point during layout.
+/// SPEC-HAL-255: Extracted from TabularSubstrate as a standalone structural engine.
+/// SPEC-HAL-168: Produced by the single resolution point during layout.
 /// This engine is:
 /// - evaluation-local
 /// - immutable (after resolution)
@@ -96,7 +96,7 @@ pub struct ColumnGeometryEngine {
 
 /// Snap width to integer pixel grid for deterministic comparison.
 ///
-/// RFC-HAL-255: Float drift in available_width must not defeat the short-circuit.
+/// SPEC-HAL-255: Float drift in available_width must not defeat the short-circuit.
 impl ColumnGeometryEngine {
     /// Create an unresolved geometry engine.
     pub fn new() -> Self {
@@ -143,8 +143,8 @@ impl ColumnGeometryEngine {
 
     /// Get total content width.
     ///
-    /// RFC-HAL-168 INVARIANT-6: Panics if called before resolution.
-    /// RFC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    /// SPEC-HAL-168 INVARIANT-6: Panics if called before resolution.
+    /// SPEC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
     pub fn total_width(&self, epoch: u64) -> f32 {
         self.assert_resolved_for_epoch(epoch);
         self.total_width
@@ -152,8 +152,8 @@ impl ColumnGeometryEngine {
 
     /// Get all resolved column geometries.
     ///
-    /// RFC-HAL-168 INVARIANT-6: Panics if called before resolution.
-    /// RFC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    /// SPEC-HAL-168 INVARIANT-6: Panics if called before resolution.
+    /// SPEC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
     pub fn columns(&self, epoch: u64) -> &[ResolvedColumnGeometry] {
         self.assert_resolved_for_epoch(epoch);
         &self.entries
@@ -161,8 +161,8 @@ impl ColumnGeometryEngine {
 
     /// Get resolved geometry for a specific column.
     ///
-    /// RFC-HAL-168 INVARIANT-6: Panics if called before resolution.
-    /// RFC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    /// SPEC-HAL-168 INVARIANT-6: Panics if called before resolution.
+    /// SPEC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
     pub fn get(&self, id: ColumnId, epoch: u64) -> Option<&ResolvedColumnGeometry> {
         self.assert_resolved_for_epoch(epoch);
         self.entries.iter().find(|e| e.column_id == id)
@@ -170,8 +170,8 @@ impl ColumnGeometryEngine {
 
     /// Get column index by ID.
     ///
-    /// RFC-HAL-168 INVARIANT-6: Panics if called before resolution.
-    /// RFC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    /// SPEC-HAL-168 INVARIANT-6: Panics if called before resolution.
+    /// SPEC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
     pub fn index_of(&self, id: ColumnId, epoch: u64) -> Option<usize> {
         self.assert_resolved_for_epoch(epoch);
         self.entries.iter().position(|e| e.column_id == id)
@@ -179,8 +179,8 @@ impl ColumnGeometryEngine {
 
     /// Get header column slots.
     ///
-    /// RFC-HAL-168: Decoupled projection for header domain.
-    /// RFC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    /// SPEC-HAL-168: Decoupled projection for header domain.
+    /// SPEC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
     pub fn header_slots(&self, epoch: u64) -> impl Iterator<Item = ColumnSlot> + '_ {
         self.assert_resolved_for_epoch(epoch);
         self.entries.iter().map(|e| ColumnSlot {
@@ -193,8 +193,8 @@ impl ColumnGeometryEngine {
 
     /// Get body column slots.
     ///
-    /// RFC-HAL-168: Decoupled projection for body domain.
-    /// RFC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    /// SPEC-HAL-168: Decoupled projection for body domain.
+    /// SPEC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
     pub fn body_slots(&self, epoch: u64) -> impl Iterator<Item = ColumnSlot> + '_ {
         self.assert_resolved_for_epoch(epoch);
         self.entries.iter().map(|e| ColumnSlot {
@@ -207,8 +207,8 @@ impl ColumnGeometryEngine {
 
     /// Get pinned column width.
     ///
-    /// RFC-HAL-168 INVARIANT-6: Panics if called before resolution.
-    /// RFC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    /// SPEC-HAL-168 INVARIANT-6: Panics if called before resolution.
+    /// SPEC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
     pub fn pinned_width(&self, epoch: u64) -> f32 {
         self.assert_resolved_for_epoch(epoch);
         self.pinned_width
@@ -216,8 +216,8 @@ impl ColumnGeometryEngine {
 
     /// Get pinned column count.
     ///
-    /// RFC-HAL-168 INVARIANT-6: Panics if called before resolution.
-    /// RFC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    /// SPEC-HAL-168 INVARIANT-6: Panics if called before resolution.
+    /// SPEC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
     pub fn pinned_count(&self, epoch: u64) -> usize {
         self.assert_resolved_for_epoch(epoch);
         self.pinned_count
@@ -225,8 +225,8 @@ impl ColumnGeometryEngine {
 
     /// Get pinned column entries.
     ///
-    /// RFC-HAL-168 INVARIANT-6: Panics if called before resolution.
-    /// RFC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    /// SPEC-HAL-168 INVARIANT-6: Panics if called before resolution.
+    /// SPEC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
     pub fn pinned_columns(&self, epoch: u64) -> &[ResolvedColumnGeometry] {
         self.assert_resolved_for_epoch(epoch);
         &self.entries[..self.pinned_count]
@@ -234,8 +234,8 @@ impl ColumnGeometryEngine {
 
     /// Get scrollable column entries.
     ///
-    /// RFC-HAL-168 INVARIANT-6: Panics if called before resolution.
-    /// RFC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    /// SPEC-HAL-168 INVARIANT-6: Panics if called before resolution.
+    /// SPEC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
     pub fn scrollable_columns(&self, epoch: u64) -> &[ResolvedColumnGeometry] {
         self.assert_resolved_for_epoch(epoch);
         let end = self.entries.len() - self.pinned_right_count;
@@ -244,8 +244,8 @@ impl ColumnGeometryEngine {
 
     /// Get pinned-right column count.
     ///
-    /// RFC-HAL-168 INVARIANT-6: Panics if called before resolution.
-    /// RFC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    /// SPEC-HAL-168 INVARIANT-6: Panics if called before resolution.
+    /// SPEC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
     pub fn pinned_right_count(&self, epoch: u64) -> usize {
         self.assert_resolved_for_epoch(epoch);
         self.pinned_right_count
@@ -253,8 +253,8 @@ impl ColumnGeometryEngine {
 
     /// Get pinned-right column width.
     ///
-    /// RFC-HAL-168 INVARIANT-6: Panics if called before resolution.
-    /// RFC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    /// SPEC-HAL-168 INVARIANT-6: Panics if called before resolution.
+    /// SPEC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
     pub fn pinned_right_width(&self, epoch: u64) -> f32 {
         self.assert_resolved_for_epoch(epoch);
         self.pinned_right_width
@@ -262,8 +262,8 @@ impl ColumnGeometryEngine {
 
     /// Get pinned-right column entries.
     ///
-    /// RFC-HAL-168 INVARIANT-6: Panics if called before resolution.
-    /// RFC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    /// SPEC-HAL-168 INVARIANT-6: Panics if called before resolution.
+    /// SPEC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
     pub fn pinned_right_columns(&self, epoch: u64) -> &[ResolvedColumnGeometry] {
         self.assert_resolved_for_epoch(epoch);
         let start = self.entries.len() - self.pinned_right_count;
@@ -272,8 +272,8 @@ impl ColumnGeometryEngine {
 
     /// Get column count.
     ///
-    /// RFC-HAL-168 INVARIANT-6: Panics if called before resolution.
-    /// RFC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    /// SPEC-HAL-168 INVARIANT-6: Panics if called before resolution.
+    /// SPEC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
     pub fn len(&self, epoch: u64) -> usize {
         self.assert_resolved_for_epoch(epoch);
         self.entries.len()
@@ -281,8 +281,8 @@ impl ColumnGeometryEngine {
 
     /// Check if empty.
     ///
-    /// RFC-HAL-168 INVARIANT-6: Panics if called before resolution.
-    /// RFC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
+    /// SPEC-HAL-168 INVARIANT-6: Panics if called before resolution.
+    /// SPEC-HAL-168 INVARIANT-7: Panics (debug) if geometry is stale for given epoch.
     pub fn is_empty(&self, epoch: u64) -> bool {
         self.assert_resolved_for_epoch(epoch);
         self.entries.is_empty()
@@ -290,7 +290,7 @@ impl ColumnGeometryEngine {
 
     /// Resolve column geometry from the model (full recompute).
     ///
-    /// RFC-HAL-258: Pure execution function — always performs full recompute.
+    /// SPEC-HAL-258: Pure execution function — always performs full recompute.
     /// No internal short-circuit or self-healing logic. The substrate decides
     /// whether to call resolve() (dirty) or stamp_epoch() (clean).
     ///
@@ -298,7 +298,7 @@ impl ColumnGeometryEngine {
     /// - PinnedLeft columns are resolved first (entries[0..pinned_count])
     /// - Scrollable columns are resolved second (entries[pinned_count..])
     ///
-    /// RFC-HAL-168 INVARIANT-5: Panics if already resolved for this evaluation.
+    /// SPEC-HAL-168 INVARIANT-5: Panics if already resolved for this evaluation.
     /// INV-RESOLVE-PURE (debug): Panics if model version and width are unchanged.
     pub(crate) fn resolve(
         &mut self,
@@ -312,7 +312,7 @@ impl ColumnGeometryEngine {
             panic!(
                 "\n\
                 ╔══════════════════════════════════════════════════════════════════════╗\n\
-                ║  RFC-HAL-168 INVARIANT-5 VIOLATION: Re-resolution attempted          ║\n\
+                ║  SPEC-HAL-168 INVARIANT-5 VIOLATION: Re-resolution attempted          ║\n\
                 ╠══════════════════════════════════════════════════════════════════════╣\n\
                 ║  Horizontal geometry was already resolved for evaluation epoch {}.  \n\
                 ║  Geometry must be resolved exactly once per layout pass.             ║\n\
@@ -328,7 +328,7 @@ impl ColumnGeometryEngine {
             "Engine must be driven by substrate evaluation cycle"
         );
 
-        // RFC-HAL-258: Pure execution — no internal short-circuit.
+        // SPEC-HAL-258: Pure execution — no internal short-circuit.
         // The substrate decides whether to call resolve() or stamp_epoch().
         let _ = scale_factor; // Kept in signature for API stability.
 
@@ -399,7 +399,7 @@ impl ColumnGeometryEngine {
              Elastic columns must be in the Scrollable domain."
         );
 
-        // RFC-HAL-180 INV-COL-ELASTIC-1: At most one elastic column per layout (scoped to scrollable).
+        // SPEC-HAL-180 INV-COL-ELASTIC-1: At most one elastic column per layout (scoped to scrollable).
         let elastic_count = scrollable.iter().filter(|c| c.flex.is_some()).count();
         assert!(
             elastic_count <= 1,
@@ -533,7 +533,7 @@ impl ColumnGeometryEngine {
 
     /// Explicitly invalidate geometry, forcing re-resolution on next resolve() call.
     ///
-    /// RFC-HAL-255: Called only when external conditions require forced re-resolution
+    /// SPEC-HAL-255: Called only when external conditions require forced re-resolution
     /// (e.g., initial layout before any model version exists). NOT called per-frame.
     pub fn invalidate(&mut self) {
         self.resolved = false;
@@ -541,10 +541,10 @@ impl ColumnGeometryEngine {
 
     /// Stamp epoch without recomputing geometry.
     ///
-    /// RFC-HAL-258: Called by substrate when geometry_dirty is false — model and
+    /// SPEC-HAL-258: Called by substrate when geometry_dirty is false — model and
     /// width are unchanged, existing geometry is valid, only epoch needs advancement.
     ///
-    /// RFC-HAL-168 INVARIANT-5: Panics if already stamped/resolved for this epoch.
+    /// SPEC-HAL-168 INVARIANT-5: Panics if already stamped/resolved for this epoch.
     /// Requires that geometry was previously resolved (debug assertion).
     pub(crate) fn stamp_epoch(&mut self, evaluation_epoch: u64) {
         // INVARIANT-5: Cannot stamp within the same evaluation.
@@ -552,7 +552,7 @@ impl ColumnGeometryEngine {
             panic!(
                 "\n\
                 ╔══════════════════════════════════════════════════════════════════════╗\n\
-                ║  RFC-HAL-168 INVARIANT-5 VIOLATION: Re-stamp attempted               ║\n\
+                ║  SPEC-HAL-168 INVARIANT-5 VIOLATION: Re-stamp attempted               ║\n\
                 ╠══════════════════════════════════════════════════════════════════════╣\n\
                 ║  Geometry epoch was already stamped for evaluation epoch {}.         \n\
                 ║  Geometry must be resolved or stamped exactly once per layout pass.  ║\n\
@@ -583,13 +583,13 @@ impl ColumnGeometryEngine {
 
     /// Assert that geometry has been resolved.
     ///
-    /// RFC-HAL-168 INVARIANT-6: Reading geometry before resolution is illegal.
+    /// SPEC-HAL-168 INVARIANT-6: Reading geometry before resolution is illegal.
     fn assert_resolved(&self) {
         if !self.resolved {
             panic!(
                 "\n\
                 ╔══════════════════════════════════════════════════════════════════════╗\n\
-                ║  RFC-HAL-168 INVARIANT-6 VIOLATION: Geometry read before resolution  ║\n\
+                ║  SPEC-HAL-168 INVARIANT-6 VIOLATION: Geometry read before resolution  ║\n\
                 ╠══════════════════════════════════════════════════════════════════════╣\n\
                 ║  Column geometry was accessed before resolve() was called.           ║\n\
                 ║  Geometry must be resolved during layout phase before any reads.     ║\n\
@@ -613,21 +613,21 @@ impl ColumnGeometryEngine {
 
     /// Check if geometry is stale relative to a given evaluation epoch.
     ///
-    /// RFC-HAL-168 INVARIANT-7: Stale geometry reads are illegal.
+    /// SPEC-HAL-168 INVARIANT-7: Stale geometry reads are illegal.
     pub fn is_stale(&self, current_epoch: u64) -> bool {
         self.evaluation_epoch != current_epoch
     }
 
     /// Assert that geometry is not stale.
     ///
-    /// RFC-HAL-168 INVARIANT-7: In debug builds, stale reads MUST panic.
+    /// SPEC-HAL-168 INVARIANT-7: In debug builds, stale reads MUST panic.
     #[cfg(debug_assertions)]
     pub fn assert_not_stale(&self, current_epoch: u64) {
         if self.is_stale(current_epoch) {
             panic!(
                 "\n\
                 ╔══════════════════════════════════════════════════════════════════════╗\n\
-                ║  RFC-HAL-168 INVARIANT-7 VIOLATION: Stale geometry read detected     ║\n\
+                ║  SPEC-HAL-168 INVARIANT-7 VIOLATION: Stale geometry read detected     ║\n\
                 ╠══════════════════════════════════════════════════════════════════════╣\n\
                 ║  Geometry from epoch {} was read during epoch {}.                    \n\
                 ║  Geometry is evaluation-local and must not be accessed across        ║\n\
@@ -640,7 +640,7 @@ impl ColumnGeometryEngine {
 
     /// Assert that geometry is not stale (no-op in release builds).
     ///
-    /// RFC-HAL-168 INVARIANT-7: Stale detection is debug-only.
+    /// SPEC-HAL-168 INVARIANT-7: Stale detection is debug-only.
     #[cfg(not(debug_assertions))]
     #[inline]
     pub fn assert_not_stale(&self, _current_epoch: u64) {
@@ -655,7 +655,7 @@ impl Default for ColumnGeometryEngine {
 }
 
 // =============================================================================
-// GeometryEngine: Documentation-only trait (RFC-HAL-255)
+// GeometryEngine: Documentation-only trait (SPEC-HAL-255)
 // =============================================================================
 //
 // This trait documents the engine contract. It is NOT used as Box<dyn>.
@@ -665,7 +665,7 @@ impl Default for ColumnGeometryEngine {
 
 /// Documentation-only trait for column geometry engine contract.
 ///
-/// RFC-HAL-255: Defines the interface contract for column geometry resolution.
+/// SPEC-HAL-255: Defines the interface contract for column geometry resolution.
 /// Not used polymorphically — ColumnGeometryEngine is the sole implementation
 /// and is used concretely by TabularSubstrate.
 pub(crate) trait GeometryEngine {
@@ -715,7 +715,7 @@ impl GeometryEngine for ColumnGeometryEngine {
 
 /// Epoch-safe read-only view of column geometry.
 ///
-/// RFC-HAL-168: All geometry reads go through this view, which enforces:
+/// SPEC-HAL-168: All geometry reads go through this view, which enforces:
 /// - INVARIANT-6: Panics if geometry not resolved
 /// - INVARIANT-7: Panics (in debug) if geometry is stale
 ///
@@ -738,7 +738,7 @@ impl<'a> GeometryView<'a> {
 
     /// Get header column slots.
     ///
-    /// RFC-HAL-168: Decoupled projection for header domain.
+    /// SPEC-HAL-168: Decoupled projection for header domain.
     pub fn header_slots(&self) -> impl Iterator<Item = ColumnSlot> + '_ {
         self.table.entries.iter().map(|e| ColumnSlot {
             column_id: e.column_id,
@@ -750,7 +750,7 @@ impl<'a> GeometryView<'a> {
 
     /// Get body column slots.
     ///
-    /// RFC-HAL-168: Decoupled projection for body domain.
+    /// SPEC-HAL-168: Decoupled projection for body domain.
     pub fn body_slots(&self) -> impl Iterator<Item = ColumnSlot> + '_ {
         self.table.entries.iter().map(|e| ColumnSlot {
             column_id: e.column_id,

@@ -1,4 +1,4 @@
-// RFC-HAL-134 Phase 7: Slot–Index Mapping Freeze Tests
+// SPEC-HAL-134 Phase 7: Slot–Index Mapping Freeze Tests
 //
 // Tests for slot_index_from_logical() and logical_index_from_slot() invariants:
 // - INV-SLOT-1: Single Mapping Authority (slot = logical - realized.start)

@@ -1,7 +1,7 @@
-// RFC-HAL-212: SpinBox Demo
+// SPEC-HAL-212: SpinBox Demo
 // Demonstrates discrete numeric editor with increment/decrement,
 // optional labels, bounds, FormBinder binding, and disabled state.
-// RFC-HAL-018: Uses App + Screen pattern
+// SPEC-HAL-018: Uses App + Screen pattern
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{FusedInputEvent, KeyCode};

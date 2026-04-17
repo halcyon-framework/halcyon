@@ -1,4 +1,4 @@
-# RFC-HAL-032: Hit-Test Acceleration
+# SPEC-HAL-032: Hit-Test Acceleration
 
 **Author:** JC
 **Date:** 2025-11-24
@@ -18,8 +18,8 @@ Current hit-testing is **tree-walk + rect.contains(point)**:
 
 We already have:
 
-* A clean coordinate model (RFC-HAL-024): absolute logical rects per node.
-* Stable event routing semantics (RFC-HAL-009): capture → target → bubble.
+* A clean coordinate model (SPEC-HAL-024): absolute logical rects per node.
+* Stable event routing semantics (SPEC-HAL-009): capture → target → bubble.
 * A `hit_testable()` flag on widgets.
 
 We do **not** yet have:
@@ -182,7 +182,7 @@ Minimal path:
 2. If later you want incremental updates:
 
     * Use `node_cells` to remove/reinsert only changed nodes.
-    * That’s optional; RFC only requires **full rebuild** hook.
+    * That’s optional; SPEC only requires **full rebuild** hook.
 
 ### 5.3 Hit-Test Query Usage
 
@@ -228,7 +228,7 @@ Clip-awareness (parent clip, scroll area, etc.) stays in the *existing* hit-test
 
 ### 6.1 Cell Size
 
-RFC default:
+SPEC default:
 
 * `cell_width = 64.0`
 * `cell_height = 64.0`
@@ -266,7 +266,7 @@ This can be a constant in `hit_test.rs` or in a central `config` module.
     * Adding/removing widgets between layout passes:
 
         * As long as you rebuild after layout, it’s fine.
-    * If you later add incremental layout updates, you can extend the grid to incremental updates. Not required by this RFC.
+    * If you later add incremental layout updates, you can extend the grid to incremental updates. Not required by this SPEC.
 
 3. **Off-screen Widgets**
 

@@ -1,4 +1,4 @@
-// RFC-HAL-224: DisclosureIndicator — Passive Visual Primitive
+// SPEC-HAL-224: DisclosureIndicator — Passive Visual Primitive
 // Renders an expand/collapse indicator reflecting externally provided state.
 // Strictly visual. No state ownership, no interaction, no layout authority.
 //

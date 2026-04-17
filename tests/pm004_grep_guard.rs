@@ -1,4 +1,4 @@
-/// RFC-PM-004 Grep Guard: Ensures `add_rounded_rect` and `add_rounded_border`
+/// SPEC-PM-004 Grep Guard: Ensures `add_rounded_rect` and `add_rounded_border`
 /// never call `apply_scroll_to_rect` or `current_scroll()` in their path branches.
 /// Scroll must be applied exactly once by `add_path`.
 

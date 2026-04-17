@@ -1,4 +1,4 @@
-//! RFC-HAL-081B: Surface role typing and provenance scaffolding.
+//! SPEC-HAL-081B: Surface role typing and provenance scaffolding.
 //!
 //! # Type-Level Surface Role Enforcement
 //!
@@ -12,9 +12,9 @@
 //! - `BaseSurfaceTag` - Primary content surfaces
 //! - `OverlaySurfaceTag` - Auxiliary surfaces rendered above parent
 //!
-//! Under `BaseContract` (RFC-HAL-081A), only `BaseSurfaceTag` surfaces are
+//! Under `BaseContract` (SPEC-HAL-081A), only `BaseSurfaceTag` surfaces are
 //! constructible and visible to the renderer. Overlay support requires
-//! `MultiSurfaceContract` (RFC-HAL-081B).
+//! `MultiSurfaceContract` (SPEC-HAL-081B).
 
 use super::SurfaceId;
 
@@ -43,7 +43,7 @@ mod private {
 
 /// Marker type for base surfaces.
 ///
-/// RFC-HAL-081B: Compile-time enforcement for base surfaces.
+/// SPEC-HAL-081B: Compile-time enforcement for base surfaces.
 /// Under `BaseContract`, only base surfaces are constructible.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct BaseSurfaceTag;
@@ -54,7 +54,7 @@ impl SurfaceRole for BaseSurfaceTag {
 
 /// Marker type for overlay surfaces.
 ///
-/// RFC-HAL-081B: Compile-time enforcement for overlay surfaces.
+/// SPEC-HAL-081B: Compile-time enforcement for overlay surfaces.
 /// Under `BaseContract`, overlay surfaces are NOT constructible.
 /// Requires `MultiSurfaceContract` (not yet implemented).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -70,7 +70,7 @@ impl SurfaceRole for OverlaySurfaceTag {
 
 /// Surface role classification (runtime enum).
 ///
-/// RFC-HAL-081B: Every surface has exactly one role, immutable for its lifetime.
+/// SPEC-HAL-081B: Every surface has exactly one role, immutable for its lifetime.
 ///
 /// # Invariants (INV-SURF-ROLE-*)
 ///
@@ -99,7 +99,7 @@ pub enum SurfaceRoleKind {
 
 /// Surface provenance metadata for overlay surfaces.
 ///
-/// RFC-HAL-081B: Tracks parent-child relationships for overlays.
+/// SPEC-HAL-081B: Tracks parent-child relationships for overlays.
 /// This is NOT embedded in SurfaceDescriptor. It will be stored separately
 /// or in an overlay-specific extension type when overlay support is implemented.
 ///

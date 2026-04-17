@@ -1,8 +1,8 @@
-# RFC-HAL-096A — Style Primitives & Decoration Stack
+# SPEC-HAL-096A — Style Primitives & Decoration Stack
 
 **Status:** Draft  
 **Layer:** Theme / Visual Semantics  
-**Depends on:** RFC-HAL-096, RFC-HAL-011  
+**Depends on:** SPEC-HAL-096, SPEC-HAL-011  
 **Affects:** All widgets with visual decoration  
 **Scope:** Specification only (NO implementation)
 
@@ -19,7 +19,7 @@ Although the underlying patterns are consistent, they are:
 - not centrally controlled
 - impossible to reason about as a system
 
-This RFC formalizes **style primitives** already in use and introduces a
+This SPEC formalizes **style primitives** already in use and introduces a
 **Decoration Stack** to make decoration explicit, declarative, and auditable.
 
 No new rendering capabilities are introduced.
@@ -28,7 +28,7 @@ No new rendering capabilities are introduced.
 
 ## 2. Non-Goals
 
-This RFC explicitly does **not**:
+This SPEC explicitly does **not**:
 
 - introduce shadows or elevation geometry
 - introduce new scene primitives
@@ -37,7 +37,7 @@ This RFC explicitly does **not**:
 - invent new colors or themes
 - change visual appearance
 
-This is a **naming and authority RFC**, not a visual redesign.
+This is a **naming and authority SPEC**, not a visual redesign.
 
 ---
 
@@ -202,7 +202,7 @@ These are semantic content, not decoration.
 
 ## 8. Forbidden Patterns (Binding)
 
-After adoption of this RFC:
+After adoption of this SPEC:
 
 - Widgets must not draw:
   - borders manually
@@ -221,22 +221,22 @@ Violations are architectural errors.
 
 ---
 
-## 9. Migration Strategy (Future RFC)
+## 9. Migration Strategy (Future SPEC)
 
-This RFC defines **what exists**.
+This SPEC defines **what exists**.
 
-A follow-up RFC will define:
+A follow-up SPEC will define:
 - Rust structs
 - Theme integration
 - Mechanical refactor steps
 
-No code changes are permitted under this RFC.
+No code changes are permitted under this SPEC.
 
 ---
 
 ## 10. Summary
 
-This RFC:
+This SPEC:
 - names what already exists
 - centralizes visual authority
 - prevents future divergence

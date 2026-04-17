@@ -1,11 +1,11 @@
-# RFC-HAL-092B — Font Roles and Semantic Typography Authority
+# SPEC-HAL-092B — Font Roles and Semantic Typography Authority
 
 **Status:** Draft
 **Layer:** Core Architecture / Typography Semantics
 **Severity:** Structural
 **Enforcement:** Mandatory
-**Related RFCs:** RFC-HAL-006, RFC-HAL-048, RFC-HAL-049, RFC-HAL-050, RFC-HAL-092, RFC-HAL-092A, RFC-HAL-104,
-RFC-HAL-159
+**Related SPECs:** SPEC-HAL-006, SPEC-HAL-048, SPEC-HAL-049, SPEC-HAL-050, SPEC-HAL-092, SPEC-HAL-092A, SPEC-HAL-104,
+SPEC-HAL-159
 
 ---
 
@@ -30,13 +30,13 @@ As a result, layout correctness currently depends on **accidental font choice**,
 
 ## 2. Scope
 
-This RFC governs:
+This SPEC governs:
 
 * Semantic classification of UI text by **intended usage**
 * Binding between typography semantics and layout expectations
 * Widget-level guarantees regarding glyph advance behavior
 
-This RFC does **not** redefine:
+This SPEC does **not** redefine:
 
 * Font loading mechanisms
 * Text shaping or rasterization
@@ -186,18 +186,18 @@ The following are **forbidden**:
 
 ## 11. Rationale
 
-This RFC exists because **implicit typography rules failed**.
+This SPEC exists because **implicit typography rules failed**.
 
 Despite correct shaping, correct metrics, and correct rasterization, the absence of semantic font roles allowed layout
 correctness to depend on coincidence.
 
-This RFC makes typography **explicit, enforceable, and architecturally visible**.
+This SPEC makes typography **explicit, enforceable, and architecturally visible**.
 
 ---
 
 ## 12. Non-Goals
 
-This RFC does NOT:
+This SPEC does NOT:
 
 * Introduce new widgets
 * Define default font families

@@ -1,17 +1,17 @@
-# **RFC-HAL-064 — macOS Subpixel Text Renderer (Complete)**
+# **SPEC-HAL-064 — macOS Subpixel Text Renderer (Complete)**
 
-**RFC-HAL-064**
+**SPEC-HAL-064**
 **macOS Subpixel Text Renderer (Level 3)**
 **Author:** Halcyon Architect
 **Status:** Design – Not Implemented
 **Version:** 1.0
 **Depends On:**
 
-* RFC-HAL-047 Native Text Backends
-* RFC-HAL-048 Paragraph/Text Layout
-* RFC-HAL-050 HarfBuzz/Complex Shaping (future)
-* RFC-HAL-032 Hit-Test Acceleration (coordinate correctness)
-* RFC-HAL-006 Text & Font System
+* SPEC-HAL-047 Native Text Backends
+* SPEC-HAL-048 Paragraph/Text Layout
+* SPEC-HAL-050 HarfBuzz/Complex Shaping (future)
+* SPEC-HAL-032 Hit-Test Acceleration (coordinate correctness)
+* SPEC-HAL-006 Text & Font System
 
 **Implements:**
 Pixel-perfect CoreText-quality subpixel text on macOS (RGB LCD, linear-light blending, opaque-only backgrounds).
@@ -256,7 +256,7 @@ If `opaque_background == false`:
 
 ### **6.2 DPR Interaction**
 
-Halcyon forbids fractional DPR for text (already in RFC-048).
+Halcyon forbids fractional DPR for text (already in SPEC-048).
 DPR must be integer.
 
 ---
@@ -318,7 +318,7 @@ DPR must be integer.
 
 ---
 
-# **END OF RFC-HAL-064**
+# **END OF SPEC-HAL-064**
 
 ---
 
@@ -343,7 +343,7 @@ Load this context and operate strictly on it.
 
 ## **Target Objective**
 
-Implement **RFC-HAL-064 — macOS Subpixel Text Renderer** (LCD RGB AA).
+Implement **SPEC-HAL-064 — macOS Subpixel Text Renderer** (LCD RGB AA).
 This is Level 3.
 We must match Safari/TextEdit pixel quality.
 

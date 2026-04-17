@@ -1,5 +1,5 @@
 // =============================================================================
-// RFC-HAL-166: TabularSubstrate Header Domain
+// SPEC-HAL-166: TabularSubstrate Header Domain
 // =============================================================================
 //
 // INVARIANT-1: Header domain is a read-only consumer of column geometry.
@@ -20,7 +20,7 @@ use crate::core::math::RectF;
 
 /// Header cell projection.
 ///
-/// RFC-HAL-166: Header cells consume resolved geometry without adjustment.
+/// SPEC-HAL-166: Header cells consume resolved geometry without adjustment.
 #[derive(Debug, Clone, Copy)]
 pub struct HeaderCell {
     /// Column this header cell represents.
@@ -32,7 +32,7 @@ pub struct HeaderCell {
 impl HeaderCell {
     /// Create a new header cell from a column slot.
     ///
-    /// RFC-HAL-168: Consumes ColumnSlot, not raw geometry fields.
+    /// SPEC-HAL-168: Consumes ColumnSlot, not raw geometry fields.
     pub fn from_slot(slot: ColumnSlot, header_height: f32) -> Self {
         Self {
             column_id: slot.column_id,
@@ -43,7 +43,7 @@ impl HeaderCell {
 
 /// Header domain state.
 ///
-/// RFC-HAL-166: The Header Domain is a structural sibling of the Body Domain.
+/// SPEC-HAL-166: The Header Domain is a structural sibling of the Body Domain.
 /// It contains exactly one cell per visible column.
 #[derive(Debug)]
 pub struct HeaderDomain {
@@ -92,7 +92,7 @@ impl HeaderDomain {
 
     /// Set horizontal scroll offset.
     ///
-    /// RFC-HAL-168 INVARIANT-7/8: Scroll offset applies after geometry resolution
+    /// SPEC-HAL-168 INVARIANT-7/8: Scroll offset applies after geometry resolution
     /// and must not modify column widths or offsets.
     pub fn set_scroll_x(&mut self, offset: f32) {
         self.scroll_x = offset;
@@ -110,10 +110,10 @@ impl HeaderDomain {
 
     /// Project header cells from resolved column geometry.
     ///
-    /// RFC-HAL-166 INVARIANT-1: Read-only consumer of column geometry.
-    /// RFC-HAL-166 INVARIANT-2: Exactly one cell per visible column.
-    /// RFC-HAL-166 INVARIANT-3: Consumes resolved geometry without adjustment.
-    /// RFC-HAL-168: Uses GeometryView for epoch-safe access via ColumnSlot.
+    /// SPEC-HAL-166 INVARIANT-1: Read-only consumer of column geometry.
+    /// SPEC-HAL-166 INVARIANT-2: Exactly one cell per visible column.
+    /// SPEC-HAL-166 INVARIANT-3: Consumes resolved geometry without adjustment.
+    /// SPEC-HAL-168: Uses GeometryView for epoch-safe access via ColumnSlot.
     pub fn project(&mut self, geometry: GeometryView<'_>) {
         self.cells.clear();
         for slot in geometry.header_slots() {
@@ -123,7 +123,7 @@ impl HeaderDomain {
 
     /// Hit-test a point against header cells.
     ///
-    /// RFC-HAL-166: Hit-testing is performed against header-local geometry only.
+    /// SPEC-HAL-166: Hit-testing is performed against header-local geometry only.
     /// Point should be in TabularSubstrate coordinates.
     pub fn hit_test(&self, x: f32, y: f32) -> Option<HeaderHitResult> {
         // Check if in header bounds (y)
@@ -161,7 +161,7 @@ impl HeaderDomain {
 
     /// Begin a resize operation.
     ///
-    /// RFC-HAL-169: Returns BeginResize intent. Does not mutate geometry.
+    /// SPEC-HAL-169: Returns BeginResize intent. Does not mutate geometry.
     pub fn begin_resize(&mut self, column_id: ColumnId, current_width: f32) -> TabularIntent {
         self.resize_state = Some(HeaderResizeState {
             column_id,
@@ -177,7 +177,7 @@ impl HeaderDomain {
 
     /// Update resize with delta.
     ///
-    /// RFC-HAL-169 INVARIANT-4: Does not read or write column geometry.
+    /// SPEC-HAL-169 INVARIANT-4: Does not read or write column geometry.
     pub fn update_resize(&self, delta_x: f32) -> Option<TabularIntent> {
         let state = self.resize_state.as_ref()?;
         let proposed_width = (state.initial_width + delta_x).max(0.0);
@@ -193,8 +193,8 @@ impl HeaderDomain {
 
     /// Commit resize operation.
     ///
-    /// RFC-HAL-169: Emits structural mutation request.
-    /// RFC-HAL-169 INVARIANT-5: Emits proposed_width only — substrate decides final width.
+    /// SPEC-HAL-169: Emits structural mutation request.
+    /// SPEC-HAL-169 INVARIANT-5: Emits proposed_width only — substrate decides final width.
     pub fn commit_resize(&mut self, proposed_width: f32) -> Option<TabularIntent> {
         let state = self.resize_state.take()?;
 
@@ -231,8 +231,8 @@ impl HeaderDomain {
 
     /// Request sort on a column.
     ///
-    /// RFC-HAL-171 INVARIANT-1: Must reference exactly one column_id.
-    /// RFC-HAL-171: Emits intent only, no mutation.
+    /// SPEC-HAL-171 INVARIANT-1: Must reference exactly one column_id.
+    /// SPEC-HAL-171: Emits intent only, no mutation.
     pub fn request_sort(&self, column_id: ColumnId) -> TabularIntent {
         SortIntent::RequestSort {
             column_id,

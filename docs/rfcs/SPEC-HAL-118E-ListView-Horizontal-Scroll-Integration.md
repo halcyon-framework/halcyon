@@ -1,11 +1,11 @@
-# RFC-HAL-118E: ListView Horizontal Scroll Integration
+# SPEC-HAL-118E: ListView Horizontal Scroll Integration
 
 **Status:** Deprecated
 **Layer:** Scroll Integration / Viewport Wiring
 
-> **DEPRECATED:** This RFC assumes List as substrate with columnar behavior layered on top,
-> which is architecturally invalid. The entire RFC-HAL-117/118 series is deprecated.
-> A new RFC series with a correct root abstraction is required.
+> **DEPRECATED:** This SPEC assumes List as substrate with columnar behavior layered on top,
+> which is architecturally invalid. The entire SPEC-HAL-117/118 series is deprecated.
+> A new SPEC series with a correct root abstraction is required.
 
 ---
 
@@ -15,15 +15,15 @@
 
 ---
 **Scope:** Horizontal scroll plumbing for ListView
-**Depends on:** RFC-HAL-118B, RFC-HAL-118C, RFC-HAL-118I, RFC-HAL-118J, RFC-HAL-118D
-**Enables:** RFC-HAL-118F, RFC-HAL-118G, RFC-HAL-118H, RFC-HAL-118K
+**Depends on:** SPEC-HAL-118B, SPEC-HAL-118C, SPEC-HAL-118I, SPEC-HAL-118J, SPEC-HAL-118D
+**Enables:** SPEC-HAL-118F, SPEC-HAL-118G, SPEC-HAL-118H, SPEC-HAL-118K
 **Non-Goals:** Column resizing, scroll physics, gestures, snapping, momentum
 
 ---
 
 ## 1. Purpose
 
-This RFC defines **how horizontal scrolling is wired** for `ListView` when horizontal overflow exists.
+This SPEC defines **how horizontal scrolling is wired** for `ListView` when horizontal overflow exists.
 
 It specifies:
 
@@ -31,7 +31,7 @@ It specifies:
 * how header/body/footer remain horizontally aligned
 * how ListView cooperates with ScrollArea without owning scroll state
 
-This RFC introduces **no new behavior** — only integration.
+This SPEC introduces **no new behavior** — only integration.
 
 ---
 
@@ -164,7 +164,7 @@ Horizontal and vertical scrolling:
 
 **INV-HX-VERT-1**
 
-Vertical scrolling semantics from RFC-HAL-118B remain unchanged.
+Vertical scrolling semantics from SPEC-HAL-118B remain unchanged.
 
 ---
 
@@ -184,7 +184,7 @@ Any occurrence is a hard invariant violation.
 
 ## 10. Acceptance Criteria
 
-This RFC is satisfied if:
+This SPEC is satisfied if:
 
 * Horizontal scroll moves header, rows, and footer together
 * Horizontal scroll disappears when columns fit
@@ -196,7 +196,7 @@ This RFC is satisfied if:
 
 ## 11. Summary
 
-RFC-HAL-118E defines **how** horizontal scrolling is applied — not **when** and not **what** scrolls.
+SPEC-HAL-118E defines **how** horizontal scrolling is applied — not **when** and not **what** scrolls.
 
 It locks down:
 

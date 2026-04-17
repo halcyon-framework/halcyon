@@ -1,4 +1,4 @@
-//! RFC-HAL-084: Main Pass Executor
+//! SPEC-HAL-084: Main Pass Executor
 //!
 //! Renders all content to the swapchain:
 //! 1. Non-text batches (rect primitives)
@@ -92,13 +92,13 @@ impl PassExecutor for MainPassExecutor {
                 let mut rect_batch_idx = 0usize;
 
                 for (batch_idx, batch) in ctx.draw_data.frame_batches.batches.iter().enumerate() {
-                    // RFC-R-002 Stage 3: Verify batch ordering invariant
+                    // SPEC-R-002 Stage 3: Verify batch ordering invariant
                     #[cfg(debug_assertions)]
                     if batch_idx > 0 {
                         let prev_batch = &ctx.draw_data.frame_batches.batches[batch_idx - 1];
                         debug_assert!(
                             prev_batch.key <= batch.key,
-                            "RFC-R-002: Renderer batch order violated - batch[{}].key > batch[{}].key",
+                            "SPEC-R-002: Renderer batch order violated - batch[{}].key > batch[{}].key",
                             batch_idx - 1,
                             batch_idx
                         );
@@ -122,15 +122,15 @@ impl PassExecutor for MainPassExecutor {
                     }
                     rect_batch_idx += 1;
 
-                    // RFC-R-001 Stage 3: Debug assertion - ClipState/hash must match
+                    // SPEC-R-001 Stage 3: Debug assertion - ClipState/hash must match
                     #[cfg(debug_assertions)]
                     debug_assert_eq!(
                         batch.clip_state.hash, batch.key.clip_hash,
-                        "RFC-R-001: batch ClipState hash ({}) != key.clip_hash ({})",
+                        "SPEC-R-001: batch ClipState hash ({}) != key.clip_hash ({})",
                         batch.clip_state.hash, batch.key.clip_hash
                     );
 
-                    // RFC-R-020 Stage 14: Use dynamic offset to bind per-batch clip
+                    // SPEC-R-020 Stage 14: Use dynamic offset to bind per-batch clip
                     let clip_offset = ctx
                         .draw_data
                         .rounded_clip_offsets
@@ -158,7 +158,7 @@ impl PassExecutor for MainPassExecutor {
                         &[clip_offset],
                     );
 
-                    // RFC-R-001 Stage 3: Canonical scissor path for batched primitives
+                    // SPEC-R-001 Stage 3: Canonical scissor path for batched primitives
                     let clip_ref = if batch.clip_state.is_none() {
                         None
                     } else {
@@ -202,7 +202,7 @@ impl PassExecutor for MainPassExecutor {
                     #[cfg(debug_assertions)]
                     let text_total_indices = text_quads.len() as u32 * 6;
 
-                    // RFC-R-020: Group consecutive quads by clip_rect and render with scissor
+                    // SPEC-R-020: Group consecutive quads by clip_rect and render with scissor
                     let mut batch_start_quad: usize = 0;
                     let mut current_clip: Option<Option<RectF>> = None;
 
@@ -221,13 +221,13 @@ impl PassExecutor for MainPassExecutor {
                             {
                                 debug_assert!(
                                     index_start < index_end,
-                                    "RFC-R-020: text batch index_start ({}) must be < index_end ({})",
+                                    "SPEC-R-020: text batch index_start ({}) must be < index_end ({})",
                                     index_start,
                                     index_end
                                 );
                                 debug_assert!(
                                     index_end <= text_total_indices,
-                                    "RFC-R-020: text batch index_end ({}) exceeds total ({})",
+                                    "SPEC-R-020: text batch index_end ({}) exceeds total ({})",
                                     index_end,
                                     text_total_indices
                                 );
@@ -255,13 +255,13 @@ impl PassExecutor for MainPassExecutor {
                             {
                                 debug_assert!(
                                     index_start < index_end,
-                                    "RFC-R-020: final text batch index_start ({}) must be < index_end ({})",
+                                    "SPEC-R-020: final text batch index_start ({}) must be < index_end ({})",
                                     index_start,
                                     index_end
                                 );
                                 debug_assert!(
                                     index_end <= text_total_indices,
-                                    "RFC-R-020: final text batch index_end ({}) exceeds total ({})",
+                                    "SPEC-R-020: final text batch index_end ({}) exceeds total ({})",
                                     index_end,
                                     text_total_indices
                                 );

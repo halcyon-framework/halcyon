@@ -1,6 +1,6 @@
-# **RFC-HAL-083 — Unified SceneGraph Diff Engine v2**
+# **SPEC-HAL-083 — Unified SceneGraph Diff Engine v2**
 
-**RFC-HAL-083**
+**SPEC-HAL-083**
 **Unified SceneGraph Diff Engine v2**
 **Author:** Halcyon Architect
 **Status:** Closed / Complete
@@ -11,21 +11,21 @@
 
 **Depends On:**
 
-* RFC-HAL-005 Scene Graph
-* RFC-HAL-024 Unified Coordinate Model
-* RFC-HAL-028 RenderPass Architecture
-* RFC-HAL-039 Scene Diff Compression
-* RFC-HAL-041 Unified Timing & Animation Clock
-* RFC-HAL-045 GPU Resource Lifetime
-* RFC-HAL-074 Style Runtime
-* RFC-HAL-075 Layout Stability Guarantees
-* RFC-HAL-076 StyleCache v2
-* RFC-HAL-077 Style Animations
-* RFC-HAL-078 Layout Transitions
-* RFC-HAL-079 Unified Event Flow v3
-* RFC-HAL-080 Interaction Engine
-* RFC-HAL-081 Style Reflow Model v2
-* RFC-HAL-082 Paint Order Model v2
+* SPEC-HAL-005 Scene Graph
+* SPEC-HAL-024 Unified Coordinate Model
+* SPEC-HAL-028 RenderPass Architecture
+* SPEC-HAL-039 Scene Diff Compression
+* SPEC-HAL-041 Unified Timing & Animation Clock
+* SPEC-HAL-045 GPU Resource Lifetime
+* SPEC-HAL-074 Style Runtime
+* SPEC-HAL-075 Layout Stability Guarantees
+* SPEC-HAL-076 StyleCache v2
+* SPEC-HAL-077 Style Animations
+* SPEC-HAL-078 Layout Transitions
+* SPEC-HAL-079 Unified Event Flow v3
+* SPEC-HAL-080 Interaction Engine
+* SPEC-HAL-081 Style Reflow Model v2
+* SPEC-HAL-082 Paint Order Model v2
 
 **Implements:**
 A fully deterministic, incremental, stable **SceneGraph diff engine** that transforms widget output frames into minimal GPU-ready deltas, guaranteeing order stability, spatial stability, and animation continuity.
@@ -42,7 +42,7 @@ The existing SceneGraph diff (v1) is too naive:
 * fails to preserve instance identity across frames
 * runs O(n) per node instead of O(1) amortized
 * doesn’t integrate with StyleCache v2
-* doesn’t preserve paint-order contracts from RFC-082
+* doesn’t preserve paint-order contracts from SPEC-082
 
 Halcyon needs a deterministic, stable, compression-friendly SceneGraph diff that works at scale (thousands of nodes).
 
@@ -57,7 +57,7 @@ Halcyon needs a deterministic, stable, compression-friendly SceneGraph diff that
 * Zero flicker on widget recreation
 * O(1) amortized diff cost per node
 * Full paint-order correctness
-* Reflow-aware diffing (RFC-081)
+* Reflow-aware diffing (SPEC-081)
 * Style transition compatibility
 * Animation frame continuity
 
@@ -115,8 +115,8 @@ Each node produces a canonical key:
 SceneKey {
     id: StableSceneId,
     kind: SceneKind,
-    order: PaintOrderSlot,     // from RFC-082
-    bbox: RectF,               // absolute (RFC-024)
+    order: PaintOrderSlot,     // from SPEC-082
+    bbox: RectF,               // absolute (SPEC-024)
 }
 ```
 
@@ -182,7 +182,7 @@ Node removed only if:
 
 ## **7. Scene Update Compression**
 
-RFC-039 integrates here.
+SPEC-039 integrates here.
 
 Compression applied to:
 
@@ -198,7 +198,7 @@ Using:
 * delta-of-delta
 * run-length groups
 * uniform-value collapse
-* shared-style tables (from RFC-076)
+* shared-style tables (from SPEC-076)
 
 ---
 
@@ -218,7 +218,7 @@ Each is tightly packed with GPU-ready structs aligned to 16 bytes.
 
 ---
 
-## **9. Handling Animations (RFC-041)**
+## **9. Handling Animations (SPEC-041)**
 
 Animations require special handling:
 
@@ -233,7 +233,7 @@ Result: extremely cheap animation frames.
 
 ## **10. Style Integration**
 
-From RFC-074/076/077:
+From SPEC-074/076/077:
 
 * StyleCache v2 provides semantic style keys
 * Diff engine compares style keys instead of raw style fields
@@ -243,7 +243,7 @@ From RFC-074/076/077:
 
 ## **11. Layout Integration**
 
-RFC-075/081 ensure:
+SPEC-075/081 ensure:
 
 * coordinates deterministic
 * no layout jitter
@@ -302,7 +302,7 @@ RFC-075/081 ensure:
 
 ## **14. Closure Summary**
 
-RFC-HAL-083 is **frozen**. All implementation phases are complete:
+SPEC-HAL-083 is **frozen**. All implementation phases are complete:
 
 * **Phase-1 through Phase-17**: Core diff engine, identity plumbing, consumer pipeline, dirty tracking
 * **Phase-18**: Cache↔Scene consistency enforcement (debug assertions)
@@ -325,23 +325,23 @@ Key invariants enforced:
 
 ## **15. Non-Goals (Post-Closure)**
 
-The following are explicitly **out of scope** for RFC-HAL-083:
+The following are explicitly **out of scope** for SPEC-HAL-083:
 
-* Renderer/GPU integration — belongs in RenderGraph RFCs
+* Renderer/GPU integration — belongs in RenderGraph SPECs
 * GPU resource binding or buffer management
 * Advanced compression or batching optimizations
 * Cache eviction or memory pressure policies
-* Any extensions or modifications to this RFC
+* Any extensions or modifications to this SPEC
 
-RFC-HAL-083 is a stable foundation. All future work must happen in new RFCs.
+SPEC-HAL-083 is a stable foundation. All future work must happen in new SPECs.
 
 ---
 
-## **16. Follow-Up RFCs**
+## **16. Follow-Up SPECs**
 
-RFC-HAL-083 is consumed by:
+SPEC-HAL-083 is consumed by:
 
-* **RFC-HAL-084** (RenderGraph v2) — consumes SceneCache during dispatch
-* Future GPU-side cache RFCs — will bind GPU resources to cache entries
+* **SPEC-HAL-084** (RenderGraph v2) — consumes SceneCache during dispatch
+* Future GPU-side cache SPECs — will bind GPU resources to cache entries
 
-**Ownership rule**: RFC-HAL-083 must not be modified by consuming RFCs. Any required changes to the diff engine or cache model must be proposed as new RFCs with explicit dependency chains.
+**Ownership rule**: SPEC-HAL-083 must not be modified by consuming SPECs. Any required changes to the diff engine or cache model must be proposed as new SPECs with explicit dependency chains.

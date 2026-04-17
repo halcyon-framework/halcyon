@@ -1,4 +1,4 @@
-// RFC-HAL-011 Tier-1 Widgets v2.0
+// SPEC-HAL-011 Tier-1 Widgets v2.0
 // Canonical: FlexRow/FlexColumn, Container, Panel, Label, Button, Divider, ScrollArea
 // Spacers: FixedSpacer, FlexSpacer
 // Tier-2: FlowGrid
@@ -81,26 +81,26 @@ pub mod tooltip_surface;
 pub mod tree_view;
 pub mod trigger_chrome;
 
-// RFC-HAL-020 Stage 6: Action Palette Widget
+// SPEC-HAL-020 Stage 6: Action Palette Widget
 pub use action_palette::ActionPalette;
 
-// RFC-HAL-130/131: RadioGroup
+// SPEC-HAL-130/131: RadioGroup
 pub use radio_group_widget::RadioGroupId;
 
-// RFC-HAL-201: ComboBox (Resolver-Driven, Zero Semantics)
+// SPEC-HAL-201: ComboBox (Resolver-Driven, Zero Semantics)
 pub use combo_box::ComboBox;
 
-// RFC-HAL-187/188: ListView (TabularSubstrate consumer)
+// SPEC-HAL-187/188: ListView (TabularSubstrate consumer)
 pub use list_view::ListView;
 
-// RFC-HAL-219: TabBar (Pure Navigation Selector)
+// SPEC-HAL-219: TabBar (Pure Navigation Selector)
 pub use tab_bar::{TabBar, TabId};
 
-// RFC-HAL-220: Breadcrumbs (Navigation Path Control)
+// SPEC-HAL-220: Breadcrumbs (Navigation Path Control)
 pub use breadcrumbs::{Breadcrumbs, CrumbId};
 
-// RFC-HAL-226: TooltipSurface (Overlay-Only, Non-Action)
+// SPEC-HAL-226: TooltipSurface (Overlay-Only, Non-Action)
 pub use tooltip_surface::TooltipSurface;
 
-// RFC-HAL-238: DatePickerField (Trigger + Anchored Popup)
+// SPEC-HAL-238: DatePickerField (Trigger + Anchored Popup)
 pub use date_picker_field::DatePickerField;

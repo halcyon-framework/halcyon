@@ -1,16 +1,16 @@
-# RFC-HAL-309: **Documentation System**
+# SPEC-HAL-309: **Documentation System**
 
 ### *AI-First Reference Documentation for Halcyon*
 
 **Author:** Daedalus
 **Status:** Draft
-**Depends on:** RFC-HAL-002 (Constitution)
+**Depends on:** SPEC-HAL-002 (Constitution)
 
 ---
 
 # 1. Problem
 
-Halcyon has 250+ RFCs, 75+ widgets, a full rendering pipeline,
+Halcyon has 250+ SPECs, 75+ widgets, a full rendering pipeline,
 a text engine, a layout system, and a Plot subsystem. None of
 this is documented for consumers. Every new conversation — human
 or AI — starts with rediscovery: reading mod.rs, grepping for
@@ -18,11 +18,11 @@ symbols, guessing at APIs, asking questions that the codebase
 already answers.
 
 Current documentation:
-- **RFCs** — design specs, not usage guides. Valuable for
+- **SPECs** — design specs, not usage guides. Valuable for
   understanding *why*, useless for "how do I add a button."
 - **ENGINEERING.md** — code quality standards, not API reference.
 - **CLAUDE.md** — CC operational rules, not Halcyon docs.
-- **Code comments** — RFC citations on public items (good), but
+- **Code comments** — SPEC citations on public items (good), but
   scattered and not browsable.
 - **Examples** — exist but aren't indexed or explained.
 - **No API reference.** No widget catalog. No getting-started
@@ -38,12 +38,12 @@ searchable, with complete type signatures and concrete examples.
 
 # 2. Documentation Structure
 
-All documentation lives in `docs/`. RFCs stay in `docs/rfcs/`.
+All documentation lives in `docs/`. SPECs stay in `docs/SPECs/`.
 New documentation goes in `docs/guide/`.
 
 ```
 docs/
-├── rfcs/                          # Existing (unchanged)
+├── SPECs/                          # Existing (unchanged)
 ├── guide/
 │   ├── OVERVIEW.md                # Architecture at a glance
 │   ├── GETTING-STARTED.md         # First app in 50 lines
@@ -115,7 +115,7 @@ containing every public widget with:
 ## Button
 
 **File:** `src/widgets/button.rs`
-**RFC:** RFC-HAL-112
+**SPEC:** SPEC-HAL-112
 
 **Purpose:** Interactive push button with label, icon, and
 activation callback.
@@ -144,7 +144,7 @@ Gradient background via `paint_vertical_gradient`.
 ```
 
 This block repeats for EVERY widget. The format is:
-1. Name + file + RFC
+1. Name + file + SPEC
 2. One-sentence purpose
 3. Construction example (runnable)
 4. Key methods (signatures only, one-line description)
@@ -231,7 +231,7 @@ range + 1-point margin.
 - GlyphRun model
 - TextField / TextArea / TextBlock usage
 - Text editing substrate
-- Pixel-stable metrics (RFC-HAL-104)
+- Pixel-stable metrics (SPEC-HAL-104)
 
 ## 3.8 EVENT-GUIDE.md
 
@@ -335,7 +335,7 @@ between any two points in time. Format:
 ## [Unreleased]
 
 ### Added
-- Sparkline widget (RFC-HAL-308) — fill mode, Phase 1
+- Sparkline widget (SPEC-HAL-308) — fill mode, Phase 1
 - PlotColorScheme — dark/light presets, own theme for Plot
 
 ### Changed
@@ -427,7 +427,7 @@ self-sufficient for the reader's immediate need.
 
 ---
 
-# 9. Consistency Matrix (RFC-HAL-002A)
+# 9. Consistency Matrix (SPEC-HAL-002A)
 
 | Pillar | Status |
 |--------|--------|
@@ -438,5 +438,5 @@ self-sufficient for the reader's immediate need.
 | E — GPU-First | N/A |
 | F — Sovereignty | N/A |
 
-No permanent invariants affected. This RFC adds documentation
+No permanent invariants affected. This SPEC adds documentation
 infrastructure only.

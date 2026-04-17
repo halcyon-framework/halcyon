@@ -1,10 +1,10 @@
-# RFC-HAL-308: **Sparkline Widget**
+# SPEC-HAL-308: **Sparkline Widget**
 
 ### *Miniature Inline Chart — No Axes, No Interaction*
 
 **Author:** JC
 **Status:** Draft
-**Depends on:** RFC-HAL-002 (Constitution)
+**Depends on:** SPEC-HAL-002 (Constitution)
 
 ---
 
@@ -127,7 +127,7 @@ with how icons and other vector primitives work in Halcyon.
 ```rust
 /// Sparkline has no interaction — display only.
 /// No policy enum needed. This section exists to satisfy
-/// the policy requirement (RFC-HAL-002 §3.11) and explicitly
+/// the policy requirement (SPEC-HAL-002 §3.11) and explicitly
 /// document that no interaction surface exists.
 ///
 /// INV-308-POLICY: Sparkline never captures pointer, never
@@ -188,7 +188,7 @@ pushes as filled. Demo embedding a sparkline in a Flex row.
 
 ---
 
-# 10. Consistency Matrix (RFC-HAL-002A)
+# 10. Consistency Matrix (SPEC-HAL-002A)
 
 | Pillar | Status |
 |--------|--------|

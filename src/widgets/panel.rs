@@ -1,4 +1,4 @@
-// RFC-HAL-011: Panel (Framed / Bordered Container)
+// SPEC-HAL-011: Panel (Framed / Bordered Container)
 
 use crate::core::event::{Event, EventPhase};
 use crate::core::layout::{
@@ -89,17 +89,17 @@ impl Widget for Panel {
         let padding = Padding::all(cx.theme.padding.m);
         let border = Borders::new(cx.theme.borders.b1, self.border.color);
 
-        // RFC-HAL-010: Use canonical box model
+        // SPEC-HAL-010: Use canonical box model
         let child_constraints = shrink_constraints(constraints, self.margin, border, padding);
 
         // Layout child
         let child_size =
             if let Some((mut child_widget, child_children, _)) = cx.tree.take_widget(self.child) {
-                // RFC-HAL-086 Stage 2: Extract size from LayoutResult
+                // SPEC-HAL-086 Stage 2: Extract size from LayoutResult
                 let result = child_widget.layout(cx, child_constraints, &child_children);
                 let size = result.size;
 
-                // RFC-HAL-010: Compute box model and position child
+                // SPEC-HAL-010: Compute box model and position child
                 let box_model = compute_box_model(size, self.margin, border, padding);
                 let new_rect = RectF::new(
                     box_model.content_offset.0,
@@ -117,13 +117,13 @@ impl Widget for Panel {
 
                 size
             } else {
-                // RFC-HAL-158 INV-ZERO-2: Illegal zero-size return (ERROR classification)
+                // SPEC-HAL-158 INV-ZERO-2: Illegal zero-size return (ERROR classification)
                 // Panel requires a child; missing child is a layout error.
                 // RELEASE-GRADE: This is a structural corruption - panic in ALL builds.
                 panic!(
                     "\n\
                     ╔══════════════════════════════════════════════════════════════════════╗\n\
-                    ║  RFC-HAL-158 INV-ZERO-2 VIOLATION: Panel layout corruption          ║\n\
+                    ║  SPEC-HAL-158 INV-ZERO-2 VIOLATION: Panel layout corruption          ║\n\
                     ╠══════════════════════════════════════════════════════════════════════╣\n\
                     ║  Panel failed to take child widget for NodeId {:?}\n\
                     ║  \n\
@@ -133,19 +133,19 @@ impl Widget for Panel {
                 );
             };
 
-        // RFC-HAL-010: Final size from box model
-        // RFC-HAL-086 Stage 2: Return LayoutResult (no overflow)
+        // SPEC-HAL-010: Final size from box model
+        // SPEC-HAL-086 Stage 2: Return LayoutResult (no overflow)
         let size = compute_box_model(child_size, self.margin, border, padding).size;
         LayoutResult::fit(size)
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // Geometry precedence: theme token (if available) → constructor default
-        // RFC-HAL-090 / RFC-HAL-096C
+        // SPEC-HAL-090 / SPEC-HAL-096C
         let border_width = cx.theme.borders.b1;
         let radius = cx.theme.radii.l;
 
-        // RFC-HAL-010: Paint uses rect from traversal
+        // SPEC-HAL-010: Paint uses rect from traversal
         // Apply margin inset to get visual panel rect
         let panel_rect = RectF::new(
             rect.x + self.margin.left,
@@ -175,7 +175,7 @@ impl Widget for Panel {
     }
 
     fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
-        // RFC-HAL-011: Transparent, does not intercept events
+        // SPEC-HAL-011: Transparent, does not intercept events
         false
     }
 

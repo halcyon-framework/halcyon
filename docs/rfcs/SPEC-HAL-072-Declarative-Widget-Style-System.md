@@ -1,6 +1,6 @@
-# **RFC-HAL-072 — Declarative Widget Style System (Halcyon StyleSheets v1)**
+# **SPEC-HAL-072 — Declarative Widget Style System (Halcyon StyleSheets v1)**
 
-**RFC-HAL-072**
+**SPEC-HAL-072**
 **Declarative Widget Style System (Halcyon StyleSheets v1)**
 **Author:** Halcyon Architect
 **Status:** Draft
@@ -8,14 +8,14 @@
 
 **Depends On:**
 
-* RFC-HAL-024 Absolute Logical Space
-* RFC-HAL-032 Hit-Test Acceleration
-* RFC-HAL-046 Widget Model v2
-* RFC-HAL-048 Text Layout Engine
-* RFC-HAL-022 Layout Pass Model
-* RFC-HAL-071 Animation DSL
-* RFC-HAL-090 Logical Grid & Compact Layout Rules
-* RFC-HAL-096 Color System & Semantic Palette
+* SPEC-HAL-024 Absolute Logical Space
+* SPEC-HAL-032 Hit-Test Acceleration
+* SPEC-HAL-046 Widget Model v2
+* SPEC-HAL-048 Text Layout Engine
+* SPEC-HAL-022 Layout Pass Model
+* SPEC-HAL-071 Animation DSL
+* SPEC-HAL-090 Logical Grid & Compact Layout Rules
+* SPEC-HAL-096 Color System & Semantic Palette
 
 **Implements:**
 A unified **style language** (like CSS but sane, deterministic, Rust-native) for Halcyon:
@@ -24,7 +24,7 @@ A unified **style language** (like CSS but sane, deterministic, Rust-native) for
 * States + variants
 * Inheritance
 * Resolve-once style trees
-* Integration with animations (RFC-071)
+* Integration with animations (SPEC-071)
 * Integration with theme engines
 * Zero runtime parsing
 
@@ -74,8 +74,8 @@ The goal is to give Halcyon:
 
 ### **Secondary**
 
-* Integration with RFC-071 animations
-* Hot-reload support (future RFC)
+* Integration with SPEC-071 animations
+* Hot-reload support (future SPEC)
 * Style inspector/debug overlay
 * Internal resolution cache
 
@@ -239,7 +239,7 @@ rotation
 transition: anim_ref("button_hover");
 ```
 
-(Integrates with RFC-071’s animation graph.)
+(Integrates with SPEC-071’s animation graph.)
 
 ---
 
@@ -295,7 +295,7 @@ No lookups.
 
 ---
 
-## **9. Integration With Animations (RFC-071)**
+## **9. Integration With Animations (SPEC-071)**
 
 Animations modify style properties:
 

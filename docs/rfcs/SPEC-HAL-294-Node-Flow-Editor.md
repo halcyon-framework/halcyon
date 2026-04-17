@@ -1,4 +1,4 @@
-# RFC-HAL-294: **Node Flow Editor — Top-Level Composition Widget**
+# SPEC-HAL-294: **Node Flow Editor — Top-Level Composition Widget**
 
 ### *The Assembled Node Graph Editor Widget*
 
@@ -6,17 +6,17 @@
 **Status:** Draft (Binding upon adoption)
 **Depends on:**
 
-* RFC-HAL-002 (Constitution & Architectural Invariants)
-* RFC-HAL-284 (Infinite Canvas)
-* RFC-HAL-285 (Canvas Item Protocol)
-* RFC-HAL-286 (Node Widget)
-* RFC-HAL-287 (Port Model)
-* RFC-HAL-288 (Wire Rendering)
-* RFC-HAL-289 (Connection Interaction)
-* RFC-HAL-290 (Node Selection and Multi-Select)
-* RFC-HAL-291 (Node Search / Quick Add)
-* RFC-HAL-292 (Frame and Comment Group)
-* RFC-HAL-293 (Node Graph Model)
+* SPEC-HAL-002 (Constitution & Architectural Invariants)
+* SPEC-HAL-284 (Infinite Canvas)
+* SPEC-HAL-285 (Canvas Item Protocol)
+* SPEC-HAL-286 (Node Widget)
+* SPEC-HAL-287 (Port Model)
+* SPEC-HAL-288 (Wire Rendering)
+* SPEC-HAL-289 (Connection Interaction)
+* SPEC-HAL-290 (Node Selection and Multi-Select)
+* SPEC-HAL-291 (Node Search / Quick Add)
+* SPEC-HAL-292 (Frame and Comment Group)
+* SPEC-HAL-293 (Node Graph Model)
 
 ---
 
@@ -124,7 +124,7 @@ NodeFlowEditor::new()
 # 5. Model-Visual Synchronization
 
 **INV-294-MV1: Graph Is Source of Truth**
-The `NodeGraph` (RFC-293) is the authoritative data model. `node_visuals`, `wire_visuals`, and `frame_visuals` are projections of the graph model for rendering.
+The `NodeGraph` (SPEC-293) is the authoritative data model. `node_visuals`, `wire_visuals`, and `frame_visuals` are projections of the graph model for rendering.
 
 **INV-294-MV2: Projection on Change**
 When the graph changes (add/remove/move node, add/remove connection), the visual layer is updated to match. This is a one-way projection: graph → visuals. Visual state (hover, animation) does not flow back to the graph.

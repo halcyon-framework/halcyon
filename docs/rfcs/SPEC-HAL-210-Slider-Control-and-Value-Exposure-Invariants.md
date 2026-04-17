@@ -1,15 +1,15 @@
-# RFC-HAL-210: Slider Control and Value Exposure Invariants
+# SPEC-HAL-210: Slider Control and Value Exposure Invariants
 
 **Status:** Binding  
 **Layer:** Widget Contract  
 **Scope:** Slider control only  
-**Ground Truth:** RFC-HAL-201, RFC-HAL-206, RFC-HAL-207, RFC-HAL-208, RFC-HAL-209
+**Ground Truth:** SPEC-HAL-201, SPEC-HAL-206, SPEC-HAL-207, SPEC-HAL-208, SPEC-HAL-209
 
 ---
 
 ## 0. Purpose
 
-This RFC defines **engine-grade invariants** for the Slider control.
+This SPEC defines **engine-grade invariants** for the Slider control.
 
 A Slider represents **continuous or stepped scalar input** with optional
 **value exposure**, while preserving Halcyon’s core laws:
@@ -19,7 +19,7 @@ A Slider represents **continuous or stepped scalar input** with optional
 - no hidden state
 - application-layer synchronization only
 
-This RFC locks down **what a Slider is allowed to do** and, more importantly,
+This SPEC locks down **what a Slider is allowed to do** and, more importantly,
 **what it must never do**.
 
 ---
@@ -147,7 +147,7 @@ If a value label exists:
 - not a child widget
 - not externally composed
 
-Same ownership model as RFC-HAL-208 / 209.
+Same ownership model as SPEC-HAL-208 / 209.
 
 ---
 
@@ -269,13 +269,13 @@ Steady-state interaction must not allocate.
 No invariant may be violated for UX, animation,
 or platform imitation.
 
-New behavior requires a new RFC.
+New behavior requires a new SPEC.
 
 ---
 
 ## 2. Non-Goals (Explicit)
 
-This RFC does **not** define:
+This SPEC does **not** define:
 
 - exact slider appearance
 - orientation (horizontal / vertical)
@@ -293,4 +293,4 @@ Those are layered concerns.
 - No timing, no ownership, no model access
 - Fully deterministic, binding-driven control
 
-This RFC makes Slider a **safe, composable, high-precision primitive**.
+This SPEC makes Slider a **safe, composable, high-precision primitive**.

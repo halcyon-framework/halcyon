@@ -1,4 +1,4 @@
-// RFC-HAL-109 Stage F: Shared editing logic for TextField and TextArea
+// SPEC-HAL-109 Stage F: Shared editing logic for TextField and TextArea
 //
 // ============================================================================
 // DELEGATE CONTRACT (non-negotiable)
@@ -20,7 +20,7 @@
 // ============================================================================
 //
 // ============================================================================
-// RFC-HAL-159: TEXT OWNERSHIP INVARIANTS (Negative Constraints)
+// SPEC-HAL-159: TEXT OWNERSHIP INVARIANTS (Negative Constraints)
 // ============================================================================
 //
 // These invariants define what text widgets MUST NOT do. Violations are
@@ -153,7 +153,7 @@ pub fn update_caret_blink(
     }
     let last_ms = last_blink_ms.get();
     if now_ms.saturating_sub(last_ms) >= blink_interval_ms {
-        // RFC-HAL-146: Open paint-mutation allow window for caret blink updates
+        // SPEC-HAL-146: Open paint-mutation allow window for caret blink updates
         let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
         crate::core::rect_authority::assert_paint_mutation_authorized(
             "update_caret_blink: caret_visible/last_blink_ms",

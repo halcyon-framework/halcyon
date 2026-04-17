@@ -1,4 +1,4 @@
-//! RFC-HAL-081B: Multi-Window End-to-End Demo
+//! SPEC-HAL-081B: Multi-Window End-to-End Demo
 //!
 //! This is a **truth test** - exercising the multi-surface infrastructure
 //! with two real OS windows using MultiSurfaceContract.
@@ -43,7 +43,7 @@ use winit::event_loop::{ControlFlow, EventLoop};
 use winit::window::WindowId as WinitWindowId;
 
 fn main() {
-    println!("=== RFC-HAL-081B: Multi-Window End-to-End Demo ===");
+    println!("=== SPEC-HAL-081B: Multi-Window End-to-End Demo ===");
     println!();
     println!("This demo creates TWO OS windows rendering simultaneously.");
     println!("Both windows render via compile_multi()/render_multi().");
@@ -63,13 +63,13 @@ fn main() {
     let event_loop = EventLoop::new().unwrap();
 
     // Create Window 1
-    let window1_obj = Window::new(&event_loop, "Window 1 (RFC-HAL-081B)", 800, 600);
+    let window1_obj = Window::new(&event_loop, "Window 1 (SPEC-HAL-081B)", 800, 600);
     let window1 = Arc::new(window1_obj.winit_window);
     let scale_factor1 = window1.scale_factor() as f32;
     let physical_size1 = window1.inner_size();
 
     // Create Window 2
-    let window2_obj = Window::new(&event_loop, "Window 2 (RFC-HAL-081B)", 400, 300);
+    let window2_obj = Window::new(&event_loop, "Window 2 (SPEC-HAL-081B)", 400, 300);
     let window2 = Arc::new(window2_obj.winit_window);
     let scale_factor2 = window2.scale_factor() as f32;
     let physical_size2 = window2.inner_size();
@@ -119,7 +119,7 @@ fn main() {
             (physical_size1.width, physical_size1.height),
             scale_factor1,
         )
-        .expect("RFC-HAL-081B: Failed to register surface 1");
+        .expect("SPEC-HAL-081B: Failed to register surface 1");
     renderer
         .register_render_target(
             surface_id2,
@@ -127,7 +127,7 @@ fn main() {
             (physical_size2.width, physical_size2.height),
             scale_factor2,
         )
-        .expect("RFC-HAL-081B: Failed to register surface 2");
+        .expect("SPEC-HAL-081B: Failed to register surface 2");
 
     // Resize settling manager — coalesces resize events per surface
     let mut resize_manager = ResizeSettlingManager::new();
@@ -233,7 +233,7 @@ fn main() {
                             // Black windows are EXPECTED — see docs/MWA-AUDIT-REPORT.md § 4.
                             // To render UI: create WidgetTree + run_single_frame() per window.
                             let scene = halcyon::core::scene::SceneGraph::new();
-                            // RFC-HAL-163: Create per-surface scene map
+                            // SPEC-HAL-163: Create per-surface scene map
                             let surface_scenes: HashMap<_, _> =
                                 snapshot.iter().map(|s| (s.id, scene.clone())).collect();
                             let fc = renderer.frame_counter();

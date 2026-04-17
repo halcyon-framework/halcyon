@@ -1,8 +1,8 @@
 // ============================================================================
-// RFC-HAL-190: Engine-Level Phase Enforcement Demo
+// SPEC-HAL-190: Engine-Level Phase Enforcement Demo
 // ============================================================================
 //
-// This module proves RFC-HAL-190 works at the engine level with:
+// This module proves SPEC-HAL-190 works at the engine level with:
 // - Real Widget implementations
 // - Real phase contexts (LayoutContext, EventContext, PaintContext)
 // - Real authority lookup via cx.authority()
@@ -45,7 +45,7 @@ use crate::utils::id::WidgetInternalId;
 // ProbeAuthority (the authority type)
 // ============================================================================
 
-/// Authority type for RFC-HAL-190 phase enforcement verification.
+/// Authority type for SPEC-HAL-190 phase enforcement verification.
 ///
 /// INV-AUTH-QUALIFY-1: This type qualifies as authority because:
 /// - Multiple consumers need to read it (HeaderProbe, FooterProbe)
@@ -216,7 +216,7 @@ impl Widget for AuthorityProbeComposite {
     }
 
     // ========================================================================
-    // RFC-HAL-190: Authority Provider
+    // SPEC-HAL-190: Authority Provider
     // ========================================================================
 
     fn provided_authority(&self) -> Option<(&dyn Any, TypeId)> {
@@ -301,7 +301,7 @@ impl Widget for HeaderProbe {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        // RFC-HAL-190: Look up authority from ancestor (AuthorityProbeComposite)
+        // SPEC-HAL-190: Look up authority from ancestor (AuthorityProbeComposite)
         if let Some(projection) = cx.authority::<ProbeAuthority>() {
             let auth = projection.get();
             self.last_layout_counter.set(auth.counter);
@@ -398,7 +398,7 @@ impl Widget for BodyProbe {
             return false;
         }
 
-        // RFC-HAL-190: Authority lookup during event (for verification)
+        // SPEC-HAL-190: Authority lookup during event (for verification)
         if let Some(projection) = cx.authority::<ProbeAuthority>() {
             projection
                 .get()
@@ -409,7 +409,7 @@ impl Widget for BodyProbe {
         // Handle pointer down → emit intent
         if let Event::Pointer(pe) = event {
             if pe.kind == PointerEventKind::Down {
-                // RFC-HAL-190: Emit intent to authority owner
+                // SPEC-HAL-190: Emit intent to authority owner
                 // The child does NOT mutate authority directly.
                 // Instead, it requests mutation via intent.
                 let success = cx.emit_intent::<ProbeAuthority, IncrementCounterIntent>(
@@ -488,7 +488,7 @@ impl Widget for FooterProbe {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        // RFC-HAL-190: Look up authority from ancestor (AuthorityProbeComposite)
+        // SPEC-HAL-190: Look up authority from ancestor (AuthorityProbeComposite)
         if let Some(projection) = cx.authority::<ProbeAuthority>() {
             let auth = projection.get();
             self.last_paint_counter.set(auth.counter);

@@ -1,6 +1,6 @@
-# **RFC-HAL-092 — Unified Typography Rules for Halcyon UI**
+# **SPEC-HAL-092 — Unified Typography Rules for Halcyon UI**
 
-**RFC-HAL-092**
+**SPEC-HAL-092**
 **Unified Typography Rules for Halcyon UI**
 **Author:** Halcyon Architect
 **Status:** PROPOSED
@@ -8,17 +8,17 @@
 
 **Depends On:**
 
-* RFC-HAL-006 — Text & Font System
-* RFC-HAL-024 — Coordinate Model
-* RFC-HAL-048 — Text Layout Engine
-* RFC-HAL-066 — Unified Glyph Raster Pipeline
-* RFC-HAL-067 — Subpixel & SDF Text Rendering v2
-* RFC-HAL-072 — Declarative Widget Style System
-* RFC-HAL-090 — Logical Grid & Compact Layout Rules
+* SPEC-HAL-006 — Text & Font System
+* SPEC-HAL-024 — Coordinate Model
+* SPEC-HAL-048 — Text Layout Engine
+* SPEC-HAL-066 — Unified Glyph Raster Pipeline
+* SPEC-HAL-067 — Subpixel & SDF Text Rendering v2
+* SPEC-HAL-072 — Declarative Widget Style System
+* SPEC-HAL-090 — Logical Grid & Compact Layout Rules
 
 **Implemented By:**
 
-* RFC-HAL-104 — Pixel-Stable Text Metrics (physical realization of this grid)
+* SPEC-HAL-104 — Pixel-Stable Text Metrics (physical realization of this grid)
 
 ---
 
@@ -26,7 +26,7 @@
 
 *Not implemented.*
 
-This RFC defines the **typographic foundation of Halcyon**, covering:
+This SPEC defines the **typographic foundation of Halcyon**, covering:
 
 * font stack
 * unified baseline rhythm
@@ -60,7 +60,7 @@ Modern UI frameworks often fail because:
 * fonts jitter on animation
 * text alignment is "eyeballed"
 
-Halcyon must provide a **precise, deterministic, compact typographic model** tied directly to the Logical Grid (RFC-HAL-090).
+Halcyon must provide a **precise, deterministic, compact typographic model** tied directly to the Logical Grid (SPEC-HAL-090).
 
 ---
 
@@ -101,7 +101,7 @@ JetBrains Mono, SF Mono, Cascadia Code, Consolas, monospace
 * Fonts are loaded at application startup
 * Missing fonts trigger fallback chain silently
 * No runtime errors for missing fonts
-* Metrics are normalized per RFC-HAL-104 regardless of which font loads
+* Metrics are normalized per SPEC-HAL-104 regardless of which font loads
 
 ### **2.4 Font Weights**
 
@@ -153,13 +153,13 @@ This ensures:
 
 ### 3.4 Logical-Space Only Rule
 
-Typography tokens (T-XS, T-S, T-M, etc.) operate purely in logical coordinates. They MUST NOT depend on physical pixel values, DPI scale, or device characteristics. Physical snapping is exclusively the domain of RFC-HAL-104.
+Typography tokens (T-XS, T-S, T-M, etc.) operate purely in logical coordinates. They MUST NOT depend on physical pixel values, DPI scale, or device characteristics. Physical snapping is exclusively the domain of SPEC-HAL-104.
 
-### 3.5 Physical Realization (RFC-HAL-104)
+### 3.5 Physical Realization (SPEC-HAL-104)
 
-Physical font metrics MUST be normalized via RFC-HAL-104 so that the actual physical ascent/descent/line-gap result in a `line_height_logical` that satisfies this grid constraint. If the font's raw metrics do not align exactly, RFC-HAL-104 defines how to snap them to the nearest acceptable value.
+Physical font metrics MUST be normalized via SPEC-HAL-104 so that the actual physical ascent/descent/line-gap result in a `line_height_logical` that satisfies this grid constraint. If the font's raw metrics do not align exactly, SPEC-HAL-104 defines how to snap them to the nearest acceptable value.
 
-See RFC-HAL-104 Section 4, Rule 2 for the complete normalization algorithm.
+See SPEC-HAL-104 Section 4, Rule 2 for the complete normalization algorithm.
 
 ---
 
@@ -200,7 +200,7 @@ When fallback fonts (emoji, symbols, alternate scripts) are used within a typogr
 
 ### 4.4 Ephemeral Layout Rule
 
-Typography tokens MUST NOT store shaped runs, paragraph layouts, or cached line metrics across frames. All shaped/layout data is ephemeral per RFC-HAL-002.
+Typography tokens MUST NOT store shaped runs, paragraph layouts, or cached line metrics across frames. All shaped/layout data is ephemeral per SPEC-HAL-002.
 
 ---
 
@@ -451,8 +451,8 @@ Ensures minimal blur.
 
 The baseline grid is defined in logical coordinates. When mapped to physical pixels:
 
-1. **Block origins** are snapped to the nearest physical pixel positions as per RFC-HAL-104 Stage F.
-2. **Baselines within blocks** are computed from normalized metrics and then snapped per RFC-HAL-104 Rule 5.
+1. **Block origins** are snapped to the nearest physical pixel positions as per SPEC-HAL-104 Stage F.
+2. **Baselines within blocks** are computed from normalized metrics and then snapped per SPEC-HAL-104 Rule 5.
 
 This snapping is **global**: it applies to all text blocks in the system, not only specific widgets.
 
@@ -466,24 +466,24 @@ Baseline grid snapping is applied during Phase 4 (Layout). It MUST NOT alter wid
 
 * Atlas always stores glyphs in physical pixels
 * Changes to DPI or UI scale regenerate relevant glyphs
-* Subpixel bins (RFC-HAL-066) ensure stable atlas reuse across frames
-* SDF and MSDF render modes use fixed bin=Zero (RFC-HAL-067)
+* Subpixel bins (SPEC-HAL-066) ensure stable atlas reuse across frames
+* SDF and MSDF render modes use fixed bin=Zero (SPEC-HAL-067)
 
 ### 10.4 Subpixel AA Compatibility
 
 Halcyon must support:
 
 * grayscale AA
-* LCD AA (with per-bin rasterization per RFC-HAL-067)
+* LCD AA (with per-bin rasterization per SPEC-HAL-067)
 * SDF AA
 
-All MUST obey baseline constraints defined in this RFC and pixel-stability rules defined in RFC-HAL-104.
+All MUST obey baseline constraints defined in this SPEC and pixel-stability rules defined in SPEC-HAL-104.
 
 ---
 
 # **11. Text Color Roles**
 
-Typography colors are defined in RFC-HAL-096.
+Typography colors are defined in SPEC-HAL-096.
 
 | Role           | Usage                              |
 |----------------|------------------------------------|

@@ -1,11 +1,11 @@
-//! RFC-HAL-027: Scene Graph Batching & Draw-Call Minimization
-//! RFC-R-001: Clip Stack Rework (Stages 1-4 Complete)
-//! RFC-R-002: Z-Index & Ordering Determinism (Stages 1-4 Complete)
+//! SPEC-HAL-027: Scene Graph Batching & Draw-Call Minimization
+//! SPEC-R-001: Clip Stack Rework (Stages 1-4 Complete)
+//! SPEC-R-002: Z-Index & Ordering Determinism (Stages 1-4 Complete)
 //!
 //! This module provides deterministic batching of scene graph primitives to minimize
 //! GPU draw calls while maintaining correct Z-order and clip semantics.
 //!
-//! ## Clip Stack Semantics (RFC-R-001)
+//! ## Clip Stack Semantics (SPEC-R-001)
 //!
 //! The batcher maintains a unified clip stack that propagates clip state through
 //! scene graph traversal. Key invariants:
@@ -16,14 +16,14 @@
 //! - Clip hash is deterministic: depends only on stack depth and rect components
 //! - All primitives (rect, text, shapes) use the same clip propagation logic
 //!
-//! ## RFC-R-001 Implementation Status
+//! ## SPEC-R-001 Implementation Status
 //!
 //! - **Stage 1**: ClipState struct, unified clip stack semantics
 //! - **Stage 2**: FlatPrimitive/DrawBatch use ClipState as single source of truth
 //! - **Stage 3**: Canonical scissor path in renderer with debug invariants
 //! - **Stage 4**: Final cleanup - no legacy clip_rect fields remain in batch/primitive types
 //!
-//! ## RFC-R-002: Z-Index & Ordering Determinism
+//! ## SPEC-R-002: Z-Index & Ordering Determinism
 //!
 //! Ensures fully deterministic draw ordering for all primitives:
 //!
@@ -32,7 +32,7 @@
 //! - Primitives are sorted by `(z_layer ASC, order_key ASC)` before batching
 //! - This guarantees identical output regardless of scene graph traversal order
 //!
-//! ## RFC-R-004 Stage 18: Path Instance Deterministic Ordering
+//! ## SPEC-R-004 Stage 18: Path Instance Deterministic Ordering
 //!
 //! Path instances follow a canonical sort key for deterministic GPU submission:
 //! `(z_index ASC, clip_id ASC, stroke_flag ASC, debug_mode ASC, insertion_order ASC)`
@@ -55,10 +55,10 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
 // ============================================================================
-// RFC-R-004 Stage 18: Path Sort Key for Deterministic Ordering
+// SPEC-R-004 Stage 18: Path Sort Key for Deterministic Ordering
 // ============================================================================
 
-/// RFC-R-004 Stage 18: Canonical sort key for path instances.
+/// SPEC-R-004 Stage 18: Canonical sort key for path instances.
 ///
 /// Defines the deterministic ordering for all PathDraw entries before GPU submission.
 /// Sort order: `(z_index ASC, clip_id ASC, stroke_flag ASC, debug_mode ASC, insertion_order ASC)`
@@ -136,7 +136,7 @@ pub const PATH_SORT_BIAS_SCROLLBAR: u32 = 200;
 pub const PATH_SORT_BIAS_CARET: u32 = 300;
 
 // ============================================================================
-// RFC-R-001: Clip State (Stage 1 - CPU Clip Stack Formalization)
+// SPEC-R-001: Clip State (Stage 1 - CPU Clip Stack Formalization)
 // ============================================================================
 
 /// Maximum clip stack depth to prevent unbounded recursion.
@@ -146,7 +146,7 @@ pub const PATH_SORT_BIAS_CARET: u32 = 300;
 #[cfg(debug_assertions)]
 const MAX_CLIP_STACK_DEPTH: usize = 64;
 
-/// RFC-R-001: Snapshot of the clip stack state at a point in scene traversal.
+/// SPEC-R-001: Snapshot of the clip stack state at a point in scene traversal.
 ///
 /// This struct represents the effective clipping region at any point during
 /// scene graph traversal. It captures both the current clip rectangle and
@@ -159,7 +159,7 @@ const MAX_CLIP_STACK_DEPTH: usize = 64;
 /// - Empty intersections produce zero-area RectF (never None)
 /// - NaN and infinite values are rejected (debug panic)
 ///
-/// RFC-R-020 Stage 3: Added `rounded` field for rounded clip support.
+/// SPEC-R-020 Stage 3: Added `rounded` field for rounded clip support.
 /// - Rounded corners are NOT intersected (only rects are)
 /// - Hash incorporates rounded values for batch splitting
 /// - None = fast scissor path, Some = GPU mask pipeline
@@ -168,12 +168,12 @@ pub struct ClipState {
     /// Effective clip rectangle in logical coordinates.
     /// This is the intersection of all clips in the current stack.
     pub rect: RectF,
-    /// RFC-R-020 Stage 3: Optional rounded corners for the current clip.
+    /// SPEC-R-020 Stage 3: Optional rounded corners for the current clip.
     /// Only the topmost rounded clip in the stack is tracked (no nesting yet).
     pub rounded: Option<crate::core::scene::RoundedCorners>,
     /// Deterministic hash of the clip stack state.
     /// Depends only on stack depth and each rect's exact f32 components.
-    /// RFC-R-020 Stage 3: Also incorporates rounded corner values if present.
+    /// SPEC-R-020 Stage 3: Also incorporates rounded corner values if present.
     pub hash: u64,
 }
 
@@ -196,7 +196,7 @@ impl ClipState {
         }
     }
 
-    /// RFC-R-020 Stage 3: Create a ClipState with rounded corners.
+    /// SPEC-R-020 Stage 3: Create a ClipState with rounded corners.
     pub fn with_rounded(
         rect: RectF,
         rounded: Option<crate::core::scene::RoundedCorners>,
@@ -226,7 +226,7 @@ impl Default for ClipState {
     }
 }
 
-/// RFC-R-020 Stage 3: Internal clip stack entry with rect + optional rounded corners.
+/// SPEC-R-020 Stage 3: Internal clip stack entry with rect + optional rounded corners.
 #[derive(Debug, Clone, Copy)]
 struct ClipStackEntry {
     rect: RectF,
@@ -249,17 +249,17 @@ pub enum PipelineId {
     Text = 2,
     Line = 3,
     Image = 4,
-    /// RFC-R-003: Shape pipeline for GPU path rendering primitives
+    /// SPEC-R-003: Shape pipeline for GPU path rendering primitives
     Shape = 5,
-    /// RFC-R-004: Path pipeline for tessellated vector paths
+    /// SPEC-R-004: Path pipeline for tessellated vector paths
     Path = 6,
-    /// RFC-R-013-v2: Analytical shadow pipeline
+    /// SPEC-R-013-v2: Analytical shadow pipeline
     Shadow = 7,
-    /// RFC-R-012-v2: Gradient-filled rectangle pipeline
-    Gradient = 8, // RFC-R-012-v2
-    ColorPickerSv = 9, // RFC-HAL-272
-    RadialGauge = 10,  // RFC-HAL-278
-    /// RFC-R-022: SDF rounded rect pipeline
+    /// SPEC-R-012-v2: Gradient-filled rectangle pipeline
+    Gradient = 8, // SPEC-R-012-v2
+    ColorPickerSv = 9, // SPEC-HAL-272
+    RadialGauge = 10,  // SPEC-HAL-278
+    /// SPEC-R-022: SDF rounded rect pipeline
     SdfRect = 11,
 }
 
@@ -268,7 +268,7 @@ pub enum PipelineId {
 /// Two primitives can be batched together iff they have identical batch keys.
 /// Batch keys capture all GPU state that would require a pipeline/bind group switch.
 ///
-/// ## RFC-R-002 Stage 2: Field Ordering
+/// ## SPEC-R-002 Stage 2: Field Ordering
 ///
 /// Fields are ordered with `z_layer` first for emphasis. The `Ord` implementation
 /// compares in order: `(z_layer, clip_hash, pipeline, texture_id, shape_type_id)`.
@@ -276,7 +276,7 @@ pub enum PipelineId {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DrawBatchKey {
     /// Z-layer for ordering (batches cannot cross Z boundaries)
-    /// RFC-R-002: Primary sort key - z_layer is always compared first
+    /// SPEC-R-002: Primary sort key - z_layer is always compared first
     pub z_layer: ZIndex,
     /// Hash of the current clip stack state
     pub clip_hash: u64,
@@ -284,7 +284,7 @@ pub struct DrawBatchKey {
     pub pipeline: PipelineId,
     /// Optional texture ID for text/image batches
     pub texture_id: Option<u64>,
-    /// RFC-R-003: Shape type ID for batching different shape types.
+    /// SPEC-R-003: Shape type ID for batching different shape types.
     /// 0 = Circle, 1 = Ellipse, 2 = Line, 3 = Polyline.
     ///
     /// INVARIANT: Must be `Some(id)` iff `pipeline == PipelineId::Shape`.
@@ -293,7 +293,7 @@ pub struct DrawBatchKey {
     pub shape_type_id: Option<u8>,
 }
 
-/// RFC-R-002 Stage 2: Explicit ordering with z_layer as primary key.
+/// SPEC-R-002 Stage 2: Explicit ordering with z_layer as primary key.
 ///
 /// Comparison order: (z_layer, clip_hash, pipeline, texture_id, shape_type_id)
 impl Ord for DrawBatchKey {
@@ -344,7 +344,7 @@ impl DrawBatchKey {
         Self::new(PipelineId::Image, clip_hash, Some(texture_id), z_layer)
     }
 
-    /// RFC-R-013-v2: Create a key for shadow primitives.
+    /// SPEC-R-013-v2: Create a key for shadow primitives.
     /// shadow_params_hash groups shadows with identical params into the same batch.
     pub fn shadow(clip_hash: u64, shadow_params_hash: u64, z_layer: ZIndex) -> Self {
         Self::new(
@@ -355,7 +355,7 @@ impl DrawBatchKey {
         )
     }
 
-    /// RFC-R-012-v2: Create a key for gradient primitives.
+    /// SPEC-R-012-v2: Create a key for gradient primitives.
     pub fn gradient(clip_hash: u64, gradient_params_hash: u64, z_layer: ZIndex) -> Self {
         Self::new(
             PipelineId::Gradient,
@@ -365,7 +365,7 @@ impl DrawBatchKey {
         )
     }
 
-    /// RFC-HAL-272: Batch key for a color-picker SV square.
+    /// SPEC-HAL-272: Batch key for a color-picker SV square.
     /// `hue_bits` is the IEEE 754 bit pattern of the hue float, used as params hash.
     pub fn color_picker_sv(clip_hash: u64, hue_bits: u64, z_layer: ZIndex) -> Self {
         Self::new(
@@ -376,7 +376,7 @@ impl DrawBatchKey {
         )
     }
 
-    /// RFC-HAL-278: Batch key for a radial gauge.
+    /// SPEC-HAL-278: Batch key for a radial gauge.
     pub fn radial_gauge(clip_hash: u64, param_hash: u64, z_layer: ZIndex) -> Self {
         Self::new(
             PipelineId::RadialGauge,
@@ -386,12 +386,12 @@ impl DrawBatchKey {
         )
     }
 
-    /// RFC-R-022: Create a key for SDF rounded rect primitives.
+    /// SPEC-R-022: Create a key for SDF rounded rect primitives.
     pub fn sdf_rect(clip_hash: u64, z_layer: ZIndex) -> Self {
         Self::new(PipelineId::SdfRect, clip_hash, None, z_layer)
     }
 
-    /// RFC-R-003: Create a key for shape primitives
+    /// SPEC-R-003: Create a key for shape primitives
     pub fn shape(clip_hash: u64, shape_type_id: u8, z_layer: ZIndex) -> Self {
         Self {
             z_layer,
@@ -424,8 +424,8 @@ impl BufferRange {
 
 /// A single draw batch - represents one GPU draw call
 ///
-/// RFC-R-001 Stage 2: Uses ClipState as the single source of truth for clip info.
-/// RFC-HAL-081A: scene_key identifies which compositor surface this batch belongs to.
+/// SPEC-R-001 Stage 2: Uses ClipState as the single source of truth for clip info.
+/// SPEC-HAL-081A: scene_key identifies which compositor surface this batch belongs to.
 #[derive(Debug, Clone)]
 pub struct DrawBatch {
     /// Unique ID for this batch
@@ -436,10 +436,10 @@ pub struct DrawBatch {
     pub vertex_range: BufferRange,
     /// Range of indices in the index buffer
     pub index_range: BufferRange,
-    /// RFC-R-001 Stage 2: ClipState snapshot for this batch.
+    /// SPEC-R-001 Stage 2: ClipState snapshot for this batch.
     /// Invariant: clip_state.hash == key.clip_hash
     pub clip_state: ClipState,
-    /// RFC-HAL-081A: Compositor surface scene_key this batch belongs to.
+    /// SPEC-HAL-081A: Compositor surface scene_key this batch belongs to.
     /// Used for surface-ordered submission (INV-COMP-P04).
     /// Typed as SceneKey to guarantee non-zero.
     pub scene_key: SceneKey,
@@ -448,7 +448,7 @@ pub struct DrawBatch {
 impl DrawBatch {
     /// Create a new batch with explicit scene_key.
     ///
-    /// RFC-HAL-081A: The scene_key MUST come from the compositor snapshot.
+    /// SPEC-HAL-081A: The scene_key MUST come from the compositor snapshot.
     /// There is no default - the caller must provide the scene_key explicitly.
     pub fn new(
         id: DrawBatchId,
@@ -471,20 +471,20 @@ impl DrawBatch {
 
 /// Flattened primitive ready for batching
 ///
-/// RFC-R-001 Stage 2: Each primitive carries a ClipState snapshot captured
+/// SPEC-R-001 Stage 2: Each primitive carries a ClipState snapshot captured
 /// at insertion time. This ensures clip_state.hash == key.clip_hash.
 ///
-/// RFC-R-002: Each primitive has an order_key for deterministic intra-batch sorting.
+/// SPEC-R-002: Each primitive has an order_key for deterministic intra-batch sorting.
 #[derive(Debug, Clone)]
 pub struct FlatPrimitive {
     /// Batch key for this primitive
     pub key: DrawBatchKey,
     /// Primitive data
     pub data: PrimitiveData,
-    /// RFC-R-001 Stage 2: ClipState snapshot at primitive insertion time.
+    /// SPEC-R-001 Stage 2: ClipState snapshot at primitive insertion time.
     /// Invariant: clip_state.hash == key.clip_hash
     pub clip_state: ClipState,
-    /// RFC-R-002: Monotonically increasing insertion order key.
+    /// SPEC-R-002: Monotonically increasing insertion order key.
     /// Used for deterministic ordering within batches.
     /// NOT part of DrawBatchKey - only used for intra-batch sorting.
     pub order_key: u32,
@@ -505,7 +505,7 @@ pub enum PrimitiveData {
         radius: f32,
     },
     /// Rounded rectangle.
-    /// RFC-HAL-085: Routes through rect pipeline with shader-based corner AA.
+    /// SPEC-HAL-085: Routes through rect pipeline with shader-based corner AA.
     /// Shape silhouette is computed in fragment shader, not tessellated geometry.
     RoundedRect {
         rect: RectF,
@@ -513,13 +513,13 @@ pub enum PrimitiveData {
         radius: f32,
     },
     /// Text with optional background spans (selection/caret)
-    /// RFC-EXIT-A1: backgrounds rendered before glyphs via downsample_u sentinel
+    /// SPEC-EXIT-A1: backgrounds rendered before glyphs via downsample_u sentinel
     Text {
         position: crate::core::math::Point,
         text: String,
         font_size: f32,
         color: Color,
-        /// RFC-EXIT-A1: Background spans for selection/caret (rendered with downsample_u < 0)
+        /// SPEC-EXIT-A1: Background spans for selection/caret (rendered with downsample_u < 0)
         backgrounds: Vec<TextBackgroundSpan>,
     },
     /// Image quad
@@ -529,7 +529,7 @@ pub enum PrimitiveData {
         uv_rect: RectF,
         tint: Color,
     },
-    // RFC-R-003: Shape primitives (Stage 1 scaffold - no rendering yet)
+    // SPEC-R-003: Shape primitives (Stage 1 scaffold - no rendering yet)
     /// Circle shape
     Circle {
         center: crate::core::math::Point,
@@ -555,7 +555,7 @@ pub enum PrimitiveData {
         width: f32,
         color: Color,
     },
-    /// RFC-R-013-v2: Shadow effect (drop, inner, ring)
+    /// SPEC-R-013-v2: Shadow effect (drop, inner, ring)
     Shadow {
         /// Expanded quad rect (includes blur expansion)
         quad_rect: RectF,
@@ -566,18 +566,18 @@ pub enum PrimitiveData {
         /// Shadow params for per-batch uniform
         params: ShadowParamsData,
     },
-    /// RFC-R-012-v2: Gradient-filled rectangle
+    /// SPEC-R-012-v2: Gradient-filled rectangle
     GradientRect {
         rect: RectF,
         radius: f32,
         params: GradientParamsData,
     },
-    /// RFC-HAL-272: Saturation/value square for the color picker.
+    /// SPEC-HAL-272: Saturation/value square for the color picker.
     /// `rect`   — bounding rect in logical pixels
     /// `hue`    — hue in 0..1
     /// `radius` — corner radius in logical pixels (0.0 = sharp)
     ColorPickerSv { rect: RectF, hue: f32, radius: f32 },
-    /// RFC-HAL-278: Radial gauge arc.
+    /// SPEC-HAL-278: Radial gauge arc.
     RadialGauge {
         rect: RectF,
         fill: f32,
@@ -597,7 +597,7 @@ pub enum PrimitiveData {
         tick_length_minor: f32,
         tick_color: [f32; 4],
     },
-    /// RFC-R-022: SDF-evaluated rounded rect (fill + optional border).
+    /// SPEC-R-022: SDF-evaluated rounded rect (fill + optional border).
     /// Shape evaluated analytically in fragment shader — no tessellation.
     SdfRect {
         /// Expanded quad rect (rect + 1px AA padding on each side)
@@ -613,7 +613,7 @@ pub enum PrimitiveData {
     },
 }
 
-/// RFC-R-012-v2: Gradient parameters for per-batch uniform binding.
+/// SPEC-R-012-v2: Gradient parameters for per-batch uniform binding.
 /// Gradients with identical params batch together.
 #[derive(Debug, Clone)]
 pub struct GradientParamsData {
@@ -659,7 +659,7 @@ impl GradientParamsData {
     }
 }
 
-/// RFC-R-013-v2: Shadow parameters for per-batch uniform binding.
+/// SPEC-R-013-v2: Shadow parameters for per-batch uniform binding.
 /// Shadows with identical params batch together.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShadowParamsData {
@@ -698,15 +698,15 @@ pub struct FrameBatches {
     pub total_vertices: u32,
     /// Total rect index count across all rect batches
     pub total_indices: u32,
-    /// RFC-HAL-263: Total image vertex count across all image batches
+    /// SPEC-HAL-263: Total image vertex count across all image batches
     pub total_image_vertices: u32,
-    /// RFC-HAL-263: Total image index count across all image batches
+    /// SPEC-HAL-263: Total image index count across all image batches
     pub total_image_indices: u32,
-    /// RFC-R-004 Stage 12: Path draws for the path pipeline.
+    /// SPEC-R-004 Stage 12: Path draws for the path pipeline.
     /// These are handled separately from batched primitives because path rendering
     /// uses a different pipeline with tessellated geometry.
     pub paths: Vec<PathDraw>,
-    /// RFC-R-004 Stage 13: Unique clip rectangles for path rendering.
+    /// SPEC-R-004 Stage 13: Unique clip rectangles for path rendering.
     /// Index 0 is always the fullscreen clip (no clipping).
     /// PathDraw.clip_id indexes into this array.
     pub path_clips: Vec<RectF>,
@@ -738,7 +738,7 @@ impl FrameBatches {
         self.batches.is_empty()
     }
 
-    /// RFC-R-004 Stage 12: Returns true if there are path draws to render.
+    /// SPEC-R-004 Stage 12: Returns true if there are path draws to render.
     pub fn has_paths(&self) -> bool {
         !self.paths.is_empty()
     }
@@ -746,50 +746,50 @@ impl FrameBatches {
 
 /// Batcher: accumulates primitives and produces optimized draw batches
 ///
-/// RFC-R-001: The batcher maintains a unified clip stack that tracks the effective
+/// SPEC-R-001: The batcher maintains a unified clip stack that tracks the effective
 /// clipping region during scene graph traversal. All primitives receive consistent
 /// clip state through ClipState snapshots.
 ///
-/// RFC-R-002: The batcher assigns monotonically increasing order_key values to
+/// SPEC-R-002: The batcher assigns monotonically increasing order_key values to
 /// primitives at insertion time, enabling deterministic intra-batch sorting.
 ///
-/// RFC-HAL-086 Stage 7: The batcher also maintains a scroll offset stack that applies
+/// SPEC-HAL-086 Stage 7: The batcher also maintains a scroll offset stack that applies
 /// translation to all primitives within scroll containers.
 pub struct Batcher {
     /// Flattened primitives collected during scene traversal
     primitives: Vec<FlatPrimitive>,
-    /// RFC-R-001: Stack of effective clip rectangles.
+    /// SPEC-R-001: Stack of effective clip rectangles.
     /// Each entry is the intersection of all parent clips up to that point.
-    /// RFC-R-020 Stage 3: Now stores rect + optional rounded corners.
+    /// SPEC-R-020 Stage 3: Now stores rect + optional rounded corners.
     clip_stack: Vec<ClipStackEntry>,
-    /// RFC-R-001: Current clip state (snapshot of stack top + hash).
+    /// SPEC-R-001: Current clip state (snapshot of stack top + hash).
     /// Updated on every push_clip/pop_clip operation.
     current_clip_state: ClipState,
-    /// RFC-HAL-086 Stage 7: Stack of scroll offsets for nested scroll containers.
+    /// SPEC-HAL-086 Stage 7: Stack of scroll offsets for nested scroll containers.
     /// Each entry is a single scroll container's offset.
     scroll_offset_stack: Vec<(f32, f32)>,
-    /// RFC-HAL-086 Stage 7: Current cumulative scroll offset (sum of stack).
+    /// SPEC-HAL-086 Stage 7: Current cumulative scroll offset (sum of stack).
     /// Applied to all primitive positions during insertion.
     current_scroll_offset: (f32, f32),
     /// Next batch ID
     next_batch_id: u32,
-    /// RFC-R-002: Next order key to assign to primitives.
+    /// SPEC-R-002: Next order key to assign to primitives.
     /// Incremented after each primitive insertion.
     next_order_key: u32,
-    /// RFC-R-004 Stage 18: Next insertion order for path draws.
+    /// SPEC-R-004 Stage 18: Next insertion order for path draws.
     /// Incremented after each path insertion for deterministic ordering.
     next_path_order: u32,
-    /// RFC-R-004 Stage 12: Accumulated path draws.
+    /// SPEC-R-004 Stage 12: Accumulated path draws.
     /// Path draws are kept separate from batched primitives because they use
     /// a different pipeline with tessellated geometry.
     path_draws: Vec<PathDraw>,
-    /// RFC-R-004 Stage 13: Maps ClipState.hash → clip_id for path rendering.
+    /// SPEC-R-004 Stage 13: Maps ClipState.hash → clip_id for path rendering.
     /// Index 0 is reserved for "no clip" (fullscreen).
     path_clip_registry: HashMap<u64, u32>,
-    /// RFC-R-004 Stage 13: Ordered list of unique clip rects for path rendering.
+    /// SPEC-R-004 Stage 13: Ordered list of unique clip rects for path rendering.
     /// Index corresponds to clip_id. Index 0 is fullscreen (placeholder).
     path_clip_rects: Vec<RectF>,
-    /// RFC-HAL-081A: Current compositor surface scene_key.
+    /// SPEC-HAL-081A: Current compositor surface scene_key.
     /// All batches and path draws created during this frame will be tagged with this key.
     ///
     /// **Contract Strictness**: This is set via `begin_frame(scene_key)` and is mandatory.
@@ -801,7 +801,7 @@ pub struct Batcher {
 impl Batcher {
     /// Create a new Batcher.
     ///
-    /// # RFC-HAL-081A Visibility
+    /// # SPEC-HAL-081A Visibility
     ///
     /// This is `pub(crate)` to prevent external crates from constructing batchers.
     /// Only `DrawPlanBuilder` within the renderer crate should create batchers.
@@ -818,23 +818,23 @@ impl Batcher {
             path_draws: Vec::new(),
             path_clip_registry: HashMap::new(),
             path_clip_rects: Vec::new(),
-            // RFC-HAL-081A: Placeholder - will be overwritten by begin_frame(scene_key)
+            // SPEC-HAL-081A: Placeholder - will be overwritten by begin_frame(scene_key)
             current_scene_key: SceneKey::BASE,
         }
     }
 
     /// Clear state for a new frame and set the compositor scene_key.
     ///
-    /// # RFC-HAL-081A: Mandatory SceneKey by Construction
+    /// # SPEC-HAL-081A: Mandatory SceneKey by Construction
     ///
     /// The `scene_key` parameter is required - there is no way to begin a frame
     /// without providing a valid SceneKey from the compositor snapshot.
     /// This makes "unset scene key" unrepresentable at the type level.
     ///
-    /// # RFC-HAL-163: Surface Isolation Guarantee
+    /// # SPEC-HAL-163: Surface Isolation Guarantee
     ///
     /// This method performs a **total reset** of all batcher state. This is critical
-    /// for RFC-HAL-163 surface-scoped scene partitioning: when processing multiple
+    /// for SPEC-HAL-163 surface-scoped scene partitioning: when processing multiple
     /// surfaces, `DrawPlanBuilder` calls `begin_frame()` once per surface. The total
     /// reset ensures **zero cross-surface state leakage**.
     ///
@@ -850,7 +850,7 @@ impl Batcher {
     /// to reset them. Failure to do so violates INV-BATCHER-RESET and will cause
     /// cross-surface contamination.
     ///
-    /// # RFC-HAL-081A Visibility
+    /// # SPEC-HAL-081A Visibility
     ///
     /// This method is `pub(super)` to enforce that only `DrawPlanBuilder`
     /// (within the renderer module) can drive the batcher lifecycle.
@@ -859,7 +859,7 @@ impl Batcher {
         self.primitives.clear();
         self.clip_stack.clear();
         self.current_clip_state = ClipState::none();
-        // RFC-HAL-086 Stage 7: Clear scroll offset state
+        // SPEC-HAL-086 Stage 7: Clear scroll offset state
         self.scroll_offset_stack.clear();
         self.current_scroll_offset = (0.0, 0.0);
         self.next_batch_id = 0;
@@ -868,10 +868,10 @@ impl Batcher {
         self.path_draws.clear();
         self.path_clip_registry.clear();
         self.path_clip_rects.clear();
-        // RFC-HAL-081A: Scene key is mandatory - set from compositor snapshot
+        // SPEC-HAL-081A: Scene key is mandatory - set from compositor snapshot
         self.current_scene_key = scene_key;
 
-        // RFC-HAL-163: Debug assertion guarding INV-BATCHER-RESET
+        // SPEC-HAL-163: Debug assertion guarding INV-BATCHER-RESET
         debug_assert!(
             self.primitives.is_empty(),
             "INV-BATCHER-RESET violated: primitives not cleared"
@@ -898,7 +898,7 @@ impl Batcher {
         );
     }
 
-    /// RFC-HAL-081A: Get the current compositor surface scene_key.
+    /// SPEC-HAL-081A: Get the current compositor surface scene_key.
     ///
     /// The scene_key is always valid - it's set during `begin_frame()` and
     /// there is no "unset" state by construction.
@@ -906,12 +906,12 @@ impl Batcher {
         self.current_scene_key
     }
 
-    /// RFC-R-001: Push a clip region onto the stack.
+    /// SPEC-R-001: Push a clip region onto the stack.
     ///
     /// The new clip is intersected with the current effective clip.
     /// If the intersection is empty, a zero-area rect is pushed (not skipped).
     ///
-    /// RFC-R-020 Stage 3: Added rounded parameter for rounded clipping.
+    /// SPEC-R-020 Stage 3: Added rounded parameter for rounded clipping.
     /// - Rounded corners are NOT intersected (only rects are)
     /// - Only the topmost rounded clip is tracked
     ///
@@ -921,7 +921,7 @@ impl Batcher {
     /// - Stack depth must not exceed MAX_CLIP_STACK_DEPTH
     /// - New clip must shrink or equal the previous clip area
     pub fn push_clip(&mut self, rect: RectF, rounded: Option<crate::core::scene::RoundedCorners>) {
-        // RFC-HAL-086: Apply scroll offset to clip rect.
+        // SPEC-HAL-086: Apply scroll offset to clip rect.
         // Clips inside a ScrollNode are in content space; shift to screen space
         // so they match the scroll-adjusted drawing primitives.
         // Outside ScrollNode, current_scroll_offset is (0,0) → no-op.
@@ -935,12 +935,12 @@ impl Batcher {
                     && rect.y.is_finite()
                     && rect.width.is_finite()
                     && rect.height.is_finite(),
-                "RFC-R-001: Clip rect must be finite, got {:?}",
+                "SPEC-R-001: Clip rect must be finite, got {:?}",
                 rect
             );
             debug_assert!(
                 self.clip_stack.len() < MAX_CLIP_STACK_DEPTH,
-                "RFC-R-001: Clip stack depth exceeded {} (current: {})",
+                "SPEC-R-001: Clip stack depth exceeded {} (current: {})",
                 MAX_CLIP_STACK_DEPTH,
                 self.clip_stack.len()
             );
@@ -948,7 +948,7 @@ impl Batcher {
 
         // Compute effective clip as intersection with parent
         let effective_clip = if let Some(current) = self.current_clip() {
-            // RFC-R-001: Use RectF::intersection, produce zero-area on empty
+            // SPEC-R-001: Use RectF::intersection, produce zero-area on empty
             current.intersection(&rect).unwrap_or(RectF::zero())
         } else {
             rect
@@ -961,13 +961,13 @@ impl Batcher {
             let new_area = effective_clip.width * effective_clip.height;
             debug_assert!(
                 new_area <= current_area + f32::EPSILON,
-                "RFC-R-001: Push clip must shrink or equal area (was {}, now {})",
+                "SPEC-R-001: Push clip must shrink or equal area (was {}, now {})",
                 current_area,
                 new_area
             );
         }
 
-        // RFC-R-020 Stage 3: Push clip with optional rounded corners
+        // SPEC-R-020 Stage 3: Push clip with optional rounded corners
         self.clip_stack.push(ClipStackEntry {
             rect: effective_clip,
             rounded,
@@ -975,13 +975,13 @@ impl Batcher {
         self.update_clip_state();
     }
 
-    /// RFC-R-001: Pop the top clip region from the stack.
+    /// SPEC-R-001: Pop the top clip region from the stack.
     pub fn pop_clip(&mut self) {
         self.clip_stack.pop();
         self.update_clip_state();
     }
 
-    /// RFC-HAL-086 Stage 7: Push a scroll offset onto the stack.
+    /// SPEC-HAL-086 Stage 7: Push a scroll offset onto the stack.
     ///
     /// The offset is added to the cumulative scroll offset. All primitives
     /// added while this offset is on the stack will have their positions
@@ -992,7 +992,7 @@ impl Batcher {
         self.current_scroll_offset.1 += offset.1;
     }
 
-    /// RFC-HAL-086 Stage 7: Pop the top scroll offset from the stack.
+    /// SPEC-HAL-086 Stage 7: Pop the top scroll offset from the stack.
     pub fn pop_scroll(&mut self) {
         if let Some(offset) = self.scroll_offset_stack.pop() {
             self.current_scroll_offset.0 -= offset.0;
@@ -1000,12 +1000,12 @@ impl Batcher {
         }
     }
 
-    /// RFC-HAL-086 Stage 7: Get current cumulative scroll offset.
+    /// SPEC-HAL-086 Stage 7: Get current cumulative scroll offset.
     pub fn current_scroll(&self) -> (f32, f32) {
         self.current_scroll_offset
     }
 
-    /// RFC-HAL-086 Stage 7: Apply scroll offset to a rectangle.
+    /// SPEC-HAL-086 Stage 7: Apply scroll offset to a rectangle.
     /// Content is shifted by -offset (scroll moves content up/left).
     fn apply_scroll_to_rect(&self, rect: RectF) -> RectF {
         let (scroll_x, scroll_y) = self.current_scroll_offset;
@@ -1017,7 +1017,7 @@ impl Batcher {
         )
     }
 
-    /// RFC-HAL-086 Stage 7: Apply scroll offset to a point.
+    /// SPEC-HAL-086 Stage 7: Apply scroll offset to a point.
     fn apply_scroll_to_point(&self, point: Point) -> Point {
         let (scroll_x, scroll_y) = self.current_scroll_offset;
         Point::new(point.x - scroll_x, point.y - scroll_y)
@@ -1028,29 +1028,29 @@ impl Batcher {
         self.clip_stack.last().map(|entry| entry.rect)
     }
 
-    /// RFC-R-001: Get current clip state (rect + hash snapshot).
+    /// SPEC-R-001: Get current clip state (rect + hash snapshot).
     pub fn clip_state(&self) -> ClipState {
         self.current_clip_state
     }
 
     /// Get current clip hash (for batch key generation).
-    /// RFC-R-001: This must always come from ClipState.hash.
+    /// SPEC-R-001: This must always come from ClipState.hash.
     pub fn clip_hash(&self) -> u64 {
         self.current_clip_state.hash
     }
 
-    /// RFC-R-002: Get the next order key and increment the counter.
+    /// SPEC-R-002: Get the next order key and increment the counter.
     fn next_order_key(&mut self) -> u32 {
         let key = self.next_order_key;
         self.next_order_key += 1;
         key
     }
 
-    /// RFC-R-001: Update the clip state from the current stack.
+    /// SPEC-R-001: Update the clip state from the current stack.
     ///
     /// Hash computation is deterministic:
     /// - Depends only on stack depth and each rect's exact f32 bit patterns
-    /// - RFC-R-020 Stage 3: Also hashes rounded corner values if present
+    /// - SPEC-R-020 Stage 3: Also hashes rounded corner values if present
     /// - Uses DefaultHasher for cross-platform consistency
     fn update_clip_state(&mut self) {
         if self.clip_stack.is_empty() {
@@ -1071,7 +1071,7 @@ impl Batcher {
             entry.rect.height.to_bits().hash(&mut hasher);
         }
 
-        // RFC-R-020 Stage 3: Hash rounded corners of the topmost clip
+        // SPEC-R-020 Stage 3: Hash rounded corners of the topmost clip
         let top_entry = self.clip_stack.last().unwrap();
         if let Some(rounded) = top_entry.rounded {
             // Hash each corner radius
@@ -1090,11 +1090,11 @@ impl Batcher {
 
     /// Add a rectangle primitive
     ///
-    /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
-    /// RFC-R-002: Assigns monotonically increasing order_key.
-    /// RFC-HAL-086 Stage 7: Applies current scroll offset to position.
+    /// SPEC-R-001 Stage 2: Captures current ClipState snapshot.
+    /// SPEC-R-002: Assigns monotonically increasing order_key.
+    /// SPEC-HAL-086 Stage 7: Applies current scroll offset to position.
     pub fn add_rect(&mut self, rect: RectF, color: Color, z_index: ZIndex) {
-        // RFC-HAL-086 Stage 7: Apply scroll offset (content shifts by -offset)
+        // SPEC-HAL-086 Stage 7: Apply scroll offset (content shifts by -offset)
         let scrolled_rect = self.apply_scroll_to_rect(rect);
 
         // DEBUG: Log color values sent to rect pipeline
@@ -1135,9 +1135,9 @@ impl Batcher {
 
     /// Add a border rectangle primitive
     ///
-    /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
-    /// RFC-R-002: Assigns monotonically increasing order_key.
-    /// RFC-HAL-086 Stage 7: Applies current scroll offset to position.
+    /// SPEC-R-001 Stage 2: Captures current ClipState snapshot.
+    /// SPEC-R-002: Assigns monotonically increasing order_key.
+    /// SPEC-HAL-086 Stage 7: Applies current scroll offset to position.
     /// Add a border rectangle with optional rounded corners.
     ///
     /// INV-BORDER-GEOMETRY-01: Border visuals conform to shape geometry.
@@ -1171,12 +1171,12 @@ impl Batcher {
 
     /// Add a rounded rectangle primitive.
     ///
-    /// RFC-HAL-085: RoundedRect routes through path pipeline for actual rounded corners.
-    /// Shader-level rounding removed per RFC-085; CPU tessellation via path is canonical.
+    /// SPEC-HAL-085: RoundedRect routes through path pipeline for actual rounded corners.
+    /// Shader-level rounding removed per SPEC-085; CPU tessellation via path is canonical.
     ///
     /// Contract P-001: PathMesh vertices are authored in unscrolled content-local space.
     /// Scroll is applied once by `add_path` (via transform translation).
-    /// RFC-HAL-086 Stage 7: Scroll applied by add_path (path branch) or add_rect (fallback).
+    /// SPEC-HAL-086 Stage 7: Scroll applied by add_path (path branch) or add_rect (fallback).
     pub fn add_rounded_rect(
         &mut self,
         rect: RectF,
@@ -1237,7 +1237,7 @@ impl Batcher {
 
     /// Add a rounded border (fill + optional border) via the SDF rect pipeline.
     ///
-    /// RFC-R-022: Renders fill + border analytically in fragment shader.
+    /// SPEC-R-022: Renders fill + border analytically in fragment shader.
     /// INV-BORDER-GEOMETRY-01: Border visuals conform to shape geometry.
     pub fn add_rounded_border(
         &mut self,
@@ -1317,10 +1317,10 @@ impl Batcher {
 
     /// Add a text primitive with optional background spans.
     ///
-    /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
-    /// RFC-R-002: Assigns monotonically increasing order_key.
-    /// RFC-HAL-086 Stage 7: Applies current scroll offset to position.
-    /// RFC-EXIT-A1: Background spans rendered before glyphs via downsample_u sentinel.
+    /// SPEC-R-001 Stage 2: Captures current ClipState snapshot.
+    /// SPEC-R-002: Assigns monotonically increasing order_key.
+    /// SPEC-HAL-086 Stage 7: Applies current scroll offset to position.
+    /// SPEC-EXIT-A1: Background spans rendered before glyphs via downsample_u sentinel.
     pub fn add_text(
         &mut self,
         position: crate::core::math::Point,
@@ -1351,9 +1351,9 @@ impl Batcher {
 
     /// Add an image primitive
     ///
-    /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
-    /// RFC-R-002: Assigns monotonically increasing order_key.
-    /// RFC-HAL-086 Stage 7: Applies current scroll offset to position.
+    /// SPEC-R-001 Stage 2: Captures current ClipState snapshot.
+    /// SPEC-R-002: Assigns monotonically increasing order_key.
+    /// SPEC-HAL-086 Stage 7: Applies current scroll offset to position.
     pub fn add_image(
         &mut self,
         rect: RectF,
@@ -1379,14 +1379,14 @@ impl Batcher {
         });
     }
 
-    // RFC-R-003: Shape primitive methods (Stage 1 scaffold - no rendering yet)
+    // SPEC-R-003: Shape primitive methods (Stage 1 scaffold - no rendering yet)
 
     /// Add a circle shape primitive
     ///
-    /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
-    /// RFC-R-002: Assigns monotonically increasing order_key.
-    /// RFC-HAL-086 Stage 7: Applies current scroll offset to position.
-    /// TODO (RFC-R-003 Stage 2+): Emit SDF geometry for GPU rendering
+    /// SPEC-R-001 Stage 2: Captures current ClipState snapshot.
+    /// SPEC-R-002: Assigns monotonically increasing order_key.
+    /// SPEC-HAL-086 Stage 7: Applies current scroll offset to position.
+    /// TODO (SPEC-R-003 Stage 2+): Emit SDF geometry for GPU rendering
     pub fn add_circle(
         &mut self,
         center: crate::core::math::Point,
@@ -1412,10 +1412,10 @@ impl Batcher {
 
     /// Add an ellipse shape primitive
     ///
-    /// RFC-R-001 Stage 2: Captures current ClipState snapshot.
-    /// RFC-R-002: Assigns monotonically increasing order_key.
-    /// RFC-HAL-086 Stage 7: Applies current scroll offset to position.
-    /// TODO (RFC-R-003 Stage 2+): Emit SDF geometry for GPU rendering
+    /// SPEC-R-001 Stage 2: Captures current ClipState snapshot.
+    /// SPEC-R-002: Assigns monotonically increasing order_key.
+    /// SPEC-HAL-086 Stage 7: Applies current scroll offset to position.
+    /// TODO (SPEC-R-003 Stage 2+): Emit SDF geometry for GPU rendering
     pub fn add_ellipse(
         &mut self,
         center: crate::core::math::Point,
@@ -1523,7 +1523,7 @@ impl Batcher {
         // This is a placeholder for the shape pipeline integration
     }
 
-    /// RFC-R-013-v2: Add a shadow primitive.
+    /// SPEC-R-013-v2: Add a shadow primitive.
     /// Computes expanded quad and shadow params from ShadowNode data.
     pub fn add_shadow(
         &mut self,
@@ -1600,7 +1600,7 @@ impl Batcher {
         });
     }
 
-    /// RFC-R-012-v2: Add a gradient rect primitive.
+    /// SPEC-R-012-v2: Add a gradient rect primitive.
     pub fn add_gradient_rect(
         &mut self,
         rect: RectF,
@@ -1660,7 +1660,7 @@ impl Batcher {
         });
     }
 
-    /// RFC-HAL-272: Add a color picker SV area primitive.
+    /// SPEC-HAL-272: Add a color picker SV area primitive.
     pub fn add_color_picker_sv(
         &mut self,
         rect: RectF,
@@ -1683,7 +1683,7 @@ impl Batcher {
         });
     }
 
-    /// RFC-HAL-278: Add a radial gauge primitive.
+    /// SPEC-HAL-278: Add a radial gauge primitive.
     pub fn add_radial_gauge(
         &mut self,
         rect: RectF,
@@ -1770,7 +1770,7 @@ impl Batcher {
         });
     }
 
-    /// RFC-R-004 Stage 13: Get or create a clip_id for the current clip state.
+    /// SPEC-R-004 Stage 13: Get or create a clip_id for the current clip state.
     ///
     /// - If no clip is active (ClipState::is_none()), returns 0 (fullscreen).
     /// - If the clip hash is already registered, returns the existing clip_id.
@@ -1803,25 +1803,25 @@ impl Batcher {
         clip_id
     }
 
-    /// RFC-R-004 Stage 12/18: Add a path draw primitive with z-index.
+    /// SPEC-R-004 Stage 12/18: Add a path draw primitive with z-index.
     ///
     /// Path draws are collected separately from batched primitives because they
     /// use a dedicated pipeline with tessellated geometry. The mesh is pre-computed
     /// by the caller (from Path::to_mesh() or Path::build_stroke_mesh()).
     ///
-    /// RFC-R-004 Stage 13: Assigns clip_id based on current clip stack state.
-    /// RFC-R-004 Stage 18: Assigns insertion_order for deterministic sorting.
-    /// RFC-R-004 Stage 19: Ensures bounds is synced from mesh.
-    /// RFC-HAL-086: Applies current scroll offset to transform (same as rects).
+    /// SPEC-R-004 Stage 13: Assigns clip_id based on current clip stack state.
+    /// SPEC-R-004 Stage 18: Assigns insertion_order for deterministic sorting.
+    /// SPEC-R-004 Stage 19: Ensures bounds is synced from mesh.
+    /// SPEC-HAL-086: Applies current scroll offset to transform (same as rects).
     pub fn add_path(&mut self, mut path_draw: PathDraw, z_index: ZIndex) {
-        // RFC-PM-004: Producers must not pre-apply scroll translation.
+        // SPEC-PM-004: Producers must not pre-apply scroll translation.
         // Only translation components are constrained — scale/rotate are allowed.
         // Scroll translation is applied exactly once in add_path.
         #[cfg(debug_assertions)]
         {
             debug_assert!(
                 path_draw.transform[2].abs() < 0.001 && path_draw.transform[5].abs() < 0.001,
-                "RFC-PM-004: PathDraw transform contains pre-applied translation \
+                "SPEC-PM-004: PathDraw transform contains pre-applied translation \
                  (tx={:.1}, ty={:.1}) before add_path scroll application. \
                  Scroll translation must be applied exactly once in add_path.",
                 path_draw.transform[2],
@@ -1834,7 +1834,7 @@ impl Batcher {
         path_draw.z_index = z_index;
         path_draw.insertion_order = self.next_path_order;
         self.next_path_order += 1;
-        // RFC-HAL-086: Apply scroll offset to path transform.
+        // SPEC-HAL-086: Apply scroll offset to path transform.
         // Rects shift by -offset via apply_scroll_to_rect(); paths must do the same
         // via the affine transform translation components [m02, m12].
         // Clip rects are already in scroll-adjusted space (push_clip applies scroll),
@@ -1852,13 +1852,13 @@ impl Batcher {
             mesh_bounds.width,
             mesh_bounds.height,
         );
-        // RFC-HAL-081A: scene_key is now required at PathDraw construction (typed SceneKey)
+        // SPEC-HAL-081A: scene_key is now required at PathDraw construction (typed SceneKey)
         self.path_draws.push(path_draw);
     }
 
     /// Flatten a scene graph into primitives.
     ///
-    /// # RFC-HAL-081A Visibility
+    /// # SPEC-HAL-081A Visibility
     ///
     /// This method is `pub(super)` to enforce that only `DrawPlanBuilder`
     /// (within the renderer module) can drive scene flattening. External code
@@ -1914,7 +1914,7 @@ impl Batcher {
                 }
             }
             SceneNode::RoundedRect(rounded_node) => {
-                // RFC-HAL-085/RFC-R-021: Routes through rect pipeline with shader-based corner AA
+                // SPEC-HAL-085/SPEC-R-021: Routes through rect pipeline with shader-based corner AA
                 self.add_rounded_rect(
                     rounded_node.rect,
                     rounded_node.color,
@@ -1926,7 +1926,7 @@ impl Batcher {
                 );
             }
             SceneNode::Text(text_node) => {
-                // RFC-EXIT-A1: Pass backgrounds for selection/caret rendering
+                // SPEC-EXIT-A1: Pass backgrounds for selection/caret rendering
                 self.add_text(
                     text_node.position,
                     text_node.text.clone(),
@@ -1946,7 +1946,7 @@ impl Batcher {
                 );
             }
             SceneNode::Clip(clip_node) => {
-                // RFC-HAL-086 Stage 6: Debug logging for clip processing (debug builds only)
+                // SPEC-HAL-086 Stage 6: Debug logging for clip processing (debug builds only)
                 #[cfg(debug_assertions)]
                 {
                     use std::sync::atomic::{AtomicU64, Ordering};
@@ -1963,7 +1963,7 @@ impl Batcher {
                         );
                     }
                 }
-                // RFC-R-020 Stage 3: Pass rounded corners to push_clip
+                // SPEC-R-020 Stage 3: Pass rounded corners to push_clip
                 self.push_clip(clip_node.rect, clip_node.rounded);
                 for child in &clip_node.children {
                     self.flatten_node(child, mesh_cache, scale_factor, current_frame);
@@ -1977,7 +1977,7 @@ impl Batcher {
                     self.flatten_node(child, mesh_cache, scale_factor, current_frame);
                 }
             }
-            // RFC-HAL-086 Stage 7: Scroll transform node
+            // SPEC-HAL-086 Stage 7: Scroll transform node
             SceneNode::Scroll(scroll_node) => {
                 #[cfg(debug_assertions)]
                 {
@@ -2000,7 +2000,7 @@ impl Batcher {
                 }
                 self.pop_scroll();
             }
-            // RFC-R-003: Shape primitives (Stage 1 - forward to batcher, no rendering)
+            // SPEC-R-003: Shape primitives (Stage 1 - forward to batcher, no rendering)
             SceneNode::Circle(circle_node) => {
                 self.add_circle(
                     circle_node.center,
@@ -2034,9 +2034,9 @@ impl Batcher {
                     polyline_node.z_index,
                 );
             }
-            // RFC-R-004 Stage 12/15/16/17/18 + RFC-HAL-264: Path primitive processing
+            // SPEC-R-004 Stage 12/15/16/17/18 + SPEC-HAL-264: Path primitive processing
             SceneNode::Path(path_node) => {
-                // RFC-R-004 Stage 15: Convert Color to [f32; 4]
+                // SPEC-R-004 Stage 15: Convert Color to [f32; 4]
                 let color = [
                     path_node.color.r,
                     path_node.color.g,
@@ -2047,7 +2047,7 @@ impl Batcher {
                     // INV-VMP-009: Widget-supplied mesh bypasses cache
                     mesh.clone()
                 } else {
-                    // RFC-264: Check mesh cache before tessellating
+                    // SPEC-264: Check mesh cache before tessellating
                     let path_hash = path_node.path.content_hash();
                     let bounds = path_node.path.bounds();
                     let snap_mode = if path_node.is_stroke {
@@ -2059,7 +2059,7 @@ impl Batcher {
                         path_hash,
                         render_width_q: MeshCacheKey::quantize_size(bounds.width),
                         render_height_q: MeshCacheKey::quantize_size(bounds.height),
-                        // TODO(RFC-264): PathNode lacks stroke_width field — stroke meshes use
+                        // TODO(SPEC-264): PathNode lacks stroke_width field — stroke meshes use
                         // width=0 key, safe only while stroke tessellation doesn't vary by width
                         stroke_width_q: 0,
                         is_fill: !path_node.is_stroke,
@@ -2076,28 +2076,28 @@ impl Batcher {
                 };
 
                 if !mesh.vertices.is_empty() && !mesh.indices.is_empty() {
-                    // RFC-R-004 Stage 16: Choose fill vs stroke based on is_stroke flag
+                    // SPEC-R-004 Stage 16: Choose fill vs stroke based on is_stroke flag
                     let scene_key = self.current_scene_key;
                     let path_draw = if path_node.is_stroke {
                         PathDraw::stroke(mesh.clone(), color, scene_key)
                     } else {
                         PathDraw::fill(mesh.clone(), color, scene_key)
                     };
-                    // RFC-R-004 Stage 18: Pass z_index for deterministic ordering
+                    // SPEC-R-004 Stage 18: Pass z_index for deterministic ordering
                     self.add_path(path_draw, path_node.z_index);
 
-                    // RFC-R-004 Stage 17: Emit debug overlays if requested
+                    // SPEC-R-004 Stage 17: Emit debug overlays if requested
                     if let Some(debug_mode) = path_node.debug {
                         self.emit_path_debug_overlays(&mesh, debug_mode);
                     }
                 }
             }
-            // RFC-HAL-086 Stage 8: Scrollbar overlay nodes are purely for hit-testing
+            // SPEC-HAL-086 Stage 8: Scrollbar overlay nodes are purely for hit-testing
             // They have no visual representation - the actual thumb is drawn as a RoundedRect
             SceneNode::ScrollbarV(_) | SceneNode::ScrollbarH(_) => {
                 // No rendering - these are hit-test markers only
             }
-            // RFC-R-013-v2: Shadow pipeline
+            // SPEC-R-013-v2: Shadow pipeline
             SceneNode::Shadow(shadow_node) => {
                 self.add_shadow(
                     shadow_node.shape_rect,
@@ -2110,15 +2110,15 @@ impl Batcher {
                     shadow_node.z_index,
                 );
             }
-            // RFC-R-012-v2: Gradient pipeline
+            // SPEC-R-012-v2: Gradient pipeline
             SceneNode::GradientRect(node) => {
                 self.add_gradient_rect(node.rect, node.radius, &node.gradient, node.z_index);
             }
-            // RFC-HAL-272: Color picker SV area
+            // SPEC-HAL-272: Color picker SV area
             SceneNode::ColorPickerSv(node) => {
                 self.add_color_picker_sv(node.rect, node.hue, node.radius, node.z_index, node.key);
             }
-            // RFC-HAL-278: Radial gauge
+            // SPEC-HAL-278: Radial gauge
             SceneNode::RadialGauge(node) => {
                 self.add_radial_gauge(
                     node.rect,
@@ -2145,7 +2145,7 @@ impl Batcher {
         }
     }
 
-    /// RFC-R-004 Stage 17: Emit debug overlay primitives for path visualization.
+    /// SPEC-R-004 Stage 17: Emit debug overlay primitives for path visualization.
     ///
     /// This emits additional primitives (rects for vertices, lines for edges/triangles)
     /// purely through existing CPU-side batching. No GPU code touched.
@@ -2214,23 +2214,23 @@ impl Batcher {
 
     /// Build batches from accumulated primitives
     ///
-    /// Algorithm (RFC-R-002 updated):
+    /// Algorithm (SPEC-R-002 updated):
     /// 1. Sort primitives by (z_layer ASC, order_key ASC) for deterministic ordering
     /// 2. Iterate sorted primitives
     /// 3. Start a new batch when key changes
     /// 4. Merge consecutive compatible primitives
     ///
-    /// # RFC-HAL-081A Visibility
+    /// # SPEC-HAL-081A Visibility
     ///
     /// This is `pub(super)` to ensure only `DrawPlanBuilder` can drive batch building.
     /// External code must go through the compositor → DrawPlanBuilder path.
     pub(super) fn build_batches(&mut self) -> FrameBatches {
-        // RFC-R-004 Stage 12: Even with no batched primitives, we may have path draws
+        // SPEC-R-004 Stage 12: Even with no batched primitives, we may have path draws
         if self.primitives.is_empty() && self.path_draws.is_empty() {
             return FrameBatches::new();
         }
 
-        // RFC-R-002 Stage 3: Sort primitives by (DrawBatchKey ASC, order_key ASC)
+        // SPEC-R-002 Stage 3: Sort primitives by (DrawBatchKey ASC, order_key ASC)
         // This ensures deterministic draw order regardless of scene graph traversal order.
         // Full key comparison ensures batches appear in DrawBatchKey order (z_layer first).
         // order_key is the tiebreaker within identical keys (preserves insertion order).
@@ -2242,7 +2242,7 @@ impl Batcher {
 
         let mut frame = FrameBatches::new();
         let mut current_batch: Option<BatchBuilder> = None;
-        // RFC-HAL-263: Per-pipeline offset tracking for separate vertex buffers
+        // SPEC-HAL-263: Per-pipeline offset tracking for separate vertex buffers
         let mut rect_vertex_offset: u32 = 0;
         let mut rect_index_offset: u32 = 0;
         let mut image_vertex_offset: u32 = 0;
@@ -2272,8 +2272,8 @@ impl Batcher {
                 }
 
                 // Start new batch with pipeline-appropriate offsets
-                // RFC-R-001 Stage 2: Use ClipState from primitive
-                // RFC-HAL-081A: Pass validated scene_key from compositor
+                // SPEC-R-001 Stage 2: Use ClipState from primitive
+                // SPEC-HAL-081A: Pass validated scene_key from compositor
                 let (v_start, i_start) = match prim.key.pipeline {
                     PipelineId::Image => (image_vertex_offset, image_index_offset),
                     PipelineId::Shadow => (shadow_vertex_offset, shadow_index_offset),
@@ -2345,7 +2345,7 @@ impl Batcher {
         frame.total_image_vertices = image_vertex_offset;
         frame.total_image_indices = image_index_offset;
 
-        // RFC-R-004 Stage 18: Sort path draws by canonical sort key for deterministic ordering
+        // SPEC-R-004 Stage 18: Sort path draws by canonical sort key for deterministic ordering
         // Sort key: (z_index ASC, sort_bias ASC, clip_id ASC, stroke_flag ASC, debug_mode ASC, insertion_order ASC)
         // This ensures identical output regardless of scene graph traversal or hash-map iteration order.
         //
@@ -2387,10 +2387,10 @@ impl Batcher {
             .position(|b| b.key.z_layer >= crate::core::paint::LAYER_OVERLAY)
             .unwrap_or(frame.batches.len());
 
-        // RFC-R-004 Stage 12: Transfer sorted path draws to frame
+        // SPEC-R-004 Stage 12: Transfer sorted path draws to frame
         frame.paths = std::mem::take(&mut self.path_draws);
 
-        // RFC-R-004 Stage 13: Transfer path clip rects to frame
+        // SPEC-R-004 Stage 13: Transfer path clip rects to frame
         frame.path_clips = std::mem::take(&mut self.path_clip_rects);
 
         frame
@@ -2401,12 +2401,12 @@ impl Batcher {
         &self.primitives
     }
 
-    /// RFC-R-004 Stage 12: Get collected path draws.
+    /// SPEC-R-004 Stage 12: Get collected path draws.
     pub fn path_draws(&self) -> &[PathDraw] {
         &self.path_draws
     }
 
-    /// RFC-R-004 Stage 13: Get collected path clip rects.
+    /// SPEC-R-004 Stage 13: Get collected path clip rects.
     pub fn path_clip_rects(&self) -> &[RectF] {
         &self.path_clip_rects
     }
@@ -2420,8 +2420,8 @@ impl Default for Batcher {
 
 /// Helper for building a single batch
 ///
-/// RFC-R-001 Stage 2: Uses ClipState instead of Option<RectF>.
-/// RFC-HAL-081A: Carries scene_key for compositor surface routing.
+/// SPEC-R-001 Stage 2: Uses ClipState instead of Option<RectF>.
+/// SPEC-HAL-081A: Carries scene_key for compositor surface routing.
 struct BatchBuilder {
     key: DrawBatchKey,
     clip_state: ClipState,
@@ -2429,7 +2429,7 @@ struct BatchBuilder {
     index_start: u32,
     vertex_count: u32,
     index_count: u32,
-    /// RFC-HAL-081A: Compositor surface scene_key for this batch.
+    /// SPEC-HAL-081A: Compositor surface scene_key for this batch.
     /// Typed as SceneKey to guarantee non-zero.
     scene_key: SceneKey,
 }
@@ -2463,7 +2463,7 @@ impl BatchBuilder {
             return None;
         }
 
-        // RFC-HAL-081A: scene_key comes from compositor, passed through BatchBuilder
+        // SPEC-HAL-081A: scene_key comes from compositor, passed through BatchBuilder
         Some(DrawBatch::new(
             id,
             self.key,
@@ -2488,19 +2488,19 @@ pub(crate) fn primitive_vertex_index_count(data: &PrimitiveData) -> (u32, u32) {
                 (4, 6) // Just the fill rect
             }
         }
-        PrimitiveData::RoundedRect { .. } => (4, 6), // RFC-HAL-085: Rect pipeline with shader AA
+        PrimitiveData::RoundedRect { .. } => (4, 6), // SPEC-HAL-085: Rect pipeline with shader AA
         PrimitiveData::Text { .. } => (0, 0),        // Text handled separately
         PrimitiveData::Image { .. } => (4, 6),       // Same as rect
-        // RFC-R-003: Shape primitives (Stage 1 - no geometry yet)
+        // SPEC-R-003: Shape primitives (Stage 1 - no geometry yet)
         PrimitiveData::Circle { .. } => (0, 0), // TODO: SDF quad in Stage 2+
         PrimitiveData::Ellipse { .. } => (0, 0), // TODO: SDF quad in Stage 2+
         PrimitiveData::Line { .. } => (0, 0),   // TODO: Line geometry in Stage 2+
         PrimitiveData::Polyline { .. } => (0, 0), // TODO: Polyline geometry in Stage 2+
         PrimitiveData::Shadow { .. } => (4, 6), // One quad per shadow
         PrimitiveData::GradientRect { .. } => (4, 6), // One quad per gradient rect
-        PrimitiveData::ColorPickerSv { .. } => (4, 6), // RFC-HAL-272: One quad per SV square
-        PrimitiveData::RadialGauge { .. } => (4, 6), // RFC-HAL-278: One quad per gauge
-        PrimitiveData::SdfRect { .. } => (4, 6), // RFC-R-022: One quad per SDF rect
+        PrimitiveData::ColorPickerSv { .. } => (4, 6), // SPEC-HAL-272: One quad per SV square
+        PrimitiveData::RadialGauge { .. } => (4, 6), // SPEC-HAL-278: One quad per gauge
+        PrimitiveData::SdfRect { .. } => (4, 6), // SPEC-R-022: One quad per SDF rect
     }
 }
 
@@ -2586,7 +2586,7 @@ mod tests {
 
         let batches = batcher.build_batches();
 
-        // RFC-R-002 Stage 3: After sorting by full DrawBatchKey, same-key primitives coalesce.
+        // SPEC-R-002 Stage 3: After sorting by full DrawBatchKey, same-key primitives coalesce.
         // Before: 3 batches (unclipped, clipped, unclipped - interleaved)
         // After:  2 batches (unclipped x2 coalesced, clipped x1)
         assert_eq!(batches.batch_count(), 2);
@@ -2607,7 +2607,7 @@ mod tests {
 
         let batches = batcher.build_batches();
 
-        // RFC-R-002: After sorting by (z_layer, order_key), primitives with same z are coalesced.
+        // SPEC-R-002: After sorting by (z_layer, order_key), primitives with same z are coalesced.
         // Before: 3 batches (z=0, z=1, z=0 - separate due to interleaving)
         // After:  2 batches (z=0 x2 coalesced, z=1)
         assert_eq!(batches.batch_count(), 2);
@@ -2618,7 +2618,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-R-001: ClipState Tests
+    // SPEC-R-001: ClipState Tests
     // ========================================================================
 
     #[test]
@@ -2729,7 +2729,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-R-001 Stage 2: FlatPrimitive ClipState Tests
+    // SPEC-R-001 Stage 2: FlatPrimitive ClipState Tests
     // ========================================================================
 
     #[test]
@@ -2756,7 +2756,7 @@ mod tests {
         for prim in primitives {
             assert_eq!(
                 prim.clip_state.hash, prim.key.clip_hash,
-                "RFC-R-001 Stage 2 invariant: clip_state.hash must equal key.clip_hash"
+                "SPEC-R-001 Stage 2 invariant: clip_state.hash must equal key.clip_hash"
             );
         }
 
@@ -2833,11 +2833,11 @@ mod tests {
         for (p1, p2) in prims1.iter().zip(prims2.iter()) {
             assert_eq!(
                 p1.clip_state.hash, p2.clip_state.hash,
-                "RFC-R-001 Stage 2: Identical sequences must produce identical hashes"
+                "SPEC-R-001 Stage 2: Identical sequences must produce identical hashes"
             );
             assert_eq!(
                 p1.clip_state.rect, p2.clip_state.rect,
-                "RFC-R-001 Stage 2: Identical sequences must produce identical rects"
+                "SPEC-R-001 Stage 2: Identical sequences must produce identical rects"
             );
         }
     }
@@ -2866,12 +2866,12 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-R-001 Stage 4: Final Invariant Test
+    // SPEC-R-001 Stage 4: Final Invariant Test
     // ========================================================================
 
     #[test]
-    fn test_rfc_r001_batch_invariants() {
-        // RFC-R-001 Stage 4: Verify all batch invariants hold after build
+    fn test_SPEC_r001_batch_invariants() {
+        // SPEC-R-001 Stage 4: Verify all batch invariants hold after build
         let mut batcher = Batcher::new();
         batcher.begin_frame(SceneKey::BASE);
 
@@ -2893,12 +2893,12 @@ mod tests {
 
         let frame_batches = batcher.build_batches();
 
-        // Verify all batches satisfy RFC-R-001 invariants
+        // Verify all batches satisfy SPEC-R-001 invariants
         for batch in &frame_batches.batches {
             // Invariant 1: clip_state.hash must equal key.clip_hash
             assert_eq!(
                 batch.clip_state.hash, batch.key.clip_hash,
-                "RFC-R-001: batch clip_state.hash ({}) != key.clip_hash ({})",
+                "SPEC-R-001: batch clip_state.hash ({}) != key.clip_hash ({})",
                 batch.clip_state.hash, batch.key.clip_hash
             );
 
@@ -2906,12 +2906,12 @@ mod tests {
             if batch.clip_state.is_none() {
                 assert_eq!(
                     batch.clip_state.hash, 0,
-                    "RFC-R-001: ClipState.is_none() but hash != 0 ({})",
+                    "SPEC-R-001: ClipState.is_none() but hash != 0 ({})",
                     batch.clip_state.hash
                 );
                 assert_eq!(
                     batch.key.clip_hash, 0,
-                    "RFC-R-001: ClipState.is_none() but key.clip_hash != 0 ({})",
+                    "SPEC-R-001: ClipState.is_none() but key.clip_hash != 0 ({})",
                     batch.key.clip_hash
                 );
             }
@@ -2920,19 +2920,19 @@ mod tests {
             if !batch.clip_state.is_none() {
                 assert_ne!(
                     batch.clip_state.hash, 0,
-                    "RFC-R-001: ClipState has clip but hash == 0"
+                    "SPEC-R-001: ClipState has clip but hash == 0"
                 );
             }
         }
     }
 
     // ========================================================================
-    // RFC-R-002: Z-Index & Ordering Determinism Tests
+    // SPEC-R-002: Z-Index & Ordering Determinism Tests
     // ========================================================================
 
     #[test]
-    fn test_rfc_r002_same_z_preserves_insertion_order() {
-        // RFC-R-002: Identical primitives with same Z should preserve insertion order
+    fn test_SPEC_r002_same_z_preserves_insertion_order() {
+        // SPEC-R-002: Identical primitives with same Z should preserve insertion order
         let mut batcher = Batcher::new();
         batcher.begin_frame(SceneKey::BASE);
 
@@ -2950,7 +2950,7 @@ mod tests {
         for i in 0..primitives.len() {
             assert_eq!(
                 primitives[i].order_key, i as u32,
-                "RFC-R-002: order_key should equal insertion index"
+                "SPEC-R-002: order_key should equal insertion index"
             );
         }
 
@@ -2966,14 +2966,14 @@ mod tests {
         for i in 0..primitives_after.len() {
             assert_eq!(
                 primitives_after[i].order_key, i as u32,
-                "RFC-R-002: primitives should preserve insertion order after sort (same z_layer)"
+                "SPEC-R-002: primitives should preserve insertion order after sort (same z_layer)"
             );
         }
     }
 
     #[test]
-    fn test_rfc_r002_different_z_sorted_before_order_key() {
-        // RFC-R-002: Primitives with different Z must be sorted by Z first, then order_key
+    fn test_SPEC_r002_different_z_sorted_before_order_key() {
+        // SPEC-R-002: Primitives with different Z must be sorted by Z first, then order_key
         let mut batcher = Batcher::new();
         batcher.begin_frame(SceneKey::BASE);
 
@@ -2993,7 +2993,7 @@ mod tests {
         assert_eq!(
             frame_batches.batch_count(),
             3,
-            "RFC-R-002: should have 3 batches (one per z-layer)"
+            "SPEC-R-002: should have 3 batches (one per z-layer)"
         );
 
         // Verify primitives are sorted by (z_layer, order_key)
@@ -3006,12 +3006,12 @@ mod tests {
         for (i, (expected_z, expected_ok)) in expected_order.iter().enumerate() {
             assert_eq!(
                 primitives[i].key.z_layer, *expected_z,
-                "RFC-R-002: primitive {} should have z_layer={}, got {}",
+                "SPEC-R-002: primitive {} should have z_layer={}, got {}",
                 i, expected_z, primitives[i].key.z_layer
             );
             assert_eq!(
                 primitives[i].order_key, *expected_ok,
-                "RFC-R-002: primitive {} should have order_key={}, got {}",
+                "SPEC-R-002: primitive {} should have order_key={}, got {}",
                 i, expected_ok, primitives[i].order_key
             );
         }
@@ -3023,8 +3023,8 @@ mod tests {
     }
 
     #[test]
-    fn test_rfc_r002_stage2_z_layer_batch_separation() {
-        // RFC-R-002 Stage 2: Primitives with identical everything EXCEPT z_layer
+    fn test_SPEC_r002_stage2_z_layer_batch_separation() {
+        // SPEC-R-002 Stage 2: Primitives with identical everything EXCEPT z_layer
         // must produce DISTINCT batches, in ascending z-order.
         use std::cmp::Ordering;
 
@@ -3046,7 +3046,7 @@ mod tests {
         assert_eq!(
             frame_batches.batch_count(),
             3,
-            "RFC-R-002 Stage 2: different z_layers must produce distinct batches"
+            "SPEC-R-002 Stage 2: different z_layers must produce distinct batches"
         );
 
         // Batches must be in ascending z-order
@@ -3058,7 +3058,7 @@ mod tests {
         assert_eq!(
             z_layers,
             vec![1, 2, 3],
-            "RFC-R-002 Stage 2: batches must be in ascending z-order"
+            "SPEC-R-002 Stage 2: batches must be in ascending z-order"
         );
 
         // Verify DrawBatchKey ordering: z_layer is primary comparison key
@@ -3076,13 +3076,13 @@ mod tests {
         assert_eq!(
             key_z1_clip100.cmp(&key_z2_clip0),
             Ordering::Less,
-            "RFC-R-002 Stage 2: z_layer must be compared before clip_hash"
+            "SPEC-R-002 Stage 2: z_layer must be compared before clip_hash"
         );
     }
 
     #[test]
-    fn test_rfc_r002_stage3_renderer_batch_order_invariant() {
-        // RFC-R-002 Stage 3: Simulate renderer's batch order validation.
+    fn test_SPEC_r002_stage3_renderer_batch_order_invariant() {
+        // SPEC-R-002 Stage 3: Simulate renderer's batch order validation.
         // Verifies that batch sequence produced by batcher satisfies:
         //   batch[i-1].key <= batch[i].key for all i > 0
         //
@@ -3129,7 +3129,7 @@ mod tests {
 
             assert!(
                 prev.key <= curr.key,
-                "RFC-R-002 Stage 3: batch order invariant violated at index {} - \
+                "SPEC-R-002 Stage 3: batch order invariant violated at index {} - \
                  batch[{}].key ({:?}) > batch[{}].key ({:?})",
                 i,
                 i - 1,
@@ -3141,7 +3141,7 @@ mod tests {
             // Extra check: verify z_layer is non-decreasing
             assert!(
                 prev.key.z_layer <= curr.key.z_layer,
-                "RFC-R-002 Stage 3: z_layer order violated at index {} - \
+                "SPEC-R-002 Stage 3: z_layer order violated at index {} - \
                  z_layer {} > {}",
                 i,
                 prev.key.z_layer,
@@ -3161,17 +3161,17 @@ mod tests {
         sorted_z.sort();
         assert_eq!(
             z_layers, sorted_z,
-            "RFC-R-002 Stage 3: z_layers must be in non-decreasing order"
+            "SPEC-R-002 Stage 3: z_layers must be in non-decreasing order"
         );
     }
 
     // ========================================================================
-    // RFC-R-002 Stage 4: Final Cleanup Verification Test
+    // SPEC-R-002 Stage 4: Final Cleanup Verification Test
     // ========================================================================
 
     #[test]
-    fn test_rfc_r002_stage4_no_hidden_ordering_channels() {
-        // RFC-R-002 Stage 4: Verify that ONLY (DrawBatchKey, order_key) controls ordering.
+    fn test_SPEC_r002_stage4_no_hidden_ordering_channels() {
+        // SPEC-R-002 Stage 4: Verify that ONLY (DrawBatchKey, order_key) controls ordering.
         // Changing primitive geometry or insertion order of primitives with identical keys
         // must NOT affect batch ordering - only the final sorted sequence matters.
 
@@ -3195,12 +3195,12 @@ mod tests {
         assert_eq!(
             batches1.batch_count(),
             batches2.batch_count(),
-            "RFC-R-002 Stage 4: position changes must not affect batch count"
+            "SPEC-R-002 Stage 4: position changes must not affect batch count"
         );
         for i in 0..batches1.batch_count() {
             assert_eq!(
                 batches1.batches[i].key.z_layer, batches2.batches[i].key.z_layer,
-                "RFC-R-002 Stage 4: position changes must not affect batch z_layer ordering"
+                "SPEC-R-002 Stage 4: position changes must not affect batch z_layer ordering"
             );
         }
 
@@ -3226,7 +3226,7 @@ mod tests {
         for i in 0..batches3.batch_count() {
             assert_eq!(
                 batches3.batches[i].key.z_layer, batches4.batches[i].key.z_layer,
-                "RFC-R-002 Stage 4: scrambled insertion must not affect final batch z_layer order"
+                "SPEC-R-002 Stage 4: scrambled insertion must not affect final batch z_layer order"
             );
         }
 
@@ -3244,7 +3244,7 @@ mod tests {
         for i in 1..batches5.batches.len() {
             assert!(
                 batches5.batches[i - 1].key <= batches5.batches[i].key,
-                "RFC-R-002 Stage 4: batch[{}].key must be <= batch[{}].key",
+                "SPEC-R-002 Stage 4: batch[{}].key must be <= batch[{}].key",
                 i - 1,
                 i
             );
@@ -3255,7 +3255,7 @@ mod tests {
         let key2 = DrawBatchKey::rect(0, 0);
         assert_eq!(
             key1, key2,
-            "RFC-R-002 Stage 4: DrawBatchKey must not contain geometry"
+            "SPEC-R-002 Stage 4: DrawBatchKey must not contain geometry"
         );
 
         // Test 5: Verify only z_layer, clip_hash, pipeline, texture_id, shape_type_id affect key
@@ -3275,11 +3275,11 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-R-004 Stage 12: Path Batching Tests
+    // SPEC-R-004 Stage 12: Path Batching Tests
     // ========================================================================
 
     #[test]
-    fn test_rfc_r004_path_draw_accumulation() {
+    fn test_SPEC_r004_path_draw_accumulation() {
         use crate::renderer::path::{PathDraw, PathMesh};
 
         let mut batcher = Batcher::new();
@@ -3302,7 +3302,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rfc_r004_path_draws_transfer_to_frame() {
+    fn test_SPEC_r004_path_draws_transfer_to_frame() {
         use crate::renderer::path::{PathDraw, PathMesh};
 
         let mut batcher = Batcher::new();
@@ -3342,7 +3342,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rfc_r004_frame_batches_has_paths() {
+    fn test_SPEC_r004_frame_batches_has_paths() {
         use crate::renderer::path::{PathDraw, PathMesh};
 
         let mut batcher = Batcher::new();
@@ -3368,7 +3368,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rfc_r004_path_only_frame() {
+    fn test_SPEC_r004_path_only_frame() {
         use crate::renderer::path::{PathDraw, PathMesh};
 
         let mut batcher = Batcher::new();
@@ -3394,7 +3394,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rfc_r004_mixed_paths_and_rects() {
+    fn test_SPEC_r004_mixed_paths_and_rects() {
         use crate::renderer::path::{PathDraw, PathMesh};
 
         let mut batcher = Batcher::new();
@@ -3424,7 +3424,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rfc_r004_path_draw_transform() {
+    fn test_SPEC_r004_path_draw_transform() {
         use crate::renderer::path::{PathDraw, PathMesh};
 
         let mesh = PathMesh {
@@ -3441,7 +3441,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rfc_r004_path_draw_clip_id() {
+    fn test_SPEC_r004_path_draw_clip_id() {
         use crate::renderer::path::{PathDraw, PathMesh};
 
         let mesh = PathMesh {
@@ -3460,11 +3460,11 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-R-004 Stage 13: Clip ID Propagation Tests
+    // SPEC-R-004 Stage 13: Clip ID Propagation Tests
     // ========================================================================
 
     #[test]
-    fn test_rfc_r004_stage13_path_clip_id_no_clip() {
+    fn test_SPEC_r004_stage13_path_clip_id_no_clip() {
         use crate::renderer::path::{PathDraw, PathMesh};
 
         let mut batcher = Batcher::new();
@@ -3489,7 +3489,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rfc_r004_stage13_path_clip_id_with_clip() {
+    fn test_SPEC_r004_stage13_path_clip_id_with_clip() {
         use crate::renderer::path::{PathDraw, PathMesh};
 
         let mut batcher = Batcher::new();
@@ -3519,7 +3519,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rfc_r004_stage13_path_clip_id_nested_clips() {
+    fn test_SPEC_r004_stage13_path_clip_id_nested_clips() {
         use crate::renderer::path::{PathDraw, PathMesh};
 
         let mut batcher = Batcher::new();
@@ -3575,7 +3575,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rfc_r004_stage13_path_clips_transfer_to_frame() {
+    fn test_SPEC_r004_stage13_path_clips_transfer_to_frame() {
         use crate::renderer::path::{PathDraw, PathMesh};
 
         let mut batcher = Batcher::new();
@@ -3611,7 +3611,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rfc_r004_stage13_clip_id_reuse_same_clip() {
+    fn test_SPEC_r004_stage13_clip_id_reuse_same_clip() {
         use crate::renderer::path::{PathDraw, PathMesh};
 
         let mut batcher = Batcher::new();
@@ -3649,11 +3649,11 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-R-004 Stage 14: Transform Packing Tests
+    // SPEC-R-004 Stage 14: Transform Packing Tests
     // ========================================================================
 
     #[test]
-    fn test_rfc_r004_stage14_identity_transform() {
+    fn test_SPEC_r004_stage14_identity_transform() {
         use crate::renderer::path::{PathDraw, PathMesh};
 
         let mesh = PathMesh {
@@ -3680,7 +3680,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rfc_r004_stage14_translation_transform() {
+    fn test_SPEC_r004_stage14_translation_transform() {
         use crate::renderer::path::{PathDraw, PathMesh};
 
         let mesh = PathMesh {
@@ -3707,7 +3707,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rfc_r004_stage14_scale_transform() {
+    fn test_SPEC_r004_stage14_scale_transform() {
         use crate::renderer::path::{PathDraw, PathMesh};
 
         let mesh = PathMesh {
@@ -3734,7 +3734,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rfc_r004_stage14_rotation_90_transform() {
+    fn test_SPEC_r004_stage14_rotation_90_transform() {
         use crate::renderer::path::{PathDraw, PathMesh};
 
         let mesh = PathMesh {
@@ -3758,7 +3758,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rfc_r004_stage14_transform_preserved_through_batcher() {
+    fn test_SPEC_r004_stage14_transform_preserved_through_batcher() {
         use crate::renderer::path::{PathDraw, PathMesh};
 
         let mut batcher = Batcher::new();
@@ -3786,7 +3786,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rfc_r004_stage14_transform_layout_matches_wgsl() {
+    fn test_SPEC_r004_stage14_transform_layout_matches_wgsl() {
         // Verify transform layout matches WGSL expectations:
         // WGSL: transform_0: vec4<f32> = [m00, m01, m02, m10]
         // WGSL: transform_1: vec2<f32> = [m11, m12]
@@ -3820,11 +3820,11 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-R-004 Stage 15: Path Color Integration Tests
+    // SPEC-R-004 Stage 15: Path Color Integration Tests
     // ========================================================================
 
     #[test]
-    fn test_rfc_r004_stage15_path_color_from_scene_node() {
+    fn test_SPEC_r004_stage15_path_color_from_scene_node() {
         use crate::core::scene::{Color, PathNode, SceneNode};
         use crate::renderer::path::Path;
 
@@ -3876,7 +3876,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rfc_r004_stage15_multiple_colored_paths() {
+    fn test_SPEC_r004_stage15_multiple_colored_paths() {
         use crate::core::scene::{Color, PathNode, SceneNode};
         use crate::renderer::path::Path;
 
@@ -3942,7 +3942,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rfc_r004_stage15_path_with_precomputed_mesh_color() {
+    fn test_SPEC_r004_stage15_path_with_precomputed_mesh_color() {
         use crate::core::scene::{Color, PathNode, SceneNode};
         use crate::renderer::path::{Path, PathMesh};
 
@@ -3999,7 +3999,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rfc_r004_stage15_scene_builder_push_path() {
+    fn test_SPEC_r004_stage15_scene_builder_push_path() {
         use crate::core::scene::{Color, SceneBuilder};
         use crate::renderer::path::Path;
 
@@ -4039,11 +4039,11 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-R-004 Stage 16: Stroke Flag Plumbing Tests
+    // SPEC-R-004 Stage 16: Stroke Flag Plumbing Tests
     // ========================================================================
 
     #[test]
-    fn test_rfc_r004_stage16_path_stroke_flag_from_scene_node() {
+    fn test_SPEC_r004_stage16_path_stroke_flag_from_scene_node() {
         use crate::core::scene::{Color, PathNode, SceneNode};
         use crate::renderer::path::Path;
 
@@ -4087,7 +4087,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rfc_r004_stage16_path_fill_stroke_flag_default_zero() {
+    fn test_SPEC_r004_stage16_path_fill_stroke_flag_default_zero() {
         use crate::core::scene::{Color, SceneBuilder};
         use crate::renderer::path::Path;
 
@@ -4122,7 +4122,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rfc_r004_stage16_stroke_vs_fill_only_flag_differs() {
+    fn test_SPEC_r004_stage16_stroke_vs_fill_only_flag_differs() {
         use crate::core::scene::{Color, PathNode, SceneNode};
         use crate::renderer::path::Path;
 
@@ -4191,7 +4191,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rfc_r004_stage16_stroke_with_precomputed_mesh() {
+    fn test_SPEC_r004_stage16_stroke_with_precomputed_mesh() {
         use crate::core::scene::{Color, PathNode, SceneNode};
         use crate::renderer::path::{Path, PathMesh};
 
@@ -4240,7 +4240,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-R-004 Stage 17: Path Debug Geometry Overlay Tests
+    // SPEC-R-004 Stage 17: Path Debug Geometry Overlay Tests
     // ========================================================================
 
     #[test]
@@ -4617,7 +4617,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-R-004 Stage 18: Path Instance Deterministic Ordering Tests
+    // SPEC-R-004 Stage 18: Path Instance Deterministic Ordering Tests
     // ========================================================================
 
     #[test]
@@ -4998,7 +4998,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-R-004 Stage 19: Path Instance Bounds Tests
+    // SPEC-R-004 Stage 19: Path Instance Bounds Tests
     // ========================================================================
 
     #[test]
@@ -5203,11 +5203,11 @@ mod tests {
 
     // NOTE: Previous tests `test_scene_key_required_panics_without_set` and
     // `test_scene_key_required_panics_for_path_without_set` were removed because
-    // RFC-HAL-081A enforcement is now by construction: begin_frame(scene_key) requires
+    // SPEC-HAL-081A enforcement is now by construction: begin_frame(scene_key) requires
     // a SceneKey parameter, making "unset scene_key" state unrepresentable at the type level.
 
     // ========================================================================
-    // RFC-PM-004: Geometry Authoring Space Contract Tests
+    // SPEC-PM-004: Geometry Authoring Space Contract Tests
     // ========================================================================
 
     #[test]

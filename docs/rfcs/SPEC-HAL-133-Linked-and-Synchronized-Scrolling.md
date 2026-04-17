@@ -1,16 +1,16 @@
-# RFC-HAL-133: Linked and Synchronized Scrolling
+# SPEC-HAL-133: Linked and Synchronized Scrolling
 
 **Status:** Design / Binding
 **Layer:** Engine coordination (cross-widget, non-render)
 **Scope:** Coordinated scrolling across multiple `ScrollArea` surfaces
-**Depends on:** RFC-HAL-079, RFC-HAL-080, RFC-HAL-086, RFC-HAL-110, RFC-HAL-131, RFC-HAL-131A, RFC-HAL-131B
+**Depends on:** SPEC-HAL-079, SPEC-HAL-080, SPEC-HAL-086, SPEC-HAL-110, SPEC-HAL-131, SPEC-HAL-131A, SPEC-HAL-131B
 **Constrains:** Engine event pipeline + ScrollArea public API usage (no ScrollState sharing)
 
 ---
 
 ## SECTION A — Problem Statement
 
-Halcyon scroll + virtualization is now structurally correct per RFC-HAL-131A/B: realization during `layout_tree()`, anchor resolution post-layout, no realization from scroll writes.
+Halcyon scroll + virtualization is now structurally correct per SPEC-HAL-131A/B: realization during `layout_tree()`, anchor resolution post-layout, no realization from scroll writes.
 
 What is missing is **cross-surface coordination**:
 
@@ -111,7 +111,7 @@ Leader exports a scroll anchor reference; follower sets/updates its own anchor a
 Anchor sync never copies resolved offsets between surfaces.
 
 **INV-LINK-MODE-ANCHOR-2**
-Follower resolves anchor using its own realized geometry only (RFC-131A/B).
+Follower resolves anchor using its own realized geometry only (SPEC-131A/B).
 
 ---
 
@@ -237,7 +237,7 @@ Widgets must not coordinate among themselves. All linking lives in engine.
 
 ## SECTION J — Relationship to Virtualization
 
-This RFC does not change virtualization. It constrains linked scrolling to preserve it.
+This SPEC does not change virtualization. It constrains linked scrolling to preserve it.
 
 **INV-LINK-VIRT-1**
 Linking may mark virtualization dirty only indirectly via scroll offset changes (allowed), but must not realize.
@@ -249,10 +249,10 @@ Anchor sync is the canonical solution for heterogeneous/infinite feeds.
 
 ## SECTION K — Acceptance Criteria
 
-RFC-HAL-133 is satisfied when:
+SPEC-HAL-133 is satisfied when:
 
 * [ ] Two `ScrollArea`s can be linked on Y using offset sync without loops
-* [ ] Two virtualized lists can be linked using anchor sync while preserving RFC-131A/B ordering
+* [ ] Two virtualized lists can be linked using anchor sync while preserving SPEC-131A/B ordering
 * [ ] Symmetric linking is stable under wheel + drag input (no oscillation, no ping-pong)
 * [ ] Derived follower intents do not trigger layout immediately
 * [ ] No ScrollState sharing exists anywhere

@@ -1,4 +1,4 @@
-// RFC-HAL-032: Hit-Test Acceleration
+// SPEC-HAL-032: Hit-Test Acceleration
 //
 // Spatial grid acceleration for hit-testing in dense UIs.
 // Grid stores candidates in PAINT ORDER (back-to-front).

@@ -1,5 +1,5 @@
 // ============================================================================
-// RFC-HAL-021: Animation Engine Skeleton
+// SPEC-HAL-021: Animation Engine Skeleton
 // ============================================================================
 //
 // Core animation runtime for time-driven value interpolation.
@@ -157,7 +157,7 @@ fn cubic_bezier_y(t: f32, _x1: f32, y1: f32, _x2: f32, y2: f32) -> f32 {
 
 /// Trait for types that can be interpolated between two values.
 ///
-/// RFC-HAL-021 §5.3: Required implementations for f32, f64, Point (Vec2), Color.
+/// SPEC-HAL-021 §5.3: Required implementations for f32, f64, Point (Vec2), Color.
 pub trait Interpolatable: Clone + Send + 'static {
     /// Linear interpolation from `a` to `b` at progress `t` (0..1).
     fn lerp(a: &Self, b: &Self, t: f32) -> Self;
@@ -465,7 +465,7 @@ impl Timeline {
 /// animations. It is explicitly provisional and not part of the core routing
 /// architecture.
 ///
-/// RFC-HAL-021: Animation is a utility, not a first-class routing primitive.
+/// SPEC-HAL-021: Animation is a utility, not a first-class routing primitive.
 /// This wrapper keeps animation-start capability isolated and optional.
 pub struct AnimationContext<'a> {
     timeline: &'a mut Timeline,

@@ -1,4 +1,4 @@
-# RFC-HAL-289: **Connection Interaction — Drag-to-Connect Protocol**
+# SPEC-HAL-289: **Connection Interaction — Drag-to-Connect Protocol**
 
 ### *Creating and Modifying Wire Connections Between Ports*
 
@@ -6,9 +6,9 @@
 **Status:** Draft (Binding upon adoption)
 **Depends on:**
 
-* RFC-HAL-002 (Constitution & Architectural Invariants)
-* RFC-HAL-287 (Port Model)
-* RFC-HAL-288 (Wire Rendering)
+* SPEC-HAL-002 (Constitution & Architectural Invariants)
+* SPEC-HAL-287 (Port Model)
+* SPEC-HAL-288 (Wire Rendering)
 
 ---
 
@@ -33,7 +33,7 @@ Define the interaction model for creating, modifying, and removing connections b
 
 **INV-289-C4: Compatibility Feedback**
 During drag, all ports on all visible nodes update their visual state:
-- Compatible ports: glow / highlight (per RFC-287 §5 INV-287-R3)
+- Compatible ports: glow / highlight (per SPEC-287 §5 INV-287-R3)
 - Incompatible ports: dim to 30% opacity
 - The source port: pulsing ring
 
@@ -47,14 +47,14 @@ When the cursor enters a compatible port's hit radius, the preview wire snaps to
 `PointerUp` on empty space or an incompatible port → cancel. Preview wire disappears. No connection created.
 
 **INV-289-C8: Drop on Empty + Auto-Create (Optional)**
-`PointerUp` on empty canvas space MAY trigger a node search popup (RFC-291) at the drop position. The search is pre-filtered to node types that have a compatible port. Selecting a node type creates the node AND connects it in one action.
+`PointerUp` on empty canvas space MAY trigger a node search popup (SPEC-291) at the drop position. The search is pre-filtered to node types that have a compatible port. Selecting a node type creates the node AND connects it in one action.
 
 ---
 
 # 3. Connection Removal
 
 **INV-289-R1: Select + Delete**
-Click on a wire to select it (hit testing per RFC-288 §6). Press Delete → remove the connection. `on_connection_removed(wire_id)` fires.
+Click on a wire to select it (hit testing per SPEC-288 §6). Press Delete → remove the connection. `on_connection_removed(wire_id)` fires.
 
 **INV-289-R2: Right-Click Disconnect**
 Right-click on a wire → context menu with "Disconnect" option.

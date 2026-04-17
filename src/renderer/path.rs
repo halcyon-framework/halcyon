@@ -1,4 +1,4 @@
-//! RFC-R-004: GPU Path Renderer - CPU Path Layer
+//! SPEC-R-004: GPU Path Renderer - CPU Path Layer
 //!
 //! This module implements the CPU-side path subsystem for vector graphics rendering.
 //! It provides path construction, curve flattening, monotone triangulation, and stroke generation.
@@ -13,7 +13,7 @@ use crate::core::math::RectF;
 use crate::renderer::pipelines::path_pipeline::PathInstance;
 
 // ============================================================================
-// RFC-R-004 Stage 17: Path Debug Mode
+// SPEC-R-004 Stage 17: Path Debug Mode
 // ============================================================================
 
 /// Debug visualization mode for path geometry.
@@ -190,7 +190,7 @@ impl Path {
 
     /// Compute a deterministic content hash of the path command sequence.
     ///
-    /// RFC-HAL-264 §4.2: Two paths with identical command sequences produce identical hashes.
+    /// SPEC-HAL-264 §4.2: Two paths with identical command sequences produce identical hashes.
     /// Float values are converted to bits via `f32::to_bits()` before hashing.
     pub fn content_hash(&self) -> u64 {
         use std::collections::hash_map::DefaultHasher;
@@ -235,7 +235,7 @@ impl Path {
 
     /// Compute the axis-aligned bounding box of the path.
     ///
-    /// RFC-HAL-264 §4: Used to construct MeshCacheKey render dimensions.
+    /// SPEC-HAL-264 §4: Used to construct MeshCacheKey render dimensions.
     /// Flattens curves to line segments, then computes min/max bounds.
     pub fn bounds(&self) -> RectF {
         compute_bounds(&self.flatten())
@@ -283,7 +283,7 @@ impl Default for Path {
     }
 }
 
-/// Tessellate a path and apply pixel snapping per RFC-HAL-264 §8.4.
+/// Tessellate a path and apply pixel snapping per SPEC-HAL-264 §8.4.
 ///
 /// INV-VMP-005: Pixel snapping is applied once at cache insertion time.
 /// - Converts vertices to physical pixel space (`v * dpr`)
@@ -598,7 +598,7 @@ pub struct PathMesh {
 }
 
 // ============================================================================
-// RFC-R-004 Stage 12: PathDraw - CPU-side draw command
+// SPEC-R-004 Stage 12: PathDraw - CPU-side draw command
 // ============================================================================
 
 /// A single path draw command ready for batching.
@@ -607,9 +607,9 @@ pub struct PathMesh {
 /// clip, stroke/fill flag). The batcher collects these and flattens them into
 /// GPU-side PathVertex/PathInstance arrays.
 ///
-/// RFC-R-004 Stage 18: Added z_index and insertion_order for deterministic ordering.
-/// RFC-R-004 Stage 19: Added bounds for debug visualizations and future heuristics.
-/// RFC-HAL-081A: Added scene_key for compositor surface routing.
+/// SPEC-R-004 Stage 18: Added z_index and insertion_order for deterministic ordering.
+/// SPEC-R-004 Stage 19: Added bounds for debug visualizations and future heuristics.
+/// SPEC-HAL-081A: Added scene_key for compositor surface routing.
 /// Sort key: (z_index ASC, clip_id ASC, stroke_flag ASC, debug_mode ASC, insertion_order ASC)
 #[derive(Debug, Clone)]
 pub struct PathDraw {
@@ -624,23 +624,23 @@ pub struct PathDraw {
     pub clip_id: u32,
     /// 0 = fill, 1 = stroke.
     pub stroke_flag: u32,
-    /// RFC-R-004 Stage 17: Debug visualization mode.
+    /// SPEC-R-004 Stage 17: Debug visualization mode.
     /// None = no debug overlay. Other modes emit additional primitives.
     pub debug: Option<PathDebugMode>,
-    /// RFC-R-004 Stage 18: Z-index for deterministic ordering.
+    /// SPEC-R-004 Stage 18: Z-index for deterministic ordering.
     pub z_index: u32,
     /// INV-PATH-ORDER-STABILITY: Sort bias for stable ordering independent of presence.
     /// Used as secondary sort key after z_index but before other fields.
     /// Typical values: background=0, border=100, scrollbar=200, caret=300.
     /// This ensures caret presence/absence doesn't reorder other primitives.
     pub sort_bias: u32,
-    /// RFC-R-004 Stage 18: Insertion order for stable sort tiebreaker.
+    /// SPEC-R-004 Stage 18: Insertion order for stable sort tiebreaker.
     /// Assigned by the batcher at add_path() time.
     pub insertion_order: u32,
-    /// RFC-R-004 Stage 19: Axis-aligned bounding box of the mesh.
+    /// SPEC-R-004 Stage 19: Axis-aligned bounding box of the mesh.
     /// Copied from PathMesh.bounds for debug visualizations and future heuristics.
     pub bounds: RectF,
-    /// RFC-HAL-081A: Compositor surface scene_key this path belongs to.
+    /// SPEC-HAL-081A: Compositor surface scene_key this path belongs to.
     /// Used for surface-ordered submission (INV-COMP-P04).
     /// Typed as SceneKey to guarantee non-zero.
     pub scene_key: SceneKey,
@@ -655,7 +655,7 @@ impl PathDraw {
     /// - `bounds` copied from mesh.bounds
     /// - `scene_key` required at construction (typed as SceneKey, guaranteed non-zero)
     ///
-    /// # RFC-HAL-081A: scene_key Flow
+    /// # SPEC-HAL-081A: scene_key Flow
     ///
     /// The scene_key MUST come from the compositor snapshot. Typed SceneKey
     /// ensures no sentinel (0) values can be used.
@@ -698,13 +698,13 @@ impl PathDraw {
         self
     }
 
-    /// RFC-R-004 Stage 17: Set the debug visualization mode.
+    /// SPEC-R-004 Stage 17: Set the debug visualization mode.
     pub fn with_debug(mut self, mode: PathDebugMode) -> Self {
         self.debug = Some(mode);
         self
     }
 
-    /// RFC-R-004 Stage 18: Set the z-index for deterministic ordering.
+    /// SPEC-R-004 Stage 18: Set the z-index for deterministic ordering.
     pub fn with_z_index(mut self, z_index: u32) -> Self {
         self.z_index = z_index;
         self
@@ -717,7 +717,7 @@ impl PathDraw {
         self
     }
 
-    /// RFC-R-004 Stage 20: Convert PathDraw into the GPU PathInstance.
+    /// SPEC-R-004 Stage 20: Convert PathDraw into the GPU PathInstance.
     ///
     /// Only GPU-used fields are transferred (color, transform, clip_id, stroke_flag).
     /// CPU-only fields (mesh, debug, z_index, insertion_order, bounds) are not included.
@@ -767,7 +767,7 @@ pub struct StrokeParams {
     /// Cap style for open path endpoints.
     pub cap: StrokeCap,
     /// Miter limit in width units. When miter length exceeds this * width,
-    /// the join falls back to bevel. RFC-R-004 default is 4.0.
+    /// the join falls back to bevel. SPEC-R-004 default is 4.0.
     pub miter_limit: f32,
 }
 
@@ -1523,11 +1523,11 @@ fn add_join_and_segment(
 
 /// Compute the left and right offset vectors at a join point.
 ///
-/// RFC-R-004 §5.1 miter math:
+/// SPEC-R-004 §5.1 miter math:
 /// - miter_length = half_width / cos(theta/2)
 /// - cos(theta/2) = sqrt((1 + cos(theta)) / 2)
 ///
-/// RFC-R-004 §5.2 miter limit:
+/// SPEC-R-004 §5.2 miter limit:
 /// - If miter_length > miter_limit * half_width, fall back to bevel.
 /// - miter_limit is expressed in half-widths (default 4.0).
 fn compute_join_offsets(
@@ -1557,7 +1557,7 @@ fn compute_join_offsets(
     let avg_len = avg_len_sq.sqrt();
     let miter_dir = [avg_x / avg_len, avg_y / avg_len];
 
-    // RFC-R-004 miter math: miter_length = half_width / cos(theta/2)
+    // SPEC-R-004 miter math: miter_length = half_width / cos(theta/2)
     // cos(theta/2) = sqrt((1 + cos(theta)) / 2)
     let cos_half = ((1.0 + dot) * 0.5).clamp(0.0, 1.0).sqrt();
 
@@ -1568,7 +1568,7 @@ fn compute_join_offsets(
         f32::MAX
     };
 
-    // RFC-R-004 §5.2: if miter_length > miter_limit * half_width → bevel
+    // SPEC-R-004 §5.2: if miter_length > miter_limit * half_width → bevel
     // miter_length = half_width * miter_factor
     // So: half_width * miter_factor > miter_limit * half_width
     // Simplifies to: miter_factor > miter_limit
@@ -1831,7 +1831,7 @@ mod tests {
     }
 
     // ========================================================================
-    // Stage 2: Stroke Tests (RFC-R-004 compliant)
+    // Stage 2: Stroke Tests (SPEC-R-004 compliant)
     // ========================================================================
 
     #[test]

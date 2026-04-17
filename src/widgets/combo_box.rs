@@ -1,4 +1,4 @@
-//! RFC-HAL-201: ComboBox Widget (Resolver-Driven, Zero Semantics)
+//! SPEC-HAL-201: ComboBox Widget (Resolver-Driven, Zero Semantics)
 //!
 //! A resolver-driven selection control that uses `paint_overlay` + `OverlayHitRegion`
 //! for its popup. All matching, filtering, ranking, and commit policy logic lives
@@ -8,7 +8,7 @@
 //! ComboBox owns focus, intercepts popup keys, and forwards all text-editing events
 //! to the TextField. TextField handles caret, selection, clipboard, undo, IME.
 //!
-//! Presentation snapshot (RFC-HAL-188A): owned, inert, replace-only, authority-free
+//! Presentation snapshot (SPEC-HAL-188A): owned, inert, replace-only, authority-free
 //! option data. The widget stores an internal OptionSnapshot and never interprets labels.
 
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
@@ -96,9 +96,9 @@ struct OptionSnapshot {
     /// When projection providers exist, this field replaces local label matching.
     #[allow(dead_code)]
     highlight_hint: Option<OptionId>,
-    /// Minimum rows the popup should display (RFC-203 §3.1).
+    /// Minimum rows the popup should display (SPEC-203 §3.1).
     min_visible_rows: usize,
-    /// Maximum rows the popup should display (RFC-203 §3.1).
+    /// Maximum rows the popup should display (SPEC-203 §3.1).
     max_visible_rows: usize,
 }
 
@@ -114,7 +114,7 @@ impl OptionSnapshot {
     }
 }
 
-/// RFC-HAL-201: ComboBox widget.
+/// SPEC-HAL-201: ComboBox widget.
 ///
 /// Resolver-driven, zero-semantics interaction shell. The widget handles
 /// input routing, popup display, and overlay hit regions. All commit
@@ -162,7 +162,7 @@ pub struct ComboBox {
     allow_custom_value: bool,
     // Index of the first visible item in the popup (row-aligned, integer only)
     popup_scroll_row: usize,
-    // Scrollbar state (RFC-HAL-086/110: existing ScrollbarV infrastructure)
+    // Scrollbar state (SPEC-HAL-086/110: existing ScrollbarV infrastructure)
     scrollbar_v: ScrollbarV,
     // Option row press active — commit deferred to PointerUp (Button press/release semantics)
     option_press_active: bool,
@@ -209,7 +209,7 @@ impl ComboBox {
         }
     }
 
-    /// Replace-only snapshot update (RFC-HAL-188A §4.2).
+    /// Replace-only snapshot update (SPEC-HAL-188A §4.2).
     /// Builds internal snapshot from borrowed input. Legacy ingress path.
     pub fn set_options(&mut self, options: &[(OptionId, &str)]) {
         let snapshot = OptionSnapshot {
@@ -269,7 +269,7 @@ impl ComboBox {
 
     /// SOLE LEGAL PROJECTION INGRESS — no other code may write self.snapshot.
     ///
-    /// Atomic replacement with RFC-205 invalidation semantics:
+    /// Atomic replacement with SPEC-205 invalidation semantics:
     /// - Old snapshot is dropped entirely (no diff, no merge, no reuse)
     /// - highlighted_id cleared (popup-transient, tied to old projection)
     /// - highlight_from_hover cleared (tied to old projection geometry)
@@ -290,7 +290,7 @@ impl ComboBox {
         self.options_lower
             .extend(snapshot.items.iter().map(|(_, label)| label.to_lowercase()));
         self.snapshot = snapshot;
-        // RFC-205: drop references to old projection state
+        // SPEC-205: drop references to old projection state
         self.highlighted_id = None;
         self.highlight_from_hover = false;
         self.popup_scroll_row = 0;
@@ -471,7 +471,7 @@ impl ComboBox {
         }
     }
 
-    /// RFC-HAL-201 §6.2: Close without commit.
+    /// SPEC-HAL-201 §6.2: Close without commit.
     /// Triggered by: Escape (when open), blur/focus-loss.
     fn close_without_commit(&mut self) {
         self.popup_open = false;
@@ -978,7 +978,7 @@ impl Widget for ComboBox {
         }
 
         // Scrollbar (only when items exceed visible rows)
-        // Uses ScrollbarV infrastructure (RFC-HAL-086/110) for geometry.
+        // Uses ScrollbarV infrastructure (SPEC-HAL-086/110) for geometry.
         // Rendered with push_rect because overlay pass only renders rect pipeline batches.
         if self.needs_scrollbar() {
             let content = self.snapshot.items.len() as f32 * ROW_HEIGHT;

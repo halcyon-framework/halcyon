@@ -1,4 +1,4 @@
-//! RFC-HAL-265 M7: Icon palette binary serialization.
+//! SPEC-HAL-265 M7: Icon palette binary serialization.
 //!
 //! Serializes/deserializes `IconDefinition` values to/from a compact binary format.
 //! No file I/O — operates on `&[u8]` / `Vec<u8>`.

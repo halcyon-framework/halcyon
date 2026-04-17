@@ -1,9 +1,9 @@
-# RFC-HAL-144: Intent Routing Contracts — Provenance and Authority
+# SPEC-HAL-144: Intent Routing Contracts — Provenance and Authority
 
 **Status:** Binding
 **Layer:** Input & Interaction Model
 **Scope:** Formal routing, ownership, and authority of user intent
-**Depends on:** RFC-HAL-033, RFC-HAL-038, RFC-HAL-140, RFC-HAL-143
+**Depends on:** SPEC-HAL-033, SPEC-HAL-038, SPEC-HAL-140, SPEC-HAL-143
 **Constrains:** Engine-level semantics only (no widget policy invention)
 
 ---
@@ -23,7 +23,7 @@ Without explicit intent routing contracts, systems degrade into:
 * keyboard and pointer paths collapsing into one
 * bugs that appear only after refactors
 
-This RFC defines **intent as a first-class, governed signal** with explicit provenance,
+This SPEC defines **intent as a first-class, governed signal** with explicit provenance,
 authority, and routing rules.
 
 ---
@@ -57,7 +57,7 @@ Halcyon recognizes the following **engine-level intent classes**:
 4. Scroll Intent
 5. Edit Intent
 
-New intent classes require an RFC.
+New intent classes require an SPEC.
 
 ---
 
@@ -187,14 +187,14 @@ The following are forbidden:
 
 ---
 
-## SECTION J — Interaction with Existing RFCs
+## SECTION J — Interaction with Existing SPECs
 
-* Gesture arbitration — RFC-HAL-033
-* Focus routing — RFC-HAL-038
-* Focus vs capture — RFC-HAL-140
-* Navigation cursor — RFC-HAL-143
+* Gesture arbitration — SPEC-HAL-033
+* Focus routing — SPEC-HAL-038
+* Focus vs capture — SPEC-HAL-140
+* Navigation cursor — SPEC-HAL-143
 
-RFC-HAL-144 introduces **no new mechanics**, only binding contracts.
+SPEC-HAL-144 introduces **no new mechanics**, only binding contracts.
 
 ---
 
@@ -210,7 +210,7 @@ Identical inputs MUST produce identical intent routing.
 
 ## SECTION L — Acceptance Criteria
 
-RFC-HAL-144 is satisfied when:
+SPEC-HAL-144 is satisfied when:
 
 * [ ] Every intent has explicit provenance
 * [ ] Unauthorized intents are rejected

@@ -1,4 +1,4 @@
-//! RFC-HAL-081A/044 SceneFrame Contract Lock
+//! SPEC-HAL-081A/044 SceneFrame Contract Lock
 //!
 //! This module provides compile-time enforcement that SceneFrame remains
 //! structurally frozen and does not accrete forbidden types from widget,
@@ -11,14 +11,14 @@
 //! 3. Constructor parity tests (new() matches field set)
 //! 4. Authority firewall via trait bounds (Send + Sync + 'static)
 //!
-//! # SceneFrame Contract (RFC-HAL-044 + RFC-HAL-081A)
+//! # SceneFrame Contract (SPEC-HAL-044 + SPEC-HAL-081A)
 //!
 //! SceneFrame is the ONLY cross-layer payload from core → renderer.
 //! It carries:
 //! - build_time: Instant (frame timing metadata)
 //! - frame_id: u64 (monotonic frame counter)
 //! - scene: SceneGraph (scene graph snapshot)
-//! - surface_stack: SurfaceStackSnapshot (compositor surfaces, MANDATORY per RFC-HAL-081A)
+//! - surface_stack: SurfaceStackSnapshot (compositor surfaces, MANDATORY per SPEC-HAL-081A)
 //!
 //! # Forbidden Content (STOP conditions)
 //!
@@ -52,14 +52,14 @@ mod tests {
     /// SceneFrame, this test will FAIL TO COMPILE with:
     /// `error[E0027]: pattern does not mention field `<new_field>``
     ///
-    /// Allowed fields (RFC-HAL-044 + RFC-HAL-081A):
+    /// Allowed fields (SPEC-HAL-044 + SPEC-HAL-081A):
     /// - build_time, frame_id, scene, surface_stack
     #[test]
     fn scene_frame_abi_frozen() {
         use crate::compositor::Compositor;
         use crate::core::math::RectF;
 
-        // RFC-HAL-081B: surface_stack is mandatory (MultiSurfaceContract)
+        // SPEC-HAL-081B: surface_stack is mandatory (MultiSurfaceContract)
         let compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
         let frame = SceneFrame::new(
             Instant::now(),
@@ -99,7 +99,7 @@ mod tests {
 
     /// Constructor parity: SceneFrame::new() covers all required fields.
     ///
-    /// RFC-HAL-081B: surface_stack is now MANDATORY (MultiSurfaceContract).
+    /// SPEC-HAL-081B: surface_stack is now MANDATORY (MultiSurfaceContract).
     /// If a field is added but not initialized in new(), this will fail.
     #[test]
     fn scene_frame_new_parity() {
@@ -119,7 +119,7 @@ mod tests {
         let _scene: &SceneGraph = &frame.scene;
         let _stack: &SurfaceStackSnapshot<MultiSurfaceContract> = &frame.surface_stack;
 
-        // RFC-HAL-081B: surface_stack is mandatory, verify it has data
+        // SPEC-HAL-081B: surface_stack is mandatory, verify it has data
         assert!(!frame.surface_stack.is_empty());
     }
 
@@ -129,7 +129,7 @@ mod tests {
 
     /// Verify SceneFrame is Send + Sync + 'static.
     ///
-    /// SceneFrame is sent from UI thread to render thread (RFC-HAL-044).
+    /// SceneFrame is sent from UI thread to render thread (SPEC-HAL-044).
     /// If it accidentally contains thread-local state, Rc, RefCell,
     /// or other non-Send types, this will fail.
     #[test]
@@ -259,10 +259,10 @@ mod tests {
         // 3. Scene content (what to render)
         assert!(frame.scene.root.is_empty()); // Empty scene for this test
 
-        // 4. Surface ordering (how to composite) - RFC-HAL-081A: MANDATORY
+        // 4. Surface ordering (how to composite) - SPEC-HAL-081A: MANDATORY
         assert_eq!(frame.surface_stack.len(), 1);
 
         // No other data is needed. If it were, it should be added to SceneFrame
-        // through RFC amendment, not by creating a parallel payload struct.
+        // through SPEC amendment, not by creating a parallel payload struct.
     }
 }

@@ -1,5 +1,5 @@
 // ============================================================================
-// RFC-HAL-078 Stage 0+1+2+3: Layout Transition Subsystem
+// SPEC-HAL-078 Stage 0+1+2+3: Layout Transition Subsystem
 // ============================================================================
 //
 // Stage 0: Persistent storage for last-frame authoritative geometry and
@@ -14,7 +14,7 @@
 // Stage 3: Visual application - applies interpolated geometry at paint time,
 // making transitions visually animate. Layout, input, hit-testing unchanged.
 //
-// INVARIANTS (from RFC-HAL-078):
+// INVARIANTS (from SPEC-HAL-078):
 // - LT-INV-5: Identity matching is strict (TreeWidgetId only, no heuristics)
 // - LT-INV-6: Transition state is non-authoritative (does not own widget state)
 // - LT-INV-12: Zero cost when idle (buffer reuse, no per-frame allocation)
@@ -49,13 +49,13 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
 // ============================================================================
-// RFC-HAL-078A: Layout Transition Authorization & Policy Gate (Stage 1.5)
+// SPEC-HAL-078A: Layout Transition Authorization & Policy Gate (Stage 1.5)
 // ============================================================================
 //
 // Authorization occurs AFTER eligibility detection (Stage 1) but BEFORE
 // conflict resolution (Stage 1.75) and transition binding (Stage 2).
 //
-// PRINCIPLES (from RFC-HAL-078A):
+// PRINCIPLES (from SPEC-HAL-078A):
 // - PRINCIPLE-1: Mechanics and policy are separate
 // - PRINCIPLE-2: Default is denial
 // - PRINCIPLE-3: Deterministic and pure
@@ -75,7 +75,7 @@ use std::collections::{HashMap, HashSet};
 //
 // ============================================================================
 
-/// RFC-HAL-078A: Authorization decision for a layout transition candidate.
+/// SPEC-HAL-078A: Authorization decision for a layout transition candidate.
 ///
 /// Each candidate must be explicitly classified. No silent fallback.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,7 +88,7 @@ pub enum AuthorizationDecision {
     Deferred(DeferralReason),
 }
 
-/// RFC-HAL-078A: Reasons for denying a transition candidate.
+/// SPEC-HAL-078A: Reasons for denying a transition candidate.
 ///
 /// Stage 1 enforcement includes identity, authority, and geometry checks.
 /// Debug-inspectable, no runtime cost when not observed.
@@ -101,7 +101,7 @@ pub enum DenialReason {
     /// Identity continuity requires presence in both frames.
     IdentityNotInCurrent,
     /// AUTH-DENY-3: Transition creation attempted under LayoutAuthority.
-    /// RFC-HAL-145: Transition operations are forbidden during layout phase.
+    /// SPEC-HAL-145: Transition operations are forbidden during layout phase.
     LayoutAuthorityActive,
     /// AUTH-DENY-4: From rect is not a valid layout-authored snapshot.
     /// Geometry sanity: from rect must originate from layout.
@@ -110,17 +110,17 @@ pub enum DenialReason {
     /// Geometry sanity: to rect must originate from layout.
     ToRectInvalid,
     /// AUTH-DENY-6: Reparented widget (same ID but different parent path).
-    /// RFC-HAL-078A Section 7: Semantic identity changed even if ID did not.
+    /// SPEC-HAL-078A Section 7: Semantic identity changed even if ID did not.
     ReparentedWidget,
     /// AUTH-DENY-7: Widget has active input capture.
-    /// RFC-HAL-078A AUTH-COND-3: Non-interactive widgets only.
+    /// SPEC-HAL-078A AUTH-COND-3: Non-interactive widgets only.
     ActiveInputCapture,
     /// AUTH-DENY-8: Virtualized node (identity continuity is false).
-    /// RFC-HAL-078A AUTH-DENY-1: Rects are recycled in virtualization.
+    /// SPEC-HAL-078A AUTH-DENY-1: Rects are recycled in virtualization.
     VirtualizedNode,
 }
 
-/// RFC-HAL-078A: Reasons for deferring a transition candidate.
+/// SPEC-HAL-078A: Reasons for deferring a transition candidate.
 ///
 /// Deferred candidates may be re-evaluated in a future frame or stage.
 /// Placeholder for future extensions.
@@ -132,7 +132,7 @@ pub enum DeferralReason {
     TransitionInProgress,
 }
 
-/// RFC-HAL-078A: Debug information for a denied transition.
+/// SPEC-HAL-078A: Debug information for a denied transition.
 ///
 /// Debug-only. No runtime cost in release builds.
 #[derive(Debug, Clone, Copy)]
@@ -144,7 +144,7 @@ pub struct AuthorizationDenialRecord {
     pub reason: DenialReason,
 }
 
-/// RFC-HAL-078A: Context for authorization checks.
+/// SPEC-HAL-078A: Context for authorization checks.
 ///
 /// Provides read-only access to tree state needed for authorization.
 /// Does not own any data - references are borrowed for the authorization pass.
@@ -180,10 +180,10 @@ impl<'a> AuthorizationContext<'a> {
 }
 
 // ============================================================================
-// RFC-HAL-078A Stage 1.5: Authorization Functions
+// SPEC-HAL-078A Stage 1.5: Authorization Functions
 // ============================================================================
 
-/// RFC-HAL-078A: Authorize a single transition candidate.
+/// SPEC-HAL-078A: Authorize a single transition candidate.
 ///
 /// This is the SINGLE CHOKE POINT for all transition authorization.
 /// No transition may reach Stage 2 without passing this function.
@@ -203,7 +203,7 @@ pub fn authorize_candidate(
     // ========================================================================
     // LAW 1: Authority legality
     // Transition creation must occur OUTSIDE LayoutAuthority.
-    // RFC-HAL-145: Layout → Transition → Paint are mutually exclusive phases.
+    // SPEC-HAL-145: Layout → Transition → Paint are mutually exclusive phases.
     // ========================================================================
     #[cfg(debug_assertions)]
     {
@@ -248,7 +248,7 @@ pub fn authorize_candidate(
     }
 
     // ========================================================================
-    // Additional Stage 1 Checks (from RFC-HAL-078A Section 7-8)
+    // Additional Stage 1 Checks (from SPEC-HAL-078A Section 7-8)
     // ========================================================================
 
     // AUTH-DENY-5: Reparented widgets
@@ -270,7 +270,7 @@ pub fn authorize_candidate(
     AuthorizationDecision::Allowed
 }
 
-/// RFC-HAL-078A Stage 1.5: Authorize all candidates.
+/// SPEC-HAL-078A Stage 1.5: Authorize all candidates.
 ///
 /// **DEPRECATED:** Use `resolve_layout_transition_candidates()` instead.
 /// This function is kept for test compatibility but should not be called directly
@@ -313,7 +313,7 @@ pub(crate) fn authorize_candidates(
     });
 }
 
-/// RFC-HAL-078A Stage 1.5: Authorize all candidates (release build).
+/// SPEC-HAL-078A Stage 1.5: Authorize all candidates (release build).
 ///
 /// **DEPRECATED:** Use `resolve_layout_transition_candidates()` instead.
 /// Same invariants as debug version but without denial recording for zero overhead.
@@ -331,13 +331,13 @@ pub(crate) fn authorize_candidates(
 }
 
 // ============================================================================
-// RFC-HAL-078B: Layout Transition Conflict Law (Stage 1.75)
+// SPEC-HAL-078B: Layout Transition Conflict Law (Stage 1.75)
 // ============================================================================
 //
-// Conflict resolution occurs AFTER authorization (Stage 1.5 / RFC-HAL-078A)
+// Conflict resolution occurs AFTER authorization (Stage 1.5 / SPEC-HAL-078A)
 // but BEFORE transition binding (Stage 2).
 //
-// PRINCIPLES (from RFC-HAL-078B):
+// PRINCIPLES (from SPEC-HAL-078B):
 // - PRINCIPLE-1: Single visual authority per axis
 // - PRINCIPLE-2: Layout is always authoritative
 // - PRINCIPLE-3: Conflict resolution is global, not widget-local
@@ -351,9 +351,9 @@ pub(crate) fn authorize_candidates(
 //
 // ============================================================================
 
-/// RFC-HAL-078B: Identifies which conflict rule caused a transition denial.
+/// SPEC-HAL-078B: Identifies which conflict rule caused a transition denial.
 ///
-/// Each variant corresponds to a hard denial rule from RFC-HAL-078B Section 6.
+/// Each variant corresponds to a hard denial rule from SPEC-HAL-078B Section 6.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConflictRuleId {
     /// CONFLICT-1: Layout transition vs visual scroll transform.
@@ -376,7 +376,7 @@ pub enum ConflictRuleId {
     NestedTransitionScrollContext,
 }
 
-/// RFC-HAL-078B: Result of conflict resolution for a single candidate.
+/// SPEC-HAL-078B: Result of conflict resolution for a single candidate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransitionConflictResult {
     /// Candidate is allowed to proceed to Stage 2 binding.
@@ -385,7 +385,7 @@ pub enum TransitionConflictResult {
     Denied { rule: ConflictRuleId },
 }
 
-/// RFC-HAL-078B: Debug information for a denied transition.
+/// SPEC-HAL-078B: Debug information for a denied transition.
 ///
 /// Debug-only. No runtime cost in release builds.
 #[derive(Debug, Clone, Copy)]
@@ -399,7 +399,7 @@ pub struct ConflictDenialRecord {
     pub dominant_system: &'static str,
 }
 
-/// RFC-HAL-078B: Context for conflict resolution.
+/// SPEC-HAL-078B: Context for conflict resolution.
 ///
 /// Provides read-only access to tree state needed for conflict detection.
 /// Does not own any data - references are borrowed for the resolution pass.
@@ -409,7 +409,7 @@ pub struct ConflictContext<'a> {
     pub widget_flags: &'a HashMap<TreeWidgetId, ConflictFlags>,
 }
 
-/// RFC-HAL-078B: Precomputed conflict flags for a single widget.
+/// SPEC-HAL-078B: Precomputed conflict flags for a single widget.
 ///
 /// These flags are computed once per frame during layout and stored
 /// for O(1) lookup during conflict resolution.
@@ -430,10 +430,10 @@ pub struct ConflictFlags {
 }
 
 // ============================================================================
-// RFC-HAL-078B Stage 1.75: Conflict Resolution Functions
+// SPEC-HAL-078B Stage 1.75: Conflict Resolution Functions
 // ============================================================================
 
-/// RFC-HAL-078B: Check a single candidate for conflicts.
+/// SPEC-HAL-078B: Check a single candidate for conflicts.
 ///
 /// Returns Allowed if the candidate passes all conflict rules,
 /// or Denied with the first conflict rule that fails.
@@ -447,7 +447,7 @@ pub fn check_candidate_conflicts(
 ) -> TransitionConflictResult {
     // If no flags found, the widget is unknown - deny by default (don't guess)
     let Some(flags) = flags else {
-        // RFC-HAL-078B: "If data is missing, deny, do not guess"
+        // SPEC-HAL-078B: "If data is missing, deny, do not guess"
         return TransitionConflictResult::Denied {
             rule: ConflictRuleId::ScrollTransform, // Conservative: assume scroll context
         };
@@ -492,7 +492,7 @@ pub fn check_candidate_conflicts(
     TransitionConflictResult::Allowed
 }
 
-/// RFC-HAL-078B Stage 1.75: Resolve conflicts for all candidates.
+/// SPEC-HAL-078B Stage 1.75: Resolve conflicts for all candidates.
 ///
 /// **DEPRECATED:** Use `resolve_layout_transition_candidates()` instead.
 /// This function is kept for backward compatibility but should not be called
@@ -532,7 +532,7 @@ pub(crate) fn resolve_conflicts(
     });
 }
 
-/// RFC-HAL-078B Stage 1.75: Resolve conflicts for all candidates (release build).
+/// SPEC-HAL-078B Stage 1.75: Resolve conflicts for all candidates (release build).
 ///
 /// **DEPRECATED:** Use `resolve_layout_transition_candidates()` instead.
 /// Same as debug version but without denial recording for zero overhead.
@@ -550,7 +550,7 @@ pub(crate) fn resolve_conflicts(
     });
 }
 
-/// RFC-HAL-078B: Get the name of the dominant system for a conflict rule.
+/// SPEC-HAL-078B: Get the name of the dominant system for a conflict rule.
 ///
 /// Used for debug observability (Section 10).
 #[cfg(debug_assertions)]
@@ -566,7 +566,7 @@ const fn dominant_system_name(rule: ConflictRuleId) -> &'static str {
 }
 
 // ============================================================================
-// RFC-HAL-078B CONFLICT-COND-1: Nested Layout Transition Detection
+// SPEC-HAL-078B CONFLICT-COND-1: Nested Layout Transition Detection
 // ============================================================================
 //
 // Multiple layout transitions in ancestor/child relationships are allowed only if:
@@ -594,7 +594,7 @@ const fn dominant_system_name(rule: ConflictRuleId) -> &'static str {
 //
 // ============================================================================
 
-/// RFC-HAL-078B: Maximum candidates entering nested conflict resolution.
+/// SPEC-HAL-078B: Maximum candidates entering nested conflict resolution.
 ///
 /// This bound guards against O(n²) pathological growth. In normal operation,
 /// basic conflict filtering (CONFLICT-1 through CONFLICT-4) eliminates most
@@ -608,12 +608,12 @@ const fn dominant_system_name(rule: ConflictRuleId) -> &'static str {
 #[cfg(debug_assertions)]
 const MAX_NESTED_CANDIDATES: usize = 128;
 
-/// RFC-HAL-078B CONFLICT-COND-1: NodeId mapping for nested transition detection.
+/// SPEC-HAL-078B CONFLICT-COND-1: NodeId mapping for nested transition detection.
 ///
 /// Maps TreeWidgetId to NodeId for parent chain traversal.
 pub type WidgetNodeIdMap = HashMap<TreeWidgetId, crate::core::widget_tree::NodeId>;
 
-/// RFC-HAL-078B CONFLICT-COND-1: Resolve nested transition conflicts.
+/// SPEC-HAL-078B CONFLICT-COND-1: Resolve nested transition conflicts.
 ///
 /// This is a second pass after basic conflict filtering. It detects ancestor/child
 /// relationships among remaining candidates and denies child transitions when they
@@ -640,7 +640,7 @@ pub(crate) fn resolve_nested_conflicts<F>(
     // If this fires, basic conflict filtering is likely misconfigured.
     debug_assert!(
         candidates.len() <= MAX_NESTED_CANDIDATES,
-        "RFC-HAL-078B: Too many candidates ({}) entering nested resolution (max {}). \
+        "SPEC-HAL-078B: Too many candidates ({}) entering nested resolution (max {}). \
          Basic conflict filtering should have eliminated most candidates.",
         candidates.len(),
         MAX_NESTED_CANDIDATES
@@ -696,7 +696,7 @@ pub(crate) fn resolve_nested_conflicts<F>(
     });
 }
 
-/// RFC-HAL-078B CONFLICT-COND-1: Resolve nested transition conflicts (release build).
+/// SPEC-HAL-078B CONFLICT-COND-1: Resolve nested transition conflicts (release build).
 ///
 /// **DEPRECATED:** Use `resolve_layout_transition_candidates()` instead.
 /// Same invariants as debug version (LT-INV-NESTED-BOUND applies).
@@ -739,13 +739,13 @@ pub(crate) fn resolve_nested_conflicts<F>(
 }
 
 // ============================================================================
-// RFC-HAL-078B Stage 1: Transition Conflict Resolution Laws
+// SPEC-HAL-078B Stage 1: Transition Conflict Resolution Laws
 // ============================================================================
 //
 // This section implements the STAGE 1 conflict laws that determine which
 // simultaneously authorized transitions may coexist.
 //
-// These laws operate AFTER RFC-HAL-078A authorization and BEFORE binding.
+// These laws operate AFTER SPEC-HAL-078A authorization and BEFORE binding.
 // All input candidates are assumed to be individually legal (passed authorization).
 //
 // STAGE 1 LAWS:
@@ -753,7 +753,7 @@ pub(crate) fn resolve_nested_conflicts<F>(
 // - LAW-B2: Parent–Child Exclusivity (parent wins, child denied)
 // - LAW-B3: Scroll Container Supremacy (scroll container denies descendants)
 //
-// PRINCIPLES (from RFC-HAL-078B):
+// PRINCIPLES (from SPEC-HAL-078B):
 // - PRINCIPLE-3: Conflict resolution is global, not widget-local
 // - PRINCIPLE-4: Conflicts resolve by denial, not blending
 //
@@ -763,7 +763,7 @@ pub(crate) fn resolve_nested_conflicts<F>(
 //
 // ============================================================================
 
-/// RFC-HAL-078B Stage 1+2: Reasons for denying a transition due to conflict.
+/// SPEC-HAL-078B Stage 1+2: Reasons for denying a transition due to conflict.
 ///
 /// Each variant corresponds to a conflict law.
 /// Debug-inspectable, no runtime cost when not observed.
@@ -785,16 +785,16 @@ pub enum ConflictDenialReason {
         winner: TreeWidgetId,
     },
     /// CONFLICT-1: Widget is inside a scroll container.
-    /// RFC-HAL-078B: Scroll transform takes precedence over layout transition.
+    /// SPEC-HAL-078B: Scroll transform takes precedence over layout transition.
     InsideScrollContainer,
     /// CONFLICT-2: Widget is realized through virtualization projection.
-    /// RFC-HAL-078B: Identity continuity is not real for virtualized nodes.
+    /// SPEC-HAL-078B: Identity continuity is not real for virtualized nodes.
     VirtualizedNode,
     /// CONFLICT-3: Widget participates in overlay rendering.
-    /// RFC-HAL-078B: Overlay lifetimes are semantic, not spatial.
+    /// SPEC-HAL-078B: Overlay lifetimes are semantic, not spatial.
     OverlayParticipant,
     /// CONFLICT-4: Widget is affected by scroll anchor compensation.
-    /// RFC-HAL-078B: Anchor preservation has higher priority than animation.
+    /// SPEC-HAL-078B: Anchor preservation has higher priority than animation.
     ViewportAnchoring,
 }
 
@@ -814,7 +814,7 @@ impl ConflictDenialReason {
     }
 }
 
-/// RFC-HAL-078B Stage 1: Debug information for a conflict-denied transition.
+/// SPEC-HAL-078B Stage 1: Debug information for a conflict-denied transition.
 ///
 /// Debug-only. No runtime cost in release builds.
 #[derive(Debug, Clone, Copy)]
@@ -827,10 +827,10 @@ pub struct Stage1ConflictDenialRecord {
 }
 
 // ============================================================================
-// RFC-HAL-078B Stage 1: Single Choke Point Function
+// SPEC-HAL-078B Stage 1: Single Choke Point Function
 // ============================================================================
 
-/// RFC-HAL-078B Stage 1: Resolve transition conflicts (debug build).
+/// SPEC-HAL-078B Stage 1: Resolve transition conflicts (debug build).
 ///
 /// **DEPRECATED:** Use `resolve_layout_transition_candidates()` instead.
 /// This function is kept for test compatibility but should not be called directly
@@ -1001,7 +1001,7 @@ pub(crate) fn resolve_transition_conflicts_stage1(
     candidates.retain(|c| !denied_ids.contains(&c.id));
 }
 
-/// RFC-HAL-078B Stage 1: Resolve transition conflicts (release build).
+/// SPEC-HAL-078B Stage 1: Resolve transition conflicts (release build).
 ///
 /// **DEPRECATED:** Use `resolve_layout_transition_candidates()` instead.
 /// Same invariants as debug version but without denial recording for zero overhead.
@@ -1103,7 +1103,7 @@ pub(crate) fn resolve_transition_conflicts_stage1(
 }
 
 // ============================================================================
-// RFC-HAL-078B Stage 2: Spatial Conflict Resolution
+// SPEC-HAL-078B Stage 2: Spatial Conflict Resolution
 // ============================================================================
 //
 // Stage 2 resolves conflicts between sibling transitions whose motion envelopes
@@ -1125,7 +1125,7 @@ pub(crate) fn resolve_transition_conflicts_stage1(
 //
 // ============================================================================
 
-/// RFC-HAL-078B Stage 2: Compute the union (bounding box) of two rects.
+/// SPEC-HAL-078B Stage 2: Compute the union (bounding box) of two rects.
 ///
 /// Used to compute motion envelopes.
 #[inline]
@@ -1137,7 +1137,7 @@ fn rect_union(a: RectF, b: RectF) -> RectF {
     RectF::new(left, top, right - left, bottom - top)
 }
 
-/// RFC-HAL-078B Stage 2: Compute the motion envelope for a candidate.
+/// SPEC-HAL-078B Stage 2: Compute the motion envelope for a candidate.
 ///
 /// The motion envelope is the bounding box of `from` and `to` rects.
 /// Two candidates conflict spatially if their motion envelopes overlap.
@@ -1146,7 +1146,7 @@ fn motion_envelope(candidate: &LayoutTransitionCandidate) -> RectF {
     rect_union(candidate.from, candidate.to)
 }
 
-/// RFC-HAL-078B Stage 2: Check if two motion envelopes overlap.
+/// SPEC-HAL-078B Stage 2: Check if two motion envelopes overlap.
 ///
 /// Uses axis-aligned, inclusive intersection test.
 /// No tolerance, no epsilon - exact comparison.
@@ -1157,7 +1157,7 @@ fn envelopes_overlap(a: &LayoutTransitionCandidate, b: &LayoutTransitionCandidat
     env_a.intersects(&env_b)
 }
 
-/// RFC-HAL-078B Stage 2: Compute the depth of a widget in the tree.
+/// SPEC-HAL-078B Stage 2: Compute the depth of a widget in the tree.
 ///
 /// Depth is the number of steps from root (root has depth 0).
 /// Returns None if the widget is not found in the tree.
@@ -1172,7 +1172,7 @@ fn compute_depth(tree: &WidgetTree, widget_id: TreeWidgetId) -> Option<u32> {
     Some(depth)
 }
 
-/// RFC-HAL-078B Stage 2: Determine winner between two candidates.
+/// SPEC-HAL-078B Stage 2: Determine winner between two candidates.
 ///
 /// Winner selection rules (deterministic, no policy):
 /// 1. Smaller subtree depth wins (closer to root)
@@ -1223,7 +1223,7 @@ fn determine_winner(
     if a.id.raw() <= b.id.raw() { 0 } else { 1 }
 }
 
-/// RFC-HAL-078B Stage 2: Resolve spatial conflicts between sibling transitions.
+/// SPEC-HAL-078B Stage 2: Resolve spatial conflicts between sibling transitions.
 ///
 /// **DEPRECATED:** Use `resolve_layout_transition_candidates()` instead.
 /// This function is kept for test compatibility but should not be called directly
@@ -1302,7 +1302,7 @@ pub(crate) fn resolve_transition_conflicts_stage2(
     candidates.retain(|c| !losers.contains(&c.id));
 }
 
-/// RFC-HAL-078B Stage 2: Resolve spatial conflicts (release build).
+/// SPEC-HAL-078B Stage 2: Resolve spatial conflicts (release build).
 ///
 /// **DEPRECATED:** Use `resolve_layout_transition_candidates()` instead.
 /// Same invariants as debug version but without denial recording for zero overhead.
@@ -1353,10 +1353,10 @@ pub(crate) fn resolve_transition_conflicts_stage2(
 }
 
 // ============================================================================
-// RFC-HAL-078B: Unified Conflict Resolution Entry Point
+// SPEC-HAL-078B: Unified Conflict Resolution Entry Point
 // ============================================================================
 
-/// RFC-HAL-078B: Resolve all transition conflicts (Stage 1 + Stage 2).
+/// SPEC-HAL-078B: Resolve all transition conflicts (Stage 1 + Stage 2).
 ///
 /// **DEPRECATED:** Use `resolve_layout_transition_candidates()` instead.
 /// This function is kept for test compatibility but should not be called directly
@@ -1388,7 +1388,7 @@ pub(crate) fn resolve_transition_conflicts(
     resolve_transition_conflicts_stage2(candidates, tree, denial_records);
 }
 
-/// RFC-HAL-078B: Resolve all transition conflicts (release build).
+/// SPEC-HAL-078B: Resolve all transition conflicts (release build).
 ///
 /// **DEPRECATED:** Use `resolve_layout_transition_candidates()` instead.
 /// Same invariants as debug version but without denial recording for zero overhead.
@@ -1402,7 +1402,7 @@ pub(crate) fn resolve_transition_conflicts(
 }
 
 // ============================================================================
-// RFC-HAL-078A+078B: UNIFIED RESOLVER — SINGLE CHOKE POINT
+// SPEC-HAL-078A+078B: UNIFIED RESOLVER — SINGLE CHOKE POINT
 // ============================================================================
 //
 // This is the ONE AND ONLY callable path for layout transition resolution.
@@ -1424,26 +1424,26 @@ pub(crate) fn resolve_transition_conflicts(
 //
 // ============================================================================
 
-/// RFC-HAL-078A+078B: Unified denial record for debug observability.
+/// SPEC-HAL-078A+078B: Unified denial record for debug observability.
 ///
 /// Captures denials from both authorization (078A) and conflict resolution (078B).
 /// Debug-only. Zero runtime cost in release builds.
 #[derive(Debug, Clone, Copy)]
 #[cfg(debug_assertions)]
 pub enum UnifiedDenialRecord {
-    /// Denied by RFC-HAL-078A authorization gate.
+    /// Denied by SPEC-HAL-078A authorization gate.
     Authorization {
         widget_id: TreeWidgetId,
         reason: DenialReason,
     },
-    /// Denied by RFC-HAL-078B conflict law (Stage 1 or Stage 2).
+    /// Denied by SPEC-HAL-078B conflict law (Stage 1 or Stage 2).
     Conflict {
         widget_id: TreeWidgetId,
         reason: ConflictDenialReason,
     },
 }
 
-/// RFC-HAL-078A+078B: Unified resolver result.
+/// SPEC-HAL-078A+078B: Unified resolver result.
 ///
 /// Contains the filtered candidates (immutable after resolution) and debug records.
 #[cfg(debug_assertions)]
@@ -1473,7 +1473,7 @@ impl ResolvedTransitionCandidates {
     }
 }
 
-/// RFC-HAL-078A+078B: Unified resolver result (release build).
+/// SPEC-HAL-078A+078B: Unified resolver result (release build).
 #[cfg(not(debug_assertions))]
 pub struct ResolvedTransitionCandidates {
     candidates: Vec<LayoutTransitionCandidate>,
@@ -1490,13 +1490,13 @@ impl ResolvedTransitionCandidates {
     }
 }
 
-/// RFC-HAL-078A+078B: THE UNIFIED RESOLVER — SINGLE CHOKE POINT.
+/// SPEC-HAL-078A+078B: THE UNIFIED RESOLVER — SINGLE CHOKE POINT.
 ///
 /// This is the ONLY callable path for layout transition resolution.
 /// Chains:
-/// 1. RFC-HAL-078A authorization gate
-/// 2. RFC-HAL-078B Stage 1 (hierarchy laws: B1, B3, B2)
-/// 3. RFC-HAL-078B Stage 2 (spatial conflicts: B4)
+/// 1. SPEC-HAL-078A authorization gate
+/// 2. SPEC-HAL-078B Stage 1 (hierarchy laws: B1, B3, B2)
+/// 3. SPEC-HAL-078B Stage 2 (spatial conflicts: B4)
 ///
 /// No transition may reach binding without passing this function.
 ///
@@ -1510,8 +1510,8 @@ impl ResolvedTransitionCandidates {
 ///
 /// # Arguments
 /// * `candidates` - Raw candidates from eligibility detection
-/// * `auth_ctx` - Authorization context for RFC-HAL-078A checks
-/// * `tree` - Widget tree for RFC-HAL-078B conflict checks
+/// * `auth_ctx` - Authorization context for SPEC-HAL-078A checks
+/// * `tree` - Widget tree for SPEC-HAL-078B conflict checks
 /// * `frame_epoch` - Current layout epoch for telemetry (debug builds only)
 ///
 /// # Returns
@@ -1527,7 +1527,7 @@ pub fn resolve_layout_transition_candidates(
     let mut denial_records = Vec::new();
 
     // ========================================================================
-    // Stage 1.5: RFC-HAL-078A Authorization Gate
+    // Stage 1.5: SPEC-HAL-078A Authorization Gate
     // ========================================================================
     let mut auth_denial_records = Vec::new();
     authorize_candidates_internal(&mut candidates, auth_ctx, &mut auth_denial_records);
@@ -1541,7 +1541,7 @@ pub fn resolve_layout_transition_candidates(
     }
 
     // ========================================================================
-    // Stage 1.6: RFC-HAL-078B CONFLICT-1 Check (Scroll Container Denial)
+    // Stage 1.6: SPEC-HAL-078B CONFLICT-1 Check (Scroll Container Denial)
     // ========================================================================
     // FIX 2: Enforce CONFLICT-1 - widgets inside scroll containers are denied
     // unconditionally, regardless of whether the scroll container is transitioning.
@@ -1564,7 +1564,7 @@ pub fn resolve_layout_transition_candidates(
     }
 
     // ========================================================================
-    // Stage 1.75: RFC-HAL-078B Conflict Resolution (Stage 1 + Stage 2)
+    // Stage 1.75: SPEC-HAL-078B Conflict Resolution (Stage 1 + Stage 2)
     // ========================================================================
     let mut conflict_denial_records = Vec::new();
     resolve_transition_conflicts_stage1_internal(
@@ -1589,7 +1589,7 @@ pub fn resolve_layout_transition_candidates(
     // Log denials via tracing (debug builds only)
     if !denial_records.is_empty() {
         tracing::debug!(
-            "RFC-HAL-078A+078B: {} candidates denied, {} survived",
+            "SPEC-HAL-078A+078B: {} candidates denied, {} survived",
             denial_records.len(),
             candidates.len()
         );
@@ -1608,7 +1608,7 @@ pub fn resolve_layout_transition_candidates(
     }
 }
 
-/// RFC-HAL-078A+078B: THE UNIFIED RESOLVER — SINGLE CHOKE POINT (release build).
+/// SPEC-HAL-078A+078B: THE UNIFIED RESOLVER — SINGLE CHOKE POINT (release build).
 ///
 /// Same invariants as debug version but without denial recording for zero overhead.
 #[cfg(not(debug_assertions))]
@@ -1669,7 +1669,7 @@ thread_local! {
 }
 
 // ============================================================================
-// RFC-HAL-078 DENIAL TELEMETRY (DEBUG-ONLY)
+// SPEC-HAL-078 DENIAL TELEMETRY (DEBUG-ONLY)
 // ============================================================================
 //
 // Provides structured observability into why layout transitions were denied.
@@ -1737,7 +1737,7 @@ pub fn get_denial_telemetry_hook() -> Option<DenialTelemetryHook> {
     DENIAL_TELEMETRY_HOOK.with(|h| h.get())
 }
 
-/// Internal: RFC-HAL-078A authorization (called by unified resolver only).
+/// Internal: SPEC-HAL-078A authorization (called by unified resolver only).
 #[cfg(debug_assertions)]
 fn authorize_candidates_internal(
     candidates: &mut Vec<LayoutTransitionCandidate>,
@@ -1776,7 +1776,7 @@ fn authorize_candidates_internal(
     });
 }
 
-/// Internal: RFC-HAL-078B Stage 1 conflict resolution (called by unified resolver only).
+/// Internal: SPEC-HAL-078B Stage 1 conflict resolution (called by unified resolver only).
 #[cfg(debug_assertions)]
 fn resolve_transition_conflicts_stage1_internal(
     candidates: &mut Vec<LayoutTransitionCandidate>,
@@ -1981,7 +1981,7 @@ fn resolve_transition_conflicts_stage1_internal(
     candidates.retain(|c| !denied_ids.contains(&c.id));
 }
 
-/// Internal: RFC-HAL-078B Stage 2 conflict resolution (called by unified resolver only).
+/// Internal: SPEC-HAL-078B Stage 2 conflict resolution (called by unified resolver only).
 #[cfg(debug_assertions)]
 fn resolve_transition_conflicts_stage2_internal(
     candidates: &mut Vec<LayoutTransitionCandidate>,
@@ -2085,7 +2085,7 @@ fn resolve_transition_conflicts_stage2_internal(
     candidates.retain(|c| !losers.contains(&c.id));
 }
 
-/// RFC-HAL-078 Stage 1: A candidate for layout transition animation.
+/// SPEC-HAL-078 Stage 1: A candidate for layout transition animation.
 ///
 /// Represents a widget whose rect changed between frames. Engine-internal only.
 /// Does not imply animation will occur - just that eligibility criteria are met.
@@ -2099,7 +2099,7 @@ pub struct LayoutTransitionCandidate {
     pub to: RectF,
 }
 
-/// RFC-HAL-078: Engine-owned persistent storage for last-frame geometry.
+/// SPEC-HAL-078: Engine-owned persistent storage for last-frame geometry.
 ///
 /// Holds authoritative rects from the previous frame, keyed by TreeWidgetId.
 /// Updated once per frame during `compute_absolute_paint_rects`.
@@ -2177,7 +2177,7 @@ impl LayoutTransitionStore {
         self.current.get(&id).copied()
     }
 
-    /// RFC-HAL-078 Stage 1: Collect widgets eligible for layout transition.
+    /// SPEC-HAL-078 Stage 1: Collect widgets eligible for layout transition.
     ///
     /// A candidate is produced when:
     /// - Widget existed in previous frame (has previous rect)
@@ -2207,7 +2207,7 @@ impl LayoutTransitionStore {
     }
 }
 
-/// RFC-HAL-078: Frame-local context for layout transition queries.
+/// SPEC-HAL-078: Frame-local context for layout transition queries.
 ///
 /// References the persistent store. Created at frame start, dropped before paint.
 /// Stage 0: Provides query accessors only; no interpolation or detection.
@@ -2239,14 +2239,14 @@ impl<'a> LayoutTransitionContext<'a> {
 }
 
 // ============================================================================
-// RFC-HAL-078 Stage 2: Transition Binding (Non-Visual)
+// SPEC-HAL-078 Stage 2: Transition Binding (Non-Visual)
 // ============================================================================
 
 /// Default duration for layout transitions in seconds.
 const LAYOUT_TRANSITION_DURATION: f32 = 0.3;
 
 // ============================================================================
-// RFC-HAL-078 Stage 3: Visual Application (Rect Interpolation)
+// SPEC-HAL-078 Stage 3: Visual Application (Rect Interpolation)
 // ============================================================================
 //
 // INVARIANTS (Stage 3):
@@ -2258,7 +2258,7 @@ const LAYOUT_TRANSITION_DURATION: f32 = 0.3;
 //
 // ============================================================================
 
-/// RFC-HAL-078 Stage 3: Linear interpolation of RectF.
+/// SPEC-HAL-078 Stage 3: Linear interpolation of RectF.
 ///
 /// Interpolates x, y, width, height independently.
 /// Uses exact floats - no epsilon, no snapping, no easing.
@@ -2275,7 +2275,7 @@ pub fn lerp_rect(from: RectF, to: RectF, t: f32) -> RectF {
     )
 }
 
-/// RFC-HAL-078 Stage 2: State for an active layout transition.
+/// SPEC-HAL-078 Stage 2: State for an active layout transition.
 ///
 /// Engine-owned, tracks a single widget's transition animation.
 /// Does NOT own widget state (LT-INV-20).
@@ -2292,7 +2292,7 @@ pub struct LayoutTransitionState {
     pub to: RectF,
 }
 
-/// RFC-HAL-078 Stage 2: Engine-owned storage for active layout transitions.
+/// SPEC-HAL-078 Stage 2: Engine-owned storage for active layout transitions.
 ///
 /// Tracks which widgets have active layout transition animations.
 /// One active transition per TreeWidgetId (LT-INV-24).
@@ -2318,7 +2318,7 @@ impl ActiveLayoutTransitions {
         }
     }
 
-    /// RFC-HAL-078 Stage 2: Bind transition candidates to TransitionLayer.
+    /// SPEC-HAL-078 Stage 2: Bind transition candidates to TransitionLayer.
     ///
     /// For each candidate:
     /// - If a transition already exists for that widget, cancel and replace.
@@ -2364,7 +2364,7 @@ impl ActiveLayoutTransitions {
         }
     }
 
-    /// RFC-HAL-078 Stage 2: Clean up completed transitions.
+    /// SPEC-HAL-078 Stage 2: Clean up completed transitions.
     ///
     /// Removes entries whose animations have finished (Timeline authority).
     /// Called each frame after timeline.advance().
@@ -2393,7 +2393,7 @@ impl ActiveLayoutTransitions {
         self.active.get(&id)
     }
 
-    /// RFC-HAL-145: Iterate over all active transitions.
+    /// SPEC-HAL-145: Iterate over all active transitions.
     ///
     /// Used by the transition interpolation phase to pre-compute visual rects.
     pub fn iter(&self) -> impl Iterator<Item = (&TreeWidgetId, &LayoutTransitionState)> {
@@ -2402,7 +2402,7 @@ impl ActiveLayoutTransitions {
 }
 
 // ============================================================================
-// RFC-HAL-145: Transition Interpolation Phase
+// SPEC-HAL-145: Transition Interpolation Phase
 // ============================================================================
 //
 // Pre-computes interpolated visual rects for all active layout transitions.
@@ -2417,14 +2417,14 @@ impl ActiveLayoutTransitions {
 // INV-TRANSITION-INTERPOLATE-ONLY: Transition may only lerp between snapshots
 // ============================================================================
 
-/// RFC-HAL-145: Pre-computed interpolated rects for paint.
+/// SPEC-HAL-145: Pre-computed interpolated rects for paint.
 ///
 /// Computed during the transition interpolation phase (under TransitionAuthority),
 /// consumed during paint phase (no authority). This enforces the separation
 /// between transition interpolation and paint.
 pub type InterpolatedVisualRects = HashMap<TreeWidgetId, RectF>;
 
-/// RFC-HAL-145: Compute interpolated visual rects for all active transitions.
+/// SPEC-HAL-145: Compute interpolated visual rects for all active transitions.
 ///
 /// MUST be called under TransitionAuthority (enforced by assertion).
 /// Returns a map from widget ID to interpolated visual rect.
@@ -2439,7 +2439,7 @@ pub fn compute_interpolated_visual_rects(
     active_transitions: &ActiveLayoutTransitions,
     timeline: &crate::core::animation::Timeline,
 ) -> InterpolatedVisualRects {
-    // RFC-HAL-145: Assert we're under transition authority
+    // SPEC-HAL-145: Assert we're under transition authority
     #[cfg(debug_assertions)]
     crate::core::rect_authority::assert_rect_interpolation_authorized(
         "compute_interpolated_visual_rects",
@@ -2581,7 +2581,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-078 Stage 2: Transition Binding Tests
+    // SPEC-HAL-078 Stage 2: Transition Binding Tests
     // ========================================================================
 
     #[test]
@@ -2727,7 +2727,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-078 Stage 3: Visual Application Tests
+    // SPEC-HAL-078 Stage 3: Visual Application Tests
     // ========================================================================
 
     #[test]
@@ -2825,7 +2825,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-078B Stage 1.75: Conflict Resolution Tests
+    // SPEC-HAL-078B Stage 1.75: Conflict Resolution Tests
     // ========================================================================
 
     #[test]
@@ -3061,7 +3061,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-078B CONFLICT-COND-1: Nested Transition Tests
+    // SPEC-HAL-078B CONFLICT-COND-1: Nested Transition Tests
     // ========================================================================
 
     #[test]
@@ -3244,7 +3244,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-145: Transition Interpolation Phase Tests
+    // SPEC-HAL-145: Transition Interpolation Phase Tests
     // ========================================================================
 
     #[test]
@@ -3273,7 +3273,7 @@ mod tests {
         transition_layer.advance(0.0);
         transition_layer.advance(0.15); // About halfway through 0.3s duration
 
-        // RFC-HAL-145: Compute interpolated rects under TransitionAuthority
+        // SPEC-HAL-145: Compute interpolated rects under TransitionAuthority
         let interpolated = {
             let _guard = TransitionAuthorityGuard::enter();
             compute_interpolated_visual_rects(&active, transition_layer.timeline())
@@ -3343,7 +3343,7 @@ mod tests {
 
     #[test]
     fn test_interpolated_rects_are_projection_only() {
-        // RFC-HAL-145: Verify interpolated rects are projection-only (not written back).
+        // SPEC-HAL-145: Verify interpolated rects are projection-only (not written back).
         // This test verifies the design: InterpolatedVisualRects is a HashMap that
         // is computed during transition phase and consumed during paint.
         // No set_rect is called on the tree.
@@ -3391,12 +3391,12 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-078A Stage 1.5: Authorization Tests
+    // SPEC-HAL-078A Stage 1.5: Authorization Tests
     // ========================================================================
 
     #[test]
     fn test_authorization_allowed_when_valid() {
-        // RFC-HAL-078A: Authorized candidate passes all checks
+        // SPEC-HAL-078A: Authorized candidate passes all checks
         let mut store = LayoutTransitionStore::new();
 
         // Frame 1: Record widget
@@ -3428,7 +3428,7 @@ mod tests {
 
     #[test]
     fn test_authorization_denied_identity_not_in_previous() {
-        // RFC-HAL-078A: Identity continuity requires presence in previous frame
+        // SPEC-HAL-078A: Identity continuity requires presence in previous frame
         let mut store = LayoutTransitionStore::new();
 
         // Frame 1: Empty (widget not present)
@@ -3457,7 +3457,7 @@ mod tests {
 
     #[test]
     fn test_authorization_denied_identity_not_in_current() {
-        // RFC-HAL-078A: Identity continuity requires presence in current frame
+        // SPEC-HAL-078A: Identity continuity requires presence in current frame
         let mut store = LayoutTransitionStore::new();
 
         // Frame 1: Widget present
@@ -3491,7 +3491,7 @@ mod tests {
     fn test_authorization_denied_under_layout_authority() {
         use crate::core::rect_authority::LayoutAuthorityGuard;
 
-        // RFC-HAL-078A: Transition creation forbidden under LayoutAuthority
+        // SPEC-HAL-078A: Transition creation forbidden under LayoutAuthority
         let mut store = LayoutTransitionStore::new();
 
         // Frame 1: Record widget
@@ -3526,7 +3526,7 @@ mod tests {
 
     #[test]
     fn test_authorization_denied_from_rect_mismatch() {
-        // RFC-HAL-078A: Geometry sanity - from rect must match stored previous
+        // SPEC-HAL-078A: Geometry sanity - from rect must match stored previous
         let mut store = LayoutTransitionStore::new();
 
         // Frame 1: Record widget
@@ -3558,7 +3558,7 @@ mod tests {
 
     #[test]
     fn test_authorization_denied_to_rect_mismatch() {
-        // RFC-HAL-078A: Geometry sanity - to rect must match stored current
+        // SPEC-HAL-078A: Geometry sanity - to rect must match stored current
         let mut store = LayoutTransitionStore::new();
 
         // Frame 1: Record widget
@@ -3590,7 +3590,7 @@ mod tests {
 
     #[test]
     fn test_authorization_denied_reparented_widget() {
-        // RFC-HAL-078A AUTH-DENY-5: Reparented widgets denied
+        // SPEC-HAL-078A AUTH-DENY-5: Reparented widgets denied
         let mut store = LayoutTransitionStore::new();
 
         // Setup valid geometry
@@ -3629,7 +3629,7 @@ mod tests {
 
     #[test]
     fn test_authorization_denied_active_input_capture() {
-        // RFC-HAL-078A AUTH-COND-3: Widgets with active input capture denied
+        // SPEC-HAL-078A AUTH-COND-3: Widgets with active input capture denied
         let mut store = LayoutTransitionStore::new();
 
         // Setup valid geometry
@@ -3668,7 +3668,7 @@ mod tests {
 
     #[test]
     fn test_authorization_denied_virtualized_node() {
-        // RFC-HAL-078A AUTH-DENY-1: Virtualized nodes denied
+        // SPEC-HAL-078A AUTH-DENY-1: Virtualized nodes denied
         let mut store = LayoutTransitionStore::new();
 
         // Setup valid geometry
@@ -3707,7 +3707,7 @@ mod tests {
 
     #[test]
     fn test_authorize_candidates_filters_correctly() {
-        // RFC-HAL-078A: authorize_candidates filters in-place
+        // SPEC-HAL-078A: authorize_candidates filters in-place
         let mut store = LayoutTransitionStore::new();
 
         // Setup: 3 widgets
@@ -3788,7 +3788,7 @@ mod tests {
 
     #[test]
     fn test_denied_transition_never_reaches_interpolation() {
-        // RFC-HAL-078A: Denied transitions must not reach Stage 2/3
+        // SPEC-HAL-078A: Denied transitions must not reach Stage 2/3
         use crate::core::rect_authority::TransitionAuthorityGuard;
 
         let mut store = LayoutTransitionStore::new();
@@ -3843,7 +3843,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-078B Stage 1: Conflict Resolution Tests (Real WidgetTree)
+    // SPEC-HAL-078B Stage 1: Conflict Resolution Tests (Real WidgetTree)
     // ========================================================================
     //
     // These tests use real WidgetTree instances with actual hierarchy.
@@ -4250,7 +4250,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-078B Stage 2: Spatial Conflict Resolution Tests
+    // SPEC-HAL-078B Stage 2: Spatial Conflict Resolution Tests
     // ========================================================================
     //
     // These tests verify LAW-B4: Sibling Spatial Exclusivity.
@@ -4727,7 +4727,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-078A+078B: Unified Resolver Tests
+    // SPEC-HAL-078A+078B: Unified Resolver Tests
     // ========================================================================
 
     /// Test that unified resolver chains authorization → Stage 1 → Stage 2.

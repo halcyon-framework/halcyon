@@ -1,4 +1,4 @@
-# RFC-HAL-128
+# SPEC-HAL-128
 
 **Pointer Capture & Gesture Arbitration Contract**
 
@@ -8,14 +8,14 @@
 **Layer:** Input routing / Gesture state machine
 **Depends on:**
 
-* RFC-HAL-127 (Overlay Stack & Input Capture)
-* RFC-HAL-110 (Unified Scroll Overlay & Viewport Contract)
-* RFC-HAL-121 (Tree Drag-and-Drop Reordering), where applicable
+* SPEC-HAL-127 (Overlay Stack & Input Capture)
+* SPEC-HAL-110 (Unified Scroll Overlay & Viewport Contract)
+* SPEC-HAL-121 (Tree Drag-and-Drop Reordering), where applicable
 
 **Non-Goals:**
 
 * Touch gesture recognition (pinch/rotate)
-* Accessibility narration (RFC-HAL-125)
+* Accessibility narration (SPEC-HAL-125)
 * Animation curves or inertia
 * Visual affordances
 
@@ -31,7 +31,7 @@ Pointer-driven UIs fail when multiple gesture candidates compete without a **sin
 * stuck interaction states
 * inconsistent cancellation behavior
 
-This RFC defines a **global pointer capture model** and a **deterministic gesture arbitration protocol**.
+This SPEC defines a **global pointer capture model** and a **deterministic gesture arbitration protocol**.
 
 Any widget bypassing this protocol is **incorrect by definition**.
 
@@ -225,7 +225,7 @@ Lost pointer-up is FORBIDDEN.
 
 ### INV-PC7 — Overlay Supremacy
 
-If an overlay captures input (RFC-HAL-127):
+If an overlay captures input (SPEC-HAL-127):
 
 * underlying widgets MUST NOT receive pointer events
 * gesture arbitration happens **within** overlay only

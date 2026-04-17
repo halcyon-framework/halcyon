@@ -1,4 +1,4 @@
-# **RFC-HAL-029: Glyph Atlas Cache**
+# **SPEC-HAL-029: Glyph Atlas Cache**
 
 **Author:** JC
 **Date:** 2025-11-24
@@ -20,7 +20,7 @@ Existing modules/files:
 
 ## 1. Purpose
 
-This RFC defines the **Glyph Atlas Cache**, a core rendering subsystem responsible for:
+This SPEC defines the **Glyph Atlas Cache**, a core rendering subsystem responsible for:
 
 * Storing rasterized glyph bitmaps in a GPU atlas texture
 * Avoiding redundant glyph rasterization per frame
@@ -93,7 +93,7 @@ Replacing this with an **atlas** will produce:
 
 ## 4. Non-Goals
 
-* No multi-font-family fallback yet (future RFC).
+* No multi-font-family fallback yet (future SPEC).
 * No subpixel LCD rendering (sRGB only).
 * No signed-distance-field fonts (future upgrade).
 * No dynamic atlas shrinking.
@@ -217,7 +217,7 @@ Eviction is only needed if:
 * Unicode text is extremely large
 * Or user switches font family
 
-This will be handled in future RFC.
+This will be handled in future SPEC.
 
 ---
 
@@ -239,7 +239,7 @@ Introduce new node:
 TextQuadNode
 ```
 
-### 9.3 Batching System (RFC-HAL-027)
+### 9.3 Batching System (SPEC-HAL-027)
 
 TextQuads now batch under:
 
@@ -338,6 +338,6 @@ One pipeline per font size.
 
 ## End
 
-RFC-HAL-029 defines the fundamental subsystem enabling Halcyon to render text **at scale**, without per-frame CPU overhead, using a stable GPU atlas with batched quads.
+SPEC-HAL-029 defines the fundamental subsystem enabling Halcyon to render text **at scale**, without per-frame CPU overhead, using a stable GPU atlas with batched quads.
 
-This RFC must be implemented **after RFC-026/027/028** and before Present Mode and Signals.
+This SPEC must be implemented **after SPEC-026/027/028** and before Present Mode and Signals.

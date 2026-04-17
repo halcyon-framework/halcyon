@@ -1,4 +1,4 @@
-// RFC-HAL-130/131 Stage 3: RadioGroup Input Mapping Tests
+// SPEC-HAL-130/131 Stage 3: RadioGroup Input Mapping Tests
 // Tests for pointer and keyboard event handling.
 
 use halcyon::core::event::{

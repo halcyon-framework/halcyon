@@ -1,4 +1,4 @@
-// RFC-HAL-219: TabBar Selection Intent Model
+// SPEC-HAL-219: TabBar Selection Intent Model
 // External selection sink. Written by widget, read by caller.
 // Widget retains zero knowledge of emitted values.
 // No persistence, no history, no binding.

@@ -1,15 +1,15 @@
-# RFC-HAL-211: Progress and Busy Indicator Invariants
+# SPEC-HAL-211: Progress and Busy Indicator Invariants
 
 **Status:** Binding  
 **Layer:** Widget Contract  
 **Scope:** ProgressBar / BusyIndicator controls  
-**Ground Truth:** RFC-HAL-201, RFC-HAL-206, RFC-HAL-207, RFC-HAL-208
+**Ground Truth:** SPEC-HAL-201, SPEC-HAL-206, SPEC-HAL-207, SPEC-HAL-208
 
 ---
 
 ## 0. Purpose
 
-This RFC defines **engine-grade invariants** for progress-reporting widgets:
+This SPEC defines **engine-grade invariants** for progress-reporting widgets:
 
 - **ProgressIndicator** (determinate)
 - **BusyIndicator** (indeterminate)
@@ -17,7 +17,7 @@ This RFC defines **engine-grade invariants** for progress-reporting widgets:
 These widgets are **purely observational**.
 They never accept input, never own timing, and never infer state.
 
-This RFC exists to prevent a very common failure mode:
+This SPEC exists to prevent a very common failure mode:
 UI elements that *pretend* to know progress, loading, or completion.
 
 They must not.
@@ -267,13 +267,13 @@ No invariant may be violated for:
 - “loading realism”
 - “platform mimicry”
 
-New behavior requires a new RFC.
+New behavior requires a new SPEC.
 
 ---
 
 ## 2. Non-Goals (Explicit)
 
-This RFC does **not** define:
+This SPEC does **not** define:
 
 - exact visuals
 - progress interpolation
@@ -291,4 +291,4 @@ Those are layered concerns.
 - All meaning comes from the application layer
 - Visual motion is never semantic
 
-This RFC locks them as **honest observers**, not actors.
+This SPEC locks them as **honest observers**, not actors.

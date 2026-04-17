@@ -1,4 +1,4 @@
-// RFC-HAL-296: Probe — Shared Coordinate Cursor
+// SPEC-HAL-296: Probe — Shared Coordinate Cursor
 //
 // Cross-widget coordinate probing. When a user hovers over one Plot,
 // all other Plots and widgets reading the same Probe can react.
@@ -6,7 +6,7 @@
 
 use crate::utils::id::WidgetInternalId;
 
-/// RFC-HAL-296: Shared coordinate probe for cross-widget hover feedback.
+/// SPEC-HAL-296: Shared coordinate probe for cross-widget hover feedback.
 ///
 /// INV-296-PB1: Pure data. No widget references beyond source ID.
 /// INV-296-PB2: Source widget skips rendering its own probe feedback.

@@ -1,10 +1,10 @@
-//! RFC-HAL-188 Data Adapter — Integration Seam
+//! SPEC-HAL-188 Data Adapter — Integration Seam
 //!
 //! This module defines the ONLY boundary where TabularSubstrate interacts with
-//! RFC-HAL-188 data contracts. ListView (and future TreeView/Grid/PropertyEditor)
+//! SPEC-HAL-188 data contracts. ListView (and future TreeView/Grid/PropertyEditor)
 //! MUST NOT call data contracts directly.
 //!
-//! ## Authority Boundary (RFC-HAL-188 §10)
+//! ## Authority Boundary (SPEC-HAL-188 §10)
 //!
 //! **TabularSubstrate authority:**
 //! - Owns effective order for navigation and selection.
@@ -24,7 +24,7 @@
 //! - Adapter MUST NOT store any "current visible indices" cache.
 //! - Adapter may store RowId collections only as replace-only snapshots aligned to epochs.
 //!
-//! ## Forbidden Patterns (RFC-HAL-188 §14)
+//! ## Forbidden Patterns (SPEC-HAL-188 §14)
 //!
 //! - `get_row(i)` — index-based access
 //! - `read_cell_at_index(i, j)` — index-based cell access
@@ -38,7 +38,7 @@
 //! - `DataAdapter<S>` (integration seam, epoch management, invalidation→dirty mapping)
 //! - `DataInvalidationEvent` enum (BaseOrderReplaced, CellsInvalidated, PolicyInvalidated)
 //! - `ValueState`, `Extent`, `UniverseMode`, `CellCapabilities` (contract types)
-//! - Dirty flag enforcement (RFC-HAL-189 UpdatePhase/DirtyFlags/DirtyOutcome)
+//! - Dirty flag enforcement (SPEC-HAL-189 UpdatePhase/DirtyFlags/DirtyOutcome)
 //!
 //! The following are **ListView-specific**:
 //! - Single-column projection (ListView has no column model exposure)
@@ -48,7 +48,7 @@ use super::column::ColumnId;
 use super::row::RowId;
 
 // =============================================================================
-// RFC-HAL-188 Contract Types (Re-exported for adapter consumers)
+// SPEC-HAL-188 Contract Types (Re-exported for adapter consumers)
 // =============================================================================
 //
 // FROZEN — These types are the stable contract between data layer and UI.
@@ -60,7 +60,7 @@ use super::row::RowId;
 // New consumers (TreeView, Grid, etc.) MUST use these exact types.
 // =============================================================================
 
-/// Cell read result (RFC-HAL-188 §4).
+/// Cell read result (SPEC-HAL-188 §4).
 ///
 /// FROZEN: Variants may be added; existing variants must not change.
 ///
@@ -94,7 +94,7 @@ impl<T> ValueState<T> {
     }
 }
 
-/// Row count extent (RFC-HAL-188 §5.2).
+/// Row count extent (SPEC-HAL-188 §5.2).
 ///
 /// FROZEN: Variants may be added; existing variants must not change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,7 +113,7 @@ pub enum Extent {
     Streaming,
 }
 
-/// Universe mode (RFC-HAL-188 §5.3).
+/// Universe mode (SPEC-HAL-188 §5.3).
 ///
 /// FROZEN: Variants may be added; existing variants must not change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,7 +124,7 @@ pub enum UniverseMode {
     Snapshot,
 }
 
-/// Cell capabilities (RFC-HAL-188 §8).
+/// Cell capabilities (SPEC-HAL-188 §8).
 ///
 /// FROZEN: Fields may be added; existing fields must not change or be removed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,7 +142,7 @@ pub struct CellCapabilities {
 }
 
 impl Default for CellCapabilities {
-    /// Default capabilities (RFC-HAL-188 §8 default behavior):
+    /// Default capabilities (SPEC-HAL-188 §8 default behavior):
     /// visible: true, readable: true, editable: false, committable: false, redacted: false
     fn default() -> Self {
         Self {
@@ -165,13 +165,13 @@ pub enum CellValue {
     String(String),
 }
 
-/// Invalidation event from the data layer (RFC-HAL-188 §9.1).
+/// Invalidation event from the data layer (SPEC-HAL-188 §9.1).
 ///
 /// FROZEN: Variants may be added; existing variants must not change.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DataInvalidationEvent {
     /// The RowId sequence has been replaced.
-    /// MUST trigger epoch bump (RFC-HAL-187 INV-ROW-BASE-REPLACE).
+    /// MUST trigger epoch bump (SPEC-HAL-187 INV-ROW-BASE-REPLACE).
     BaseOrderReplaced,
     /// New rows exist.
     RowsAdded { rows: Vec<RowId> },
@@ -190,7 +190,7 @@ pub enum DataInvalidationEvent {
     /// for the specified rows.
     ///
     /// Heights are exact and final — no measurement or approximation required.
-    /// RFC-HAL-312A INV-312A-EXACT-HEIGHT.
+    /// SPEC-HAL-312A INV-312A-EXACT-HEIGHT.
     RowHeightsChanged {
         changes: Vec<(RowId, f32)>,
     },
@@ -219,7 +219,7 @@ pub enum PolicyInvalidationScope {
 }
 
 // =============================================================================
-// Data Source Trait (RFC-HAL-188 Contract Interface)
+// Data Source Trait (SPEC-HAL-188 Contract Interface)
 // =============================================================================
 //
 // FROZEN — This trait signature is the stable contract.
@@ -228,7 +228,7 @@ pub enum PolicyInvalidationScope {
 // Existing method signatures MUST NOT change.
 // =============================================================================
 
-/// RFC-HAL-188 data source contract.
+/// SPEC-HAL-188 data source contract.
 ///
 /// FROZEN: Method signatures must not change. New methods require defaults.
 ///
@@ -267,9 +267,9 @@ pub trait DataSource {
 // Data Adapter
 // =============================================================================
 
-/// RFC-HAL-188 Data Adapter.
+/// SPEC-HAL-188 Data Adapter.
 ///
-/// This is the ONLY integration seam between RFC-HAL-188 data contracts and
+/// This is the ONLY integration seam between SPEC-HAL-188 data contracts and
 /// TabularSubstrate. All data access flows through this adapter.
 ///
 /// ## Responsibilities
@@ -286,7 +286,7 @@ pub trait DataSource {
 /// - Exposing row indices.
 /// - Caching "current visible indices".
 pub struct DataAdapter<S: DataSource> {
-    /// The data source providing RFC-HAL-188 contract implementations.
+    /// The data source providing SPEC-HAL-188 contract implementations.
     source: S,
 
     /// Epoch at which we last fetched the RowId sequence.
@@ -321,7 +321,7 @@ impl<S: DataSource> DataAdapter<S> {
     }
 
     // =========================================================================
-    // RowUniverse Access (RFC-HAL-188 §5)
+    // RowUniverse Access (SPEC-HAL-188 §5)
     // =========================================================================
 
     /// Fetch the current RowId sequence from the data source.
@@ -356,30 +356,30 @@ impl<S: DataSource> DataAdapter<S> {
     }
 
     // =========================================================================
-    // CellReader Access (RFC-HAL-188 §6)
+    // CellReader Access (SPEC-HAL-188 §6)
     // =========================================================================
 
     /// Read a cell value.
     ///
-    /// RFC-HAL-188 §6: Returns ValueState, not raw value.
+    /// SPEC-HAL-188 §6: Returns ValueState, not raw value.
     /// Caller must handle all variants (Ready, Pending, Denied, Error, Missing).
     pub fn read_cell(&self, row: RowId, column: ColumnId) -> ValueState<CellValue> {
         self.source.read_cell(row, column)
     }
 
     // =========================================================================
-    // CellCapabilities Access (RFC-HAL-188 §8)
+    // CellCapabilities Access (SPEC-HAL-188 §8)
     // =========================================================================
 
     /// Get capabilities for a cell.
     ///
-    /// RFC-HAL-188 §8: Capabilities are advisory to UI behavior.
+    /// SPEC-HAL-188 §8: Capabilities are advisory to UI behavior.
     pub fn capabilities(&self, row: RowId, column: ColumnId) -> CellCapabilities {
         self.source.capabilities(row, column)
     }
 
     // =========================================================================
-    // Invalidation Handling (RFC-HAL-188 §9)
+    // Invalidation Handling (SPEC-HAL-188 §9)
     // =========================================================================
 
     /// Poll for invalidation events.
@@ -397,7 +397,7 @@ impl<S: DataSource> DataAdapter<S> {
 
     /// Process invalidation events and return substrate-facing actions.
     ///
-    /// This is the translation layer from RFC-HAL-188 events to substrate actions.
+    /// This is the translation layer from SPEC-HAL-188 events to substrate actions.
     pub fn process_invalidation(&mut self) -> AdapterInvalidationResult {
         let events = self.poll_invalidation_events();
 
@@ -406,14 +406,14 @@ impl<S: DataSource> DataAdapter<S> {
         for event in events {
             match event {
                 DataInvalidationEvent::BaseOrderReplaced => {
-                    // RFC-HAL-187 INV-ROW-BASE-REPLACE: Must trigger epoch bump
+                    // SPEC-HAL-187 INV-ROW-BASE-REPLACE: Must trigger epoch bump
                     result.base_order_replaced = true;
                     // Fetch new RowIds
                     self.fetch_row_ids();
                 }
                 DataInvalidationEvent::RowsAdded { rows } => {
                     // Can be treated as BaseOrderReplaced for simplicity
-                    // (RFC-HAL-188 §9.1: RowsAdded is an optimization)
+                    // (SPEC-HAL-188 §9.1: RowsAdded is an optimization)
                     result.base_order_replaced = true;
                     result.added_rows.extend(rows);
                     self.fetch_row_ids();
@@ -470,7 +470,7 @@ pub struct AdapterInvalidationResult {
     pub policy_scope: Option<PolicyInvalidationScope>,
     /// Extent changed.
     pub extent_changed: bool,
-    /// Row heights changed (RFC-HAL-312A).
+    /// Row heights changed (SPEC-HAL-312A).
     pub row_heights_changed: bool,
     /// Height changes: (RowId, new_height).
     pub height_changes: Vec<(RowId, f32)>,
@@ -675,7 +675,7 @@ mod tests {
         // This test validates the complete integration path:
         // baseline oracle → adapter → substrate
         //
-        // Per RFC-HAL-188 Task 2 acceptance criteria:
+        // Per SPEC-HAL-188 Task 2 acceptance criteria:
         // - BaseOrderReplaced invalidation triggers base order replacement
         // - Cell read returns Ready values
         // - No index-based leakage

@@ -14,7 +14,7 @@
 //   - Wiring MUST NOT change (hard panic in all builds)
 //   - Widget is immutable w.r.t. structural topology
 //
-// RFC-HAL-154: Enforcement MUST be hard failures in release builds.
+// SPEC-HAL-154: Enforcement MUST be hard failures in release builds.
 // FORBID-SEAL-1: Debug-only enforcement is forbidden.
 //
 // This is NOT convenience. This is architectural pressure to prevent:
@@ -44,7 +44,7 @@ impl<T> Deferred<T> {
 
     /// Create a new deferred value holder (empty, unsealed).
     ///
-    /// Alias for `new()` per RFC-HAL-154 Section E API shape.
+    /// Alias for `new()` per SPEC-HAL-154 Section E API shape.
     pub fn new_unset() -> Self {
         Self::new()
     }
@@ -52,16 +52,16 @@ impl<T> Deferred<T> {
     /// Set the deferred value (single-assignment).
     ///
     /// # Panics
-    /// - Panics if called after seal() (RFC-HAL-154: wiring phase violation).
-    /// - Panics if already set (RFC-HAL-154: single-assignment).
+    /// - Panics if called after seal() (SPEC-HAL-154: wiring phase violation).
+    /// - Panics if already set (SPEC-HAL-154: single-assignment).
     pub fn set(&mut self, v: T) {
         assert!(
             !self.sealed,
-            "Deferred::set called after seal (RFC-HAL-154: wiring phase violation)"
+            "Deferred::set called after seal (SPEC-HAL-154: wiring phase violation)"
         );
         assert!(
             self.value.is_none(),
-            "Deferred::set called twice (RFC-HAL-154: single-assignment violation)"
+            "Deferred::set called twice (SPEC-HAL-154: single-assignment violation)"
         );
         self.value = Some(v);
     }
@@ -86,16 +86,16 @@ impl<T> Deferred<T> {
     /// Seal the deferred value, making it immutable.
     ///
     /// # Panics
-    /// - Panics if called without a value set (RFC-HAL-154: wiring incomplete).
-    /// - Panics if already sealed (RFC-HAL-154: double-seal).
+    /// - Panics if called without a value set (SPEC-HAL-154: wiring incomplete).
+    /// - Panics if already sealed (SPEC-HAL-154: double-seal).
     pub fn seal(&mut self) {
         assert!(
             !self.sealed,
-            "Deferred::seal called twice (RFC-HAL-154: double-seal violation)"
+            "Deferred::seal called twice (SPEC-HAL-154: double-seal violation)"
         );
         assert!(
             self.value.is_some(),
-            "Deferred::seal called before value set (RFC-HAL-154: wiring incomplete)"
+            "Deferred::seal called before value set (SPEC-HAL-154: wiring incomplete)"
         );
         self.sealed = true;
     }
@@ -140,7 +140,7 @@ impl<T: Clone> Clone for Deferred<T> {
 ///
 /// After sealing:
 ///   - Wiring MUST NOT change
-///   - Mutation is illegal (hard panic in all builds per RFC-HAL-154)
+///   - Mutation is illegal (hard panic in all builds per SPEC-HAL-154)
 ///
 /// This trait is NOT public API and never exposed to users.
 pub(crate) trait DeferredWiring {
@@ -162,10 +162,10 @@ pub(crate) trait DeferredWiring {
     fn is_sealed(&self) -> bool;
 }
 
-/// RFC-HAL-154: Engine enforcement of deferred wiring before layout.
+/// SPEC-HAL-154: Engine enforcement of deferred wiring before layout.
 ///
 /// This function MUST be called by the engine immediately before `widget.layout()`.
-/// It enforces the RFC-HAL-154 invariants:
+/// It enforces the SPEC-HAL-154 invariants:
 ///
 /// - INV-SEAL-ENG-1: If a widget implements DeferredWiring, layout MUST NOT run
 ///   unless `is_fully_wired() == true`.
@@ -185,7 +185,7 @@ pub(crate) fn enforce_deferred_wiring(dw: &mut dyn DeferredWiring) {
     // INV-SEAL-ENG-1: Layout MUST NOT run unless fully wired.
     assert!(
         dw.is_fully_wired(),
-        "Layout called before deferred wiring complete (RFC-HAL-154: INV-SEAL-ENG-1)"
+        "Layout called before deferred wiring complete (SPEC-HAL-154: INV-SEAL-ENG-1)"
     );
 
     // INV-SEAL-ENG-2: Engine seals exactly once, before first layout.
@@ -194,7 +194,7 @@ pub(crate) fn enforce_deferred_wiring(dw: &mut dyn DeferredWiring) {
     }
 }
 
-/// RFC-HAL-154: Centralized assertion for paint/event phase seal verification.
+/// SPEC-HAL-154: Centralized assertion for paint/event phase seal verification.
 ///
 /// This is the **single authoritative predicate** for non-layout phases.
 /// Used by paint and event guards to verify INV-SEAL-ENG-NO-PAINT-BEFORE-SEAL
@@ -216,7 +216,7 @@ pub(crate) fn assert_sealed_for_phase(
     if let Some(dw) = widget.deferred_wiring() {
         debug_assert!(
             dw.is_sealed(),
-            "RFC-HAL-154 VIOLATION: {} before seal. Widget has DeferredWiring but is not sealed.",
+            "SPEC-HAL-154 VIOLATION: {} before seal. Widget has DeferredWiring but is not sealed.",
             phase
         );
     }
@@ -271,7 +271,7 @@ mod tests {
 
     #[test]
     #[should_panic(
-        expected = "Deferred::set called twice (RFC-HAL-154: single-assignment violation)"
+        expected = "Deferred::set called twice (SPEC-HAL-154: single-assignment violation)"
     )]
     fn test_deferred_set_twice_panics() {
         let mut d: Deferred<u32> = Deferred::new();
@@ -280,7 +280,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "Deferred::seal called twice (RFC-HAL-154: double-seal violation)")]
+    #[should_panic(expected = "Deferred::seal called twice (SPEC-HAL-154: double-seal violation)")]
     fn test_deferred_seal_twice_panics() {
         let mut d: Deferred<u32> = Deferred::new();
         d.set(42);

@@ -1,4 +1,4 @@
-# RFC-HAL-158: Layout Authority and Invalidation Law
+# SPEC-HAL-158: Layout Authority and Invalidation Law
 
 **Author:** Halcyon Architect
 **Status:** Draft
@@ -10,7 +10,7 @@
 
 ## 1. Purpose
 
-This RFC establishes **binding invariants** for layout, invalidation, widget tree integrity, text measurement authority, and frame phase ordering.
+This SPEC establishes **binding invariants** for layout, invalidation, widget tree integrity, text measurement authority, and frame phase ordering.
 
 These invariants are **law**. Violations invalidate layout correctness.
 
@@ -354,7 +354,7 @@ Existing code that violates these invariants:
 
 ### 7.4 No Grandfathering by Default
 
-Legacy code does not receive automatic exemption. Exemptions require explicit RFC amendment with justification.
+Legacy code does not receive automatic exemption. Exemptions require explicit SPEC amendment with justification.
 
 ---
 
@@ -387,12 +387,12 @@ Legacy code does not receive automatic exemption. Exemptions require explicit RF
 
 ## 9. Cross-References
 
-| Invariant | Related RFC | Status |
+| Invariant | Related SPEC | Status |
 |-----------|-------------|--------|
-| INV-DIRTY-1..5 | RFC-HAL-026 | Extends (adds enforcement) |
-| INV-TREE-1..4 | RFC-HAL-087 | Extends (adds exclusivity) |
-| INV-TEXT-1..4 | RFC-HAL-011 | Extends (adds authority) |
-| INV-PHASE-1..4 | RFC-HAL-141 | Formalizes (adds invariants) |
+| INV-DIRTY-1..5 | SPEC-HAL-026 | Extends (adds enforcement) |
+| INV-TREE-1..4 | SPEC-HAL-087 | Extends (adds exclusivity) |
+| INV-TEXT-1..4 | SPEC-HAL-011 | Extends (adds authority) |
+| INV-PHASE-1..4 | SPEC-HAL-141 | Formalizes (adds invariants) |
 
 ---
 

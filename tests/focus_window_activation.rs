@@ -1,4 +1,4 @@
-// RFC-HAL-038 Stage 9/10: Focus Persistence & Blur-on-Deactivation Rules
+// SPEC-HAL-038 Stage 9/10: Focus Persistence & Blur-on-Deactivation Rules
 //
 // Tests that verify focus lifecycle under window activation/deactivation:
 // - Window deactivation blurs focused widget
@@ -306,7 +306,7 @@ fn setup_focus_test() -> (WidgetTree, NodeId, NodeId, Rc<RefCell<Vec<String>>>) 
 }
 
 /// Helper: Send a complete click (PointerDown + PointerUp) to properly end gesture session.
-/// RFC-HAL-128 requires PointerUp to end gesture sessions before ESC can clear focus.
+/// SPEC-HAL-128 requires PointerUp to end gesture sessions before ESC can clear focus.
 fn send_click(
     router: &mut EventRouter,
     tree: &mut WidgetTree,
@@ -474,7 +474,7 @@ fn test_focus_restored_on_window_activate() {
         &mut domain_state,
     );
 
-    // RFC-HAL-038 Stage 10: Focus should be auto-restored
+    // SPEC-HAL-038 Stage 10: Focus should be auto-restored
     assert_eq!(
         domain_state.focus_manager.focused(),
         Some(id_a),
@@ -501,7 +501,7 @@ fn test_esc_blurs_focused_widget() {
     let mut domain_state = InteractionDomainState::new();
     let mut text_engine = FontManagerTextEngine::new();
 
-    // Focus widget A - RFC-HAL-128: Use complete click (Down+Up) to end gesture session
+    // Focus widget A - SPEC-HAL-128: Use complete click (Down+Up) to end gesture session
     send_click(
         &mut router,
         &mut tree,
@@ -638,7 +638,7 @@ fn test_esc_pops_scope_preserves_outside_focus() {
     let mut text_engine = FontManagerTextEngine::new();
     let id_a = tree.node(widget_a).unwrap().id;
 
-    // Focus widget A (outside scope) - RFC-HAL-128: Use complete click (Down+Up) to end gesture session
+    // Focus widget A (outside scope) - SPEC-HAL-128: Use complete click (Down+Up) to end gesture session
     send_click(
         &mut router,
         &mut tree,

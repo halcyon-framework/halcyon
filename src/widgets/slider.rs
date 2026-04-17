@@ -1,5 +1,5 @@
-// RFC-HAL-210: Slider Control
-// RFC-HAL-208: Integrated label support — label is owned, not a child widget.
+// SPEC-HAL-210: Slider Control
+// SPEC-HAL-208: Integrated label support — label is owned, not a child widget.
 // Scalar value emitter with continuous drag and keyboard adjustment.
 // Binding choice: f32 via ChangeWriter::set_f32.
 
@@ -18,7 +18,7 @@ use crate::model::form_binder::{BindingKey, ChangeWriter};
 use crate::utils::id::WidgetInternalId;
 
 // ============================================================================
-// State & Events (RFC-HAL-210)
+// State & Events (SPEC-HAL-210)
 // ============================================================================
 
 /// Slider state vector.
@@ -101,7 +101,7 @@ pub fn reduce_slider(
     event: SliderEvent,
     domain: &SliderDomain,
 ) -> Option<f32> {
-    // RFC-HAL-210 INV-G1: Disabled is absolute
+    // SPEC-HAL-210 INV-G1: Disabled is absolute
     if state.disabled {
         return None;
     }
@@ -138,7 +138,7 @@ pub fn reduce_slider(
 }
 
 // ============================================================================
-// Widget (RFC-HAL-210 + RFC-HAL-208)
+// Widget (SPEC-HAL-210 + SPEC-HAL-208)
 // ============================================================================
 
 /// Slider widget.
@@ -146,13 +146,13 @@ pub fn reduce_slider(
 /// Scalar value emitter within a fixed domain. Supports continuous pointer
 /// drag and keyboard adjustment. Value label is optional and owned.
 ///
-/// RFC-HAL-210 INV-A2: Single scalar value (f32).
-/// RFC-HAL-210 INV-F1: Emits via ChangeWriter::set_f32.
+/// SPEC-HAL-210 INV-A2: Single scalar value (f32).
+/// SPEC-HAL-210 INV-F1: Emits via ChangeWriter::set_f32.
 pub struct Slider {
     id: WidgetInternalId,
     state: SliderState,
     domain: SliderDomain,
-    /// RFC-HAL-210 INV-C3: Owned value label. None = no value display.
+    /// SPEC-HAL-210 INV-C3: Owned value label. None = no value display.
     label: Option<String>,
     /// Pre-formatted value text buffer. Updated on value change to avoid per-frame allocation.
     value_text: String,
@@ -162,7 +162,7 @@ pub struct Slider {
     show_value: bool,
     /// Callback invoked on value change.
     on_value_changed: Option<Box<dyn FnMut(f32)>>,
-    /// RFC-HAL-207: Binding key + writer for change store emission.
+    /// SPEC-HAL-207: Binding key + writer for change store emission.
     binding: Option<(BindingKey, ChangeWriter)>,
     /// Layout-computed bounds for hit-testing.
     layout_bounds: Size,
@@ -231,7 +231,7 @@ impl Slider {
         self
     }
 
-    /// RFC-HAL-208: Set label (builder pattern).
+    /// SPEC-HAL-208: Set label (builder pattern).
     pub fn with_label(mut self, text: impl Into<String>) -> Self {
         self.label = Some(text.into());
         self
@@ -273,7 +273,7 @@ impl Slider {
         self
     }
 
-    /// RFC-HAL-207 INV-F1: Configure binding for change store emission.
+    /// SPEC-HAL-207 INV-F1: Configure binding for change store emission.
     pub fn set_binding(&mut self, key: &str, writer: ChangeWriter) {
         let binding_key = writer.intern(key);
         self.binding = Some((binding_key, writer));
@@ -296,7 +296,7 @@ impl Slider {
             if let Some(callback) = &mut self.on_value_changed {
                 callback(new_value);
             }
-            // RFC-HAL-210 INV-F1: Emit via ChangeWriter::set_f32
+            // SPEC-HAL-210 INV-F1: Emit via ChangeWriter::set_f32
             if let Some((key, writer)) = &self.binding {
                 writer.set_f32(*key, new_value);
             }
@@ -348,7 +348,7 @@ impl Slider {
         let geom = &theme.geometry.slider;
         let mut text_x = rect.x + track_length;
 
-        // RFC-HAL-208 INV-C2: Paint label text after track
+        // SPEC-HAL-208 INV-C2: Paint label text after track
         if let Some(label_text) = &self.label {
             text_x += geom.label_gap;
             let font_size = theme.typography.font_size;
@@ -373,7 +373,7 @@ impl Slider {
             text_x += w;
         }
 
-        // RFC-HAL-210 INV-C1: Value label (owned, read-only)
+        // SPEC-HAL-210 INV-C1: Value label (owned, read-only)
         if self.show_value && !self.value_text.is_empty() {
             text_x += geom.label_gap;
             let font_size = theme.typography.font_size;
@@ -693,7 +693,7 @@ impl Widget for Slider {
         self.cached_track_length = track_width;
         self.cached_thumb_diameter = geom.thumb_diameter;
 
-        // RFC-HAL-210 INV-D1: Layout accounts for track + label + value label
+        // SPEC-HAL-210 INV-D1: Layout accounts for track + label + value label
         let mut total_width = track_width;
         let mut height = track_height;
 
@@ -780,7 +780,7 @@ impl Widget for Slider {
 
         match event {
             Event::Pointer(pe) => {
-                // RFC-HAL-210 INV-D3: Full-area hit testing
+                // SPEC-HAL-210 INV-D3: Full-area hit testing
                 let (local_x, local_y) = pe.local_pos;
                 let inside = local_x >= 0.0
                     && local_x <= self.layout_bounds.width
@@ -797,7 +797,7 @@ impl Widget for Slider {
                         if inside {
                             self.on_semantic_event(SliderEvent::FocusGain);
                             self.state.active = true;
-                            // RFC-HAL-210 INV-B1: Set value on click position
+                            // SPEC-HAL-210 INV-B1: Set value on click position
                             let raw = match self.display_style {
                                 TrackDisplayStyle::Track => self.x_to_value(local_x),
                                 TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => {
@@ -824,7 +824,7 @@ impl Widget for Slider {
                             false
                         }
                     }
-                    // RFC-HAL-210 INV-B2: Drag is continuous intent
+                    // SPEC-HAL-210 INV-B2: Drag is continuous intent
                     PointerEventKind::Move => {
                         if self.state.active {
                             self.thumb_anim.set(None);
@@ -859,7 +859,7 @@ impl Widget for Slider {
                     _ => false,
                 }
             }
-            // RFC-HAL-210 INV-B3: Keyboard parity
+            // SPEC-HAL-210 INV-B3: Keyboard parity
             Event::Key(ke) if ke.is_down => match ke.key_code {
                 KeyCode::Right => {
                     if self.state.focused {

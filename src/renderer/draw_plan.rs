@@ -1,6 +1,6 @@
-//! RFC-HAL-084: DrawPlan — Build Phase Output
+//! SPEC-HAL-084: DrawPlan — Build Phase Output
 //!
-//! RFC-HAL-081A: DrawPlan (frozen contract).
+//! SPEC-HAL-081A: DrawPlan (frozen contract).
 //!
 //! DrawPlan is the CPU-only output of the Build phase. It contains all the
 //! data needed for rendering without any GPU handles.
@@ -19,7 +19,7 @@
 //! Execute phase (GPU command encoding)
 //! ```
 //!
-//! # Invariants (RFC-HAL-084)
+//! # Invariants (SPEC-HAL-084)
 //!
 //! - INV-RG-001: DrawPlan contains only orchestration data, no geometry generation
 //! - INV-RG-002: RenderGraph receives DrawPlan, never SceneGraph/SceneCache
@@ -79,7 +79,7 @@ impl RectVertex {
     }
 }
 
-/// RFC-R-013-v2: Shadow pipeline vertex.
+/// SPEC-R-013-v2: Shadow pipeline vertex.
 /// Position in logical coords, premultiplied color, shadow offset.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
@@ -129,7 +129,7 @@ impl ShadowVertex {
     }
 }
 
-/// RFC-R-012-v2: Gradient pipeline vertex.
+/// SPEC-R-012-v2: Gradient pipeline vertex.
 /// Position only — all gradient computation in fragment shader from uniforms.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
@@ -160,10 +160,10 @@ impl GradientVertex {
 }
 
 // ============================================================================
-// RFC-HAL-163: Surface-Scoped Scene Data
+// SPEC-HAL-163: Surface-Scoped Scene Data
 // ============================================================================
 
-/// RFC-HAL-163: Per-surface scene data for surface-scoped rendering.
+/// SPEC-HAL-163: Per-surface scene data for surface-scoped rendering.
 ///
 /// Each surface has its own scene data, enforcing:
 /// - INV-SCENE-001: SceneGraphs are surface-scoped
@@ -188,9 +188,9 @@ pub struct SurfaceSceneData {
     pub(crate) total_vertices: u32,
     /// Total rect index count for this surface.
     pub(crate) total_indices: u32,
-    /// RFC-HAL-263: Total image vertex count for this surface.
+    /// SPEC-HAL-263: Total image vertex count for this surface.
     pub(crate) total_image_vertices: u32,
-    /// RFC-HAL-263: Total image index count for this surface.
+    /// SPEC-HAL-263: Total image index count for this surface.
     pub(crate) total_image_indices: u32,
     /// Clear color for this surface's background.
     pub(crate) clear_color: Color,
@@ -219,14 +219,14 @@ impl SurfaceSceneData {
 // DrawPlan — Build Phase Output
 // ============================================================================
 
-/// RFC-HAL-084: Build phase output containing all CPU-only data for rendering.
-/// RFC-HAL-163: Extended for surface-scoped scene partitioning.
+/// SPEC-HAL-084: Build phase output containing all CPU-only data for rendering.
+/// SPEC-HAL-163: Extended for surface-scoped scene partitioning.
 ///
 /// This is the sole input to the Compile phase. It contains:
 /// - Per-surface scene data (primitives, batches, paths, clear_color)
 /// - Compositor surface stack for surface ordering
 ///
-/// # RFC-HAL-163: Surface-Scoped Scenes
+/// # SPEC-HAL-163: Surface-Scoped Scenes
 ///
 /// Each surface has its own `SurfaceSceneData` containing:
 /// - Primitives from that surface's SceneGraph
@@ -251,14 +251,14 @@ impl SurfaceSceneData {
 /// `PrimitiveData::Text`. The renderer builds TextQuads during Compile
 /// phase using the glyph atlas (which requires GPU).
 ///
-/// # Contract Parameterization (RFC-HAL-081A)
+/// # Contract Parameterization (SPEC-HAL-081A)
 ///
 /// The `P` type parameter encodes the compositor contract at the type level.
 /// Production code uses `DrawPlan<MultiSurfaceContract>` via `build_multi()`.
 #[derive(Debug, Clone)]
 pub struct DrawPlan<P: Contract = BaseContract> {
     // ========================================================================
-    // RFC-HAL-163: Per-Surface Scene Data
+    // SPEC-HAL-163: Per-Surface Scene Data
     // ========================================================================
     /// Per-surface scene data. Each surface has its own primitives, batches, etc.
     ///
@@ -267,17 +267,17 @@ pub struct DrawPlan<P: Contract = BaseContract> {
     pub(crate) surface_data: HashMap<SurfaceId, SurfaceSceneData>,
 
     // ========================================================================
-    // RFC-HAL-081A: Compositor Surface Stack (MANDATORY)
+    // SPEC-HAL-081A: Compositor Surface Stack (MANDATORY)
     // ========================================================================
     /// Compositor surface stack for surface-level composition.
     ///
-    /// RFC-HAL-081A: This field is MANDATORY, not optional.
+    /// SPEC-HAL-081A: This field is MANDATORY, not optional.
     /// All rendering must go through the compositor path.
     ///
     /// The contract parameter `P` is propagated from the DrawPlanBuilder,
     /// ensuring type-level enforcement of contract constraints.
     ///
-    /// # Structural Freeze (RFC-HAL-081A)
+    /// # Structural Freeze (SPEC-HAL-081A)
     ///
     /// This field is `SurfaceStackSnapshot<P>`, NOT `Option<SurfaceStackSnapshot<P>>`.
     /// The type system enforces that surface_stack is always present.

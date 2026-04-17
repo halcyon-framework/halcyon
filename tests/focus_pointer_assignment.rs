@@ -1,4 +1,4 @@
-// RFC-HAL-038 Stage 7: Focus Assignment from Pointer Events
+// SPEC-HAL-038 Stage 7: Focus Assignment from Pointer Events
 //
 // Tests that verify focus is only assigned on Primary (left) mouse button,
 // not on Secondary (right), Auxiliary (middle), or other buttons.

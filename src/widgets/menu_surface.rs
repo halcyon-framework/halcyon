@@ -1,4 +1,4 @@
-// RFC-HAL-223: MenuSurface Overlay Renderer
+// SPEC-HAL-223: MenuSurface Overlay Renderer
 // Centralized popup rendering and event routing for all menu widgets.
 // Owns all geometry computation, hit-testing, and cached layout.
 // Delegates interaction (index-level) to MenuSurface model.
@@ -21,7 +21,7 @@ use crate::utils::id::TreeWidgetId;
 
 const POPUP_TEXT_LAYER: u32 = LAYER_OVERLAY + 2;
 
-/// RFC-HAL-271: Duration of menu item hover fade-in, in milliseconds.
+/// SPEC-HAL-271: Duration of menu item hover fade-in, in milliseconds.
 const HOVER_ANIM_MS: f32 = 80.0;
 
 /// Height of a separator item in the menu surface.
@@ -39,9 +39,9 @@ pub struct MenuSurfaceOverlay {
     cached_padding_x: Cell<f32>,
     cached_popup_offset_x: Cell<f32>,
     cached_popup_offset_y: Cell<f32>,
-    /// RFC-HAL-271: Index currently animating in.
+    /// SPEC-HAL-271: Index currently animating in.
     hover_anim_index: Cell<Option<usize>>,
-    /// RFC-HAL-271: Frame timestamp (ms) when current hover animation started.
+    /// SPEC-HAL-271: Frame timestamp (ms) when current hover animation started.
     hover_anim_start_ms: Cell<u64>,
 }
 
@@ -112,13 +112,13 @@ impl MenuSurfaceOverlay {
         let highlighted_index = surface.highlighted_index();
         let now_ms = cx.frame_time_ms();
 
-        // RFC-HAL-271 INV-HAL271-CHANGE-DETECT: detect index change, reset animation.
+        // SPEC-HAL-271 INV-HAL271-CHANGE-DETECT: detect index change, reset animation.
         if highlighted_index != self.hover_anim_index.get() {
             self.hover_anim_index.set(highlighted_index);
             self.hover_anim_start_ms.set(now_ms);
         }
 
-        // RFC-HAL-271: compute hover_t for fade-in. Snap to 0 when nothing highlighted.
+        // SPEC-HAL-271: compute hover_t for fade-in. Snap to 0 when nothing highlighted.
         let hover_t = if highlighted_index.is_some() {
             let elapsed = now_ms.saturating_sub(self.hover_anim_start_ms.get()) as f32;
             (elapsed / HOVER_ANIM_MS).min(1.0)
@@ -188,7 +188,7 @@ impl MenuSurfaceOverlay {
             widget_id: tree_widget_id,
         });
 
-        // RFC-R-013-v2: Drop shadow for popup elevation
+        // SPEC-R-013-v2: Drop shadow for popup elevation
         // Use LAYER_OVERLAY so shadow renders in overlay pass, behind popup background
         let s = &cx.theme.shadows;
         cx.scene.push_shadow(

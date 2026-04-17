@@ -1,4 +1,4 @@
-// RFC-HAL-296: Series Trait
+// SPEC-HAL-296: Series Trait
 //
 // Pluggable data visualization within a Plot. Implementations own their
 // GPU pipelines and buffers. The Plot calls prepare() then render().
@@ -40,7 +40,7 @@ pub enum BookUpdateKind {
 
 use super::transform::Transform;
 
-/// RFC-HAL-296 §7.2: Opt-in interaction capability for a Series.
+/// SPEC-HAL-296 §7.2: Opt-in interaction capability for a Series.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SeriesInteraction {
     /// No interaction — data is display-only (default).
@@ -52,7 +52,7 @@ pub enum SeriesInteraction {
     Draggable,
 }
 
-/// RFC-HAL-296: Rectangle in physical pixels (post-scale-factor).
+/// SPEC-HAL-296: Rectangle in physical pixels (post-scale-factor).
 ///
 /// Used for viewport uniforms, GPU coordinate mapping, and offscreen
 /// texture sizing. Distinct from RectF (logical pixels).
@@ -64,7 +64,7 @@ pub struct PhysicalRect {
     pub height: u32,
 }
 
-/// RFC-HAL-296: A data visualization within a Plot.
+/// SPEC-HAL-296: A data visualization within a Plot.
 ///
 /// Implementations produce GPU geometry from their data model, using
 /// the Plot's Transform for coordinate mapping.
@@ -120,7 +120,7 @@ pub trait Series: Send + Sync {
         true
     }
 
-    /// RFC-HAL-296 §7.2: Declare this series' interaction capability.
+    /// SPEC-HAL-296 §7.2: Declare this series' interaction capability.
     /// Default: None (display-only).
     fn interaction(&self) -> SeriesInteraction {
         SeriesInteraction::None

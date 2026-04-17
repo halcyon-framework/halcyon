@@ -1,6 +1,6 @@
-# **RFC-HAL-096 — Color System & Semantic Palette**
+# **SPEC-HAL-096 — Color System & Semantic Palette**
 
-**RFC-HAL-096**
+**SPEC-HAL-096**
 **Color System & Semantic Palette**
 **Author:** Halcyon Architect
 **Status:** PROPOSED
@@ -8,12 +8,12 @@
 
 **Depends On:**
 
-* RFC-HAL-072 — Declarative Widget Style System
-* RFC-HAL-074 — Style Runtime Engine
-* RFC-HAL-090 — Logical Grid & Compact Layout Rules
-* RFC-HAL-091 — Adaptive Density Modes
-* RFC-HAL-093 — Visual Appearance & Radii System
-* RFC-HAL-095 — Iconography Rules & Pixel Grid Alignment
+* SPEC-HAL-072 — Declarative Widget Style System
+* SPEC-HAL-074 — Style Runtime Engine
+* SPEC-HAL-090 — Logical Grid & Compact Layout Rules
+* SPEC-HAL-091 — Adaptive Density Modes
+* SPEC-HAL-093 — Visual Appearance & Radii System
+* SPEC-HAL-095 — Iconography Rules & Pixel Grid Alignment
 
 ---
 
@@ -21,7 +21,7 @@
 
 *Not implemented.*
 
-This RFC defines Halcyon's **complete color model**:
+This SPEC defines Halcyon's **complete color model**:
 
 * surface hierarchy
 * semantic color roles
@@ -36,7 +36,7 @@ This RFC defines Halcyon's **complete color model**:
 * **scrollbar theming**
 * **border semantic colors**
 
-This RFC ensures Halcyon UI avoids modern color-system failures:
+This SPEC ensures Halcyon UI avoids modern color-system failures:
 
 * low-contrast typography
 * unreadable muted colors
@@ -198,7 +198,7 @@ Icons bind to:
 | **Icon-Muted**     | Disabled icons                    |
 | **Icon-Accent**    | Active/selected state icons       |
 
-Icon alignment and weight defined in RFC-HAL-095.
+Icon alignment and weight defined in SPEC-HAL-095.
 
 ---
 
@@ -211,7 +211,7 @@ Icon alignment and weight defined in RFC-HAL-095.
 | **Border-Strong**  | High-contrast borders, active containers    |
 | **Border-Focus**   | Keyboard focus indicator                    |
 
-Border thickness defined in RFC-HAL-093.
+Border thickness defined in SPEC-HAL-093.
 
 ---
 
@@ -278,7 +278,7 @@ border darkened
 ### **4.3 Focus**
 
 ```
-border = Border-Focus (B-2 thickness from RFC-HAL-093)
+border = Border-Focus (B-2 thickness from SPEC-HAL-093)
 no blur, no glow
 ```
 
@@ -327,7 +327,7 @@ The divider exists only to guide the eye, not to decorate.
 
 # **6. Shadows & Elevation Colors**
 
-Shadows are defined in RFC-HAL-093.
+Shadows are defined in SPEC-HAL-093.
 Their color must be:
 
 ### Dark Theme

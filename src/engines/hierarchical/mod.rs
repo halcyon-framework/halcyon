@@ -1,5 +1,5 @@
 // =============================================================================
-// RFC-HAL-259: HierarchicalTabularSubstrate — Structural Engine Composition
+// SPEC-HAL-259: HierarchicalTabularSubstrate — Structural Engine Composition
 // =============================================================================
 //
 // Substrate-level engine composing extracted engines for hierarchical tabular
@@ -13,7 +13,7 @@
 // INV-HTS-002: Projection is deterministic given topology + geometry + scroll.
 // INV-HTS-003: Collapsed subtrees occupy exactly one visible block.
 // INV-HTS-004: Topology changes do not force column geometry recompute.
-// INV-HTS-005: Invalidation follows RFC-HAL-258 allowed flow.
+// INV-HTS-005: Invalidation follows SPEC-HAL-258 allowed flow.
 // =============================================================================
 
 pub(crate) mod topology;
@@ -59,14 +59,14 @@ pub struct VisibleRow {
 
 /// HierarchicalTabularSubstrate — structural engine composition.
 ///
-/// RFC-HAL-259: Composes extracted engines for hierarchical tabular views.
+/// SPEC-HAL-259: Composes extracted engines for hierarchical tabular views.
 /// Owns orchestration only. Each engine owns its own invariants.
 ///
-/// ## Composition (RFC-HAL-259 §4)
+/// ## Composition (SPEC-HAL-259 §4)
 ///
-/// - ColumnGeometryEngine (shared, RFC-HAL-255)
-/// - HierarchicalRowTopology (RFC-HAL-259 §5.2, implements TopologyEngine)
-/// - HierarchicalBlockVirtualization (RFC-HAL-259 §5.3, implements VirtualizationStrategy)
+/// - ColumnGeometryEngine (shared, SPEC-HAL-255)
+/// - HierarchicalRowTopology (SPEC-HAL-259 §5.2, implements TopologyEngine)
+/// - HierarchicalBlockVirtualization (SPEC-HAL-259 §5.3, implements VirtualizationStrategy)
 /// - ScrollState (local)
 /// - RowHeights (local, engine-grade height oracle)
 ///
@@ -77,7 +77,7 @@ pub struct VisibleRow {
 /// ## Non-Goals
 ///
 /// No rendering API. No UI events. No gesture handling.
-/// These belong to higher layers (RFC-HAL-259 §13).
+/// These belong to higher layers (SPEC-HAL-259 §13).
 pub struct HierarchicalTabularSubstrate {
     // --- Engines ---
     geometry: ColumnGeometryEngine,
@@ -93,7 +93,7 @@ pub struct HierarchicalTabularSubstrate {
     // row count is derived from topology's sorted indices.
     row_heights: RowHeights,
 
-    // --- Scroll state (RFC-HAL-259 §5.5) ---
+    // --- Scroll state (SPEC-HAL-259 §5.5) ---
     scroll_y: f32,
     viewport_height: f32,
 
@@ -121,12 +121,12 @@ impl HierarchicalTabularSubstrate {
     }
 
     // =========================================================================
-    // RFC-HAL-259 §8: Public API Surface
+    // SPEC-HAL-259 §8: Public API Surface
     // =========================================================================
 
     /// Set tree data (topology adapter).
     ///
-    /// RFC-HAL-259 §8: `set_topology_adapter(...)`.
+    /// SPEC-HAL-259 §8: `set_topology_adapter(...)`.
     /// Replaces the entire tree structure. Each row gets a NodeMeta
     /// describing its position in the hierarchy.
     ///
@@ -144,7 +144,7 @@ impl HierarchicalTabularSubstrate {
 
     /// Set the row heights (external dataset injection).
     ///
-    /// RFC-HAL-259: Tree metadata describes structure over a pre-existing
+    /// SPEC-HAL-259: Tree metadata describes structure over a pre-existing
     /// dataset. Row heights provide height queries for virtualization.
     /// Caller is responsible for ensuring row count alignment with tree
     /// data when using variable-height mode.
@@ -159,7 +159,7 @@ impl HierarchicalTabularSubstrate {
 
     /// Set column model.
     ///
-    /// RFC-HAL-259 §8: `set_columns(...)`.
+    /// SPEC-HAL-259 §8: `set_columns(...)`.
     /// Replaces the column configuration used by ColumnGeometryEngine.
     pub fn set_columns(&mut self, model: ColumnModel) {
         self.column_model = model;
@@ -188,7 +188,7 @@ impl HierarchicalTabularSubstrate {
 
     /// Set uniform row height.
     ///
-    /// RFC-HAL-259 §8: `set_row_height(...)`.
+    /// SPEC-HAL-259 §8: `set_row_height(...)`.
     pub fn set_row_height(&mut self, height: f32) {
         self.row_heights.set_fixed_height(height);
         self.revision_counter += 1;
@@ -196,7 +196,7 @@ impl HierarchicalTabularSubstrate {
 
     /// Expand a tree node (make its children visible).
     ///
-    /// RFC-HAL-259 §8: `expand(node_id)`.
+    /// SPEC-HAL-259 §8: `expand(node_id)`.
     /// Invalidation flows through engine-owned gating (topology_dirty).
     pub fn expand(&mut self, row_index: usize) {
         self.topology.expand(row_index);
@@ -205,7 +205,7 @@ impl HierarchicalTabularSubstrate {
 
     /// Collapse a tree node (hide its children).
     ///
-    /// RFC-HAL-259 §8: `collapse(node_id)`.
+    /// SPEC-HAL-259 §8: `collapse(node_id)`.
     pub fn collapse(&mut self, row_index: usize) {
         self.topology.collapse(row_index);
         self.revision_counter += 1;
@@ -213,7 +213,7 @@ impl HierarchicalTabularSubstrate {
 
     /// Toggle a tree node's expansion state.
     ///
-    /// RFC-HAL-259 §8: `toggle(node_id)`.
+    /// SPEC-HAL-259 §8: `toggle(node_id)`.
     pub fn toggle(&mut self, row_index: usize) {
         self.topology.toggle(row_index);
         self.revision_counter += 1;
@@ -287,7 +287,7 @@ impl HierarchicalTabularSubstrate {
 
     /// Set scroll offset.
     ///
-    /// RFC-HAL-259 §8: `scroll_to(offset)`.
+    /// SPEC-HAL-259 §8: `scroll_to(offset)`.
     /// INV-HTS-005: Scroll → Virtualization only. No topology/geometry rebuild.
     pub fn scroll_to(&mut self, offset: f32) {
         self.scroll_y = offset;
@@ -307,7 +307,7 @@ impl HierarchicalTabularSubstrate {
 
     /// Query visible rows in the current viewport.
     ///
-    /// RFC-HAL-259 §8: `visible_rows() -> &[VisibleRow]`.
+    /// SPEC-HAL-259 §8: `visible_rows() -> &[VisibleRow]`.
     ///
     /// Orchestration: ensures topology is current, then computes visible range
     /// via virtualization strategy, then builds VisibleRow entries.
@@ -424,7 +424,7 @@ impl HierarchicalTabularSubstrate {
 
     /// Query column layout.
     ///
-    /// RFC-HAL-259 §8: `column_layout() -> &[ColumnLayout]`.
+    /// SPEC-HAL-259 §8: `column_layout() -> &[ColumnLayout]`.
     /// Returns an epoch-safe read-only view of resolved column geometry.
     ///
     /// Requires `resolve_geometry()` to have been called this evaluation.
@@ -461,7 +461,7 @@ impl HierarchicalTabularSubstrate {
 
     /// Query revision counter.
     ///
-    /// RFC-HAL-259 §8: `revision()`.
+    /// SPEC-HAL-259 §8: `revision()`.
     /// Monotonically increasing counter bumped on any state mutation.
     pub fn revision(&self) -> u64 {
         self.revision_counter

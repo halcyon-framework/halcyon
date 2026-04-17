@@ -1,15 +1,15 @@
-# RFC-HAL-256: Row Topology Engine Architecture
+# SPEC-HAL-256: Row Topology Engine Architecture
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Shared Engine Layer
 **Depends On:**
-- RFC-HAL-002 (Constitution & Architectural Invariants)
-- RFC-HAL-158 (Layout Authority & Invalidation Law)
-- RFC-HAL-255 (Column Geometry Engine Extraction)
+- SPEC-HAL-002 (Constitution & Architectural Invariants)
+- SPEC-HAL-158 (Layout Authority & Invalidation Law)
+- SPEC-HAL-255 (Column Geometry Engine Extraction)
 **Required By:**
-- RFC-HAL-257 (Virtualization Strategy Layer)
-- RFC-HAL-259 (HierarchicalTabularSubstrate Architecture)
-- RFC-HAL-260 (PropertyEditor & Grid Specialization Model)
+- SPEC-HAL-257 (Virtualization Strategy Layer)
+- SPEC-HAL-259 (HierarchicalTabularSubstrate Architecture)
+- SPEC-HAL-260 (PropertyEditor & Grid Specialization Model)
 
 ---
 
@@ -337,7 +337,7 @@ With this abstraction:
 
 ## 17. Implementation Gate
 
-Before RFC-HAL-257:
+Before SPEC-HAL-257:
 - RowTopologyEngine trait must exist.
 - FlatRowTopology must be implemented.
 - HierarchicalRowTopology must wrap Tree.
@@ -347,4 +347,4 @@ Only then proceed to VirtualizationStrategy separation.
 
 ---
 
-End of RFC-HAL-256
+End of SPEC-HAL-256

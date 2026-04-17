@@ -44,7 +44,7 @@ impl GroupBox {
             // INV-CONSTRUCTOR-FALLBACK: Inert default; synced from theme in layout()
             label_gap: 6.0,
             // INV-TYPOGRAPHY-LITERAL: Font size is typography, not geometry
-            // RFC-HAL-096B Section 5.1 forbids typography substitution
+            // SPEC-HAL-096B Section 5.1 forbids typography substitution
             label_size: 14.0,
             label_color: None, // Default: use theme.colors.typography.primary
         }
@@ -136,7 +136,7 @@ impl Widget for GroupBox {
         let content_max_width = inner_constraints.max_width;
 
         // 5. Layout content
-        // RFC-HAL-086 Stage 2: Extract size and content_size from LayoutResult
+        // SPEC-HAL-086 Stage 2: Extract size and content_size from LayoutResult
         let (child_size, child_content_size) =
             if let Some((mut content_widget, content_children, _)) =
                 cx.tree.take_widget(self.content)
@@ -178,7 +178,7 @@ impl Widget for GroupBox {
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // Geometry precedence: theme token (if available) → constructor default
-        // RFC-HAL-090 / RFC-HAL-096C
+        // SPEC-HAL-090 / SPEC-HAL-096C
         let border_thickness = cx.theme.borders.b1;
         let label_margin_left = cx.theme.padding.m;
         let label_gap = cx.theme.spacing.s;

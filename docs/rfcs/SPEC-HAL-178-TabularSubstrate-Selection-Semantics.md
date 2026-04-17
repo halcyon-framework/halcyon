@@ -1,17 +1,17 @@
-# RFC-HAL-178: TabularSubstrate — Row Selection Semantics
+# SPEC-HAL-178: TabularSubstrate — Row Selection Semantics
 
 **Status:** Implemented / Closed
 **Layer:** Engine / Interaction Semantics
 **Owner:** Core Architecture
 **Audience:** Engine, Interaction, Widget Composition
-**Parent:** RFC-HAL-164 (TabularSubstrate Core)
-**Depends on:** RFC-HAL-174 (Edit Authority), RFC-HAL-175 (Focus Semantics)
+**Parent:** SPEC-HAL-164 (TabularSubstrate Core)
+**Depends on:** SPEC-HAL-174 (Edit Authority), SPEC-HAL-175 (Focus Semantics)
 
 ---
 
 ## 0. Scope and Intent
 
-This RFC defines **row selection semantics at the TabularSubstrate engine layer**.
+This SPEC defines **row selection semantics at the TabularSubstrate engine layer**.
 
 TabularSubstrate is an **abstraction substrate**, not a widget:
 it exists to support ListView, TreeView, PropertyView, and future tabular constructs.
@@ -50,7 +50,7 @@ Selection **must not read, mutate, or depend on `FocusState`**.
 * Selection may change without affecting focus
 * No implicit synchronization is permitted
 
-When a SelectionIntent arrives during an active edit session, the edit system cancels the edit and restores pre-edit focus **before** the selection handler executes. This is a prerequisite side-effect owned by the edit system (RFC-HAL-174), not by selection. Selection never observes or causes FocusState mutation.
+When a SelectionIntent arrives during an active edit session, the edit system cancels the edit and restores pre-edit focus **before** the selection handler executes. This is a prerequisite side-effect owned by the edit system (SPEC-HAL-174), not by selection. Selection never observes or causes FocusState mutation.
 
 Any direct coupling between selection logic and FocusState is illegal.
 
@@ -104,7 +104,7 @@ Rationale:
 
 Edit begin is a **hard boundary**.
 
-Selection during active edit triggers edit cancellation (RFC-HAL-174 destabilization) **before** the selection intent executes. The edit system owns focus restoration; selection does not participate.
+Selection during active edit triggers edit cancellation (SPEC-HAL-174 destabilization) **before** the selection intent executes. The edit system owns focus restoration; selection does not participate.
 
 ---
 
@@ -396,7 +396,7 @@ In all fallback cases, the target row is selected unconditionally. This preserve
 * Independent
 * No coupling
 * No side effects
-* Edit cancellation may restore focus as a prerequisite to selection dispatch, but this is RFC-HAL-174 authority, not selection authority
+* Edit cancellation may restore focus as a prerequisite to selection dispatch, but this is SPEC-HAL-174 authority, not selection authority
 
 ### Sort
 
@@ -415,7 +415,7 @@ In all fallback cases, the target row is selected unconditionally. This preserve
 ### Editing
 
 * Edit begin clears selection (INV-178-5)
-* Selection intent during edit cancels edit first (RFC-HAL-174 destabilization), then selection proceeds normally
+* Selection intent during edit cancels edit first (SPEC-HAL-174 destabilization), then selection proceeds normally
 
 ---
 
@@ -454,7 +454,7 @@ These are constraints, not suggestions.
 
 ## 11. Closure
 
-**This RFC is fully implemented and closed.**
+**This SPEC is fully implemented and closed.**
 
 Implementation:
 
@@ -476,4 +476,4 @@ Enforcement:
 
 Integration tests in `tests/tabular_view/selection.rs`.
 
-Selection semantics are frozen. No further work permitted under this RFC. Any change to selection unit, anchor policy, range semantics, multi-anchor, column selection, or gesture interpretation requires a new RFC.
+Selection semantics are frozen. No further work permitted under this SPEC. Any change to selection unit, anchor policy, range semantics, multi-anchor, column selection, or gesture interpretation requires a new SPEC.

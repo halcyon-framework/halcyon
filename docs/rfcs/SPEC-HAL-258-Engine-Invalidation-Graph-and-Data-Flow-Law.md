@@ -1,12 +1,12 @@
-# RFC-HAL-258: Engine Invalidation Graph & Data Flow Law
+# SPEC-HAL-258: Engine Invalidation Graph & Data Flow Law
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Architectural Law
 **Depends On:**
-- RFC-HAL-002 (Constitution & Architectural Invariants)
-- RFC-HAL-255 (Column Geometry Engine Extraction)
-- RFC-HAL-256 (Row Topology Engine Architecture)
-- RFC-HAL-257 (Virtualization Strategy Layer)
+- SPEC-HAL-002 (Constitution & Architectural Invariants)
+- SPEC-HAL-255 (Column Geometry Engine Extraction)
+- SPEC-HAL-256 (Row Topology Engine Architecture)
+- SPEC-HAL-257 (Virtualization Strategy Layer)
 
 ---
 
@@ -27,7 +27,7 @@ The goal is to prevent:
 - Implicit recomputation cascades
 - Performance collapse under structural changes
 
-This RFC defines a law, not a guideline.
+This SPEC defines a law, not a guideline.
 
 ---
 
@@ -291,7 +291,7 @@ During a single frame:
 
 ## 14. Detection Strategy
 
-To enforce this RFC:
+To enforce this SPEC:
 - Each engine logs its revision.
 - Debug builds assert no upstream revision change during downstream recompute.
 - Optional: engine recompute counters per frame.
@@ -331,7 +331,7 @@ Without this law:
 
 That loop kills performance in large trees and grids.
 
-This RFC prevents that structurally.
+This SPEC prevents that structurally.
 
 ---
 
@@ -342,7 +342,7 @@ Before implementing:
 - GridView
 - PropertyEditor
 
-All engines must be separated according to RFC-255, 256, 257.
+All engines must be separated according to SPEC-255, 256, 257.
 
 No mixed-engine substrate allowed.
 
@@ -359,4 +359,4 @@ The architecture is considered broken and must be refactored before proceeding.
 
 ---
 
-End of RFC-HAL-258
+End of SPEC-HAL-258

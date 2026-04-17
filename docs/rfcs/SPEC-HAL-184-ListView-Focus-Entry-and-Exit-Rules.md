@@ -1,16 +1,16 @@
-# RFC-HAL-184: ListView Focus Entry and Exit Rules
+# SPEC-HAL-184: ListView Focus Entry and Exit Rules
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Interaction / Focus Law
 **Scope:** ListView, TabularView-backed row-centric views, TreeView projection
-**Depends on:** RFC-HAL-179, RFC-HAL-175, RFC-HAL-038, RFC-HAL-181, RFC-HAL-183
+**Depends on:** SPEC-HAL-179, SPEC-HAL-175, SPEC-HAL-038, SPEC-HAL-181, SPEC-HAL-183
 **Non-Goals:** Styling, visual focus indicators, accessibility policy, platform IME specifics
 
 ---
 
 ## 1. Purpose
 
-This RFC defines exactly how focus enters, moves within, and exits a ListView.
+This SPEC defines exactly how focus enters, moves within, and exits a ListView.
 
 Focus bugs are systemic, not cosmetic.
 Without explicit entry/exit law, ListView implementations drift into:
@@ -21,14 +21,14 @@ Without explicit entry/exit law, ListView implementations drift into:
 * row vs cell ambiguity,
 * keyboard navigation inconsistencies.
 
-This RFC eliminates those failure modes.
+This SPEC eliminates those failure modes.
 
 ---
 
 ## 2. Definitions
 
-* **Focusable widget** — a widget eligible to receive focus per RFC-HAL-038.
-* **Cell-focusable widget** — a focusable widget bound to (RowId, ColumnId) via RFC-HAL-181.
+* **Focusable widget** — a widget eligible to receive focus per SPEC-HAL-038.
+* **Cell-focusable widget** — a focusable widget bound to (RowId, ColumnId) via SPEC-HAL-181.
 * **Row focus** — a conceptual state; rows themselves never receive focus.
 * **Focus anchor** — the (RowId, ColumnId, WidgetId) triple representing current focus target.
 
@@ -55,7 +55,7 @@ This rule is absolute.
 Focus may enter a ListView only via:
 
 * pointer interaction on a focusable widget inside a cell
-* keyboard navigation from an adjacent focus domain (per RFC-HAL-038)
+* keyboard navigation from an adjacent focus domain (per SPEC-HAL-038)
 * explicit programmatic focus request targeting a widget inside the ListView
 
 Scroll, hover, selection change, or realization MUST NOT cause focus entry.
@@ -124,7 +124,7 @@ Virtualization MUST NOT destroy focus.
 
 **INV-FOCUS-NAV-1 — Keyboard Navigation Is Cell-Relative**
 
-Keyboard navigation within ListView follows RFC-HAL-175, with these constraints:
+Keyboard navigation within ListView follows SPEC-HAL-175, with these constraints:
 
 * Horizontal navigation moves across columns within the same row.
 * Vertical navigation moves across rows, preserving column when possible.
@@ -150,7 +150,7 @@ Focus movement and scroll movement are orthogonal.
 
 **INV-FOCUS-EDIT-1 — Edit Mode Owns Focus**
 
-When inline editing is active (RFC-HAL-174):
+When inline editing is active (SPEC-HAL-174):
 
 * focus is owned by the editor widget
 * navigation that would leave the editor is gated by edit commit/cancel rules
@@ -187,7 +187,7 @@ The following MUST NOT evict focus:
 
 If the focused widget is destroyed due to row removal:
 
-* focus exits to the nearest lawful external domain per RFC-HAL-038
+* focus exits to the nearest lawful external domain per SPEC-HAL-038
 
 ---
 
@@ -203,13 +203,13 @@ The following are architecturally illegal:
 * focus loss due to virtualization
 * implicit focus entry on hover
 
-Any of these is an RFC violation.
+Any of these is an SPEC violation.
 
 ---
 
 ## 10. Acceptance Criteria
 
-RFC-HAL-184 is satisfied when:
+SPEC-HAL-184 is satisfied when:
 
 * focus is always widget-owned
 * focus survives scroll, reorder, resize, and virtualization

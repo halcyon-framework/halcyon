@@ -1,8 +1,8 @@
-// RFC-HAL-305: Console Widget — High-Throughput Colored Log Display
+// SPEC-HAL-305: Console Widget — High-Throughput Colored Log Display
 //
 // Architecture: Console (container) → ScrollArea → ConsoleBody
 // Shared state via Rc<RefCell<ConsoleState>>.
-// Same pattern as OrderBook (RFC-HAL-303).
+// Same pattern as OrderBook (SPEC-HAL-303).
 //
 // Storage: SlidingWindow<ConsoleLine> — Halcyon's ring buffer
 // (crate::core::sliding_window). Auto-evicts oldest on push.
@@ -27,10 +27,10 @@ use crate::utils::id::WidgetInternalId;
 use crate::widgets::scroll_area::ScrollArea;
 use crossbeam_channel::Receiver;
 
-// ─── Text Model (RFC-HAL-305 §3) ────────────────────────
+// ─── Text Model (SPEC-HAL-305 §3) ────────────────────────
 
 /// Visual style for a console span.
-/// RFC-HAL-305 §3: Resolved at paint time (INV-305-4).
+/// SPEC-HAL-305 §3: Resolved at paint time (INV-305-4).
 #[derive(Clone, Debug, Default)]
 pub struct ConsoleStyle {
     /// Foreground color. None = level default or theme primary.
@@ -41,7 +41,7 @@ pub struct ConsoleStyle {
     /// Real bold font variant requires font switching (future).
     pub bold: bool,
     /// Italic — no-op until font variant switching is available.
-    /// Field exists for API stability (RFC-HAL-305 §3).
+    /// Field exists for API stability (SPEC-HAL-305 §3).
     pub italic: bool,
     /// Dimmed — alpha multiplied by 0.5.
     pub dim: bool,
@@ -288,7 +288,7 @@ impl Default for ConsoleOverflowMode {
     }
 }
 
-/// RFC-HAL-305 §12: Interaction policy governing Console behavior.
+/// SPEC-HAL-305 §12: Interaction policy governing Console behavior.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConsolePolicy {
     /// Scroll only. No text selection, no search.
@@ -305,7 +305,7 @@ impl Default for ConsolePolicy {
     }
 }
 
-/// RFC-HAL-305 §11.5: Console viewing mode.
+/// SPEC-HAL-305 §11.5: Console viewing mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConsoleViewMode {
     /// Auto-follow tail. Live data from SlidingWindow.
@@ -314,7 +314,7 @@ pub enum ConsoleViewMode {
     Review,
 }
 
-/// RFC-HAL-305 §13.2: Position within console text.
+/// SPEC-HAL-305 §13.2: Position within console text.
 /// Two-level: entry index + byte offset within concatenated span text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConsoleTextPosition {
@@ -335,7 +335,7 @@ impl Ord for ConsoleTextPosition {
     }
 }
 
-/// RFC-HAL-305 §13.2: Text selection across console entries.
+/// SPEC-HAL-305 §13.2: Text selection across console entries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConsoleTextSelection {
     pub anchor: ConsoleTextPosition,
@@ -358,7 +358,7 @@ impl ConsoleTextSelection {
 }
 
 pub struct ConsoleConfig {
-    /// RFC-HAL-305 §12: Interaction policy. Default: OutputOnly.
+    /// SPEC-HAL-305 §12: Interaction policy. Default: OutputOnly.
     pub policy: ConsolePolicy,
     /// Maximum lines in ring buffer. Default: 10_000.
     /// INV-305-0: Bounded memory (enforced by SlidingWindow).
@@ -415,15 +415,15 @@ pub(crate) struct ConsoleState {
     pub visible_range: (usize, usize, f32),
     /// Maximum content width across all measured entries (for horizontal scroll).
     pub max_content_width: f32,
-    /// RFC-HAL-305 §11.5: Current viewing mode.
+    /// SPEC-HAL-305 §11.5: Current viewing mode.
     pub view_mode: ConsoleViewMode,
-    /// RFC-HAL-305 §11.5: Frozen snapshot of entire window (Review mode only).
+    /// SPEC-HAL-305 §11.5: Frozen snapshot of entire window (Review mode only).
     pub snapshot: Option<Vec<ConsoleLine>>,
     /// Monotonic push counter. Incremented on every push.
     pub push_count: u64,
     /// Push count at the moment the snapshot was taken.
     pub snapshot_push_count: u64,
-    /// RFC-HAL-305 §13.2: Active text selection.
+    /// SPEC-HAL-305 §13.2: Active text selection.
     pub text_selection: Option<ConsoleTextSelection>,
     /// Horizontal scroll offset (synced from ScrollArea for hit-testing).
     pub scroll_x: f32,
@@ -1666,7 +1666,7 @@ impl Widget for Console {
                 }
             }
             // ── Text input (Cmd/Ctrl+C, Cmd/Ctrl+A) ──
-            // RFC-HAL-033: Text events carry the character. KeyCode::Character
+            // SPEC-HAL-033: Text events carry the character. KeyCode::Character
             // does not fire reliably on all platforms.
             Event::Text(text_event) if phase == EventPhase::Target => {
                 if !is_selectable {

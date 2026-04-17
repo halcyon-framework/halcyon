@@ -1,4 +1,4 @@
-// RFC-HAL-038 Stage 1: Basic Focus System Tests
+// SPEC-HAL-038 Stage 1: Basic Focus System Tests
 
 use halcyon::core::app::{compute_absolute_paint_rects, compute_absolute_positions};
 use halcyon::core::event::{
@@ -72,19 +72,19 @@ impl Widget for FocusableWidget {
         self.id
     }
 
-    /// RFC-HAL-038: This widget is focusable
+    /// SPEC-HAL-038: This widget is focusable
     fn focusable(&self) -> bool {
         true
     }
 
-    /// RFC-HAL-038: Called when widget gains focus
+    /// SPEC-HAL-038: Called when widget gains focus
     fn on_focus(&mut self, _cx: &mut EventContext) {
         self.events
             .borrow_mut()
             .push(FocusTestEvent::OnFocus(self.label));
     }
 
-    /// RFC-HAL-038: Called when widget loses focus
+    /// SPEC-HAL-038: Called when widget loses focus
     fn on_blur(&mut self, _cx: &mut EventContext) {
         self.events
             .borrow_mut()
@@ -549,7 +549,7 @@ fn test_click_nonfocusable_keeps_focus() {
     events.borrow_mut().clear();
 
     // Click on non-focusable widget C
-    // Per RFC-HAL-038 Stage 1: "Do NOT clear focus when clicking empty space yet."
+    // Per SPEC-HAL-038 Stage 1: "Do NOT clear focus when clicking empty space yet."
     // Clicking a non-focusable widget should NOT change focus.
     let click_c = FusedInputEvent::PointerDown {
         window_id: WindowId::PRIMARY,

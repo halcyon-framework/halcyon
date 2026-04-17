@@ -1,20 +1,20 @@
-# RFC-HAL-215: CollapsibleSection Controller Invariants
+# SPEC-HAL-215: CollapsibleSection Controller Invariants
 
 **Status:** Binding  
 **Layer:** Controller / Composite Behavior  
 **Scope:** CollapsibleSection controller only  
-**Ground Truth:** RFC-HAL-201, RFC-HAL-206, RFC-HAL-207, RFC-HAL-208, RFC-HAL-214
+**Ground Truth:** SPEC-HAL-201, SPEC-HAL-206, SPEC-HAL-207, SPEC-HAL-208, SPEC-HAL-214
 
 ---
 
 ## 0. Purpose
 
-This RFC defines **engine-grade invariants** for the `CollapsibleSection` controller.
+This SPEC defines **engine-grade invariants** for the `CollapsibleSection` controller.
 
 A CollapsibleSection coordinates **visibility of content** under explicit user control,
 without becoming a layout primitive, widget container, or semantic authority.
 
-This RFC exists to prevent collapsible constructs from degenerating into:
+This SPEC exists to prevent collapsible constructs from degenerating into:
 - implicit layout engines
 - animation-driven state machines
 - accordion-style global coordinators
@@ -205,13 +205,13 @@ No invariant may be violated for:
 - animation smoothness
 - platform imitation
 
-Any extension requires a new RFC.
+Any extension requires a new SPEC.
 
 ---
 
 ## 2. Explicit Non-Goals
 
-This RFC does **not** define:
+This SPEC does **not** define:
 - accordion behavior
 - animated expand/collapse
 - disclosure triangles
@@ -229,5 +229,5 @@ Those are separate layers.
 - It coordinates visibility only
 - No animation, no layout authority, no global knowledge
 
-This RFC locks CollapsibleSection as a **minimal, explicit control surface** —
+This SPEC locks CollapsibleSection as a **minimal, explicit control surface** —
 powerful because it refuses to be clever.

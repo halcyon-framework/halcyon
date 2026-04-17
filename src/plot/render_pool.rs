@@ -1,4 +1,4 @@
-// RFC-HAL-296 §22.6: PlotRenderPool — Shared worker thread pool.
+// SPEC-HAL-296 §22.6: PlotRenderPool — Shared worker thread pool.
 //
 // Adaptive pool size: min(cpus - 2, 4).
 // MPMC via crossbeam — any worker renders any Plot.

@@ -1,23 +1,23 @@
-# RFC-HAL-270: **Notification Log System**
+# SPEC-HAL-270: **Notification Log System**
 
 ### *Persistent In-Process Notification Log*
 
 **Author:** JC
 **Status:** Implemented
 **Depends on:**
-- RFC-HAL-002 (Constitution & Architectural Invariants)
-- RFC-HAL-001 (Core Architecture)
-- RFC-HAL-269 / 269A (Toast Notification System — ephemeral layer)
+- SPEC-HAL-002 (Constitution & Architectural Invariants)
+- SPEC-HAL-001 (Core Architecture)
+- SPEC-HAL-269 / 269A (Toast Notification System — ephemeral layer)
 
 ---
 
 # 1. Purpose
 
-This RFC defines the **persistent notification log** subsystem of Halcyon.
+This SPEC defines the **persistent notification log** subsystem of Halcyon.
 
 It documents:
 
-* The distinction between ephemeral toasts (RFC-HAL-269) and the persistent log
+* The distinction between ephemeral toasts (SPEC-HAL-269) and the persistent log
 * The model types and ownership contract
 * The ring buffer capacity and eviction policy
 * The `AppContext` and `ScreenContext` API surface
@@ -27,7 +27,7 @@ It documents:
 
 # 2. Motivation and Scope
 
-RFC-HAL-269 defines toasts: ephemeral, auto-dismissing overlays for in-the-moment feedback. Toasts are not recorded. Once dismissed, they are gone.
+SPEC-HAL-269 defines toasts: ephemeral, auto-dismissing overlays for in-the-moment feedback. Toasts are not recorded. Once dismissed, they are gone.
 
 Applications frequently need a complementary **persistent record** — a log that:
 
@@ -37,7 +37,7 @@ Applications frequently need a complementary **persistent record** — a log tha
 * carries semantic severity levels (Info, Warning, Error)
 * supports per-entry actions (e.g., "Retry", "View details")
 
-RFC-HAL-270 defines this second layer. The two systems are **independent**: `push_toast` writes only to the ephemeral queue; `push_notification` writes only to the persistent log. Callers choose explicitly. There is no automatic mirroring between the two layers unless the caller invokes both.
+SPEC-HAL-270 defines this second layer. The two systems are **independent**: `push_toast` writes only to the ephemeral queue; `push_notification` writes only to the persistent log. Callers choose explicitly. There is no automatic mirroring between the two layers unless the caller invokes both.
 
 ---
 
@@ -45,7 +45,7 @@ RFC-HAL-270 defines this second layer. The two systems are **independent**: `pus
 
 ## 3.1 Layer Separation
 
-| Property | Toast (RFC-HAL-269) | Notification Log (RFC-HAL-270) |
+| Property | Toast (SPEC-HAL-269) | Notification Log (SPEC-HAL-270) |
 |---|---|---|
 | Lifetime | Ephemeral — auto-dismissed | Persistent — explicit remove or eviction |
 | Storage | `Vec` queue, flushed each frame | Ring buffer, fixed capacity |

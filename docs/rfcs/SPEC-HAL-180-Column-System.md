@@ -1,38 +1,38 @@
-# RFC-HAL-180: Column System (Horizontal Partition Authority)
+# SPEC-HAL-180: Column System (Horizontal Partition Authority)
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Widget Subsystems / Layout Consumer
 **Scope:** ListView, TabularView, TreeView, all row-based tabular views
-**Parent:** RFC-HAL-164 (TabularSubstrate — semantic engine authority)
-**Restates:** RFC-HAL-165 (Column Model), RFC-HAL-168 (Horizontal Geometry Resolution)
-**Depends on:** RFC-HAL-141, RFC-HAL-158, RFC-HAL-038, RFC-HAL-079
+**Parent:** SPEC-HAL-164 (TabularSubstrate — semantic engine authority)
+**Restates:** SPEC-HAL-165 (Column Model), SPEC-HAL-168 (Horizontal Geometry Resolution)
+**Depends on:** SPEC-HAL-141, SPEC-HAL-158, SPEC-HAL-038, SPEC-HAL-079
 **Non-Goals:** Widget ownership, layout, content measurement, vertical geometry, rendering, scrolling, focus
 
 ---
 
 ## 1. Purpose
 
-This RFC defines the Column System as a first-class, governed subsystem responsible for horizontal space partitioning in row-based views.
+This SPEC defines the Column System as a first-class, governed subsystem responsible for horizontal space partitioning in row-based views.
 
 The Column System is not a feature.
 It is a geometry authority with explicit invariants.
 
-**Authority relationship:** The Column System is implemented by TabularSubstrate (RFC-HAL-164–178). This RFC is a formal invariant consolidation of RFC-HAL-165 (Column Model) and RFC-HAL-168 (Horizontal Geometry Resolution), expressed for embedding component consumption. It does not define a parallel authority.
+**Authority relationship:** The Column System is implemented by TabularSubstrate (SPEC-HAL-164–178). This SPEC is a formal invariant consolidation of SPEC-HAL-165 (Column Model) and SPEC-HAL-168 (Horizontal Geometry Resolution), expressed for embedding component consumption. It does not define a parallel authority.
 
-Violations of this RFC are architectural errors.
+Violations of this SPEC are architectural errors.
 
 ---
 
 ## 2. Definition
 
-Column System = TabularSubstrate's column infrastructure (RFC-HAL-165, RFC-HAL-168), which:
+Column System = TabularSubstrate's column infrastructure (SPEC-HAL-165, SPEC-HAL-168), which:
 
 * partitions available horizontal space into columns
 * owns column widths and X offsets
-* governs column resize and reorder interactions (via intent execution per RFC-HAL-177)
+* governs column resize and reorder interactions (via intent execution per SPEC-HAL-177)
 * preserves column identity across time
 
-This is the same authority defined in RFC-HAL-165 (Column Model) and RFC-HAL-168 (Horizontal Geometry Resolution). No parallel column authority exists.
+This is the same authority defined in SPEC-HAL-165 (Column Model) and SPEC-HAL-168 (Horizontal Geometry Resolution). No parallel column authority exists.
 
 The Column System does not:
 
@@ -154,7 +154,7 @@ Content-derived maxima are forbidden.
 
 ## 8. Resize Interaction Invariants
 
-Resize interaction flows through TabularSubstrate intent execution (RFC-HAL-169, RFC-HAL-177). Embedding components emit resize intents; TabularSubstrate owns semantic execution.
+Resize interaction flows through TabularSubstrate intent execution (SPEC-HAL-169, SPEC-HAL-177). Embedding components emit resize intents; TabularSubstrate owns semantic execution.
 
 ### INV-COL-RESIZE-1: Two-Column Locality
 
@@ -203,7 +203,7 @@ Only X offsets and widths change.
 
 ## 9. Column Reordering Invariants
 
-Column reordering flows through TabularSubstrate intent execution (RFC-HAL-177). Embedding components emit reorder intents; TabularSubstrate owns semantic execution.
+Column reordering flows through TabularSubstrate intent execution (SPEC-HAL-177). Embedding components emit reorder intents; TabularSubstrate owns semantic execution.
 
 ### INV-COL-ORDER-1: X-Only Mutation
 
@@ -315,7 +315,7 @@ The following are architecturally illegal:
 
 ## 15. Acceptance Criteria
 
-RFC-HAL-180 is satisfied when:
+SPEC-HAL-180 is satisfied when:
 
 * Column widths are mutated only by TabularSubstrate (via the Column System)
 * Resize behavior is local, predictable, and min-safe
@@ -328,9 +328,9 @@ RFC-HAL-180 is satisfied when:
 
 ## 16. Strategic Note (Non-Normative)
 
-This RFC exists because columns failed twice when treated as UI sugar.
+This SPEC exists because columns failed twice when treated as UI sugar.
 They are mechanical geometry law.
 
-This RFC consolidates the invariants of RFC-HAL-165/168 into a single reference document for embedding components. It does not supersede or compete with TabularSubstrate authority — it restates it for clarity and enforcement.
+This SPEC consolidates the invariants of SPEC-HAL-165/168 into a single reference document for embedding components. It does not supersede or compete with TabularSubstrate authority — it restates it for clarity and enforcement.
 
 There will not be a third attempt without this contract.

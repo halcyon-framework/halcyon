@@ -1,8 +1,8 @@
-// RFC-HAL-086 Stage 1: Unified Scroll Container Model
-// RFC-HAL-086 Stage 3: Dual-offset state machine (target vs visual)
-// RFC-HAL-086 Stage 4: Unified scroll input pipeline (wheel + drag)
-// RFC-HAL-086 Stage 6: Frame-driven drag visual updates
-// RFC-HAL-086 Stage 12: Both modes use smoothing (different lerp factors)
+// SPEC-HAL-086 Stage 1: Unified Scroll Container Model
+// SPEC-HAL-086 Stage 3: Dual-offset state machine (target vs visual)
+// SPEC-HAL-086 Stage 4: Unified scroll input pipeline (wheel + drag)
+// SPEC-HAL-086 Stage 6: Frame-driven drag visual updates
+// SPEC-HAL-086 Stage 12: Both modes use smoothing (different lerp factors)
 //
 // Core scroll state container used by all scrollable widgets.
 // Decouples scroll logic from widget implementation.
@@ -21,7 +21,7 @@
 
 use crate::core::math::Size;
 
-/// RFC-HAL-086 Stage 4: Scroll input mode determines smoothing behavior.
+/// SPEC-HAL-086 Stage 4: Scroll input mode determines smoothing behavior.
 ///
 /// - `Normal`: Wheel/programmatic scroll uses exponential smoothing
 /// - `Drag`: Scrollbar thumb drag bypasses smoothing for pixel-perfect tracking
@@ -40,11 +40,11 @@ pub enum ScrollInputMode {
 /// - scroll_offset_target: logical scroll position (precise, clamped)
 /// - scroll_offset_visual: smoothed scroll position (for rendering)
 ///
-/// RFC-HAL-086 Stage 3: Separates target (logic) from visual (rendering).
+/// SPEC-HAL-086 Stage 3: Separates target (logic) from visual (rendering).
 /// The target offset is the true scroll position after user input.
 /// The visual offset smoothly interpolates toward target for animation.
 ///
-/// RFC-HAL-086 Stage 4: Unified input pipeline. All scroll sources go through
+/// SPEC-HAL-086 Stage 4: Unified input pipeline. All scroll sources go through
 /// target_offset -> smoothing/integration -> visual_offset. The input_mode
 /// determines whether smoothing is applied (Normal) or bypassed (Drag).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -59,22 +59,22 @@ pub struct ScrollContainer {
     scroll_offset_visual: (f32, f32),
     /// Smoothing factor for visual interpolation (0.0 = no smoothing, 1.0 = instant)
     pub smoothing_factor: f32,
-    /// RFC-HAL-086 Stage 4: Current input mode (Normal = smooth, Drag = instant)
+    /// SPEC-HAL-086 Stage 4: Current input mode (Normal = smooth, Drag = instant)
     input_mode: ScrollInputMode,
-    /// RFC-HAL-086 Stage 7: Pending drag scroll position (X axis).
+    /// SPEC-HAL-086 Stage 7: Pending drag scroll position (X axis).
     /// Set by PointerMove during drag, consumed by update_visual().
     /// None = no pending update, Some(x) = scroll to this X position.
     drag_pending_x: Option<f32>,
-    /// RFC-HAL-086 Stage 7: Pending drag scroll position (Y axis).
+    /// SPEC-HAL-086 Stage 7: Pending drag scroll position (Y axis).
     drag_pending_y: Option<f32>,
-    /// RFC-HAL-086 Stage 8: Low-pass filter alpha for drag input samples.
+    /// SPEC-HAL-086 Stage 8: Low-pass filter alpha for drag input samples.
     /// 0.0 = frozen (no movement), 1.0 = no filtering (raw samples pass through).
     /// Default 0.35 provides mild smoothing similar to wheel scrolling feel.
     drag_input_alpha: f32,
-    /// RFC-HAL-086 Stage 12: Whether we've had active drag input this session.
+    /// SPEC-HAL-086 Stage 12: Whether we've had active drag input this session.
     /// Used to clear pending state on end_drag().
     has_drag_raw: bool,
-    /// RFC-HAL-268: Force needs_animation to return true (proximity scroll active)
+    /// SPEC-HAL-268: Force needs_animation to return true (proximity scroll active)
     force_animate: bool,
 }
 
@@ -93,7 +93,7 @@ impl ScrollContainer {
     /// Default smoothing factor for scroll animation
     const DEFAULT_SMOOTHING: f32 = 0.25;
 
-    /// RFC-HAL-086 Stage 8: Default alpha for drag input low-pass filter.
+    /// SPEC-HAL-086 Stage 8: Default alpha for drag input low-pass filter.
     /// 0.35 provides mild smoothing that makes drag feel similar to wheel.
     const DEFAULT_DRAG_INPUT_ALPHA: f32 = 0.35;
 
@@ -158,7 +158,7 @@ impl ScrollContainer {
     }
 
     // =========================================================================
-    // RFC-HAL-086 Stage 3: Dual-offset API
+    // SPEC-HAL-086 Stage 3: Dual-offset API
     // =========================================================================
 
     /// Get the target scroll offset (logical position).
@@ -199,16 +199,16 @@ impl ScrollContainer {
 
     /// Update visual offset toward target using exponential smoothing.
     ///
-    /// RFC-HAL-086 Stage 3: Call this each frame (typically in paint).
-    /// RFC-HAL-086 Stage 4: Mode-aware smoothing.
-    /// RFC-HAL-086 Stage 6: Frame-driven visual updates (render loop calls this, not events).
-    /// RFC-HAL-086 Stage 12: Both modes use smoothing, with different lerp factors.
+    /// SPEC-HAL-086 Stage 3: Call this each frame (typically in paint).
+    /// SPEC-HAL-086 Stage 4: Mode-aware smoothing.
+    /// SPEC-HAL-086 Stage 6: Frame-driven visual updates (render loop calls this, not events).
+    /// SPEC-HAL-086 Stage 12: Both modes use smoothing, with different lerp factors.
     /// - Normal mode: NORMAL_LERP (0.25) for wheel/programmatic scroll
     /// - Drag mode: DRAG_LERP (0.5) for snappier thumb tracking
     ///
     /// The `_dt` parameter is reserved for future frame-time-aware smoothing.
     pub fn update_visual(&mut self, _dt: f32) {
-        // RFC-HAL-146: Assert Update-phase authority before visual state mutation
+        // SPEC-HAL-146: Assert Update-phase authority before visual state mutation
         crate::core::rect_authority::assert_update_mutation_authorized(
             "ScrollContainer::update_visual: scroll_offset_visual",
         );
@@ -245,7 +245,7 @@ impl ScrollContainer {
     }
 
     // =========================================================================
-    // RFC-HAL-086 Stage 4: Input Mode API
+    // SPEC-HAL-086 Stage 4: Input Mode API
     // =========================================================================
 
     /// Get the current input mode.
@@ -270,7 +270,7 @@ impl ScrollContainer {
         }
     }
 
-    /// RFC-HAL-268: Set force-animate flag for proximity scroll
+    /// SPEC-HAL-268: Set force-animate flag for proximity scroll
     pub fn set_force_animate(&mut self, force: bool) {
         self.force_animate = force;
     }
@@ -290,35 +290,35 @@ impl ScrollContainer {
     /// Call this when scrollbar thumb drag ends.
     pub fn end_drag(&mut self) {
         self.input_mode = ScrollInputMode::Normal;
-        // RFC-HAL-086 Stage 7: Clear any pending drag values
+        // SPEC-HAL-086 Stage 7: Clear any pending drag values
         self.drag_pending_x = None;
         self.drag_pending_y = None;
         self.has_drag_raw = false;
     }
 
     // =========================================================================
-    // RFC-HAL-086 Stage 7+8: Pending Drag Input API
+    // SPEC-HAL-086 Stage 7+8: Pending Drag Input API
     // =========================================================================
 
     /// Set pending drag scroll position for X axis (internal helper).
     ///
-    /// RFC-HAL-086 Stage 7: Internal helper, consumed by `update_visual()`.
-    /// RFC-HAL-086 Stage 8: Widgets should use `push_drag_sample_x()` instead.
+    /// SPEC-HAL-086 Stage 7: Internal helper, consumed by `update_visual()`.
+    /// SPEC-HAL-086 Stage 8: Widgets should use `push_drag_sample_x()` instead.
     fn set_pending_drag_x(&mut self, scroll_x: f32) {
         self.drag_pending_x = Some(scroll_x);
     }
 
     /// Set pending drag scroll position for Y axis (internal helper).
     ///
-    /// RFC-HAL-086 Stage 7: Internal helper, consumed by `update_visual()`.
-    /// RFC-HAL-086 Stage 8: Widgets should use `push_drag_sample_y()` instead.
+    /// SPEC-HAL-086 Stage 7: Internal helper, consumed by `update_visual()`.
+    /// SPEC-HAL-086 Stage 8: Widgets should use `push_drag_sample_y()` instead.
     fn set_pending_drag_y(&mut self, scroll_y: f32) {
         self.drag_pending_y = Some(scroll_y);
     }
 
     /// Push a raw drag scroll sample for X axis with low-pass filtering.
     ///
-    /// RFC-HAL-086 Stage 8: Primary API for scrollbar drag input.
+    /// SPEC-HAL-086 Stage 8: Primary API for scrollbar drag input.
     /// Applies low-pass filter: `filtered = base + (raw - base) * drag_input_alpha`
     /// where base is the previous pending value (or current target if none).
     ///
@@ -336,7 +336,7 @@ impl ScrollContainer {
 
     /// Push a raw drag scroll sample for Y axis with low-pass filtering.
     ///
-    /// RFC-HAL-086 Stage 8: Primary API for scrollbar drag input.
+    /// SPEC-HAL-086 Stage 8: Primary API for scrollbar drag input.
     /// See `push_drag_sample_x()` for details.
     pub fn push_drag_sample_y(&mut self, raw_scroll: f32) {
         if self.input_mode != ScrollInputMode::Drag {
@@ -349,7 +349,7 @@ impl ScrollContainer {
 
     /// Set the drag input alpha (low-pass filter strength).
     ///
-    /// RFC-HAL-086 Stage 8: Controls how aggressively drag samples are filtered.
+    /// SPEC-HAL-086 Stage 8: Controls how aggressively drag samples are filtered.
     /// - 0.0 = frozen (no movement)
     /// - 1.0 = no filtering (raw samples pass through, Stage 7 behavior)
     /// - 0.3-0.4 = mild smoothing (feels similar to wheel scrolling)
@@ -365,12 +365,12 @@ impl ScrollContainer {
     }
 
     // =========================================================================
-    // RFC-HAL-086 Stage 9: Velocity-Based Drag Input API
+    // SPEC-HAL-086 Stage 9: Velocity-Based Drag Input API
     // =========================================================================
 
     /// Push a raw drag scroll position for Y axis.
     ///
-    /// RFC-HAL-086 Stage 9 (revised): For direct thumb drag, `raw` is the absolute
+    /// SPEC-HAL-086 Stage 9 (revised): For direct thumb drag, `raw` is the absolute
     /// desired scroll position in content units. Sets target only; visual will be
     /// interpolated in update_visual() using DRAG_LERP.
     ///
@@ -386,7 +386,7 @@ impl ScrollContainer {
 
     /// Push a raw drag scroll position for X axis.
     ///
-    /// RFC-HAL-086 Stage 9 (revised): See `push_drag_raw_y()` for details.
+    /// SPEC-HAL-086 Stage 9 (revised): See `push_drag_raw_y()` for details.
     pub fn push_drag_raw_x(&mut self, raw: f32) {
         if self.input_mode != ScrollInputMode::Drag {
             return;
@@ -445,7 +445,7 @@ impl ScrollContainer {
 // Horizontal Scroll Link
 // ============================================================================
 //
-// RFC-HAL-086 Stage N: Explicit scroll offset linkage for external alignment.
+// SPEC-HAL-086 Stage N: Explicit scroll offset linkage for external alignment.
 //
 // Problem: Header/footer are outside ScrollArea but must align with body scroll.
 // Solution: Shared link that ScrollArea writes and header/footer read.
@@ -508,7 +508,7 @@ impl HorizontalScrollLink {
 }
 
 // ============================================================================
-// Test Harness (RFC-HAL-109 Stage D)
+// Test Harness (SPEC-HAL-109 Stage D)
 // ============================================================================
 
 #[cfg(any(test, feature = "test-harness"))]
@@ -589,7 +589,7 @@ mod tests {
     #[test]
     fn test_update_visual_smoothing() {
         let _guard = UpdateAuthorityGuard::enter();
-        // RFC-HAL-086 Stage 12: Normal mode uses NORMAL_LERP = 0.25
+        // SPEC-HAL-086 Stage 12: Normal mode uses NORMAL_LERP = 0.25
         let mut sc = ScrollContainer::new();
         sc.set_content_size(Size::new(500.0, 1000.0));
         sc.set_viewport_size(Size::new(200.0, 300.0));
@@ -642,7 +642,7 @@ mod tests {
     }
 
     // =========================================================================
-    // RFC-HAL-086 Stage 4: Input Mode Tests
+    // SPEC-HAL-086 Stage 4: Input Mode Tests
     // =========================================================================
 
     #[test]
@@ -666,7 +666,7 @@ mod tests {
     #[test]
     fn test_drag_mode_smoothed_visual() {
         let _guard = UpdateAuthorityGuard::enter();
-        // RFC-HAL-086 Stage 12: Drag mode uses DRAG_LERP (0.5) smoothing
+        // SPEC-HAL-086 Stage 12: Drag mode uses DRAG_LERP (0.5) smoothing
         let mut sc = ScrollContainer::new();
         sc.set_content_size(Size::new(500.0, 1000.0));
         sc.set_viewport_size(Size::new(200.0, 300.0));
@@ -759,7 +759,7 @@ mod tests {
     #[test]
     fn test_wheel_drag_wheel_transition() {
         let _guard = UpdateAuthorityGuard::enter();
-        // RFC-HAL-086 Stage 12: Both wheel and drag use smoothing (different factors)
+        // SPEC-HAL-086 Stage 12: Both wheel and drag use smoothing (different factors)
         // Simulates: wheel scroll -> thumb drag -> wheel scroll
         let mut sc = ScrollContainer::new();
         sc.set_content_size(Size::new(500.0, 1000.0));
@@ -807,7 +807,7 @@ mod tests {
     }
 
     // =========================================================================
-    // RFC-HAL-086 Stage 7+8: Pending Drag Input Tests (DEPRECATED)
+    // SPEC-HAL-086 Stage 7+8: Pending Drag Input Tests (DEPRECATED)
     // Stage 9 replaced pending-based mechanism with velocity integration.
     // These tests verify the deprecated API still works for backward compat.
     // =========================================================================
@@ -903,7 +903,7 @@ mod tests {
     }
 
     // =========================================================================
-    // RFC-HAL-086 Stage 12: Drag smoothing tests
+    // SPEC-HAL-086 Stage 12: Drag smoothing tests
     // - push_drag_raw_* sets target directly
     // - update_visual() interpolates visual toward target with DRAG_LERP
     // =========================================================================

@@ -1,4 +1,4 @@
-// RFC-HAL-307: Gauge Widget — Radial Arc Meter
+// SPEC-HAL-307: Gauge Widget — Radial Arc Meter
 
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
@@ -7,7 +7,7 @@ use crate::core::widget::{LayoutContext, PaintContext, UpdateContext, Widget, Wi
 use crate::utils::id::WidgetInternalId;
 use std::sync::Arc;
 
-/// RFC-HAL-307: Gauge configuration.
+/// SPEC-HAL-307: Gauge configuration.
 pub struct GaugeConfig {
     /// Minimum value. Default: 0.0.
     pub min: f64,

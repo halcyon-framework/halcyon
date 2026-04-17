@@ -1,6 +1,6 @@
-//! RFC-HAL-192: ListView Closed-Composite Lock — Source Scan Enforcement
+//! SPEC-HAL-192: ListView Closed-Composite Lock — Source Scan Enforcement
 //!
-//! This test scans ListView source code for forbidden RFC-HAL-190 API usage.
+//! This test scans ListView source code for forbidden SPEC-HAL-190 API usage.
 //! If any forbidden pattern is found, the test fails.
 //!
 //! Forbidden patterns:
@@ -15,7 +15,7 @@
 use std::fs;
 use std::path::Path;
 
-/// Forbidden API patterns per RFC-HAL-192.
+/// Forbidden API patterns per SPEC-HAL-192.
 const FORBIDDEN_PATTERNS: &[(&str, &str)] = &[
     (
         "cx.authority<",
@@ -38,17 +38,17 @@ const FORBIDDEN_TOKEN: &str = "AuthorityOwner";
 const LISTVIEW_SOURCE_FILE: &str = "src/widgets/list_view/list_view.rs";
 
 #[test]
-fn listview_has_no_forbidden_rfc_hal_190_apis() {
+fn listview_has_no_forbidden_SPEC_hal_190_apis() {
     let path = Path::new(LISTVIEW_SOURCE_FILE);
     assert!(
         path.exists(),
-        "RFC-HAL-192: ListView source file not found: {}",
+        "SPEC-HAL-192: ListView source file not found: {}",
         LISTVIEW_SOURCE_FILE
     );
 
     let content = fs::read_to_string(path).unwrap_or_else(|e| {
         panic!(
-            "RFC-HAL-192: Failed to read {}: {}",
+            "SPEC-HAL-192: Failed to read {}: {}",
             LISTVIEW_SOURCE_FILE, e
         );
     });
@@ -58,7 +58,7 @@ fn listview_has_no_forbidden_rfc_hal_190_apis() {
     for (line_num, line) in content.lines().enumerate() {
         let trimmed = line.trim();
 
-        // Skip comment lines (RFC-HAL-192 header mentions forbidden patterns)
+        // Skip comment lines (SPEC-HAL-192 header mentions forbidden patterns)
         if trimmed.starts_with("//") || trimmed.starts_with("*") || trimmed.starts_with("/*") {
             continue;
         }
@@ -89,9 +89,9 @@ fn listview_has_no_forbidden_rfc_hal_190_apis() {
 
     if !violations.is_empty() {
         panic!(
-            "\n\nRFC-HAL-192 VIOLATION: ListView contains forbidden RFC-HAL-190 APIs\n\n{}\n\n\
+            "\n\nSPEC-HAL-192 VIOLATION: ListView contains forbidden SPEC-HAL-190 APIs\n\n{}\n\n\
              ListView is a closed composite. It must use direct substrate access only.\n\
-             See: docs/rfcs/RFC-HAL-192-ListView-Closed-Composite-Lock.md\n",
+             See: docs/SPECs/SPEC-HAL-192-ListView-Closed-Composite-Lock.md\n",
             violations.join("\n\n")
         );
     }

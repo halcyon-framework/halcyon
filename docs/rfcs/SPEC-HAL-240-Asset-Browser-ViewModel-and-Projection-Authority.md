@@ -1,4 +1,4 @@
-# RFC-HAL-240: Asset Browser ViewModel and Projection Authority
+# SPEC-HAL-240: Asset Browser ViewModel and Projection Authority
 
 **Status:** Draft
 **Layer:** Application ViewModel / Projection Substrate
@@ -10,7 +10,7 @@
 
 ## 0. Purpose
 
-This RFC defines the architectural contract for implementing a structured, reactive Asset Browser substrate, including its ViewModel, projection boundaries, and interaction model.
+This SPEC defines the architectural contract for implementing a structured, reactive Asset Browser substrate, including its ViewModel, projection boundaries, and interaction model.
 
 This is not a file picker or system dialog. It is an internal application-level component that visualizes, navigates, and allows interaction with domain-specific assets (e.g., textures, scenes, animations, prefabs, scripts).
 

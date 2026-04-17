@@ -1,6 +1,6 @@
-# **RFC-HAL-090 — Halcyon Logical Grid System & Compact Layout Rules**
+# **SPEC-HAL-090 — Halcyon Logical Grid System & Compact Layout Rules**
 
-**RFC-HAL-090**
+**SPEC-HAL-090**
 **Halcyon Logical Grid System & Compact Layout Rules**
 **Author:** Halcyon Architect
 **Status:** PROPOSED
@@ -8,21 +8,21 @@
 
 **Depends On:**
 
-* RFC-HAL-008 — Layout Engine
-* RFC-HAL-012 — Theming
-* RFC-HAL-024 — Coordinate Model
-* RFC-HAL-072 — Declarative Widget Style System
-* RFC-HAL-073 — Composition & Nesting Model
-* RFC-HAL-078 — Layout Transitions v1
+* SPEC-HAL-008 — Layout Engine
+* SPEC-HAL-012 — Theming
+* SPEC-HAL-024 — Coordinate Model
+* SPEC-HAL-072 — Declarative Widget Style System
+* SPEC-HAL-073 — Composition & Nesting Model
+* SPEC-HAL-078 — Layout Transitions v1
 
 **Referenced By:**
 
-* RFC-HAL-091 — Adaptive Density Modes
-* RFC-HAL-092 — Unified Typography Rules
-* RFC-HAL-093 — Visual Appearance & Radii System
-* RFC-HAL-094 — Component Geometry Specification
-* RFC-HAL-095 — Iconography Rules
-* RFC-HAL-096 — Color System & Semantic Palette
+* SPEC-HAL-091 — Adaptive Density Modes
+* SPEC-HAL-092 — Unified Typography Rules
+* SPEC-HAL-093 — Visual Appearance & Radii System
+* SPEC-HAL-094 — Component Geometry Specification
+* SPEC-HAL-095 — Iconography Rules
+* SPEC-HAL-096 — Color System & Semantic Palette
 
 ---
 
@@ -30,7 +30,7 @@
 
 *Not implemented.*
 
-This RFC defines the **canonical spacing, sizing and density system for Halcyon**, and introduces:
+This SPEC defines the **canonical spacing, sizing and density system for Halcyon**, and introduces:
 
 * Logical grid units (U4 system)
 * DPI scaling rules
@@ -38,7 +38,7 @@ This RFC defines the **canonical spacing, sizing and density system for Halcyon*
 * Hierarchical padding rules
 * Window → Panel → Widget spacing pipeline
 
-This is the **foundational document** for all geometry-related RFCs.
+This is the **foundational document** for all geometry-related SPECs.
 
 ---
 
@@ -76,7 +76,7 @@ Instead, it uses **logical units** where:
 1U = 1 px @ 96 DPI
 ```
 
-Scaling is applied through RFC-HAL-024 (Coordinate Model):
+Scaling is applied through SPEC-HAL-024 (Coordinate Model):
 
 ```
 physical_px = logical_px × scale_factor
@@ -91,7 +91,7 @@ Reasons:
 * ideal for compact UI
 * multiples divide cleanly (4, 8, 12, 16, 20, 24...)
 * easy DPI scaling
-* works with typographic baselines (RFC-HAL-092)
+* works with typographic baselines (SPEC-HAL-092)
 * avoids bloated Material-style 8px grids
 
 ### **2.2 Why Not 8U?**
@@ -125,7 +125,7 @@ Tokens provide semantic meaning to numeric values.
 
 ### **3.2 Density Mode Scaling**
 
-Spacing tokens scale per density mode (RFC-HAL-091):
+Spacing tokens scale per density mode (SPEC-HAL-091):
 
 | Token | Compact | Balanced | Comfortable |
 |-------|---------|----------|-------------|
@@ -262,7 +262,7 @@ Regardless of monitor, **visual proportions remain identical**.
 
 # **6. Hierarchical Spacing Rules**
 
-This is the core of the RFC:
+This is the core of the SPEC:
 **"What depends on what?"**
 **"Where do we measure spacing from?"**
 
@@ -313,7 +313,7 @@ Nested panel padding     = P-S (6U) — tighter than parent
 
 # **7. Component Integration**
 
-Spacing tokens integrate with component geometry (RFC-HAL-094):
+Spacing tokens integrate with component geometry (SPEC-HAL-094):
 
 ### **7.1 Buttons**
 
@@ -348,13 +348,13 @@ indent per level = 12U
 icon-text gap    = S-XS (4U)
 ```
 
-See RFC-HAL-094 for complete component specifications.
+See SPEC-HAL-094 for complete component specifications.
 
 ---
 
 # **8. Typography Integration**
 
-Typography tokens (RFC-HAL-092) use the same 4U baseline grid:
+Typography tokens (SPEC-HAL-092) use the same 4U baseline grid:
 
 ```
 T-XS: 11px font, 12px line-height (3×4)
@@ -391,7 +391,7 @@ theme.padding.l     // 10
 
 Widgets do not hardcode numbers.
 
-The theme system (RFC-HAL-072, RFC-HAL-074) supplies spacing tokens to:
+The theme system (SPEC-HAL-072, SPEC-HAL-074) supplies spacing tokens to:
 
 * panels
 * text fields
@@ -487,15 +487,15 @@ Verify spacing at 1.0×, 1.25×, 1.5×, 2.0×, 3.0× DPI.
 
 ### Phase 5 — Density Mode Integration
 
-Connect tokens to RFC-HAL-091 density mode system.
+Connect tokens to SPEC-HAL-091 density mode system.
 
 ---
 
-# **12. Related RFCs**
+# **12. Related SPECs**
 
-* **RFC-HAL-091** — Adaptive Density Modes (scales these tokens)
-* **RFC-HAL-092** — Typography (uses same 4U baseline)
-* **RFC-HAL-093** — Visual Appearance (radii, borders, shadows)
-* **RFC-HAL-094** — Component Geometry (uses these spacing tokens)
-* **RFC-HAL-095** — Iconography (icon sizing and alignment)
-* **RFC-HAL-096** — Color System (semantic color palette)
+* **SPEC-HAL-091** — Adaptive Density Modes (scales these tokens)
+* **SPEC-HAL-092** — Typography (uses same 4U baseline)
+* **SPEC-HAL-093** — Visual Appearance (radii, borders, shadows)
+* **SPEC-HAL-094** — Component Geometry (uses these spacing tokens)
+* **SPEC-HAL-095** — Iconography (icon sizing and alignment)
+* **SPEC-HAL-096** — Color System (semantic color palette)

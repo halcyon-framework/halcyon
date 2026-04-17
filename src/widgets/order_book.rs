@@ -1,4 +1,4 @@
-// RFC-HAL-303: OrderBook Widget — Projection-Only Tabular Ladder
+// SPEC-HAL-303: OrderBook Widget — Projection-Only Tabular Ladder
 //
 // Container widget: header + ScrollArea(OrderBookBody) + ratio bar.
 // Follows the ListView tree pattern with Rc<RefCell<OrderBookState>>.
@@ -303,7 +303,7 @@ pub(crate) fn format_total(config: &OrderBookConfig, total: f64) -> String {
 
 // ── OrderBook container widget ──
 
-/// RFC-HAL-303: Tabular order book ladder widget.
+/// SPEC-HAL-303: Tabular order book ladder widget.
 ///
 /// Tree: OrderBook → ScrollArea → OrderBookBody.
 /// INV-303-0: Projection-only. Does not own book state.

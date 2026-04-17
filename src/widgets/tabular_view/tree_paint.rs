@@ -1,5 +1,5 @@
 // =============================================================================
-// RFC-HAL-172/259: Tree Guide Paint Helper
+// SPEC-HAL-172/259: Tree Guide Paint Helper
 // =============================================================================
 //
 // Paint-layer helper that maps tree guide data (guide_mask, stem_down, depth)
@@ -7,7 +7,7 @@
 //
 // Engine-driven: accepts any implementation of TreeRenderData trait,
 // not a specific TreeProjection type. Guide data is computed by the
-// hierarchical engine (RFC-HAL-259) and provided at paint time.
+// hierarchical engine (SPEC-HAL-259) and provided at paint time.
 //
 // INVARIANT-TREE-2: No tree logic may mutate column model, geometry, header,
 //                   or horizontal resolution.

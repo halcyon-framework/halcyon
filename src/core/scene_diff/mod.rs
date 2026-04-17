@@ -1,6 +1,6 @@
-//! RFC-HAL-083 Phase-3/4/5/6/7/8/11/12/13/14/15/16/17/18/19/20/21/22/23/24: SceneGraph Diff Engine
+//! SPEC-HAL-083 Phase-3/4/5/6/7/8/11/12/13/14/15/16/17/18/19/20/21/22/23/24: SceneGraph Diff Engine
 //!
-//! **RFC-HAL-083 is STRUCTURALLY COMPLETE as of Phase-24.**
+//! **SPEC-HAL-083 is STRUCTURALLY COMPLETE as of Phase-24.**
 //!
 //! # Purpose
 //!
@@ -150,7 +150,7 @@
 //! - Mutable accessors (`get_mut`, `get_by_handle_mut`) restricted to Build phase only
 //! - Completes temporal authority: Build=mutate+read, Dispatch=read-only, Frozen=read-only
 //!
-//! # Phase-24 Additions (RFC-HAL-083 STRUCTURAL COMPLETION)
+//! # Phase-24 Additions (SPEC-HAL-083 STRUCTURAL COMPLETION)
 //!
 //! - **Stable Read Snapshot Guarantee**: During Dispatch and Frozen phases, SceneCache is a stable snapshot
 //! - All reads observe identical state across the phase (entry_count, dirty_count unchanged)
@@ -158,7 +158,7 @@
 //! - Debug-only snapshot marker: captures state at `enter_dispatch()`, asserts unchanged on reads
 //! - `assert_snapshot_stable()`: Debug-only assertion called by read accessors in Dispatch/Frozen
 //! - Zero overhead in release builds
-//! - RFC-HAL-083 is now structurally complete - ready for GPU/renderer integration in future RFCs
+//! - SPEC-HAL-083 is now structurally complete - ready for GPU/renderer integration in future SPECs
 //!
 //! # Non-Goals (Phase-3/4/5/6/7/8/11/12/13/14/15/16/17/18/19/20/21/22/23/24)
 //!
@@ -245,7 +245,7 @@ pub fn compute_scene_diff(prev: Option<&SceneGraph>, next: &SceneGraph) -> Scene
 }
 
 // ============================================================================
-// RFC-HAL-083 Phase-4: Lightweight Key Extraction
+// SPEC-HAL-083 Phase-4: Lightweight Key Extraction
 // ============================================================================
 
 /// Extract all keyed node identities from a SceneGraph.
@@ -354,7 +354,7 @@ fn extract_key(node: &SceneNode) -> Option<SceneNodeKey> {
 }
 
 // ============================================================================
-// RFC-HAL-083 Phase-5: SceneDelta Consumption Contract (SEALED)
+// SPEC-HAL-083 Phase-5: SceneDelta Consumption Contract (SEALED)
 // ============================================================================
 //
 // # Purpose
@@ -394,7 +394,7 @@ fn extract_key(node: &SceneNode) -> Option<SceneNodeKey> {
 // - DeltaConsumer trait may be implemented by renderer subsystems
 // - GPU resource pools may subscribe to insert/remove events
 //
-// These extensions require explicit RFC-HAL-083 Phase-6+ approval.
+// These extensions require explicit SPEC-HAL-083 Phase-6+ approval.
 // ============================================================================
 
 /// Describes a single allowed reaction to a SceneDelta entry.
@@ -583,7 +583,7 @@ impl Iterator for DeltaReactionIter {
 impl ExactSizeIterator for DeltaReactionIter {}
 
 // ============================================================================
-// RFC-HAL-083 Phase-6: Diff Consumer Registration (NON-OPERATIONAL)
+// SPEC-HAL-083 Phase-6: Diff Consumer Registration (NON-OPERATIONAL)
 // ============================================================================
 //
 // # Purpose
@@ -623,7 +623,7 @@ impl ExactSizeIterator for DeltaReactionIter {}
 // - Wire consumers into the render loop
 // - Allow resource allocation/deallocation
 //
-// These extensions require explicit RFC-HAL-083 Phase-7 approval.
+// These extensions require explicit SPEC-HAL-083 Phase-7 approval.
 // ============================================================================
 
 /// Trait for consuming SceneDelta reactions.
@@ -754,7 +754,7 @@ impl SceneDiffConsumers {
 }
 
 // ============================================================================
-// RFC-HAL-083 Phase-7: Controlled Activation Boundary (EXECUTION GATE)
+// SPEC-HAL-083 Phase-7: Controlled Activation Boundary (EXECUTION GATE)
 // ============================================================================
 //
 // # Purpose
@@ -829,7 +829,7 @@ pub enum SceneDiffExecutionMode {
 ///
 /// - `Disabled`: Delta is consumed, nothing happens. This is safe.
 /// - `Enabled`: **PANICS** with message:
-///   "RFC-HAL-083 Phase-7: execution not yet permitted"
+///   "SPEC-HAL-083 Phase-7: execution not yet permitted"
 ///
 /// # Phase-13 Behavior
 ///
@@ -876,7 +876,7 @@ pub fn dispatch_scene_diff(
 }
 
 // ============================================================================
-// RFC-HAL-083 Phase-8: Debug/Test Consumer Implementation
+// SPEC-HAL-083 Phase-8: Debug/Test Consumer Implementation
 // ============================================================================
 //
 // # Purpose
@@ -982,7 +982,7 @@ impl SceneDiffConsumer for DebugCountingConsumer {
 }
 
 // ============================================================================
-// RFC-HAL-083 Phase-13: Logging Consumer (No State Retention)
+// SPEC-HAL-083 Phase-13: Logging Consumer (No State Retention)
 // ============================================================================
 //
 // # Purpose
@@ -1040,7 +1040,7 @@ impl SceneDiffConsumer for LoggingConsumer {
 }
 
 // ============================================================================
-// RFC-HAL-083 Phase-14: Cache-Readiness Validation Consumer (Debug-Only)
+// SPEC-HAL-083 Phase-14: Cache-Readiness Validation Consumer (Debug-Only)
 // ============================================================================
 //
 // # Purpose
@@ -1092,7 +1092,7 @@ impl CacheReadinessConsumer {
             let node = scene.find_node_by_key(*key);
             assert!(
                 node.is_some(),
-                "RFC-HAL-083 Phase-14: Insert key {:?} not found in scene graph. \
+                "SPEC-HAL-083 Phase-14: Insert key {:?} not found in scene graph. \
                  A key marked as inserted MUST exist in the current frame's scene.",
                 key
             );
@@ -1138,7 +1138,7 @@ impl CacheReadinessConsumer {
             if let Some(prev_kind) = prev_kinds.get(key) {
                 assert!(
                     *prev_kind == *current_kind,
-                    "RFC-HAL-083 Phase-14: Node type changed for stable key {:?}. \
+                    "SPEC-HAL-083 Phase-14: Node type changed for stable key {:?}. \
                      Previous: {:?}, Current: {:?}. \
                      A stable key MUST NOT change node types across frames.",
                     key,
@@ -1162,7 +1162,7 @@ impl CacheReadinessConsumer {
             SceneNode::Rect(n) => {
                 assert!(
                     n.rect.width.is_finite() && n.rect.height.is_finite(),
-                    "RFC-HAL-083 Phase-14: Rect node {:?} has invalid geometry: {:?}",
+                    "SPEC-HAL-083 Phase-14: Rect node {:?} has invalid geometry: {:?}",
                     key,
                     n.rect
                 );
@@ -1170,7 +1170,7 @@ impl CacheReadinessConsumer {
             SceneNode::BorderRect(n) => {
                 assert!(
                     n.rect.width.is_finite() && n.rect.height.is_finite(),
-                    "RFC-HAL-083 Phase-14: BorderRect node {:?} has invalid geometry: {:?}",
+                    "SPEC-HAL-083 Phase-14: BorderRect node {:?} has invalid geometry: {:?}",
                     key,
                     n.rect
                 );
@@ -1178,7 +1178,7 @@ impl CacheReadinessConsumer {
             SceneNode::RoundedRect(n) => {
                 assert!(
                     n.rect.width.is_finite() && n.rect.height.is_finite(),
-                    "RFC-HAL-083 Phase-14: RoundedRect node {:?} has invalid geometry: {:?}",
+                    "SPEC-HAL-083 Phase-14: RoundedRect node {:?} has invalid geometry: {:?}",
                     key,
                     n.rect
                 );
@@ -1186,7 +1186,7 @@ impl CacheReadinessConsumer {
             SceneNode::Circle(n) => {
                 assert!(
                     n.center.x.is_finite() && n.center.y.is_finite() && n.radius.is_finite(),
-                    "RFC-HAL-083 Phase-14: Circle node {:?} has invalid geometry",
+                    "SPEC-HAL-083 Phase-14: Circle node {:?} has invalid geometry",
                     key
                 );
             }
@@ -1196,7 +1196,7 @@ impl CacheReadinessConsumer {
                         && n.center.y.is_finite()
                         && n.radii.x.is_finite()
                         && n.radii.y.is_finite(),
-                    "RFC-HAL-083 Phase-14: Ellipse node {:?} has invalid geometry",
+                    "SPEC-HAL-083 Phase-14: Ellipse node {:?} has invalid geometry",
                     key
                 );
             }
@@ -1238,7 +1238,7 @@ impl SceneDiffConsumer for CacheReadinessConsumer {
 }
 
 // ============================================================================
-// RFC-HAL-083 Phase-15: Minimal Cache Skeleton (No Reuse)
+// SPEC-HAL-083 Phase-15: Minimal Cache Skeleton (No Reuse)
 // ============================================================================
 //
 // # Purpose
@@ -1394,7 +1394,7 @@ impl CacheEntry {
     pub fn assert_cpu_only(&self) {
         if self.ownership != CacheEntryOwnership::CpuOnly {
             panic!(
-                "RFC-HAL-083 Phase-20: Entry {:?} is {:?}, expected CpuOnly. \
+                "SPEC-HAL-083 Phase-20: Entry {:?} is {:?}, expected CpuOnly. \
                  Cannot mutate GPU-bound entries.",
                 self.key, self.ownership
             );
@@ -1745,7 +1745,7 @@ impl SceneCache {
     fn assert_mutation_allowed(&self) {
         if self.phase != CacheLifecyclePhase::Build {
             panic!(
-                "RFC-HAL-083 Phase-22: Cache mutation attempted in {:?} phase. \
+                "SPEC-HAL-083 Phase-22: Cache mutation attempted in {:?} phase. \
                  Mutations only allowed in Build phase. \
                  Call begin_frame() to start a new frame.",
                 self.phase
@@ -1799,7 +1799,7 @@ impl SceneCache {
 
         if current_entry_count != self.snapshot_entry_count {
             panic!(
-                "RFC-HAL-083 Phase-24: Snapshot violation! entry_count changed. \
+                "SPEC-HAL-083 Phase-24: Snapshot violation! entry_count changed. \
                  Expected {} (snapshot), found {}. \
                  Cache must be stable during Dispatch/Frozen phases.",
                 self.snapshot_entry_count, current_entry_count
@@ -1808,7 +1808,7 @@ impl SceneCache {
 
         if current_dirty_count != self.snapshot_dirty_count {
             panic!(
-                "RFC-HAL-083 Phase-24: Snapshot violation! dirty_count changed. \
+                "SPEC-HAL-083 Phase-24: Snapshot violation! dirty_count changed. \
                  Expected {} (snapshot), found {}. \
                  Cache must be stable during Dispatch/Frozen phases.",
                 self.snapshot_dirty_count, current_dirty_count
@@ -1846,7 +1846,7 @@ impl SceneCache {
             self.assert_mutation_allowed();
             if self.entries.contains_key(&key) {
                 panic!(
-                    "RFC-HAL-083 Phase-16: Duplicate insert for key {:?}. \
+                    "SPEC-HAL-083 Phase-16: Duplicate insert for key {:?}. \
                      Insert should only be called for new keys.",
                     key
                 );
@@ -1875,7 +1875,7 @@ impl SceneCache {
             self.assert_mutation_allowed();
             if !self.entries.contains_key(&key) {
                 panic!(
-                    "RFC-HAL-083 Phase-16: Remove for non-existent key {:?}. \
+                    "SPEC-HAL-083 Phase-16: Remove for non-existent key {:?}. \
                      Remove should only be called for existing keys.",
                     key
                 );
@@ -1907,7 +1907,7 @@ impl SceneCache {
             self.assert_mutation_allowed();
             if !self.entries.contains_key(&key) {
                 panic!(
-                    "RFC-HAL-083 Phase-16: Mark dirty for non-existent key {:?}. \
+                    "SPEC-HAL-083 Phase-16: Mark dirty for non-existent key {:?}. \
                      Mark dirty should only be called for existing keys.",
                     key
                 );
@@ -1970,7 +1970,7 @@ impl SceneCache {
             self.assert_mutation_allowed();
             if self.entries.contains_key(&key) {
                 panic!(
-                    "RFC-HAL-083 Phase-19: Duplicate insert for key {:?}. \
+                    "SPEC-HAL-083 Phase-19: Duplicate insert for key {:?}. \
                      insert_with_handle should only be called for new keys.",
                     key
                 );
@@ -2056,7 +2056,7 @@ impl SceneCache {
         let current_gen = *self.generations.get(&handle.key).unwrap_or(&0);
         if handle.generation != current_gen {
             panic!(
-                "RFC-HAL-083 Phase-19: Stale handle for key {:?}. \
+                "SPEC-HAL-083 Phase-19: Stale handle for key {:?}. \
                  Handle generation {} != current generation {}. \
                  Entry was removed and handle is no longer valid.",
                 handle.key, handle.generation, current_gen
@@ -2066,7 +2066,7 @@ impl SceneCache {
         if let Some(entry) = self.entries.get(&handle.key) {
             if entry.kind() != handle.kind {
                 panic!(
-                    "RFC-HAL-083 Phase-19: Kind mismatch for handle {:?}. \
+                    "SPEC-HAL-083 Phase-19: Kind mismatch for handle {:?}. \
                      Handle kind {:?} != entry kind {:?}. \
                      This indicates a programming error.",
                     handle.key,
@@ -2076,7 +2076,7 @@ impl SceneCache {
             }
         } else {
             panic!(
-                "RFC-HAL-083 Phase-19: Handle {:?} refers to non-existent entry. \
+                "SPEC-HAL-083 Phase-19: Handle {:?} refers to non-existent entry. \
                  Entry was removed but generation was not incremented correctly.",
                 handle.key
             );
@@ -2188,7 +2188,7 @@ impl SceneCache {
             let node = scene.find_node_by_key(*key);
             if node.is_none() {
                 panic!(
-                    "RFC-HAL-083 Phase-18: Cache entry {:?} has no corresponding scene node. \
+                    "SPEC-HAL-083 Phase-18: Cache entry {:?} has no corresponding scene node. \
                      Cache and scene are inconsistent.",
                     key
                 );
@@ -2199,7 +2199,7 @@ impl SceneCache {
             let scene_kind = node.kind();
             if scene_kind != entry.kind() {
                 panic!(
-                    "RFC-HAL-083 Phase-18: Cache entry {:?} has kind {:?}, \
+                    "SPEC-HAL-083 Phase-18: Cache entry {:?} has kind {:?}, \
                      but scene node has kind {:?}. Kind mismatch.",
                     key,
                     entry.kind(),
@@ -2234,7 +2234,7 @@ impl SceneCache {
         for key in &delta.inserts {
             if !self.entries.contains_key(key) {
                 panic!(
-                    "RFC-HAL-083 Phase-18: Insert key {:?} is not in cache after dispatch. \
+                    "SPEC-HAL-083 Phase-18: Insert key {:?} is not in cache after dispatch. \
                      Consumers failed to insert this key.",
                     key
                 );
@@ -2245,7 +2245,7 @@ impl SceneCache {
         for key in &delta.removes {
             if self.entries.contains_key(key) {
                 panic!(
-                    "RFC-HAL-083 Phase-18: Remove key {:?} is still in cache after dispatch. \
+                    "SPEC-HAL-083 Phase-18: Remove key {:?} is still in cache after dispatch. \
                      Consumers failed to remove this key.",
                     key
                 );
@@ -2425,7 +2425,7 @@ pub enum SceneCacheExecutionMode {
 /// - Consumers MUST NOT clear dirty themselves
 /// - Frame boundary assertion catches "forgotten dirty" bugs
 ///
-/// # Call Site (RFC-HAL-083A)
+/// # Call Site (SPEC-HAL-083A)
 ///
 /// Must be called:
 /// - After SceneGraph diff computation
@@ -2469,7 +2469,7 @@ pub fn dispatch_cache_operations(
                 let dirty = cache.dirty_count();
                 if dirty > 0 {
                     panic!(
-                        "RFC-HAL-083 Phase-17: Frame boundary assertion failed. \
+                        "SPEC-HAL-083 Phase-17: Frame boundary assertion failed. \
                          {} dirty entries remain after clear_all_dirty(). \
                          This indicates a bug in clear_all_dirty() or a consumer \
                          modified the cache after dirty resolution.",
@@ -2545,7 +2545,7 @@ impl CacheConsumer for DebugCacheConsumer {
 }
 
 // ============================================================================
-// RFC-HAL-083 Phase-16: Basic Cache Consumer (Real Insert/Remove/Update)
+// SPEC-HAL-083 Phase-16: Basic Cache Consumer (Real Insert/Remove/Update)
 // ============================================================================
 //
 // # Purpose
@@ -2643,7 +2643,7 @@ impl CacheConsumer for BasicCacheConsumer {
 }
 
 // ============================================================================
-// RFC-HAL-083 Phase-11: Identity Consumption Dry-Run (Debug-Only)
+// SPEC-HAL-083 Phase-11: Identity Consumption Dry-Run (Debug-Only)
 // ============================================================================
 //
 // # Purpose
@@ -2731,7 +2731,7 @@ pub fn trace_identity_changes(delta: &SceneDelta, current_keys: &[SceneNodeKey])
 }
 
 // ============================================================================
-// RFC-HAL-083 Phase-12: Identity Stability Assertions (Debug-Only)
+// SPEC-HAL-083 Phase-12: Identity Stability Assertions (Debug-Only)
 //
 // # Purpose
 //
@@ -2793,7 +2793,7 @@ pub fn assert_identity_stability(
         if let Some(prev_widget_id) = prev_map.get(key) {
             assert!(
                 *prev_widget_id == *current_widget_id,
-                "RFC-HAL-083 Phase-12: Identity stability violation! \
+                "SPEC-HAL-083 Phase-12: Identity stability violation! \
                  SceneNodeKey {:?} moved from widget {} to widget {}. \
                  Stable keys must maintain widget affinity across frames.",
                 key,
@@ -2811,7 +2811,7 @@ pub fn assert_identity_stability(
 }
 
 // ============================================================================
-// RFC-HAL-083 Phase-3: Diff Tests
+// SPEC-HAL-083 Phase-3: Diff Tests
 // ============================================================================
 
 #[cfg(test)]
@@ -2977,7 +2977,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-083 Phase-5: Consumption Contract Tests
+    // SPEC-HAL-083 Phase-5: Consumption Contract Tests
     // ========================================================================
 
     /// Test: into_reactions yields correct DeltaReaction variants
@@ -3065,7 +3065,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-083 Phase-6: Consumer Registration Tests
+    // SPEC-HAL-083 Phase-6: Consumer Registration Tests
     // ========================================================================
 
     /// A test consumer that does nothing (Phase-6 compliant).
@@ -3151,7 +3151,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-083 Phase-7: Execution Gate Tests
+    // SPEC-HAL-083 Phase-7: Execution Gate Tests
     // ========================================================================
 
     /// Test: Disabled mode is a NOP
@@ -3223,7 +3223,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-083 Phase-8: Deferred Execution Wiring Tests
+    // SPEC-HAL-083 Phase-8: Deferred Execution Wiring Tests
     // ========================================================================
 
     /// Test: Reactions are delivered in correct order (insert → remove → update)
@@ -3432,7 +3432,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-083 Phase-16: Cache Storage Tests
+    // SPEC-HAL-083 Phase-16: Cache Storage Tests
     // ========================================================================
 
     /// Test: Insert creates entry in cache
@@ -3613,7 +3613,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-083 Phase-17: Lifecycle Enforcement Tests
+    // SPEC-HAL-083 Phase-17: Lifecycle Enforcement Tests
     // ========================================================================
 
     /// Test: clear_all_dirty clears all dirty flags
@@ -3808,7 +3808,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-083 Phase-18: Cache↔Scene Consistency Enforcement Tests
+    // SPEC-HAL-083 Phase-18: Cache↔Scene Consistency Enforcement Tests
     // ========================================================================
 
     /// Test: assert_delta_applied passes when inserts are in cache and removes are not
@@ -3837,7 +3837,7 @@ mod tests {
     /// Test: assert_delta_applied panics when insert is missing from cache
     #[test]
     #[cfg(debug_assertions)]
-    #[should_panic(expected = "RFC-HAL-083 Phase-18: Insert key")]
+    #[should_panic(expected = "SPEC-HAL-083 Phase-18: Insert key")]
     fn test_phase18_assert_delta_applied_missing_insert() {
         let cache = SceneCache::new();
         let key1 = SceneNodeKey::new(1);
@@ -3856,7 +3856,7 @@ mod tests {
     /// Test: assert_delta_applied panics when removed key is still in cache
     #[test]
     #[cfg(debug_assertions)]
-    #[should_panic(expected = "RFC-HAL-083 Phase-18: Remove key")]
+    #[should_panic(expected = "SPEC-HAL-083 Phase-18: Remove key")]
     fn test_phase18_assert_delta_applied_retained_remove() {
         use crate::core::scene_identity::SceneNodeKind;
 
@@ -3911,7 +3911,7 @@ mod tests {
     /// Test: assert_consistent_with_scene panics for phantom cache entry
     #[test]
     #[cfg(debug_assertions)]
-    #[should_panic(expected = "RFC-HAL-083 Phase-18: Cache entry")]
+    #[should_panic(expected = "SPEC-HAL-083 Phase-18: Cache entry")]
     fn test_phase18_assert_consistent_phantom_entry() {
         use crate::core::scene_identity::SceneNodeKind;
 
@@ -3992,7 +3992,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-083 Phase-19: Handle Address Stability Tests
+    // SPEC-HAL-083 Phase-19: Handle Address Stability Tests
     // ========================================================================
 
     /// Test: insert_with_handle returns a valid handle
@@ -4048,7 +4048,7 @@ mod tests {
     /// Test: handle invalidated on remove (debug: panics, release: returns None)
     #[test]
     #[cfg(debug_assertions)]
-    #[should_panic(expected = "RFC-HAL-083 Phase-19: Stale handle")]
+    #[should_panic(expected = "SPEC-HAL-083 Phase-19: Stale handle")]
     fn test_phase19_handle_invalidated_on_remove() {
         use crate::core::scene_identity::SceneNodeKind;
 
@@ -4157,7 +4157,7 @@ mod tests {
     /// Test: re-insert after remove creates new generation
     #[test]
     #[cfg(debug_assertions)]
-    #[should_panic(expected = "RFC-HAL-083 Phase-19: Stale handle")]
+    #[should_panic(expected = "SPEC-HAL-083 Phase-19: Stale handle")]
     fn test_phase19_reinsert_after_remove_invalidates_old_handle() {
         use crate::core::scene_identity::SceneNodeKind;
 
@@ -4198,7 +4198,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-083 Phase-20: Cache Entry Ownership Split Tests
+    // SPEC-HAL-083 Phase-20: Cache Entry Ownership Split Tests
     // ========================================================================
 
     /// Test: new entry defaults to CpuOnly ownership
@@ -4240,7 +4240,7 @@ mod tests {
     /// Test: assert_cpu_only panics for GpuBound entries
     #[test]
     #[cfg(debug_assertions)]
-    #[should_panic(expected = "RFC-HAL-083 Phase-20")]
+    #[should_panic(expected = "SPEC-HAL-083 Phase-20")]
     fn test_phase20_assert_cpu_only_panics_gpu_bound() {
         use crate::core::scene_identity::SceneNodeKind;
 
@@ -4266,7 +4266,7 @@ mod tests {
     /// Test: mark_dirty panics for GpuBound entries
     #[test]
     #[cfg(debug_assertions)]
-    #[should_panic(expected = "RFC-HAL-083 Phase-20")]
+    #[should_panic(expected = "SPEC-HAL-083 Phase-20")]
     fn test_phase20_mark_dirty_panics_gpu_bound() {
         use crate::core::scene_identity::SceneNodeKind;
 
@@ -4293,7 +4293,7 @@ mod tests {
     /// Test: clear_dirty panics for GpuBound entries
     #[test]
     #[cfg(debug_assertions)]
-    #[should_panic(expected = "RFC-HAL-083 Phase-20")]
+    #[should_panic(expected = "SPEC-HAL-083 Phase-20")]
     fn test_phase20_clear_dirty_panics_gpu_bound() {
         use crate::core::scene_identity::SceneNodeKind;
 
@@ -4351,7 +4351,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-083 Phase-22: Explicit Cache Lifecycle Phases Tests
+    // SPEC-HAL-083 Phase-22: Explicit Cache Lifecycle Phases Tests
     // ========================================================================
 
     /// Test: CacheLifecyclePhase enum exists with correct variants
@@ -4456,7 +4456,7 @@ mod tests {
     /// Test: insert panics in Frozen phase
     #[test]
     #[cfg(debug_assertions)]
-    #[should_panic(expected = "RFC-HAL-083 Phase-22")]
+    #[should_panic(expected = "SPEC-HAL-083 Phase-22")]
     fn test_phase22_insert_panics_frozen() {
         use crate::core::scene_identity::SceneNodeKind;
 
@@ -4470,7 +4470,7 @@ mod tests {
     /// Test: insert panics in Dispatch phase
     #[test]
     #[cfg(debug_assertions)]
-    #[should_panic(expected = "RFC-HAL-083 Phase-22")]
+    #[should_panic(expected = "SPEC-HAL-083 Phase-22")]
     fn test_phase22_insert_panics_dispatch() {
         use crate::core::scene_identity::SceneNodeKind;
 
@@ -4484,7 +4484,7 @@ mod tests {
     /// Test: remove panics in Frozen phase
     #[test]
     #[cfg(debug_assertions)]
-    #[should_panic(expected = "RFC-HAL-083 Phase-22")]
+    #[should_panic(expected = "SPEC-HAL-083 Phase-22")]
     fn test_phase22_remove_panics_frozen() {
         use crate::core::scene_identity::SceneNodeKind;
 
@@ -4500,7 +4500,7 @@ mod tests {
     /// Test: mark_dirty panics in Frozen phase
     #[test]
     #[cfg(debug_assertions)]
-    #[should_panic(expected = "RFC-HAL-083 Phase-22")]
+    #[should_panic(expected = "SPEC-HAL-083 Phase-22")]
     fn test_phase22_mark_dirty_panics_frozen() {
         use crate::core::scene_identity::SceneNodeKind;
 
@@ -4516,7 +4516,7 @@ mod tests {
     /// Test: clear_all_dirty panics in Frozen phase
     #[test]
     #[cfg(debug_assertions)]
-    #[should_panic(expected = "RFC-HAL-083 Phase-22")]
+    #[should_panic(expected = "SPEC-HAL-083 Phase-22")]
     fn test_phase22_clear_all_dirty_panics_frozen() {
         use crate::core::scene_identity::SceneNodeKind;
 
@@ -4533,7 +4533,7 @@ mod tests {
     /// Test: insert_with_handle panics in Frozen phase
     #[test]
     #[cfg(debug_assertions)]
-    #[should_panic(expected = "RFC-HAL-083 Phase-22")]
+    #[should_panic(expected = "SPEC-HAL-083 Phase-22")]
     fn test_phase22_insert_with_handle_panics_frozen() {
         use crate::core::scene_identity::SceneNodeKind;
 
@@ -4670,7 +4670,7 @@ mod tests {
     }
 
     // ========================================================================
-    // RFC-HAL-083 Phase-23: Read-Only Dispatch Guard Tests
+    // SPEC-HAL-083 Phase-23: Read-Only Dispatch Guard Tests
     // ========================================================================
 
     /// Test: Read-only accessor works in Dispatch phase
@@ -4745,7 +4745,7 @@ mod tests {
     /// Test: get_mut panics in Dispatch phase
     #[test]
     #[cfg(debug_assertions)]
-    #[should_panic(expected = "RFC-HAL-083 Phase-22")]
+    #[should_panic(expected = "SPEC-HAL-083 Phase-22")]
     fn test_phase23_get_mut_panics_dispatch() {
         use crate::core::scene_identity::SceneNodeKind;
 
@@ -4762,7 +4762,7 @@ mod tests {
     /// Test: get_by_handle_mut panics in Dispatch phase
     #[test]
     #[cfg(debug_assertions)]
-    #[should_panic(expected = "RFC-HAL-083 Phase-22")]
+    #[should_panic(expected = "SPEC-HAL-083 Phase-22")]
     fn test_phase23_get_by_handle_mut_panics_dispatch() {
         use crate::core::scene_identity::SceneNodeKind;
 

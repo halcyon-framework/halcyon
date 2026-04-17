@@ -1,4 +1,4 @@
-// RFC-HAL-011: FixedSpacer Widget
+// SPEC-HAL-011: FixedSpacer Widget
 // A simple spacer with fixed dimensions. No children, no events, no painting.
 
 use crate::core::layout::{Constraints, LayoutResult};

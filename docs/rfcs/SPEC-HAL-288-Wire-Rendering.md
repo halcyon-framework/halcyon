@@ -1,4 +1,4 @@
-# RFC-HAL-288: **Wire Rendering — Connection Visualization Between Ports**
+# SPEC-HAL-288: **Wire Rendering — Connection Visualization Between Ports**
 
 ### *Visual Lines and Curves Connecting Node Ports*
 
@@ -6,10 +6,10 @@
 **Status:** Draft (Binding upon adoption)
 **Depends on:**
 
-* RFC-HAL-002 (Constitution & Architectural Invariants)
-* RFC-HAL-284 (Infinite Canvas)
-* RFC-HAL-285 (Canvas Item Protocol)
-* RFC-HAL-287 (Port Model)
+* SPEC-HAL-002 (Constitution & Architectural Invariants)
+* SPEC-HAL-284 (Infinite Canvas)
+* SPEC-HAL-285 (Canvas Item Protocol)
+* SPEC-HAL-287 (Port Model)
 
 ---
 
@@ -170,7 +170,7 @@ Wires have lower hit priority than nodes and ports. If a pointer event hits both
 # 7. Temporary Wire (Drag Preview)
 
 **INV-288-T1: During Connection Drag**
-When the user drags from a port (RFC-289), a temporary "preview" wire renders from the source port to the cursor position. It uses `WireVisualState::Preview`.
+When the user drags from a port (SPEC-289), a temporary "preview" wire renders from the source port to the cursor position. It uses `WireVisualState::Preview`.
 
 **INV-288-T2: Snap Preview**
 When the cursor nears a compatible port, the preview wire snaps to that port's position (instead of following the cursor exactly).

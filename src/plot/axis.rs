@@ -1,4 +1,4 @@
-// RFC-HAL-296: Axis Configuration
+// SPEC-HAL-296: Axis Configuration
 //
 // Axis type and display configuration for Plot dimensions.
 

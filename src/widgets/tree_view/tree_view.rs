@@ -1,5 +1,5 @@
 // =============================================================================
-// RFC-HAL-259: TreeView — Composite Widget (ListView-Style Composition)
+// SPEC-HAL-259: TreeView — Composite Widget (ListView-Style Composition)
 // =============================================================================
 //
 // Thin composite wrapper. Delegates body rendering to TreeViewBody
@@ -148,7 +148,7 @@ impl Default for ResizeState {
     }
 }
 
-/// TreeView — composite hierarchical widget driven by RFC-HAL-259 engines.
+/// TreeView — composite hierarchical widget driven by SPEC-HAL-259 engines.
 ///
 /// Owns shared state via `Rc<RefCell<TreeViewCore>>` (mirrors ListView's
 /// `Rc<RefCell<ListViewCore>>` pattern). Creates TreeViewBody for tree

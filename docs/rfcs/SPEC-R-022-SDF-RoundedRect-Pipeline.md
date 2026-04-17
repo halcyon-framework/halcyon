@@ -1,12 +1,12 @@
-# RFC-R-022: SDF RoundedRect Pipeline
+# SPEC-R-022: SDF RoundedRect Pipeline
 
 ### *Analytical Distance Field Rendering for Rounded Rects and Borders*
 
 **Author:** Daedalus
 **Status:** Draft
-**Depends on:** RFC-R-021 (RoundedRect Pipeline Contract),
-RFC-R-013-v2 (Shadow Pipeline — reference pattern),
-RFC-HAL-085 (Rect Pipeline)
+**Depends on:** SPEC-R-021 (RoundedRect Pipeline Contract),
+SPEC-R-013-v2 (Shadow Pipeline — reference pattern),
+SPEC-HAL-085 (Rect Pipeline)
 
 ---
 
@@ -19,9 +19,9 @@ fragment shader, producing perfect geometry at any position,
 any DPR, any scroll offset — eliminating all tessellation
 artifacts.
 
-This RFC supersedes the tessellation paths in
+This SPEC supersedes the tessellation paths in
 `add_rounded_rect` and `add_rounded_border` for rounded
-geometry. It satisfies RFC-R-021 Rule 1 (RoundedRect uses
+geometry. It satisfies SPEC-R-021 Rule 1 (RoundedRect uses
 rect pipeline) by routing through a dedicated SDF pipeline
 that uses per-batch GPU scissor clipping.
 
@@ -47,7 +47,7 @@ Tessellation-based rounded rects have three inherent defects:
    tessellation (Path::rounded_rect → flatten → triangulate),
    mesh cache lookup, and path pipeline routing. Path pipeline
    uses full-viewport scissor + shader discard for clipping,
-   which breaks per-batch clip isolation (RFC-R-021 §2.2).
+   which breaks per-batch clip isolation (SPEC-R-021 §2.2).
 
 ---
 
@@ -119,7 +119,7 @@ each pixel's logical position.
 
 New `PipelineId::SdfRect` in the batcher. Uses per-batch GPU
 scissor clipping (same as Rect pipeline), satisfying
-RFC-R-021 Rule 1. No shader discard for clipping.
+SPEC-R-021 Rule 1. No shader discard for clipping.
 
 Bind groups:
 - group(0): Globals (shared with all pipelines)
@@ -243,7 +243,7 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
 # 6. Invariants
 
 **INV-SDF-001:** SdfRect uses per-batch GPU scissor clipping.
-No shader discard for clip regions. Satisfies RFC-R-021 Rule 1.
+No shader discard for clip regions. Satisfies SPEC-R-021 Rule 1.
 
 **INV-SDF-002:** All SDF params are per-vertex (flat
 interpolated). No per-batch uniform buffer for shape geometry.
@@ -268,7 +268,7 @@ smoothstep can evaluate them.
 
 **FORBID-SDF-001:** SdfRect MUST NOT use the path pipeline.
 The path pipeline uses full-viewport scissor + shader discard,
-breaking per-batch clip isolation (RFC-R-021 §2.2).
+breaking per-batch clip isolation (SPEC-R-021 §2.2).
 
 **FORBID-SDF-002:** SdfRect MUST NOT tessellate rounded
 corners on the CPU. The fragment shader evaluates geometry
@@ -310,11 +310,11 @@ dispatch. Path tessellation still available as fallback.
 mesh path.
 
 **Phase 4:** Cleanup. Remove dead tessellation code paths for
-rounded rects and borders. Update RFC-R-021 contract.
+rounded rects and borders. Update SPEC-R-021 contract.
 
 ---
 
-# 10. Constitutional Compliance (RFC-HAL-002A)
+# 10. Constitutional Compliance (SPEC-HAL-002A)
 
 | Pillar | Status |
 |--------|--------|

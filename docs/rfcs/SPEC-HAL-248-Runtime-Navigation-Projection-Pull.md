@@ -1,23 +1,23 @@
-# RFC-HAL-248: Runtime Navigation Projection Pull Contract
+# SPEC-HAL-248: Runtime Navigation Projection Pull Contract
 
 **Status:** Binding
-**Series:** RFC-HAL (Navigation / Runtime)
+**Series:** SPEC-HAL (Navigation / Runtime)
 **Layer:** Runtime Frame Loop / Projection Consumption
 **Authority Owner:** Runtime Glue (frame loop in `App::run_ui_loop`)
-**Depends On:** RFC-HAL-233, RFC-HAL-234, RFC-HAL-235, RFC-HAL-236, RFC-HAL-237, RFC-HAL-246, RFC-HAL-247
+**Depends On:** SPEC-HAL-233, SPEC-HAL-234, SPEC-HAL-235, SPEC-HAL-236, SPEC-HAL-237, SPEC-HAL-246, SPEC-HAL-247
 
 ---
 
 ## 1. Purpose
 
-This RFC codifies the runtime navigation projection pull pipeline as implemented in the frame loop.
+This SPEC codifies the runtime navigation projection pull pipeline as implemented in the frame loop.
 
 Navigation state is produced by NavigationHost and translated into compositor surface mutations by NavigationSurfaceOrchestrator. Rendering code requires a stable, per-frame snapshot of this state. The projection pull pipeline bridges these two worlds: it reads orchestrator state, resolves surface identifiers through the compositor, and deposits the result in ScreenHost for render consumption.
 
-This RFC documents existing behavior. It introduces no new features, no alternative designs, and no extensibility points.
+This SPEC documents existing behavior. It introduces no new features, no alternative designs, and no extensibility points.
 
 ScreenHost is the sole runtime consumer of projection data because:
-- It is a permanent runtime resident (RFC-HAL-247).
+- It is a permanent runtime resident (SPEC-HAL-247).
 - It is navigation-agnostic — it imports zero navigation types.
 - It is the root widget of the widget tree, positioned at the boundary between navigation authority and rendering.
 - It already exists as the mount point for screen and modal subtrees.
@@ -72,10 +72,10 @@ The runtime glue function that executes this sequence is `pull_navigation_projec
 |---|---|---|
 | Navigation path resolution | NavigationHost | None |
 | Surface lifecycle (create/destroy) | NavigationSurfaceOrchestrator | None |
-| Focus routing | NavigationSurfaceOrchestrator (RFC-HAL-235) | None |
-| Overlay composition | NavigationSurfaceOrchestrator (RFC-HAL-236) | None |
+| Focus routing | NavigationSurfaceOrchestrator (SPEC-HAL-235) | None |
+| Overlay composition | NavigationSurfaceOrchestrator (SPEC-HAL-236) | None |
 | Surface identity resolution | Compositor (SurfaceStack) | None |
-| Projection data shape | NavigationProjection (RFC-HAL-246) | None |
+| Projection data shape | NavigationProjection (SPEC-HAL-246) | None |
 | Projection consumption | ScreenHost | Sole consumer |
 | Rendering of projection data | Rendering code reading ScreenHost | Reader only |
 
@@ -135,7 +135,7 @@ ScreenHost must not determine focus from `navigation_surfaces` ordering. ScreenH
 ScreenHost must not store `SurfaceId` values as retained state across frames. The `projected_view` field is replaced wholesale each frame. No surface identity tracking, comparison, or animation state is derived from stored `SurfaceId` values within ScreenHost.
 
 **FP-248-08: Multiple Projection Consumers.**
-No second consumer of `ProjectedSurfaceView` may be introduced. The pipeline terminates at ScreenHost. Adding a second storage point for projection data is a violation of this RFC.
+No second consumer of `ProjectedSurfaceView` may be introduced. The pipeline terminates at ScreenHost. Adding a second storage point for projection data is a violation of this SPEC.
 
 ---
 
@@ -158,41 +158,41 @@ The pipeline is headless:
 
 ---
 
-## 8. Relationship to RFC-HAL-246
+## 8. Relationship to SPEC-HAL-246
 
-RFC-HAL-246 defines:
+SPEC-HAL-246 defines:
 - The `NavigationProjection` struct and its field sourcing.
 - The `project()` access API on `NavigationSurfaceOrchestrator`.
 - Invariants governing projection data shape, authority, and idempotency.
 - SurfaceStack's role as a passive consumer within the compositor.
 
-RFC-HAL-248 defines:
+SPEC-HAL-248 defines:
 - The runtime pull sequence that connects `project()` output to ScreenHost.
 - ScreenHost's role as the sole runtime consumer of resolved projection data (`ProjectedSurfaceView`).
 - The frame-loop integration point (step 7.5).
 - Prohibitions on alternative consumption patterns.
 
 The boundary is:
-- RFC-HAL-246 governs what projection data contains and how it is produced.
-- RFC-HAL-248 governs how projection data flows through the runtime and where it terminates.
-- SurfaceStack (RFC-HAL-246 scope) resolves `SurfaceId` to `SurfaceDescriptor` inside `apply_projection()`.
-- ScreenHost (RFC-HAL-248 scope) stores the resolved `ProjectedSurfaceView` for rendering.
+- SPEC-HAL-246 governs what projection data contains and how it is produced.
+- SPEC-HAL-248 governs how projection data flows through the runtime and where it terminates.
+- SurfaceStack (SPEC-HAL-246 scope) resolves `SurfaceId` to `SurfaceDescriptor` inside `apply_projection()`.
+- ScreenHost (SPEC-HAL-248 scope) stores the resolved `ProjectedSurfaceView` for rendering.
 - `NavigationProjection` never reaches ScreenHost. `ProjectedSurfaceView` never reaches the orchestrator.
 
 ---
 
 ## 9. Stability Declaration
 
-This RFC defines a closed authority boundary. The runtime projection pull pipeline, ScreenHost's sole-consumer role, and all forbidden patterns specified herein are permanent.
+This SPEC defines a closed authority boundary. The runtime projection pull pipeline, ScreenHost's sole-consumer role, and all forbidden patterns specified herein are permanent.
 
-Extension of this boundary requires a new RFC. No new RFC may:
+Extension of this boundary requires a new SPEC. No new SPEC may:
 - Add a second consumer of `ProjectedSurfaceView`.
 - Introduce push-based, event-based, or observer-based projection delivery.
 - Allow any widget other than ScreenHost to store or read projection data.
 - Expose `NavigationProjection` outside runtime glue.
 - Cache projection data across frames.
 
-Guard tests in `src/tests/navigation_projection_boundary_guard.rs` enforce this boundary at the code level. Violations that compile are violations of this RFC.
+Guard tests in `src/tests/navigation_projection_boundary_guard.rs` enforce this boundary at the code level. Violations that compile are violations of this SPEC.
 
 ---
 
@@ -204,9 +204,9 @@ Runtime glue pulls `NavigationProjection` from the orchestrator, passes it to `C
 
 The renderer consumes `SurfaceStackSnapshot` produced by `Compositor::snapshot()`. This is the rendering data path. The renderer iterates surfaces in compositor-provided order and delegates to GPU pipelines. The renderer does not import, reference, or receive `NavigationProjection`, `ProjectedSurfaceView`, or any type from the navigation or orchestrator modules. The renderer has no knowledge that projection exists.
 
-These two data paths share no types, no state, and no communication channel. `ProjectedSurfaceView` never enters the renderer. `SurfaceStackSnapshot` is not derived from projection. Resolution (RFC-HAL-246, RFC-HAL-247 §6) is mapping-only and does not introduce navigation semantics into compositor-native types.
+These two data paths share no types, no state, and no communication channel. `ProjectedSurfaceView` never enters the renderer. `SurfaceStackSnapshot` is not derived from projection. Resolution (SPEC-HAL-246, SPEC-HAL-247 §6) is mapping-only and does not introduce navigation semantics into compositor-native types.
 
-This boundary is sealed. It is enforced by guard tests in `src/tests/navigation_projection_boundary_guard.rs` and by the governance constitution (RFC-HAL-232 §7, RFC-HAL-247 §7).
+This boundary is sealed. It is enforced by guard tests in `src/tests/navigation_projection_boundary_guard.rs` and by the governance constitution (SPEC-HAL-232 §7, SPEC-HAL-247 §7).
 
 ---
 
@@ -219,7 +219,7 @@ NavigationHost
 NavigationSurfaceOrchestrator
      |
      v
-NavigationProjection          (RFC-HAL-246 data shape)
+NavigationProjection          (SPEC-HAL-246 data shape)
      |
      v
 Compositor::apply_projection  (read-only resolution)

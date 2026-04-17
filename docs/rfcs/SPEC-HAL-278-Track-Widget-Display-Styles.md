@@ -1,4 +1,4 @@
-# RFC-HAL-278: **Track Widget Display Styles**
+# SPEC-HAL-278: **Track Widget Display Styles**
 
 ### *Unified Visual Mode System for Track-Based Widgets*
 
@@ -6,10 +6,10 @@
 **Status:** Implemented
 **Depends on:**
 
-* RFC-HAL-002 (Constitution & Architectural Invariants)
-* RFC-HAL-210 (Slider Control and Value Exposure Invariants)
-* RFC-HAL-211 (ProgressBar and BusyIndicator)
-* RFC-HAL-275 (RangeSlider)
+* SPEC-HAL-002 (Constitution & Architectural Invariants)
+* SPEC-HAL-210 (Slider Control and Value Exposure Invariants)
+* SPEC-HAL-211 (ProgressBar and BusyIndicator)
+* SPEC-HAL-275 (RangeSlider)
 
 ---
 
@@ -196,7 +196,7 @@ Bugs encountered and documented for future reference:
 
 # 11. Acceptance Criteria
 
-- Track style identical to pre-RFC behavior
+- Track style identical to pre-SPEC behavior
 - Bar style: square bar with edge tabs, center-drag on RangeSlider
 - Pill style: capsule shape on ProgressBar and BusyIndicator
 - Radial style: circular arc gauge with angular drag on Slider

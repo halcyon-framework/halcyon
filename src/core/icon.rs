@@ -1,4 +1,4 @@
-//! RFC-HAL-265 §3–§6: Core icon type system.
+//! SPEC-HAL-265 §3–§6: Core icon type system.
 //!
 //! Pure data types for icon identity, classification, definition, and registry.
 //! No renderer or widget dependencies.
@@ -96,7 +96,7 @@ pub enum IconRenderMode {
     Stroke,
 }
 
-/// Logical pixel sizes per RFC-HAL-095 §11.
+/// Logical pixel sizes per SPEC-HAL-095 §11.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IconSize {
     XS,
@@ -162,7 +162,7 @@ impl IconRegistry {
     }
 }
 
-/// Violation found by `validate_icon` per RFC-HAL-265A.
+/// Violation found by `validate_icon` per SPEC-HAL-265A.
 #[derive(Debug, Clone)]
 pub enum IconViolation {
     /// Coordinate outside `[0.0, viewbox]` (1.0 overshoot tolerance for strokes).
@@ -181,7 +181,7 @@ pub enum IconViolation {
     ViewboxNotStandard { width: f32, height: f32 },
 }
 
-/// Validate an icon definition against the visual rendering contract (RFC-HAL-265A).
+/// Validate an icon definition against the visual rendering contract (SPEC-HAL-265A).
 pub fn validate_icon(def: &IconDefinition) -> Result<(), Vec<IconViolation>> {
     let mut violations = Vec::new();
 

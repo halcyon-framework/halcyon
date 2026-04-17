@@ -1,11 +1,11 @@
-# RFC-HAL-132
+# SPEC-HAL-132
 
 **Platform Parity Capabilities & System Integration Contracts**
 
 **Status:** Design / Binding
 **Layer:** Engine infrastructure (cross-cutting, non-widget)
 **Scope:** Capabilities required to reach parity with mature native UI frameworks
-**Depends on:** RFC-HAL-001, 002, 018, 042, 044, 079, 080, 131A, 131B
+**Depends on:** SPEC-HAL-001, 002, 018, 042, 044, 079, 080, 131A, 131B
 **Explicit goal:** Define *what* Halcyon must support to match native platforms — without importing *how* they do it.
 
 ---
@@ -23,7 +23,7 @@ However, mature native frameworks (Apple, Android, Qt, Flutter) still possess **
 
 These gaps are **structural**, not cosmetic.
 
-This RFC defines **only the missing capability surface**, expressed as **engine-level contracts**, without copying APIs, naming, or internal designs from any platform.
+This SPEC defines **only the missing capability surface**, expressed as **engine-level contracts**, without copying APIs, naming, or internal designs from any platform.
 
 ---
 
@@ -69,7 +69,7 @@ Native systems treat accessibility as:
 * synchronized with UI state
 * queryable and navigable independently of rendering
 
-Halcyon has RFC-HAL-023 and 125, but lacks **engine-level projection timing guarantees**.
+Halcyon has SPEC-HAL-023 and 125, but lacks **engine-level projection timing guarantees**.
 
 ---
 
@@ -246,23 +246,23 @@ Deterministic output is preserved regardless of hints.
 
 ---
 
-## SECTION E — What This RFC Explicitly Does NOT Do
+## SECTION E — What This SPEC Explicitly Does NOT Do
 
 * ❌ No widget APIs
 * ❌ No OS-specific bindings
 * ❌ No imitation of UIKit / Android / Qt internals
 * ❌ No policy decisions
 
-This RFC defines **capability surfaces only**.
+This SPEC defines **capability surfaces only**.
 
 ---
 
-## SECTION F — Relationship to Existing RFCs
+## SECTION F — Relationship to Existing SPECs
 
-* Complements **RFC-HAL-018 (App Framework)**
-* Extends **RFC-HAL-023 / 125 (Accessibility)**
-* Integrates with **RFC-HAL-042 / 044 (Frame Loop, UI Thread)**
-* Builds on **RFC-HAL-131A/B (Scroll & Virtualization)**
+* Complements **SPEC-HAL-018 (App Framework)**
+* Extends **SPEC-HAL-023 / 125 (Accessibility)**
+* Integrates with **SPEC-HAL-042 / 044 (Frame Loop, UI Thread)**
+* Builds on **SPEC-HAL-131A/B (Scroll & Virtualization)**
 
 No conflicts.
 
@@ -270,7 +270,7 @@ No conflicts.
 
 ## SECTION G — Competitive Positioning (Reality Check)
 
-After RFC-HAL-132:
+After SPEC-HAL-132:
 
 Halcyon will still **not** have:
 
@@ -285,13 +285,13 @@ But it **will** have:
 * stronger text pipeline than Flutter
 * stricter invariants than Qt
 
-This RFC closes the **structural gap**, not the historical one.
+This SPEC closes the **structural gap**, not the historical one.
 
 ---
 
 ## SECTION H — Acceptance Criteria
 
-RFC-HAL-132 is complete when:
+SPEC-HAL-132 is complete when:
 
 * [ ] Engine can host foreign system surfaces
 * [ ] Accessibility tree updates without render dependency

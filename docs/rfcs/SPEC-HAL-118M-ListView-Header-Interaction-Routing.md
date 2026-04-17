@@ -1,11 +1,11 @@
-# RFC-HAL-118M: ListView Header Interaction Routing
+# SPEC-HAL-118M: ListView Header Interaction Routing
 
 **Status:** Deprecated
 **Layer:** ListView / Header Interaction Routing
 
-> **DEPRECATED:** This RFC assumes List as substrate with columnar behavior layered on top,
-> which is architecturally invalid. The entire RFC-HAL-117/118 series is deprecated.
-> A new RFC series with a correct root abstraction is required.
+> **DEPRECATED:** This SPEC assumes List as substrate with columnar behavior layered on top,
+> which is architecturally invalid. The entire SPEC-HAL-117/118 series is deprecated.
+> A new SPEC series with a correct root abstraction is required.
 
 ---
 
@@ -17,20 +17,20 @@
 
 **Depends on:**
 
-* RFC-HAL-118B – ListView Columnar Contract
-* RFC-HAL-118L – ListView Column Hit-Zone Contract
-* RFC-HAL-118F – ListView Column Resize Contract
-* RFC-HAL-118H – ListView Sort Affordance Contract
-* RFC-HAL-118J – ListView Column Separator Model
-* RFC-HAL-038 – Focus Model & Input Routing
-* RFC-HAL-128 – Pointer Capture & Gesture Arbitration
-* RFC-HAL-009 – Event Routing & Hit-Testing
+* SPEC-HAL-118B – ListView Columnar Contract
+* SPEC-HAL-118L – ListView Column Hit-Zone Contract
+* SPEC-HAL-118F – ListView Column Resize Contract
+* SPEC-HAL-118H – ListView Sort Affordance Contract
+* SPEC-HAL-118J – ListView Column Separator Model
+* SPEC-HAL-038 – Focus Model & Input Routing
+* SPEC-HAL-128 – Pointer Capture & Gesture Arbitration
+* SPEC-HAL-009 – Event Routing & Hit-Testing
 
 ---
 
 ## 1. Purpose
 
-This RFC defines **how pointer and gesture events are routed inside the ListView HeaderBand**.
+This SPEC defines **how pointer and gesture events are routed inside the ListView HeaderBand**.
 
 It establishes a strict, deterministic routing pipeline that prevents interaction conflicts between:
 
@@ -40,10 +40,10 @@ It establishes a strict, deterministic routing pipeline that prevents interactio
 * inert header regions
 * List body selection
 
-This RFC does **not** define geometry.
-Hit geometry is defined by RFC-HAL-118L.
+This SPEC does **not** define geometry.
+Hit geometry is defined by SPEC-HAL-118L.
 
-This RFC defines **event flow, capture, propagation, and cancellation**.
+This SPEC defines **event flow, capture, propagation, and cancellation**.
 
 ---
 
@@ -81,7 +81,7 @@ List MUST NOT receive header-originated pointer events.
 
 All pointer events targeting the HeaderBand MUST follow this pipeline:
 
-1. Hit-test against header hit-zones (RFC-HAL-118L)
+1. Hit-test against header hit-zones (SPEC-HAL-118L)
 2. Resolve interaction mode
 3. Optionally acquire pointer capture
 4. Dispatch interaction intent
@@ -95,7 +95,7 @@ No shortcuts. No fallthrough.
 
 Exactly **one** interaction mode may be active per pointer sequence.
 
-Resolution order is fixed and MUST match RFC-HAL-118L priority:
+Resolution order is fixed and MUST match SPEC-HAL-118L priority:
 
 1. Resize
 2. Separator (alias of resize)
@@ -169,7 +169,7 @@ If PointerDown occurs in inert header area:
 Resize MUST terminate on PointerUp:
 
 * Capture is released
-* Resize commit occurs (RFC-HAL-118F)
+* Resize commit occurs (SPEC-HAL-118F)
 
 ---
 
@@ -250,12 +250,12 @@ Header interactions never propagate to List body.
 
 ---
 
-## 13. Relationship to Other RFCs
+## 13. Relationship to Other SPECs
 
-* RFC-HAL-118L defines *where* interactions occur
-* RFC-HAL-118F defines *what resize means*
-* RFC-HAL-118H defines *what sorting means*
-* RFC-HAL-118N will define *where resulting state lives*
+* SPEC-HAL-118L defines *where* interactions occur
+* SPEC-HAL-118F defines *what resize means*
+* SPEC-HAL-118H defines *what sorting means*
+* SPEC-HAL-118N will define *where resulting state lives*
 
 ---
 
@@ -264,7 +264,7 @@ Header interactions never propagate to List body.
 Header interaction bugs are not visual bugs.
 They are routing bugs.
 
-This RFC ensures header logic is:
+This SPEC ensures header logic is:
 
 * isolated
 * deterministic
@@ -278,7 +278,7 @@ No accidental coupling.
 
 ## 15. Summary
 
-This RFC freezes ListView header interaction routing as a **closed system**.
+This SPEC freezes ListView header interaction routing as a **closed system**.
 
 Once pointer input enters the header, it **never leaks out** until resolution.
 

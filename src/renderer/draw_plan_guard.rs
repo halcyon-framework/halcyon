@@ -1,4 +1,4 @@
-//! RFC-HAL-084 DrawPlan/CompiledDrawPlan Boundary Guard
+//! SPEC-HAL-084 DrawPlan/CompiledDrawPlan Boundary Guard
 //!
 //! This module provides compile-time enforcement that the DrawPlan →
 //! CompiledDrawPlan boundary remains frozen and correctly enforces
@@ -11,7 +11,7 @@
 //! 3. Trait bounds verifying DrawPlan is CPU-only (Send + Sync)
 //! 4. CompiledDrawPlan is intentionally NOT Send (contains GPU resources)
 //!
-//! # Boundary Contract (RFC-HAL-084)
+//! # Boundary Contract (SPEC-HAL-084)
 //!
 //! DrawPlan (Build phase output):
 //! - CPU-only data, no GPU handles
@@ -51,9 +51,9 @@ mod tests {
     /// DrawPlan, this test will FAIL TO COMPILE with:
     /// `error[E0027]: pattern does not mention field `<new_field>``
     ///
-    /// Allowed fields (RFC-HAL-084 + RFC-HAL-081B):
+    /// Allowed fields (SPEC-HAL-084 + SPEC-HAL-081B):
     /// - primitives, path_draws, path_clips, batches
-    /// - RFC-HAL-163: surface_data (HashMap<SurfaceId, SurfaceSceneData>), surface_stack
+    /// - SPEC-HAL-163: surface_data (HashMap<SurfaceId, SurfaceSceneData>), surface_stack
     #[test]
     fn draw_plan_abi_frozen() {
         use crate::compositor::{Compositor, SceneKey};
@@ -61,12 +61,12 @@ mod tests {
 
         let mut builder = DrawPlanBuilder::new();
         let scene = SceneGraph::new();
-        // RFC-HAL-081B: Use build_multi() - compositor path is mandatory
+        // SPEC-HAL-081B: Use build_multi() - compositor path is mandatory
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
         let surface_id =
             compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
 
-        // RFC-HAL-163: build_multi() takes per-surface scenes HashMap
+        // SPEC-HAL-163: build_multi() takes per-surface scenes HashMap
         let mut surface_scenes = HashMap::new();
         surface_scenes.insert(surface_id, scene);
         let plan = builder.build_multi(
@@ -77,7 +77,7 @@ mod tests {
             0,
         );
 
-        // RFC-HAL-163: Exhaustive destructuring - compile fails if fields added/removed
+        // SPEC-HAL-163: Exhaustive destructuring - compile fails if fields added/removed
         let DrawPlan {
             surface_data: _,
             surface_stack: _,
@@ -98,7 +98,7 @@ mod tests {
         // - Vec<DrawBatch> (24 bytes)
         // - u32 x2 (8 bytes)
         // - Color (16 bytes)
-        // - SurfaceStackSnapshot (~24 bytes) - MANDATORY per RFC-HAL-081B
+        // - SurfaceStackSnapshot (~24 bytes) - MANDATORY per SPEC-HAL-081B
         // Allow generous headroom
         assert!(
             size <= 256,
@@ -133,12 +133,12 @@ mod tests {
         assert_send_sync::<Vec<DrawBatch>>();
         assert_send_sync::<u32>();
         assert_send_sync::<Color>();
-        assert_send_sync::<SurfaceStackSnapshot<MultiSurfaceContract>>(); // MANDATORY per RFC-HAL-081B
+        assert_send_sync::<SurfaceStackSnapshot<MultiSurfaceContract>>(); // MANDATORY per SPEC-HAL-081B
     }
 
     /// Verify DrawPlanBuilder::build_multi() produces correct output.
     ///
-    /// RFC-HAL-081B: build_multi() is the canonical path.
+    /// SPEC-HAL-081B: build_multi() is the canonical path.
     #[test]
     fn draw_plan_builder_with_surfaces() {
         use crate::compositor::{Compositor, SceneKey};
@@ -147,22 +147,22 @@ mod tests {
         let mut builder = DrawPlanBuilder::new();
         let scene = SceneGraph::new();
 
-        // build_multi() with surfaces - mandatory path per RFC-HAL-081B
+        // build_multi() with surfaces - mandatory path per SPEC-HAL-081B
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
         let surface_id =
             compositor.create_surface(0, RectF::new(0.0, 0.0, 100.0, 100.0), SceneKey::BASE);
         let snapshot = compositor.snapshot_multi();
 
-        // RFC-HAL-163: build_multi() takes per-surface scenes HashMap
+        // SPEC-HAL-163: build_multi() takes per-surface scenes HashMap
         let mut surface_scenes = HashMap::new();
         surface_scenes.insert(surface_id, scene);
         let plan = builder.build_multi(&surface_scenes, snapshot, &mut MeshCache::new(), 1.0, 0);
-        // RFC-HAL-081B: surface_stack is mandatory (not Option), verify it has data
+        // SPEC-HAL-081B: surface_stack is mandatory (not Option), verify it has data
         assert!(!plan.surface_stack.is_empty());
     }
 
     // NOTE: Previous test `draw_plan_builder_legacy_panics` was removed because
-    // the legacy `build()` method no longer exists. RFC-HAL-081B enforcement is now
+    // the legacy `build()` method no longer exists. SPEC-HAL-081B enforcement is now
     // by construction: only `build_multi()` exists, making the non-compositor
     // path unrepresentable at the API level.
 
@@ -174,7 +174,7 @@ mod tests {
     // We verify its structure through documentation and type-level checks.
     // The exhaustive destructuring guard is in the renderer itself.
     //
-    // RFC-HAL-081A: CompiledDrawPlan now includes surface_stack for
+    // SPEC-HAL-081A: CompiledDrawPlan now includes surface_stack for
     // surface-ordered rendering (INV-COMP-P04).
 
     /// Verify CompiledDrawPlan is NOT Send.
@@ -212,7 +212,7 @@ mod tests {
         // - Vec<TextQuad> (24 bytes)
         // - HashMap<u64, u32> (48 bytes)
         // - wgpu::Color (32 bytes)
-        // - SurfaceStackSnapshot (~24 bytes, RFC-HAL-081A)
+        // - SurfaceStackSnapshot (~24 bytes, SPEC-HAL-081A)
         // Allow generous headroom for platform variation
         assert!(
             size <= 512,
@@ -241,12 +241,12 @@ mod tests {
         // DrawPlanBuilder produces DrawPlan
         let mut builder = DrawPlanBuilder::new();
         let scene = SceneGraph::new();
-        // RFC-HAL-081B: Use build_multi() - compositor path is mandatory
+        // SPEC-HAL-081B: Use build_multi() - compositor path is mandatory
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
         let surface_id =
             compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
 
-        // RFC-HAL-163: build_multi() takes per-surface scenes HashMap
+        // SPEC-HAL-163: build_multi() takes per-surface scenes HashMap
         let mut surface_scenes = HashMap::new();
         surface_scenes.insert(surface_id, scene);
         let plan: DrawPlan<MultiSurfaceContract> = builder.build_multi(
@@ -267,7 +267,7 @@ mod tests {
     /// Verify DrawPlan does not expose GPU internals.
     ///
     /// DrawPlan should not contain any wgpu types directly.
-    /// RFC-HAL-163: Fields are now per-surface in surface_data.
+    /// SPEC-HAL-163: Fields are now per-surface in surface_data.
     #[test]
     fn draw_plan_no_gpu_types() {
         use crate::compositor::{Compositor, SceneKey};
@@ -275,12 +275,12 @@ mod tests {
 
         let mut builder = DrawPlanBuilder::new();
         let scene = SceneGraph::new();
-        // RFC-HAL-081B: Use build_multi() - compositor path is mandatory
+        // SPEC-HAL-081B: Use build_multi() - compositor path is mandatory
         let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
         let surface_id =
             compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
 
-        // RFC-HAL-163: build_multi() takes per-surface scenes HashMap
+        // SPEC-HAL-163: build_multi() takes per-surface scenes HashMap
         let mut surface_scenes = HashMap::new();
         surface_scenes.insert(surface_id, scene);
         let plan = builder.build_multi(
@@ -291,7 +291,7 @@ mod tests {
             0,
         );
 
-        // RFC-HAL-163: Access per-surface data to verify CPU types
+        // SPEC-HAL-163: Access per-surface data to verify CPU types
         // Fields are now in surface_data per surface, not on DrawPlan directly
         if let Some(surface_data) = plan.surface_data.get(&surface_id) {
             let _primitives: &Vec<FlatPrimitive> = &surface_data.primitives;

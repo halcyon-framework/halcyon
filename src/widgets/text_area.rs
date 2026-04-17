@@ -1,4 +1,4 @@
-// RFC-HAL-108: TextArea Widget — Multi-line plain text editor
+// SPEC-HAL-108: TextArea Widget — Multi-line plain text editor
 //
 // Reuses the editing substrate (editing.rs, editing_history.rs) and paragraph layout engine.
 // Key differences from TextField:
@@ -10,7 +10,7 @@
 // - Enter inserts newline
 //
 // ============================================================================
-// VIEWPORT & CARET VISIBILITY INVARIANTS (RFC-HAL-109 Stage G)
+// VIEWPORT & CARET VISIBILITY INVARIANTS (SPEC-HAL-109 Stage G)
 // ============================================================================
 //
 // INV-G.VIS1 — Caret Y visibility:
@@ -29,7 +29,7 @@
 //   scroll_y ∈ [0, max(0, content_height - viewport_height)]
 //
 // ============================================================================
-// SELECTION VISIBILITY INVARIANTS (RFC-HAL-109 Stage G.2)
+// SELECTION VISIBILITY INVARIANTS (SPEC-HAL-109 Stage G.2)
 // ============================================================================
 //
 // INV-G.SEL1 — Active edge visibility:
@@ -46,7 +46,7 @@
 //   Dragging selection across viewport boundary must not cause scroll jitter.
 //
 // ============================================================================
-// UNIFIED FOCUS TARGET (RFC-HAL-109 Stage G.3)
+// UNIFIED FOCUS TARGET (SPEC-HAL-109 Stage G.3)
 // ============================================================================
 //
 // INV-G.FOCUS1 — Single focus target:
@@ -206,27 +206,27 @@ pub struct TextArea {
     focused: bool,
     hover: bool,
     in_capture: bool,
-    /// RFC-HAL-159: Visual-only blink state. Mutated during paint with AllowPaintMutationGuard.
+    /// SPEC-HAL-159: Visual-only blink state. Mutated during paint with AllowPaintMutationGuard.
     blink_last_ms: Cell<u64>,
-    /// RFC-HAL-159: Visual-only blink state. Mutated during paint with AllowPaintMutationGuard.
+    /// SPEC-HAL-159: Visual-only blink state. Mutated during paint with AllowPaintMutationGuard.
     blink_caret_visible: Cell<bool>,
     /// Accumulated time for dt-based blink update in update() phase.
     /// Reset on focus acquisition and user activity.
     blink_accumulated_secs: Cell<f32>,
     config: TextAreaConfig,
-    // RFC-HAL-109 Stage F: Single-line vs multi-line editing policy
+    // SPEC-HAL-109 Stage F: Single-line vs multi-line editing policy
     editing_policy: TextEditingPolicy,
     layout_dirty: Cell<bool>,
     // K.INV1: Deferred focus visibility update (set after mutation, cleared after layout)
     needs_focus_visibility_update: Cell<bool>,
     // K3.INV1: Auto-height vertical origin (shifts when content grows above first visible line)
-    // RFC-HAL-141: Visual-only offset, NOT authoritative geometry.
+    // SPEC-HAL-141: Visual-only offset, NOT authoritative geometry.
     // Written: layout/event phases. Read: paint.
     visual_content_origin_y: Cell<f32>,
     // Cached metrics for paint (computed in layout)
     ascent: f32,
     descent: f32,
-    // RFC-HAL-141: Widget rect set in layout (no Cell - mutated only in layout phase)
+    // SPEC-HAL-141: Widget rect set in layout (no Cell - mutated only in layout phase)
     layout_rect: RectF,
     // Vertical scrollbar state for rendering and drag
     scrollbar_v: ScrollbarV,
@@ -262,7 +262,7 @@ pub struct TextArea {
 }
 
 impl TextArea {
-    /// RFC-HAL-109 Stage F: Single-line mode uses huge width to prevent wrapping.
+    /// SPEC-HAL-109 Stage F: Single-line mode uses huge width to prevent wrapping.
     const SINGLE_LINE_LAYOUT_WIDTH: f32 = 100_000.0;
 
     /// Auto-scroll speed (pixels per frame at distance threshold)
@@ -394,7 +394,7 @@ impl TextArea {
 
     /// Set the text content.
     ///
-    /// RFC-HAL-158B INV-DIRTY-TEXT-1: This setter MUST propagate dirty to the widget tree.
+    /// SPEC-HAL-158B INV-DIRTY-TEXT-1: This setter MUST propagate dirty to the widget tree.
     /// Callers must provide tree context to ensure layout invalidation.
     pub fn set_text(&mut self, text: impl Into<String>, tree: &mut WidgetTree, node_id: NodeId) {
         self.state.document.set_text(text);
@@ -404,7 +404,7 @@ impl TextArea {
         }
         // K3.INV1: Reset auto-height origin when text is replaced wholesale
         self.visual_content_origin_y.set(0.0);
-        // RFC-HAL-158B: Propagate dirty to tree
+        // SPEC-HAL-158B: Propagate dirty to tree
         tree.mark_layout_dirty(node_id);
     }
 
@@ -524,7 +524,7 @@ impl TextArea {
 
     /// Compute text viewport from an arbitrary rect.
     ///
-    /// RFC-HAL-141: Paint uses this with the absolute paint rect parameter.
+    /// SPEC-HAL-141: Paint uses this with the absolute paint rect parameter.
     /// Event handlers use `text_viewport()` which passes layout_rect (local coords).
     fn text_viewport_from_rect(&self, rect: RectF) -> RectF {
         let scroll = self.state.scroll.borrow();
@@ -687,11 +687,11 @@ impl TextArea {
     }
 
     /// Ensure focus target is visible within viewport (vertical + horizontal scrolling)
-    /// RFC-HAL-109 Stage C: Scroll-to-caret discipline
-    /// RFC-HAL-109 Stage G: Viewport & caret visibility invariants
-    /// RFC-HAL-109 Stage G.2: Selection visibility invariants
-    /// RFC-HAL-109 Stage G.3: Unified focus target (INV-G.FOCUS1)
-    /// RFC-HAL-109 Stage K.3: Auto-height vertical origin (K3.INV1)
+    /// SPEC-HAL-109 Stage C: Scroll-to-caret discipline
+    /// SPEC-HAL-109 Stage G: Viewport & caret visibility invariants
+    /// SPEC-HAL-109 Stage G.2: Selection visibility invariants
+    /// SPEC-HAL-109 Stage G.3: Unified focus target (INV-G.FOCUS1)
+    /// SPEC-HAL-109 Stage K.3: Auto-height vertical origin (K3.INV1)
     /// S1.INV5: Horizontal scroll support
     /// S2.FIX: Use fresh layout widths, not stale scroll container values
     fn ensure_focus_visible(&self) {
@@ -997,7 +997,7 @@ impl TextArea {
         let (local_x, local_y) = pe.local_pos;
         let (_, global_y) = pe.global_pos;
 
-        // RFC-HAL-110: Use unified layout for all scrollbar geometry
+        // SPEC-HAL-110: Use unified layout for all scrollbar geometry
         let h_visible = self.scrollbar_h.is_visible(content_w, viewport_w);
         let h_thickness = self.scrollbar_h.config.thickness;
 
@@ -1122,7 +1122,7 @@ impl TextArea {
         let (local_x, local_y) = pe.local_pos;
         let (global_x, _) = pe.global_pos;
 
-        // RFC-HAL-110: Use unified layout for all scrollbar geometry
+        // SPEC-HAL-110: Use unified layout for all scrollbar geometry
         let v_visible = self.scrollbar_v.is_visible(content_h, viewport_h);
         let v_thickness = self.scrollbar_v.config.thickness;
 
@@ -1239,7 +1239,7 @@ impl TextArea {
 
         let local_rect = RectF::new(0.0, 0.0, rect.width, rect.height);
 
-        // RFC-HAL-110: Update vertical scrollbar hover using unified layout
+        // SPEC-HAL-110: Update vertical scrollbar hover using unified layout
         if v_visible && !self.scrollbar_v_dragging {
             let track_limit = if h_visible {
                 rect.height - h_thickness
@@ -1259,7 +1259,7 @@ impl TextArea {
             self.scrollbar_v.state = ScrollbarState::Normal;
         }
 
-        // RFC-HAL-110: Update horizontal scrollbar hover using unified layout
+        // SPEC-HAL-110: Update horizontal scrollbar hover using unified layout
         if h_visible && !self.scrollbar_h_dragging {
             let track_limit = if v_visible {
                 rect.width - v_thickness
@@ -1470,7 +1470,7 @@ impl Widget for TextArea {
         let doc = &self.state.document;
         let doc_version = doc.version();
 
-        // RFC-HAL-109 Stage F: Get layout width from policy
+        // SPEC-HAL-109 Stage F: Get layout width from policy
         let layout_width = self.layout_width_for_policy(text_width);
 
         // INV-TEXT-GEOM-PHASE: Track layout width for synchronous rebuild
@@ -1629,7 +1629,7 @@ impl Widget for TextArea {
         // Clamp scroll target after ensure_focus_visible has had a chance to adjust it
         self.state.scroll.borrow_mut().clamp_target();
 
-        // RFC-HAL-141: Store layout rect for event handling and text_viewport().
+        // SPEC-HAL-141: Store layout rect for event handling and text_viewport().
         // This replaces the previous paint-phase widget_rect.set() call.
         self.layout_rect = RectF::new(0.0, 0.0, width, height);
 
@@ -1637,7 +1637,7 @@ impl Widget for TextArea {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        // RFC-HAL-141: layout_rect is now set in layout(), not here.
+        // SPEC-HAL-141: layout_rect is now set in layout(), not here.
         // Paint only reads layout_rect, never writes it.
         // The paint `rect` parameter is the canonical rect for this paint call.
         // Blink state is now updated in update() via dt-based timing, not here.
@@ -1681,7 +1681,7 @@ impl Widget for TextArea {
         );
         emit_rect_count += 1; // Background
 
-        // RFC-R-013-v2: Subtle inner shadow for recessed text area appearance
+        // SPEC-R-013-v2: Subtle inner shadow for recessed text area appearance
         let s = &cx.theme.shadows;
         cx.paint_inner_shadow(
             rect,
@@ -1692,7 +1692,7 @@ impl Widget for TextArea {
         );
 
         let font_size = t.typography.font_size;
-        // RFC-HAL-141 FIX: Compute text viewport from paint rect (absolute coords),
+        // SPEC-HAL-141 FIX: Compute text viewport from paint rect (absolute coords),
         // not from layout_rect (local coords). Event handlers use layout_rect (local),
         // but paint must use the absolute rect parameter.
         let text_viewport = self.text_viewport_from_rect(rect);
@@ -1731,7 +1731,7 @@ impl Widget for TextArea {
         let mut sel_color = t.colors.accents.muted;
         sel_color.a = t.typography.selection_alpha;
 
-        // RFC-EXIT-A1: Text-native selection and caret rendering
+        // SPEC-EXIT-A1: Text-native selection and caret rendering
         // Selection/caret are rendered as part of the text pass (backgrounds before glyphs)
         // This guarantees correct layering without z-index or submission order dependencies.
         let text = self.state.document.text();
@@ -1758,7 +1758,7 @@ impl Widget for TextArea {
                         let overlap_start = sel_start.max(run_start);
                         let overlap_end = sel_end.min(run_end);
 
-                        // RFC-HAL-141: Calculate X positions using layout cache boundaries,
+                        // SPEC-HAL-141: Calculate X positions using layout cache boundaries,
                         // not paint-phase text_engine.measure() calls.
                         // Boundaries have absolute x_logical from line start;
                         // subtract run_x to get positions relative to run.
@@ -1778,7 +1778,7 @@ impl Widget for TextArea {
 
                         let sel_width = sel_x_end - sel_x_start;
                         if sel_width > 0.01 {
-                            // RFC-EXIT-A1: Selection as text background span
+                            // SPEC-EXIT-A1: Selection as text background span
                             backgrounds.push(TextBackgroundSpan {
                                 x_offset: sel_x_start,
                                 y_offset: self.selection_y_offset,
@@ -1789,7 +1789,7 @@ impl Widget for TextArea {
                         }
                     }
 
-                    // RFC-EXIT-A1: Draw text with integrated selection backgrounds
+                    // SPEC-EXIT-A1: Draw text with integrated selection backgrounds
                     if !run_text.is_empty() {
                         let glyph_run = cx.text_engine.shape(run_text, font_size);
                         cx.text_engine.draw_with_backgrounds(
@@ -1852,7 +1852,7 @@ impl Widget for TextArea {
             }
         }
 
-        // RFC-EXIT-A1: Caret as text-native vertical bar
+        // SPEC-EXIT-A1: Caret as text-native vertical bar
         // Rendered after all text nodes so it appears above glyphs
         let caret_emitted = self.in_capture && self.blink_caret_visible.get();
         if caret_emitted {
@@ -1913,7 +1913,7 @@ impl Widget for TextArea {
             );
         }
 
-        // RFC-HAL-XXX: Paint scrollbars AFTER text clip ends
+        // SPEC-HAL-XXX: Paint scrollbars AFTER text clip ends
         // Scrollbars are overlays - they must NOT be clipped by text_viewport.
         // Painting them here (after end_clip but still in paint()) ensures
         // they're outside the text clip but in the same scene context.
@@ -1934,7 +1934,7 @@ impl Widget for TextArea {
         // Reset caret to visible on any user activity (event phase, not paint phase)
         self.reset_caret_blink_on_activity(cx);
 
-        // RFC-HAL-108 §13: Centralized policy enforcement (focused Key/Text only)
+        // SPEC-HAL-108 §13: Centralized policy enforcement (focused Key/Text only)
         if self.in_capture && matches!(event, Event::Key(_) | Event::Text(_)) {
             let policy = TextEditPolicy {
                 enabled: self.config.is_enabled,
@@ -2019,7 +2019,7 @@ impl Widget for TextArea {
                         let y_logical = pe.local_pos.1 - padding + scroll_y;
                         let hit_pos = hit_test(boundaries, lines, x_logical, y_logical);
 
-                        // RFC-HAL-107 §6.7: Selection reset rules
+                        // SPEC-HAL-107 §6.7: Selection reset rules
                         self.state.cursor.pos = hit_pos;
                         self.state.cursor.preferred_x = None; // §6.7.3: click clears preferred_x
                         if pe.modifiers.shift {
@@ -2213,7 +2213,7 @@ impl Widget for TextArea {
                         true
                     }
                     PointerEventKind::Scroll { delta_x, delta_y } => {
-                        // RFC-HAL-109 Stage F: Policy-controlled scroll
+                        // SPEC-HAL-109 Stage F: Policy-controlled scroll
                         // Delta values are already in logical pixels (no multiplier needed)
                         //
                         // Scroll direction mapping:
@@ -2352,7 +2352,7 @@ impl Widget for TextArea {
                 match (key_code, shift, ctrl) {
                     // ============================================================
                     // Shift+Ctrl: Block movement with selection extension
-                    // RFC-HAL-109 Stage F: Policy-controlled vertical navigation
+                    // SPEC-HAL-109 Stage F: Policy-controlled vertical navigation
                     // ============================================================
                     (KeyCode::Up, true, true) if self.editing_policy.allow_vertical_navigation => {
                         ctrl_move_up_select(
@@ -2396,7 +2396,7 @@ impl Widget for TextArea {
 
                     // ============================================================
                     // Ctrl: Block movement (paragraph boundaries)
-                    // RFC-HAL-109 Stage F: Policy-controlled vertical navigation
+                    // SPEC-HAL-109 Stage F: Policy-controlled vertical navigation
                     // ============================================================
                     (KeyCode::Up, false, true) if self.editing_policy.allow_vertical_navigation => {
                         ctrl_move_up(
@@ -2463,7 +2463,7 @@ impl Widget for TextArea {
 
                     // ============================================================
                     // Shift: Selection extension (Up/Down/Home/End)
-                    // RFC-HAL-109 Stage F: Policy-controlled vertical navigation
+                    // SPEC-HAL-109 Stage F: Policy-controlled vertical navigation
                     // ============================================================
                     (KeyCode::Up, true, false) if self.editing_policy.allow_vertical_navigation => {
                         move_up_select(
@@ -2505,7 +2505,7 @@ impl Widget for TextArea {
                     // ============================================================
                     // No modifiers: Basic navigation (Up/Down/Home/End)
                     // Note: Left/Right handled above with word navigation
-                    // RFC-HAL-109 Stage F: Policy-controlled vertical navigation
+                    // SPEC-HAL-109 Stage F: Policy-controlled vertical navigation
                     // ============================================================
                     (KeyCode::Up, false, false)
                         if self.editing_policy.allow_vertical_navigation =>
@@ -2624,7 +2624,7 @@ impl Widget for TextArea {
                     // Editing keys (ignore modifiers for these)
                     // ============================================================
                     (KeyCode::Enter, _, _) if self.editing_policy.allow_newline => {
-                        // RFC-HAL-109 Stage F: Policy-controlled newline insertion
+                        // SPEC-HAL-109 Stage F: Policy-controlled newline insertion
                         #[cfg(debug_assertions)]
                         let pre_doc_len = self.state.document.len();
                         #[cfg(debug_assertions)]
@@ -2853,7 +2853,7 @@ impl Widget for TextArea {
                 }
 
                 // Paste: Cmd/Ctrl + V
-                // RFC-HAL-109 Stage F: Policy-controlled newline normalization
+                // SPEC-HAL-109 Stage F: Policy-controlled newline normalization
                 if shortcut_mod && (text_event.text == "v" || text_event.text == "V") {
                     if let Some(clipboard_text) = cx.clipboard_get_text() {
                         let paste_text = if self.editing_policy.normalize_paste_newlines {
@@ -3023,12 +3023,12 @@ impl Widget for TextArea {
     }
 
     fn paint_overlay(&self, _cx: &mut PaintContext, _rect: RectF, _tree_widget_id: TreeWidgetId) {
-        // RFC-HAL-XXX: Scrollbars are now painted in paint() after end_clip().
+        // SPEC-HAL-XXX: Scrollbars are now painted in paint() after end_clip().
         // This ensures they're outside the text_viewport clip.
         // paint_overlay is intentionally empty for TextArea.
     }
 
-    /// RFC-HAL-131A: Return self as AnchorResolver when layout cache is valid.
+    /// SPEC-HAL-131A: Return self as AnchorResolver when layout cache is valid.
     ///
     /// Returns Some(self) only when:
     /// - layout cache is valid (layout_dirty is false)
@@ -3061,7 +3061,7 @@ impl Widget for TextArea {
 }
 
 // ============================================================================
-// RFC-HAL-131A: AnchorResolver Implementation
+// SPEC-HAL-131A: AnchorResolver Implementation
 // ============================================================================
 
 impl AnchorResolver for TextArea {
@@ -3116,7 +3116,7 @@ impl AnchorResolver for TextArea {
 }
 
 // ============================================================================
-// Test Harness (RFC-HAL-109 Stage J: Consolidated)
+// Test Harness (SPEC-HAL-109 Stage J: Consolidated)
 // ============================================================================
 
 #[cfg(any(test, feature = "test-harness"))]
@@ -3388,7 +3388,7 @@ impl TextArea {
     }
 
     /// Set layout rect for geometry tests.
-    /// RFC-HAL-141: Renamed from widget_rect to layout_rect (no longer Cell).
+    /// SPEC-HAL-141: Renamed from widget_rect to layout_rect (no longer Cell).
     pub fn set_widget_rect_for_test(&mut self, rect: crate::core::math::RectF) {
         self.layout_rect = rect;
     }
@@ -3576,9 +3576,9 @@ impl TextArea {
             0,
             std::ptr::null_mut(),
             None,  // INV-TEXT-GEOM-PHASE: No text engine in test helper
-            None,  // RFC-HAL-021 Stage 2.5: Animation capability optional
+            None,  // SPEC-HAL-021 Stage 2.5: Animation capability optional
             false, // has_pointer_capture
-            false, // RFC-HAL-268: Not relevant for test helpers
+            false, // SPEC-HAL-268: Not relevant for test helpers
         );
         self.handle_scrollbar_down(&mut cx, &pe)
     }
@@ -3600,9 +3600,9 @@ impl TextArea {
             0,
             std::ptr::null_mut(),
             None,  // INV-TEXT-GEOM-PHASE: No text engine in test helper
-            None,  // RFC-HAL-021 Stage 2.5: Animation capability optional
+            None,  // SPEC-HAL-021 Stage 2.5: Animation capability optional
             false, // has_pointer_capture
-            false, // RFC-HAL-268: Not relevant for test helpers
+            false, // SPEC-HAL-268: Not relevant for test helpers
         );
         self.handle_scrollbar_h_down(&mut cx, &pe)
     }

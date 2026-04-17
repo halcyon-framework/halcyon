@@ -1,4 +1,4 @@
-// RFC-HAL-267: SplitPane Container and Resize Invariants
+// SPEC-HAL-267: SplitPane Container and Resize Invariants
 
 use std::cell::Cell;
 

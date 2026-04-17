@@ -1,5 +1,5 @@
 // =============================================================================
-// EventLog Demo (RFC-HAL-312 Phase 1)
+// EventLog Demo (SPEC-HAL-312 Phase 1)
 // =============================================================================
 //
 // Demonstrates the EventLog widget composing ListView with:
@@ -198,7 +198,7 @@ impl Screen for EventLogDemoScreen {
     }
 
     fn on_enter(&mut self, _cx: &mut ScreenContext<'_>) {
-        println!("=== EventLog Demo (RFC-HAL-312 Phase 1 + 312A Phase 2) ===");
+        println!("=== EventLog Demo (SPEC-HAL-312 Phase 1 + 312A Phase 2) ===");
         println!();
         println!("Configuration:");
         println!("  - 200 entries across 6 severity levels");
@@ -244,7 +244,7 @@ fn main() {
         .init();
 
     let app = App::new(
-        AppConfig::new("EventLog Demo (RFC-HAL-312)")
+        AppConfig::new("EventLog Demo (SPEC-HAL-312)")
             .with_size(WINDOW_WIDTH, WINDOW_HEIGHT),
     );
     app.run(EventLogDemoScreen::new());

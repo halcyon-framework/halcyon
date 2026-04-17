@@ -1,4 +1,4 @@
-// RFC-HAL-272: ColorPicker Widget
+// SPEC-HAL-272: ColorPicker Widget
 // Interactive HSV color picker composing the SV area (custom shader pipeline)
 // with a hue strip (gradient pipeline) plus click/drag interaction.
 
@@ -67,7 +67,7 @@ enum DragTarget {
     HueStrip,
 }
 
-/// RFC-HAL-272: Interactive HSV color picker.
+/// SPEC-HAL-272: Interactive HSV color picker.
 ///
 /// Composes the SV area (custom GPU shader, `PipelineId::ColorPickerSv`) with
 /// a hue strip (gradient pipeline) and click/drag interaction for both regions.

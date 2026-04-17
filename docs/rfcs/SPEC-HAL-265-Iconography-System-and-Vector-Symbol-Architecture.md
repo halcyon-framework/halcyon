@@ -1,13 +1,13 @@
-# RFC-HAL-265 — Iconography System & Vector Symbol Architecture
+# SPEC-HAL-265 — Iconography System & Vector Symbol Architecture
 
 ### *First-Class Icon Identity, Registry, and Widget Integration for Halcyon*
 
 **Author:** JC
 **Status:** Proposed
 **Date:** 2026-02-26
-**Depends on:** RFC-HAL-002 (Constitution), RFC-HAL-264 (Vector Mesh Pipeline & Cache), RFC-HAL-005 (Scene Graph), RFC-HAL-027 (Batching), RFC-HAL-024 (Coordinate Model), RFC-HAL-096 (Color System), RFC-HAL-095 (Iconography Rules & Pixel Grid), RFC-HAL-263 (Image Pipeline), RFC-PM-004 (Geometry Authoring Space), RFC-HAL-158 (Layout Authority)
-**Supersedes:** RFC-HAL-095 §11–12 (asset pipeline and implementation plan sections only; §1–10 design rules remain valid)
-**Consumed by:** Widget RFCs requiring icon support
+**Depends on:** SPEC-HAL-002 (Constitution), SPEC-HAL-264 (Vector Mesh Pipeline & Cache), SPEC-HAL-005 (Scene Graph), SPEC-HAL-027 (Batching), SPEC-HAL-024 (Coordinate Model), SPEC-HAL-096 (Color System), SPEC-HAL-095 (Iconography Rules & Pixel Grid), SPEC-HAL-263 (Image Pipeline), SPEC-PM-004 (Geometry Authoring Space), SPEC-HAL-158 (Layout Authority)
+**Supersedes:** SPEC-HAL-095 §11–12 (asset pipeline and implementation plan sections only; §1–10 design rules remain valid)
+**Consumed by:** Widget SPECs requiring icon support
 
 ---
 
@@ -15,7 +15,7 @@
 
 Introduce a **first-class icon subsystem** that gives Halcyon structured, type-safe, cacheable, theme-aware vector icons — replacing ad-hoc path construction with a formal identity and registry model.
 
-This RFC defines:
+This SPEC defines:
 
 * `IconId` — stable identity for every icon
 * `IconDefinition` — immutable path topology in a canonical coordinate space
@@ -24,12 +24,12 @@ This RFC defines:
 * Canonical coordinate space and scaling contract
 * Layout participation (intrinsic sizing, alignment)
 * Widget integration pattern
-* Raster icon fallback (RFC-263 compliant)
+* Raster icon fallback (SPEC-263 compliant)
 * Semantic role taxonomy
 * Accessibility metadata contract
 * Theming and state color model
 
-This RFC owns **icon identity and semantics**. It does NOT own tessellation, mesh caching, or GPU rendering — those are RFC-HAL-264's domain.
+This SPEC owns **icon identity and semantics**. It does NOT own tessellation, mesh caching, or GPU rendering — those are SPEC-HAL-264's domain.
 
 ---
 
@@ -41,18 +41,18 @@ Icons are a **domain subsystem** sitting between the widget layer and the render
 Widget Layer
     ↓ IconSpec { id, size, color, stroke_width }
   ┌──────────────────────┐
-  │  Icon System         │  ← THIS RFC
+  │  Icon System         │  ← THIS SPEC
   │  (identity, registry,│
   │   scaling, layout)   │
   └──────────────────────┘
     ↓ Path + render parameters
   ┌──────────────────────┐
-  │  Vector Mesh Cache   │  ← RFC-HAL-264
+  │  Vector Mesh Cache   │  ← SPEC-HAL-264
   │  (tessellation,      │
   │   pixel snap, cache) │
   └──────────────────────┘
     ↓ PathMesh
-  Batcher → GPU Path Pipeline (RFC-R-004)
+  Batcher → GPU Path Pipeline (SPEC-R-004)
 ```
 
 Icons are NOT:
@@ -131,7 +131,7 @@ All icon paths are defined in a **normalized canonical grid**. The grid size is 
 Rationale:
 - 24×24 aligns with industry standard (Material Symbols, Lucide)
 - Allows importing icons from other systems without coordinate remapping
-- Viewbox is metadata, not a constraint — the mesh cache (RFC-264) handles actual render size
+- Viewbox is metadata, not a constraint — the mesh cache (SPEC-264) handles actual render size
 
 ### 4.2 Fill Rule
 
@@ -272,11 +272,11 @@ For non-square viewboxes (rare), the icon is scaled to fit within `spec.size × 
 
 ## 7.2 Scale Application
 
-Scaling is applied as a transform on the path commands before tessellation. The mesh cache (RFC-264) sees the final logical-pixel coordinates, not the canonical viewbox coordinates. The `render_width_q` / `render_height_q` in the cache key reflect the target size.
+Scaling is applied as a transform on the path commands before tessellation. The mesh cache (SPEC-264) sees the final logical-pixel coordinates, not the canonical viewbox coordinates. The `render_width_q` / `render_height_q` in the cache key reflect the target size.
 
 ## 7.3 No Geometry Recalculation Per Frame
 
-Once a mesh is cached for a given icon at a given size/DPR, it is reused. Size changes produce new cache entries, not per-frame recomputation. This is enforced by RFC-264 INV-VMP-003.
+Once a mesh is cached for a given icon at a given size/DPR, it is reused. Size changes produce new cache entries, not per-frame recomputation. This is enforced by SPEC-264 INV-VMP-003.
 
 ---
 
@@ -290,7 +290,7 @@ An icon's intrinsic size is its `spec.size` in both dimensions (square). This is
 
 ## 8.2 Size Tokens
 
-Following RFC-HAL-095 §3:
+Following SPEC-HAL-095 §3:
 
 | Token | Size | Primary Usage |
 |-------|------|--------------|
@@ -347,7 +347,7 @@ When a widget provides an `IconSpec`, the resolution path is:
     - `mesh`: `None` (mesh cache handles tessellation)
     - `color`: `spec.color`
     - `is_stroke`: derived from render mode
-5. Batcher's `flatten_node()` → mesh cache lookup (RFC-264) → PathDraw
+5. Batcher's `flatten_node()` → mesh cache lookup (SPEC-264) → PathDraw
 
 ## 9.2 No New SceneNode Variant
 
@@ -387,7 +387,7 @@ Icons are **stateless at render time**. They do not store theme color internally
 
 ## 10.2 Semantic Color Tokens
 
-Following RFC-HAL-096 and RFC-HAL-095 §8:
+Following SPEC-HAL-096 and SPEC-HAL-095 §8:
 
 | Token | Usage |
 |-------|-------|
@@ -415,7 +415,7 @@ The icon system does not manage state. The widget owns interaction state and tra
 
 ## 10.4 Cache Implication
 
-Color is not part of the mesh cache key (RFC-264 INV-VMP-004). A single cached mesh serves all color variants. Theme switches do not cause retessellation.
+Color is not part of the mesh cache key (SPEC-264 INV-VMP-004). A single cached mesh serves all color variants. Theme switches do not cause retessellation.
 
 ---
 
@@ -458,7 +458,7 @@ Every `IconDefinition` carries a `name` field (`&'static str`) that serves as th
 
 **Decision: Deferred.** Current `PathDraw`/`PathNode` do not carry semantic metadata. Adding accessibility annotations to scene nodes is a cross-cutting concern that affects all node types, not just icons.
 
-This RFC defines the **data source** (IconDefinition.name, IconDefinition.role). The delivery mechanism to the accessibility tree is deferred to the accessibility RFC (RFC-HAL-125) when scene graph semantic annotations are designed.
+This SPEC defines the **data source** (IconDefinition.name, IconDefinition.role). The delivery mechanism to the accessibility tree is deferred to the accessibility SPEC (SPEC-HAL-125) when scene graph semantic annotations are designed.
 
 ## 12.3 Widget Responsibility
 
@@ -474,9 +474,9 @@ Until scene-level accessibility exists, widgets using icons are responsible for:
 
 Raster icons are a fallback for cases where vector definitions are unavailable (imported bitmap icons, platform-specific glyphs).
 
-## 13.2 RFC-263 Compliance
+## 13.2 SPEC-263 Compliance
 
-Raster icons MUST follow the RFC-263 per-texture model:
+Raster icons MUST follow the SPEC-263 per-texture model:
 
 - Each raster icon variant is a separately registered texture via `register_image_rgba8_srgb()`
 - No atlas (INV-IMG-007)
@@ -503,11 +503,11 @@ A raster icon may have multiple `RasterIconSource` entries for different DPR val
 
 ## 13.4 Rendering Path
 
-Raster icons emit `SceneNode::Image` instead of `SceneNode::Path`. The mesh cache (RFC-264) is not involved. Color tinting of raster icons is applied via the image pipeline's `tint` field.
+Raster icons emit `SceneNode::Image` instead of `SceneNode::Path`. The mesh cache (SPEC-264) is not involved. Color tinting of raster icons is applied via the image pipeline's `tint` field.
 
 ## 13.5 Non-Goal
 
-Raster icons are a compatibility escape hatch, not the primary rendering path. Halcyon is vector-first. No raster-specific optimization (atlas, sprite sheets) is part of this RFC.
+Raster icons are a compatibility escape hatch, not the primary rendering path. Halcyon is vector-first. No raster-specific optimization (atlas, sprite sheets) is part of this SPEC.
 
 ---
 
@@ -530,7 +530,7 @@ This ensures:
 
 ## 14.3 Procedural Registration
 
-Procedural icons are NOT registered in the static `IconRegistry`. They are widget-local and pushed via standard `push_path()`. They benefit from the mesh cache (RFC-264) if their path commands are stable across frames.
+Procedural icons are NOT registered in the static `IconRegistry`. They are widget-local and pushed via standard `push_path()`. They benefit from the mesh cache (SPEC-264) if their path commands are stable across frames.
 
 ---
 
@@ -624,9 +624,9 @@ Procedural icon path generation completes before scene build (Phase 5). No path 
 
 * **Enforcement:** Procedural icons are resolved during widget rebuild (Phase 3); by Phase 5 all paths are immutable
 
-**INV-ICO-008 — Raster RFC-263 Compliance**
+**INV-ICO-008 — Raster SPEC-263 Compliance**
 
-Raster icon textures follow RFC-263: per-texture allocation, explicit lifetime, no atlas. `texture_id` is the only GPU reference in the scene graph.
+Raster icon textures follow SPEC-263: per-texture allocation, explicit lifetime, no atlas. `texture_id` is the only GPU reference in the scene graph.
 
 * **Enforcement:** Raster icons use existing `register_image_rgba8_srgb()` / `unregister_image()` API
 
@@ -645,23 +645,23 @@ Icons enter the scene graph in unscrolled logical coordinates. No icon-level scr
 - Multi-color glyph icons
 - Icon pack loading (dynamic registration from files)
 - SVG import pipeline
-- SDF/MSDF rendering (MSAA pipeline via RFC-R-004 is sufficient)
+- SDF/MSDF rendering (MSAA pipeline via SPEC-R-004 is sufficient)
 - State morphing (chevron rotation is a transform, not an icon system concern)
 - Density-mode automatic size switching (widgets select size tokens; icon system renders what's asked)
 
 ---
 
-# 19. Relationship to Existing RFCs
+# 19. Relationship to Existing SPECs
 
-| RFC | Relationship |
+| SPEC | Relationship |
 |-----|-------------|
-| RFC-HAL-264 (Vector Mesh Pipeline) | Substrate. This RFC produces paths; 264 caches and tessellates them |
-| RFC-HAL-095 (Iconography Rules) | Design source. Size tokens (§3), stroke weights (§4), alignment rules (§6), color model (§8) adopted. Asset pipeline (§11–12) superseded by this RFC + 264 |
-| RFC-HAL-263 (Image Pipeline) | Raster fallback uses 263's per-texture model |
-| RFC-HAL-096 (Color System) | Semantic color tokens for icon states |
-| RFC-HAL-002 (Constitution) | Pillar C (ID-based identity), §3.4/§3.7 (no widget-owned geometry), §4.7 (pure layout/paint) |
-| RFC-R-004 (GPU Path Renderer) | Terminal renderer. Icons become PathDraw instances consumed by the path pipeline |
-| RFC-PM-004 (Geometry Authoring) | Scroll compliance — icons are unscrolled at scene entry |
+| SPEC-HAL-264 (Vector Mesh Pipeline) | Substrate. This SPEC produces paths; 264 caches and tessellates them |
+| SPEC-HAL-095 (Iconography Rules) | Design source. Size tokens (§3), stroke weights (§4), alignment rules (§6), color model (§8) adopted. Asset pipeline (§11–12) superseded by this SPEC + 264 |
+| SPEC-HAL-263 (Image Pipeline) | Raster fallback uses 263's per-texture model |
+| SPEC-HAL-096 (Color System) | Semantic color tokens for icon states |
+| SPEC-HAL-002 (Constitution) | Pillar C (ID-based identity), §3.4/§3.7 (no widget-owned geometry), §4.7 (pure layout/paint) |
+| SPEC-R-004 (GPU Path Renderer) | Terminal renderer. Icons become PathDraw instances consumed by the path pipeline |
+| SPEC-PM-004 (Geometry Authoring) | Scroll compliance — icons are unscrolled at scene entry |
 
 ---
 
@@ -735,14 +735,14 @@ Icons enter the scene graph in unscrolled logical coordinates. No icon-level scr
 
 # 24. Result
 
-After implementation of RFC-HAL-265:
+After implementation of SPEC-HAL-265:
 
 - Every icon in Halcyon has a stable `IconId` and immutable `IconDefinition`
 - Widgets request icons through `IconSpec` — never construct geometry
 - Icon registry is static, pure, and compile-time
-- Icons are vector-first, rendered through the existing path pipeline with mesh caching (RFC-264)
+- Icons are vector-first, rendered through the existing path pipeline with mesh caching (SPEC-264)
 - Color is injected at render time — theme switches are free
-- Raster fallback follows RFC-263 per-texture model
+- Raster fallback follows SPEC-263 per-texture model
 - Semantic roles enable future accessibility integration
 - No new scene node types, no new GPU pipelines, no new shaders
 - Architecture scales to hundreds of icons without structural change

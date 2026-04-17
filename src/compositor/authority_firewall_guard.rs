@@ -1,4 +1,4 @@
-//! RFC-HAL-081A/150 Authority Firewall Guard
+//! SPEC-HAL-081A/150 Authority Firewall Guard
 //!
 //! This module provides compile-time enforcement that the compositor module
 //! does NOT import or expose forbidden types from widget, event, layout,

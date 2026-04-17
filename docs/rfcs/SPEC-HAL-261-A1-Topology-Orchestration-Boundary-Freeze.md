@@ -1,8 +1,8 @@
-# RFC-HAL-261-A1: Extraction Freeze Amendment — Topology Orchestration Boundary
+# SPEC-HAL-261-A1: Extraction Freeze Amendment — Topology Orchestration Boundary
 
 **Status:** Binding
 **Layer:** TabularSubstrate / RowTopologyEngine Boundary Law
-**Amends:** RFC-HAL-255, RFC-HAL-256, RFC-HAL-257, RFC-HAL-258, RFC-HAL-261
+**Amends:** SPEC-HAL-255, SPEC-HAL-256, SPEC-HAL-257, SPEC-HAL-258, SPEC-HAL-261
 
 ---
 
@@ -161,4 +161,4 @@ As of this amendment:
 - Orchestration is centralized.
 - Boundaries are hardened.
 
-Further work may extend functionality, but the structural boundary defined here is frozen unless amended by a new RFC.
+Further work may extend functionality, but the structural boundary defined here is frozen unless amended by a new SPEC.

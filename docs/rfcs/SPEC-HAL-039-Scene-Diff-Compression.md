@@ -1,4 +1,4 @@
-# RFC-HAL-039: Scene Diff Compression (GPU Partial Updates)
+# SPEC-HAL-039: Scene Diff Compression (GPU Partial Updates)
 
 **Author:** JC
 **Date:** 2025-11-24
@@ -18,7 +18,7 @@ Halcyon must handle:
 
 …without re-uploading the **entire** scene to the GPU every frame.
 
-This RFC defines **Scene Diff Compression**: a renderer-level mechanism that:
+This SPEC defines **Scene Diff Compression**: a renderer-level mechanism that:
 
 * compares the **previous** and **current** flattened scene,
 * computes a **minimal set of buffer updates**,
@@ -65,10 +65,10 @@ Scene Diff Compression is the bridge.
     * event model.
 3. Compatible with:
 
-    * RFC-HAL-005 (Scene Graph),
-    * RFC-HAL-027 (SceneGraph Batching),
-    * RFC-HAL-030 (Present Mode / Frame Pacing),
-    * RFC-HAL-029 (Glyph Atlas Cache).
+    * SPEC-HAL-005 (Scene Graph),
+    * SPEC-HAL-027 (SceneGraph Batching),
+    * SPEC-HAL-030 (Present Mode / Frame Pacing),
+    * SPEC-HAL-029 (Glyph Atlas Cache).
 
 ### 3.2 Performance
 
@@ -78,7 +78,7 @@ Scene Diff Compression is the bridge.
 
 ### 3.3 Safety / Simplicity
 
-1. No partial updates to **in-flight** GPU resources (tied to RFC-HAL-040).
+1. No partial updates to **in-flight** GPU resources (tied to SPEC-HAL-040).
 2. Clear invariants: when diffing is too complex → fallback to full rebuild.
 3. No speculative “smart” reordering that can break visual ordering or hit-testing.
 
@@ -109,9 +109,9 @@ Scene Diff Compression sits in:
 
 ## 5. Scene & Batch Model
 
-### 5.1 Scene Flattening (recap from RFC-HAL-027)
+### 5.1 Scene Flattening (recap from SPEC-HAL-027)
 
-From RFC-HAL-027, after batching we have:
+From SPEC-HAL-027, after batching we have:
 
 ```rust
 /// Logical identity of a batch in a frame
@@ -315,7 +315,7 @@ This gives:
 * But keeps future open for **eventual per-batch diffs** (hashing, range skips),
 * And doesn’t require rewriting higher-level code.
 
-Later optimization (not mandatory for this RFC):
+Later optimization (not mandatory for this SPEC):
 
 * Compute per-batch hash,
 * Group consecutive “changed” batches,
@@ -356,13 +356,13 @@ impl GpuState {
 * No writes to buffers that are used by an in-flight frame:
 
     * either double-buffer frame data,
-    * or synchronize with fences (see RFC-HAL-040).
+    * or synchronize with fences (see SPEC-HAL-040).
 
 ---
 
-## 9. Interaction with Other RFCs
+## 9. Interaction with Other SPECs
 
-### 9.1 RFC-HAL-027 — SceneGraph Batching
+### 9.1 SPEC-HAL-027 — SceneGraph Batching
 
 * Batching is responsible for:
 
@@ -372,16 +372,16 @@ impl GpuState {
 
     * if batching rules change → expect more `FullRebuild` fallsbacks.
 
-### 9.2 RFC-HAL-029 — Glyph Atlas Cache
+### 9.2 SPEC-HAL-029 — Glyph Atlas Cache
 
 * Text batches depend on textures (glyph atlas).
 * If atlas re-packs or resizes:
 
     * texture coordinates and batch layouts can change drastically,
     * often forcing **FullRebuild** for the frame.
-* This RFC does not try to be smart about atlas changes; it simply detects structure mismatch and rebuilds.
+* This SPEC does not try to be smart about atlas changes; it simply detects structure mismatch and rebuilds.
 
-### 9.3 RFC-HAL-030 — Present Mode / Frame Pacing
+### 9.3 SPEC-HAL-030 — Present Mode / Frame Pacing
 
 * Diff compression must not stall the GPU:
 
@@ -391,9 +391,9 @@ impl GpuState {
     * when to perform diff,
     * whether to skip frames under high load (frame pacing).
 
-### 9.4 RFC-HAL-040 — GPU Resource Lifetime Management
+### 9.4 SPEC-HAL-040 — GPU Resource Lifetime Management
 
-* This RFC depends on RFC-HAL-040 to define:
+* This SPEC depends on SPEC-HAL-040 to define:
 
     * how many frame buffers exist,
     * when it’s safe to overwrite them,
@@ -413,7 +413,7 @@ Fallback situations:
 4. Total vertex/index requirements exceed current buffer capacity.
 5. Glyph atlas changes cause inconsistent texture regions.
 
-In all cases, this RFC mandates:
+In all cases, this SPEC mandates:
 
 > Fallback to `GpuUpdate::FullRebuild`.
 
@@ -427,7 +427,7 @@ This section is **explicitly for Claude Code** when implementing.
 
 ### 11.1 Types & Structs
 
-* [ ] Add `DrawBatchKey`, `DrawBatchId`, `BufferRange`, `DrawBatch` to `renderer::batcher` (if not already defined by RFC-HAL-027).
+* [ ] Add `DrawBatchKey`, `DrawBatchId`, `BufferRange`, `DrawBatch` to `renderer::batcher` (if not already defined by SPEC-HAL-027).
 * [ ] Add `FrameBatches` and `GpuFrameState` to `renderer::batcher` or `renderer::gpu_state` (whichever is central for frame data).
 * [ ] Add `GpuUpdate` enum to `renderer::gpu_state` (GPU-facing layer).
 
@@ -489,9 +489,9 @@ This section is **explicitly for Claude Code** when implementing.
 
 ---
 
-## 12. Future Extensions (Out of Scope for This RFC)
+## 12. Future Extensions (Out of Scope for This SPEC)
 
-Not required for this RFC, but we may add later:
+Not required for this SPEC, but we may add later:
 
 1. **Per-batch hashing**
 
@@ -507,4 +507,4 @@ For now, **strict correctness** and **stable foundation** matter more than maxim
 
 ---
 
-End of RFC-HAL-039.
+End of SPEC-HAL-039.

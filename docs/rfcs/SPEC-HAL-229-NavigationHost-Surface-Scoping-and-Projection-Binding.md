@@ -1,16 +1,16 @@
-# RFC-HAL-229: NavigationHost Surface Scoping & Projection Binding
+# SPEC-HAL-229: NavigationHost Surface Scoping & Projection Binding
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Application Navigation / Surface Architecture
 **Scope:** NavigationHost scoping, projection binding, multi-surface rules
 **Applies To:** NavigationHost, Breadcrumbs, TabBar, future navigation controls, overlays
-**Ground Truth:** RFC-HAL-201, RFC-HAL-220, RFC-HAL-226, RFC-HAL-227, RFC-HAL-228
+**Ground Truth:** SPEC-HAL-201, SPEC-HAL-220, SPEC-HAL-226, SPEC-HAL-227, SPEC-HAL-228
 
 ---
 
 ## 0. Purpose
 
-RFC-HAL-228 defines NavigationHost as the single source of truth for navigation state. It does not define how NavigationHost relates to surfaces (windows, modals, overlays) or how controls bind to a host.
+SPEC-HAL-228 defines NavigationHost as the single source of truth for navigation state. It does not define how NavigationHost relates to surfaces (windows, modals, overlays) or how controls bind to a host.
 
 Halcyon is multi-surface and overlay-heavy. Without explicit scoping rules:
 - implementations will assume a single global navigation state
@@ -18,7 +18,7 @@ Halcyon is multi-surface and overlay-heavy. Without explicit scoping rules:
 - controls will scan widget trees or focus trees to "find" a host
 - multi-window configurations will share state that must be independent
 
-This RFC locks surface-scoping and explicit projection binding before those assumptions enter code.
+This SPEC locks surface-scoping and explicit projection binding before those assumptions enter code.
 
 ---
 
@@ -116,7 +116,7 @@ If an overlay must affect parent navigation on close, the application code must 
 
 ### INV-229-C3: Tooltip/Menu Overlays Must Not Introduce Navigation Authority
 
-Overlays governed by RFC-HAL-226 (TooltipSurface) and RFC-HAL-227 (Tutorial) are informational and policy surfaces. They must not:
+Overlays governed by SPEC-HAL-226 (TooltipSurface) and SPEC-HAL-227 (Tutorial) are informational and policy surfaces. They must not:
 - own a NavigationHost
 - project navigation state
 - emit navigation intents
@@ -163,8 +163,8 @@ An overlay contains Breadcrumbs that the caller explicitly wires to HostParent. 
 
 ## 3. Acceptance Criteria
 
-- Any navigation control instantiated without projection data renders nothing (zero visual, zero layout, zero hit regions) — consistent with RFC-HAL-220 absent-authority behavior
-- No spec language in RFC-HAL-228 or RFC-HAL-229 implies a single global navigation state
+- Any navigation control instantiated without projection data renders nothing (zero visual, zero layout, zero hit regions) — consistent with SPEC-HAL-220 absent-authority behavior
+- No spec language in SPEC-HAL-228 or SPEC-HAL-229 implies a single global navigation state
 - Multiple NavigationHost instances can coexist without interference
 - Overlay creation and destruction does not mutate any NavigationHost unless application code explicitly emits an intent
 - No navigation control discovers its host — all binding is caller-provided

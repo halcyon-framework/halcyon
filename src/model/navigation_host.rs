@@ -1,5 +1,5 @@
-// RFC-HAL-228: NavigationHost — Navigation State Authority & Resolution
-// RFC-HAL-231: Application Navigation Guard and Resolution Override
+// SPEC-HAL-228: NavigationHost — Navigation State Authority & Resolution
+// SPEC-HAL-231: Application Navigation Guard and Resolution Override
 // Policy/orchestration layer only — no UI, no rendering, no timing.
 // Surface execution is handled by NavigationSurfaceOrchestrator, not here.
 //
@@ -44,7 +44,7 @@ pub struct NavigationState {
     pub path: Vec<NavigationNodeId>,
 }
 
-/// Guard decision for a resolved navigation transition (RFC-HAL-231 §3.2).
+/// Guard decision for a resolved navigation transition (SPEC-HAL-231 §3.2).
 /// Exactly one of: Allow, Deny, ReplaceWith.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GuardDecision {
@@ -56,7 +56,7 @@ pub enum GuardDecision {
     ReplaceWith(NavigationIntent),
 }
 
-/// Application-owned navigation guard (RFC-HAL-231 §3).
+/// Application-owned navigation guard (SPEC-HAL-231 §3).
 /// Consulted before every navigation execution (INV-NG-231-07).
 /// The guard MUST NOT execute navigation or mutate NavigationHost directly (INV-NG-231-03).
 pub trait NavigationGuard {
@@ -101,7 +101,7 @@ pub struct NavigationHost {
 }
 
 /// Maximum ReplaceWith re-entry depth before fail-safe deny.
-/// Recursion protection, not policy (RFC-HAL-231 §3.2).
+/// Recursion protection, not policy (SPEC-HAL-231 §3.2).
 const MAX_REPLACE_DEPTH: u32 = 8;
 
 impl NavigationHost {
@@ -116,7 +116,7 @@ impl NavigationHost {
         }
     }
 
-    /// Install a navigation guard (RFC-HAL-231).
+    /// Install a navigation guard (SPEC-HAL-231).
     /// The guard is consulted for every navigation execution (INV-NG-231-07).
     pub fn set_guard(&mut self, guard: Box<dyn NavigationGuard>) {
         self.guard = Some(guard);
@@ -128,7 +128,7 @@ impl NavigationHost {
     }
 
     // -----------------------------------------------------------------------
-    // Navigation-state-only API (RFC-HAL-228/231, backward compatible)
+    // Navigation-state-only API (SPEC-HAL-228/231, backward compatible)
     // -----------------------------------------------------------------------
 
     /// Apply a navigation intent (INV-228-B1, B2).

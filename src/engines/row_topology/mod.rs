@@ -1,5 +1,5 @@
 // =============================================================================
-// RFC-HAL-256: RowTopologyEngine — Row Topology Interface Contract
+// SPEC-HAL-256: RowTopologyEngine — Row Topology Interface Contract
 // =============================================================================
 //
 // RowTopologyEngine owns logical row ordering.
@@ -39,7 +39,7 @@
 
 /// Topology engine trait.
 ///
-/// RFC-HAL-256/258: Defines the interface contract for row topology.
+/// SPEC-HAL-256/258: Defines the interface contract for row topology.
 /// Substrate delegates sorted-order state management here.
 /// Sorting logic is provided by the substrate via closure — engine owns
 /// WHEN to sort (gating), substrate provides HOW (closure).
@@ -97,11 +97,11 @@ pub(crate) trait TopologyEngine {
 
 /// Row topology engine.
 ///
-/// RFC-HAL-256: Owns logical row ordering, identity resolution, and sorted-order state.
+/// SPEC-HAL-256: Owns logical row ordering, identity resolution, and sorted-order state.
 /// Extraction boundary: substrate delegates row ordering questions here;
 /// virtualization and selection consume topology output as read-only input.
 ///
-/// RFC-HAL-258: Owns topology_dirty flag — engine controls all recompute gating.
+/// SPEC-HAL-258: Owns topology_dirty flag — engine controls all recompute gating.
 #[derive(Debug)]
 pub(crate) struct RowTopologyEngine {
     /// Sorted row indices (realization order).
@@ -113,7 +113,7 @@ pub(crate) struct RowTopologyEngine {
     /// Topology version (bumped on every recompute or set_sorted_indices).
     topology_version: u64,
     /// Whether topology needs recompute evaluation.
-    /// RFC-HAL-258: Owned by engine, not EngineInvalidation.
+    /// SPEC-HAL-258: Owned by engine, not EngineInvalidation.
     topology_dirty: bool,
 }
 
@@ -180,7 +180,7 @@ impl TopologyEngine for RowTopologyEngine {
         sort_dirty: bool,
         sorter: &dyn Fn(&mut [usize]),
     ) -> bool {
-        // Engine owns ALL gating (RFC-HAL-258).
+        // Engine owns ALL gating (SPEC-HAL-258).
         let effective_base_count = tree_visible_indices.map_or(row_count, |vis| vis.len());
 
         let needs_recompute = self.topology_dirty
@@ -199,10 +199,10 @@ impl TopologyEngine for RowTopologyEngine {
             // Apply sorting via substrate-provided closure.
             sorter(&mut indices);
 
-            // RFC-HAL-171 INVARIANT-SORT-4: Sorted indices must reference valid row positions.
+            // SPEC-HAL-171 INVARIANT-SORT-4: Sorted indices must reference valid row positions.
             debug_assert!(
                 indices.iter().all(|&idx| idx < row_count),
-                "RFC-HAL-171 INVARIANT-SORT-4 VIOLATION: ensure_sorted_order produced invalid index (row_count={})",
+                "SPEC-HAL-171 INVARIANT-SORT-4 VIOLATION: ensure_sorted_order produced invalid index (row_count={})",
                 row_count
             );
 

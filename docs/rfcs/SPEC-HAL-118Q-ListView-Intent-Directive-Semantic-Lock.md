@@ -1,11 +1,11 @@
-# RFC-HAL-118Q — ListView Intent / Directive Semantic Lock
+# SPEC-HAL-118Q — ListView Intent / Directive Semantic Lock
 
 **Status:** Deprecated
-**Series:** RFC-HAL-118* (ListView)
+**Series:** SPEC-HAL-118* (ListView)
 
-> **DEPRECATED:** This RFC assumes List as substrate with columnar behavior layered on top,
-> which is architecturally invalid. The entire RFC-HAL-117/118 series is deprecated.
-> A new RFC series with a correct root abstraction is required.
+> **DEPRECATED:** This SPEC assumes List as substrate with columnar behavior layered on top,
+> which is architecturally invalid. The entire SPEC-HAL-117/118 series is deprecated.
+> A new SPEC series with a correct root abstraction is required.
 **Stage:** 11
 **Applies to:** ListView column interaction pipeline
 **Introduces new behavior:** No
@@ -21,7 +21,7 @@
 
 ## 1. Purpose
 
-This RFC locks the Stage 11 semantics of the ListView column interaction pipeline as immutable ground truth for all RFC-HAL-118* work.
+This SPEC locks the Stage 11 semantics of the ListView column interaction pipeline as immutable ground truth for all SPEC-HAL-118* work.
 
 ## 2. Mandatory pipeline
 
@@ -146,7 +146,7 @@ Any flow bypassing Intent → ReorderDirective → StructureDirective is illegal
 
 ## 5. Non-goals
 
-This RFC does not define:
+This SPEC does not define:
 
 * batching
 * execution timing
@@ -162,4 +162,4 @@ Any code that:
 * calls controller logic from ListView
 * infers structure from geometry
 
-violates this RFC and must be rejected.
+violates this SPEC and must be rejected.

@@ -1,8 +1,8 @@
-# RFC-HAL-174A: Deferred Comparator Application During Edit
+# SPEC-HAL-174A: Deferred Comparator Application During Edit
 
 **Status:** Binding Addendum  
 **Scope:** TabularSubstrate sort + edit interaction  
-**Extends:** RFC-HAL-174 (Edit Authority), RFC-HAL-171 (Sort Semantics)
+**Extends:** SPEC-HAL-174 (Edit Authority), SPEC-HAL-171 (Sort Semantics)
 
 ---
 
@@ -14,7 +14,7 @@ This addendum formalizes the behavior of row comparator changes that occur durin
 Comparator changes are **sort-affecting configuration operations**. Applying them during edit would violate edit
 authority guarantees by mutating row order while a cell owns exclusive interaction authority.
 
-This RFC defines **deferral semantics** for comparator changes during edit.
+This SPEC defines **deferral semantics** for comparator changes during edit.
 
 ---
 
@@ -77,10 +77,10 @@ This mirrors existing edit authority enforcement patterns.
 
 ## Non-Goals
 
-- This RFC does not change sort intent semantics.
-- This RFC does not require comparator changes to be modeled as intents.
-- This RFC does not introduce new public APIs.
-- This RFC does not alter edit commit or cancel semantics beyond comparator application.
+- This SPEC does not change sort intent semantics.
+- This SPEC does not require comparator changes to be modeled as intents.
+- This SPEC does not introduce new public APIs.
+- This SPEC does not alter edit commit or cancel semantics beyond comparator application.
 
 ---
 
@@ -88,15 +88,15 @@ This mirrors existing edit authority enforcement patterns.
 
 - Comparator deferral must be explicit and test-covered.
 - No code path may apply a comparator directly during edit.
-- Any future refactor touching comparator handling must preserve these invariants unless this RFC is explicitly
+- Any future refactor touching comparator handling must preserve these invariants unless this SPEC is explicitly
   superseded.
 
 ---
 
 ## References
 
-- RFC-HAL-174: Edit Authority
-- RFC-HAL-171: TabularSubstrate Sort Semantics
+- SPEC-HAL-174: Edit Authority
+- SPEC-HAL-171: TabularSubstrate Sort Semantics
 - `TabularSubstrate::set_comparator`
 - `TabularSubstrate::handle_edit_intent`
 

@@ -1,4 +1,4 @@
-//! RFC-R-003: GPU Path Rendering Pipeline Modules
+//! SPEC-R-003: GPU Path Rendering Pipeline Modules
 //!
 //! This module contains pipeline implementations for shape rendering.
 //! Stage 1 provides scaffolding only - no actual rendering.

@@ -1,17 +1,17 @@
-// RFC-HAL-085: Common Shader Definitions
+// SPEC-HAL-085: Common Shader Definitions
 // This file contains shared types and functions used by all shaders.
 // It is NOT a standalone shader module - it's included by other shaders.
 
-// RFC-HAL-085 Section 6.1: Canonical Global Uniforms
+// SPEC-HAL-085 Section 6.1: Canonical Global Uniforms
 // All pipelines MUST use this exact layout at @group(0) @binding(0)
 struct Globals {
     view_proj: mat4x4<f32>,     // Absolute Logical → NDC
     surface_size: vec2<f32>,    // physical pixels
-    time_seconds: f32,          // RFC-HAL-041
+    time_seconds: f32,          // SPEC-HAL-041
     flags: u32,                 // global debug toggles
 }
 
-// RFC-HAL-085 Section 6.2: Canonical Vertex Input Path A (QuadVertex + QuadInstance)
+// SPEC-HAL-085 Section 6.2: Canonical Vertex Input Path A (QuadVertex + QuadInstance)
 // Used by rect, image, text, clip application, debug overlays
 struct QuadVertex {
     @location(0) local_pos: vec2<f32>, // typically (0..1, 0..1) for quad corners
@@ -25,7 +25,7 @@ struct QuadInstance {
     @location(5) extra1: vec4<f32>,    // pipeline-specific (glyph params, etc.)
 }
 
-// RFC-HAL-085 Section 6.2: Canonical Vertex Input Path B (BakedVertex)
+// SPEC-HAL-085 Section 6.2: Canonical Vertex Input Path B (BakedVertex)
 // Used by shape/path pipelines when geometry is already expanded
 struct BakedVertex {
     @location(0) pos: vec2<f32>,       // Absolute Logical

@@ -1,16 +1,16 @@
-# RFC-HAL-233: Step-Oriented Surface Progression Contract
+# SPEC-HAL-233: Step-Oriented Surface Progression Contract
 
 **Status:** Draft (Binding upon adoption)
 **Layer:** Navigation Authority / UI Orchestration
 **Owner:** Core Architecture
-**Depends On:** RFC-HAL-228, RFC-HAL-229, RFC-HAL-230, RFC-HAL-231, RFC-HAL-232
+**Depends On:** SPEC-HAL-228, SPEC-HAL-229, SPEC-HAL-230, SPEC-HAL-231, SPEC-HAL-232
 **Applies To:** Wizard flows, multi-step surfaces, onboarding flows, guided progression systems
 
 ---
 
 ## 1. Purpose
 
-This RFC defines a step-oriented progression contract for navigation-driven surfaces.
+This SPEC defines a step-oriented progression contract for navigation-driven surfaces.
 
 It formalizes how multi-step UI flows (wizards, onboarding, guided processes) advance, regress, and terminate without embedding progression logic into widgets, compositor, or navigation resolution itself.
 
@@ -23,13 +23,13 @@ The goal is to:
 
 ## 2. Scope
 
-This RFC governs:
+This SPEC governs:
 - step sequencing
 - forward / backward step transitions
 - completion and cancellation semantics
 - interaction between step progression and navigation paths
 
-This RFC does not define:
+This SPEC does not define:
 - visual layout
 - animations
 - validation logic
@@ -152,7 +152,7 @@ Implicit jumps based on UI state are forbidden.
 
 Completion is modeled as:
 - navigation away from the step subtree
-- termination of all step-associated surfaces (per RFC-HAL-234)
+- termination of all step-associated surfaces (per SPEC-HAL-234)
 
 Completion:
 - must be explicit
@@ -186,7 +186,7 @@ Step progression:
 
 All surface lifecycle effects are delegated to:
 - NavigationSurfaceOrchestrator
-- governed by RFC-HAL-234
+- governed by SPEC-HAL-234
 
 ### INV-233-S2
 
@@ -226,7 +226,7 @@ No mutation of navigation path outside NavigationHost.
 
 ## 12. Non-Goals
 
-This RFC does not define:
+This SPEC does not define:
 - validation rules
 - error messaging
 - async step loading
