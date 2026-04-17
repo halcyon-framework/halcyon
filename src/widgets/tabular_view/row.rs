@@ -255,6 +255,12 @@ impl RowModel {
         &self.heights
     }
 
+    /// Mutable access to the inner RowHeights.
+    pub fn heights_mut(&mut self) -> &mut RowHeights {
+        self.assert_sync();
+        &mut self.heights
+    }
+
     // =========================================================================
     // Identity methods — widget-only
     // =========================================================================

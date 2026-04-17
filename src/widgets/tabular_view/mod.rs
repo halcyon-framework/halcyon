@@ -802,6 +802,11 @@ impl TabularSubstrate {
         &self.body
     }
 
+    /// Get body domain mutable reference.
+    pub(crate) fn body_mut(&mut self) -> &mut BodyDomain {
+        &mut self.body
+    }
+
     /// Set the body viewport.
     ///
     /// **INV-ROW-GEOM-SINGLE-SOURCE**: Allows external widgets (like List)
@@ -2376,11 +2381,6 @@ impl Default for TabularSubstrate {
 // =============================================================================
 #[cfg(test)]
 impl TabularSubstrate {
-    /// Test accessor: mutable body domain access.
-    pub(crate) fn body_mut(&mut self) -> &mut BodyDomain {
-        &mut self.body
-    }
-
     /// Test accessor: body domain reference.
     pub(crate) fn body_ref(&self) -> &BodyDomain {
         &self.body

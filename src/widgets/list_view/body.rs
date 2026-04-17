@@ -184,6 +184,14 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
     ) -> LayoutResult {
         let available_width = constraints.max_width;
 
+        // RFC-HAL-312A: Sync DataSource invalidation events into substrate RowModel.
+        // Must run BEFORE resolve_layout_geometry so newly added/removed rows are
+        // present in RowModel when VirtualizationEngine computes visible range.
+        {
+            let mut core = self.core.borrow_mut();
+            core.sync_data_source();
+        }
+
         // RFC-HAL-168: Invoke TabularSubstrate layout-phase geometry resolution.
         // This begins a new evaluation frame, resolves column geometry unconditionally,
         // projects header, and realizes visible rows. Guarantees geometry is available

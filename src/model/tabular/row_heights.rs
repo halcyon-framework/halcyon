@@ -109,6 +109,22 @@ impl RowHeights {
         }
     }
 
+    /// Switch from fixed-height to variable-height mode.
+    ///
+    /// Initializes `variable_heights` with the current fixed height for all
+    /// existing rows, then clears `fixed_height`. After this call,
+    /// `set_height(index, h)` will work per-row.
+    ///
+    /// No-op if already in variable-height mode.
+    ///
+    /// RFC-HAL-312A INV-312A-VARIABLE-SWITCH.
+    pub fn promote_to_variable(&mut self) {
+        if let Some(h) = self.fixed_height.take() {
+            self.variable_heights = vec![h; self.row_count];
+            self.height_version += 1;
+        }
+    }
+
     /// Add a row slot with default height (0.0 for variable mode).
     pub fn push(&mut self) {
         self.row_count += 1;

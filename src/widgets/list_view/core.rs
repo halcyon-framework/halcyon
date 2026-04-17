@@ -665,4 +665,56 @@ impl<S: DataSource> ListViewCore<S> {
             view_id: view_id.clone(),
         })
     }
+
+    /// Drain invalidation events from the DataSource and apply them to
+    /// the substrate's RowModel + topology.
+    ///
+    /// Called once per frame in ListViewBody::layout(), BEFORE
+    /// resolve_layout_geometry. This is the only place where DataSource
+    /// mutations (push, clear, height changes) reach the substrate.
+    ///
+    /// RFC-HAL-312A: Wires the DataAdapter invalidation pipeline that was
+    /// designed (RFC-HAL-188) but never connected.
+    pub fn sync_data_source(&mut self) {
+        let result = self.adapter.process_invalidation();
+        if !result.has_changes() {
+            return;
+        }
+
+        if result.base_order_replaced {
+            // Full re-sync: clear substrate rows, re-add from adapter.
+            self.substrate.clear_rows();
+            let row_ids = self.adapter.cached_row_ids().to_vec();
+            for &row_id in &row_ids {
+                self.substrate.add_row_with_height(row_id, self.item_height);
+            }
+            self.substrate.set_sorted_indices((0..row_ids.len()).collect());
+            self.row_ids = row_ids;
+        }
+
+        // RFC-HAL-312A: Apply height changes.
+        if result.row_heights_changed {
+            // Promote to variable-height mode on first height change
+            // (INV-312A-VARIABLE-SWITCH).
+            let row_model = self.substrate.body().row_model();
+            if row_model.fixed_height().is_some() {
+                // Must drop the immutable borrow before taking mutable.
+                drop(row_model);
+                self.substrate
+                    .body_mut()
+                    .row_model_mut()
+                    .heights_mut()
+                    .promote_to_variable();
+            }
+
+            for (row_id, new_height) in &result.height_changes {
+                if let Some(index) = self.substrate.body().row_model().index_of(*row_id) {
+                    self.substrate
+                        .body_mut()
+                        .row_model_mut()
+                        .set_height(index, *new_height);
+                }
+            }
+        }
+    }
 }

@@ -186,6 +186,14 @@ pub enum DataInvalidationEvent {
     PolicyInvalidated { scope: PolicyInvalidationScope },
     /// Row count has changed without base-order replacement.
     ExtentChanged,
+    /// Row heights have changed. Substrate must update RowModel heights
+    /// for the specified rows.
+    ///
+    /// Heights are exact and final — no measurement or approximation required.
+    /// RFC-HAL-312A INV-312A-EXACT-HEIGHT.
+    RowHeightsChanged {
+        changes: Vec<(RowId, f32)>,
+    },
 }
 
 /// Column scope for invalidation.
@@ -428,6 +436,10 @@ impl<S: DataSource> DataAdapter<S> {
                 DataInvalidationEvent::ExtentChanged => {
                     result.extent_changed = true;
                 }
+                DataInvalidationEvent::RowHeightsChanged { changes } => {
+                    result.row_heights_changed = true;
+                    result.height_changes.extend(changes);
+                }
             }
         }
 
@@ -458,6 +470,10 @@ pub struct AdapterInvalidationResult {
     pub policy_scope: Option<PolicyInvalidationScope>,
     /// Extent changed.
     pub extent_changed: bool,
+    /// Row heights changed (RFC-HAL-312A).
+    pub row_heights_changed: bool,
+    /// Height changes: (RowId, new_height).
+    pub height_changes: Vec<(RowId, f32)>,
 }
 
 impl AdapterInvalidationResult {
@@ -467,6 +483,7 @@ impl AdapterInvalidationResult {
             || self.cells_invalidated
             || self.policy_invalidated
             || self.extent_changed
+            || self.row_heights_changed
     }
 }
 
