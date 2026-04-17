@@ -178,6 +178,15 @@ impl EventLogDataSource {
     /// INV-312A-EXACT-HEIGHT: Heights are config constants.
     /// FORBID-312A-DIRECT-ROWMODEL: Emits RowHeightsChanged event.
     pub fn toggle_expansion(&mut self, row_id: RowId) -> bool {
+        eprintln!(
+            "[EL-TOGGLE] enter: row_id={:?} policy={:?} was_expanded={} expanded_set_size={} collapsed_h={} expanded_h={}",
+            row_id,
+            self.expansion_policy,
+            self.expanded.contains(&row_id),
+            self.expanded.len(),
+            self.collapsed_height,
+            self.expanded_height,
+        );
         match self.expansion_policy {
             ExpansionPolicy::NoExpand => false,
 
@@ -185,8 +194,10 @@ impl EventLogDataSource {
                 if self.expanded.contains(&row_id) {
                     // Collapse the currently expanded row.
                     self.expanded.remove(&row_id);
+                    let changes = vec![(row_id, self.collapsed_height)];
+                    eprintln!("[EL-TOGGLE] emit single-collapse: changes={:?}", changes);
                     self.pending_events.push(DataInvalidationEvent::RowHeightsChanged {
-                        changes: vec![(row_id, self.collapsed_height)],
+                        changes,
                     });
                     true
                 } else {
@@ -198,6 +209,7 @@ impl EventLogDataSource {
                     self.expanded.clear();
                     self.expanded.insert(row_id);
                     changes.push((row_id, self.expanded_height));
+                    eprintln!("[EL-TOGGLE] emit single-switch: changes={:?}", changes);
                     self.pending_events.push(DataInvalidationEvent::RowHeightsChanged {
                         changes,
                     });
@@ -207,13 +219,17 @@ impl EventLogDataSource {
 
             ExpansionPolicy::MultiExpand => {
                 if self.expanded.remove(&row_id) {
+                    let changes = vec![(row_id, self.collapsed_height)];
+                    eprintln!("[EL-TOGGLE] emit multi-collapse: changes={:?}", changes);
                     self.pending_events.push(DataInvalidationEvent::RowHeightsChanged {
-                        changes: vec![(row_id, self.collapsed_height)],
+                        changes,
                     });
                 } else {
                     self.expanded.insert(row_id);
+                    let changes = vec![(row_id, self.expanded_height)];
+                    eprintln!("[EL-TOGGLE] emit multi-expand: changes={:?}", changes);
                     self.pending_events.push(DataInvalidationEvent::RowHeightsChanged {
-                        changes: vec![(row_id, self.expanded_height)],
+                        changes,
                     });
                 }
                 true
