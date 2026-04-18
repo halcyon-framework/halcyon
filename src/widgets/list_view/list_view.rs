@@ -249,6 +249,18 @@ impl<S: DataSource> ListView<S> {
         self.core.borrow_mut().activation_callback = Some(std::rc::Rc::new(callback));
     }
 
+    /// SPEC-HAL-313 §3.5: Set the widget factory for expanded rows.
+    ///
+    /// The factory is called once per row when expanded. The produced widget
+    /// lives until the row is collapsed. The factory is transferred to the
+    /// body's ExpandableRowHost on the first layout pass.
+    ///
+    /// INV-313-FACTORY-FN-1: Factory must be Fn (not FnMut).
+    /// INV-313-FACTORY-PURE-1: Called exactly once per Expand per row.
+    pub fn set_row_widget_factory(&mut self, f: impl Fn(RowId) -> Box<dyn Widget> + 'static) {
+        self.core.borrow_mut().row_widget_factory = Some(Box::new(f));
+    }
+
     /// Take the body ScrollArea widget for tree construction.
     ///
     /// Call this once after configuring columns, then add the returned

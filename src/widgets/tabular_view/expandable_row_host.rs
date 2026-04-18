@@ -88,25 +88,26 @@ impl ExpandableRowHost {
     /// - `parent_node`: the body widget's NodeId (mounted children become its tree children)
     ///
     /// # Returns
-    /// `true` if any mount/unmount occurred (body should re-resolve geometry).
+    /// Vec of (RowId, is_mounted) changes. `true` = newly mounted, `false` = newly unmounted.
+    /// Empty Vec = nothing changed.
     pub fn sync(
         &mut self,
         expansion: &RowExpansion,
         tree: &mut WidgetTree,
         parent_node: NodeId,
-    ) -> bool {
+    ) -> Vec<(RowId, bool)> {
         // Fast path: no factory → nothing to do.
         let Some(ref factory) = self.factory else {
-            return false;
+            return Vec::new();
         };
 
         // Fast path: version unchanged → nothing to do.
         if expansion.version() == self.last_version {
-            return false;
+            return Vec::new();
         }
         self.last_version = expansion.version();
 
-        let mut changed = false;
+        let mut changes = Vec::new();
 
         // Unmount rows that are no longer expanded.
         let to_unmount: Vec<RowId> = self
@@ -119,7 +120,7 @@ impl ExpandableRowHost {
         for row_id in to_unmount {
             if let Some(node_id) = self.mounted.remove(&row_id) {
                 tree.remove_node(node_id);
-                changed = true;
+                changes.push((row_id, false));
             }
         }
 
@@ -135,10 +136,10 @@ impl ExpandableRowHost {
             let widget = factory(row_id);
             let node_id = self.mount_widget(widget, height_policy, tree, parent_node);
             self.mounted.insert(row_id, node_id);
-            changed = true;
+            changes.push((row_id, true));
         }
 
-        changed
+        changes
     }
 
     /// Mount a single widget, optionally wrapping in ScrollArea for Cap policy.

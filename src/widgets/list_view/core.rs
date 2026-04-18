@@ -14,6 +14,7 @@ use std::rc::Rc;
 
 use crate::core::ordered_selection::SelectionMode;
 use crate::core::scroll_container::HorizontalScrollLink;
+use crate::core::widget::Widget;
 use crate::utils::id::TreeWidgetId;
 use crate::widgets::tabular_view::TabularSubstrate;
 use crate::widgets::tabular_view::column::{Column, ColumnId};
@@ -200,6 +201,11 @@ pub struct ListViewCore<S: DataSource> {
     /// Cached scale factor for physical pixel snapping.
     /// Set by ListView paint(), used by body layout() for geometry resolution.
     pub scale_factor: f32,
+
+    /// SPEC-HAL-313 §3.5: Pending row widget factory.
+    /// Set by ListView::set_row_widget_factory(). Taken by ListViewBody on first
+    /// layout to transfer ownership to the ExpandableRowHost.
+    pub row_widget_factory: Option<Box<dyn Fn(RowId) -> Box<dyn Widget>>>,
 }
 
 impl<S: DataSource> ListViewCore<S> {
@@ -252,6 +258,7 @@ impl<S: DataSource> ListViewCore<S> {
             cell_painter: Box::new(DefaultCellPainter),
             activation_callback: None,
             scale_factor: 1.0,
+            row_widget_factory: None,
         }
     }
 

@@ -26,9 +26,11 @@ use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
+use crate::model::tabular::row_expansion::ExpandedHeightPolicy;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::tabular_view::column::ColumnScrollDomain;
 use crate::widgets::tabular_view::data_adapter::DataSource;
+use crate::widgets::tabular_view::expandable_row_host::ExpandableRowHost;
 use crate::widgets::tabular_view::intent_policy::{IntentContext, IntentInput};
 use crate::widgets::tabular_view::intents::{SelectionIntent, TabularIntent};
 
@@ -82,6 +84,9 @@ pub struct ListViewBody<S: DataSource> {
     drag_did_extend: bool,
     /// Whether this drag is a range operation (policy returned ExtendToRow).
     drag_is_range: bool,
+
+    /// SPEC-HAL-313 §3.4: Manages per-row widget subtrees for expanded rows.
+    host: ExpandableRowHost,
 }
 
 impl<S: DataSource> ListViewBody<S> {
@@ -94,6 +99,7 @@ impl<S: DataSource> ListViewBody<S> {
             drag_last: None,
             drag_did_extend: false,
             drag_is_range: false,
+            host: ExpandableRowHost::new(),
         }
     }
 
@@ -178,7 +184,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
 
     fn layout(
         &mut self,
-        _cx: &mut LayoutContext,
+        cx: &mut LayoutContext,
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
@@ -192,15 +198,123 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             core.sync_data_source();
         }
 
+        // SPEC-HAL-313 §3.4: Transfer factory from core to host (once).
+        // ListView::set_row_widget_factory stores on core; body takes it here
+        // so the host owns it for the rest of the widget's lifetime.
+        {
+            let mut core = self.core.borrow_mut();
+            if let Some(factory) = core.row_widget_factory.take() {
+                self.host.set_factory(factory);
+            }
+        }
+
+        // SPEC-HAL-313 §3.4: Sync expansion state → mount/unmount child widgets.
+        // Must run BEFORE resolve_layout_geometry so heights reflect expansions.
+        let body_node = cx.current_node().expect(
+            "SPEC-HAL-313: ListViewBody must have current_node set during layout",
+        );
+        let expansion_changes = {
+            let core = self.core.borrow();
+            let expansion = core.substrate.expansion();
+            self.host.sync(expansion, cx.tree, body_node)
+        };
+
+        // SPEC-HAL-313: Apply height changes for mounted/unmounted rows.
+        if !expansion_changes.is_empty() {
+            let mut core = self.core.borrow_mut();
+            let collapsed_h = core.item_height;
+
+            // Promote to variable-height mode if still in fixed mode.
+            let is_fixed = core.substrate.body().row_model().fixed_height().is_some();
+            if is_fixed {
+                core.substrate
+                    .body_mut()
+                    .row_model_mut()
+                    .heights_mut()
+                    .promote_to_variable();
+            }
+
+            let height_policy = core.substrate.expansion().height_policy();
+            let expanded_add = match height_policy {
+                ExpandedHeightPolicy::Fixed(h) => h,
+                ExpandedHeightPolicy::Cap(cap) => cap,
+                ExpandedHeightPolicy::Natural => 72.0, // INV-313-HEIGHT-EXACT-1: default estimate
+            };
+
+            for &(row_id, is_mounted) in &expansion_changes {
+                if let Some(index) = core.substrate.body().row_model().index_of(row_id) {
+                    let new_height = if is_mounted {
+                        collapsed_h + expanded_add
+                    } else {
+                        collapsed_h
+                    };
+                    core.substrate
+                        .body_mut()
+                        .row_model_mut()
+                        .set_height(index, new_height);
+                }
+            }
+        }
+
         // SPEC-HAL-168: Invoke TabularSubstrate layout-phase geometry resolution.
-        // This begins a new evaluation frame, resolves column geometry unconditionally,
-        // projects header, and realizes visible rows. Guarantees geometry is available
-        // for all subsequent paint reads (geometry_view, header_slots, etc.).
-        // Layout phase = resolution phase — structurally guaranteed, not incidental.
         {
             let mut core = self.core.borrow_mut();
             let sf = core.scale_factor;
             core.substrate.resolve_layout_geometry(available_width, sf);
+        }
+
+        // SPEC-HAL-313 §3.4: Lay out mounted expansion children.
+        // INV-PAINT-REQUIRES-LAYOUT-EPOCH: Every mounted child MUST be laid out
+        // because paint_node iterates ALL tree children and asserts layout_epoch.
+        // Visible rows get full layout; non-visible get minimal zero-height layout.
+        if self.host.mounted_count() > 0 {
+            let core = self.core.borrow();
+            let collapsed_h = core.item_height;
+            let height_policy = core.substrate.expansion().height_policy();
+            let realized_rows = core.substrate.body().realized_rows();
+
+            // Left indent per SPEC §4.
+            let left_indent = 24.0_f32;
+
+            // Snapshot mounted entries to drop borrow on host during layout_child.
+            let mounted_entries: Vec<(RowId, NodeId)> = self.host.mounted_entries().collect();
+
+            for (row_id, child_node) in mounted_entries {
+                if let Some(row_projection) = realized_rows.iter().find(|rp| rp.row_id == row_id) {
+                    // Visible row: full layout.
+                    let expanded_h = row_projection.height - collapsed_h;
+                    if expanded_h <= 0.0 {
+                        continue;
+                    }
+
+                    let child_max_h = match height_policy {
+                        ExpandedHeightPolicy::Fixed(h) => h,
+                        ExpandedHeightPolicy::Cap(cap) => cap,
+                        ExpandedHeightPolicy::Natural => expanded_h,
+                    };
+                    let child_w = (available_width - left_indent).max(0.0);
+                    let child_constraints = Constraints::new(
+                        child_w, child_w,
+                        0.0, child_max_h,
+                    );
+
+                    cx.layout_child(child_node, child_constraints);
+
+                    let child_rect = RectF::new(
+                        left_indent,
+                        row_projection.y_offset + collapsed_h,
+                        child_w,
+                        child_max_h,
+                    );
+                    cx.set_child_rect(child_node, child_rect);
+                } else {
+                    // Non-visible row: minimal layout to satisfy epoch assertion.
+                    // Position offscreen so it's not painted visually.
+                    let zero_constraints = Constraints::new(0.0, 0.0, 0.0, 0.0);
+                    cx.layout_child(child_node, zero_constraints);
+                    cx.set_child_rect(child_node, RectF::new(0.0, -10000.0, 0.0, 0.0));
+                }
+            }
         }
 
         // Read resolved state for layout result.
