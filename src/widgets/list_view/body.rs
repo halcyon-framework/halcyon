@@ -32,7 +32,7 @@ use crate::widgets::tabular_view::column::ColumnScrollDomain;
 use crate::widgets::tabular_view::data_adapter::DataSource;
 use crate::widgets::tabular_view::expandable_row_host::ExpandableRowHost;
 use crate::widgets::tabular_view::intent_policy::{IntentContext, IntentInput};
-use crate::widgets::tabular_view::intents::{SelectionIntent, TabularIntent};
+use crate::widgets::tabular_view::intents::{ActivationIntent, SelectionIntent, TabularIntent};
 
 use super::core::{ListViewCore, RowId};
 
@@ -844,6 +844,99 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                         }
                     }
                     false
+                }
+
+                // =============================================================
+                // DoubleClick: Expansion toggle (SPEC-HAL-313 §9)
+                //
+                // IntentPolicy handles the decision: if expansion_enabled,
+                // emits ExpansionIntent::Toggle; otherwise falls back to
+                // ActivationIntent::Activate (if activation_mode == OnDoubleClick).
+                // =============================================================
+                PointerEventKind::DoubleClick if pe.button == Some(PointerButton::Primary) => {
+                    if phase != EventPhase::Target {
+                        return false;
+                    }
+
+                    // INV-RESIZE-EXCLUSIVE: No row interaction while resize is active.
+                    if self.core.borrow().active_resize_separator.is_some() {
+                        return false;
+                    }
+
+                    // Separator zone check: yield to ListView's auto-size handler.
+                    let local_x = pe.global_pos.0 - rect.x;
+                    if self.is_in_separator_hit_zone(local_x) {
+                        return false;
+                    }
+
+                    let hit_row = self.hit_test_row(local_y);
+                    let Some(row_id) = hit_row else {
+                        return false;
+                    };
+
+                    // Interpret through policy.
+                    let (policy, context) = {
+                        let core = self.core.borrow();
+                        let policy = core.intent_policy;
+                        let context = IntentContext {
+                            focused: core.focused,
+                            has_anchor: false,
+                            is_editing: false,
+                            focused_row: core
+                                .substrate
+                                .focus_state()
+                                .focused()
+                                .map(|c| c.row_id),
+                            focused_row_expanded: core
+                                .substrate
+                                .expansion()
+                                .is_expanded(row_id),
+                        };
+                        (policy, context)
+                    };
+                    let input = IntentInput::DoubleClick { target: row_id };
+                    let intents = policy.interpret(&input, &context);
+
+                    if intents.is_empty() {
+                        return false;
+                    }
+
+                    // Dispatch intents.
+                    let callback = {
+                        let mut core = self.core.borrow_mut();
+                        for intent in &intents {
+                            core.substrate.handle_intent(intent);
+                        }
+                        core.activation_callback.clone()
+                    };
+
+                    // Activation callback (if any).
+                    let mut needs_invalidation = false;
+                    if let Some(cb) = callback {
+                        for intent in &intents {
+                            if let TabularIntent::Activation(ActivationIntent::Activate {
+                                row_id,
+                            }) = intent
+                            {
+                                cb(*row_id);
+                                needs_invalidation = true;
+                            }
+                        }
+                    }
+
+                    // Expansion intents require subtree invalidation.
+                    for intent in &intents {
+                        if matches!(intent, TabularIntent::Expansion(_)) {
+                            needs_invalidation = true;
+                            break;
+                        }
+                    }
+
+                    if needs_invalidation {
+                        cx.invalidate_subtree();
+                    }
+
+                    true
                 }
 
                 _ => false,
