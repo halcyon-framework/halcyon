@@ -2628,6 +2628,41 @@ fn dispatch_engine_action(
     false
 }
 
+/// SPEC-HAL-176 §6: Register system-layer vim navigation bindings.
+///
+/// These are the engine-level keybindings for spatial navigation and mode
+/// transitions. They live in the System layer (lowest precedence) so that
+/// App/User/Runtime layers can override them.
+///
+/// Called once during app initialization. Without these bindings, the
+/// BindingRegistry is empty and `dispatch_engine_action` returns false
+/// for all character keys — making vim navigation non-functional.
+fn register_system_bindings(registry: &mut crate::runtime::binding_registry::BindingRegistry) {
+    use crate::core::event::KeyCode;
+    use crate::runtime::actions::ActionId;
+    use crate::runtime::binding_registry::{Binding, BindingLayer, BindingPriority, InputPattern};
+
+    let bindings = [
+        // Spatial navigation (SPEC-HAL-176 §6)
+        (KeyCode::Character('h'), ActionId::FOCUS_LEFT),
+        (KeyCode::Character('l'), ActionId::FOCUS_RIGHT),
+        (KeyCode::Character('j'), ActionId::FOCUS_DOWN),
+        (KeyCode::Character('k'), ActionId::FOCUS_UP),
+        // Mode transition (SPEC-HAL-176 §5)
+        (KeyCode::Character('i'), ActionId::ENTER_WIDGET),
+    ];
+
+    for (key, action_id) in bindings {
+        registry.add(Binding {
+            pattern: InputPattern::key_only(key),
+            action_id,
+            layer: BindingLayer::System,
+            priority: BindingPriority::Normal,
+            tag: None,
+        });
+    }
+}
+
 /// SPEC-HAL-044/045: Run the UI thread loop (called from within the UI thread).
 ///
 /// This is an infinite loop that:
@@ -2654,6 +2689,9 @@ pub fn run_ui_loop<F>(
 
     // SPEC-HAL-018 Stage 3: AppRoot now owns the active render root.
     let mut app_root = AppRoot::new(AppContext::new(theme.clone()), root);
+
+    // SPEC-HAL-176: Register system-layer vim navigation bindings.
+    register_system_bindings(&mut app_root.context.registry.binding_registry);
 
     // SPEC-HAL-018 Stage 14: Push initial screen if provided via config.
     // The initial_screen builder runs in the UI thread, so Screen doesn't need Send.
@@ -5006,6 +5044,10 @@ impl App {
         let mut app_context = AppContext::new(theme.clone());
         app_context.set_gpu_resources(gpu);
         let mut app_root = AppRoot::new(app_context, screen_host);
+
+        // SPEC-HAL-176: Register system-layer vim navigation bindings.
+        register_system_bindings(&mut app_root.context.registry.binding_registry);
+
         app_root.push_screen(Box::new(screen));
 
         // Initial rebuild to populate the tree before first frame

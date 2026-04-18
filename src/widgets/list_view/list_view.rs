@@ -29,6 +29,7 @@ use crate::core::paint::LAYER_OVERLAY;
 use crate::core::scroll_container::HorizontalScrollLink;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
+use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy};
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::scroll_area::ScrollArea;
 use crate::widgets::tabular_view::column::{ColumnId, ColumnScrollDomain};
@@ -154,6 +155,10 @@ pub struct ListView<S: DataSource> {
     /// Cached column metadata snapshot for overlay display.
     /// Stored on ListView (not core) to avoid RefCell borrow conflicts during paint/event.
     config_snapshot: Vec<ColumnMetaSnapshot>,
+
+    /// SPEC-HAL-176: Whether the widget is in keyboard Capture mode.
+    /// Set by on_capture_enter/on_capture_leave.
+    in_capture: bool,
 }
 
 impl<S: DataSource> ListView<S> {
@@ -182,6 +187,7 @@ impl<S: DataSource> ListView<S> {
             drag_slide_targets: HashMap::new(),
             config_overlay: ColumnConfigOverlayPanel::new(),
             config_snapshot: Vec::new(),
+            in_capture: false,
         }
     }
 
@@ -259,6 +265,31 @@ impl<S: DataSource> ListView<S> {
     /// INV-313-FACTORY-PURE-1: Called exactly once per Expand per row.
     pub fn set_row_widget_factory(&mut self, f: impl Fn(RowId) -> Box<dyn Widget> + 'static) {
         self.core.borrow_mut().row_widget_factory = Some(Box::new(f));
+    }
+
+    /// SPEC-HAL-313 §3.5: Set row expansion policy.
+    ///
+    /// Configures whether expansion is available and how many rows can be
+    /// expanded simultaneously. Also sets `intent_policy.expansion_enabled`
+    /// so that keybinds (Enter, Space, h, l, i) and capture mode activate.
+    pub fn set_expansion_policy(&mut self, policy: ExpansionPolicy) {
+        let mut core = self.core.borrow_mut();
+        let enabled = !matches!(policy, ExpansionPolicy::Disabled);
+        core.substrate.set_expansion_policy(policy);
+        core.intent_policy.expansion_enabled = enabled;
+    }
+
+    /// SPEC-HAL-313 §3.5: Set expanded height policy.
+    ///
+    /// Configures how the expanded region height is determined:
+    /// - `Fixed(h)`: always `h` pixels
+    /// - `Cap(cap)`: `min(child.natural_height, cap)`, ScrollArea wraps overflow
+    /// - `Natural`: child's natural height, no bound
+    pub fn set_expanded_height_policy(&mut self, policy: ExpandedHeightPolicy) {
+        self.core
+            .borrow_mut()
+            .substrate
+            .set_expanded_height_policy(policy);
     }
 
     /// Take the body ScrollArea widget for tree construction.
@@ -441,6 +472,12 @@ impl<S: DataSource> ListView<S> {
                     let last = core.row_count().saturating_sub(1);
                     Some((current + page).min(last))
                 }
+                // SPEC-HAL-313: j/k = intra-list row navigation.
+                // Only reachable in Capture mode (in Navigation mode,
+                // dispatch_engine_action consumes j/k as FOCUS_DOWN/FOCUS_UP
+                // before the widget sees them).
+                KeyCode::Character('j') => Some(core.compute_new_focus(1)),
+                KeyCode::Character('k') => Some(core.compute_new_focus(-1)),
                 _ => None,
             }
         };
@@ -499,15 +536,16 @@ impl<S: DataSource> ListView<S> {
         // =====================================================================
         let (policy, focused_row, widget_focused, focused_row_expanded) = {
             let core = self.core.borrow();
-            let focused_row = core
-                .substrate
-                .focus_state()
-                .focused()
-                .map(|c| c.row_id);
+            let focused_row = core.substrate.focus_state().focused().map(|c| c.row_id);
             let focused_row_expanded = focused_row
                 .map(|r| core.substrate.expansion().is_expanded(r))
                 .unwrap_or(false);
-            (core.intent_policy, focused_row, core.focused, focused_row_expanded)
+            (
+                core.intent_policy,
+                focused_row,
+                core.focused,
+                focused_row_expanded,
+            )
         };
 
         let context = IntentContext {
@@ -544,9 +582,7 @@ impl<S: DataSource> ListView<S> {
         // Activation callback (if any Activation intents).
         if let Some(cb) = callback {
             for intent in &intents {
-                if let TabularIntent::Activation(ActivationIntent::Activate { row_id }) =
-                    intent
-                {
+                if let TabularIntent::Activation(ActivationIntent::Activate { row_id }) = intent {
                     cb(*row_id);
                     needs_invalidation = true;
                 }
@@ -2395,6 +2431,28 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     }
                 }
             }
+            Event::Text(te) => {
+                if phase != EventPhase::Target {
+                    return false;
+                }
+                // SPEC-HAL-313: In Capture mode, character keys arrive as TextInput.
+                // Convert single characters to synthetic KeyEvent and route through
+                // handle_keyboard so IntentPolicy handles h/l/i and the navigation
+                // block handles j/k.
+                if self.in_capture && te.text.len() == 1 {
+                    let ch = te.text.chars().next().unwrap();
+                    let synthetic = KeyEvent {
+                        key_code: KeyCode::Character(ch),
+                        is_down: true,
+                        is_repeat: false,
+                        modifiers: te.modifiers,
+                        text: None,
+                    };
+                    self.handle_keyboard(cx, &synthetic)
+                } else {
+                    false
+                }
+            }
             _ => false,
         }
     }
@@ -2424,6 +2482,18 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
             cx.release_pointer();
             self.cancel_drag_reorder(cx);
         }
+    }
+
+    fn capture_eligible(&self) -> bool {
+        self.core.borrow().intent_policy.expansion_enabled
+    }
+
+    fn on_capture_enter(&mut self, _cx: &mut EventContext) {
+        self.in_capture = true;
+    }
+
+    fn on_capture_leave(&mut self, _cx: &mut EventContext) {
+        self.in_capture = false;
     }
 
     fn debug_type_name(&self) -> &'static str {

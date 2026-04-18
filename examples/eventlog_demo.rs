@@ -17,11 +17,17 @@ use halcyon::core::event::FusedInputEvent;
 use halcyon::core::layout::FlexParams;
 use halcyon::core::scroll_container::HorizontalScrollLink;
 use halcyon::core::widget::Widget;
+use halcyon::model::tabular::row_expansion::{
+    ExpandedHeightPolicy, ExpansionPolicy as RowExpansionPolicy,
+};
 use halcyon::prelude::*;
-use halcyon::widgets::event_log::{EventLog, EventLogConfig, EventLogEntry, EventLogLevel, ExpansionPolicy};
+use halcyon::widgets::event_log::{
+    EventLog, EventLogConfig, EventLogEntry, EventLogLevel, ExpansionPolicy,
+};
 use halcyon::widgets::flex::Flex;
 use halcyon::widgets::label::Label;
 use halcyon::widgets::scroll_area::ScrollArea;
+use halcyon::widgets::tabular_view::row::RowId;
 
 // =============================================================================
 // Configuration
@@ -85,13 +91,8 @@ fn generate_entries(count: usize) -> Vec<EventLogEntry> {
              Full diagnostic context: no additional anomalies detected upstream; \
              correlation-id=evt-{i:06}; subsystem reported nominal."
         );
-        let entry = EventLogEntry::new(
-            level,
-            ts,
-            source.to_string(),
-            message.to_string(),
-        )
-        .with_detail(detail);
+        let entry = EventLogEntry::new(level, ts, source.to_string(), message.to_string())
+            .with_detail(detail);
         entries.push(entry);
     }
     entries
@@ -136,6 +137,22 @@ impl Screen for EventLogDemoScreen {
 
         // Set footer height.
         event_log.list_view_mut().set_footer_height(FOOTER_HEIGHT);
+
+        // SPEC-HAL-313: Enable substrate-layer row expansion.
+        event_log
+            .list_view_mut()
+            .set_expansion_policy(RowExpansionPolicy::SingleExpand);
+        event_log
+            .list_view_mut()
+            .set_expanded_height_policy(ExpandedHeightPolicy::Fixed(120.0));
+        event_log
+            .list_view_mut()
+            .set_row_widget_factory(|row_id: RowId| {
+                Box::new(Label::new(format!(
+                    "Expanded detail for row {}",
+                    row_id.raw()
+                )))
+            });
 
         // Wire horizontal scroll link.
         let hscroll_link = HorizontalScrollLink::new();
@@ -244,8 +261,7 @@ fn main() {
         .init();
 
     let app = App::new(
-        AppConfig::new("EventLog Demo (SPEC-HAL-312)")
-            .with_size(WINDOW_WIDTH, WINDOW_HEIGHT),
+        AppConfig::new("EventLog Demo (SPEC-HAL-312)").with_size(WINDOW_WIDTH, WINDOW_HEIGHT),
     );
     app.run(EventLogDemoScreen::new());
 }

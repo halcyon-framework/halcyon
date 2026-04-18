@@ -116,12 +116,10 @@ impl EventLog {
 
         let timestamp_id = list_view.add_column("Time", TIMESTAMP_COLUMN_WIDTH);
 
-        let source_col = Column::new(SOURCE_COLUMN_WIDTH)
-            .with_visible(config.show_source_column);
+        let source_col = Column::new(SOURCE_COLUMN_WIDTH).with_visible(config.show_source_column);
         let source_id = list_view.add_column_raw("Source", source_col);
 
-        let msg_col = Column::new(MESSAGE_COLUMN_WIDTH)
-            .with_flex(1.0);
+        let msg_col = Column::new(MESSAGE_COLUMN_WIDTH).with_flex(1.0);
         let message_id = list_view.add_column_raw("Message", msg_col);
 
         // Register column mapping on the data source.
@@ -145,16 +143,6 @@ impl EventLog {
             source.clone(),
         );
         list_view.set_cell_painter(Box::new(painter));
-
-        // SPEC-HAL-312A: Wire activation callback for expansion toggle.
-        // Captures a clone of the source Rc. When Enter fires on a focused row,
-        // this toggles expansion via the DataSource, which emits
-        // DataInvalidationEvent::RowHeightsChanged picked up by the next
-        // layout frame's sync_data_source call.
-        let source_for_activation = source.clone();
-        list_view.set_activation_callback(move |row_id| {
-            source_for_activation.borrow_mut().toggle_expansion(row_id);
-        });
 
         Self {
             list_view: Some(list_view),
@@ -248,7 +236,10 @@ impl EventLog {
     ///
     /// Format: `[HH:MM:SS.mmm] [LEVEL] [source] message` per row, joined by `\n`.
     /// Callers should pass selected row IDs from the ListView's selection state.
-    pub fn format_rows_for_copy(&self, selected_row_ids: &[crate::widgets::tabular_view::row::RowId]) -> String {
+    pub fn format_rows_for_copy(
+        &self,
+        selected_row_ids: &[crate::widgets::tabular_view::row::RowId],
+    ) -> String {
         let source = self.source.borrow();
         let fmt = source.timestamp_formatter().clone();
         let row_ids = source.row_ids();

@@ -210,9 +210,9 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
 
         // SPEC-HAL-313 §3.4: Sync expansion state → mount/unmount child widgets.
         // Must run BEFORE resolve_layout_geometry so heights reflect expansions.
-        let body_node = cx.current_node().expect(
-            "SPEC-HAL-313: ListViewBody must have current_node set during layout",
-        );
+        let body_node = cx
+            .current_node()
+            .expect("SPEC-HAL-313: ListViewBody must have current_node set during layout");
         let expansion_changes = {
             let core = self.core.borrow();
             let expansion = core.substrate.expansion();
@@ -293,10 +293,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                         ExpandedHeightPolicy::Natural => expanded_h,
                     };
                     let child_w = (available_width - left_indent).max(0.0);
-                    let child_constraints = Constraints::new(
-                        child_w, child_w,
-                        0.0, child_max_h,
-                    );
+                    let child_constraints = Constraints::new(child_w, child_w, 0.0, child_max_h);
 
                     cx.layout_child(child_node, child_constraints);
 
@@ -358,6 +355,12 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         let phys_px = 1.0 / sf;
         let base_x = snap_to_physical(rect.x, sf);
 
+        // SPEC-HAL-313: Collapsed row height for cell painting.
+        // Cells always occupy the collapsed strip. Expanded rows have height =
+        // collapsed_h + expanded_h, but cell painting must NOT stretch into the
+        // expanded region (FORBID-313-SELECTION-OVERLAY-BLEED-1).
+        let collapsed_h = core.item_height;
+
         // =====================================================================
         // Pass 1: Row backgrounds and focus outlines (full width, no domain clip)
         // SPEC-PM-002: Paint at layout-assigned positions.
@@ -365,7 +368,14 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         for row_projection in realized_rows {
             let row_y = rect.y + row_projection.y_offset;
             let row_height = row_projection.height;
-            let row_rect = RectF::new(rect.x, row_y, row_bg_width, row_height);
+            // SPEC-HAL-313: Cell strip uses collapsed height; expanded region is
+            // painted by the child widget, not by cell painter backgrounds.
+            let cell_h = if self.host.is_mounted(row_projection.row_id) {
+                collapsed_h
+            } else {
+                row_height
+            };
+            let row_rect = RectF::new(rect.x, row_y, row_bg_width, cell_h);
 
             let is_selected = core
                 .substrate
@@ -410,6 +420,11 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             for row_projection in realized_rows {
                 let row_y = rect.y + row_projection.y_offset;
                 let row_height = row_projection.height;
+                let cell_h = if self.host.is_mounted(row_projection.row_id) {
+                    collapsed_h
+                } else {
+                    row_height
+                };
                 let is_selected = core
                     .substrate
                     .ordered_selection()
@@ -435,9 +450,9 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                         } else if cs >= gs && ce <= ge {
                             continue;
                         } else if cs < gs {
-                            Some(RectF::new(cell_x, row_y, gs - cs, row_height))
+                            Some(RectF::new(cell_x, row_y, gs - cs, cell_h))
                         } else {
-                            Some(RectF::new(cell_x + (ge - cs), row_y, ce - ge, row_height))
+                            Some(RectF::new(cell_x + (ge - cs), row_y, ce - ge, cell_h))
                         }
                     } else {
                         None
@@ -445,7 +460,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     let cell_value = core
                         .adapter
                         .read_cell(row_projection.row_id, slot.column_id);
-                    let cell_rect = RectF::new(cell_x, row_y, slot.width, row_height);
+                    let cell_rect = RectF::new(cell_x, row_y, slot.width, cell_h);
                     cx.scene.begin_clip(text_clip.unwrap_or(cell_rect), None);
                     core.cell_painter.paint_cell(
                         cx,
@@ -475,6 +490,11 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         for row_projection in realized_rows {
             let row_y = rect.y + row_projection.y_offset;
             let row_height = row_projection.height;
+            let cell_h = if self.host.is_mounted(row_projection.row_id) {
+                collapsed_h
+            } else {
+                row_height
+            };
             let is_selected = core
                 .substrate
                 .ordered_selection()
@@ -483,7 +503,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             // Pinned background tint per row: after row background, before cell text.
             // Selection/focus overlays from Pass 1 remain dominant underneath.
             if pinned_width > 0.0 {
-                let tint_rect = RectF::new(base_x + scroll_x, row_y, pinned_width, row_height);
+                let tint_rect = RectF::new(base_x + scroll_x, row_y, pinned_width, cell_h);
                 cx.scene.push_rect(tint_rect, pinned_tint, 0, None);
             }
 
@@ -507,9 +527,9 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     } else if cs >= gs && ce <= ge {
                         continue;
                     } else if cs < gs {
-                        Some(RectF::new(cell_x, row_y, gs - cs, row_height))
+                        Some(RectF::new(cell_x, row_y, gs - cs, cell_h))
                     } else {
-                        Some(RectF::new(cell_x + (ge - cs), row_y, ce - ge, row_height))
+                        Some(RectF::new(cell_x + (ge - cs), row_y, ce - ge, cell_h))
                     }
                 } else {
                     None
@@ -517,7 +537,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 let cell_value = core
                     .adapter
                     .read_cell(row_projection.row_id, slot.column_id);
-                let cell_rect = RectF::new(cell_x, row_y, slot.width, row_height);
+                let cell_rect = RectF::new(cell_x, row_y, slot.width, cell_h);
                 cx.scene.begin_clip(text_clip.unwrap_or(cell_rect), None);
                 core.cell_painter.paint_cell(
                     cx,
@@ -882,15 +902,8 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                             focused: core.focused,
                             has_anchor: false,
                             is_editing: false,
-                            focused_row: core
-                                .substrate
-                                .focus_state()
-                                .focused()
-                                .map(|c| c.row_id),
-                            focused_row_expanded: core
-                                .substrate
-                                .expansion()
-                                .is_expanded(row_id),
+                            focused_row: core.substrate.focus_state().focused().map(|c| c.row_id),
+                            focused_row_expanded: core.substrate.expansion().is_expanded(row_id),
                         };
                         (policy, context)
                     };

@@ -377,9 +377,7 @@ impl TabularIntentPolicy {
             KeyCode::Enter => {
                 if let Some(row_id) = context.focused_row {
                     if self.expansion_enabled {
-                        vec![TabularIntent::Expansion(ExpansionIntent::Toggle {
-                            row_id,
-                        })]
+                        vec![TabularIntent::Expansion(ExpansionIntent::Toggle { row_id })]
                     } else {
                         vec![TabularIntent::Activation(ActivationIntent::Activate {
                             row_id,
@@ -403,9 +401,7 @@ impl TabularIntentPolicy {
             KeyCode::Space => {
                 if self.expansion_enabled {
                     if let Some(row_id) = context.focused_row {
-                        vec![TabularIntent::Expansion(ExpansionIntent::Toggle {
-                            row_id,
-                        })]
+                        vec![TabularIntent::Expansion(ExpansionIntent::Toggle { row_id })]
                     } else {
                         Vec::new()
                     }
@@ -434,9 +430,7 @@ impl TabularIntentPolicy {
             KeyCode::Character('l') if self.expansion_enabled => {
                 if let Some(row_id) = context.focused_row {
                     if !context.focused_row_expanded {
-                        vec![TabularIntent::Expansion(ExpansionIntent::Expand {
-                            row_id,
-                        })]
+                        vec![TabularIntent::Expansion(ExpansionIntent::Expand { row_id })]
                     } else {
                         Vec::new()
                     }
@@ -445,12 +439,15 @@ impl TabularIntentPolicy {
                 }
             }
 
-            // SPEC-HAL-313 §3.3: i = toggle with capture (stubbed as toggle)
+            // SPEC-HAL-313 §3.3: i = activate focused row.
+            // In Navigation mode, `i` is consumed by ENTER_WIDGET (capture entry)
+            // before reaching IntentPolicy. This arm fires only in Capture mode
+            // (via synthetic KeyEvent from Event::Text handler).
             KeyCode::Character('i') if self.expansion_enabled => {
                 if let Some(row_id) = context.focused_row {
-                    vec![TabularIntent::Expansion(
-                        ExpansionIntent::ToggleWithCapture { row_id },
-                    )]
+                    vec![TabularIntent::Activation(ActivationIntent::Activate {
+                        row_id,
+                    })]
                 } else {
                     Vec::new()
                 }
