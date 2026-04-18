@@ -46,6 +46,7 @@ pub mod cell_content;
 pub mod column;
 pub mod column_config;
 pub mod data_adapter;
+pub mod expandable_row_host;
 pub mod geometry;
 pub mod guards;
 pub mod header;
