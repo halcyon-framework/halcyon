@@ -523,6 +523,7 @@ impl List {
                 drag_selection: DragPolicy::Disabled,
                 subcontrol_behavior: SubcontrolBehavior::ClickSelectsRow,
                 interaction_model: SelectionInteractionModel::Immediate,
+                expansion_enabled: false,
             },
             SelectionMode::Single => TabularIntentPolicy {
                 selection_mode: SelectionMode::Single,
@@ -531,6 +532,7 @@ impl List {
                 drag_selection: DragPolicy::Disabled,
                 subcontrol_behavior: SubcontrolBehavior::ClickSelectsRow,
                 interaction_model: SelectionInteractionModel::Immediate,
+                expansion_enabled: false,
             },
             SelectionMode::Multi => TabularIntentPolicy {
                 selection_mode: SelectionMode::Multi,
@@ -539,6 +541,7 @@ impl List {
                 drag_selection: DragPolicy::RangeOnDrag,
                 subcontrol_behavior: SubcontrolBehavior::ClickSelectsRow,
                 interaction_model: SelectionInteractionModel::Immediate,
+                expansion_enabled: false,
             },
         }
     }
@@ -644,6 +647,7 @@ impl List {
                     has_anchor: false,
                     is_editing: false,
                     focused_row: self.tabular.focus_state().focused().map(|c| c.row_id),
+                    focused_row_expanded: false,
                 };
                 let input = IntentInput::KeyPress {
                     key: KeyCode::Escape,
@@ -692,6 +696,7 @@ impl List {
                         has_anchor: false,
                         is_editing: false,
                         focused_row: Some(target_row_id),
+                        focused_row_expanded: false,
                     };
                     let input = IntentInput::KeyPress {
                         key: event.key_code,
@@ -732,6 +737,7 @@ impl List {
                         has_anchor: false,
                         is_editing: false,
                         focused_row: Some(row_id),
+                        focused_row_expanded: false,
                     };
                     let input = IntentInput::KeyPress {
                         key: KeyCode::Space,
@@ -756,6 +762,7 @@ impl List {
                         has_anchor: false,
                         is_editing: false,
                         focused_row: Some(row_id),
+                        focused_row_expanded: false,
                     };
                     let input = IntentInput::KeyPress {
                         key: KeyCode::Enter,
@@ -1053,6 +1060,7 @@ impl Widget for List {
                                                     .focus_state()
                                                     .focused()
                                                     .map(|c| c.row_id),
+                                                focused_row_expanded: false,
                                             };
                                             let input = IntentInput::DragMove { target: row_id };
                                             let intents =
@@ -1102,6 +1110,7 @@ impl Widget for List {
                                             .focus_state()
                                             .focused()
                                             .map(|c| c.row_id),
+                                        focused_row_expanded: false,
                                     };
                                     let input = IntentInput::Click {
                                         target: row_id,
@@ -1190,6 +1199,7 @@ impl Widget for List {
                                                     .focus_state()
                                                     .focused()
                                                     .map(|c| c.row_id),
+                                                focused_row_expanded: false,
                                             };
                                             let input = IntentInput::Click {
                                                 target: row_id,
@@ -1229,6 +1239,7 @@ impl Widget for List {
                                         has_anchor: false,
                                         is_editing: false,
                                         focused_row: None,
+                                        focused_row_expanded: false,
                                     };
                                     let input = IntentInput::KeyPress {
                                         key: KeyCode::Escape,
@@ -1313,6 +1324,7 @@ impl Widget for List {
                         has_anchor: false,
                         is_editing: false,
                         focused_row: self.tabular.focus_state().focused().map(|c| c.row_id),
+                        focused_row_expanded: false,
                     };
                     let input = IntentInput::Click {
                         target: row_id,
@@ -1372,6 +1384,7 @@ impl Widget for List {
                         has_anchor: false,
                         is_editing: false,
                         focused_row: self.tabular.focus_state().focused().map(|c| c.row_id),
+                        focused_row_expanded: false,
                     };
                     let input = IntentInput::Click {
                         target: row_id,

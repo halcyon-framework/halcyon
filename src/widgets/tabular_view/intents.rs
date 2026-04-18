@@ -373,6 +373,29 @@ pub enum ActivationIntent {
 }
 
 // =============================================================================
+// SPEC-HAL-313: Row Expansion Intents
+// =============================================================================
+
+/// Row expansion intent directive.
+///
+/// SPEC-HAL-313 §3.3: Row expansion is distinct from tree expansion (TreeIntent).
+/// TreeIntent controls node child visibility in a hierarchy.
+/// ExpansionIntent controls whether a detail widget subtree is shown for a row.
+/// A TreeView node can be both tree-expanded and row-expanded independently.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExpansionIntent {
+    /// Expand the target row (show detail subtree).
+    Expand { row_id: RowId },
+    /// Collapse the target row (hide detail subtree).
+    Collapse { row_id: RowId },
+    /// Toggle expansion state of the target row.
+    Toggle { row_id: RowId },
+    /// Toggle expansion and enter focus capture into the detail subtree.
+    /// Phase A stub: behaves as Toggle until SPEC-HAL-176 Phase 3 focus scopes land.
+    ToggleWithCapture { row_id: RowId },
+}
+
+// =============================================================================
 // SPEC-HAL-182: Column Reorder Intents
 // =============================================================================
 
@@ -409,6 +432,8 @@ pub enum TabularIntent {
     Width(WidthIntent),
     /// SPEC-HAL-182: Column reorder via intent pipeline.
     Reorder(ReorderIntent),
+    /// SPEC-HAL-313: Row expansion intent (detail subtree show/hide).
+    Expansion(ExpansionIntent),
 }
 
 impl From<ResizeIntent> for TabularIntent {
@@ -468,5 +493,11 @@ impl From<WidthIntent> for TabularIntent {
 impl From<ReorderIntent> for TabularIntent {
     fn from(intent: ReorderIntent) -> Self {
         TabularIntent::Reorder(intent)
+    }
+}
+
+impl From<ExpansionIntent> for TabularIntent {
+    fn from(intent: ExpansionIntent) -> Self {
+        TabularIntent::Expansion(intent)
     }
 }

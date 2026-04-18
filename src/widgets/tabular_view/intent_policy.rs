@@ -31,7 +31,7 @@
 //
 // =============================================================================
 
-use super::intents::{ActivationIntent, SelectionIntent, TabularIntent};
+use super::intents::{ActivationIntent, ExpansionIntent, SelectionIntent, TabularIntent};
 use super::row::RowId;
 use crate::core::event::{KeyCode, Modifiers};
 use crate::core::ordered_selection::{SelectionInteractionModel, SelectionMode};
@@ -136,6 +136,9 @@ pub struct IntentContext {
     pub is_editing: bool,
     /// Current focused row, if any.
     pub focused_row: Option<RowId>,
+    /// SPEC-HAL-313: Whether the currently focused row is expanded.
+    /// Used by h/l key interpretation to decide fall-through behavior.
+    pub focused_row_expanded: bool,
 }
 
 impl IntentContext {
@@ -146,6 +149,7 @@ impl IntentContext {
             has_anchor: false,
             is_editing: false,
             focused_row: None,
+            focused_row_expanded: false,
         }
     }
 }
@@ -175,6 +179,10 @@ pub struct TabularIntentPolicy {
     pub subcontrol_behavior: SubcontrolBehavior,
     /// Immediate vs transactional selection model.
     pub interaction_model: SelectionInteractionModel,
+    /// SPEC-HAL-313: Whether row expansion is enabled.
+    /// When true, Enter/Space/h/l/i/double-click emit ExpansionIntent
+    /// instead of their default semantics.
+    pub expansion_enabled: bool,
 }
 
 impl TabularIntentPolicy {
@@ -187,6 +195,7 @@ impl TabularIntentPolicy {
             drag_selection: DragPolicy::Disabled,
             subcontrol_behavior: SubcontrolBehavior::ClickSelectsRow,
             interaction_model: SelectionInteractionModel::Immediate,
+            expansion_enabled: false,
         }
     }
 
@@ -199,6 +208,7 @@ impl TabularIntentPolicy {
             drag_selection: DragPolicy::Disabled,
             subcontrol_behavior: SubcontrolBehavior::ClickDoesNotSelectRow,
             interaction_model: SelectionInteractionModel::Immediate,
+            expansion_enabled: false,
         }
     }
 
@@ -211,6 +221,7 @@ impl TabularIntentPolicy {
             drag_selection: DragPolicy::Disabled,
             subcontrol_behavior: SubcontrolBehavior::ClickSelectsRow,
             interaction_model: SelectionInteractionModel::Immediate,
+            expansion_enabled: false,
         }
     }
 
@@ -314,8 +325,12 @@ impl TabularIntentPolicy {
     }
 
     fn interpret_double_click(&self, target: RowId) -> Vec<TabularIntent> {
-        // §8.3 Double-Click
-        if self.activation_mode == ActivationMode::OnDoubleClick {
+        // SPEC-HAL-313: Expansion takes priority over activation on double-click.
+        if self.expansion_enabled {
+            vec![TabularIntent::Expansion(ExpansionIntent::Toggle {
+                row_id: target,
+            })]
+        } else if self.activation_mode == ActivationMode::OnDoubleClick {
             vec![TabularIntent::Activation(ActivationIntent::Activate {
                 row_id: target,
             })]
@@ -358,30 +373,88 @@ impl TabularIntentPolicy {
             | KeyCode::PageUp
             | KeyCode::PageDown => self.interpret_navigation(modifiers, context),
 
-            // §8.4 Enter: Activate focused row regardless of activation_mode
+            // Enter: expansion toggle (if enabled) or activation
             KeyCode::Enter => {
                 if let Some(row_id) = context.focused_row {
-                    vec![TabularIntent::Activation(ActivationIntent::Activate {
-                        row_id,
-                    })]
+                    if self.expansion_enabled {
+                        vec![TabularIntent::Expansion(ExpansionIntent::Toggle {
+                            row_id,
+                        })]
+                    } else {
+                        vec![TabularIntent::Activation(ActivationIntent::Activate {
+                            row_id,
+                        })]
+                    }
                 } else {
                     Vec::new()
                 }
             }
 
-            // §8.4 Escape
+            // Escape: unchanged
             KeyCode::Escape => {
                 if context.is_editing {
-                    // EditIntent::RequestCancelEdit requires column_id which the policy
-                    // does not have. Edit cancellation is handled by the widget layer.
                     Vec::new()
                 } else {
                     vec![TabularIntent::Selection(SelectionIntent::ClearSelection)]
                 }
             }
 
-            // §8.4 Space: Toggle/Select focused row
-            KeyCode::Space => self.interpret_space(context),
+            // Space: expansion toggle (if enabled) or selection toggle
+            KeyCode::Space => {
+                if self.expansion_enabled {
+                    if let Some(row_id) = context.focused_row {
+                        vec![TabularIntent::Expansion(ExpansionIntent::Toggle {
+                            row_id,
+                        })]
+                    } else {
+                        Vec::new()
+                    }
+                } else {
+                    self.interpret_space(context)
+                }
+            }
+
+            // SPEC-HAL-313 §3.3: h = collapse (if expanded), else fall through
+            // INV-313-FALLTHROUGH-1: Empty vec → widget returns false → Action System
+            KeyCode::Character('h') if self.expansion_enabled => {
+                if let Some(row_id) = context.focused_row {
+                    if context.focused_row_expanded {
+                        vec![TabularIntent::Expansion(ExpansionIntent::Collapse {
+                            row_id,
+                        })]
+                    } else {
+                        Vec::new()
+                    }
+                } else {
+                    Vec::new()
+                }
+            }
+
+            // SPEC-HAL-313 §3.3: l = expand (if collapsed), else fall through
+            KeyCode::Character('l') if self.expansion_enabled => {
+                if let Some(row_id) = context.focused_row {
+                    if !context.focused_row_expanded {
+                        vec![TabularIntent::Expansion(ExpansionIntent::Expand {
+                            row_id,
+                        })]
+                    } else {
+                        Vec::new()
+                    }
+                } else {
+                    Vec::new()
+                }
+            }
+
+            // SPEC-HAL-313 §3.3: i = toggle with capture (stubbed as toggle)
+            KeyCode::Character('i') if self.expansion_enabled => {
+                if let Some(row_id) = context.focused_row {
+                    vec![TabularIntent::Expansion(
+                        ExpansionIntent::ToggleWithCapture { row_id },
+                    )]
+                } else {
+                    Vec::new()
+                }
+            }
 
             // All other keys: no intent from the policy
             _ => Vec::new(),

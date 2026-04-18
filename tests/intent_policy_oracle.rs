@@ -54,6 +54,7 @@ fn ctx_with_focus(row_id: RowId) -> IntentContext {
         has_anchor: false,
         is_editing: false,
         focused_row: Some(row_id),
+        focused_row_expanded: false,
     }
 }
 
@@ -63,6 +64,7 @@ fn ctx_editing(row_id: RowId) -> IntentContext {
         has_anchor: false,
         is_editing: true,
         focused_row: Some(row_id),
+        focused_row_expanded: false,
     }
 }
 

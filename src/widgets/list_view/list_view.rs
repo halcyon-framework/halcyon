@@ -439,6 +439,7 @@ impl<S: DataSource> ListView<S> {
                 has_anchor: false,
                 is_editing: false,
                 focused_row: Some(focused_row),
+                focused_row_expanded: false,
             };
             let input = IntentInput::KeyPress {
                 key: event.key_code,
@@ -533,6 +534,7 @@ impl<S: DataSource> ListView<S> {
                 has_anchor: false,
                 is_editing: false,
                 focused_row: Some(target_row_id),
+                focused_row_expanded: false,
             };
             let input = IntentInput::KeyPress {
                 key: event.key_code,

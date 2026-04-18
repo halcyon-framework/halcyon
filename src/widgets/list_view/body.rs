@@ -658,6 +658,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                                         .focus_state()
                                         .focused()
                                         .map(|c| c.row_id),
+                                    focused_row_expanded: false,
                                 };
                                 (policy, context)
                             };

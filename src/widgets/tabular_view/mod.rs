@@ -2179,6 +2179,33 @@ impl TabularSubstrate {
                 // handle activation directly — it has no knowledge of what
                 // "activate" means for a given row.
             }
+            TabularIntent::Expansion(expansion) => {
+                // SPEC-HAL-313 §3.2: Mutate RowExpansion state.
+                // Height propagation is deferred to body layout (T5/T6).
+                // The body detects RowExpansion.version changes and applies
+                // heights + mounts/unmounts child widgets.
+                use crate::widgets::tabular_view::intents::ExpansionIntent;
+                match expansion {
+                    ExpansionIntent::Toggle { row_id } => {
+                        self.row_expansion.toggle(*row_id);
+                    }
+                    ExpansionIntent::Expand { row_id } => {
+                        self.row_expansion.expand(*row_id);
+                    }
+                    ExpansionIntent::Collapse { row_id } => {
+                        self.row_expansion.collapse(*row_id);
+                    }
+                    ExpansionIntent::ToggleWithCapture { row_id } => {
+                        // Phase A stub: behave as Toggle.
+                        // SPEC-HAL-176 Phase 3 will add focus scope push.
+                        tracing::warn!(
+                            "SPEC-HAL-313: ToggleWithCapture stubbed as Toggle \
+                             (focus scopes not yet implemented)"
+                        );
+                        self.row_expansion.toggle(*row_id);
+                    }
+                }
+            }
             TabularIntent::Visibility(vis) => {
                 // SPEC-HAL-174 INV-174-5: Hiding edited column cancels edit.
                 if let intents::VisibilityIntent::SetVisible {
