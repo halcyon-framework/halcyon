@@ -70,6 +70,7 @@ use crate::core::ordered_selection::{
 };
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
+use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy, RowExpansion};
 use crate::utils::id::WidgetInternalId;
 
 /// Active edit session data.
@@ -462,6 +463,13 @@ pub struct TabularSubstrate {
     /// When true, update_visible_range_from_scroll (token path) is forbidden;
     /// scroll sync must use set_scroll_y_from_scroll_area instead.
     is_listview_embedded: bool,
+
+    /// SPEC-HAL-313 §3.2: Row expansion state.
+    ///
+    /// INV-313-SUBSTRATE-OWNS-1: Expansion state is owned exclusively here.
+    /// Configured via set_expansion_policy / set_expanded_height_policy.
+    /// Mutated via handle_intent (ExpansionIntent arm, added in T4).
+    row_expansion: RowExpansion,
 }
 
 impl TabularSubstrate {
@@ -493,6 +501,7 @@ impl TabularSubstrate {
             scroll_epoch: 0,
             evaluation_mode: EvaluationMode::None,
             is_listview_embedded: false,
+            row_expansion: RowExpansion::default(),
         }
     }
 
@@ -524,6 +533,7 @@ impl TabularSubstrate {
             scroll_epoch: 0,
             evaluation_mode: EvaluationMode::None,
             is_listview_embedded: false,
+            row_expansion: RowExpansion::default(),
         }
     }
 
@@ -1503,6 +1513,41 @@ impl TabularSubstrate {
     /// After this call, set_interaction_model() becomes a no-op.
     pub fn lock_interaction_model(&mut self) {
         self.ordered_selection_state.lock_interaction_model();
+    }
+
+    // =========================================================================
+    // SPEC-HAL-313: Row Expansion Configuration
+    // =========================================================================
+
+    /// SPEC-HAL-313 §3.2: Read-only access to expansion state.
+    pub fn expansion(&self) -> &RowExpansion {
+        &self.row_expansion
+    }
+
+    /// SPEC-HAL-313 §3.2: Mutable access to expansion state.
+    ///
+    /// Used by intent processing (handle_intent) to mutate expansion state
+    /// in response to ExpansionIntent.
+    pub fn expansion_mut(&mut self) -> &mut RowExpansion {
+        &mut self.row_expansion
+    }
+
+    /// SPEC-HAL-313 §3.2: Set expansion policy.
+    ///
+    /// Configures how many rows can be expanded simultaneously.
+    /// Does NOT clear existing expansions — if switching from Multi to
+    /// Single while multiple rows are expanded, the caller must collapse
+    /// extras explicitly.
+    pub fn set_expansion_policy(&mut self, policy: ExpansionPolicy) {
+        self.row_expansion.set_policy(policy);
+    }
+
+    /// SPEC-HAL-313 §3.2: Set expanded height policy.
+    ///
+    /// Configures how the expanded region height is determined from the
+    /// child widget's natural size.
+    pub fn set_expanded_height_policy(&mut self, policy: ExpandedHeightPolicy) {
+        self.row_expansion.set_height_policy(policy);
     }
 
     // =========================================================================
