@@ -31,8 +31,10 @@ use crate::core::paint::LAYER_CONTENT;
 use crate::core::scroll_container::HorizontalScrollLink;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::engines::hierarchical::{HierarchicalTabularSubstrate, NodeMeta, VisibleRow};
+use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy};
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::tabular_view::column::{ColumnId, ColumnModel, ColumnScrollDomain};
+use crate::widgets::tabular_view::row::RowId;
 
 use super::body::{TREE_INDENT_STEP, TreeViewBody, TreeViewCore};
 use super::footer::TreeViewFooter;
@@ -194,6 +196,7 @@ impl TreeView {
                 body_widget_id: None,
                 requested_scroll_y: None,
                 scale_factor: 1.0,
+                row_widget_factory: None,
             })),
             header_height: 24.0,
             footer_height: 0.0,
@@ -309,6 +312,29 @@ impl TreeView {
     /// Access HTS (mutable).
     pub fn hts_mut(&self) -> std::cell::RefMut<'_, HierarchicalTabularSubstrate> {
         std::cell::RefMut::map(self.core.borrow_mut(), |c| &mut c.hts)
+    }
+
+    /// SPEC-HAL-313 §3.5: Set expansion policy.
+    pub fn set_expansion_policy(&mut self, policy: ExpansionPolicy) {
+        self.core.borrow_mut().hts.set_expansion_policy(policy);
+    }
+
+    /// SPEC-HAL-313 §3.5: Set expanded height policy.
+    pub fn set_expanded_height_policy(&mut self, policy: ExpandedHeightPolicy) {
+        self.core.borrow_mut().hts.set_expanded_height_policy(policy);
+    }
+
+    /// SPEC-HAL-313 §3.5: Set the widget factory for expanded rows.
+    ///
+    /// The factory is called once per row when expanded. The produced widget
+    /// lives until the row is collapsed.
+    ///
+    /// NOTE: Body integration is deferred until HTS supports variable row heights.
+    /// The factory is stored but not consumed until that prerequisite is met.
+    ///
+    /// INV-313-FACTORY-FN-1: Factory must be Fn (not FnMut).
+    pub fn set_row_widget_factory(&mut self, f: impl Fn(RowId) -> Box<dyn Widget> + 'static) {
+        self.core.borrow_mut().row_widget_factory = Some(Box::new(f));
     }
 
     // =========================================================================

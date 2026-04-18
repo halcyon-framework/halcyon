@@ -36,6 +36,8 @@ use crate::core::paint::LAYER_CONTENT;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::WidgetKey;
 use crate::engines::hierarchical::{HierarchicalTabularSubstrate, VisibleRow};
+use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy};
+use crate::widgets::tabular_view::expandable_row_host::ExpandableRowHost;
 
 use super::disclosure_toggle::DisclosureToggle;
 use super::tree_view::{SEPARATOR_HIT_HALF_WIDTH, ensure_focus_visible};
@@ -90,6 +92,10 @@ pub(crate) struct TreeViewCore {
     pub(super) requested_scroll_y: Option<f32>,
     /// Cached scale factor for geometry resolution.
     pub(crate) scale_factor: f32,
+    /// SPEC-HAL-313 §3.5: Pending row widget factory.
+    /// Set by TreeView::set_row_widget_factory(). Will be taken by TreeViewBody
+    /// when HTS variable-height support enables body integration.
+    pub(crate) row_widget_factory: Option<Box<dyn Fn(RowId) -> Box<dyn crate::core::widget::Widget>>>,
 }
 
 // =============================================================================
@@ -142,6 +148,9 @@ pub struct TreeViewBody {
     /// Debug-only: paint metadata query counter (INV-TV-3 enforcement).
     #[cfg(debug_assertions)]
     paint_query_count: std::cell::Cell<usize>,
+    /// SPEC-HAL-313 §3.4: Manages per-row widget subtrees for expanded rows.
+    /// Body integration deferred until HTS supports variable row heights.
+    host: ExpandableRowHost,
 }
 
 impl TreeViewBody {
@@ -156,6 +165,7 @@ impl TreeViewBody {
             tree_col_clip: None,
             #[cfg(debug_assertions)]
             paint_query_count: std::cell::Cell::new(0),
+            host: ExpandableRowHost::new(),
         }
     }
 
