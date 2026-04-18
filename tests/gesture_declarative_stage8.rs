@@ -223,6 +223,7 @@ fn send_pointer_down(
         text_engine,
         None,
         domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 }
 
@@ -249,6 +250,7 @@ fn send_pointer_move(
         text_engine,
         None,
         domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 }
 

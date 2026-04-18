@@ -560,7 +560,9 @@ impl TreeView {
         }
 
         // Cmd/Ctrl + Right: recursively expand subtree.
-        if event.key_code == KeyCode::Right && (event.modifiers.ctrl || event.modifiers.meta) {
+        if (event.key_code == KeyCode::Right || event.key_code == KeyCode::Character('l'))
+            && (event.modifiers.ctrl || event.modifiers.meta)
+        {
             let mut core = self.core.borrow_mut();
             if let Some(focus_id) = core.selection.focus_key {
                 if core.hts.expand_subtree_by_id(focus_id) {
@@ -581,7 +583,7 @@ impl TreeView {
         }
 
         // Right arrow: expand or descend into first child.
-        if event.key_code == KeyCode::Right {
+        if event.key_code == KeyCode::Right || event.key_code == KeyCode::Character('l') {
             let mut core = self.core.borrow_mut();
             let visible = core.hts.visible_rows();
             let vi = visible
@@ -624,7 +626,9 @@ impl TreeView {
         }
 
         // Cmd/Ctrl + Left: recursively collapse subtree.
-        if event.key_code == KeyCode::Left && (event.modifiers.ctrl || event.modifiers.meta) {
+        if (event.key_code == KeyCode::Left || event.key_code == KeyCode::Character('h'))
+            && (event.modifiers.ctrl || event.modifiers.meta)
+        {
             let mut core = self.core.borrow_mut();
             if let Some(focus_id) = core.selection.focus_key {
                 if core.hts.collapse_subtree_by_id(focus_id) {
@@ -645,7 +649,7 @@ impl TreeView {
         }
 
         // Left arrow: collapse or ascend to parent.
-        if event.key_code == KeyCode::Left {
+        if event.key_code == KeyCode::Left || event.key_code == KeyCode::Character('h') {
             let mut core = self.core.borrow_mut();
             let visible = core.hts.visible_rows();
             let vi = visible
@@ -739,6 +743,21 @@ impl TreeView {
             KeyCode::PageDown => OrderedSelectionAction::FocusPage { delta: page_size },
 
             KeyCode::Space => OrderedSelectionAction::ToggleFocused,
+
+            // SPEC-HAL-176: j/k mirror Down/Up for vim navigation.
+            KeyCode::Character('j') if event.modifiers.shift => OrderedSelectionAction::ExtendNext,
+            KeyCode::Character('j') if event.modifiers.ctrl || event.modifiers.meta => {
+                OrderedSelectionAction::MoveFocusNext
+            }
+            KeyCode::Character('j') => OrderedSelectionAction::FocusNext,
+
+            KeyCode::Character('k') if event.modifiers.shift => {
+                OrderedSelectionAction::ExtendPrevious
+            }
+            KeyCode::Character('k') if event.modifiers.ctrl || event.modifiers.meta => {
+                OrderedSelectionAction::MoveFocusPrevious
+            }
+            KeyCode::Character('k') => OrderedSelectionAction::FocusPrevious,
 
             KeyCode::Character('a') if event.modifiers.ctrl || event.modifiers.meta => {
                 OrderedSelectionAction::SelectAll
@@ -921,6 +940,23 @@ impl Widget for TreeView {
             // Key events dispatched to focused widget in Target phase only (no Bubble).
             if phase == EventPhase::Target {
                 return self.handle_keyboard(cx, ke);
+            }
+            return false;
+        }
+
+        // SPEC-HAL-176: TextInput → synthetic KeyEvent for hjkl parity with arrows.
+        // Modifiers preserved: Shift+j = Shift+Down (extend selection).
+        if let Event::Text(te) = event {
+            if phase == EventPhase::Target && te.text.len() == 1 {
+                let ch = te.text.chars().next().unwrap();
+                let synthetic = KeyEvent {
+                    key_code: KeyCode::Character(ch),
+                    is_down: true,
+                    is_repeat: false,
+                    modifiers: te.modifiers,
+                    text: None,
+                };
+                return self.handle_keyboard(cx, &synthetic);
             }
             return false;
         }

@@ -263,6 +263,7 @@ fn test_click_focus_switch() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // A should now be focused
@@ -299,6 +300,7 @@ fn test_click_focus_switch() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // B should now be focused
@@ -351,6 +353,7 @@ fn test_keyboard_routing_to_focused() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
@@ -372,6 +375,7 @@ fn test_keyboard_routing_to_focused() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Only widget A should receive the key event
@@ -417,6 +421,7 @@ fn test_keyboard_not_routed_without_focus() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Neither widget should receive the key event
@@ -459,6 +464,7 @@ fn test_focus_clear() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
@@ -543,6 +549,7 @@ fn test_click_nonfocusable_keeps_focus() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
@@ -566,6 +573,7 @@ fn test_click_nonfocusable_keeps_focus() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // A should still be focused (clicking non-focusable doesn't clear focus)
@@ -610,6 +618,7 @@ fn test_click_already_focused_no_retrigger() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
@@ -624,6 +633,7 @@ fn test_click_already_focused_no_retrigger() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Still focused on A

@@ -2612,12 +2612,14 @@ fn dispatch_engine_action(
                     );
                     let action_id = binding_registry.lookup(&pattern);
                     match action_id {
-                        Some(id) if id.is_engine_action() => event_router.handle_engine_action(
-                            widget_tree,
-                            id,
-                            Some(active_root),
-                            domain_state,
-                        ),
+                        Some(id) if id.is_engine_action() && !id.is_spatial_navigation() => {
+                            event_router.handle_engine_action(
+                                widget_tree,
+                                id,
+                                Some(active_root),
+                                domain_state,
+                            )
+                        }
                         _ => false,
                     }
                 }
@@ -2965,6 +2967,7 @@ pub fn run_ui_loop<F>(
                 text_engine.as_mut(),
                 animation,
                 domain_state,
+                &mut app_root.context.registry.binding_registry,
             );
         }
 
@@ -5583,6 +5586,7 @@ impl App {
                                         renderer.text_engine_mut(),
                                         animation,
                                         domain_state,
+                                        &mut app_root.context.registry.binding_registry,
                                     );
                                 }
 

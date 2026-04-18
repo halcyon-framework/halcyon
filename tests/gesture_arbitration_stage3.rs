@@ -433,6 +433,7 @@ fn commit_requires_explicit_request() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Verify candidate registered
@@ -458,6 +459,7 @@ fn commit_requires_explicit_request() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // No commit should have happened
@@ -521,6 +523,7 @@ fn commit_triggers_capture() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Still no capture (registration doesn't capture)
@@ -546,6 +549,7 @@ fn commit_triggers_capture() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // INV-GA6: Capture should now be active
@@ -650,6 +654,7 @@ fn no_commit_no_capture() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Candidates registered, but no capture
@@ -681,6 +686,7 @@ fn no_commit_no_capture() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Still no capture
@@ -986,6 +992,7 @@ fn commit_priority_wins_even_if_lower_priority_requests_first() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Both widgets should have registered candidates
@@ -1019,6 +1026,7 @@ fn commit_priority_wins_even_if_lower_priority_requests_first() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // INV-GA4: Resize (priority 0) must win over Scroll (priority 2)

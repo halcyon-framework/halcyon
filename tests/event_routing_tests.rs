@@ -350,6 +350,7 @@ fn test_event_phases() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Both widgets should have received events

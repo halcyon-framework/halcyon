@@ -241,6 +241,7 @@ fn candidates_registered_on_pointer_down() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Verify Widget A received the event
@@ -335,6 +336,7 @@ fn candidates_cleared_on_pointer_up() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     assert!(
@@ -358,6 +360,7 @@ fn candidates_cleared_on_pointer_up() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     assert!(
@@ -430,6 +433,7 @@ fn registration_does_not_capture_pointer() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Verify candidate was registered
@@ -467,6 +471,7 @@ fn registration_does_not_capture_pointer() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Widget B should receive the move event (no capture blocking it)

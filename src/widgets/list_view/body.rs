@@ -396,6 +396,16 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             };
             cx.scene.push_rect(row_rect, bg_color, 0, None);
 
+            // SPEC-HAL-313: Paint expansion region background to cover separators.
+            // The expansion widget (Label/layout) paints on top of this.
+            if self.host.is_mounted(row_projection.row_id) && row_height > collapsed_h {
+                let expansion_y = row_y + collapsed_h;
+                let expansion_h = row_height - collapsed_h;
+                let expansion_rect = RectF::new(rect.x, expansion_y, row_bg_width, expansion_h);
+                cx.scene
+                    .push_rect(expansion_rect, cx.theme.colors.surfaces.content, 0, None);
+            }
+
             if is_focused {
                 cx.scene
                     .push_border_rect(row_rect, cx.theme.colors.borders.focus, 1.0, 1, None);

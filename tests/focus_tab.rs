@@ -247,6 +247,7 @@ fn test_tab_focus_forward() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
@@ -260,6 +261,7 @@ fn test_tab_focus_forward() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_b));
 
@@ -271,6 +273,7 @@ fn test_tab_focus_forward() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_c));
 
@@ -282,6 +285,7 @@ fn test_tab_focus_forward() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
@@ -341,6 +345,7 @@ fn test_tab_focus_backward() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_c));
 
@@ -354,6 +359,7 @@ fn test_tab_focus_backward() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_b));
 
@@ -365,6 +371,7 @@ fn test_tab_focus_backward() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
@@ -376,6 +383,7 @@ fn test_tab_focus_backward() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_c));
 }
@@ -404,6 +412,7 @@ fn test_tab_when_none_focused() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
@@ -421,6 +430,7 @@ fn test_tab_when_none_focused() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_c));
 }
@@ -473,6 +483,7 @@ fn test_tab_single_focusable() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
@@ -486,6 +497,7 @@ fn test_tab_single_focusable() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
@@ -530,6 +542,7 @@ fn test_focus_removed_node() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_b));
 
@@ -555,6 +568,7 @@ fn test_focus_removed_node() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 }
@@ -588,6 +602,7 @@ fn test_tab_empty_focus_chain() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), None);
 
@@ -599,6 +614,7 @@ fn test_tab_empty_focus_chain() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), None);
 }

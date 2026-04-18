@@ -120,6 +120,7 @@ fn main() {
                                         renderer.text_engine_mut(),
                                         None,
                                         &mut domain_state,
+                                        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
                                     );
                                 }
                                 window.request_redraw();
@@ -155,6 +156,7 @@ fn main() {
                                         renderer.text_engine_mut(),
                                         None,
                                         &mut domain_state,
+                                        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
                                     );
                                 }
                                 window.request_redraw();
@@ -196,6 +198,7 @@ fn main() {
                                     renderer.text_engine_mut(),
                                     None,
                                     &mut domain_state,
+                                    &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
                                 );
                             }
 

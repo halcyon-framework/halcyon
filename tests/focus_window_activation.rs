@@ -323,7 +323,15 @@ fn send_click(
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(tree, down, root, text_engine, None, domain_state);
+    router.route_input_event(
+        tree,
+        down,
+        root,
+        text_engine,
+        None,
+        domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
+    );
 
     let up = FusedInputEvent::PointerUp {
         window_id: WindowId::PRIMARY,
@@ -332,7 +340,15 @@ fn send_click(
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
     };
-    router.route_input_event(tree, up, root, text_engine, None, domain_state);
+    router.route_input_event(
+        tree,
+        up,
+        root,
+        text_engine,
+        None,
+        domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
+    );
 }
 
 // ============================================================================
@@ -365,6 +381,7 @@ fn test_focus_blurs_on_window_deactivate() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     assert_eq!(
@@ -391,6 +408,7 @@ fn test_focus_blurs_on_window_deactivate() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Widget A should no longer have focus
@@ -438,6 +456,7 @@ fn test_focus_restored_on_window_activate() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
@@ -454,6 +473,7 @@ fn test_focus_restored_on_window_activate() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), None);
 
@@ -472,6 +492,7 @@ fn test_focus_restored_on_window_activate() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // SPEC-HAL-038 Stage 10: Focus should be auto-restored
@@ -528,6 +549,7 @@ fn test_esc_blurs_focused_widget() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Focus should be cleared
@@ -576,6 +598,7 @@ fn test_esc_does_not_clear_when_no_focus() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Still no focus (nothing happened)
@@ -670,6 +693,7 @@ fn test_esc_pops_scope_preserves_outside_focus() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Scope should be popped
@@ -741,6 +765,7 @@ fn test_capture_release_does_not_blur() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     assert_eq!(
@@ -777,6 +802,7 @@ fn test_capture_release_does_not_blur() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Capture should be released

@@ -248,6 +248,7 @@ fn test_hover_enter_and_leave_basic() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Should have hover enter
@@ -267,6 +268,7 @@ fn test_hover_enter_and_leave_basic() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Should have hover leave
@@ -322,6 +324,7 @@ fn test_hover_changes_between_siblings() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Move directly to widget_b (no gap)
@@ -332,6 +335,7 @@ fn test_hover_changes_between_siblings() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Should see: enter_a, leave_a, enter_b
@@ -396,6 +400,7 @@ fn test_hover_respects_scope_boundaries() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Now try to hover over global widget (outside scope)
@@ -406,6 +411,7 @@ fn test_hover_respects_scope_boundaries() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Should see: enter_scoped, leave_scoped (hover clears, global is outside scope)
@@ -463,6 +469,7 @@ fn test_hover_clears_on_scope_pop() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert!(router.hovered(&domain_state).is_some());
 
@@ -518,6 +525,7 @@ fn test_hover_clears_on_move_outside() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert!(router.hovered(&domain_state).is_some());
 
@@ -529,6 +537,7 @@ fn test_hover_clears_on_move_outside() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Hover is now on root (container), which did fire leave on widget
@@ -593,6 +602,7 @@ fn test_button_visual_hover_correctness() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(get_state(&tree), ButtonState::Hovered);
 
@@ -604,6 +614,7 @@ fn test_button_visual_hover_correctness() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(get_state(&tree), ButtonState::Normal);
 
@@ -615,6 +626,7 @@ fn test_button_visual_hover_correctness() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(get_state(&tree), ButtonState::Hovered);
 
@@ -626,6 +638,7 @@ fn test_button_visual_hover_correctness() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(get_state(&tree), ButtonState::Pressed);
 
@@ -638,6 +651,7 @@ fn test_button_visual_hover_correctness() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     // The button internal logic handles this via PointerMove during capture
     // For this test, we verify the hover leave doesn't reset pressed state
@@ -658,6 +672,7 @@ fn test_button_visual_hover_correctness() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(get_state(&tree), ButtonState::Normal);
 }

@@ -3112,6 +3112,7 @@ impl EventRouter {
         text_engine: &mut dyn crate::core::text_engine::TextEngine,
         animation: Option<crate::core::animation::AnimationContext<'_>>,
         domain_state: &mut InteractionDomainState,
+        binding_registry: &mut crate::runtime::binding_registry::BindingRegistry,
     ) {
         // INV-TEXT-GEOM-PHASE: Store raw pointer for threading through dispatch calls.
         // We use a raw pointer here because Rust's borrow checker cannot track that we only
@@ -4370,29 +4371,27 @@ impl EventRouter {
             FusedInputEvent::TextInput {
                 text, modifiers, ..
             } => {
-                // SPEC-HAL-079 Phase-2: Full pipeline enforcement for TextInput
-                let pointer_id = PointerId::MOUSE; // Text input uses MOUSE as synthetic ID
+                let pointer_id = PointerId::MOUSE;
                 let event_kind = "TextInput";
 
-                // ===== PHASE 1: PreHitTest =====
                 self.enter_phase(InputPipelinePhase::PreHitTest, pointer_id, event_kind);
                 self.exit_phase(InputPipelinePhase::PreHitTest, pointer_id, event_kind);
 
-                // ===== PHASE 2: HitTest (no-op for text input) =====
                 self.enter_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
                 self.exit_phase(InputPipelinePhase::HitTest, pointer_id, event_kind);
 
-                // ===== PHASE 3: Routing =====
                 self.enter_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
 
+                // Save first char + modifiers for fallback before consuming text.
+                let first_char = if text.len() == 1 {
+                    text.chars().next()
+                } else {
+                    None
+                };
+
                 // SPEC-HAL-176: Widget gets first dibs on TextInput.
-                // If not consumed, hjkl fall through to spatial navigation
-                // (same pattern as arrows at KeyDown line 4278).
                 let consumed = if let Some(focused_id) = domain_state.focus_manager.focused() {
-                    let text_event = crate::core::event::TextInputEvent {
-                        text: text.clone(),
-                        modifiers,
-                    };
+                    let text_event = crate::core::event::TextInputEvent { text, modifiers };
                     self.dispatch_to_widget(
                         tree,
                         focused_id,
@@ -4405,20 +4404,19 @@ impl EventRouter {
                     false
                 };
 
-                // SPEC-HAL-176: hjkl spatial nav fallback (arrow parity).
-                // Only fires when widget did NOT consume the key.
-                if !consumed && text.len() == 1 {
-                    let vim_direction = match text.as_str() {
-                        "h" => Some(Direction::Left),
-                        "j" => Some(Direction::Down),
-                        "k" => Some(Direction::Up),
-                        "l" => Some(Direction::Right),
-                        _ => None,
-                    };
-                    if let Some(dir) = vim_direction {
-                        if !modifiers.ctrl && !modifiers.alt && !modifiers.meta {
-                            if let Some(root_id) = root {
-                                self.navigate_directional(tree, root_id, dir, domain_state);
+                // SPEC-HAL-176: Binding registry fallback for unconsumed TextInput.
+                // Mirrors arrow spatial nav fallback at KeyDown line 4278.
+                // Uses binding registry — NOT hardcoded keys. User can rebind.
+                if !consumed {
+                    if let Some(ch) = first_char {
+                        let pattern =
+                            crate::runtime::binding_registry::InputPattern::from_key_modifiers(
+                                crate::core::event::KeyCode::Character(ch),
+                                modifiers,
+                            );
+                        if let Some(action_id) = binding_registry.lookup(&pattern) {
+                            if action_id.is_engine_action() {
+                                self.handle_engine_action(tree, action_id, root, domain_state);
                             }
                         }
                     }
@@ -4426,7 +4424,6 @@ impl EventRouter {
 
                 self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
 
-                // ===== PHASE 4: PostProcess =====
                 self.enter_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
                 self.exit_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
             }

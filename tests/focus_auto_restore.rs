@@ -284,6 +284,7 @@ fn test_restore_after_window_reactivate() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
@@ -303,6 +304,7 @@ fn test_restore_after_window_reactivate() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Focus cleared, blur fired
@@ -327,6 +329,7 @@ fn test_restore_after_window_reactivate() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Focus restored to A
@@ -369,6 +372,7 @@ fn test_restore_fails_if_widget_deleted() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
@@ -385,6 +389,7 @@ fn test_restore_fails_if_widget_deleted() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), None);
 
@@ -404,6 +409,7 @@ fn test_restore_fails_if_widget_deleted() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Focus should NOT be restored (widget deleted)
@@ -468,6 +474,7 @@ fn test_restore_fails_if_widget_not_focusable_anymore() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
@@ -484,6 +491,7 @@ fn test_restore_fails_if_widget_not_focusable_anymore() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), None);
 
@@ -503,6 +511,7 @@ fn test_restore_fails_if_widget_not_focusable_anymore() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Focus should NOT be restored (widget no longer focusable)
@@ -565,6 +574,7 @@ fn test_restore_blocked_by_focus_scope() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
@@ -581,6 +591,7 @@ fn test_restore_blocked_by_focus_scope() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), None);
 
@@ -601,6 +612,7 @@ fn test_restore_blocked_by_focus_scope() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Focus should NOT be restored (scope is active)
@@ -675,6 +687,7 @@ fn test_restore_skipped_if_user_reassigned_focus_early() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
@@ -691,6 +704,7 @@ fn test_restore_skipped_if_user_reassigned_focus_early() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), None);
 
@@ -714,6 +728,7 @@ fn test_restore_skipped_if_user_reassigned_focus_early() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Focus should STILL be on B (not overwritten by restore)
@@ -764,6 +779,7 @@ fn test_restore_once_only() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
@@ -780,6 +796,7 @@ fn test_restore_once_only() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), None);
 
@@ -796,6 +813,7 @@ fn test_restore_once_only() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
@@ -817,6 +835,7 @@ fn test_restore_once_only() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Focus should NOT be restored (memory was consumed on first restore)

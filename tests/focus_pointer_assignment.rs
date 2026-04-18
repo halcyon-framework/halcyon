@@ -203,6 +203,7 @@ fn test_left_click_assigns_focus() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Widget A should now have focus
@@ -242,6 +243,7 @@ fn test_right_click_does_not_assign_focus() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Focus should still be None
@@ -281,6 +283,7 @@ fn test_auxiliary_click_does_not_assign_focus() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Focus should still be None
@@ -318,6 +321,7 @@ fn test_right_click_elsewhere_keeps_focus() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
@@ -337,6 +341,7 @@ fn test_right_click_elsewhere_keeps_focus() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Widget A should STILL have focus (right-click doesn't transfer or clear)
@@ -374,6 +379,7 @@ fn test_left_click_on_non_focusable_keeps_focus() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
@@ -393,6 +399,7 @@ fn test_left_click_on_non_focusable_keeps_focus() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Widget A should still have focus (clicking non-focusable doesn't clear)
@@ -431,6 +438,7 @@ fn test_left_click_transfers_focus() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
@@ -450,6 +458,7 @@ fn test_left_click_transfers_focus() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Focus should transfer to widget B

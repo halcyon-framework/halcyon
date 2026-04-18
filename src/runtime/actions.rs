@@ -74,6 +74,15 @@ impl ActionId {
     pub fn is_engine_action(self) -> bool {
         self.0 >= 100 && self.0 < 200
     }
+
+    /// Whether this action is spatial navigation (widget gets first dibs on TextInput).
+    ///
+    /// Spatial nav actions are deferred to the widget-first-dibs + fallback path
+    /// for TextInput events. Mode transitions (ENTER_WIDGET, etc.) are consumed
+    /// immediately by dispatch_engine_action.
+    pub fn is_spatial_navigation(self) -> bool {
+        matches!(self.0, 100..=103 | 110..=111)
+    }
 }
 
 // ============================================================================

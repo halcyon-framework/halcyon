@@ -357,6 +357,7 @@ fn test_scope_traps_tab_forward() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(setup.id_scope_a));
 
@@ -368,6 +369,7 @@ fn test_scope_traps_tab_forward() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(
         domain_state.focus_manager.focused(),
@@ -383,6 +385,7 @@ fn test_scope_traps_tab_forward() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(
         domain_state.focus_manager.focused(),
@@ -423,6 +426,7 @@ fn test_scope_traps_tab_backward() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(setup.id_scope_a));
 
@@ -434,6 +438,7 @@ fn test_scope_traps_tab_backward() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(
         domain_state.focus_manager.focused(),
@@ -449,6 +454,7 @@ fn test_scope_traps_tab_backward() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(
         domain_state.focus_manager.focused(),
@@ -486,6 +492,7 @@ fn test_scope_release_restores_global_tab_order() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(
         domain_state.focus_manager.focused(),
@@ -500,6 +507,7 @@ fn test_scope_release_restores_global_tab_order() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(
         domain_state.focus_manager.focused(),
@@ -517,6 +525,7 @@ fn test_scope_release_restores_global_tab_order() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(setup.id_scope_a));
 
@@ -536,6 +545,7 @@ fn test_scope_release_restores_global_tab_order() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(
         domain_state.focus_manager.focused(),
@@ -624,6 +634,7 @@ fn test_nested_scopes_select_innermost() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_inner_a));
 
@@ -635,6 +646,7 @@ fn test_nested_scopes_select_innermost() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_inner_b));
 
@@ -645,6 +657,7 @@ fn test_nested_scopes_select_innermost() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(
         domain_state.focus_manager.focused(),
@@ -666,6 +679,7 @@ fn test_nested_scopes_select_innermost() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(
         domain_state.focus_manager.focused(),
@@ -705,6 +719,7 @@ fn test_focus_clears_when_scope_popped() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(setup.id_scope_a));
 
@@ -746,6 +761,7 @@ fn test_click_moves_focus_into_scope() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(
         domain_state.focus_manager.focused(),
@@ -771,6 +787,7 @@ fn test_click_moves_focus_into_scope() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Focus should have moved to scope_b
@@ -790,6 +807,7 @@ fn test_click_moves_focus_into_scope() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(setup.id_scope_a));
 }
@@ -825,6 +843,7 @@ fn test_click_outside_scope_does_not_break_scope_navigation() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(setup.id_scope_a));
 
@@ -846,6 +865,7 @@ fn test_click_outside_scope_does_not_break_scope_navigation() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Focus moved to global_a
@@ -863,6 +883,7 @@ fn test_click_outside_scope_does_not_break_scope_navigation() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Tab should find the first focusable in scope chain (scope_a)
@@ -1023,6 +1044,7 @@ fn test_modal_scope_respects_is_focus_scope() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_scope_child_a));
 
@@ -1034,6 +1056,7 @@ fn test_modal_scope_respects_is_focus_scope() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_scope_child_b));
 
@@ -1044,6 +1067,7 @@ fn test_modal_scope_respects_is_focus_scope() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(
         domain_state.focus_manager.focused(),
@@ -1142,6 +1166,7 @@ fn test_action_palette_modal_is_focus_scope() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_palette_a));
 
@@ -1153,6 +1178,7 @@ fn test_action_palette_modal_is_focus_scope() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_palette_b));
 
@@ -1164,6 +1190,7 @@ fn test_action_palette_modal_is_focus_scope() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_palette_a));
 
@@ -1183,6 +1210,7 @@ fn test_action_palette_modal_is_focus_scope() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(
         domain_state.focus_manager.focused(),
@@ -1299,7 +1327,15 @@ fn send_click(
         device: PointerDevice::Mouse,
         button: PointerButton::Primary,
     };
-    router.route_input_event(tree, up, root, text_engine, None, domain_state);
+    router.route_input_event(
+        tree,
+        up,
+        root,
+        text_engine,
+        None,
+        domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
+    );
 }
 
 /// Setup for directional navigation tests:
@@ -1379,6 +1415,7 @@ fn test_arrow_keys_move_focus() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(
         domain_state.focus_manager.focused(),
@@ -1394,6 +1431,7 @@ fn test_arrow_keys_move_focus() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(
         domain_state.focus_manager.focused(),
@@ -1409,6 +1447,7 @@ fn test_arrow_keys_move_focus() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(
         domain_state.focus_manager.focused(),
@@ -1424,6 +1463,7 @@ fn test_arrow_keys_move_focus() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(
         domain_state.focus_manager.focused(),
@@ -1439,6 +1479,7 @@ fn test_arrow_keys_move_focus() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(
         domain_state.focus_manager.focused(),
@@ -1473,6 +1514,7 @@ fn test_arrow_no_movement_at_edge() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(
         domain_state.focus_manager.focused(),
@@ -1488,6 +1530,7 @@ fn test_arrow_no_movement_at_edge() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(
         domain_state.focus_manager.focused(),
@@ -1503,6 +1546,7 @@ fn test_arrow_no_movement_at_edge() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(
         domain_state.focus_manager.focused(),
@@ -1526,6 +1570,7 @@ fn test_arrow_no_movement_at_edge() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(
         domain_state.focus_manager.focused(),
@@ -1541,6 +1586,7 @@ fn test_arrow_no_movement_at_edge() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(
         domain_state.focus_manager.focused(),
@@ -1556,6 +1602,7 @@ fn test_arrow_no_movement_at_edge() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(
         domain_state.focus_manager.focused(),
@@ -1593,6 +1640,7 @@ fn test_directional_keys_stay_within_scope() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(setup.id_scope_a));
 
@@ -1604,6 +1652,7 @@ fn test_directional_keys_stay_within_scope() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(
         domain_state.focus_manager.focused(),
@@ -1619,6 +1668,7 @@ fn test_directional_keys_stay_within_scope() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(
         domain_state.focus_manager.focused(),
@@ -1634,6 +1684,7 @@ fn test_directional_keys_stay_within_scope() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(
         domain_state.focus_manager.focused(),
@@ -1679,6 +1730,7 @@ fn test_esc_pops_focus_scope() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     assert_eq!(
@@ -1742,6 +1794,7 @@ fn test_esc_pops_only_top_scope() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.scope_depth(), 1);
     assert_eq!(
@@ -1758,6 +1811,7 @@ fn test_esc_pops_only_top_scope() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.scope_depth(), 0);
     assert_eq!(
@@ -1801,6 +1855,7 @@ fn test_esc_clears_focus_when_no_scope() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     assert_eq!(
@@ -1832,6 +1887,7 @@ fn test_esc_does_nothing_when_no_focus_or_scope() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Still no focus, no scope
@@ -2037,6 +2093,7 @@ fn test_space_activates_focused_widget() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
@@ -2048,6 +2105,7 @@ fn test_space_activates_focused_widget() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Widget A should have been activated
@@ -2099,6 +2157,7 @@ fn test_enter_activates_focused_widget() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
@@ -2110,6 +2169,7 @@ fn test_enter_activates_focused_widget() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Widget A should have been activated
@@ -2162,6 +2222,7 @@ fn test_no_activation_when_not_accepting() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
@@ -2173,6 +2234,7 @@ fn test_no_activation_when_not_accepting() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     router.route_input_event(
         &mut tree,
@@ -2181,6 +2243,7 @@ fn test_no_activation_when_not_accepting() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // No activations should have occurred
@@ -2251,6 +2314,7 @@ fn test_keyboard_activation_respects_scope() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_scope_b));
 
@@ -2262,6 +2326,7 @@ fn test_keyboard_activation_respects_scope() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     {
@@ -2290,6 +2355,7 @@ fn test_keyboard_activation_respects_scope() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_global_a));
 
@@ -2301,6 +2367,7 @@ fn test_keyboard_activation_respects_scope() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     {
@@ -2356,6 +2423,7 @@ fn test_no_repeat_activation() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
 
@@ -2367,6 +2435,7 @@ fn test_no_repeat_activation() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Repeat presses (repeat=true) - should NOT activate
@@ -2377,6 +2446,7 @@ fn test_no_repeat_activation() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     router.route_input_event(
         &mut tree,
@@ -2385,6 +2455,7 @@ fn test_no_repeat_activation() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     router.route_input_event(
         &mut tree,
@@ -2393,6 +2464,7 @@ fn test_no_repeat_activation() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Only one activation should have occurred
@@ -2456,6 +2528,7 @@ fn test_esc_and_activation_separation() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     assert!(domain_state.focus_manager.focused().is_none());
     assert!(domain_state.focus_manager.active_scope().is_none());
@@ -2468,6 +2541,7 @@ fn test_esc_and_activation_separation() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
     router.route_input_event(
         &mut tree,
@@ -2476,6 +2550,7 @@ fn test_esc_and_activation_separation() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // No activations should have occurred

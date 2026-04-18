@@ -231,6 +231,7 @@ fn test_scrolled_widget_receives_correct_local_pos() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Verify the tracking widget received the event
@@ -323,6 +324,7 @@ fn test_scrolled_widget_hover() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Verify event received with correct local_pos
@@ -394,6 +396,7 @@ fn test_unscrolled_widget() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     let tracking_data = tree.node(tracking_node).unwrap();
@@ -472,6 +475,7 @@ fn test_small_scroll_offset() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     let tracking_data = tree.node(tracking_node).unwrap();

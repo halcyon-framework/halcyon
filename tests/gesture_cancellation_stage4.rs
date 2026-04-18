@@ -257,6 +257,7 @@ fn send_escape(
         text_engine,
         None,
         domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 }
 

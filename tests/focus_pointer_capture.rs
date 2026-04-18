@@ -276,6 +276,7 @@ fn test_primary_press_captures_and_focuses() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Widget A should have focus
@@ -344,6 +345,7 @@ fn test_capture_prevents_focus_steal() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
@@ -365,6 +367,7 @@ fn test_capture_prevents_focus_steal() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Focus should STILL be on A (capture prevents focus-steal)
@@ -424,6 +427,7 @@ fn test_right_click_during_capture_does_nothing() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
@@ -445,6 +449,7 @@ fn test_right_click_during_capture_does_nothing() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Focus still on A
@@ -500,6 +505,7 @@ fn test_drag_outside_does_not_blur() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
@@ -521,6 +527,7 @@ fn test_drag_outside_does_not_blur() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Focus should still be on A
@@ -574,6 +581,7 @@ fn test_release_ends_capture_but_keeps_focus() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     assert_eq!(domain_state.focus_manager.focused(), Some(id_a));
@@ -595,6 +603,7 @@ fn test_release_ends_capture_but_keeps_focus() {
         &mut text_engine,
         None,
         &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
     );
 
     // Capture should be released
