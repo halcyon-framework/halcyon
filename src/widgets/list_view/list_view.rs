@@ -418,90 +418,9 @@ impl<S: DataSource> ListView<S> {
         }
 
         // =====================================================================
-        // SPEC-HAL-312A: Enter activation.
-        //
-        // Enter activates the currently focused row (if any). IntentPolicy
-        // emits ActivationIntent::Activate for Enter regardless of
-        // ActivationMode. Substrate no-ops on Activation; the activation
-        // callback is invoked here (outside all borrows).
-        //
-        // INV-312A-ACTIVATION-AUTHORITY: Activation flows through IntentPolicy
-        // → ActivationIntent → callback. No bypass.
+        // SPEC-HAL-200: Navigation keys — pre-resolve target index, then
+        // interpret through policy for selection semantics.
         // =====================================================================
-        if event.key_code == KeyCode::Enter {
-            // Read phase: extract policy and focused row.
-            let (policy, focused_row, widget_focused) = {
-                let core = self.core.borrow();
-                let focused_row = core
-                    .substrate
-                    .focus_state()
-                    .focused()
-                    .map(|c| c.row_id);
-                (core.intent_policy, focused_row, core.focused)
-            };
-
-            let Some(focused_row) = focused_row else {
-                // No focused row — Enter has no target.
-                return false;
-            };
-
-            // Policy interpretation (pure, no borrows).
-            let context = IntentContext {
-                focused: widget_focused,
-                has_anchor: false,
-                is_editing: false,
-                focused_row: Some(focused_row),
-                focused_row_expanded: false,
-            };
-            let input = IntentInput::KeyPress {
-                key: event.key_code,
-                modifiers: event.modifiers,
-            };
-            let intents = policy.interpret(&input, &context);
-
-            // Dispatch phase: substrate handles non-activation intents;
-            // Activation is a no-op in substrate (forwarded to consumer).
-            // Clone the callback Rc before dropping the borrow.
-            let callback = {
-                let mut core = self.core.borrow_mut();
-                for intent in &intents {
-                    core.substrate.handle_intent(intent);
-                }
-                core.activation_callback.clone()
-            };
-
-            // Invocation phase: outside all borrows so the callback may
-            // re-enter core state via Rc<RefCell<...>>.
-            let mut invoked = false;
-            if let Some(cb) = callback {
-                for intent in &intents {
-                    if let TabularIntent::Activation(ActivationIntent::Activate { row_id }) =
-                        intent
-                    {
-                        cb(*row_id);
-                        invoked = true;
-                    }
-                }
-            }
-
-            // SPEC-HAL-312A: The activation callback may have mutated the
-            // DataSource (e.g. EventLog toggling row expansion). Those
-            // mutations enqueue DataInvalidationEvents that are only drained
-            // inside ListViewBody::layout. Without a subtree invalidation
-            // here, the body would not re-layout until some unrelated event
-            // (scroll, resize) happened to dirty it — and by that time,
-            // multiple accumulated events would flush in one batch with
-            // last-write-wins semantics. Invalidate the subtree so the body
-            // re-layouts on the next frame and drains the queue immediately.
-            if invoked {
-                cx.invalidate_subtree();
-            }
-
-            return true;
-        }
-
-        // SPEC-HAL-200: Compute navigation target index, then interpret through policy.
-        // Widget resolves target; policy decides selection semantics.
         let target_index = {
             let core = self.core.borrow();
             match event.key_code {
@@ -526,43 +445,124 @@ impl<S: DataSource> ListView<S> {
             }
         };
 
-        let Some(target_index) = target_index else {
-            return false;
-        };
+        if let Some(target_index) = target_index {
+            // Extract policy (Copy) and build context with pre-resolved target.
+            let (policy, target_row_id, focused) = {
+                let core = self.core.borrow();
+                let policy = core.intent_policy;
+                let target_row_id = core.index_to_row_id(target_index);
+                let focused = core.focused;
+                (policy, target_row_id, focused)
+            };
 
-        // Extract policy (Copy) and build context with pre-resolved target.
-        let (policy, target_row_id, focused) = {
+            if let Some(target_row_id) = target_row_id {
+                // Interpret key through policy with pre-resolved target as focused_row.
+                let context = IntentContext {
+                    focused,
+                    has_anchor: false,
+                    is_editing: false,
+                    focused_row: Some(target_row_id),
+                    focused_row_expanded: false,
+                };
+                let input = IntentInput::KeyPress {
+                    key: event.key_code,
+                    modifiers: event.modifiers,
+                };
+                let intents = policy.interpret(&input, &context);
+
+                // Dispatch intents and set focus.
+                let mut core = self.core.borrow_mut();
+                for intent in &intents {
+                    core.substrate.handle_intent(intent);
+                }
+                core.set_focus(target_index);
+            } else {
+                // No valid target (empty list). set_focus is a no-op but preserves behavior.
+                self.core.borrow_mut().set_focus(target_index);
+            }
+
+            return true;
+        }
+
+        // =====================================================================
+        // SPEC-HAL-313: Non-navigation keys (Enter, Space, h, l, i, etc.)
+        //
+        // These use the CURRENT focused row (no pre-resolution). IntentPolicy
+        // decides what they mean based on expansion_enabled and context.
+        //
+        // FORBID-313-DIRECT-KEYCODE-1: No direct KeyCode matching here.
+        // All interpretation goes through IntentPolicy::interpret.
+        //
+        // INV-313-FALLTHROUGH-1: If IntentPolicy returns empty Vec, the widget
+        // returns false, allowing the Action System to dispatch system-layer
+        // bindings (e.g., h → FOCUS_LEFT, i → ENTER_WIDGET).
+        // =====================================================================
+        let (policy, focused_row, widget_focused, focused_row_expanded) = {
             let core = self.core.borrow();
-            let policy = core.intent_policy;
-            let target_row_id = core.index_to_row_id(target_index);
-            let focused = core.focused;
-            (policy, target_row_id, focused)
+            let focused_row = core
+                .substrate
+                .focus_state()
+                .focused()
+                .map(|c| c.row_id);
+            let focused_row_expanded = focused_row
+                .map(|r| core.substrate.expansion().is_expanded(r))
+                .unwrap_or(false);
+            (core.intent_policy, focused_row, core.focused, focused_row_expanded)
         };
 
-        if let Some(target_row_id) = target_row_id {
-            // Interpret key through policy with pre-resolved target as focused_row.
-            let context = IntentContext {
-                focused,
-                has_anchor: false,
-                is_editing: false,
-                focused_row: Some(target_row_id),
-                focused_row_expanded: false,
-            };
-            let input = IntentInput::KeyPress {
-                key: event.key_code,
-                modifiers: event.modifiers,
-            };
-            let intents = policy.interpret(&input, &context);
+        let context = IntentContext {
+            focused: widget_focused,
+            has_anchor: false,
+            is_editing: false,
+            focused_row,
+            focused_row_expanded,
+        };
+        let input = IntentInput::KeyPress {
+            key: event.key_code,
+            modifiers: event.modifiers,
+        };
+        let intents = policy.interpret(&input, &context);
 
-            // Dispatch intents and set focus.
+        // INV-313-FALLTHROUGH-1: Empty intents → not consumed → Action System fallback.
+        if intents.is_empty() {
+            return false;
+        }
+
+        // Dispatch phase: substrate handles Expansion and Selection intents.
+        // Clone the activation callback before dropping the borrow.
+        let callback = {
             let mut core = self.core.borrow_mut();
             for intent in &intents {
                 core.substrate.handle_intent(intent);
             }
-            core.set_focus(target_index);
-        } else {
-            // No valid target (empty list). set_focus is a no-op but preserves behavior.
-            self.core.borrow_mut().set_focus(target_index);
+            core.activation_callback.clone()
+        };
+
+        // Post-dispatch: check for Activation and Expansion intents.
+        let mut needs_invalidation = false;
+
+        // Activation callback (if any Activation intents).
+        if let Some(cb) = callback {
+            for intent in &intents {
+                if let TabularIntent::Activation(ActivationIntent::Activate { row_id }) =
+                    intent
+                {
+                    cb(*row_id);
+                    needs_invalidation = true;
+                }
+            }
+        }
+
+        // Expansion intents require subtree invalidation for body re-layout.
+        for intent in &intents {
+            if matches!(intent, TabularIntent::Expansion(_)) {
+                needs_invalidation = true;
+                break;
+            }
+        }
+
+        if needs_invalidation {
+            cx.invalidate_subtree();
         }
 
         true
