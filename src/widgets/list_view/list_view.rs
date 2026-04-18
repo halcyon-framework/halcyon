@@ -2439,7 +2439,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 // Convert single characters to synthetic KeyEvent and route through
                 // handle_keyboard so IntentPolicy handles h/l/i and the navigation
                 // block handles j/k.
-                if self.in_capture && te.text.len() == 1 {
+                if te.text.len() == 1 {
                     let ch = te.text.chars().next().unwrap();
                     let synthetic = KeyEvent {
                         key_code: KeyCode::Character(ch),

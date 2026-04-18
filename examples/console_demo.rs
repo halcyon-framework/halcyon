@@ -14,9 +14,8 @@ fn main() {
         .with_max_level(tracing::Level::INFO)
         .init();
 
-    let app = App::new(
-        AppConfig::new("Console Demo \u{2014} SPEC-HAL-305").with_size(800.0, 600.0),
-    );
+    let app =
+        App::new(AppConfig::new("Console Demo \u{2014} SPEC-HAL-305").with_size(800.0, 600.0));
     app.run(ConsoleDemoScreen::new());
 }
 
@@ -101,10 +100,18 @@ impl Screen for ConsoleDemoScreen {
                         text: format!("{:5} ", level.tag()),
                         style: ConsoleStyle {
                             fg: match level {
-                                ConsoleLevel::Warn => Some(halcyon::core::paint::Color::from_hex(0xF39C12)),
-                                ConsoleLevel::Error => Some(halcyon::core::paint::Color::from_hex(0xE74C3C)),
-                                ConsoleLevel::Debug => Some(halcyon::core::paint::Color::from_hex(0x3498DB)),
-                                ConsoleLevel::Trace => Some(halcyon::core::paint::Color::from_hex(0x7F8C8D)),
+                                ConsoleLevel::Warn => {
+                                    Some(halcyon::core::paint::Color::from_hex(0xF39C12))
+                                }
+                                ConsoleLevel::Error => {
+                                    Some(halcyon::core::paint::Color::from_hex(0xE74C3C))
+                                }
+                                ConsoleLevel::Debug => {
+                                    Some(halcyon::core::paint::Color::from_hex(0x3498DB))
+                                }
+                                ConsoleLevel::Trace => {
+                                    Some(halcyon::core::paint::Color::from_hex(0x7F8C8D))
+                                }
                                 _ => None,
                             },
                             ..Default::default()
@@ -126,7 +133,9 @@ impl Screen for ConsoleDemoScreen {
         let scroll_area = ScrollArea::new_unwired()
             .with_scrollbars(true)
             .enable_horizontal_scrollbar(false);
-        let sa_id = cx.tree.add_child(console_node, Box::new(scroll_area), None, 0);
+        let sa_id = cx
+            .tree
+            .add_child(console_node, Box::new(scroll_area), None, 0);
 
         let body_id = cx.tree.add_child(sa_id, Box::new(body), None, 0);
 
@@ -243,63 +252,219 @@ impl Screen for ConsoleDemoScreen {
         let msg_index = (r >> 20) as usize % 15;
         let spans = match msg_index {
             0 => vec![
-                ConsoleSpan { text: format!("[{}] ", ts), style: ConsoleStyle { fg: Some(halcyon::core::paint::Color::from_hex(0x888888)), ..Default::default() } },
-                ConsoleSpan { text: format!("{:5} ", level.tag()), style: ConsoleStyle { fg: match level {
-                    ConsoleLevel::Warn => Some(halcyon::core::paint::Color::from_hex(0xF39C12)),
-                    ConsoleLevel::Error => Some(halcyon::core::paint::Color::from_hex(0xE74C3C)),
-                    ConsoleLevel::Debug => Some(halcyon::core::paint::Color::from_hex(0x3498DB)),
-                    ConsoleLevel::Trace => Some(halcyon::core::paint::Color::from_hex(0x7F8C8D)),
-                    _ => None,
-                }, ..Default::default() } },
-                ConsoleSpan { text: "Connection from ".to_string(), style: ConsoleStyle::default() },
-                ConsoleSpan { text: format!("10.0.{}.{}", (r >> 8) % 255, (r >> 16) % 255), style: ConsoleStyle { fg: Some(halcyon::core::paint::Color::from_hex(0x2ECC71)), ..Default::default() } },
-                ConsoleSpan { text: format!(":{}", 1024 + (r % 64000)), style: ConsoleStyle { fg: Some(halcyon::core::paint::Color::from_hex(0x2ECC71)), ..Default::default() } },
+                ConsoleSpan {
+                    text: format!("[{}] ", ts),
+                    style: ConsoleStyle {
+                        fg: Some(halcyon::core::paint::Color::from_hex(0x888888)),
+                        ..Default::default()
+                    },
+                },
+                ConsoleSpan {
+                    text: format!("{:5} ", level.tag()),
+                    style: ConsoleStyle {
+                        fg: match level {
+                            ConsoleLevel::Warn => {
+                                Some(halcyon::core::paint::Color::from_hex(0xF39C12))
+                            }
+                            ConsoleLevel::Error => {
+                                Some(halcyon::core::paint::Color::from_hex(0xE74C3C))
+                            }
+                            ConsoleLevel::Debug => {
+                                Some(halcyon::core::paint::Color::from_hex(0x3498DB))
+                            }
+                            ConsoleLevel::Trace => {
+                                Some(halcyon::core::paint::Color::from_hex(0x7F8C8D))
+                            }
+                            _ => None,
+                        },
+                        ..Default::default()
+                    },
+                },
+                ConsoleSpan {
+                    text: "Connection from ".to_string(),
+                    style: ConsoleStyle::default(),
+                },
+                ConsoleSpan {
+                    text: format!("10.0.{}.{}", (r >> 8) % 255, (r >> 16) % 255),
+                    style: ConsoleStyle {
+                        fg: Some(halcyon::core::paint::Color::from_hex(0x2ECC71)),
+                        ..Default::default()
+                    },
+                },
+                ConsoleSpan {
+                    text: format!(":{}", 1024 + (r % 64000)),
+                    style: ConsoleStyle {
+                        fg: Some(halcyon::core::paint::Color::from_hex(0x2ECC71)),
+                        ..Default::default()
+                    },
+                },
             ],
             1 => vec![
-                ConsoleSpan { text: format!("[{}] ", ts), style: ConsoleStyle { fg: Some(halcyon::core::paint::Color::from_hex(0x888888)), ..Default::default() } },
-                ConsoleSpan { text: format!("{:5} ", level.tag()), style: ConsoleStyle { fg: match level {
-                    ConsoleLevel::Warn => Some(halcyon::core::paint::Color::from_hex(0xF39C12)),
-                    ConsoleLevel::Error => Some(halcyon::core::paint::Color::from_hex(0xE74C3C)),
-                    _ => None,
-                }, ..Default::default() } },
-                ConsoleSpan { text: "Query took ".to_string(), style: ConsoleStyle::default() },
-                ConsoleSpan { text: format!("{:.1}ms", (r % 5000) as f32 / 10.0), style: ConsoleStyle { fg: Some(halcyon::core::paint::Color::from_hex(
-                    if r % 5000 > 1000 { 0xE74C3C } else if r % 5000 > 500 { 0xF39C12 } else { 0x2ECC71 }
-                )), ..Default::default() } },
-                ConsoleSpan { text: " on SELECT * FROM orders".to_string(), style: ConsoleStyle { fg: Some(halcyon::core::paint::Color::from_hex(0x9B59B6)), ..Default::default() } },
+                ConsoleSpan {
+                    text: format!("[{}] ", ts),
+                    style: ConsoleStyle {
+                        fg: Some(halcyon::core::paint::Color::from_hex(0x888888)),
+                        ..Default::default()
+                    },
+                },
+                ConsoleSpan {
+                    text: format!("{:5} ", level.tag()),
+                    style: ConsoleStyle {
+                        fg: match level {
+                            ConsoleLevel::Warn => {
+                                Some(halcyon::core::paint::Color::from_hex(0xF39C12))
+                            }
+                            ConsoleLevel::Error => {
+                                Some(halcyon::core::paint::Color::from_hex(0xE74C3C))
+                            }
+                            _ => None,
+                        },
+                        ..Default::default()
+                    },
+                },
+                ConsoleSpan {
+                    text: "Query took ".to_string(),
+                    style: ConsoleStyle::default(),
+                },
+                ConsoleSpan {
+                    text: format!("{:.1}ms", (r % 5000) as f32 / 10.0),
+                    style: ConsoleStyle {
+                        fg: Some(halcyon::core::paint::Color::from_hex(if r % 5000 > 1000 {
+                            0xE74C3C
+                        } else if r % 5000 > 500 {
+                            0xF39C12
+                        } else {
+                            0x2ECC71
+                        })),
+                        ..Default::default()
+                    },
+                },
+                ConsoleSpan {
+                    text: " on SELECT * FROM orders".to_string(),
+                    style: ConsoleStyle {
+                        fg: Some(halcyon::core::paint::Color::from_hex(0x9B59B6)),
+                        ..Default::default()
+                    },
+                },
             ],
             2 => vec![
-                ConsoleSpan { text: format!("[{}] ", ts), style: ConsoleStyle { fg: Some(halcyon::core::paint::Color::from_hex(0x888888)), ..Default::default() } },
-                ConsoleSpan { text: format!("{:5} ", level.tag()), style: ConsoleStyle { fg: match level {
-                    ConsoleLevel::Warn => Some(halcyon::core::paint::Color::from_hex(0xF39C12)),
-                    ConsoleLevel::Error => Some(halcyon::core::paint::Color::from_hex(0xE74C3C)),
-                    _ => None,
-                }, ..Default::default() } },
-                ConsoleSpan { text: format!("CPU: {}%", 10 + r % 90), style: ConsoleStyle { fg: Some(halcyon::core::paint::Color::from_hex(
-                    if r % 90 > 80 { 0xE74C3C } else if r % 90 > 60 { 0xF39C12 } else { 0x2ECC71 }
-                )), ..Default::default() } },
-                ConsoleSpan { text: format!("  MEM: {}%", 30 + r % 60), style: ConsoleStyle { fg: Some(halcyon::core::paint::Color::from_hex(0x3498DB)), ..Default::default() } },
-                ConsoleSpan { text: format!("  DISK: {}%", 40 + r % 50), style: ConsoleStyle { fg: Some(halcyon::core::paint::Color::from_hex(0x1ABC9C)), ..Default::default() } },
+                ConsoleSpan {
+                    text: format!("[{}] ", ts),
+                    style: ConsoleStyle {
+                        fg: Some(halcyon::core::paint::Color::from_hex(0x888888)),
+                        ..Default::default()
+                    },
+                },
+                ConsoleSpan {
+                    text: format!("{:5} ", level.tag()),
+                    style: ConsoleStyle {
+                        fg: match level {
+                            ConsoleLevel::Warn => {
+                                Some(halcyon::core::paint::Color::from_hex(0xF39C12))
+                            }
+                            ConsoleLevel::Error => {
+                                Some(halcyon::core::paint::Color::from_hex(0xE74C3C))
+                            }
+                            _ => None,
+                        },
+                        ..Default::default()
+                    },
+                },
+                ConsoleSpan {
+                    text: format!("CPU: {}%", 10 + r % 90),
+                    style: ConsoleStyle {
+                        fg: Some(halcyon::core::paint::Color::from_hex(if r % 90 > 80 {
+                            0xE74C3C
+                        } else if r % 90 > 60 {
+                            0xF39C12
+                        } else {
+                            0x2ECC71
+                        })),
+                        ..Default::default()
+                    },
+                },
+                ConsoleSpan {
+                    text: format!("  MEM: {}%", 30 + r % 60),
+                    style: ConsoleStyle {
+                        fg: Some(halcyon::core::paint::Color::from_hex(0x3498DB)),
+                        ..Default::default()
+                    },
+                },
+                ConsoleSpan {
+                    text: format!("  DISK: {}%", 40 + r % 50),
+                    style: ConsoleStyle {
+                        fg: Some(halcyon::core::paint::Color::from_hex(0x1ABC9C)),
+                        ..Default::default()
+                    },
+                },
             ],
             13 => vec![
-                ConsoleSpan { text: format!("[{}] ", ts), style: ConsoleStyle { fg: Some(halcyon::core::paint::Color::from_hex(0x888888)), ..Default::default() } },
-                ConsoleSpan { text: format!("{:5} ", level.tag()), style: ConsoleStyle { fg: match level {
-                    ConsoleLevel::Warn => Some(halcyon::core::paint::Color::from_hex(0xF39C12)),
-                    ConsoleLevel::Error => Some(halcyon::core::paint::Color::from_hex(0xE74C3C)),
-                    ConsoleLevel::Debug => Some(halcyon::core::paint::Color::from_hex(0x3498DB)),
-                    ConsoleLevel::Trace => Some(halcyon::core::paint::Color::from_hex(0x7F8C8D)),
-                    _ => None,
-                }, ..Default::default() } },
-                ConsoleSpan { text: format!("Long diagnostic: request_id={} client=10.0.{}.{} method=POST path=/api/v2/instruments/BTCUSDT/orders latency_ms={} status=200 bytes_in=1024 bytes_out={} cache=miss retry=0 trace_id=a1b2c3d4e5f6 span_id=7890abcd",
-                    1000 + (r % 9999), (r >> 8) % 255, (r >> 16) % 255, 1 + (r % 500), 256 + (r % 8192)),
-                    style: ConsoleStyle::default() },
+                ConsoleSpan {
+                    text: format!("[{}] ", ts),
+                    style: ConsoleStyle {
+                        fg: Some(halcyon::core::paint::Color::from_hex(0x888888)),
+                        ..Default::default()
+                    },
+                },
+                ConsoleSpan {
+                    text: format!("{:5} ", level.tag()),
+                    style: ConsoleStyle {
+                        fg: match level {
+                            ConsoleLevel::Warn => {
+                                Some(halcyon::core::paint::Color::from_hex(0xF39C12))
+                            }
+                            ConsoleLevel::Error => {
+                                Some(halcyon::core::paint::Color::from_hex(0xE74C3C))
+                            }
+                            ConsoleLevel::Debug => {
+                                Some(halcyon::core::paint::Color::from_hex(0x3498DB))
+                            }
+                            ConsoleLevel::Trace => {
+                                Some(halcyon::core::paint::Color::from_hex(0x7F8C8D))
+                            }
+                            _ => None,
+                        },
+                        ..Default::default()
+                    },
+                },
+                ConsoleSpan {
+                    text: format!(
+                        "Long diagnostic: request_id={} client=10.0.{}.{} method=POST path=/api/v2/instruments/BTCUSDT/orders latency_ms={} status=200 bytes_in=1024 bytes_out={} cache=miss retry=0 trace_id=a1b2c3d4e5f6 span_id=7890abcd",
+                        1000 + (r % 9999),
+                        (r >> 8) % 255,
+                        (r >> 16) % 255,
+                        1 + (r % 500),
+                        256 + (r % 8192)
+                    ),
+                    style: ConsoleStyle::default(),
+                },
             ],
             14 => vec![
-                ConsoleSpan { text: format!("[{}] ", ts), style: ConsoleStyle { fg: Some(halcyon::core::paint::Color::from_hex(0x888888)), ..Default::default() } },
-                ConsoleSpan { text: "ERROR ".to_string(), style: ConsoleStyle { fg: Some(halcyon::core::paint::Color::from_hex(0xE74C3C)), bold: true, ..Default::default() } },
-                ConsoleSpan { text: format!("Stack trace: OrderValidation::validate() -> RiskEngine::check_limits() -> PortfolioManager::available_margin() -> AccountService::get_balance(account_id={}) -> DatabasePool::execute(query=\"SELECT available, reserved FROM balances WHERE account_id = $1\") -> ConnectionError: timeout after 30000ms, retry_count=3, last_error=\"connection reset by peer\"",
-                    10000 + (r % 90000)),
-                    style: ConsoleStyle { fg: Some(halcyon::core::paint::Color::from_hex(0xE74C3C)), ..Default::default() } },
+                ConsoleSpan {
+                    text: format!("[{}] ", ts),
+                    style: ConsoleStyle {
+                        fg: Some(halcyon::core::paint::Color::from_hex(0x888888)),
+                        ..Default::default()
+                    },
+                },
+                ConsoleSpan {
+                    text: "ERROR ".to_string(),
+                    style: ConsoleStyle {
+                        fg: Some(halcyon::core::paint::Color::from_hex(0xE74C3C)),
+                        bold: true,
+                        ..Default::default()
+                    },
+                },
+                ConsoleSpan {
+                    text: format!(
+                        "Stack trace: OrderValidation::validate() -> RiskEngine::check_limits() -> PortfolioManager::available_margin() -> AccountService::get_balance(account_id={}) -> DatabasePool::execute(query=\"SELECT available, reserved FROM balances WHERE account_id = $1\") -> ConnectionError: timeout after 30000ms, retry_count=3, last_error=\"connection reset by peer\"",
+                        10000 + (r % 90000)
+                    ),
+                    style: ConsoleStyle {
+                        fg: Some(halcyon::core::paint::Color::from_hex(0xE74C3C)),
+                        ..Default::default()
+                    },
+                },
             ],
             _ => {
                 // Simple single-message lines with level coloring
@@ -319,15 +484,38 @@ impl Screen for ConsoleDemoScreen {
                 ];
                 let msg = simple_msgs[msg_index % simple_msgs.len()];
                 vec![
-                    ConsoleSpan { text: format!("[{}] ", ts), style: ConsoleStyle { fg: Some(halcyon::core::paint::Color::from_hex(0x888888)), ..Default::default() } },
-                    ConsoleSpan { text: format!("{:5} ", level.tag()), style: ConsoleStyle { fg: match level {
-                        ConsoleLevel::Warn => Some(halcyon::core::paint::Color::from_hex(0xF39C12)),
-                        ConsoleLevel::Error => Some(halcyon::core::paint::Color::from_hex(0xE74C3C)),
-                        ConsoleLevel::Debug => Some(halcyon::core::paint::Color::from_hex(0x3498DB)),
-                        ConsoleLevel::Trace => Some(halcyon::core::paint::Color::from_hex(0x7F8C8D)),
-                        _ => None,
-                    }, ..Default::default() } },
-                    ConsoleSpan { text: msg.to_string(), style: ConsoleStyle::default() },
+                    ConsoleSpan {
+                        text: format!("[{}] ", ts),
+                        style: ConsoleStyle {
+                            fg: Some(halcyon::core::paint::Color::from_hex(0x888888)),
+                            ..Default::default()
+                        },
+                    },
+                    ConsoleSpan {
+                        text: format!("{:5} ", level.tag()),
+                        style: ConsoleStyle {
+                            fg: match level {
+                                ConsoleLevel::Warn => {
+                                    Some(halcyon::core::paint::Color::from_hex(0xF39C12))
+                                }
+                                ConsoleLevel::Error => {
+                                    Some(halcyon::core::paint::Color::from_hex(0xE74C3C))
+                                }
+                                ConsoleLevel::Debug => {
+                                    Some(halcyon::core::paint::Color::from_hex(0x3498DB))
+                                }
+                                ConsoleLevel::Trace => {
+                                    Some(halcyon::core::paint::Color::from_hex(0x7F8C8D))
+                                }
+                                _ => None,
+                            },
+                            ..Default::default()
+                        },
+                    },
+                    ConsoleSpan {
+                        text: msg.to_string(),
+                        style: ConsoleStyle::default(),
+                    },
                 ]
             }
         };

@@ -321,7 +321,10 @@ impl TreeView {
 
     /// SPEC-HAL-313 §3.5: Set expanded height policy.
     pub fn set_expanded_height_policy(&mut self, policy: ExpandedHeightPolicy) {
-        self.core.borrow_mut().hts.set_expanded_height_policy(policy);
+        self.core
+            .borrow_mut()
+            .hts
+            .set_expanded_height_policy(policy);
     }
 
     /// SPEC-HAL-313 §3.5: Set the widget factory for expanded rows.

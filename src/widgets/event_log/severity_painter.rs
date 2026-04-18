@@ -55,22 +55,17 @@ impl EventLogCellPainter {
 
     fn level_color(level: EventLogLevel) -> Color {
         match level {
-            EventLogLevel::Trace    => Color::from_hex(0x7F8C8D), // muted gray
-            EventLogLevel::Debug    => Color::from_hex(0x95A5A6), // lighter gray
-            EventLogLevel::Info     => Color::from_hex(0x3498DB), // blue
-            EventLogLevel::Warning  => Color::from_hex(0xF39C12), // amber
-            EventLogLevel::Error    => Color::from_hex(0xE74C3C), // red
+            EventLogLevel::Trace => Color::from_hex(0x7F8C8D), // muted gray
+            EventLogLevel::Debug => Color::from_hex(0x95A5A6), // lighter gray
+            EventLogLevel::Info => Color::from_hex(0x3498DB),  // blue
+            EventLogLevel::Warning => Color::from_hex(0xF39C12), // amber
+            EventLogLevel::Error => Color::from_hex(0xE74C3C), // red
             EventLogLevel::Critical => Color::from_hex(0xE74C3C), // red (filled + bold in later phase)
         }
     }
 
     /// Paint the severity indicator (colored square) centered in the given rect.
-    fn paint_severity_indicator(
-        &self,
-        cx: &mut PaintContext,
-        rect: RectF,
-        level: EventLogLevel,
-    ) {
+    fn paint_severity_indicator(&self, cx: &mut PaintContext, rect: RectF, level: EventLogLevel) {
         let color = Self::level_color(level);
         let cx_center = rect.x + rect.width / 2.0;
         let cy_center = rect.y + rect.height / 2.0;

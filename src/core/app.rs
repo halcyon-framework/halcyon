@@ -2643,11 +2643,6 @@ fn register_system_bindings(registry: &mut crate::runtime::binding_registry::Bin
     use crate::runtime::binding_registry::{Binding, BindingLayer, BindingPriority, InputPattern};
 
     let bindings = [
-        // Spatial navigation (SPEC-HAL-176 §6)
-        (KeyCode::Character('h'), ActionId::FOCUS_LEFT),
-        (KeyCode::Character('l'), ActionId::FOCUS_RIGHT),
-        (KeyCode::Character('j'), ActionId::FOCUS_DOWN),
-        (KeyCode::Character('k'), ActionId::FOCUS_UP),
         // Mode transition (SPEC-HAL-176 §5)
         (KeyCode::Character('i'), ActionId::ENTER_WIDGET),
     ];

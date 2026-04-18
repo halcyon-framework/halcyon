@@ -669,7 +669,11 @@ impl ShowcaseScreen {
             ("Disk I/O", &self.engine.gamma, Color::from_hex(0x00BCD4)),
             ("Network", &self.engine.delta, Color::from_hex(0xF39C12)),
             ("GPU", &self.engine.omega, Color::from_hex(0x1ABC9C)),
-            ("Requests/s", &self.engine.spark_a, Color::from_hex(0x9B59B6)),
+            (
+                "Requests/s",
+                &self.engine.spark_a,
+                Color::from_hex(0x9B59B6),
+            ),
             ("Latency", &self.engine.spark_b, Color::from_hex(0xE74C3C)),
         ];
 
@@ -777,20 +781,14 @@ impl ShowcaseScreen {
     }
 
     fn build_configuration(&self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
-        let scroll = cx.tree.add_child(
-            parent,
-            Box::new(ScrollArea::new(NodeId(0))),
-            None,
-            0,
-        );
+        let scroll = cx
+            .tree
+            .add_child(parent, Box::new(ScrollArea::new(NodeId(0))), None, 0);
         cx.tree.set_flex(scroll, FlexParams::flexible(1.0));
 
-        let col = cx.tree.add_child(
-            scroll,
-            Box::new(Flex::column().with_spacing(8.0)),
-            None,
-            0,
-        );
+        let col = cx
+            .tree
+            .add_child(scroll, Box::new(Flex::column().with_spacing(8.0)), None, 0);
         halcyon::replace_widget!(cx.tree, scroll, ScrollArea::new(col));
 
         // ─── GroupBox: Text Input ───
@@ -806,14 +804,16 @@ impl ShowcaseScreen {
             None,
             0,
         );
-        halcyon::replace_widget!(cx.tree, text_box,
+        halcyon::replace_widget!(
+            cx.tree,
+            text_box,
             GroupBox::new(text_col, "Text Input")
                 .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
         );
 
         // TextField
-        let tf = halcyon::widgets::text_field::TextField::new()
-            .with_placeholder("Enter hostname...");
+        let tf =
+            halcyon::widgets::text_field::TextField::new().with_placeholder("Enter hostname...");
         cx.tree.add_child(text_col, Box::new(tf), None, 0);
 
         // TextField with initial value
@@ -844,13 +844,12 @@ impl ShowcaseScreen {
             None,
             1,
         );
-        let sel_col = cx.tree.add_child(
+        let sel_col =
+            cx.tree
+                .add_child(sel_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
+        halcyon::replace_widget!(
+            cx.tree,
             sel_box,
-            Box::new(Flex::column().with_spacing(8.0)),
-            None,
-            0,
-        );
-        halcyon::replace_widget!(cx.tree, sel_box,
             GroupBox::new(sel_col, "Selection")
                 .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
         );
@@ -862,14 +861,11 @@ impl ShowcaseScreen {
             None,
             0,
         );
-        let cb1 = halcyon::widgets::checkbox::Checkbox::checked(true)
-            .with_label("Enable logging");
+        let cb1 = halcyon::widgets::checkbox::Checkbox::checked(true).with_label("Enable logging");
         cx.tree.add_child(check_row, Box::new(cb1), None, 0);
-        let cb2 = halcyon::widgets::checkbox::Checkbox::new()
-            .with_label("Verbose output");
+        let cb2 = halcyon::widgets::checkbox::Checkbox::new().with_label("Verbose output");
         cx.tree.add_child(check_row, Box::new(cb2), None, 1);
-        let cb3 = halcyon::widgets::checkbox::Checkbox::checked(true)
-            .with_label("Auto-restart");
+        let cb3 = halcyon::widgets::checkbox::Checkbox::checked(true).with_label("Auto-restart");
         cx.tree.add_child(check_row, Box::new(cb3), None, 2);
 
         // Switch row
@@ -879,11 +875,9 @@ impl ShowcaseScreen {
             None,
             1,
         );
-        let sw1 = halcyon::widgets::switch::Switch::new()
-            .with_label("Dark mode");
+        let sw1 = halcyon::widgets::switch::Switch::new().with_label("Dark mode");
         cx.tree.add_child(switch_row, Box::new(sw1), None, 0);
-        let sw2 = halcyon::widgets::switch::Switch::on(true)
-            .with_label("Notifications");
+        let sw2 = halcyon::widgets::switch::Switch::on(true).with_label("Notifications");
         cx.tree.add_child(switch_row, Box::new(sw2), None, 1);
 
         // SegmentedControl
@@ -899,19 +893,18 @@ impl ShowcaseScreen {
         cx.tree.add_child(sel_col, Box::new(sc), None, 2);
 
         // ─── GroupBox: Range ───
-        let range_box = cx.tree.add_child(
-            col,
-            Box::new(GroupBox::new(NodeId(0), "Range")),
-            None,
-            2,
-        );
+        let range_box =
+            cx.tree
+                .add_child(col, Box::new(GroupBox::new(NodeId(0), "Range")), None, 2);
         let range_col = cx.tree.add_child(
             range_box,
             Box::new(Flex::column().with_spacing(8.0)),
             None,
             0,
         );
-        halcyon::replace_widget!(cx.tree, range_box,
+        halcyon::replace_widget!(
+            cx.tree,
+            range_box,
             GroupBox::new(range_col, "Range")
                 .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
         );
@@ -940,13 +933,12 @@ impl ShowcaseScreen {
             None,
             3,
         );
-        let btn_col = cx.tree.add_child(
+        let btn_col =
+            cx.tree
+                .add_child(btn_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
+        halcyon::replace_widget!(
+            cx.tree,
             btn_box,
-            Box::new(Flex::column().with_spacing(8.0)),
-            None,
-            0,
-        );
-        halcyon::replace_widget!(cx.tree, btn_box,
             GroupBox::new(btn_col, "Buttons & Actions")
                 .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
         );
@@ -965,13 +957,12 @@ impl ShowcaseScreen {
             None,
             0,
         );
-        let b1_label = cx.tree.add_child(
+        let b1_label = cx
+            .tree
+            .add_child(b1, Box::new(Label::new("Apply")), None, 0);
+        halcyon::replace_widget!(
+            cx.tree,
             b1,
-            Box::new(Label::new("Apply")),
-            None,
-            0,
-        );
-        halcyon::replace_widget!(cx.tree, b1,
             Button::new(b1_label).with_padding(8.0).on_click(|| {
                 println!("Apply clicked");
             })
@@ -983,13 +974,12 @@ impl ShowcaseScreen {
             None,
             1,
         );
-        let b2_label = cx.tree.add_child(
+        let b2_label = cx
+            .tree
+            .add_child(b2, Box::new(Label::new("Reset")), None, 0);
+        halcyon::replace_widget!(
+            cx.tree,
             b2,
-            Box::new(Label::new("Reset")),
-            None,
-            0,
-        );
-        halcyon::replace_widget!(cx.tree, b2,
             Button::new(b2_label).with_padding(8.0).on_click(|| {
                 println!("Reset clicked");
             })
@@ -1001,13 +991,12 @@ impl ShowcaseScreen {
             None,
             2,
         );
-        let b3_label = cx.tree.add_child(
+        let b3_label = cx
+            .tree
+            .add_child(b3, Box::new(Label::new("Cancel")), None, 0);
+        halcyon::replace_widget!(
+            cx.tree,
             b3,
-            Box::new(Label::new("Cancel")),
-            None,
-            0,
-        );
-        halcyon::replace_widget!(cx.tree, b3,
             Button::new(b3_label).with_padding(8.0).on_click(|| {
                 println!("Cancel clicked");
             })
@@ -1020,9 +1009,7 @@ impl ShowcaseScreen {
             None,
             1,
         );
-        let pb1 = ProgressBar::new()
-            .with_value(0.65)
-            .with_label("Track");
+        let pb1 = ProgressBar::new().with_value(0.65).with_label("Track");
         cx.tree.add_child(pb_row, Box::new(pb1), None, 0);
 
         let pb2 = ProgressBar::new()
@@ -1038,7 +1025,8 @@ impl ShowcaseScreen {
         cx.tree.add_child(pb_row, Box::new(pb3), None, 2);
 
         // Bottom padding
-        cx.tree.add_child(col, Box::new(FixedSpacer::vertical(8.0)), None, 4);
+        cx.tree
+            .add_child(col, Box::new(FixedSpacer::vertical(8.0)), None, 4);
     }
 
     fn update_values(&self, tree: &mut halcyon::core::widget_tree::WidgetTree) {

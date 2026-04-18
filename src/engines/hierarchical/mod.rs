@@ -24,8 +24,8 @@ use crate::engines::column_geometry::{ColumnGeometryEngine, GeometryView};
 use crate::engines::row_topology::TopologyEngine;
 use crate::engines::virtualization::VirtualizationStrategy;
 use crate::model::tabular::column::{self, ColumnId, ColumnModel};
-use crate::model::tabular::row_heights::RowHeights;
 use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy, RowExpansion};
+use crate::model::tabular::row_heights::RowHeights;
 
 pub use topology::NodeMeta;
 

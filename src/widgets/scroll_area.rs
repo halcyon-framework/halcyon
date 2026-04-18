@@ -2001,7 +2001,9 @@ impl ScrollArea {
                 layout.thumb.width,
                 layout.thumb.height,
             );
-            let thumb_color = self.scrollbar_v.thumb_color(&cx.theme.colors)
+            let thumb_color = self
+                .scrollbar_v
+                .thumb_color(&cx.theme.colors)
                 .with_alpha(self.scrollbar_fade_alpha);
             // INV-PAINT-LAYERS-FOCUS: Scrollbar uses LAYER_SCROLLBAR (above focus indicators)
             cx.scene.push_rounded_rect(
@@ -2054,7 +2056,9 @@ impl ScrollArea {
                 layout.thumb.width,
                 layout.thumb.height,
             );
-            let thumb_color = self.scrollbar_h.thumb_color(&cx.theme.colors)
+            let thumb_color = self
+                .scrollbar_h
+                .thumb_color(&cx.theme.colors)
                 .with_alpha(self.scrollbar_fade_alpha);
             // INV-PAINT-LAYERS-FOCUS: Scrollbar uses LAYER_SCROLLBAR (above focus indicators)
             cx.scene.push_rounded_rect(

@@ -33,11 +33,11 @@ impl EventLogLevel {
     /// Short uppercase tag for the level (fixed width 4 chars for alignment).
     pub fn tag(self) -> &'static str {
         match self {
-            EventLogLevel::Trace    => "TRCE",
-            EventLogLevel::Debug    => "DBUG",
-            EventLogLevel::Info     => "INFO",
-            EventLogLevel::Warning  => "WARN",
-            EventLogLevel::Error    => "ERR ",
+            EventLogLevel::Trace => "TRCE",
+            EventLogLevel::Debug => "DBUG",
+            EventLogLevel::Info => "INFO",
+            EventLogLevel::Warning => "WARN",
+            EventLogLevel::Error => "ERR ",
             EventLogLevel::Critical => "CRIT",
         }
     }

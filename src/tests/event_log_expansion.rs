@@ -11,7 +11,9 @@
 //! Constructing a full EventLog widget is not required here; the contract under
 //! test is the data source's toggle semantics and event emission.
 
-use crate::widgets::event_log::{EventLogDataSource, EventLogEntry, EventLogLevel, ExpansionPolicy};
+use crate::widgets::event_log::{
+    EventLogDataSource, EventLogEntry, EventLogLevel, ExpansionPolicy,
+};
 use crate::widgets::tabular_view::data_adapter::{DataInvalidationEvent, DataSource};
 use crate::widgets::tabular_view::row::RowId;
 
@@ -88,7 +90,11 @@ fn single_expand_first_toggle_expands_row_and_emits_expanded_height() {
     assert!(!source.is_expanded(ids[1]));
 
     let height_events = drain_height_changes(&mut source);
-    assert_eq!(height_events.len(), 1, "exactly one RowHeightsChanged event");
+    assert_eq!(
+        height_events.len(),
+        1,
+        "exactly one RowHeightsChanged event"
+    );
     assert_eq!(height_events[0], vec![(ids[0], EXPANDED_H)]);
 }
 
@@ -255,13 +261,8 @@ fn detail_for_row_returns_entry_detail_when_present() {
     source.set_expansion_config(COLLAPSED_H, DETAIL_PANEL_H, ExpansionPolicy::SingleExpand);
 
     source.push(
-        EventLogEntry::new(
-            EventLogLevel::Info,
-            0,
-            "s".to_string(),
-            "m".to_string(),
-        )
-        .with_detail("extended diagnostic".to_string()),
+        EventLogEntry::new(EventLogLevel::Info, 0, "s".to_string(), "m".to_string())
+            .with_detail("extended diagnostic".to_string()),
     );
     source.push(EventLogEntry::new(
         EventLogLevel::Info,

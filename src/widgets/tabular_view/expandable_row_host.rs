@@ -165,9 +165,7 @@ impl ExpandableRowHost {
 
                 // Wire ScrollArea to its content.
                 if let Some(node) = tree.node_mut(sa_node) {
-                    if let Some(sa) =
-                        node.widget.as_any_mut().downcast_mut::<ScrollArea>()
-                    {
+                    if let Some(sa) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
                         sa.wire_content(content_node);
                     }
                 }
@@ -202,7 +200,9 @@ impl ExpandableRowHost {
 
     /// Iterate over all mounted (RowId, NodeId) pairs.
     pub fn mounted_entries(&self) -> impl Iterator<Item = (RowId, NodeId)> + '_ {
-        self.mounted.iter().map(|(&row_id, &node_id)| (row_id, node_id))
+        self.mounted
+            .iter()
+            .map(|(&row_id, &node_id)| (row_id, node_id))
     }
 
     // =========================================================================

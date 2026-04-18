@@ -4385,16 +4385,43 @@ impl EventRouter {
                 // ===== PHASE 3: Routing =====
                 self.enter_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
 
-                // SPEC-HAL-033 Phase 2: Route text input directly without synthetic KeyEvent
-                if let Some(focused_id) = domain_state.focus_manager.focused() {
-                    let text_event = crate::core::event::TextInputEvent { text, modifiers };
-                    self.route_to_widget(
+                // SPEC-HAL-176: Widget gets first dibs on TextInput.
+                // If not consumed, hjkl fall through to spatial navigation
+                // (same pattern as arrows at KeyDown line 4278).
+                let consumed = if let Some(focused_id) = domain_state.focus_manager.focused() {
+                    let text_event = crate::core::event::TextInputEvent {
+                        text: text.clone(),
+                        modifiers,
+                    };
+                    self.dispatch_to_widget(
                         tree,
                         focused_id,
                         &Event::Text(text_event),
+                        EventPhase::Target,
                         text_engine_ptr,
                         domain_state,
-                    );
+                    )
+                } else {
+                    false
+                };
+
+                // SPEC-HAL-176: hjkl spatial nav fallback (arrow parity).
+                // Only fires when widget did NOT consume the key.
+                if !consumed && text.len() == 1 {
+                    let vim_direction = match text.as_str() {
+                        "h" => Some(Direction::Left),
+                        "j" => Some(Direction::Down),
+                        "k" => Some(Direction::Up),
+                        "l" => Some(Direction::Right),
+                        _ => None,
+                    };
+                    if let Some(dir) = vim_direction {
+                        if !modifiers.ctrl && !modifiers.alt && !modifiers.meta {
+                            if let Some(root_id) = root {
+                                self.navigate_directional(tree, root_id, dir, domain_state);
+                            }
+                        }
+                    }
                 }
 
                 self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);

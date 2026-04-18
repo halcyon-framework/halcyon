@@ -256,7 +256,8 @@ fn main() {
         .init();
 
     let app = App::new(
-        AppConfig::new("TreeView Stress Demo (SPEC-HAL-259)").with_size(WINDOW_WIDTH, WINDOW_HEIGHT),
+        AppConfig::new("TreeView Stress Demo (SPEC-HAL-259)")
+            .with_size(WINDOW_WIDTH, WINDOW_HEIGHT),
     );
     app.run(TreeViewDemoScreen::new());
 }

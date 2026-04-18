@@ -110,9 +110,7 @@ impl EventLogDataSource {
         self.row_ids.push(row_id);
         self.row_index.insert(row_id, idx);
         self.pending_events
-            .push(DataInvalidationEvent::RowsAdded {
-                rows: vec![row_id],
-            });
+            .push(DataInvalidationEvent::RowsAdded { rows: vec![row_id] });
     }
 
     /// Clear all entries. Emits `BaseOrderReplaced`.
@@ -185,9 +183,10 @@ impl EventLogDataSource {
                 if self.expanded.contains(&row_id) {
                     // Collapse the currently expanded row.
                     self.expanded.remove(&row_id);
-                    self.pending_events.push(DataInvalidationEvent::RowHeightsChanged {
-                        changes: vec![(row_id, self.collapsed_height)],
-                    });
+                    self.pending_events
+                        .push(DataInvalidationEvent::RowHeightsChanged {
+                            changes: vec![(row_id, self.collapsed_height)],
+                        });
                     true
                 } else {
                     // Collapse previous (if any), expand new.
@@ -198,23 +197,24 @@ impl EventLogDataSource {
                     self.expanded.clear();
                     self.expanded.insert(row_id);
                     changes.push((row_id, self.expanded_height));
-                    self.pending_events.push(DataInvalidationEvent::RowHeightsChanged {
-                        changes,
-                    });
+                    self.pending_events
+                        .push(DataInvalidationEvent::RowHeightsChanged { changes });
                     true
                 }
             }
 
             ExpansionPolicy::MultiExpand => {
                 if self.expanded.remove(&row_id) {
-                    self.pending_events.push(DataInvalidationEvent::RowHeightsChanged {
-                        changes: vec![(row_id, self.collapsed_height)],
-                    });
+                    self.pending_events
+                        .push(DataInvalidationEvent::RowHeightsChanged {
+                            changes: vec![(row_id, self.collapsed_height)],
+                        });
                 } else {
                     self.expanded.insert(row_id);
-                    self.pending_events.push(DataInvalidationEvent::RowHeightsChanged {
-                        changes: vec![(row_id, self.expanded_height)],
-                    });
+                    self.pending_events
+                        .push(DataInvalidationEvent::RowHeightsChanged {
+                            changes: vec![(row_id, self.expanded_height)],
+                        });
                 }
                 true
             }
@@ -231,18 +231,19 @@ impl EventLogDataSource {
         if self.expanded.is_empty() {
             return;
         }
-        let changes: Vec<_> = self.expanded
+        let changes: Vec<_> = self
+            .expanded
             .iter()
             .map(|&row_id| (row_id, self.collapsed_height))
             .collect();
         self.expanded.clear();
-        self.pending_events.push(DataInvalidationEvent::RowHeightsChanged { changes });
+        self.pending_events
+            .push(DataInvalidationEvent::RowHeightsChanged { changes });
     }
 
     /// Read detail text for a row (used by CellPainter in Task 4).
     pub fn detail_for_row(&self, row_id: RowId) -> Option<&str> {
-        self.get(row_id)
-            .and_then(|entry| entry.detail.as_deref())
+        self.get(row_id).and_then(|entry| entry.detail.as_deref())
     }
 }
 
@@ -276,12 +277,11 @@ impl DataSource for EventLogDataSource {
             Some(ColumnRole::Severity) => {
                 ValueState::Ready(CellValue::String(entry.level.tag().to_string()))
             }
-            Some(ColumnRole::Timestamp) => ValueState::Ready(CellValue::String(
-                (self.timestamp_formatter)(entry.timestamp_ms),
-            )),
-            Some(ColumnRole::Source) => {
-                ValueState::Ready(CellValue::String(entry.source.clone()))
-            }
+            Some(ColumnRole::Timestamp) => ValueState::Ready(CellValue::String((self
+                .timestamp_formatter)(
+                entry.timestamp_ms,
+            ))),
+            Some(ColumnRole::Source) => ValueState::Ready(CellValue::String(entry.source.clone())),
             Some(ColumnRole::Message) => {
                 ValueState::Ready(CellValue::String(entry.message.clone()))
             }

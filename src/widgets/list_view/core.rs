@@ -706,7 +706,8 @@ impl<S: DataSource> ListViewCore<S> {
             for &row_id in &row_ids {
                 self.substrate.add_row_with_height(row_id, self.item_height);
             }
-            self.substrate.set_sorted_indices((0..row_ids.len()).collect());
+            self.substrate
+                .set_sorted_indices((0..row_ids.len()).collect());
             self.row_ids = row_ids;
         }
 

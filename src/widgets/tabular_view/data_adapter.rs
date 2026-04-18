@@ -191,9 +191,7 @@ pub enum DataInvalidationEvent {
     ///
     /// Heights are exact and final — no measurement or approximation required.
     /// SPEC-HAL-312A INV-312A-EXACT-HEIGHT.
-    RowHeightsChanged {
-        changes: Vec<(RowId, f32)>,
-    },
+    RowHeightsChanged { changes: Vec<(RowId, f32)> },
 }
 
 /// Column scope for invalidation.

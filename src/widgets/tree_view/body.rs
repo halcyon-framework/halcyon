@@ -95,7 +95,8 @@ pub(crate) struct TreeViewCore {
     /// SPEC-HAL-313 §3.5: Pending row widget factory.
     /// Set by TreeView::set_row_widget_factory(). Will be taken by TreeViewBody
     /// when HTS variable-height support enables body integration.
-    pub(crate) row_widget_factory: Option<Box<dyn Fn(RowId) -> Box<dyn crate::core::widget::Widget>>>,
+    pub(crate) row_widget_factory:
+        Option<Box<dyn Fn(RowId) -> Box<dyn crate::core::widget::Widget>>>,
 }
 
 // =============================================================================
