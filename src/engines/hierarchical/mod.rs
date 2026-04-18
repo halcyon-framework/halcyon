@@ -25,6 +25,7 @@ use crate::engines::row_topology::TopologyEngine;
 use crate::engines::virtualization::VirtualizationStrategy;
 use crate::model::tabular::column::{self, ColumnId, ColumnModel};
 use crate::model::tabular::row_heights::RowHeights;
+use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy, RowExpansion};
 
 pub use topology::NodeMeta;
 
@@ -102,6 +103,13 @@ pub struct HierarchicalTabularSubstrate {
 
     // --- Revision counter (combined change detection) ---
     revision_counter: u64,
+
+    /// SPEC-HAL-313 §3.2: Row expansion state.
+    ///
+    /// INV-313-SUBSTRATE-OWNS-1: Expansion state is owned exclusively here.
+    /// Distinct from tree expansion (expand/collapse of node children).
+    /// Row expansion shows/hides a detail widget subtree for a row.
+    row_expansion: RowExpansion,
 }
 
 impl HierarchicalTabularSubstrate {
@@ -117,6 +125,7 @@ impl HierarchicalTabularSubstrate {
             viewport_height: 0.0,
             evaluation_epoch: 0,
             revision_counter: 0,
+            row_expansion: RowExpansion::default(),
         }
     }
 
@@ -465,6 +474,34 @@ impl HierarchicalTabularSubstrate {
     /// Monotonically increasing counter bumped on any state mutation.
     pub fn revision(&self) -> u64 {
         self.revision_counter
+    }
+
+    // =========================================================================
+    // SPEC-HAL-313: Row Expansion Configuration
+    // =========================================================================
+
+    /// SPEC-HAL-313 §3.2: Read-only access to expansion state.
+    ///
+    /// Row expansion is distinct from tree expansion. Tree expansion
+    /// (expand/collapse/toggle methods above) controls child node visibility.
+    /// Row expansion controls whether a detail widget subtree is shown for a row.
+    pub fn expansion(&self) -> &RowExpansion {
+        &self.row_expansion
+    }
+
+    /// SPEC-HAL-313 §3.2: Mutable access to expansion state.
+    pub fn expansion_mut(&mut self) -> &mut RowExpansion {
+        &mut self.row_expansion
+    }
+
+    /// SPEC-HAL-313 §3.2: Set expansion policy.
+    pub fn set_expansion_policy(&mut self, policy: ExpansionPolicy) {
+        self.row_expansion.set_policy(policy);
+    }
+
+    /// SPEC-HAL-313 §3.2: Set expanded height policy.
+    pub fn set_expanded_height_policy(&mut self, policy: ExpandedHeightPolicy) {
+        self.row_expansion.set_height_policy(policy);
     }
 
     // =========================================================================
