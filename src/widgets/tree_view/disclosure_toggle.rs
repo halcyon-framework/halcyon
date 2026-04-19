@@ -23,9 +23,10 @@ use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::paint::{Color, LAYER_CONTENT};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::utils::id::WidgetInternalId;
+use crate::widgets::tabular_view::tree_paint;
 
 /// Inset from box border to +/- sign strokes (px).
-const SIGN_INSET: f32 = 2.0;
+const SIGN_INSET: f32 = 3.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ToggleState {
@@ -125,7 +126,17 @@ impl Widget for DisclosureToggle {
             }
         }
 
-        let color = cx.theme.colors.list.text;
+        // Box border + sign: stronger than guide lines (interactive control, not passive structure).
+        // 75% blend toward text vs guides at 55%. Same color family, more prominent.
+        let bg = cx.theme.colors.list.row_background;
+        let fg = cx.theme.colors.list.text;
+        let t = 0.75_f32;
+        let color = Color {
+            r: bg.r + (fg.r - bg.r) * t,
+            g: bg.g + (fg.g - bg.g) * t,
+            b: bg.b + (fg.b - bg.b) * t,
+            a: 1.0,
+        };
 
         // Derive box size from row height; force odd for centered + sign.
         let raw = (rect.height * 0.5).floor().clamp(9.0, 13.0);
@@ -136,122 +147,75 @@ impl Widget for DisclosureToggle {
         let bx = snap_to_physical(rect.x + (rect.width - box_size) * 0.5, sf);
         let by = snap_to_physical(rect.y + (rect.height - box_size) * 0.5, sf);
 
-        // --- Micro-rounded background fill (guide mask) ---
-        // Cross-shape: center horizontal band + left/right strips, omitting 4 corner pixels.
-        // Uses only push_rect — same pipeline as guides, scroll-stable.
+        // --- Background fill (sharp rectangle, masks guide lines behind box) ---
         let bg_color = cx.theme.colors.list.row_background;
-        // Center band (full height, inset 1px on each side).
         cx.scene.push_rect(
-            RectF::new(bx + 1.0, by, box_size - 2.0, box_size),
-            bg_color,
-            LAYER_CONTENT,
-            None,
-        );
-        // Left strip (excluding corners).
-        cx.scene.push_rect(
-            RectF::new(bx, by + 1.0, 1.0, box_size - 2.0),
-            bg_color,
-            LAYER_CONTENT,
-            None,
-        );
-        // Right strip (excluding corners).
-        cx.scene.push_rect(
-            RectF::new(bx + box_size - 1.0, by + 1.0, 1.0, box_size - 2.0),
+            RectF::new(bx, by, box_size, box_size),
             bg_color,
             LAYER_CONTENT,
             None,
         );
 
-        // --- Micro-rounded border (4 shortened edges, no corner pixels) ---
-        // Top edge (skip corner pixels).
+        // --- Sharp border (4 full edges, 2px thick) ---
+        let bw = 1.0;
+        // Top edge.
+        cx.scene
+            .push_rect(RectF::new(bx, by, box_size, bw), color, LAYER_CONTENT, None);
+        // Bottom edge.
         cx.scene.push_rect(
-            RectF::new(bx + 1.0, by, box_size - 2.0, 1.0),
+            RectF::new(bx, by + box_size - bw, box_size, bw),
             color,
             LAYER_CONTENT,
             None,
         );
-        // Bottom edge (skip corner pixels).
+        // Left edge.
+        cx.scene
+            .push_rect(RectF::new(bx, by, bw, box_size), color, LAYER_CONTENT, None);
+        // Right edge.
         cx.scene.push_rect(
-            RectF::new(bx + 1.0, by + box_size - 1.0, box_size - 2.0, 1.0),
-            color,
-            LAYER_CONTENT,
-            None,
-        );
-        // Left edge (skip corner pixels).
-        cx.scene.push_rect(
-            RectF::new(bx, by + 1.0, 1.0, box_size - 2.0),
-            color,
-            LAYER_CONTENT,
-            None,
-        );
-        // Right edge (skip corner pixels).
-        cx.scene.push_rect(
-            RectF::new(bx + box_size - 1.0, by + 1.0, 1.0, box_size - 2.0),
+            RectF::new(bx + box_size - bw, by, bw, box_size),
             color,
             LAYER_CONTENT,
             None,
         );
 
-        // --- Pressed overlay (cross-shape, mirrors background composition) ---
+        // --- Pressed overlay (full box) ---
         let pressed_alpha = self.pressed_t.get();
         if pressed_alpha > 0.001 {
             let alpha = pressed_alpha * pressed_alpha * cx.theme.styles.pressed.max_alpha;
             let oc = Color::from_srgb(0.0, 0.0, 0.0, alpha);
             cx.scene.push_rect(
-                RectF::new(bx + 1.0, by, box_size - 2.0, box_size),
-                oc,
-                LAYER_CONTENT,
-                None,
-            );
-            cx.scene.push_rect(
-                RectF::new(bx, by + 1.0, 1.0, box_size - 2.0),
-                oc,
-                LAYER_CONTENT,
-                None,
-            );
-            cx.scene.push_rect(
-                RectF::new(bx + box_size - 1.0, by + 1.0, 1.0, box_size - 2.0),
+                RectF::new(bx, by, box_size, box_size),
                 oc,
                 LAYER_CONTENT,
                 None,
             );
         }
 
-        // --- Hover overlay (cross-shape, suppressed during Pressed) ---
+        // --- Hover overlay (full box, suppressed during Pressed) ---
         let hover_alpha = self.hover_t.get();
         if hover_alpha > 0.001 && self.state != ToggleState::Pressed {
             let alpha = hover_alpha * hover_alpha * cx.theme.styles.hover.max_alpha;
             let oc = Color::from_srgb(1.0, 1.0, 1.0, alpha);
             cx.scene.push_rect(
-                RectF::new(bx + 1.0, by, box_size - 2.0, box_size),
-                oc,
-                LAYER_CONTENT,
-                None,
-            );
-            cx.scene.push_rect(
-                RectF::new(bx, by + 1.0, 1.0, box_size - 2.0),
-                oc,
-                LAYER_CONTENT,
-                None,
-            );
-            cx.scene.push_rect(
-                RectF::new(bx + box_size - 1.0, by + 1.0, 1.0, box_size - 2.0),
+                RectF::new(bx, by, box_size, box_size),
                 oc,
                 LAYER_CONTENT,
                 None,
             );
         }
 
-        // Horizontal bar (both states: minus sign). Integer-snapped.
+        // --- Horizontal bar (both states: minus sign). Pixel-snapped centering. ---
+        let center = (box_size * 0.5).floor();
         let h_x = bx + SIGN_INSET;
-        let h_y = (by + (box_size * 0.5).floor()).floor();
+        let h_y = snap_to_physical(by + center, sf);
         let h_w = box_size - SIGN_INSET * 2.0;
         cx.scene
             .push_rect(RectF::new(h_x, h_y, h_w, 1.0), color, LAYER_CONTENT, None);
 
-        // Vertical bar (collapsed only: plus sign). Integer-snapped.
+        // --- Vertical bar (collapsed only: plus sign). Pixel-snapped centering. ---
         if !self.expanded {
-            let v_x = (bx + (box_size * 0.5).floor()).floor();
+            let v_x = snap_to_physical(bx + center, sf);
             let v_y = by + SIGN_INSET;
             let v_h = box_size - SIGN_INSET * 2.0;
             cx.scene

@@ -1318,7 +1318,15 @@ fn send_click(
         button: PointerButton::Primary,
         click_count: 1,
     };
-    router.route_input_event(tree, down, root, text_engine, None, domain_state);
+    router.route_input_event(
+        tree,
+        down,
+        root,
+        text_engine,
+        None,
+        domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
+    );
 
     let up = FusedInputEvent::PointerUp {
         window_id: WindowId::PRIMARY,

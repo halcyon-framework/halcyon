@@ -433,30 +433,41 @@ pub fn build_tree_guide_rects(
         viewport_y,
         |seg| {
             let r = seg.rect;
+            // Dot pattern: 1px ON, 1px OFF (period 2). Windows 2000/7 style.
+            // Each dot is a single pixel rect, pixel-snapped on both axes.
             match seg.kind {
                 TreeGuideKind::Continuation
                 | TreeGuideKind::ElbowVertical
                 | TreeGuideKind::StemDown => {
-                    // Vertical dash: 1px ON, 2px OFF.
-                    // Phase anchored to content-local Y (subtract viewport_y) for scroll stability.
-                    let phase_y = (r.y - viewport_y).floor() as i32;
-                    let h = r.height.floor() as i32;
+                    // Vertical dots.
+                    // Phase anchored to content-local Y for scroll stability.
                     let x = snap_to_physical(r.x, scale_factor);
-                    for dy in 0..h {
-                        if (phase_y + dy).rem_euclid(3) == 0 {
-                            rects.push(RectF::new(x, r.y + dy as f32, line_width, 1.0));
+                    let phase_base = (r.y - viewport_y).floor() as i32;
+                    let total = r.height.floor() as i32;
+                    for dy in 0..total {
+                        if (phase_base + dy).rem_euclid(2) == 0 {
+                            rects.push(RectF::new(
+                                x,
+                                snap_to_physical(r.y + dy as f32, scale_factor),
+                                line_width,
+                                1.0,
+                            ));
                         }
                     }
                 }
                 TreeGuideKind::ElbowHorizontal => {
-                    // Horizontal dash: 1px ON, 2px OFF.
-                    // Phase anchored to segment start X (content-local, scroll-stable).
-                    let phase_x = r.x.floor() as i32;
-                    let w = r.width.floor() as i32;
+                    // Horizontal dots.
                     let y = snap_to_physical(r.y, scale_factor);
-                    for dx in 0..w {
-                        if (phase_x + dx).rem_euclid(3) == 0 {
-                            rects.push(RectF::new(r.x + dx as f32, y, 1.0, line_width));
+                    let phase_base = r.x.floor() as i32;
+                    let total = r.width.floor() as i32;
+                    for dx in 0..total {
+                        if (phase_base + dx).rem_euclid(2) == 0 {
+                            rects.push(RectF::new(
+                                snap_to_physical(r.x + dx as f32, scale_factor),
+                                y,
+                                1.0,
+                                line_width,
+                            ));
                         }
                     }
                 }
