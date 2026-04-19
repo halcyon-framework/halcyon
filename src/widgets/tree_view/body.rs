@@ -141,6 +141,9 @@ pub struct TreeViewBody {
     first_sorted: usize,
     /// Viewport height from last layout.
     viewport_height: f32,
+    /// Cached content height from last layout (total_count * row_height).
+    /// Used by paint for background that covers the full content extent.
+    content_height: f32,
     /// Disclosure toggle child widget nodes keyed by stable node_id (INV-UI-IDENTITY-STABLE).
     disclosure_nodes: HashMap<u64, crate::core::widget_tree::NodeId>,
     /// Cached tree-column clip rect (widget-local) for framework child clipping via clip_bounds().
@@ -162,6 +165,7 @@ impl TreeViewBody {
             visible_rows: Vec::new(),
             first_sorted: 0,
             viewport_height: 0.0,
+            content_height: 0.0,
             disclosure_nodes: HashMap::new(),
             tree_col_clip: None,
             #[cfg(debug_assertions)]
@@ -253,6 +257,7 @@ impl Widget for TreeViewBody {
         };
         self.viewport_height = available_height;
         let content_height = total_count as f32 * row_height;
+        self.content_height = content_height;
 
         // --- Child widget reconciliation (INV-UI-IDENTITY-STABLE) ---
         let self_node_id = cx
@@ -395,7 +400,12 @@ impl Widget for TreeViewBody {
         // and content (LAYER_CONTENT). Lower z_layer guarantees ordering regardless of
         // clip_hash variance across scroll ticks.
         cx.scene.push_rect(
-            RectF::new(rect.x, rect.y, row_bg_width, rect.height),
+            RectF::new(
+                rect.x,
+                rect.y,
+                row_bg_width,
+                self.content_height.max(rect.height),
+            ),
             theme.colors.list.row_background,
             LAYER_CONTENT - 2,
             None,
