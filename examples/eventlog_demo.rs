@@ -21,9 +21,7 @@ use halcyon::model::tabular::row_expansion::{
     ExpandedHeightPolicy, ExpansionPolicy as RowExpansionPolicy,
 };
 use halcyon::prelude::*;
-use halcyon::widgets::event_log::{
-    EventLog, EventLogConfig, EventLogEntry, EventLogLevel, ExpansionPolicy,
-};
+use halcyon::widgets::event_log::{EventLog, EventLogConfig, EventLogEntry, EventLogLevel};
 use halcyon::widgets::flex::Flex;
 use halcyon::widgets::label::Label;
 use halcyon::widgets::scroll_area::ScrollArea;
@@ -124,10 +122,7 @@ impl Screen for EventLogDemoScreen {
         self.built = true;
 
         // Create EventLog with default config.
-        let config = EventLogConfig {
-            expansion_policy: ExpansionPolicy::SingleExpand,
-            ..EventLogConfig::default()
-        };
+        let config = EventLogConfig::default();
         let mut event_log = EventLog::new(config);
 
         // Populate with demo entries.

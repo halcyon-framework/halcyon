@@ -1,6 +1,5 @@
 // SPEC-HAL-312 §4.3: Data Source Adapter
 
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::widgets::tabular_view::column::ColumnId;
@@ -10,7 +9,6 @@ use crate::widgets::tabular_view::data_adapter::{
 };
 use crate::widgets::tabular_view::row::RowId;
 
-use super::event_log::ExpansionPolicy;
 use super::types::{EventLogEntry, EventLogLevel};
 
 /// Column role within EventLogDataSource.
@@ -53,15 +51,6 @@ pub struct EventLogDataSource {
     message_column: Option<ColumnId>,
     timestamp_formatter: TimestampFormatter,
     pending_events: Vec<DataInvalidationEvent>,
-    /// SPEC-HAL-312A: Currently expanded row IDs.
-    /// INV-312A-SINGLE-SOURCE: This is the sole owner of expansion state.
-    expanded: HashSet<RowId>,
-    /// Collapsed row height (from EventLogConfig).
-    collapsed_height: f32,
-    /// Total expanded row height (collapsed + detail panel).
-    expanded_height: f32,
-    /// Expansion policy.
-    expansion_policy: ExpansionPolicy,
 }
 
 impl EventLogDataSource {
@@ -76,10 +65,6 @@ impl EventLogDataSource {
             message_column: None,
             timestamp_formatter: default_timestamp_formatter(),
             pending_events: Vec::new(),
-            expanded: HashSet::new(),
-            collapsed_height: 24.0,
-            expanded_height: 96.0,
-            expansion_policy: ExpansionPolicy::NoExpand,
         }
     }
 
@@ -118,7 +103,6 @@ impl EventLogDataSource {
         self.entries.clear();
         self.row_ids.clear();
         self.row_index.clear();
-        self.expanded.clear();
         self.pending_events
             .push(DataInvalidationEvent::BaseOrderReplaced);
     }
@@ -148,102 +132,6 @@ impl EventLogDataSource {
         } else {
             None
         }
-    }
-
-    /// Set expansion configuration. Called once by EventLog::new().
-    pub(crate) fn set_expansion_config(
-        &mut self,
-        collapsed_height: f32,
-        detail_panel_height: f32,
-        policy: ExpansionPolicy,
-    ) {
-        self.collapsed_height = collapsed_height;
-        self.expanded_height = collapsed_height + detail_panel_height;
-        self.expansion_policy = policy;
-    }
-
-    /// Read-only access to the collapsed row height (set via set_expansion_config).
-    /// Painters use this to compute the split point when rendering expanded rows.
-    pub fn collapsed_height(&self) -> f32 {
-        self.collapsed_height
-    }
-
-    /// Toggle expansion for a row. Respects ExpansionPolicy.
-    ///
-    /// Returns true if expansion state changed.
-    ///
-    /// INV-312A-POLICY-ENFORCE: Policy enforced at toggle time.
-    /// INV-312A-EXACT-HEIGHT: Heights are config constants.
-    /// FORBID-312A-DIRECT-ROWMODEL: Emits RowHeightsChanged event.
-    pub fn toggle_expansion(&mut self, row_id: RowId) -> bool {
-        match self.expansion_policy {
-            ExpansionPolicy::NoExpand => false,
-
-            ExpansionPolicy::SingleExpand => {
-                if self.expanded.contains(&row_id) {
-                    // Collapse the currently expanded row.
-                    self.expanded.remove(&row_id);
-                    self.pending_events
-                        .push(DataInvalidationEvent::RowHeightsChanged {
-                            changes: vec![(row_id, self.collapsed_height)],
-                        });
-                    true
-                } else {
-                    // Collapse previous (if any), expand new.
-                    let mut changes = Vec::new();
-                    if let Some(&prev) = self.expanded.iter().next() {
-                        changes.push((prev, self.collapsed_height));
-                    }
-                    self.expanded.clear();
-                    self.expanded.insert(row_id);
-                    changes.push((row_id, self.expanded_height));
-                    self.pending_events
-                        .push(DataInvalidationEvent::RowHeightsChanged { changes });
-                    true
-                }
-            }
-
-            ExpansionPolicy::MultiExpand => {
-                if self.expanded.remove(&row_id) {
-                    self.pending_events
-                        .push(DataInvalidationEvent::RowHeightsChanged {
-                            changes: vec![(row_id, self.collapsed_height)],
-                        });
-                } else {
-                    self.expanded.insert(row_id);
-                    self.pending_events
-                        .push(DataInvalidationEvent::RowHeightsChanged {
-                            changes: vec![(row_id, self.expanded_height)],
-                        });
-                }
-                true
-            }
-        }
-    }
-
-    /// Query whether a row is expanded.
-    pub fn is_expanded(&self, row_id: RowId) -> bool {
-        self.expanded.contains(&row_id)
-    }
-
-    /// Collapse all expanded rows.
-    pub fn collapse_all(&mut self) {
-        if self.expanded.is_empty() {
-            return;
-        }
-        let changes: Vec<_> = self
-            .expanded
-            .iter()
-            .map(|&row_id| (row_id, self.collapsed_height))
-            .collect();
-        self.expanded.clear();
-        self.pending_events
-            .push(DataInvalidationEvent::RowHeightsChanged { changes });
-    }
-
-    /// Read detail text for a row (used by CellPainter in Task 4).
-    pub fn detail_for_row(&self, row_id: RowId) -> Option<&str> {
-        self.get(row_id).and_then(|entry| entry.detail.as_deref())
     }
 }
 
@@ -306,20 +194,6 @@ pub trait SeverityLookup {
 impl SeverityLookup for EventLogDataSource {
     fn level_for_row(&self, row_id: RowId) -> Option<EventLogLevel> {
         self.get(row_id).map(|e| e.level)
-    }
-}
-
-/// Query expansion state for a row, used by CellPainter (Task 4).
-///
-/// Same injection pattern as `SeverityLookup`:
-/// `Rc<RefCell<dyn ExpansionLookup>>` provided at painter construction.
-pub trait ExpansionLookup {
-    fn is_expanded(&self, row_id: RowId) -> bool;
-}
-
-impl ExpansionLookup for EventLogDataSource {
-    fn is_expanded(&self, row_id: RowId) -> bool {
-        self.expanded.contains(&row_id)
     }
 }
 

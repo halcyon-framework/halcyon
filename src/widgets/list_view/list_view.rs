@@ -431,18 +431,31 @@ impl<S: DataSource> ListView<S> {
         // =====================================================================
         if event.key_code == KeyCode::Escape {
             if self.is_resize_active() {
-                // Release capture if we have it (Dragging state).
                 if matches!(self.resize_state, ResizeState::Dragging { .. }) {
                     cx.release_pointer();
                 }
                 self.cancel_resize();
                 return true;
             }
-            // Cancel drag-reorder if armed or active
             if !matches!(self.drag_state, ColumnDragState::Idle) {
-                // Both Armed and Active hold pointer capture.
                 cx.release_pointer();
                 self.cancel_drag_reorder(cx);
+                return true;
+            }
+            // No pending resize/drag — clear selection if non-empty.
+            // If selection is empty, return false to let the framework handle
+            // Escape (focus reset, scope exit, etc.).
+            let has_selection = !self
+                .core
+                .borrow()
+                .substrate
+                .ordered_selection()
+                .is_selection_empty();
+            if has_selection {
+                let mut core = self.core.borrow_mut();
+                core.substrate.handle_intent(&TabularIntent::Selection(
+                    crate::widgets::tabular_view::intents::SelectionIntent::ClearSelection,
+                ));
                 return true;
             }
             return false;
@@ -2494,6 +2507,12 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
         self.in_capture = false;
+        // Clear selection when leaving capture mode (Escape or Tab away).
+        // Return to clean navigation state.
+        let mut core = self.core.borrow_mut();
+        core.substrate.handle_intent(&TabularIntent::Selection(
+            crate::widgets::tabular_view::intents::SelectionIntent::ClearSelection,
+        ));
     }
 
     fn debug_type_name(&self) -> &'static str {

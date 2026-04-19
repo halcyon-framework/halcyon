@@ -36,6 +36,21 @@ pub trait CellPainter {
         font_size: f32,
         text_padding: f32,
     );
+
+    /// Paint decoration in the expansion region for a specific column.
+    ///
+    /// Called by ListViewBody for each column of each expanded row.
+    /// `rect` is the expansion region rect for this column (below the collapsed strip).
+    /// Default: no-op. Override for column-specific expansion decorations
+    /// (e.g., stretched severity indicators, background bands).
+    fn paint_expansion(
+        &self,
+        _cx: &mut PaintContext,
+        _rect: RectF,
+        _row_id: RowId,
+        _column_id: ColumnId,
+    ) {
+    }
 }
 
 /// Default cell painter — renders cell values as text.

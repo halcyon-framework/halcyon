@@ -396,14 +396,67 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             };
             cx.scene.push_rect(row_rect, bg_color, 0, None);
 
-            // SPEC-HAL-313: Paint expansion region background to cover separators.
-            // The expansion widget (Label/layout) paints on top of this.
+            // SPEC-HAL-313: Expansion region visual structure.
             if self.host.is_mounted(row_projection.row_id) && row_height > collapsed_h {
                 let expansion_y = row_y + collapsed_h;
                 let expansion_h = row_height - collapsed_h;
+
+                // 1. Background fill (z=3: above separators z=1/2).
                 let expansion_rect = RectF::new(rect.x, expansion_y, row_bg_width, expansion_h);
                 cx.scene
-                    .push_rect(expansion_rect, cx.theme.colors.surfaces.content, 0, None);
+                    .push_rect(expansion_rect, cx.theme.colors.surfaces.content, 3, None);
+
+                // 2. Horizontal separator at collapse boundary (z=4: above expansion bg).
+                let sep_y = snap_to_physical(expansion_y, sf);
+                cx.scene.push_rect(
+                    RectF::new(rect.x, sep_y, row_bg_width, phys_px),
+                    cx.theme.colors.borders.subtle,
+                    4,
+                    None,
+                );
+
+                // 3. Per-column expansion decoration via CellPainter callback.
+                // Iterate ALL column slots (pinned + scrollable) and call paint_expansion.
+                let exp_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
+                for slot in &exp_slots {
+                    let col_x = if slot.scroll_domain == ColumnScrollDomain::Scrollable {
+                        base_x + slot.x
+                    } else {
+                        base_x + slot.x + scroll_x
+                    };
+                    let col_rect = RectF::new(col_x, expansion_y, slot.width, expansion_h);
+                    core.cell_painter.paint_expansion(
+                        cx,
+                        col_rect,
+                        row_projection.row_id,
+                        slot.column_id,
+                    );
+                }
+
+                // 4. Column separators through expansion region (z=4).
+                // Re-use header_slots for separator positions (same as main separator pass).
+                let inter_exp = &exp_slots[..exp_slots.len().saturating_sub(1)];
+                for slot in inter_exp {
+                    if core.dragged_column_id == Some(slot.column_id) {
+                        continue;
+                    }
+                    let visual_x = core
+                        .drag_visual_offsets
+                        .as_ref()
+                        .and_then(|o| o.get(&slot.column_id).copied())
+                        .unwrap_or(slot.x);
+                    let sep_x = if slot.scroll_domain == ColumnScrollDomain::Scrollable {
+                        snap_to_physical(base_x + visual_x + slot.width, sf) - phys_px
+                    } else {
+                        snap_to_physical(base_x + visual_x + slot.width + scroll_x, sf) - phys_px
+                    };
+                    cx.scene.push_rect(
+                        RectF::new(sep_x, expansion_y, phys_px, expansion_h),
+                        cx.theme.colors.borders.subtle,
+                        4,
+                        None,
+                    );
+                }
             }
 
             if is_focused {
