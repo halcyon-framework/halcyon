@@ -433,29 +433,30 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     );
                 }
 
-                // 4. Column separators through expansion region (z=4).
-                // Re-use header_slots for separator positions (same as main separator pass).
-                let inter_exp = &exp_slots[..exp_slots.len().saturating_sub(1)];
-                for slot in inter_exp {
-                    if core.dragged_column_id == Some(slot.column_id) {
-                        continue;
+                // 4. First column separator through expansion region (z=4).
+                // Only the first separator is meaningful — the expansion child widget
+                // spans all remaining columns. Painting all separators would cut
+                // through the expansion content text.
+                if let Some(first_slot) = exp_slots.first() {
+                    if exp_slots.len() > 1 {
+                        let visual_x = core
+                            .drag_visual_offsets
+                            .as_ref()
+                            .and_then(|o| o.get(&first_slot.column_id).copied())
+                            .unwrap_or(first_slot.x);
+                        let sep_x = if first_slot.scroll_domain == ColumnScrollDomain::Scrollable {
+                            snap_to_physical(base_x + visual_x + first_slot.width, sf) - phys_px
+                        } else {
+                            snap_to_physical(base_x + visual_x + first_slot.width + scroll_x, sf)
+                                - phys_px
+                        };
+                        cx.scene.push_rect(
+                            RectF::new(sep_x, expansion_y, phys_px, expansion_h),
+                            cx.theme.colors.borders.subtle,
+                            4,
+                            None,
+                        );
                     }
-                    let visual_x = core
-                        .drag_visual_offsets
-                        .as_ref()
-                        .and_then(|o| o.get(&slot.column_id).copied())
-                        .unwrap_or(slot.x);
-                    let sep_x = if slot.scroll_domain == ColumnScrollDomain::Scrollable {
-                        snap_to_physical(base_x + visual_x + slot.width, sf) - phys_px
-                    } else {
-                        snap_to_physical(base_x + visual_x + slot.width + scroll_x, sf) - phys_px
-                    };
-                    cx.scene.push_rect(
-                        RectF::new(sep_x, expansion_y, phys_px, expansion_h),
-                        cx.theme.colors.borders.subtle,
-                        4,
-                        None,
-                    );
                 }
             }
 
