@@ -406,11 +406,11 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 cx.scene
                     .push_rect(expansion_rect, cx.theme.colors.surfaces.content, 3, None);
 
-                // 2. Horizontal separator at collapse boundary (z=4: above expansion bg).
+                // 2. Top separator at collapse boundary (z=4).
                 let sep_y = snap_to_physical(expansion_y, sf);
                 cx.scene.push_rect(
                     RectF::new(rect.x, sep_y, row_bg_width, phys_px),
-                    cx.theme.colors.borders.subtle,
+                    cx.theme.colors.borders.default,
                     4,
                     None,
                 );
@@ -458,6 +458,15 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                         );
                     }
                 }
+
+                // 5. Bottom separator at expansion end (z=4).
+                let bottom_sep_y = snap_to_physical(expansion_y + expansion_h - phys_px, sf);
+                cx.scene.push_rect(
+                    RectF::new(rect.x, bottom_sep_y, row_bg_width, phys_px),
+                    cx.theme.colors.borders.default,
+                    4,
+                    None,
+                );
             }
 
             if is_focused {
