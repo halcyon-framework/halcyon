@@ -1,7 +1,7 @@
 // SPEC-HAL-011: Label (Text Display)
 
 use crate::core::event::{Event, EventPhase};
-use crate::core::event::{PointerButton, PointerEventKind};
+use crate::core::event::{KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::paint::Color;
@@ -164,7 +164,7 @@ impl Widget for Label {
         match event {
             // ── PointerDown: start selection ──
             Event::Pointer(pe)
-                if phase == EventPhase::Bubble
+                if (phase == EventPhase::Target || phase == EventPhase::Bubble)
                     && pe.kind == PointerEventKind::Down
                     && pe.button == Some(PointerButton::Primary) =>
             {
@@ -182,7 +182,7 @@ impl Widget for Label {
 
             // ── DoubleClick: word selection ──
             Event::Pointer(pe)
-                if phase == EventPhase::Bubble
+                if (phase == EventPhase::Target || phase == EventPhase::Bubble)
                     && pe.kind == PointerEventKind::DoubleClick
                     && pe.button == Some(PointerButton::Primary) =>
             {
@@ -197,7 +197,7 @@ impl Widget for Label {
 
             // ── TripleClick: select all ──
             Event::Pointer(pe)
-                if phase == EventPhase::Bubble
+                if (phase == EventPhase::Target || phase == EventPhase::Bubble)
                     && pe.kind == PointerEventKind::TripleClick
                     && pe.button == Some(PointerButton::Primary) =>
             {
@@ -212,7 +212,7 @@ impl Widget for Label {
 
             // ── PointerMove: extend drag selection ──
             Event::Pointer(pe)
-                if phase == EventPhase::Bubble
+                if (phase == EventPhase::Target || phase == EventPhase::Bubble)
                     && pe.kind == PointerEventKind::Move
                     && sel.is_dragging() =>
             {
@@ -224,7 +224,7 @@ impl Widget for Label {
 
             // ── PointerUp: end drag ──
             Event::Pointer(pe)
-                if phase == EventPhase::Bubble
+                if (phase == EventPhase::Target || phase == EventPhase::Bubble)
                     && pe.kind == PointerEventKind::Up
                     && pe.button == Some(PointerButton::Primary) =>
             {
@@ -238,9 +238,7 @@ impl Widget for Label {
 
             // ── Keyboard: Escape clears selection ──
             Event::Key(ke)
-                if phase == EventPhase::Bubble
-                    && ke.is_down
-                    && ke.key_code == crate::core::event::KeyCode::Escape =>
+                if phase == EventPhase::Target && ke.is_down && ke.key_code == KeyCode::Escape =>
             {
                 if sel.has_selection() {
                     sel.clear();
@@ -250,7 +248,7 @@ impl Widget for Label {
             }
 
             // ── Text: Ctrl/Cmd+C copy, Ctrl/Cmd+A select all ──
-            Event::Text(te) if phase == EventPhase::Bubble => {
+            Event::Text(te) if phase == EventPhase::Target => {
                 #[cfg(target_os = "macos")]
                 let shortcut_mod = te.modifiers.meta;
                 #[cfg(not(target_os = "macos"))]
@@ -297,9 +295,13 @@ impl Widget for Label {
     }
 
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
-        // Clear selection when leaving capture mode.
+        // SPEC-HAL-315: Clear selection when leaving capture mode,
+        // but only if selection is gated on capture (OnCapture policy).
+        // For Enabled policy, selection persists across capture transitions.
         if let Some(ref mut sel) = self.text_selection {
-            sel.clear();
+            if sel.policy() == TextSelectionPolicy::OnCapture {
+                sel.clear();
+            }
         }
     }
 
