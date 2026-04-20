@@ -16,6 +16,7 @@ use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::paint::{Color, LAYER_CONTENT, LAYER_OVERLAY, RoundedCorners, TextBackgroundSpan};
 use crate::core::sliding_window::SlidingWindow;
+use crate::core::text_selection::{find_word_boundaries, hit_test_run, x_for_offset};
 use crate::core::widget::{
     EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
 };
@@ -717,48 +718,6 @@ impl Default for Console {
     }
 }
 
-/// Map x pixel within a shaped run to byte offset in the span text.
-fn byte_offset_at_x(text: &str, run: &crate::core::text_engine::GlyphRun, target_x: f32) -> usize {
-    let char_byte_offsets: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
-    let mut x = 0.0_f32;
-
-    for (glyph_idx, glyph) in run.glyphs.iter().enumerate() {
-        let mid = x + glyph.advance / 2.0;
-        if target_x < mid {
-            return char_byte_offsets
-                .get(glyph_idx)
-                .copied()
-                .unwrap_or(text.len());
-        }
-        x += glyph.advance;
-    }
-    text.len()
-}
-
-/// Map byte offset within span text to pixel x offset from span start.
-fn x_offset_for_byte(
-    text: &str,
-    run: &crate::core::text_engine::GlyphRun,
-    byte_offset: usize,
-) -> f32 {
-    if byte_offset == 0 {
-        return 0.0;
-    }
-    if byte_offset >= text.len() {
-        return run.width;
-    }
-    let mut x = 0.0_f32;
-    for (glyph_idx, (char_byte, _)) in text.char_indices().enumerate() {
-        if char_byte >= byte_offset {
-            return x;
-        }
-        if let Some(glyph) = run.glyphs.get(glyph_idx) {
-            x += glyph.advance;
-        }
-    }
-    run.width
-}
-
 /// Find entry index from content-space Y using variable row heights.
 /// Returns (entry_index, entry_top_y).
 /// Find entry index from content-space Y.
@@ -960,7 +919,7 @@ fn byte_offset_in_wrapped_entry(
             let local_x = content_x - seg.x_offset;
             let seg_text = &line.spans[seg.span_index].text[seg.byte_start..seg.byte_end];
             let run = text_engine.shape(seg_text, font_size);
-            let off = byte_offset_at_x(seg_text, &run, local_x);
+            let off = hit_test_run(&run, local_x);
             return span_byte_starts[seg.span_index] + seg.byte_start + off;
         }
     }
@@ -1024,8 +983,8 @@ fn paint_wrapped_entry(
                 if sel_end > global_byte_start && sel_start < global_byte_end {
                     let os = sel_start.max(global_byte_start) - global_byte_start;
                     let oe = sel_end.min(global_byte_end) - global_byte_start;
-                    let x0 = x_offset_for_byte(seg_text, &run, os);
-                    let x1 = x_offset_for_byte(seg_text, &run, oe);
+                    let x0 = x_for_offset(&run, os);
+                    let x1 = x_for_offset(&run, oe);
                     if (x1 - x0) > 0.01 {
                         backgrounds.push(TextBackgroundSpan {
                             x_offset: x0,
@@ -1053,57 +1012,6 @@ fn paint_wrapped_entry(
             }
         }
     }
-}
-
-/// Find word boundaries around a byte offset in plain text.
-/// Uses 3-way classification: Word, Whitespace, Punctuation.
-/// Returns (word_start_byte, word_end_byte).
-fn find_word_boundaries(text: &str, byte_offset: usize) -> (usize, usize) {
-    if text.is_empty() {
-        return (0, 0);
-    }
-    let byte_offset = byte_offset.min(text.len());
-
-    let chars: Vec<(usize, char)> = text.char_indices().collect();
-    if chars.is_empty() {
-        return (0, 0);
-    }
-
-    let char_idx = chars
-        .iter()
-        .rposition(|&(i, _)| i <= byte_offset)
-        .unwrap_or(0);
-
-    let classify = |ch: char| -> u8 {
-        if ch.is_whitespace() {
-            0
-        } else if ch.is_alphanumeric() || ch == '_' {
-            1
-        } else {
-            2
-        }
-    };
-
-    let hit_class = classify(chars[char_idx].1);
-
-    let mut left = char_idx;
-    while left > 0 && classify(chars[left - 1].1) == hit_class {
-        left -= 1;
-    }
-
-    let mut right = char_idx;
-    while right + 1 < chars.len() && classify(chars[right + 1].1) == hit_class {
-        right += 1;
-    }
-
-    let start = chars[left].0;
-    let end = if right + 1 < chars.len() {
-        chars[right + 1].0
-    } else {
-        text.len()
-    };
-
-    (start, end)
 }
 
 /// Extract selected text as plain string. Entries joined by newlines.
@@ -1459,7 +1367,7 @@ impl Widget for Console {
                             for span in &line.spans {
                                 let run = _cx.text_engine().shape(&span.text, font_size);
                                 if content_x < cum_x + run.width {
-                                    let off = byte_offset_at_x(&span.text, &run, content_x - cum_x);
+                                    let off = hit_test_run(&run, content_x - cum_x);
                                     found = Some(cum_bytes + off);
                                     break;
                                 }
@@ -1559,8 +1467,7 @@ impl Widget for Console {
                         for span in &line.spans {
                             let run = _cx.text_engine().shape(&span.text, font_size);
                             if content_x < cum_x + run.width {
-                                found = cum_bytes
-                                    + byte_offset_at_x(&span.text, &run, content_x - cum_x);
+                                found = cum_bytes + hit_test_run(&run, content_x - cum_x);
                                 break;
                             }
                             cum_x += run.width;
@@ -1667,7 +1574,7 @@ impl Widget for Console {
                             for span in &line.spans {
                                 let run = _cx.text_engine().shape(&span.text, font_size);
                                 if content_x < cum_x + run.width {
-                                    let off = byte_offset_at_x(&span.text, &run, content_x - cum_x);
+                                    let off = hit_test_run(&run, content_x - cum_x);
                                     found = Some(cum_bytes + off);
                                     break;
                                 }
@@ -2135,8 +2042,8 @@ impl Widget for ConsoleBody {
                             if sel_end > global_byte_start && sel_start < global_byte_end {
                                 let os = sel_start.max(global_byte_start) - global_byte_start;
                                 let oe = sel_end.min(global_byte_end) - global_byte_start;
-                                let x0 = x_offset_for_byte(seg_text, &run, os);
-                                let x1 = x_offset_for_byte(seg_text, &run, oe);
+                                let x0 = x_for_offset(&run, os);
+                                let x1 = x_for_offset(&run, oe);
                                 if (x1 - x0) > 0.01 {
                                     backgrounds.push(TextBackgroundSpan {
                                         x_offset: x0,
@@ -2244,8 +2151,8 @@ impl Widget for ConsoleBody {
                         if sel_end > span_byte_start && sel_start < span_byte_end {
                             let os = sel_start.max(span_byte_start) - span_byte_start;
                             let oe = sel_end.min(span_byte_end) - span_byte_start;
-                            let x0 = x_offset_for_byte(&span.text, &run, os);
-                            let x1 = x_offset_for_byte(&span.text, &run, oe);
+                            let x0 = x_for_offset(&run, os);
+                            let x1 = x_for_offset(&run, oe);
                             if (x1 - x0) > 0.01 {
                                 backgrounds.push(TextBackgroundSpan {
                                     x_offset: x0,
