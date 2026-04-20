@@ -1,9 +1,13 @@
 // SPEC-HAL-011: Label (Text Display)
 
 use crate::core::event::{Event, EventPhase};
+use crate::core::event::{PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::paint::Color;
+use crate::core::text_selection::{
+    ReadOnlyTextSelection, TextSelectionPolicy, hit_test_run, selection_spans,
+};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
@@ -19,6 +23,9 @@ pub struct Label {
     paint_disabled: bool,
     /// Resolved font size from last layout (for text_info() which lacks theme access)
     resolved_font_size: f32,
+    /// SPEC-HAL-315: Optional read-only text selection.
+    /// None = no selection (default, zero overhead). Some = opt-in selectable.
+    text_selection: Option<ReadOnlyTextSelection>,
 }
 
 impl Label {
@@ -30,6 +37,7 @@ impl Label {
             color: None, // Default: use theme.colors.typography.primary
             paint_disabled: false,
             resolved_font_size: 13.0, // EnterpriseGrid baseline (synced in layout)
+            text_selection: None,
         }
     }
 
@@ -45,6 +53,39 @@ impl Label {
 
     pub fn set_text(&mut self, text: impl Into<String>) {
         self.text = text.into();
+        // INV-315-1: Sync selection text, clamp offsets.
+        if let Some(ref mut sel) = self.text_selection {
+            sel.set_text(self.text.clone());
+        }
+    }
+
+    /// SPEC-HAL-315: Enable text selection with the given policy.
+    /// Default is Disabled (no selection, no overhead).
+    pub fn with_selection_policy(mut self, policy: TextSelectionPolicy) -> Self {
+        if policy != TextSelectionPolicy::Disabled {
+            self.text_selection = Some(ReadOnlyTextSelection::new(policy, self.text.clone()));
+        }
+        self
+    }
+
+    /// SPEC-HAL-315: Set selection policy at runtime.
+    pub fn set_selection_policy(&mut self, policy: TextSelectionPolicy) {
+        if policy == TextSelectionPolicy::Disabled {
+            self.text_selection = None;
+        } else {
+            match &mut self.text_selection {
+                Some(sel) => sel.set_policy(policy),
+                None => {
+                    self.text_selection =
+                        Some(ReadOnlyTextSelection::new(policy, self.text.clone()));
+                }
+            }
+        }
+    }
+
+    /// Whether this label has selectable text.
+    fn is_selectable(&self) -> bool {
+        self.text_selection.is_some()
     }
 }
 
@@ -88,23 +129,155 @@ impl Widget for Label {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        // Skip if parent (e.g., Button) handles text rendering
         if self.paint_disabled {
             return;
         }
 
-        // Resolve font size: explicit override or theme default
         let font_size = self.size.unwrap_or(cx.theme.typography.font_size);
-
-        // SPEC-HAL-011 Section 3.5: Single text draw at rect.x/y (top-left origin)
         let run = cx.text_engine.shape(&self.text, font_size);
         let color = self.color.unwrap_or(cx.theme.colors.typography.primary);
+
+        // SPEC-HAL-315: Draw with selection highlight if active.
+        if let Some(ref sel) = self.text_selection {
+            if sel.has_selection() {
+                let (start, end) = sel.range();
+                let highlight_color = cx.theme.colors.accents.background;
+                let spans = selection_spans(&run, start, end, run.height, 0.0, highlight_color);
+                cx.text_engine
+                    .draw_with_backgrounds(&run, rect.x, rect.y, color, spans, cx.scene);
+                return;
+            }
+        }
+
         cx.text_engine.draw(&run, rect.x, rect.y, color, cx.scene);
     }
 
-    fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
-        // SPEC-HAL-011 Section 3.5: No event handling
-        false
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        let sel = match self.text_selection.as_mut() {
+            Some(s) => s,
+            None => return false,
+        };
+
+        // Resolve font size once for all branches.
+        let font_size = self.resolved_font_size;
+
+        match event {
+            // ── PointerDown: start selection ──
+            Event::Pointer(pe)
+                if phase == EventPhase::Bubble
+                    && pe.kind == PointerEventKind::Down
+                    && pe.button == Some(PointerButton::Primary) =>
+            {
+                let click_count = cx.click_count();
+                let in_capture = cx.has_pointer_capture();
+                let run = cx.text_engine().shape(&self.text, font_size);
+                let offset = hit_test_run(&run, pe.local_pos.0);
+                let shift = pe.modifiers.shift;
+                if sel.pointer_down(offset, click_count, shift, in_capture, shift) {
+                    cx.capture_pointer(PointerButton::Primary);
+                    return true;
+                }
+                false
+            }
+
+            // ── DoubleClick: word selection ──
+            Event::Pointer(pe)
+                if phase == EventPhase::Bubble
+                    && pe.kind == PointerEventKind::DoubleClick
+                    && pe.button == Some(PointerButton::Primary) =>
+            {
+                let in_capture = cx.has_pointer_capture();
+                let run = cx.text_engine().shape(&self.text, font_size);
+                let offset = hit_test_run(&run, pe.local_pos.0);
+                if sel.pointer_down(offset, 2, false, in_capture, false) {
+                    return true;
+                }
+                false
+            }
+
+            // ── TripleClick: select all ──
+            Event::Pointer(pe)
+                if phase == EventPhase::Bubble
+                    && pe.kind == PointerEventKind::TripleClick
+                    && pe.button == Some(PointerButton::Primary) =>
+            {
+                let in_capture = cx.has_pointer_capture();
+                let run = cx.text_engine().shape(&self.text, font_size);
+                let offset = hit_test_run(&run, pe.local_pos.0);
+                if sel.pointer_down(offset, 3, false, in_capture, false) {
+                    return true;
+                }
+                false
+            }
+
+            // ── PointerMove: extend drag selection ──
+            Event::Pointer(pe)
+                if phase == EventPhase::Bubble
+                    && pe.kind == PointerEventKind::Move
+                    && sel.is_dragging() =>
+            {
+                let run = cx.text_engine().shape(&self.text, font_size);
+                let offset = hit_test_run(&run, pe.local_pos.0);
+                sel.pointer_move(offset);
+                true
+            }
+
+            // ── PointerUp: end drag ──
+            Event::Pointer(pe)
+                if phase == EventPhase::Bubble
+                    && pe.kind == PointerEventKind::Up
+                    && pe.button == Some(PointerButton::Primary) =>
+            {
+                if sel.is_dragging() {
+                    sel.pointer_up();
+                    cx.release_pointer();
+                    return true;
+                }
+                false
+            }
+
+            // ── Keyboard: Escape clears selection ──
+            Event::Key(ke)
+                if phase == EventPhase::Bubble
+                    && ke.is_down
+                    && ke.key_code == crate::core::event::KeyCode::Escape =>
+            {
+                if sel.has_selection() {
+                    sel.clear();
+                    return true;
+                }
+                false
+            }
+
+            // ── Text: Ctrl/Cmd+C copy, Ctrl/Cmd+A select all ──
+            Event::Text(te) if phase == EventPhase::Bubble => {
+                #[cfg(target_os = "macos")]
+                let shortcut_mod = te.modifiers.meta;
+                #[cfg(not(target_os = "macos"))]
+                let shortcut_mod = te.modifiers.ctrl;
+
+                if !shortcut_mod {
+                    return false;
+                }
+
+                match te.text.as_str() {
+                    "c" | "C" => {
+                        if let Some(text) = sel.copy_to_clipboard() {
+                            cx.clipboard_set_text(&text);
+                            return true;
+                        }
+                        false
+                    }
+                    "a" | "A" => {
+                        sel.select_all();
+                        true
+                    }
+                    _ => false,
+                }
+            }
+
+            _ => false,
+        }
     }
 
     fn id(&self) -> WidgetInternalId {
@@ -112,7 +285,22 @@ impl Widget for Label {
     }
 
     fn hit_testable(&self) -> bool {
-        false
+        self.is_selectable()
+    }
+
+    fn focusable(&self) -> bool {
+        self.is_selectable()
+    }
+
+    fn capture_eligible(&self) -> bool {
+        self.is_selectable()
+    }
+
+    fn on_capture_leave(&mut self, _cx: &mut EventContext) {
+        // Clear selection when leaving capture mode.
+        if let Some(ref mut sel) = self.text_selection {
+            sel.clear();
+        }
     }
 
     fn debug_type_name(&self) -> &'static str {
