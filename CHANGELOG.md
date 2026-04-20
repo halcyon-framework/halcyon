@@ -5,6 +5,7 @@ All notable changes to the Halcyon UI framework.
 ## [Unreleased]
 
 ### Added
+- **Read-only text selection subsystem** (SPEC-HAL-315 Phase 1+2) — `core::text_selection` module. `ReadOnlyTextSelection` state + `TextSelectionPolicy` (Disabled/Enabled/OnCapture/OnModifier). Free functions `hit_test_run`, `x_for_offset`, `selection_spans`, `find_word_boundaries` operating on `GlyphRun`. Single-click/drag character selection, double-click word, triple-click select-all, shift+click extend, Ctrl+A, clipboard extraction. 17 unit tests. Infrastructure only — no widget integration yet.
 - **Sparkline widget** (SPEC-HAL-308) — Phase 1 fill mode. Miniature inline chart via scene graph Path. No GPU pipeline overhead.
 - **PlotColorScheme** — Plot-owned dark/light color presets. Plot's visual theme is independent of the widget theme.
 - **Chart info coloring** — OHLCV labels dim, values bright, Close colored green/red by candle direction. Instrument name brightened.

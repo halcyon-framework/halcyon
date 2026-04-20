@@ -46,6 +46,7 @@ pub mod text_edit_delegate;
 pub mod text_edit_policy;
 pub mod text_engine;
 pub mod text_linebreaker;
+pub mod text_selection;
 pub mod text_shaper;
 pub mod theme;
 pub mod transition;
