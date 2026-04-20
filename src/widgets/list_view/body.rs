@@ -418,13 +418,17 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 let expansion_y = row_y + collapsed_h;
                 let expansion_h = row_height - collapsed_h;
 
+                // 2. Top separator at collapse boundary (z=4).
+                // Computed first so the background can use the snapped Y.
+                let sep_y = snap_to_physical(expansion_y, sf);
+
                 // 1. Background fill (z=3: above separators z=1/2).
-                let expansion_rect = RectF::new(rect.x, expansion_y, row_bg_width, expansion_h);
+                // Starts at sep_y (snapped) to eliminate sub-pixel gap
+                // between background and horizontal line where column
+                // separators at z=1 could bleed through.
+                let expansion_rect = RectF::new(rect.x, sep_y, row_bg_width, expansion_h);
                 cx.scene
                     .push_rect(expansion_rect, cx.theme.colors.surfaces.content, 3, None);
-
-                // 2. Top separator at collapse boundary (z=4).
-                let sep_y = snap_to_physical(expansion_y, sf);
                 cx.scene.push_rect(
                     RectF::new(rect.x, sep_y, row_bg_width, phys_px),
                     cx.theme.colors.borders.default,
@@ -441,7 +445,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     } else {
                         base_x + slot.x + scroll_x
                     };
-                    let col_rect = RectF::new(col_x, expansion_y, slot.width, expansion_h);
+                    let col_rect = RectF::new(col_x, sep_y, slot.width, expansion_h);
                     core.cell_painter.paint_expansion(
                         cx,
                         col_rect,
@@ -468,7 +472,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                                 - phys_px
                         };
                         cx.scene.push_rect(
-                            RectF::new(sep_x, expansion_y, phys_px, expansion_h),
+                            RectF::new(sep_x, sep_y, phys_px, expansion_h),
                             cx.theme.colors.borders.subtle,
                             4,
                             None,
@@ -874,6 +878,11 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                             return false;
                         }
 
+                        // Suppress row interaction in expansion content region.
+                        if Self::is_y_in_expansion(local_y, &self.core.borrow()) {
+                            return false;
+                        }
+
                         let hit_row = self.hit_test_row(local_y);
 
                         if let Some(row_id) = hit_row {
@@ -991,6 +1000,12 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     let Some(row_id) = hit_row else {
                         return false;
                     };
+
+                    // Suppress expansion toggle in expansion content region.
+                    // Double-clicking the expansion area must NOT collapse the row.
+                    if Self::is_y_in_expansion(local_y, &self.core.borrow()) {
+                        return false;
+                    }
 
                     // Interpret through policy.
                     let (policy, context) = {
