@@ -2167,6 +2167,12 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                     return false;
                                 }
 
+                                // Suppress separator hover in expansion regions.
+                                if self.core.borrow().pointer_in_expansion_region {
+                                    self.core.borrow_mut().hovered_separator = None;
+                                    return false;
+                                }
+
                                 let Some(rect) = cx.widget_global_rect() else {
                                     return false;
                                 };
@@ -2268,35 +2274,38 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                             }
                         }
 
-                        let local_x = pe.global_pos.0 - rect.x;
-                        let hit_sep = self.hit_test_separator(local_x);
+                        if !self.core.borrow().pointer_in_expansion_region {
+                            let local_x = pe.global_pos.0 - rect.x;
+                            let hit_sep = self.hit_test_separator(local_x);
 
-                        if let Some(column_id) = hit_sep {
-                            // Get initial width for delta calculation.
-                            let initial_width = self.get_column_width(column_id).unwrap_or(100.0);
+                            if let Some(column_id) = hit_sep {
+                                // Get initial width for delta calculation.
+                                let initial_width =
+                                    self.get_column_width(column_id).unwrap_or(100.0);
 
-                            // Transition to Armed state.
-                            // INV-RESIZE-CAPTURE: No capture yet - only in Dragging.
-                            self.resize_state = ResizeState::Armed {
-                                column_id,
-                                start_x: pe.global_pos.0,
-                                initial_width,
-                            };
+                                // Transition to Armed state.
+                                // INV-RESIZE-CAPTURE: No capture yet - only in Dragging.
+                                self.resize_state = ResizeState::Armed {
+                                    column_id,
+                                    start_x: pe.global_pos.0,
+                                    initial_width,
+                                };
 
-                            // Set shared visual state for separator highlight.
-                            // INV-RESIZE-HSCROLL-2: Freeze horizontal scroll during resize.
-                            {
-                                let mut core = self.core.borrow_mut();
-                                core.active_resize_separator = Some(column_id);
-                                if let Some(ref freeze) = core.horizontal_scroll_freeze {
-                                    freeze.set(true);
+                                // Set shared visual state for separator highlight.
+                                // INV-RESIZE-HSCROLL-2: Freeze horizontal scroll during resize.
+                                {
+                                    let mut core = self.core.borrow_mut();
+                                    core.active_resize_separator = Some(column_id);
+                                    if let Some(ref freeze) = core.horizontal_scroll_freeze {
+                                        freeze.set(true);
+                                    }
                                 }
+
+                                // Maintain cursor.
+                                cx.request_cursor(crate::core::event::CursorIcon::ColResize);
+
+                                return true; // Consume - prevent row selection.
                             }
-
-                            // Maintain cursor.
-                            cx.request_cursor(crate::core::event::CursorIcon::ColResize);
-
-                            return true; // Consume - prevent row selection.
                         }
 
                         // Header cell action dispatch via input mapping layer.

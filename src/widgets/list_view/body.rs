@@ -166,6 +166,23 @@ impl<S: DataSource> ListViewBody<S> {
         self.drag_did_extend = false;
         self.drag_is_range = false;
     }
+
+    /// Check if a content-space Y position falls within the expansion
+    /// region of an expanded row (below the collapsed strip).
+    fn is_y_in_expansion(content_y: f32, core: &ListViewCore<S>) -> bool {
+        let collapsed_h = core.item_height;
+        for row in core.substrate.body().realized_rows() {
+            if content_y >= row.y_offset && content_y < row.y_offset + row.height {
+                // Found the row containing this Y.
+                if row.height > collapsed_h {
+                    // Row is expanded. Is Y in the expansion part?
+                    return content_y >= row.y_offset + collapsed_h;
+                }
+                return false;
+            }
+        }
+        false
+    }
 }
 
 impl<S: DataSource + 'static> WidgetDowncast for ListViewBody<S> {
@@ -789,6 +806,14 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             // Compute local coordinates for hit-testing.
             let _local_x = pe.global_pos.0 - rect.x;
             let local_y = pe.global_pos.1 - rect.y;
+
+            // Set expansion region flag for ListView separator suppression.
+            {
+                let core_ref = self.core.borrow();
+                let in_expansion = Self::is_y_in_expansion(local_y, &core_ref);
+                drop(core_ref);
+                self.core.borrow_mut().pointer_in_expansion_region = in_expansion;
+            }
 
             match pe.kind {
                 // =============================================================

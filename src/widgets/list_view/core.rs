@@ -202,6 +202,12 @@ pub struct ListViewCore<S: DataSource> {
     /// Set by ListView paint(), used by body layout() for geometry resolution.
     pub scale_factor: f32,
 
+    /// Whether the current pointer position is within a row expansion
+    /// region. Set by ListViewBody on every pointer event. Read by
+    /// ListView to suppress separator hover and resize arming in
+    /// expansion regions.
+    pub pointer_in_expansion_region: bool,
+
     /// SPEC-HAL-313 §3.5: Pending row widget factory.
     /// Set by ListView::set_row_widget_factory(). Taken by ListViewBody on first
     /// layout to transfer ownership to the ExpandableRowHost.
@@ -258,6 +264,7 @@ impl<S: DataSource> ListViewCore<S> {
             cell_painter: Box::new(DefaultCellPainter),
             activation_callback: None,
             scale_factor: 1.0,
+            pointer_in_expansion_region: false,
             row_widget_factory: None,
         }
     }
