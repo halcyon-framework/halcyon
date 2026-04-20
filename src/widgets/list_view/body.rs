@@ -24,6 +24,7 @@ use std::rc::Rc;
 use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
+use crate::core::paint::Color;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::model::tabular::row_expansion::ExpandedHeightPolicy;
@@ -413,83 +414,6 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             };
             cx.scene.push_rect(row_rect, bg_color, 0, None);
 
-            // SPEC-HAL-313: Expansion region visual structure.
-            if self.host.is_mounted(row_projection.row_id) && row_height > collapsed_h {
-                let expansion_y = row_y + collapsed_h;
-                let expansion_h = row_height - collapsed_h;
-
-                // 2. Top separator at collapse boundary (z=4).
-                // Computed first so the background can use the snapped Y.
-                let sep_y = snap_to_physical(expansion_y, sf);
-
-                // 1. Background fill (z=3: above separators z=1/2).
-                // Starts at sep_y (snapped) to eliminate sub-pixel gap
-                // between background and horizontal line where column
-                // separators at z=1 could bleed through.
-                let expansion_rect = RectF::new(rect.x, sep_y, row_bg_width, expansion_h);
-                cx.scene
-                    .push_rect(expansion_rect, cx.theme.colors.surfaces.content, 3, None);
-                cx.scene.push_rect(
-                    RectF::new(rect.x, sep_y, row_bg_width, phys_px),
-                    cx.theme.colors.borders.default,
-                    4,
-                    None,
-                );
-
-                // 3. Per-column expansion decoration via CellPainter callback.
-                // Iterate ALL column slots (pinned + scrollable) and call paint_expansion.
-                let exp_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
-                for slot in &exp_slots {
-                    let col_x = if slot.scroll_domain == ColumnScrollDomain::Scrollable {
-                        base_x + slot.x
-                    } else {
-                        base_x + slot.x + scroll_x
-                    };
-                    let col_rect = RectF::new(col_x, sep_y, slot.width, expansion_h);
-                    core.cell_painter.paint_expansion(
-                        cx,
-                        col_rect,
-                        row_projection.row_id,
-                        slot.column_id,
-                    );
-                }
-
-                // 4. First column separator through expansion region (z=4).
-                // Only the first separator is meaningful — the expansion child widget
-                // spans all remaining columns. Painting all separators would cut
-                // through the expansion content text.
-                if let Some(first_slot) = exp_slots.first() {
-                    if exp_slots.len() > 1 {
-                        let visual_x = core
-                            .drag_visual_offsets
-                            .as_ref()
-                            .and_then(|o| o.get(&first_slot.column_id).copied())
-                            .unwrap_or(first_slot.x);
-                        let sep_x = if first_slot.scroll_domain == ColumnScrollDomain::Scrollable {
-                            snap_to_physical(base_x + visual_x + first_slot.width, sf) - phys_px
-                        } else {
-                            snap_to_physical(base_x + visual_x + first_slot.width + scroll_x, sf)
-                                - phys_px
-                        };
-                        cx.scene.push_rect(
-                            RectF::new(sep_x, sep_y, phys_px, expansion_h),
-                            cx.theme.colors.borders.subtle,
-                            4,
-                            None,
-                        );
-                    }
-                }
-
-                // 5. Bottom separator at expansion end (z=4).
-                let bottom_sep_y = snap_to_physical(expansion_y + expansion_h - phys_px, sf);
-                cx.scene.push_rect(
-                    RectF::new(rect.x, bottom_sep_y, row_bg_width, phys_px),
-                    cx.theme.colors.borders.default,
-                    4,
-                    None,
-                );
-            }
-
             if is_focused {
                 cx.scene
                     .push_border_rect(row_rect, cx.theme.colors.borders.focus, 1.0, 1, None);
@@ -791,6 +715,88 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             };
             let sep_rect = RectF::new(sep_x, rect.y, sep_width, rect.height);
             cx.scene.push_rect(sep_rect, sep_color, 2, None);
+        }
+
+        // =====================================================================
+        // Pass 5: Expansion visual structure
+        //
+        // MUST be painted AFTER separator section. Column separators are
+        // painted inside begin_clip/end_clip blocks — clip layers composite
+        // ON TOP of earlier content regardless of z-index. Painting expansion
+        // backgrounds and borders here ensures they render above separator
+        // clip layers.
+        // =====================================================================
+        for row_projection in realized_rows {
+            let row_y = rect.y + row_projection.y_offset;
+            let row_height = row_projection.height;
+
+            if self.host.is_mounted(row_projection.row_id) && row_height > collapsed_h {
+                let expansion_y = row_y + collapsed_h;
+                let expansion_h = row_height - collapsed_h;
+                let sep_y = snap_to_physical(expansion_y, sf);
+
+                // Background fill.
+                let expansion_rect = RectF::new(rect.x, sep_y, row_bg_width, expansion_h);
+                cx.scene
+                    .push_rect(expansion_rect, cx.theme.colors.surfaces.content, 3, None);
+
+                // DIAGNOSTIC — REMOVE AFTER INVESTIGATION
+                cx.scene.push_rect(
+                    RectF::new(rect.x, sep_y, row_bg_width, phys_px * 4.0),
+                    Color::from_hex(0xFF0000),
+                    4,
+                    None,
+                );
+
+                // Per-column expansion decoration via CellPainter.
+                let exp_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
+                for slot in &exp_slots {
+                    let col_x = if slot.scroll_domain == ColumnScrollDomain::Scrollable {
+                        base_x + slot.x
+                    } else {
+                        base_x + slot.x + scroll_x
+                    };
+                    let col_rect = RectF::new(col_x, sep_y, slot.width, expansion_h);
+                    core.cell_painter.paint_expansion(
+                        cx,
+                        col_rect,
+                        row_projection.row_id,
+                        slot.column_id,
+                    );
+                }
+
+                // First column separator through expansion region.
+                if let Some(first_slot) = exp_slots.first() {
+                    if exp_slots.len() > 1 {
+                        let visual_x = core
+                            .drag_visual_offsets
+                            .as_ref()
+                            .and_then(|o| o.get(&first_slot.column_id).copied())
+                            .unwrap_or(first_slot.x);
+                        let sep_x = if first_slot.scroll_domain == ColumnScrollDomain::Scrollable {
+                            snap_to_physical(base_x + visual_x + first_slot.width, sf) - phys_px
+                        } else {
+                            snap_to_physical(base_x + visual_x + first_slot.width + scroll_x, sf)
+                                - phys_px
+                        };
+                        cx.scene.push_rect(
+                            RectF::new(sep_x, sep_y, phys_px, expansion_h),
+                            cx.theme.colors.borders.subtle,
+                            4,
+                            None,
+                        );
+                    }
+                }
+
+                // Bottom border.
+                let bottom_sep_y = snap_to_physical(expansion_y + expansion_h - phys_px, sf);
+                cx.scene.push_rect(
+                    RectF::new(rect.x, bottom_sep_y, row_bg_width, phys_px),
+                    cx.theme.colors.borders.default,
+                    4,
+                    None,
+                );
+            }
         }
     }
 
