@@ -156,7 +156,7 @@ impl Widget for DisclosureToggle {
             None,
         );
 
-        // --- Sharp border (4 full edges, 2px thick) ---
+        // --- Sharp border (4 full edges, 1px) ---
         let bw = 1.0;
         // Top edge.
         cx.scene

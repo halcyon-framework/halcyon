@@ -136,7 +136,7 @@ impl Screen for EventLogDemoScreen {
         // SPEC-HAL-313: Enable substrate-layer row expansion.
         event_log
             .list_view_mut()
-            .set_expansion_policy(RowExpansionPolicy::SingleExpand);
+            .set_expansion_policy(RowExpansionPolicy::MultiExpand);
         event_log
             .list_view_mut()
             .set_expanded_height_policy(ExpandedHeightPolicy::Fixed(120.0));
