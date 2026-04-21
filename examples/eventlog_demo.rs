@@ -17,15 +17,12 @@ use halcyon::core::event::FusedInputEvent;
 use halcyon::core::layout::FlexParams;
 use halcyon::core::scroll_container::HorizontalScrollLink;
 use halcyon::core::widget::Widget;
-use halcyon::model::tabular::row_expansion::{
-    ExpandedHeightPolicy, ExpansionPolicy as RowExpansionPolicy,
-};
+use halcyon::model::tabular::row_expansion::ExpansionPolicy;
 use halcyon::prelude::*;
 use halcyon::widgets::event_log::{EventLog, EventLogConfig, EventLogEntry, EventLogLevel};
 use halcyon::widgets::flex::Flex;
 use halcyon::widgets::label::Label;
 use halcyon::widgets::scroll_area::ScrollArea;
-use halcyon::widgets::tabular_view::row::RowId;
 
 // =============================================================================
 // Configuration
@@ -121,8 +118,9 @@ impl Screen for EventLogDemoScreen {
         }
         self.built = true;
 
-        // Create EventLog with default config.
-        let config = EventLogConfig::default();
+        // Demo uses MultiExpand (default is SingleExpand).
+        let mut config = EventLogConfig::default();
+        config.expansion_policy = ExpansionPolicy::MultiExpand;
         let mut event_log = EventLog::new(config);
 
         // Populate with demo entries.
@@ -132,22 +130,6 @@ impl Screen for EventLogDemoScreen {
 
         // Set footer height.
         event_log.list_view_mut().set_footer_height(FOOTER_HEIGHT);
-
-        // SPEC-HAL-313: Enable substrate-layer row expansion.
-        event_log
-            .list_view_mut()
-            .set_expansion_policy(RowExpansionPolicy::MultiExpand);
-        event_log
-            .list_view_mut()
-            .set_expanded_height_policy(ExpandedHeightPolicy::Fixed(120.0));
-        event_log
-            .list_view_mut()
-            .set_row_widget_factory(|row_id: RowId| {
-                Box::new(Label::new(format!(
-                    "Expanded detail for row {}",
-                    row_id.raw()
-                )))
-            });
 
         // Wire horizontal scroll link.
         let hscroll_link = HorizontalScrollLink::new();

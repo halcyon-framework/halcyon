@@ -3,9 +3,13 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::core::text_selection::TextSelectionPolicy;
+use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy};
+use crate::widgets::label::Label;
 use crate::widgets::list_view::{ListView, ListViewBody, ListViewFooter};
 use crate::widgets::tabular_view::column::{Column, ColumnScrollDomain};
 use crate::widgets::tabular_view::data_adapter::DataSource;
+use crate::widgets::tabular_view::row::RowId;
 
 use super::data_source::{EventLogDataSource, SharedEventLogSource, TimestampFormatter};
 use super::severity_painter::EventLogCellPainter;
@@ -45,6 +49,10 @@ pub struct EventLogConfig {
     /// Maximum entries. Phase 1 uses unbounded Vec; capacity is stored for
     /// future ring-buffer enforcement.
     pub capacity: usize,
+    /// Row expansion policy. Default: SingleExpand.
+    pub expansion_policy: ExpansionPolicy,
+    /// Height of the detail panel when expanded. Default: 120.0.
+    pub detail_panel_height: f32,
 }
 
 impl Default for EventLogConfig {
@@ -56,6 +64,8 @@ impl Default for EventLogConfig {
             show_source_column: true,
             timestamp_formatter: None,
             capacity: 10_000,
+            expansion_policy: ExpansionPolicy::SingleExpand,
+            detail_panel_height: 120.0,
         }
     }
 }
@@ -113,6 +123,24 @@ impl EventLog {
             source.clone(),
         );
         list_view.set_cell_painter(Box::new(painter));
+
+        // SPEC-HAL-313: Configure expansion from EventLogConfig.
+        list_view.set_expansion_policy(config.expansion_policy);
+        list_view
+            .set_expanded_height_policy(ExpandedHeightPolicy::Fixed(config.detail_panel_height));
+
+        // SPEC-HAL-315 Phase 5: Default row widget factory.
+        // Creates a selectable Label showing entry.detail (or entry.message).
+        let factory_source = source.clone();
+        list_view.set_row_widget_factory(move |row_id: RowId| {
+            let text = {
+                let ds = factory_source.borrow();
+                ds.get(row_id)
+                    .map(|e| e.detail.as_deref().unwrap_or(&e.message).to_string())
+                    .unwrap_or_default()
+            };
+            Box::new(Label::new(text).with_selection_policy(TextSelectionPolicy::Enabled))
+        });
 
         Self {
             list_view: Some(list_view),
