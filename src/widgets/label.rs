@@ -141,7 +141,11 @@ impl Widget for Label {
         if let Some(ref sel) = self.text_selection {
             if sel.has_selection() {
                 let (start, end) = sel.range();
-                let highlight_color = cx.theme.colors.accents.background;
+                let highlight_color = {
+                    let mut c = cx.theme.colors.accents.muted;
+                    c.a = cx.theme.typography.selection_alpha;
+                    c
+                };
                 let spans = selection_spans(&run, start, end, run.height, 0.0, highlight_color);
                 cx.text_engine
                     .draw_with_backgrounds(&run, rect.x, rect.y, color, spans, cx.scene);
