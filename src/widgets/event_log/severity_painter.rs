@@ -76,7 +76,7 @@ impl EventLogCellPainter {
         let cy_center = rect.y + rect.height / 2.0;
         let size = Self::indicator_size(level);
         let indicator = RectF::new(cx_center - size / 2.0, cy_center - size / 2.0, size, size);
-        cx.scene.push_rect(indicator, color, 2, None);
+        cx.scene.push_rect(indicator, color, 3, None);
     }
 }
 

@@ -24,7 +24,6 @@ use std::rc::Rc;
 use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
-use crate::core::paint::Color;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::model::tabular::row_expansion::ExpandedHeightPolicy;
@@ -416,7 +415,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
 
             if is_focused {
                 cx.scene
-                    .push_border_rect(row_rect, cx.theme.colors.borders.focus, 1.0, 1, None);
+                    .push_border_rect(row_rect, cx.theme.colors.borders.focus, 1.0, 4, None);
             }
         }
 
@@ -718,6 +717,36 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         }
 
         // =====================================================================
+        // Pass 5a: Selected row overlay
+        //
+        // Re-paints selected row backgrounds AFTER the separator section
+        // at z=2, covering normal separators (z=1). Cell text at z=3
+        // paints on top of this overlay.
+        // =====================================================================
+        for row_projection in realized_rows {
+            let is_selected = core
+                .substrate
+                .ordered_selection()
+                .is_selected(row_projection.row_id);
+            if !is_selected {
+                continue;
+            }
+            let row_y = rect.y + row_projection.y_offset;
+            let cell_h = if self.host.is_mounted(row_projection.row_id) {
+                collapsed_h
+            } else {
+                row_projection.height
+            };
+            let sel_color = if list_focused {
+                list_colors.row_selected
+            } else {
+                list_colors.row_selected_inactive
+            };
+            let row_rect = RectF::new(rect.x, row_y, row_bg_width, cell_h);
+            cx.scene.push_rect(row_rect, sel_color, 2, None);
+        }
+
+        // =====================================================================
         // Pass 5: Expansion visual structure
         //
         // MUST be painted AFTER separator section. Column separators are
@@ -740,11 +769,10 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 cx.scene
                     .push_rect(expansion_rect, cx.theme.colors.surfaces.content, 3, None);
 
-                // DIAGNOSTIC — REMOVE AFTER INVESTIGATION
                 cx.scene.push_rect(
-                    RectF::new(rect.x, sep_y, row_bg_width, phys_px * 4.0),
-                    Color::from_hex(0xFF0000),
-                    4,
+                    RectF::new(rect.x, sep_y, row_bg_width, phys_px * 2.0),
+                    cx.theme.colors.borders.subtle,
+                    5,
                     None,
                 );
 
@@ -791,9 +819,9 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 // Bottom border.
                 let bottom_sep_y = snap_to_physical(expansion_y + expansion_h - phys_px, sf);
                 cx.scene.push_rect(
-                    RectF::new(rect.x, bottom_sep_y, row_bg_width, phys_px),
-                    cx.theme.colors.borders.default,
-                    4,
+                    RectF::new(rect.x, bottom_sep_y, row_bg_width, phys_px * 2.0),
+                    cx.theme.colors.borders.subtle,
+                    5,
                     None,
                 );
             }

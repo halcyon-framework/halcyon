@@ -90,7 +90,16 @@ impl CellPainter for DefaultCellPainter {
 
         let run = cx.text_engine.shape(&text, font_size);
         let text_y = rect.y + (rect.height - run.height) / 2.0;
-        cx.text_engine
-            .draw(&run, rect.x + text_padding, text_y, text_color, cx.scene);
+        // Paint cell text at z=3 so selection overlay (z=2)
+        // can cover separators (z=1) without covering text.
+        cx.scene.push_text_with_backgrounds(
+            &run,
+            rect.x + text_padding,
+            text_y,
+            text_color,
+            Vec::new(),
+            3,
+            None,
+        );
     }
 }
