@@ -1,11 +1,14 @@
 // SPEC-HAL-048: Multi-line Text Layout - TextBlock Widget
 // Migrated from legacy LineBreaker to ParagraphLayoutEngine
 
-use crate::core::event::{Event, EventPhase};
+use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::paint::Color;
 use crate::core::paragraph::{LayoutParams, Line, Paragraph, ParagraphLayoutEngine, TextAlign};
+use crate::core::text_selection::{
+    ReadOnlyTextSelection, TextSelectionPolicy, hit_test_run, x_for_offset,
+};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
@@ -27,6 +30,8 @@ pub struct TextBlock {
     lines: Vec<Line>,
     cached_width: f32,
     cached_size: Size,
+    /// SPEC-HAL-315: Optional read-only text selection.
+    text_selection: Option<ReadOnlyTextSelection>,
 }
 
 impl TextBlock {
@@ -41,6 +46,7 @@ impl TextBlock {
             lines: Vec::new(),
             cached_width: -1.0,
             cached_size: Size::zero(),
+            text_selection: None,
         }
     }
 
@@ -81,6 +87,10 @@ impl TextBlock {
         self.invalidate_cache();
         // SPEC-HAL-158 INV-DIRTY-1: Automatic tree invalidation (enforced, not caller-responsible)
         cx.tree.mark_layout_dirty(node_id);
+        // INV-315-1: Sync selection text, clamp offsets.
+        if let Some(ref mut sel) = self.text_selection {
+            sel.set_text(self.text.clone());
+        }
     }
 
     /// Get the text content
@@ -129,6 +139,63 @@ impl TextBlock {
         }
 
         Some(Cow::Owned(out))
+    }
+
+    /// SPEC-HAL-315: Enable text selection with the given policy.
+    pub fn with_selection_policy(mut self, policy: TextSelectionPolicy) -> Self {
+        if policy != TextSelectionPolicy::Disabled {
+            self.text_selection = Some(ReadOnlyTextSelection::new(policy, self.text.clone()));
+        }
+        self
+    }
+
+    fn is_selectable(&self) -> bool {
+        self.text_selection.is_some()
+    }
+
+    /// Compute the byte range of a line from its runs.
+    fn line_byte_range(line: &Line) -> (usize, usize) {
+        if line.runs.is_empty() {
+            return (0, 0);
+        }
+        let start = line.runs.first().unwrap().range.start;
+        let end = line.runs.last().unwrap().range.end;
+        (start, end)
+    }
+
+    /// Hit-test: map (local_x, local_y) to a byte offset in self.text.
+    ///
+    /// Walks cached lines with the same cumulative-Y-rounding as paint
+    /// to ensure hit positions match rendered positions.
+    fn hit_test_position(
+        &self,
+        local_x: f32,
+        local_y: f32,
+        text_engine: &mut dyn crate::core::text_engine::TextEngine,
+    ) -> usize {
+        let mut cumulative_y = 0.0_f32;
+
+        for line in &self.lines {
+            let line_top = cumulative_y;
+            cumulative_y += line.height;
+            cumulative_y = cumulative_y.round();
+            let line_bottom = cumulative_y;
+
+            if local_y < line_bottom || std::ptr::eq(line, self.lines.last().unwrap()) {
+                // This is the target line (or last line if Y is past all lines).
+                let (line_byte_start, _line_byte_end) = Self::line_byte_range(line);
+                if let Some(line_text) = self.extract_line_text(line) {
+                    if !line_text.is_empty() {
+                        let run = text_engine.shape(&line_text, self.font_size);
+                        let local_offset = hit_test_run(&run, local_x);
+                        return line_byte_start + local_offset;
+                    }
+                }
+                return line_byte_start;
+            }
+            let _ = line_top;
+        }
+        self.text.len()
     }
 }
 
@@ -187,6 +254,15 @@ impl Widget for TextBlock {
                 vec![Line::empty(canonical_metrics)]
             };
 
+            eprintln!(
+                "[TextBlock::layout] text_len={} lines={} max_w={:.1} total_h={:.1} shaper={}",
+                self.text.len(),
+                self.lines.len(),
+                max_width,
+                self.lines.iter().map(|l| l.height).sum::<f32>(),
+                cx.text_engine.shaper().is_some(),
+            );
+
             // Compute total height from paragraph line metrics
             let total_height: f32 = self.lines.iter().map(|l| l.height).sum();
 
@@ -199,35 +275,220 @@ impl Widget for TextBlock {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        eprintln!(
+            "[TextBlock::paint] text_len={} lines={} rect=({:.0},{:.0},{:.0},{:.0})",
+            self.text.len(),
+            self.lines.len(),
+            rect.x,
+            rect.y,
+            rect.width,
+            rect.height,
+        );
         let container_width = rect.width;
         let color = self.color.unwrap_or(cx.theme.colors.typography.primary);
         let mut cumulative_y = 0.0_f32;
 
-        for line in &self.lines {
-            // Compute x offset based on alignment
-            let x_offset = self.align.offset(line.width, container_width);
+        // Selection range (if any).
+        let sel_range = self.text_selection.as_ref().and_then(|sel| {
+            if sel.has_selection() {
+                Some(sel.range())
+            } else {
+                None
+            }
+        });
+        let highlight_color = {
+            let mut c = cx.theme.colors.accents.muted;
+            c.a = cx.theme.typography.selection_alpha;
+            c
+        };
 
+        for line in &self.lines {
+            let x_offset = self.align.offset(line.width, container_width);
             let line_x = rect.x + x_offset;
             let line_y = rect.y + cumulative_y;
 
-            // Extract text range from line's runs and draw via TextEngine
-            // SPEC-048: We use TextEngine::shape()+draw() for renderer compatibility,
-            // accepting redundant shaping for architectural integrity.
             if let Some(line_text) = self.extract_line_text(line) {
                 if !line_text.is_empty() {
                     let run = cx.text_engine.shape(&line_text, self.font_size);
+
+                    // Check if selection overlaps this line.
+                    if let Some((sel_start, sel_end)) = sel_range {
+                        let (lb_start, lb_end) = Self::line_byte_range(line);
+                        if sel_end > lb_start && sel_start < lb_end {
+                            // Compute overlap within line-local byte space.
+                            let local_start = sel_start.max(lb_start) - lb_start;
+                            let local_end = sel_end.min(lb_end) - lb_start;
+                            let x0 = x_for_offset(&run, local_start);
+                            let x1 = x_for_offset(&run, local_end);
+                            if (x1 - x0) > 0.01 {
+                                let bg = crate::core::paint::TextBackgroundSpan {
+                                    x_offset: x0,
+                                    y_offset: 0.0,
+                                    width: x1 - x0,
+                                    height: run.height,
+                                    color: highlight_color,
+                                };
+                                cx.text_engine.draw_with_backgrounds(
+                                    &run,
+                                    line_x,
+                                    line_y,
+                                    color,
+                                    vec![bg],
+                                    cx.scene,
+                                );
+                                cumulative_y += line.height;
+                                cumulative_y = cumulative_y.round();
+                                continue;
+                            }
+                        }
+                    }
+
                     cx.text_engine.draw(&run, line_x, line_y, color, cx.scene);
                 }
             }
 
             cumulative_y += line.height;
-            cumulative_y = cumulative_y.round(); // prevents non-linear accumulation (arc drift)
+            cumulative_y = cumulative_y.round();
         }
     }
 
-    fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
-        // TextBlock is non-interactive
-        false
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        if self.text_selection.is_none() {
+            return false;
+        }
+
+        match event {
+            // ── PointerDown: start selection ──
+            Event::Pointer(pe)
+                if (phase == EventPhase::Target || phase == EventPhase::Bubble)
+                    && pe.kind == PointerEventKind::Down
+                    && pe.button == Some(PointerButton::Primary) =>
+            {
+                let click_count = cx.click_count();
+                let in_capture = cx.has_pointer_capture();
+                let shift = pe.modifiers.shift;
+                let offset =
+                    self.hit_test_position(pe.local_pos.0, pe.local_pos.1, cx.text_engine());
+                let sel = self.text_selection.as_mut().unwrap();
+                if sel.pointer_down(offset, click_count, shift, in_capture, shift) {
+                    cx.capture_pointer(PointerButton::Primary);
+                    return true;
+                }
+                false
+            }
+
+            // ── DoubleClick: word selection ──
+            Event::Pointer(pe)
+                if (phase == EventPhase::Target || phase == EventPhase::Bubble)
+                    && pe.kind == PointerEventKind::DoubleClick
+                    && pe.button == Some(PointerButton::Primary) =>
+            {
+                let in_capture = cx.has_pointer_capture();
+                let offset =
+                    self.hit_test_position(pe.local_pos.0, pe.local_pos.1, cx.text_engine());
+                let sel = self.text_selection.as_mut().unwrap();
+                if sel.pointer_down(offset, 2, false, in_capture, false) {
+                    return true;
+                }
+                false
+            }
+
+            // ── TripleClick: select all ──
+            Event::Pointer(pe)
+                if (phase == EventPhase::Target || phase == EventPhase::Bubble)
+                    && pe.kind == PointerEventKind::TripleClick
+                    && pe.button == Some(PointerButton::Primary) =>
+            {
+                let in_capture = cx.has_pointer_capture();
+                let offset =
+                    self.hit_test_position(pe.local_pos.0, pe.local_pos.1, cx.text_engine());
+                let sel = self.text_selection.as_mut().unwrap();
+                if sel.pointer_down(offset, 3, false, in_capture, false) {
+                    return true;
+                }
+                false
+            }
+
+            // ── PointerMove: extend drag selection ──
+            Event::Pointer(pe)
+                if (phase == EventPhase::Target || phase == EventPhase::Bubble)
+                    && pe.kind == PointerEventKind::Move =>
+            {
+                let is_dragging = self
+                    .text_selection
+                    .as_ref()
+                    .map_or(false, |s| s.is_dragging());
+                if !is_dragging {
+                    return false;
+                }
+                let offset =
+                    self.hit_test_position(pe.local_pos.0, pe.local_pos.1, cx.text_engine());
+                let sel = self.text_selection.as_mut().unwrap();
+                sel.pointer_move(offset);
+                true
+            }
+
+            // ── PointerUp: end drag ──
+            Event::Pointer(pe)
+                if (phase == EventPhase::Target || phase == EventPhase::Bubble)
+                    && pe.kind == PointerEventKind::Up
+                    && pe.button == Some(PointerButton::Primary) =>
+            {
+                let is_dragging = self
+                    .text_selection
+                    .as_ref()
+                    .map_or(false, |s| s.is_dragging());
+                if is_dragging {
+                    let sel = self.text_selection.as_mut().unwrap();
+                    sel.pointer_up();
+                    cx.release_pointer();
+                    return true;
+                }
+                false
+            }
+
+            // ── Escape: clear selection ──
+            Event::Key(ke)
+                if phase == EventPhase::Target && ke.is_down && ke.key_code == KeyCode::Escape =>
+            {
+                let sel = self.text_selection.as_mut().unwrap();
+                if sel.has_selection() {
+                    sel.clear();
+                    return true;
+                }
+                false
+            }
+
+            // ── Text: Ctrl/Cmd+C copy, Ctrl/Cmd+A select all ──
+            Event::Text(te) if phase == EventPhase::Target => {
+                #[cfg(target_os = "macos")]
+                let shortcut_mod = te.modifiers.meta;
+                #[cfg(not(target_os = "macos"))]
+                let shortcut_mod = te.modifiers.ctrl;
+
+                if !shortcut_mod {
+                    return false;
+                }
+
+                let sel = self.text_selection.as_mut().unwrap();
+                match te.text.as_str() {
+                    "c" | "C" => {
+                        if let Some(text) = sel.copy_to_clipboard() {
+                            cx.clipboard_set_text(&text);
+                            return true;
+                        }
+                        false
+                    }
+                    "a" | "A" => {
+                        sel.select_all();
+                        true
+                    }
+                    _ => false,
+                }
+            }
+
+            _ => false,
+        }
     }
 
     fn id(&self) -> WidgetInternalId {
@@ -235,7 +496,22 @@ impl Widget for TextBlock {
     }
 
     fn hit_testable(&self) -> bool {
-        // Pure display widget, clicks pass through
-        false
+        self.is_selectable()
+    }
+
+    fn focusable(&self) -> bool {
+        self.is_selectable()
+    }
+
+    fn capture_eligible(&self) -> bool {
+        self.is_selectable()
+    }
+
+    fn on_capture_leave(&mut self, _cx: &mut EventContext) {
+        if let Some(ref mut sel) = self.text_selection {
+            if sel.policy() == TextSelectionPolicy::OnCapture {
+                sel.clear();
+            }
+        }
     }
 }

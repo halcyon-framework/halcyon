@@ -81,19 +81,20 @@ fn generate_entries(count: usize) -> Vec<EventLogEntry> {
         let ts = base_ts + (i as i64 * 150); // 150ms apart
 
         let detail = format!(
-            "Event #{i} — {source}/{level:?} at ts={ts}\n\
-             \n\
-             Diagnostic context:\n\
-             correlation-id: evt-{i:06}\n\
-             subsystem: {source}\n\
-             upstream: nominal (no anomalies detected)\n\
+            "Event #{i} — {source}/{level:?}\n\
+             Timestamp: {ts} ms (UTC)\n\
+             Correlation ID: evt-{i:06}\n\
+             Subsystem: {source}\n\
              \n\
              {message}\n\
              \n\
-             This is additional detail text that would normally contain \
-             stack traces, request/response payloads, configuration state, \
-             or other diagnostic information relevant to the event. In a \
-             production system this might span dozens of lines."
+             Upstream status: nominal — no anomalies detected in \
+             preceding pipeline stages. All health checks passed \
+             within expected thresholds.\n\
+             \n\
+             This event was processed through the standard ingestion \
+             pipeline. Retention policy: 30 days. Severity escalation \
+             rules applied. No automated remediation triggered."
         );
         let entry = EventLogEntry::new(level, ts, source.to_string(), message.to_string())
             .with_detail(detail);

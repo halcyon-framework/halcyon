@@ -5,11 +5,11 @@ use std::rc::Rc;
 
 use crate::core::text_selection::TextSelectionPolicy;
 use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy};
-use crate::widgets::label::Label;
 use crate::widgets::list_view::{ListView, ListViewBody, ListViewFooter};
 use crate::widgets::tabular_view::column::{Column, ColumnScrollDomain};
 use crate::widgets::tabular_view::data_adapter::DataSource;
 use crate::widgets::tabular_view::row::RowId;
+use crate::widgets::text_block::TextBlock;
 
 use super::data_source::{EventLogDataSource, SharedEventLogSource, TimestampFormatter};
 use super::severity_painter::EventLogCellPainter;
@@ -65,7 +65,7 @@ impl Default for EventLogConfig {
             timestamp_formatter: None,
             capacity: 10_000,
             expansion_policy: ExpansionPolicy::SingleExpand,
-            detail_panel_height: 120.0,
+            detail_panel_height: 160.0,
         }
     }
 }
@@ -126,11 +126,11 @@ impl EventLog {
 
         // SPEC-HAL-313: Configure expansion from EventLogConfig.
         list_view.set_expansion_policy(config.expansion_policy);
-        list_view
-            .set_expanded_height_policy(ExpandedHeightPolicy::Fixed(config.detail_panel_height));
+        list_view.set_expanded_height_policy(ExpandedHeightPolicy::Cap(config.detail_panel_height));
 
-        // SPEC-HAL-315 Phase 5: Default row widget factory.
-        // Creates a selectable Label showing entry.detail (or entry.message).
+        // SPEC-HAL-313: Default row widget factory.
+        // TextBlock wraps text and handles newlines. Selection will be
+        // added when SPEC-HAL-315 extends to TextBlock.
         let factory_source = source.clone();
         list_view.set_row_widget_factory(move |row_id: RowId| {
             let text = {
@@ -139,7 +139,11 @@ impl EventLog {
                     .map(|e| e.detail.as_deref().unwrap_or(&e.message).to_string())
                     .unwrap_or_default()
             };
-            Box::new(Label::new(text).with_selection_policy(TextSelectionPolicy::Enabled))
+            Box::new(
+                TextBlock::new(text)
+                    .with_size(13.0)
+                    .with_selection_policy(TextSelectionPolicy::Enabled),
+            )
         });
 
         Self {
