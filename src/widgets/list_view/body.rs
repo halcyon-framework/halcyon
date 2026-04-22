@@ -183,6 +183,58 @@ impl<S: DataSource> ListViewBody<S> {
         }
         false
     }
+
+    /// Paint a separator as segments, skipping expansion Y-ranges.
+    ///
+    /// Instead of one tall rect, paints multiple rects that skip
+    /// expansion regions where separators should not be visible.
+    fn paint_segmented_separator(
+        scene: &mut dyn crate::core::paint::PaintSink,
+        sep_x: f32,
+        body_y: f32,
+        body_height: f32,
+        sep_width: f32,
+        color: crate::core::paint::Color,
+        z: u32,
+        expansion_ranges: &[(f32, f32)],
+    ) {
+        if expansion_ranges.is_empty() {
+            // No expansions: single rect (fast path).
+            scene.push_rect(
+                RectF::new(sep_x, body_y, sep_width, body_height),
+                color,
+                z,
+                None,
+            );
+            return;
+        }
+
+        // Paint segments between expansion gaps.
+        let body_bottom = body_y + body_height;
+        let mut seg_top = body_y;
+
+        for &(exp_top_offset, exp_bottom_offset) in expansion_ranges {
+            let exp_top = body_y + exp_top_offset;
+            let exp_bottom = body_y + exp_bottom_offset;
+
+            if exp_top > seg_top {
+                // Paint segment from seg_top to exp_top.
+                let h = exp_top - seg_top;
+                if h > 0.5 {
+                    scene.push_rect(RectF::new(sep_x, seg_top, sep_width, h), color, z, None);
+                }
+            }
+            seg_top = exp_bottom;
+        }
+
+        // Paint final segment after last expansion.
+        if seg_top < body_bottom {
+            let h = body_bottom - seg_top;
+            if h > 0.5 {
+                scene.push_rect(RectF::new(sep_x, seg_top, sep_width, h), color, z, None);
+            }
+        }
+    }
 }
 
 impl<S: DataSource + 'static> WidgetDowncast for ListViewBody<S> {
@@ -378,6 +430,21 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         // collapsed_h + expanded_h, but cell painting must NOT stretch into the
         // expanded region (FORBID-313-SELECTION-OVERLAY-BLEED-1).
         let collapsed_h = core.item_height;
+
+        // Build list of expansion Y-ranges for separator segmentation.
+        // Separators must NOT paint through expansion regions.
+        let expansion_ranges: Vec<(f32, f32)> = realized_rows
+            .iter()
+            .filter_map(|rp| {
+                if self.host.is_mounted(rp.row_id) && rp.height > collapsed_h {
+                    let exp_top = rp.y_offset + collapsed_h;
+                    let exp_bottom = rp.y_offset + rp.height;
+                    Some((exp_top, exp_bottom))
+                } else {
+                    None
+                }
+            })
+            .collect();
 
         // =====================================================================
         // Pass 1: Row backgrounds and focus outlines (full width, no domain clip)
@@ -627,9 +694,16 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     .and_then(|o| o.get(&slot.column_id).copied())
                     .unwrap_or(slot.x);
                 let sep_x = snap_to_physical(base_x + visual_x + slot.width, sf) - phys_px;
-                let sep_rect = RectF::new(sep_x, rect.y, phys_px, rect.height);
-                cx.scene
-                    .push_rect(sep_rect, cx.theme.colors.borders.subtle, 1, None);
+                Self::paint_segmented_separator(
+                    cx.scene,
+                    sep_x,
+                    rect.y,
+                    rect.height,
+                    phys_px,
+                    cx.theme.colors.borders.subtle,
+                    1,
+                    &expansion_ranges,
+                );
             }
             for slot in inter_column_slots
                 .iter()
@@ -654,8 +728,16 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 } else {
                     (2.0 * phys_px, cx.theme.colors.borders.default)
                 };
-                let sep_rect = RectF::new(sep_x, rect.y, sep_width, rect.height);
-                cx.scene.push_rect(sep_rect, sep_color, 2, None);
+                Self::paint_segmented_separator(
+                    cx.scene,
+                    sep_x,
+                    rect.y,
+                    rect.height,
+                    sep_width,
+                    sep_color,
+                    2,
+                    &expansion_ranges,
+                );
             }
 
             cx.scene.end_clip(); // End scrollable separator clip
@@ -687,8 +769,16 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             } else {
                 cx.theme.colors.borders.default
             };
-            let sep_rect = RectF::new(sep_x, rect.y, phys_px, rect.height);
-            cx.scene.push_rect(sep_rect, sep_color, 1, None);
+            Self::paint_segmented_separator(
+                cx.scene,
+                sep_x,
+                rect.y,
+                rect.height,
+                phys_px,
+                sep_color,
+                1,
+                &expansion_ranges,
+            );
         }
         for slot in inter_column_slots
             .iter()
@@ -713,8 +803,16 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             } else {
                 (2.0 * phys_px, cx.theme.colors.borders.default)
             };
-            let sep_rect = RectF::new(sep_x, rect.y, sep_width, rect.height);
-            cx.scene.push_rect(sep_rect, sep_color, 2, None);
+            Self::paint_segmented_separator(
+                cx.scene,
+                sep_x,
+                rect.y,
+                rect.height,
+                sep_width,
+                sep_color,
+                2,
+                &expansion_ranges,
+            );
         }
 
         // =====================================================================

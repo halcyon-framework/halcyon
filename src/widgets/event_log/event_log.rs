@@ -126,7 +126,8 @@ impl EventLog {
 
         // SPEC-HAL-313: Configure expansion from EventLogConfig.
         list_view.set_expansion_policy(config.expansion_policy);
-        list_view.set_expanded_height_policy(ExpandedHeightPolicy::Cap(config.detail_panel_height));
+        list_view
+            .set_expanded_height_policy(ExpandedHeightPolicy::Fixed(config.detail_panel_height));
 
         // SPEC-HAL-313: Default row widget factory.
         // TextBlock wraps text and handles newlines. Selection will be

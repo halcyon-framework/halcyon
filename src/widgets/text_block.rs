@@ -32,6 +32,8 @@ pub struct TextBlock {
     cached_size: Size,
     /// SPEC-HAL-315: Optional read-only text selection.
     text_selection: Option<ReadOnlyTextSelection>,
+    /// Cached layout size for clip_bounds. Set during layout.
+    layout_size: Option<Size>,
 }
 
 impl TextBlock {
@@ -47,6 +49,7 @@ impl TextBlock {
             cached_width: -1.0,
             cached_size: Size::zero(),
             text_selection: None,
+            layout_size: None,
         }
     }
 
@@ -107,6 +110,7 @@ impl TextBlock {
         self.cached_width = -1.0;
         self.lines.clear();
         self.cached_size = Size::zero();
+        self.layout_size = None;
     }
 
     /// Extract the text substring for a given line.
@@ -261,6 +265,13 @@ impl Widget for TextBlock {
             self.cached_size = Size::new(max_width, total_height);
         }
 
+        // Cache constrained size for clip_bounds.
+        let constrained_h = self.cached_size.height.min(constraints.max_height);
+        self.layout_size = Some(Size::new(
+            self.cached_size.width.min(constraints.max_width),
+            constrained_h,
+        ));
+
         // SPEC-HAL-086 Stage 2: Return LayoutResult (no overflow)
         LayoutResult::fit(self.cached_size)
     }
@@ -284,7 +295,14 @@ impl Widget for TextBlock {
             c
         };
 
+        let available_h = self.layout_size.map(|s| s.height).unwrap_or(f32::INFINITY);
+
         for line in &self.lines {
+            // Truncate: if this line's bottom exceeds available height, stop.
+            if cumulative_y + line.height > available_h + 0.5 {
+                break;
+            }
+
             let x_offset = self.align.offset(line.width, container_width);
             let line_x = rect.x + x_offset;
             let line_y = rect.y + cumulative_y;
@@ -297,7 +315,6 @@ impl Widget for TextBlock {
                     if let Some((sel_start, sel_end)) = sel_range {
                         let (lb_start, lb_end) = Self::line_byte_range(line);
                         if sel_end > lb_start && sel_start < lb_end {
-                            // Compute overlap within line-local byte space.
                             let local_start = sel_start.max(lb_start) - lb_start;
                             let local_end = sel_end.min(lb_end) - lb_start;
                             let x0 = x_for_offset(&run, local_start);
@@ -479,21 +496,5 @@ impl Widget for TextBlock {
 
     fn hit_testable(&self) -> bool {
         self.is_selectable()
-    }
-
-    fn focusable(&self) -> bool {
-        self.is_selectable()
-    }
-
-    fn capture_eligible(&self) -> bool {
-        self.is_selectable()
-    }
-
-    fn on_capture_leave(&mut self, _cx: &mut EventContext) {
-        if let Some(ref mut sel) = self.text_selection {
-            if sel.policy() == TextSelectionPolicy::OnCapture {
-                sel.clear();
-            }
-        }
     }
 }
