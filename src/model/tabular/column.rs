@@ -280,6 +280,20 @@ impl ColumnModel {
         false
     }
 
+    /// Set or clear flex weight for a column.
+    ///
+    /// Returns true if changed, false if column not found or already set.
+    pub fn set_flex(&mut self, id: ColumnId, flex: Option<f32>) -> bool {
+        if let Some(col) = self.columns.iter_mut().find(|c| c.id == id) {
+            if col.flex != flex {
+                col.flex = flex;
+                self.version += 1;
+                return true;
+            }
+        }
+        false
+    }
+
     /// Reorder columns according to a new order.
     ///
     /// Validates: same length, every ID exists in current model, no duplicates.

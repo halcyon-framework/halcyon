@@ -1803,6 +1803,14 @@ impl TabularSubstrate {
                 };
                 let floor = col.min_width.max(column::MIN_COL_WIDTH);
                 let new_width = proposed_width.max(floor).min(col.max_width);
+                // INV-RESIZE-CLEARS-ELASTIC: Manual resize is an explicit
+                // user action that overrides elastic behavior. Clear flex
+                // so geometry engine uses preferred_width instead of flex
+                // distribution. Without this, resizing an elastic column
+                // has no visual effect.
+                if col.flex.is_some() {
+                    self.column_model.set_flex(*column_id, None);
+                }
                 self.column_model.set_preferred_width(*column_id, new_width);
                 self.engine_invalidation.geometry_dirty = true;
             }
