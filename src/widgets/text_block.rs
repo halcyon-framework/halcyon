@@ -254,15 +254,6 @@ impl Widget for TextBlock {
                 vec![Line::empty(canonical_metrics)]
             };
 
-            eprintln!(
-                "[TextBlock::layout] text_len={} lines={} max_w={:.1} total_h={:.1} shaper={}",
-                self.text.len(),
-                self.lines.len(),
-                max_width,
-                self.lines.iter().map(|l| l.height).sum::<f32>(),
-                cx.text_engine.shaper().is_some(),
-            );
-
             // Compute total height from paragraph line metrics
             let total_height: f32 = self.lines.iter().map(|l| l.height).sum();
 
@@ -275,15 +266,6 @@ impl Widget for TextBlock {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        eprintln!(
-            "[TextBlock::paint] text_len={} lines={} rect=({:.0},{:.0},{:.0},{:.0})",
-            self.text.len(),
-            self.lines.len(),
-            rect.x,
-            rect.y,
-            rect.width,
-            rect.height,
-        );
         let container_width = rect.width;
         let color = self.color.unwrap_or(cx.theme.colors.typography.primary);
         let mut cumulative_y = 0.0_f32;

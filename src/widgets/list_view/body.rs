@@ -310,7 +310,8 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                         ExpandedHeightPolicy::Natural => expanded_h,
                     };
                     let child_w = (available_width - left_indent).max(0.0);
-                    let child_constraints = Constraints::new(child_w, child_w, 0.0, child_max_h);
+                    let child_constraints =
+                        Constraints::new(child_w, child_w, child_max_h, child_max_h);
 
                     cx.layout_child(child_node, child_constraints);
 
