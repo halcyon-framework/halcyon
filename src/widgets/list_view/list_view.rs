@@ -1059,32 +1059,49 @@ impl<S: DataSource> ListView<S> {
                 let insertion_idx =
                     self.compute_insertion_index(column_id, current_global_x, &rect);
 
-                // Build new order: all columns except dragged, then insert dragged at index
+                // Build new visible order: all visible except dragged,
+                // then insert dragged at computed index.
                 let core = self.core.borrow();
-                let current_order: Vec<ColumnId> = core
+                let current_visible: Vec<ColumnId> = core
                     .substrate
                     .geometry_view()
                     .header_slots()
                     .map(|s| s.column_id)
                     .collect();
+                // Full column list (visible + hidden) for reorder API.
+                let full_columns: Vec<ColumnId> = core
+                    .substrate
+                    .column_model()
+                    .columns()
+                    .iter()
+                    .map(|c| c.id)
+                    .collect();
                 drop(core);
 
-                let mut new_order: Vec<ColumnId> = current_order
+                let mut new_visible: Vec<ColumnId> = current_visible
                     .iter()
                     .filter(|id| **id != column_id)
                     .copied()
                     .collect();
-                let clamped_idx = insertion_idx.min(new_order.len());
-                new_order.insert(clamped_idx, column_id);
+                let clamped_idx = insertion_idx.min(new_visible.len());
+                new_visible.insert(clamped_idx, column_id);
 
-                // Check if order actually changed from snapshot
-                if new_order != order_snapshot {
-                    // Commit via reorder intent
+                // Build full order: visible columns in new order, hidden
+                // columns appended at end (preserves visible reorder while
+                // satisfying ColumnModel::reorder length requirement).
+                let mut new_order = new_visible.clone();
+                for col_id in &full_columns {
+                    if !new_order.contains(col_id) {
+                        new_order.push(*col_id);
+                    }
+                }
+
+                // Check if order actually changed from full column order.
+                if new_order != full_columns {
                     let mut core = self.core.borrow_mut();
                     core.substrate
                         .handle_intent(&TabularIntent::Reorder(ReorderIntent::Apply { new_order }));
                     drop(core);
-                    // Invalidate layout
                     if let Some(body_id) = self.core.borrow().body_widget_id {
                         cx.invalidate_layout_by_id(body_id);
                     }
@@ -1106,11 +1123,19 @@ impl<S: DataSource> ListView<S> {
         } = self.drag_state
         {
             let snapshot = order_snapshot.clone();
-            // Restore original order
+            // Restore original order. Append any columns not in
+            // snapshot (hidden since drag started) to satisfy
+            // ColumnModel::reorder length requirement.
             let mut core = self.core.borrow_mut();
+            let mut restore_order = snapshot;
+            for col in core.substrate.column_model().columns() {
+                if !restore_order.contains(&col.id) {
+                    restore_order.push(col.id);
+                }
+            }
             core.substrate
                 .handle_intent(&TabularIntent::Reorder(ReorderIntent::Apply {
-                    new_order: snapshot,
+                    new_order: restore_order,
                 }));
             drop(core);
             if let Some(body_id) = self.core.borrow().body_widget_id {
@@ -2329,9 +2354,10 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                                     .core
                                                     .borrow()
                                                     .substrate
-                                                    .geometry_view()
-                                                    .header_slots()
-                                                    .map(|s| s.column_id)
+                                                    .column_model()
+                                                    .columns()
+                                                    .iter()
+                                                    .map(|c| c.id)
                                                     .collect();
                                                 self.drag_state = ColumnDragState::Armed {
                                                     column_id,

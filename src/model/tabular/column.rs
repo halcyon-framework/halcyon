@@ -268,6 +268,11 @@ impl ColumnModel {
         if let Some(col) = self.columns.iter_mut().find(|c| c.id == id) {
             if col.scroll_domain != domain {
                 col.scroll_domain = domain;
+                // INV-SCROLL-DOMAIN-ELASTIC: Pinned columns must not be elastic.
+                // Clear flex when pinning to prevent geometry engine panic.
+                if domain != ColumnScrollDomain::Scrollable {
+                    col.flex = None;
+                }
                 self.version += 1;
                 return true;
             }
