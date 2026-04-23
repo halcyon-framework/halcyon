@@ -111,7 +111,6 @@ impl<S: DataSource> ListViewBody<S> {
     /// Returns None if outside content.
     fn hit_test_row(&self, local_y: f32) -> Option<RowId> {
         let core = self.core.borrow();
-        // Hit-test using substrate (handles scroll offset internally).
         let hit_result = core.substrate.body_hit_test(0.0, local_y)?;
         match hit_result {
             crate::widgets::tabular_view::body::BodyHitResult::Cell(cell_id) => {
@@ -167,10 +166,16 @@ impl<S: DataSource> ListViewBody<S> {
         self.drag_is_range = false;
     }
 
-    /// Check if a content-space Y position falls within the expansion
+    /// Check if a viewport-local Y position falls within the expansion
     /// region of an expanded row (below the collapsed strip).
-    fn is_y_in_expansion(content_y: f32, core: &ListViewCore<S>) -> bool {
+    ///
+    /// Callers pass viewport-relative Y (global_y - rect.y).
+    /// Row offsets from realized_rows are content-relative.
+    /// We add scroll_y to convert viewport → content space.
+    fn is_y_in_expansion(viewport_local_y: f32, core: &ListViewCore<S>) -> bool {
         let collapsed_h = core.item_height;
+        let scroll_y = core.substrate.body().scroll_y();
+        let content_y = viewport_local_y + scroll_y;
         for row in core.substrate.body().realized_rows() {
             if content_y >= row.y_offset && content_y < row.y_offset + row.height {
                 // Found the row containing this Y.

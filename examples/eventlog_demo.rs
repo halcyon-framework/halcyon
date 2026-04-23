@@ -90,11 +90,24 @@ fn generate_entries(count: usize) -> Vec<EventLogEntry> {
              \n\
              Upstream status: nominal — no anomalies detected in \
              preceding pipeline stages. All health checks passed \
-             within expected thresholds.\n\
+             within expected thresholds. The monitoring subsystem \
+             confirmed zero packet loss across all three redundant \
+             network paths. Latency remained below the 99th percentile \
+             target of 2.5ms throughout the observation window.\n\
              \n\
-             This event was processed through the standard ingestion \
-             pipeline. Retention policy: 30 days. Severity escalation \
-             rules applied. No automated remediation triggered."
+             Downstream impact assessment: No cascading effects \
+             observed. All dependent services acknowledged the event \
+             within their configured timeout windows. The circuit \
+             breaker remained in closed state. Message queue depth \
+             stayed within normal operating range (12/10000 capacity). \
+             Retry budget: 847 of 1000 remaining.\n\
+             \n\
+             Diagnostic payload: request_id=req-{i:08x} trace_id=\
+             trc-{i:012x} span_id=spn-{i:06x} parent_span=none \
+             sampling_rate=0.01 flags=0x0042 baggage=region:eu-west-1,\
+             dc:fra-2,rack:r14,slot:s07 user_agent=halcyon-engine/\
+             0.42.0 protocol=grpc content_length=4096 \
+             compression=zstd"
         );
         let entry = EventLogEntry::new(level, ts, source.to_string(), message.to_string())
             .with_detail(detail);

@@ -223,6 +223,15 @@ impl Widget for TextBlock {
 
         // Detect cache invalidation: width changed OR cache empty
         if self.cached_width != max_width || self.lines.is_empty() {
+            // Guard: zero or negative width produces degenerate layout.
+            // Non-visible widgets may receive max_width=0.0 from parent.
+            if max_width <= 0.0 {
+                self.lines.clear();
+                self.cached_width = max_width;
+                self.cached_size = Size::zero();
+                self.layout_size = Some(Size::zero());
+                return LayoutResult::new(Size::zero(), Size::zero());
+            }
             // Determine effective width for line breaking
             let effective_width = if self.wrap {
                 if max_width.is_finite() {
