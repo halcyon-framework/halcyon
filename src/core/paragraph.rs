@@ -826,30 +826,47 @@ impl ParagraphLayoutEngine {
                     }
                 }
                 RunLineResult::HardBreak(before_break, after_break) => {
-                    // Emit line with content before break
+                    // Content before the newline may exceed max_width.
+                    // Recursively process it through break_and_assemble so
+                    // it gets soft-broken at whitespace if needed.
+                    //
+                    // Combine any accumulated current_line_runs with the
+                    // "before" content, then break_and_assemble the lot.
                     if let Some(before) = before_break {
                         current_line_runs.push(before);
                     }
-                    // L2.INV1: All lines use canonical_metrics for height/baseline.
-                    // Zero glyphs ≠ zero line. Every logical line needs a visual line box.
-                    let taken_runs = std::mem::take(&mut current_line_runs);
-                    lines.push(Self::assemble_line(taken_runs, params.canonical_metrics));
+                    if !current_line_runs.is_empty() {
+                        // Check if we even need recursive processing.
+                        let total_width: f32 = current_line_runs.iter().map(|r| r.width).sum();
+                        if total_width <= params.max_width {
+                            // Fits on one line — emit directly (fast path).
+                            let taken = std::mem::take(&mut current_line_runs);
+                            lines.push(Self::assemble_line(taken, params.canonical_metrics));
+                        } else {
+                            // Exceeds max_width — recursively soft-break.
+                            let taken = std::mem::take(&mut current_line_runs);
+                            let broken_lines = Self::break_and_assemble(text, taken, params);
+                            lines.extend(broken_lines);
+                        }
+                    } else {
+                        // L2.INV1: Empty content before newline still needs
+                        // a visual line box.
+                        lines.push(Line::empty(params.canonical_metrics));
+                    }
                     current_line_width = 0.0;
                     last_break_opportunity = None;
 
-                    // Recursively process remaining content (may contain more newlines)
-                    // IMPORTANT: Hard breaks are definitive line boundaries. Extend with ALL
-                    // remaining lines in order; don't try to merge first line back into
-                    // current_line_runs (which would push it at the wrong position).
+                    // Recursively process remaining content (may contain
+                    // more newlines). IMPORTANT: Hard breaks are definitive
+                    // line boundaries — extend with ALL remaining lines.
                     if let Some(after) = after_break {
                         let remaining_runs = vec![after];
                         let remaining_lines =
                             Self::break_and_assemble(text, remaining_runs, params);
                         lines.extend(remaining_lines);
                     } else {
-                        // L1.INV1: Newline at end of text MUST produce a trailing empty line.
-                        // The newline character itself creates a line break, so there's a
-                        // (possibly empty) line after it.
+                        // L1.INV1: Newline at end of text MUST produce a
+                        // trailing empty line.
                         lines.push(Line::empty(params.canonical_metrics));
                     }
                 }

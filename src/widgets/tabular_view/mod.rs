@@ -1795,12 +1795,17 @@ impl TabularSubstrate {
             } => {
                 self.column_guard.assert_mutation_allowed();
 
-                // Push-right model: only change the resized column's width.
-                // Subsequent columns shift right via geometry re-resolution;
-                // ScrollArea handles any overflow via horizontal scrolling.
+                // Per-column resizable guard.
                 let Some(col) = self.column_model.get(*column_id) else {
                     return;
                 };
+                if !col.resizable {
+                    return;
+                }
+
+                // Push-right model: only change the resized column's width.
+                // Subsequent columns shift right via geometry re-resolution;
+                // ScrollArea handles any overflow via horizontal scrolling.
                 let floor = col.min_width.max(column::MIN_COL_WIDTH);
                 let new_width = proposed_width.max(floor).min(col.max_width);
                 // INV-RESIZE-CLEARS-ELASTIC: Manual resize is an explicit

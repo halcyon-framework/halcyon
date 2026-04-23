@@ -85,6 +85,10 @@ pub struct RowExpansion {
     height_policy: ExpandedHeightPolicy,
     /// Monotonic version counter. Bumped on any mutation to the expanded set.
     version: u64,
+    /// Rows whose expansion detail is fully revealed ("show more" toggled).
+    /// When a row is in this set, its expansion height is the child's
+    /// natural height instead of the Fixed/Cap policy height.
+    detail_expanded: HashSet<RowId>,
 }
 
 impl RowExpansion {
@@ -95,6 +99,7 @@ impl RowExpansion {
             policy,
             height_policy: ExpandedHeightPolicy::default(),
             version: 0,
+            detail_expanded: HashSet::new(),
         }
     }
 
@@ -108,6 +113,7 @@ impl RowExpansion {
             policy,
             height_policy,
             version: 0,
+            detail_expanded: HashSet::new(),
         }
     }
 
@@ -178,13 +184,16 @@ impl RowExpansion {
                 if self.expanded.contains(&row_id) {
                     // Collapse the currently expanded row.
                     self.expanded.remove(&row_id);
+                    self.detail_expanded.remove(&row_id);
                     self.version += 1;
                     vec![(row_id, false)]
                 } else {
                     // Collapse previous (if any), expand new.
                     let mut changes = Vec::new();
-                    for &prev in self.expanded.iter() {
+                    let prev_ids: Vec<RowId> = self.expanded.iter().copied().collect();
+                    for prev in prev_ids {
                         changes.push((prev, false));
+                        self.detail_expanded.remove(&prev);
                     }
                     self.expanded.clear();
                     self.expanded.insert(row_id);
@@ -196,6 +205,7 @@ impl RowExpansion {
 
             ExpansionPolicy::MultiExpand => {
                 if self.expanded.remove(&row_id) {
+                    self.detail_expanded.remove(&row_id);
                     self.version += 1;
                     vec![(row_id, false)]
                 } else {
@@ -244,6 +254,7 @@ impl RowExpansion {
             return Vec::new();
         }
         if self.expanded.remove(&row_id) {
+            self.detail_expanded.remove(&row_id);
             self.version += 1;
             vec![(row_id, false)]
         } else {
@@ -261,6 +272,7 @@ impl RowExpansion {
         }
         let changes: Vec<_> = self.expanded.iter().map(|&id| (id, false)).collect();
         self.expanded.clear();
+        self.detail_expanded.clear();
         self.version += 1;
         changes
     }
@@ -276,6 +288,30 @@ impl RowExpansion {
             true
         } else {
             false
+        }
+    }
+
+    /// Whether a row's detail is fully expanded (show-more active).
+    pub fn is_detail_expanded(&self, row_id: RowId) -> bool {
+        self.detail_expanded.contains(&row_id)
+    }
+
+    /// Toggle detail expansion for a row. Returns true if state changed.
+    pub fn toggle_detail_expanded(&mut self, row_id: RowId) -> bool {
+        if self.detail_expanded.remove(&row_id) {
+            self.version += 1;
+            true
+        } else {
+            self.detail_expanded.insert(row_id);
+            self.version += 1;
+            true
+        }
+    }
+
+    /// Clear detail expansion for a row (called on collapse).
+    pub fn clear_detail_expanded(&mut self, row_id: RowId) {
+        if self.detail_expanded.remove(&row_id) {
+            self.version += 1;
         }
     }
 }

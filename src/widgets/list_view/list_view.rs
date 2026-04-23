@@ -2208,6 +2208,16 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                 // Hit-test separator.
                                 let hit_sep = self.hit_test_separator(local_x);
 
+                                // Filter out non-resizable columns from hover.
+                                let hit_sep = hit_sep.filter(|&col_id| {
+                                    self.core
+                                        .borrow()
+                                        .substrate
+                                        .column_model()
+                                        .get(col_id)
+                                        .map_or(true, |c| c.resizable)
+                                });
+
                                 // Update hover state in shared core.
                                 self.core.borrow_mut().hovered_separator = hit_sep;
 
@@ -2304,32 +2314,43 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                             let hit_sep = self.hit_test_separator(local_x);
 
                             if let Some(column_id) = hit_sep {
-                                // Get initial width for delta calculation.
-                                let initial_width =
-                                    self.get_column_width(column_id).unwrap_or(100.0);
+                                // Per-column resizable guard.
+                                let is_resizable = self
+                                    .core
+                                    .borrow()
+                                    .substrate
+                                    .column_model()
+                                    .get(column_id)
+                                    .map_or(true, |c| c.resizable);
 
-                                // Transition to Armed state.
-                                // INV-RESIZE-CAPTURE: No capture yet - only in Dragging.
-                                self.resize_state = ResizeState::Armed {
-                                    column_id,
-                                    start_x: pe.global_pos.0,
-                                    initial_width,
-                                };
+                                if is_resizable {
+                                    // Get initial width for delta calculation.
+                                    let initial_width =
+                                        self.get_column_width(column_id).unwrap_or(100.0);
 
-                                // Set shared visual state for separator highlight.
-                                // INV-RESIZE-HSCROLL-2: Freeze horizontal scroll during resize.
-                                {
-                                    let mut core = self.core.borrow_mut();
-                                    core.active_resize_separator = Some(column_id);
-                                    if let Some(ref freeze) = core.horizontal_scroll_freeze {
-                                        freeze.set(true);
+                                    // Transition to Armed state.
+                                    // INV-RESIZE-CAPTURE: No capture yet - only in Dragging.
+                                    self.resize_state = ResizeState::Armed {
+                                        column_id,
+                                        start_x: pe.global_pos.0,
+                                        initial_width,
+                                    };
+
+                                    // Set shared visual state for separator highlight.
+                                    // INV-RESIZE-HSCROLL-2: Freeze horizontal scroll during resize.
+                                    {
+                                        let mut core = self.core.borrow_mut();
+                                        core.active_resize_separator = Some(column_id);
+                                        if let Some(ref freeze) = core.horizontal_scroll_freeze {
+                                            freeze.set(true);
+                                        }
                                     }
+
+                                    // Maintain cursor.
+                                    cx.request_cursor(crate::core::event::CursorIcon::ColResize);
+
+                                    return true; // Consume - prevent row selection.
                                 }
-
-                                // Maintain cursor.
-                                cx.request_cursor(crate::core::event::CursorIcon::ColResize);
-
-                                return true; // Consume - prevent row selection.
                             }
                         }
 
@@ -2350,6 +2371,17 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                             super::actions::ListViewAction::BeginColumnReorder {
                                                 column_id,
                                             } => {
+                                                // Per-column reorderable guard.
+                                                let is_reorderable = self
+                                                    .core
+                                                    .borrow()
+                                                    .substrate
+                                                    .column_model()
+                                                    .get(column_id)
+                                                    .map_or(true, |c| c.reorderable);
+                                                if !is_reorderable {
+                                                    return false;
+                                                }
                                                 let order_snapshot: Vec<ColumnId> = self
                                                     .core
                                                     .borrow()
@@ -2405,6 +2437,18 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                         let hit_sep = self.hit_test_separator(local_x);
 
                         if let Some(column_id) = hit_sep {
+                            // Per-column resizable guard.
+                            let is_resizable = self
+                                .core
+                                .borrow()
+                                .substrate
+                                .column_model()
+                                .get(column_id)
+                                .map_or(true, |c| c.resizable);
+                            if !is_resizable {
+                                return false;
+                            }
+
                             // Compute auto-size width from visible content.
                             let auto_width =
                                 self.compute_auto_size_width(column_id, cx.text_engine());

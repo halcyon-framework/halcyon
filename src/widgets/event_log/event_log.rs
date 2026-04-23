@@ -98,10 +98,13 @@ impl EventLog {
         let sev_col = Column::new(SEVERITY_COLUMN_WIDTH)
             .with_min_width(SEVERITY_COLUMN_WIDTH)
             .with_max_width(SEVERITY_COLUMN_WIDTH)
-            .with_scroll_domain(ColumnScrollDomain::PinnedLeft);
+            .with_scroll_domain(ColumnScrollDomain::PinnedLeft)
+            .with_resizable(false)
+            .with_reorderable(false);
         let severity_id = list_view.add_column_raw("", sev_col);
 
-        let timestamp_id = list_view.add_column("Time", TIMESTAMP_COLUMN_WIDTH);
+        let ts_col = Column::new(TIMESTAMP_COLUMN_WIDTH).with_reorderable(false);
+        let timestamp_id = list_view.add_column_raw("Time", ts_col);
 
         let source_col = Column::new(SOURCE_COLUMN_WIDTH).with_visible(config.show_source_column);
         let source_id = list_view.add_column_raw("Source", source_col);

@@ -81,6 +81,14 @@ pub struct Column {
     pub visible: bool,
     /// Scroll domain (Scrollable or PinnedLeft).
     pub scroll_domain: ColumnScrollDomain,
+    /// Whether this column can be resized by the user.
+    /// Default: true. When false, resize arming and resize intents
+    /// are rejected for this column.
+    pub resizable: bool,
+    /// Whether this column can be reordered by drag.
+    /// Default: true. When false, reorder drag initiation is
+    /// rejected for this column.
+    pub reorderable: bool,
 }
 
 impl Column {
@@ -94,6 +102,8 @@ impl Column {
             flex: None,
             visible: true,
             scroll_domain: ColumnScrollDomain::default(),
+            resizable: true,
+            reorderable: true,
         }
     }
 
@@ -107,6 +117,8 @@ impl Column {
             flex: None,
             visible: true,
             scroll_domain: ColumnScrollDomain::default(),
+            resizable: true,
+            reorderable: true,
         }
     }
 
@@ -137,6 +149,18 @@ impl Column {
     /// Set scroll domain.
     pub fn with_scroll_domain(mut self, domain: ColumnScrollDomain) -> Self {
         self.scroll_domain = domain;
+        self
+    }
+
+    /// Set whether this column can be resized by the user.
+    pub fn with_resizable(mut self, resizable: bool) -> Self {
+        self.resizable = resizable;
+        self
+    }
+
+    /// Set whether this column can be reordered by drag.
+    pub fn with_reorderable(mut self, reorderable: bool) -> Self {
+        self.reorderable = reorderable;
         self
     }
 }
