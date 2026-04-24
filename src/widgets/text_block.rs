@@ -304,7 +304,7 @@ impl Widget for TextBlock {
             c
         };
 
-        let available_h = self.layout_size.map(|s| s.height).unwrap_or(f32::INFINITY);
+        let available_h = rect.height;
 
         for line in &self.lines {
             // Truncate: if this line's bottom exceeds available height, stop.

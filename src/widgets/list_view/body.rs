@@ -19,7 +19,6 @@
 // =============================================================================
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
@@ -88,15 +87,6 @@ pub struct ListViewBody<S: DataSource> {
 
     /// SPEC-HAL-313 §3.4: Manages per-row widget subtrees for expanded rows.
     host: ExpandableRowHost,
-
-    /// Rows whose expansion content overflows the compact height.
-    /// Populated during layout. Used by paint to draw "show more".
-    overflow_rows: HashSet<RowId>,
-
-    /// Cached natural height for each mounted expansion child.
-    /// Set during layout. Used when toggling show-more to compute
-    /// the exact row height without an extra layout pass.
-    cached_natural_heights: HashMap<RowId, f32>,
 }
 
 impl<S: DataSource> ListViewBody<S> {
@@ -110,8 +100,6 @@ impl<S: DataSource> ListViewBody<S> {
             drag_did_extend: false,
             drag_is_range: false,
             host: ExpandableRowHost::new(),
-            overflow_rows: HashSet::new(),
-            cached_natural_heights: HashMap::new(),
         }
     }
 
@@ -324,22 +312,13 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             let expanded_add = match height_policy {
                 ExpandedHeightPolicy::Fixed(h) => h,
                 ExpandedHeightPolicy::Cap(cap) => cap,
-                ExpandedHeightPolicy::Natural => 72.0, // INV-313-HEIGHT-EXACT-1: default estimate
+                ExpandedHeightPolicy::Natural => 200.0,
             };
 
             for &(row_id, is_mounted) in &expansion_changes {
                 if let Some(index) = core.substrate.body().row_model().index_of(row_id) {
                     let new_height = if is_mounted {
-                        // If detail-expanded, use a large height that will
-                        // be refined during child layout. Otherwise use
-                        // the policy compact height.
-                        if core.substrate.expansion().is_detail_expanded(row_id) {
-                            // Use a generous estimate. Layout will adjust
-                            // via child natural height on the next frame.
-                            collapsed_h + expanded_add * 3.0
-                        } else {
-                            collapsed_h + expanded_add
-                        }
+                        collapsed_h + expanded_add
                     } else {
                         collapsed_h
                     };
@@ -347,6 +326,33 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                         .body_mut()
                         .row_model_mut()
                         .set_height(index, new_height);
+                }
+            }
+            drop(core);
+
+            // For Natural policy: measure newly mounted children NOW
+            // to get the real height BEFORE resolve_layout_geometry.
+            if matches!(height_policy, ExpandedHeightPolicy::Natural) {
+                let left_indent = 24.0_f32;
+                for &(row_id, is_mounted) in &expansion_changes {
+                    if !is_mounted {
+                        continue;
+                    }
+                    if let Some(child_node) = self.host.mounted_node(row_id) {
+                        let child_w = (available_width - left_indent).max(0.0);
+                        let probe = Constraints::new(child_w, child_w, 0.0, f32::INFINITY);
+                        let result = cx.layout_child(child_node, probe);
+                        let natural_h = result.height;
+                        let real_height = collapsed_h + natural_h;
+
+                        let mut core = self.core.borrow_mut();
+                        if let Some(index) = core.substrate.body().row_model().index_of(row_id) {
+                            core.substrate
+                                .body_mut()
+                                .row_model_mut()
+                                .set_height(index, real_height);
+                        }
+                    }
                 }
             }
         }
@@ -368,11 +374,11 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             let height_policy = core.substrate.expansion().height_policy();
             let realized_rows = core.substrate.body().realized_rows();
 
-            // Left indent per SPEC §4.
             let left_indent = 24.0_f32;
-
-            // Snapshot mounted entries to drop borrow on host during layout_child.
             let mounted_entries: Vec<(RowId, NodeId)> = self.host.mounted_entries().collect();
+
+            // Collect height corrections to apply after layout.
+            let mut height_corrections: Vec<(RowId, f32)> = Vec::new();
 
             for (row_id, child_node) in mounted_entries {
                 if let Some(row_projection) = realized_rows.iter().find(|rp| rp.row_id == row_id) {
@@ -381,37 +387,20 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                         continue;
                     }
 
-                    let is_detail_expanded = core.substrate.expansion().is_detail_expanded(row_id);
                     let child_w = (available_width - left_indent).max(0.0);
 
-                    // Always lay out with unconstrained height to measure
-                    // natural content size.
+                    // Lay out with unconstrained height to measure natural size.
                     let natural_constraints =
                         Constraints::new(child_w, child_w, 0.0, f32::INFINITY);
                     let result = cx.layout_child(child_node, natural_constraints);
                     let natural_h = result.height;
 
-                    // Determine actual display height.
-                    let compact_h = match height_policy {
+                    // Determine display height based on policy.
+                    let display_h = match height_policy {
                         ExpandedHeightPolicy::Fixed(h) => h,
-                        ExpandedHeightPolicy::Cap(cap) => cap,
+                        ExpandedHeightPolicy::Cap(cap) => natural_h.min(cap),
                         ExpandedHeightPolicy::Natural => natural_h,
                     };
-
-                    let display_h = if is_detail_expanded {
-                        natural_h
-                    } else {
-                        compact_h
-                    };
-
-                    // Track overflow for "show more" affordance.
-                    if natural_h > compact_h + 1.0 {
-                        self.overflow_rows.insert(row_id);
-                    } else {
-                        self.overflow_rows.remove(&row_id);
-                    }
-
-                    self.cached_natural_heights.insert(row_id, natural_h);
 
                     let child_rect = RectF::new(
                         left_indent,
@@ -420,12 +409,31 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                         display_h,
                     );
                     cx.set_child_rect(child_node, child_rect);
+
+                    // If the row height doesn't match, schedule a correction.
+                    let expected_row_h = collapsed_h + display_h;
+                    if (row_projection.height - expected_row_h).abs() > 1.0 {
+                        height_corrections.push((row_id, expected_row_h));
+                    }
                 } else {
                     // Non-visible row: minimal layout to satisfy epoch assertion.
-                    // Position offscreen so it's not painted visually.
                     let zero_constraints = Constraints::new(0.0, 0.0, 0.0, 0.0);
                     cx.layout_child(child_node, zero_constraints);
                     cx.set_child_rect(child_node, RectF::new(0.0, -10000.0, 0.0, 0.0));
+                }
+            }
+
+            // Apply height corrections outside the core borrow.
+            if !height_corrections.is_empty() {
+                drop(core);
+                let mut core = self.core.borrow_mut();
+                for (row_id, new_h) in height_corrections {
+                    if let Some(index) = core.substrate.body().row_model().index_of(row_id) {
+                        core.substrate
+                            .body_mut()
+                            .row_model_mut()
+                            .set_height(index, new_h);
+                    }
                 }
             }
         }
@@ -969,27 +977,6 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     5,
                     None,
                 );
-
-                // "Show more" / "Show less" affordance.
-                if self.overflow_rows.contains(&row_projection.row_id)
-                    || core
-                        .substrate
-                        .expansion()
-                        .is_detail_expanded(row_projection.row_id)
-                {
-                    let is_detail = core
-                        .substrate
-                        .expansion()
-                        .is_detail_expanded(row_projection.row_id);
-                    let label = if is_detail { "Show less" } else { "Show more" };
-                    let label_color = cx.theme.colors.accents.primary;
-                    let font_size = cx.theme.typography.font_size * 0.85;
-                    let run = cx.text_engine.shape(label, font_size);
-                    let label_x = 24.0_f32 + 4.0;
-                    let label_y = sep_y + expansion_h - run.height - 4.0;
-                    cx.text_engine
-                        .draw(&run, label_x, label_y, label_color, cx.scene);
-                }
             }
         }
     }
@@ -1078,86 +1065,8 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                             return false;
                         }
 
-                        // Check for "show more/less" click in expansion region.
+                        // Suppress row interaction in expansion content.
                         if Self::is_y_in_expansion(local_y, &self.core.borrow()) {
-                            // Check if click is in the bottom strip of the
-                            // expansion area (where "show more/less" renders).
-                            let core_ref = self.core.borrow();
-                            let collapsed_h = core_ref.item_height;
-                            let scroll_y = core_ref.substrate.body().scroll_y();
-                            let content_y = local_y + scroll_y;
-
-                            for row in core_ref.substrate.body().realized_rows() {
-                                if content_y >= row.y_offset
-                                    && content_y < row.y_offset + row.height
-                                    && row.height > collapsed_h
-                                {
-                                    let row_id = row.row_id;
-                                    let exp_bottom = row.y_offset + row.height;
-                                    let hit_zone_top = exp_bottom - 24.0;
-
-                                    // Only respond if this row has overflow
-                                    // or is already detail-expanded.
-                                    let has_affordance = self.overflow_rows.contains(&row_id)
-                                        || core_ref
-                                            .substrate
-                                            .expansion()
-                                            .is_detail_expanded(row_id);
-
-                                    if has_affordance && content_y >= hit_zone_top {
-                                        let is_currently_detail = core_ref
-                                            .substrate
-                                            .expansion()
-                                            .is_detail_expanded(row_id);
-                                        let new_h = if is_currently_detail {
-                                            // Reverting to compact.
-                                            let compact_add = match core_ref
-                                                .substrate
-                                                .expansion()
-                                                .height_policy()
-                                            {
-                                                ExpandedHeightPolicy::Fixed(h) => h,
-                                                ExpandedHeightPolicy::Cap(cap) => cap,
-                                                ExpandedHeightPolicy::Natural => 72.0,
-                                            };
-                                            collapsed_h + compact_add
-                                        } else {
-                                            // Expanding to natural.
-                                            let natural_h = self
-                                                .cached_natural_heights
-                                                .get(&row_id)
-                                                .copied()
-                                                .unwrap_or(160.0);
-                                            collapsed_h + natural_h
-                                        };
-
-                                        drop(core_ref);
-                                        {
-                                            let mut core_mut = self.core.borrow_mut();
-                                            core_mut
-                                                .substrate
-                                                .expansion_mut()
-                                                .toggle_detail_expanded(row_id);
-                                            if let Some(index) = core_mut
-                                                .substrate
-                                                .body()
-                                                .row_model()
-                                                .index_of(row_id)
-                                            {
-                                                core_mut
-                                                    .substrate
-                                                    .body_mut()
-                                                    .row_model_mut()
-                                                    .set_height(index, new_h);
-                                            }
-                                        }
-                                        return true;
-                                    }
-                                    break;
-                                }
-                            }
-                            drop(core_ref);
-                            // Fall through to existing expansion suppression.
                             return false;
                         }
 

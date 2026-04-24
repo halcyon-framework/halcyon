@@ -224,6 +224,14 @@ impl ScrollContainer {
 
                 self.scroll_offset_visual.0 = vx + (tx - vx) * DRAG_LERP;
                 self.scroll_offset_visual.1 = vy + (ty - vy) * DRAG_LERP;
+
+                // Snap to target when close enough.
+                if (self.scroll_offset_visual.0 - tx).abs() < 0.5 {
+                    self.scroll_offset_visual.0 = tx;
+                }
+                if (self.scroll_offset_visual.1 - ty).abs() < 0.5 {
+                    self.scroll_offset_visual.1 = ty;
+                }
             }
             ScrollInputMode::Normal => {
                 // Normal mode: existing exponential smoothing for wheel/programmatic scroll.
@@ -234,6 +242,15 @@ impl ScrollContainer {
 
                 self.scroll_offset_visual.0 = vx + (tx - vx) * NORMAL_LERP;
                 self.scroll_offset_visual.1 = vy + (ty - vy) * NORMAL_LERP;
+
+                // Snap to target when close enough — eliminates sub-pixel jitter tail.
+                // Below 0.5 logical pixels, no visual difference is perceptible.
+                if (self.scroll_offset_visual.0 - tx).abs() < 0.5 {
+                    self.scroll_offset_visual.0 = tx;
+                }
+                if (self.scroll_offset_visual.1 - ty).abs() < 0.5 {
+                    self.scroll_offset_visual.1 = ty;
+                }
             }
         }
     }
