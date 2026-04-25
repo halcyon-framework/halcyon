@@ -6,6 +6,9 @@
 // Phase 1 — display only. No editing yet.
 // =============================================================================
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::layout::FlexParams;
 use halcyon::core::paint::Color;
@@ -250,10 +253,17 @@ impl Screen for PropertyEditorDemoScreen {
         }
         self.built = true;
 
-        let source = SettingsSource::new();
+        let source: Rc<RefCell<dyn PropertyDataSource>> =
+            Rc::new(RefCell::new(SettingsSource::new()));
 
         let mut editor = PropertyEditor::new();
-        editor.set_data_source(&source);
+        editor.set_data_source(source.clone());
+        editor.set_on_property_changed(|node_id, value| {
+            eprintln!(
+                "[PropertyEditor] commit: node_id={}, value={:?}",
+                node_id, value
+            );
+        });
         let body_widget = editor.create_body_widget();
 
         // Build widget tree:

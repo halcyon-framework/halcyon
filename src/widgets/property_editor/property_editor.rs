@@ -55,7 +55,7 @@ fn create_value_widget(value: &PropertyValue) -> Option<Box<dyn Widget>> {
         PropertyValue::Float(f) => {
             Some(Box::new(TextField::new().with_text(format!("{:.2}", f))))
         }
-        PropertyValue::Choice { selected: _, options } => {
+        PropertyValue::Choice { selected, options } => {
             let resolver = ResolverHandle::new(DefaultSelectionResolver::strict());
             let mut cb = ComboBox::new(resolver);
             let opts: Vec<(OptionId, &str)> = options
@@ -63,7 +63,16 @@ fn create_value_widget(value: &PropertyValue) -> Option<Box<dyn Widget>> {
                 .enumerate()
                 .map(|(i, s)| (OptionId::from_raw(i as u64), s.as_str()))
                 .collect();
-            cb.set_options(&opts);
+            // SPEC-HAL-260 §6: feed the initial selection through the
+            // projection ingress path. ComboBox does not expose a public
+            // `set_selected`; `set_projection` with `highlight_hint` is the
+            // only public path that records the chosen OptionId.
+            let hint = if *selected < options.len() {
+                Some(OptionId::from_raw(*selected as u64))
+            } else {
+                None
+            };
+            cb.set_projection(&opts, hint, 0, 8);
             Some(Box::new(cb))
         }
         PropertyValue::KeyBinding(s) => {
@@ -172,6 +181,35 @@ struct PropertyEditorCore {
     focused_node_id: Option<u64>,
     /// Body widget id for layout invalidation when columns resize.
     body_widget_id: Option<TreeWidgetId>,
+    /// Data source for commit callbacks. Stored as Rc<RefCell> so
+    /// mounted widget callbacks can call commit().
+    data_source: Option<Rc<RefCell<dyn PropertyDataSource>>>,
+    /// Called when a property value is committed by the user.
+    /// Args: (node_id, new_value).
+    on_property_changed: Option<Box<dyn Fn(u64, &PropertyValue)>>,
+}
+
+impl PropertyEditorCore {
+    /// Apply a committed value: update the local node map, notify the
+    /// data source, and notify the consumer callback.
+    ///
+    /// SPEC-HAL-260 §6.2: Editor commit pipeline.
+    fn commit_value(&mut self, node_id: u64, new_value: PropertyValue) {
+        // Update the local node map.
+        if let Some(node) = self.nodes.get_mut(&node_id) {
+            node.value = new_value.clone();
+        }
+
+        // Notify data source.
+        if let Some(ds) = &self.data_source {
+            ds.borrow_mut().commit(node_id, new_value.clone());
+        }
+
+        // Notify consumer callback.
+        if let Some(cb) = &self.on_property_changed {
+            cb(node_id, &new_value);
+        }
+    }
 }
 
 // =============================================================================
@@ -227,6 +265,8 @@ impl PropertyEditor {
                 scale_factor: 1.0,
                 focused_node_id: None,
                 body_widget_id: None,
+                data_source: None,
+                on_property_changed: None,
             })),
             header_height: 24.0,
             resize_state: ResizeState::Idle,
@@ -242,8 +282,14 @@ impl PropertyEditor {
     }
 
     /// Set the data source. Reads properties() and rebuilds the tree.
-    pub fn set_data_source(&mut self, source: &dyn PropertyDataSource) {
-        let props = source.properties();
+    ///
+    /// SPEC-HAL-260 §6.2: Stored as Rc<RefCell> so mounted editor
+    /// widget callbacks can call commit() on it.
+    pub fn set_data_source(&mut self, source: Rc<RefCell<dyn PropertyDataSource>>) {
+        let (props, revision) = {
+            let s = source.borrow();
+            (s.properties(), s.revision())
+        };
 
         // First pass: assign physical row indices in the order returned, and
         // detect children (parent_id used by some other node).
@@ -292,8 +338,20 @@ impl PropertyEditor {
         let mut core = self.core.borrow_mut();
         core.hts.set_tree_data(node_metas);
         core.nodes = node_map;
-        core.data_revision = source.revision();
+        core.data_revision = revision;
         core.focused_node_id = None;
+        core.data_source = Some(source);
+    }
+
+    /// Set callback for property value changes.
+    ///
+    /// SPEC-HAL-260 §6.2: Called after the data source has been notified
+    /// of a commit. Args: (node_id, new_value).
+    pub fn set_on_property_changed<F>(&mut self, callback: F)
+    where
+        F: Fn(u64, &PropertyValue) + 'static,
+    {
+        self.core.borrow_mut().on_property_changed = Some(Box::new(callback));
     }
 
     /// Hit-test header separators (returns column whose right edge is near `local_x`).
@@ -770,6 +828,14 @@ pub struct PropertyEditorBody {
     /// Mounted value cell widgets, keyed by node_id.
     /// Created when a row becomes visible, removed when off-screen.
     value_widgets: HashMap<u64, NodeId>,
+    /// Node ID of the value widget that currently has focus (if any).
+    editing_node_id: Option<u64>,
+    /// Original value text before editing started. Used for Escape revert.
+    editing_original_text: Option<String>,
+    /// Pending commit: set by event handler, consumed by layout.
+    pending_commit: Option<u64>,
+    /// Pending cancel: set by event handler, consumed by layout.
+    pending_cancel: Option<u64>,
 }
 
 impl PropertyEditorBody {
@@ -782,6 +848,10 @@ impl PropertyEditorBody {
             viewport_height: 0.0,
             content_height: 0.0,
             value_widgets: HashMap::new(),
+            editing_node_id: None,
+            editing_original_text: None,
+            pending_commit: None,
+            pending_cancel: None,
         }
     }
 
@@ -912,16 +982,102 @@ impl Widget for PropertyEditorBody {
             .filter(|id| !self.value_widgets.contains_key(id))
             .collect();
         for node_id in to_mount {
-            let widget_opt = {
+            let (widget_opt, is_bool) = {
                 let core = self.core.borrow();
-                core.nodes
-                    .get(&node_id)
-                    .and_then(|p| create_value_widget(&p.value))
+                let prop = core.nodes.get(&node_id);
+                let is_bool = prop.map_or(false, |p| matches!(p.value, PropertyValue::Bool(_)));
+                let widget = prop.and_then(|p| create_value_widget(&p.value));
+                (widget, is_bool)
             };
-            if let Some(widget) = widget_opt {
+            if let Some(mut widget) = widget_opt {
+                // SPEC-HAL-260 §6.2: Wire Checkbox toggle → immediate commit.
+                if is_bool {
+                    if let Some(cb) = widget.as_any_mut().downcast_mut::<Checkbox>() {
+                        let core_ref = self.core.clone();
+                        let nid = node_id;
+                        cb.set_on_toggle_changed(move |checked| {
+                            core_ref
+                                .borrow_mut()
+                                .commit_value(nid, PropertyValue::Bool(checked));
+                        });
+                    }
+                }
                 let child_node = cx.tree.add_child(self_node_id, widget, None, 0);
                 self.value_widgets.insert(node_id, child_node);
             }
+        }
+
+        // ---------------------------------------------------------------------
+        // SPEC-HAL-260 §6.2: Process pending commit (from Enter in event handler).
+        //
+        // EventContext does not expose tree access, so the event handler sets
+        // a pending flag and the next layout reads the TextField's current
+        // text and routes it through commit_value.
+        // ---------------------------------------------------------------------
+        if let Some(nid) = self.pending_commit.take() {
+            if let Some(&child_node) = self.value_widgets.get(&nid) {
+                let text = cx
+                    .tree
+                    .node(child_node)
+                    .and_then(|n| n.widget.as_any().downcast_ref::<TextField>())
+                    .map(|tf| tf.text().to_string());
+
+                if let Some(text) = text {
+                    let original_value =
+                        self.core.borrow().nodes.get(&nid).map(|n| n.value.clone());
+                    if let Some(original) = original_value {
+                        let new_value = match original {
+                            PropertyValue::String(_) => Some(PropertyValue::String(text)),
+                            PropertyValue::Integer(_) => {
+                                text.parse::<i64>().ok().map(PropertyValue::Integer)
+                            }
+                            PropertyValue::Float(_) => {
+                                text.parse::<f64>().ok().map(PropertyValue::Float)
+                            }
+                            PropertyValue::KeyBinding(_) => {
+                                Some(PropertyValue::KeyBinding(text))
+                            }
+                            PropertyValue::Color(_) => {
+                                let hex = text.trim_start_matches('#');
+                                u32::from_str_radix(hex, 16).ok().map(|v| {
+                                    PropertyValue::Color(crate::core::paint::Color::from_hex(v))
+                                })
+                            }
+                            _ => None,
+                        };
+                        if let Some(val) = new_value {
+                            self.core.borrow_mut().commit_value(nid, val);
+                        }
+                    }
+                }
+            }
+            self.editing_original_text = None;
+        }
+
+        // ---------------------------------------------------------------------
+        // SPEC-HAL-260 §6.2: Process pending cancel (from Escape in event handler).
+        //
+        // Replace the mounted TextField with a fresh one initialized to the
+        // captured original text. We cannot use TextField::set_text because
+        // it requires `&mut WidgetTree` while the widget itself is borrowed
+        // through the tree.
+        // ---------------------------------------------------------------------
+        if let Some(nid) = self.pending_cancel.take() {
+            if let Some(&child_node) = self.value_widgets.get(&nid) {
+                if let Some(original) = self.editing_original_text.clone() {
+                    let is_textfield = cx
+                        .tree
+                        .node(child_node)
+                        .map(|n| n.widget.as_any().is::<TextField>())
+                        .unwrap_or(false);
+                    if is_textfield {
+                        let fresh = TextField::new().with_text(original);
+                        cx.tree.replace_widget_only(child_node, Box::new(fresh));
+                        cx.tree.mark_layout_dirty(child_node);
+                    }
+                }
+            }
+            self.editing_original_text = None;
         }
 
         // Position each mounted value widget within its row's value cell.
@@ -1236,6 +1392,61 @@ impl Widget for PropertyEditorBody {
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         if self.core.borrow().body_widget_id.is_none() {
             self.core.borrow_mut().body_widget_id = Some(cx.widget_id);
+        }
+
+        // SPEC-HAL-260 §6.2: Bubble-phase Enter/Escape → pending commit/cancel.
+        // The mounted TextField does not consume Enter/Escape, so they bubble
+        // up to the body. Layout reads the current text and commits.
+        if phase == EventPhase::Bubble {
+            if let Event::Key(ke) = event {
+                if ke.is_down {
+                    match ke.key_code {
+                        KeyCode::Enter => {
+                            if let Some(nid) = self.editing_node_id {
+                                self.pending_commit = Some(nid);
+                                self.editing_node_id = None;
+                                cx.invalidate_layout();
+                                return true;
+                            }
+                        }
+                        KeyCode::Escape => {
+                            if let Some(nid) = self.editing_node_id {
+                                self.pending_cancel = Some(nid);
+                                self.editing_node_id = None;
+                                cx.invalidate_layout();
+                                return true;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+
+            // SPEC-HAL-260 §6.2: A Pointer Down that bubbled past a child
+            // value widget marks the start of editing for that row.
+            if let Event::Pointer(pe) = event {
+                if pe.kind == PointerEventKind::Down
+                    && pe.button == Some(PointerButton::Primary)
+                {
+                    if let Some(rect) = cx.widget_global_rect() {
+                        let local_y = pe.global_pos.1 - rect.y;
+                        if let Some(vi) = self.hit_test_row(local_y) {
+                            let node_id = self.visible_rows[vi].node_id;
+                            if self.value_widgets.contains_key(&node_id) {
+                                let original = self
+                                    .core
+                                    .borrow()
+                                    .nodes
+                                    .get(&node_id)
+                                    .map(|n| n.value.display_text());
+                                self.editing_node_id = Some(node_id);
+                                self.editing_original_text = original;
+                            }
+                        }
+                    }
+                }
+            }
+            return false;
         }
 
         if phase != EventPhase::Target {
