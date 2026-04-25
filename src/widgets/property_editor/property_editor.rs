@@ -1,0 +1,1223 @@
+// =============================================================================
+// SPEC-HAL-260: PropertyEditor Widget
+// =============================================================================
+//
+// INV-PE-006: No ListView dependency. Composes HTS + ColumnGeometryEngine.
+// Follows TreeView pattern: outer widget + ScrollArea + inner body.
+// =============================================================================
+
+use std::any::Any;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use crate::core::event::{
+    CursorIcon, Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEventKind,
+};
+use crate::core::layout::{Constraints, LayoutResult};
+use crate::core::math::{RectF, Size, snap_to_physical};
+use crate::core::ordered_selection::OrderedIndex;
+use crate::core::paint::LAYER_CONTENT;
+use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::engines::hierarchical::{HierarchicalTabularSubstrate, NodeMeta, VisibleRow};
+use crate::utils::id::{TreeWidgetId, WidgetInternalId};
+use crate::widgets::disclosure_indicator::paint_disclosure_indicator;
+use crate::widgets::tabular_view::column::{Column, ColumnId, ColumnModel};
+use crate::widgets::tabular_view::row::{RowId, RowProjection};
+use crate::widgets::tabular_view::tree_paint::{self, TreeRenderData};
+
+use super::types::{PropertyDataSource, PropertyNode, PropertyValue};
+
+/// Tree indentation per depth level (pixels).
+const TREE_INDENT_STEP: f32 = 20.0;
+
+/// Width of the tree control zone (disclosure hit area).
+const TREE_CONTROL_WIDTH: f32 = 16.0;
+
+/// Width of guide lines.
+const GUIDE_LINE_WIDTH: f32 = 1.0;
+
+/// Hit-test slop for column separator detection (each side, pixels).
+const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
+
+// =============================================================================
+// TreeRenderData impl for VisibleRow vec (mirrors TreeView).
+// =============================================================================
+
+struct VisibleRowsRender<'a>(&'a [VisibleRow]);
+
+impl<'a> TreeRenderData for VisibleRowsRender<'a> {
+    fn depth(&self, row_index: usize) -> u32 {
+        self.0[row_index].depth
+    }
+    fn has_children(&self, row_index: usize) -> bool {
+        self.0[row_index].has_children
+    }
+    fn guide_mask(&self, row_index: usize) -> u64 {
+        self.0[row_index].guide_mask
+    }
+    fn stem_down(&self, row_index: usize) -> bool {
+        self.0[row_index].stem_down
+    }
+}
+
+// =============================================================================
+// Resize state machine (mirrors TreeView::ResizeState).
+// =============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ResizeState {
+    Idle,
+    Armed {
+        column_id: ColumnId,
+        start_x: f32,
+        initial_width: f32,
+    },
+    Dragging {
+        column_id: ColumnId,
+        start_x: f32,
+        initial_width: f32,
+    },
+}
+
+impl Default for ResizeState {
+    fn default() -> Self {
+        Self::Idle
+    }
+}
+
+// =============================================================================
+// Shared core (Rc<RefCell> between PropertyEditor and PropertyEditorBody).
+// =============================================================================
+
+struct PropertyEditorCore {
+    /// Hierarchical engine composition.
+    hts: HierarchicalTabularSubstrate,
+    /// Property metadata indexed by node_id.
+    nodes: HashMap<u64, PropertyNode>,
+    /// Column IDs for the two-column layout.
+    name_column_id: ColumnId,
+    value_column_id: ColumnId,
+    /// Column titles.
+    column_titles: HashMap<ColumnId, String>,
+    /// Whether the parent PropertyEditor currently has keyboard focus.
+    focused: bool,
+    /// Currently hovered separator (paint-time visual feedback).
+    hovered_separator: Option<ColumnId>,
+    /// Currently active resize separator.
+    active_resize_separator: Option<ColumnId>,
+    /// Data revision (tracks when to re-read properties).
+    data_revision: u64,
+    /// Requested scroll_y for focus reveal.
+    requested_scroll_y: Option<f32>,
+    /// Cached scale factor for geometry resolution.
+    scale_factor: f32,
+    /// Currently focused node_id (for keyboard navigation).
+    focused_node_id: Option<u64>,
+    /// Body widget id for layout invalidation when columns resize.
+    body_widget_id: Option<TreeWidgetId>,
+}
+
+// =============================================================================
+// PropertyEditor (outer composite widget).
+// =============================================================================
+
+/// PropertyEditor — hierarchical, two-column property inspector.
+///
+/// SPEC-HAL-260: Composes HierarchicalTabularSubstrate + ColumnGeometryEngine.
+/// Phase 1: Display only — no editing, no CellHost.
+pub struct PropertyEditor {
+    id: WidgetInternalId,
+    core: Rc<RefCell<PropertyEditorCore>>,
+    header_height: f32,
+    resize_state: ResizeState,
+    /// Cached body widget; created on first access via create_body_widget().
+    body_taken: bool,
+}
+
+impl PropertyEditor {
+    /// Create a new PropertyEditor with two columns: Name and Value.
+    pub fn new() -> Self {
+        let mut hts = HierarchicalTabularSubstrate::new();
+        hts.set_row_height(24.0);
+
+        // Two columns: Name (preferred 200, min 100) and Value (preferred 200, min 80).
+        let name_col = Column::new(200.0).with_min_width(100.0);
+        let value_col = Column::new(200.0).with_min_width(80.0);
+        let name_column_id = name_col.id;
+        let value_column_id = value_col.id;
+        let mut model = ColumnModel::new();
+        model.push(name_col);
+        model.push(value_col);
+        hts.set_columns(model);
+
+        let mut titles = HashMap::new();
+        titles.insert(name_column_id, "Name".to_string());
+        titles.insert(value_column_id, "Value".to_string());
+
+        Self {
+            id: WidgetInternalId::new(),
+            core: Rc::new(RefCell::new(PropertyEditorCore {
+                hts,
+                nodes: HashMap::new(),
+                name_column_id,
+                value_column_id,
+                column_titles: titles,
+                focused: false,
+                hovered_separator: None,
+                active_resize_separator: None,
+                data_revision: 0,
+                requested_scroll_y: None,
+                scale_factor: 1.0,
+                focused_node_id: None,
+                body_widget_id: None,
+            })),
+            header_height: 24.0,
+            resize_state: ResizeState::Idle,
+            body_taken: false,
+        }
+    }
+
+    /// Create the body content widget. Add as content of a ScrollArea.
+    pub fn create_body_widget(&mut self) -> PropertyEditorBody {
+        assert!(!self.body_taken, "create_body_widget() called more than once");
+        self.body_taken = true;
+        PropertyEditorBody::new(self.core.clone())
+    }
+
+    /// Set the data source. Reads properties() and rebuilds the tree.
+    pub fn set_data_source(&mut self, source: &dyn PropertyDataSource) {
+        let props = source.properties();
+
+        // First pass: assign physical row indices in the order returned, and
+        // detect children (parent_id used by some other node).
+        let mut id_to_phys: HashMap<u64, usize> = HashMap::new();
+        for (i, p) in props.iter().enumerate() {
+            id_to_phys.insert(p.node_id, i);
+        }
+
+        let mut has_child_flags = vec![false; props.len()];
+        for p in &props {
+            if let Some(parent_id) = p.parent_id {
+                if let Some(&parent_idx) = id_to_phys.get(&parent_id) {
+                    has_child_flags[parent_idx] = true;
+                }
+            }
+        }
+
+        // Second pass: compute depth via parent chain. Build NodeMeta vector.
+        let mut depths = vec![0u32; props.len()];
+        let mut node_metas: Vec<NodeMeta> = Vec::with_capacity(props.len());
+        for (i, p) in props.iter().enumerate() {
+            let depth = match p.parent_id {
+                Some(parent_id) => match id_to_phys.get(&parent_id) {
+                    Some(&parent_idx) => depths[parent_idx] + 1,
+                    None => 0,
+                },
+                None => 0,
+            };
+            depths[i] = depth;
+
+            node_metas.push(NodeMeta {
+                node_id: p.node_id,
+                parent_index: p.parent_id.and_then(|pid| id_to_phys.get(&pid).copied()),
+                depth,
+                has_children: has_child_flags[i],
+                label: p.label.clone(),
+            });
+        }
+
+        // Move PropertyNodes into the keyed map.
+        let mut node_map: HashMap<u64, PropertyNode> = HashMap::with_capacity(props.len());
+        for p in props {
+            node_map.insert(p.node_id, p);
+        }
+
+        let mut core = self.core.borrow_mut();
+        core.hts.set_tree_data(node_metas);
+        core.nodes = node_map;
+        core.data_revision = source.revision();
+        core.focused_node_id = None;
+    }
+
+    /// Hit-test header separators (returns column whose right edge is near `local_x`).
+    fn hit_test_separator(&self, local_x: f32) -> Option<ColumnId> {
+        let core = self.core.borrow();
+        let layout = core.hts.try_column_layout()?;
+        let slots: Vec<_> = layout.header_slots().collect();
+        drop(core);
+
+        if slots.is_empty() {
+            return None;
+        }
+
+        for slot in &slots[..slots.len().saturating_sub(1)] {
+            let sep_x = slot.x + slot.width - 1.0;
+            if (local_x - sep_x).abs() <= SEPARATOR_HIT_HALF_WIDTH {
+                return Some(slot.column_id);
+            }
+        }
+        None
+    }
+
+    /// Get the resolved width for a column.
+    fn get_column_width(&self, column_id: ColumnId) -> Option<f32> {
+        let core = self.core.borrow();
+        core.hts
+            .try_column_layout()?
+            .header_slots()
+            .find(|s| s.column_id == column_id)
+            .map(|s| s.width)
+    }
+
+    /// Apply column width via HTS.
+    fn apply_column_width(&mut self, column_id: ColumnId, width: f32) {
+        self.core.borrow_mut().hts.set_column_width(column_id, width);
+    }
+
+    fn finalize_resize(&mut self) {
+        self.resize_state = ResizeState::Idle;
+        let mut core = self.core.borrow_mut();
+        core.active_resize_separator = None;
+        core.hovered_separator = None;
+    }
+
+    fn cancel_resize(&mut self) {
+        if let ResizeState::Dragging {
+            column_id,
+            initial_width,
+            ..
+        } = self.resize_state
+        {
+            self.apply_column_width(column_id, initial_width);
+        }
+        self.finalize_resize();
+    }
+
+    fn handle_keyboard(&mut self, cx: &mut EventContext, event: &KeyEvent) -> bool {
+        if !event.is_down {
+            return false;
+        }
+
+        // Escape cancels active resize.
+        if event.key_code == KeyCode::Escape && !matches!(self.resize_state, ResizeState::Idle) {
+            if matches!(self.resize_state, ResizeState::Dragging { .. }) {
+                cx.release_pointer();
+            }
+            self.cancel_resize();
+            cx.invalidate_layout();
+            return true;
+        }
+
+        // Resolve current visible rows for navigation context.
+        let (visible_rows, focused_id) = {
+            let mut core = self.core.borrow_mut();
+            let vrs = core.hts.visible_rows();
+            (vrs, core.focused_node_id)
+        };
+
+        if visible_rows.is_empty() {
+            return false;
+        }
+
+        // Find the index in visible_rows of the currently focused node, or default to 0.
+        let current_vi = focused_id
+            .and_then(|id| visible_rows.iter().position(|vr| vr.node_id == id))
+            .unwrap_or(0);
+
+        match event.key_code {
+            KeyCode::Up => {
+                let new_vi = current_vi.saturating_sub(1);
+                let new_id = visible_rows[new_vi].node_id;
+                let mut core = self.core.borrow_mut();
+                core.focused_node_id = Some(new_id);
+                drop(core);
+                self.request_reveal(new_id);
+                cx.invalidate_layout();
+                true
+            }
+            KeyCode::Down => {
+                let new_vi = (current_vi + 1).min(visible_rows.len() - 1);
+                let new_id = visible_rows[new_vi].node_id;
+                let mut core = self.core.borrow_mut();
+                core.focused_node_id = Some(new_id);
+                drop(core);
+                self.request_reveal(new_id);
+                cx.invalidate_layout();
+                true
+            }
+            KeyCode::Left => {
+                let vr = &visible_rows[current_vi];
+                if vr.has_children && vr.expanded {
+                    let node_id = vr.node_id;
+                    self.core.borrow_mut().hts.collapse_by_id(node_id);
+                    cx.invalidate_layout();
+                } else {
+                    // Move to parent if any.
+                    let mut core = self.core.borrow_mut();
+                    let phys = core.hts.topology().index_for_id(vr.node_id);
+                    let parent_id = phys
+                        .and_then(|p| {
+                            core.hts
+                                .topology()
+                                .node_meta(p)
+                                .and_then(|m| m.parent_index)
+                        })
+                        .map(|pi| core.hts.topology().node_id(pi));
+                    if let Some(pid) = parent_id {
+                        core.focused_node_id = Some(pid);
+                        drop(core);
+                        self.request_reveal(pid);
+                        cx.invalidate_layout();
+                    }
+                }
+                true
+            }
+            KeyCode::Right => {
+                let vr = &visible_rows[current_vi];
+                if vr.has_children && !vr.expanded {
+                    let node_id = vr.node_id;
+                    self.core.borrow_mut().hts.expand_by_id(node_id);
+                    cx.invalidate_layout();
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Request a scroll-to-row reveal for the given node_id.
+    fn request_reveal(&mut self, node_id: u64) {
+        let mut core = self.core.borrow_mut();
+        let rh = core.hts.row_height();
+        if rh <= 0.0 {
+            return;
+        }
+        let Some(sorted_index) = core.hts.index_of(node_id) else {
+            return;
+        };
+        let row_top = sorted_index as f32 * rh;
+        let row_bottom = row_top + rh;
+        let scroll_y = core.hts.scroll_offset();
+        let viewport_h = core.hts.viewport_height();
+        if row_top < scroll_y {
+            core.requested_scroll_y = Some(row_top);
+        } else if row_bottom > scroll_y + viewport_h {
+            core.requested_scroll_y = Some(row_bottom - viewport_h);
+        }
+    }
+}
+
+impl Default for PropertyEditor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Widget for PropertyEditor {
+    fn layout(
+        &mut self,
+        cx: &mut LayoutContext,
+        constraints: Constraints,
+        children: &[crate::core::widget_tree::NodeId],
+    ) -> LayoutResult {
+        let w = constraints.max_width;
+        let h = constraints.max_height;
+        let header_h = self.header_height;
+        let body_h = (h - header_h).max(0.0);
+
+        // Resolve column geometry once at composite level (mirrors TreeView).
+        let sf = self.core.borrow().scale_factor;
+        self.core.borrow_mut().hts.resolve_geometry(w, sf);
+
+        // Layout ScrollArea child below header.
+        if !children.is_empty() {
+            let c = Constraints::new(w, w, body_h, body_h);
+            cx.layout_child(children[0], c);
+            cx.set_child_rect(children[0], RectF::new(0.0, header_h, w, body_h));
+        }
+
+        let size = Size::new(w, h);
+        LayoutResult::new(size, size)
+    }
+
+    fn paint(
+        &self,
+        cx: &mut PaintContext,
+        rect: RectF,
+        _children: &[crate::core::widget_tree::NodeId],
+    ) {
+        let theme = cx.theme;
+        let header_h = self.header_height;
+        self.core.borrow_mut().scale_factor = cx.scene.scale_factor();
+
+        // Header background.
+        let header_rect = RectF::new(rect.x, rect.y, rect.width, header_h);
+        cx.scene.push_rect(
+            header_rect,
+            theme.colors.list.header_background,
+            LAYER_CONTENT,
+            None,
+        );
+
+        let core = self.core.borrow();
+        let slots: Vec<_> = core.hts.column_layout().header_slots().collect();
+        let titles: Vec<_> = slots
+            .iter()
+            .map(|s| core.column_titles.get(&s.column_id).cloned())
+            .collect();
+        let hovered_sep = core.hovered_separator;
+        let active_sep = core.active_resize_separator;
+        drop(core);
+
+        let font_size = theme.typography.font_size;
+        let text_padding = theme.list_geom.padding_x;
+        let header_text_color = theme.colors.typography.secondary;
+        let separator_color = theme.colors.borders.default;
+
+        cx.scene.begin_clip(header_rect, None);
+        let sf = cx.scene.scale_factor();
+        let snapped_x = snap_to_physical(rect.x, sf);
+
+        let slot_count = slots.len();
+        for (i, (slot, title)) in slots.iter().zip(titles.iter()).enumerate() {
+            let visual_x = snapped_x + slot.x;
+            let sep_x = snap_to_physical(snapped_x + slot.x + slot.width - 1.0, sf);
+            let cell_clip_w = (sep_x - visual_x).max(0.0);
+            cx.scene.begin_clip(
+                RectF::new(visual_x, rect.y, cell_clip_w, header_h),
+                None,
+            );
+
+            if let Some(title) = title {
+                let run = cx.text_engine.shape(title, font_size);
+                let text_y = rect.y + (header_h - run.height) / 2.0;
+                let text_x = visual_x + text_padding;
+                cx.text_engine
+                    .draw(&run, text_x, text_y, header_text_color, cx.scene);
+            }
+
+            cx.scene.end_clip();
+
+            if i < slot_count - 1 {
+                let is_active = active_sep == Some(slot.column_id);
+                let is_hovered = hovered_sep == Some(slot.column_id);
+                let (sep_width, sep_color) = if is_active {
+                    (2.0, theme.colors.borders.focus)
+                } else if is_hovered {
+                    (2.0, theme.colors.borders.default)
+                } else {
+                    (1.0, separator_color)
+                };
+                cx.scene.push_rect(
+                    RectF::new(sep_x, rect.y, sep_width, header_h),
+                    sep_color,
+                    LAYER_CONTENT + 1,
+                    None,
+                );
+            }
+        }
+
+        cx.scene.end_clip();
+
+        // Header bottom border.
+        let border_y = snap_to_physical(rect.y + header_h - 1.0, sf);
+        cx.scene.push_rect(
+            RectF::new(rect.x, border_y, rect.width, 1.0),
+            separator_color,
+            LAYER_CONTENT + 1,
+            None,
+        );
+    }
+
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        if let Event::Key(ke) = event {
+            if phase == EventPhase::Target {
+                return self.handle_keyboard(cx, ke);
+            }
+            return false;
+        }
+
+        let Event::Pointer(pe) = event else {
+            return false;
+        };
+
+        match pe.kind {
+            PointerEventKind::Move => match self.resize_state {
+                ResizeState::Idle => {
+                    if phase != EventPhase::Target && phase != EventPhase::Bubble {
+                        return false;
+                    }
+                    if cx.has_pointer_capture() {
+                        return false;
+                    }
+                    let Some(rect) = cx.widget_global_rect() else {
+                        return false;
+                    };
+                    let local_x = pe.global_pos.0 - rect.x;
+                    let hit_sep = self.hit_test_separator(local_x);
+                    self.core.borrow_mut().hovered_separator = hit_sep;
+                    if hit_sep.is_some() {
+                        cx.request_cursor(CursorIcon::ColResize);
+                    }
+                    false
+                }
+                ResizeState::Armed {
+                    column_id,
+                    start_x,
+                    initial_width,
+                } => {
+                    self.resize_state = ResizeState::Dragging {
+                        column_id,
+                        start_x,
+                        initial_width,
+                    };
+                    cx.capture_pointer(PointerButton::Primary);
+                    let delta_x = pe.global_pos.0 - start_x;
+                    let new_width = initial_width + delta_x;
+                    self.apply_column_width(column_id, new_width);
+                    cx.invalidate_layout();
+                    if let Some(body_id) = self.core.borrow().body_widget_id {
+                        cx.invalidate_layout_by_id(body_id);
+                    }
+                    cx.request_continuous_frames();
+                    cx.request_cursor(CursorIcon::ColResize);
+                    true
+                }
+                ResizeState::Dragging {
+                    column_id,
+                    start_x,
+                    initial_width,
+                } => {
+                    if phase != EventPhase::Capture && phase != EventPhase::Target {
+                        return false;
+                    }
+                    let delta_x = pe.global_pos.0 - start_x;
+                    let new_width = initial_width + delta_x;
+                    self.apply_column_width(column_id, new_width);
+                    cx.invalidate_layout();
+                    if let Some(body_id) = self.core.borrow().body_widget_id {
+                        cx.invalidate_layout_by_id(body_id);
+                    }
+                    cx.request_continuous_frames();
+                    cx.request_cursor(CursorIcon::ColResize);
+                    true
+                }
+            },
+            PointerEventKind::Down => {
+                if pe.button != Some(PointerButton::Primary) {
+                    return false;
+                }
+                if !matches!(self.resize_state, ResizeState::Idle) {
+                    return false;
+                }
+                if phase != EventPhase::Target && phase != EventPhase::Bubble {
+                    return false;
+                }
+                if cx.has_pointer_capture() {
+                    return false;
+                }
+                let Some(rect) = cx.widget_global_rect() else {
+                    return false;
+                };
+                let local_x = pe.global_pos.0 - rect.x;
+                let Some(column_id) = self.hit_test_separator(local_x) else {
+                    return false;
+                };
+                let initial_width = self.get_column_width(column_id).unwrap_or(100.0);
+                self.resize_state = ResizeState::Armed {
+                    column_id,
+                    start_x: pe.global_pos.0,
+                    initial_width,
+                };
+                self.core.borrow_mut().active_resize_separator = Some(column_id);
+                cx.request_cursor(CursorIcon::ColResize);
+                true
+            }
+            PointerEventKind::Up => {
+                if pe.button != Some(PointerButton::Primary) {
+                    return false;
+                }
+                match self.resize_state {
+                    ResizeState::Dragging { .. } => {
+                        if phase == EventPhase::Capture || phase == EventPhase::Target {
+                            cx.release_pointer();
+                            self.finalize_resize();
+                            return true;
+                        }
+                        false
+                    }
+                    ResizeState::Armed { .. } => {
+                        if phase == EventPhase::Target || phase == EventPhase::Bubble {
+                            self.finalize_resize();
+                            return true;
+                        }
+                        false
+                    }
+                    ResizeState::Idle => false,
+                }
+            }
+            _ => false,
+        }
+    }
+
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    fn debug_type_name(&self) -> &'static str {
+        "PropertyEditor"
+    }
+
+    fn focusable(&self) -> bool {
+        true
+    }
+
+    fn on_focus(&mut self, cx: &mut EventContext) {
+        self.core.borrow_mut().focused = true;
+        cx.invalidate_layout();
+    }
+
+    fn on_blur(&mut self, cx: &mut EventContext) {
+        self.core.borrow_mut().focused = false;
+        if !matches!(self.resize_state, ResizeState::Idle) {
+            if matches!(self.resize_state, ResizeState::Dragging { .. }) {
+                cx.release_pointer();
+            }
+            self.cancel_resize();
+        }
+        cx.invalidate_layout();
+    }
+}
+
+impl WidgetDowncast for PropertyEditor {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+}
+
+// =============================================================================
+// PropertyEditorBody (content widget inside ScrollArea).
+// =============================================================================
+
+/// Inner body widget — paints rows, handles row clicks + disclosure clicks.
+pub struct PropertyEditorBody {
+    id: WidgetInternalId,
+    core: Rc<RefCell<PropertyEditorCore>>,
+    visible_rows: Vec<VisibleRow>,
+    first_sorted: usize,
+    viewport_height: f32,
+    content_height: f32,
+}
+
+impl PropertyEditorBody {
+    fn new(core: Rc<RefCell<PropertyEditorCore>>) -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            core,
+            visible_rows: Vec::new(),
+            first_sorted: 0,
+            viewport_height: 0.0,
+            content_height: 0.0,
+        }
+    }
+
+    /// Hit-test viewport-local Y → visible row index.
+    fn hit_test_row(&self, local_y: f32) -> Option<usize> {
+        let core = self.core.borrow();
+        let row_height = core.hts.row_height();
+        let scroll_offset = core.hts.scroll_offset();
+        drop(core);
+
+        if row_height <= 0.0 || local_y < 0.0 || local_y >= self.viewport_height {
+            return None;
+        }
+        let content_y = local_y + scroll_offset;
+        let sorted_index = (content_y / row_height).floor() as usize;
+        if sorted_index < self.first_sorted {
+            return None;
+        }
+        let vi = sorted_index - self.first_sorted;
+        if vi < self.visible_rows.len() {
+            Some(vi)
+        } else {
+            None
+        }
+    }
+
+    /// Whether the local_x lies on a column separator (allow bubble for resize).
+    fn is_on_separator(&self, local_x: f32) -> bool {
+        let core = self.core.borrow();
+        let Some(layout) = core.hts.try_column_layout() else {
+            return false;
+        };
+        let slots: Vec<_> = layout.header_slots().collect();
+        drop(core);
+        if slots.len() <= 1 {
+            return false;
+        }
+        slots[..slots.len() - 1]
+            .iter()
+            .any(|slot| (local_x - (slot.x + slot.width - 1.0)).abs() <= SEPARATOR_HIT_HALF_WIDTH)
+    }
+
+    /// Whether `local_x` lies on the disclosure hit box for the given visible row.
+    fn is_on_disclosure(&self, local_x: f32, vi: usize) -> bool {
+        if vi >= self.visible_rows.len() {
+            return false;
+        }
+        let vr = &self.visible_rows[vi];
+        if !vr.has_children {
+            return false;
+        }
+        let core = self.core.borrow();
+        let name_col_id = core.name_column_id;
+        let layout = match core.hts.try_column_layout() {
+            Some(l) => l,
+            None => return false,
+        };
+        let name_slot = match layout.body_slots().find(|s| s.column_id == name_col_id) {
+            Some(s) => s,
+            None => return false,
+        };
+        let indent = vr.depth as f32 * TREE_INDENT_STEP;
+        let bx = name_slot.x + indent + (TREE_INDENT_STEP - TREE_CONTROL_WIDTH) * 0.5;
+        local_x >= bx && local_x < bx + TREE_CONTROL_WIDTH
+    }
+}
+
+impl Widget for PropertyEditorBody {
+    fn layout(
+        &mut self,
+        _cx: &mut LayoutContext,
+        constraints: Constraints,
+        _children: &[crate::core::widget_tree::NodeId],
+    ) -> LayoutResult {
+        let available_width = constraints.max_width;
+        let available_height = constraints.max_height;
+
+        let mut core = self.core.borrow_mut();
+        core.hts.set_viewport_height(available_height);
+
+        let (visible, total_count) = core.hts.visible_rows_with_total();
+        let row_height = core.hts.row_height();
+        let scroll_offset = core.hts.scroll_offset();
+        let content_width = core.hts.column_layout().total_width();
+        drop(core);
+
+        self.visible_rows = visible;
+        self.first_sorted = if row_height > 0.0 {
+            (scroll_offset / row_height).floor() as usize
+        } else {
+            0
+        };
+        self.viewport_height = available_height;
+        let content_height = total_count as f32 * row_height;
+        self.content_height = content_height;
+
+        let size = Size::new(available_width, available_height);
+        let content_size = Size::new(content_width, content_height);
+        LayoutResult::new(size, content_size)
+    }
+
+    fn paint(
+        &self,
+        cx: &mut PaintContext,
+        rect: RectF,
+        _children: &[crate::core::widget_tree::NodeId],
+    ) {
+        let theme = cx.theme;
+        let font_size = theme.typography.font_size;
+
+        let content_width = self.core.borrow().hts.column_layout().total_width();
+        let row_bg_width = content_width.max(rect.width);
+
+        // Default body background spanning full content extent.
+        cx.scene.push_rect(
+            RectF::new(
+                rect.x,
+                rect.y,
+                row_bg_width,
+                self.content_height.max(rect.height),
+            ),
+            theme.colors.list.row_background,
+            LAYER_CONTENT - 2,
+            None,
+        );
+
+        if self.visible_rows.is_empty() {
+            return;
+        }
+
+        let core = self.core.borrow();
+        let row_height = core.hts.row_height();
+        let name_col_id = core.name_column_id;
+        let value_col_id = core.value_column_id;
+        let slots: Vec<_> = core.hts.column_layout().body_slots().collect();
+        let sep_slots: Vec<_> = core.hts.column_layout().header_slots().collect();
+        let hovered_sep = core.hovered_separator;
+        let active_sep = core.active_resize_separator;
+        let scroll_y = core.hts.scroll_offset();
+        let focused_node_id = core.focused_node_id;
+        let core_focused = core.focused;
+
+        let first_sorted = self.first_sorted;
+
+        let sf = cx.scene.scale_factor();
+        let base_x = rect.x;
+        let snapped_y = snap_to_physical(rect.y, sf);
+        let row_y_abs = |vi: usize| -> f32 { snapped_y + (first_sorted + vi) as f32 * row_height };
+
+        let name_slot = slots.iter().find(|s| s.column_id == name_col_id).copied();
+        let value_slot = slots.iter().find(|s| s.column_id == value_col_id).copied();
+
+        let list_colors = &theme.colors.list;
+
+        // Pass 1: Section row backgrounds (header-style strip across full width)
+        // and focus/alternating backgrounds.
+        for (i, vr) in self.visible_rows.iter().enumerate() {
+            let row_y = row_y_abs(i);
+            let row_rect = RectF::new(base_x, row_y, row_bg_width, row_height);
+
+            // Section header background.
+            let is_section = self
+                .core
+                .borrow()
+                .nodes
+                .get(&vr.node_id)
+                .map(|n| n.value.is_section())
+                .unwrap_or(false);
+            if is_section {
+                cx.scene.push_rect(
+                    row_rect,
+                    theme.colors.list.header_background,
+                    LAYER_CONTENT - 2,
+                    None,
+                );
+            } else if (first_sorted + i) % 2 == 1 {
+                // Alternating row background — subtle stripe via row_selected_inactive
+                // is too heavy; reuse header_background at lower opacity isn't trivial.
+                // Use the existing list striping via row_background_alt when available;
+                // otherwise leave the default bg painted earlier.
+                // Halcyon's theme doesn't ship a separate alt color universally;
+                // fall back to subtle border tint at low alpha for visibility.
+                let mut alt = theme.colors.borders.subtle;
+                alt.a = 0.25;
+                cx.scene.push_rect(row_rect, alt, LAYER_CONTENT - 2, None);
+            }
+
+            if focused_node_id == Some(vr.node_id) {
+                let sel_color = if core_focused {
+                    list_colors.row_selected
+                } else {
+                    list_colors.row_selected_inactive
+                };
+                cx.scene
+                    .push_rect(row_rect, sel_color, LAYER_CONTENT - 2, None);
+                cx.scene.push_border_rect(
+                    row_rect,
+                    theme.colors.borders.focus,
+                    1.0,
+                    LAYER_CONTENT,
+                    None,
+                );
+            }
+        }
+
+        // Pass 2: Tree guide lines (clipped to name column).
+        if let Some(ts) = name_slot {
+            let tree_col_x = base_x + ts.x;
+
+            let row_projections: Vec<_> = self
+                .visible_rows
+                .iter()
+                .enumerate()
+                .map(|(vi, vr)| RowProjection {
+                    row_id: RowId::from_raw(vr.row_index as u64),
+                    row_index: vi,
+                    y_offset: (first_sorted + vi) as f32 * row_height,
+                    height: row_height,
+                })
+                .collect();
+
+            let content_top = row_y_abs(0);
+            let content_h = self.visible_rows.len() as f32 * row_height;
+            let tree_col_sep_x = snap_to_physical(base_x + ts.x + ts.width - 1.0, sf);
+            let tree_clip_w = (tree_col_sep_x - tree_col_x).max(0.0);
+            let clip = RectF::new(tree_col_x, content_top, tree_clip_w, content_h);
+            cx.scene.begin_clip(clip, None);
+
+            let guide_color = tree_paint::compute_guide_color(
+                theme.colors.list.row_background,
+                theme.colors.list.text,
+            );
+            let render_data = VisibleRowsRender(&self.visible_rows);
+            let guide_rects: Vec<RectF> = tree_paint::build_tree_guide_rects(
+                &row_projections,
+                &render_data,
+                tree_col_x,
+                TREE_INDENT_STEP,
+                GUIDE_LINE_WIDTH,
+                rect.y,
+                sf,
+            );
+            cx.scene
+                .push_rect_mesh(&guide_rects, guide_color, LAYER_CONTENT - 1);
+
+            cx.scene.end_clip();
+        }
+
+        // Pass 3: Per-row content (label, disclosure, value text).
+        let text_padding = theme.list_geom.padding_x;
+
+        for (i, vr) in self.visible_rows.iter().enumerate() {
+            let row_y = row_y_abs(i);
+            let indent = vr.depth as f32 * TREE_INDENT_STEP;
+            let is_focused_row = focused_node_id == Some(vr.node_id);
+            let text_color = if is_focused_row {
+                list_colors.text_selected
+            } else {
+                list_colors.text
+            };
+
+            let prop = self.core.borrow().nodes.get(&vr.node_id).map(|n| {
+                (
+                    n.value.is_section(),
+                    n.value.display_text(),
+                    matches!(n.value, PropertyValue::ReadOnly(_)),
+                )
+            });
+            let (is_section, value_text, is_readonly) = prop.unwrap_or((false, String::new(), false));
+
+            // --- Name column ---
+            if let Some(slot) = name_slot {
+                let cell_x = base_x + slot.x;
+                let col_sep_x = snap_to_physical(base_x + slot.x + slot.width - 1.0, sf);
+                let cell_clip_w = (col_sep_x - cell_x).max(0.0);
+                let cell_rect = RectF::new(cell_x, row_y, cell_clip_w, row_height);
+                cx.scene.begin_clip(cell_rect, None);
+
+                if vr.has_children {
+                    // Disclosure indicator triangle.
+                    let bx = cell_x + indent + (TREE_INDENT_STEP - TREE_CONTROL_WIDTH) * 0.5;
+                    let by = row_y;
+                    let disc_rect = RectF::new(bx, by, TREE_CONTROL_WIDTH, row_height);
+                    paint_disclosure_indicator(cx, disc_rect, vr.expanded, LAYER_CONTENT);
+                }
+
+                let label_x = if vr.has_children {
+                    cell_x + indent + TREE_INDENT_STEP
+                } else {
+                    cell_x + indent + TREE_INDENT_STEP
+                };
+                let max_w = slot.width - indent - TREE_INDENT_STEP;
+                if max_w > 0.0 && !vr.label.is_empty() {
+                    let label_color = if is_section {
+                        theme.colors.typography.secondary
+                    } else {
+                        text_color
+                    };
+                    let run = cx.text_engine.shape(&vr.label, font_size);
+                    let text_y = row_y + (row_height - run.height) / 2.0;
+                    cx.text_engine
+                        .draw(&run, label_x, text_y, label_color, cx.scene);
+                }
+
+                cx.scene.end_clip();
+            }
+
+            // --- Value column (skipped for sections) ---
+            if !is_section {
+                if let Some(slot) = value_slot {
+                    let cell_x = base_x + slot.x;
+                    let col_sep_x = snap_to_physical(base_x + slot.x + slot.width - 1.0, sf);
+                    let cell_clip_w = (col_sep_x - cell_x).max(0.0);
+                    let cell_rect = RectF::new(cell_x, row_y, cell_clip_w, row_height);
+                    cx.scene.begin_clip(cell_rect, None);
+
+                    if !value_text.is_empty() {
+                        let value_color = if is_readonly {
+                            theme.colors.typography.secondary
+                        } else {
+                            text_color
+                        };
+                        let run = cx.text_engine.shape(&value_text, font_size);
+                        let text_y = row_y + (row_height - run.height) / 2.0;
+                        let text_x = cell_x + text_padding;
+                        cx.text_engine
+                            .draw(&run, text_x, text_y, value_color, cx.scene);
+                    }
+
+                    cx.scene.end_clip();
+                }
+            }
+        }
+
+        // Pass 4: Column separators (body coords match header).
+        {
+            let inter_column_slots = &sep_slots[..sep_slots.len().saturating_sub(1)];
+            for slot in inter_column_slots {
+                let is_active = active_sep == Some(slot.column_id);
+                let is_hovered = hovered_sep == Some(slot.column_id);
+                if is_active || is_hovered {
+                    continue;
+                }
+                let sep_x = snap_to_physical(base_x + slot.x + slot.width - 1.0, sf);
+                cx.scene.push_rect(
+                    RectF::new(sep_x, rect.y + scroll_y, 1.0, rect.height),
+                    cx.theme.colors.borders.subtle,
+                    LAYER_CONTENT + 1,
+                    None,
+                );
+            }
+            for slot in inter_column_slots {
+                let is_active = active_sep == Some(slot.column_id);
+                let is_hovered = hovered_sep == Some(slot.column_id);
+                if !is_active && !is_hovered {
+                    continue;
+                }
+                let sep_x = snap_to_physical(base_x + slot.x + slot.width - 1.0, sf);
+                let (sep_w, sep_color) = if is_active {
+                    (2.0, cx.theme.colors.borders.focus)
+                } else {
+                    (2.0, cx.theme.colors.borders.default)
+                };
+                cx.scene.push_rect(
+                    RectF::new(sep_x, rect.y + scroll_y, sep_w, rect.height),
+                    sep_color,
+                    LAYER_CONTENT + 2,
+                    None,
+                );
+            }
+        }
+
+        drop(core);
+    }
+
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        if self.core.borrow().body_widget_id.is_none() {
+            self.core.borrow_mut().body_widget_id = Some(cx.widget_id);
+        }
+
+        if phase != EventPhase::Target {
+            return false;
+        }
+
+        let Event::Pointer(pe) = event else {
+            return false;
+        };
+
+        match pe.kind {
+            PointerEventKind::Down => {
+                if pe.button != Some(PointerButton::Primary) {
+                    return false;
+                }
+                let Some(rect) = cx.widget_global_rect() else {
+                    return false;
+                };
+                let local_x = pe.global_pos.0 - rect.x;
+                let local_y = pe.global_pos.1 - rect.y;
+
+                if self.is_on_separator(local_x) {
+                    return false;
+                }
+
+                let Some(vi) = self.hit_test_row(local_y) else {
+                    return false;
+                };
+
+                let node_id = self.visible_rows[vi].node_id;
+
+                // Disclosure hit → toggle expansion.
+                if self.is_on_disclosure(local_x, vi) {
+                    self.core.borrow_mut().hts.toggle_by_id(node_id);
+                    cx.invalidate_layout();
+                    return true;
+                }
+
+                // Otherwise focus the row.
+                self.core.borrow_mut().focused_node_id = Some(node_id);
+                cx.invalidate_layout();
+                true
+            }
+            PointerEventKind::DoubleClick => {
+                if pe.button != Some(PointerButton::Primary) {
+                    return false;
+                }
+                let Some(rect) = cx.widget_global_rect() else {
+                    return false;
+                };
+                let local_x = pe.global_pos.0 - rect.x;
+                let local_y = pe.global_pos.1 - rect.y;
+                if self.is_on_separator(local_x) {
+                    return false;
+                }
+                let Some(vi) = self.hit_test_row(local_y) else {
+                    return false;
+                };
+                let vr = &self.visible_rows[vi];
+                if vr.has_children {
+                    let node_id = vr.node_id;
+                    self.core.borrow_mut().hts.toggle_by_id(node_id);
+                    cx.invalidate_layout();
+                    return true;
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+
+    fn sync_scroll(&mut self, scroll_y: f32) -> bool {
+        let mut core = self.core.borrow_mut();
+        let prev = core.hts.scroll_offset();
+        if (scroll_y - prev).abs() < 0.01 {
+            return false;
+        }
+        core.hts.scroll_to(scroll_y);
+        true
+    }
+
+    fn take_requested_scroll_y(&mut self) -> Option<f32> {
+        self.core.borrow_mut().requested_scroll_y.take()
+    }
+
+    fn separator_hit_bands(&self) -> Option<Vec<f32>> {
+        let core = self.core.borrow();
+        let layout = core.hts.try_column_layout()?;
+        let slots: Vec<_> = layout.header_slots().collect();
+        if slots.len() <= 1 {
+            return Some(Vec::new());
+        }
+        Some(
+            slots[..slots.len() - 1]
+                .iter()
+                .map(|slot| slot.x + slot.width - 1.0)
+                .collect(),
+        )
+    }
+
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    fn needs_viewport_constraint(&self) -> bool {
+        true
+    }
+
+    fn debug_type_name(&self) -> &'static str {
+        "PropertyEditorBody"
+    }
+}
+
+impl WidgetDowncast for PropertyEditorBody {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+}

@@ -50,6 +50,7 @@ pub mod order_book_body;
 pub mod panel;
 pub mod popup_menu;
 pub mod progress_bar;
+pub mod property_editor;
 pub mod radio_button;
 pub mod radio_group;
 pub mod radio_group_widget;
