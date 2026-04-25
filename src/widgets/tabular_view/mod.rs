@@ -57,6 +57,8 @@ pub mod separators;
 pub mod sort;
 pub mod tree_paint;
 pub mod view_config;
+pub mod cell_lifecycle;
+pub mod dirty;
 
 use std::cell::UnsafeCell;
 
