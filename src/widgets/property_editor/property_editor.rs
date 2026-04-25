@@ -19,14 +19,70 @@ use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::ordered_selection::OrderedIndex;
 use crate::core::paint::LAYER_CONTENT;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::core::widget_tree::NodeId;
 use crate::engines::hierarchical::{HierarchicalTabularSubstrate, NodeMeta, VisibleRow};
+use crate::model::default_selection_resolver::DefaultSelectionResolver;
+use crate::model::selection_resolver::{OptionId, ResolverHandle};
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
+use crate::widgets::checkbox::Checkbox;
+use crate::widgets::combo_box::ComboBox;
 use crate::widgets::disclosure_indicator::paint_disclosure_indicator;
+use crate::widgets::label::Label;
 use crate::widgets::tabular_view::column::{Column, ColumnId, ColumnModel};
 use crate::widgets::tabular_view::row::{RowId, RowProjection};
 use crate::widgets::tabular_view::tree_paint::{self, TreeRenderData};
+use crate::widgets::text_field::TextField;
 
 use super::types::{PropertyDataSource, PropertyNode, PropertyValue};
+
+// =============================================================================
+// Editor widget factory (SPEC-HAL-260 §6.1)
+// =============================================================================
+
+/// Create the appropriate editor widget for a PropertyValue.
+///
+/// SPEC-HAL-260 §6.1: Type → Widget mapping.
+/// Phase 2: widgets are mounted in the value column for visible rows.
+/// They are interactive but their changes do NOT flow back to
+/// PropertyDataSource (Phase 3 wires the commit pipeline).
+fn create_value_widget(value: &PropertyValue) -> Option<Box<dyn Widget>> {
+    match value {
+        PropertyValue::Bool(checked) => Some(Box::new(Checkbox::checked(*checked))),
+        PropertyValue::String(s) => Some(Box::new(TextField::new().with_text(s.clone()))),
+        PropertyValue::Integer(n) => {
+            Some(Box::new(TextField::new().with_text(n.to_string())))
+        }
+        PropertyValue::Float(f) => {
+            Some(Box::new(TextField::new().with_text(format!("{:.2}", f))))
+        }
+        PropertyValue::Choice { selected: _, options } => {
+            let resolver = ResolverHandle::new(DefaultSelectionResolver::strict());
+            let mut cb = ComboBox::new(resolver);
+            let opts: Vec<(OptionId, &str)> = options
+                .iter()
+                .enumerate()
+                .map(|(i, s)| (OptionId::from_raw(i as u64), s.as_str()))
+                .collect();
+            cb.set_options(&opts);
+            Some(Box::new(cb))
+        }
+        PropertyValue::KeyBinding(s) => {
+            Some(Box::new(TextField::new().with_text(s.clone())))
+        }
+        PropertyValue::Color(c) => {
+            // Phase 2: display as hex text. Phase 4 adds ColorPickerField.
+            let hex = format!(
+                "#{:02X}{:02X}{:02X}",
+                (c.r * 255.0) as u8,
+                (c.g * 255.0) as u8,
+                (c.b * 255.0) as u8,
+            );
+            Some(Box::new(TextField::new().with_text(hex)))
+        }
+        PropertyValue::ReadOnly(s) => Some(Box::new(Label::new(s.clone()))),
+        PropertyValue::Section => None,
+    }
+}
 
 /// Tree indentation per depth level (pixels).
 const TREE_INDENT_STEP: f32 = 20.0;
@@ -711,6 +767,9 @@ pub struct PropertyEditorBody {
     first_sorted: usize,
     viewport_height: f32,
     content_height: f32,
+    /// Mounted value cell widgets, keyed by node_id.
+    /// Created when a row becomes visible, removed when off-screen.
+    value_widgets: HashMap<u64, NodeId>,
 }
 
 impl PropertyEditorBody {
@@ -722,6 +781,7 @@ impl PropertyEditorBody {
             first_sorted: 0,
             viewport_height: 0.0,
             content_height: 0.0,
+            value_widgets: HashMap::new(),
         }
     }
 
@@ -792,7 +852,7 @@ impl PropertyEditorBody {
 impl Widget for PropertyEditorBody {
     fn layout(
         &mut self,
-        _cx: &mut LayoutContext,
+        cx: &mut LayoutContext,
         constraints: Constraints,
         _children: &[crate::core::widget_tree::NodeId],
     ) -> LayoutResult {
@@ -817,6 +877,79 @@ impl Widget for PropertyEditorBody {
         self.viewport_height = available_height;
         let content_height = total_count as f32 * row_height;
         self.content_height = content_height;
+
+        // ---------------------------------------------------------------------
+        // SPEC-HAL-260 §6: Mount/unmount value cell widgets for visible rows.
+        //
+        // Mirrors ExpandableRowHost::sync — diff visible set against
+        // currently mounted widgets, mount missing, unmount stale.
+        // ---------------------------------------------------------------------
+        let self_node_id = cx
+            .current_node()
+            .expect("PropertyEditorBody must have current_node during layout");
+
+        let visible_set: std::collections::HashSet<u64> =
+            self.visible_rows.iter().map(|vr| vr.node_id).collect();
+
+        // Unmount widgets for nodes that are no longer visible.
+        let stale: Vec<u64> = self
+            .value_widgets
+            .keys()
+            .copied()
+            .filter(|id| !visible_set.contains(id))
+            .collect();
+        for id in stale {
+            if let Some(child_node) = self.value_widgets.remove(&id) {
+                cx.tree.remove_node(child_node);
+            }
+        }
+
+        // Mount widgets for newly visible nodes.
+        let to_mount: Vec<u64> = self
+            .visible_rows
+            .iter()
+            .map(|vr| vr.node_id)
+            .filter(|id| !self.value_widgets.contains_key(id))
+            .collect();
+        for node_id in to_mount {
+            let widget_opt = {
+                let core = self.core.borrow();
+                core.nodes
+                    .get(&node_id)
+                    .and_then(|p| create_value_widget(&p.value))
+            };
+            if let Some(widget) = widget_opt {
+                let child_node = cx.tree.add_child(self_node_id, widget, None, 0);
+                self.value_widgets.insert(node_id, child_node);
+            }
+        }
+
+        // Position each mounted value widget within its row's value cell.
+        let value_slot = {
+            let core = self.core.borrow();
+            let value_col_id = core.value_column_id;
+            core.hts
+                .try_column_layout()
+                .and_then(|l| l.body_slots().find(|s| s.column_id == value_col_id))
+        };
+
+        if let Some(slot) = value_slot {
+            let first_sorted = self.first_sorted;
+            for (i, vr) in self.visible_rows.iter().enumerate() {
+                if let Some(&child_node) = self.value_widgets.get(&vr.node_id) {
+                    let cell_x = slot.x;
+                    let cell_y = (first_sorted + i) as f32 * row_height;
+                    let cell_w = slot.width;
+                    let cell_h = row_height;
+                    let cell_constraints = Constraints::tight(Size::new(cell_w, cell_h));
+                    cx.layout_child(child_node, cell_constraints);
+                    cx.set_child_rect(
+                        child_node,
+                        RectF::new(cell_x, cell_y, cell_w, cell_h),
+                    );
+                }
+            }
+        }
 
         let size = Size::new(available_width, available_height);
         let content_size = Size::new(content_width, content_height);
@@ -1030,7 +1163,10 @@ impl Widget for PropertyEditorBody {
             }
 
             // --- Value column (skipped for sections) ---
-            if !is_section {
+            // SPEC-HAL-260 §6: When a value widget is mounted for this row,
+            // the widget paints itself. Only render the text fallback when
+            // no widget is mounted (transition state, missing factory, etc.).
+            if !is_section && !self.value_widgets.contains_key(&vr.node_id) {
                 if let Some(slot) = value_slot {
                     let cell_x = base_x + slot.x;
                     let col_sep_x = snap_to_physical(base_x + slot.x + slot.width - 1.0, sf);
