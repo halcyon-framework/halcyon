@@ -4,6 +4,17 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.9.0-alpha] — 2026-04-30
+
+### Added
+- **PropertyEditorHandle** — external control handle obtained via `PropertyEditor::handle()`. Cloneable; lets a consumer call `set_filter` / `clear_filter` / `invalidate_data` from outside the widget tree (e.g., from a TextField callback).
+- **TextField `set_on_change`** — fires after every text mutation (typing, Backspace, Delete, Space, Cut, Paste, Undo, Redo) with the current text. Separate from `set_on_submit`. Enables live-as-you-type behavior in consumer widgets.
+- **PropertyEditor demo: live filter** — search bar at the top of the demo wires `set_on_change` to `PropertyEditorHandle::set_filter` for live filtering.
+- **PropertyEditor demo: validation** — `SettingsSource` overrides `validate()` for Auto-save Interval, Proxy Port, Font Size, Corner Radius. Invalid commits keep the editor open and render the error inline.
+
+### Changed
+- **Caret thickness** — `Theme::caret_thickness` 2.0 → 1.0 px.
+
 ## [0.8.0-alpha] — 2026-04-30
 
 ### Added

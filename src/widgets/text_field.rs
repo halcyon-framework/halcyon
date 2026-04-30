@@ -186,6 +186,9 @@ pub struct TextField {
     /// Character filter. When set, only characters passing this
     /// filter are inserted. Others are silently consumed.
     input_filter: Option<Box<dyn Fn(char) -> bool>>,
+    /// Called after every text mutation (typing, delete, paste, undo).
+    /// Receives the current text content.
+    on_change: Option<Box<dyn FnMut(&str)>>,
 }
 
 impl TextField {
@@ -210,6 +213,7 @@ impl TextField {
             on_cancel: None,
             start_captured: false,
             input_filter: None,
+            on_change: None,
         }
     }
 
@@ -232,6 +236,21 @@ impl TextField {
     /// Others are silently consumed.
     pub fn set_input_filter<F: Fn(char) -> bool + 'static>(&mut self, filter: F) {
         self.input_filter = Some(Box::new(filter));
+    }
+
+    /// Set a callback that fires after every text mutation.
+    ///
+    /// Called after typing, deletion, paste, and undo/redo.
+    /// Receives the current text content.
+    pub fn set_on_change<F: FnMut(&str) + 'static>(&mut self, f: F) {
+        self.on_change = Some(Box::new(f));
+    }
+
+    /// Fire the on_change callback with the current text.
+    fn fire_on_change(&mut self) {
+        if let Some(cb) = &mut self.on_change {
+            cb(self.state.document.text());
+        }
     }
 
     /// SPEC-HAL-101 Stage-4: Update caret blink state using frame time.
@@ -393,6 +412,7 @@ impl TextField {
             self.state.layout_cache.mark_stale();
             cx.invalidate_layout();
             self.reset_caret_blink(cx);
+            self.fire_on_change();
         }
         performed
     }
@@ -417,6 +437,7 @@ impl TextField {
             self.state.layout_cache.mark_stale();
             cx.invalidate_layout();
             self.reset_caret_blink(cx);
+            self.fire_on_change();
         }
         performed
     }
@@ -1186,6 +1207,7 @@ impl Widget for TextField {
                         self.layout_dirty.set(true);
                         self.state.layout_cache.mark_stale();
                         cx.invalidate_layout();
+                        self.fire_on_change();
                         cursor_moved = true;
                     }
                     KeyCode::Delete => {
@@ -1212,6 +1234,7 @@ impl Widget for TextField {
                         self.layout_dirty.set(true);
                         self.state.layout_cache.mark_stale();
                         cx.invalidate_layout();
+                        self.fire_on_change();
                         cursor_moved = true;
                     }
                     // Space is treated as text input (prevents activation fallback)
@@ -1231,6 +1254,7 @@ impl Widget for TextField {
                         self.layout_dirty.set(true);
                         self.state.layout_cache.mark_stale();
                         cx.invalidate_layout();
+                        self.fire_on_change();
                         return true;
                     }
                     _ => {}
@@ -1337,6 +1361,7 @@ impl Widget for TextField {
                         self.state.layout_cache.mark_stale();
                         cx.invalidate_layout();
                         self.reset_caret_blink(cx);
+                        self.fire_on_change();
                     }
                     return true;
                 }
@@ -1372,6 +1397,7 @@ impl Widget for TextField {
                             self.layout_dirty.set(true);
                             self.state.layout_cache.mark_stale();
                             cx.invalidate_layout();
+                            self.fire_on_change();
                         }
                     }
                     return true;
@@ -1409,6 +1435,7 @@ impl Widget for TextField {
                 self.reset_caret_blink(cx);
                 self.layout_dirty.set(true);
                 self.state.layout_cache.mark_stale();
+                self.fire_on_change();
                 cx.invalidate_layout();
                 true
             }

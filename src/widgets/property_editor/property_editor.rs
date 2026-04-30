@@ -456,6 +456,18 @@ impl PropertyEditor {
         self.core.borrow_mut().tree_chrome = config;
     }
 
+    /// Get a handle for external control of this PropertyEditor.
+    ///
+    /// The handle can be stored by the consumer and used to call
+    /// set_filter() / clear_filter() / invalidate_data() from
+    /// outside the widget tree (e.g., from Screen::handle_input
+    /// or a filter TextField callback).
+    pub fn handle(&self) -> PropertyEditorHandle {
+        PropertyEditorHandle {
+            core: self.core.clone(),
+        }
+    }
+
     /// Hit-test header separators (returns column whose right edge is near `local_x`).
     fn hit_test_separator(&self, local_x: f32) -> Option<ColumnId> {
         let core = self.core.borrow();
@@ -741,6 +753,43 @@ impl PropertyEditor {
 impl Default for PropertyEditor {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// External control handle for PropertyEditor.
+///
+/// Obtained via `PropertyEditor::handle()`. Can be stored and
+/// used to control the PropertyEditor from outside the widget
+/// tree — e.g., a filter TextField callback, or
+/// Screen::handle_input for keyboard-driven filter toggle.
+#[derive(Clone)]
+pub struct PropertyEditorHandle {
+    core: Rc<RefCell<PropertyEditorCore>>,
+}
+
+impl PropertyEditorHandle {
+    /// Filter visible properties by label substring (case-insensitive).
+    pub fn set_filter(&self, query: &str) {
+        let q = if query.is_empty() {
+            None
+        } else {
+            Some(query.to_lowercase())
+        };
+        let mut core = self.core.borrow_mut();
+        core.filter_query = q;
+        core.filter_revision += 1;
+    }
+
+    /// Clear the active filter. Shows all properties.
+    pub fn clear_filter(&self) {
+        let mut core = self.core.borrow_mut();
+        core.filter_query = None;
+        core.filter_revision += 1;
+    }
+
+    /// Force re-read from the data source.
+    pub fn invalidate_data(&self) {
+        self.core.borrow_mut().data_revision = u64::MAX;
     }
 }
 
