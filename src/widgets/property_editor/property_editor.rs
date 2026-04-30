@@ -185,6 +185,18 @@ struct PropertyEditorCore {
     /// When true, PropertyEditor captures the next key combination
     /// for a KeyBinding property. No editor widget is mounted.
     keybind_capture: bool,
+    /// Active filter query. Case-insensitive substring match on labels.
+    /// None = show all. Empty string = show all.
+    filter_query: Option<String>,
+    /// Revision counter for filter changes. Body checks this
+    /// to know when to re-filter visible_rows.
+    filter_revision: u64,
+    /// All value column IDs (first is primary, same as value_column_id).
+    value_column_ids: Vec<ColumnId>,
+    /// Column index of the cell being edited (0 for primary value).
+    editing_column: usize,
+    /// Current validation error message (shown inline).
+    validation_error: Option<String>,
 }
 
 impl PropertyEditorCore {
@@ -193,14 +205,19 @@ impl PropertyEditorCore {
     ///
     /// SPEC-HAL-260 §6.2: Editor commit pipeline.
     fn commit_value(&mut self, node_id: u64, new_value: PropertyValue) {
-        // Update the local node map.
-        if let Some(node) = self.nodes.get_mut(&node_id) {
-            node.value = new_value.clone();
+        let column = self.editing_column;
+
+        // Column 0 owns PropertyNode::value; extra columns are managed by the
+        // data source via commit_cell().
+        if column == 0 {
+            if let Some(node) = self.nodes.get_mut(&node_id) {
+                node.value = new_value.clone();
+            }
         }
 
-        // Notify data source.
+        // Notify data source via commit_cell (defaults to commit() for column 0).
         if let Some(ds) = &self.data_source {
-            ds.borrow_mut().commit(node_id, new_value.clone());
+            ds.borrow_mut().commit_cell(node_id, column, new_value.clone());
         }
 
         // Notify consumer callback.
@@ -271,6 +288,11 @@ impl PropertyEditor {
                 pending_commit: None,
                 pending_cancel: None,
                 keybind_capture: false,
+                filter_query: None,
+                filter_revision: 0,
+                value_column_ids: Vec::new(),
+                editing_column: 0,
+                validation_error: None,
             })),
             header_height: 24.0,
             resize_state: ResizeState::Idle,
@@ -342,7 +364,38 @@ impl PropertyEditor {
             node_map.insert(p.node_id, p);
         }
 
+        // Read column configuration from data source.
+        let value_col_labels = source.borrow().value_columns();
+
+        // Create columns: Name + N value columns.
+        let mut model = ColumnModel::new();
+        let name_col = Column::new(200.0).with_min_width(100.0);
+        let name_column_id = name_col.id;
+        model.push(name_col);
+
+        let mut value_column_ids: Vec<ColumnId> = Vec::new();
+        for (i, _label) in value_col_labels.iter().enumerate() {
+            let col = Column::new(200.0)
+                .with_min_width(80.0)
+                .with_flex(if i == 0 { 1.0 } else { 1.0 });
+            value_column_ids.push(col.id);
+            model.push(col);
+        }
+
         let mut core = self.core.borrow_mut();
+        core.hts.set_columns(model);
+        core.name_column_id = name_column_id;
+        core.value_column_id = value_column_ids[0]; // Primary value column
+        core.value_column_ids = value_column_ids.clone();
+
+        // Column titles.
+        let mut titles = HashMap::new();
+        titles.insert(name_column_id, "Name".to_string());
+        for (i, label) in value_col_labels.iter().enumerate() {
+            titles.insert(core.value_column_ids[i], label.clone());
+        }
+        core.column_titles = titles;
+
         core.hts.set_tree_data(node_metas);
         core.nodes = node_map;
         core.data_revision = revision;
@@ -359,6 +412,43 @@ impl PropertyEditor {
         F: Fn(u64, &PropertyValue) + 'static,
     {
         self.core.borrow_mut().on_property_changed = Some(Box::new(callback));
+    }
+
+    /// Filter visible properties by label substring (case-insensitive).
+    ///
+    /// When a filter is active, only properties whose label contains the
+    /// query are shown. Section headers remain visible when any child
+    /// matches. Empty string or None clears the filter.
+    ///
+    /// Consumer provides the UI (TextField, search bar, etc.) and
+    /// calls this method on change.
+    pub fn set_filter(&mut self, query: &str) {
+        let q = if query.is_empty() {
+            None
+        } else {
+            Some(query.to_lowercase())
+        };
+        let mut core = self.core.borrow_mut();
+        core.filter_query = q;
+        core.filter_revision += 1;
+    }
+
+    /// Clear the active filter. Shows all properties.
+    pub fn clear_filter(&mut self) {
+        let mut core = self.core.borrow_mut();
+        core.filter_query = None;
+        core.filter_revision += 1;
+    }
+
+    /// Force PropertyEditor to re-read from the data source.
+    ///
+    /// Called by consumers when external data changes that aren't
+    /// reflected in revision(). Triggers a full re-read of
+    /// properties() on the next layout pass.
+    pub fn invalidate_data(&mut self) {
+        // Set data_revision to a value that won't match the data source's
+        // revision, forcing a re-read on the next layout pass.
+        self.core.borrow_mut().data_revision = u64::MAX;
     }
 
     /// Set tree chrome configuration (guides, disclosure, click behavior).
@@ -605,6 +695,7 @@ impl PropertyEditor {
 
         let mut core = self.core.borrow_mut();
         core.editing_node_id = Some(nid);
+        core.editing_column = 0;
         let body_id = core.body_widget_id;
         drop(core);
 
@@ -1232,13 +1323,66 @@ impl Widget for PropertyEditorBody {
         drop(core);
 
         self.visible_rows = visible;
+
+        // Apply label filter.
+        if let Some(ref query) = self.core.borrow().filter_query {
+            let query = query.clone();
+            let core = self.core.borrow();
+
+            // First pass: determine which node_ids match the query.
+            let mut matching: std::collections::HashSet<u64> = std::collections::HashSet::new();
+            for vr in &self.visible_rows {
+                if let Some(prop) = core.nodes.get(&vr.node_id) {
+                    if prop.label.to_lowercase().contains(&query) {
+                        matching.insert(vr.node_id);
+                    }
+                }
+            }
+
+            // Second pass: keep sections that have matching children.
+            let mut section_has_match: std::collections::HashSet<u64> =
+                std::collections::HashSet::new();
+            for vr in &self.visible_rows {
+                if matching.contains(&vr.node_id) {
+                    // Mark this node's parent section as having a match.
+                    if let Some(prop) = core.nodes.get(&vr.node_id) {
+                        if let Some(parent_id) = prop.parent_id {
+                            section_has_match.insert(parent_id);
+                        }
+                    }
+                }
+            }
+
+            drop(core);
+
+            // Filter: keep matching nodes + sections with matching children.
+            self.visible_rows.retain(|vr| {
+                if matching.contains(&vr.node_id) {
+                    return true; // Direct match
+                }
+                // Section: keep if any child matches
+                let core = self.core.borrow();
+                if let Some(prop) = core.nodes.get(&vr.node_id) {
+                    if prop.value.is_section() && section_has_match.contains(&vr.node_id) {
+                        return true;
+                    }
+                }
+                false
+            });
+        }
+
         self.first_sorted = if row_height > 0.0 {
             (scroll_offset / row_height).floor() as usize
         } else {
             0
         };
         self.viewport_height = available_height;
-        let content_height = total_count as f32 * row_height;
+        // Use FILTERED count for content_height when filtering; otherwise full total.
+        let content_height = if self.core.borrow().filter_query.is_some() {
+            self.visible_rows.len() as f32 * row_height
+        } else {
+            total_count as f32 * row_height
+        };
         self.content_height = content_height;
 
         // ---------------------------------------------------------------------
@@ -1295,14 +1439,36 @@ impl Widget for PropertyEditorBody {
                         },
                         _ => None,
                     };
+                    let mut keep_editing = false;
                     if let Some(val) = new_value {
-                        self.core.borrow_mut().commit_value(nid, val);
+                        // Validate before commit. If invalid, keep editing open.
+                        let validation_error = {
+                            let core = self.core.borrow();
+                            if let Some(ds) = &core.data_source {
+                                ds.borrow().validate(nid, &val)
+                            } else {
+                                None
+                            }
+                        };
+                        if let Some(error) = validation_error {
+                            self.core.borrow_mut().validation_error = Some(error);
+                            keep_editing = true;
+                        } else {
+                            self.core.borrow_mut().validation_error = None;
+                            self.core.borrow_mut().commit_value(nid, val);
+                        }
                     }
-                    // Clear editing state — selection is the commit.
-                    self.editing_node_id = None;
-                    self.editing_original_text = None;
-                    self.core.borrow_mut().editing_node_id = None;
-                    self.core.borrow_mut().editing_child_widget_id = None;
+                    if !keep_editing {
+                        // Clear editing state — selection is the commit.
+                        self.editing_node_id = None;
+                        self.editing_original_text = None;
+                        {
+                            let mut core = self.core.borrow_mut();
+                            core.editing_node_id = None;
+                            core.editing_child_widget_id = None;
+                            core.editing_column = 0;
+                        }
+                    }
                 }
             }
         }
@@ -1321,6 +1487,7 @@ impl Widget for PropertyEditorBody {
             .or_else(|| self.pending_cancel.take());
 
         if let Some(nid) = pending_commit {
+            let mut keep_editing = false;
             if let Some(&child_node) = self.value_widgets.get(&nid) {
                 let original_value = self.core.borrow().nodes.get(&nid).map(|n| n.value.clone());
                 if let Some(original) = original_value {
@@ -1395,15 +1562,39 @@ impl Widget for PropertyEditorBody {
                         _ => None,
                     };
                     if let Some(val) = new_value {
-                        self.core.borrow_mut().commit_value(nid, val);
+                        // Validate before commit. If validation fails, store
+                        // the error and keep the editor open so the user can
+                        // fix the value.
+                        let validation_error = {
+                            let core = self.core.borrow();
+                            if let Some(ds) = &core.data_source {
+                                ds.borrow().validate(nid, &val)
+                            } else {
+                                None
+                            }
+                        };
+
+                        if let Some(error) = validation_error {
+                            self.core.borrow_mut().validation_error = Some(error);
+                            keep_editing = true;
+                        } else {
+                            self.core.borrow_mut().validation_error = None;
+                            self.core.borrow_mut().commit_value(nid, val);
+                        }
                     }
                 }
             }
-            // Clear editing state after commit.
-            self.editing_node_id = None;
-            self.editing_original_text = None;
-            self.core.borrow_mut().editing_child_widget_id = None;
-            self.core.borrow_mut().keybind_capture = false;
+            if !keep_editing {
+                // Clear editing state after commit (or when there is nothing to commit).
+                self.editing_node_id = None;
+                self.editing_original_text = None;
+                {
+                    let mut core = self.core.borrow_mut();
+                    core.editing_child_widget_id = None;
+                    core.keybind_capture = false;
+                    core.editing_column = 0;
+                }
+            }
             let _ = nid;
         }
 
@@ -1412,8 +1603,12 @@ impl Widget for PropertyEditorBody {
             // mount/unmount diff below (editing_nid is None).
             self.editing_node_id = None;
             self.editing_original_text = None;
-            self.core.borrow_mut().editing_child_widget_id = None;
-            self.core.borrow_mut().keybind_capture = false;
+            {
+                let mut core = self.core.borrow_mut();
+                core.editing_child_widget_id = None;
+                core.keybind_capture = false;
+                core.editing_column = 0;
+            }
         }
 
         // Sync editing state from core (set by outer for keyboard activation).
@@ -1515,16 +1710,21 @@ impl Widget for PropertyEditorBody {
             }
         }
 
-        // Position each mounted value widget within its row's value cell.
-        let value_slot = {
+        // Position each mounted value widget within its row's editing-column cell.
+        let editing_slot = {
             let core = self.core.borrow();
-            let value_col_id = core.value_column_id;
+            let col_idx = core.editing_column;
+            let value_col_id = core
+                .value_column_ids
+                .get(col_idx)
+                .copied()
+                .unwrap_or(core.value_column_id);
             core.hts
                 .try_column_layout()
                 .and_then(|l| l.body_slots().find(|s| s.column_id == value_col_id))
         };
 
-        if let Some(slot) = value_slot {
+        if let Some(slot) = editing_slot {
             let first_sorted = self.first_sorted;
             for (i, vr) in self.visible_rows.iter().enumerate() {
                 if let Some(&child_node) = self.value_widgets.get(&vr.node_id) {
@@ -1576,7 +1776,10 @@ impl Widget for PropertyEditorBody {
         let core = self.core.borrow();
         let row_height = core.hts.row_height();
         let name_col_id = core.name_column_id;
-        let value_col_id = core.value_column_id;
+        let value_column_ids: Vec<ColumnId> = core.value_column_ids.clone();
+        let editing_column = core.editing_column;
+        let data_source = core.data_source.clone();
+        let validation_error = core.validation_error.clone();
         let slots: Vec<_> = core.hts.column_layout().body_slots().collect();
         let sep_slots: Vec<_> = core.hts.column_layout().header_slots().collect();
         let hovered_sep = core.hovered_separator;
@@ -1593,7 +1796,6 @@ impl Widget for PropertyEditorBody {
         let row_y_abs = |vi: usize| -> f32 { snapped_y + (first_sorted + vi) as f32 * row_height };
 
         let name_slot = slots.iter().find(|s| s.column_id == name_col_id).copied();
-        let value_slot = slots.iter().find(|s| s.column_id == value_col_id).copied();
 
         let list_colors = &theme.colors.list;
 
@@ -1720,31 +1922,56 @@ impl Widget for PropertyEditorBody {
                 );
             }
 
-            // --- Value column (skipped for sections) ---
+            // --- Value columns (skipped for sections) ---
             // SPEC-HAL-260 §6: When a value widget is mounted for this row,
-            // the widget paints itself. Only render the text fallback when
-            // no widget is mounted (transition state, missing factory, etc.).
-            if !is_section && !self.value_widgets.contains_key(&vr.node_id) {
-                if let Some(slot) = value_slot {
+            // the widget paints itself in the editing column. Other columns
+            // still render text. For column 0 we use prop.value.display_text();
+            // for column N>0 we ask the data source for cell_value(node_id, N).
+            if !is_section {
+                let widget_mounted = self.value_widgets.contains_key(&vr.node_id);
+                for (col_idx, vid) in value_column_ids.iter().enumerate() {
+                    // Skip painting the column where an editing widget is mounted.
+                    if widget_mounted && col_idx == editing_column {
+                        continue;
+                    }
+                    let Some(slot) = slots.iter().find(|s| s.column_id == *vid).copied() else {
+                        continue;
+                    };
                     let cell_x = base_x + slot.x;
                     let col_sep_x = snap_to_physical(base_x + slot.x + slot.width - 1.0, sf);
                     let cell_clip_w = (col_sep_x - cell_x).max(0.0);
                     let cell_rect = RectF::new(cell_x, row_y, cell_clip_w, row_height);
                     cx.scene.begin_clip(cell_rect, None);
 
-                    // Keybind capture: show prompt text.
-                    let keybind_prompt =
-                        core.keybind_capture && self.editing_node_id == Some(vr.node_id);
+                    // Compute the display text and readonly-ness for this cell.
+                    let (display_for_cell, cell_is_readonly) = if col_idx == 0 {
+                        (value_text.clone(), is_readonly)
+                    } else {
+                        match data_source.as_ref().and_then(|ds| {
+                            ds.borrow().cell_value(vr.node_id, col_idx)
+                        }) {
+                            Some(v) => {
+                                let ro = matches!(v, PropertyValue::ReadOnly(_));
+                                (v.display_text(), ro)
+                            }
+                            None => (String::new(), false),
+                        }
+                    };
+
+                    // Keybind capture prompt only applies to the editing column.
+                    let keybind_prompt = core.keybind_capture
+                        && self.editing_node_id == Some(vr.node_id)
+                        && col_idx == editing_column;
                     let display = if keybind_prompt {
                         "Press a key combination...".to_string()
                     } else {
-                        value_text.clone()
+                        display_for_cell
                     };
 
                     if !display.is_empty() {
                         let value_color = if keybind_prompt {
                             theme.colors.typography.muted
-                        } else if is_readonly {
+                        } else if cell_is_readonly {
                             theme.colors.typography.secondary
                         } else {
                             text_color
@@ -1757,6 +1984,29 @@ impl Widget for PropertyEditorBody {
                     }
 
                     cx.scene.end_clip();
+                }
+
+                // Validation error display: shown below the editing cell of the
+                // currently editing row in the editing column.
+                if self.editing_node_id == Some(vr.node_id) {
+                    if let Some(ref err) = validation_error {
+                        if let Some(vid) = value_column_ids.get(editing_column) {
+                            if let Some(slot) =
+                                slots.iter().find(|s| s.column_id == *vid).copied()
+                            {
+                                let cell_x = base_x + slot.x;
+                                let err_y = row_y + row_height;
+                                let run = cx.text_engine.shape(err, font_size);
+                                cx.text_engine.draw(
+                                    &run,
+                                    cell_x + text_padding,
+                                    err_y,
+                                    theme.colors.semantic.error,
+                                    cx.scene,
+                                );
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1850,7 +2100,11 @@ impl Widget for PropertyEditorBody {
                     if node_id != editing_nid {
                         self.editing_node_id = None;
                         self.editing_original_text = None;
-                        self.core.borrow_mut().editing_node_id = None;
+                        {
+                            let mut core = self.core.borrow_mut();
+                            core.editing_node_id = None;
+                            core.editing_column = 0;
+                        }
                         cx.invalidate_layout();
                     }
                 }
@@ -1909,6 +2163,26 @@ impl Widget for PropertyEditorBody {
                     // Clear keybind capture from any previous editing session.
                     self.core.borrow_mut().keybind_capture = false;
 
+                    // Determine which value column was clicked (column index).
+                    let clicked_column = {
+                        let core = self.core.borrow();
+                        let value_ids = core.value_column_ids.clone();
+                        let layout_opt = core.hts.try_column_layout();
+                        let mut col = 0usize;
+                        if let Some(layout) = layout_opt {
+                            let slots: Vec<_> = layout.body_slots().collect();
+                            for (i, vid) in value_ids.iter().enumerate() {
+                                if let Some(slot) = slots.iter().find(|s| s.column_id == *vid) {
+                                    if local_x >= slot.x && local_x < slot.x + slot.width {
+                                        col = i;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        col
+                    };
+
                     let original = self
                         .core
                         .borrow()
@@ -1917,7 +2191,11 @@ impl Widget for PropertyEditorBody {
                         .map(|n| n.value.display_text());
                     self.editing_node_id = Some(node_id);
                     self.editing_original_text = original;
-                    self.core.borrow_mut().editing_node_id = Some(node_id);
+                    {
+                        let mut core = self.core.borrow_mut();
+                        core.editing_node_id = Some(node_id);
+                        core.editing_column = clicked_column;
+                    }
                     // Check if this is a KeyBinding — enter capture mode.
                     {
                         let core = self.core.borrow();

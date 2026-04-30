@@ -4,6 +4,17 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.8.0-alpha] — 2026-04-30
+
+### Added
+- **PropertyEditor filter API** — `set_filter(query)` / `clear_filter()`. Case-insensitive substring match on labels; section headers retained when any child matches. Consumer provides the UI (TextField, search bar, etc.).
+- **PropertyEditor multi-value columns** — backward-compatible `PropertyDataSource::value_columns()`, `cell_value(node_id, column)`, `commit_cell(node_id, column, value)` (defaulted). PropertyEditor builds Name + N value columns from the data source. Existing single-column consumers unchanged.
+- **PropertyEditor validation feedback** — `PropertyDataSource::validate(node_id, value)` (defaulted, always-valid). On commit, validation runs first; failure stores `validation_error`, keeps the editor open, and renders the message inline below the editing cell in `theme.colors.semantic.error`.
+- **PropertyEditor `invalidate_data()`** — forces a full re-read of `properties()` on the next layout pass for external state changes not reflected in `revision()`.
+
+### Changed
+- **PropertyEditorCore** — added `filter_query`, `filter_revision`, `value_column_ids`, `editing_column`, `validation_error` fields. `commit_value()` routes through `commit_cell(editing_column)` and updates `PropertyNode::value` only for column 0. DoubleClick determines the editing column from the click x-position. Editing widget positions in the editing-column slot. Paint iterates all value columns; column 0 reads `PropertyNode::value`, columns N>0 read `data_source.cell_value(nid, N)`.
+
 ## [0.7.0-alpha] — 2026-04-24
 
 ### Changed

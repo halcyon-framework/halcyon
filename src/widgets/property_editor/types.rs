@@ -107,4 +107,55 @@ pub trait PropertyDataSource {
     /// Called when the user commits an edit (Phase 2+).
     /// Returns true if accepted, false if rejected.
     fn commit(&mut self, node_id: u64, value: PropertyValue) -> bool;
+
+    // ------------------------------------------------------------------
+    // Multi-value column support (optional, backward-compatible).
+    // Default implementations provide single-column behavior.
+    // ------------------------------------------------------------------
+
+    /// Return column labels for extra value columns beyond the default.
+    ///
+    /// Default: one column ("Value"). Override to add more:
+    /// e.g., `vec!["Current", "Default", "Recommended"]`.
+    ///
+    /// PropertyEditor creates one HTS column per entry.
+    /// PropertyNode::value maps to column 0.
+    fn value_columns(&self) -> Vec<String> {
+        vec!["Value".into()]
+    }
+
+    /// Get the value for a specific cell (node_id, column_index).
+    ///
+    /// Column 0 = PropertyNode::value (default, no override needed).
+    /// Column 1+ = extra columns from value_columns().
+    ///
+    /// Default: returns None (column 0 is served from PropertyNode::value).
+    fn cell_value(&self, _node_id: u64, _column: usize) -> Option<PropertyValue> {
+        None
+    }
+
+    /// Commit a value edit for a specific cell.
+    ///
+    /// Column 0 = standard commit (uses commit()).
+    /// Column 1+ = extra column commits.
+    ///
+    /// Default: delegates to commit() for column 0, returns false for others.
+    fn commit_cell(&mut self, node_id: u64, column: usize, value: PropertyValue) -> bool {
+        if column == 0 {
+            self.commit(node_id, value)
+        } else {
+            false
+        }
+    }
+
+    /// Validate a value before commit.
+    ///
+    /// Returns None if valid, Some(error_message) if invalid.
+    /// Called before commit(). If validation fails, the editor
+    /// stays open and the error is shown inline.
+    ///
+    /// Default: always valid.
+    fn validate(&self, _node_id: u64, _value: &PropertyValue) -> Option<String> {
+        None
+    }
 }
