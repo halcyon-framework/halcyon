@@ -176,6 +176,13 @@ pub struct TextField {
     last_layout_width: f32,
     // When true, skip painting background/border (hosted inside ComboBox or similar)
     embedded: bool,
+    /// Called when Enter is pressed during editing.
+    on_submit: Option<Box<dyn FnMut(&str)>>,
+    /// Called when Escape is pressed during editing.
+    on_cancel: Option<Box<dyn FnMut()>>,
+    /// When true, TextField enters capture mode on first layout.
+    /// Used by PropertyEditor to auto-activate on mount.
+    start_captured: bool,
 }
 
 impl TextField {
@@ -196,7 +203,23 @@ impl TextField {
             padding_x: 6.0, // Default Regular density padding_x, synced from theme in layout()
             last_layout_width: Self::SINGLE_LINE_LAYOUT_WIDTH, // INV-TEXT-GEOM-PHASE
             embedded: false,
+            on_submit: None,
+            on_cancel: None,
+            start_captured: false,
         }
+    }
+
+    pub fn set_on_submit<F: FnMut(&str) + 'static>(&mut self, f: F) {
+        self.on_submit = Some(Box::new(f));
+    }
+
+    pub fn set_on_cancel<F: FnMut() + 'static>(&mut self, f: F) {
+        self.on_cancel = Some(Box::new(f));
+    }
+
+    /// Start in capture mode (caret visible, typing active) on mount.
+    pub fn set_start_captured(&mut self, v: bool) {
+        self.start_captured = v;
     }
 
     /// SPEC-HAL-101 Stage-4: Update caret blink state using frame time.
@@ -644,6 +667,16 @@ impl Widget for TextField {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
+        if self.start_captured {
+            self.start_captured = false;
+            self.in_capture = true;
+            self.focused = true;
+            self.blink_caret_visible.set(true);
+            // Place cursor at end of text so user can append.
+            self.state.cursor.pos = self.state.document.text().len();
+            self.state.cursor.preferred_x = None;
+            self.state.selection.clear(self.state.cursor.pos);
+        }
         // INV-GEOM-SYNC-TEXTFIELD: Theme geometry sync (CANONICAL LOCATION)
         // Theme → cached field sync MUST happen here in layout(), before paint/event.
         // Paint/event code MUST NOT read theme directly for geometry.
@@ -1063,6 +1096,20 @@ impl Widget for TextField {
                 let mut cursor_moved = false;
 
                 match key_code {
+                    KeyCode::Enter => {
+                        if let Some(cb) = &mut self.on_submit {
+                            cb(self.state.document.text());
+                            cx.invalidate_layout();
+                        }
+                        return true;
+                    }
+                    KeyCode::Escape => {
+                        if let Some(cb) = &mut self.on_cancel {
+                            cb();
+                            cx.invalidate_layout();
+                        }
+                        return true;
+                    }
                     KeyCode::Left => {
                         let text = self.state.document.text();
                         delegate::handle_left_key(
@@ -1463,6 +1510,16 @@ impl Widget for TextField {
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
         self.in_capture = false;
         // Keep focused — capture release doesn't blur
+    }
+
+    fn on_capture_escape(&mut self, cx: &mut EventContext) -> bool {
+        if let Some(cb) = &mut self.on_cancel {
+            cb();
+            cx.invalidate_layout();
+            false // Release capture — widget is being unmounted
+        } else {
+            false
+        }
     }
 }
 

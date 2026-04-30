@@ -1153,6 +1153,41 @@ impl<'a> EventContext<'a> {
         self.keyboard_capture_release_requested = true;
     }
 
+    /// Dispatch an event to a child widget by TreeWidgetId.
+    ///
+    /// Temporarily takes the widget out of the tree (same pattern as
+    /// layout_child), calls handle_event with the current EventContext,
+    /// then restores the widget. The child uses the parent's cx for
+    /// text_engine, invalidation, etc. — same as ComboBox→TextField.
+    ///
+    /// Used by container widgets that keep focus but need to forward
+    /// key/text events to an active child editor.
+    pub fn dispatch_to_child(
+        &mut self,
+        target_id: TreeWidgetId,
+        event: &Event,
+        phase: EventPhase,
+    ) -> bool {
+        let tree = unsafe { &mut *self.tree };
+        let node_id = match tree.find_node_by_widget_id(target_id) {
+            Some(id) => id,
+            None => return false,
+        };
+        // Scope the node borrow so we can call mark_layout_dirty after.
+        let handled = if let Some(node) = tree.node_mut(node_id) {
+            node.widget.handle_event(self, event, phase)
+        } else {
+            return false;
+        };
+        if handled {
+            // Child's cx.invalidate_layout() marked the PARENT dirty
+            // (because cx.widget_id is the parent). Also mark the child's
+            // own tree node dirty so layout_child doesn't skip it.
+            tree.mark_layout_dirty(node_id);
+        }
+        handled
+    }
+
     pub fn is_keyboard_capture_release_requested(&self) -> bool {
         self.keyboard_capture_release_requested
     }

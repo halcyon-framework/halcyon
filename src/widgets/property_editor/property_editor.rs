@@ -22,15 +22,14 @@ use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, Wid
 use crate::core::widget_tree::NodeId;
 use crate::engines::hierarchical::{HierarchicalTabularSubstrate, NodeMeta, VisibleRow};
 use crate::model::default_selection_resolver::DefaultSelectionResolver;
-use crate::model::selection_resolver::{OptionId, ResolverHandle};
+use crate::model::selection_resolver::{CommittedValue, OptionId, ResolverHandle};
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
-use crate::widgets::checkbox::Checkbox;
 use crate::widgets::combo_box::ComboBox;
 use crate::widgets::disclosure_indicator::paint_disclosure_indicator;
 use crate::widgets::label::Label;
 use crate::widgets::tabular_view::column::{Column, ColumnId, ColumnModel};
 use crate::widgets::tabular_view::row::{RowId, RowProjection};
-use crate::widgets::tabular_view::tree_paint::{self, TreeRenderData};
+use crate::widgets::tabular_view::tree_paint::{self, TreeChromeConfig, TreeRenderData};
 use crate::widgets::text_field::TextField;
 
 use super::types::{PropertyDataSource, PropertyNode, PropertyValue};
@@ -39,21 +38,47 @@ use super::types::{PropertyDataSource, PropertyNode, PropertyValue};
 // Editor widget factory (SPEC-HAL-260 §6.1)
 // =============================================================================
 
-/// Create the appropriate editor widget for a PropertyValue.
-///
-/// SPEC-HAL-260 §6.1: Type → Widget mapping.
-/// Phase 2: widgets are mounted in the value column for visible rows.
-/// They are interactive but their changes do NOT flow back to
-/// PropertyDataSource (Phase 3 wires the commit pipeline).
-fn create_value_widget(value: &PropertyValue) -> Option<Box<dyn Widget>> {
+fn linear_to_srgb(c: f32) -> u8 {
+    let s = if c <= 0.0031308 {
+        c * 12.92
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    };
+    (s * 255.0).round().clamp(0.0, 255.0) as u8
+}
+
+/// Create an editor widget for a PropertyValue.
+/// Mounted on double-click, unmounted on commit/cancel.
+fn create_edit_widget(value: &PropertyValue) -> Option<Box<dyn Widget>> {
     match value {
-        PropertyValue::Bool(checked) => Some(Box::new(Checkbox::checked(*checked))),
-        PropertyValue::String(s) => Some(Box::new(TextField::new().with_text(s.clone()))),
-        PropertyValue::Integer(n) => {
-            Some(Box::new(TextField::new().with_text(n.to_string())))
+        PropertyValue::Bool(checked) => {
+            let resolver = ResolverHandle::new(DefaultSelectionResolver::strict());
+            let mut cb = ComboBox::new(resolver);
+            let opts: Vec<(OptionId, &str)> = vec![
+                (OptionId::from_raw(0), "No"),
+                (OptionId::from_raw(1), "Yes"),
+            ];
+            cb.set_options(&opts);
+            let idx = if *checked { 1u64 } else { 0u64 };
+            cb.set_input_text(if *checked {
+                "Yes".to_string()
+            } else {
+                "No".to_string()
+            });
+            Some(Box::new(cb))
         }
-        PropertyValue::Float(f) => {
-            Some(Box::new(TextField::new().with_text(format!("{:.2}", f))))
+        PropertyValue::String(s) => Some(Box::new(TextField::new().with_text(s.clone()))),
+        PropertyValue::Integer(n) => Some(Box::new(TextField::new().with_text(n.to_string()))),
+        PropertyValue::Float(f) => Some(Box::new(TextField::new().with_text(format!("{:.2}", f)))),
+        PropertyValue::KeyBinding(s) => Some(Box::new(TextField::new().with_text(s.clone()))),
+        PropertyValue::Color(c) => {
+            let hex = format!(
+                "#{:02X}{:02X}{:02X}",
+                linear_to_srgb(c.r),
+                linear_to_srgb(c.g),
+                linear_to_srgb(c.b),
+            );
+            Some(Box::new(TextField::new().with_text(hex)))
         }
         PropertyValue::Choice { selected, options } => {
             let resolver = ResolverHandle::new(DefaultSelectionResolver::strict());
@@ -63,33 +88,13 @@ fn create_value_widget(value: &PropertyValue) -> Option<Box<dyn Widget>> {
                 .enumerate()
                 .map(|(i, s)| (OptionId::from_raw(i as u64), s.as_str()))
                 .collect();
-            // SPEC-HAL-260 §6: feed the initial selection through the
-            // projection ingress path. ComboBox does not expose a public
-            // `set_selected`; `set_projection` with `highlight_hint` is the
-            // only public path that records the chosen OptionId.
-            let hint = if *selected < options.len() {
-                Some(OptionId::from_raw(*selected as u64))
-            } else {
-                None
-            };
-            cb.set_projection(&opts, hint, 0, 8);
+            cb.set_options(&opts);
+            if *selected < options.len() {
+                cb.set_input_text(options[*selected].clone());
+            }
             Some(Box::new(cb))
         }
-        PropertyValue::KeyBinding(s) => {
-            Some(Box::new(TextField::new().with_text(s.clone())))
-        }
-        PropertyValue::Color(c) => {
-            // Phase 2: display as hex text. Phase 4 adds ColorPickerField.
-            let hex = format!(
-                "#{:02X}{:02X}{:02X}",
-                (c.r * 255.0) as u8,
-                (c.g * 255.0) as u8,
-                (c.b * 255.0) as u8,
-            );
-            Some(Box::new(TextField::new().with_text(hex)))
-        }
-        PropertyValue::ReadOnly(s) => Some(Box::new(Label::new(s.clone()))),
-        PropertyValue::Section => None,
+        PropertyValue::ReadOnly(_) | PropertyValue::Section => None,
     }
 }
 
@@ -99,32 +104,8 @@ const TREE_INDENT_STEP: f32 = 20.0;
 /// Width of the tree control zone (disclosure hit area).
 const TREE_CONTROL_WIDTH: f32 = 16.0;
 
-/// Width of guide lines.
-const GUIDE_LINE_WIDTH: f32 = 1.0;
-
 /// Hit-test slop for column separator detection (each side, pixels).
 const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
-
-// =============================================================================
-// TreeRenderData impl for VisibleRow vec (mirrors TreeView).
-// =============================================================================
-
-struct VisibleRowsRender<'a>(&'a [VisibleRow]);
-
-impl<'a> TreeRenderData for VisibleRowsRender<'a> {
-    fn depth(&self, row_index: usize) -> u32 {
-        self.0[row_index].depth
-    }
-    fn has_children(&self, row_index: usize) -> bool {
-        self.0[row_index].has_children
-    }
-    fn guide_mask(&self, row_index: usize) -> u64 {
-        self.0[row_index].guide_mask
-    }
-    fn stem_down(&self, row_index: usize) -> bool {
-        self.0[row_index].stem_down
-    }
-}
 
 // =============================================================================
 // Resize state machine (mirrors TreeView::ResizeState).
@@ -187,6 +168,19 @@ struct PropertyEditorCore {
     /// Called when a property value is committed by the user.
     /// Args: (node_id, new_value).
     on_property_changed: Option<Box<dyn Fn(u64, &PropertyValue)>>,
+    /// Tree chrome configuration.
+    tree_chrome: TreeChromeConfig,
+    /// Mirror of body's editing_node_id, readable from outer PropertyEditor
+    /// for keyboard guard checks.
+    editing_node_id: Option<u64>,
+    /// TreeWidgetId of the mounted editing widget. Used for event forwarding.
+    editing_child_widget_id: Option<TreeWidgetId>,
+    /// Pending commit set by outer PropertyEditor's keyboard handler.
+    /// Consumed by the body's next layout pass.
+    pending_commit: Option<u64>,
+    /// Pending cancel set by outer PropertyEditor's keyboard handler.
+    /// Consumed by the body's next layout pass.
+    pending_cancel: Option<u64>,
 }
 
 impl PropertyEditorCore {
@@ -237,7 +231,7 @@ impl PropertyEditor {
 
         // Two columns: Name (preferred 200, min 100) and Value (preferred 200, min 80).
         let name_col = Column::new(200.0).with_min_width(100.0);
-        let value_col = Column::new(200.0).with_min_width(80.0);
+        let value_col = Column::new(200.0).with_min_width(80.0).with_flex(1.0);
         let name_column_id = name_col.id;
         let value_column_id = value_col.id;
         let mut model = ColumnModel::new();
@@ -267,6 +261,11 @@ impl PropertyEditor {
                 body_widget_id: None,
                 data_source: None,
                 on_property_changed: None,
+                tree_chrome: TreeChromeConfig::property_editor(),
+                editing_node_id: None,
+                editing_child_widget_id: None,
+                pending_commit: None,
+                pending_cancel: None,
             })),
             header_height: 24.0,
             resize_state: ResizeState::Idle,
@@ -276,7 +275,10 @@ impl PropertyEditor {
 
     /// Create the body content widget. Add as content of a ScrollArea.
     pub fn create_body_widget(&mut self) -> PropertyEditorBody {
-        assert!(!self.body_taken, "create_body_widget() called more than once");
+        assert!(
+            !self.body_taken,
+            "create_body_widget() called more than once"
+        );
         self.body_taken = true;
         PropertyEditorBody::new(self.core.clone())
     }
@@ -354,6 +356,11 @@ impl PropertyEditor {
         self.core.borrow_mut().on_property_changed = Some(Box::new(callback));
     }
 
+    /// Set tree chrome configuration (guides, disclosure, click behavior).
+    pub fn set_tree_chrome(&mut self, config: TreeChromeConfig) {
+        self.core.borrow_mut().tree_chrome = config;
+    }
+
     /// Hit-test header separators (returns column whose right edge is near `local_x`).
     fn hit_test_separator(&self, local_x: f32) -> Option<ColumnId> {
         let core = self.core.borrow();
@@ -386,7 +393,10 @@ impl PropertyEditor {
 
     /// Apply column width via HTS.
     fn apply_column_width(&mut self, column_id: ColumnId, width: f32) {
-        self.core.borrow_mut().hts.set_column_width(column_id, width);
+        self.core
+            .borrow_mut()
+            .hts
+            .set_column_width(column_id, width);
     }
 
     fn finalize_resize(&mut self) {
@@ -440,14 +450,22 @@ impl PropertyEditor {
             .unwrap_or(0);
 
         match event.key_code {
+            KeyCode::Enter => {
+                // Activate editing for the focused row.
+                return self.activate_editing(cx);
+            }
             KeyCode::Up => {
                 let new_vi = current_vi.saturating_sub(1);
                 let new_id = visible_rows[new_vi].node_id;
                 let mut core = self.core.borrow_mut();
                 core.focused_node_id = Some(new_id);
+                let body_id = core.body_widget_id;
                 drop(core);
                 self.request_reveal(new_id);
                 cx.invalidate_layout();
+                if let Some(bid) = body_id {
+                    cx.invalidate_layout_by_id(bid);
+                }
                 true
             }
             KeyCode::Down => {
@@ -455,17 +473,28 @@ impl PropertyEditor {
                 let new_id = visible_rows[new_vi].node_id;
                 let mut core = self.core.borrow_mut();
                 core.focused_node_id = Some(new_id);
+                let body_id = core.body_widget_id;
                 drop(core);
                 self.request_reveal(new_id);
                 cx.invalidate_layout();
+                if let Some(bid) = body_id {
+                    cx.invalidate_layout_by_id(bid);
+                }
                 true
             }
             KeyCode::Left => {
                 let vr = &visible_rows[current_vi];
                 if vr.has_children && vr.expanded {
                     let node_id = vr.node_id;
-                    self.core.borrow_mut().hts.collapse_by_id(node_id);
+                    let body_id = {
+                        let mut core = self.core.borrow_mut();
+                        core.hts.collapse_by_id(node_id);
+                        core.body_widget_id
+                    };
                     cx.invalidate_layout();
+                    if let Some(bid) = body_id {
+                        cx.invalidate_layout_by_id(bid);
+                    }
                 } else {
                     // Move to parent if any.
                     let mut core = self.core.borrow_mut();
@@ -480,9 +509,13 @@ impl PropertyEditor {
                         .map(|pi| core.hts.topology().node_id(pi));
                     if let Some(pid) = parent_id {
                         core.focused_node_id = Some(pid);
+                        let body_id = core.body_widget_id;
                         drop(core);
                         self.request_reveal(pid);
                         cx.invalidate_layout();
+                        if let Some(bid) = body_id {
+                            cx.invalidate_layout_by_id(bid);
+                        }
                     }
                 }
                 true
@@ -491,13 +524,90 @@ impl PropertyEditor {
                 let vr = &visible_rows[current_vi];
                 if vr.has_children && !vr.expanded {
                     let node_id = vr.node_id;
-                    self.core.borrow_mut().hts.expand_by_id(node_id);
+                    let body_id = {
+                        let mut core = self.core.borrow_mut();
+                        core.hts.expand_by_id(node_id);
+                        core.body_widget_id
+                    };
                     cx.invalidate_layout();
+                    if let Some(bid) = body_id {
+                        cx.invalidate_layout_by_id(bid);
+                    }
                 }
                 true
             }
             _ => false,
         }
+    }
+
+    fn handle_text_input(
+        &mut self,
+        cx: &mut EventContext,
+        text_event: &crate::core::event::TextInputEvent,
+    ) -> bool {
+        if text_event.modifiers.ctrl || text_event.modifiers.alt || text_event.modifiers.meta {
+            return false;
+        }
+        if text_event.text.len() != 1 {
+            return false;
+        }
+        let ch = text_event.text.chars().next().unwrap();
+        let key = match ch {
+            'j' | 'J' => KeyCode::Down,
+            'k' | 'K' => KeyCode::Up,
+            'h' | 'H' => KeyCode::Left,
+            'l' | 'L' => KeyCode::Right,
+            'i' => {
+                // Activate editing for the focused row (vim "insert" mode).
+                return self.activate_editing(cx);
+            }
+            _ => return false,
+        };
+        let ke = KeyEvent {
+            key_code: key,
+            is_down: true,
+            is_repeat: false,
+            modifiers: text_event.modifiers,
+            text: None,
+        };
+        self.handle_keyboard(cx, &ke)
+    }
+
+    /// Activate editing for the currently focused row.
+    ///
+    /// Sets editing_node_id on core. Body layout syncs from core
+    /// on the next layout pass.
+    fn activate_editing(&mut self, cx: &mut EventContext) -> bool {
+        let core = self.core.borrow();
+        let focused_id = core.focused_node_id;
+        drop(core);
+
+        let Some(nid) = focused_id else {
+            return false;
+        };
+
+        let should_activate = {
+            let core = self.core.borrow();
+            core.nodes.get(&nid).map_or(false, |p| {
+                p.editable
+                    && !matches!(p.value, PropertyValue::Section | PropertyValue::ReadOnly(_))
+            })
+        };
+
+        if !should_activate {
+            return false;
+        }
+
+        let mut core = self.core.borrow_mut();
+        core.editing_node_id = Some(nid);
+        let body_id = core.body_widget_id;
+        drop(core);
+
+        cx.invalidate_layout();
+        if let Some(bid) = body_id {
+            cx.invalidate_layout_by_id(bid);
+        }
+        true
     }
 
     /// Request a scroll-to-row reveal for the given node_id.
@@ -598,10 +708,8 @@ impl Widget for PropertyEditor {
             let visual_x = snapped_x + slot.x;
             let sep_x = snap_to_physical(snapped_x + slot.x + slot.width - 1.0, sf);
             let cell_clip_w = (sep_x - visual_x).max(0.0);
-            cx.scene.begin_clip(
-                RectF::new(visual_x, rect.y, cell_clip_w, header_h),
-                None,
-            );
+            cx.scene
+                .begin_clip(RectF::new(visual_x, rect.y, cell_clip_w, header_h), None);
 
             if let Some(title) = title {
                 let run = cx.text_engine.shape(title, font_size);
@@ -645,11 +753,87 @@ impl Widget for PropertyEditor {
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
-        if let Event::Key(ke) = event {
-            if phase == EventPhase::Target {
-                return self.handle_keyboard(cx, ke);
+        // Acquire framework focus on pointer interaction so key events
+        // (Enter, Escape, vim nav) route to PropertyEditor.
+        if let Event::Pointer(pe) = event {
+            if matches!(
+                pe.kind,
+                PointerEventKind::Down | PointerEventKind::DoubleClick
+            ) && pe.button == Some(PointerButton::Primary)
+            {
+                cx.request_focus();
             }
-            return false;
+        }
+
+        if phase == EventPhase::Target {
+            let editing_active = self.core.borrow().editing_node_id.is_some();
+
+            match event {
+                Event::Key(ke) if ke.is_down && editing_active => {
+                    // During editing: Enter commits, Escape cancels,
+                    // all other keys forward to the editing widget.
+                    match ke.key_code {
+                        KeyCode::Enter => {
+                            let mut core = self.core.borrow_mut();
+                            if let Some(nid) = core.editing_node_id.take() {
+                                core.pending_commit = Some(nid);
+                                let body_id = core.body_widget_id;
+                                drop(core);
+                                cx.invalidate_layout();
+                                if let Some(bid) = body_id {
+                                    cx.invalidate_layout_by_id(bid);
+                                }
+                                return true;
+                            }
+                            return false;
+                        }
+                        KeyCode::Escape => {
+                            // Cancel editing directly. Don't route through
+                            // TextField — its key handler has a first-frame
+                            // issue where Escape doesn't fire before any
+                            // text has been typed.
+                            let mut core = self.core.borrow_mut();
+                            if let Some(_nid) = core.editing_node_id.take() {
+                                core.pending_cancel = Some(_nid);
+                                core.editing_child_widget_id = None;
+                                let body_id = core.body_widget_id;
+                                drop(core);
+                                cx.invalidate_layout();
+                                if let Some(bid) = body_id {
+                                    cx.invalidate_layout_by_id(bid);
+                                }
+                                return true;
+                            }
+                            return false;
+                        }
+                        _ => {
+                            // Forward key to editing widget.
+                            let child_wid = self.core.borrow().editing_child_widget_id;
+                            if let Some(wid) = child_wid {
+                                return cx.dispatch_to_child(wid, event, phase);
+                            }
+                            return false;
+                        }
+                    }
+                }
+                Event::Key(ke) => {
+                    // Not editing: normal keyboard navigation.
+                    return self.handle_keyboard(cx, ke);
+                }
+                Event::Text(te) if editing_active => {
+                    // During editing: forward text to editing widget.
+                    let child_wid = self.core.borrow().editing_child_widget_id;
+                    if let Some(wid) = child_wid {
+                        return cx.dispatch_to_child(wid, event, phase);
+                    }
+                    return false;
+                }
+                Event::Text(te) => {
+                    // Not editing: vim navigation.
+                    return self.handle_text_input(cx, te);
+                }
+                _ => {}
+            }
         }
 
         let Event::Pointer(pe) = event else {
@@ -949,24 +1133,157 @@ impl Widget for PropertyEditorBody {
         self.content_height = content_height;
 
         // ---------------------------------------------------------------------
-        // SPEC-HAL-260 §6: Mount/unmount value cell widgets for visible rows.
-        //
-        // Mirrors ExpandableRowHost::sync — diff visible set against
-        // currently mounted widgets, mount missing, unmount stale.
+        // SPEC-HAL-260 §6.2: View/edit mode — mount widgets only for
+        //   - Bool: always Checkbox (immediate single-click toggle)
+        //   - editing_node_id: the currently active inline editor
+        // All other visible rows render as plain text in paint().
         // ---------------------------------------------------------------------
         let self_node_id = cx
             .current_node()
             .expect("PropertyEditorBody must have current_node during layout");
 
-        let visible_set: std::collections::HashSet<u64> =
-            self.visible_rows.iter().map(|vr| vr.node_id).collect();
+        // ---------------------------------------------------------------------
+        // SPEC-HAL-260 §6.2: Process pending commit/cancel (from Enter/Escape).
+        //
+        // Read pending actions from core (set by outer PropertyEditor) OR from
+        // body-local fields (set by body's Bubble handler). Process before the
+        // mount/unmount diff so the widget is unmounted on the same frame.
+        // ---------------------------------------------------------------------
+        let pending_commit = self
+            .core
+            .borrow_mut()
+            .pending_commit
+            .take()
+            .or_else(|| self.pending_commit.take());
+        let pending_cancel = self
+            .core
+            .borrow_mut()
+            .pending_cancel
+            .take()
+            .or_else(|| self.pending_cancel.take());
 
-        // Unmount widgets for nodes that are no longer visible.
+        if let Some(nid) = pending_commit {
+            if let Some(&child_node) = self.value_widgets.get(&nid) {
+                let original_value = self.core.borrow().nodes.get(&nid).map(|n| n.value.clone());
+                if let Some(original) = original_value {
+                    let new_value = match &original {
+                        PropertyValue::String(_) => cx
+                            .tree
+                            .node(child_node)
+                            .and_then(|n| n.widget.as_any().downcast_ref::<TextField>())
+                            .map(|tf| PropertyValue::String(tf.text().to_string())),
+                        PropertyValue::Integer(_) => cx
+                            .tree
+                            .node(child_node)
+                            .and_then(|n| n.widget.as_any().downcast_ref::<TextField>())
+                            .and_then(|tf| tf.text().parse::<i64>().ok())
+                            .map(PropertyValue::Integer),
+                        PropertyValue::Float(_) => cx
+                            .tree
+                            .node(child_node)
+                            .and_then(|n| n.widget.as_any().downcast_ref::<TextField>())
+                            .and_then(|tf| tf.text().parse::<f64>().ok())
+                            .map(PropertyValue::Float),
+                        PropertyValue::KeyBinding(_) => cx
+                            .tree
+                            .node(child_node)
+                            .and_then(|n| n.widget.as_any().downcast_ref::<TextField>())
+                            .map(|tf| PropertyValue::KeyBinding(tf.text().to_string())),
+                        PropertyValue::Color(_) => cx
+                            .tree
+                            .node(child_node)
+                            .and_then(|n| n.widget.as_any().downcast_ref::<TextField>())
+                            .and_then(|tf| {
+                                let text = tf.text();
+                                let hex = text.trim_start_matches('#');
+                                u32::from_str_radix(hex, 16).ok().map(|v| {
+                                    PropertyValue::Color(crate::core::paint::Color::from_hex(v))
+                                })
+                            }),
+                        PropertyValue::Bool(_) => {
+                            let committed = cx
+                                .tree
+                                .node_mut(child_node)
+                                .and_then(|n| n.widget.as_any_mut().downcast_mut::<ComboBox>())
+                                .and_then(|cb| cb.take_committed());
+                            committed.and_then(|cv| match cv {
+                                CommittedValue::ExistingOption(id) => {
+                                    Some(PropertyValue::Bool(id.raw() == 1))
+                                }
+                                CommittedValue::CustomValue(_) => None,
+                            })
+                        }
+                        PropertyValue::Choice { options, .. } => {
+                            let committed = cx
+                                .tree
+                                .node_mut(child_node)
+                                .and_then(|n| n.widget.as_any_mut().downcast_mut::<ComboBox>())
+                                .and_then(|cb| cb.take_committed());
+                            committed.and_then(|cv| match cv {
+                                CommittedValue::ExistingOption(id) => {
+                                    let idx = id.raw() as usize;
+                                    if idx < options.len() {
+                                        Some(PropertyValue::Choice {
+                                            selected: idx,
+                                            options: options.clone(),
+                                        })
+                                    } else {
+                                        None
+                                    }
+                                }
+                                CommittedValue::CustomValue(_) => None,
+                            })
+                        }
+                        _ => None,
+                    };
+                    if let Some(val) = new_value {
+                        self.core.borrow_mut().commit_value(nid, val);
+                    }
+                }
+            }
+            // Clear editing state after commit.
+            self.editing_node_id = None;
+            self.editing_original_text = None;
+            self.core.borrow_mut().editing_child_widget_id = None;
+            let _ = nid;
+        }
+
+        if let Some(_nid) = pending_cancel {
+            // Clear editing state. Widget will be unmounted in the
+            // mount/unmount diff below (editing_nid is None).
+            self.editing_node_id = None;
+            self.editing_original_text = None;
+            self.core.borrow_mut().editing_child_widget_id = None;
+        }
+
+        // Sync editing state from core (set by outer for keyboard activation).
+        if self.editing_node_id.is_none() {
+            let core = self.core.borrow();
+            if let Some(nid) = core.editing_node_id {
+                self.editing_node_id = Some(nid);
+                // Read original text from node map for cancel support.
+                self.editing_original_text = core.nodes.get(&nid).map(|n| n.value.display_text());
+            }
+        }
+
+        let editing_nid = self.editing_node_id;
+
+        // Only mount a widget for the row being edited.
+        // All other rows render as text in paint().
+        let mut needs_widget: std::collections::HashSet<u64> = std::collections::HashSet::new();
+        if let Some(nid) = editing_nid {
+            // Only if this node is in the visible set.
+            if self.visible_rows.iter().any(|vr| vr.node_id == nid) {
+                needs_widget.insert(nid);
+            }
+        }
+
+        // Unmount stale widgets.
         let stale: Vec<u64> = self
             .value_widgets
             .keys()
             .copied()
-            .filter(|id| !visible_set.contains(id))
+            .filter(|id| !needs_widget.contains(id))
             .collect();
         for id in stale {
             if let Some(child_node) = self.value_widgets.remove(&id) {
@@ -974,110 +1291,48 @@ impl Widget for PropertyEditorBody {
             }
         }
 
-        // Mount widgets for newly visible nodes.
-        let to_mount: Vec<u64> = self
-            .visible_rows
-            .iter()
-            .map(|vr| vr.node_id)
-            .filter(|id| !self.value_widgets.contains_key(id))
-            .collect();
-        for node_id in to_mount {
-            let (widget_opt, is_bool) = {
-                let core = self.core.borrow();
-                let prop = core.nodes.get(&node_id);
-                let is_bool = prop.map_or(false, |p| matches!(p.value, PropertyValue::Bool(_)));
-                let widget = prop.and_then(|p| create_value_widget(&p.value));
-                (widget, is_bool)
-            };
-            if let Some(mut widget) = widget_opt {
-                // SPEC-HAL-260 §6.2: Wire Checkbox toggle → immediate commit.
-                if is_bool {
-                    if let Some(cb) = widget.as_any_mut().downcast_mut::<Checkbox>() {
+        // Mount widget for editing node if not already mounted.
+        if let Some(nid) = editing_nid {
+            if !self.value_widgets.contains_key(&nid) {
+                let widget_opt = {
+                    let core = self.core.borrow();
+                    core.nodes
+                        .get(&nid)
+                        .and_then(|p| create_edit_widget(&p.value))
+                };
+                if let Some(mut widget) = widget_opt {
+                    // Wire TextField submit/cancel callbacks.
+                    if let Some(tf) = widget.as_any_mut().downcast_mut::<TextField>() {
                         let core_ref = self.core.clone();
-                        let nid = node_id;
-                        cb.set_on_toggle_changed(move |checked| {
-                            core_ref
-                                .borrow_mut()
-                                .commit_value(nid, PropertyValue::Bool(checked));
+                        let node_id = nid;
+                        tf.set_on_submit(move |_text| {
+                            let mut core = core_ref.borrow_mut();
+                            core.pending_commit = Some(node_id);
+                            core.editing_node_id = None;
                         });
+                        let core_ref2 = self.core.clone();
+                        let node_id2 = nid;
+                        tf.set_on_cancel(move || {
+                            let mut core = core_ref2.borrow_mut();
+                            core.pending_cancel = Some(node_id2);
+                            core.editing_node_id = None;
+                        });
+                        tf.set_start_captured(true);
                     }
-                }
-                let child_node = cx.tree.add_child(self_node_id, widget, None, 0);
-                self.value_widgets.insert(node_id, child_node);
-            }
-        }
 
-        // ---------------------------------------------------------------------
-        // SPEC-HAL-260 §6.2: Process pending commit (from Enter in event handler).
-        //
-        // EventContext does not expose tree access, so the event handler sets
-        // a pending flag and the next layout reads the TextField's current
-        // text and routes it through commit_value.
-        // ---------------------------------------------------------------------
-        if let Some(nid) = self.pending_commit.take() {
-            if let Some(&child_node) = self.value_widgets.get(&nid) {
-                let text = cx
-                    .tree
-                    .node(child_node)
-                    .and_then(|n| n.widget.as_any().downcast_ref::<TextField>())
-                    .map(|tf| tf.text().to_string());
-
-                if let Some(text) = text {
-                    let original_value =
-                        self.core.borrow().nodes.get(&nid).map(|n| n.value.clone());
-                    if let Some(original) = original_value {
-                        let new_value = match original {
-                            PropertyValue::String(_) => Some(PropertyValue::String(text)),
-                            PropertyValue::Integer(_) => {
-                                text.parse::<i64>().ok().map(PropertyValue::Integer)
-                            }
-                            PropertyValue::Float(_) => {
-                                text.parse::<f64>().ok().map(PropertyValue::Float)
-                            }
-                            PropertyValue::KeyBinding(_) => {
-                                Some(PropertyValue::KeyBinding(text))
-                            }
-                            PropertyValue::Color(_) => {
-                                let hex = text.trim_start_matches('#');
-                                u32::from_str_radix(hex, 16).ok().map(|v| {
-                                    PropertyValue::Color(crate::core::paint::Color::from_hex(v))
-                                })
-                            }
-                            _ => None,
-                        };
-                        if let Some(val) = new_value {
-                            self.core.borrow_mut().commit_value(nid, val);
+                    let child_node = cx.tree.add_child(self_node_id, widget, None, 0);
+                    self.value_widgets.insert(nid, child_node);
+                    if let Some(wid) = cx.tree.widget_id_for_node(child_node) {
+                        self.core.borrow_mut().editing_child_widget_id = Some(wid);
+                    }
+                    // Auto-open ComboBox dropdown on activation.
+                    if let Some(node) = cx.tree.node_mut(child_node) {
+                        if let Some(cb) = node.widget.as_any_mut().downcast_mut::<ComboBox>() {
+                            cb.open_popup();
                         }
                     }
                 }
             }
-            self.editing_original_text = None;
-        }
-
-        // ---------------------------------------------------------------------
-        // SPEC-HAL-260 §6.2: Process pending cancel (from Escape in event handler).
-        //
-        // Replace the mounted TextField with a fresh one initialized to the
-        // captured original text. We cannot use TextField::set_text because
-        // it requires `&mut WidgetTree` while the widget itself is borrowed
-        // through the tree.
-        // ---------------------------------------------------------------------
-        if let Some(nid) = self.pending_cancel.take() {
-            if let Some(&child_node) = self.value_widgets.get(&nid) {
-                if let Some(original) = self.editing_original_text.clone() {
-                    let is_textfield = cx
-                        .tree
-                        .node(child_node)
-                        .map(|n| n.widget.as_any().is::<TextField>())
-                        .unwrap_or(false);
-                    if is_textfield {
-                        let fresh = TextField::new().with_text(original);
-                        cx.tree.replace_widget_only(child_node, Box::new(fresh));
-                        cx.tree.mark_layout_dirty(child_node);
-                    }
-                }
-            }
-            self.editing_original_text = None;
         }
 
         // Position each mounted value widget within its row's value cell.
@@ -1099,10 +1354,7 @@ impl Widget for PropertyEditorBody {
                     let cell_h = row_height;
                     let cell_constraints = Constraints::tight(Size::new(cell_w, cell_h));
                     cx.layout_child(child_node, cell_constraints);
-                    cx.set_child_rect(
-                        child_node,
-                        RectF::new(cell_x, cell_y, cell_w, cell_h),
-                    );
+                    cx.set_child_rect(child_node, RectF::new(cell_x, cell_y, cell_w, cell_h));
                 }
             }
         }
@@ -1216,49 +1468,6 @@ impl Widget for PropertyEditorBody {
             }
         }
 
-        // Pass 2: Tree guide lines (clipped to name column).
-        if let Some(ts) = name_slot {
-            let tree_col_x = base_x + ts.x;
-
-            let row_projections: Vec<_> = self
-                .visible_rows
-                .iter()
-                .enumerate()
-                .map(|(vi, vr)| RowProjection {
-                    row_id: RowId::from_raw(vr.row_index as u64),
-                    row_index: vi,
-                    y_offset: (first_sorted + vi) as f32 * row_height,
-                    height: row_height,
-                })
-                .collect();
-
-            let content_top = row_y_abs(0);
-            let content_h = self.visible_rows.len() as f32 * row_height;
-            let tree_col_sep_x = snap_to_physical(base_x + ts.x + ts.width - 1.0, sf);
-            let tree_clip_w = (tree_col_sep_x - tree_col_x).max(0.0);
-            let clip = RectF::new(tree_col_x, content_top, tree_clip_w, content_h);
-            cx.scene.begin_clip(clip, None);
-
-            let guide_color = tree_paint::compute_guide_color(
-                theme.colors.list.row_background,
-                theme.colors.list.text,
-            );
-            let render_data = VisibleRowsRender(&self.visible_rows);
-            let guide_rects: Vec<RectF> = tree_paint::build_tree_guide_rects(
-                &row_projections,
-                &render_data,
-                tree_col_x,
-                TREE_INDENT_STEP,
-                GUIDE_LINE_WIDTH,
-                rect.y,
-                sf,
-            );
-            cx.scene
-                .push_rect_mesh(&guide_rects, guide_color, LAYER_CONTENT - 1);
-
-            cx.scene.end_clip();
-        }
-
         // Pass 3: Per-row content (label, disclosure, value text).
         let text_padding = theme.list_geom.padding_x;
 
@@ -1279,7 +1488,8 @@ impl Widget for PropertyEditorBody {
                     matches!(n.value, PropertyValue::ReadOnly(_)),
                 )
             });
-            let (is_section, value_text, is_readonly) = prop.unwrap_or((false, String::new(), false));
+            let (is_section, value_text, is_readonly) =
+                prop.unwrap_or((false, String::new(), false));
 
             // --- Name column ---
             if let Some(slot) = name_slot {
@@ -1289,8 +1499,7 @@ impl Widget for PropertyEditorBody {
                 let cell_rect = RectF::new(cell_x, row_y, cell_clip_w, row_height);
                 cx.scene.begin_clip(cell_rect, None);
 
-                if vr.has_children {
-                    // Disclosure indicator triangle.
+                if vr.has_children && core.tree_chrome.show_disclosure {
                     let bx = cell_x + indent + (TREE_INDENT_STEP - TREE_CONTROL_WIDTH) * 0.5;
                     let by = row_y;
                     let disc_rect = RectF::new(bx, by, TREE_CONTROL_WIDTH, row_height);
@@ -1304,8 +1513,10 @@ impl Widget for PropertyEditorBody {
                 };
                 let max_w = slot.width - indent - TREE_INDENT_STEP;
                 if max_w > 0.0 && !vr.label.is_empty() {
+                    // SPEC-HAL-260 §10: Section headers use full-contrast text
+                    // for clearer visual hierarchy.
                     let label_color = if is_section {
-                        theme.colors.typography.secondary
+                        theme.colors.list.text
                     } else {
                         text_color
                     };
@@ -1316,6 +1527,17 @@ impl Widget for PropertyEditorBody {
                 }
 
                 cx.scene.end_clip();
+            }
+
+            // SPEC-HAL-260 §10: Subtle bottom separator under section rows.
+            if is_section {
+                let sep_y = snap_to_physical(row_y + row_height - 1.0, sf);
+                cx.scene.push_rect(
+                    RectF::new(base_x, sep_y, row_bg_width, 1.0),
+                    theme.colors.borders.subtle,
+                    LAYER_CONTENT,
+                    None,
+                );
             }
 
             // --- Value column (skipped for sections) ---
@@ -1394,58 +1616,12 @@ impl Widget for PropertyEditorBody {
             self.core.borrow_mut().body_widget_id = Some(cx.widget_id);
         }
 
-        // SPEC-HAL-260 §6.2: Bubble-phase Enter/Escape → pending commit/cancel.
-        // The mounted TextField does not consume Enter/Escape, so they bubble
-        // up to the body. Layout reads the current text and commits.
-        if phase == EventPhase::Bubble {
-            if let Event::Key(ke) = event {
-                if ke.is_down {
-                    match ke.key_code {
-                        KeyCode::Enter => {
-                            if let Some(nid) = self.editing_node_id {
-                                self.pending_commit = Some(nid);
-                                self.editing_node_id = None;
-                                cx.invalidate_layout();
-                                return true;
-                            }
-                        }
-                        KeyCode::Escape => {
-                            if let Some(nid) = self.editing_node_id {
-                                self.pending_cancel = Some(nid);
-                                self.editing_node_id = None;
-                                cx.invalidate_layout();
-                                return true;
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
+        if phase == EventPhase::Capture {
+            return false;
+        }
 
-            // SPEC-HAL-260 §6.2: A Pointer Down that bubbled past a child
-            // value widget marks the start of editing for that row.
-            if let Event::Pointer(pe) = event {
-                if pe.kind == PointerEventKind::Down
-                    && pe.button == Some(PointerButton::Primary)
-                {
-                    if let Some(rect) = cx.widget_global_rect() {
-                        let local_y = pe.global_pos.1 - rect.y;
-                        if let Some(vi) = self.hit_test_row(local_y) {
-                            let node_id = self.visible_rows[vi].node_id;
-                            if self.value_widgets.contains_key(&node_id) {
-                                let original = self
-                                    .core
-                                    .borrow()
-                                    .nodes
-                                    .get(&node_id)
-                                    .map(|n| n.value.display_text());
-                                self.editing_node_id = Some(node_id);
-                                self.editing_original_text = original;
-                            }
-                        }
-                    }
-                }
-            }
+        // Bubble phase: unchanged (Enter/Escape from TextField children).
+        if phase == EventPhase::Bubble {
             return false;
         }
 
@@ -1478,8 +1654,20 @@ impl Widget for PropertyEditorBody {
 
                 let node_id = self.visible_rows[vi].node_id;
 
+                // If editing is active and user clicks a different row → cancel.
+                if let Some(editing_nid) = self.editing_node_id {
+                    if node_id != editing_nid {
+                        self.editing_node_id = None;
+                        self.editing_original_text = None;
+                        self.core.borrow_mut().editing_node_id = None;
+                        cx.invalidate_layout();
+                    }
+                }
+
                 // Disclosure hit → toggle expansion.
-                if self.is_on_disclosure(local_x, vi) {
+                if self.core.borrow().tree_chrome.disclosure_click_enabled
+                    && self.is_on_disclosure(local_x, vi)
+                {
                     self.core.borrow_mut().hts.toggle_by_id(node_id);
                     cx.invalidate_layout();
                     return true;
@@ -1506,12 +1694,40 @@ impl Widget for PropertyEditorBody {
                     return false;
                 };
                 let vr = &self.visible_rows[vi];
+                let node_id = vr.node_id;
+
+                // Sections / groups: toggle expand/collapse.
                 if vr.has_children {
-                    let node_id = vr.node_id;
                     self.core.borrow_mut().hts.toggle_by_id(node_id);
                     cx.invalidate_layout();
                     return true;
                 }
+
+                // Editable leaf rows: activate edit mode.
+                let should_activate = {
+                    let core = self.core.borrow();
+                    core.nodes.get(&node_id).map_or(false, |p| {
+                        p.editable
+                            && !matches!(
+                                p.value,
+                                PropertyValue::Section | PropertyValue::ReadOnly(_)
+                            )
+                    })
+                };
+                if should_activate {
+                    let original = self
+                        .core
+                        .borrow()
+                        .nodes
+                        .get(&node_id)
+                        .map(|n| n.value.display_text());
+                    self.editing_node_id = Some(node_id);
+                    self.editing_original_text = original;
+                    self.core.borrow_mut().editing_node_id = Some(node_id);
+                    cx.invalidate_layout();
+                    return true;
+                }
+
                 false
             }
             _ => false,

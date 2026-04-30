@@ -3143,6 +3143,24 @@ pub fn run_ui_loop<F>(
             tooltip_render.as_ref(),
         );
 
+        // SPEC-HAL-260: Apply deferred focus + capture from layout phase.
+        if let Some(focus_node) = widget_tree.deferred_focus.take() {
+            if let Some(wid) = widget_tree.widget_id_for_node(focus_node) {
+                let domain_state = interaction_domains.primary_state_mut();
+                event_router.request_focus_for_widget(&mut widget_tree, wid, domain_state);
+                event_router.enter_capture_for_widget(
+                    &mut widget_tree,
+                    wid,
+                    focus_node,
+                    domain_state,
+                );
+            }
+        }
+        // Deferred focus changed widget state — need another frame.
+        if widget_tree.any_widget_needs_animation() {
+            ticker.notify_reason(FrameReason::Animation);
+        }
+
         // SPEC-HAL-226A: Update tooltip manager from this frame's triggers (for NEXT frame).
         // Only replace triggers when new ones were collected (widgets painted).
         // Paint-skip optimization (SPEC-HAL-035) may skip clean widgets, leaving

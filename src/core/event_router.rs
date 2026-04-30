@@ -2073,6 +2073,39 @@ impl EventRouter {
         }
     }
 
+    /// SPEC-HAL-260: Enter keyboard Capture mode for a widget.
+    ///
+    /// Sets domain keyboard_mode to Capture AND calls on_capture_enter()
+    /// on the widget. Used by deferred focus after layout mounts a
+    /// widget that needs immediate editing.
+    pub fn enter_capture_for_widget(
+        &mut self,
+        tree: &mut WidgetTree,
+        widget_id: TreeWidgetId,
+        node_id: crate::core::widget_tree::NodeId,
+        domain_state: &mut InteractionDomainState,
+    ) {
+        use crate::core::widget::EventContext;
+
+        domain_state.keyboard_mode = crate::core::event::KeyboardAuthorityMode::Capture;
+
+        let tree_ptr = tree as *mut WidgetTree;
+        let clipboard_ptr = self.clipboard_ptr();
+        if let Some(node) = tree.node_mut(node_id) {
+            let mut cx = EventContext::new(
+                widget_id,
+                tree_ptr,
+                self.frame_time_ms,
+                clipboard_ptr,
+                None,
+                None,
+                false,
+                false,
+            );
+            node.widget.on_capture_enter(&mut cx);
+        }
+    }
+
     /// SPEC-HAL-038: Clear focus from the currently focused widget.
     ///
     /// Calls on_blur on the currently focused widget (if any) and clears focus.
@@ -2573,6 +2606,45 @@ impl EventRouter {
             self.pop_focus_scope(tree, domain_state);
             tracing::debug!("SPEC-HAL-038 Stage 5: ESC popped focus scope");
             return true;
+        }
+
+        // SPEC-HAL-260: Offer Escape to focused widget before clearing focus.
+        // Same pattern as offer_capture_escape (line 2170).
+        // If the widget handles Escape internally (e.g., PropertyEditor
+        // cancelling an active edit), don't clear focus.
+        {
+            use crate::core::widget::EventContext;
+            if let Some(focused_id) = domain_state.focus_manager.focused() {
+                if let Some(node_id) = tree.find_node_by_widget_id(focused_id) {
+                    let tree_ptr = tree as *mut WidgetTree;
+                    let clipboard_ptr = self.clipboard_ptr();
+                    if let Some(node) = tree.node_mut(node_id) {
+                        let escape_event = Event::Key(crate::core::event::KeyEvent {
+                            key_code: crate::core::event::KeyCode::Escape,
+                            is_down: true,
+                            is_repeat: false,
+                            modifiers: crate::core::event::Modifiers::default(),
+                            text: None,
+                        });
+                        let mut cx = EventContext::new(
+                            focused_id,
+                            tree_ptr,
+                            self.frame_time_ms,
+                            clipboard_ptr,
+                            None,
+                            None,
+                            false,
+                            false,
+                        );
+                        if node
+                            .widget
+                            .handle_event(&mut cx, &escape_event, EventPhase::Target)
+                        {
+                            return true; // Widget consumed Escape — don't clear focus
+                        }
+                    }
+                }
+            }
         }
 
         // If a widget is focused, clear focus

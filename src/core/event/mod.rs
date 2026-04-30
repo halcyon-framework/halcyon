@@ -515,7 +515,6 @@ impl FocusManager {
         id: TreeWidgetId,
     ) -> (Option<TreeWidgetId>, Option<TreeWidgetId>) {
         if self.focused == Some(id) {
-            // Already focused, no change
             (None, None)
         } else {
             let old = self.focused;

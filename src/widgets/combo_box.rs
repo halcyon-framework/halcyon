@@ -306,6 +306,14 @@ impl ComboBox {
         self.text_field.text()
     }
 
+    /// Set the display text shown in the ComboBox input area.
+    /// Used by consumers (e.g. PropertyEditor) to project an initial
+    /// selection's label so the closed control shows the current value.
+    pub fn set_input_text(&mut self, text: String) {
+        self.text_field = TextField::new().with_text(text);
+        self.text_field.set_embedded(true);
+    }
+
     /// One-shot retrieval: returns and clears latch.
     pub fn take_committed(&mut self) -> Option<CommittedValue> {
         self.committed_latch.take()
@@ -331,6 +339,20 @@ impl ComboBox {
 
     pub fn set_allow_custom_value(&mut self, allow: bool) {
         self.allow_custom_value = allow;
+    }
+
+    /// Open the popup dropdown programmatically.
+    ///
+    /// Sets focused, in_capture, and popup_open — same state as
+    /// on_capture_enter. Used by PropertyEditor to auto-open
+    /// the dropdown on activation without framework focus.
+    pub fn open_popup(&mut self) {
+        self.focused = true;
+        self.in_capture = true;
+        if !self.popup_open && self.has_popup_content() {
+            self.popup_open = true;
+            self.popup_scroll_row = 0;
+        }
     }
 
     /// Set async search loading state.

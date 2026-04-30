@@ -392,7 +392,7 @@ impl GeometrySpec {
                     },
                     checkbox: CheckboxGeometry {
                         size: 14.0,
-                        radius: 2.0,
+                        radius: 0.0,
                         border_thickness: 1.0,
                         focus_ring_thickness: 2.0,
                         focus_ring_padding: 2.0,
@@ -522,7 +522,7 @@ impl GeometrySpec {
                     },
                     checkbox: CheckboxGeometry {
                         size: 16.0,
-                        radius: 2.0,
+                        radius: 0.0,
                         border_thickness: 1.0,
                         focus_ring_thickness: 2.0,
                         focus_ring_padding: 2.0,

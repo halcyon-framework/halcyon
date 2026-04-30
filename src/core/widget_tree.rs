@@ -232,6 +232,10 @@ pub struct WidgetTree {
     /// SPEC-HAL-190: Intent buffers for deferred mutation phase.
     /// Keyed by TreeWidgetId of authority owner.
     intent_buffers: IntentBuffers,
+    /// Deferred focus request set during layout, applied after
+    /// layout completes. Used by widgets that mount children
+    /// during layout and need them focused immediately.
+    pub deferred_focus: Option<NodeId>,
 }
 
 impl WidgetTree {
@@ -254,6 +258,7 @@ impl WidgetTree {
             layout_transition_store: LayoutTransitionStore::new(),
             authority_registry: AuthorityRegistry::new(),
             intent_buffers: IntentBuffers::new(),
+            deferred_focus: None,
         }
     }
 

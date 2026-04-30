@@ -27,6 +27,55 @@ use super::row::RowProjection;
 use crate::core::math::{RectF, snap_to_physical};
 use crate::core::paint::Color;
 
+/// Configuration for tree visual chrome (guide lines, disclosure toggles).
+///
+/// Controls which tree elements are rendered and interactive.
+/// Used by TreeView (full chrome) and PropertyEditor (minimal chrome).
+#[derive(Debug, Clone, Copy)]
+pub struct TreeChromeConfig {
+    /// Render tree guide lines (vertical stems, horizontal connectors).
+    /// Default: true.
+    pub show_guides: bool,
+    /// Render disclosure triangles for expandable nodes.
+    /// Default: true.
+    pub show_disclosure: bool,
+    /// Enable single-click toggle on the disclosure zone.
+    /// When false, only programmatic toggle (keyboard, double-click) works.
+    /// Default: true. Only meaningful when show_disclosure is true.
+    pub disclosure_click_enabled: bool,
+}
+
+impl Default for TreeChromeConfig {
+    fn default() -> Self {
+        Self {
+            show_guides: true,
+            show_disclosure: true,
+            disclosure_click_enabled: true,
+        }
+    }
+}
+
+impl TreeChromeConfig {
+    /// PropertyEditor preset: no guides, disclosure triangles shown
+    /// but single-click toggle disabled (double-click on row toggles instead).
+    pub fn property_editor() -> Self {
+        Self {
+            show_guides: false,
+            show_disclosure: true,
+            disclosure_click_enabled: false,
+        }
+    }
+
+    /// Flat list preset: no guides, no disclosure, no toggle.
+    pub fn flat() -> Self {
+        Self {
+            show_guides: false,
+            show_disclosure: false,
+            disclosure_click_enabled: false,
+        }
+    }
+}
+
 /// Trait providing tree metadata for paint and hit-test operations.
 ///
 /// Decouples paint helpers from any specific tree state implementation.

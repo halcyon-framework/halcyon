@@ -3,6 +3,7 @@
 // =============================================================================
 
 use crate::core::paint::Color;
+use crate::core::scene::linear_to_srgb;
 
 /// Value types supported by PropertyEditor.
 ///
@@ -51,12 +52,19 @@ impl PropertyValue {
             PropertyValue::Choice { selected, options } => {
                 options.get(*selected).cloned().unwrap_or_default()
             }
-            PropertyValue::Color(c) => format!(
-                "#{:02X}{:02X}{:02X}",
-                (c.r * 255.0) as u8,
-                (c.g * 255.0) as u8,
-                (c.b * 255.0) as u8,
-            ),
+            PropertyValue::Color(c) => {
+                // SPEC-HAL-260 §10: Color stores linear RGB internally;
+                // convert back to sRGB for hex display.
+                let r = linear_to_srgb(c.r);
+                let g = linear_to_srgb(c.g);
+                let b = linear_to_srgb(c.b);
+                format!(
+                    "#{:02X}{:02X}{:02X}",
+                    (r * 255.0).round().clamp(0.0, 255.0) as u8,
+                    (g * 255.0).round().clamp(0.0, 255.0) as u8,
+                    (b * 255.0).round().clamp(0.0, 255.0) as u8,
+                )
+            }
             PropertyValue::KeyBinding(s) => s.clone(),
             PropertyValue::ReadOnly(s) => s.clone(),
             PropertyValue::Section => String::new(),
