@@ -374,6 +374,72 @@ pub fn convert_window_event(
                 }));
             }
 
+            // Modifier+letter: generate Key event with Character key code.
+            // Without this, Ctrl+S arrives as TextInput("\x13") which
+            // loses the key identity. KeyDown preserves both the character
+            // and the modifier state.
+            // Clipboard shortcuts (Ctrl+C/V/X/Z/A/Y) fall through to
+            // TextInput so existing TextField handling continues to work.
+            if event.state == ElementState::Pressed
+                && (current_modifiers.ctrl || current_modifiers.alt || current_modifiers.meta)
+            {
+                let is_clipboard_shortcut = {
+                    let ch = match &event.logical_key {
+                        winit::keyboard::Key::Character(s) => s.chars().next(),
+                        _ => None,
+                    };
+                    let is_cmd = if cfg!(target_os = "macos") {
+                        current_modifiers.meta
+                    } else {
+                        current_modifiers.ctrl
+                    };
+                    is_cmd
+                        && matches!(
+                            ch,
+                            Some(
+                                'a' | 'c'
+                                    | 'v'
+                                    | 'x'
+                                    | 'z'
+                                    | 'y'
+                                    | 'A'
+                                    | 'C'
+                                    | 'V'
+                                    | 'X'
+                                    | 'Z'
+                                    | 'Y'
+                            )
+                        )
+                };
+
+                if !is_clipboard_shortcut {
+                    let ch = match &event.logical_key {
+                        winit::keyboard::Key::Character(s) => {
+                            s.chars().next().map(|c| c.to_ascii_lowercase())
+                        }
+                        _ => None,
+                    };
+                    let ch = ch
+                        .filter(|c| c.is_ascii_alphanumeric() || "->=[]\\',./ ".contains(*c))
+                        .or_else(|| match event.physical_key {
+                            PhysicalKey::Code(code) => physical_key_to_char(code),
+                            _ => None,
+                        });
+
+                    if let Some(c) = ch {
+                        return Some(HalcyonEvent::RawInput(RawInputEvent::Key {
+                            window_id,
+                            time,
+                            key_code: HalcyonKeyCode::Character(c),
+                            state: KeyState::Down,
+                            repeat: event.repeat,
+                            modifiers: current_modifiers,
+                        }));
+                    }
+                }
+                // Clipboard shortcuts fall through to TextInput below.
+            }
+
             // For text input: generate TextInput event on key press
             if event.state == ElementState::Pressed {
                 if let Some(text) = &event.text {
@@ -399,6 +465,62 @@ pub fn convert_window_event(
             }))
         }
 
+        _ => None,
+    }
+}
+
+/// Map physical key codes to lowercase ASCII characters.
+/// Used when logical_key produces a control character
+/// (e.g., Ctrl+S → "\x13") and we need the actual letter.
+fn physical_key_to_char(code: WinitKeyCode) -> Option<char> {
+    match code {
+        WinitKeyCode::KeyA => Some('a'),
+        WinitKeyCode::KeyB => Some('b'),
+        WinitKeyCode::KeyC => Some('c'),
+        WinitKeyCode::KeyD => Some('d'),
+        WinitKeyCode::KeyE => Some('e'),
+        WinitKeyCode::KeyF => Some('f'),
+        WinitKeyCode::KeyG => Some('g'),
+        WinitKeyCode::KeyH => Some('h'),
+        WinitKeyCode::KeyI => Some('i'),
+        WinitKeyCode::KeyJ => Some('j'),
+        WinitKeyCode::KeyK => Some('k'),
+        WinitKeyCode::KeyL => Some('l'),
+        WinitKeyCode::KeyM => Some('m'),
+        WinitKeyCode::KeyN => Some('n'),
+        WinitKeyCode::KeyO => Some('o'),
+        WinitKeyCode::KeyP => Some('p'),
+        WinitKeyCode::KeyQ => Some('q'),
+        WinitKeyCode::KeyR => Some('r'),
+        WinitKeyCode::KeyS => Some('s'),
+        WinitKeyCode::KeyT => Some('t'),
+        WinitKeyCode::KeyU => Some('u'),
+        WinitKeyCode::KeyV => Some('v'),
+        WinitKeyCode::KeyW => Some('w'),
+        WinitKeyCode::KeyX => Some('x'),
+        WinitKeyCode::KeyY => Some('y'),
+        WinitKeyCode::KeyZ => Some('z'),
+        WinitKeyCode::Digit0 => Some('0'),
+        WinitKeyCode::Digit1 => Some('1'),
+        WinitKeyCode::Digit2 => Some('2'),
+        WinitKeyCode::Digit3 => Some('3'),
+        WinitKeyCode::Digit4 => Some('4'),
+        WinitKeyCode::Digit5 => Some('5'),
+        WinitKeyCode::Digit6 => Some('6'),
+        WinitKeyCode::Digit7 => Some('7'),
+        WinitKeyCode::Digit8 => Some('8'),
+        WinitKeyCode::Digit9 => Some('9'),
+        WinitKeyCode::Minus => Some('-'),
+        WinitKeyCode::Equal => Some('='),
+        WinitKeyCode::BracketLeft => Some('['),
+        WinitKeyCode::BracketRight => Some(']'),
+        WinitKeyCode::Backslash => Some('\\'),
+        WinitKeyCode::Semicolon => Some(';'),
+        WinitKeyCode::Quote => Some('\''),
+        WinitKeyCode::Comma => Some(','),
+        WinitKeyCode::Period => Some('.'),
+        WinitKeyCode::Slash => Some('/'),
+        WinitKeyCode::Backquote => Some('`'),
         _ => None,
     }
 }

@@ -608,6 +608,9 @@ impl PropertyEditor {
         let body_id = core.body_widget_id;
         drop(core);
 
+        // Clear keybind capture from any previous editing session.
+        self.core.borrow_mut().keybind_capture = false;
+
         // Check if KeyBinding — set keybind capture mode.
         if let Some(prop) = self.core.borrow().nodes.get(&nid) {
             if matches!(prop.value, PropertyValue::KeyBinding(_)) {
@@ -1903,6 +1906,9 @@ impl Widget for PropertyEditorBody {
                     })
                 };
                 if should_activate {
+                    // Clear keybind capture from any previous editing session.
+                    self.core.borrow_mut().keybind_capture = false;
+
                     let original = self
                         .core
                         .borrow()
