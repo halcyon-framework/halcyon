@@ -23,6 +23,7 @@ use crate::core::widget_tree::NodeId;
 use crate::engines::hierarchical::{HierarchicalTabularSubstrate, NodeMeta, VisibleRow};
 use crate::model::default_selection_resolver::DefaultSelectionResolver;
 use crate::model::selection_resolver::{CommittedValue, OptionId, ResolverHandle};
+use crate::runtime::actions::Shortcut;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use crate::widgets::combo_box::ComboBox;
 use crate::widgets::disclosure_indicator::paint_disclosure_indicator;
@@ -70,7 +71,7 @@ fn create_edit_widget(value: &PropertyValue) -> Option<Box<dyn Widget>> {
         PropertyValue::String(s) => Some(Box::new(TextField::new().with_text(s.clone()))),
         PropertyValue::Integer(n) => Some(Box::new(TextField::new().with_text(n.to_string()))),
         PropertyValue::Float(f) => Some(Box::new(TextField::new().with_text(format!("{:.2}", f)))),
-        PropertyValue::KeyBinding(s) => Some(Box::new(TextField::new().with_text(s.clone()))),
+        PropertyValue::KeyBinding(_) => None, // Keybind capture mode — no widget
         PropertyValue::Color(c) => {
             let hex = format!(
                 "#{:02X}{:02X}{:02X}",
@@ -181,6 +182,9 @@ struct PropertyEditorCore {
     /// Pending cancel set by outer PropertyEditor's keyboard handler.
     /// Consumed by the body's next layout pass.
     pending_cancel: Option<u64>,
+    /// When true, PropertyEditor captures the next key combination
+    /// for a KeyBinding property. No editor widget is mounted.
+    keybind_capture: bool,
 }
 
 impl PropertyEditorCore {
@@ -266,6 +270,7 @@ impl PropertyEditor {
                 editing_child_widget_id: None,
                 pending_commit: None,
                 pending_cancel: None,
+                keybind_capture: false,
             })),
             header_height: 24.0,
             resize_state: ResizeState::Idle,
@@ -603,6 +608,13 @@ impl PropertyEditor {
         let body_id = core.body_widget_id;
         drop(core);
 
+        // Check if KeyBinding — set keybind capture mode.
+        if let Some(prop) = self.core.borrow().nodes.get(&nid) {
+            if matches!(prop.value, PropertyValue::KeyBinding(_)) {
+                self.core.borrow_mut().keybind_capture = true;
+            }
+        }
+
         cx.invalidate_layout();
         if let Some(bid) = body_id {
             cx.invalidate_layout_by_id(bid);
@@ -770,6 +782,75 @@ impl Widget for PropertyEditor {
 
             match event {
                 Event::Key(ke) if ke.is_down && editing_active => {
+                    // Keybind capture: intercept ALL keys except Escape.
+                    if self.core.borrow().keybind_capture {
+                        eprintln!(
+                            "[KB-CAP] key={:?} mods=ctrl:{} alt:{} shift:{} meta:{}",
+                            ke.key_code,
+                            ke.modifiers.ctrl,
+                            ke.modifiers.alt,
+                            ke.modifiers.shift,
+                            ke.modifiers.meta,
+                        );
+                        // Escape cancels keybind capture.
+                        if ke.key_code == KeyCode::Escape {
+                            let mut core = self.core.borrow_mut();
+                            if let Some(nid) = core.editing_node_id.take() {
+                                core.pending_cancel = Some(nid);
+                                core.keybind_capture = false;
+                                let body_id = core.body_widget_id;
+                                drop(core);
+                                cx.invalidate_layout();
+                                if let Some(bid) = body_id {
+                                    cx.invalidate_layout_by_id(bid);
+                                }
+                            }
+                            return true;
+                        }
+                        // Skip modifier-only key presses.
+                        if matches!(
+                            ke.key_code,
+                            KeyCode::Shift | KeyCode::Control | KeyCode::Alt | KeyCode::Meta
+                        ) {
+                            return true; // Consume but don't commit
+                        }
+                        // Backspace (no modifiers) clears the binding.
+                        if ke.key_code == KeyCode::Backspace
+                            && !ke.modifiers.ctrl
+                            && !ke.modifiers.alt
+                            && !ke.modifiers.shift
+                            && !ke.modifiers.meta
+                        {
+                            let mut core = self.core.borrow_mut();
+                            if let Some(nid) = core.editing_node_id.take() {
+                                core.commit_value(nid, PropertyValue::KeyBinding(String::new()));
+                                core.keybind_capture = false;
+                                let body_id = core.body_widget_id;
+                                drop(core);
+                                cx.invalidate_layout();
+                                if let Some(bid) = body_id {
+                                    cx.invalidate_layout_by_id(bid);
+                                }
+                            }
+                            return true;
+                        }
+                        // Capture this key combination as the binding.
+                        let shortcut = Shortcut::from_key_and_modifiers(ke.key_code, ke.modifiers);
+                        let binding_text = shortcut.to_display_string();
+                        let mut core = self.core.borrow_mut();
+                        if let Some(nid) = core.editing_node_id.take() {
+                            core.commit_value(nid, PropertyValue::KeyBinding(binding_text));
+                            core.keybind_capture = false;
+                            let body_id = core.body_widget_id;
+                            drop(core);
+                            cx.invalidate_layout();
+                            if let Some(bid) = body_id {
+                                cx.invalidate_layout_by_id(bid);
+                            }
+                        }
+                        return true;
+                    }
+
                     // During editing: Enter commits, Escape cancels,
                     // all other keys forward to the editing widget.
                     match ke.key_code {
@@ -821,6 +902,31 @@ impl Widget for PropertyEditor {
                     return self.handle_keyboard(cx, ke);
                 }
                 Event::Text(te) if editing_active => {
+                    // Keybind capture: bare letter key (no modifiers).
+                    if self.core.borrow().keybind_capture {
+                        if !te.text.is_empty()
+                            && !te.modifiers.ctrl
+                            && !te.modifiers.alt
+                            && !te.modifiers.meta
+                        {
+                            let ch = te.text.chars().next().unwrap();
+                            let shortcut = Shortcut::key_only(KeyCode::Character(ch));
+                            let binding_text = shortcut.to_display_string();
+                            let mut core = self.core.borrow_mut();
+                            if let Some(nid) = core.editing_node_id.take() {
+                                core.commit_value(nid, PropertyValue::KeyBinding(binding_text));
+                                core.keybind_capture = false;
+                                let body_id = core.body_widget_id;
+                                drop(core);
+                                cx.invalidate_layout();
+                                if let Some(bid) = body_id {
+                                    cx.invalidate_layout_by_id(bid);
+                                }
+                            }
+                            return true;
+                        }
+                        return true; // Consume all text during keybind capture
+                    }
                     // During editing: forward text to editing widget.
                     let child_wid = self.core.borrow().editing_child_widget_id;
                     if let Some(wid) = child_wid {
@@ -1294,6 +1400,7 @@ impl Widget for PropertyEditorBody {
             self.editing_node_id = None;
             self.editing_original_text = None;
             self.core.borrow_mut().editing_child_widget_id = None;
+            self.core.borrow_mut().keybind_capture = false;
             let _ = nid;
         }
 
@@ -1303,6 +1410,7 @@ impl Widget for PropertyEditorBody {
             self.editing_node_id = None;
             self.editing_original_text = None;
             self.core.borrow_mut().editing_child_widget_id = None;
+            self.core.borrow_mut().keybind_capture = false;
         }
 
         // Sync editing state from core (set by outer for keyboard activation).
@@ -1621,13 +1729,24 @@ impl Widget for PropertyEditorBody {
                     let cell_rect = RectF::new(cell_x, row_y, cell_clip_w, row_height);
                     cx.scene.begin_clip(cell_rect, None);
 
-                    if !value_text.is_empty() {
-                        let value_color = if is_readonly {
+                    // Keybind capture: show prompt text.
+                    let keybind_prompt =
+                        core.keybind_capture && self.editing_node_id == Some(vr.node_id);
+                    let display = if keybind_prompt {
+                        "Press a key combination...".to_string()
+                    } else {
+                        value_text.clone()
+                    };
+
+                    if !display.is_empty() {
+                        let value_color = if keybind_prompt {
+                            theme.colors.typography.muted
+                        } else if is_readonly {
                             theme.colors.typography.secondary
                         } else {
                             text_color
                         };
-                        let run = cx.text_engine.shape(&value_text, font_size);
+                        let run = cx.text_engine.shape(&display, font_size);
                         let text_y = row_y + (row_height - run.height) / 2.0;
                         let text_x = cell_x + text_padding;
                         cx.text_engine
@@ -1793,6 +1912,16 @@ impl Widget for PropertyEditorBody {
                     self.editing_node_id = Some(node_id);
                     self.editing_original_text = original;
                     self.core.borrow_mut().editing_node_id = Some(node_id);
+                    // Check if this is a KeyBinding — enter capture mode.
+                    {
+                        let core = self.core.borrow();
+                        if let Some(prop) = core.nodes.get(&node_id) {
+                            if matches!(prop.value, PropertyValue::KeyBinding(_)) {
+                                drop(core);
+                                self.core.borrow_mut().keybind_capture = true;
+                            }
+                        }
+                    }
                     cx.invalidate_layout();
                     return true;
                 }

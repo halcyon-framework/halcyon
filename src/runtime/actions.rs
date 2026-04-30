@@ -199,6 +199,61 @@ impl Shortcut {
             }
         }
     }
+
+    /// Format as human-readable display string: "Ctrl+Shift+S", "Alt+F4", "Enter".
+    ///
+    /// Canonical format used by PropertyEditor keybind display,
+    /// command palette, and serialization. Order: Ctrl → Alt → Shift → Meta → Key.
+    pub fn to_display_string(&self) -> String {
+        let mut result = String::new();
+        if self.ctrl {
+            result.push_str("Ctrl+");
+        }
+        if self.alt {
+            result.push_str("Alt+");
+        }
+        if self.shift {
+            result.push_str("Shift+");
+        }
+        if self.meta {
+            result.push_str("Meta+");
+        }
+        match self.key {
+            KeyCode::Character(c) => {
+                for uc in c.to_uppercase() {
+                    result.push(uc);
+                }
+            }
+            KeyCode::Enter => result.push_str("Enter"),
+            KeyCode::Space => result.push_str("Space"),
+            KeyCode::Tab => result.push_str("Tab"),
+            KeyCode::Backspace => result.push_str("Backspace"),
+            KeyCode::Delete => result.push_str("Delete"),
+            KeyCode::Escape => result.push_str("Escape"),
+            KeyCode::Left => result.push_str("Left"),
+            KeyCode::Right => result.push_str("Right"),
+            KeyCode::Up => result.push_str("Up"),
+            KeyCode::Down => result.push_str("Down"),
+            KeyCode::Home => result.push_str("Home"),
+            KeyCode::End => result.push_str("End"),
+            KeyCode::PageUp => result.push_str("PageUp"),
+            KeyCode::PageDown => result.push_str("PageDown"),
+            KeyCode::F1 => result.push_str("F1"),
+            KeyCode::F2 => result.push_str("F2"),
+            KeyCode::F3 => result.push_str("F3"),
+            KeyCode::F4 => result.push_str("F4"),
+            KeyCode::F5 => result.push_str("F5"),
+            KeyCode::F6 => result.push_str("F6"),
+            KeyCode::F7 => result.push_str("F7"),
+            KeyCode::F8 => result.push_str("F8"),
+            KeyCode::F9 => result.push_str("F9"),
+            KeyCode::F10 => result.push_str("F10"),
+            KeyCode::F11 => result.push_str("F11"),
+            KeyCode::F12 => result.push_str("F12"),
+            _ => result.push_str(&format!("{:?}", self.key)),
+        }
+        result
+    }
 }
 
 // ============================================================================
