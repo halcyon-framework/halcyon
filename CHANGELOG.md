@@ -4,6 +4,14 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.9.1-alpha] — 2026-04-30
+
+### Fixed
+- **PropertyEditor: RefCell double borrow** — `activate_editing` held an immutable `core.borrow()` (via `if let Some(prop) = ...nodes.get(&nid)`) while attempting `core.borrow_mut()` for keybind capture. Replaced with a scoped boolean extraction so the immutable borrow ends before the mutable one begins. Pressing Enter on a row no longer panics.
+
+### Changed
+- **Caret thickness** — `Theme::caret_thickness` 1.0 → 1.5 px.
+
 ## [0.9.0-alpha] — 2026-04-30
 
 ### Added

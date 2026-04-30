@@ -807,7 +807,7 @@ impl Default for TypographySpec {
             // Applied at paint time via compute_control_text_baseline_y().
             baseline_offset: -1.0,
             placeholder_opacity: 0.45,
-            caret_thickness: 1.0,
+            caret_thickness: 1.5,
             caret_margin: 4.0,
             selection_y_offset: 1.5,
             empty_line_selection_width: 4.0,

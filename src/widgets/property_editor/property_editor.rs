@@ -715,10 +715,14 @@ impl PropertyEditor {
         self.core.borrow_mut().keybind_capture = false;
 
         // Check if KeyBinding — set keybind capture mode.
-        if let Some(prop) = self.core.borrow().nodes.get(&nid) {
-            if matches!(prop.value, PropertyValue::KeyBinding(_)) {
-                self.core.borrow_mut().keybind_capture = true;
-            }
+        let is_keybinding = self
+            .core
+            .borrow()
+            .nodes
+            .get(&nid)
+            .map_or(false, |p| matches!(p.value, PropertyValue::KeyBinding(_)));
+        if is_keybinding {
+            self.core.borrow_mut().keybind_capture = true;
         }
 
         cx.invalidate_layout();
