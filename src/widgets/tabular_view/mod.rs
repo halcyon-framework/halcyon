@@ -43,9 +43,11 @@
 
 pub mod body;
 pub mod cell_content;
+pub mod cell_lifecycle;
 pub mod column;
 pub mod column_config;
 pub mod data_adapter;
+pub mod dirty;
 pub mod expandable_row_host;
 pub mod geometry;
 pub mod guards;
@@ -57,8 +59,6 @@ pub mod separators;
 pub mod sort;
 pub mod tree_paint;
 pub mod view_config;
-pub mod cell_lifecycle;
-pub mod dirty;
 
 use std::cell::UnsafeCell;
 

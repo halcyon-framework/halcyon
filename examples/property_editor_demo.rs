@@ -280,9 +280,7 @@ impl Screen for PropertyEditorDemoScreen {
         cx.tree.set_flex(editor_id, FlexParams::flexible(1.0));
 
         let scroll_area = ScrollArea::new_unwired();
-        let scroll_area_id = cx
-            .tree
-            .add_child(editor_id, Box::new(scroll_area), None, 0);
+        let scroll_area_id = cx.tree.add_child(editor_id, Box::new(scroll_area), None, 0);
 
         let body_id = cx
             .tree
@@ -331,8 +329,7 @@ fn main() {
         .init();
 
     let app = App::new(
-        AppConfig::new("PropertyEditor Demo (SPEC-HAL-260)")
-            .with_size(WINDOW_WIDTH, WINDOW_HEIGHT),
+        AppConfig::new("PropertyEditor Demo (SPEC-HAL-260)").with_size(WINDOW_WIDTH, WINDOW_HEIGHT),
     );
     app.run(PropertyEditorDemoScreen::new());
 }

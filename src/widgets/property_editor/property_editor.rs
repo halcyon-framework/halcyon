@@ -1149,6 +1149,55 @@ impl Widget for PropertyEditorBody {
         // body-local fields (set by body's Bubble handler). Process before the
         // mount/unmount diff so the widget is unmounted on the same frame.
         // ---------------------------------------------------------------------
+        // Auto-commit: poll mounted ComboBox for committed value.
+        // When the user selects from dropdown, ComboBox sets the latch.
+        // No Enter needed — commit immediately.
+        if let Some(nid) = self.editing_node_id {
+            if let Some(&child_node) = self.value_widgets.get(&nid) {
+                let committed = cx
+                    .tree
+                    .node_mut(child_node)
+                    .and_then(|n| n.widget.as_any_mut().downcast_mut::<ComboBox>())
+                    .and_then(|cb| cb.take_committed());
+
+                if let Some(cv) = committed {
+                    // Determine the PropertyValue from the committed option.
+                    let original = self.core.borrow().nodes.get(&nid).map(|n| n.value.clone());
+                    let new_value = match original.as_ref() {
+                        Some(PropertyValue::Bool(_)) => match cv {
+                            CommittedValue::ExistingOption(id) => {
+                                Some(PropertyValue::Bool(id.raw() == 1))
+                            }
+                            _ => None,
+                        },
+                        Some(PropertyValue::Choice { options, .. }) => match cv {
+                            CommittedValue::ExistingOption(id) => {
+                                let idx = id.raw() as usize;
+                                if idx < options.len() {
+                                    Some(PropertyValue::Choice {
+                                        selected: idx,
+                                        options: options.clone(),
+                                    })
+                                } else {
+                                    None
+                                }
+                            }
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    if let Some(val) = new_value {
+                        self.core.borrow_mut().commit_value(nid, val);
+                    }
+                    // Clear editing state — selection is the commit.
+                    self.editing_node_id = None;
+                    self.editing_original_text = None;
+                    self.core.borrow_mut().editing_node_id = None;
+                    self.core.borrow_mut().editing_child_widget_id = None;
+                }
+            }
+        }
+
         let pending_commit = self
             .core
             .borrow_mut()
@@ -1318,6 +1367,26 @@ impl Widget for PropertyEditorBody {
                             core.editing_node_id = None;
                         });
                         tf.set_start_captured(true);
+                        // Set input filter based on value type.
+                        {
+                            let core = self.core.borrow();
+                            if let Some(prop) = core.nodes.get(&nid) {
+                                match &prop.value {
+                                    PropertyValue::Integer(_) => {
+                                        tf.set_input_filter(|c| c.is_ascii_digit() || c == '-');
+                                    }
+                                    PropertyValue::Float(_) => {
+                                        tf.set_input_filter(|c| {
+                                            c.is_ascii_digit() || c == '.' || c == '-'
+                                        });
+                                    }
+                                    PropertyValue::Color(_) => {
+                                        tf.set_input_filter(|c| c.is_ascii_hexdigit() || c == '#');
+                                    }
+                                    _ => {} // String, KeyBinding: accept all
+                                }
+                            }
+                        }
                     }
 
                     let child_node = cx.tree.add_child(self_node_id, widget, None, 0);

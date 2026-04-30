@@ -183,6 +183,9 @@ pub struct TextField {
     /// When true, TextField enters capture mode on first layout.
     /// Used by PropertyEditor to auto-activate on mount.
     start_captured: bool,
+    /// Character filter. When set, only characters passing this
+    /// filter are inserted. Others are silently consumed.
+    input_filter: Option<Box<dyn Fn(char) -> bool>>,
 }
 
 impl TextField {
@@ -206,6 +209,7 @@ impl TextField {
             on_submit: None,
             on_cancel: None,
             start_captured: false,
+            input_filter: None,
         }
     }
 
@@ -220,6 +224,14 @@ impl TextField {
     /// Start in capture mode (caret visible, typing active) on mount.
     pub fn set_start_captured(&mut self, v: bool) {
         self.start_captured = v;
+    }
+
+    /// Set a character filter for text input.
+    ///
+    /// Only characters where `filter(ch)` returns true are inserted.
+    /// Others are silently consumed.
+    pub fn set_input_filter<F: Fn(char) -> bool + 'static>(&mut self, filter: F) {
+        self.input_filter = Some(Box::new(filter));
     }
 
     /// SPEC-HAL-101 Stage-4: Update caret blink state using frame time.
@@ -1368,6 +1380,13 @@ impl Widget for TextField {
                 // Skip text insertion for other modifier combos
                 if text_event.modifiers.ctrl || text_event.modifiers.meta {
                     return false;
+                }
+
+                // Apply input filter — reject characters that don't pass.
+                if let Some(ref filter) = self.input_filter {
+                    if !text_event.text.chars().all(|c| filter(c)) {
+                        return true; // Consume event but don't insert
+                    }
                 }
 
                 let edit_kind = delegate::edit_kind_for_insert(&self.state.selection);
