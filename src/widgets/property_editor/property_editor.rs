@@ -197,6 +197,28 @@ struct PropertyEditorCore {
     editing_column: usize,
     /// Current validation error message (shown inline).
     validation_error: Option<String>,
+    /// Whether the built-in filter bar is enabled.
+    filter_enabled: bool,
+    /// NodeId of the internally created filter TextField.
+    filter_child_node: Option<NodeId>,
+    /// TreeWidgetId of the internal filter TextField.
+    filter_child_widget_id: Option<TreeWidgetId>,
+    /// Height of the filter bar (0.0 if disabled).
+    filter_bar_height: f32,
+    /// NodeId of the ScrollArea child. Stored to avoid
+    /// children ordering ambiguity when filter is added.
+    scroll_area_node: Option<NodeId>,
+    /// TreeWidgetId of the outer PropertyEditor widget.
+    /// Used by body layout to return focus after filter dismiss.
+    outer_widget_id: Option<TreeWidgetId>,
+    /// Previous filter state for detecting filter-dismissed transition.
+    was_filtering: bool,
+    /// When true, body layout clears the filter TextField's text.
+    pending_clear_filter_text: bool,
+    /// Node being edited. Set on activation, cleared only by
+    /// successful commit or cancel. Used by Escape handler.
+    /// Decoupled from editing_node_id which is touched by Enter.
+    cancel_node_id: Option<u64>,
 }
 
 impl PropertyEditorCore {
@@ -217,7 +239,8 @@ impl PropertyEditorCore {
 
         // Notify data source via commit_cell (defaults to commit() for column 0).
         if let Some(ds) = &self.data_source {
-            ds.borrow_mut().commit_cell(node_id, column, new_value.clone());
+            ds.borrow_mut()
+                .commit_cell(node_id, column, new_value.clone());
         }
 
         // Notify consumer callback.
@@ -293,11 +316,29 @@ impl PropertyEditor {
                 value_column_ids: Vec::new(),
                 editing_column: 0,
                 validation_error: None,
+                filter_enabled: false,
+                filter_child_node: None,
+                filter_child_widget_id: None,
+                filter_bar_height: 0.0,
+                scroll_area_node: None,
+                outer_widget_id: None,
+                was_filtering: false,
+                pending_clear_filter_text: false,
+                cancel_node_id: None,
             })),
             header_height: 24.0,
             resize_state: ResizeState::Idle,
             body_taken: false,
         }
+    }
+
+    /// Enable or disable the built-in filter bar.
+    ///
+    /// When enabled, PropertyEditor creates an internal filter
+    /// TextField above the column headers. Press '/' or 'f' to
+    /// focus it. Escape clears and returns focus to the list.
+    pub fn enable_filter(&mut self, enabled: bool) {
+        self.core.borrow_mut().filter_enabled = enabled;
     }
 
     /// Create the body content widget. Add as content of a ScrollArea.
@@ -652,6 +693,7 @@ impl PropertyEditor {
         cx: &mut EventContext,
         text_event: &crate::core::event::TextInputEvent,
     ) -> bool {
+        eprintln!("[PE-HTINPUT] text={:?}", text_event.text,);
         if text_event.modifiers.ctrl || text_event.modifiers.alt || text_event.modifiers.meta {
             return false;
         }
@@ -667,6 +709,13 @@ impl PropertyEditor {
             'i' => {
                 // Activate editing for the focused row (vim "insert" mode).
                 return self.activate_editing(cx);
+            }
+            '/' | 'f' => {
+                let filter_wid = self.core.borrow().filter_child_widget_id;
+                if let Some(wid) = filter_wid {
+                    cx.redirect_focus(wid);
+                }
+                return true;
             }
             _ => return false,
         };
@@ -707,6 +756,7 @@ impl PropertyEditor {
 
         let mut core = self.core.borrow_mut();
         core.editing_node_id = Some(nid);
+        core.cancel_node_id = Some(nid);
         core.editing_column = 0;
         let body_id = core.body_widget_id;
         drop(core);
@@ -789,6 +839,7 @@ impl PropertyEditorHandle {
         let mut core = self.core.borrow_mut();
         core.filter_query = None;
         core.filter_revision += 1;
+        core.pending_clear_filter_text = true;
     }
 
     /// Force re-read from the data source.
@@ -807,18 +858,83 @@ impl Widget for PropertyEditor {
         let w = constraints.max_width;
         let h = constraints.max_height;
         let header_h = self.header_height;
-        let body_h = (h - header_h).max(0.0);
+        let self_node = children.first().and_then(|c| cx.tree.parent(*c));
 
-        // Resolve column geometry once at composite level (mirrors TreeView).
+        // Resolve column geometry once at composite level.
         let sf = self.core.borrow().scale_factor;
         self.core.borrow_mut().hts.resolve_geometry(w, sf);
 
-        // Layout ScrollArea child below header.
-        if !children.is_empty() {
-            let c = Constraints::new(w, w, body_h, body_h);
-            cx.layout_child(children[0], c);
-            cx.set_child_rect(children[0], RectF::new(0.0, header_h, w, body_h));
+        // Create internal filter TextField on first layout if enabled.
+        let filter_enabled = self.core.borrow().filter_enabled;
+        let filter_h = if filter_enabled { 28.0 } else { 0.0 };
+
+        if filter_enabled && self.core.borrow().filter_child_node.is_none() {
+            if let Some(self_nid) = self_node {
+                let mut filter_tf = TextField::new().with_placeholder("Filter properties...");
+                filter_tf.set_select_all_on_capture(true);
+
+                // Wire on_change to update filter query on core.
+                let core_ref = self.core.clone();
+                filter_tf.set_on_change(move |text| {
+                    let mut core = core_ref.borrow_mut();
+                    core.filter_query = if text.is_empty() {
+                        None
+                    } else {
+                        Some(text.to_lowercase())
+                    };
+                    core.filter_revision += 1;
+                });
+
+                // Wire on_cancel (Escape) to clear filter.
+                let core_ref2 = self.core.clone();
+                filter_tf.set_on_cancel(move || {
+                    let mut core = core_ref2.borrow_mut();
+                    core.filter_query = None;
+                    core.filter_revision += 1;
+                    core.pending_clear_filter_text = true;
+                });
+
+                let child_node = cx.tree.add_child(self_nid, Box::new(filter_tf), None, 0);
+                let wid = cx.tree.widget_id_for_node(child_node);
+                self.core.borrow_mut().filter_child_node = Some(child_node);
+                self.core.borrow_mut().filter_child_widget_id = wid;
+            }
         }
+
+        // Layout filter TextField (if present).
+        if let Some(filter_node) = self.core.borrow().filter_child_node {
+            let fc = Constraints::new(w, w, filter_h, filter_h);
+            cx.layout_child(filter_node, fc);
+            cx.set_child_rect(filter_node, RectF::new(0.0, 0.0, w, filter_h));
+        }
+
+        // Layout ScrollArea child below filter + header.
+        let content_y = filter_h + header_h;
+        let body_h = (h - content_y).max(0.0);
+
+        // Identify the ScrollArea node — it's the child that
+        // is NOT the filter. Store on first identification.
+        let mut core = self.core.borrow_mut();
+        if core.scroll_area_node.is_none() {
+            let filter_node = core.filter_child_node;
+            for &child in children {
+                if Some(child) != filter_node {
+                    core.scroll_area_node = Some(child);
+                    break;
+                }
+            }
+        }
+        let scroll_node = core.scroll_area_node;
+        drop(core);
+
+        if let Some(sa_node) = scroll_node {
+            let c = Constraints::new(w, w, body_h, body_h);
+            cx.layout_child(sa_node, c);
+            cx.set_child_rect(sa_node, RectF::new(0.0, content_y, w, body_h));
+        }
+
+        // Store filter_h for paint offset.
+        self.core.borrow_mut().filter_bar_height = filter_h;
 
         let size = Size::new(w, h);
         LayoutResult::new(size, size)
@@ -834,8 +950,11 @@ impl Widget for PropertyEditor {
         let header_h = self.header_height;
         self.core.borrow_mut().scale_factor = cx.scene.scale_factor();
 
+        let filter_h = self.core.borrow().filter_bar_height;
+        let header_y = rect.y + filter_h;
+
         // Header background.
-        let header_rect = RectF::new(rect.x, rect.y, rect.width, header_h);
+        let header_rect = RectF::new(rect.x, header_y, rect.width, header_h);
         cx.scene.push_rect(
             header_rect,
             theme.colors.list.header_background,
@@ -868,11 +987,11 @@ impl Widget for PropertyEditor {
             let sep_x = snap_to_physical(snapped_x + slot.x + slot.width - 1.0, sf);
             let cell_clip_w = (sep_x - visual_x).max(0.0);
             cx.scene
-                .begin_clip(RectF::new(visual_x, rect.y, cell_clip_w, header_h), None);
+                .begin_clip(RectF::new(visual_x, header_y, cell_clip_w, header_h), None);
 
             if let Some(title) = title {
                 let run = cx.text_engine.shape(title, font_size);
-                let text_y = rect.y + (header_h - run.height) / 2.0;
+                let text_y = header_y + (header_h - run.height) / 2.0;
                 let text_x = visual_x + text_padding;
                 cx.text_engine
                     .draw(&run, text_x, text_y, header_text_color, cx.scene);
@@ -891,7 +1010,7 @@ impl Widget for PropertyEditor {
                     (1.0, separator_color)
                 };
                 cx.scene.push_rect(
-                    RectF::new(sep_x, rect.y, sep_width, header_h),
+                    RectF::new(sep_x, header_y, sep_width, header_h),
                     sep_color,
                     LAYER_CONTENT + 1,
                     None,
@@ -902,7 +1021,7 @@ impl Widget for PropertyEditor {
         cx.scene.end_clip();
 
         // Header bottom border.
-        let border_y = snap_to_physical(rect.y + header_h - 1.0, sf);
+        let border_y = snap_to_physical(header_y + header_h - 1.0, sf);
         cx.scene.push_rect(
             RectF::new(rect.x, border_y, rect.width, 1.0),
             separator_color,
@@ -912,6 +1031,25 @@ impl Widget for PropertyEditor {
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        if matches!(event, Event::Text(_) | Event::Key(_)) {
+            eprintln!(
+                "[PE-EVT] phase={:?} event={} editing={} wid={:?}",
+                phase,
+                match event {
+                    Event::Text(te) => format!("Text({})", te.text),
+                    Event::Key(ke) => format!("Key({:?},down={})", ke.key_code, ke.is_down),
+                    _ => "other".into(),
+                },
+                self.core.borrow().editing_node_id.is_some(),
+                cx.widget_id.0,
+            );
+        }
+
+        // Capture outer widget ID for focus-return-on-filter-dismiss.
+        if self.core.borrow().outer_widget_id.is_none() {
+            self.core.borrow_mut().outer_widget_id = Some(cx.widget_id);
+        }
+
         // Acquire framework focus on pointer interaction so key events
         // (Enter, Escape, vim nav) route to PropertyEditor.
         if let Event::Pointer(pe) = event {
@@ -1016,14 +1154,20 @@ impl Widget for PropertyEditor {
                             return false;
                         }
                         KeyCode::Escape => {
-                            // Cancel editing directly. Don't route through
-                            // TextField — its key handler has a first-frame
-                            // issue where Escape doesn't fire before any
-                            // text has been typed.
                             let mut core = self.core.borrow_mut();
-                            if let Some(_nid) = core.editing_node_id.take() {
-                                core.pending_cancel = Some(_nid);
+                            // Use cancel_node_id — NOT editing_node_id.
+                            // editing_node_id may be None if Enter just
+                            // took it for a failed validation commit.
+                            let nid = core
+                                .cancel_node_id
+                                .take()
+                                .or_else(|| core.editing_node_id.take());
+                            if let Some(nid) = nid {
+                                core.pending_cancel = Some(nid);
+                                core.editing_node_id = None;
                                 core.editing_child_widget_id = None;
+                                core.validation_error = None;
+                                core.cancel_node_id = None;
                                 let body_id = core.body_widget_id;
                                 drop(core);
                                 cx.invalidate_layout();
@@ -1366,6 +1510,41 @@ impl Widget for PropertyEditorBody {
         let available_width = constraints.max_width;
         let available_height = constraints.max_height;
 
+        // Detect filter-dismissed: was filtering → now not.
+        // Return focus to PropertyEditor.
+        {
+            let core = self.core.borrow();
+            let is_filtering = core.filter_query.is_some();
+            let was = core.was_filtering;
+            drop(core);
+
+            if was && !is_filtering {
+                // Filter just cleared — return focus to PropertyEditor.
+                let outer_wid = self.core.borrow().outer_widget_id;
+                if let Some(wid) = outer_wid {
+                    if let Some(node_id) = cx.tree.find_node_by_widget_id(wid) {
+                        cx.tree.deferred_focus = Some(node_id);
+                    }
+                }
+            }
+            self.core.borrow_mut().was_filtering = is_filtering;
+        }
+
+        // Clear filter TextField text when filter was dismissed.
+        if self.core.borrow().pending_clear_filter_text {
+            let wid = self.core.borrow().filter_child_widget_id;
+            if let Some(wid) = wid {
+                if let Some(node_id) = cx.tree.find_node_by_widget_id(wid) {
+                    if let Some(node) = cx.tree.node_mut(node_id) {
+                        if let Some(tf) = node.widget.as_any_mut().downcast_mut::<TextField>() {
+                            tf.set_text("");
+                        }
+                    }
+                }
+            }
+            self.core.borrow_mut().pending_clear_filter_text = false;
+        }
+
         let mut core = self.core.borrow_mut();
         core.hts.set_viewport_height(available_height);
 
@@ -1521,6 +1700,8 @@ impl Widget for PropertyEditorBody {
                             core.editing_child_widget_id = None;
                             core.editing_column = 0;
                         }
+                    } else {
+                        self.core.borrow_mut().editing_node_id = Some(nid);
                     }
                 }
             }
@@ -1646,7 +1827,12 @@ impl Widget for PropertyEditorBody {
                     core.editing_child_widget_id = None;
                     core.keybind_capture = false;
                     core.editing_column = 0;
+                    core.cancel_node_id = None;
                 }
+            } else {
+                // Validation failed — restore core editing_node_id
+                // so Escape can find it and cancel.
+                self.core.borrow_mut().editing_node_id = Some(nid);
             }
             let _ = nid;
         }
@@ -1781,10 +1967,26 @@ impl Widget for PropertyEditorBody {
             let first_sorted = self.first_sorted;
             for (i, vr) in self.visible_rows.iter().enumerate() {
                 if let Some(&child_node) = self.value_widgets.get(&vr.node_id) {
-                    let cell_x = slot.x;
+                    let mut cell_x = slot.x;
                     let cell_y = (first_sorted + i) as f32 * row_height;
-                    let cell_w = slot.width;
+                    let mut cell_w = slot.width;
                     let cell_h = row_height;
+
+                    // Color rows: offset widget to leave room for swatch.
+                    let is_color = self
+                        .core
+                        .borrow()
+                        .nodes
+                        .get(&vr.node_id)
+                        .map_or(false, |p| matches!(p.value, PropertyValue::Color(_)));
+                    if is_color {
+                        let swatch_size = row_height - 6.0;
+                        let text_padding = cx.theme.list_geom.padding_x;
+                        let swatch_offset = text_padding + swatch_size + 4.0;
+                        cell_x += swatch_offset;
+                        cell_w -= swatch_offset;
+                    }
+
                     let cell_constraints = Constraints::tight(Size::new(cell_w, cell_h));
                     cx.layout_child(child_node, cell_constraints);
                     cx.set_child_rect(child_node, RectF::new(cell_x, cell_y, cell_w, cell_h));
@@ -1983,14 +2185,47 @@ impl Widget for PropertyEditorBody {
             if !is_section {
                 let widget_mounted = self.value_widgets.contains_key(&vr.node_id);
                 for (col_idx, vid) in value_column_ids.iter().enumerate() {
-                    // Skip painting the column where an editing widget is mounted.
-                    if widget_mounted && col_idx == editing_column {
-                        continue;
-                    }
                     let Some(slot) = slots.iter().find(|s| s.column_id == *vid).copied() else {
                         continue;
                     };
                     let cell_x = base_x + slot.x;
+
+                    let mut swatch_offset = 0.0f32;
+                    // Color swatch: paint even when editing widget is mounted.
+                    if col_idx == 0 {
+                        let swatch_color =
+                            self.core.borrow().nodes.get(&vr.node_id).and_then(|p| {
+                                if let PropertyValue::Color(c) = &p.value {
+                                    Some(*c)
+                                } else {
+                                    None
+                                }
+                            });
+                        if let Some(c) = swatch_color {
+                            let swatch_size = row_height - 6.0;
+                            let swatch_x = cell_x + text_padding;
+                            let swatch_y = row_y + (row_height - swatch_size) / 2.0;
+                            cx.scene.push_rect(
+                                RectF::new(swatch_x, swatch_y, swatch_size, swatch_size),
+                                c,
+                                LAYER_CONTENT,
+                                None,
+                            );
+                            cx.scene.push_border_rect(
+                                RectF::new(swatch_x, swatch_y, swatch_size, swatch_size),
+                                theme.colors.borders.subtle,
+                                1.0,
+                                LAYER_CONTENT + 1,
+                                None,
+                            );
+                            swatch_offset = swatch_size + 4.0;
+                        }
+                    }
+
+                    // Skip painting TEXT for the column where an editing widget is mounted.
+                    if widget_mounted && col_idx == editing_column {
+                        continue;
+                    }
                     let col_sep_x = snap_to_physical(base_x + slot.x + slot.width - 1.0, sf);
                     let cell_clip_w = (col_sep_x - cell_x).max(0.0);
                     let cell_rect = RectF::new(cell_x, row_y, cell_clip_w, row_height);
@@ -2000,9 +2235,10 @@ impl Widget for PropertyEditorBody {
                     let (display_for_cell, cell_is_readonly) = if col_idx == 0 {
                         (value_text.clone(), is_readonly)
                     } else {
-                        match data_source.as_ref().and_then(|ds| {
-                            ds.borrow().cell_value(vr.node_id, col_idx)
-                        }) {
+                        match data_source
+                            .as_ref()
+                            .and_then(|ds| ds.borrow().cell_value(vr.node_id, col_idx))
+                        {
                             Some(v) => {
                                 let ro = matches!(v, PropertyValue::ReadOnly(_));
                                 (v.display_text(), ro)
@@ -2020,39 +2256,6 @@ impl Widget for PropertyEditorBody {
                     } else {
                         display_for_cell
                     };
-
-                    // Color swatch: paint a small colored rect before hex text.
-                    let mut swatch_offset = 0.0f32;
-                    if col_idx == 0 && !keybind_prompt {
-                        let swatch_color = self.core.borrow().nodes.get(&vr.node_id)
-                            .and_then(|p| {
-                                if let PropertyValue::Color(c) = &p.value {
-                                    Some(*c)
-                                } else {
-                                    None
-                                }
-                            });
-                        if let Some(c) = swatch_color {
-                            let swatch_size = row_height - 6.0;
-                            let swatch_x = cell_x + text_padding;
-                            let swatch_y = row_y + (row_height - swatch_size) / 2.0;
-                            cx.scene.push_rect(
-                                RectF::new(swatch_x, swatch_y, swatch_size, swatch_size),
-                                c,
-                                LAYER_CONTENT,
-                                None,
-                            );
-                            // Border for visibility on light/dark colors.
-                            cx.scene.push_border_rect(
-                                RectF::new(swatch_x, swatch_y, swatch_size, swatch_size),
-                                theme.colors.borders.subtle,
-                                1.0,
-                                LAYER_CONTENT + 1,
-                                None,
-                            );
-                            swatch_offset = swatch_size + 4.0;
-                        }
-                    }
 
                     if !display.is_empty() {
                         let value_color = if keybind_prompt {
@@ -2072,21 +2275,33 @@ impl Widget for PropertyEditorBody {
                     cx.scene.end_clip();
                 }
 
-                // Validation error display: shown below the editing cell of the
-                // currently editing row in the editing column.
-                if self.editing_node_id == Some(vr.node_id) {
-                    if let Some(ref err) = validation_error {
+                if let Some(ref error) = self.core.borrow().validation_error {
+                    if self.editing_node_id == Some(vr.node_id) {
                         if let Some(vid) = value_column_ids.get(editing_column) {
-                            if let Some(slot) =
-                                slots.iter().find(|s| s.column_id == *vid).copied()
+                            if let Some(slot) = slots.iter().find(|s| s.column_id == *vid).copied()
                             {
                                 let cell_x = base_x + slot.x;
-                                let err_y = row_y + row_height;
-                                let run = cx.text_engine.shape(err, font_size);
+                                let error_font_size = font_size - 1.0;
+                                let error_run = cx.text_engine.shape(error, error_font_size);
+                                let error_x = cell_x + text_padding;
+                                let error_y = row_y + row_height;
+                                // Background rect so error is readable over content.
+                                let bg_rect = RectF::new(
+                                    error_x - 4.0,
+                                    error_y,
+                                    error_run.width + 8.0,
+                                    error_run.height + 4.0,
+                                );
+                                cx.scene.push_rect(
+                                    bg_rect,
+                                    theme.colors.surfaces.level3,
+                                    LAYER_CONTENT + 10,
+                                    None,
+                                );
                                 cx.text_engine.draw(
-                                    &run,
-                                    cell_x + text_padding,
-                                    err_y,
+                                    &error_run,
+                                    error_x,
+                                    error_y + 2.0,
                                     theme.colors.semantic.error,
                                     cx.scene,
                                 );
@@ -2280,6 +2495,7 @@ impl Widget for PropertyEditorBody {
                     {
                         let mut core = self.core.borrow_mut();
                         core.editing_node_id = Some(node_id);
+                        core.cancel_node_id = Some(node_id);
                         core.editing_column = clicked_column;
                     }
                     // Check if this is a KeyBinding — enter capture mode.

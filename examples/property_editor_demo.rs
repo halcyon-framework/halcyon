@@ -16,12 +16,12 @@ use halcyon::core::widget::Widget;
 use halcyon::prelude::*;
 use halcyon::widgets::flex::Flex;
 use halcyon::widgets::label::Label;
+use halcyon::widgets::property_editor::PropertyEditorHandle;
 use halcyon::widgets::property_editor::{
     PropertyDataSource, PropertyEditor, PropertyNode, PropertyValue,
 };
-use halcyon::widgets::property_editor::PropertyEditorHandle;
-use halcyon::widgets::text_field::TextField;
 use halcyon::widgets::scroll_area::ScrollArea;
+use halcyon::widgets::text_field::TextField;
 
 const WINDOW_WIDTH: f32 = 600.0;
 const WINDOW_HEIGHT: f32 = 600.0;
@@ -312,12 +312,11 @@ impl Screen for PropertyEditorDemoScreen {
                 node_id, value
             );
         });
-        let handle = editor.handle();
+        editor.enable_filter(true);
         let body_widget = editor.create_body_widget();
 
         // Build widget tree:
         // Root (Flex column)
-        //   ├─ Filter TextField (fixed height)
         //   └─ PropertyEditor (flexible, fills remaining space)
         //        └─ ScrollArea
         //             └─ PropertyEditorBody
@@ -325,15 +324,6 @@ impl Screen for PropertyEditorDemoScreen {
         let root = cx
             .tree
             .add_child(tree_root, Box::new(Flex::column()), None, 0);
-
-        // Filter TextField
-        let mut filter_tf = TextField::new()
-            .with_placeholder("Filter properties...");
-        let filter_handle = handle.clone();
-        filter_tf.set_on_change(move |text| {
-            filter_handle.set_filter(text);
-        });
-        let filter_id = cx.tree.add_child(root, Box::new(filter_tf), None, 0);
 
         // PropertyEditor
         let editor_id = cx.tree.add_child(root, Box::new(editor), None, 1);
@@ -347,12 +337,14 @@ impl Screen for PropertyEditorDemoScreen {
             .add_child(scroll_area_id, Box::new(body_widget), None, 0);
 
         if let Some(node) = cx.tree.node_mut(scroll_area_id) {
-            if let Some(scroll_area_widget) =
-                node.widget.as_any_mut().downcast_mut::<ScrollArea>()
+            if let Some(scroll_area_widget) = node.widget.as_any_mut().downcast_mut::<ScrollArea>()
             {
                 scroll_area_widget.wire_content(body_id);
             }
         }
+
+        // Auto-focus PropertyEditor so keyboard works without clicking first.
+        cx.tree.deferred_focus = Some(editor_id);
 
         &mut self.placeholder
     }

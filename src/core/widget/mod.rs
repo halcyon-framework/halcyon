@@ -940,6 +940,10 @@ pub struct EventContext<'a> {
     /// Defaults to Hard if not specified.
     capture_mode_requested: crate::core::event::CaptureMode,
     focus_requested: bool,
+    /// Focus redirect: transfer focus to a different widget.
+    /// Processed by dispatch_to_widget post-dispatch instead of
+    /// setting focus to self.
+    focus_redirect: Option<TreeWidgetId>,
     keyboard_capture_requested: bool,
     keyboard_capture_release_requested: bool,
     release_capture: bool,
@@ -1021,6 +1025,7 @@ impl<'a> EventContext<'a> {
             capture_requested: None,
             capture_mode_requested: crate::core::event::CaptureMode::Hard,
             focus_requested: false,
+            focus_redirect: None,
             keyboard_capture_requested: false,
             keyboard_capture_release_requested: false,
             release_capture: false,
@@ -1073,6 +1078,7 @@ impl<'a> EventContext<'a> {
             capture_requested: None,
             capture_mode_requested: crate::core::event::CaptureMode::Hard,
             focus_requested: false,
+            focus_redirect: None,
             keyboard_capture_requested: false,
             keyboard_capture_release_requested: false,
             release_capture: false,
@@ -1135,6 +1141,23 @@ impl<'a> EventContext<'a> {
         self.focus_requested = true;
     }
 
+    /// Transfer focus to a different widget.
+    ///
+    /// Unlike request_focus (which focuses self), this focuses
+    /// an arbitrary widget by TreeWidgetId. The event router
+    /// processes this immediately in the post-dispatch block —
+    /// same frame, no deferral.
+    ///
+    /// If the target is capture-eligible, Capture mode is
+    /// entered and on_capture_enter is called.
+    pub fn redirect_focus(&mut self, target: TreeWidgetId) {
+        self.focus_redirect = Some(target);
+    }
+
+    pub fn focus_redirect(&self) -> Option<TreeWidgetId> {
+        self.focus_redirect
+    }
+
     /// Request keyboard focus AND immediate Capture mode entry.
     /// Use for widgets that become fully keyboard-operable on click
     /// without requiring the user to press `i` (ENTER_WIDGET).
@@ -1186,6 +1209,19 @@ impl<'a> EventContext<'a> {
             tree.mark_layout_dirty(node_id);
         }
         handled
+    }
+
+    /// Set deferred focus to a widget by TreeWidgetId.
+    ///
+    /// The focus transfer happens after layout completes
+    /// (processed by app.rs deferred_focus handler).
+    /// Used by container widgets to programmatically focus
+    /// sibling widgets (e.g., PropertyEditor → filter TextField).
+    pub fn defer_focus(&mut self, target_id: TreeWidgetId) {
+        let tree = unsafe { &mut *self.tree };
+        if let Some(node_id) = tree.find_node_by_widget_id(target_id) {
+            tree.deferred_focus = Some(node_id);
+        }
     }
 
     pub fn is_keyboard_capture_release_requested(&self) -> bool {

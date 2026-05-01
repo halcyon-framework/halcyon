@@ -189,6 +189,10 @@ pub struct TextField {
     /// Called after every text mutation (typing, delete, paste, undo).
     /// Receives the current text content.
     on_change: Option<Box<dyn FnMut(&str)>>,
+    /// When true, on_capture_enter selects all text.
+    /// Used by filter TextFields where re-entering the field
+    /// should select existing text for easy overwrite.
+    select_all_on_capture: bool,
 }
 
 impl TextField {
@@ -214,6 +218,7 @@ impl TextField {
             start_captured: false,
             input_filter: None,
             on_change: None,
+            select_all_on_capture: false,
         }
     }
 
@@ -244,6 +249,11 @@ impl TextField {
     /// Receives the current text content.
     pub fn set_on_change<F: FnMut(&str) + 'static>(&mut self, f: F) {
         self.on_change = Some(Box::new(f));
+    }
+
+    /// When true, entering Capture mode selects all text.
+    pub fn set_select_all_on_capture(&mut self, v: bool) {
+        self.select_all_on_capture = v;
     }
 
     /// Fire the on_change callback with the current text.
@@ -328,27 +338,23 @@ impl TextField {
         self.layout_dirty.set(true);
     }
 
-    /// Select all text (for use by embedded hosts on re-entry).
-    pub(crate) fn select_all(&mut self) {
-        let len = self.state.document.len();
-        self.state.selection.anchor = 0;
-        self.state.selection.head = len;
-        self.state.cursor.pos = len;
+    /// Select all text in the field.
+    pub fn select_all(&mut self) {
+        let text_len = self.state.document.text().len();
+        crate::core::text_edit_delegate::select_all(
+            &mut self.state.cursor,
+            &mut self.state.selection,
+            text_len,
+        );
     }
 
-    /// Set the text content.
-    ///
-    /// SPEC-HAL-158B INV-DIRTY-TEXT-1: This setter MUST propagate dirty to the widget tree.
-    /// Callers must provide tree context to ensure layout invalidation.
-    pub fn set_text(&mut self, text: impl Into<String>, tree: &mut WidgetTree, node_id: NodeId) {
+    /// Replace the entire text content programmatically.
+    pub fn set_text(&mut self, text: &str) {
         self.state.document.set_text(text);
-        // Clamp cursor to valid range
-        let len = self.state.document.len();
-        if self.state.cursor.pos > len {
-            self.state.cursor.pos = len;
-        }
-        // SPEC-HAL-158B: Propagate dirty to tree
-        tree.mark_layout_dirty(node_id);
+        self.state.cursor.pos = text.len();
+        self.state.selection = Selection::at(text.len());
+        self.state.layout_cache.mark_stale();
+        self.layout_dirty.set(true);
     }
 
     // =========================================================================
@@ -1549,6 +1555,9 @@ impl Widget for TextField {
 
     fn on_capture_enter(&mut self, _cx: &mut EventContext) {
         self.in_capture = true;
+        if self.select_all_on_capture {
+            self.select_all();
+        }
         self.focused = true;
         self.reset_caret_blink_on_activity(_cx);
     }

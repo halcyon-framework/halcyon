@@ -1107,7 +1107,35 @@ impl EventRouter {
                         .release_capture(PointerId::MOUSE, widget_id);
                     domain_state.pointer_capture.release();
                 }
-                if cx.is_focus_requested() {
+                if let Some(redirect_id) = cx.focus_redirect() {
+                    // Cross-widget focus transfer: focus the target widget.
+                    domain_state.focus_manager.set_focus(Some(redirect_id));
+                    // Enter Capture if the target supports it (e.g., TextField).
+                    if let Some(target_node) = tree.find_node_by_widget_id(redirect_id) {
+                        let eligible = tree
+                            .node(target_node)
+                            .map_or(false, |n| n.widget.capture_eligible());
+                        if eligible {
+                            domain_state.keyboard_mode =
+                                crate::core::event::KeyboardAuthorityMode::Capture;
+                            let tree_ptr2 = tree as *mut WidgetTree;
+                            let clipboard_ptr2 = self.clipboard_ptr();
+                            if let Some(tnode) = tree.node_mut(target_node) {
+                                let mut cx2 = EventContext::new(
+                                    redirect_id,
+                                    tree_ptr2,
+                                    self.frame_time_ms,
+                                    clipboard_ptr2,
+                                    None,
+                                    None,
+                                    false,
+                                    false,
+                                );
+                                tnode.widget.on_capture_enter(&mut cx2);
+                            }
+                        }
+                    }
+                } else if cx.is_focus_requested() {
                     domain_state.focus_manager.set_focus(Some(widget_id));
                 }
                 if cx.is_keyboard_capture_requested() {

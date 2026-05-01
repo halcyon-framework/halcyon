@@ -3148,12 +3148,20 @@ pub fn run_ui_loop<F>(
             if let Some(wid) = widget_tree.widget_id_for_node(focus_node) {
                 let domain_state = interaction_domains.primary_state_mut();
                 event_router.request_focus_for_widget(&mut widget_tree, wid, domain_state);
-                event_router.enter_capture_for_widget(
-                    &mut widget_tree,
-                    wid,
-                    focus_node,
-                    domain_state,
-                );
+                // Only enter Capture mode if the widget supports it.
+                // Non-capture widgets (e.g., PropertyEditor) get focus
+                // in Navigation mode — keyboard events route normally.
+                let is_capture_eligible = widget_tree
+                    .node(focus_node)
+                    .map_or(false, |n| n.widget.capture_eligible());
+                if is_capture_eligible {
+                    event_router.enter_capture_for_widget(
+                        &mut widget_tree,
+                        wid,
+                        focus_node,
+                        domain_state,
+                    );
+                }
             }
         }
         // Deferred focus changed widget state — need another frame.
