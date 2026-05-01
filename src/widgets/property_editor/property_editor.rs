@@ -2021,6 +2021,39 @@ impl Widget for PropertyEditorBody {
                         display_for_cell
                     };
 
+                    // Color swatch: paint a small colored rect before hex text.
+                    let mut swatch_offset = 0.0f32;
+                    if col_idx == 0 && !keybind_prompt {
+                        let swatch_color = self.core.borrow().nodes.get(&vr.node_id)
+                            .and_then(|p| {
+                                if let PropertyValue::Color(c) = &p.value {
+                                    Some(*c)
+                                } else {
+                                    None
+                                }
+                            });
+                        if let Some(c) = swatch_color {
+                            let swatch_size = row_height - 6.0;
+                            let swatch_x = cell_x + text_padding;
+                            let swatch_y = row_y + (row_height - swatch_size) / 2.0;
+                            cx.scene.push_rect(
+                                RectF::new(swatch_x, swatch_y, swatch_size, swatch_size),
+                                c,
+                                LAYER_CONTENT,
+                                None,
+                            );
+                            // Border for visibility on light/dark colors.
+                            cx.scene.push_border_rect(
+                                RectF::new(swatch_x, swatch_y, swatch_size, swatch_size),
+                                theme.colors.borders.subtle,
+                                1.0,
+                                LAYER_CONTENT + 1,
+                                None,
+                            );
+                            swatch_offset = swatch_size + 4.0;
+                        }
+                    }
+
                     if !display.is_empty() {
                         let value_color = if keybind_prompt {
                             theme.colors.typography.muted
@@ -2031,7 +2064,7 @@ impl Widget for PropertyEditorBody {
                         };
                         let run = cx.text_engine.shape(&display, font_size);
                         let text_y = row_y + (row_height - run.height) / 2.0;
-                        let text_x = cell_x + text_padding;
+                        let text_x = cell_x + text_padding + swatch_offset;
                         cx.text_engine
                             .draw(&run, text_x, text_y, value_color, cx.scene);
                     }
