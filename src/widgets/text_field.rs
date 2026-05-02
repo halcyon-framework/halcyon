@@ -41,7 +41,7 @@ use crate::core::text_edit_policy::{
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, WidgetTree};
-use crate::utils::id::WidgetInternalId;
+use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use crate::widgets::text_document::TextDocument;
 use crate::widgets::text_layout_cache::TextLayoutCache;
 use std::cell::Cell;
@@ -193,6 +193,10 @@ pub struct TextField {
     /// Used by filter TextFields where re-entering the field
     /// should select existing text for easy overwrite.
     select_all_on_capture: bool,
+    /// After on_submit fires, redirect focus to this widget.
+    on_submit_redirect: Option<TreeWidgetId>,
+    /// After on_cancel/on_capture_escape fires, redirect focus to this widget.
+    on_escape_redirect: Option<TreeWidgetId>,
 }
 
 impl TextField {
@@ -219,6 +223,8 @@ impl TextField {
             input_filter: None,
             on_change: None,
             select_all_on_capture: false,
+            on_submit_redirect: None,
+            on_escape_redirect: None,
         }
     }
 
@@ -254,6 +260,16 @@ impl TextField {
     /// When true, entering Capture mode selects all text.
     pub fn set_select_all_on_capture(&mut self, v: bool) {
         self.select_all_on_capture = v;
+    }
+
+    /// After Enter commits, redirect focus to this widget.
+    pub fn set_on_submit_redirect(&mut self, target: TreeWidgetId) {
+        self.on_submit_redirect = Some(target);
+    }
+
+    /// After Escape cancels, redirect focus to this widget.
+    pub fn set_on_escape_redirect(&mut self, target: TreeWidgetId) {
+        self.on_escape_redirect = Some(target);
     }
 
     /// Fire the on_change callback with the current text.
@@ -1140,6 +1156,9 @@ impl Widget for TextField {
                             cb(self.state.document.text());
                             cx.invalidate_layout();
                         }
+                        if let Some(target) = self.on_submit_redirect {
+                            cx.redirect_focus(target);
+                        }
                         return true;
                     }
                     KeyCode::Escape => {
@@ -1571,10 +1590,11 @@ impl Widget for TextField {
         if let Some(cb) = &mut self.on_cancel {
             cb();
             cx.invalidate_layout();
-            false // Release capture — widget is being unmounted
-        } else {
-            false
         }
+        if let Some(target) = self.on_escape_redirect {
+            cx.redirect_focus(target);
+        }
+        false // Always release capture
     }
 }
 

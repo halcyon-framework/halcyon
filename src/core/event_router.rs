@@ -1108,14 +1108,17 @@ impl EventRouter {
                     domain_state.pointer_capture.release();
                 }
                 if let Some(redirect_id) = cx.focus_redirect() {
-                    // Cross-widget focus transfer: focus the target widget.
-                    domain_state.focus_manager.set_focus(Some(redirect_id));
-                    // Enter Capture if the target supports it (e.g., TextField).
+                    // Cross-widget focus transfer with proper lifecycle.
+                    // request_focus_for_widget calls on_blur/on_focus.
+                    self.request_focus_for_widget(tree, redirect_id, domain_state);
+
+                    // Adjust keyboard mode for the target widget.
                     if let Some(target_node) = tree.find_node_by_widget_id(redirect_id) {
                         let eligible = tree
                             .node(target_node)
                             .map_or(false, |n| n.widget.capture_eligible());
                         if eligible {
+                            // Target supports Capture — enter it.
                             domain_state.keyboard_mode =
                                 crate::core::event::KeyboardAuthorityMode::Capture;
                             let tree_ptr2 = tree as *mut WidgetTree;
@@ -1132,6 +1135,17 @@ impl EventRouter {
                                     false,
                                 );
                                 tnode.widget.on_capture_enter(&mut cx2);
+                            }
+                        } else {
+                            // Target doesn't support Capture — release to Navigation.
+                            if domain_state.keyboard_mode
+                                == crate::core::event::KeyboardAuthorityMode::Capture
+                            {
+                                domain_state.keyboard_mode =
+                                    crate::core::event::KeyboardAuthorityMode::Navigation;
+                                // on_capture_leave for the OLD widget is handled by
+                                // request_focus_for_widget's on_blur callback — the
+                                // old widget clears its internal capture state there.
                             }
                         }
                     }
@@ -2210,7 +2224,7 @@ impl EventRouter {
         };
         let tree_ptr = tree as *mut WidgetTree;
         let clipboard_ptr = self.clipboard_ptr();
-        if let Some(node) = tree.node_mut(node_id) {
+        let (result, redirect) = if let Some(node) = tree.node_mut(node_id) {
             let mut cx = EventContext::new(
                 focused_id,
                 tree_ptr,
@@ -2221,10 +2235,18 @@ impl EventRouter {
                 false,
                 false,
             );
-            node.widget.on_capture_escape(&mut cx)
+            let r = node.widget.on_capture_escape(&mut cx);
+            (r, cx.focus_redirect())
         } else {
-            false
+            (false, None)
+        };
+
+        // Process focus redirect AFTER releasing the node borrow.
+        if let Some(redirect_id) = redirect {
+            self.request_focus_for_widget(tree, redirect_id, domain_state);
         }
+
+        result
     }
 
     /// Notify the focused widget that it has lost Capture mode.

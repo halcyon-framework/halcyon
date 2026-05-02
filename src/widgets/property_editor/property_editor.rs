@@ -211,8 +211,6 @@ struct PropertyEditorCore {
     /// TreeWidgetId of the outer PropertyEditor widget.
     /// Used by body layout to return focus after filter dismiss.
     outer_widget_id: Option<TreeWidgetId>,
-    /// Previous filter state for detecting filter-dismissed transition.
-    was_filtering: bool,
     /// When true, body layout clears the filter TextField's text.
     pending_clear_filter_text: bool,
     /// Node being edited. Set on activation, cleared only by
@@ -265,6 +263,7 @@ pub struct PropertyEditor {
     resize_state: ResizeState,
     /// Cached body widget; created on first access via create_body_widget().
     body_taken: bool,
+    last_filter_revision: u64,
 }
 
 impl PropertyEditor {
@@ -322,13 +321,13 @@ impl PropertyEditor {
                 filter_bar_height: 0.0,
                 scroll_area_node: None,
                 outer_widget_id: None,
-                was_filtering: false,
                 pending_clear_filter_text: false,
                 cancel_node_id: None,
             })),
             header_height: 24.0,
             resize_state: ResizeState::Idle,
             body_taken: false,
+            last_filter_revision: 0,
         }
     }
 
@@ -894,6 +893,15 @@ impl Widget for PropertyEditor {
                     core.pending_clear_filter_text = true;
                 });
 
+                // Focus redirect: Enter and Escape return to PropertyEditor.
+                // Get PropertyEditor's widget_id from its tree node.
+                if let Some(pe_wid) = cx.tree.widget_id_for_node(self_nid) {
+                    filter_tf.set_on_submit_redirect(pe_wid);
+                    filter_tf.set_on_escape_redirect(pe_wid);
+                    // Also store outer_widget_id so other code paths can use it.
+                    self.core.borrow_mut().outer_widget_id = Some(pe_wid);
+                }
+
                 let child_node = cx.tree.add_child(self_nid, Box::new(filter_tf), None, 0);
                 let wid = cx.tree.widget_id_for_node(child_node);
                 self.core.borrow_mut().filter_child_node = Some(child_node);
@@ -906,6 +914,15 @@ impl Widget for PropertyEditor {
             let fc = Constraints::new(w, w, filter_h, filter_h);
             cx.layout_child(filter_node, fc);
             cx.set_child_rect(filter_node, RectF::new(0.0, 0.0, w, filter_h));
+        }
+
+        // If filter changed, mark scroll area dirty so body re-filters.
+        let current_rev = self.core.borrow().filter_revision;
+        if current_rev != self.last_filter_revision {
+            self.last_filter_revision = current_rev;
+            if let Some(sa_node) = self.core.borrow().scroll_area_node {
+                cx.tree.mark_layout_dirty(sa_node);
+            }
         }
 
         // Layout ScrollArea child below filter + header.
@@ -1509,26 +1526,6 @@ impl Widget for PropertyEditorBody {
     ) -> LayoutResult {
         let available_width = constraints.max_width;
         let available_height = constraints.max_height;
-
-        // Detect filter-dismissed: was filtering → now not.
-        // Return focus to PropertyEditor.
-        {
-            let core = self.core.borrow();
-            let is_filtering = core.filter_query.is_some();
-            let was = core.was_filtering;
-            drop(core);
-
-            if was && !is_filtering {
-                // Filter just cleared — return focus to PropertyEditor.
-                let outer_wid = self.core.borrow().outer_widget_id;
-                if let Some(wid) = outer_wid {
-                    if let Some(node_id) = cx.tree.find_node_by_widget_id(wid) {
-                        cx.tree.deferred_focus = Some(node_id);
-                    }
-                }
-            }
-            self.core.borrow_mut().was_filtering = is_filtering;
-        }
 
         // Clear filter TextField text when filter was dismissed.
         if self.core.borrow().pending_clear_filter_text {
