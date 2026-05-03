@@ -17,7 +17,7 @@ use crate::core::event::{
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::ordered_selection::OrderedIndex;
-use crate::core::paint::LAYER_CONTENT;
+use crate::core::paint::{LAYER_CONTENT, LAYER_OVERLAY, TextBackgroundSpan};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::engines::hierarchical::{HierarchicalTabularSubstrate, NodeMeta, VisibleRow};
@@ -2360,40 +2360,6 @@ impl Widget for PropertyEditorBody {
                     cx.scene.end_clip();
                 }
 
-                if let Some(ref error) = self.core.borrow().validation_error {
-                    if self.editing_node_id == Some(vr.node_id) {
-                        if let Some(vid) = value_column_ids.get(editing_column) {
-                            if let Some(slot) = slots.iter().find(|s| s.column_id == *vid).copied()
-                            {
-                                let cell_x = base_x + slot.x;
-                                let error_font_size = font_size - 1.0;
-                                let error_run = cx.text_engine.shape(error, error_font_size);
-                                let error_x = cell_x + text_padding;
-                                let error_y = row_y + row_height;
-                                // Background rect so error is readable over content.
-                                let bg_rect = RectF::new(
-                                    error_x - 4.0,
-                                    error_y,
-                                    error_run.width + 8.0,
-                                    error_run.height + 4.0,
-                                );
-                                cx.scene.push_rect(
-                                    bg_rect,
-                                    theme.colors.surfaces.level3,
-                                    LAYER_CONTENT + 10,
-                                    None,
-                                );
-                                cx.text_engine.draw(
-                                    &error_run,
-                                    error_x,
-                                    error_y + 2.0,
-                                    theme.colors.semantic.error,
-                                    cx.scene,
-                                );
-                            }
-                        }
-                    }
-                }
             }
         }
 
@@ -2436,6 +2402,75 @@ impl Widget for PropertyEditorBody {
         }
 
         drop(core);
+    }
+
+    fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, _tree_widget_id: TreeWidgetId) {
+        let core = self.core.borrow();
+        let error = match &core.validation_error {
+            Some(e) => e.clone(),
+            None => return,
+        };
+        let editing_nid = match self.editing_node_id {
+            Some(nid) => nid,
+            None => return,
+        };
+
+        // Find the visible row index for the editing node.
+        let vi = match self.visible_rows.iter().position(|vr| vr.node_id == editing_nid) {
+            Some(i) => i,
+            None => return,
+        };
+
+        let editing_column = core.editing_column;
+        let value_column_ids: Vec<_> = core.value_column_ids.clone();
+        let slots: Vec<_> = core.hts.column_layout().body_slots().collect();
+        let row_height = core.hts.row_height();
+        drop(core);
+
+        let vid = match value_column_ids.get(editing_column) {
+            Some(v) => *v,
+            None => return,
+        };
+        let slot = match slots.iter().find(|s| s.column_id == vid) {
+            Some(s) => *s,
+            None => return,
+        };
+
+        let theme = &cx.theme;
+        let font_size = theme.typography.font_size;
+        let text_padding = theme.geometry.text_field.padding_x;
+        let sf = cx.scene.scale_factor();
+
+        let base_x = rect.x;
+        let snapped_y = snap_to_physical(rect.y, sf);
+        let row_y = snapped_y + (self.first_sorted + vi) as f32 * row_height;
+        let cell_x = base_x + slot.x;
+        let error_font_size = font_size - 1.0;
+        let error_run = cx.text_engine.shape(&error, error_font_size);
+        let error_x = cell_x + text_padding;
+        let error_y = row_y + row_height;
+        let text_y = error_y + 2.0;
+
+        // Paint error using push_text_with_backgrounds at overlay z-layer.
+        // TextBackgroundSpan covers the error area, occluding row content beneath.
+        // Same pattern as ComboBox popup (POPUP_TEXT_LAYER).
+        let bg_width = error_run.width + 8.0;
+        let bg_height = error_run.height + 4.0;
+        cx.scene.push_text_with_backgrounds(
+            &error_run,
+            error_x,
+            text_y,
+            theme.colors.semantic.error,
+            vec![TextBackgroundSpan {
+                x_offset: -4.0,
+                y_offset: -(text_y - error_y),
+                width: bg_width,
+                height: bg_height,
+                color: theme.colors.surfaces.level3,
+            }],
+            LAYER_OVERLAY + 2,
+            None,
+        );
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
