@@ -1229,6 +1229,14 @@ impl Widget for PropertyEditor {
                     // all other keys forward to the editing widget.
                     match ke.key_code {
                         KeyCode::Enter => {
+                            // Forward Enter to editing child FIRST.
+                            // ComboBox needs this to convert its highlighted
+                            // selection into committed_latch via attempt_commit().
+                            // TextField ignores it (commit pipeline reads text directly).
+                            let child_wid = self.core.borrow().editing_child_widget_id;
+                            if let Some(wid) = child_wid {
+                                cx.dispatch_to_child(wid, event, phase);
+                            }
                             let mut core = self.core.borrow_mut();
                             if let Some(nid) = core.editing_node_id.take() {
                                 core.pending_commit = Some(nid);
@@ -1319,6 +1327,43 @@ impl Widget for PropertyEditor {
                             return true;
                         }
                         return true; // Consume all text during keybind capture
+                    }
+                    // 'i' on ComboBox (Bool/Choice): commit highlighted or close.
+                    // Text-based properties forward 'i' literally to TextField.
+                    if te.text == "i" {
+                        let is_combo = {
+                            let core = self.core.borrow();
+                            core.editing_node_id.and_then(|nid| {
+                                core.nodes.get(&nid).map(|p| {
+                                    matches!(
+                                        p.value,
+                                        PropertyValue::Bool(_) | PropertyValue::Choice { .. }
+                                    )
+                                })
+                            })
+                        };
+                        if is_combo == Some(true) {
+                            // Forward 'i' to ComboBox — commits highlighted
+                            // selection or closes popup if nothing highlighted.
+                            let child_wid = self.core.borrow().editing_child_widget_id;
+                            if let Some(wid) = child_wid {
+                                cx.dispatch_to_child(wid, event, phase);
+                            }
+                            // Trigger commit pipeline — same path as Enter.
+                            // With committed_latch: commits value, clears editing.
+                            // Without latch: no commit, still clears editing.
+                            let mut core = self.core.borrow_mut();
+                            if let Some(nid) = core.editing_node_id.take() {
+                                core.pending_commit = Some(nid);
+                                let body_id = core.body_widget_id;
+                                drop(core);
+                                cx.invalidate_layout();
+                                if let Some(bid) = body_id {
+                                    cx.invalidate_layout_by_id(bid);
+                                }
+                                return true;
+                            }
+                        }
                     }
                     // During editing: forward text to editing widget.
                     let child_wid = self.core.borrow().editing_child_widget_id;

@@ -1254,6 +1254,14 @@ impl Widget for ComboBox {
                             self.ensure_highlight_visible();
                             return true;
                         }
+                        'i' | 'I' => {
+                            if self.highlighted_id.is_some() {
+                                self.attempt_commit(CommitSource::Selection, cx);
+                            } else {
+                                self.close_without_commit();
+                            }
+                            return true;
+                        }
                         _ => {}
                     }
                 }
