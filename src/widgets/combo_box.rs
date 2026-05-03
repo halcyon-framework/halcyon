@@ -1231,10 +1231,10 @@ impl Widget for ComboBox {
                 }
             },
             Event::Text(te) => {
-                if !self.focused {
-                    return false;
-                }
                 // j/k navigation when popup is open and option list is focused.
+                // Checked BEFORE the self.focused guard because PropertyEditor
+                // forwards events via dispatch_to_child without granting
+                // framework focus — self.focused is false in that context.
                 if self.popup_open
                     && self.focus_zone == PopupFocusZone::OptionList
                     && te.text.len() == 1
@@ -1255,6 +1255,9 @@ impl Widget for ComboBox {
                         }
                         _ => {}
                     }
+                }
+                if !self.focused {
+                    return false;
                 }
                 let handled = self.text_field.handle_event(cx, event, phase);
                 if handled {
