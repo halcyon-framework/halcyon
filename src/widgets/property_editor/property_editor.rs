@@ -1657,6 +1657,16 @@ impl Widget for PropertyEditorBody {
             .current_node()
             .expect("PropertyEditorBody must have current_node during layout");
 
+        // Register body_widget_id on core so outer PropertyEditor can
+        // invalidate body layout from keyboard handlers (activate_editing).
+        // Must happen in layout, not handle_event — keyboard-only paths
+        // never route events to body (events go to the focused outer PE).
+        if self.core.borrow().body_widget_id.is_none() {
+            if let Some(wid) = cx.tree.widget_id_for_node(self_node_id) {
+                self.core.borrow_mut().body_widget_id = Some(wid);
+            }
+        }
+
         // ---------------------------------------------------------------------
         // SPEC-HAL-260 §6.2: Process pending commit/cancel (from Enter/Escape).
         //
@@ -2384,10 +2394,6 @@ impl Widget for PropertyEditorBody {
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
-        if self.core.borrow().body_widget_id.is_none() {
-            self.core.borrow_mut().body_widget_id = Some(cx.widget_id);
-        }
-
         if phase == EventPhase::Capture {
             return false;
         }
