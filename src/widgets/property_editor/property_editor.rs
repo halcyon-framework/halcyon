@@ -360,44 +360,6 @@ impl PropertyEditor {
             (s.properties(), s.revision())
         };
 
-        // First pass: assign physical row indices in the order returned, and
-        // detect children (parent_id used by some other node).
-        let mut id_to_phys: HashMap<u64, usize> = HashMap::new();
-        for (i, p) in props.iter().enumerate() {
-            id_to_phys.insert(p.node_id, i);
-        }
-
-        let mut has_child_flags = vec![false; props.len()];
-        for p in &props {
-            if let Some(parent_id) = p.parent_id {
-                if let Some(&parent_idx) = id_to_phys.get(&parent_id) {
-                    has_child_flags[parent_idx] = true;
-                }
-            }
-        }
-
-        // Second pass: compute depth via parent chain. Build NodeMeta vector.
-        let mut depths = vec![0u32; props.len()];
-        let mut node_metas: Vec<NodeMeta> = Vec::with_capacity(props.len());
-        for (i, p) in props.iter().enumerate() {
-            let depth = match p.parent_id {
-                Some(parent_id) => match id_to_phys.get(&parent_id) {
-                    Some(&parent_idx) => depths[parent_idx] + 1,
-                    None => 0,
-                },
-                None => 0,
-            };
-            depths[i] = depth;
-
-            node_metas.push(NodeMeta {
-                node_id: p.node_id,
-                parent_index: p.parent_id.and_then(|pid| id_to_phys.get(&pid).copied()),
-                depth,
-                has_children: has_child_flags[i],
-                label: p.label.clone(),
-            });
-        }
-
         // Move PropertyNodes into the keyed map.
         let mut node_map: HashMap<u64, PropertyNode> = HashMap::with_capacity(props.len());
         for p in props {
@@ -436,11 +398,104 @@ impl PropertyEditor {
         }
         core.column_titles = titles;
 
-        core.hts.set_tree_data(node_metas);
         core.nodes = node_map;
         core.data_revision = revision;
         core.focused_node_id = None;
         core.data_source = Some(source);
+        drop(core);
+
+        // Build HTS tree data from nodes (no filter on initial load).
+        self.rebuild_hts_data();
+    }
+
+    /// Rebuild HTS tree data from core.nodes, optionally filtered.
+    ///
+    /// When filter_query is Some, only nodes whose label matches
+    /// (plus their parent sections) are included. When None, all
+    /// nodes are included.
+    ///
+    /// This is the ONLY place HTS row data is set. Filter changes
+    /// call this to rebuild the tree.
+    fn rebuild_hts_data(&self) {
+        let mut core = self.core.borrow_mut();
+
+        // Collect all nodes in insertion order (by node_id).
+        let mut all_nodes: Vec<&PropertyNode> = core.nodes.values().collect();
+        all_nodes.sort_by_key(|n| n.node_id);
+
+        // Determine which nodes pass the filter.
+        let filter_query = core.filter_query.clone();
+        let included_ids: std::collections::HashSet<u64> = if let Some(ref query) = filter_query {
+            // First pass: direct label matches.
+            let mut matching: std::collections::HashSet<u64> = std::collections::HashSet::new();
+            for node in &all_nodes {
+                if node.value.is_section() {
+                    continue; // Sections are kept only if children match
+                }
+                if node.label.to_lowercase().contains(query) {
+                    matching.insert(node.node_id);
+                }
+            }
+
+            // Second pass: include parent sections of matching nodes.
+            let mut included = matching.clone();
+            for node in &all_nodes {
+                if matching.contains(&node.node_id) {
+                    if let Some(parent_id) = node.parent_id {
+                        included.insert(parent_id);
+                    }
+                }
+            }
+            included
+        } else {
+            // No filter — include everything.
+            all_nodes.iter().map(|n| n.node_id).collect()
+        };
+
+        // Build filtered NodeMeta list.
+        let filtered_nodes: Vec<&PropertyNode> = all_nodes
+            .iter()
+            .filter(|n| included_ids.contains(&n.node_id))
+            .copied()
+            .collect();
+
+        // Build id_to_phys for the filtered set.
+        let mut id_to_phys: HashMap<u64, usize> = HashMap::new();
+        for (i, n) in filtered_nodes.iter().enumerate() {
+            id_to_phys.insert(n.node_id, i);
+        }
+
+        let mut has_child_flags = vec![false; filtered_nodes.len()];
+        for n in &filtered_nodes {
+            if let Some(parent_id) = n.parent_id {
+                if let Some(&parent_idx) = id_to_phys.get(&parent_id) {
+                    has_child_flags[parent_idx] = true;
+                }
+            }
+        }
+
+        let mut depths = vec![0u32; filtered_nodes.len()];
+        let mut node_metas: Vec<NodeMeta> = Vec::with_capacity(filtered_nodes.len());
+        for (i, n) in filtered_nodes.iter().enumerate() {
+            let depth = match n.parent_id {
+                Some(parent_id) => match id_to_phys.get(&parent_id) {
+                    Some(&parent_idx) => depths[parent_idx] + 1,
+                    None => 0,
+                },
+                None => 0,
+            };
+            depths[i] = depth;
+
+            node_metas.push(NodeMeta {
+                node_id: n.node_id,
+                parent_index: n.parent_id.and_then(|pid| id_to_phys.get(&pid).copied()),
+                depth,
+                has_children: has_child_flags[i],
+                label: n.label.clone(),
+            });
+        }
+
+        core.hts.set_tree_data(node_metas);
     }
 
     /// Set callback for property value changes.
@@ -567,7 +622,7 @@ impl PropertyEditor {
 
     fn handle_keyboard(&mut self, cx: &mut EventContext, event: &KeyEvent) -> bool {
         if !event.is_down {
-            return false;
+            return true; // Consume key-up — prevent spatial nav leak
         }
 
         // Escape cancels active resize.
@@ -920,6 +975,7 @@ impl Widget for PropertyEditor {
         let current_rev = self.core.borrow().filter_revision;
         if current_rev != self.last_filter_revision {
             self.last_filter_revision = current_rev;
+            self.rebuild_hts_data();
             if let Some(sa_node) = self.core.borrow().scroll_area_node {
                 cx.tree.mark_layout_dirty(sa_node);
             }
@@ -1201,7 +1257,7 @@ impl Widget for PropertyEditor {
                             if let Some(wid) = child_wid {
                                 return cx.dispatch_to_child(wid, event, phase);
                             }
-                            return false;
+                            return true;
                         }
                     }
                 }
@@ -1545,7 +1601,7 @@ impl Widget for PropertyEditorBody {
         let mut core = self.core.borrow_mut();
         core.hts.set_viewport_height(available_height);
 
-        let (visible, total_count) = core.hts.visible_rows_with_total();
+        let visible = core.hts.visible_rows();
         let row_height = core.hts.row_height();
         let scroll_offset = core.hts.scroll_offset();
         let content_width = core.hts.column_layout().total_width();
@@ -1553,65 +1609,13 @@ impl Widget for PropertyEditorBody {
 
         self.visible_rows = visible;
 
-        // Apply label filter.
-        if let Some(ref query) = self.core.borrow().filter_query {
-            let query = query.clone();
-            let core = self.core.borrow();
-
-            // First pass: determine which node_ids match the query.
-            let mut matching: std::collections::HashSet<u64> = std::collections::HashSet::new();
-            for vr in &self.visible_rows {
-                if let Some(prop) = core.nodes.get(&vr.node_id) {
-                    if prop.label.to_lowercase().contains(&query) {
-                        matching.insert(vr.node_id);
-                    }
-                }
-            }
-
-            // Second pass: keep sections that have matching children.
-            let mut section_has_match: std::collections::HashSet<u64> =
-                std::collections::HashSet::new();
-            for vr in &self.visible_rows {
-                if matching.contains(&vr.node_id) {
-                    // Mark this node's parent section as having a match.
-                    if let Some(prop) = core.nodes.get(&vr.node_id) {
-                        if let Some(parent_id) = prop.parent_id {
-                            section_has_match.insert(parent_id);
-                        }
-                    }
-                }
-            }
-
-            drop(core);
-
-            // Filter: keep matching nodes + sections with matching children.
-            self.visible_rows.retain(|vr| {
-                if matching.contains(&vr.node_id) {
-                    return true; // Direct match
-                }
-                // Section: keep if any child matches
-                let core = self.core.borrow();
-                if let Some(prop) = core.nodes.get(&vr.node_id) {
-                    if prop.value.is_section() && section_has_match.contains(&vr.node_id) {
-                        return true;
-                    }
-                }
-                false
-            });
-        }
-
         self.first_sorted = if row_height > 0.0 {
             (scroll_offset / row_height).floor() as usize
         } else {
             0
         };
         self.viewport_height = available_height;
-        // Use FILTERED count for content_height when filtering; otherwise full total.
-        let content_height = if self.core.borrow().filter_query.is_some() {
-            self.visible_rows.len() as f32 * row_height
-        } else {
-            total_count as f32 * row_height
-        };
+        let content_height = self.visible_rows.len() as f32 * row_height;
         self.content_height = content_height;
 
         // ---------------------------------------------------------------------

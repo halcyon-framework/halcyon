@@ -1230,9 +1230,31 @@ impl Widget for ComboBox {
                     handled
                 }
             },
-            Event::Text(_) => {
+            Event::Text(te) => {
                 if !self.focused {
                     return false;
+                }
+                // j/k navigation when popup is open and option list is focused.
+                if self.popup_open
+                    && self.focus_zone == PopupFocusZone::OptionList
+                    && te.text.len() == 1
+                    && !te.modifiers.ctrl
+                    && !te.modifiers.alt
+                    && !te.modifiers.meta
+                {
+                    match te.text.chars().next().unwrap() {
+                        'j' | 'J' => {
+                            self.highlight_next();
+                            self.ensure_highlight_visible();
+                            return true;
+                        }
+                        'k' | 'K' => {
+                            self.highlight_prev();
+                            self.ensure_highlight_visible();
+                            return true;
+                        }
+                        _ => {}
+                    }
                 }
                 let handled = self.text_field.handle_event(cx, event, phase);
                 if handled {
