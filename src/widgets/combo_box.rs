@@ -352,6 +352,7 @@ impl ComboBox {
         if !self.popup_open && self.has_popup_content() {
             self.popup_open = true;
             self.popup_scroll_row = 0;
+            self.focus_zone = PopupFocusZone::OptionList;
         }
     }
 
