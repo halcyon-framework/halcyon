@@ -643,7 +643,17 @@ impl PropertyEditor {
         };
 
         if visible_rows.is_empty() {
-            return false;
+            // No rows to navigate. Absorb navigation keys to prevent
+            // framework spatial nav from stealing focus (e.g., to filter TextField).
+            return matches!(
+                event.key_code,
+                KeyCode::Up
+                    | KeyCode::Down
+                    | KeyCode::Left
+                    | KeyCode::Right
+                    | KeyCode::Tab
+                    | KeyCode::Enter
+            );
         }
 
         // Find the index in visible_rows of the currently focused node, or default to 0.
@@ -736,6 +746,12 @@ impl PropertyEditor {
                         cx.invalidate_layout_by_id(bid);
                     }
                 }
+                true
+            }
+            KeyCode::Tab => {
+                // SPEC-HAL-260 §10: Tab navigates between editable value cells.
+                // Minimal: absorb Tab to prevent framework Tab navigation leak.
+                // Full Tab-to-next-editable implementation is a follow-up task.
                 true
             }
             _ => false,
@@ -1255,7 +1271,20 @@ impl Widget for PropertyEditor {
                             // Forward key to editing widget.
                             let child_wid = self.core.borrow().editing_child_widget_id;
                             if let Some(wid) = child_wid {
-                                return cx.dispatch_to_child(wid, event, phase);
+                                let handled = cx.dispatch_to_child(wid, event, phase);
+                                if handled {
+                                    return true;
+                                }
+                                // Child didn't handle it. Absorb navigation keys
+                                // to prevent framework fallback from stealing focus.
+                                return matches!(
+                                    ke.key_code,
+                                    KeyCode::Up
+                                        | KeyCode::Down
+                                        | KeyCode::Left
+                                        | KeyCode::Right
+                                        | KeyCode::Tab
+                                );
                             }
                             return true;
                         }
