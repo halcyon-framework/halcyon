@@ -41,6 +41,7 @@ pub use series::depth::{
 };
 pub use series::histogram::{HistogramPoint, HistogramSeries, HistogramStyle};
 pub use series::line::{LinePoint, LineSeries, LineStyle};
+pub use series::scatter::{ScatterPoint, ScatterSeries, ScatterStyle};
 pub use transform::Transform;
 pub use view_state::ViewState;
 
@@ -278,6 +279,21 @@ pub enum DataUpdate {
     ReplaceBarPoints {
         series_index: usize,
         points: Vec<BarPoint>,
+    },
+    /// Replace all scatter points.
+    ReplaceScatterPoints {
+        series_index: usize,
+        points: Vec<ScatterPoint>,
+    },
+    /// Append a scatter point.
+    AppendScatterPoint {
+        series_index: usize,
+        point: ScatterPoint,
+    },
+    /// Replace the last scatter point.
+    UpdateLastScatterPoint {
+        series_index: usize,
+        point: ScatterPoint,
     },
     /// Add or replace a price level.
     AddPriceLevel(PriceLevel),
@@ -731,6 +747,12 @@ impl Plot {
         self.add_series(Box::new(series))
     }
 
+    /// Add a scatter series (markers, dots, signal indicators).
+    pub fn with_scatter(self, style: ScatterStyle) -> Self {
+        let series = ScatterSeries::new().with_style(style);
+        self.add_series(Box::new(series))
+    }
+
     /// Convenience: add a volume bar overlay from candle data.
     ///
     /// `viewport_fraction` controls the height as a fraction of the
@@ -995,6 +1017,10 @@ impl Plot {
                 }
                 series::SeriesData::Lines(p) => hit_proxy::HitProxy::Line { points: p.clone() },
                 series::SeriesData::Bars(p) => hit_proxy::HitProxy::Bar { points: p.clone() },
+                series::SeriesData::Scatter(p) => hit_proxy::HitProxy::Scatter {
+                    points: p.clone(),
+                    default_radius: 4.0,
+                },
                 series::SeriesData::BookUpdate(_) => return,
             };
         }
@@ -1153,6 +1179,66 @@ impl Plot {
                     if let Ok(mut renderer) = renderer_arc.lock() {
                         if let Some(s) = renderer.series_mut().get_mut(series_index) {
                             s.apply_data(&series::SeriesData::Bars(points));
+                        }
+                    }
+                }
+            }
+            DataUpdate::UpdateLastScatterPoint {
+                series_index,
+                point,
+            } => {
+                if let Some(entry) = self.hit_entries.get_mut(series_index) {
+                    if let hit_proxy::HitProxy::Scatter { ref mut points, .. } = entry.proxy {
+                        if let Some(last) = points.last_mut() {
+                            *last = point;
+                        }
+                    }
+                }
+                if let Some(ref renderer_arc) = self.renderer {
+                    if let Ok(mut renderer) = renderer_arc.lock() {
+                        if let Some(s) = renderer.series_mut().get_mut(series_index) {
+                            s.update_last(Box::new(point));
+                        }
+                    }
+                }
+            }
+            DataUpdate::AppendScatterPoint {
+                series_index,
+                point,
+            } => {
+                if let Some(entry) = self.hit_entries.get_mut(series_index) {
+                    if let hit_proxy::HitProxy::Scatter { ref mut points, .. } = entry.proxy {
+                        points.push(point);
+                    }
+                }
+                if let Some(ref renderer_arc) = self.renderer {
+                    if let Ok(mut renderer) = renderer_arc.lock() {
+                        if let Some(s) = renderer.series_mut().get_mut(series_index) {
+                            s.append_data(Box::new(point));
+                        }
+                    }
+                }
+            }
+            DataUpdate::ReplaceScatterPoints {
+                series_index,
+                points,
+            } => {
+                if let Some(entry) = self.hit_entries.get_mut(series_index) {
+                    let default_radius =
+                        if let hit_proxy::HitProxy::Scatter { default_radius, .. } = &entry.proxy {
+                            *default_radius
+                        } else {
+                            4.0
+                        };
+                    entry.proxy = hit_proxy::HitProxy::Scatter {
+                        points: points.clone(),
+                        default_radius,
+                    };
+                }
+                if let Some(ref renderer_arc) = self.renderer {
+                    if let Ok(mut renderer) = renderer_arc.lock() {
+                        if let Some(s) = renderer.series_mut().get_mut(series_index) {
+                            s.apply_data(&series::SeriesData::Scatter(points));
                         }
                     }
                 }

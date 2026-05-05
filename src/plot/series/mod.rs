@@ -9,6 +9,7 @@ pub mod candle;
 pub mod depth;
 pub mod histogram;
 pub mod line;
+pub mod scatter;
 
 pub use area::{AreaPoint, AreaSeries, AreaStyle};
 pub use bar::{BarPoint, BarSeries, BarStyle};
@@ -19,12 +20,14 @@ pub use depth::{
 };
 pub use histogram::{HistogramPoint, HistogramSeries, HistogramStyle};
 pub use line::{LinePoint, LineSeries, LineStyle};
+pub use scatter::{ScatterPoint, ScatterSeries, ScatterStyle};
 
 /// Data payload for live series updates.
 pub enum SeriesData {
     Candles(Vec<candle::RenderCandle>),
     Lines(Vec<line::LinePoint>),
     Bars(Vec<bar::BarPoint>),
+    Scatter(Vec<scatter::ScatterPoint>),
     BookUpdate(BookUpdateKind),
 }
 
