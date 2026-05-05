@@ -1,4 +1,4 @@
-// SPEC-HAL-296A: ScatterSeries — SDF Circle Rendering
+// SPEC-HAL-296A: CircleSeries — SDF Circle Rendering
 //
 // Renders data points as filled/bordered circles using an SDF circle
 // shader. Each point is one quad (6 vertices, 2 triangles). The
@@ -13,22 +13,22 @@ use crate::core::paint::Color;
 use crate::plot::series::candle::Uniforms;
 use crate::plot::transform::Transform;
 
-/// A single data point for ScatterSeries.
+/// A single data point for CircleSeries.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ScatterPoint {
+pub struct Circle {
     /// World X coordinate.
     pub x: f64,
     /// World Y coordinate.
     pub y: f64,
-    /// Per-point radius override in pixels. None → use ScatterStyle.radius.
+    /// Per-point radius override in pixels. None → use CircleStyle.radius.
     pub radius: Option<f32>,
-    /// Per-point fill color override. None → use ScatterStyle.fill_color.
+    /// Per-point fill color override. None → use CircleStyle.fill_color.
     pub fill_color: Option<Color>,
 }
 
-/// Visual configuration for ScatterSeries.
+/// Visual configuration for CircleSeries.
 #[derive(Debug, Clone)]
-pub struct ScatterStyle {
+pub struct CircleStyle {
     /// Default fill color for all points.
     pub fill_color: Color,
     /// Default radius in pixels.
@@ -39,7 +39,7 @@ pub struct ScatterStyle {
     pub border_width: f32,
 }
 
-impl Default for ScatterStyle {
+impl Default for CircleStyle {
     fn default() -> Self {
         Self {
             fill_color: Color::WHITE,
@@ -194,13 +194,13 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 "#;
 
 // ========================================================================
-// ScatterSeries
+// CircleSeries
 // ========================================================================
 
-pub struct ScatterSeries {
+pub struct CircleSeries {
     // Data
-    points: Vec<ScatterPoint>,
-    style: ScatterStyle,
+    points: Vec<Circle>,
+    style: CircleStyle,
     z: u32,
     auto_scale: bool,
     interaction: super::SeriesInteraction,
@@ -215,11 +215,11 @@ pub struct ScatterSeries {
     vertex_count: u32,
 }
 
-impl ScatterSeries {
+impl CircleSeries {
     pub fn new() -> Self {
         Self {
             points: Vec::new(),
-            style: ScatterStyle::default(),
+            style: CircleStyle::default(),
             z: 15,
             auto_scale: true,
             interaction: super::SeriesInteraction::None,
@@ -231,7 +231,7 @@ impl ScatterSeries {
         }
     }
 
-    pub fn with_style(mut self, style: ScatterStyle) -> Self {
+    pub fn with_style(mut self, style: CircleStyle) -> Self {
         self.style = style;
         self
     }
@@ -251,7 +251,7 @@ impl ScatterSeries {
         self
     }
 
-    pub fn set_points(&mut self, points: Vec<ScatterPoint>) {
+    pub fn set_points(&mut self, points: Vec<Circle>) {
         self.points = points;
     }
 
@@ -322,17 +322,17 @@ impl ScatterSeries {
     }
 }
 
-impl Series for ScatterSeries {
+impl Series for CircleSeries {
     fn init(&mut self, device: &wgpu::Device, _queue: &wgpu::Queue, format: wgpu::TextureFormat) {
         let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("ScatterSeries Uniform Buffer"),
+            label: Some("CircleSeries Uniform Buffer"),
             size: std::mem::size_of::<Uniforms>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
 
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("ScatterSeries Bind Group Layout"),
+            label: Some("CircleSeries Bind Group Layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
                 visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
@@ -346,7 +346,7 @@ impl Series for ScatterSeries {
         });
 
         let uniform_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("ScatterSeries Bind Group"),
+            label: Some("CircleSeries Bind Group"),
             layout: &bind_group_layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
@@ -355,18 +355,18 @@ impl Series for ScatterSeries {
         });
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("ScatterSeries Pipeline Layout"),
+            label: Some("CircleSeries Pipeline Layout"),
             bind_group_layouts: &[&bind_group_layout],
             push_constant_ranges: &[],
         });
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("ScatterSeries Circle Shader"),
+            label: Some("CircleSeries Circle Shader"),
             source: wgpu::ShaderSource::Wgsl(CIRCLE_SHADER.into()),
         });
 
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("ScatterSeries Pipeline"),
+            label: Some("CircleSeries Pipeline"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
@@ -436,7 +436,7 @@ impl Series for ScatterSeries {
                 use wgpu::util::DeviceExt;
                 self.vertex_buffer = Some(device.create_buffer_init(
                     &wgpu::util::BufferInitDescriptor {
-                        label: Some("ScatterSeries Vertex Buffer"),
+                        label: Some("CircleSeries Vertex Buffer"),
                         contents: data,
                         usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                     },
@@ -525,14 +525,14 @@ impl Series for ScatterSeries {
     }
 
     fn hit_proxy(&self) -> crate::plot::hit_proxy::HitProxy {
-        crate::plot::hit_proxy::HitProxy::Scatter {
-            points: self.points.clone(),
+        crate::plot::hit_proxy::HitProxy::Circles {
+            circles: self.points.clone(),
             default_radius: self.style.radius,
         }
     }
 
     fn apply_data(&mut self, data: &super::SeriesData) -> bool {
-        if let super::SeriesData::Scatter(points) = data {
+        if let super::SeriesData::Circles(points) = data {
             self.points = points.clone();
             true
         } else {
@@ -541,7 +541,7 @@ impl Series for ScatterSeries {
     }
 
     fn update_last(&mut self, data: Box<dyn std::any::Any>) {
-        if let Ok(point) = data.downcast::<ScatterPoint>() {
+        if let Ok(point) = data.downcast::<Circle>() {
             if let Some(last) = self.points.last_mut() {
                 *last = *point;
             }
@@ -549,7 +549,7 @@ impl Series for ScatterSeries {
     }
 
     fn append_data(&mut self, data: Box<dyn std::any::Any>) {
-        if let Ok(point) = data.downcast::<ScatterPoint>() {
+        if let Ok(point) = data.downcast::<Circle>() {
             self.points.push(*point);
         }
     }

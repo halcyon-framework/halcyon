@@ -41,7 +41,7 @@ pub use series::depth::{
 };
 pub use series::histogram::{HistogramPoint, HistogramSeries, HistogramStyle};
 pub use series::line::{LinePoint, LineSeries, LineStyle};
-pub use series::scatter::{ScatterPoint, ScatterSeries, ScatterStyle};
+pub use series::circle::{Circle, CircleSeries, CircleStyle};
 pub use transform::Transform;
 pub use view_state::ViewState;
 
@@ -280,20 +280,20 @@ pub enum DataUpdate {
         series_index: usize,
         points: Vec<BarPoint>,
     },
-    /// Replace all scatter points.
-    ReplaceScatterPoints {
+    /// Replace all circles.
+    ReplaceCircles {
         series_index: usize,
-        points: Vec<ScatterPoint>,
+        circles: Vec<Circle>,
     },
-    /// Append a scatter point.
-    AppendScatterPoint {
+    /// Append a circle.
+    AppendCircle {
         series_index: usize,
-        point: ScatterPoint,
+        circle: Circle,
     },
-    /// Replace the last scatter point.
-    UpdateLastScatterPoint {
+    /// Replace the last circle.
+    UpdateLastCircle {
         series_index: usize,
-        point: ScatterPoint,
+        circle: Circle,
     },
     /// Add or replace a price level.
     AddPriceLevel(PriceLevel),
@@ -747,9 +747,9 @@ impl Plot {
         self.add_series(Box::new(series))
     }
 
-    /// Add a scatter series (markers, dots, signal indicators).
-    pub fn with_scatter(self, style: ScatterStyle) -> Self {
-        let series = ScatterSeries::new().with_style(style);
+    /// Add a circle series (markers, dots, signal indicators).
+    pub fn with_circles(self, style: CircleStyle) -> Self {
+        let series = CircleSeries::new().with_style(style);
         self.add_series(Box::new(series))
     }
 
@@ -1017,8 +1017,8 @@ impl Plot {
                 }
                 series::SeriesData::Lines(p) => hit_proxy::HitProxy::Line { points: p.clone() },
                 series::SeriesData::Bars(p) => hit_proxy::HitProxy::Bar { points: p.clone() },
-                series::SeriesData::Scatter(p) => hit_proxy::HitProxy::Scatter {
-                    points: p.clone(),
+                series::SeriesData::Circles(p) => hit_proxy::HitProxy::Circles {
+                    circles: p.clone(),
                     default_radius: 4.0,
                 },
                 series::SeriesData::BookUpdate(_) => return,
@@ -1183,62 +1183,62 @@ impl Plot {
                     }
                 }
             }
-            DataUpdate::UpdateLastScatterPoint {
+            DataUpdate::UpdateLastCircle {
                 series_index,
-                point,
+                circle,
             } => {
                 if let Some(entry) = self.hit_entries.get_mut(series_index) {
-                    if let hit_proxy::HitProxy::Scatter { ref mut points, .. } = entry.proxy {
-                        if let Some(last) = points.last_mut() {
-                            *last = point;
+                    if let hit_proxy::HitProxy::Circles { ref mut circles, .. } = entry.proxy {
+                        if let Some(last) = circles.last_mut() {
+                            *last = circle;
                         }
                     }
                 }
                 if let Some(ref renderer_arc) = self.renderer {
                     if let Ok(mut renderer) = renderer_arc.lock() {
                         if let Some(s) = renderer.series_mut().get_mut(series_index) {
-                            s.update_last(Box::new(point));
+                            s.update_last(Box::new(circle));
                         }
                     }
                 }
             }
-            DataUpdate::AppendScatterPoint {
+            DataUpdate::AppendCircle {
                 series_index,
-                point,
+                circle,
             } => {
                 if let Some(entry) = self.hit_entries.get_mut(series_index) {
-                    if let hit_proxy::HitProxy::Scatter { ref mut points, .. } = entry.proxy {
-                        points.push(point);
+                    if let hit_proxy::HitProxy::Circles { ref mut circles, .. } = entry.proxy {
+                        circles.push(circle);
                     }
                 }
                 if let Some(ref renderer_arc) = self.renderer {
                     if let Ok(mut renderer) = renderer_arc.lock() {
                         if let Some(s) = renderer.series_mut().get_mut(series_index) {
-                            s.append_data(Box::new(point));
+                            s.append_data(Box::new(circle));
                         }
                     }
                 }
             }
-            DataUpdate::ReplaceScatterPoints {
+            DataUpdate::ReplaceCircles {
                 series_index,
-                points,
+                circles,
             } => {
                 if let Some(entry) = self.hit_entries.get_mut(series_index) {
                     let default_radius =
-                        if let hit_proxy::HitProxy::Scatter { default_radius, .. } = &entry.proxy {
+                        if let hit_proxy::HitProxy::Circles { default_radius, .. } = &entry.proxy {
                             *default_radius
                         } else {
                             4.0
                         };
-                    entry.proxy = hit_proxy::HitProxy::Scatter {
-                        points: points.clone(),
+                    entry.proxy = hit_proxy::HitProxy::Circles {
+                        circles: circles.clone(),
                         default_radius,
                     };
                 }
                 if let Some(ref renderer_arc) = self.renderer {
                     if let Ok(mut renderer) = renderer_arc.lock() {
                         if let Some(s) = renderer.series_mut().get_mut(series_index) {
-                            s.apply_data(&series::SeriesData::Scatter(points));
+                            s.apply_data(&series::SeriesData::Circles(circles));
                         }
                     }
                 }

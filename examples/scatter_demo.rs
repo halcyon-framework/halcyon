@@ -1,7 +1,7 @@
 // Scatter Demo (SPEC-HAL-296A) — SDF circle rendering with live data channel
 //
 // Single chart with 200 initial scatter points. A background ticker thread
-// pushes a new point every 100ms via DataUpdate::AppendScatterPoint. Per-point
+// pushes a new point every 100ms via DataUpdate::AppendCircle. Per-point
 // radius and color overrides exercise the SDF path.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
@@ -9,7 +9,7 @@ use halcyon::core::event::FusedInputEvent;
 use halcyon::core::paint::Color;
 use halcyon::core::widget::Widget;
 use halcyon::plot::{
-    DataUpdate, LabelConfig, Plot, PlotRenderPool, ScatterPoint, ScatterSeries, ScatterStyle,
+    DataUpdate, LabelConfig, Plot, PlotRenderPool, Circle, CircleSeries, CircleStyle,
     ViewState,
 };
 use halcyon::prelude::*;
@@ -53,7 +53,7 @@ const TICK_INTERVAL_MS: u64 = 100;
 const SERIES_SCATTER: usize = 0;
 
 struct LiveState {
-    points: Vec<ScatterPoint>,
+    points: Vec<Circle>,
     rng: u64,
     x_cursor: f64,
     y_center: f64,
@@ -91,7 +91,7 @@ impl LiveState {
                 None
             };
 
-            points.push(ScatterPoint {
+            points.push(Circle {
                 x,
                 y,
                 radius,
@@ -168,7 +168,7 @@ fn spawn_ticker(
                     None
                 };
 
-                let point = ScatterPoint {
+                let point = Circle {
                     x,
                     y,
                     radius,
@@ -177,9 +177,9 @@ fn spawn_ticker(
                 state.points.push(point);
 
                 if tx
-                    .send(DataUpdate::AppendScatterPoint {
+                    .send(DataUpdate::AppendCircle {
                         series_index: SERIES_SCATTER,
-                        point,
+                        circle: point,
                     })
                     .is_err()
                 {
@@ -222,7 +222,7 @@ impl Screen for ScatterScreen {
 
         let live = LiveState::new();
 
-        let mut scatter = ScatterSeries::new().with_style(ScatterStyle {
+        let mut scatter = CircleSeries::new().with_style(CircleStyle {
             fill_color: Color::from_linear(0.2, 0.7, 1.0, 0.9),
             radius: 5.0,
             border_color: Color::from_linear(1.0, 1.0, 1.0, 0.6),

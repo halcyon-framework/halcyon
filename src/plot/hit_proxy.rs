@@ -12,7 +12,7 @@ use crate::plot::series::candle::RenderCandle;
 use crate::plot::series::depth::{BookLevel, BookSideKind};
 use crate::plot::series::histogram::HistogramPoint;
 use crate::plot::series::line::LinePoint;
-use crate::plot::series::scatter::ScatterPoint;
+use crate::plot::series::circle::Circle;
 use crate::plot::transform::Transform;
 
 /// Cloned series data for main-thread hit-testing.
@@ -37,8 +37,8 @@ pub enum HitProxy {
         asks: Vec<BookLevel>,
         tick_spacing: f64,
     },
-    Scatter {
-        points: Vec<ScatterPoint>,
+    Circles {
+        circles: Vec<Circle>,
         default_radius: f32,
     },
 }
@@ -103,14 +103,14 @@ impl HitTestEntry {
                 }
             }
             HitProxy::Bar { .. } | HitProxy::Area { .. } | HitProxy::Histogram { .. } => None,
-            HitProxy::Scatter {
-                points,
+            HitProxy::Circles {
+                circles,
                 default_radius,
             } => {
                 let threshold = 2.0_f32;
                 let mut best_effective = f32::INFINITY;
                 let mut best_idx = 0usize;
-                for (i, p) in points.iter().enumerate() {
+                for (i, p) in circles.iter().enumerate() {
                     let px = transform.x_to_px(p.x);
                     let py = transform.y_to_px(p.y);
                     let r = p.radius.unwrap_or(*default_radius);
@@ -189,12 +189,12 @@ impl HitTestEntry {
             | HitProxy::Area { .. }
             | HitProxy::Histogram { .. }
             | HitProxy::Depth { .. } => None,
-            HitProxy::Scatter {
-                points,
+            HitProxy::Circles {
+                circles,
                 default_radius,
             } => {
                 let idx = hit.downcast_ref::<usize>()?;
-                let p = points.get(*idx)?;
+                let p = circles.get(*idx)?;
                 let px = transform.x_to_px(p.x);
                 let py = transform.y_to_px(p.y);
                 let r = p.radius.unwrap_or(*default_radius) + 2.0;
@@ -227,7 +227,7 @@ impl HitTestEntry {
             | HitProxy::Area { .. }
             | HitProxy::Histogram { .. }
             | HitProxy::Depth { .. } => Vec::new(),
-            HitProxy::Scatter { .. } => Vec::new(),
+            HitProxy::Circles { .. } => Vec::new(),
         }
     }
 
@@ -308,11 +308,11 @@ impl HitTestEntry {
                 }
                 if lo <= hi { Some((lo, hi)) } else { None }
             }
-            HitProxy::Scatter { points, .. } => {
+            HitProxy::Circles { circles, .. } => {
                 let mut lo = f64::INFINITY;
                 let mut hi = f64::NEG_INFINITY;
                 let mut found = false;
-                for p in points {
+                for p in circles {
                     if p.x >= x_min && p.x <= x_max {
                         lo = lo.min(p.y);
                         hi = hi.max(p.y);
