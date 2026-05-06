@@ -1,0 +1,144 @@
+// SPEC-HAL-319: Widget factory for runtime composition.
+//
+// Creates Box<dyn Widget> from a type name string + JSON config.
+// INV-319-2: Only creates instances of compiled widget types.
+// FORBID-319-1: No runtime type creation.
+//
+// ADAPTATION NOTE: Several widgets (Container, Panel, GroupBox, ScrollArea,
+// SplitPane, Button) require a child NodeId at construction. The factory
+// returns Box<dyn Widget> for an unmounted widget, with no way to provide
+// a child NodeId, so those types are not constructable here. ComboBox
+// requires a SelectionResolver implementation that the factory cannot
+// manufacture. Use Flex as the universal container — it accepts children
+// after construction via WidgetTree::add_child.
+
+use crate::core::widget::Widget;
+use serde_json::Value;
+
+/// Create a widget from a type name and optional config.
+/// Returns None if the type name is not recognized or cannot be
+/// constructed standalone.
+pub fn create_widget(widget_type: &str, config: &Value) -> Option<Box<dyn Widget>> {
+    match widget_type {
+        // === Layout ===
+        "Flex" => {
+            let direction = config
+                .get("direction")
+                .and_then(|v| v.as_str())
+                .unwrap_or("column");
+            let spacing = config
+                .get("spacing")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0) as f32;
+            let mut flex = match direction {
+                "row" => crate::widgets::flex::Flex::row(),
+                _ => crate::widgets::flex::Flex::column(),
+            };
+            if spacing > 0.0 {
+                flex = flex.with_spacing(spacing);
+            }
+            Some(Box::new(flex))
+        }
+
+        // === Input ===
+        "TextField" => {
+            let mut tf = crate::widgets::text_field::TextField::new();
+            if let Some(p) = config.get("placeholder").and_then(|v| v.as_str()) {
+                tf = tf.with_placeholder(p);
+            }
+            Some(Box::new(tf))
+        }
+        "TextArea" => Some(Box::new(crate::widgets::text_area::TextArea::new())),
+        "Checkbox" => {
+            let mut c = crate::widgets::checkbox::Checkbox::new();
+            if let Some(label) = config.get("label").and_then(|v| v.as_str()) {
+                c = c.with_label(label);
+            }
+            Some(Box::new(c))
+        }
+        "Switch" => {
+            let mut s = crate::widgets::switch::Switch::new();
+            if let Some(label) = config.get("label").and_then(|v| v.as_str()) {
+                s = s.with_label(label);
+            }
+            Some(Box::new(s))
+        }
+        "Slider" => {
+            let min = config.get("min").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+            let max = config.get("max").and_then(|v| v.as_f64()).unwrap_or(100.0) as f32;
+            let value = config.get("value").and_then(|v| v.as_f64()).unwrap_or(50.0) as f32;
+            Some(Box::new(
+                crate::widgets::slider::Slider::new(min, max).with_value(value),
+            ))
+        }
+        "SpinBox" => Some(Box::new(crate::widgets::spin_box::SpinBox::new())),
+        "RadioGroup" => {
+            let count = config
+                .get("options")
+                .and_then(|v| v.as_array())
+                .map(|arr| arr.len())
+                .unwrap_or(3);
+            let members: Vec<crate::widgets::radio_group::RadioId> = (0..count as u32)
+                .map(crate::widgets::radio_group::RadioId)
+                .collect();
+            Some(Box::new(
+                crate::widgets::radio_group_widget::RadioGroup::new(&members),
+            ))
+        }
+
+        // === Display ===
+        "Label" => {
+            let text = config
+                .get("text")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Label");
+            Some(Box::new(crate::widgets::label::Label::new(text)))
+        }
+        "ProgressBar" => {
+            let value = config.get("value").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+            let mut pb = crate::widgets::progress_bar::ProgressBar::new();
+            pb.set_value(value);
+            Some(Box::new(pb))
+        }
+        "Divider" => {
+            let orientation = config
+                .get("orientation")
+                .and_then(|v| v.as_str())
+                .unwrap_or("horizontal");
+            Some(Box::new(match orientation {
+                "vertical" => crate::widgets::divider::Divider::vertical(),
+                _ => crate::widgets::divider::Divider::horizontal(),
+            }))
+        }
+
+        // === Spacers ===
+        "FixedSpacer" => {
+            let h = config.get("height").and_then(|v| v.as_f64()).unwrap_or(8.0) as f32;
+            Some(Box::new(
+                crate::widgets::fixed_spacer::FixedSpacer::vertical(h),
+            ))
+        }
+        "FlexSpacer" => Some(Box::new(crate::widgets::flex_spacer::FlexSpacer::new())),
+
+        _ => None,
+    }
+}
+
+/// List of all widget types the factory can create.
+pub fn available_types() -> &'static [&'static str] {
+    &[
+        "Flex",
+        "TextField",
+        "TextArea",
+        "Checkbox",
+        "Switch",
+        "Slider",
+        "SpinBox",
+        "RadioGroup",
+        "Label",
+        "ProgressBar",
+        "Divider",
+        "FixedSpacer",
+        "FlexSpacer",
+    ]
+}

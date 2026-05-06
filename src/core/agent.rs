@@ -59,6 +59,20 @@ pub enum AgentEventKind {
         query: String,
         data: serde_json::Value,
     },
+
+    /// Response to a composition action.
+    CompositionResult {
+        action: String,
+        success: bool,
+        widget_id: Option<u64>,
+        message: String,
+    },
+
+    /// Blueprint snapshot data.
+    BlueprintSnapshot {
+        name: String,
+        data: serde_json::Value,
+    },
 }
 
 /// Default channel capacity.
@@ -118,6 +132,40 @@ pub enum AgentAction {
     /// Processed by Tower — expanded into individual actions.
     /// The engine never sees this variant directly.
     Sequence(Vec<AgentAction>),
+
+    /// SPEC-HAL-319: Add a widget to the tree.
+    AddWidget {
+        parent_id: u64,
+        widget_type: String,
+        index: Option<usize>,
+        config: serde_json::Value,
+        hint: Option<String>,
+    },
+
+    /// SPEC-HAL-319: Remove a widget and its subtree.
+    RemoveWidget { widget_id: u64 },
+
+    /// SPEC-HAL-319: Remove all children of a container.
+    ClearChildren { widget_id: u64 },
+
+    /// SPEC-HAL-319: Reparent a widget under a new parent.
+    MoveWidget {
+        widget_id: u64,
+        new_parent_id: u64,
+        index: Option<usize>,
+    },
+
+    /// SPEC-HAL-319: Update widget configuration.
+    ConfigureWidget {
+        widget_id: u64,
+        config: serde_json::Value,
+    },
+
+    /// SPEC-HAL-319: Set agent hint on a node.
+    SetHint { widget_id: u64, hint: String },
+
+    /// SPEC-HAL-319: Capture full tree as a blueprint.
+    Snapshot { name: String },
 
     /// Query the current UI state. Response arrives as AgentEventKind::QueryResult.
     Query(AgentQuery),

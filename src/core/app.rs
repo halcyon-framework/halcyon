@@ -5069,6 +5069,14 @@ fn convert_agent_action(
             // The engine never sees this variant directly.
             None
         }
+
+        AgentAction::AddWidget { .. } => None,
+        AgentAction::RemoveWidget { .. } => None,
+        AgentAction::ClearChildren { .. } => None,
+        AgentAction::MoveWidget { .. } => None,
+        AgentAction::ConfigureWidget { .. } => None,
+        AgentAction::SetHint { .. } => None,
+        AgentAction::Snapshot { .. } => None,
     }
 }
 
@@ -5366,6 +5374,178 @@ fn find_widgets_recursive(
             out,
         );
     }
+}
+
+// ============================================================================
+// SPEC-HAL-319: Composition action processors
+// ============================================================================
+
+fn process_add_widget(
+    tree: &mut WidgetTree,
+    parent_id: u64,
+    widget_type: &str,
+    index: Option<usize>,
+    config: &serde_json::Value,
+    hint: Option<&str>,
+) -> crate::core::agent::AgentEventKind {
+    let parent_wid = crate::utils::id::TreeWidgetId(parent_id);
+    let parent_node = match tree.find_node_by_widget_id(parent_wid) {
+        Some(id) => id,
+        None => {
+            return crate::core::agent::AgentEventKind::CompositionResult {
+                action: "AddWidget".into(),
+                success: false,
+                widget_id: None,
+                message: format!("Parent widget {} not found", parent_id),
+            };
+        }
+    };
+
+    let widget = match crate::agent::widget_factory::create_widget(widget_type, config) {
+        Some(w) => w,
+        None => {
+            return crate::core::agent::AgentEventKind::CompositionResult {
+                action: "AddWidget".into(),
+                success: false,
+                widget_id: None,
+                message: format!(
+                    "Unknown widget type: {}. Available: {:?}",
+                    widget_type,
+                    crate::agent::widget_factory::available_types()
+                ),
+            };
+        }
+    };
+
+    let z_order = index.map(|i| i as i16).unwrap_or(0);
+    let child_node = tree.add_child(parent_node, widget, None, z_order);
+    let child_wid = tree
+        .widget_id_for_node(child_node)
+        .map(|id| id.0)
+        .unwrap_or(0);
+
+    if let Some(hint_text) = hint {
+        tree.set_agent_hint(child_node, hint_text.to_string());
+    }
+
+    crate::core::agent::AgentEventKind::CompositionResult {
+        action: "AddWidget".into(),
+        success: true,
+        widget_id: Some(child_wid),
+        message: format!(
+            "Added {} as child of {} (id: {})",
+            widget_type, parent_id, child_wid
+        ),
+    }
+}
+
+fn process_remove_widget(
+    tree: &mut WidgetTree,
+    widget_id: u64,
+) -> crate::core::agent::AgentEventKind {
+    let wid = crate::utils::id::TreeWidgetId(widget_id);
+    match tree.find_node_by_widget_id(wid) {
+        Some(node_id) => {
+            tree.remove_node(node_id);
+            crate::core::agent::AgentEventKind::CompositionResult {
+                action: "RemoveWidget".into(),
+                success: true,
+                widget_id: Some(widget_id),
+                message: format!("Removed widget {}", widget_id),
+            }
+        }
+        None => crate::core::agent::AgentEventKind::CompositionResult {
+            action: "RemoveWidget".into(),
+            success: false,
+            widget_id: Some(widget_id),
+            message: format!("Widget {} not found", widget_id),
+        },
+    }
+}
+
+fn process_clear_children(
+    tree: &mut WidgetTree,
+    widget_id: u64,
+) -> crate::core::agent::AgentEventKind {
+    let wid = crate::utils::id::TreeWidgetId(widget_id);
+    match tree.find_node_by_widget_id(wid) {
+        Some(node_id) => {
+            tree.clear_children(node_id);
+            crate::core::agent::AgentEventKind::CompositionResult {
+                action: "ClearChildren".into(),
+                success: true,
+                widget_id: Some(widget_id),
+                message: format!("Cleared children of widget {}", widget_id),
+            }
+        }
+        None => crate::core::agent::AgentEventKind::CompositionResult {
+            action: "ClearChildren".into(),
+            success: false,
+            widget_id: Some(widget_id),
+            message: format!("Widget {} not found", widget_id),
+        },
+    }
+}
+
+fn build_blueprint(tree: &WidgetTree, name: &str) -> serde_json::Value {
+    let mut root_data = serde_json::json!({
+        "name": name,
+        "widget_count": tree.node_count(),
+    });
+
+    if let Some(root) = tree.root {
+        root_data["root"] = build_blueprint_node(tree, root);
+    }
+
+    root_data
+}
+
+fn build_blueprint_node(
+    tree: &WidgetTree,
+    node_id: crate::core::widget_tree::NodeId,
+) -> serde_json::Value {
+    let node = match tree.node(node_id) {
+        Some(n) => n,
+        None => return serde_json::Value::Null,
+    };
+
+    let wid = tree.widget_id_for_node(node_id).map(|id| id.0).unwrap_or(0);
+    let widget_type = node.widget.debug_type_name();
+    let label = node.widget.text_info().map(|(t, _, _)| t.to_string());
+    let hint = if node.agent_hint.is_empty() {
+        None
+    } else {
+        Some(node.agent_hint.clone())
+    };
+
+    let children: Vec<serde_json::Value> = tree
+        .children(node_id)
+        .clone()
+        .iter()
+        .map(|&child_id| build_blueprint_node(tree, child_id))
+        .collect();
+
+    let mut obj = serde_json::json!({
+        "type": widget_type,
+        "id": wid,
+    });
+
+    if let Some(l) = label {
+        obj["label"] = serde_json::json!(l);
+    }
+    if let Some(h) = hint {
+        obj["hint"] = serde_json::json!(h);
+    }
+    if !children.is_empty() {
+        obj["children"] = serde_json::json!(children);
+    }
+
+    // Include bounds if available
+    if let Some(rect) = tree.get_absolute_paint_rect(node_id) {
+        obj["bounds"] = serde_json::json!([rect.x, rect.y, rect.width, rect.height]);
+    }
+
+    obj
 }
 
 /// SPEC-HAL-018 Stage 16: Simplified App facade for examples.
@@ -5959,6 +6139,79 @@ impl App {
                                                     },
                                                 );
                                             }
+                                        }
+
+                                        // SPEC-HAL-319: Process composition actions
+                                        match &action {
+                                            crate::core::agent::AgentAction::AddWidget {
+                                                parent_id,
+                                                widget_type,
+                                                index,
+                                                config,
+                                                hint,
+                                            } => {
+                                                if let Some(ref tx) = agent_tx {
+                                                    let result = process_add_widget(
+                                                        &mut widget_tree,
+                                                        *parent_id,
+                                                        widget_type,
+                                                        *index,
+                                                        config,
+                                                        hint.as_deref(),
+                                                    );
+                                                    crate::core::agent::emit(tx, result);
+                                                }
+                                            }
+                                            crate::core::agent::AgentAction::RemoveWidget {
+                                                widget_id,
+                                            } => {
+                                                if let Some(ref tx) = agent_tx {
+                                                    let result = process_remove_widget(
+                                                        &mut widget_tree,
+                                                        *widget_id,
+                                                    );
+                                                    crate::core::agent::emit(tx, result);
+                                                }
+                                            }
+                                            crate::core::agent::AgentAction::ClearChildren {
+                                                widget_id,
+                                            } => {
+                                                if let Some(ref tx) = agent_tx {
+                                                    let result = process_clear_children(
+                                                        &mut widget_tree,
+                                                        *widget_id,
+                                                    );
+                                                    crate::core::agent::emit(tx, result);
+                                                }
+                                            }
+                                            crate::core::agent::AgentAction::SetHint {
+                                                widget_id,
+                                                hint,
+                                            } => {
+                                                let wid = crate::utils::id::TreeWidgetId(
+                                                    *widget_id,
+                                                );
+                                                if let Some(node_id) =
+                                                    widget_tree.find_node_by_widget_id(wid)
+                                                {
+                                                    widget_tree
+                                                        .set_agent_hint(node_id, hint.clone());
+                                                }
+                                            }
+                                            crate::core::agent::AgentAction::Snapshot { name } => {
+                                                if let Some(ref tx) = agent_tx {
+                                                    let blueprint =
+                                                        build_blueprint(&widget_tree, name);
+                                                    crate::core::agent::emit(
+                                                        tx,
+                                                        crate::core::agent::AgentEventKind::BlueprintSnapshot {
+                                                            name: name.clone(),
+                                                            data: blueprint,
+                                                        },
+                                                    );
+                                                }
+                                            }
+                                            _ => {}
                                         }
                                     }
                                 }

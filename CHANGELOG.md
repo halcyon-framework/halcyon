@@ -4,6 +4,14 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.14.0-alpha] — 2026-05-06
+
+### Added
+- **SPEC-HAL-319 Phase 1: Runtime UI Composition** — agents can now mutate the widget tree at runtime via the agent channel. New `AgentAction` variants: `AddWidget { parent_id, widget_type, index, config, hint }`, `RemoveWidget`, `ClearChildren`, `MoveWidget`, `ConfigureWidget`, `SetHint`, `Snapshot { name }`. New `AgentEventKind` variants: `CompositionResult { action, success, widget_id, message }` and `BlueprintSnapshot { name, data }`. Engine processes Add/Remove/ClearChildren/SetHint/Snapshot in the agent action drain; Move/Configure are declared but not yet wired.
+- **`crate::agent::widget_factory`** — `create_widget(type_name, config) -> Option<Box<dyn Widget>>` and `available_types() -> &'static [&'static str]`. Constructable widgets in this phase: Flex, TextField, TextArea, Checkbox, Switch, Slider, SpinBox, RadioGroup, Label, ProgressBar, Divider, FixedSpacer, FlexSpacer. Container/Panel/GroupBox/ScrollArea/SplitPane/Button/ComboBox excluded for now because their constructors require a child `NodeId` or a `SelectionResolver` — to be addressed by adding empty/standalone constructors in a follow-up.
+- **`crate::agent::mock_data`** — deterministic seeded mock data for wireframing: `names(n, seed)`, `emails(n, seed)`, `list_items(domain, n, seed)`, `tree(depth, breadth, seed)`, `table_rows(n, seed)`, `options(domain)`. Pure-Rust LCG, no extra deps.
+- **`examples/canvas`** — empty design surface bound to the agent server on `:9317`. Connect a WebSocket client and send `AddWidget` commands to compose UI live.
+
 ## [0.13.1-alpha] — 2026-05-06
 
 ### Changed

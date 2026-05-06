@@ -5,6 +5,8 @@
 // WebSocket, supervised by an external architect via MCP.
 
 pub mod llm_client;
+pub mod mock_data;
 pub mod tower;
+pub mod widget_factory;
 
 pub use tower::{Tower, TowerConfig};
