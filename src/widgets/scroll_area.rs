@@ -1154,7 +1154,7 @@ impl Widget for ScrollArea {
         &mut self,
         cx: &mut LayoutContext,
         constraints: Constraints,
-        _children: &[NodeId],
+        children: &[NodeId],
     ) -> LayoutResult {
         // =======================================================================
         // INV-SCROLLBAR-GEOM-1: Scrollbar config sync (CANONICAL LOCATION)
@@ -1174,10 +1174,26 @@ impl Widget for ScrollArea {
         self.scrollbar_h.config.hit_expansion = cx.theme.scrollbar_geom.hit_expansion;
 
         // SPEC-HAL-319: standalone empty mode — render an empty viewport
-        // sized to the constraints, no content, no scroll metrics.
+        // sized to the constraints. If children have been added to the
+        // live tree after construction (composition path), stack them
+        // vertically inside the viewport; otherwise return zero content.
         if self.standalone_empty {
             let size = Size::new(constraints.max_width, constraints.max_height);
             self.container_size = size;
+            if !children.is_empty() {
+                let inner = Constraints::new(0.0, size.width, 0.0, f32::INFINITY);
+                let mut total = 0.0_f32;
+                for &child_id in children {
+                    let child_size = cx.layout_child(child_id, inner);
+                    cx.set_child_rect(
+                        child_id,
+                        RectF::new(0.0, total, size.width, child_size.height),
+                    );
+                    total += child_size.height;
+                }
+                let content = Size::new(size.width, total.max(size.height));
+                return LayoutResult::new(size, content);
+            }
             return LayoutResult::new(size, size);
         }
 

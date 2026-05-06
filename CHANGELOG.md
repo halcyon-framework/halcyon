@@ -4,6 +4,14 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.15.2-alpha] — 2026-05-06
+
+### Fixed
+- **GroupBox / Container / ScrollArea ignore the `children` parameter (SPEC-HAL-319)** — their `layout()` methods previously drove off the internal wired-content NodeId only, which is `None` in the `::empty()` / `standalone_empty` paths used by runtime composition. Children added later via `WidgetTree::add_child` were never laid out and tripped `INV-PAINT-REQUIRES-LAYOUT-EPOCH`. Each `layout()` now consults the `children: &[NodeId]` slice (the live-tree truth) and, in the standalone branch, stacks the live children vertically using `cx.layout_child` + `cx.set_child_rect`. The pre-existing wired paths (single content child) are preserved bit-for-bit, including Container's INV-ZERO-2 corruption panic.
+
+### Removed
+- DIAG-1/2/3 probes from `src/core/app.rs` — no longer needed now that the root cause (widgets ignoring `children`) is identified and fixed.
+
 ## [0.15.1-alpha] — 2026-05-06
 
 ### Fixed

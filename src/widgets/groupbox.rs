@@ -117,7 +117,7 @@ impl Widget for GroupBox {
         &mut self,
         cx: &mut LayoutContext,
         constraints: Constraints,
-        _children: &[NodeId],
+        children: &[NodeId],
     ) -> LayoutResult {
         // INV-GEOM-SYNC-LEGEND: Theme geometry sync (CANONICAL LOCATION)
         // Theme → local sync MUST happen here in layout(), before paint/event.
@@ -181,8 +181,28 @@ impl Widget for GroupBox {
             } else {
                 (Size::zero(), Size::zero())
             }
+        } else if !children.is_empty() {
+            // SPEC-HAL-319: Standalone GroupBox composed at runtime — no
+            // single content child. Stack the live tree's children
+            // vertically inside the padded content area.
+            let mut total = 0.0_f32;
+            for &child_id in children {
+                let child_size = cx.layout_child(child_id, inner_constraints);
+                cx.set_child_rect(
+                    child_id,
+                    RectF::new(
+                        padding.left,
+                        content_y + total,
+                        content_max_width,
+                        child_size.height,
+                    ),
+                );
+                total += child_size.height;
+            }
+            let stacked = Size::new(content_max_width, total);
+            (stacked, stacked)
         } else {
-            // SPEC-HAL-319: Standalone GroupBox — no content child.
+            // SPEC-HAL-319: Standalone GroupBox with no children yet.
             (Size::zero(), Size::zero())
         };
 

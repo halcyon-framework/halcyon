@@ -87,7 +87,7 @@ impl Widget for Container {
         &mut self,
         cx: &mut LayoutContext,
         constraints: Constraints,
-        _children: &[NodeId],
+        children: &[NodeId],
     ) -> LayoutResult {
         // Apply fixed width/height if specified
         let mut effective_constraints = constraints;
@@ -158,8 +158,33 @@ impl Widget for Container {
                     child_id
                 );
             }
+        } else if !children.is_empty() {
+            // SPEC-HAL-319: Standalone Container composed at runtime — no
+            // single wired child. Stack the live tree's children
+            // vertically inside the padded box.
+            let box_offset =
+                compute_box_model(Size::zero(), Margins::zero(), Borders::none(), self.padding);
+            let (offset_x, offset_y) = box_offset.content_offset;
+            let inner_max_w =
+                (effective_constraints.max_width - self.padding.left - self.padding.right).max(0.0);
+            let mut total = 0.0_f32;
+            for &child_id in children {
+                let child_size = cx.layout_child(child_id, child_constraints);
+                cx.set_child_rect(
+                    child_id,
+                    RectF::new(
+                        offset_x,
+                        offset_y + total,
+                        inner_max_w.max(child_size.width),
+                        child_size.height,
+                    ),
+                );
+                total += child_size.height;
+            }
+            let stacked = Size::new(inner_max_w, total);
+            (stacked, stacked)
         } else {
-            // SPEC-HAL-319: Standalone Container — no child wired.
+            // SPEC-HAL-319: Standalone Container with no children yet.
             // Size is driven by fixed_width/fixed_height (or zero if neither set).
             (Size::zero(), Size::zero())
         };

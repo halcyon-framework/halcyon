@@ -1857,21 +1857,6 @@ fn layout_node(
     text_engine: &mut dyn TextEngine,
     signals: Option<&mut SignalStore>,
 ) -> Size {
-    #[cfg(debug_assertions)]
-    {
-        if let Some(n) = tree.node(node_id) {
-            if n.dirty_layout || tree.children(node_id).len() > 2 {
-                eprintln!(
-                    "[DIAG-2] layout_node({:?}) type={} dirty={} children={} epoch={}",
-                    node_id,
-                    n.widget.debug_type_name(),
-                    n.dirty_layout,
-                    tree.children(node_id).len(),
-                    n.layout_epoch
-                );
-            }
-        }
-    }
     // SPEC-HAL-026: Check if we can skip layout (clean widget with same constraints)
     // SPEC-HAL-141: Access geometry through WidgetTree getter (private field).
     {
@@ -6590,12 +6575,6 @@ impl App {
 
                                 // Check throttling
                                 if ticker.should_throttle(frame_time.now) {
-                                    if !pending_compositions.is_empty() {
-                                        eprintln!(
-                                            "[DIAG-3] THROTTLED with {} pending compositions!",
-                                            pending_compositions.len()
-                                        );
-                                    }
                                     return;
                                 }
 
@@ -6684,12 +6663,6 @@ impl App {
                                             }
                                         }
                                     }
-                                    eprintln!(
-                                        "[DIAG-1] Drained compositions. Root={:?} dirty={:?} node_count={}",
-                                        active_root,
-                                        widget_tree.node(active_root).map(|n| n.dirty_layout),
-                                        widget_tree.node_count()
-                                    );
                                 }
 
                                 // Build and render scene
