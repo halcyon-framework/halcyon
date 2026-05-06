@@ -6,21 +6,21 @@
 pub mod area;
 pub mod bar;
 pub mod candle;
+pub mod circle;
 pub mod depth;
 pub mod histogram;
 pub mod line;
-pub mod circle;
 
 pub use area::{AreaPoint, AreaSeries, AreaStyle};
 pub use bar::{BarPoint, BarSeries, BarStyle};
 pub use candle::{CandleSeries, RenderCandle};
+pub use circle::{Circle, CircleSeries, CircleStyle};
 pub use depth::{
     BookEvent, BookLevel, BookSide, BookSideKind, ClassificationStyle, DepthBarSeries,
     DepthBarStyle, LevelClassification,
 };
 pub use histogram::{HistogramPoint, HistogramSeries, HistogramStyle};
 pub use line::{LinePoint, LineSeries, LineStyle};
-pub use circle::{Circle, CircleSeries, CircleStyle};
 
 /// Data payload for live series updates.
 pub enum SeriesData {

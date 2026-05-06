@@ -9,10 +9,10 @@ use crate::plot::series::SeriesInteraction;
 use crate::plot::series::area::AreaPoint;
 use crate::plot::series::bar::BarPoint;
 use crate::plot::series::candle::RenderCandle;
+use crate::plot::series::circle::Circle;
 use crate::plot::series::depth::{BookLevel, BookSideKind};
 use crate::plot::series::histogram::HistogramPoint;
 use crate::plot::series::line::LinePoint;
-use crate::plot::series::circle::Circle;
 use crate::plot::transform::Transform;
 
 /// Cloned series data for main-thread hit-testing.

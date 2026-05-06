@@ -9,8 +9,7 @@ use halcyon::core::event::FusedInputEvent;
 use halcyon::core::paint::Color;
 use halcyon::core::widget::Widget;
 use halcyon::plot::{
-    DataUpdate, LabelConfig, Plot, PlotRenderPool, Circle, CircleSeries, CircleStyle,
-    ViewState,
+    Circle, CircleSeries, CircleStyle, DataUpdate, LabelConfig, Plot, PlotRenderPool, ViewState,
 };
 use halcyon::prelude::*;
 use std::sync::Arc;
