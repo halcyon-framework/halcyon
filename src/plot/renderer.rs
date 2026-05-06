@@ -5,7 +5,9 @@
 
 use super::color_scheme::PlotColorScheme;
 use crate::plot::grid;
-use crate::plot::series::candle::Vertex as OverlayVertex;
+use crate::plot::series::candle::{Uniforms, Vertex as OverlayVertex};
+use crate::plot::series::circle::CIRCLE_SHADER;
+use crate::plot::series::circle::CircleVertex;
 use crate::plot::series::{PhysicalRect, Series};
 use crate::plot::transform::Transform;
 use crate::plot::view_state::ViewState;
@@ -42,6 +44,9 @@ pub(crate) struct RenderParams {
     /// Tool overlay vertices (measurement line, guides, etc.)
     pub tool_overlay_vertices: Vec<OverlayVertex>,
 
+    /// Pre-computed circle marker vertices (SDF quads).
+    pub circle_vertices: Vec<CircleVertex>,
+
     pub color_scheme: PlotColorScheme,
 }
 
@@ -64,6 +69,11 @@ pub(crate) struct PlotRenderer {
 
     // Reusable vertex buffer for overlays (crosshair, etc.)
     overlay_buffer: Option<wgpu::Buffer>,
+
+    // Circle marker pipeline (SDF shader, same as CircleSeries)
+    circle_pipeline: wgpu::RenderPipeline,
+    circle_uniform_buffer: wgpu::Buffer,
+    circle_bind_group: wgpu::BindGroup,
 
     // Data series
     series: Vec<Box<dyn Series>>,
@@ -189,6 +199,90 @@ impl PlotRenderer {
                 cache: None,
             });
 
+        // Circle marker pipeline (SDF shader, same as CircleSeries)
+        let circle_uniform_buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Plot Circle Marker Uniform Buffer"),
+            size: std::mem::size_of::<Uniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let circle_bind_group_layout =
+            gpu.device
+                .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some("Plot Circle Marker Bind Group Layout"),
+                    entries: &[wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    }],
+                });
+
+        let circle_bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Plot Circle Marker Bind Group"),
+            layout: &circle_bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: circle_uniform_buffer.as_entire_binding(),
+            }],
+        });
+
+        let circle_pipeline_layout =
+            gpu.device
+                .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("Plot Circle Marker Pipeline Layout"),
+                    bind_group_layouts: &[&circle_bind_group_layout],
+                    push_constant_ranges: &[],
+                });
+
+        let circle_shader = gpu
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("Plot Circle Marker Shader"),
+                source: wgpu::ShaderSource::Wgsl(CIRCLE_SHADER.into()),
+            });
+
+        let circle_pipeline = gpu
+            .device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("Plot Circle Marker Pipeline"),
+                layout: Some(&circle_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &circle_shader,
+                    entry_point: Some("vs_main"),
+                    buffers: &[CircleVertex::desc()],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &circle_shader,
+                    entry_point: Some("fs_main"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: gpu.format,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    strip_index_format: None,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: None,
+                    unclipped_depth: false,
+                    polygon_mode: wgpu::PolygonMode::Fill,
+                    conservative: false,
+                },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: None,
+            });
+
         let view = offscreen_texture.create_view(&wgpu::TextureViewDescriptor::default());
         let reg = crate::renderer::wgpu_renderer::PendingImageRegistration {
             texture_id,
@@ -205,6 +299,9 @@ impl PlotRenderer {
             overlay_uniform_buffer,
             overlay_bind_group,
             overlay_buffer: None,
+            circle_pipeline,
+            circle_uniform_buffer,
+            circle_bind_group,
             series,
             last_rendered_gen: 0,
         };
@@ -814,6 +911,30 @@ impl PlotRenderer {
                 pass.set_bind_group(0, &self.overlay_bind_group, &[]);
                 pass.set_vertex_buffer(0, level_buffer.slice(..));
                 pass.draw(0..params.level_vertices.len() as u32, 0..1);
+            }
+
+            // Circle markers (SDF shader)
+            if !params.circle_vertices.is_empty() {
+                let circle_uniforms = Uniforms {
+                    viewport_size: [viewport.width as f32, viewport.height as f32],
+                };
+                self.gpu.queue.write_buffer(
+                    &self.circle_uniform_buffer,
+                    0,
+                    bytemuck::cast_slice(&[circle_uniforms]),
+                );
+                let circle_buffer =
+                    self.gpu
+                        .device
+                        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some("Circle Marker Buffer"),
+                            contents: bytemuck::cast_slice(&params.circle_vertices),
+                            usage: wgpu::BufferUsages::VERTEX,
+                        });
+                pass.set_pipeline(&self.circle_pipeline);
+                pass.set_bind_group(0, &self.circle_bind_group, &[]);
+                pass.set_vertex_buffer(0, circle_buffer.slice(..));
+                pass.draw(0..params.circle_vertices.len() as u32, 0..1);
             }
 
             // Tool overlay (measurement lines, guides, etc.)

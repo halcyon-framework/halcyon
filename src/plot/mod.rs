@@ -22,6 +22,7 @@ pub mod transform;
 pub mod view_state;
 
 use renderer::{PlotRenderer, RenderParams};
+use series::circle::CircleVertex;
 
 pub use axis::{Axis, AxisKind, ScalePolicy};
 pub use axis_authority::AxisAuthority;
@@ -35,18 +36,19 @@ pub use series::SeriesInteraction;
 pub use series::area::{AreaPoint, AreaSeries, AreaStyle};
 pub use series::bar::{BarPoint, BarSeries, BarStyle};
 pub use series::candle::{CandleSeries, RenderCandle};
+pub use series::circle::{Circle, CircleSeries, CircleStyle};
 pub use series::depth::{
     BookEvent, BookLevel, BookSide, BookSideKind, ClassificationStyle, DepthBarSeries,
     DepthBarStyle, LevelClassification,
 };
 pub use series::histogram::{HistogramPoint, HistogramSeries, HistogramStyle};
 pub use series::line::{LinePoint, LineSeries, LineStyle};
-pub use series::circle::{Circle, CircleSeries, CircleStyle};
 pub use transform::Transform;
 pub use view_state::ViewState;
 
 pub use price_level::{
-    PlotRegion, PlotTag, PriceLevel, PriceLevelEvent, PriceLevelLine, TagAnchor, TagLine, TagSide,
+    PlotCircle, PlotCircleEvent, PlotRegion, PlotTag, PriceLevel, PriceLevelEvent, PriceLevelLine,
+    TagAnchor, TagLine, TagSide,
 };
 pub use tool::{AnnotationData, GesturePhase, GestureResult, MeasureResult, PlotTool, ToolOutput};
 
@@ -286,15 +288,9 @@ pub enum DataUpdate {
         circles: Vec<Circle>,
     },
     /// Append a circle.
-    AppendCircle {
-        series_index: usize,
-        circle: Circle,
-    },
+    AppendCircle { series_index: usize, circle: Circle },
     /// Replace the last circle.
-    UpdateLastCircle {
-        series_index: usize,
-        circle: Circle,
-    },
+    UpdateLastCircle { series_index: usize, circle: Circle },
     /// Add or replace a price level.
     AddPriceLevel(PriceLevel),
     /// Remove a price level by ID.
@@ -309,6 +305,10 @@ pub enum DataUpdate {
     AddRegion(PlotRegion),
     /// Remove a region by ID.
     RemoveRegion(u64),
+    /// Add or replace a circle marker.
+    AddCircle(PlotCircle),
+    /// Remove a circle marker by ID.
+    RemoveCircle(u64),
     /// Replace the bid side of the order book.
     BookBids { series_index: usize, bids: BookSide },
     /// Replace the ask side of the order book.
@@ -457,6 +457,12 @@ pub struct Plot {
     tags: Vec<PlotTag>,
     /// SPEC-HAL-299 §17: Highlighted zones at world coordinates.
     regions: Vec<PlotRegion>,
+    /// Circle markers at world coordinates.
+    circles: Vec<PlotCircle>,
+    /// Pending circle events.
+    pending_circle_events: Vec<PlotCircleEvent>,
+    /// Currently hovered circle ID.
+    hovered_circle: Option<u64>,
     /// SPEC-HAL-297: Registered tools (index 0 = Pointer, always present).
     tools: Vec<Box<dyn PlotTool>>,
     /// Index into tools Vec for the currently active tool.
@@ -530,6 +536,9 @@ impl Plot {
             level_snap_fn: None,
             tags: Vec::new(),
             regions: Vec::new(),
+            circles: Vec::new(),
+            pending_circle_events: Vec::new(),
+            hovered_circle: None,
             tools: vec![Box::new(tool::PointerTool)],
             active_tool_index: 0,
             tool_gesture_active: false,
@@ -974,6 +983,39 @@ impl Plot {
         self
     }
 
+    pub fn with_circle(mut self, circle: PlotCircle) -> Self {
+        self.circles.push(circle);
+        self
+    }
+
+    pub fn add_circle(&mut self, circle: PlotCircle) {
+        if let Some(existing) = self.circles.iter_mut().find(|c| c.id == circle.id) {
+            *existing = circle;
+        } else {
+            self.circles.push(circle);
+        }
+        self.render_generation += 1;
+    }
+
+    pub fn remove_circle(&mut self, id: u64) {
+        self.circles.retain(|c| c.id != id);
+        self.render_generation += 1;
+    }
+
+    pub fn remove_circle_group(&mut self, group: &str) {
+        self.circles.retain(|c| c.group.as_deref() != Some(group));
+        self.render_generation += 1;
+    }
+
+    pub fn clear_circles(&mut self) {
+        self.circles.clear();
+        self.render_generation += 1;
+    }
+
+    pub fn take_circle_events(&mut self) -> Vec<PlotCircleEvent> {
+        std::mem::take(&mut self.pending_circle_events)
+    }
+
     /// Register a tool. Returns self for builder chaining.
     pub fn with_tool(mut self, tool: Box<dyn PlotTool>) -> Self {
         self.tools.push(tool);
@@ -1188,7 +1230,10 @@ impl Plot {
                 circle,
             } => {
                 if let Some(entry) = self.hit_entries.get_mut(series_index) {
-                    if let hit_proxy::HitProxy::Circles { ref mut circles, .. } = entry.proxy {
+                    if let hit_proxy::HitProxy::Circles {
+                        ref mut circles, ..
+                    } = entry.proxy
+                    {
                         if let Some(last) = circles.last_mut() {
                             *last = circle;
                         }
@@ -1207,7 +1252,10 @@ impl Plot {
                 circle,
             } => {
                 if let Some(entry) = self.hit_entries.get_mut(series_index) {
-                    if let hit_proxy::HitProxy::Circles { ref mut circles, .. } = entry.proxy {
+                    if let hit_proxy::HitProxy::Circles {
+                        ref mut circles, ..
+                    } = entry.proxy
+                    {
                         circles.push(circle);
                     }
                 }
@@ -1263,6 +1311,18 @@ impl Plot {
             }
             DataUpdate::RemoveRegion(id) => {
                 self.remove_region(id);
+            }
+            DataUpdate::AddCircle(circle) => {
+                if let Some(existing) = self.circles.iter_mut().find(|c| c.id == circle.id) {
+                    *existing = circle;
+                } else {
+                    self.circles.push(circle);
+                }
+                self.render_generation += 1;
+            }
+            DataUpdate::RemoveCircle(id) => {
+                self.circles.retain(|c| c.id != id);
+                self.render_generation += 1;
             }
             DataUpdate::BookBids { series_index, bids } => {
                 if let Some(entry) = self.hit_entries.get_mut(series_index) {
@@ -1433,6 +1493,7 @@ impl Plot {
             .collect();
 
         let level_vertices = self.build_level_vertices(w, h, sf);
+        let circle_vertices = self.build_circle_vertices(w, h);
 
         let tool_overlay_vertices = if self.active_tool_index > 0 {
             let phys_transform2 = Transform::from_view_state(&self.view_state, w, h);
@@ -1452,6 +1513,7 @@ impl Plot {
             hidden_series: self.hidden_series.clone(),
             level_vertices,
             tool_overlay_vertices,
+            circle_vertices,
             color_scheme: self.color_scheme.clone(),
         };
 
@@ -1711,6 +1773,68 @@ impl Plot {
         }
 
         vertices
+    }
+
+    fn build_circle_vertices(&self, w: f32, h: f32) -> Vec<CircleVertex> {
+        if self.circles.is_empty() {
+            return Vec::new();
+        }
+
+        let transform = Transform::from_view_state(&self.view_state, w, h);
+        let mut verts = Vec::with_capacity(self.circles.len() * 6);
+
+        for c in &self.circles {
+            // Viewport culling
+            let px = transform.x_to_px(c.x);
+            let py = transform.y_to_px(c.y);
+            if px < -(c.radius + 1.0)
+                || px > w + c.radius + 1.0
+                || py < -(c.radius + 1.0)
+                || py > h + c.radius + 1.0
+            {
+                continue;
+            }
+
+            let r = c.radius;
+
+            // Hover emphasis: brighter border
+            let is_hovered = self.hovered_circle == Some(c.id);
+            let border = if is_hovered {
+                c.border_color.with_alpha(1.0).to_array()
+            } else {
+                c.border_color.to_array()
+            };
+            let bw = if is_hovered {
+                c.border_width + 0.5
+            } else {
+                c.border_width
+            };
+            let fill = c.fill_color.to_array();
+
+            let margin = r + 1.0;
+            let x0 = px - margin;
+            let y0 = py - margin;
+            let x1 = px + margin;
+            let y1 = py + margin;
+
+            let base = |pos: [f32; 2]| CircleVertex {
+                position: pos,
+                center: [px, py],
+                radius: r,
+                fill_color: fill,
+                border_color: border,
+                border_width: bw,
+            };
+
+            verts.push(base([x0, y0]));
+            verts.push(base([x1, y0]));
+            verts.push(base([x0, y1]));
+            verts.push(base([x0, y1]));
+            verts.push(base([x1, y0]));
+            verts.push(base([x1, y1]));
+        }
+
+        verts
     }
 
     /// Constrain view state to data bounds.
@@ -2020,6 +2144,32 @@ impl Plot {
             }
         }
         None
+    }
+
+    fn hit_test_circles(&self, lx: f32, ly: f32) -> Option<u64> {
+        let w = self.layout_rect.width;
+        let h = self.layout_rect.height;
+        if w <= 0.0 || h <= 0.0 {
+            return None;
+        }
+        let transform = Transform::from_view_state(&self.view_state, w, h);
+        let threshold = 3.0; // extra px tolerance beyond radius
+
+        let mut best_dist = f32::INFINITY;
+        let mut best_id = None;
+
+        for circle in &self.circles {
+            let cx = transform.x_to_px(circle.x);
+            let cy = transform.y_to_px(circle.y);
+            let dist = ((lx - cx).powi(2) + (ly - cy).powi(2)).sqrt();
+            let effective = dist - circle.radius;
+            if effective <= threshold && effective < best_dist {
+                best_dist = effective;
+                best_id = Some(circle.id);
+            }
+        }
+
+        best_id
     }
 
     fn paint_level_tags(&self, cx: &mut PaintContext, rect: RectF) {
@@ -2870,6 +3020,21 @@ impl Widget for Plot {
                                 self.hovered_level = hovered;
                             }
 
+                            // Circle marker hover tracking
+                            let hovered_c = self.hit_test_circles(lx, ly);
+                            if hovered_c != self.hovered_circle {
+                                if let Some(old) = self.hovered_circle {
+                                    self.pending_circle_events
+                                        .push(PlotCircleEvent::HoverLeave { id: old });
+                                }
+                                if let Some(new) = hovered_c {
+                                    self.pending_circle_events
+                                        .push(PlotCircleEvent::HoverEnter { id: new });
+                                }
+                                self.hovered_circle = hovered_c;
+                                self.render_generation += 1;
+                            }
+
                             true
                         } else {
                             false
@@ -3092,6 +3257,14 @@ impl Widget for Plot {
                                                 clicked = true;
                                                 break;
                                             }
+                                        }
+                                    }
+
+                                    // Circle marker click
+                                    if self.object_selection.is_empty() {
+                                        if let Some(cid) = self.hit_test_circles(lx, ly) {
+                                            self.pending_circle_events
+                                                .push(PlotCircleEvent::Clicked { id: cid });
                                         }
                                     }
 

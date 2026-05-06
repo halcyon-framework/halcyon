@@ -11,8 +11,8 @@ use halcyon::core::paint::Color;
 use halcyon::core::widget::Widget;
 use halcyon::plot::{
     BarPoint, BarSeries, BarStyle, CandleSeries, DataBounds, DataUpdate, LabelConfig, LineSeries,
-    LineStyle, Plot, PlotRegion, PlotRenderPool, PlotTag, PriceLevel, PriceLevelLine, RenderCandle,
-    TagAnchor, TagLine, ViewState,
+    LineStyle, Plot, PlotCircle, PlotRegion, PlotRenderPool, PlotTag, PriceLevel, PriceLevelLine,
+    RenderCandle, TagAnchor, TagLine, ViewState,
 };
 use halcyon::prelude::*;
 use std::sync::Arc;
@@ -552,6 +552,24 @@ impl Screen for LiveScreen {
                 border_color: Some(Color::from_srgb(0.3, 0.5, 1.0, 0.15)),
                 label: Some("Active Range".into()),
                 group: Some("ranges".into()),
+            })
+            .with_circle(PlotCircle {
+                id: 1,
+                x: 500.0,
+                y: 100.5,
+                radius: 12.0,
+                ..PlotCircle::default()
+            })
+            .with_circle(PlotCircle {
+                id: 2,
+                x: 800.0,
+                y: 99.0,
+                radius: 8.0,
+                fill_color: Color::from_hex(0xE74C3C).with_alpha(0.3),
+                border_color: Color::from_hex(0xE74C3C).with_alpha(0.9),
+                border_width: 1.0,
+                group: None,
+                ..PlotCircle::default()
             })
             .with_tool(Box::new(halcyon::plot::tool::MeasureTool::new()))
             .with_tool(Box::new(halcyon::plot::tool::HorizontalLineTool::new()))

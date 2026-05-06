@@ -173,3 +173,41 @@ impl Default for PlotRegion {
         }
     }
 }
+
+/// Circle marker at world coordinates. Same pattern as PriceLevel/PlotTag/PlotRegion.
+/// Rendered at screen-space radius via SDF circle shader.
+#[derive(Debug, Clone)]
+pub struct PlotCircle {
+    pub id: u64,
+    pub x: f64,
+    pub y: f64,
+    pub radius: f32,
+    pub fill_color: Color,
+    pub border_color: Color,
+    pub border_width: f32,
+    /// Optional group for batch removal.
+    pub group: Option<String>,
+}
+
+impl Default for PlotCircle {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            x: 0.0,
+            y: 0.0,
+            radius: 8.0,
+            fill_color: Color::TRANSPARENT,
+            border_color: Color::from_srgb(1.0, 1.0, 1.0, 0.8),
+            border_width: 1.5,
+            group: None,
+        }
+    }
+}
+
+/// Events emitted by circle marker interaction.
+#[derive(Debug, Clone)]
+pub enum PlotCircleEvent {
+    Clicked { id: u64 },
+    HoverEnter { id: u64 },
+    HoverLeave { id: u64 },
+}

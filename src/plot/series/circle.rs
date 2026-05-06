@@ -124,7 +124,7 @@ impl CircleVertex {
 // Shader
 // ========================================================================
 
-const CIRCLE_SHADER: &str = r#"
+pub(crate) const CIRCLE_SHADER: &str = r#"
 struct Uniforms {
     viewport_size: vec2<f32>,
 }
