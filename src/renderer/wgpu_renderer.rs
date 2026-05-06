@@ -92,42 +92,6 @@ const PATH_CLIPS_SLOT_SIZE: u64 = 1024;
 /// SPEC-HAL-081B: Initial number of per-target slots in path clips slab.
 const INITIAL_PATH_CLIPS_SLAB_CAPACITY: u32 = 4;
 
-// ============================================================================
-// HAL Debug Logging Helpers
-// ============================================================================
-
-/// Check if a HAL debug environment variable is set.
-/// Uses a static cache to avoid repeated env var lookups in hot paths.
-#[inline]
-fn hal_dbg_enabled(var: &str) -> bool {
-    use std::collections::HashMap;
-    use std::sync::{Mutex, OnceLock};
-
-    static CACHE: OnceLock<Mutex<HashMap<&'static str, bool>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-
-    // Fast path: check cache first
-    if let Ok(guard) = cache.lock() {
-        if let Some(&cached) = guard.get(var) {
-            return cached;
-        }
-    }
-
-    // Slow path: lookup and cache
-    let result = std::env::var_os(var).is_some();
-    if let Ok(mut guard) = cache.lock() {
-        // Intern the string for static lifetime (only for known debug vars)
-        let key: &'static str = match var {
-            "HAL_DEBUG_FRAME_SIZES" => "HAL_DEBUG_FRAME_SIZES",
-            "HAL_DEBUG_PATH_ORDER" => "HAL_DEBUG_PATH_ORDER",
-            "HAL_DEBUG_BG_PREPASS" => "HAL_DEBUG_BG_PREPASS",
-            _ => return result, // Unknown var, don't cache
-        };
-        guard.insert(key, result);
-    }
-    result
-}
-
 // RectVertex moved to crate::renderer::draw_plan (SPEC-HAL-084)
 
 // ============================================================================
@@ -4265,25 +4229,6 @@ impl WgpuRenderer {
             return;
         }
 
-        // HAL_DEBUG_PATH_ORDER: Dump path ordering to prove stability/instability
-        if hal_dbg_enabled("HAL_DEBUG_PATH_ORDER") {
-            eprintln!("[PATH_ORDER] frame paths={}:", frame.paths.len());
-            for (i, path_draw) in frame.paths.iter().enumerate() {
-                eprintln!(
-                    "  {}: scene_key={} z={} bias={} ins_order={} bounds=({:.0},{:.0},{:.0},{:.0})",
-                    i,
-                    path_draw.scene_key.get(),
-                    path_draw.z_index,
-                    path_draw.sort_bias,
-                    path_draw.insertion_order,
-                    path_draw.bounds.x,
-                    path_draw.bounds.y,
-                    path_draw.bounds.width,
-                    path_draw.bounds.height,
-                );
-            }
-        }
-
         let mut vertex_offset: u32 = 0;
         let mut index_offset: u32 = 0;
         let mut instance_id: u32 = 0;
@@ -4454,19 +4399,6 @@ impl WgpuRenderer {
             .configure(surface_id, &self.device, &config)?;
         let configure_us = configure_start.elapsed().as_micros();
 
-        // HAL_DEBUG_RESIZE: Log configure completion (Probe B)
-        if hal_dbg_enabled("HAL_DEBUG_RESIZE") {
-            let stored = self.multi_targets.configured_size_px(surface_id);
-            eprintln!(
-                "[HAL_RESIZE] B. configure: surface={:?} requested=({}, {}) registry=({}, {})",
-                surface_id.raw(),
-                physical_size.0,
-                physical_size.1,
-                stored.map_or(0, |s| s.0),
-                stored.map_or(0, |s| s.1),
-            );
-        }
-
         // INV-RESIZE-EFFICIENT: Do NOT increment pipeline_generation on resize.
         // BG attachment resizing is handled by validate_pipelines() via ensure_bg_attachment(),
         // which is efficient (only recreates when size actually changes).
@@ -4632,20 +4564,6 @@ impl WgpuRenderer {
                     );
                     (0, 0)
                 });
-
-            // HAL_DEBUG_FRAME_SIZES: Log compile_multi iteration (Probe C)
-            if hal_dbg_enabled("HAL_DEBUG_FRAME_SIZES") {
-                eprintln!(
-                    "[HAL_FRAME] C. compile_multi: surface={:?} physical=({}, {}) logical=({}, {}) bounds=({:.1}, {:.1})",
-                    surface_id.raw(),
-                    physical_size.0,
-                    physical_size.1,
-                    logical_w,
-                    logical_h,
-                    surface_desc.bounds.width,
-                    surface_desc.bounds.height,
-                );
-            }
 
             // Debug-only invariants for compile_multi (INV-CM-001 through INV-CM-004)
             #[cfg(debug_assertions)]
@@ -5484,19 +5402,6 @@ impl WgpuRenderer {
         physical_size: (u32, u32),
         scale_factor: f32,
     ) {
-        // HAL_DEBUG_FRAME_SIZES: Log encode start (Probe D)
-        if hal_dbg_enabled("HAL_DEBUG_FRAME_SIZES") {
-            eprintln!(
-                "[HAL_FRAME] D. encode: scene_key={} physical=({}, {}) logical=({}, {}) scale={}",
-                target_scene_key,
-                physical_size.0,
-                physical_size.1,
-                logical_size.0,
-                logical_size.1,
-                scale_factor,
-            );
-        }
-
         // INV-SCISSOR-001: Verify per-target dimensions are valid before encoding.
         // All scissor rects will be clamped to physical_size. If physical_size is
         // wrong (doesn't match configured surface), wgpu will panic on set_scissor_rect.
@@ -5540,7 +5445,7 @@ impl WgpuRenderer {
             .expect("INV-RENDER-PER-SURFACE-BG: BG attachment must exist for surface");
         let bg_size = self.multi_targets.get_bg_size(surface_id).unwrap_or((1, 1));
 
-        // HAL_DEBUG_BG_PREPASS: Count batches that will be rendered in BG pass
+        // INV-BG-PREPASS: Count batches for the BG prepass invariant check
         let bg_rect_batch_count = frame_batches
             .batches
             .iter()
@@ -5556,46 +5461,6 @@ impl WgpuRenderer {
             .filter(|p| p.scene_key.get() == target_scene_key)
             .count();
         let bg_total_draws = bg_rect_batch_count + bg_path_count;
-
-        if hal_dbg_enabled("HAL_DEBUG_BG_PREPASS") {
-            let total_batches = frame_batches.batches.len();
-            let rect_batches_any_key = frame_batches
-                .batches
-                .iter()
-                .filter(|b| b.key.pipeline == crate::renderer::batcher::PipelineId::Rect)
-                .count();
-            let path_draw_cmds = self.path_renderer.batch().draw_commands.len();
-            let rect_buf_state = if self.vertex_buffer.is_some() && self.index_buffer.is_some() {
-                "Some"
-            } else {
-                "None"
-            };
-            let path_buf_state = if self.path_renderer.pipeline().vertex_buffer().is_some()
-                && self.path_renderer.pipeline().index_buffer().is_some()
-                && self.path_renderer.pipeline().instance_buffer().is_some()
-            {
-                "Some"
-            } else {
-                "None"
-            };
-            eprintln!(
-                "[BG_PREPASS] surface={} scene_key={} text_quads={} total_batches={} rect_any_key={} bg_rect={} paths={}/{} rect_buf={} path_buf={} clear=({:.2},{:.2},{:.2},{:.2})",
-                surface_id.raw(),
-                target_scene_key,
-                text_quads.len(),
-                total_batches,
-                rect_batches_any_key,
-                bg_rect_batch_count,
-                bg_path_count,
-                path_draw_cmds,
-                rect_buf_state,
-                path_buf_state,
-                clear_color.r,
-                clear_color.g,
-                clear_color.b,
-                clear_color.a,
-            );
-        }
 
         // INV-BG-PREPASS: If text uses BG sampling (text_quads > 0), BG pass must have draws
         #[cfg(debug_assertions)]
@@ -5932,13 +5797,8 @@ impl WgpuRenderer {
                 bg_attach_h
             );
             bg_pass.set_scissor_rect(0, 0, physical_size.0, physical_size.1);
-            let mut bg_paths_drawn = 0u32;
-            let mut bg_paths_skipped_key = 0u32;
-            let mut bg_paths_skipped_idx = 0u32;
-            let mut bg_paths_skipped_buf = 0u32;
             for (idx, path) in frame_batches.paths.iter().enumerate() {
                 if path.scene_key.get() != target_scene_key {
-                    bg_paths_skipped_key += 1;
                     continue;
                 }
 
@@ -5966,58 +5826,8 @@ impl WgpuRenderer {
                             0,
                             cmd.instance_id..(cmd.instance_id + 1),
                         );
-                        bg_paths_drawn += 1;
-                    } else {
-                        bg_paths_skipped_buf += 1;
                     }
-                } else {
-                    bg_paths_skipped_idx += 1;
                 }
-            }
-            if hal_dbg_enabled("HAL_DEBUG_BG_PREPASS") {
-                eprintln!(
-                    "[BG_PASS_PATHS] drawn={} skipped_key={} skipped_idx={} skipped_buf={}",
-                    bg_paths_drawn,
-                    bg_paths_skipped_key,
-                    bg_paths_skipped_idx,
-                    bg_paths_skipped_buf
-                );
-            }
-
-            // HAL_DEBUG_PATH_VIS: Per-target PATH visibility sanity check
-            if hal_dbg_enabled("HAL_DEBUG_PATH_VIS") {
-                let paths_expected = frame_batches
-                    .paths
-                    .iter()
-                    .filter(|p| p.scene_key.get() == target_scene_key)
-                    .count();
-                let vb_state = if self.path_renderer.pipeline().vertex_buffer().is_some() {
-                    "Some"
-                } else {
-                    "None"
-                };
-                let ib_state = if self.path_renderer.pipeline().index_buffer().is_some() {
-                    "Some"
-                } else {
-                    "None"
-                };
-                let inst_state = if self.path_renderer.pipeline().instance_buffer().is_some() {
-                    "Some"
-                } else {
-                    "None"
-                };
-                eprintln!(
-                    "[PATH_VIS] surface={} pass=bg expected={} issued={} vb={} ib={} inst={} globals_off={} scissor=(0,0,{},{})",
-                    surface_id.raw(),
-                    paths_expected,
-                    bg_paths_drawn,
-                    vb_state,
-                    ib_state,
-                    inst_state,
-                    globals_offset,
-                    physical_size.0,
-                    physical_size.1,
-                );
             }
         }
 
@@ -6389,13 +6199,8 @@ impl WgpuRenderer {
             // scissor leakage from previous rect batches (which set per-clip scissors).
             main_pass.set_scissor_rect(0, 0, physical_size.0, physical_size.1);
 
-            let mut main_paths_drawn = 0u32;
-            let mut main_paths_skipped_key = 0u32;
-            let mut main_paths_skipped_idx = 0u32;
-            let mut main_paths_skipped_buf = 0u32;
             for (idx, path) in frame_batches.paths.iter().enumerate() {
                 if path.scene_key.get() != target_scene_key {
-                    main_paths_skipped_key += 1;
                     continue;
                 }
 
@@ -6427,58 +6232,8 @@ impl WgpuRenderer {
                             0,
                             cmd.instance_id..(cmd.instance_id + 1),
                         );
-                        main_paths_drawn += 1;
-                    } else {
-                        main_paths_skipped_buf += 1;
                     }
-                } else {
-                    main_paths_skipped_idx += 1;
                 }
-            }
-            if hal_dbg_enabled("HAL_DEBUG_BG_PREPASS") {
-                eprintln!(
-                    "[MAIN_PASS_PATHS] drawn={} skipped_key={} skipped_idx={} skipped_buf={}",
-                    main_paths_drawn,
-                    main_paths_skipped_key,
-                    main_paths_skipped_idx,
-                    main_paths_skipped_buf
-                );
-            }
-
-            // HAL_DEBUG_PATH_VIS: Per-target PATH visibility sanity check (main pass)
-            if hal_dbg_enabled("HAL_DEBUG_PATH_VIS") {
-                let paths_expected = frame_batches
-                    .paths
-                    .iter()
-                    .filter(|p| p.scene_key.get() == target_scene_key)
-                    .count();
-                let vb_state = if self.path_renderer.pipeline().vertex_buffer().is_some() {
-                    "Some"
-                } else {
-                    "None"
-                };
-                let ib_state = if self.path_renderer.pipeline().index_buffer().is_some() {
-                    "Some"
-                } else {
-                    "None"
-                };
-                let inst_state = if self.path_renderer.pipeline().instance_buffer().is_some() {
-                    "Some"
-                } else {
-                    "None"
-                };
-                eprintln!(
-                    "[PATH_VIS] surface={} pass=main expected={} issued={} vb={} ib={} inst={} globals_off={} scissor=(0,0,{},{})",
-                    surface_id.raw(),
-                    paths_expected,
-                    main_paths_drawn,
-                    vb_state,
-                    ib_state,
-                    inst_state,
-                    globals_offset,
-                    physical_size.0,
-                    physical_size.1,
-                );
             }
 
             // Render text with per-clip-region batching
