@@ -163,6 +163,7 @@ pub struct AgentWidgetInfo {
     pub parent_id: Option<u64>,
     pub children: Vec<u64>,
     pub label: Option<String>,
+    pub hint: String,
 }
 
 /// Simplified modifier set for agent actions.

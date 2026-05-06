@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.11.0-alpha] — 2026-05-06
+
+### Added
+- **Agent semantic hints on tree nodes (SPEC-HAL-317)** — `WidgetNode::agent_hint: String` plus `WidgetTree::set_agent_hint(node_id, hint)` let Screen/form builders annotate widgets with contextual meaning ("Email address", "Submit button", etc.). The hint lives on the node, not the widget, so the same `TextField` type can mean different things in different forms. The agent query API surfaces it: `AgentWidgetInfo::hint` on `visible_widgets`/`find_widgets`, and a conditional `"hint"` field on `widget_state` (only when set). `agent_demo` annotates its label, two text fields, and click target.
+
 ## [0.10.1-alpha] — 2026-05-06
 
 ### Changed

@@ -48,29 +48,42 @@ impl Screen for AgentDemoScreen {
         cx.tree
             .add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 0);
 
-        cx.tree.add_child(
+        let label = cx.tree.add_child(
             root,
             Box::new(Label::new("Type something, click around, press Tab:")),
             None,
             1,
         );
+        cx.tree
+            .set_agent_hint(label, "Instructions label. Not interactive.");
 
-        cx.tree.add_child(
+        let field1 = cx.tree.add_child(
             root,
             Box::new(TextField::new().with_placeholder("First field")),
             None,
             2,
         );
+        cx.tree.set_agent_hint(
+            field1,
+            "Primary text input. Enter any text to test agent interaction.",
+        );
 
-        cx.tree.add_child(
+        let field2 = cx.tree.add_child(
             root,
             Box::new(TextField::new().with_placeholder("Second field")),
             None,
             3,
         );
+        cx.tree.set_agent_hint(
+            field2,
+            "Secondary text input. Test Tab navigation between fields.",
+        );
 
-        cx.tree
+        let click_label = cx
+            .tree
             .add_child(root, Box::new(Label::new("Click Me")), None, 4);
+        cx.tree
+            .set_agent_hint(click_label, "Click target. Tests pointer interaction.");
 
         &mut self.placeholder
     }

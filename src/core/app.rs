@@ -5161,6 +5161,11 @@ fn process_agent_query(
                         info.insert("focused".into(), serde_json::json!(is_focused));
                         info.insert("captured".into(), serde_json::json!(is_captured));
 
+                        // Agent hint
+                        if !node.agent_hint.is_empty() {
+                            info.insert("hint".into(), serde_json::json!(node.agent_hint));
+                        }
+
                         // Children
                         let children: Vec<u64> = tree
                             .children(node_id)
@@ -5234,6 +5239,7 @@ fn collect_widget_info_recursive(
                 .filter_map(|&cid| tree.widget_id_for_node(cid).map(|id| id.0))
                 .collect(),
             label,
+            hint: node.agent_hint.clone(),
         });
     }
 
@@ -5339,6 +5345,7 @@ fn find_widgets_recursive(
                     .filter_map(|&cid| tree.widget_id_for_node(cid).map(|id| id.0))
                     .collect(),
                 label,
+                hint: node.agent_hint.clone(),
             });
         }
     }
