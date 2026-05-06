@@ -4,6 +4,16 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.13.0-alpha] — 2026-05-06
+
+### Added
+- **Agent typing animation (SPEC-HAL-318)** — when the agent sends `TypeText` with more than one character, the engine queues the chars and emits them as `FusedInputEvent::TextInput` one-or-a-few per frame instead of all at once. Pacing is adaptive: `(queue_len / 60).max(1)` chars per frame, capping a long string at ~1 second visible animation. While the queue is non-empty the engine forces `FrameReason::Animation` so the loop doesn't idle. Single-char `TypeText` still goes through the normal immediate path.
+- **`AgentAction::Sequence(Vec<AgentAction>)`** — Tower-side macro action. The engine never sees this variant; Tower expands it into individual sub-actions on the WebSocket with `TowerConfig::sequence_delay_ms` (default 80 ms) between them. `is_valid_action` accepts a Sequence when the array is non-empty and every entry is one of the known action variants.
+- **`TowerConfig::sequence_delay_ms: u64`** — inter-action delay inside a Sequence, default 80.
+
+### Changed
+- **`DEFAULT_SYSTEM_PROMPT`** — rewritten to teach the model about Sequences, the `i`-key capture-mode gotcha, and the engine-side typing animation.
+
 ## [0.12.0-alpha] — 2026-05-06
 
 ### Added

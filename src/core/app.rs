@@ -5063,6 +5063,12 @@ fn convert_agent_action(
             // Handled separately in the agent action drain loop via process_agent_query.
             None
         }
+
+        AgentAction::Sequence(_) => {
+            // SPEC-HAL-318: Sequences are expanded by Tower before reaching the engine.
+            // The engine never sees this variant directly.
+            None
+        }
     }
 }
 
@@ -5485,6 +5491,11 @@ impl App {
             .tower_config
             .take()
             .map(|config| crate::agent::Tower::new(config).spawn());
+        // SPEC-HAL-318: Agent typing queue — characters pending frame-by-frame emission.
+        // When a TypeText action arrives from the agent, characters are queued here
+        // and emitted one (or a few) per frame for visual pacing.
+        let mut agent_typing_queue: Vec<char> = Vec::new();
+        let mut agent_typing_chars_per_frame: usize = 1;
         let mut frame_number: u64 = 0;
         let mut fused_events = Vec::new();
         let mut last_cursor_pos = (0.0, 0.0);
@@ -5909,6 +5920,23 @@ impl App {
                                             );
                                         }
 
+                                        // SPEC-HAL-318: Agent typing animation — queue characters
+                                        if let crate::core::agent::AgentAction::TypeText {
+                                            ref text,
+                                        } = action
+                                        {
+                                            if text.len() > 1 {
+                                                // Queue characters for frame-by-frame emission
+                                                agent_typing_queue.extend(text.chars());
+                                                // Adaptive speed: cap total time at ~60 frames (~1 second at 60fps)
+                                                let char_count = agent_typing_queue.len();
+                                                agent_typing_chars_per_frame =
+                                                    (char_count / 60).max(1);
+                                                continue; // Don't process as immediate event
+                                            }
+                                            // Single char — process immediately (normal path)
+                                        }
+
                                         if let Some(fused) = convert_agent_action(
                                             &action,
                                             &widget_tree,
@@ -5934,6 +5962,27 @@ impl App {
                                                 );
                                             }
                                         }
+                                    }
+                                }
+
+                                // SPEC-HAL-318: Emit queued agent typing characters (frame-by-frame pacing)
+                                if !agent_typing_queue.is_empty() {
+                                    let count = agent_typing_chars_per_frame
+                                        .min(agent_typing_queue.len());
+                                    let chars: String =
+                                        agent_typing_queue.drain(..count).collect();
+                                    fused_events.push(
+                                        crate::core::event::FusedInputEvent::TextInput {
+                                            window_id: crate::core::event::WindowId(0),
+                                            time: Instant::now(),
+                                            text: chars,
+                                            modifiers: Modifiers::default(),
+                                        },
+                                    );
+                                    // Keep requesting frames while queue has characters
+                                    // (ensure the event loop doesn't go idle)
+                                    if !agent_typing_queue.is_empty() {
+                                        ticker.notify_reason(FrameReason::Animation);
                                     }
                                 }
 

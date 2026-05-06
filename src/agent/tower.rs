@@ -123,6 +123,8 @@ pub struct TowerConfig {
     pub initial_prompt: String,
     /// TCP port for the control channel. tower-ctl connects here.
     pub control_port: u16,
+    /// Delay between actions in a Sequence (ms).
+    pub sequence_delay_ms: u64,
 }
 
 impl Default for TowerConfig {
@@ -141,6 +143,7 @@ impl Default for TowerConfig {
             initial_prompt: "The application is ready. Begin exploring. Send your first action."
                 .into(),
             control_port: 9318,
+            sequence_delay_ms: 80,
         }
     }
 }
@@ -347,14 +350,41 @@ impl Tower {
 
             eprintln!("[Tower] Action: {}", action_json);
 
-            // Send to Halcyon
-            if ws.send(Message::Text(action_json.clone().into())).is_err() {
+            // Send to Halcyon (handles sequences)
+            let send_ok = if action_json.contains("\"Sequence\"") {
+                if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&action_json) {
+                    if let Some(actions) = parsed.get("Sequence").and_then(|s| s.as_array()) {
+                        let count = actions.len();
+                        eprintln!("[Tower] Executing sequence of {} actions", count);
+                        let mut ok = true;
+                        for (i, sub_action) in actions.iter().enumerate() {
+                            let sub_json = serde_json::to_string(sub_action).unwrap_or_default();
+                            if ws.send(Message::Text(sub_json.into())).is_err() {
+                                ok = false;
+                                break;
+                            }
+                            if let Ok(mut s) = state.lock() {
+                                s.total_actions += 1;
+                            }
+                            // Inter-action delay (skip after last)
+                            if i < count - 1 {
+                                thread::sleep(Duration::from_millis(self.config.sequence_delay_ms));
+                            }
+                        }
+                        ok
+                    } else {
+                        ws.send(Message::Text(action_json.clone().into())).is_ok()
+                    }
+                } else {
+                    ws.send(Message::Text(action_json.clone().into())).is_ok()
+                }
+            } else {
+                ws.send(Message::Text(action_json.clone().into())).is_ok()
+            };
+
+            if !send_ok {
                 eprintln!("[Tower] Halcyon connection lost.");
                 break;
-            }
-
-            if let Ok(mut s) = state.lock() {
-                s.total_actions += 1;
             }
 
             // Human-like delay
@@ -555,6 +585,18 @@ impl Tower {
             Ok(v) => v,
             Err(_) => return false,
         };
+        // Sequence of actions
+        if let Some(seq) = v.get("Sequence").and_then(|s| s.as_array()) {
+            return !seq.is_empty()
+                && seq.iter().all(|item| {
+                    item.get("KeyPress").is_some()
+                        || item.get("TypeText").is_some()
+                        || item.get("Click").is_some()
+                        || item.get("DoubleClick").is_some()
+                        || item.get("Focus").is_some()
+                        || item.get("Scroll").is_some()
+                });
+        }
         // Must be an object with exactly one known action key
         v.get("KeyPress").is_some()
             || v.get("TypeText").is_some()
@@ -820,25 +862,56 @@ fn handle_control_command(cmd: TowerCommand, state: &Arc<Mutex<TowerState>>) -> 
 
 const DEFAULT_SYSTEM_PROMPT: &str = r#"You are an autonomous agent exploring a Halcyon UI application via JSON commands.
 
-Available actions (respond with exactly ONE JSON action, nothing else):
+You can send a SINGLE action or a SEQUENCE of multiple actions in one response.
 
-Navigation:
+Single action:
   {"KeyPress":{"key":"Tab","modifiers":{"ctrl":false,"shift":false,"alt":false,"meta":false}}}
-  {"KeyPress":{"key":{"Char":"i"},"modifiers":{"ctrl":false,"shift":false,"alt":false,"meta":false}}}
-  {"KeyPress":{"key":"Enter","modifiers":{"ctrl":false,"shift":false,"alt":false,"meta":false}}}
-  {"KeyPress":{"key":"Escape","modifiers":{"ctrl":false,"shift":false,"alt":false,"meta":false}}}
-  {"KeyPress":{"key":"Up","modifiers":{"ctrl":false,"shift":false,"alt":false,"meta":false}}}
-  {"KeyPress":{"key":"Down","modifiers":{"ctrl":false,"shift":false,"alt":false,"meta":false}}}
 
-Text input (only in capture mode):
-  {"TypeText":{"text":"your text here"}}
+Sequence (multiple actions, executed in order with human-like delays):
+  {"Sequence":[
+    {"KeyPress":{"key":"Tab","modifiers":{"ctrl":false,"shift":false,"alt":false,"meta":false}}},
+    {"KeyPress":{"key":{"Char":"i"},"modifiers":{"ctrl":false,"shift":false,"alt":false,"meta":false}}},
+    {"TypeText":{"text":"hello world"}},
+    {"KeyPress":{"key":"Escape","modifiers":{"ctrl":false,"shift":false,"alt":false,"meta":false}}}
+  ]}
 
-Workflow: Tab to a widget → 'i' to enter capture → type or interact → Escape to exit → Tab to next.
+Available actions:
+  Tab:      {"KeyPress":{"key":"Tab","modifiers":{"ctrl":false,"shift":false,"alt":false,"meta":false}}}
+  Capture:  {"KeyPress":{"key":{"Char":"i"},"modifiers":{"ctrl":false,"shift":false,"alt":false,"meta":false}}}
+  Escape:   {"KeyPress":{"key":"Escape","modifiers":{"ctrl":false,"shift":false,"alt":false,"meta":false}}}
+  Enter:    {"KeyPress":{"key":"Enter","modifiers":{"ctrl":false,"shift":false,"alt":false,"meta":false}}}
+  Type:     {"TypeText":{"text":"your text"}}
+  Arrows:   {"KeyPress":{"key":"Up"|"Down"|"Left"|"Right","modifiers":{...}}}
+  Select all:  {"KeyPress":{"key":{"Char":"a"},"modifiers":{"ctrl":true,"shift":false,"alt":false,"meta":false}}}
+  Backspace:   {"KeyPress":{"key":"Backspace","modifiers":{"ctrl":false,"shift":false,"alt":false,"meta":false}}}
+  Delete:      {"KeyPress":{"key":"Delete","modifiers":{"ctrl":false,"shift":false,"alt":false,"meta":false}}}
+  Home/End:    {"KeyPress":{"key":"Home"|"End","modifiers":{...}}}
 
-Your mission: Explore the UI freely. Try every interactive element. Navigate between fields, type different values, test what happens. When idle, try something new.
+IMPORTANT:
+- Pressing {"Char":"i"} ENTERS capture mode. It does NOT type the letter 'i'.
+- To type text, first enter capture mode, then use TypeText.
+- TypeText sends the full text — the app handles the visual pacing.
+- To replace existing text: enter capture, Ctrl+A (select all), then TypeText.
 
-You will receive a UI summary showing all widgets with their IDs, types, hints, and focus state.
-Use widget IDs and hints to understand what each element does.
-After each action, you receive the current focus state so you know where you are.
+Common workflow as a Sequence:
+  Tab to next field, type, and exit:
+  {"Sequence":[
+    {"KeyPress":{"key":"Tab","modifiers":{"ctrl":false,"shift":false,"alt":false,"meta":false}}},
+    {"KeyPress":{"key":{"Char":"i"},"modifiers":{"ctrl":false,"shift":false,"alt":false,"meta":false}}},
+    {"TypeText":{"text":"the text"}},
+    {"KeyPress":{"key":"Escape","modifiers":{"ctrl":false,"shift":false,"alt":false,"meta":false}}}
+  ]}
 
-CRITICAL: Respond with ONLY a raw JSON action object. No markdown. No explanation. No commentary."#;
+  Replace text in focused field:
+  {"Sequence":[
+    {"KeyPress":{"key":{"Char":"i"},"modifiers":{"ctrl":false,"shift":false,"alt":false,"meta":false}}},
+    {"KeyPress":{"key":{"Char":"a"},"modifiers":{"ctrl":true,"shift":false,"alt":false,"meta":false}}},
+    {"TypeText":{"text":"new text"}},
+    {"KeyPress":{"key":"Escape","modifiers":{"ctrl":false,"shift":false,"alt":false,"meta":false}}}
+  ]}
+
+Prefer Sequences when you know the full workflow. This is faster and more efficient.
+
+You receive a UI summary with widget IDs, types, hints, and focus state. Use it to navigate intelligently.
+
+CRITICAL: Respond with ONLY a raw JSON object. No markdown. No explanation."#;

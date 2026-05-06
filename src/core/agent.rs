@@ -114,6 +114,11 @@ pub enum AgentAction {
     /// Scroll a widget.
     Scroll { widget_id: u64, delta_y: f32 },
 
+    /// A sequence of actions executed with inter-action delays.
+    /// Processed by Tower — expanded into individual actions.
+    /// The engine never sees this variant directly.
+    Sequence(Vec<AgentAction>),
+
     /// Query the current UI state. Response arrives as AgentEventKind::QueryResult.
     Query(AgentQuery),
 }
