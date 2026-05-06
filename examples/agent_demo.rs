@@ -39,7 +39,11 @@ impl AgentDemoScreen {
 
 impl Screen for AgentDemoScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-        let root = cx.mount_child(Box::new(Flex::column().with_spacing(8.0)));
+        let root = cx.mount_child(Box::new(
+            Flex::column()
+                .with_spacing(8.0)
+                .with_background(cx.app.theme.colors.surfaces.level1),
+        ));
 
         cx.tree
             .add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 0);
