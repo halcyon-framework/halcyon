@@ -1,3 +1,4 @@
+pub mod agent;
 pub mod compositor;
 pub mod core;
 pub mod editing;

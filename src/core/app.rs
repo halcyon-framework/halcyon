@@ -4961,6 +4961,9 @@ pub struct AppConfig {
     pub(crate) _agent_event_rx_for_server: Option<crate::core::agent::AgentEventReceiver>,
     /// Internal: action sender for server thread.
     pub(crate) _agent_action_tx_for_server: Option<crate::core::agent::AgentActionSender>,
+    /// Tower agent orchestrator config. If set, Tower spawns
+    /// automatically during App::run.
+    pub tower_config: Option<crate::agent::TowerConfig>,
 }
 
 impl Default for AppConfig {
@@ -4975,6 +4978,7 @@ impl Default for AppConfig {
             agent_server_port: None,
             _agent_event_rx_for_server: None,
             _agent_action_tx_for_server: None,
+            tower_config: None,
         }
     }
 }
@@ -5015,6 +5019,16 @@ impl AppConfig {
         self.agent_tx = Some(event_tx);
         self.agent_action_rx = Some(action_rx);
         (self, event_rx, action_tx)
+    }
+
+    /// Enable Tower agent orchestrator.
+    /// Automatically enables agent_server if not already enabled.
+    pub fn with_tower(mut self, config: crate::agent::TowerConfig) -> Self {
+        if self.agent_server_port.is_none() {
+            self = self.with_agent_server(9317);
+        }
+        self.tower_config = Some(config);
+        self
     }
 
     /// Enable agent WebSocket server. Creates channels automatically.
@@ -5268,6 +5282,11 @@ impl App {
             });
             crate::core::agent_server::start_agent_server(port, event_rx, action_tx, wake_fn)
         });
+        let _tower_handle = self
+            .config
+            .tower_config
+            .take()
+            .map(|config| crate::agent::Tower::new(config).spawn());
         let mut frame_number: u64 = 0;
         let mut fused_events = Vec::new();
         let mut last_cursor_pos = (0.0, 0.0);

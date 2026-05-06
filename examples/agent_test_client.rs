@@ -47,7 +47,8 @@ fn main() {
     // Type text
     let type_text = r#"{"TypeText":{"text":"Hello from Rust agent!"}}"#;
     println!("[AGENT] Sending: TypeText");
-    ws.send(Message::Text(type_text.into())).expect("send failed");
+    ws.send(Message::Text(type_text.into()))
+        .expect("send failed");
 
     // Read events for 5 seconds
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
