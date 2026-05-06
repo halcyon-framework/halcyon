@@ -302,10 +302,18 @@ impl Tower {
         // Let UI initialize
         thread::sleep(Duration::from_millis(500));
 
+        // SPEC-HAL-317: Query the UI to build initial world model
+        let ui_summary = self.query_ui_summary(&mut ws);
+        eprintln!("[Tower] UI summary:\n{}", ui_summary);
+
         // Initial prompt
+        let initial_with_context = format!(
+            "{}\n\nCurrent UI state:\n{}",
+            self.config.initial_prompt, ui_summary
+        );
         messages.push(serde_json::json!({
             "role": "user",
-            "content": self.config.initial_prompt
+            "content": initial_with_context
         }));
 
         eprintln!("[Tower] Sending initial prompt to LLM...");
@@ -389,19 +397,42 @@ impl Tower {
                 }
             }
 
-            // Feed events back to LLM
+            // Query current focus state after action
+            let post_focus = self.query(&mut ws, r#"{"query":"focus_state"}"#);
+            let focus_info = post_focus
+                .as_ref()
+                .map(|f| {
+                    let fid = f.get("focused_widget").and_then(|v| v.as_u64());
+                    let mode = f
+                        .get("keyboard_mode")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("?");
+                    format!(
+                        "Focused: widget {} (mode: {})",
+                        fid.map(|id| id.to_string()).unwrap_or("none".into()),
+                        mode
+                    )
+                })
+                .unwrap_or_default();
+
             if events.is_empty() {
                 idle_count += 1;
                 if idle_count >= self.config.idle_poke_threshold {
                     messages.push(serde_json::json!({
                         "role": "user",
-                        "content": "You've been idle for a while. Try something different — navigate to a widget you haven't tried, type a different value, or explore a new area. Send your next action."
+                        "content": format!(
+                            "No UI events after your action. {}. Try something different. Send your next action.",
+                            focus_info
+                        )
                     }));
                     idle_count = 0;
                 } else {
                     messages.push(serde_json::json!({
                         "role": "user",
-                        "content": "No events received. Continue exploring. Send your next action."
+                        "content": format!(
+                            "No events received. {}. Continue exploring.",
+                            focus_info
+                        )
                     }));
                 }
             } else {
@@ -410,7 +441,10 @@ impl Tower {
                 eprintln!("[Tower] {} events received", events.len());
                 messages.push(serde_json::json!({
                     "role": "user",
-                    "content": format!("Events from UI:\n{}", summary)
+                    "content": format!(
+                        "Events from UI:\n{}\n\nCurrent state: {}",
+                        summary, focus_info
+                    )
                 }));
             }
 
@@ -559,6 +593,106 @@ impl Tower {
         }
         events
     }
+
+    /// Send a query via WebSocket and wait for the QueryResult response.
+    fn query(
+        &self,
+        ws: &mut tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>,
+        query_json: &str,
+    ) -> Option<serde_json::Value> {
+        let action = format!(r#"{{"Query":{}}}"#, query_json);
+        if ws.send(Message::Text(action.into())).is_err() {
+            return None;
+        }
+
+        // Read until we get a QueryResult (skip FrameRendered and other events)
+        let deadline = std::time::Instant::now() + Duration::from_millis(500);
+        while std::time::Instant::now() < deadline {
+            match ws.read() {
+                Ok(Message::Text(text)) => {
+                    if text.contains("QueryResult") {
+                        let parsed: serde_json::Value = serde_json::from_str(&text).ok()?;
+                        return parsed
+                            .get("kind")
+                            .and_then(|k| k.get("QueryResult"))
+                            .and_then(|qr| qr.get("data"))
+                            .cloned();
+                    }
+                    // Other events — skip (don't lose them, but for now skip)
+                }
+                Err(tungstenite::Error::Io(ref e))
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        || e.kind() == std::io::ErrorKind::TimedOut =>
+                {
+                    continue;
+                }
+                _ => break,
+            }
+        }
+        None
+    }
+
+    /// Query visible widgets and format as a concise summary for the LLM.
+    fn query_ui_summary(
+        &self,
+        ws: &mut tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>,
+    ) -> String {
+        let widgets = self.query(ws, r#"{"query":"visible_widgets"}"#);
+        let focus = self.query(ws, r#"{"query":"focus_state"}"#);
+
+        let mut summary = String::new();
+
+        // Focus state
+        if let Some(focus_data) = focus {
+            let focused_id = focus_data.get("focused_widget").and_then(|v| v.as_u64());
+            let mode = focus_data
+                .get("keyboard_mode")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown");
+            summary.push_str(&format!(
+                "Focus: widget {} (mode: {})\n",
+                focused_id.map(|id| id.to_string()).unwrap_or("none".into()),
+                mode
+            ));
+        }
+
+        // Widget list — concise, one line per widget
+        if let Some(serde_json::Value::Array(widgets_arr)) = widgets {
+            summary.push_str(&format!("Widgets ({}):\n", widgets_arr.len()));
+            for w in &widgets_arr {
+                let id = w.get("id").and_then(|v| v.as_u64()).unwrap_or(0);
+                let wtype = w.get("widget_type").and_then(|v| v.as_str()).unwrap_or("?");
+                let focusable = w
+                    .get("focusable")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let focused = w.get("focused").and_then(|v| v.as_bool()).unwrap_or(false);
+                let hint = w.get("hint").and_then(|v| v.as_str()).unwrap_or("");
+                let label = w.get("label").and_then(|v| v.as_str()).unwrap_or("");
+
+                // Only show interactive or labeled widgets (skip structural noise)
+                if focusable || !hint.is_empty() || !label.is_empty() {
+                    let mut line = format!("  [{}] {} ", id, wtype);
+                    if focused {
+                        line.push_str("*FOCUSED* ");
+                    }
+                    if focusable {
+                        line.push_str("(focusable) ");
+                    }
+                    if !label.is_empty() {
+                        line.push_str(&format!("label=\"{}\" ", label));
+                    }
+                    if !hint.is_empty() {
+                        line.push_str(&format!("hint=\"{}\" ", hint));
+                    }
+                    summary.push_str(line.trim_end());
+                    summary.push('\n');
+                }
+            }
+        }
+
+        summary
+    }
 }
 
 fn run_control_listener(port: u16, state: Arc<Mutex<TowerState>>) {
@@ -702,5 +836,9 @@ Text input (only in capture mode):
 Workflow: Tab to a widget → 'i' to enter capture → type or interact → Escape to exit → Tab to next.
 
 Your mission: Explore the UI freely. Try every interactive element. Navigate between fields, type different values, test what happens. When idle, try something new.
+
+You will receive a UI summary showing all widgets with their IDs, types, hints, and focus state.
+Use widget IDs and hints to understand what each element does.
+After each action, you receive the current focus state so you know where you are.
 
 CRITICAL: Respond with ONLY a raw JSON action object. No markdown. No explanation. No commentary."#;

@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.12.0-alpha] — 2026-05-06
+
+### Added
+- **Tower query-aware navigation (SPEC-HAL-318)** — Tower now queries the UI on startup to build a world model and re-queries focus state after every action. The LLM receives a structured widget summary (IDs, types, hints, focus state) prepended to the initial prompt and a `Focused: widget N (mode: ...)` line after each exchange, so it sees `TextField(5) hint='Email address' focused=true` instead of raw event JSON. New private helpers on `Tower`: `query()` (blocks for `QueryResult`) and `query_ui_summary()`. `DEFAULT_SYSTEM_PROMPT` updated to teach the model how to use the new context. WebSocket-only (FORBID-318-1 preserved).
+
 ## [0.11.0-alpha] — 2026-05-06
 
 ### Added
