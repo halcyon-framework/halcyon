@@ -24,13 +24,30 @@ fn main() {
     }
     let _: Option<&TcpStream> = None;
 
-    // Wait, then send an action
-    println!("[AGENT] Will type in 2 seconds...");
-    std::thread::sleep(Duration::from_secs(2));
+    // Navigate: Tab → focus first widget, i → enter capture, then type.
+    // Same sequence a keyboard user would perform.
+    println!("[AGENT] Navigating: Tab → focus, Enter → capture, then type...");
 
-    let action = r#"{"TypeText":{"text":"Hello from Rust agent!"}}"#;
-    println!("[AGENT] Sending: {}", action);
-    ws.send(Message::Text(action.into())).expect("send failed");
+    std::thread::sleep(Duration::from_secs(1));
+
+    // Tab to first focusable widget (TextField)
+    let tab = r#"{"KeyPress":{"key":"Tab","modifiers":{"ctrl":false,"shift":false,"alt":false,"meta":false}}}"#;
+    println!("[AGENT] Sending: Tab");
+    ws.send(Message::Text(tab.into())).expect("send failed");
+
+    std::thread::sleep(Duration::from_millis(200));
+
+    // Enter capture mode (i — vim-style insert)
+    let insert = r#"{"KeyPress":{"key":{"Char":"i"},"modifiers":{"ctrl":false,"shift":false,"alt":false,"meta":false}}}"#;
+    println!("[AGENT] Sending: i (capture)");
+    ws.send(Message::Text(insert.into())).expect("send failed");
+
+    std::thread::sleep(Duration::from_millis(200));
+
+    // Type text
+    let type_text = r#"{"TypeText":{"text":"Hello from Rust agent!"}}"#;
+    println!("[AGENT] Sending: TypeText");
+    ws.send(Message::Text(type_text.into())).expect("send failed");
 
     // Read events for 5 seconds
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
