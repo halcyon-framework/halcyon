@@ -371,3 +371,33 @@ pub enum PlotBezierEvent {
     HoverEnter { id: u64 },
     HoverLeave { id: u64 },
 }
+
+/// A single waypoint in a styled path.
+/// Style properties apply to the segment FROM this point TO the next.
+#[derive(Debug, Clone)]
+pub struct StyledSegment {
+    pub x: f64,
+    pub y: f64,
+    pub color: Color,
+    pub width: f32,
+    pub line_style: PlotLineStyle,
+}
+
+/// Polyline with per-segment visual properties.
+/// Each segment can have independent color, width, and dash style.
+/// Same marker pattern as PlotLine/PlotBezier — ID-based, plot-level.
+#[derive(Debug, Clone)]
+pub struct PlotStyledPath {
+    pub id: u64,
+    pub segments: Vec<StyledSegment>,
+    /// Optional group for batch removal.
+    pub group: Option<String>,
+}
+
+/// Events emitted by styled path interaction.
+#[derive(Debug, Clone)]
+pub enum PlotStyledPathEvent {
+    Clicked { id: u64 },
+    HoverEnter { id: u64 },
+    HoverLeave { id: u64 },
+}

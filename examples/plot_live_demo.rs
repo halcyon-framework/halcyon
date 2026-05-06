@@ -12,7 +12,8 @@ use halcyon::core::widget::Widget;
 use halcyon::plot::{
     BarPoint, BarSeries, BarStyle, CandleSeries, DataBounds, DataUpdate, LabelConfig, LineSeries,
     LineStyle, Plot, PlotBezier, PlotCircle, PlotLine, PlotLineStyle, PlotRegion, PlotRenderPool,
-    PlotTag, PriceLevel, PriceLevelLine, RenderCandle, TagAnchor, TagLine, ViewState,
+    PlotStyledPath, PlotTag, PriceLevel, PriceLevelLine, RenderCandle, StyledSegment, TagAnchor,
+    TagLine, ViewState,
 };
 use halcyon::prelude::*;
 use std::sync::Arc;
@@ -612,6 +613,47 @@ impl Screen for LiveScreen {
                 b.arrow_start = true;
                 b.arrow_end = true;
                 b
+            })
+            .with_styled_path(PlotStyledPath {
+                id: 300,
+                segments: vec![
+                    // Placed (gray, dashed)
+                    StyledSegment {
+                        x: 250.0,
+                        y: 100.5,
+                        color: Color::from_hex(0x888888).with_alpha(0.6),
+                        width: 1.0,
+                        line_style: PlotLineStyle::Dashed {
+                            dash: 4.0,
+                            gap: 2.0,
+                        },
+                    },
+                    // Partially filled (blue, solid)
+                    StyledSegment {
+                        x: 400.0,
+                        y: 100.8,
+                        color: Color::from_hex(0x3498DB).with_alpha(0.8),
+                        width: 1.5,
+                        line_style: PlotLineStyle::Solid,
+                    },
+                    // Fully filled (green, solid, thicker)
+                    StyledSegment {
+                        x: 550.0,
+                        y: 101.2,
+                        color: Color::from_hex(0x2ECC71).with_alpha(0.9),
+                        width: 2.0,
+                        line_style: PlotLineStyle::Solid,
+                    },
+                    // Closed (dim, dotted)
+                    StyledSegment {
+                        x: 700.0,
+                        y: 100.0,
+                        color: Color::from_hex(0x555555).with_alpha(0.4),
+                        width: 1.0,
+                        line_style: PlotLineStyle::Dotted { dot: 2.0, gap: 2.0 },
+                    },
+                ],
+                group: Some("orders".into()),
             })
             .with_tool(Box::new(halcyon::plot::tool::MeasureTool::new()))
             .with_tool(Box::new(halcyon::plot::tool::HorizontalLineTool::new()))

@@ -49,8 +49,8 @@ pub use view_state::ViewState;
 
 pub use price_level::{
     PlotBezier, PlotBezierEvent, PlotCircle, PlotCircleEvent, PlotLine, PlotLineEvent,
-    PlotLineStyle, PlotRegion, PlotTag, PriceLevel, PriceLevelEvent, PriceLevelLine, TagAnchor,
-    TagLine, TagSide,
+    PlotLineStyle, PlotRegion, PlotStyledPath, PlotStyledPathEvent, PlotTag, PriceLevel,
+    PriceLevelEvent, PriceLevelLine, StyledSegment, TagAnchor, TagLine, TagSide,
 };
 pub use tool::{AnnotationData, GesturePhase, GestureResult, MeasureResult, PlotTool, ToolOutput};
 
@@ -319,6 +319,10 @@ pub enum DataUpdate {
     AddBezier(PlotBezier),
     /// Remove a Bezier curve marker by ID.
     RemoveBezier(u64),
+    /// Add or replace a styled path.
+    AddStyledPath(PlotStyledPath),
+    /// Remove a styled path by ID.
+    RemoveStyledPath(u64),
     /// Replace the bid side of the order book.
     BookBids { series_index: usize, bids: BookSide },
     /// Replace the ask side of the order book.
@@ -485,6 +489,12 @@ pub struct Plot {
     pending_bezier_events: Vec<PlotBezierEvent>,
     /// Currently hovered Bezier ID.
     hovered_bezier: Option<u64>,
+    /// Styled path markers (temporal links).
+    styled_paths: Vec<PlotStyledPath>,
+    /// Pending styled path events.
+    pending_styled_path_events: Vec<PlotStyledPathEvent>,
+    /// Currently hovered styled path ID.
+    hovered_styled_path: Option<u64>,
     /// SPEC-HAL-297: Registered tools (index 0 = Pointer, always present).
     tools: Vec<Box<dyn PlotTool>>,
     /// Index into tools Vec for the currently active tool.
@@ -567,6 +577,9 @@ impl Plot {
             beziers: Vec::new(),
             pending_bezier_events: Vec::new(),
             hovered_bezier: None,
+            styled_paths: Vec::new(),
+            pending_styled_path_events: Vec::new(),
+            hovered_styled_path: None,
             tools: vec![Box::new(tool::PointerTool)],
             active_tool_index: 0,
             tool_gesture_active: false,
@@ -1110,6 +1123,40 @@ impl Plot {
         std::mem::take(&mut self.pending_bezier_events)
     }
 
+    pub fn with_styled_path(mut self, path: PlotStyledPath) -> Self {
+        self.styled_paths.push(path);
+        self
+    }
+
+    pub fn add_styled_path(&mut self, path: PlotStyledPath) {
+        if let Some(existing) = self.styled_paths.iter_mut().find(|p| p.id == path.id) {
+            *existing = path;
+        } else {
+            self.styled_paths.push(path);
+        }
+        self.render_generation += 1;
+    }
+
+    pub fn remove_styled_path(&mut self, id: u64) {
+        self.styled_paths.retain(|p| p.id != id);
+        self.render_generation += 1;
+    }
+
+    pub fn remove_styled_path_group(&mut self, group: &str) {
+        self.styled_paths
+            .retain(|p| p.group.as_deref() != Some(group));
+        self.render_generation += 1;
+    }
+
+    pub fn clear_styled_paths(&mut self) {
+        self.styled_paths.clear();
+        self.render_generation += 1;
+    }
+
+    pub fn take_styled_path_events(&mut self) -> Vec<PlotStyledPathEvent> {
+        std::mem::take(&mut self.pending_styled_path_events)
+    }
+
     /// Register a tool. Returns self for builder chaining.
     pub fn with_tool(mut self, tool: Box<dyn PlotTool>) -> Self {
         self.tools.push(tool);
@@ -1442,6 +1489,18 @@ impl Plot {
                 self.beziers.retain(|b| b.id != id);
                 self.render_generation += 1;
             }
+            DataUpdate::AddStyledPath(path) => {
+                if let Some(existing) = self.styled_paths.iter_mut().find(|p| p.id == path.id) {
+                    *existing = path;
+                } else {
+                    self.styled_paths.push(path);
+                }
+                self.render_generation += 1;
+            }
+            DataUpdate::RemoveStyledPath(id) => {
+                self.styled_paths.retain(|p| p.id != id);
+                self.render_generation += 1;
+            }
             DataUpdate::BookBids { series_index, bids } => {
                 if let Some(entry) = self.hit_entries.get_mut(series_index) {
                     if let hit_proxy::HitProxy::Depth {
@@ -1614,6 +1673,7 @@ impl Plot {
         let circle_vertices = self.build_circle_vertices(w, h);
         let line_vertices = self.build_line_vertices(w, h);
         let bezier_vertices = self.build_bezier_vertices(w, h);
+        let styled_path_vertices = self.build_styled_path_vertices(w, h);
 
         let tool_overlay_vertices = if self.active_tool_index > 0 {
             let phys_transform2 = Transform::from_view_state(&self.view_state, w, h);
@@ -1636,6 +1696,7 @@ impl Plot {
             circle_vertices,
             line_vertices,
             bezier_vertices,
+            styled_path_vertices,
             color_scheme: self.color_scheme.clone(),
         };
 
@@ -2279,6 +2340,82 @@ impl Plot {
         verts
     }
 
+    /// Build overlay vertices for PlotStyledPath markers.
+    /// Each segment pair rendered with its own color/width/dash.
+    fn build_styled_path_vertices(&self, w: f32, h: f32) -> Vec<OverlayVertex> {
+        if self.styled_paths.is_empty() {
+            return Vec::new();
+        }
+
+        let transform = Transform::from_view_state(&self.view_state, w, h);
+        let mut verts = Vec::new();
+
+        for path in &self.styled_paths {
+            if path.segments.len() < 2 {
+                continue;
+            }
+
+            let is_hovered = self.hovered_styled_path == Some(path.id);
+
+            for i in 0..path.segments.len() - 1 {
+                let seg = &path.segments[i];
+                let next = &path.segments[i + 1];
+
+                let ax = transform.x_to_px(seg.x);
+                let ay = transform.y_to_px(seg.y);
+                let bx = transform.x_to_px(next.x);
+                let by = transform.y_to_px(next.y);
+
+                let dx = bx - ax;
+                let dy = by - ay;
+                let seg_len = (dx * dx + dy * dy).sqrt();
+                if seg_len < 0.001 {
+                    continue;
+                }
+                let dir_x = dx / seg_len;
+                let dir_y = dy / seg_len;
+                let perp_x = -dir_y;
+                let perp_y = dir_x;
+
+                let color = if is_hovered {
+                    seg.color.with_alpha(1.0).to_array()
+                } else {
+                    seg.color.to_array()
+                };
+                let half_w = if is_hovered {
+                    (seg.width + 1.0) / 2.0
+                } else {
+                    seg.width / 2.0
+                };
+
+                match seg.line_style {
+                    PlotLineStyle::Solid => {
+                        Self::push_segment(
+                            &mut verts, ax, ay, bx, by, perp_x, perp_y, half_w, color,
+                        );
+                    }
+                    PlotLineStyle::Dashed { dash, gap }
+                    | PlotLineStyle::Dotted { dot: dash, gap } => {
+                        let mut t = 0.0;
+                        while t < seg_len {
+                            let t_end = (t + dash).min(seg_len);
+                            let sx = ax + dir_x * t;
+                            let sy = ay + dir_y * t;
+                            let ex = ax + dir_x * t_end;
+                            let ey = ay + dir_y * t_end;
+                            Self::push_segment(
+                                &mut verts, sx, sy, ex, ey, perp_x, perp_y, half_w, color,
+                            );
+                            t += dash + gap;
+                        }
+                    }
+                }
+            }
+        }
+
+        verts
+    }
+
     /// Constrain view state to data bounds.
     ///
     /// Called after pan/zoom operations. Clamps viewport ranges to
@@ -2695,6 +2832,60 @@ impl Plot {
                 if effective < best_dist {
                     best_dist = effective;
                     best_id = Some(bez.id);
+                }
+            }
+        }
+
+        if best_dist <= threshold {
+            best_id
+        } else {
+            None
+        }
+    }
+
+    fn hit_test_styled_paths(&self, lx: f32, ly: f32) -> Option<u64> {
+        let w = self.layout_rect.width;
+        let h = self.layout_rect.height;
+        if w <= 0.0 || h <= 0.0 {
+            return None;
+        }
+        let transform = Transform::from_view_state(&self.view_state, w, h);
+        let threshold = 5.0;
+
+        let mut best_dist = f32::INFINITY;
+        let mut best_id = None;
+
+        for path in &self.styled_paths {
+            if path.segments.len() < 2 {
+                continue;
+            }
+
+            for i in 0..path.segments.len() - 1 {
+                let seg = &path.segments[i];
+                let next = &path.segments[i + 1];
+
+                let ax = transform.x_to_px(seg.x);
+                let ay = transform.y_to_px(seg.y);
+                let bx = transform.x_to_px(next.x);
+                let by = transform.y_to_px(next.y);
+
+                let dx = bx - ax;
+                let dy = by - ay;
+                let len_sq = dx * dx + dy * dy;
+                if len_sq < 0.001 {
+                    continue;
+                }
+
+                let t = ((lx - ax) * dx + (ly - ay) * dy) / len_sq;
+                let t = t.clamp(0.0, 1.0);
+                let closest_x = ax + t * dx;
+                let closest_y = ay + t * dy;
+                let dist = ((lx - closest_x).powi(2) + (ly - closest_y).powi(2)).sqrt();
+                let effective = dist - seg.width / 2.0;
+
+                if effective < best_dist {
+                    best_dist = effective;
+                    best_id = Some(path.id);
                 }
             }
         }
@@ -3599,6 +3790,21 @@ impl Widget for Plot {
                                 self.render_generation += 1;
                             }
 
+                            // Styled path marker hover tracking
+                            let hovered_sp = self.hit_test_styled_paths(lx, ly);
+                            if hovered_sp != self.hovered_styled_path {
+                                if let Some(old) = self.hovered_styled_path {
+                                    self.pending_styled_path_events
+                                        .push(PlotStyledPathEvent::HoverLeave { id: old });
+                                }
+                                if let Some(new) = hovered_sp {
+                                    self.pending_styled_path_events
+                                        .push(PlotStyledPathEvent::HoverEnter { id: new });
+                                }
+                                self.hovered_styled_path = hovered_sp;
+                                self.render_generation += 1;
+                            }
+
                             true
                         } else {
                             false
@@ -3845,6 +4051,14 @@ impl Widget for Plot {
                                         if let Some(bid) = self.hit_test_beziers(lx, ly) {
                                             self.pending_bezier_events
                                                 .push(PlotBezierEvent::Clicked { id: bid });
+                                        }
+                                    }
+
+                                    // Styled path marker click
+                                    if self.object_selection.is_empty() {
+                                        if let Some(spid) = self.hit_test_styled_paths(lx, ly) {
+                                            self.pending_styled_path_events
+                                                .push(PlotStyledPathEvent::Clicked { id: spid });
                                         }
                                     }
 
