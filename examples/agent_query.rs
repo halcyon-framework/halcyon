@@ -10,9 +10,9 @@
 //   cargo run --example agent_query -- tree
 
 use std::time::Duration;
+use tungstenite::Message;
 use tungstenite::client::connect;
 use tungstenite::stream::MaybeTlsStream;
-use tungstenite::Message;
 
 fn main() {
     let query_type = std::env::args().nth(1).unwrap_or_else(|| {
@@ -22,9 +22,9 @@ fn main() {
 
     let query_json = match query_type.as_str() {
         "widgets" => r#"{"Query":{"query":"visible_widgets"}}"#,
-        "focus"   => r#"{"Query":{"query":"focus_state"}}"#,
-        "tab"     => r#"{"Query":{"query":"tab_order"}}"#,
-        "tree"    => r#"{"Query":{"query":"widget_tree"}}"#,
+        "focus" => r#"{"Query":{"query":"focus_state"}}"#,
+        "tab" => r#"{"Query":{"query":"tab_order"}}"#,
+        "tree" => r#"{"Query":{"query":"widget_tree"}}"#,
         other => {
             eprintln!("Unknown query: {}. Use: widgets, focus, tab, tree", other);
             std::process::exit(1);
@@ -37,7 +37,8 @@ fn main() {
         let _ = stream.set_read_timeout(Some(Duration::from_millis(2000)));
     }
 
-    ws.send(Message::Text(query_json.into())).expect("send failed");
+    ws.send(Message::Text(query_json.into()))
+        .expect("send failed");
 
     // Read responses, print QueryResult, skip FrameRendered
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
@@ -55,7 +56,8 @@ fn main() {
             }
             Err(tungstenite::Error::Io(ref e))
                 if e.kind() == std::io::ErrorKind::WouldBlock
-                    || e.kind() == std::io::ErrorKind::TimedOut => {
+                    || e.kind() == std::io::ErrorKind::TimedOut =>
+            {
                 continue;
             }
             _ => {}

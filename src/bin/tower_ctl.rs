@@ -44,10 +44,18 @@ fn main() {
         "query" => {
             let query_type = args.get(1).map(|s| s.as_str()).unwrap_or("visible_widgets");
             match query_type {
-                "widgets" | "visible_widgets" => r#"{"cmd":"query","query_json":"{\"query\":\"visible_widgets\"}"}"#.to_string(),
-                "focus" | "focus_state" => r#"{"cmd":"query","query_json":"{\"query\":\"focus_state\"}"}"#.to_string(),
-                "tab" | "tab_order" => r#"{"cmd":"query","query_json":"{\"query\":\"tab_order\"}"}"#.to_string(),
-                "tree" | "widget_tree" => r#"{"cmd":"query","query_json":"{\"query\":\"widget_tree\"}"}"#.to_string(),
+                "widgets" | "visible_widgets" => {
+                    r#"{"cmd":"query","query_json":"{\"query\":\"visible_widgets\"}"}"#.to_string()
+                }
+                "focus" | "focus_state" => {
+                    r#"{"cmd":"query","query_json":"{\"query\":\"focus_state\"}"}"#.to_string()
+                }
+                "tab" | "tab_order" => {
+                    r#"{"cmd":"query","query_json":"{\"query\":\"tab_order\"}"}"#.to_string()
+                }
+                "tree" | "widget_tree" => {
+                    r#"{"cmd":"query","query_json":"{\"query\":\"widget_tree\"}"}"#.to_string()
+                }
                 _ => {
                     eprintln!("Unknown query: {}", query_type);
                     std::process::exit(1);

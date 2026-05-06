@@ -5130,7 +5130,10 @@ fn process_agent_query(
                             "type".into(),
                             serde_json::json!(node.widget.debug_type_name()),
                         );
-                        info.insert("focusable".into(), serde_json::json!(node.widget.focusable()));
+                        info.insert(
+                            "focusable".into(),
+                            serde_json::json!(node.widget.focusable()),
+                        );
                         info.insert(
                             "hit_testable".into(),
                             serde_json::json!(node.widget.hit_testable()),
@@ -5212,10 +5215,7 @@ fn collect_widget_info_recursive(
             .map(|wid| domain_state.focus_manager.focused() == Some(wid))
             .unwrap_or(false);
 
-        let label = node
-            .widget
-            .text_info()
-            .map(|(text, _, _)| text.to_string());
+        let label = node.widget.text_info().map(|(text, _, _)| text.to_string());
 
         out.push(crate::core::agent::AgentWidgetInfo {
             id: widget_id.map(|id| id.0).unwrap_or(0),
@@ -5265,10 +5265,7 @@ fn build_tree_structure(
     out: &mut serde_json::Map<String, serde_json::Value>,
 ) {
     if let Some(node) = tree.node(node_id) {
-        let wid = tree
-            .widget_id_for_node(node_id)
-            .map(|id| id.0)
-            .unwrap_or(0);
+        let wid = tree.widget_id_for_node(node_id).map(|id| id.0).unwrap_or(0);
         let children: Vec<u64> = tree
             .children(node_id)
             .iter()
@@ -5300,10 +5297,7 @@ fn find_widgets_recursive(
 ) {
     if let Some(node) = tree.node(node_id) {
         let type_name = node.widget.debug_type_name();
-        let label = node
-            .widget
-            .text_info()
-            .map(|(text, _, _)| text.to_string());
+        let label = node.widget.text_info().map(|(text, _, _)| text.to_string());
 
         let type_match = widget_type
             .as_ref()
@@ -5350,7 +5344,14 @@ fn find_widgets_recursive(
     }
 
     for child_id in tree.children(node_id).clone() {
-        find_widgets_recursive(tree, domain_state, child_id, widget_type, label_contains, out);
+        find_widgets_recursive(
+            tree,
+            domain_state,
+            child_id,
+            widget_type,
+            label_contains,
+            out,
+        );
     }
 }
 
