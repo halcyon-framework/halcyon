@@ -13,7 +13,10 @@ use crate::utils::id::WidgetInternalId;
 /// inline with the top border (like HTML fieldset/groupbox).
 pub struct GroupBox {
     id: WidgetInternalId,
-    pub content: NodeId,
+    /// Wrapped content node. `None` when constructed standalone via
+    /// `GroupBox::empty` for SPEC-HAL-319 composition; the agent adds
+    /// children later via `WidgetTree::add_child`.
+    pub content: Option<NodeId>,
     pub label: String,
     pub padding: Padding,
     pub border_thickness: f32,
@@ -31,7 +34,7 @@ impl GroupBox {
     pub fn new(content: NodeId, label: impl Into<String>) -> Self {
         Self {
             id: WidgetInternalId::new(),
-            content,
+            content: Some(content),
             label: label.into(),
             // INV-CONSTRUCTOR-FALLBACK: Inert default; synced from theme in layout()
             padding: Padding::all(8.0),
@@ -47,6 +50,24 @@ impl GroupBox {
             // SPEC-HAL-096B Section 5.1 forbids typography substitution
             label_size: 14.0,
             label_color: None, // Default: use theme.colors.typography.primary
+        }
+    }
+
+    /// SPEC-HAL-319: Standalone constructor for runtime composition.
+    /// No content child — the agent adds children later via the tree.
+    pub fn empty(label: impl Into<String>) -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            content: None,
+            label: label.into(),
+            padding: Padding::all(8.0),
+            border_thickness: 1.0,
+            border_color: None,
+            background: None,
+            label_margin_left: 8.0,
+            label_gap: 6.0,
+            label_size: 14.0,
+            label_color: None,
         }
     }
 
@@ -137,9 +158,8 @@ impl Widget for GroupBox {
 
         // 5. Layout content
         // SPEC-HAL-086 Stage 2: Extract size and content_size from LayoutResult
-        let (child_size, child_content_size) =
-            if let Some((mut content_widget, content_children, _)) =
-                cx.tree.take_widget(self.content)
+        let (child_size, child_content_size) = if let Some(content_id) = self.content {
+            if let Some((mut content_widget, content_children, _)) = cx.tree.take_widget(content_id)
             {
                 let result = content_widget.layout(cx, inner_constraints, &content_children);
                 let size = result.size;
@@ -149,18 +169,22 @@ impl Widget for GroupBox {
                 let content_rect =
                     RectF::new(padding.left, content_y, content_max_width, size.height);
                 cx.tree
-                    .restore_widget(self.content, content_widget, content_rect);
+                    .restore_widget(content_id, content_widget, content_rect);
 
                 // DEBUG: Stamp layout epoch (GroupBox bypasses layout_child, must stamp manually)
                 #[cfg(debug_assertions)]
-                if let Some(node) = cx.tree.node_mut(self.content) {
+                if let Some(node) = cx.tree.node_mut(content_id) {
                     node.layout_epoch = crate::core::app::current_layout_epoch();
                 }
 
                 (size, content_size)
             } else {
                 (Size::zero(), Size::zero())
-            };
+            }
+        } else {
+            // SPEC-HAL-319: Standalone GroupBox — no content child.
+            (Size::zero(), Size::zero())
+        };
 
         // 7. Compute final size
         let height = content_y + child_size.height + padding.bottom;

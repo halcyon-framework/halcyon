@@ -4,13 +4,12 @@
 // INV-319-2: Only creates instances of compiled widget types.
 // FORBID-319-1: No runtime type creation.
 //
-// ADAPTATION NOTE: Several widgets (Container, Panel, GroupBox, ScrollArea,
-// SplitPane, Button) require a child NodeId at construction. The factory
-// returns Box<dyn Widget> for an unmounted widget, with no way to provide
-// a child NodeId, so those types are not constructable here. ComboBox
-// requires a SelectionResolver implementation that the factory cannot
-// manufacture. Use Flex as the universal container — it accepts children
-// after construction via WidgetTree::add_child.
+// Container widgets that require a child at construction (Container,
+// Panel, GroupBox, ScrollArea, Button, ComboBox) provide childless
+// `empty()` / `with_text()` / `simple()` variants that the factory uses.
+// SplitPane still requires two children at construction and is not
+// represented here; a leading/trailing-aware composition action would
+// be needed to support it.
 
 use crate::core::widget::Widget;
 use serde_json::Value;
@@ -39,8 +38,47 @@ pub fn create_widget(widget_type: &str, config: &Value) -> Option<Box<dyn Widget
             }
             Some(Box::new(flex))
         }
+        "Container" => {
+            let mut c = crate::widgets::container::Container::empty();
+            if let Some(w) = config.get("width").and_then(|v| v.as_f64()) {
+                c = c.with_width(w as f32);
+            }
+            if let Some(h) = config.get("height").and_then(|v| v.as_f64()) {
+                c = c.with_height(h as f32);
+            }
+            Some(Box::new(c))
+        }
+        "GroupBox" => {
+            let title = config
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Group");
+            Some(Box::new(crate::widgets::groupbox::GroupBox::empty(title)))
+        }
+        "ScrollArea" => Some(Box::new(crate::widgets::scroll_area::ScrollArea::empty())),
 
         // === Input ===
+        "Button" => {
+            let text = config
+                .get("text")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Button");
+            Some(Box::new(crate::widgets::button::Button::with_text(text)))
+        }
+        "ComboBox" => {
+            let options: Vec<String> = config
+                .get("options")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                        .collect()
+                })
+                .unwrap_or_else(|| vec!["Option A".into(), "Option B".into(), "Option C".into()]);
+            Some(Box::new(crate::widgets::combo_box::ComboBox::simple(
+                options,
+            )))
+        }
         "TextField" => {
             let mut tf = crate::widgets::text_field::TextField::new();
             if let Some(p) = config.get("placeholder").and_then(|v| v.as_str()) {
@@ -128,6 +166,11 @@ pub fn create_widget(widget_type: &str, config: &Value) -> Option<Box<dyn Widget
 pub fn available_types() -> &'static [&'static str] {
     &[
         "Flex",
+        "Container",
+        "GroupBox",
+        "ScrollArea",
+        "Button",
+        "ComboBox",
         "TextField",
         "TextArea",
         "Checkbox",

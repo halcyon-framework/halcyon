@@ -4,6 +4,18 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.15.0-alpha] — 2026-05-06
+
+### Added
+- **Composition-compatible widget constructors (SPEC-HAL-319)** — childless variants for the container/control widgets that previously demanded a child `NodeId` at construction, so the agent factory can mount them empty and the agent fills them later via `WidgetTree::add_child`. New constructors: `Button::with_text(text)`, `Container::empty()`, `GroupBox::empty(label)`, `ScrollArea::empty()`, `ComboBox::simple(options: Vec<String>)`. ComboBox's standalone variant ships with a built-in `PickHighlightedResolver` (commits the highlighted option, rejects with `NoMatch` otherwise) — fine for wireframing; production code should pass a real `ResolverHandle`.
+- `widget_factory::create_widget` now constructs Container, GroupBox, ScrollArea, Button, ComboBox in addition to the previous 13 types (SplitPane still excluded — needs two children at construction).
+
+### Changed
+- **Button**: `pub child: NodeId` → `pub child: Option<NodeId>`; added `pub text: Option<String>`. `Button::new(child)` keeps its public signature and wraps internally; layout/paint pick text from `self.text` first, then fall back to the child Label's `text_info`. No external code reads `button.child` directly.
+- **Container**: `pub child: NodeId` → `pub child: Option<NodeId>`. Layout returns zero child size when standalone — final size is driven by `fixed_width`/`fixed_height`. The existing structural-corruption panic for wired-but-take-failed children is preserved.
+- **GroupBox**: `pub content: NodeId` → `pub content: Option<NodeId>`. Layout falls through to zero child size when standalone; the labeled border still paints.
+- **ScrollArea**: SPEC-HAL-154's Deferred-wiring contract makes "create empty, populate later" architecturally forbidden, so the empty path uses a new internal `standalone_empty: bool` flag rather than bypassing Deferred. `is_fully_wired` returns true and `seal` skips Deferred sealing in that mode; layout short-circuits to a viewport-sized empty result.
+
 ## [0.14.0-alpha] — 2026-05-06
 
 ### Added

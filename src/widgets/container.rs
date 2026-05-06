@@ -14,7 +14,10 @@ use crate::utils::id::WidgetInternalId;
 /// Generic wrapper for layout grouping & background
 pub struct Container {
     id: WidgetInternalId,
-    pub child: NodeId,
+    /// Wrapped child node. `None` when constructed standalone via
+    /// `Container::empty` for SPEC-HAL-319 composition; the agent adds
+    /// children later via `WidgetTree::add_child`.
+    pub child: Option<NodeId>,
     pub padding: Padding,
     pub background: Option<Color>,
     pub radius: CornerRadius,
@@ -26,8 +29,22 @@ impl Container {
     pub fn new(child: NodeId, padding: f32) -> Self {
         Self {
             id: WidgetInternalId::new(),
-            child,
+            child: Some(child),
             padding: Padding::all(padding),
+            background: None,
+            radius: CornerRadius::zero(),
+            fixed_width: None,
+            fixed_height: None,
+        }
+    }
+
+    /// SPEC-HAL-319: Standalone constructor for runtime composition.
+    /// No child — the agent adds children later via the tree.
+    pub fn empty() -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            child: None,
+            padding: Padding::zero(),
             background: None,
             radius: CornerRadius::zero(),
             fixed_width: None,
@@ -99,47 +116,52 @@ impl Widget for Container {
         }
 
         // Layout child with reduced constraints
-        let (child_size, child_content_size) = if let Some((mut child_widget, child_children, _)) =
-            cx.tree.take_widget(self.child)
-        {
-            // SPEC-HAL-086 Stage 2: Extract size and content_size from LayoutResult
-            let result = child_widget.layout(cx, child_constraints, &child_children);
-            let size = result.size;
-            let content_size = result.content_size;
+        let (child_size, child_content_size) = if let Some(child_id) = self.child {
+            if let Some((mut child_widget, child_children, _)) = cx.tree.take_widget(child_id) {
+                // SPEC-HAL-086 Stage 2: Extract size and content_size from LayoutResult
+                let result = child_widget.layout(cx, child_constraints, &child_children);
+                let size = result.size;
+                let content_size = result.content_size;
 
-            // SPEC-HAL-010: Compute box model and position child
-            let box_model = compute_box_model(size, Margins::zero(), Borders::none(), self.padding);
-            let new_rect = RectF::new(
-                box_model.content_offset.0,
-                box_model.content_offset.1,
-                size.width,
-                size.height,
-            );
-            cx.tree.restore_widget(self.child, child_widget, new_rect);
+                // SPEC-HAL-010: Compute box model and position child
+                let box_model =
+                    compute_box_model(size, Margins::zero(), Borders::none(), self.padding);
+                let new_rect = RectF::new(
+                    box_model.content_offset.0,
+                    box_model.content_offset.1,
+                    size.width,
+                    size.height,
+                );
+                cx.tree.restore_widget(child_id, child_widget, new_rect);
 
-            // DEBUG: Stamp layout epoch (Container bypasses layout_child, must stamp manually)
-            #[cfg(debug_assertions)]
-            if let Some(node) = cx.tree.node_mut(self.child) {
-                node.layout_epoch = crate::core::app::current_layout_epoch();
+                // DEBUG: Stamp layout epoch (Container bypasses layout_child, must stamp manually)
+                #[cfg(debug_assertions)]
+                if let Some(node) = cx.tree.node_mut(child_id) {
+                    node.layout_epoch = crate::core::app::current_layout_epoch();
+                }
+
+                (size, content_size)
+            } else {
+                // SPEC-HAL-158 INV-ZERO-2: Illegal zero-size return (ERROR classification)
+                // Container requires a child; missing child is a layout error.
+                // RELEASE-GRADE: This is a structural corruption - panic in ALL builds.
+                panic!(
+                    "\n\
+                    ╔══════════════════════════════════════════════════════════════════════╗\n\
+                    ║  SPEC-HAL-158 INV-ZERO-2 VIOLATION: Container layout corruption      ║\n\
+                    ╠══════════════════════════════════════════════════════════════════════╣\n\
+                    ║  Container failed to take child widget for NodeId {:?}\n\
+                    ║  \n\
+                    ║  Container requires a child widget. Missing child means corrupted   ║\n\
+                    ║  tree.                                                              ║\n\
+                    ╚══════════════════════════════════════════════════════════════════════╝",
+                    child_id
+                );
             }
-
-            (size, content_size)
         } else {
-            // SPEC-HAL-158 INV-ZERO-2: Illegal zero-size return (ERROR classification)
-            // Container requires a child; missing child is a layout error.
-            // RELEASE-GRADE: This is a structural corruption - panic in ALL builds.
-            panic!(
-                "\n\
-                ╔══════════════════════════════════════════════════════════════════════╗\n\
-                ║  SPEC-HAL-158 INV-ZERO-2 VIOLATION: Container layout corruption      ║\n\
-                ╠══════════════════════════════════════════════════════════════════════╣\n\
-                ║  Container failed to take child widget for NodeId {:?}\n\
-                ║  \n\
-                ║  Container requires a child widget. Missing child means corrupted   ║\n\
-                ║  tree.                                                              ║\n\
-                ╚══════════════════════════════════════════════════════════════════════╝",
-                self.child
-            );
+            // SPEC-HAL-319: Standalone Container — no child wired.
+            // Size is driven by fixed_width/fixed_height (or zero if neither set).
+            (Size::zero(), Size::zero())
         };
 
         // SPEC-HAL-010: Final size from box model, or fixed dimensions if specified

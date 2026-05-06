@@ -209,6 +209,44 @@ impl ComboBox {
         }
     }
 
+    /// SPEC-HAL-319: Standalone constructor for runtime composition.
+    /// Builds a `ComboBox` from a plain `Vec<String>` of option labels,
+    /// using a built-in pick-by-highlight resolver. Suitable for
+    /// wireframing — production code should pass a real `ResolverHandle`.
+    pub fn simple(options: Vec<String>) -> Self {
+        use crate::model::selection_resolver::{
+            CommittedValue, RejectionReason, ResolverDecision, ResolverHandle, ResolverInput,
+            SelectionResolver,
+        };
+
+        struct PickHighlightedResolver;
+        impl SelectionResolver for PickHighlightedResolver {
+            fn resolve(&self, input: &ResolverInput<'_>) -> ResolverDecision {
+                if let Some(id) = input.highlighted_id {
+                    ResolverDecision::Commit(CommittedValue::ExistingOption(id))
+                } else {
+                    ResolverDecision::Reject(RejectionReason::NoMatch)
+                }
+            }
+        }
+
+        let mut cb = Self::new(ResolverHandle::new(PickHighlightedResolver));
+        let owned: Vec<(crate::model::selection_resolver::OptionId, String)> = options
+            .into_iter()
+            .enumerate()
+            .map(|(i, label)| {
+                (
+                    crate::model::selection_resolver::OptionId::from_raw(i as u64),
+                    label,
+                )
+            })
+            .collect();
+        let borrowed: Vec<(crate::model::selection_resolver::OptionId, &str)> =
+            owned.iter().map(|(id, s)| (*id, s.as_str())).collect();
+        cb.set_options(&borrowed);
+        cb
+    }
+
     /// Replace-only snapshot update (SPEC-HAL-188A §4.2).
     /// Builds internal snapshot from borrowed input. Legacy ingress path.
     pub fn set_options(&mut self, options: &[(OptionId, &str)]) {

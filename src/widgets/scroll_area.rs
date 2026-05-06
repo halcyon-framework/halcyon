@@ -182,6 +182,11 @@ pub struct ScrollArea {
     scrollbar_fade_alpha: f32,
     /// Scrollbar auto-hide: true when scroll activity occurred this frame.
     scrollbar_activity: bool,
+    /// SPEC-HAL-319: Standalone empty mode for runtime composition.
+    /// When true, layout/paint render an empty viewport without requiring
+    /// content to be wired. Not produced by `new()` or `new_unwired()`;
+    /// only via `empty()`.
+    standalone_empty: bool,
 }
 
 impl ScrollArea {
@@ -224,7 +229,18 @@ impl ScrollArea {
             scrollbar_hide_timer: 1.5,
             scrollbar_fade_alpha: 1.0,
             scrollbar_activity: false,
+            standalone_empty: false,
         }
+    }
+
+    /// SPEC-HAL-319: Standalone empty ScrollArea for runtime composition.
+    /// Renders an empty viewport without requiring content wiring.
+    /// The Deferred<content> stays unset; layout/paint short-circuit on
+    /// the `standalone_empty` flag rather than calling `content.get()`.
+    pub fn empty() -> Self {
+        let mut s = Self::new_unwired();
+        s.standalone_empty = true;
+        s
     }
 
     /// Wire the content NodeId (SPEC-HAL-154: deferred wiring phase only).
@@ -1044,7 +1060,9 @@ impl WidgetDowncast for ScrollArea {
 
 impl DeferredWiring for ScrollArea {
     fn is_fully_wired(&self) -> bool {
-        self.content.is_set()
+        // SPEC-HAL-319: standalone_empty bypasses the wiring requirement —
+        // the layout/paint paths never call content.get() in that mode.
+        self.standalone_empty || self.content.is_set()
     }
 
     fn seal(&mut self) {
@@ -1052,7 +1070,11 @@ impl DeferredWiring for ScrollArea {
             self.is_fully_wired(),
             "ScrollArea::seal called before fully wired (SPEC-HAL-154: wiring incomplete)"
         );
-        self.content.seal();
+        // SPEC-HAL-319: For standalone_empty, the Deferred is intentionally
+        // unset; sealing it would panic.
+        if !self.standalone_empty {
+            self.content.seal();
+        }
         self.sealed = true;
     }
 
@@ -1150,6 +1172,14 @@ impl Widget for ScrollArea {
         self.scrollbar_h.config.corner_radius = cx.theme.scrollbar_geom.corner_radius;
         self.scrollbar_h.config.min_thumb_size = cx.theme.scrollbar_geom.min_thumb_size;
         self.scrollbar_h.config.hit_expansion = cx.theme.scrollbar_geom.hit_expansion;
+
+        // SPEC-HAL-319: standalone empty mode — render an empty viewport
+        // sized to the constraints, no content, no scroll metrics.
+        if self.standalone_empty {
+            let size = Size::new(constraints.max_width, constraints.max_height);
+            self.container_size = size;
+            return LayoutResult::new(size, size);
+        }
 
         // SPEC-HAL-154: content is guaranteed wired+sealed at this point.
         let content = self.content.get();

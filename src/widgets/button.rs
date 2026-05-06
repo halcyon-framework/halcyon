@@ -28,7 +28,13 @@ pub enum ButtonState {
 /// Interactive button widget with state machine
 pub struct Button {
     id: WidgetInternalId,
-    pub child: NodeId,
+    /// Child Label node (canonical pattern). `None` when constructed
+    /// standalone via `Button::with_text` for SPEC-HAL-319 composition.
+    pub child: Option<NodeId>,
+    /// SPEC-HAL-319: Direct label text for standalone construction
+    /// (no child node). Used by the agent widget factory which has no
+    /// access to a tree to mount a Label child.
+    pub text: Option<String>,
     /// Explicit padding override. None = use theme geometry tokens.
     /// Set via `.with_padding()` for per-instance customization.
     pub padding: Option<Padding>,
@@ -64,8 +70,31 @@ impl Button {
     pub fn new(child: NodeId) -> Self {
         Self {
             id: WidgetInternalId::new(),
-            child,
+            child: Some(child),
+            text: None,
             // None = use theme.geometry.button.padding_x/padding_y
+            padding: None,
+            state: ButtonState::Normal,
+            on_click: None,
+            layout_bounds: Size::zero(),
+            focused: false,
+            hover_t: Cell::new(0.0),
+            hover_anim: Cell::new(None),
+            pressed_t: Cell::new(0.0),
+            pressed_anim: Cell::new(None),
+            focus_t: Cell::new(0.0),
+            focus_anim: Cell::new(None),
+            binding: None,
+        }
+    }
+
+    /// SPEC-HAL-319: Standalone constructor for runtime composition.
+    /// No child node — text is rendered directly from the stored String.
+    pub fn with_text(text: impl Into<String>) -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            child: None,
+            text: Some(text.into()),
             padding: None,
             state: ButtonState::Normal,
             on_click: None,
@@ -137,8 +166,8 @@ impl Widget for Button {
         let child_constraints =
             shrink_constraints(constraints, Margins::zero(), Borders::none(), padding);
 
-        let child_size =
-            if let Some((mut child_widget, child_children, _)) = cx.tree.take_widget(self.child) {
+        let child_size = if let Some(child_id) = self.child {
+            if let Some((mut child_widget, child_children, _)) = cx.tree.take_widget(child_id) {
                 // SPEC-HAL-086 Stage 2: Extract size from LayoutResult
                 let result = child_widget.layout(cx, child_constraints, &child_children);
                 let size = result.size;
@@ -154,11 +183,11 @@ impl Widget for Button {
                     size.width,
                     size.height,
                 );
-                cx.tree.restore_widget(self.child, child_widget, new_rect);
+                cx.tree.restore_widget(child_id, child_widget, new_rect);
 
                 // DEBUG: Stamp layout epoch (Button bypasses layout_child, must stamp manually)
                 #[cfg(debug_assertions)]
-                if let Some(node) = cx.tree.node_mut(self.child) {
+                if let Some(node) = cx.tree.node_mut(child_id) {
                     node.layout_epoch = crate::core::app::current_layout_epoch();
                 }
 
@@ -176,9 +205,20 @@ impl Widget for Button {
                     ║  \n\
                     ║  Button requires a child widget. Missing child means corrupted tree.║\n\
                     ╚══════════════════════════════════════════════════════════════════════╝",
-                    self.child
+                    child_id
                 );
-            };
+            }
+        } else {
+            // SPEC-HAL-319: Standalone button (no child) — size from stored text.
+            let font_size = cx.theme.typography.font_size;
+            let line_height = cx.theme.typography.line_height;
+            if let Some(ref text) = self.text {
+                let run = cx.text_engine.shape(text, font_size);
+                Size::new(run.width.max(40.0), line_height)
+            } else {
+                Size::new(40.0, line_height)
+            }
+        };
 
         // SPEC-HAL-010: Final size from box model
         let box_model = compute_box_model(child_size, Margins::zero(), Borders::none(), padding);
@@ -365,38 +405,48 @@ impl Widget for Button {
             // SPEC-HAL-021-A: Pressed overlay now handled above
 
             // Paint text with proper vertical centering
-            // Get text info from child Label if available
-            if let Some(node) = cx.tree.node(self.child) {
-                if let Some((text, font_size, _label_color)) = node.widget.text_info() {
-                    // Shape text first to get accurate dimensions
-                    let run = cx.text_engine.shape(text, font_size);
+            // Source priority: standalone text → child Label's text_info
+            let label_text: Option<(String, f32)> = if let Some(ref text) = self.text {
+                Some((text.clone(), cx.theme.typography.font_size))
+            } else if let Some(child_id) = self.child {
+                cx.tree.node(child_id).and_then(|node| {
+                    node.widget
+                        .text_info()
+                        .map(|(t, fs, _)| (t.to_string(), fs))
+                })
+            } else {
+                None
+            };
 
-                    // Horizontal centering
-                    let horizontal_offset = (rect.width - run.width) * 0.5;
-                    let label_x = rect.x + horizontal_offset;
+            if let Some((text, font_size)) = label_text {
+                // Shape text first to get accurate dimensions
+                let run = cx.text_engine.shape(&text, font_size);
 
-                    // SPEC-HAL-092 Section 8A: Use baseline-anchored text placement
-                    // INV-TYPO-CTRL-1: Control text uses actual font metrics, not line_height
-                    // INV-TYPO-CTRL-2: Glyphs must be fully contained within control bounds
-                    let metrics = cx.text_engine.font_metrics(font_size);
-                    let baseline_y = rect.y
-                        + compute_control_text_baseline_y(
-                            rect.height,
-                            metrics.ascent,
-                            metrics.descent,
-                            cx.theme.typography.baseline_offset,
-                        );
-                    // draw() takes top-of-text-box, so subtract ascent from baseline
-                    let label_y = baseline_y - metrics.ascent;
+                // Horizontal centering
+                let horizontal_offset = (rect.width - run.width) * 0.5;
+                let label_x = rect.x + horizontal_offset;
 
-                    // Use controls.text for proper contrast (ignores label's color)
-                    let text_color = cx.theme.colors.controls.text;
-                    cx.text_engine
-                        .draw(&run, label_x, label_y, text_color, cx.scene);
+                // SPEC-HAL-092 Section 8A: Use baseline-anchored text placement
+                // INV-TYPO-CTRL-1: Control text uses actual font metrics, not line_height
+                // INV-TYPO-CTRL-2: Glyphs must be fully contained within control bounds
+                let metrics = cx.text_engine.font_metrics(font_size);
+                let baseline_y = rect.y
+                    + compute_control_text_baseline_y(
+                        rect.height,
+                        metrics.ascent,
+                        metrics.descent,
+                        cx.theme.typography.baseline_offset,
+                    );
+                // draw() takes top-of-text-box, so subtract ascent from baseline
+                let label_y = baseline_y - metrics.ascent;
 
-                    // Visual truth probe: draw debug overlay when HALCYON_TEXT_DEBUG=1
-                    draw_text_debug_overlay(cx.scene, rect, label_y, baseline_y, &metrics, 100);
-                }
+                // Use controls.text for proper contrast (ignores label's color)
+                let text_color = cx.theme.colors.controls.text;
+                cx.text_engine
+                    .draw(&run, label_x, label_y, text_color, cx.scene);
+
+                // Visual truth probe: draw debug overlay when HALCYON_TEXT_DEBUG=1
+                draw_text_debug_overlay(cx.scene, rect, label_y, baseline_y, &metrics, 100);
             }
             // Note: Child Label traversal paint will be skipped since we painted it here
         });
