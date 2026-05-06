@@ -30,6 +30,7 @@ pub fn start_agent_server(
     port: u16,
     event_rx: AgentEventReceiver,
     action_tx: AgentActionSender,
+    wake_fn: Arc<dyn Fn() + Send + Sync>,
 ) -> AgentServerHandle {
     let shutdown = Arc::new(AtomicBool::new(false));
     let shutdown_clone = shutdown.clone();
@@ -37,7 +38,7 @@ pub fn start_agent_server(
     let thread = thread::Builder::new()
         .name("halcyon-agent-server".into())
         .spawn(move || {
-            run_server(port, event_rx, action_tx, shutdown_clone);
+            run_server(port, event_rx, action_tx, shutdown_clone, wake_fn);
         })
         .expect("failed to spawn agent server thread");
 
@@ -54,6 +55,7 @@ fn run_server(
     event_rx: AgentEventReceiver,
     action_tx: AgentActionSender,
     shutdown: Arc<AtomicBool>,
+    wake_fn: Arc<dyn Fn() + Send + Sync>,
 ) {
     let listener = match TcpListener::bind(format!("127.0.0.1:{}", port)) {
         Ok(l) => l,
@@ -75,7 +77,7 @@ fn run_server(
                 stream
                     .set_read_timeout(Some(Duration::from_millis(50)))
                     .ok();
-                handle_client(stream, &event_rx, &action_tx, &shutdown);
+                handle_client(stream, &event_rx, &action_tx, &shutdown, &wake_fn);
                 eprintln!("[AgentServer] Client disconnected: {}", addr);
             }
             Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -96,6 +98,7 @@ fn handle_client(
     event_rx: &AgentEventReceiver,
     action_tx: &AgentActionSender,
     shutdown: &Arc<AtomicBool>,
+    wake_fn: &Arc<dyn Fn() + Send + Sync>,
 ) {
     let mut ws = match accept(stream) {
         Ok(ws) => ws,
@@ -123,7 +126,9 @@ fn handle_client(
         match ws.read() {
             Ok(Message::Text(text)) => match serde_json::from_str::<AgentAction>(&text) {
                 Ok(action) => {
-                    let _ = action_tx.try_send(action);
+                    if action_tx.try_send(action).is_ok() {
+                        (wake_fn)();
+                    }
                 }
                 Err(e) => {
                     let err = format!(r#"{{"error":"{}"}}"#, e);

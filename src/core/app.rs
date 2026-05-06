@@ -5250,6 +5250,7 @@ impl App {
         let agent_tx = self.config.agent_tx.clone();
         let agent_action_rx = self.config.agent_action_rx.take();
         event_router.set_agent_tx(agent_tx.clone());
+        let event_loop_proxy = event_loop.create_proxy();
         let _agent_server_handle = self.config.agent_server_port.map(|port| {
             let event_rx = self
                 .config
@@ -5261,7 +5262,11 @@ impl App {
                 ._agent_action_tx_for_server
                 .take()
                 .expect("agent_action_tx must exist when server port is set");
-            crate::core::agent_server::start_agent_server(port, event_rx, action_tx)
+            let proxy = event_loop_proxy.clone();
+            let wake_fn = std::sync::Arc::new(move || {
+                let _ = proxy.send_event(());
+            });
+            crate::core::agent_server::start_agent_server(port, event_rx, action_tx, wake_fn)
         });
         let mut frame_number: u64 = 0;
         let mut fused_events = Vec::new();
@@ -6325,6 +6330,10 @@ impl App {
                     }
                     WinitEvent::NewEvents(StartCause::Init) => {
                         window.request_redraw();
+                    }
+                    WinitEvent::UserEvent(()) => {
+                        // Agent action arrived — request a frame to process it
+                        pending_render = true;
                     }
                     WinitEvent::AboutToWait => {
                         // Coalesced input redraw: at most one request_redraw per vsync cadence.
