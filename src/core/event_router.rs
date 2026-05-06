@@ -102,6 +102,8 @@ pub struct EventRouter {
     /// SPEC-HAL-268: Sticky cursor-hidden state for proximity scroll.
     /// When true, cursor stays hidden across events that don't explicitly request a cursor.
     pub(crate) cursor_hidden_sticky: bool,
+    /// SPEC-HAL-317: Optional sender for agent event observation.
+    agent_tx: Option<crate::core::agent::AgentEventSender>,
 }
 
 impl EventRouter {
@@ -123,7 +125,13 @@ impl EventRouter {
             ctrl_double_tap: CtrlDoubleTapState::Idle,
             // SPEC-HAL-268: Cursor not hidden initially
             cursor_hidden_sticky: false,
+            // SPEC-HAL-317: No agent attached initially
+            agent_tx: None,
         }
+    }
+
+    pub fn set_agent_tx(&mut self, tx: Option<crate::core::agent::AgentEventSender>) {
+        self.agent_tx = tx;
     }
 
     // =========================================================================
@@ -2112,6 +2120,17 @@ impl EventRouter {
             if new_focus != Some(hit.container_id) {
                 self.last_projected_hit = None;
             }
+        }
+
+        // SPEC-HAL-317: Emit agent focus-change event
+        if let Some(ref tx) = self.agent_tx {
+            crate::core::agent::emit(
+                tx,
+                crate::core::agent::AgentEventKind::FocusChanged {
+                    old: old_focus.map(|id| id.0 as u64),
+                    new: new_focus.map(|id| id.0 as u64),
+                },
+            );
         }
     }
 

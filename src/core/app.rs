@@ -4949,6 +4949,9 @@ pub struct AppConfig {
     pub height: f32,
     /// Theme for widget rendering
     pub theme: Theme,
+    /// Agent event channel sender. If set, UI events are emitted
+    /// for agent observation. None = no agent events emitted.
+    pub agent_tx: Option<crate::core::agent::AgentEventSender>,
 }
 
 impl Default for AppConfig {
@@ -4958,6 +4961,7 @@ impl Default for AppConfig {
             width: 800.0,
             height: 600.0,
             theme: Theme::default(),
+            agent_tx: None,
         }
     }
 }
@@ -4982,6 +4986,14 @@ impl AppConfig {
     pub fn with_theme(mut self, theme: Theme) -> Self {
         self.theme = theme;
         self
+    }
+
+    /// Enable agent event channel. Returns the receiver for the agent
+    /// and stores the sender in the config.
+    pub fn with_agent_channel(mut self) -> (Self, crate::core::agent::AgentEventReceiver) {
+        let (tx, rx) = crate::core::agent::agent_event_channel();
+        self.agent_tx = Some(tx);
+        (self, rx)
     }
 }
 
@@ -5082,6 +5094,9 @@ impl App {
         let mut interaction_domains = InteractionDomains::new();
         let mut input_fusion = crate::core::input_fusion::InputFusion::new();
         let mut ticker = EngineTicker::new(Instant::now());
+        let agent_tx = self.config.agent_tx.clone();
+        event_router.set_agent_tx(agent_tx.clone());
+        let mut frame_number: u64 = 0;
         let mut fused_events = Vec::new();
         let mut last_cursor_pos = (0.0, 0.0);
         let mut current_modifiers = Modifiers::default();
@@ -5364,6 +5379,9 @@ impl App {
                                 #[cfg(target_os = "linux")]
                                 let frame_start = Instant::now();
 
+                                // SPEC-HAL-317: Frame timing for FrameRendered agent event
+                                let agent_frame_start = Instant::now();
+
                                 // Stage 42G: Reset continuous frames flag at start of each frame.
                                 // INV-42G-3: Widgets must re-request if still needed.
                                 event_router.reset_continuous_frames_request();
@@ -5580,6 +5598,68 @@ impl App {
                                                 }
                                             }
                                         };
+
+                                    // SPEC-HAL-317: Emit agent events for input
+                                    if let Some(ref tx) = agent_tx {
+                                        match &event {
+                                            FusedInputEvent::PointerDown { pos, button, .. } => {
+                                                let wid = domain_state
+                                                    .focus_manager
+                                                    .focused()
+                                                    .map(|id| id.0)
+                                                    .unwrap_or(0);
+                                                let btn = match button {
+                                                    crate::core::event::PointerButton::Primary => {
+                                                        0u8
+                                                    }
+                                                    crate::core::event::PointerButton::Secondary => {
+                                                        1u8
+                                                    }
+                                                    crate::core::event::PointerButton::Auxiliary => {
+                                                        2u8
+                                                    }
+                                                };
+                                                crate::core::agent::emit(
+                                                    tx,
+                                                    crate::core::agent::AgentEventKind::PointerDown {
+                                                        widget_id: wid,
+                                                        button: btn,
+                                                        x: pos.x,
+                                                        y: pos.y,
+                                                    },
+                                                );
+                                            }
+                                            FusedInputEvent::KeyDown { key_code, .. } => {
+                                                let wid = domain_state
+                                                    .focus_manager
+                                                    .focused()
+                                                    .map(|id| id.0)
+                                                    .unwrap_or(0);
+                                                crate::core::agent::emit(
+                                                    tx,
+                                                    crate::core::agent::AgentEventKind::KeyDown {
+                                                        widget_id: wid,
+                                                        key: format!("{:?}", key_code),
+                                                    },
+                                                );
+                                            }
+                                            FusedInputEvent::TextInput { text, .. } => {
+                                                let wid = domain_state
+                                                    .focus_manager
+                                                    .focused()
+                                                    .map(|id| id.0)
+                                                    .unwrap_or(0);
+                                                crate::core::agent::emit(
+                                                    tx,
+                                                    crate::core::agent::AgentEventKind::TextInput {
+                                                        widget_id: wid,
+                                                        text: text.clone(),
+                                                    },
+                                                );
+                                            }
+                                            _ => {}
+                                        }
+                                    }
 
                                     if app_root
                                         .handle_fused_input_modal_first(&event, &mut widget_tree)
@@ -6015,6 +6095,19 @@ impl App {
                                 }
 
                                 ticker.mark_rendered(frame_time.now);
+
+                                // SPEC-HAL-317: Emit frame-rendered agent event
+                                if let Some(ref tx) = agent_tx {
+                                    crate::core::agent::emit(
+                                        tx,
+                                        crate::core::agent::AgentEventKind::FrameRendered {
+                                            frame_number,
+                                            duration_us: agent_frame_start.elapsed().as_micros()
+                                                as u64,
+                                        },
+                                    );
+                                }
+                                frame_number += 1;
 
                                 // HAL_PROFILE_RESIZE: Count completed frames
                                 resize_profiler::inc_frame();
