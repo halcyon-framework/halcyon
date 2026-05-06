@@ -55,22 +55,49 @@ fn main() {
         Some("General application settings"),
     );
 
+    // First name + Last name side-by-side
+    let names_row = add_widget(
+        &mut ws,
+        general,
+        "Flex",
+        r#"{"direction":"row","spacing":8.0}"#,
+        Some("Name fields row"),
+    );
+    add_labeled_field(
+        &mut ws,
+        names_row,
+        "First name",
+        "TextField",
+        r#"{}"#,
+        "User's first name.",
+    );
+    add_labeled_field(
+        &mut ws,
+        names_row,
+        "Last name",
+        "TextField",
+        r#"{}"#,
+        "User's last name.",
+    );
+
+    // Email address
+    add_labeled_field(
+        &mut ws,
+        general,
+        "Email address",
+        "TextField",
+        r#"{"placeholder":"user@example.com"}"#,
+        "Contact email. Used for account recovery.",
+    );
+
+    // Language: bare Label + ComboBox (direct children of GroupBox)
     add_widget(
         &mut ws,
         general,
-        "TextField",
-        r#"{"placeholder":"Display name"}"#,
-        Some("User's display name. Shown in title bar and notifications."),
+        "Label",
+        r#"{"text":"Language"}"#,
+        Some("Language selector caption"),
     );
-
-    add_widget(
-        &mut ws,
-        general,
-        "TextField",
-        r#"{"placeholder":"Email address"}"#,
-        Some("Contact email. Used for account recovery."),
-    );
-
     add_widget(
         &mut ws,
         general,
@@ -104,20 +131,38 @@ fn main() {
         Some("Network and connectivity settings"),
     );
 
-    add_widget(
+    add_labeled_field(
         &mut ws,
         network,
+        "Server address",
         "TextField",
-        r#"{"placeholder":"Server address"}"#,
-        Some("Remote server hostname or IP address."),
+        r#"{"placeholder":"hostname or IP"}"#,
+        "Remote server hostname or IP address.",
     );
 
-    add_widget(
+    // Port + Timeout side-by-side
+    let port_timeout_row = add_widget(
         &mut ws,
         network,
+        "Flex",
+        r#"{"direction":"row","spacing":8.0}"#,
+        Some("Port and timeout row"),
+    );
+    add_labeled_field(
+        &mut ws,
+        port_timeout_row,
+        "Port",
         "SpinBox",
         r#"{}"#,
-        Some("Server port number (1-65535)."),
+        "Server port number (1-65535).",
+    );
+    add_labeled_field(
+        &mut ws,
+        port_timeout_row,
+        "Timeout (seconds)",
+        "Slider",
+        r#"{"min":1.0,"max":60.0,"value":10.0}"#,
+        "Connection timeout in seconds.",
     );
 
     add_widget(
@@ -126,14 +171,6 @@ fn main() {
         "Checkbox",
         r#"{"label":"Use TLS encryption"}"#,
         Some("Enable TLS for secure server communication."),
-    );
-
-    add_widget(
-        &mut ws,
-        network,
-        "Slider",
-        r#"{"min":1.0,"max":60.0,"value":10.0}"#,
-        Some("Connection timeout in seconds."),
     );
 
     // === Advanced Section ===
@@ -145,6 +182,13 @@ fn main() {
         Some("Advanced and diagnostic settings"),
     );
 
+    add_widget(
+        &mut ws,
+        advanced,
+        "Label",
+        r#"{"text":"Log level"}"#,
+        Some("Log level selector caption"),
+    );
     add_widget(
         &mut ws,
         advanced,
@@ -395,4 +439,31 @@ fn add_widget(
 
     eprintln!("  ! TIMEOUT: {} — no response", widget_type);
     0
+}
+
+/// Add a vertical Flex(column, spacing=2) holding a Label and an input
+/// widget. Returns the inner widget ID (the input).
+fn add_labeled_field(
+    ws: &mut tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>,
+    parent_id: u64,
+    label_text: &str,
+    widget_type: &str,
+    config_json: &str,
+    hint: &str,
+) -> u64 {
+    let col = add_widget(
+        ws,
+        parent_id,
+        "Flex",
+        r#"{"direction":"column","spacing":2.0}"#,
+        None,
+    );
+    add_widget(
+        ws,
+        col,
+        "Label",
+        &format!(r#"{{"text":"{}"}}"#, label_text),
+        None,
+    );
+    add_widget(ws, col, widget_type, config_json, Some(hint))
 }

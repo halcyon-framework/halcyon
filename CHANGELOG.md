@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.15.4-alpha] — 2026-05-06
+
+### Changed
+- **`examples/compose_settings`** — proper Labels above every input (no more placeholders-as-labels) and complex nested layouts: First / Last name side-by-side, Port / Timeout side-by-side, vertical `Flex(column, spacing=2)` label-then-field columns assembled by a new `add_labeled_field` helper. Exercises GroupBox + nested Flex composition end-to-end.
+
 ## [0.15.3-alpha] — 2026-05-06
 
 ### Changed
