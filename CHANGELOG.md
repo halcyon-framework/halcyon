@@ -4,6 +4,14 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.15.5-alpha] — 2026-05-06
+
+### Changed
+- **`examples/compose_settings`** — major rewrite: four sections (User Profile, Network, Appearance, Advanced) with horizontal field rows (First/Last name, Port/Timeout/Protocol, Theme/Font size, Sidebar width/Opacity, Cache size/Thread count) and dedicated multi-checkbox rows. New section closes with `Divider` + Reset Defaults / Cancel / Save button row. Every field carries an agent hint.
+
+### Reverted
+- **`examples/canvas`** — `ScrollArea::empty()` as the canvas root panicked at startup (deferred-wiring enforcement fires before layout, even though `is_fully_wired` was patched to return true in standalone mode). Reverted to a bare `Flex::column()` root so canvas + compose_settings start cleanly. ScrollArea root will need a different approach (likely a real wired ScrollArea with a placeholder content child) before it can come back.
+
 ## [0.15.4-alpha] — 2026-05-06
 
 ### Changed

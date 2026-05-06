@@ -40,28 +40,28 @@ fn main() {
         root_id,
         "Label",
         r#"{"text":"Settings"}"#,
-        Some("Screen title"),
+        Some("Screen title."),
     );
 
     // Spacer after title
-    add_widget(&mut ws, root_id, "FixedSpacer", r#"{"height":12.0}"#, None);
+    add_widget(&mut ws, root_id, "FixedSpacer", r#"{"height":4.0}"#, None);
 
-    // === General Section ===
-    let general = add_widget(
+    // === User Profile Section ===
+    let profile = add_widget(
         &mut ws,
         root_id,
         "GroupBox",
-        r#"{"title":"General"}"#,
-        Some("General application settings"),
+        r#"{"title":"User Profile"}"#,
+        Some("Identity and presentation settings."),
     );
 
     // First name + Last name side-by-side
     let names_row = add_widget(
         &mut ws,
-        general,
+        profile,
         "Flex",
         r#"{"direction":"row","spacing":8.0}"#,
-        Some("Name fields row"),
+        Some("Name fields row."),
     );
     add_labeled_field(
         &mut ws,
@@ -80,46 +80,72 @@ fn main() {
         "User's last name.",
     );
 
-    // Email address
+    // Email
     add_labeled_field(
         &mut ws,
-        general,
+        profile,
         "Email address",
         "TextField",
         r#"{"placeholder":"user@example.com"}"#,
         "Contact email. Used for account recovery.",
     );
 
-    // Language: bare Label + ComboBox (direct children of GroupBox)
-    add_widget(
+    // Display name
+    add_labeled_field(
         &mut ws,
-        general,
-        "Label",
-        r#"{"text":"Language"}"#,
-        Some("Language selector caption"),
+        profile,
+        "Display name",
+        "TextField",
+        r#"{"placeholder":"How others see you"}"#,
+        "Public-facing display name shown to other users.",
     );
-    add_widget(
+
+    // Language + Time zone side-by-side
+    let locale_row = add_widget(
         &mut ws,
-        general,
+        profile,
+        "Flex",
+        r#"{"direction":"row","spacing":8.0}"#,
+        Some("Locale fields row."),
+    );
+    add_labeled_field(
+        &mut ws,
+        locale_row,
+        "Language",
         "ComboBox",
-        r#"{"options":["English","Russian","Latvian","German","French"]}"#,
-        Some("Interface language selection."),
+        r#"{"options":["English","Russian","Latvian","German","French","Spanish"]}"#,
+        "Interface language selection.",
+    );
+    add_labeled_field(
+        &mut ws,
+        locale_row,
+        "Time zone",
+        "ComboBox",
+        r#"{"options":["UTC","UTC+1","UTC+2","UTC+3","UTC-5","UTC-8"]}"#,
+        "User's local time zone.",
     );
 
-    add_widget(
+    // Profile checkbox row
+    let profile_checks = add_widget(
         &mut ws,
-        general,
-        "Checkbox",
-        r#"{"label":"Start on system boot"}"#,
-        Some("Auto-start application when the system boots."),
+        profile,
+        "Flex",
+        r#"{"direction":"row","spacing":16.0}"#,
+        Some("Profile visibility flags."),
     );
-
     add_widget(
         &mut ws,
-        general,
+        profile_checks,
         "Checkbox",
-        r#"{"label":"Check for updates automatically"}"#,
-        Some("Periodically check for new versions."),
+        r#"{"label":"Show online status"}"#,
+        Some("Whether other users see your online status."),
+    );
+    add_widget(
+        &mut ws,
+        profile_checks,
+        "Checkbox",
+        r#"{"label":"Allow notifications"}"#,
+        Some("Receive notifications from the application."),
     );
 
     // === Network Section ===
@@ -128,7 +154,7 @@ fn main() {
         root_id,
         "GroupBox",
         r#"{"title":"Network"}"#,
-        Some("Network and connectivity settings"),
+        Some("Network and connectivity settings."),
     );
 
     add_labeled_field(
@@ -140,17 +166,17 @@ fn main() {
         "Remote server hostname or IP address.",
     );
 
-    // Port + Timeout side-by-side
-    let port_timeout_row = add_widget(
+    // Port + Timeout + Protocol three-way row
+    let net_row = add_widget(
         &mut ws,
         network,
         "Flex",
         r#"{"direction":"row","spacing":8.0}"#,
-        Some("Port and timeout row"),
+        Some("Port / timeout / protocol row."),
     );
     add_labeled_field(
         &mut ws,
-        port_timeout_row,
+        net_row,
         "Port",
         "SpinBox",
         r#"{}"#,
@@ -158,19 +184,163 @@ fn main() {
     );
     add_labeled_field(
         &mut ws,
-        port_timeout_row,
+        net_row,
         "Timeout (seconds)",
         "Slider",
-        r#"{"min":1.0,"max":60.0,"value":10.0}"#,
+        r#"{"min":1.0,"max":120.0,"value":30.0}"#,
         "Connection timeout in seconds.",
+    );
+    add_labeled_field(
+        &mut ws,
+        net_row,
+        "Protocol",
+        "ComboBox",
+        r#"{"options":["TCP","UDP","WebSocket"]}"#,
+        "Transport protocol used for connections.",
+    );
+
+    // Network checkbox row (3 across)
+    let net_checks = add_widget(
+        &mut ws,
+        network,
+        "Flex",
+        r#"{"direction":"row","spacing":16.0}"#,
+        Some("Network security flags."),
+    );
+    add_widget(
+        &mut ws,
+        net_checks,
+        "Checkbox",
+        r#"{"label":"Use TLS encryption"}"#,
+        Some("Enable TLS for secure server communication."),
+    );
+    add_widget(
+        &mut ws,
+        net_checks,
+        "Checkbox",
+        r#"{"label":"Verify certificates"}"#,
+        Some("Reject connections with invalid TLS certificates."),
+    );
+    add_widget(
+        &mut ws,
+        net_checks,
+        "Checkbox",
+        r#"{"label":"Enable compression"}"#,
+        Some("Compress payloads in transit."),
+    );
+
+    add_labeled_field(
+        &mut ws,
+        network,
+        "Proxy address",
+        "TextField",
+        r#"{"placeholder":"proxy:port (optional)"}"#,
+        "Optional outbound proxy in host:port form.",
+    );
+    add_labeled_field(
+        &mut ws,
+        network,
+        "Max retries",
+        "SpinBox",
+        r#"{}"#,
+        "Maximum number of connection retry attempts before giving up.",
+    );
+
+    // === Appearance Section ===
+    let appearance = add_widget(
+        &mut ws,
+        root_id,
+        "GroupBox",
+        r#"{"title":"Appearance"}"#,
+        Some("Visual presentation settings."),
+    );
+
+    // Theme + Font size side-by-side
+    let theme_row = add_widget(
+        &mut ws,
+        appearance,
+        "Flex",
+        r#"{"direction":"row","spacing":8.0}"#,
+        Some("Theme and font size row."),
+    );
+    add_labeled_field(
+        &mut ws,
+        theme_row,
+        "Theme",
+        "ComboBox",
+        r#"{"options":["System","Light","Dark","High Contrast"]}"#,
+        "Color scheme for the interface.",
+    );
+    add_labeled_field(
+        &mut ws,
+        theme_row,
+        "Font size",
+        "SpinBox",
+        r#"{}"#,
+        "Base UI font size in points.",
+    );
+
+    // Sidebar width + Opacity side-by-side
+    let metrics_row = add_widget(
+        &mut ws,
+        appearance,
+        "Flex",
+        r#"{"direction":"row","spacing":8.0}"#,
+        Some("Sidebar / opacity row."),
+    );
+    add_labeled_field(
+        &mut ws,
+        metrics_row,
+        "Sidebar width",
+        "Slider",
+        r#"{"min":150.0,"max":400.0,"value":250.0}"#,
+        "Width of the application sidebar in pixels.",
+    );
+    add_labeled_field(
+        &mut ws,
+        metrics_row,
+        "Opacity",
+        "Slider",
+        r#"{"min":0.5,"max":1.0,"value":1.0}"#,
+        "Window opacity, from semi-transparent to fully opaque.",
+    );
+
+    // Appearance checkbox row (3 across)
+    let appearance_checks = add_widget(
+        &mut ws,
+        appearance,
+        "Flex",
+        r#"{"direction":"row","spacing":16.0}"#,
+        Some("Chrome visibility flags."),
+    );
+    add_widget(
+        &mut ws,
+        appearance_checks,
+        "Checkbox",
+        r#"{"label":"Show toolbar"}"#,
+        Some("Display the top toolbar."),
+    );
+    add_widget(
+        &mut ws,
+        appearance_checks,
+        "Checkbox",
+        r#"{"label":"Show status bar"}"#,
+        Some("Display the bottom status bar."),
+    );
+    add_widget(
+        &mut ws,
+        appearance_checks,
+        "Checkbox",
+        r#"{"label":"Compact mode"}"#,
+        Some("Use tighter spacing throughout the UI."),
     );
 
     add_widget(
         &mut ws,
-        network,
-        "Checkbox",
-        r#"{"label":"Use TLS encryption"}"#,
-        Some("Enable TLS for secure server communication."),
+        appearance,
+        "Switch",
+        r#"{"label":"Enable animations"}"#,
+        Some("Master switch for UI animations."),
     );
 
     // === Advanced Section ===
@@ -179,29 +349,63 @@ fn main() {
         root_id,
         "GroupBox",
         r#"{"title":"Advanced"}"#,
-        Some("Advanced and diagnostic settings"),
+        Some("Advanced and diagnostic settings."),
     );
 
-    add_widget(
+    add_labeled_field(
         &mut ws,
         advanced,
-        "Label",
-        r#"{"text":"Log level"}"#,
-        Some("Log level selector caption"),
-    );
-    add_widget(
-        &mut ws,
-        advanced,
+        "Log level",
         "ComboBox",
         r#"{"options":["Error","Warning","Info","Debug","Trace"]}"#,
-        Some("Log verbosity level."),
+        "Log verbosity level.",
     );
 
-    add_widget(
+    // Cache size + Thread count side-by-side
+    let perf_row = add_widget(
         &mut ws,
         advanced,
+        "Flex",
+        r#"{"direction":"row","spacing":8.0}"#,
+        Some("Cache and thread count row."),
+    );
+    add_labeled_field(
+        &mut ws,
+        perf_row,
+        "Cache size (MB)",
+        "SpinBox",
+        r#"{}"#,
+        "In-memory cache size in megabytes.",
+    );
+    add_labeled_field(
+        &mut ws,
+        perf_row,
+        "Thread count",
+        "SpinBox",
+        r#"{}"#,
+        "Number of worker threads for background processing.",
+    );
+
+    // Advanced checkbox row
+    let advanced_checks = add_widget(
+        &mut ws,
+        advanced,
+        "Flex",
+        r#"{"direction":"row","spacing":16.0}"#,
+        Some("Diagnostic flags."),
+    );
+    add_widget(
+        &mut ws,
+        advanced_checks,
         "Checkbox",
-        r#"{"label":"Enable performance profiling"}"#,
+        r#"{"label":"Enable telemetry"}"#,
+        Some("Send anonymous usage telemetry."),
+    );
+    add_widget(
+        &mut ws,
+        advanced_checks,
+        "Checkbox",
+        r#"{"label":"Performance profiling"}"#,
         Some("Collect performance metrics. May impact performance."),
     );
 
@@ -212,19 +416,42 @@ fn main() {
         r#"{"label":"Developer mode"}"#,
         Some("Show developer tools and diagnostics panel."),
     );
+    add_widget(
+        &mut ws,
+        advanced,
+        "Switch",
+        r#"{"label":"Experimental features"}"#,
+        Some("Opt in to unstable features under active development."),
+    );
 
-    // === Button Row ===
-    add_widget(&mut ws, root_id, "FixedSpacer", r#"{"height":16.0}"#, None);
+    // === Button Row (with Divider above) ===
+    add_widget(&mut ws, root_id, "FixedSpacer", r#"{"height":8.0}"#, None);
+    add_widget(
+        &mut ws,
+        root_id,
+        "Divider",
+        r#"{}"#,
+        Some("Separator above action buttons."),
+    );
+    add_widget(&mut ws, root_id, "FixedSpacer", r#"{"height":8.0}"#, None);
 
     let button_row = add_widget(
         &mut ws,
         root_id,
         "Flex",
         r#"{"direction":"row","spacing":8.0}"#,
-        Some("Action buttons"),
+        Some("Action buttons."),
     );
 
     add_widget(&mut ws, button_row, "FlexSpacer", r#"{}"#, None);
+
+    add_widget(
+        &mut ws,
+        button_row,
+        "Button",
+        r#"{"text":"Reset Defaults"}"#,
+        Some("Restore all settings to their default values."),
+    );
 
     add_widget(
         &mut ws,

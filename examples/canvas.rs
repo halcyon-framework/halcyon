@@ -47,9 +47,8 @@ impl Screen for CanvasScreen {
                 .with_background(cx.app.theme.colors.surfaces.level1),
         ));
 
-        // The root Flex is empty — the agent will add widgets at runtime
         cx.tree
-            .set_agent_hint(root, "Canvas root. Add widgets here via agent commands.");
+            .set_agent_hint(root, "Canvas root. Add widgets here.");
 
         &mut self.placeholder
     }
