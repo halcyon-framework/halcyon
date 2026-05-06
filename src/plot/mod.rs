@@ -16,6 +16,7 @@ pub mod price_level;
 pub mod probe;
 pub mod render_pool;
 mod renderer;
+pub mod router;
 pub mod series;
 pub mod tool;
 pub mod transform;
@@ -30,6 +31,7 @@ pub use axis_authority::AxisAuthority;
 pub use color_scheme::PlotColorScheme;
 pub use probe::Probe;
 pub use render_pool::PlotRenderPool;
+pub use router::PlotRouter;
 pub use series::BookUpdateKind;
 pub use series::Series;
 pub use series::SeriesData;
@@ -49,8 +51,9 @@ pub use view_state::ViewState;
 
 pub use price_level::{
     PlotBezier, PlotBezierEvent, PlotCircle, PlotCircleEvent, PlotLine, PlotLineEvent,
-    PlotLineStyle, PlotRegion, PlotStyledPath, PlotStyledPathEvent, PlotTag, PriceLevel,
-    PriceLevelEvent, PriceLevelLine, StyledSegment, TagAnchor, TagLine, TagSide,
+    PlotLineStyle, PlotPath, PlotPathEvent, PlotRegion, PlotStyledPath, PlotStyledPathEvent,
+    PlotTag, PriceLevel, PriceLevelEvent, PriceLevelLine, StyledSegment, TagAnchor, TagLine,
+    TagSide,
 };
 pub use tool::{AnnotationData, GesturePhase, GestureResult, MeasureResult, PlotTool, ToolOutput};
 
@@ -323,6 +326,10 @@ pub enum DataUpdate {
     AddStyledPath(PlotStyledPath),
     /// Remove a styled path by ID.
     RemoveStyledPath(u64),
+    /// Add or replace a path marker.
+    AddPath(PlotPath),
+    /// Remove a path marker by ID.
+    RemovePath(u64),
     /// Replace the bid side of the order book.
     BookBids { series_index: usize, bids: BookSide },
     /// Replace the ask side of the order book.
@@ -495,6 +502,12 @@ pub struct Plot {
     pending_styled_path_events: Vec<PlotStyledPathEvent>,
     /// Currently hovered styled path ID.
     hovered_styled_path: Option<u64>,
+    /// Path markers (uniform-style polylines).
+    paths: Vec<PlotPath>,
+    /// Pending path events.
+    pending_path_events: Vec<PlotPathEvent>,
+    /// Currently hovered path ID.
+    hovered_path: Option<u64>,
     /// SPEC-HAL-297: Registered tools (index 0 = Pointer, always present).
     tools: Vec<Box<dyn PlotTool>>,
     /// Index into tools Vec for the currently active tool.
@@ -580,6 +593,9 @@ impl Plot {
             styled_paths: Vec::new(),
             pending_styled_path_events: Vec::new(),
             hovered_styled_path: None,
+            paths: Vec::new(),
+            pending_path_events: Vec::new(),
+            hovered_path: None,
             tools: vec![Box::new(tool::PointerTool)],
             active_tool_index: 0,
             tool_gesture_active: false,
@@ -1157,6 +1173,92 @@ impl Plot {
         std::mem::take(&mut self.pending_styled_path_events)
     }
 
+    pub fn with_path(mut self, path: PlotPath) -> Self {
+        self.paths.push(path);
+        self
+    }
+
+    pub fn add_path(&mut self, path: PlotPath) {
+        if let Some(existing) = self.paths.iter_mut().find(|p| p.id == path.id) {
+            *existing = path;
+        } else {
+            self.paths.push(path);
+        }
+        self.render_generation += 1;
+    }
+
+    pub fn remove_path(&mut self, id: u64) {
+        self.paths.retain(|p| p.id != id);
+        self.render_generation += 1;
+    }
+
+    pub fn remove_path_group(&mut self, group: &str) {
+        self.paths.retain(|p| p.group.as_deref() != Some(group));
+        self.render_generation += 1;
+    }
+
+    pub fn clear_paths(&mut self) {
+        self.paths.clear();
+        self.render_generation += 1;
+    }
+
+    pub fn take_path_events(&mut self) -> Vec<PlotPathEvent> {
+        std::mem::take(&mut self.pending_path_events)
+    }
+
+    /// Screen-space bounding rects of visible chart elements.
+    /// Used by PlotRouter for obstacle avoidance.
+    /// Includes: circle markers, tag backgrounds, price level tag areas.
+    /// Excludes: grid lines, crosshair, axis labels.
+    pub fn visible_element_rects(&self) -> Vec<RectF> {
+        let w = self.layout_rect.width;
+        let h = self.layout_rect.height;
+        if w <= 0.0 || h <= 0.0 {
+            return Vec::new();
+        }
+        let transform = Transform::from_view_state(&self.view_state, w, h);
+        let mut rects = Vec::new();
+
+        // Circle markers
+        for c in &self.circles {
+            let px = transform.x_to_px(c.x);
+            let py = transform.y_to_px(c.y);
+            let r = c.radius;
+            if px + r >= 0.0 && px - r <= w && py + r >= 0.0 && py - r <= h {
+                rects.push(RectF::new(px - r, py - r, r * 2.0, r * 2.0));
+            }
+        }
+
+        // Price level tag areas (approximate)
+        let tag_w = 80.0;
+        let line_height = 12.0;
+        let padding_y = 3.0;
+        for level in &self.price_levels {
+            let y_px = transform.y_to_px(level.display_y);
+            if !level.tag.is_empty() && y_px >= 0.0 && y_px <= h {
+                let t_h = level.tag.len() as f32 * line_height + padding_y * 2.0;
+                let tx = if matches!(level.tag_side, TagSide::Right) {
+                    w - tag_w
+                } else {
+                    0.0
+                };
+                rects.push(RectF::new(tx, y_px - t_h / 2.0, tag_w, t_h));
+            }
+        }
+
+        // Freestanding tags
+        for tag in &self.tags {
+            let px = transform.x_to_px(tag.x);
+            let py = transform.y_to_px(tag.y);
+            if px >= 0.0 && px <= w && py >= 0.0 && py <= h {
+                let t_h = tag.tag.len() as f32 * line_height + padding_y * 2.0;
+                rects.push(RectF::new(px - tag_w / 2.0, py - t_h, tag_w, t_h));
+            }
+        }
+
+        rects
+    }
+
     /// Register a tool. Returns self for builder chaining.
     pub fn with_tool(mut self, tool: Box<dyn PlotTool>) -> Self {
         self.tools.push(tool);
@@ -1501,6 +1603,18 @@ impl Plot {
                 self.styled_paths.retain(|p| p.id != id);
                 self.render_generation += 1;
             }
+            DataUpdate::AddPath(path) => {
+                if let Some(existing) = self.paths.iter_mut().find(|p| p.id == path.id) {
+                    *existing = path;
+                } else {
+                    self.paths.push(path);
+                }
+                self.render_generation += 1;
+            }
+            DataUpdate::RemovePath(id) => {
+                self.paths.retain(|p| p.id != id);
+                self.render_generation += 1;
+            }
             DataUpdate::BookBids { series_index, bids } => {
                 if let Some(entry) = self.hit_entries.get_mut(series_index) {
                     if let hit_proxy::HitProxy::Depth {
@@ -1674,6 +1788,7 @@ impl Plot {
         let line_vertices = self.build_line_vertices(w, h);
         let bezier_vertices = self.build_bezier_vertices(w, h);
         let styled_path_vertices = self.build_styled_path_vertices(w, h);
+        let path_vertices = self.build_path_vertices(w, h);
 
         let tool_overlay_vertices = if self.active_tool_index > 0 {
             let phys_transform2 = Transform::from_view_state(&self.view_state, w, h);
@@ -1697,6 +1812,7 @@ impl Plot {
             line_vertices,
             bezier_vertices,
             styled_path_vertices,
+            path_vertices,
             color_scheme: self.color_scheme.clone(),
         };
 
@@ -2416,6 +2532,114 @@ impl Plot {
         verts
     }
 
+    fn build_path_vertices(&self, w: f32, h: f32) -> Vec<OverlayVertex> {
+        if self.paths.is_empty() {
+            return Vec::new();
+        }
+
+        let transform = Transform::from_view_state(&self.view_state, w, h);
+        let mut verts = Vec::new();
+
+        for path in &self.paths {
+            if path.points.len() < 2 {
+                continue;
+            }
+
+            let is_hovered = self.hovered_path == Some(path.id);
+            let color = if is_hovered {
+                path.color.with_alpha(1.0).to_array()
+            } else {
+                path.color.to_array()
+            };
+            let half_w = if is_hovered {
+                (path.width + 1.0) / 2.0
+            } else {
+                path.width / 2.0
+            };
+
+            let screen: Vec<(f32, f32)> = path
+                .points
+                .iter()
+                .map(|(x, y)| (transform.x_to_px(*x), transform.y_to_px(*y)))
+                .collect();
+
+            let n = screen.len();
+            let last = if path.closed { n } else { n - 1 };
+
+            for i in 0..last {
+                let (ax, ay) = screen[i];
+                let (bx, by) = screen[(i + 1) % n];
+                let dx = bx - ax;
+                let dy = by - ay;
+                let seg_len = (dx * dx + dy * dy).sqrt();
+                if seg_len < 0.001 {
+                    continue;
+                }
+                let dir_x = dx / seg_len;
+                let dir_y = dy / seg_len;
+                let perp_x = -dir_y;
+                let perp_y = dir_x;
+
+                match path.line_style {
+                    PlotLineStyle::Solid => {
+                        Self::push_segment(
+                            &mut verts, ax, ay, bx, by, perp_x, perp_y, half_w, color,
+                        );
+                    }
+                    PlotLineStyle::Dashed { dash, gap }
+                    | PlotLineStyle::Dotted { dot: dash, gap } => {
+                        let mut t = 0.0;
+                        while t < seg_len {
+                            let t_end = (t + dash).min(seg_len);
+                            let sx = ax + dir_x * t;
+                            let sy = ay + dir_y * t;
+                            let ex = ax + dir_x * t_end;
+                            let ey = ay + dir_y * t_end;
+                            Self::push_segment(
+                                &mut verts, sx, sy, ex, ey, perp_x, perp_y, half_w, color,
+                            );
+                            t += dash + gap;
+                        }
+                    }
+                }
+            }
+
+            // Arrowhead at end
+            if path.arrow_end && screen.len() >= 2 {
+                let (tip_x, tip_y) = *screen.last().unwrap();
+                let (prev_x, prev_y) = screen[screen.len() - 2];
+                let dx = tip_x - prev_x;
+                let dy = tip_y - prev_y;
+                let len = (dx * dx + dy * dy).sqrt();
+                if len > 0.001 {
+                    let dir_x = dx / len;
+                    let dir_y = dy / len;
+                    let perp_x = -dir_y;
+                    let perp_y = dir_x;
+                    let base_x = tip_x - dir_x * path.arrow_size;
+                    let base_y = tip_y - dir_y * path.arrow_size;
+                    let half_arrow = path.arrow_size * 0.5;
+
+                    use crate::plot::series::candle::Vertex as OV;
+                    verts.push(OV {
+                        position: [tip_x, tip_y],
+                        color,
+                    });
+                    verts.push(OV {
+                        position: [base_x + perp_x * half_arrow, base_y + perp_y * half_arrow],
+                        color,
+                    });
+                    verts.push(OV {
+                        position: [base_x - perp_x * half_arrow, base_y - perp_y * half_arrow],
+                        color,
+                    });
+                }
+            }
+        }
+
+        verts
+    }
+
     /// Constrain view state to data bounds.
     ///
     /// Called after pan/zoom operations. Clamps viewport ranges to
@@ -2882,6 +3106,62 @@ impl Plot {
                 let closest_y = ay + t * dy;
                 let dist = ((lx - closest_x).powi(2) + (ly - closest_y).powi(2)).sqrt();
                 let effective = dist - seg.width / 2.0;
+
+                if effective < best_dist {
+                    best_dist = effective;
+                    best_id = Some(path.id);
+                }
+            }
+        }
+
+        if best_dist <= threshold {
+            best_id
+        } else {
+            None
+        }
+    }
+
+    fn hit_test_paths(&self, lx: f32, ly: f32) -> Option<u64> {
+        let w = self.layout_rect.width;
+        let h = self.layout_rect.height;
+        if w <= 0.0 || h <= 0.0 {
+            return None;
+        }
+        let transform = Transform::from_view_state(&self.view_state, w, h);
+        let threshold = 5.0;
+
+        let mut best_dist = f32::INFINITY;
+        let mut best_id = None;
+
+        for path in &self.paths {
+            if path.points.len() < 2 {
+                continue;
+            }
+
+            let n = path.points.len();
+            let last = if path.closed { n } else { n - 1 };
+
+            for i in 0..last {
+                let (sx, sy) = path.points[i];
+                let (ex, ey) = path.points[(i + 1) % n];
+                let ax = transform.x_to_px(sx);
+                let ay = transform.y_to_px(sy);
+                let bx = transform.x_to_px(ex);
+                let by = transform.y_to_px(ey);
+
+                let dx = bx - ax;
+                let dy = by - ay;
+                let len_sq = dx * dx + dy * dy;
+                if len_sq < 0.001 {
+                    continue;
+                }
+
+                let t = ((lx - ax) * dx + (ly - ay) * dy) / len_sq;
+                let t = t.clamp(0.0, 1.0);
+                let closest_x = ax + t * dx;
+                let closest_y = ay + t * dy;
+                let dist = ((lx - closest_x).powi(2) + (ly - closest_y).powi(2)).sqrt();
+                let effective = dist - path.width / 2.0;
 
                 if effective < best_dist {
                     best_dist = effective;
@@ -3805,6 +4085,21 @@ impl Widget for Plot {
                                 self.render_generation += 1;
                             }
 
+                            // Path marker hover tracking
+                            let hovered_p = self.hit_test_paths(lx, ly);
+                            if hovered_p != self.hovered_path {
+                                if let Some(old) = self.hovered_path {
+                                    self.pending_path_events
+                                        .push(PlotPathEvent::HoverLeave { id: old });
+                                }
+                                if let Some(new) = hovered_p {
+                                    self.pending_path_events
+                                        .push(PlotPathEvent::HoverEnter { id: new });
+                                }
+                                self.hovered_path = hovered_p;
+                                self.render_generation += 1;
+                            }
+
                             true
                         } else {
                             false
@@ -4059,6 +4354,14 @@ impl Widget for Plot {
                                         if let Some(spid) = self.hit_test_styled_paths(lx, ly) {
                                             self.pending_styled_path_events
                                                 .push(PlotStyledPathEvent::Clicked { id: spid });
+                                        }
+                                    }
+
+                                    // Path marker click
+                                    if self.object_selection.is_empty() {
+                                        if let Some(pid) = self.hit_test_paths(lx, ly) {
+                                            self.pending_path_events
+                                                .push(PlotPathEvent::Clicked { id: pid });
                                         }
                                     }
 

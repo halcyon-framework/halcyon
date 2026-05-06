@@ -56,6 +56,9 @@ pub(crate) struct RenderParams {
     /// Pre-computed styled path vertices (per-segment colored overlay quads).
     pub styled_path_vertices: Vec<OverlayVertex>,
 
+    /// Pre-computed path marker vertices (uniform-style polyline overlay quads).
+    pub path_vertices: Vec<OverlayVertex>,
+
     pub color_scheme: PlotColorScheme,
 }
 
@@ -968,6 +971,22 @@ impl PlotRenderer {
                 pass.set_bind_group(0, &self.overlay_bind_group, &[]);
                 pass.set_vertex_buffer(0, sp_buffer.slice(..));
                 pass.draw(0..params.styled_path_vertices.len() as u32, 0..1);
+            }
+
+            // Path markers (overlay pipeline)
+            if !params.path_vertices.is_empty() {
+                let path_buffer =
+                    self.gpu
+                        .device
+                        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some("Path Marker Buffer"),
+                            contents: bytemuck::cast_slice(&params.path_vertices),
+                            usage: wgpu::BufferUsages::VERTEX,
+                        });
+                pass.set_pipeline(&self.overlay_pipeline);
+                pass.set_bind_group(0, &self.overlay_bind_group, &[]);
+                pass.set_vertex_buffer(0, path_buffer.slice(..));
+                pass.draw(0..params.path_vertices.len() as u32, 0..1);
             }
 
             // Circle markers (SDF shader)

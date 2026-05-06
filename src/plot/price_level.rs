@@ -401,3 +401,42 @@ pub enum PlotStyledPathEvent {
     HoverEnter { id: u64 },
     HoverLeave { id: u64 },
 }
+
+/// Polyline through n world-coordinate waypoints with uniform style.
+/// Rendering target for PlotRouter-produced paths and manual annotations.
+#[derive(Debug, Clone)]
+pub struct PlotPath {
+    pub id: u64,
+    pub points: Vec<(f64, f64)>,
+    pub color: Color,
+    pub width: f32,
+    pub line_style: PlotLineStyle,
+    pub closed: bool,
+    pub arrow_end: bool,
+    pub arrow_size: f32,
+    pub group: Option<String>,
+}
+
+impl Default for PlotPath {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            points: Vec::new(),
+            color: Color::from_srgb(1.0, 1.0, 1.0, 0.8),
+            width: 1.0,
+            line_style: PlotLineStyle::Solid,
+            closed: false,
+            arrow_end: false,
+            arrow_size: 8.0,
+            group: None,
+        }
+    }
+}
+
+/// Events emitted by path interaction.
+#[derive(Debug, Clone)]
+pub enum PlotPathEvent {
+    Clicked { id: u64 },
+    HoverEnter { id: u64 },
+    HoverLeave { id: u64 },
+}

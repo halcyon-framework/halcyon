@@ -11,9 +11,9 @@ use halcyon::core::paint::Color;
 use halcyon::core::widget::Widget;
 use halcyon::plot::{
     BarPoint, BarSeries, BarStyle, CandleSeries, DataBounds, DataUpdate, LabelConfig, LineSeries,
-    LineStyle, Plot, PlotBezier, PlotCircle, PlotLine, PlotLineStyle, PlotRegion, PlotRenderPool,
-    PlotStyledPath, PlotTag, PriceLevel, PriceLevelLine, RenderCandle, StyledSegment, TagAnchor,
-    TagLine, ViewState,
+    LineStyle, Plot, PlotBezier, PlotCircle, PlotLine, PlotLineStyle, PlotPath, PlotRegion,
+    PlotRenderPool, PlotRouter, PlotStyledPath, PlotTag, PriceLevel, PriceLevelLine, RenderCandle,
+    StyledSegment, TagAnchor, TagLine, ViewState,
 };
 use halcyon::prelude::*;
 use std::sync::Arc;
@@ -654,6 +654,15 @@ impl Screen for LiveScreen {
                     },
                 ],
                 group: Some("orders".into()),
+            })
+            // Manual PlotPath (triangle shape)
+            .with_path(PlotPath {
+                id: 400,
+                points: vec![(300.0, 99.0), (450.0, 101.5), (600.0, 99.5)],
+                color: Color::from_hex(0xF39C12).with_alpha(0.7),
+                width: 1.0,
+                closed: true,
+                ..PlotPath::default()
             })
             .with_tool(Box::new(halcyon::plot::tool::MeasureTool::new()))
             .with_tool(Box::new(halcyon::plot::tool::HorizontalLineTool::new()))
