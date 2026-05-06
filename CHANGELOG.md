@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.15.3-alpha] — 2026-05-06
+
+### Changed
+- **GroupBox dynamic-children stacking now respects theme spacing** — the SPEC-HAL-319 standalone branch in `GroupBox::layout()` adds `cx.theme.spacing.s` between consecutive children instead of butting them flush. The wired-content path is unchanged.
+
 ## [0.15.2-alpha] — 2026-05-06
 
 ### Fixed

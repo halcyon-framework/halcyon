@@ -184,9 +184,13 @@ impl Widget for GroupBox {
         } else if !children.is_empty() {
             // SPEC-HAL-319: Standalone GroupBox composed at runtime — no
             // single content child. Stack the live tree's children
-            // vertically inside the padded content area.
+            // vertically inside the padded content area with theme spacing.
+            let spacing = cx.theme.spacing.s;
             let mut total = 0.0_f32;
-            for &child_id in children {
+            for (i, &child_id) in children.iter().enumerate() {
+                if i > 0 {
+                    total += spacing;
+                }
                 let child_size = cx.layout_child(child_id, inner_constraints);
                 cx.set_child_rect(
                     child_id,
