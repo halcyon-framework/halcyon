@@ -4955,6 +4955,12 @@ pub struct AppConfig {
     /// Agent action channel receiver. If set, the engine drains
     /// agent actions during Phase 1 alongside OS events.
     pub agent_action_rx: Option<crate::core::agent::AgentActionReceiver>,
+    /// Agent WebSocket server port. None = no server.
+    pub agent_server_port: Option<u16>,
+    /// Internal: event receiver for server thread.
+    pub(crate) _agent_event_rx_for_server: Option<crate::core::agent::AgentEventReceiver>,
+    /// Internal: action sender for server thread.
+    pub(crate) _agent_action_tx_for_server: Option<crate::core::agent::AgentActionSender>,
 }
 
 impl Default for AppConfig {
@@ -4966,6 +4972,9 @@ impl Default for AppConfig {
             theme: Theme::default(),
             agent_tx: None,
             agent_action_rx: None,
+            agent_server_port: None,
+            _agent_event_rx_for_server: None,
+            _agent_action_tx_for_server: None,
         }
     }
 }
@@ -5006,6 +5015,20 @@ impl AppConfig {
         self.agent_tx = Some(event_tx);
         self.agent_action_rx = Some(action_rx);
         (self, event_rx, action_tx)
+    }
+
+    /// Enable agent WebSocket server. Creates channels automatically.
+    pub fn with_agent_server(mut self, port: u16) -> Self {
+        self.agent_server_port = Some(port);
+        if self.agent_tx.is_none() {
+            let (event_tx, event_rx) = crate::core::agent::agent_event_channel();
+            let (action_tx, action_rx) = crate::core::agent::agent_action_channel();
+            self.agent_tx = Some(event_tx);
+            self.agent_action_rx = Some(action_rx);
+            self._agent_event_rx_for_server = Some(event_rx);
+            self._agent_action_tx_for_server = Some(action_tx);
+        }
+        self
     }
 }
 
@@ -5227,6 +5250,19 @@ impl App {
         let agent_tx = self.config.agent_tx.clone();
         let agent_action_rx = self.config.agent_action_rx.take();
         event_router.set_agent_tx(agent_tx.clone());
+        let _agent_server_handle = self.config.agent_server_port.map(|port| {
+            let event_rx = self
+                .config
+                ._agent_event_rx_for_server
+                .take()
+                .expect("agent_event_rx must exist when server port is set");
+            let action_tx = self
+                .config
+                ._agent_action_tx_for_server
+                .take()
+                .expect("agent_action_tx must exist when server port is set");
+            crate::core::agent_server::start_agent_server(port, event_rx, action_tx)
+        });
         let mut frame_number: u64 = 0;
         let mut fused_events = Vec::new();
         let mut last_cursor_pos = (0.0, 0.0);

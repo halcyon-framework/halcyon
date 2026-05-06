@@ -4,11 +4,13 @@
 // Fire-and-forget: if no agent is listening, events are dropped.
 // INV-317-3: Channel is bounded, never blocks the render loop.
 
+use serde::{Deserialize, Serialize};
 use std::time::Instant;
 
 /// A structured event emitted by the Halcyon engine for agent observation.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct AgentEvent {
+    #[serde(skip)]
     pub timestamp: Instant,
     pub kind: AgentEventKind,
 }
@@ -23,7 +25,7 @@ impl AgentEvent {
 }
 
 /// Categories of observable events.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub enum AgentEventKind {
     // -- Focus --
     /// Keyboard focus moved from one widget to another.
@@ -83,7 +85,7 @@ pub fn emit(sender: &AgentEventSender, kind: AgentEventKind) {
 /// An action the agent wants to perform on the UI.
 /// Converted to FusedInputEvent and processed through the normal
 /// dispatch pipeline. INV-317-1: same path as OS events.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Deserialize)]
 pub enum AgentAction {
     /// Click a widget (pointer down + up at widget center).
     Click { widget_id: u64 },
@@ -109,7 +111,7 @@ pub enum AgentAction {
 
 /// Simplified modifier set for agent actions.
 /// Avoids requiring the agent to construct internal Modifiers struct.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct AgentModifiers {
     pub ctrl: bool,
     pub shift: bool,
@@ -120,7 +122,7 @@ pub struct AgentModifiers {
 /// Key codes exposed to agents. Mirrors the internal KeyCode enum
 /// but only the commonly needed keys. Agents use string names
 /// that are parsed into these.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Deserialize)]
 pub enum KeyCode {
     Enter,
     Escape,

@@ -2,6 +2,7 @@ mod scene_frame_guard;
 
 pub mod action_palette_modal;
 pub mod agent;
+pub mod agent_server;
 pub mod animation;
 pub mod app;
 pub mod authority;

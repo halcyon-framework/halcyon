@@ -1,55 +1,26 @@
-// SPEC-HAL-317: Agent Event + Action Channel demo
+// SPEC-HAL-317: Agent WebSocket Demo
 //
-// Creates an App with the agent channels enabled, spawns an agent
-// thread that observes events and acts after a delay. Console
-// prints agent events for every focus change, click, keystroke,
-// text input, and frame render.
+// Runs the demo with the built-in agent WebSocket server. External
+// agents (e.g. examples/agent_test_client) connect and observe
+// events / inject actions over JSON.
 
-use halcyon::core::agent::{AgentActionSender, AgentEventReceiver};
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::widget::Widget;
 use halcyon::prelude::*;
-use std::thread;
 
 fn main() {
-    println!("=== Agent Event + Action Demo (SPEC-HAL-317) ===");
-    println!("Agent will type 'Hello from Agent!' after 2 seconds.");
+    println!("=== Agent WebSocket Demo (SPEC-HAL-317) ===");
+    println!("WebSocket server on ws://localhost:9317");
+    println!("Run: cargo run --example agent_test_client");
     println!("Close window to exit.");
 
-    let config = AppConfig::new("Agent Demo").with_size(600.0, 400.0);
-    let (config, agent_rx, agent_tx) = config.with_agent_channel();
-
-    // Spawn agent thread: observe events, act after delay
-    thread::spawn(move || {
-        agent_worker(agent_rx, agent_tx);
-    });
-
-    let app = App::new(config);
+    let app = App::new(
+        AppConfig::new("Agent Demo")
+            .with_size(600.0, 400.0)
+            .with_agent_server(9317),
+    );
     app.run(AgentDemoScreen::new());
-}
-
-fn agent_worker(rx: AgentEventReceiver, tx: AgentActionSender) {
-    use halcyon::core::agent::AgentAction;
-
-    // Wait 2 seconds, then type into the focused widget
-    std::thread::sleep(std::time::Duration::from_secs(2));
-
-    println!("[AGENT] Sending: TypeText 'Hello from Agent!'");
-    let _ = tx.send(AgentAction::TypeText {
-        text: "Hello from Agent!".into(),
-    });
-
-    // Continue logging events
-    while let Ok(event) = rx.recv() {
-        let elapsed = event.timestamp.elapsed();
-        println!(
-            "[AGENT {:>8.1}ms ago] {:?}",
-            elapsed.as_secs_f64() * 1000.0,
-            event.kind
-        );
-    }
-    println!("[AGENT] Channel closed.");
 }
 
 struct AgentDemoScreen {
