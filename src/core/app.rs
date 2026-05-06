@@ -4942,6 +4942,34 @@ impl AppConfig {
     }
 }
 
+/// SPEC-HAL-319: Pending composition action.
+///
+/// Queued during Phase 1 (agent action drain) and applied during
+/// Phase 2 (deferred mutation), per SPEC-HAL-002 §3.8 / §4.2 —
+/// structural tree mutations must not happen mid-frame during
+/// event processing.
+enum PendingComposition {
+    AddWidget {
+        parent_id: u64,
+        widget_type: String,
+        config: serde_json::Value,
+        hint: Option<String>,
+    },
+    RemoveWidget {
+        widget_id: u64,
+    },
+    ClearChildren {
+        widget_id: u64,
+    },
+    SetHint {
+        widget_id: u64,
+        hint: String,
+    },
+    Snapshot {
+        name: String,
+    },
+}
+
 /// SPEC-HAL-317: Convert an AgentAction into a FusedInputEvent.
 ///
 /// Resolves widget IDs to screen coordinates for pointer events.
@@ -5688,6 +5716,10 @@ impl App {
         // and emitted one (or a few) per frame for visual pacing.
         let mut agent_typing_queue: Vec<char> = Vec::new();
         let mut agent_typing_chars_per_frame: usize = 1;
+        // SPEC-HAL-319 + SPEC-HAL-002 §3.8/§4.2: Composition actions are
+        // queued during Phase 1 (agent action drain) and applied during
+        // Phase 2 (deferred mutation phase), never inline.
+        let mut pending_compositions: Vec<PendingComposition> = Vec::new();
         let mut frame_number: u64 = 0;
         let mut fused_events = Vec::new();
         let mut last_cursor_pos = (0.0, 0.0);
@@ -6153,75 +6185,61 @@ impl App {
                                             }
                                         }
 
-                                        // SPEC-HAL-319: Process composition actions
+                                        // SPEC-HAL-319 + SPEC-HAL-002 §3.8/§4.2:
+                                        // Queue composition actions for Phase 2. Structural
+                                        // tree mutations must not happen during Phase 1.
                                         match &action {
                                             crate::core::agent::AgentAction::AddWidget {
                                                 parent_id,
                                                 widget_type,
-                                                index,
+                                                index: _,
                                                 config,
                                                 hint,
                                             } => {
-                                                if let Some(ref tx) = agent_tx {
-                                                    let result = process_add_widget(
-                                                        &mut widget_tree,
-                                                        *parent_id,
-                                                        widget_type,
-                                                        *index,
-                                                        config,
-                                                        hint.as_deref(),
-                                                    );
-                                                    crate::core::agent::emit(tx, result);
-                                                }
+                                                pending_compositions.push(
+                                                    PendingComposition::AddWidget {
+                                                        parent_id: *parent_id,
+                                                        widget_type: widget_type.clone(),
+                                                        config: config.clone(),
+                                                        hint: hint.clone(),
+                                                    },
+                                                );
                                             }
                                             crate::core::agent::AgentAction::RemoveWidget {
                                                 widget_id,
                                             } => {
-                                                if let Some(ref tx) = agent_tx {
-                                                    let result = process_remove_widget(
-                                                        &mut widget_tree,
-                                                        *widget_id,
-                                                    );
-                                                    crate::core::agent::emit(tx, result);
-                                                }
+                                                pending_compositions.push(
+                                                    PendingComposition::RemoveWidget {
+                                                        widget_id: *widget_id,
+                                                    },
+                                                );
                                             }
                                             crate::core::agent::AgentAction::ClearChildren {
                                                 widget_id,
                                             } => {
-                                                if let Some(ref tx) = agent_tx {
-                                                    let result = process_clear_children(
-                                                        &mut widget_tree,
-                                                        *widget_id,
-                                                    );
-                                                    crate::core::agent::emit(tx, result);
-                                                }
+                                                pending_compositions.push(
+                                                    PendingComposition::ClearChildren {
+                                                        widget_id: *widget_id,
+                                                    },
+                                                );
                                             }
                                             crate::core::agent::AgentAction::SetHint {
                                                 widget_id,
                                                 hint,
                                             } => {
-                                                let wid = crate::utils::id::TreeWidgetId(
-                                                    *widget_id,
+                                                pending_compositions.push(
+                                                    PendingComposition::SetHint {
+                                                        widget_id: *widget_id,
+                                                        hint: hint.clone(),
+                                                    },
                                                 );
-                                                if let Some(node_id) =
-                                                    widget_tree.find_node_by_widget_id(wid)
-                                                {
-                                                    widget_tree
-                                                        .set_agent_hint(node_id, hint.clone());
-                                                }
                                             }
                                             crate::core::agent::AgentAction::Snapshot { name } => {
-                                                if let Some(ref tx) = agent_tx {
-                                                    let blueprint =
-                                                        build_blueprint(&widget_tree, name);
-                                                    crate::core::agent::emit(
-                                                        tx,
-                                                        crate::core::agent::AgentEventKind::BlueprintSnapshot {
-                                                            name: name.clone(),
-                                                            data: blueprint,
-                                                        },
-                                                    );
-                                                }
+                                                pending_compositions.push(
+                                                    PendingComposition::Snapshot {
+                                                        name: name.clone(),
+                                                    },
+                                                );
                                             }
                                             _ => {}
                                         }
@@ -6567,6 +6585,75 @@ impl App {
                                 // This allows authority owners to mutate their state in response to
                                 // child widget intents, with changes reflected in the upcoming layout.
                                 run_deferred_mutation_phase(&mut widget_tree);
+
+                                // SPEC-HAL-319 + SPEC-HAL-002 §3.8/§4.2:
+                                // Apply pending composition actions (Phase 2 — Deferred Mutations).
+                                // Structural tree mutations happen here, not during event processing,
+                                // so the upcoming layout pass naturally visits all new nodes.
+                                if !pending_compositions.is_empty() {
+                                    for action in pending_compositions.drain(..) {
+                                        match action {
+                                            PendingComposition::AddWidget {
+                                                parent_id,
+                                                widget_type,
+                                                config,
+                                                hint,
+                                            } => {
+                                                if let Some(ref tx) = agent_tx {
+                                                    let result = process_add_widget(
+                                                        &mut widget_tree,
+                                                        parent_id,
+                                                        &widget_type,
+                                                        None,
+                                                        &config,
+                                                        hint.as_deref(),
+                                                    );
+                                                    crate::core::agent::emit(tx, result);
+                                                }
+                                            }
+                                            PendingComposition::RemoveWidget { widget_id } => {
+                                                if let Some(ref tx) = agent_tx {
+                                                    let result = process_remove_widget(
+                                                        &mut widget_tree,
+                                                        widget_id,
+                                                    );
+                                                    crate::core::agent::emit(tx, result);
+                                                }
+                                            }
+                                            PendingComposition::ClearChildren { widget_id } => {
+                                                if let Some(ref tx) = agent_tx {
+                                                    let result = process_clear_children(
+                                                        &mut widget_tree,
+                                                        widget_id,
+                                                    );
+                                                    crate::core::agent::emit(tx, result);
+                                                }
+                                            }
+                                            PendingComposition::SetHint { widget_id, hint } => {
+                                                let wid =
+                                                    crate::utils::id::TreeWidgetId(widget_id);
+                                                if let Some(node_id) =
+                                                    widget_tree.find_node_by_widget_id(wid)
+                                                {
+                                                    widget_tree.set_agent_hint(node_id, hint);
+                                                }
+                                            }
+                                            PendingComposition::Snapshot { name } => {
+                                                if let Some(ref tx) = agent_tx {
+                                                    let blueprint =
+                                                        build_blueprint(&widget_tree, &name);
+                                                    crate::core::agent::emit(
+                                                        tx,
+                                                        crate::core::agent::AgentEventKind::BlueprintSnapshot {
+                                                            name,
+                                                            data: blueprint,
+                                                        },
+                                                    );
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
 
                                 // Build and render scene
                                 // SPEC-HAL-021 Stage 3: Advance TransitionLayer and pass timeline to build_scene

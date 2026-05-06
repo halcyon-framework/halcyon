@@ -44,13 +44,7 @@ fn main() {
     );
 
     // Spacer after title
-    add_widget(
-        &mut ws,
-        root_id,
-        "FixedSpacer",
-        r#"{"height":12.0}"#,
-        None,
-    );
+    add_widget(&mut ws, root_id, "FixedSpacer", r#"{"height":12.0}"#, None);
 
     // === General Section ===
     let general = add_widget(
@@ -176,13 +170,7 @@ fn main() {
     );
 
     // === Button Row ===
-    add_widget(
-        &mut ws,
-        root_id,
-        "FixedSpacer",
-        r#"{"height":16.0}"#,
-        None,
-    );
+    add_widget(&mut ws, root_id, "FixedSpacer", r#"{"height":16.0}"#, None);
 
     let button_row = add_widget(
         &mut ws,
@@ -222,7 +210,10 @@ fn main() {
             let wtype = w.get("widget_type").and_then(|v| v.as_str()).unwrap_or("?");
             let hint = w.get("hint").and_then(|v| v.as_str()).unwrap_or("");
             let label = w.get("label").and_then(|v| v.as_str()).unwrap_or("");
-            let focusable = w.get("focusable").and_then(|v| v.as_bool()).unwrap_or(false);
+            let focusable = w
+                .get("focusable")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
 
             if !hint.is_empty() || !label.is_empty() || focusable {
                 let mut line = format!("  [{}] {}", id, wtype);

@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.15.1-alpha] — 2026-05-06
+
+### Fixed
+- **Composition actions now execute in Phase 2 (SPEC-HAL-319 + SPEC-HAL-002 §3.8/§4.2)** — `AddWidget`, `RemoveWidget`, `ClearChildren`, `SetHint`, and `Snapshot` were mutating the widget tree mid-frame during the agent action drain (Phase 1), which violated the constitutional invariant "structural operations only between frames" and was the root cause of `INV-PAINT-REQUIRES-LAYOUT-EPOCH` panics on dynamically added widgets. Phase 1 now queues the actions into a new `PendingComposition` buffer; the buffer is drained immediately after `run_deferred_mutation_phase` (Phase 2), so the upcoming layout pass naturally visits all new nodes within the same frame. Fixes the layout/paint-epoch mismatch on `compose_settings`, removes the resize-time panic, and gives all dynamically composed widgets non-zero bounds.
+
 ## [0.15.0-alpha] — 2026-05-06
 
 ### Added
