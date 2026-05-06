@@ -47,54 +47,6 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 // ============================================================================
-// HAL Debug Logging Helper
-// ============================================================================
-
-/// Check if a HAL debug environment variable is set.
-/// Uses a static cache to avoid repeated env var lookups in hot paths.
-#[inline]
-fn hal_dbg_enabled(var: &str) -> bool {
-    use std::collections::HashMap;
-    use std::sync::{Mutex, OnceLock};
-
-    static CACHE: OnceLock<Mutex<HashMap<&'static str, bool>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-
-    // Fast path: check cache first
-    if let Ok(guard) = cache.lock() {
-        if let Some(&cached) = guard.get(var) {
-            return cached;
-        }
-    }
-
-    // Slow path: lookup and cache
-    let result = std::env::var_os(var).is_some();
-    if let Ok(mut guard) = cache.lock() {
-        // Intern the string for static lifetime (only for known debug vars)
-        let key: &'static str = match var {
-            "HAL_DEBUG_FRAME_SIZES" => "HAL_DEBUG_FRAME_SIZES",
-            "HAL_DEBUG_RESIZE_LAYOUT" => "HAL_DEBUG_RESIZE_LAYOUT",
-            "HAL_DEBUG_BG_PREPASS" => "HAL_DEBUG_BG_PREPASS",
-            "HAL_DEBUG_PATH_ORDER" => "HAL_DEBUG_PATH_ORDER",
-            "HAL_DEBUG_HIT" => "HAL_DEBUG_HIT",
-            "HAL_DEBUG_HIT_TRACE_NODE" => "HAL_DEBUG_HIT_TRACE_NODE",
-            "HAL_DEBUG_FLEX_WRAP" => "HAL_DEBUG_FLEX_WRAP",
-            "HAL_DEBUG_WRAP_TRANSITION" => "HAL_DEBUG_WRAP_TRANSITION",
-            "HAL_DEBUG_LAYOUT_CACHE" => "HAL_DEBUG_LAYOUT_CACHE",
-            "HAL_DEBUG_SCROLL" => "HAL_DEBUG_SCROLL",
-            "HAL_DEBUG_FLOWGRID" => "HAL_DEBUG_FLOWGRID",
-            "HAL_TEXTAREA_PAINT_DIAG" => "HAL_TEXTAREA_PAINT_DIAG",
-            "HAL_TEXTAREA_SCROLL_DIAG" => "HAL_TEXTAREA_SCROLL_DIAG",
-            "HAL_PROFILE_RESIZE" => "HAL_PROFILE_RESIZE",
-            "HAL_DEBUG_VP_ROOT" => "HAL_DEBUG_VP_ROOT",
-            _ => return result, // Unknown var, don't cache
-        };
-        guard.insert(key, result);
-    }
-    result
-}
-
-// ============================================================================
 // SPEC-HAL-131A Stage 16: Anchor Resolution Phase Tracking
 // ============================================================================
 //
@@ -1768,16 +1720,6 @@ pub fn run_single_frame(
             let outputs = renderer.render_multi(compiled);
             // Platform-layer submission (INV-RG-013) for each target
             for output in outputs {
-                // HAL_DEBUG_FRAME_SIZES: Log present/submit (Probe E)
-                if hal_dbg_enabled("HAL_DEBUG_FRAME_SIZES") {
-                    let tex = &output.surface_output.texture;
-                    eprintln!(
-                        "[HAL_FRAME] E. present: surface={:?} texture=({}, {})",
-                        output.surface_id.raw(),
-                        tex.width(),
-                        tex.height(),
-                    );
-                }
                 renderer.submit_and_present(output);
             }
             renderer.advance_frame();
@@ -2261,13 +2203,6 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
     // SPEC-HAL-035: If neither this node nor any ancestor is dirty, skip entirely
     // This is a conservative check - we only skip when we're certain nothing changed
     if !subtree_dirty {
-        // HAL_DEBUG_BG_PREPASS: Log paint skip
-        if hal_dbg_enabled("HAL_DEBUG_BG_PREPASS") {
-            eprintln!(
-                "[PAINT_SKIP] node={:?} dirty_flags={:?} ancestor_dirty={}",
-                node_id, dirty_flags, ancestor_dirty
-            );
-        }
         return;
     }
 
@@ -5589,16 +5524,6 @@ impl App {
                                 if let Some(size) = pending_resize.take() {
                                     let resize_frame_start = Instant::now();
 
-                                    // HAL_DEBUG_RESIZE: Log resize ingress (Probe A)
-                                    if hal_dbg_enabled("HAL_DEBUG_RESIZE") {
-                                        eprintln!(
-                                            "[HAL_RESIZE] A. ingress: surface={:?} physical=({}, {})",
-                                            base_surface_id.raw(),
-                                            size.width,
-                                            size.height
-                                        );
-                                    }
-
                                     // SPEC-HAL-081B: Resize via render target registry
                                     let resize_target_start = Instant::now();
                                     let _ = renderer
@@ -5630,13 +5555,6 @@ impl App {
                                         "frame: resize applied"
                                     );
 
-                                    // HAL_DEBUG_RESIZE_LAYOUT: Log resize event
-                                    if hal_dbg_enabled("HAL_DEBUG_RESIZE_LAYOUT") {
-                                        eprintln!(
-                                            "[HAL_DEBUG_RESIZE_LAYOUT] Resized: logical=({:.1},{:.1})",
-                                            logical_w, logical_h
-                                        );
-                                    }
                                 }
 
                                 let physical_size = window.inner_size();
@@ -5646,23 +5564,6 @@ impl App {
                                 let logical_h = physical_size.height as f32 / scale;
                                 let constraints =
                                     Constraints::loose(Size::new(logical_w, logical_h));
-
-                                // [VP ROOT] instrumentation: window inner size, scale, framebuffer, root constraints
-                                // Gated behind HAL_DEBUG_VP_ROOT env var (off by default)
-                                if hal_dbg_enabled("HAL_DEBUG_VP_ROOT") {
-                                    static VP_ROOT_LOGGED: std::sync::atomic::AtomicBool =
-                                        std::sync::atomic::AtomicBool::new(false);
-                                    if !VP_ROOT_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                                        eprintln!(
-                                            "[VP ROOT] inner=({:.1},{:.1}) scale={:.2} fb=({},{}) root_constraints=(min={:.1},{:.1} max={:.1},{:.1})",
-                                            logical_w, logical_h,
-                                            scale,
-                                            physical_size.width, physical_size.height,
-                                            constraints.min_width, constraints.min_height,
-                                            constraints.max_width, constraints.max_height
-                                        );
-                                    }
-                                }
 
                                 // SPEC-HAL-041/042: Canonical frame timing
                                 let frame_time = ticker.begin_frame();
@@ -6165,21 +6066,6 @@ impl App {
                                     animation_needed = true;
                                 }
 
-                                // HAL_DEBUG_RESIZE_LAYOUT: Log frame stats after build_scene
-                                if hal_dbg_enabled("HAL_DEBUG_RESIZE_LAYOUT") {
-                                    let layout_passes = debug_reset_layout_pass_count();
-                                    let frame_num = debug_increment_frame();
-                                    if layout_passes > 0 {
-                                        eprintln!(
-                                            "[HAL_DEBUG_RESIZE_LAYOUT] Frame {} layout_passes={} size=({:.1},{:.1})",
-                                            frame_num,
-                                            layout_passes,
-                                            logical_w,
-                                            logical_h
-                                        );
-                                    }
-                                }
-
                                 // ============================================================
                                 // SPEC-HAL-083 Phase-4: Scene Diff at UI→Render Handoff
                                 //
@@ -6280,16 +6166,6 @@ impl App {
                                         // Platform-layer submission (INV-RG-013) for each target
                                         let submit_start = Instant::now();
                                         for output in outputs {
-                                            // HAL_DEBUG_FRAME_SIZES: Log present/submit (Probe E)
-                                            if hal_dbg_enabled("HAL_DEBUG_FRAME_SIZES") {
-                                                let tex = &output.surface_output.texture;
-                                                eprintln!(
-                                                    "[HAL_FRAME] E. present: surface={:?} texture=({}, {})",
-                                                    output.surface_id.raw(),
-                                                    tex.width(),
-                                                    tex.height(),
-                                                );
-                                            }
                                             renderer.submit_and_present(output);
                                         }
                                         let submit_us = submit_start.elapsed().as_micros();
