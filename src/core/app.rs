@@ -76,41 +76,11 @@ thread_local! {
 }
 
 // ============================================================================
-// HAL_DEBUG_RESIZE_LAYOUT: Track layout passes per frame during resize
-// ============================================================================
-thread_local! {
-    static LAYOUT_PASS_COUNT: Cell<u32> = const { Cell::new(0) };
-    static FRAME_COUNT: Cell<u64> = const { Cell::new(0) };
-}
-
-fn debug_increment_layout_pass() {
-    LAYOUT_PASS_COUNT.with(|c| c.set(c.get() + 1));
-}
-
-fn debug_reset_layout_pass_count() -> u32 {
-    LAYOUT_PASS_COUNT.with(|c| {
-        let count = c.get();
-        c.set(0);
-        count
-    })
-}
-
-fn debug_increment_frame() -> u64 {
-    FRAME_COUNT.with(|c| {
-        let frame = c.get() + 1;
-        c.set(frame);
-        frame
-    })
-}
-
-// ============================================================================
 // SINGLE-LAYOUT-PER-FRAME INVARIANT ENFORCEMENT
 // ============================================================================
 thread_local! {
     /// Count of layout_tree calls in current frame
     static LAYOUT_TREE_CALLS_THIS_FRAME: Cell<u32> = const { Cell::new(0) };
-    /// Current frame number for tracking
-    static CURRENT_FRAME_NUMBER: Cell<u64> = const { Cell::new(0) };
 }
 
 // ============================================================================
@@ -152,7 +122,6 @@ pub fn in_frame_critical_section() -> bool {
 /// Called at start of each frame to reset layout_tree call counter
 fn frame_begin_layout_tracking() {
     LAYOUT_TREE_CALLS_THIS_FRAME.with(|c| c.set(0));
-    CURRENT_FRAME_NUMBER.with(|c| c.set(c.get() + 1));
 }
 
 /// Called at start of layout_tree to count and assert single-call invariant
@@ -162,11 +131,6 @@ fn layout_tree_call_enter() -> u32 {
         c.set(count);
         count
     })
-}
-
-/// Get current layout_tree call count for this frame
-fn layout_tree_calls_this_frame() -> u32 {
-    LAYOUT_TREE_CALLS_THIS_FRAME.with(|c| c.get())
 }
 
 /// DEBUG: Get current layout epoch for stamping/checking.
@@ -1913,9 +1877,6 @@ fn layout_node(
             return cached_size;
         }
     }
-
-    // HAL_DEBUG_RESIZE_LAYOUT: Count layout passes
-    debug_increment_layout_pass();
 
     // SPEC-HAL-026: Remember size before layout for change detection
     // SPEC-HAL-141: Use getter for private geometry field
