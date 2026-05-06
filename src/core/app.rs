@@ -4952,6 +4952,9 @@ pub struct AppConfig {
     /// Agent event channel sender. If set, UI events are emitted
     /// for agent observation. None = no agent events emitted.
     pub agent_tx: Option<crate::core::agent::AgentEventSender>,
+    /// Agent action channel receiver. If set, the engine drains
+    /// agent actions during Phase 1 alongside OS events.
+    pub agent_action_rx: Option<crate::core::agent::AgentActionReceiver>,
 }
 
 impl Default for AppConfig {
@@ -4962,6 +4965,7 @@ impl Default for AppConfig {
             height: 600.0,
             theme: Theme::default(),
             agent_tx: None,
+            agent_action_rx: None,
         }
     }
 }
@@ -4988,12 +4992,138 @@ impl AppConfig {
         self
     }
 
-    /// Enable agent event channel. Returns the receiver for the agent
-    /// and stores the sender in the config.
-    pub fn with_agent_channel(mut self) -> (Self, crate::core::agent::AgentEventReceiver) {
-        let (tx, rx) = crate::core::agent::agent_event_channel();
-        self.agent_tx = Some(tx);
-        (self, rx)
+    /// Enable agent channels (event observation + action injection).
+    /// Returns (config, event_receiver, action_sender).
+    pub fn with_agent_channel(
+        mut self,
+    ) -> (
+        Self,
+        crate::core::agent::AgentEventReceiver,
+        crate::core::agent::AgentActionSender,
+    ) {
+        let (event_tx, event_rx) = crate::core::agent::agent_event_channel();
+        let (action_tx, action_rx) = crate::core::agent::agent_action_channel();
+        self.agent_tx = Some(event_tx);
+        self.agent_action_rx = Some(action_rx);
+        (self, event_rx, action_tx)
+    }
+}
+
+/// SPEC-HAL-317: Convert an AgentAction into a FusedInputEvent.
+///
+/// Resolves widget IDs to screen coordinates for pointer events.
+/// Returns None if the target widget doesn't exist or isn't visible.
+fn convert_agent_action(
+    action: &crate::core::agent::AgentAction,
+    tree: &WidgetTree,
+    _router: &EventRouter,
+) -> Option<FusedInputEvent> {
+    use crate::core::agent::{AgentAction, KeyCode as AK};
+    use crate::core::event::{
+        KeyCode as HK, Modifiers, PointerButton, PointerDevice, ScrollSource, WindowId,
+    };
+
+    match action {
+        AgentAction::Click { widget_id } | AgentAction::DoubleClick { widget_id } => {
+            let wid = crate::utils::id::TreeWidgetId(*widget_id);
+            let node_id = tree.find_node_by_widget_id(wid)?;
+            let rect = tree.get_absolute_paint_rect(node_id)?;
+            let center_x = rect.x + rect.width / 2.0;
+            let center_y = rect.y + rect.height / 2.0;
+
+            Some(FusedInputEvent::PointerDown {
+                window_id: WindowId(0),
+                time: Instant::now(),
+                pos: Point::new(center_x, center_y),
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                click_count: if matches!(action, AgentAction::DoubleClick { .. }) {
+                    2
+                } else {
+                    1
+                },
+            })
+        }
+
+        AgentAction::TypeText { text } => Some(FusedInputEvent::TextInput {
+            window_id: WindowId(0),
+            time: Instant::now(),
+            text: text.clone(),
+            modifiers: Modifiers::default(),
+        }),
+
+        AgentAction::KeyPress { key, modifiers } => {
+            let hal_key = match key {
+                AK::Enter => HK::Enter,
+                AK::Escape => HK::Escape,
+                AK::Tab => HK::Tab,
+                AK::Backspace => HK::Backspace,
+                AK::Delete => HK::Delete,
+                AK::Up => HK::Up,
+                AK::Down => HK::Down,
+                AK::Left => HK::Left,
+                AK::Right => HK::Right,
+                AK::Home => HK::Home,
+                AK::End => HK::End,
+                AK::PageUp => HK::PageUp,
+                AK::PageDown => HK::PageDown,
+                AK::Space => HK::Space,
+                AK::Char(c) => HK::Character(*c),
+                AK::F(n) => match n {
+                    1 => HK::F1,
+                    2 => HK::F2,
+                    3 => HK::F3,
+                    4 => HK::F4,
+                    5 => HK::F5,
+                    6 => HK::F6,
+                    7 => HK::F7,
+                    8 => HK::F8,
+                    9 => HK::F9,
+                    10 => HK::F10,
+                    11 => HK::F11,
+                    12 => HK::F12,
+                    _ => return None,
+                },
+            };
+
+            let mods = Modifiers {
+                ctrl: modifiers.ctrl,
+                shift: modifiers.shift,
+                alt: modifiers.alt,
+                meta: modifiers.meta,
+            };
+
+            Some(FusedInputEvent::KeyDown {
+                window_id: WindowId(0),
+                time: Instant::now(),
+                key_code: hal_key,
+                modifiers: mods,
+                repeat: false,
+            })
+        }
+
+        AgentAction::Focus { widget_id: _ } => {
+            // Directly request focus for the widget via the event router.
+            // This doesn't map to a FusedInputEvent — handle separately.
+            // Return None here; handle in the drain loop instead.
+            None
+        }
+
+        AgentAction::Scroll { widget_id, delta_y } => {
+            let wid = crate::utils::id::TreeWidgetId(*widget_id);
+            let node_id = tree.find_node_by_widget_id(wid)?;
+            let rect = tree.get_absolute_paint_rect(node_id)?;
+            let center_x = rect.x + rect.width / 2.0;
+            let center_y = rect.y + rect.height / 2.0;
+
+            Some(FusedInputEvent::Scroll {
+                window_id: WindowId(0),
+                time: Instant::now(),
+                pos: Point::new(center_x, center_y),
+                delta: (0.0, *delta_y),
+                source: ScrollSource::Wheel,
+            })
+        }
     }
 }
 
@@ -5027,7 +5157,7 @@ impl App {
     ///
     /// This is a blocking call that runs the event loop until the window is closed.
     /// The screen's `build()` method will be called to construct the widget tree.
-    pub fn run<S: Screen + 'static>(self, screen: S) {
+    pub fn run<S: Screen + 'static>(mut self, screen: S) {
         use crate::core::event::{Modifiers, WindowId};
         use crate::core::math::Point;
         use crate::platform::window::{
@@ -5095,6 +5225,7 @@ impl App {
         let mut input_fusion = crate::core::input_fusion::InputFusion::new();
         let mut ticker = EngineTicker::new(Instant::now());
         let agent_tx = self.config.agent_tx.clone();
+        let agent_action_rx = self.config.agent_action_rx.take();
         event_router.set_agent_tx(agent_tx.clone());
         let mut frame_number: u64 = 0;
         let mut fused_events = Vec::new();
@@ -5532,6 +5663,37 @@ impl App {
                                     &mut ticker,
                                     &mut fused_events,
                                 );
+
+                                // SPEC-HAL-317 Phase 2: Drain agent actions
+                                // INV-317-4: Actions processed during Phase 1
+                                // alongside OS events. Same dispatch pipeline.
+                                if let Some(ref action_rx) = agent_action_rx {
+                                    while let Ok(action) = action_rx.try_recv() {
+                                        // Focus is handled directly, not via FusedInputEvent
+                                        if let crate::core::agent::AgentAction::Focus {
+                                            widget_id,
+                                        } = &action
+                                        {
+                                            let wid =
+                                                crate::utils::id::TreeWidgetId(*widget_id);
+                                            let domain_state =
+                                                interaction_domains.primary_state_mut();
+                                            event_router.request_focus_for_widget(
+                                                &mut widget_tree,
+                                                wid,
+                                                domain_state,
+                                            );
+                                        }
+
+                                        if let Some(fused) = convert_agent_action(
+                                            &action,
+                                            &widget_tree,
+                                            &event_router,
+                                        ) {
+                                            fused_events.push(fused);
+                                        }
+                                    }
+                                }
 
                                 // SPEC-HAL-101 Stage-4: Set frame time for caret blinking
                                 event_router

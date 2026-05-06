@@ -75,3 +75,80 @@ pub fn agent_event_channel() -> (AgentEventSender, AgentEventReceiver) {
 pub fn emit(sender: &AgentEventSender, kind: AgentEventKind) {
     let _ = sender.try_send(AgentEvent::new(kind));
 }
+
+// ============================================================================
+// SPEC-HAL-317 Phase 2: Agent Action Channel
+// ============================================================================
+
+/// An action the agent wants to perform on the UI.
+/// Converted to FusedInputEvent and processed through the normal
+/// dispatch pipeline. INV-317-1: same path as OS events.
+#[derive(Debug, Clone)]
+pub enum AgentAction {
+    /// Click a widget (pointer down + up at widget center).
+    Click { widget_id: u64 },
+
+    /// Double-click a widget.
+    DoubleClick { widget_id: u64 },
+
+    /// Type text into the focused widget.
+    TypeText { text: String },
+
+    /// Press a key.
+    KeyPress {
+        key: KeyCode,
+        modifiers: AgentModifiers,
+    },
+
+    /// Focus a specific widget (Tab-equivalent).
+    Focus { widget_id: u64 },
+
+    /// Scroll a widget.
+    Scroll { widget_id: u64, delta_y: f32 },
+}
+
+/// Simplified modifier set for agent actions.
+/// Avoids requiring the agent to construct internal Modifiers struct.
+#[derive(Debug, Clone, Default)]
+pub struct AgentModifiers {
+    pub ctrl: bool,
+    pub shift: bool,
+    pub alt: bool,
+    pub meta: bool,
+}
+
+/// Key codes exposed to agents. Mirrors the internal KeyCode enum
+/// but only the commonly needed keys. Agents use string names
+/// that are parsed into these.
+#[derive(Debug, Clone)]
+pub enum KeyCode {
+    Enter,
+    Escape,
+    Tab,
+    Backspace,
+    Delete,
+    Up,
+    Down,
+    Left,
+    Right,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    Space,
+    /// A printable character key.
+    Char(char),
+    /// Function key (F1-F12).
+    F(u8),
+}
+
+/// The sending half for agents (agent → engine).
+pub type AgentActionSender = crossbeam_channel::Sender<AgentAction>;
+
+/// The receiving half for the engine (drains agent actions).
+pub type AgentActionReceiver = crossbeam_channel::Receiver<AgentAction>;
+
+/// Create a bounded agent action channel.
+pub fn agent_action_channel() -> (AgentActionSender, AgentActionReceiver) {
+    crossbeam_channel::bounded(1_000)
+}

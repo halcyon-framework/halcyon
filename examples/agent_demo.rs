@@ -1,11 +1,11 @@
-// SPEC-HAL-317: Agent Event Channel demo
+// SPEC-HAL-317: Agent Event + Action Channel demo
 //
-// Creates an App with the agent channel enabled, spawns a logging
-// thread, and runs a simple interactive screen. Console prints
-// agent events for every focus change, click, keystroke, text
-// input, and frame render.
+// Creates an App with the agent channels enabled, spawns an agent
+// thread that observes events and acts after a delay. Console
+// prints agent events for every focus change, click, keystroke,
+// text input, and frame render.
 
-use halcyon::core::agent::AgentEventReceiver;
+use halcyon::core::agent::{AgentActionSender, AgentEventReceiver};
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::widget::Widget;
@@ -13,23 +13,34 @@ use halcyon::prelude::*;
 use std::thread;
 
 fn main() {
-    println!("=== Agent Event Channel Demo (SPEC-HAL-317) ===");
-    println!("Interact with the UI — agent events print to console.");
+    println!("=== Agent Event + Action Demo (SPEC-HAL-317) ===");
+    println!("Agent will type 'Hello from Agent!' after 2 seconds.");
     println!("Close window to exit.");
 
     let config = AppConfig::new("Agent Demo").with_size(600.0, 400.0);
-    let (config, agent_rx) = config.with_agent_channel();
+    let (config, agent_rx, agent_tx) = config.with_agent_channel();
 
-    // Spawn agent observer thread
+    // Spawn agent thread: observe events, act after delay
     thread::spawn(move || {
-        agent_logger(agent_rx);
+        agent_worker(agent_rx, agent_tx);
     });
 
     let app = App::new(config);
     app.run(AgentDemoScreen::new());
 }
 
-fn agent_logger(rx: AgentEventReceiver) {
+fn agent_worker(rx: AgentEventReceiver, tx: AgentActionSender) {
+    use halcyon::core::agent::AgentAction;
+
+    // Wait 2 seconds, then type into the focused widget
+    std::thread::sleep(std::time::Duration::from_secs(2));
+
+    println!("[AGENT] Sending: TypeText 'Hello from Agent!'");
+    let _ = tx.send(AgentAction::TypeText {
+        text: "Hello from Agent!".into(),
+    });
+
+    // Continue logging events
     while let Ok(event) = rx.recv() {
         let elapsed = event.timestamp.elapsed();
         println!(
