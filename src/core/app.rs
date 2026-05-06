@@ -5057,6 +5057,300 @@ fn convert_agent_action(
                 source: ScrollSource::Wheel,
             })
         }
+
+        AgentAction::Query(_) => {
+            // SPEC-HAL-317 Layer 3: Queries are read-only and don't map to FusedInputEvents.
+            // Handled separately in the agent action drain loop via process_agent_query.
+            None
+        }
+    }
+}
+
+/// SPEC-HAL-317 Layer 3: Process a read-only agent query.
+/// INV-317-2: Strictly read-only — no mutations to tree, state, or router.
+fn process_agent_query(
+    query: &crate::core::agent::AgentQuery,
+    tree: &WidgetTree,
+    domain_state: &crate::core::event::InteractionDomainState,
+) -> serde_json::Value {
+    use crate::core::agent::{AgentQuery, AgentWidgetInfo};
+
+    match query {
+        AgentQuery::VisibleWidgets => {
+            let mut widgets = Vec::new();
+            if let Some(root) = tree.root {
+                collect_widget_info_recursive(tree, domain_state, root, &mut widgets);
+            }
+            serde_json::to_value(widgets).unwrap_or_default()
+        }
+
+        AgentQuery::FocusState => {
+            let focused = domain_state.focus_manager.focused().map(|id| id.0);
+            let capture = if domain_state.keyboard_mode
+                == crate::core::event::KeyboardAuthorityMode::Capture
+            {
+                focused
+            } else {
+                None
+            };
+            serde_json::json!({
+                "focused_widget": focused,
+                "capture_widget": capture,
+                "keyboard_mode": format!("{:?}", domain_state.keyboard_mode),
+            })
+        }
+
+        AgentQuery::TabOrder => {
+            let mut focusable = Vec::new();
+            if let Some(root) = tree.root {
+                collect_focusable_recursive(tree, root, &mut focusable);
+            }
+            serde_json::json!({
+                "tab_order": focusable,
+                "count": focusable.len(),
+            })
+        }
+
+        AgentQuery::WidgetTree => {
+            let mut tree_data = serde_json::Map::new();
+            if let Some(root) = tree.root {
+                build_tree_structure(tree, root, &mut tree_data);
+            }
+            serde_json::Value::Object(tree_data)
+        }
+
+        AgentQuery::WidgetState { widget_id } => {
+            let wid = crate::utils::id::TreeWidgetId(*widget_id);
+            match tree.find_node_by_widget_id(wid) {
+                Some(node_id) => {
+                    if let Some(node) = tree.node(node_id) {
+                        let mut info = serde_json::Map::new();
+                        info.insert("id".into(), serde_json::json!(widget_id));
+                        info.insert(
+                            "type".into(),
+                            serde_json::json!(node.widget.debug_type_name()),
+                        );
+                        info.insert("focusable".into(), serde_json::json!(node.widget.focusable()));
+                        info.insert(
+                            "hit_testable".into(),
+                            serde_json::json!(node.widget.hit_testable()),
+                        );
+
+                        // Text content if available
+                        if let Some((text, font_size, _color)) = node.widget.text_info() {
+                            info.insert("text".into(), serde_json::json!(text));
+                            info.insert("font_size".into(), serde_json::json!(font_size));
+                        }
+
+                        // Bounds
+                        if let Some(rect) = tree.get_absolute_paint_rect(node_id) {
+                            info.insert(
+                                "bounds".into(),
+                                serde_json::json!([rect.x, rect.y, rect.width, rect.height]),
+                            );
+                        }
+
+                        // Focus state
+                        let is_focused = domain_state.focus_manager.focused() == Some(wid);
+                        let is_captured = is_focused
+                            && domain_state.keyboard_mode
+                                == crate::core::event::KeyboardAuthorityMode::Capture;
+                        info.insert("focused".into(), serde_json::json!(is_focused));
+                        info.insert("captured".into(), serde_json::json!(is_captured));
+
+                        // Children
+                        let children: Vec<u64> = tree
+                            .children(node_id)
+                            .iter()
+                            .filter_map(|&child_id| {
+                                tree.widget_id_for_node(child_id).map(|id| id.0)
+                            })
+                            .collect();
+                        info.insert("children".into(), serde_json::json!(children));
+
+                        serde_json::Value::Object(info)
+                    } else {
+                        serde_json::json!({"error": "Node not found"})
+                    }
+                }
+                None => serde_json::json!({"error": format!("Widget {} not found", widget_id)}),
+            }
+        }
+
+        AgentQuery::FindWidgets {
+            widget_type,
+            label_contains,
+        } => {
+            let mut results = Vec::new();
+            if let Some(root) = tree.root {
+                find_widgets_recursive(
+                    tree,
+                    domain_state,
+                    root,
+                    widget_type,
+                    label_contains,
+                    &mut results,
+                );
+            }
+            serde_json::to_value(results).unwrap_or_default()
+        }
+    }
+}
+
+fn collect_widget_info_recursive(
+    tree: &WidgetTree,
+    domain_state: &crate::core::event::InteractionDomainState,
+    node_id: crate::core::widget_tree::NodeId,
+    out: &mut Vec<crate::core::agent::AgentWidgetInfo>,
+) {
+    if let Some(node) = tree.node(node_id) {
+        let widget_id = tree.widget_id_for_node(node_id);
+        let bounds = tree
+            .get_absolute_paint_rect(node_id)
+            .map(|r| [r.x, r.y, r.width, r.height]);
+        let is_focused = widget_id
+            .map(|wid| domain_state.focus_manager.focused() == Some(wid))
+            .unwrap_or(false);
+
+        let label = node
+            .widget
+            .text_info()
+            .map(|(text, _, _)| text.to_string());
+
+        out.push(crate::core::agent::AgentWidgetInfo {
+            id: widget_id.map(|id| id.0).unwrap_or(0),
+            widget_type: node.widget.debug_type_name().to_string(),
+            bounds,
+            focusable: node.widget.focusable(),
+            focused: is_focused,
+            hit_testable: node.widget.hit_testable(),
+            parent_id: tree
+                .parent(node_id)
+                .and_then(|pid| tree.widget_id_for_node(pid))
+                .map(|id| id.0),
+            children: tree
+                .children(node_id)
+                .iter()
+                .filter_map(|&cid| tree.widget_id_for_node(cid).map(|id| id.0))
+                .collect(),
+            label,
+        });
+    }
+
+    for child_id in tree.children(node_id).clone() {
+        collect_widget_info_recursive(tree, domain_state, child_id, out);
+    }
+}
+
+fn collect_focusable_recursive(
+    tree: &WidgetTree,
+    node_id: crate::core::widget_tree::NodeId,
+    out: &mut Vec<u64>,
+) {
+    if let Some(node) = tree.node(node_id) {
+        if node.widget.focusable() {
+            if let Some(wid) = tree.widget_id_for_node(node_id) {
+                out.push(wid.0);
+            }
+        }
+    }
+    for child_id in tree.children(node_id).clone() {
+        collect_focusable_recursive(tree, child_id, out);
+    }
+}
+
+fn build_tree_structure(
+    tree: &WidgetTree,
+    node_id: crate::core::widget_tree::NodeId,
+    out: &mut serde_json::Map<String, serde_json::Value>,
+) {
+    if let Some(node) = tree.node(node_id) {
+        let wid = tree
+            .widget_id_for_node(node_id)
+            .map(|id| id.0)
+            .unwrap_or(0);
+        let children: Vec<u64> = tree
+            .children(node_id)
+            .iter()
+            .filter_map(|&cid| tree.widget_id_for_node(cid).map(|id| id.0))
+            .collect();
+
+        out.insert(
+            wid.to_string(),
+            serde_json::json!({
+                "type": node.widget.debug_type_name(),
+                "children": children,
+                "focusable": node.widget.focusable(),
+            }),
+        );
+    }
+
+    for child_id in tree.children(node_id).clone() {
+        build_tree_structure(tree, child_id, out);
+    }
+}
+
+fn find_widgets_recursive(
+    tree: &WidgetTree,
+    domain_state: &crate::core::event::InteractionDomainState,
+    node_id: crate::core::widget_tree::NodeId,
+    widget_type: &Option<String>,
+    label_contains: &Option<String>,
+    out: &mut Vec<crate::core::agent::AgentWidgetInfo>,
+) {
+    if let Some(node) = tree.node(node_id) {
+        let type_name = node.widget.debug_type_name();
+        let label = node
+            .widget
+            .text_info()
+            .map(|(text, _, _)| text.to_string());
+
+        let type_match = widget_type
+            .as_ref()
+            .map(|t| type_name.eq_ignore_ascii_case(t))
+            .unwrap_or(true);
+
+        let label_match = label_contains
+            .as_ref()
+            .map(|l| {
+                label
+                    .as_ref()
+                    .is_some_and(|text| text.to_lowercase().contains(&l.to_lowercase()))
+            })
+            .unwrap_or(true);
+
+        if type_match && label_match {
+            let widget_id = tree.widget_id_for_node(node_id);
+            let bounds = tree
+                .get_absolute_paint_rect(node_id)
+                .map(|r| [r.x, r.y, r.width, r.height]);
+            let is_focused = widget_id
+                .map(|wid| domain_state.focus_manager.focused() == Some(wid))
+                .unwrap_or(false);
+
+            out.push(crate::core::agent::AgentWidgetInfo {
+                id: widget_id.map(|id| id.0).unwrap_or(0),
+                widget_type: type_name.to_string(),
+                bounds,
+                focusable: node.widget.focusable(),
+                focused: is_focused,
+                hit_testable: node.widget.hit_testable(),
+                parent_id: tree
+                    .parent(node_id)
+                    .and_then(|pid| tree.widget_id_for_node(pid))
+                    .map(|id| id.0),
+                children: tree
+                    .children(node_id)
+                    .iter()
+                    .filter_map(|&cid| tree.widget_id_for_node(cid).map(|id| id.0))
+                    .collect(),
+                label,
+            });
+        }
+    }
+
+    for child_id in tree.children(node_id).clone() {
+        find_widgets_recursive(tree, domain_state, child_id, widget_type, label_contains, out);
     }
 }
 
@@ -5613,6 +5907,24 @@ impl App {
                                             &event_router,
                                         ) {
                                             fused_events.push(fused);
+                                        }
+
+                                        // SPEC-HAL-317 Layer 3: Process agent queries
+                                        if let crate::core::agent::AgentAction::Query(ref query) = action {
+                                            if let Some(ref tx) = agent_tx {
+                                                let result = process_agent_query(
+                                                    query,
+                                                    &widget_tree,
+                                                    interaction_domains.primary_state(),
+                                                );
+                                                crate::core::agent::emit(
+                                                    tx,
+                                                    crate::core::agent::AgentEventKind::QueryResult {
+                                                        query: format!("{:?}", query),
+                                                        data: result,
+                                                    },
+                                                );
+                                            }
                                         }
                                     }
                                 }

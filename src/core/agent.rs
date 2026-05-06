@@ -53,6 +53,12 @@ pub enum AgentEventKind {
     // -- Custom (consumer-defined) --
     /// Application-level event emitted by the consumer.
     Custom { tag: String, payload: String },
+
+    /// Response to a Query action.
+    QueryResult {
+        query: String,
+        data: serde_json::Value,
+    },
 }
 
 /// Default channel capacity.
@@ -107,6 +113,56 @@ pub enum AgentAction {
 
     /// Scroll a widget.
     Scroll { widget_id: u64, delta_y: f32 },
+
+    /// Query the current UI state. Response arrives as AgentEventKind::QueryResult.
+    Query(AgentQuery),
+}
+
+/// Read-only queries about the current UI state.
+/// INV-317-2: Strictly read-only. No mutations.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "query")]
+pub enum AgentQuery {
+    /// All widgets with basic info (type, bounds, focusable, visible).
+    #[serde(rename = "visible_widgets")]
+    VisibleWidgets,
+
+    /// Current focus state (focused widget, capture mode, keyboard mode).
+    #[serde(rename = "focus_state")]
+    FocusState,
+
+    /// Tab order — sequence of focusable widget IDs.
+    #[serde(rename = "tab_order")]
+    TabOrder,
+
+    /// Full widget tree structure (IDs, types, parent/child).
+    #[serde(rename = "widget_tree")]
+    WidgetTree,
+
+    /// Detailed state of a specific widget.
+    #[serde(rename = "widget_state")]
+    WidgetState { widget_id: u64 },
+
+    /// Find widgets by type and/or label content.
+    #[serde(rename = "find_widgets")]
+    FindWidgets {
+        widget_type: Option<String>,
+        label_contains: Option<String>,
+    },
+}
+
+/// Info about a single widget, returned by queries.
+#[derive(Debug, Clone, Serialize)]
+pub struct AgentWidgetInfo {
+    pub id: u64,
+    pub widget_type: String,
+    pub bounds: Option<[f32; 4]>,
+    pub focusable: bool,
+    pub focused: bool,
+    pub hit_testable: bool,
+    pub parent_id: Option<u64>,
+    pub children: Vec<u64>,
+    pub label: Option<String>,
 }
 
 /// Simplified modifier set for agent actions.

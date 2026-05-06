@@ -4,6 +4,13 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.10.0-alpha] — 2026-05-06
+
+### Added
+- **SPEC-HAL-317 Layer 3: Agent Query API** — agents can now read live UI state via `AgentAction::Query(AgentQuery)`. Six query types: `VisibleWidgets`, `FocusState`, `TabOrder`, `WidgetTree`, `WidgetState { widget_id }`, `FindWidgets { widget_type, label_contains }`. Responses arrive as `AgentEventKind::QueryResult { query, data }`. New public types: `AgentQuery`, `AgentWidgetInfo`. Strictly read-only (INV-317-2): no mutations to tree, focus, router, or domain state.
+- **Tower `Query` control command** — `TowerCommand::Query { query_json }` placeholder; full forwarding through Tower's WebSocket is a Phase 2 enhancement.
+- **`tower-ctl query <widgets|focus|tab|tree>`** — forwards a query JSON to the Tower control channel.
+
 ## [0.9.1-alpha] — 2026-04-30
 
 ### Fixed

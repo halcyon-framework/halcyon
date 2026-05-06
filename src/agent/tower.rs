@@ -40,6 +40,10 @@ pub enum TowerCommand {
     /// Shut down Tower.
     #[serde(rename = "shutdown")]
     Shutdown,
+
+    /// Forward a query to Halcyon and return the result.
+    #[serde(rename = "query")]
+    Query { query_json: String },
 }
 
 /// Response from Tower to tower-ctl.
@@ -664,6 +668,17 @@ fn handle_control_command(cmd: TowerCommand, state: &Arc<Mutex<TowerState>>) -> 
             s.shutdown_requested = true;
             TowerResponse::Ok {
                 message: "Shutdown requested".into(),
+            }
+        }
+
+        TowerCommand::Query { query_json } => {
+            // Forward the query as an action via WebSocket.
+            // The response comes back as a QueryResult event.
+            // For now, return the query_json as acknowledgment.
+            // Full implementation requires the control handler to
+            // have WebSocket access (future enhancement).
+            TowerResponse::Error {
+                message: format!("Query forwarding not yet wired. Query: {}", query_json),
             }
         }
     }
