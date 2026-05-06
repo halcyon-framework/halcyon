@@ -1596,6 +1596,10 @@ impl Widget for TextField {
         }
         false // Always release capture
     }
+
+    fn debug_type_name(&self) -> &'static str {
+        "TextField"
+    }
 }
 
 // ============================================================================

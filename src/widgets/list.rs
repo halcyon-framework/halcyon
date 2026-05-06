@@ -1424,6 +1424,10 @@ impl Widget for List {
             None
         }
     }
+
+    fn debug_type_name(&self) -> &'static str {
+        "List"
+    }
 }
 
 impl AnchorResolver for List {

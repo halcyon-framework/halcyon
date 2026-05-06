@@ -83,4 +83,8 @@ impl Widget for FlexSpacer {
     fn hit_testable(&self) -> bool {
         false
     }
+
+    fn debug_type_name(&self) -> &'static str {
+        "FlexSpacer"
+    }
 }

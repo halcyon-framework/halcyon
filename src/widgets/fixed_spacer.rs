@@ -86,4 +86,8 @@ impl Widget for FixedSpacer {
     fn hit_testable(&self) -> bool {
         false
     }
+
+    fn debug_type_name(&self) -> &'static str {
+        "FixedSpacer"
+    }
 }

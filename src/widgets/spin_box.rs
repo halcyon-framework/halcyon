@@ -788,4 +788,8 @@ impl Widget for SpinBox {
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
         // No-op
     }
+
+    fn debug_type_name(&self) -> &'static str {
+        "SpinBox"
+    }
 }

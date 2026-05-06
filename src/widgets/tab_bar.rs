@@ -338,4 +338,8 @@ impl Widget for TabBar {
     fn hit_testable(&self) -> bool {
         true
     }
+
+    fn debug_type_name(&self) -> &'static str {
+        "TabBar"
+    }
 }

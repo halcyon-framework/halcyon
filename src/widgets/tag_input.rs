@@ -2016,4 +2016,8 @@ impl Widget for TagInput {
         }
         self.ghost_completion = None;
     }
+
+    fn debug_type_name(&self) -> &'static str {
+        "TagInput"
+    }
 }

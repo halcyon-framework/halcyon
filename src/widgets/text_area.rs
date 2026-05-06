@@ -3058,6 +3058,10 @@ impl Widget for TextArea {
         self.in_capture = false;
         // Keep focused — capture release doesn't blur
     }
+
+    fn debug_type_name(&self) -> &'static str {
+        "TextArea"
+    }
 }
 
 // ============================================================================

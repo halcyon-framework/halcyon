@@ -157,4 +157,8 @@ impl Widget for ScreenHost {
         // ScreenHost itself is not hit-testable; its children are.
         false
     }
+
+    fn debug_type_name(&self) -> &'static str {
+        "ScreenHost"
+    }
 }

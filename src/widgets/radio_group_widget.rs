@@ -502,4 +502,8 @@ impl Widget for RadioGroup {
             self.on_semantic_event(RadioGroupEvent::Activate(focused));
         }
     }
+
+    fn debug_type_name(&self) -> &'static str {
+        "RadioGroup"
+    }
 }

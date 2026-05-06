@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.10.1-alpha] — 2026-05-06
+
+### Changed
+- **Agent query: meaningful widget type names** — added `debug_type_name()` overrides to 17 widgets that previously fell through to the default `"Widget"` string: TextField, TextArea, Checkbox, Switch, Slider, SpinBox, RadioButton, RadioGroup, ProgressBar, List, TagInput, TabBar, FixedSpacer, FlexSpacer, Panel, Divider, ScreenHost. The agent query API (SPEC-HAL-317 Layer 3) now reports each widget's actual type so agents can distinguish interactive widgets from spacers and filter `find_widgets` queries usefully.
+
 ## [0.10.0-alpha] — 2026-05-06
 
 ### Added

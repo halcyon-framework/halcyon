@@ -388,4 +388,8 @@ impl Widget for ProgressBar {
     fn focusable(&self) -> bool {
         false
     }
+
+    fn debug_type_name(&self) -> &'static str {
+        "ProgressBar"
+    }
 }

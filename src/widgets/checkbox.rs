@@ -665,4 +665,8 @@ impl Widget for Checkbox {
         self.focus_t.set(0.0);
         self.focus_anim.set(None);
     }
+
+    fn debug_type_name(&self) -> &'static str {
+        "Checkbox"
+    }
 }
