@@ -5428,6 +5428,10 @@ fn process_add_widget(
         tree.set_agent_hint(child_node, hint_text.to_string());
     }
 
+    // Mark parent dirty so layout engine includes the new child
+    tree.mark_layout_dirty(parent_node);
+    tree.mark_layout_dirty(child_node);
+
     crate::core::agent::AgentEventKind::CompositionResult {
         action: "AddWidget".into(),
         success: true,
@@ -5446,7 +5450,14 @@ fn process_remove_widget(
     let wid = crate::utils::id::TreeWidgetId(widget_id);
     match tree.find_node_by_widget_id(wid) {
         Some(node_id) => {
+            // Capture parent BEFORE removal — remove_node frees the slot,
+            // after which tree.parent(node_id) returns None.
+            let parent = tree.parent(node_id);
             tree.remove_node(node_id);
+            // Mark parent dirty so layout engine recalculates without removed child
+            if let Some(parent_id) = parent {
+                tree.mark_layout_dirty(parent_id);
+            }
             crate::core::agent::AgentEventKind::CompositionResult {
                 action: "RemoveWidget".into(),
                 success: true,
@@ -5471,6 +5482,7 @@ fn process_clear_children(
     match tree.find_node_by_widget_id(wid) {
         Some(node_id) => {
             tree.clear_children(node_id);
+            tree.mark_layout_dirty(node_id);
             crate::core::agent::AgentEventKind::CompositionResult {
                 action: "ClearChildren".into(),
                 success: true,
