@@ -350,8 +350,9 @@ impl Tower {
 
             eprintln!("[Tower] Action: {}", action_json);
 
-            // Send to Halcyon (handles sequences)
+            // --- Send action(s) to Halcyon ---
             let send_ok = if action_json.contains("\"Sequence\"") {
+                // Parse and send each sub-action with inter-action delays
                 if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&action_json) {
                     if let Some(actions) = parsed.get("Sequence").and_then(|s| s.as_array()) {
                         let count = actions.len();
@@ -366,7 +367,6 @@ impl Tower {
                             if let Ok(mut s) = state.lock() {
                                 s.total_actions += 1;
                             }
-                            // Inter-action delay (skip after last)
                             if i < count - 1 {
                                 thread::sleep(Duration::from_millis(self.config.sequence_delay_ms));
                             }
@@ -379,6 +379,9 @@ impl Tower {
                     ws.send(Message::Text(action_json.clone().into())).is_ok()
                 }
             } else {
+                if let Ok(mut s) = state.lock() {
+                    s.total_actions += 1;
+                }
                 ws.send(Message::Text(action_json.clone().into())).is_ok()
             };
 
@@ -387,50 +390,16 @@ impl Tower {
                 break;
             }
 
-            // Human-like delay
-            thread::sleep(Duration::from_millis(self.config.action_delay_ms));
+            // --- Pipelined event collection ---
+            // Grab immediate events (short window — don't wait for animations).
+            // The LLM will think for ~2-3s, during which animations play and
+            // more events accumulate. We drain those AFTER the LLM responds.
+            thread::sleep(Duration::from_millis(50));
+            let immediate_events = self.drain_events(&mut ws);
 
-            // Drain events
-            let events = self.drain_events(&mut ws);
-
-            // Basic finding detection from events
-            if let Ok(mut s) = state.lock() {
-                for event_str in &events {
-                    // Detect validation errors
-                    if event_str.contains("ValidationError") {
-                        s.findings.push(TowerFinding {
-                            severity: "info".into(),
-                            category: "validation".into(),
-                            description: format!(
-                                "Validation event observed: {}",
-                                event_str.chars().take(200).collect::<String>()
-                            ),
-                            widget_id: None,
-                            action: Some(action_json.clone()),
-                            event: Some(event_str.clone()),
-                        });
-                    }
-                    // Detect focus changes for navigation tracking
-                    if event_str.contains("FocusChanged") {
-                        s.findings.push(TowerFinding {
-                            severity: "info".into(),
-                            category: "navigation".into(),
-                            description: format!(
-                                "Focus changed: {}",
-                                event_str.chars().take(200).collect::<String>()
-                            ),
-                            widget_id: None,
-                            action: Some(action_json.clone()),
-                            event: Some(event_str.clone()),
-                        });
-                    }
-                }
-            }
-
-            // Query current focus state after action
-            let post_focus = self.query(&mut ws, r#"{"query":"focus_state"}"#);
-            let focus_info = post_focus
-                .as_ref()
+            // Query focus state (fast — one round-trip)
+            let focus_info = self
+                .query(&mut ws, r#"{"query":"focus_state"}"#)
                 .map(|f| {
                     let fid = f.get("focused_widget").and_then(|v| v.as_u64());
                     let mode = f
@@ -445,13 +414,14 @@ impl Tower {
                 })
                 .unwrap_or_default();
 
-            if events.is_empty() {
+            // Build context for LLM — immediate events + focus state
+            if immediate_events.is_empty() {
                 idle_count += 1;
                 if idle_count >= self.config.idle_poke_threshold {
                     messages.push(serde_json::json!({
                         "role": "user",
                         "content": format!(
-                            "No UI events after your action. {}. Try something different. Send your next action.",
+                            "No immediate UI response. {}. Try something different.",
                             focus_info
                         )
                     }));
@@ -460,23 +430,29 @@ impl Tower {
                     messages.push(serde_json::json!({
                         "role": "user",
                         "content": format!(
-                            "No events received. {}. Continue exploring.",
+                            "Action sent. {}. Continue.",
                             focus_info
                         )
                     }));
                 }
             } else {
                 idle_count = 0;
-                let summary = events.join("\n");
-                eprintln!("[Tower] {} events received", events.len());
+                let summary = immediate_events.join("\n");
+                eprintln!("[Tower] {} events received", immediate_events.len());
                 messages.push(serde_json::json!({
                     "role": "user",
                     "content": format!(
-                        "Events from UI:\n{}\n\nCurrent state: {}",
+                        "Events:\n{}\n\n{}",
                         summary, focus_info
                     )
                 }));
             }
+
+            // NOTE: While the LLM is thinking (next iteration's call_with_retry),
+            // animations and queued typing continue in the Halcyon app.
+            // Any events generated during LLM inference will be caught by
+            // the next iteration's drain_events call — they accumulate
+            // in the WebSocket buffer and are not lost.
 
             if let Ok(mut s) = state.lock() {
                 s.total_exchanges += 1;
@@ -890,11 +866,10 @@ Available actions:
 IMPORTANT:
 - Pressing {"Char":"i"} ENTERS capture mode. It does NOT type the letter 'i'.
 - To type text, first enter capture mode, then use TypeText.
-- TypeText sends the full text — the app handles the visual pacing.
 - To replace existing text: enter capture, Ctrl+A (select all), then TypeText.
 
-Common workflow as a Sequence:
-  Tab to next field, type, and exit:
+Prefer Sequences for known multi-step workflows:
+  Tab to field, type, and exit:
   {"Sequence":[
     {"KeyPress":{"key":"Tab","modifiers":{"ctrl":false,"shift":false,"alt":false,"meta":false}}},
     {"KeyPress":{"key":{"Char":"i"},"modifiers":{"ctrl":false,"shift":false,"alt":false,"meta":false}}},
@@ -910,8 +885,6 @@ Common workflow as a Sequence:
     {"KeyPress":{"key":"Escape","modifiers":{"ctrl":false,"shift":false,"alt":false,"meta":false}}}
   ]}
 
-Prefer Sequences when you know the full workflow. This is faster and more efficient.
-
-You receive a UI summary with widget IDs, types, hints, and focus state. Use it to navigate intelligently.
+You receive a UI summary with widget IDs, types, hints, and focus state.
 
 CRITICAL: Respond with ONLY a raw JSON object. No markdown. No explanation."#;

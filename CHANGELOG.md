@@ -4,6 +4,13 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.13.1-alpha] — 2026-05-06
+
+### Changed
+- **Tower pipelined main loop (SPEC-HAL-318)** — replaced the post-action `action_delay_ms` sleep with a 50 ms immediate-drain window so Tower can call the LLM while the Halcyon side is still animating. Events generated during LLM inference accumulate in the WebSocket buffer and are picked up by the next iteration's `drain_events`, so the LLM-thinking time effectively masks the animation/sequence time. Single-action sends now increment `total_actions` (previously only sequence sub-actions did). Removed the per-event `ValidationError` / `FocusChanged` finding detection from the post-action block — those will be reintroduced under the objective system. Feedback wording tightened (`"Action sent."`, `"No immediate UI response."`, `"Events:\n…"`).
+- **Engine typing animation char-count fix** — guard now uses `text.chars().count() > 1` so a single non-ASCII multi-byte character still goes through the immediate path instead of being queued.
+- **`DEFAULT_SYSTEM_PROMPT`** — minor tightening; dropped the "TypeText sends the full text — the app handles the visual pacing" line and the trailing two-sentence reminder, in favor of a single line about the UI summary.
+
 ## [0.13.0-alpha] — 2026-05-06
 
 ### Added

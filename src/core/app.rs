@@ -5920,21 +5920,19 @@ impl App {
                                             );
                                         }
 
-                                        // SPEC-HAL-318: Agent typing animation — queue characters
+                                        // SPEC-HAL-318: Queue multi-char TypeText for animated typing
                                         if let crate::core::agent::AgentAction::TypeText {
                                             ref text,
                                         } = action
                                         {
-                                            if text.len() > 1 {
-                                                // Queue characters for frame-by-frame emission
+                                            if text.chars().count() > 1 {
                                                 agent_typing_queue.extend(text.chars());
-                                                // Adaptive speed: cap total time at ~60 frames (~1 second at 60fps)
-                                                let char_count = agent_typing_queue.len();
+                                                // Adaptive: cap total at ~60 frames (~1s at 60fps)
+                                                let total = agent_typing_queue.len();
                                                 agent_typing_chars_per_frame =
-                                                    (char_count / 60).max(1);
-                                                continue; // Don't process as immediate event
+                                                    (total / 60).max(1);
+                                                continue;
                                             }
-                                            // Single char — process immediately (normal path)
                                         }
 
                                         if let Some(fused) = convert_agent_action(
