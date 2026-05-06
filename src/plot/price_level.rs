@@ -211,3 +211,62 @@ pub enum PlotCircleEvent {
     HoverEnter { id: u64 },
     HoverLeave { id: u64 },
 }
+
+/// Line style for plot connectors.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PlotLineStyle {
+    Solid,
+    Dashed { dash: f32, gap: f32 },
+    Dotted { dot: f32, gap: f32 },
+}
+
+impl Default for PlotLineStyle {
+    fn default() -> Self {
+        Self::Solid
+    }
+}
+
+/// Straight line marker between two world-coordinate points.
+/// Same pattern as PriceLevel/PlotCircle — ID-based, plot-level.
+#[derive(Debug, Clone)]
+pub struct PlotLine {
+    pub id: u64,
+    pub x1: f64,
+    pub y1: f64,
+    pub x2: f64,
+    pub y2: f64,
+    pub color: Color,
+    pub width: f32,
+    pub line_style: PlotLineStyle,
+    pub arrow_start: bool,
+    pub arrow_end: bool,
+    pub arrow_size: f32,
+    pub group: Option<String>,
+}
+
+impl Default for PlotLine {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            x1: 0.0,
+            y1: 0.0,
+            x2: 0.0,
+            y2: 0.0,
+            color: Color::from_srgb(1.0, 1.0, 1.0, 0.8),
+            width: 1.0,
+            line_style: PlotLineStyle::Solid,
+            arrow_start: false,
+            arrow_end: false,
+            arrow_size: 8.0,
+            group: None,
+        }
+    }
+}
+
+/// Events emitted by line marker interaction.
+#[derive(Debug, Clone)]
+pub enum PlotLineEvent {
+    Clicked { id: u64 },
+    HoverEnter { id: u64 },
+    HoverLeave { id: u64 },
+}

@@ -22,6 +22,7 @@ pub mod transform;
 pub mod view_state;
 
 use renderer::{PlotRenderer, RenderParams};
+use series::candle::Vertex as OverlayVertex;
 use series::circle::CircleVertex;
 
 pub use axis::{Axis, AxisKind, ScalePolicy};
@@ -47,8 +48,8 @@ pub use transform::Transform;
 pub use view_state::ViewState;
 
 pub use price_level::{
-    PlotCircle, PlotCircleEvent, PlotRegion, PlotTag, PriceLevel, PriceLevelEvent, PriceLevelLine,
-    TagAnchor, TagLine, TagSide,
+    PlotCircle, PlotCircleEvent, PlotLine, PlotLineEvent, PlotLineStyle, PlotRegion, PlotTag,
+    PriceLevel, PriceLevelEvent, PriceLevelLine, TagAnchor, TagLine, TagSide,
 };
 pub use tool::{AnnotationData, GesturePhase, GestureResult, MeasureResult, PlotTool, ToolOutput};
 
@@ -309,6 +310,10 @@ pub enum DataUpdate {
     AddCircle(PlotCircle),
     /// Remove a circle marker by ID.
     RemoveCircle(u64),
+    /// Add or replace a line marker.
+    AddLine(PlotLine),
+    /// Remove a line marker by ID.
+    RemoveLine(u64),
     /// Replace the bid side of the order book.
     BookBids { series_index: usize, bids: BookSide },
     /// Replace the ask side of the order book.
@@ -463,6 +468,12 @@ pub struct Plot {
     pending_circle_events: Vec<PlotCircleEvent>,
     /// Currently hovered circle ID.
     hovered_circle: Option<u64>,
+    /// Line markers between world-coordinate points.
+    lines: Vec<PlotLine>,
+    /// Pending line events.
+    pending_line_events: Vec<PlotLineEvent>,
+    /// Currently hovered line ID.
+    hovered_line: Option<u64>,
     /// SPEC-HAL-297: Registered tools (index 0 = Pointer, always present).
     tools: Vec<Box<dyn PlotTool>>,
     /// Index into tools Vec for the currently active tool.
@@ -539,6 +550,9 @@ impl Plot {
             circles: Vec::new(),
             pending_circle_events: Vec::new(),
             hovered_circle: None,
+            lines: Vec::new(),
+            pending_line_events: Vec::new(),
+            hovered_line: None,
             tools: vec![Box::new(tool::PointerTool)],
             active_tool_index: 0,
             tool_gesture_active: false,
@@ -1016,6 +1030,39 @@ impl Plot {
         std::mem::take(&mut self.pending_circle_events)
     }
 
+    pub fn with_line(mut self, line: PlotLine) -> Self {
+        self.lines.push(line);
+        self
+    }
+
+    pub fn add_line(&mut self, line: PlotLine) {
+        if let Some(existing) = self.lines.iter_mut().find(|l| l.id == line.id) {
+            *existing = line;
+        } else {
+            self.lines.push(line);
+        }
+        self.render_generation += 1;
+    }
+
+    pub fn remove_line(&mut self, id: u64) {
+        self.lines.retain(|l| l.id != id);
+        self.render_generation += 1;
+    }
+
+    pub fn remove_line_group(&mut self, group: &str) {
+        self.lines.retain(|l| l.group.as_deref() != Some(group));
+        self.render_generation += 1;
+    }
+
+    pub fn clear_lines(&mut self) {
+        self.lines.clear();
+        self.render_generation += 1;
+    }
+
+    pub fn take_line_events(&mut self) -> Vec<PlotLineEvent> {
+        std::mem::take(&mut self.pending_line_events)
+    }
+
     /// Register a tool. Returns self for builder chaining.
     pub fn with_tool(mut self, tool: Box<dyn PlotTool>) -> Self {
         self.tools.push(tool);
@@ -1324,6 +1371,18 @@ impl Plot {
                 self.circles.retain(|c| c.id != id);
                 self.render_generation += 1;
             }
+            DataUpdate::AddLine(line) => {
+                if let Some(existing) = self.lines.iter_mut().find(|l| l.id == line.id) {
+                    *existing = line;
+                } else {
+                    self.lines.push(line);
+                }
+                self.render_generation += 1;
+            }
+            DataUpdate::RemoveLine(id) => {
+                self.lines.retain(|l| l.id != id);
+                self.render_generation += 1;
+            }
             DataUpdate::BookBids { series_index, bids } => {
                 if let Some(entry) = self.hit_entries.get_mut(series_index) {
                     if let hit_proxy::HitProxy::Depth {
@@ -1494,6 +1553,7 @@ impl Plot {
 
         let level_vertices = self.build_level_vertices(w, h, sf);
         let circle_vertices = self.build_circle_vertices(w, h);
+        let line_vertices = self.build_line_vertices(w, h);
 
         let tool_overlay_vertices = if self.active_tool_index > 0 {
             let phys_transform2 = Transform::from_view_state(&self.view_state, w, h);
@@ -1514,6 +1574,7 @@ impl Plot {
             level_vertices,
             tool_overlay_vertices,
             circle_vertices,
+            line_vertices,
             color_scheme: self.color_scheme.clone(),
         };
 
@@ -1835,6 +1896,187 @@ impl Plot {
         }
 
         verts
+    }
+
+    /// Build overlay vertices for PlotLine markers.
+    /// Returns OverlayVertex triangles for the overlay pipeline.
+    fn build_line_vertices(&self, w: f32, h: f32) -> Vec<OverlayVertex> {
+        use crate::plot::series::candle::Vertex as OV;
+
+        if self.lines.is_empty() {
+            return Vec::new();
+        }
+
+        let transform = Transform::from_view_state(&self.view_state, w, h);
+        let mut verts = Vec::new();
+
+        for line in &self.lines {
+            let px1 = transform.x_to_px(line.x1);
+            let py1 = transform.y_to_px(line.y1);
+            let px2 = transform.x_to_px(line.x2);
+            let py2 = transform.y_to_px(line.y2);
+
+            // Skip if entirely off-screen (generous margin)
+            let margin = line.arrow_size + line.width;
+            if px1.max(px2) < -margin
+                || px1.min(px2) > w + margin
+                || py1.max(py2) < -margin
+                || py1.min(py2) > h + margin
+            {
+                continue;
+            }
+
+            let is_hovered = self.hovered_line == Some(line.id);
+            let color = if is_hovered {
+                line.color.with_alpha(1.0).to_array()
+            } else {
+                line.color.to_array()
+            };
+            let half_w = if is_hovered {
+                (line.width + 1.0) / 2.0
+            } else {
+                line.width / 2.0
+            };
+
+            let dx = px2 - px1;
+            let dy = py2 - py1;
+            let len = (dx * dx + dy * dy).sqrt();
+            if len < 0.001 {
+                continue;
+            }
+            let dir_x = dx / len;
+            let dir_y = dy / len;
+            let perp_x = -dir_y;
+            let perp_y = dir_x;
+
+            // Shorten endpoints for arrowheads
+            let (s1x, s1y) = if line.arrow_start {
+                (
+                    px1 + dir_x * line.arrow_size * 0.7,
+                    py1 + dir_y * line.arrow_size * 0.7,
+                )
+            } else {
+                (px1, py1)
+            };
+            let (s2x, s2y) = if line.arrow_end {
+                (
+                    px2 - dir_x * line.arrow_size * 0.7,
+                    py2 - dir_y * line.arrow_size * 0.7,
+                )
+            } else {
+                (px2, py2)
+            };
+
+            match line.line_style {
+                PlotLineStyle::Solid => {
+                    Self::push_segment(
+                        &mut verts, s1x, s1y, s2x, s2y, perp_x, perp_y, half_w, color,
+                    );
+                }
+                PlotLineStyle::Dashed { dash, gap } | PlotLineStyle::Dotted { dot: dash, gap } => {
+                    let seg_len = ((s2x - s1x).powi(2) + (s2y - s1y).powi(2)).sqrt();
+                    let mut t = 0.0;
+                    while t < seg_len {
+                        let t_end = (t + dash).min(seg_len);
+                        let ax = s1x + dir_x * t;
+                        let ay = s1y + dir_y * t;
+                        let bx = s1x + dir_x * t_end;
+                        let by = s1y + dir_y * t_end;
+                        Self::push_segment(
+                            &mut verts, ax, ay, bx, by, perp_x, perp_y, half_w, color,
+                        );
+                        t += dash + gap;
+                    }
+                }
+            }
+
+            // Arrowhead at start (pointing toward start)
+            if line.arrow_start {
+                let tip_x = px1;
+                let tip_y = py1;
+                let base_x = px1 + dir_x * line.arrow_size;
+                let base_y = py1 + dir_y * line.arrow_size;
+                let half_arrow = line.arrow_size * 0.5;
+                verts.push(OV {
+                    position: [tip_x, tip_y],
+                    color,
+                });
+                verts.push(OV {
+                    position: [base_x + perp_x * half_arrow, base_y + perp_y * half_arrow],
+                    color,
+                });
+                verts.push(OV {
+                    position: [base_x - perp_x * half_arrow, base_y - perp_y * half_arrow],
+                    color,
+                });
+            }
+
+            // Arrowhead at end (pointing toward end)
+            if line.arrow_end {
+                let tip_x = px2;
+                let tip_y = py2;
+                let base_x = px2 - dir_x * line.arrow_size;
+                let base_y = py2 - dir_y * line.arrow_size;
+                let half_arrow = line.arrow_size * 0.5;
+                verts.push(OV {
+                    position: [tip_x, tip_y],
+                    color,
+                });
+                verts.push(OV {
+                    position: [base_x + perp_x * half_arrow, base_y + perp_y * half_arrow],
+                    color,
+                });
+                verts.push(OV {
+                    position: [base_x - perp_x * half_arrow, base_y - perp_y * half_arrow],
+                    color,
+                });
+            }
+        }
+
+        verts
+    }
+
+    /// Push a single line segment as a rotated quad (6 overlay vertices).
+    fn push_segment(
+        verts: &mut Vec<OverlayVertex>,
+        ax: f32,
+        ay: f32,
+        bx: f32,
+        by: f32,
+        perp_x: f32,
+        perp_y: f32,
+        half_w: f32,
+        color: [f32; 4],
+    ) {
+        use crate::plot::series::candle::Vertex as OV;
+        let p0 = [ax + perp_x * half_w, ay + perp_y * half_w];
+        let p1 = [ax - perp_x * half_w, ay - perp_y * half_w];
+        let p2 = [bx + perp_x * half_w, by + perp_y * half_w];
+        let p3 = [bx - perp_x * half_w, by - perp_y * half_w];
+        verts.push(OV {
+            position: p0,
+            color,
+        });
+        verts.push(OV {
+            position: p2,
+            color,
+        });
+        verts.push(OV {
+            position: p1,
+            color,
+        });
+        verts.push(OV {
+            position: p1,
+            color,
+        });
+        verts.push(OV {
+            position: p2,
+            color,
+        });
+        verts.push(OV {
+            position: p3,
+            color,
+        });
     }
 
     /// Constrain view state to data bounds.
@@ -2166,6 +2408,47 @@ impl Plot {
             if effective <= threshold && effective < best_dist {
                 best_dist = effective;
                 best_id = Some(circle.id);
+            }
+        }
+
+        best_id
+    }
+
+    fn hit_test_lines(&self, lx: f32, ly: f32) -> Option<u64> {
+        let w = self.layout_rect.width;
+        let h = self.layout_rect.height;
+        if w <= 0.0 || h <= 0.0 {
+            return None;
+        }
+        let transform = Transform::from_view_state(&self.view_state, w, h);
+        let threshold = 5.0;
+
+        let mut best_dist = f32::INFINITY;
+        let mut best_id = None;
+
+        for line in &self.lines {
+            let px1 = transform.x_to_px(line.x1);
+            let py1 = transform.y_to_px(line.y1);
+            let px2 = transform.x_to_px(line.x2);
+            let py2 = transform.y_to_px(line.y2);
+
+            let dx = px2 - px1;
+            let dy = py2 - py1;
+            let len_sq = dx * dx + dy * dy;
+            if len_sq < 0.001 {
+                continue;
+            }
+
+            let t = ((lx - px1) * dx + (ly - py1) * dy) / len_sq;
+            let t = t.clamp(0.0, 1.0);
+            let closest_x = px1 + t * dx;
+            let closest_y = py1 + t * dy;
+            let dist = ((lx - closest_x).powi(2) + (ly - closest_y).powi(2)).sqrt();
+            let effective = dist - line.width / 2.0;
+
+            if effective <= threshold && effective < best_dist {
+                best_dist = effective;
+                best_id = Some(line.id);
             }
         }
 
@@ -3035,6 +3318,21 @@ impl Widget for Plot {
                                 self.render_generation += 1;
                             }
 
+                            // Line marker hover tracking
+                            let hovered_l = self.hit_test_lines(lx, ly);
+                            if hovered_l != self.hovered_line {
+                                if let Some(old) = self.hovered_line {
+                                    self.pending_line_events
+                                        .push(PlotLineEvent::HoverLeave { id: old });
+                                }
+                                if let Some(new) = hovered_l {
+                                    self.pending_line_events
+                                        .push(PlotLineEvent::HoverEnter { id: new });
+                                }
+                                self.hovered_line = hovered_l;
+                                self.render_generation += 1;
+                            }
+
                             true
                         } else {
                             false
@@ -3265,6 +3563,14 @@ impl Widget for Plot {
                                         if let Some(cid) = self.hit_test_circles(lx, ly) {
                                             self.pending_circle_events
                                                 .push(PlotCircleEvent::Clicked { id: cid });
+                                        }
+                                    }
+
+                                    // Line marker click
+                                    if self.object_selection.is_empty() {
+                                        if let Some(lid) = self.hit_test_lines(lx, ly) {
+                                            self.pending_line_events
+                                                .push(PlotLineEvent::Clicked { id: lid });
                                         }
                                     }
 

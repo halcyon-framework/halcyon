@@ -47,6 +47,9 @@ pub(crate) struct RenderParams {
     /// Pre-computed circle marker vertices (SDF quads).
     pub circle_vertices: Vec<CircleVertex>,
 
+    /// Pre-computed line marker vertices (overlay quads + arrowheads).
+    pub line_vertices: Vec<OverlayVertex>,
+
     pub color_scheme: PlotColorScheme,
 }
 
@@ -911,6 +914,22 @@ impl PlotRenderer {
                 pass.set_bind_group(0, &self.overlay_bind_group, &[]);
                 pass.set_vertex_buffer(0, level_buffer.slice(..));
                 pass.draw(0..params.level_vertices.len() as u32, 0..1);
+            }
+
+            // Line markers (overlay pipeline — rotated quads + arrowheads)
+            if !params.line_vertices.is_empty() {
+                let line_buffer =
+                    self.gpu
+                        .device
+                        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some("Line Marker Buffer"),
+                            contents: bytemuck::cast_slice(&params.line_vertices),
+                            usage: wgpu::BufferUsages::VERTEX,
+                        });
+                pass.set_pipeline(&self.overlay_pipeline);
+                pass.set_bind_group(0, &self.overlay_bind_group, &[]);
+                pass.set_vertex_buffer(0, line_buffer.slice(..));
+                pass.draw(0..params.line_vertices.len() as u32, 0..1);
             }
 
             // Circle markers (SDF shader)
