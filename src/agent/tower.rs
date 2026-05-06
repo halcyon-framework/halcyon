@@ -7,6 +7,7 @@
 // FORBID-318-2: Validates all actions before forwarding to Halcyon.
 
 use crate::agent::llm_client::LlmClient;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,6 +16,82 @@ use std::time::Duration;
 use tungstenite::Message;
 use tungstenite::client::connect;
 use tungstenite::stream::MaybeTlsStream;
+
+/// Command sent from tower-ctl to the running Tower daemon.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "cmd")]
+pub enum TowerCommand {
+    /// Get Tower status (uptime, connections, stats).
+    #[serde(rename = "status")]
+    Status,
+
+    /// Get accumulated findings and clear the buffer.
+    #[serde(rename = "findings")]
+    Findings,
+
+    /// Queue a new objective.
+    #[serde(rename = "objective")]
+    Objective { instruction: String },
+
+    /// Get report for a specific objective.
+    #[serde(rename = "report")]
+    Report { id: String },
+
+    /// Shut down Tower.
+    #[serde(rename = "shutdown")]
+    Shutdown,
+}
+
+/// Response from Tower to tower-ctl.
+#[derive(Debug, Serialize)]
+#[serde(tag = "type")]
+pub enum TowerResponse {
+    #[serde(rename = "status")]
+    Status {
+        uptime_seconds: u64,
+        llm_connected: bool,
+        halcyon_connected: bool,
+        model_name: String,
+        total_actions: u32,
+        total_exchanges: u32,
+        pending_findings: usize,
+    },
+
+    #[serde(rename = "findings")]
+    Findings {
+        items: Vec<TowerFinding>,
+        flushed: usize,
+    },
+
+    #[serde(rename = "objective_queued")]
+    ObjectiveQueued { id: String },
+
+    #[serde(rename = "report")]
+    Report {
+        id: String,
+        status: String,
+        actions: u32,
+        duration_ms: u64,
+        findings: Vec<TowerFinding>,
+    },
+
+    #[serde(rename = "error")]
+    Error { message: String },
+
+    #[serde(rename = "ok")]
+    Ok { message: String },
+}
+
+/// A single finding from Tower's exploration.
+#[derive(Debug, Clone, Serialize)]
+pub struct TowerFinding {
+    pub severity: String,
+    pub category: String,
+    pub description: String,
+    pub widget_id: Option<u64>,
+    pub action: Option<String>,
+    pub event: Option<String>,
+}
 
 /// Configuration for the Tower daemon.
 pub struct TowerConfig {
@@ -40,6 +117,8 @@ pub struct TowerConfig {
     pub system_prompt: String,
     /// Initial user message to kick off the conversation.
     pub initial_prompt: String,
+    /// TCP port for the control channel. tower-ctl connects here.
+    pub control_port: u16,
 }
 
 impl Default for TowerConfig {
@@ -57,6 +136,38 @@ impl Default for TowerConfig {
             system_prompt: DEFAULT_SYSTEM_PROMPT.into(),
             initial_prompt: "The application is ready. Begin exploring. Send your first action."
                 .into(),
+            control_port: 9318,
+        }
+    }
+}
+
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
+use std::sync::Mutex;
+
+/// Shared state between the Tower main loop and the control listener.
+struct TowerState {
+    findings: Vec<TowerFinding>,
+    total_actions: u32,
+    total_exchanges: u32,
+    start_time: std::time::Instant,
+    model_name: String,
+    halcyon_connected: bool,
+    llm_connected: bool,
+    shutdown_requested: bool,
+}
+
+impl TowerState {
+    fn new() -> Self {
+        Self {
+            findings: Vec::new(),
+            total_actions: 0,
+            total_exchanges: 0,
+            start_time: std::time::Instant::now(),
+            model_name: String::new(),
+            halcyon_connected: false,
+            llm_connected: false,
+            shutdown_requested: false,
         }
     }
 }
@@ -122,6 +233,20 @@ impl Tower {
         eprintln!("[Tower] LLM: {}", self.config.llm_url);
         eprintln!("[Tower] Halcyon: {}", self.config.halcyon_ws);
 
+        let state = Arc::new(Mutex::new(TowerState::new()));
+
+        // Start control channel listener
+        let control_state = state.clone();
+        let control_port = self.config.control_port;
+        let _control_thread = thread::Builder::new()
+            .name("tower-control".into())
+            .spawn(move || {
+                run_control_listener(control_port, control_state);
+            })
+            .ok();
+
+        eprintln!("[Tower] Control channel on localhost:{}", control_port);
+
         // Verify LLM connection
         let llm = LlmClient::new(
             &self.config.llm_url,
@@ -129,13 +254,21 @@ impl Tower {
             self.config.max_tokens,
         );
 
-        match llm.check_connection() {
-            Ok(model) => eprintln!("[Tower] LLM model: {}", model),
+        let model_name = match llm.check_connection() {
+            Ok(model) => {
+                eprintln!("[Tower] LLM model: {}", model);
+                model
+            }
             Err(e) => {
                 eprintln!("[Tower] {}", e);
                 eprintln!("[Tower] Start LM Studio and load a model first.");
                 return;
             }
+        };
+
+        if let Ok(mut s) = state.lock() {
+            s.model_name = model_name.clone();
+            s.llm_connected = true;
         }
 
         // Connect to Halcyon
@@ -147,6 +280,10 @@ impl Tower {
             }
         };
         eprintln!("[Tower] Connected to Halcyon");
+
+        if let Ok(mut s) = state.lock() {
+            s.halcyon_connected = true;
+        }
 
         if let MaybeTlsStream::Plain(stream) = ws.get_ref() {
             let _ = stream.set_read_timeout(Some(Duration::from_millis(50)));
@@ -170,6 +307,11 @@ impl Tower {
         eprintln!("[Tower] Sending initial prompt to LLM...");
 
         while !shutdown.load(Ordering::Relaxed) {
+            if state.lock().map(|s| s.shutdown_requested).unwrap_or(false) {
+                eprintln!("[Tower] Shutdown requested via control channel.");
+                break;
+            }
+
             exchange_count += 1;
             if exchange_count > self.config.max_exchanges {
                 eprintln!(
@@ -199,11 +341,49 @@ impl Tower {
                 break;
             }
 
+            if let Ok(mut s) = state.lock() {
+                s.total_actions += 1;
+            }
+
             // Human-like delay
             thread::sleep(Duration::from_millis(self.config.action_delay_ms));
 
             // Drain events
             let events = self.drain_events(&mut ws);
+
+            // Basic finding detection from events
+            if let Ok(mut s) = state.lock() {
+                for event_str in &events {
+                    // Detect validation errors
+                    if event_str.contains("ValidationError") {
+                        s.findings.push(TowerFinding {
+                            severity: "info".into(),
+                            category: "validation".into(),
+                            description: format!(
+                                "Validation event observed: {}",
+                                event_str.chars().take(200).collect::<String>()
+                            ),
+                            widget_id: None,
+                            action: Some(action_json.clone()),
+                            event: Some(event_str.clone()),
+                        });
+                    }
+                    // Detect focus changes for navigation tracking
+                    if event_str.contains("FocusChanged") {
+                        s.findings.push(TowerFinding {
+                            severity: "info".into(),
+                            category: "navigation".into(),
+                            description: format!(
+                                "Focus changed: {}",
+                                event_str.chars().take(200).collect::<String>()
+                            ),
+                            widget_id: None,
+                            action: Some(action_json.clone()),
+                            event: Some(event_str.clone()),
+                        });
+                    }
+                }
+            }
 
             // Feed events back to LLM
             if events.is_empty() {
@@ -228,6 +408,10 @@ impl Tower {
                     "role": "user",
                     "content": format!("Events from UI:\n{}", summary)
                 }));
+            }
+
+            if let Ok(mut s) = state.lock() {
+                s.total_exchanges += 1;
             }
         }
 
@@ -370,6 +554,118 @@ impl Tower {
             }
         }
         events
+    }
+}
+
+fn run_control_listener(port: u16, state: Arc<Mutex<TowerState>>) {
+    let listener = match TcpListener::bind(format!("127.0.0.1:{}", port)) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("[Tower] Control listener failed to bind :{}: {}", port, e);
+            return;
+        }
+    };
+
+    // Accept connections one at a time (control clients are short-lived)
+    for stream in listener.incoming() {
+        match stream {
+            Ok(mut stream) => {
+                let reader = BufReader::new(stream.try_clone().unwrap());
+                for line in reader.lines() {
+                    let line = match line {
+                        Ok(l) => l,
+                        Err(_) => break,
+                    };
+
+                    if line.trim().is_empty() {
+                        continue;
+                    }
+
+                    let response = match serde_json::from_str::<TowerCommand>(&line) {
+                        Ok(cmd) => handle_control_command(cmd, &state),
+                        Err(e) => TowerResponse::Error {
+                            message: format!("Invalid command: {}", e),
+                        },
+                    };
+
+                    let json = serde_json::to_string(&response).unwrap_or_default();
+                    let _ = writeln!(stream, "{}", json);
+
+                    // Shutdown command = stop accepting
+                    if matches!(
+                        serde_json::from_str::<TowerCommand>(&line),
+                        Ok(TowerCommand::Shutdown)
+                    ) {
+                        return;
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("[Tower] Control accept error: {}", e);
+            }
+        }
+    }
+}
+
+fn handle_control_command(cmd: TowerCommand, state: &Arc<Mutex<TowerState>>) -> TowerResponse {
+    let mut s = match state.lock() {
+        Ok(s) => s,
+        Err(_) => {
+            return TowerResponse::Error {
+                message: "State lock poisoned".into(),
+            };
+        }
+    };
+
+    match cmd {
+        TowerCommand::Status => TowerResponse::Status {
+            uptime_seconds: s.start_time.elapsed().as_secs(),
+            llm_connected: s.llm_connected,
+            halcyon_connected: s.halcyon_connected,
+            model_name: s.model_name.clone(),
+            total_actions: s.total_actions,
+            total_exchanges: s.total_exchanges,
+            pending_findings: s.findings.len(),
+        },
+
+        TowerCommand::Findings => {
+            let items = std::mem::take(&mut s.findings);
+            let count = items.len();
+            TowerResponse::Findings {
+                items,
+                flushed: count,
+            }
+        }
+
+        TowerCommand::Objective { instruction } => {
+            // For now: store as a finding noting the objective was received.
+            // Full objective system is Phase 3.
+            s.findings.push(TowerFinding {
+                severity: "info".into(),
+                category: "objective".into(),
+                description: format!("Objective queued: {}", instruction),
+                widget_id: None,
+                action: None,
+                event: None,
+            });
+            TowerResponse::ObjectiveQueued {
+                id: format!("obj-{}", s.total_exchanges),
+            }
+        }
+
+        TowerCommand::Report { id } => {
+            // Placeholder until objective tracking is implemented
+            TowerResponse::Error {
+                message: format!("Objective tracking not yet implemented. ID: {}", id),
+            }
+        }
+
+        TowerCommand::Shutdown => {
+            s.shutdown_requested = true;
+            TowerResponse::Ok {
+                message: "Shutdown requested".into(),
+            }
+        }
     }
 }
 
