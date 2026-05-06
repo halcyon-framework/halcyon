@@ -50,6 +50,9 @@ pub(crate) struct RenderParams {
     /// Pre-computed line marker vertices (overlay quads + arrowheads).
     pub line_vertices: Vec<OverlayVertex>,
 
+    /// Pre-computed Bezier curve vertices (overlay quads + arrowheads).
+    pub bezier_vertices: Vec<OverlayVertex>,
+
     pub color_scheme: PlotColorScheme,
 }
 
@@ -930,6 +933,22 @@ impl PlotRenderer {
                 pass.set_bind_group(0, &self.overlay_bind_group, &[]);
                 pass.set_vertex_buffer(0, line_buffer.slice(..));
                 pass.draw(0..params.line_vertices.len() as u32, 0..1);
+            }
+
+            // Bezier curve markers (overlay pipeline)
+            if !params.bezier_vertices.is_empty() {
+                let bezier_buffer =
+                    self.gpu
+                        .device
+                        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some("Bezier Marker Buffer"),
+                            contents: bytemuck::cast_slice(&params.bezier_vertices),
+                            usage: wgpu::BufferUsages::VERTEX,
+                        });
+                pass.set_pipeline(&self.overlay_pipeline);
+                pass.set_bind_group(0, &self.overlay_bind_group, &[]);
+                pass.set_vertex_buffer(0, bezier_buffer.slice(..));
+                pass.draw(0..params.bezier_vertices.len() as u32, 0..1);
             }
 
             // Circle markers (SDF shader)

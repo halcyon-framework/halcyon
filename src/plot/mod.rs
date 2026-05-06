@@ -48,8 +48,9 @@ pub use transform::Transform;
 pub use view_state::ViewState;
 
 pub use price_level::{
-    PlotCircle, PlotCircleEvent, PlotLine, PlotLineEvent, PlotLineStyle, PlotRegion, PlotTag,
-    PriceLevel, PriceLevelEvent, PriceLevelLine, TagAnchor, TagLine, TagSide,
+    PlotBezier, PlotBezierEvent, PlotCircle, PlotCircleEvent, PlotLine, PlotLineEvent,
+    PlotLineStyle, PlotRegion, PlotTag, PriceLevel, PriceLevelEvent, PriceLevelLine, TagAnchor,
+    TagLine, TagSide,
 };
 pub use tool::{AnnotationData, GesturePhase, GestureResult, MeasureResult, PlotTool, ToolOutput};
 
@@ -314,6 +315,10 @@ pub enum DataUpdate {
     AddLine(PlotLine),
     /// Remove a line marker by ID.
     RemoveLine(u64),
+    /// Add or replace a Bezier curve marker.
+    AddBezier(PlotBezier),
+    /// Remove a Bezier curve marker by ID.
+    RemoveBezier(u64),
     /// Replace the bid side of the order book.
     BookBids { series_index: usize, bids: BookSide },
     /// Replace the ask side of the order book.
@@ -474,6 +479,12 @@ pub struct Plot {
     pending_line_events: Vec<PlotLineEvent>,
     /// Currently hovered line ID.
     hovered_line: Option<u64>,
+    /// Bezier curve markers.
+    beziers: Vec<PlotBezier>,
+    /// Pending Bezier events.
+    pending_bezier_events: Vec<PlotBezierEvent>,
+    /// Currently hovered Bezier ID.
+    hovered_bezier: Option<u64>,
     /// SPEC-HAL-297: Registered tools (index 0 = Pointer, always present).
     tools: Vec<Box<dyn PlotTool>>,
     /// Index into tools Vec for the currently active tool.
@@ -553,6 +564,9 @@ impl Plot {
             lines: Vec::new(),
             pending_line_events: Vec::new(),
             hovered_line: None,
+            beziers: Vec::new(),
+            pending_bezier_events: Vec::new(),
+            hovered_bezier: None,
             tools: vec![Box::new(tool::PointerTool)],
             active_tool_index: 0,
             tool_gesture_active: false,
@@ -1063,6 +1077,39 @@ impl Plot {
         std::mem::take(&mut self.pending_line_events)
     }
 
+    pub fn with_bezier(mut self, bezier: PlotBezier) -> Self {
+        self.beziers.push(bezier);
+        self
+    }
+
+    pub fn add_bezier(&mut self, bezier: PlotBezier) {
+        if let Some(existing) = self.beziers.iter_mut().find(|b| b.id == bezier.id) {
+            *existing = bezier;
+        } else {
+            self.beziers.push(bezier);
+        }
+        self.render_generation += 1;
+    }
+
+    pub fn remove_bezier(&mut self, id: u64) {
+        self.beziers.retain(|b| b.id != id);
+        self.render_generation += 1;
+    }
+
+    pub fn remove_bezier_group(&mut self, group: &str) {
+        self.beziers.retain(|b| b.group.as_deref() != Some(group));
+        self.render_generation += 1;
+    }
+
+    pub fn clear_beziers(&mut self) {
+        self.beziers.clear();
+        self.render_generation += 1;
+    }
+
+    pub fn take_bezier_events(&mut self) -> Vec<PlotBezierEvent> {
+        std::mem::take(&mut self.pending_bezier_events)
+    }
+
     /// Register a tool. Returns self for builder chaining.
     pub fn with_tool(mut self, tool: Box<dyn PlotTool>) -> Self {
         self.tools.push(tool);
@@ -1383,6 +1430,18 @@ impl Plot {
                 self.lines.retain(|l| l.id != id);
                 self.render_generation += 1;
             }
+            DataUpdate::AddBezier(bezier) => {
+                if let Some(existing) = self.beziers.iter_mut().find(|b| b.id == bezier.id) {
+                    *existing = bezier;
+                } else {
+                    self.beziers.push(bezier);
+                }
+                self.render_generation += 1;
+            }
+            DataUpdate::RemoveBezier(id) => {
+                self.beziers.retain(|b| b.id != id);
+                self.render_generation += 1;
+            }
             DataUpdate::BookBids { series_index, bids } => {
                 if let Some(entry) = self.hit_entries.get_mut(series_index) {
                     if let hit_proxy::HitProxy::Depth {
@@ -1554,6 +1613,7 @@ impl Plot {
         let level_vertices = self.build_level_vertices(w, h, sf);
         let circle_vertices = self.build_circle_vertices(w, h);
         let line_vertices = self.build_line_vertices(w, h);
+        let bezier_vertices = self.build_bezier_vertices(w, h);
 
         let tool_overlay_vertices = if self.active_tool_index > 0 {
             let phys_transform2 = Transform::from_view_state(&self.view_state, w, h);
@@ -1575,6 +1635,7 @@ impl Plot {
             tool_overlay_vertices,
             circle_vertices,
             line_vertices,
+            bezier_vertices,
             color_scheme: self.color_scheme.clone(),
         };
 
@@ -2079,6 +2140,145 @@ impl Plot {
         });
     }
 
+    /// Build overlay vertices for PlotBezier markers.
+    /// Adaptive subdivision into segments, rendered via push_segment.
+    fn build_bezier_vertices(&self, w: f32, h: f32) -> Vec<OverlayVertex> {
+        if self.beziers.is_empty() {
+            return Vec::new();
+        }
+
+        let transform = Transform::from_view_state(&self.view_state, w, h);
+        let mut verts = Vec::new();
+
+        for bez in &self.beziers {
+            // Transform all four points to screen space
+            let p0x = transform.x_to_px(bez.x1);
+            let p0y = transform.y_to_px(bez.y1);
+            let c1x = transform.x_to_px(bez.cx1);
+            let c1y = transform.y_to_px(bez.cy1);
+            let c2x = transform.x_to_px(bez.cx2);
+            let c2y = transform.y_to_px(bez.cy2);
+            let p1x = transform.x_to_px(bez.x2);
+            let p1y = transform.y_to_px(bez.y2);
+
+            // Estimate arc length from control polygon for adaptive subdivision
+            let chord1 = ((c1x - p0x).powi(2) + (c1y - p0y).powi(2)).sqrt();
+            let chord2 = ((c2x - c1x).powi(2) + (c2y - c1y).powi(2)).sqrt();
+            let chord3 = ((p1x - c2x).powi(2) + (p1y - c2y).powi(2)).sqrt();
+            let approx_len = chord1 + chord2 + chord3;
+
+            // INV-296B-5: minimum 16 segments, scaled by arc length
+            let n = (approx_len / 4.0).max(16.0).min(200.0) as usize;
+
+            // Evaluate cubic Bezier at n+1 points
+            let mut points = Vec::with_capacity(n + 1);
+            for i in 0..=n {
+                let t = i as f32 / n as f32;
+                let mt = 1.0 - t;
+                let mt2 = mt * mt;
+                let mt3 = mt2 * mt;
+                let t2 = t * t;
+                let t3 = t2 * t;
+
+                let x = mt3 * p0x + 3.0 * mt2 * t * c1x + 3.0 * mt * t2 * c2x + t3 * p1x;
+                let y = mt3 * p0y + 3.0 * mt2 * t * c1y + 3.0 * mt * t2 * c2y + t3 * p1y;
+                points.push((x, y));
+            }
+
+            let is_hovered = self.hovered_bezier == Some(bez.id);
+            let color = if is_hovered {
+                bez.color.with_alpha(1.0).to_array()
+            } else {
+                bez.color.to_array()
+            };
+            let half_w = if is_hovered {
+                (bez.width + 1.0) / 2.0
+            } else {
+                bez.width / 2.0
+            };
+
+            // Emit segments
+            for i in 0..n {
+                let (ax, ay) = points[i];
+                let (bx, by) = points[i + 1];
+                let dx = bx - ax;
+                let dy = by - ay;
+                let seg_len = (dx * dx + dy * dy).sqrt();
+                if seg_len < 0.001 {
+                    continue;
+                }
+                let perp_x = -dy / seg_len;
+                let perp_y = dx / seg_len;
+                Self::push_segment(&mut verts, ax, ay, bx, by, perp_x, perp_y, half_w, color);
+            }
+
+            // Arrowhead at start — tangent B'(0) = 3(C1 - P0)
+            if bez.arrow_start && points.len() >= 2 {
+                let (tip_x, tip_y) = points[0];
+                let tang_x = 3.0 * (c1x - p0x);
+                let tang_y = 3.0 * (c1y - p0y);
+                let tang_len = (tang_x * tang_x + tang_y * tang_y).sqrt();
+                if tang_len > 0.001 {
+                    let dir_x = tang_x / tang_len;
+                    let dir_y = tang_y / tang_len;
+                    let perp_x = -dir_y;
+                    let perp_y = dir_x;
+                    // Arrow points backward along tangent (toward start)
+                    let base_x = tip_x + dir_x * bez.arrow_size;
+                    let base_y = tip_y + dir_y * bez.arrow_size;
+                    let half_arrow = bez.arrow_size * 0.5;
+
+                    use crate::plot::series::candle::Vertex as OV;
+                    verts.push(OV {
+                        position: [tip_x, tip_y],
+                        color,
+                    });
+                    verts.push(OV {
+                        position: [base_x + perp_x * half_arrow, base_y + perp_y * half_arrow],
+                        color,
+                    });
+                    verts.push(OV {
+                        position: [base_x - perp_x * half_arrow, base_y - perp_y * half_arrow],
+                        color,
+                    });
+                }
+            }
+
+            // Arrowhead at end — tangent B'(1) = 3(P1 - C2)
+            if bez.arrow_end && points.len() >= 2 {
+                let (tip_x, tip_y) = *points.last().unwrap();
+                let tang_x = 3.0 * (p1x - c2x);
+                let tang_y = 3.0 * (p1y - c2y);
+                let tang_len = (tang_x * tang_x + tang_y * tang_y).sqrt();
+                if tang_len > 0.001 {
+                    let dir_x = tang_x / tang_len;
+                    let dir_y = tang_y / tang_len;
+                    let perp_x = -dir_y;
+                    let perp_y = dir_x;
+                    let base_x = tip_x - dir_x * bez.arrow_size;
+                    let base_y = tip_y - dir_y * bez.arrow_size;
+                    let half_arrow = bez.arrow_size * 0.5;
+
+                    use crate::plot::series::candle::Vertex as OV;
+                    verts.push(OV {
+                        position: [tip_x, tip_y],
+                        color,
+                    });
+                    verts.push(OV {
+                        position: [base_x + perp_x * half_arrow, base_y + perp_y * half_arrow],
+                        color,
+                    });
+                    verts.push(OV {
+                        position: [base_x - perp_x * half_arrow, base_y - perp_y * half_arrow],
+                        color,
+                    });
+                }
+            }
+        }
+
+        verts
+    }
+
     /// Constrain view state to data bounds.
     ///
     /// Called after pan/zoom operations. Clamps viewport ranges to
@@ -2453,6 +2653,57 @@ impl Plot {
         }
 
         best_id
+    }
+
+    fn hit_test_beziers(&self, lx: f32, ly: f32) -> Option<u64> {
+        let w = self.layout_rect.width;
+        let h = self.layout_rect.height;
+        if w <= 0.0 || h <= 0.0 {
+            return None;
+        }
+        let transform = Transform::from_view_state(&self.view_state, w, h);
+        let threshold = 5.0;
+        let samples = 32;
+
+        let mut best_dist = f32::INFINITY;
+        let mut best_id = None;
+
+        for bez in &self.beziers {
+            let p0x = transform.x_to_px(bez.x1);
+            let p0y = transform.y_to_px(bez.y1);
+            let c1x = transform.x_to_px(bez.cx1);
+            let c1y = transform.y_to_px(bez.cy1);
+            let c2x = transform.x_to_px(bez.cx2);
+            let c2y = transform.y_to_px(bez.cy2);
+            let p1x = transform.x_to_px(bez.x2);
+            let p1y = transform.y_to_px(bez.y2);
+
+            for i in 0..=samples {
+                let t = i as f32 / samples as f32;
+                let mt = 1.0 - t;
+                let x = mt * mt * mt * p0x
+                    + 3.0 * mt * mt * t * c1x
+                    + 3.0 * mt * t * t * c2x
+                    + t * t * t * p1x;
+                let y = mt * mt * mt * p0y
+                    + 3.0 * mt * mt * t * c1y
+                    + 3.0 * mt * t * t * c2y
+                    + t * t * t * p1y;
+
+                let dist = ((lx - x).powi(2) + (ly - y).powi(2)).sqrt();
+                let effective = dist - bez.width / 2.0;
+                if effective < best_dist {
+                    best_dist = effective;
+                    best_id = Some(bez.id);
+                }
+            }
+        }
+
+        if best_dist <= threshold {
+            best_id
+        } else {
+            None
+        }
     }
 
     fn paint_level_tags(&self, cx: &mut PaintContext, rect: RectF) {
@@ -3333,6 +3584,21 @@ impl Widget for Plot {
                                 self.render_generation += 1;
                             }
 
+                            // Bezier marker hover tracking
+                            let hovered_b = self.hit_test_beziers(lx, ly);
+                            if hovered_b != self.hovered_bezier {
+                                if let Some(old) = self.hovered_bezier {
+                                    self.pending_bezier_events
+                                        .push(PlotBezierEvent::HoverLeave { id: old });
+                                }
+                                if let Some(new) = hovered_b {
+                                    self.pending_bezier_events
+                                        .push(PlotBezierEvent::HoverEnter { id: new });
+                                }
+                                self.hovered_bezier = hovered_b;
+                                self.render_generation += 1;
+                            }
+
                             true
                         } else {
                             false
@@ -3571,6 +3837,14 @@ impl Widget for Plot {
                                         if let Some(lid) = self.hit_test_lines(lx, ly) {
                                             self.pending_line_events
                                                 .push(PlotLineEvent::Clicked { id: lid });
+                                        }
+                                    }
+
+                                    // Bezier marker click
+                                    if self.object_selection.is_empty() {
+                                        if let Some(bid) = self.hit_test_beziers(lx, ly) {
+                                            self.pending_bezier_events
+                                                .push(PlotBezierEvent::Clicked { id: bid });
                                         }
                                     }
 

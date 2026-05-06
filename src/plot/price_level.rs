@@ -270,3 +270,104 @@ pub enum PlotLineEvent {
     HoverEnter { id: u64 },
     HoverLeave { id: u64 },
 }
+
+/// Cubic Bezier curve between two world-coordinate points.
+/// Same marker pattern as PlotLine/PlotCircle — ID-based, plot-level.
+#[derive(Debug, Clone)]
+pub struct PlotBezier {
+    pub id: u64,
+    /// Start point (world coordinates).
+    pub x1: f64,
+    pub y1: f64,
+    /// Control point 1 (world coordinates).
+    pub cx1: f64,
+    pub cy1: f64,
+    /// Control point 2 (world coordinates).
+    pub cx2: f64,
+    pub cy2: f64,
+    /// End point (world coordinates).
+    pub x2: f64,
+    pub y2: f64,
+    /// Visual properties.
+    pub color: Color,
+    pub width: f32,
+    pub arrow_start: bool,
+    pub arrow_end: bool,
+    pub arrow_size: f32,
+    /// Optional group for batch removal.
+    pub group: Option<String>,
+}
+
+impl Default for PlotBezier {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            x1: 0.0,
+            y1: 0.0,
+            cx1: 0.0,
+            cy1: 0.0,
+            cx2: 0.0,
+            cy2: 0.0,
+            x2: 0.0,
+            y2: 0.0,
+            color: Color::from_srgb(1.0, 1.0, 1.0, 0.8),
+            width: 1.0,
+            arrow_start: false,
+            arrow_end: false,
+            arrow_size: 8.0,
+            group: None,
+        }
+    }
+}
+
+impl PlotBezier {
+    /// Create a Bezier arc with auto-computed control points.
+    ///
+    /// `bend` controls curvature: 0.0 = straight, 0.3 = gentle arc,
+    /// 1.0 = dramatic curve. Positive = curve above the midpoint
+    /// (perpendicular to the line direction), negative = below.
+    pub fn arc(id: u64, x1: f64, y1: f64, x2: f64, y2: f64, bend: f64) -> Self {
+        let mx = (x1 + x2) / 2.0;
+        let my = (y1 + y2) / 2.0;
+        let dx = x2 - x1;
+        let dy = y2 - y1;
+        let len = (dx * dx + dy * dy).sqrt();
+        if len < 1e-9 {
+            return Self {
+                id,
+                x1,
+                y1,
+                cx1: x1,
+                cy1: y1,
+                cx2: x2,
+                cy2: y2,
+                x2,
+                y2,
+                ..Self::default()
+            };
+        }
+        let nx = -dy / len;
+        let ny = dx / len;
+        let offset = len * bend;
+        Self {
+            id,
+            x1,
+            y1,
+            cx1: x1 + dx / 3.0 + nx * offset,
+            cy1: y1 + dy / 3.0 + ny * offset,
+            cx2: x1 + dx * 2.0 / 3.0 + nx * offset,
+            cy2: y1 + dy * 2.0 / 3.0 + ny * offset,
+            x2,
+            y2,
+            ..Self::default()
+        }
+    }
+}
+
+/// Events emitted by Bezier marker interaction.
+#[derive(Debug, Clone)]
+pub enum PlotBezierEvent {
+    Clicked { id: u64 },
+    HoverEnter { id: u64 },
+    HoverLeave { id: u64 },
+}
