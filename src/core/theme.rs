@@ -419,9 +419,9 @@ impl GeometrySpec {
                         radius: 0.0, // SPEC-HAL-093 v3: R-0 for all controls
                     },
                     switch: SwitchGeometry {
-                        track_width: 28.0,
-                        track_height: 14.0,
-                        thumb_diameter: 10.0,
+                        track_width: 32.0,    // Was 28.0
+                        track_height: 16.0,   // Was 14.0 — matches checkbox visual mass
+                        thumb_diameter: 12.0, // Was 10.0 — proportional to larger track
                         thumb_inset: 2.0,
                         border_thickness: 1.0,
                         label_gap: 6.0,
@@ -549,9 +549,9 @@ impl GeometrySpec {
                         radius: 2.0,
                     },
                     switch: SwitchGeometry {
-                        track_width: 34.0,
-                        track_height: 16.0,
-                        thumb_diameter: 12.0,
+                        track_width: 38.0,    // Was 34.0
+                        track_height: 18.0,   // Was 16.0 — matches checkbox visual mass
+                        thumb_diameter: 14.0, // Was 12.0 — proportional to larger track
                         thumb_inset: 2.0,
                         border_thickness: 1.0,
                         label_gap: 8.0,
@@ -679,9 +679,9 @@ impl GeometrySpec {
                         radius: 2.0,
                     },
                     switch: SwitchGeometry {
-                        track_width: 40.0,
-                        track_height: 20.0,
-                        thumb_diameter: 16.0,
+                        track_width: 44.0,    // Was 40.0
+                        track_height: 22.0,   // Was 20.0 — matches checkbox visual mass
+                        thumb_diameter: 18.0, // Was 16.0 — proportional to larger track
                         thumb_inset: 2.0,
                         border_thickness: 1.0,
                         label_gap: 8.0,
