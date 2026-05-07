@@ -878,6 +878,10 @@ pub struct BorderColors {
     pub strong: Color,
     /// Keyboard focus indicator
     pub focus: Color,
+    /// SPEC-HAL-093 v3: Bright side of sculpted edge (lighter than surface)
+    pub highlight: Color,
+    /// SPEC-HAL-093 v3: Dark side of sculpted edge (darker than surface)
+    pub shadow: Color,
 }
 
 /// Accent colors — per SPEC-HAL-096 Section 3.4
@@ -1050,6 +1054,8 @@ impl ColorSpec {
             default: Color::from_hex(0x343438), // Standard borders
             strong: Color::from_hex(0x46464E),  // Emphasized edges
             focus: Color::from_hex(0x4888C8),   // Accent blue focus ring
+            highlight: Color::from_hex(0x3A3D44), // SPEC-093 v3: bright side (dark theme)
+            shadow: Color::from_hex(0x111316),    // SPEC-093 v3: dark side (dark theme)
         };
         let accents = AccentColors {
             primary: Color::from_hex(0x4888C8),    // Dense professional blue
@@ -1123,12 +1129,12 @@ impl ColorSpec {
     pub fn light() -> Self {
         // Build hierarchical structures with SPEC-096 exact values
         let surfaces = SurfaceColors {
-            chrome: Color::from_hex(0xE8EAED),  // Title bar, window frame
-            base0: Color::from_hex(0xE4E5E5),   // Main canvas background
-            content: Color::from_hex(0xF5F6F7), // Text fields, lists, table cells
-            level1: Color::from_hex(0xF5F6F7),  // Sidebars, panels
-            level2: Color::from_hex(0xEBEDEF),  // Hover states, selected rows
-            level3: Color::from_hex(0xE0E2E5),  // Dropdowns, popovers, tooltips
+            chrome: Color::from_hex(0xD4D7DC),  // Title bar, window frame
+            base0: Color::from_hex(0xECECEC),   // SPEC-096 v3: warm gray base (NOT white)
+            content: Color::from_hex(0xFFFFFF), // SPEC-096 v3: white for inputs/content
+            level1: Color::from_hex(0xE4E5E8),  // Sidebars, panels
+            level2: Color::from_hex(0xD8DAE0),  // Hover states, selected rows
+            level3: Color::from_hex(0xF0F1F3),  // Dropdowns, popovers, tooltips
         };
         let typography = TextColors {
             primary: Color::from_hex(0x1C1E22),   // Body text, data, labels
@@ -1145,10 +1151,12 @@ impl ColorSpec {
             file: Color::from_srgb(0.88, 0.87, 0.84, 1.0),   // Warm off-white/cream paper
         };
         let borders = BorderColors {
-            subtle: Color::from_hex(0xE0E2E5),
-            default: Color::from_hex(0xC8CCD2),
-            strong: Color::from_hex(0xA8AEB8),
-            focus: Color::from_hex(0x7A9AB8), // Muted gray-blue for light theme
+            subtle: Color::from_hex(0xD0D2D6),
+            default: Color::from_hex(0xB8BCC4),
+            strong: Color::from_hex(0x8A9099),
+            focus: Color::from_hex(0x4A90D9),
+            highlight: Color::from_hex(0xFAFAFA), // SPEC-093 v3: bright side of sculpted edge
+            shadow: Color::from_hex(0xA0A4AB),    // SPEC-093 v3: dark side of sculpted edge
         };
         let accents = AccentColors {
             primary: Color::from_hex(0x3A7BC8),
@@ -1391,13 +1399,15 @@ pub struct RadiusSpec {
 
 impl Default for RadiusSpec {
     fn default() -> Self {
-        // SPEC-HAL-093 corner radius tokens (Balanced mode)
+        // SPEC-HAL-093 v3: sharp corners are the default
+        // R-0 covers 90%+ of Halcyon (buttons, inputs, panels, tables)
+        // Rounded corners reserved for floating/overlay elements only
         Self {
             r0: 0.0,
-            xs: 2.0,
-            s: 3.0,
-            m: 4.0,
-            l: 6.0,
+            xs: 2.0, // Tooltips, dropdown menus
+            s: 3.0,  // Popovers, dialog bodies
+            m: 4.0,  // Maximum: modal dialogs only
+            l: 4.0,  // Capped at R-M (no large radii in Halcyon)
         }
     }
 }

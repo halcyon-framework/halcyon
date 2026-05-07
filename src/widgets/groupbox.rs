@@ -232,7 +232,9 @@ impl Widget for GroupBox {
         let label_gap = cx.theme.spacing.s;
 
         // Resolve theme colors
-        let border_color = self.border_color.unwrap_or(cx.theme.colors.borders.default);
+        // SPEC-HAL-093 v3: etched (groove) border — shadow outer, highlight inner.
+        let shadow_color = cx.theme.colors.borders.shadow;
+        let highlight_color = cx.theme.colors.borders.highlight;
         let label_color = self
             .label_color
             .unwrap_or(cx.theme.colors.typography.primary);
@@ -267,53 +269,114 @@ impl Widget for GroupBox {
         // Text origin = baseline - ascent (since draw expects top-left)
         let label_y = border_center_y - (metrics.line_height / 2.0);
 
-        // 5. Draw border with gap for label
+        // 5. Draw etched (groove) border with gap for label.
+        // Outer line: shadow_color. Inner line: highlight_color (offset 1px inward).
         let bt = border_thickness;
 
         // Gap around label on top border
         let gap_start = rect.x + label_margin_left;
         let gap_end = label_x + label_width + label_gap;
 
-        // Left segment of top border
+        // ---- OUTER (shadow) ----
+
+        // Outer top — left segment
         if gap_start > rect.x {
             cx.scene.push_rect(
                 RectF::new(rect.x, border_y, gap_start - rect.x, bt),
-                border_color,
+                shadow_color,
                 4,
                 cx.scene_key,
             );
         }
-
-        // Right segment of top border (after gap)
+        // Outer top — right segment (after gap)
         if gap_end < rect.x + rect.width {
             cx.scene.push_rect(
                 RectF::new(gap_end, border_y, rect.x + rect.width - gap_end, bt),
-                border_color,
+                shadow_color,
                 4,
                 cx.scene_key,
             );
         }
-
-        // Bottom border
-        cx.scene.push_rect(
-            RectF::new(rect.x, rect.y + rect.height - bt, rect.width, bt),
-            border_color,
-            4,
-            cx.scene_key,
-        );
-
-        // Left border
+        // Outer left
         cx.scene.push_rect(
             RectF::new(rect.x, border_y, bt, border_rect_height),
-            border_color,
+            shadow_color,
+            4,
+            cx.scene_key,
+        );
+        // Outer bottom
+        cx.scene.push_rect(
+            RectF::new(rect.x, rect.y + rect.height - bt, rect.width, bt),
+            shadow_color,
+            4,
+            cx.scene_key,
+        );
+        // Outer right
+        cx.scene.push_rect(
+            RectF::new(rect.x + rect.width - bt, border_y, bt, border_rect_height),
+            shadow_color,
             4,
             cx.scene_key,
         );
 
-        // Right border
+        // ---- INNER (highlight) — offset 1px inward ----
+
+        // Inner top — left segment
+        if gap_start > rect.x + 1.0 {
+            cx.scene.push_rect(
+                RectF::new(
+                    rect.x + 1.0,
+                    border_y + 1.0,
+                    gap_start - rect.x - 1.0,
+                    1.0,
+                ),
+                highlight_color,
+                4,
+                cx.scene_key,
+            );
+        }
+        // Inner top — right segment (after gap)
+        if gap_end + 1.0 < rect.x + rect.width {
+            cx.scene.push_rect(
+                RectF::new(
+                    gap_end,
+                    border_y + 1.0,
+                    rect.x + rect.width - gap_end - 1.0,
+                    1.0,
+                ),
+                highlight_color,
+                4,
+                cx.scene_key,
+            );
+        }
+        // Inner left
         cx.scene.push_rect(
-            RectF::new(rect.x + rect.width - bt, border_y, bt, border_rect_height),
-            border_color,
+            RectF::new(rect.x + 1.0, border_y + 1.0, 1.0, border_rect_height - 2.0),
+            highlight_color,
+            4,
+            cx.scene_key,
+        );
+        // Inner bottom
+        cx.scene.push_rect(
+            RectF::new(
+                rect.x + 1.0,
+                rect.y + rect.height - 2.0,
+                rect.width - 2.0,
+                1.0,
+            ),
+            highlight_color,
+            4,
+            cx.scene_key,
+        );
+        // Inner right
+        cx.scene.push_rect(
+            RectF::new(
+                rect.x + rect.width - 2.0,
+                border_y + 1.0,
+                1.0,
+                border_rect_height - 2.0,
+            ),
+            highlight_color,
             4,
             cx.scene_key,
         );

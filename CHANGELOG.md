@@ -4,6 +4,16 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.15.9-alpha] — 2026-05-07
+
+### Added
+- **`BorderColors::highlight` / `BorderColors::shadow` (SPEC-HAL-093 v3)** — sculpted-edge tokens carried by the theme. Light theme: `highlight=0xFAFAFA`, `shadow=0xA0A4AB`. Dark theme: `highlight=0x3A3D44`, `shadow=0x111316`. Together they paint two-tone etched (groove) and embossed edges without per-widget shadow shaders.
+
+### Changed
+- **Light theme rebalanced for warm-gray base (SPEC-HAL-096 v3)** — `surfaces.base0` is now `0xECECEC` (warm gray, not white) and `surfaces.content` is `0xFFFFFF` so input fields/lists/cells visibly stand out from the canvas. `chrome`, `level1`, `level2`, `level3` and the `borders` palette (subtle/default/strong/focus) updated to the v3 values for higher contrast and a more professional desktop feel.
+- **`RadiusSpec::default()` flattened (SPEC-HAL-093 v3)** — sharp corners are the default. `r0=0`, `xs=2` (tooltips, dropdown menus), `s=3` (popovers, dialog bodies), `m=4` (modal dialogs only), `l=4` (capped at R-M). The `l` field is kept to avoid breaking call sites but no longer carries a larger radius — Halcyon has no large radii.
+- **`GroupBox` border now an etched (groove) two-tone edge (SPEC-HAL-093 v3)** — the previous flat 1px border is replaced by an outer `borders.shadow` line and an inner `borders.highlight` line offset 1px inward. Title-gap geometry preserved, both lines on z-layer 4. `with_border()` color overrides are no longer consulted for the etched edge.
+
 ## [0.15.8-alpha] — 2026-05-07
 
 ### Changed
