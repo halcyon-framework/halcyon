@@ -182,21 +182,23 @@ fn main() {
         r#"{}"#,
         "Server port number (1-65535).",
     );
-    add_labeled_field_row(
+    add_labeled_field_row_with_grow(
         &mut ws,
         net_row,
         "Timeout (seconds)",
         "Slider",
         r#"{"min":1.0,"max":120.0,"value":30.0}"#,
         "Connection timeout in seconds.",
+        2.0,
     );
-    add_labeled_field_row(
+    add_labeled_field_row_with_grow(
         &mut ws,
         net_row,
         "Protocol",
         "ComboBox",
         r#"{"options":["TCP","UDP","WebSocket"]}"#,
         "Transport protocol used for connections.",
+        2.0,
     );
 
     // Network checkbox row (3 across)
@@ -263,13 +265,14 @@ fn main() {
         r#"{"direction":"row","spacing":8.0}"#,
         Some("Theme and font size row."),
     );
-    add_labeled_field_row(
+    add_labeled_field_row_with_grow(
         &mut ws,
         theme_row,
         "Theme",
         "ComboBox",
         r#"{"options":["System","Light","Dark","High Contrast"]}"#,
         "Color scheme for the interface.",
+        4.0,
     );
     add_labeled_field_row(
         &mut ws,
@@ -443,7 +446,7 @@ fn main() {
         Some("Action buttons."),
     );
 
-    add_widget(&mut ws, button_row, "FlexSpacer", r#"{}"#, None);
+    add_widget(&mut ws, button_row, "FlexSpacer", r#"{"grow":1.0}"#, None);
 
     add_widget(
         &mut ws,
@@ -705,11 +708,28 @@ fn add_labeled_field_row(
     config_json: &str,
     hint: &str,
 ) -> u64 {
+    add_labeled_field_row_with_grow(ws, parent_id, label_text, widget_type, config_json, hint, 1.0)
+}
+
+/// Same as `add_labeled_field_row` but lets the caller specify the column's
+/// grow factor for non-uniform row layouts.
+fn add_labeled_field_row_with_grow(
+    ws: &mut tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>,
+    parent_id: u64,
+    label_text: &str,
+    widget_type: &str,
+    config_json: &str,
+    hint: &str,
+    grow: f32,
+) -> u64 {
     let col = add_widget(
         ws,
         parent_id,
         "Flex",
-        r#"{"direction":"column","spacing":2.0,"grow":1.0}"#,
+        &format!(
+            r#"{{"direction":"column","spacing":2.0,"grow":{}}}"#,
+            grow
+        ),
         None,
     );
     add_widget(
