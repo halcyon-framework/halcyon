@@ -420,6 +420,56 @@ impl Widget for Switch {
 
         cx.scene.push_rect(thumb_rect, thumb_color, 4, None);
 
+        // Thumb border for visual definition
+        let thumb_border_color = if self.state.on {
+            cx.theme.colors.borders.highlight
+        } else {
+            cx.theme.colors.borders.default
+        };
+        // Top
+        cx.scene.push_rect(
+            RectF::new(thumb_rect.x, thumb_rect.y, thumb_rect.width, one_px),
+            thumb_border_color,
+            5,
+            None,
+        );
+        // Left
+        cx.scene.push_rect(
+            RectF::new(
+                thumb_rect.x,
+                thumb_rect.y + one_px,
+                one_px,
+                thumb_rect.height - 2.0 * one_px,
+            ),
+            thumb_border_color,
+            5,
+            None,
+        );
+        // Bottom
+        cx.scene.push_rect(
+            RectF::new(
+                thumb_rect.x,
+                thumb_rect.y + thumb_rect.height - one_px,
+                thumb_rect.width,
+                one_px,
+            ),
+            thumb_border_color,
+            5,
+            None,
+        );
+        // Right
+        cx.scene.push_rect(
+            RectF::new(
+                thumb_rect.x + thumb_rect.width - one_px,
+                thumb_rect.y + one_px,
+                one_px,
+                thumb_rect.height - 2.0 * one_px,
+            ),
+            thumb_border_color,
+            5,
+            None,
+        );
+
         // SPEC-HAL-208 INV-C2: Paint label text after track
         if let Some(label_text) = &self.label {
             let font_size = theme.typography.font_size;

@@ -427,9 +427,10 @@ impl Slider {
         // 1-physical-pixel sunken sculpted border (input control).
         let scale = cx.scale_factor;
         let one_px = cx.one_px();
+        let actual_track_w = track_length.min(rect.width);
         let bx = snap_to_physical(rect.x, scale);
         let by = snap_to_physical(track_y, scale);
-        let br = snap_to_physical(rect.x + track_length, scale);
+        let br = snap_to_physical(rect.x + actual_track_w, scale);
         let bb = snap_to_physical(track_y + track_thickness, scale);
         let bw = br - bx;
         let bh = bb - by;
@@ -495,13 +496,24 @@ impl Slider {
             );
         }
 
-        // Filled portion of track (from left to thumb center)
+        // Thumb (raised — circular, snapped position)
         let t = self.thumb_render_t.get();
-        let usable = track_length - thumb_diameter;
-        let thumb_center_x = rect.x + thumb_diameter * 0.5 + t * usable;
-        let fill_width = thumb_center_x - rect.x;
+        let thumb_y_logical = rect.y + (rect.height - thumb_diameter) * 0.5;
+        let thumb_y_snapped = snap_to_physical(thumb_y_logical, scale);
+        // Snap thumb diameter using rect.y as a stable reference (independent of thumb_x).
+        let thumb_diameter_snapped =
+            snap_to_physical(rect.y + (rect.height + thumb_diameter) * 0.5, scale)
+                - thumb_y_snapped;
+        // Thumb position — use actual rendered track width
+        let thumb_travel = bw - thumb_diameter_snapped;
+        let thumb_x = bx + thumb_travel * t;
+        let thumb_x_snapped = snap_to_physical(thumb_x, scale);
+
+        // Filled portion of track (from track start to thumb center)
+        let thumb_center_x = thumb_x_snapped + thumb_diameter_snapped * 0.5;
+        let fill_width = thumb_center_x - bx;
         if fill_width > 0.0 {
-            let fill_rect = RectF::new(rect.x, track_y, fill_width, track_thickness);
+            let fill_rect = RectF::new(bx, by, fill_width, bh);
             let fill_color = if self.state.disabled {
                 theme.colors.borders.default
             } else {
@@ -513,14 +525,6 @@ impl Slider {
             };
             cx.scene.push_rect(fill_rect, fill_color, 4, None);
         }
-
-        // Thumb (raised — circular, snapped position)
-        let thumb_x = thumb_center_x - thumb_diameter * 0.5;
-        let thumb_y_logical = rect.y + (rect.height - thumb_diameter) * 0.5;
-        let thumb_x_snapped = snap_to_physical(thumb_x, scale);
-        let thumb_y_snapped = snap_to_physical(thumb_y_logical, scale);
-        let thumb_diameter_snapped = snap_to_physical(thumb_x + thumb_diameter, scale)
-            - thumb_x_snapped;
         let thumb_rect = RectF::new(
             thumb_x_snapped,
             thumb_y_snapped,
@@ -569,9 +573,10 @@ impl Slider {
         // 1-physical-pixel sunken sculpted border (input control).
         let scale = cx.scale_factor;
         let one_px = cx.one_px();
+        let actual_track_w = track_length.min(rect.width);
         let bx = snap_to_physical(rect.x, scale);
         let by = snap_to_physical(bar_y, scale);
-        let br = snap_to_physical(rect.x + track_length, scale);
+        let br = snap_to_physical(rect.x + actual_track_w, scale);
         let bb = snap_to_physical(bar_y + bar_height, scale);
         let bw = br - bx;
         let bh = bb - by;
@@ -636,9 +641,9 @@ impl Slider {
 
         // Fill from left to value position
         let t = self.thumb_render_t.get();
-        let fill_x = t * track_length;
+        let fill_x = t * bw;
         if fill_x > 0.0 {
-            let fill_rect = RectF::new(rect.x, bar_y, fill_x, bar_height);
+            let fill_rect = RectF::new(bx, bar_y, fill_x, bar_height);
             let fill_color = if self.state.disabled {
                 theme.colors.borders.default
             } else {
@@ -654,7 +659,7 @@ impl Slider {
         // Handle: vertical edge tab at value position
         let handle_w = 4.0;
         let handle_overhang = 3.0;
-        let handle_x = rect.x + fill_x;
+        let handle_x = bx + fill_x;
         let handle_color = if self.state.disabled {
             theme.colors.typography.muted
         } else {
