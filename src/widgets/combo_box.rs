@@ -963,10 +963,11 @@ impl Widget for ComboBox {
         // Popup border (overlay rect — thin stroke, doesn't occlude interior text).
         // Uses push_border_rect (radius=0) because rounded borders route through the
         // path pipeline, which the overlay pass does not render.
+        let one_px = cx.one_px();
         cx.scene.push_border_rect(
             popup_rect,
             cx.theme.colors.borders.default,
-            1.0,
+            one_px,
             LAYER_OVERLAY,
             None,
         );
@@ -975,6 +976,13 @@ impl Widget for ComboBox {
         // Uses surfaces.level3 (dropdown/popover elevation) for clear
         // visual distinction from the underlying list/content.
         let popup_bg = cx.theme.colors.surfaces.content;
+        // Direct opaque background rect — text backgrounds alone may not be fully opaque at overlay z
+        cx.scene.push_rect(
+            RectF::new(popup_rect.x, popup_rect.y, popup_rect.width, popup_height),
+            popup_bg,
+            POPUP_TEXT_LAYER - 2,
+            None,
+        );
         let bg_run = cx.text_engine.shape(" ", font_size);
         cx.scene.push_text_with_backgrounds(
             &bg_run,

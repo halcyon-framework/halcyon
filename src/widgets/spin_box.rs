@@ -415,9 +415,6 @@ impl Widget for SpinBox {
         let bw = br - bx;
         let bh = bb - by;
 
-        let shadow = theme.colors.borders.shadow;
-        let highlight = theme.colors.borders.highlight;
-
         // Zone geometry (already have button_width, value_width from geom)
         let dec_x = bx;
         let val_x = snap_to_physical(rect.x + button_width, scale);
@@ -426,20 +423,25 @@ impl Widget for SpinBox {
         let val_w = inc_x - val_x;
         let inc_w = br - inc_x;
 
-        // --- Outer border (sunken — composite input control) ---
+        // --- Outer border (NEUTRAL — structural frame, not sculpted) ---
+        let border_color = theme.colors.borders.default;
         cx.scene
-            .push_rect(RectF::new(bx, by, bw, one_px), shadow, 3, None);
+            .push_rect(RectF::new(bx, by, bw, one_px), border_color, 3, None);
         cx.scene.push_rect(
             RectF::new(bx, by + one_px, one_px, bh - 2.0 * one_px),
-            shadow,
+            border_color,
             3,
             None,
         );
-        cx.scene
-            .push_rect(RectF::new(bx, bb - one_px, bw, one_px), highlight, 3, None);
+        cx.scene.push_rect(
+            RectF::new(bx, bb - one_px, bw, one_px),
+            border_color,
+            3,
+            None,
+        );
         cx.scene.push_rect(
             RectF::new(br - one_px, by + one_px, one_px, bh - 2.0 * one_px),
-            highlight,
+            border_color,
             3,
             None,
         );
