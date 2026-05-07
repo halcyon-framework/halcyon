@@ -2,9 +2,9 @@
 
 **SPEC-HAL-096**
 **Color System & Semantic Palette**
-**Author:** Halcyon Architect
-**Status:** PROPOSED
-**Version:** 2.0
+**Author:** JC
+**Status:** PROPOSED (Amended)
+**Version:** 3.0
 
 **Depends On:**
 
@@ -13,7 +13,6 @@
 * SPEC-HAL-090 — Logical Grid & Compact Layout Rules
 * SPEC-HAL-091 — Adaptive Density Modes
 * SPEC-HAL-093 — Visual Appearance & Radii System
-* SPEC-HAL-095 — Iconography Rules & Pixel Grid Alignment
 
 ---
 
@@ -23,28 +22,19 @@
 
 This SPEC defines Halcyon's **complete color model**:
 
-* surface hierarchy
+* surface hierarchy (gray base, white content — desktop convention)
+* sculpted border colors (highlight/shadow pairs)
 * semantic color roles
 * contrast logic
 * disabled-state rules
 * accent mapping
-* neutral tones
-* elevation-aware shading
+* neutral tones with slight warmth
 * theme inheritance
 * **reference palette values**
 * **z-index layering scale**
 * **scrollbar theming**
-* **border semantic colors**
 
-This SPEC ensures Halcyon UI avoids modern color-system failures:
-
-* low-contrast typography
-* unreadable muted colors
-* inconsistent accents
-* broken light/dark themes
-* uncontrolled saturation
-
-Color in Halcyon is **functional, structured, and minimalistic**, matching its engineering character.
+Color in Halcyon is **functional, structured, and minimalistic**, matching its professional desktop character.
 
 ---
 
@@ -58,8 +48,8 @@ Halcyon targets:
 * IDE-grade layouts
 * inspectors
 * trading terminals
-* dense hierarchical UI
-* complex dataflows
+* engineering tools
+* workstation applications
 
 Therefore the color system must be:
 
@@ -69,85 +59,23 @@ Therefore the color system must be:
 * themeable
 * expressive in states (hover, active, selected)
 * safe for accessibility
+* comfortable for extended viewing sessions
 
 Colors must never:
 
 * distract,
 * overpower geometry,
 * reduce readability,
-* break compact design language.
+* break compact design language,
+* cause eye fatigue over extended sessions.
 
 ---
 
 # **2. Surface Hierarchy**
 
-Halcyon defines surfaces as **layers**, with minimal contrast between them.
+Halcyon defines surfaces as **layers**, following the classic desktop convention:
 
-### **Surface-0 — Base Background**
-
-The root window/canvas background.
-Used in:
-
-* main content areas
-* scroll regions
-* empty states
-
-### **Surface-1 — Primary Panels**
-
-Used for:
-
-* sidebars
-* inspectors
-* input panels
-* docked tool windows
-
-Contrast relative to Surface-0:
-
-```
-Δ luminance = ±2–4%
-```
-
-### **Surface-2 — Elevated Surfaces**
-
-Used for:
-
-* popovers
-* dropdown menus
-* floating tool windows
-* context menus
-
-Contrast:
-
-```
-Δ luminance = ±4–6%
-```
-
-### **Surface-3 — Modal Overlays**
-
-Deeper contrast for emphasis.
-
-```
-Δ luminance = ±8–10%
-```
-
-### **Surface-Content — Input & Data Surfaces**
-
-Used for:
-
-* text fields
-* text areas
-* list rows (default state)
-* table cells
-* tree rows
-* editable content regions
-
-A softer "paper-white" tone that reduces eye strain for reading and editing surfaces.
-
-Contrast relative to Surface-0:
-
-```
-Δ luminance = ±1–2% (subtle warmth)
-```
+**The base application surface is a warm gray, NOT white.** White is reserved for content/input surfaces where the user reads or types. This creates a clear visual distinction between the application chrome (gray) and the content regions (white) — the same convention used by every major desktop application framework.
 
 ### **Surface-Chrome — Window Frame**
 
@@ -158,9 +86,84 @@ Used for:
 * toolbar backgrounds
 * status bar
 
-Typically the darkest (dark theme) or lightest (light theme) surface.
+Typically the darkest (dark theme) or most distinct (light theme) surface.
 
-No bright backgrounds, no color noise.
+### **Surface-0 — Base Background (Warm Gray)**
+
+The root application background. This is a **warm gray**, not white.
+Used in:
+
+* dialog backgrounds
+* panel backgrounds
+* main application areas
+* form backgrounds
+
+This is the surface most widgets sit on. It is the visual "desk" — neutral, warm, comfortable for hours of viewing.
+
+### **Surface-Content — Input & Data Surfaces (White / Near-White)**
+
+Used for:
+
+* text fields
+* text areas
+* list view contents
+* table cells
+* tree view contents
+* editable content regions
+* any surface where the user reads dense text or enters data
+
+Surface-Content is LIGHTER than Surface-0 in light theme (white or near-white), creating a clear "recessed paper" effect for content regions. Combined with sunken sculpted borders (SPEC-HAL-093), input fields are visually distinct from the surrounding gray application surface.
+
+Contrast relative to Surface-0:
+
+```
+Δ luminance = 6–8% lighter (light theme)
+Δ luminance = 3–5% lighter (dark theme)
+```
+
+### **Surface-1 — Panels & Sidebars**
+
+Used for:
+
+* sidebars
+* inspectors
+* docked tool windows
+* secondary panels
+
+Contrast relative to Surface-0:
+
+```
+Δ luminance = ±2–4%
+```
+
+### **Surface-2 — Hover & Selection States**
+
+Used for:
+
+* hover backgrounds on interactive elements
+* selected row backgrounds (non-accent)
+
+Contrast relative to resting surface:
+
+```
+Δ luminance = ±4–6%
+```
+
+### **Surface-3 — Floating Elements**
+
+Used for:
+
+* dropdown menus
+* context menus
+* tooltips
+* popovers
+* floating tool windows
+
+Contrast relative to Surface-0:
+
+```
+Δ luminance = ±6–10%
+```
 
 ---
 
@@ -173,10 +176,11 @@ Widgets and themes must use semantic roles, never raw RGB.
 
 | Token              | Role                              |
 |--------------------|-----------------------------------|
-| **Text-Primary**   | Body text, data, labels           |
+| **Text-Primary**   | Body text, data values, labels    |
 | **Text-Secondary** | Hints, metadata, descriptions     |
 | **Text-Muted**     | Disabled text, placeholders       |
 | **Text-Inverse**   | Text on accent backgrounds        |
+| **Text-Bold**      | Section headers, group titles     |
 
 Rules:
 
@@ -184,6 +188,7 @@ Rules:
 * Secondary = Primary × 0.70–0.75 luminance.
 * Muted = Primary × 0.45–0.55 luminance.
 * Inverse used only on accent-colored backgrounds.
+* Bold uses the same color as Primary but at **semi-bold or bold weight**. It is a weight token, not a color token — same hue, different rendering.
 
 ---
 
@@ -202,20 +207,43 @@ Icon alignment and weight defined in SPEC-HAL-095.
 
 ---
 
-### **3.3 Borders**
+### **3.3 Borders — Flat**
 
 | Token              | Role                                        |
 |--------------------|---------------------------------------------|
 | **Border-Subtle**  | Panel dividers, inactive separators         |
-| **Border-Default** | Input fields, buttons, containers           |
+| **Border-Default** | Non-sculpted borders on containers          |
 | **Border-Strong**  | High-contrast borders, active containers    |
 | **Border-Focus**   | Keyboard focus indicator                    |
 
-Border thickness defined in SPEC-HAL-093.
+---
+
+### **3.4 Borders — Sculpted**
+
+Sculpted borders use highlight/shadow pairs to create visual depth (SPEC-HAL-093 §3).
+
+| Token                | Role                                                  |
+|----------------------|-------------------------------------------------------|
+| **Border-Highlight** | Bright side of sculpted edge (lighter than surface)   |
+| **Border-Shadow**    | Dark side of sculpted edge (darker than surface)      |
+
+Sculpted border colors MUST derive from the adjacent surface color:
+
+```
+Light theme:
+  Border-Highlight = Surface-0 lightened by 8–12% (toward white)
+  Border-Shadow    = Surface-0 darkened by 15–20%
+
+Dark theme:
+  Border-Highlight = Surface-0 lightened by 10–15%
+  Border-Shadow    = Surface-0 darkened by 8–12%
+```
+
+The highlight/shadow pair creates the visual groove/raise/recess effect described in SPEC-HAL-093 §3.2.
 
 ---
 
-### **3.4 Accents**
+### **3.5 Accents**
 
 Must be limited to **one primary accent hue** per theme.
 
@@ -231,15 +259,15 @@ Accent roles:
 Accent must be:
 
 * high-contrast
-* non-saturated enough for engineer UI
+* non-saturated enough for professional UI
 * readable on dark/light themes
 * not neon or fluorescent
 
-Avoid Material-style oversaturation.
+The default Halcyon accent is a restrained blue — functional, not decorative.
 
 ---
 
-### **3.5 Semantic States**
+### **3.6 Semantic States**
 
 | Token       | Usage                        |
 |-------------|------------------------------|
@@ -264,21 +292,22 @@ State colors must:
 ```
 surface ± 4–6% luminance
 text unchanged
-border brighter/darker by 6%
+sculpted border: slightly brightened highlight, slightly darkened shadow
 ```
 
 ### **4.2 Active (Pressed)**
 
 ```
-surface − 6–10%
+Button: sculpted border INVERTS (raised → sunken)
+surface − 4–8%
 text unchanged
-border darkened
 ```
 
 ### **4.3 Focus**
 
 ```
 border = Border-Focus (B-2 thickness from SPEC-HAL-093)
+replaces sculpted border
 no blur, no glow
 ```
 
@@ -295,13 +324,11 @@ optional: left edge accent bar (2px)
 ```
 text     = Text-Muted @ 50% opacity
 icon     = Icon-Muted @ 45% opacity
-surface  = Surface-1 (no change)
-border   = Border-Subtle @ 50% opacity
+surface  = Surface-0 (no change)
+border   = Flat Border-Subtle @ 50% opacity (sculpting removed)
 ```
 
-No blur.
-No grayscale filter hacks.
-Opacity is the canonical method.
+No blur. No grayscale filter hacks. Opacity is the canonical method.
 
 ---
 
@@ -309,19 +336,23 @@ Opacity is the canonical method.
 
 Dividers follow exact geometry and color rules:
 
+### Flat Divider
+
 ```
 thickness = 1 logical px
 color     = Border-Subtle
 ```
 
-Contrary to material/web styles:
+### Etched Divider (Groove)
 
-* no heavy lines
-* no bold borders
-* no double borders
-* no shadows on dividers
+```
+Line 1: 1px Border-Shadow
+Line 2: 1px Border-Highlight
+Total:  2px visual width
+```
 
-The divider exists only to guide the eye, not to decorate.
+Etched dividers are the DEFAULT for section separators and GroupBox borders.
+Flat dividers are for minor separations within a section.
 
 ---
 
@@ -385,110 +416,51 @@ Scrollbars must be themed consistently with the surface hierarchy.
 ```
 width  = 10 logical px (vertical)
 height = 10 logical px (horizontal)
-thumb-radius = R-XS (2px)
+thumb-radius = R-0 (sharp corners — consistent with Halcyon identity)
 ```
 
 ### Behavior
 
-* Thumb appears on scroll or hover (configurable)
+* Thumb visible on scroll or hover (configurable)
 * Track may be invisible until interaction
-* No arrows (modern scrollbar style)
+* No arrows by default (configurable)
 
 ---
 
-# **9. Reference Palette — Dark Theme (Halcyon Dark)**
+# **9. Reference Palette — Light Theme (Halcyon Light)**
 
 Concrete values implementing the semantic tokens above.
 
 ### **9.1 Surfaces**
 
-| Token            | Hex       | Description                    |
-|------------------|-----------|--------------------------------|
-| Surface-Chrome   | `#0D0E10` | Title bar, window frame        |
-| Surface-0        | `#141618` | Main canvas background         |
-| Surface-Content  | `#1A1C1E` | Text fields, lists, table cells|
-| Surface-1        | `#1C1E22` | Sidebars, panels               |
-| Surface-2        | `#24272C` | Hover states, selected rows    |
-| Surface-3        | `#2C3038` | Dropdowns, popovers, tooltips  |
+| Token            | Hex       | Description                              |
+|------------------|-----------|------------------------------------------|
+| Surface-Chrome   | `#D4D7DC` | Title bar, window frame                  |
+| Surface-0        | `#ECECEC` | Base background (warm gray)              |
+| Surface-Content  | `#FFFFFF` | Input fields, list contents (white)      |
+| Surface-1        | `#E4E5E8` | Sidebars, panels                         |
+| Surface-2        | `#D8DAE0` | Hover states, selected rows              |
+| Surface-3        | `#F0F1F3` | Dropdowns, popovers, tooltips            |
 
-### **9.2 Borders**
+Note: Surface-0 (`#ECECEC`) is a warm gray, NOT white. Surface-Content (`#FFFFFF`) is white. This creates the classic desktop pattern: gray application background with white input fields.
 
-| Token            | Hex       |
-|------------------|-----------|
-| Border-Subtle    | `#2A2D33` |
-| Border-Default   | `#3A3F47` |
-| Border-Strong    | `#4A5058` |
-| Border-Focus     | `#5A9BF0` |
-
-### **9.3 Typography**
+### **9.2 Borders — Flat**
 
 | Token            | Hex       |
 |------------------|-----------|
-| Text-Primary     | `#E8EAED` |
-| Text-Secondary   | `#9DA3AE` |
-| Text-Muted       | `#5C6370` |
-| Text-Inverse     | `#141618` |
-
-### **9.4 Icons**
-
-| Token            | Hex       |
-|------------------|-----------|
-| Icon-Primary     | `#E8EAED` |
-| Icon-Secondary   | `#9DA3AE` |
-| Icon-Muted       | `#5C6370` |
-| Icon-Accent      | `#5A9BF0` |
-
-### **9.5 Accents**
-
-| Token            | Hex       |
-|------------------|-----------|
-| Accent-Primary   | `#4A90D9` |
-| Accent-Hover     | `#5A9FE8` |
-| Accent-Muted     | `#2D4A6B` |
-| Accent-Background| `#1E2A3A` |
-
-### **9.6 Semantic States**
-
-| Token   | Hex       |
-|---------|-----------|
-| Success | `#5A9E6F` |
-| Warning | `#C9A035` |
-| Error   | `#D45A5A` |
-| Info    | `#5A8EC9` |
-
-### **9.7 Scrollbar**
-
-| Token                  | Hex       |
-|------------------------|-----------|
-| Scrollbar-Track        | `#141618` |
-| Scrollbar-Thumb        | `#3A3F47` |
-| Scrollbar-Thumb-Hover  | `#4A5058` |
-
----
-
-# **10. Reference Palette — Light Theme (Halcyon Light)**
-
-### **10.1 Surfaces**
-
-| Token            | Hex       | Description                    |
-|------------------|-----------|--------------------------------|
-| Surface-Chrome   | `#E8EAED` | Title bar, window frame        |
-| Surface-0        | `#FFFFFF` | Main canvas background         |
-| Surface-Content  | `#F5F6F7` | Text fields, lists, table cells|
-| Surface-1        | `#F5F6F7` | Sidebars, panels               |
-| Surface-2        | `#EBEDEF` | Hover states, selected rows    |
-| Surface-3        | `#E0E2E5` | Dropdowns, popovers, tooltips  |
-
-### **10.2 Borders**
-
-| Token            | Hex       |
-|------------------|-----------|
-| Border-Subtle    | `#E0E2E5` |
-| Border-Default   | `#C8CCD2` |
-| Border-Strong    | `#A8AEB8` |
+| Border-Subtle    | `#D0D2D6` |
+| Border-Default   | `#B8BCC4` |
+| Border-Strong    | `#8A9099` |
 | Border-Focus     | `#4A90D9` |
 
-### **10.3 Typography**
+### **9.3 Borders — Sculpted**
+
+| Token              | Hex       | Derivation                    |
+|--------------------|-----------|-------------------------------|
+| Border-Highlight   | `#FAFAFA` | Surface-0 lightened ~10%      |
+| Border-Shadow      | `#A0A4AB` | Surface-0 darkened ~18%       |
+
+### **9.4 Typography**
 
 | Token            | Hex       |
 |------------------|-----------|
@@ -497,7 +469,7 @@ Concrete values implementing the semantic tokens above.
 | Text-Muted       | `#9DA3AE` |
 | Text-Inverse     | `#FFFFFF` |
 
-### **10.4 Icons**
+### **9.5 Icons**
 
 | Token            | Hex       |
 |------------------|-----------|
@@ -506,7 +478,7 @@ Concrete values implementing the semantic tokens above.
 | Icon-Muted       | `#9DA3AE` |
 | Icon-Accent      | `#4A90D9` |
 
-### **10.5 Accents**
+### **9.6 Accents**
 
 | Token            | Hex       |
 |------------------|-----------|
@@ -515,7 +487,7 @@ Concrete values implementing the semantic tokens above.
 | Accent-Muted     | `#D8E6F5` |
 | Accent-Background| `#EBF2FA` |
 
-### **10.6 Semantic States**
+### **9.7 Semantic States**
 
 | Token   | Hex       |
 |---------|-----------|
@@ -524,17 +496,102 @@ Concrete values implementing the semantic tokens above.
 | Error   | `#C44A4A` |
 | Info    | `#4A7EB9` |
 
-### **10.7 Scrollbar**
+### **9.8 Scrollbar**
 
 | Token                  | Hex       |
 |------------------------|-----------|
-| Scrollbar-Track        | `#F5F6F7` |
-| Scrollbar-Thumb        | `#C8CCD2` |
-| Scrollbar-Thumb-Hover  | `#A8AEB8` |
+| Scrollbar-Track        | `#E4E5E8` |
+| Scrollbar-Thumb        | `#B8BCC4` |
+| Scrollbar-Thumb-Hover  | `#8A9099` |
 
 ---
 
-# **11. Theme Inheritance Model**
+# **10. Reference Palette — Dark Theme (Halcyon Dark)**
+
+### **10.1 Surfaces**
+
+| Token            | Hex       | Description                              |
+|------------------|-----------|------------------------------------------|
+| Surface-Chrome   | `#0D0E10` | Title bar, window frame                  |
+| Surface-0        | `#1E2024` | Base background (warm dark gray)         |
+| Surface-Content  | `#282A2F` | Input fields, list contents              |
+| Surface-1        | `#252830` | Sidebars, panels                         |
+| Surface-2        | `#2E3139` | Hover states, selected rows              |
+| Surface-3        | `#363940` | Dropdowns, popovers, tooltips            |
+
+### **10.2 Borders — Flat**
+
+| Token            | Hex       |
+|------------------|-----------|
+| Border-Subtle    | `#2A2D33` |
+| Border-Default   | `#3A3F47` |
+| Border-Strong    | `#4A5058` |
+| Border-Focus     | `#5A9BF0` |
+
+### **10.3 Borders — Sculpted**
+
+| Token              | Hex       | Derivation                    |
+|--------------------|-----------|-------------------------------|
+| Border-Highlight   | `#3A3D44` | Surface-0 lightened ~12%      |
+| Border-Shadow      | `#111316` | Surface-0 darkened ~10%       |
+
+### **10.4 Typography**
+
+| Token            | Hex       |
+|------------------|-----------|
+| Text-Primary     | `#E8EAED` |
+| Text-Secondary   | `#9DA3AE` |
+| Text-Muted       | `#5C6370` |
+| Text-Inverse     | `#1E2024` |
+
+### **10.5 Icons**
+
+| Token            | Hex       |
+|------------------|-----------|
+| Icon-Primary     | `#E8EAED` |
+| Icon-Secondary   | `#9DA3AE` |
+| Icon-Muted       | `#5C6370` |
+| Icon-Accent      | `#5A9BF0` |
+
+### **10.6 Accents**
+
+| Token            | Hex       |
+|------------------|-----------|
+| Accent-Primary   | `#4A90D9` |
+| Accent-Hover     | `#5A9FE8` |
+| Accent-Muted     | `#2D4A6B` |
+| Accent-Background| `#1E2A3A` |
+
+### **10.7 Semantic States**
+
+| Token   | Hex       |
+|---------|-----------|
+| Success | `#5A9E6F` |
+| Warning | `#C9A035` |
+| Error   | `#D45A5A` |
+| Info    | `#5A8EC9` |
+
+### **10.8 Scrollbar**
+
+| Token                  | Hex       |
+|------------------------|-----------|
+| Scrollbar-Track        | `#1E2024` |
+| Scrollbar-Thumb        | `#3A3F47` |
+| Scrollbar-Thumb-Hover  | `#4A5058` |
+
+---
+
+# **11. Warm Tone Requirement**
+
+Both light and dark themes must have a **slight warmth** to their neutral grays. Pure mathematically neutral grays (equal R, G, B values) read cold and sterile on screen. Professional desktop software has a slight warm bias — not yellow, not beige, but 1-2 points toward warmth.
+
+Implementation: neutral grays should have R ≥ G ≥ B by 1-3 values.
+
+Example: `#ECECEC` (warm) vs `#E8E8E8` (cold neutral). The difference is imperceptible in isolation but accumulates across an entire UI to create either comfort or sterility.
+
+---
+
+# **12. Theme Inheritance Model**
 
 Every theme must provide all tokens defined in Sections 9–10.
 
@@ -544,10 +601,11 @@ Theme structure:
 
 ```
 theme.surface.chrome
-theme.surface.0
-theme.surface.1
-theme.surface.2
-theme.surface.3
+theme.surface.base           // Surface-0 (warm gray)
+theme.surface.content        // Surface-Content (white/near-white)
+theme.surface.panel          // Surface-1
+theme.surface.hover          // Surface-2
+theme.surface.floating       // Surface-3
 
 theme.text.primary
 theme.text.secondary
@@ -563,6 +621,8 @@ theme.border.subtle
 theme.border.default
 theme.border.strong
 theme.border.focus
+theme.border.highlight       // Sculpted: bright side
+theme.border.shadow          // Sculpted: dark side
 
 theme.accent.primary
 theme.accent.hover
@@ -589,7 +649,7 @@ theme.z.toast
 
 ---
 
-# **12. Color Interpolation & Animation**
+# **13. Color Interpolation & Animation**
 
 When colors animate:
 
@@ -602,7 +662,7 @@ Animations must remain subtle (≤ 100–150ms).
 
 ---
 
-# **13. Light & Dark Theme Parity**
+# **14. Light & Dark Theme Parity**
 
 Rules:
 
@@ -610,12 +670,13 @@ Rules:
 2. Accent priority remains identical in visual hierarchy.
 3. Surfaces invert ordering but preserve Δ relationships.
 4. Shadows lighten in light theme, darken in dark theme.
+5. Sculpted border highlight/shadow swap roles: in dark theme, highlight is above and shadow is below (same as light theme — the direction is physical, not relative to theme brightness).
 
 Dark theme accent must not glow or visually "bleed".
 
 ---
 
-# **14. Rendering Constraints**
+# **15. Rendering Constraints**
 
 Color pipeline must:
 
@@ -627,33 +688,41 @@ Color pipeline must:
 
 ---
 
-# **15. Implementation Plan**
+# **16. Implementation Plan**
 
 ### **Phase 1 — Token Foundation**
 
-Define all semantic tokens in theme engine.
+Define all semantic tokens in theme engine, including sculpted border colors.
 
 ### **Phase 2 — Reference Palettes**
 
-Implement Halcyon Dark and Halcyon Light as reference themes.
+Implement Halcyon Light and Halcyon Dark as reference themes with the exact values from Sections 9–10.
 
 ### **Phase 3 — Widget Integration**
 
-Refactor UI to use semantic tokens exclusively.
+Refactor UI to use semantic tokens exclusively. No raw RGB in widget paint methods.
 
-### **Phase 4 — Z-Index Integration**
+### **Phase 4 — Surface-Content Integration**
+
+Ensure all input widgets (TextField, TextArea, ComboBox, SpinBox, ListBox) use Surface-Content background, NOT Surface-0.
+
+### **Phase 5 — Sculpted Border Integration**
+
+Ensure all sculpted borders (raised, sunken, etched) use Border-Highlight and Border-Shadow tokens.
+
+### **Phase 6 — Z-Index Integration**
 
 Ensure all elevated elements consume z-index tokens.
 
-### **Phase 5 — Scrollbar Implementation**
+### **Phase 7 — Scrollbar Implementation**
 
 Implement themed scrollbars across all scrollable containers.
 
-### **Phase 6 — Rendering**
+### **Phase 8 — Rendering**
 
 Ensure linear blending in shader pipelines.
 
-### **Phase 7 — QA**
+### **Phase 9 — QA**
 
 Check:
 
@@ -662,3 +731,5 @@ Check:
 * AA compliance
 * color stability during animations
 * z-index stacking correctness
+* sculpted border rendering at all DPI scales
+* warm tone consistency across themes
