@@ -5452,6 +5452,13 @@ fn process_add_widget(
         .map(|id| id.0)
         .unwrap_or(0);
 
+    // SPEC-HAL-319: grow/shrink/basis live on the child's tree node, not on
+    // the widget itself, so apply them after add_child rather than at
+    // construction.
+    if let Some(flex_params) = crate::agent::widget_factory::extract_flex_params(config) {
+        tree.set_flex(child_node, flex_params);
+    }
+
     if let Some(hint_text) = hint {
         tree.set_agent_hint(child_node, hint_text.to_string());
     }

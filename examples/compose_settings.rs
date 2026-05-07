@@ -63,7 +63,7 @@ fn main() {
         r#"{"direction":"row","spacing":8.0}"#,
         Some("Name fields row."),
     );
-    add_labeled_field(
+    add_labeled_field_row(
         &mut ws,
         names_row,
         "First name",
@@ -71,7 +71,7 @@ fn main() {
         r#"{}"#,
         "User's first name.",
     );
-    add_labeled_field(
+    add_labeled_field_row(
         &mut ws,
         names_row,
         "Last name",
@@ -108,7 +108,7 @@ fn main() {
         r#"{"direction":"row","spacing":8.0}"#,
         Some("Locale fields row."),
     );
-    add_labeled_field(
+    add_labeled_field_row(
         &mut ws,
         locale_row,
         "Language",
@@ -116,7 +116,7 @@ fn main() {
         r#"{"options":["English","Russian","Latvian","German","French","Spanish"]}"#,
         "Interface language selection.",
     );
-    add_labeled_field(
+    add_labeled_field_row(
         &mut ws,
         locale_row,
         "Time zone",
@@ -174,7 +174,7 @@ fn main() {
         r#"{"direction":"row","spacing":8.0}"#,
         Some("Port / timeout / protocol row."),
     );
-    add_labeled_field(
+    add_labeled_field_row(
         &mut ws,
         net_row,
         "Port",
@@ -182,7 +182,7 @@ fn main() {
         r#"{}"#,
         "Server port number (1-65535).",
     );
-    add_labeled_field(
+    add_labeled_field_row(
         &mut ws,
         net_row,
         "Timeout (seconds)",
@@ -190,7 +190,7 @@ fn main() {
         r#"{"min":1.0,"max":120.0,"value":30.0}"#,
         "Connection timeout in seconds.",
     );
-    add_labeled_field(
+    add_labeled_field_row(
         &mut ws,
         net_row,
         "Protocol",
@@ -263,7 +263,7 @@ fn main() {
         r#"{"direction":"row","spacing":8.0}"#,
         Some("Theme and font size row."),
     );
-    add_labeled_field(
+    add_labeled_field_row(
         &mut ws,
         theme_row,
         "Theme",
@@ -271,7 +271,7 @@ fn main() {
         r#"{"options":["System","Light","Dark","High Contrast"]}"#,
         "Color scheme for the interface.",
     );
-    add_labeled_field(
+    add_labeled_field_row(
         &mut ws,
         theme_row,
         "Font size",
@@ -288,7 +288,7 @@ fn main() {
         r#"{"direction":"row","spacing":8.0}"#,
         Some("Sidebar / opacity row."),
     );
-    add_labeled_field(
+    add_labeled_field_row(
         &mut ws,
         metrics_row,
         "Sidebar width",
@@ -296,7 +296,7 @@ fn main() {
         r#"{"min":150.0,"max":400.0,"value":250.0}"#,
         "Width of the application sidebar in pixels.",
     );
-    add_labeled_field(
+    add_labeled_field_row(
         &mut ws,
         metrics_row,
         "Opacity",
@@ -369,7 +369,7 @@ fn main() {
         r#"{"direction":"row","spacing":8.0}"#,
         Some("Cache and thread count row."),
     );
-    add_labeled_field(
+    add_labeled_field_row(
         &mut ws,
         perf_row,
         "Cache size (MB)",
@@ -377,7 +377,7 @@ fn main() {
         r#"{}"#,
         "In-memory cache size in megabytes.",
     );
-    add_labeled_field(
+    add_labeled_field_row(
         &mut ws,
         perf_row,
         "Thread count",
@@ -683,6 +683,33 @@ fn add_labeled_field(
         parent_id,
         "Flex",
         r#"{"direction":"column","spacing":2.0}"#,
+        None,
+    );
+    add_widget(
+        ws,
+        col,
+        "Label",
+        &format!(r#"{{"text":"{}"}}"#, label_text),
+        None,
+    );
+    add_widget(ws, col, widget_type, config_json, Some(hint))
+}
+
+/// Same as `add_labeled_field` but sets `grow=1.0` on the column so it
+/// expands proportionally inside a horizontal row Flex parent.
+fn add_labeled_field_row(
+    ws: &mut tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>,
+    parent_id: u64,
+    label_text: &str,
+    widget_type: &str,
+    config_json: &str,
+    hint: &str,
+) -> u64 {
+    let col = add_widget(
+        ws,
+        parent_id,
+        "Flex",
+        r#"{"direction":"column","spacing":2.0,"grow":1.0}"#,
         None,
     );
     add_widget(

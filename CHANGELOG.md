@@ -4,6 +4,15 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.15.6-alpha] — 2026-05-07
+
+### Added
+- **Agent factory: `grow`/`shrink`/`basis` flow through `AddWidget` config (SPEC-HAL-319)** — `widget_factory::extract_flex_params(&Value) -> Option<FlexParams>` reads the keys from a JSON config; `process_add_widget` applies the result via `WidgetTree::set_flex` immediately after `add_child`. Halcyon's grow lives on the parent's view of the child tree node, so the factory cannot set it at construction; this hook bridges that gap for runtime composition.
+- **`examples/compose_settings`** — `add_labeled_field_row` helper that mirrors `add_labeled_field` but tags the column with `"grow":1.0`. All horizontal in-row callers (Names, Locale, Port/Timeout/Protocol, Theme/Font, Sidebar/Opacity, Cache/Threads) switched to the row helper so field columns now share the row width proportionally instead of shrinking to minimum content.
+
+### Changed
+- **`examples/canvas`** — root widget is once again a properly-wired `ScrollArea` (`ScrollArea::new_unwired()` + a Flex content child + `wire_content`) so canvas content can scroll vertically when it overflows the window. Replaces the bare `Flex::column()` revert from 0.15.5.
+
 ## [0.15.5-alpha] — 2026-05-06
 
 ### Changed

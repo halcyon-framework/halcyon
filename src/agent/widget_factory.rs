@@ -11,8 +11,37 @@
 // represented here; a leading/trailing-aware composition action would
 // be needed to support it.
 
+use crate::core::layout::FlexParams;
 use crate::core::widget::Widget;
 use serde_json::Value;
+
+/// Extract FlexParams from a JSON config when any of `grow`, `shrink`, or
+/// `basis` keys are present. Returns None if no flex keys are set.
+///
+/// Flex grow/shrink/basis live on the parent's view of the child tree node
+/// (set via `WidgetTree::set_flex`), not on the widget itself, so the
+/// factory cannot apply them at construction. Callers (e.g. the agent's
+/// `process_add_widget`) call this after `add_child` and apply the result
+/// via `tree.set_flex(node_id, params)`.
+pub fn extract_flex_params(config: &Value) -> Option<FlexParams> {
+    let grow = config.get("grow").and_then(|v| v.as_f64()).map(|f| f as f32);
+    let shrink = config
+        .get("shrink")
+        .and_then(|v| v.as_f64())
+        .map(|f| f as f32);
+    let basis = config
+        .get("basis")
+        .and_then(|v| v.as_f64())
+        .map(|f| f as f32);
+    if grow.is_none() && shrink.is_none() && basis.is_none() {
+        return None;
+    }
+    Some(FlexParams {
+        grow: grow.unwrap_or(0.0),
+        shrink: shrink.unwrap_or(1.0),
+        basis: basis.unwrap_or(0.0),
+    })
+}
 
 /// Create a widget from a type name and optional config.
 /// Returns None if the type name is not recognized or cannot be
