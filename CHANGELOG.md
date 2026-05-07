@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.15.13-alpha] — 2026-05-07
+
+### Changed
+- **Compact density mode tightened (SPEC-HAL-093 v3)** — `GeometrySpec::for_density(Compact)` now uses `padding_y = 2.0` (was `4.0`) and `text_field.padding_x = 3.0` (was `4.0`). Compact `control_height` drops from 28px to 24px (`ceil(line_height(20) + 2*2)`), pulling every derived control (TextField, Button, ComboBox, SpinBox) tighter. Targets professional desktop density (VS Properties / classic desktop). Regular and Comfortable modes untouched.
+
 ## [0.15.12-alpha] — 2026-05-07
 
 ### Changed

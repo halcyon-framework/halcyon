@@ -1,6 +1,6 @@
 [package]
 name = "halcyon"
-version = "0.15.12-alpha"
+version = "0.15.13-alpha"
 edition = "2024"
 
 [features]

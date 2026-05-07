@@ -373,12 +373,15 @@ impl GeometrySpec {
             // This is NOT a touch mode. This is NOT web-comfort spacing.
             // =================================================================
             DensityMode::Compact => {
-                let padding_y = 4.0;
+                // SPEC-HAL-093 v3: Was 4.0. Produces 24px control height
+                // (professional desktop density — VS Properties / classic
+                // desktop).
+                let padding_y = 2.0;
                 let control_height = (line_height + 2.0 * padding_y).ceil();
                 Self {
                     text_field: TextFieldGeometry {
                         height: control_height,
-                        padding_x: 4.0,
+                        padding_x: 3.0, // Was 4.0
                         padding_y,
                         radius: 2.0, // SPEC-HAL-093: R-XS
                         icon_size: 14.0,
