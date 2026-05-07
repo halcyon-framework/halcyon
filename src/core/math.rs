@@ -65,6 +65,29 @@ impl RectF {
         }
     }
 
+    /// SPEC-HAL-093 v3: Snap rect to pixel grid for consistent 1px border rendering.
+    /// Origins floor, far edges ceil, dimensions derived from endpoints.
+    pub fn snap_to_pixels(self) -> Self {
+        let x0 = self.x.floor();
+        let y0 = self.y.floor();
+        let x1 = (self.x + self.width).ceil();
+        let y1 = (self.y + self.height).ceil();
+        Self::new(x0, y0, x1 - x0, y1 - y0)
+    }
+
+    /// SPEC-HAL-093 v3: Snap rect to physical pixel grid for crisp 1px border
+    /// rendering on fractional-DPI displays. At 150% DPI: logical coordinates
+    /// are multiplied by 1.5, floored/ceiled to physical pixel boundaries,
+    /// then converted back to logical coords. At 100% DPI this is identical
+    /// to `snap_to_pixels`.
+    pub fn snap_to_physical_pixels(self, scale: f32) -> Self {
+        let x0 = (self.x * scale).floor() / scale;
+        let y0 = (self.y * scale).floor() / scale;
+        let x1 = ((self.x + self.width) * scale).ceil() / scale;
+        let y1 = ((self.y + self.height) * scale).ceil() / scale;
+        Self::new(x0, y0, x1 - x0, y1 - y0)
+    }
+
     pub const fn from_pos_size(pos: Point, size: Size) -> Self {
         Self {
             x: pos.x,

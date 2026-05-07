@@ -227,7 +227,10 @@ impl Widget for GroupBox {
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         // Geometry precedence: theme token (if available) → constructor default
         // SPEC-HAL-090 / SPEC-HAL-096C
-        let border_thickness = cx.theme.borders.b1;
+        // SPEC-HAL-093 v3: 1-physical-pixel border thickness regardless of DPI.
+        let scale = cx.scale_factor;
+        let one_px = cx.one_px();
+        let border_thickness = one_px;
         let label_margin_left = cx.theme.padding.m;
         let label_gap = cx.theme.spacing.s;
 
@@ -247,19 +250,19 @@ impl Widget for GroupBox {
 
         // 2. Border starts at extra_above offset
         let border_y = rect.y + extra_above;
-        let border_rect_height = rect.height - extra_above;
 
-        // Pixel-snap border coordinates for consistent 1px rendering
-        let bx = rect.x.round();
-        let by = border_y.round();
-        let bw = rect.width.round();
-        let bh = border_rect_height.round();
-        let bottom_y = (rect.y + rect.height).round();
+        // SPEC-HAL-093 v3: per-coordinate snap to physical pixel grid.
+        let bx = crate::core::math::snap_to_physical(rect.x, scale);
+        let by = crate::core::math::snap_to_physical(border_y, scale);
+        let br = crate::core::math::snap_to_physical(rect.x + rect.width, scale);
+        let bb = crate::core::math::snap_to_physical(rect.y + rect.height, scale);
+        let bw = br - bx;
+        let bh = bb - by;
 
         // 3. Draw background (inside border area only)
         if let Some(bg_color) = self.background {
             cx.scene.push_rect(
-                RectF::new(rect.x, border_y, rect.width, border_rect_height),
+                RectF::new(bx, by, bw, bh),
                 bg_color,
                 1,
                 cx.scene_key,
@@ -277,17 +280,17 @@ impl Widget for GroupBox {
         let label_y = border_center_y - (metrics.line_height / 2.0);
 
         // 5. Draw etched (groove) border with gap for label.
-        // Outer line: shadow_color. Inner line: highlight_color (offset 1px inward).
-        let bt = border_thickness;
+        // Outer line: shadow_color. Inner line: highlight_color (offset 1 physical px inward).
+        let bt = one_px;
 
-        // Gap around label on top border (pixel-snapped)
-        let gap_start = (rect.x + label_margin_left).round();
-        let gap_end = (label_x + label_width + label_gap).round();
+        // Gap around label on top border (snapped to physical pixel grid)
+        let gap_start = crate::core::math::snap_to_physical(rect.x + label_margin_left, scale);
+        let gap_end = crate::core::math::snap_to_physical(label_x + label_width + label_gap, scale);
 
         // ---- OUTER (shadow) ----
 
         // Outer top — left segment
-        if gap_start > rect.x {
+        if gap_start > bx {
             cx.scene.push_rect(
                 RectF::new(bx, by, gap_start - bx, bt),
                 shadow_color,
@@ -296,9 +299,9 @@ impl Widget for GroupBox {
             );
         }
         // Outer top — right segment (after gap)
-        if gap_end < rect.x + rect.width {
+        if gap_end < br {
             cx.scene.push_rect(
-                RectF::new(gap_end, by, bx + bw - gap_end, bt),
+                RectF::new(gap_end, by, br - gap_end, bt),
                 shadow_color,
                 4,
                 cx.scene_key,
@@ -313,34 +316,34 @@ impl Widget for GroupBox {
         );
         // Outer bottom
         cx.scene.push_rect(
-            RectF::new(bx, bottom_y - bt, bw, bt),
+            RectF::new(bx, bb - bt, bw, bt),
             shadow_color,
             4,
             cx.scene_key,
         );
         // Outer right
         cx.scene.push_rect(
-            RectF::new(bx + bw - bt, by, bt, bh),
+            RectF::new(br - bt, by, bt, bh),
             shadow_color,
             4,
             cx.scene_key,
         );
 
-        // ---- INNER (highlight) — offset 1px inward ----
+        // ---- INNER (highlight) — offset 1 physical px inward ----
 
         // Inner top — left segment
-        if gap_start > rect.x + 1.0 {
+        if gap_start > bx + one_px {
             cx.scene.push_rect(
-                RectF::new(bx + 1.0, by + 1.0, gap_start - bx - 1.0, 1.0),
+                RectF::new(bx + one_px, by + one_px, gap_start - bx - one_px, one_px),
                 highlight_color,
                 4,
                 cx.scene_key,
             );
         }
         // Inner top — right segment (after gap)
-        if gap_end + 1.0 < rect.x + rect.width {
+        if gap_end + one_px < br {
             cx.scene.push_rect(
-                RectF::new(gap_end, by + 1.0, bx + bw - gap_end - 1.0, 1.0),
+                RectF::new(gap_end, by + one_px, br - gap_end - one_px, one_px),
                 highlight_color,
                 4,
                 cx.scene_key,
@@ -348,21 +351,21 @@ impl Widget for GroupBox {
         }
         // Inner left
         cx.scene.push_rect(
-            RectF::new(bx + 1.0, by + 1.0, 1.0, bh - 2.0),
+            RectF::new(bx + one_px, by + one_px, one_px, bh - 2.0 * one_px),
             highlight_color,
             4,
             cx.scene_key,
         );
         // Inner bottom
         cx.scene.push_rect(
-            RectF::new(bx + 1.0, bottom_y - 2.0, bw - 2.0, 1.0),
+            RectF::new(bx + one_px, bb - 2.0 * one_px, bw - 2.0 * one_px, one_px),
             highlight_color,
             4,
             cx.scene_key,
         );
         // Inner right
         cx.scene.push_rect(
-            RectF::new(bx + bw - 2.0, by + 1.0, 1.0, bh - 2.0),
+            RectF::new(br - 2.0 * one_px, by + one_px, one_px, bh - 2.0 * one_px),
             highlight_color,
             4,
             cx.scene_key,

@@ -2086,6 +2086,7 @@ pub fn paint_tree(
             interpolated_rects,
             &mut overlay_hit_regions,
             tooltip_triggers,
+            scale_factor,
         );
 
         // SPEC-HAL-024 Stage 7: Paint uses pre-computed absolute_paint_rect

@@ -301,6 +301,7 @@ fn test_paint_context_has_icon_registry() {
         &interpolated_rects,
         &mut overlay_regions,
         &mut tooltip_triggers,
+        1.0,
     );
 
     assert!(
@@ -332,6 +333,7 @@ fn test_push_icon_through_paint_context() {
         &interpolated_rects,
         &mut overlay_regions,
         &mut tooltip_triggers,
+        1.0,
     );
 
     // Push folder icon through the PaintContext scene sink
@@ -369,6 +371,7 @@ fn test_all_builtins_accessible() {
         &interpolated_rects,
         &mut overlay_regions,
         &mut tooltip_triggers,
+        1.0,
     );
 
     let all_ids = [

@@ -389,17 +389,10 @@ impl Widget for Checkbox {
         let geom = &theme.geometry.checkbox;
 
         // Checkbox box is square, centered vertically in rect.
-        // SPEC-HAL-093 v3: snap to logical pixel grid so the 1px border
-        // hits whole device pixels consistently on all four sides
-        // (subpixel drift was making the border look uneven).
+        // SPEC-HAL-093 v3: derived rect — snap so the 1px border is consistent.
         let box_size = geom.size;
         let box_y = rect.y + (rect.height - box_size) * geom.checkmark_leg_ratio;
-        let box_rect = RectF::new(
-            rect.x.round(),
-            box_y.round(),
-            box_size.round(),
-            box_size.round(),
-        );
+        let box_rect = RectF::new(rect.x, box_y, box_size, box_size);
 
         // Colors based on state — checked fills with accent color
         let (bg_color, border_color) = if self.state.disabled {
@@ -423,15 +416,23 @@ impl Widget for Checkbox {
 
         let _ = border_color; // hover-tinted border replaced by sculpted edges
 
+        // SPEC-HAL-093 v3: per-coordinate snap to physical pixel grid;
+        // 1-physical-pixel border thickness regardless of DPI.
+        let scale = cx.scale_factor;
+        let one_px = cx.one_px();
+        let bx = crate::core::math::snap_to_physical(box_rect.x, scale);
+        let by = crate::core::math::snap_to_physical(box_rect.y, scale);
+        let br = crate::core::math::snap_to_physical(box_rect.x + box_rect.width, scale);
+        let bb = crate::core::math::snap_to_physical(box_rect.y + box_rect.height, scale);
+        let bw = br - bx;
+        let bh = bb - by;
+        let snapped_box = RectF::new(bx, by, bw, bh);
+
         // SPEC-HAL-093 v3: Sunken sculpted border for checkbox (input control)
         // Background fill
-        cx.scene.push_rect(box_rect, bg_color, 2, cx.scene_key);
+        cx.scene.push_rect(snapped_box, bg_color, 2, cx.scene_key);
 
         // Sunken border: shadow top-left, highlight bottom-right
-        let bx = box_rect.x;
-        let by = box_rect.y;
-        let bs = box_rect.width; // Already rounded from earlier
-
         let (shadow, highlight) = (
             cx.theme.colors.borders.shadow,
             cx.theme.colors.borders.highlight,
@@ -439,16 +440,20 @@ impl Widget for Checkbox {
 
         // Top edge (shadow — sunken)
         cx.scene
-            .push_rect(RectF::new(bx, by, bs, 1.0), shadow, 3, None);
+            .push_rect(RectF::new(bx, by, bw, one_px), shadow, 3, None);
         // Left edge (shadow — sunken)
-        cx.scene
-            .push_rect(RectF::new(bx, by + 1.0, 1.0, bs - 2.0), shadow, 3, None);
+        cx.scene.push_rect(
+            RectF::new(bx, by + one_px, one_px, bh - 2.0 * one_px),
+            shadow,
+            3,
+            None,
+        );
         // Bottom edge (highlight — sunken)
         cx.scene
-            .push_rect(RectF::new(bx, by + bs - 1.0, bs, 1.0), highlight, 3, None);
+            .push_rect(RectF::new(bx, bb - one_px, bw, one_px), highlight, 3, None);
         // Right edge (highlight — sunken)
         cx.scene.push_rect(
-            RectF::new(bx + bs - 1.0, by + 1.0, 1.0, bs - 2.0),
+            RectF::new(br - one_px, by + one_px, one_px, bh - 2.0 * one_px),
             highlight,
             3,
             None,
@@ -458,26 +463,27 @@ impl Widget for Checkbox {
         let focus_alpha = self.focus_t.get();
         if focus_alpha > 0.001 {
             let focus_color = cx.theme.colors.borders.strong.with_alpha(focus_alpha);
+            let two_px = 2.0 * one_px;
             cx.scene.push_rect(
-                RectF::new(bx - 1.0, by - 1.0, bs + 2.0, 2.0),
+                RectF::new(bx - one_px, by - one_px, bw + 2.0 * one_px, two_px),
                 focus_color,
                 crate::core::paint::LAYER_FOCUS,
                 None,
             );
             cx.scene.push_rect(
-                RectF::new(bx - 1.0, by - 1.0, 2.0, bs + 2.0),
+                RectF::new(bx - one_px, by - one_px, two_px, bh + 2.0 * one_px),
                 focus_color,
                 crate::core::paint::LAYER_FOCUS,
                 None,
             );
             cx.scene.push_rect(
-                RectF::new(bx - 1.0, by + bs - 1.0, bs + 2.0, 2.0),
+                RectF::new(bx - one_px, bb - one_px, bw + 2.0 * one_px, two_px),
                 focus_color,
                 crate::core::paint::LAYER_FOCUS,
                 None,
             );
             cx.scene.push_rect(
-                RectF::new(bx + bs - 1.0, by - 1.0, 2.0, bs + 2.0),
+                RectF::new(br - one_px, by - one_px, two_px, bh + 2.0 * one_px),
                 focus_color,
                 crate::core::paint::LAYER_FOCUS,
                 None,

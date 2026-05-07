@@ -216,6 +216,7 @@ fn paint_does_not_mutate_state() {
         &interpolated_rects,
         &mut overlay_hit_regions,
         &mut tooltip_triggers,
+        1.0,
     );
     let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
 
@@ -255,6 +256,7 @@ fn paint_does_not_mutate_state_with_focus() {
         &interpolated_rects,
         &mut overlay_hit_regions,
         &mut tooltip_triggers,
+        1.0,
     );
     let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
 
@@ -699,6 +701,7 @@ fn paint_does_not_emit() {
         &interpolated_rects,
         &mut overlay_hit_regions,
         &mut tooltip_triggers,
+        1.0,
     );
     let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
     checkbox.paint(&mut cx, rect, &[]);

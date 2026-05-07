@@ -315,6 +315,7 @@ fn paint_emits_nothing() {
         &interpolated_rects,
         &mut overlay_hit_regions,
         &mut tooltip_triggers,
+        1.0,
     );
     let rect = RectF::new(0.0, 0.0, 100.0, 60.0);
     group.paint(&mut paint_cx, rect, &[]);

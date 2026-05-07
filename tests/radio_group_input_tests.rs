@@ -409,6 +409,7 @@ fn paint_unaffected_by_input() {
         &interpolated_rects,
         &mut overlay_hit_regions,
         &mut tooltip_triggers,
+        1.0,
     );
     group.paint(&mut paint_cx, rect, &[]);
 

@@ -499,6 +499,9 @@ pub struct PaintContext<'a> {
     current_node: Option<crate::core::widget_tree::NodeId>,
     /// SPEC-HAL-226A: Tooltip trigger regions registered during this paint frame.
     tooltip_triggers: &'a mut Vec<TooltipTrigger>,
+    /// SPEC-HAL-093 v3: Display DPI scale factor (1.0 = 100%, 1.5 = 150%, 2.0 = 200%).
+    /// Used by widgets to snap paint rects to the physical pixel grid.
+    pub scale_factor: f32,
 }
 
 impl<'a> PaintContext<'a> {
@@ -513,6 +516,7 @@ impl<'a> PaintContext<'a> {
         interpolated_rects: &'a crate::core::layout_transition::InterpolatedVisualRects,
         overlay_hit_regions: &'a mut Vec<OverlayHitRegion>,
         tooltip_triggers: &'a mut Vec<TooltipTrigger>,
+        scale_factor: f32,
     ) -> Self {
         Self {
             tree,
@@ -529,6 +533,7 @@ impl<'a> PaintContext<'a> {
             scene_key_active: false,
             current_node: None,
             tooltip_triggers,
+            scale_factor,
         }
     }
 
@@ -538,6 +543,13 @@ impl<'a> PaintContext<'a> {
     /// Used for authority lookup.
     pub(crate) fn set_current_node(&mut self, node_id: crate::core::widget_tree::NodeId) {
         self.current_node = Some(node_id);
+    }
+
+    /// SPEC-HAL-093 v3: Logical size of exactly 1 physical pixel at the current
+    /// display scale. Use as the thickness for crisp 1-device-pixel borders.
+    #[inline]
+    pub fn one_px(&self) -> f32 {
+        1.0 / self.scale_factor
     }
 
     /// SPEC-HAL-190: Look up authority from the nearest ancestor.

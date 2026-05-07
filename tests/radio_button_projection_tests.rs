@@ -297,6 +297,7 @@ fn paint_does_not_mutate_button() {
         &interpolated_rects,
         &mut overlay_hit_regions,
         &mut tooltip_triggers,
+        1.0,
     );
     let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
 
@@ -343,6 +344,7 @@ fn paint_does_not_mutate_group_state() {
         &interpolated_rects,
         &mut overlay_hit_regions,
         &mut tooltip_triggers,
+        1.0,
     );
     let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
 

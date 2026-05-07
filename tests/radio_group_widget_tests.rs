@@ -204,6 +204,7 @@ fn paint_uses_shared_state() {
         &interpolated_rects,
         &mut overlay_hit_regions,
         &mut tooltip_triggers,
+        1.0,
     );
     let rect = RectF::new(0.0, 0.0, 200.0, 60.0);
 
@@ -249,6 +250,7 @@ fn paint_does_not_mutate_state() {
         &interpolated_rects,
         &mut overlay_hit_regions,
         &mut tooltip_triggers,
+        1.0,
     );
     let rect = RectF::new(0.0, 0.0, 200.0, 60.0);
 
@@ -287,6 +289,7 @@ fn paint_does_not_mutate_members() {
         &interpolated_rects,
         &mut overlay_hit_regions,
         &mut tooltip_triggers,
+        1.0,
     );
     let rect = RectF::new(0.0, 0.0, 200.0, 60.0);
 

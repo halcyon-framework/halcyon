@@ -587,6 +587,7 @@ fn test_authority_lookup_in_paint() {
         &interpolated_rects,
         &mut overlay_regions,
         &mut tooltip_triggers,
+        1.0,
     );
     cx.set_current_node(footer_id);
 
@@ -773,6 +774,7 @@ fn test_full_phase_sequence() {
             &interpolated_rects,
             &mut overlay_regions,
             &mut tooltip_triggers,
+            1.0,
         );
         cx.set_current_node(footer_id);
 

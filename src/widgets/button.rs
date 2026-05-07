@@ -8,7 +8,7 @@ use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{
     Borders, Constraints, LayoutResult, Margins, Padding, compute_box_model, shrink_constraints,
 };
-use crate::core::math::{RectF, Size};
+use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::paint::{Color, LAYER_FOCUS};
 use crate::core::scene_identity::SceneNodeKey;
 use crate::core::text_engine::{compute_control_text_baseline_y, draw_text_debug_overlay};
@@ -307,13 +307,27 @@ impl Widget for Button {
                     ButtonState::Hovered => (bg_color.lighten(0.06), bg_color.darken(0.02)),
                     _ => (bg_color.lighten(0.04), bg_color.darken(0.02)),
                 };
-                cx.paint_vertical_gradient(rect, radius, grad_top, grad_bottom, 2, cx.scene_key);
 
-                // SPEC-HAL-093 v3: Sculpted raised border
-                let bx = rect.x.round();
-                let by = rect.y.round();
-                let bw = rect.width.round();
-                let bh = rect.height.round();
+                // SPEC-HAL-093 v3: per-coordinate snap to physical pixel grid;
+                // 1-physical-pixel border thickness regardless of DPI.
+                let scale = cx.scale_factor;
+                let one_px = cx.one_px();
+                let bx = snap_to_physical(rect.x, scale);
+                let by = snap_to_physical(rect.y, scale);
+                let br = snap_to_physical(rect.x + rect.width, scale);
+                let bb = snap_to_physical(rect.y + rect.height, scale);
+                let bw = br - bx;
+                let bh = bb - by;
+                let snapped_rect = RectF::new(bx, by, bw, bh);
+
+                cx.paint_vertical_gradient(
+                    snapped_rect,
+                    radius,
+                    grad_top,
+                    grad_bottom,
+                    2,
+                    cx.scene_key,
+                );
 
                 let (highlight, shadow) = if self.state == ButtonState::Pressed {
                     // Pressed: INVERT sculpting (raised → sunken)
@@ -323,43 +337,43 @@ impl Widget for Button {
                     (cx.theme.colors.borders.highlight, cx.theme.colors.borders.shadow)
                 };
 
-                // Top edge (highlight)
+                // Top edge — exactly 1 physical pixel
                 cx.scene.push_rect(
-                    RectF::new(bx, by, bw, 1.0), highlight, 3, None,
+                    RectF::new(bx, by, bw, one_px), highlight, 3, None,
                 );
-                // Left edge (highlight)
+                // Left edge
                 cx.scene.push_rect(
-                    RectF::new(bx, by + 1.0, 1.0, bh - 2.0), highlight, 3, None,
+                    RectF::new(bx, by + one_px, one_px, bh - 2.0 * one_px), highlight, 3, None,
                 );
-                // Bottom edge (shadow)
+                // Bottom edge
                 cx.scene.push_rect(
-                    RectF::new(bx, by + bh - 1.0, bw, 1.0), shadow, 3, None,
+                    RectF::new(bx, bb - one_px, bw, one_px), shadow, 3, None,
                 );
-                // Right edge (shadow)
+                // Right edge
                 cx.scene.push_rect(
-                    RectF::new(bx + bw - 1.0, by + 1.0, 1.0, bh - 2.0), shadow, 3, None,
+                    RectF::new(br - one_px, by + one_px, one_px, bh - 2.0 * one_px), shadow, 3, None,
                 );
 
-                // SPEC-HAL-093 v3: Focus = thickened dark border, NOT colored ring
+                // SPEC-HAL-093 v3: Focus = thickened dark border (2 physical px), NOT colored ring
                 let focus_alpha = self.focus_t.get();
                 if focus_alpha > 0.001 {
                     let focus_color = cx.theme.colors.borders.strong.with_alpha(focus_alpha);
-                    // Draw 2px dark border over the sculpted border
+                    let two_px = 2.0 * one_px;
                     // Top
                     cx.scene.push_rect(
-                        RectF::new(bx, by, bw, 2.0), focus_color, LAYER_FOCUS, None,
+                        RectF::new(bx, by, bw, two_px), focus_color, LAYER_FOCUS, None,
                     );
                     // Left
                     cx.scene.push_rect(
-                        RectF::new(bx, by, 2.0, bh), focus_color, LAYER_FOCUS, None,
+                        RectF::new(bx, by, two_px, bh), focus_color, LAYER_FOCUS, None,
                     );
                     // Bottom
                     cx.scene.push_rect(
-                        RectF::new(bx, by + bh - 2.0, bw, 2.0), focus_color, LAYER_FOCUS, None,
+                        RectF::new(bx, bb - two_px, bw, two_px), focus_color, LAYER_FOCUS, None,
                     );
                     // Right
                     cx.scene.push_rect(
-                        RectF::new(bx + bw - 2.0, by, 2.0, bh), focus_color, LAYER_FOCUS, None,
+                        RectF::new(br - two_px, by, two_px, bh), focus_color, LAYER_FOCUS, None,
                     );
                 }
 
