@@ -1172,8 +1172,10 @@ impl ColorSpec {
         };
         let scrollbars = ScrollbarColors {
             track: Color::from_hex(0xF5F6F7),
-            thumb: Color::from_hex(0xA0A4AA), // Darker for better visibility
-            thumb_hover: Color::from_hex(0x808488),
+            // SPEC-HAL-093 v3: scrollbar thumb is subtle, not dominant.
+            // Lighter resting color, previous shade promoted to hover.
+            thumb: Color::from_hex(0xC0C4CA),
+            thumb_hover: Color::from_hex(0xA0A4AA),
         };
         // Control surfaces: clearly visible against base0/level1, neutral (no accent)
         let controls = ControlColors {

@@ -4,6 +4,14 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.15.12-alpha] — 2026-05-07
+
+### Changed
+- **Scrollbar thumb visual refinement (SPEC-HAL-093 v3)** — thumb now reads as a subtle handle, not a heavy blob.
+  - **Lighter resting color** in the light theme: `scrollbars.thumb` `0xA0A4AA` → `0xC0C4CA`; the old shade promoted to `thumb_hover` (replacing `0x808488`). Dark theme untouched.
+  - **2px "gloved" radius** on the thumb: `paint_scrollbars` switches from `push_rect` to `push_rounded_rect(_, _, RoundedCorners::uniform(2.0), …)` on both axes. Softens the hard 90° ends without becoming a pill.
+  - **Grip ridges are now tonal hints, not glyphs** — derived from the thumb color via a 0.06 linear-space shift (`Color::from_linear(thumb.r ± 0.06, …)`) instead of full-contrast `borders.shadow`/`borders.highlight`. Count adapts: 3 ridges on tall/wide thumbs (`> 40`), 2 on medium (`> 25`), none on tiny. Width capped at 6px (was 8), spacing 2px (was 3), still drawn as dark/light pairs for the sculpted-edge effect.
+
 ## [0.15.11-alpha] — 2026-05-07
 
 ### Added
