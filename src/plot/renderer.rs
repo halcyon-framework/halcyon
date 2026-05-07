@@ -398,8 +398,8 @@ impl PlotRenderer {
         // Build crosshair vertices
         let crosshair_vertex_count = if !params.crosshair_suppressed {
             if let Some((cx, cy)) = params.crosshair_pos {
-                let cx = cx * sf;
-                let cy = cy * sf;
+                let cx = (cx * sf).round();
+                let cy = (cy * sf).round();
                 let lw = 1.0_f32;
                 let color = params.color_scheme.crosshair.to_array();
 
@@ -491,6 +491,7 @@ impl PlotRenderer {
 
         // Synced crosshair from shared Probe
         let synced_crosshair_buffer = if let Some(px) = params.synced_crosshair_px {
+            let px = px.round();
             let lw = 1.0_f32;
             let color = params.color_scheme.synced_crosshair.to_array();
 
@@ -538,10 +539,10 @@ impl PlotRenderer {
 
         // Box selection vertices
         let box_selection_buffer = if let Some((bx1, by1, bx2, by2)) = params.box_selection {
-            let bx1 = bx1 * sf;
-            let by1 = by1 * sf;
-            let bx2 = bx2 * sf;
-            let by2 = by2 * sf;
+            let bx1 = (bx1 * sf).round();
+            let by1 = (by1 * sf).round();
+            let bx2 = (bx2 * sf).round();
+            let by2 = (by2 * sf).round();
 
             let lw = 2.0_f32;
             let color = params.color_scheme.box_selection_border.to_array();
@@ -673,7 +674,12 @@ impl PlotRenderer {
             let mut verts: Vec<OverlayVertex> = Vec::new();
 
             for &rect in &params.selection_rects {
-                let (x1, y1, x2, y2) = (rect[0], rect[1], rect[2], rect[3]);
+                let (x1, y1, x2, y2) = (
+                    rect[0].round(),
+                    rect[1].round(),
+                    rect[2].round(),
+                    rect[3].round(),
+                );
 
                 // Semi-transparent fill wash
                 let fill_color = params.color_scheme.selection_fill.to_array();

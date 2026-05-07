@@ -66,7 +66,7 @@ pub fn build_grid_vertices(
     // Horizontal grid lines (at Y tick positions)
     let y_ticks = calculate_ticks(transform.y_min, transform.y_max, y_target_ticks);
     for &tick_y in &y_ticks {
-        let py = transform.y_to_px(tick_y);
+        let py = transform.y_to_px(tick_y).round();
         if py >= 0.0 && py <= height_px {
             verts.push(Vertex {
                 position: [0.0, py - half_w],
@@ -98,7 +98,7 @@ pub fn build_grid_vertices(
     // Vertical grid lines (at X tick positions)
     let x_ticks = calculate_ticks(transform.x_min, transform.x_max, x_target_ticks);
     for &tick_x in &x_ticks {
-        let px = transform.x_to_px(tick_x);
+        let px = transform.x_to_px(tick_x).round();
         if px >= 0.0 && px <= width_px {
             verts.push(Vertex {
                 position: [px - half_w, 0.0],
