@@ -1363,11 +1363,16 @@ impl Widget for ComboBox {
                             }
                             cx.request_focus();
                         } else if self.close_on_text_click && self.popup_open {
+                            eprintln!("[COMBO-DIAG] close_on_text_click branch HIT, closing popup");
                             // Click on text area with popup open — close popup, position cursor
                             self.close_without_commit();
                             self.text_field.handle_event(cx, event, phase);
                             cx.request_focus();
                         } else {
+                            eprintln!(
+                                "[COMBO-DIAG] text area click, popup_open={}, close_on_text_click={}",
+                                self.popup_open, self.close_on_text_click
+                            );
                             // Click on text area — forward to TextField for cursor positioning
                             self.text_field.handle_event(cx, event, phase);
                             if !self.popup_open && self.has_popup_content() {
@@ -1577,6 +1582,7 @@ impl Widget for ComboBox {
     }
 
     fn on_capture_enter(&mut self, _cx: &mut EventContext) {
+        eprintln!("[COMBO-DIAG] on_capture_enter, popup_open={}", self.popup_open);
         self.in_capture = true;
         if !self.popup_open && self.has_popup_content() {
             self.popup_open = true;

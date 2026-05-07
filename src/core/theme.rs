@@ -502,7 +502,7 @@ impl GeometrySpec {
                         handle_visual_width: 3.0,
                         radius: 2.0,
                     },
-                    root_inset: 0.0,
+                    root_inset: 8.0, // SPEC-HAL-090 edge padding via ScrollArea
                 }
             }
             DensityMode::Regular => {
@@ -632,7 +632,7 @@ impl GeometrySpec {
                         handle_visual_width: 3.0,
                         radius: 2.0,
                     },
-                    root_inset: 0.0,
+                    root_inset: 10.0, // SPEC-HAL-090 edge padding via ScrollArea
                 }
             }
             DensityMode::Comfortable => {
@@ -762,7 +762,7 @@ impl GeometrySpec {
                         handle_visual_width: 4.0,
                         radius: 3.0,
                     },
-                    root_inset: 0.0,
+                    root_inset: 12.0, // SPEC-HAL-090 edge padding via ScrollArea
                 }
             }
         }

@@ -389,10 +389,18 @@ impl Widget for Checkbox {
         let theme = cx.theme;
         let geom = &theme.geometry.checkbox;
 
-        // Checkbox box is square, centered vertically in rect
+        // Checkbox box is square, centered vertically in rect.
+        // SPEC-HAL-093 v3: snap to logical pixel grid so the 1px border
+        // hits whole device pixels consistently on all four sides
+        // (subpixel drift was making the border look uneven).
         let box_size = geom.size;
         let box_y = rect.y + (rect.height - box_size) * geom.checkmark_leg_ratio;
-        let box_rect = RectF::new(rect.x, box_y, box_size, box_size);
+        let box_rect = RectF::new(
+            rect.x.round(),
+            box_y.round(),
+            box_size.round(),
+            box_size.round(),
+        );
 
         // Colors based on state — checked fills with accent color
         let (bg_color, border_color) = if self.state.disabled {
