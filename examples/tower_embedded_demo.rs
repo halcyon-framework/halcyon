@@ -19,7 +19,10 @@ fn main() {
     let app = App::new(
         AppConfig::new("Tower Demo")
             .with_size(600.0, 400.0)
-            .with_tower(TowerConfig::default()),
+            .with_tower(TowerConfig {
+                control_port: Some(9318),
+                ..TowerConfig::default()
+            }),
     );
     app.run(DemoScreen::new());
 }

@@ -17,84 +17,48 @@ use tungstenite::Message;
 use tungstenite::client::connect;
 use tungstenite::stream::MaybeTlsStream;
 
-/// Command sent from tower-ctl to the running Tower daemon.
+/// SPEC-HAL-320 control protocol — request from external client (MCP Bridge,
+/// designer, scripts) to the running Tower daemon. Line-delimited JSON.
 #[derive(Debug, Deserialize)]
-#[serde(tag = "cmd")]
+#[serde(tag = "type")]
 pub enum TowerCommand {
-    /// Get Tower status (uptime, connections, stats).
+    /// Status query.
     #[serde(rename = "status")]
-    Status,
+    Status {
+        #[serde(default)]
+        id: String,
+    },
 
-    /// Get accumulated findings and clear the buffer.
-    #[serde(rename = "findings")]
-    Findings,
-
-    /// Queue a new objective.
-    #[serde(rename = "objective")]
-    Objective { instruction: String },
-
-    /// Get report for a specific objective.
-    #[serde(rename = "report")]
-    Report { id: String },
-
-    /// Shut down Tower.
-    #[serde(rename = "shutdown")]
-    Shutdown,
-
-    /// Forward a query to Halcyon and return the result.
-    #[serde(rename = "query")]
-    Query { query_json: String },
+    /// Natural-language instruction. Tower translates to composition
+    /// commands via the local LLM and dispatches to the canvas.
+    #[serde(rename = "instruct")]
+    Instruct {
+        #[serde(default)]
+        id: String,
+        text: String,
+    },
 }
 
-/// Response from Tower to tower-ctl.
+/// SPEC-HAL-320 control protocol — response from Tower.
 #[derive(Debug, Serialize)]
 #[serde(tag = "type")]
 pub enum TowerResponse {
-    #[serde(rename = "status")]
-    Status {
-        uptime_seconds: u64,
-        llm_connected: bool,
-        halcyon_connected: bool,
-        model_name: String,
-        total_actions: u32,
-        total_exchanges: u32,
-        pending_findings: usize,
+    #[serde(rename = "status_response")]
+    StatusResponse {
+        id: String,
+        model: String,
+        connected: bool,
+        idle: bool,
+        widget_count: u32,
     },
 
-    #[serde(rename = "findings")]
-    Findings {
-        items: Vec<TowerFinding>,
-        flushed: usize,
-    },
-
-    #[serde(rename = "objective_queued")]
-    ObjectiveQueued { id: String },
-
-    #[serde(rename = "report")]
-    Report {
+    #[serde(rename = "response")]
+    Response {
         id: String,
         status: String,
-        actions: u32,
-        duration_ms: u64,
-        findings: Vec<TowerFinding>,
+        actions_taken: u32,
+        detail: String,
     },
-
-    #[serde(rename = "error")]
-    Error { message: String },
-
-    #[serde(rename = "ok")]
-    Ok { message: String },
-}
-
-/// A single finding from Tower's exploration.
-#[derive(Debug, Clone, Serialize)]
-pub struct TowerFinding {
-    pub severity: String,
-    pub category: String,
-    pub description: String,
-    pub widget_id: Option<u64>,
-    pub action: Option<String>,
-    pub event: Option<String>,
 }
 
 /// Configuration for the Tower daemon.
@@ -121,8 +85,8 @@ pub struct TowerConfig {
     pub system_prompt: String,
     /// Initial user message to kick off the conversation.
     pub initial_prompt: String,
-    /// TCP port for the control channel. tower-ctl connects here.
-    pub control_port: u16,
+    /// TCP control channel port (default: None = disabled).
+    pub control_port: Option<u16>,
     /// Delay between actions in a Sequence (ms).
     pub sequence_delay_ms: u64,
 }
@@ -142,7 +106,7 @@ impl Default for TowerConfig {
             system_prompt: DEFAULT_SYSTEM_PROMPT.into(),
             initial_prompt: "The application is ready. Begin exploring. Send your first action."
                 .into(),
-            control_port: 9318,
+            control_port: Some(9318),
             sequence_delay_ms: 80,
         }
     }
@@ -154,27 +118,19 @@ use std::sync::Mutex;
 
 /// Shared state between the Tower main loop and the control listener.
 struct TowerState {
-    findings: Vec<TowerFinding>,
-    total_actions: u32,
-    total_exchanges: u32,
-    start_time: std::time::Instant,
     model_name: String,
-    halcyon_connected: bool,
-    llm_connected: bool,
-    shutdown_requested: bool,
+    canvas_connected: bool,
+    processing: bool,
+    widget_count: u32,
 }
 
 impl TowerState {
     fn new() -> Self {
         Self {
-            findings: Vec::new(),
-            total_actions: 0,
-            total_exchanges: 0,
-            start_time: std::time::Instant::now(),
             model_name: String::new(),
-            halcyon_connected: false,
-            llm_connected: false,
-            shutdown_requested: false,
+            canvas_connected: false,
+            processing: false,
+            widget_count: 0,
         }
     }
 }
@@ -242,18 +198,6 @@ impl Tower {
 
         let state = Arc::new(Mutex::new(TowerState::new()));
 
-        // Start control channel listener
-        let control_state = state.clone();
-        let control_port = self.config.control_port;
-        let _control_thread = thread::Builder::new()
-            .name("tower-control".into())
-            .spawn(move || {
-                run_control_listener(control_port, control_state);
-            })
-            .ok();
-
-        eprintln!("[Tower] Control channel on localhost:{}", control_port);
-
         // Verify LLM connection
         let llm = LlmClient::new(
             &self.config.llm_url,
@@ -275,12 +219,11 @@ impl Tower {
 
         if let Ok(mut s) = state.lock() {
             s.model_name = model_name.clone();
-            s.llm_connected = true;
         }
 
         // Connect to Halcyon
-        let (mut ws, _) = match connect(&self.config.halcyon_ws) {
-            Ok(conn) => conn,
+        let ws_raw = match connect(&self.config.halcyon_ws) {
+            Ok((conn, _)) => conn,
             Err(e) => {
                 eprintln!("[Tower] Failed to connect to Halcyon: {}", e);
                 return;
@@ -288,12 +231,31 @@ impl Tower {
         };
         eprintln!("[Tower] Connected to Halcyon");
 
-        if let Ok(mut s) = state.lock() {
-            s.halcyon_connected = true;
+        if let MaybeTlsStream::Plain(stream) = ws_raw.get_ref() {
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(50)));
         }
 
-        if let MaybeTlsStream::Plain(stream) = ws.get_ref() {
-            let _ = stream.set_read_timeout(Some(Duration::from_millis(50)));
+        if let Ok(mut s) = state.lock() {
+            s.canvas_connected = true;
+        }
+
+        let llm = Arc::new(llm);
+        let ws: Arc<Mutex<tungstenite::WebSocket<MaybeTlsStream<std::net::TcpStream>>>> =
+            Arc::new(Mutex::new(ws_raw));
+
+        // SPEC-HAL-320: Spawn control channel listener (if configured).
+        if let Some(port) = self.config.control_port {
+            let state_c = state.clone();
+            let llm_c = llm.clone();
+            let ws_c = ws.clone();
+            let system_prompt = self.config.system_prompt.clone();
+            let max_tokens = self.config.max_tokens;
+            let _ = thread::Builder::new()
+                .name("tower-control".into())
+                .spawn(move || {
+                    run_control_listener(port, state_c, ws_c, llm_c, system_prompt, max_tokens);
+                });
+            eprintln!("[Tower] Control channel on localhost:{}", port);
         }
 
         // Conversation state
@@ -306,7 +268,10 @@ impl Tower {
         thread::sleep(Duration::from_millis(500));
 
         // SPEC-HAL-317: Query the UI to build initial world model
-        let ui_summary = self.query_ui_summary(&mut ws);
+        let ui_summary = {
+            let mut g = ws.lock().expect("ws lock");
+            self.query_ui_summary(&mut g)
+        };
         eprintln!("[Tower] UI summary:\n{}", ui_summary);
 
         // Initial prompt
@@ -322,11 +287,6 @@ impl Tower {
         eprintln!("[Tower] Sending initial prompt to LLM...");
 
         while !shutdown.load(Ordering::Relaxed) {
-            if state.lock().map(|s| s.shutdown_requested).unwrap_or(false) {
-                eprintln!("[Tower] Shutdown requested via control channel.");
-                break;
-            }
-
             exchange_count += 1;
             if exchange_count > self.config.max_exchanges {
                 eprintln!(
@@ -360,12 +320,12 @@ impl Tower {
                         let mut ok = true;
                         for (i, sub_action) in actions.iter().enumerate() {
                             let sub_json = serde_json::to_string(sub_action).unwrap_or_default();
-                            if ws.send(Message::Text(sub_json.into())).is_err() {
-                                ok = false;
-                                break;
-                            }
-                            if let Ok(mut s) = state.lock() {
-                                s.total_actions += 1;
+                            {
+                                let mut g = ws.lock().expect("ws lock");
+                                if g.send(Message::Text(sub_json.into())).is_err() {
+                                    ok = false;
+                                    break;
+                                }
                             }
                             if i < count - 1 {
                                 thread::sleep(Duration::from_millis(self.config.sequence_delay_ms));
@@ -373,20 +333,23 @@ impl Tower {
                         }
                         ok
                     } else {
-                        ws.send(Message::Text(action_json.clone().into())).is_ok()
+                        let mut g = ws.lock().expect("ws lock");
+                        g.send(Message::Text(action_json.clone().into())).is_ok()
                     }
                 } else {
-                    ws.send(Message::Text(action_json.clone().into())).is_ok()
+                    let mut g = ws.lock().expect("ws lock");
+                    g.send(Message::Text(action_json.clone().into())).is_ok()
                 }
             } else {
-                if let Ok(mut s) = state.lock() {
-                    s.total_actions += 1;
-                }
-                ws.send(Message::Text(action_json.clone().into())).is_ok()
+                let mut g = ws.lock().expect("ws lock");
+                g.send(Message::Text(action_json.clone().into())).is_ok()
             };
 
             if !send_ok {
                 eprintln!("[Tower] Halcyon connection lost.");
+                if let Ok(mut s) = state.lock() {
+                    s.canvas_connected = false;
+                }
                 break;
             }
 
@@ -395,24 +358,26 @@ impl Tower {
             // The LLM will think for ~2-3s, during which animations play and
             // more events accumulate. We drain those AFTER the LLM responds.
             thread::sleep(Duration::from_millis(50));
-            let immediate_events = self.drain_events(&mut ws);
-
-            // Query focus state (fast — one round-trip)
-            let focus_info = self
-                .query(&mut ws, r#"{"query":"focus_state"}"#)
-                .map(|f| {
-                    let fid = f.get("focused_widget").and_then(|v| v.as_u64());
-                    let mode = f
-                        .get("keyboard_mode")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("?");
-                    format!(
-                        "Focused: widget {} (mode: {})",
-                        fid.map(|id| id.to_string()).unwrap_or("none".into()),
-                        mode
-                    )
-                })
-                .unwrap_or_default();
+            let (immediate_events, focus_info) = {
+                let mut g = ws.lock().expect("ws lock");
+                let events = self.drain_events(&mut g);
+                let focus = self
+                    .query(&mut g, r#"{"query":"focus_state"}"#)
+                    .map(|f| {
+                        let fid = f.get("focused_widget").and_then(|v| v.as_u64());
+                        let mode = f
+                            .get("keyboard_mode")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("?");
+                        format!(
+                            "Focused: widget {} (mode: {})",
+                            fid.map(|id| id.to_string()).unwrap_or("none".into()),
+                            mode
+                        )
+                    })
+                    .unwrap_or_default();
+                (events, focus)
+            };
 
             // Build context for LLM — immediate events + focus state
             if immediate_events.is_empty() {
@@ -453,14 +418,10 @@ impl Tower {
             // Any events generated during LLM inference will be caught by
             // the next iteration's drain_events call — they accumulate
             // in the WebSocket buffer and are not lost.
-
-            if let Ok(mut s) = state.lock() {
-                s.total_exchanges += 1;
-            }
         }
 
         eprintln!("[Tower] Shutting down.");
-        let _ = ws.close(None);
+        let _ = ws.lock().map(|mut g| g.close(None));
     }
 
     /// Call the LLM, validate JSON, retry on failure.
@@ -713,7 +674,16 @@ impl Tower {
     }
 }
 
-fn run_control_listener(port: u16, state: Arc<Mutex<TowerState>>) {
+type SharedWs = Arc<Mutex<tungstenite::WebSocket<MaybeTlsStream<std::net::TcpStream>>>>;
+
+fn run_control_listener(
+    port: u16,
+    state: Arc<Mutex<TowerState>>,
+    ws: SharedWs,
+    llm: Arc<LlmClient>,
+    system_prompt: String,
+    max_tokens: u32,
+) {
     let listener = match TcpListener::bind(format!("127.0.0.1:{}", port)) {
         Ok(l) => l,
         Err(e) => {
@@ -722,11 +692,17 @@ fn run_control_listener(port: u16, state: Arc<Mutex<TowerState>>) {
         }
     };
 
-    // Accept connections one at a time (control clients are short-lived)
+    // Accept connections one at a time (control clients are short-lived).
     for stream in listener.incoming() {
         match stream {
             Ok(mut stream) => {
-                let reader = BufReader::new(stream.try_clone().unwrap());
+                let reader = match stream.try_clone() {
+                    Ok(s) => BufReader::new(s),
+                    Err(e) => {
+                        eprintln!("[Tower] Control clone failed: {}", e);
+                        continue;
+                    }
+                };
                 for line in reader.lines() {
                     let line = match line {
                         Ok(l) => l,
@@ -738,21 +714,25 @@ fn run_control_listener(port: u16, state: Arc<Mutex<TowerState>>) {
                     }
 
                     let response = match serde_json::from_str::<TowerCommand>(&line) {
-                        Ok(cmd) => handle_control_command(cmd, &state),
-                        Err(e) => TowerResponse::Error {
-                            message: format!("Invalid command: {}", e),
+                        Ok(cmd) => handle_control_command(
+                            cmd,
+                            &state,
+                            &ws,
+                            &llm,
+                            &system_prompt,
+                            max_tokens,
+                        ),
+                        Err(e) => TowerResponse::Response {
+                            id: String::new(),
+                            status: "error".into(),
+                            actions_taken: 0,
+                            detail: format!("Invalid JSON: {}", e),
                         },
                     };
 
                     let json = serde_json::to_string(&response).unwrap_or_default();
-                    let _ = writeln!(stream, "{}", json);
-
-                    // Shutdown command = stop accepting
-                    if matches!(
-                        serde_json::from_str::<TowerCommand>(&line),
-                        Ok(TowerCommand::Shutdown)
-                    ) {
-                        return;
+                    if writeln!(stream, "{}", json).is_err() {
+                        break;
                     }
                 }
             }
@@ -763,77 +743,239 @@ fn run_control_listener(port: u16, state: Arc<Mutex<TowerState>>) {
     }
 }
 
-fn handle_control_command(cmd: TowerCommand, state: &Arc<Mutex<TowerState>>) -> TowerResponse {
-    let mut s = match state.lock() {
-        Ok(s) => s,
-        Err(_) => {
-            return TowerResponse::Error {
-                message: "State lock poisoned".into(),
-            };
-        }
-    };
-
+fn handle_control_command(
+    cmd: TowerCommand,
+    state: &Arc<Mutex<TowerState>>,
+    ws: &SharedWs,
+    llm: &Arc<LlmClient>,
+    system_prompt: &str,
+    max_tokens: u32,
+) -> TowerResponse {
     match cmd {
-        TowerCommand::Status => TowerResponse::Status {
-            uptime_seconds: s.start_time.elapsed().as_secs(),
-            llm_connected: s.llm_connected,
-            halcyon_connected: s.halcyon_connected,
-            model_name: s.model_name.clone(),
-            total_actions: s.total_actions,
-            total_exchanges: s.total_exchanges,
-            pending_findings: s.findings.len(),
-        },
+        TowerCommand::Status { id } => {
+            let (model, connected, idle, mut widget_count) = match state.lock() {
+                Ok(s) => (s.model_name.clone(), s.canvas_connected, !s.processing, s.widget_count),
+                Err(_) => (String::new(), false, true, 0),
+            };
 
-        TowerCommand::Findings => {
-            let items = std::mem::take(&mut s.findings);
-            let count = items.len();
-            TowerResponse::Findings {
-                items,
-                flushed: count,
+            // Refresh widget_count from canvas if connected and idle.
+            if connected && idle {
+                if let Ok(mut g) = ws.lock() {
+                    if let Some(data) =
+                        query_blocking(&mut g, r#"{"query":"visible_widgets"}"#, 500)
+                    {
+                        if let Some(arr) = data.as_array() {
+                            widget_count = arr.len() as u32;
+                            if let Ok(mut s) = state.lock() {
+                                s.widget_count = widget_count;
+                            }
+                        }
+                    }
+                }
+            }
+
+            TowerResponse::StatusResponse {
+                id,
+                model,
+                connected,
+                idle,
+                widget_count,
             }
         }
 
-        TowerCommand::Objective { instruction } => {
-            // For now: store as a finding noting the objective was received.
-            // Full objective system is Phase 3.
-            s.findings.push(TowerFinding {
-                severity: "info".into(),
-                category: "objective".into(),
-                description: format!("Objective queued: {}", instruction),
-                widget_id: None,
-                action: None,
-                event: None,
-            });
-            TowerResponse::ObjectiveQueued {
-                id: format!("obj-{}", s.total_exchanges),
-            }
-        }
-
-        TowerCommand::Report { id } => {
-            // Placeholder until objective tracking is implemented
-            TowerResponse::Error {
-                message: format!("Objective tracking not yet implemented. ID: {}", id),
-            }
-        }
-
-        TowerCommand::Shutdown => {
-            s.shutdown_requested = true;
-            TowerResponse::Ok {
-                message: "Shutdown requested".into(),
-            }
-        }
-
-        TowerCommand::Query { query_json } => {
-            // Forward the query as an action via WebSocket.
-            // The response comes back as a QueryResult event.
-            // For now, return the query_json as acknowledgment.
-            // Full implementation requires the control handler to
-            // have WebSocket access (future enhancement).
-            TowerResponse::Error {
-                message: format!("Query forwarding not yet wired. Query: {}", query_json),
-            }
+        TowerCommand::Instruct { id, text } => {
+            handle_instruct(id, text, state, ws, llm, system_prompt, max_tokens)
         }
     }
+}
+
+/// SPEC-HAL-320 instruction processing flow:
+/// 1. Send compact Snapshot to canvas, read tree.
+/// 2. Build prompt = system_prompt + tree + instruction.
+/// 3. Call LLM.
+/// 4. Parse response as composition commands (single or Sequence).
+/// 5. Send each command to canvas, collect CompositionResult events.
+/// 6. Return summary.
+fn handle_instruct(
+    id: String,
+    text: String,
+    state: &Arc<Mutex<TowerState>>,
+    ws: &SharedWs,
+    llm: &Arc<LlmClient>,
+    system_prompt: &str,
+    max_tokens: u32,
+) -> TowerResponse {
+    // Mark as processing.
+    if let Ok(mut s) = state.lock() {
+        s.processing = true;
+    }
+
+    let result = (|| -> Result<(u32, String), String> {
+        // Edit 3: canvas-not-connected guard.
+        let connected = state.lock().map(|s| s.canvas_connected).unwrap_or(false);
+        if !connected {
+            return Err("Canvas not connected".into());
+        }
+
+        // 1. Send compact Snapshot, read response.
+        let tree_text = {
+            let mut g = ws.lock().map_err(|_| "WS lock poisoned".to_string())?;
+            let action = r#"{"Snapshot":{"name":"ctx","format":"compact"}}"#;
+            g.send(Message::Text(action.into()))
+                .map_err(|e| format!("Canvas send failed: {}", e))?;
+
+            let data = read_event_blocking(&mut g, "BlueprintSnapshot", 3000)
+                .ok_or_else(|| "Snapshot timeout — no response from canvas".to_string())?;
+            data.get("data")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+                .unwrap_or_default()
+        };
+
+        // Update widget_count from tree (count newlines as a coarse proxy).
+        let count = tree_text.lines().filter(|l| !l.trim().is_empty()).count() as u32;
+        if let Ok(mut s) = state.lock() {
+            s.widget_count = count;
+        }
+
+        // 2. Build prompt.
+        let prompt = format!(
+            "{}\n\nCurrent UI:\n{}\n\nInstruction: {}\n\nRespond with JSON composition commands.",
+            system_prompt, tree_text, text
+        );
+        let messages = vec![serde_json::json!({
+            "role": "user",
+            "content": prompt
+        })];
+
+        // 3. Call LLM.
+        let _ = max_tokens; // honored via the LlmClient's configured max_tokens
+        let response = llm
+            .chat(&messages)
+            .map_err(|e| format!("LLM call failed: {}", e))?;
+
+        // 4. Parse LLM response — extract JSON, decompose into command list.
+        let cmd_json = Tower::extract_json(&response)
+            .ok_or_else(|| format!("LLM response was not valid JSON: {}", response))?;
+        let parsed: Value = serde_json::from_str(&cmd_json)
+            .map_err(|e| format!("LLM response parse error: {}", e))?;
+        let cmd_list: Vec<Value> = if let Some(seq) = parsed.get("Sequence").and_then(|s| s.as_array()) {
+            seq.clone()
+        } else {
+            vec![parsed.clone()]
+        };
+
+        // 5. Dispatch each command, collect CompositionResult events.
+        let mut actions_taken: u32 = 0;
+        let mut details: Vec<String> = Vec::new();
+        {
+            let mut g = ws.lock().map_err(|_| "WS lock poisoned".to_string())?;
+            for cmd in &cmd_list {
+                let cmd_str = serde_json::to_string(cmd).unwrap_or_default();
+                if g.send(Message::Text(cmd_str.into())).is_err() {
+                    details.push("send failed (canvas disconnected)".into());
+                    break;
+                }
+                actions_taken += 1;
+
+                if let Some(data) =
+                    read_event_blocking(&mut g, "CompositionResult", 1500)
+                {
+                    let success = data
+                        .get("success")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    let message = data
+                        .get("message")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    details.push(format!(
+                        "[{}] {}",
+                        if success { "ok" } else { "fail" },
+                        message
+                    ));
+                }
+            }
+        }
+
+        let detail = if details.is_empty() {
+            format!("Dispatched {} command(s)", actions_taken)
+        } else {
+            details.join("; ")
+        };
+
+        Ok((actions_taken, detail))
+    })();
+
+    if let Ok(mut s) = state.lock() {
+        s.processing = false;
+    }
+
+    match result {
+        Ok((actions_taken, detail)) => TowerResponse::Response {
+            id,
+            status: "ok".into(),
+            actions_taken,
+            detail,
+        },
+        Err(detail) => TowerResponse::Response {
+            id,
+            status: "error".into(),
+            actions_taken: 0,
+            detail,
+        },
+    }
+}
+
+/// Read messages from the WebSocket until one whose `kind` contains `kind_key`
+/// is found, ignoring others. Returns the inner object under `kind.<kind_key>`.
+fn read_event_blocking(
+    ws: &mut tungstenite::WebSocket<MaybeTlsStream<std::net::TcpStream>>,
+    kind_key: &str,
+    timeout_ms: u64,
+) -> Option<Value> {
+    let deadline = std::time::Instant::now() + Duration::from_millis(timeout_ms);
+    while std::time::Instant::now() < deadline {
+        match ws.read() {
+            Ok(Message::Text(text)) => {
+                if !text.contains(kind_key) {
+                    continue;
+                }
+                let parsed: Value = match serde_json::from_str(&text) {
+                    Ok(v) => v,
+                    Err(_) => continue,
+                };
+                if let Some(inner) = parsed.get("kind").and_then(|k| k.get(kind_key)) {
+                    return Some(inner.clone());
+                }
+            }
+            Ok(Message::Close(_)) => return None,
+            Err(tungstenite::Error::Io(ref e))
+                if e.kind() == std::io::ErrorKind::WouldBlock
+                    || e.kind() == std::io::ErrorKind::TimedOut =>
+            {
+                continue;
+            }
+            Err(_) => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Send a Query action and read until the QueryResult arrives. Returns the
+/// `data` field of the QueryResult, or None on timeout/failure.
+fn query_blocking(
+    ws: &mut tungstenite::WebSocket<MaybeTlsStream<std::net::TcpStream>>,
+    query_json: &str,
+    timeout_ms: u64,
+) -> Option<Value> {
+    let action = format!(r#"{{"Query":{}}}"#, query_json);
+    if ws.send(Message::Text(action.into())).is_err() {
+        return None;
+    }
+    let inner = read_event_blocking(ws, "QueryResult", timeout_ms)?;
+    inner.get("data").cloned()
 }
 
 const DEFAULT_SYSTEM_PROMPT: &str = r#"You are an autonomous agent exploring a Halcyon UI application via JSON commands.
