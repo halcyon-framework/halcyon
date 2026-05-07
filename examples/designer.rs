@@ -1,0 +1,171 @@
+// SPEC-HAL-319: Halcyon Designer REPL — interactive composition.
+//
+// Connects to a running canvas (or any halcyon app started with
+// `with_agent_server(...)`) and sends AddWidget / ConfigureWidget /
+// RemoveWidget / SetHint / Snapshot commands from the terminal.
+// Changes appear instantly in the canvas window.
+//
+// Usage:
+//   Terminal 1: cargo run --example canvas
+//   Terminal 2 (optional seed): cargo run --example compose_settings
+//   Terminal 3: cargo run --example designer
+
+use std::io::{self, BufRead, Write};
+use serde_json::json;
+use tungstenite::Message;
+use tungstenite::client::connect;
+
+fn main() {
+    let url = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "ws://localhost:9317".into());
+    println!("=== Halcyon Designer REPL ===");
+    println!("Connecting to {}...", url);
+
+    let (mut ws, _) = connect(&url).expect("Failed to connect");
+    println!("Connected. Type 'help' for commands.\n");
+
+    let stdin = io::stdin();
+    loop {
+        print!("> ");
+        io::stdout().flush().unwrap();
+
+        let mut line = String::new();
+        if stdin.lock().read_line(&mut line).unwrap() == 0 {
+            break;
+        }
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+
+        let msg = match parse_command(line) {
+            Some(msg) => msg,
+            None => {
+                if line == "help" {
+                    print_help();
+                    continue;
+                }
+                if line == "quit" || line == "q" {
+                    break;
+                }
+                eprintln!("  Unknown command. Type 'help'.");
+                continue;
+            }
+        };
+
+        if let Err(e) = ws.send(Message::Text(msg.into())) {
+            eprintln!("  Send error: {}", e);
+            continue;
+        }
+
+        // Read response
+        match ws.read() {
+            Ok(Message::Text(resp_bytes)) => {
+                let resp: String = resp_bytes.to_string();
+                let parsed: serde_json::Value =
+                    serde_json::from_str(&resp).unwrap_or_default();
+                if parsed.get("kind").is_some() {
+                    println!(
+                        "  ← {}",
+                        serde_json::to_string_pretty(&parsed).unwrap_or(resp)
+                    );
+                } else {
+                    println!("  ← {}", resp);
+                }
+            }
+            Ok(_) => {}
+            Err(e) => eprintln!("  Error: {}", e),
+        }
+    }
+
+    let _ = ws.close(None);
+    println!("Disconnected.");
+}
+
+fn parse_command(line: &str) -> Option<String> {
+    let parts: Vec<&str> = line.splitn(3, ' ').collect();
+    match parts.first().copied()? {
+        "add" => {
+            // add <parent_id> <type> <config_json>
+            let parts: Vec<&str> = line.splitn(4, ' ').collect();
+            let parent_id: u64 = parts.get(1)?.parse().ok()?;
+            let widget_type = *parts.get(2)?;
+            let config: serde_json::Value = if let Some(cfg) = parts.get(3) {
+                serde_json::from_str(cfg).unwrap_or(json!({}))
+            } else {
+                json!({})
+            };
+            Some(
+                serde_json::to_string(&json!({
+                    "AddWidget": {
+                        "parent_id": parent_id,
+                        "widget_type": widget_type,
+                        "config": config
+                    }
+                }))
+                .unwrap(),
+            )
+        }
+        "cfg" => {
+            // cfg <widget_id> <config_json>
+            let widget_id: u64 = parts.get(1)?.parse().ok()?;
+            let config: serde_json::Value = serde_json::from_str(parts.get(2)?).ok()?;
+            Some(
+                serde_json::to_string(&json!({
+                    "ConfigureWidget": {
+                        "widget_id": widget_id,
+                        "config": config
+                    }
+                }))
+                .unwrap(),
+            )
+        }
+        "rm" => {
+            let widget_id: u64 = parts.get(1)?.parse().ok()?;
+            Some(
+                serde_json::to_string(&json!({
+                    "RemoveWidget": { "widget_id": widget_id }
+                }))
+                .unwrap(),
+            )
+        }
+        "hint" => {
+            let parts: Vec<&str> = line.splitn(3, ' ').collect();
+            let widget_id: u64 = parts.get(1)?.parse().ok()?;
+            let text = *parts.get(2)?;
+            Some(
+                serde_json::to_string(&json!({
+                    "SetHint": { "widget_id": widget_id, "hint": text }
+                }))
+                .unwrap(),
+            )
+        }
+        "tree" => Some(
+            serde_json::to_string(&json!({
+                "Snapshot": { "name": "designer" }
+            }))
+            .unwrap(),
+        ),
+        _ => None,
+    }
+}
+
+fn print_help() {
+    println!("  Commands:");
+    println!("    add <parent_id> <type> <config>   Add a widget");
+    println!("    cfg <widget_id> <config>          Configure a widget");
+    println!("    rm <widget_id>                    Remove a widget");
+    println!("    hint <widget_id> <text>           Set agent hint");
+    println!("    tree                              Print widget tree");
+    println!("    help                              Show this help");
+    println!("    quit / q                          Exit");
+    println!();
+    println!("  Examples:");
+    println!("    add 3 Label {{\"text\":\"Hello\"}}");
+    println!("    cfg 5 {{\"grow\":1.0}}");
+    println!("    cfg 8 {{\"spacing\":12.0}}");
+    println!("    cfg 10 {{\"text\":\"New Label\"}}");
+    println!("    rm 7");
+    println!("    tree");
+}

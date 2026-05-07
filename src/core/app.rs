@@ -6772,6 +6772,15 @@ impl App {
                                                         node_id,
                                                         &config,
                                                     );
+                                                    // SPEC-HAL-319: flex params (grow/shrink/basis)
+                                                    // live on the tree node, not the widget.
+                                                    if let Some(params) =
+                                                        crate::agent::widget_factory::extract_flex_params(
+                                                            &config,
+                                                        )
+                                                    {
+                                                        widget_tree.set_flex(node_id, params);
+                                                    }
                                                     widget_tree.mark_layout_dirty(node_id);
                                                     if let Some(ref tx) = agent_tx {
                                                         crate::core::agent::emit(
