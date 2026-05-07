@@ -77,9 +77,7 @@ pub enum AgentEventKind {
     /// SPEC-HAL-319: Compact diff text emitted after a batch of composition
     /// commands has been applied. Reports added/removed/modified widgets so
     /// the agent does not have to re-read the entire compact tree.
-    CompositionDiff {
-        diff: String,
-    },
+    CompositionDiff { diff: String },
 }
 
 /// Default channel capacity.

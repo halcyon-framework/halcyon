@@ -5496,11 +5496,7 @@ fn find_widgets_recursive(
 // ============================================================================
 
 /// SPEC-HAL-319: Apply configuration updates to an existing widget.
-fn configure_widget(
-    tree: &mut WidgetTree,
-    node_id: NodeId,
-    config: &serde_json::Value,
-) {
+fn configure_widget(tree: &mut WidgetTree, node_id: NodeId, config: &serde_json::Value) {
     if let Some(node) = tree.node_mut(node_id) {
         let widget = &mut node.widget;
 
@@ -5827,10 +5823,7 @@ fn extract_text(node: &crate::core::widget_tree::WidgetNode) -> Option<String> {
 /// Format a child of a Flex(row) inline. Collapses Label+Input column
 /// children to `Flex→ID:Type`, otherwise renders `ID:Type "text"`.
 fn format_row_child(tree: &WidgetTree, node_id: crate::core::widget_tree::NodeId) -> String {
-    let wid = tree
-        .widget_id_for_node(node_id)
-        .map(|id| id.0)
-        .unwrap_or(0);
+    let wid = tree.widget_id_for_node(node_id).map(|id| id.0).unwrap_or(0);
     if let Some((_, input_id)) = label_input_pair(tree, node_id) {
         let input_wid = tree
             .widget_id_for_node(input_id)
@@ -5862,20 +5855,14 @@ fn write_compact_node(
     let Some(node) = tree.node(node_id) else {
         return;
     };
-    let wid = tree
-        .widget_id_for_node(node_id)
-        .map(|id| id.0)
-        .unwrap_or(0);
+    let wid = tree.widget_id_for_node(node_id).map(|id| id.0).unwrap_or(0);
     let ty = node.widget.debug_type_name();
     let indent = "  ".repeat(depth);
 
     // Flex(row): collapse children to bracket notation on a single line.
     if ty == "Flex" && is_flex_row(node) {
         let kids = tree.children(node_id).clone();
-        let inline: Vec<String> = kids
-            .iter()
-            .map(|&c| format_row_child(tree, c))
-            .collect();
+        let inline: Vec<String> = kids.iter().map(|&c| format_row_child(tree, c)).collect();
         out.push_str(&format!(
             "{}{}:Flex{} [{}]\n",
             indent,
@@ -5921,7 +5908,11 @@ fn write_compact_node(
         (_, Some(text)) if !text.is_empty() => format!(" \"{}\"", text),
         _ => String::new(),
     };
-    let flex_tag = if ty == "Flex" { flex_suffix(node) } else { String::new() };
+    let flex_tag = if ty == "Flex" {
+        flex_suffix(node)
+    } else {
+        String::new()
+    };
     let kids = tree.children(node_id);
     if kids.is_empty() {
         out.push_str(&format!(

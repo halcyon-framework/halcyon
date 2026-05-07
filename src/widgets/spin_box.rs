@@ -540,18 +540,10 @@ impl Widget for SpinBox {
         let divider_color = theme.colors.borders.default;
         let div1_x = snap_to_physical(rect.x + button_width, scale);
         let div2_x = snap_to_physical(rect.x + button_width + value_width, scale);
-        cx.scene.push_rect(
-            RectF::new(div1_x, by, one_px, bh),
-            divider_color,
-            5,
-            None,
-        );
-        cx.scene.push_rect(
-            RectF::new(div2_x, by, one_px, bh),
-            divider_color,
-            5,
-            None,
-        );
+        cx.scene
+            .push_rect(RectF::new(div1_x, by, one_px, bh), divider_color, 5, None);
+        cx.scene
+            .push_rect(RectF::new(div2_x, by, one_px, bh), divider_color, 5, None);
 
         // Symbol colors
         let sym_color = if self.state.disabled {

@@ -754,7 +754,12 @@ fn handle_control_command(
     match cmd {
         TowerCommand::Status { id } => {
             let (model, connected, idle, mut widget_count) = match state.lock() {
-                Ok(s) => (s.model_name.clone(), s.canvas_connected, !s.processing, s.widget_count),
+                Ok(s) => (
+                    s.model_name.clone(),
+                    s.canvas_connected,
+                    !s.processing,
+                    s.widget_count,
+                ),
                 Err(_) => (String::new(), false, true, 0),
             };
 
@@ -859,11 +864,12 @@ fn handle_instruct(
             .ok_or_else(|| format!("LLM response was not valid JSON: {}", response))?;
         let parsed: Value = serde_json::from_str(&cmd_json)
             .map_err(|e| format!("LLM response parse error: {}", e))?;
-        let cmd_list: Vec<Value> = if let Some(seq) = parsed.get("Sequence").and_then(|s| s.as_array()) {
-            seq.clone()
-        } else {
-            vec![parsed.clone()]
-        };
+        let cmd_list: Vec<Value> =
+            if let Some(seq) = parsed.get("Sequence").and_then(|s| s.as_array()) {
+                seq.clone()
+            } else {
+                vec![parsed.clone()]
+            };
 
         // 5. Dispatch each command, collect CompositionResult events.
         let mut actions_taken: u32 = 0;
@@ -878,17 +884,12 @@ fn handle_instruct(
                 }
                 actions_taken += 1;
 
-                if let Some(data) =
-                    read_event_blocking(&mut g, "CompositionResult", 1500)
-                {
+                if let Some(data) = read_event_blocking(&mut g, "CompositionResult", 1500) {
                     let success = data
                         .get("success")
                         .and_then(|v| v.as_bool())
                         .unwrap_or(false);
-                    let message = data
-                        .get("message")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("");
+                    let message = data.get("message").and_then(|v| v.as_str()).unwrap_or("");
                     details.push(format!(
                         "[{}] {}",
                         if success { "ok" } else { "fail" },

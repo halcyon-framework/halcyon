@@ -1053,12 +1053,12 @@ impl ColorSpec {
             file: Color::from_srgb(0.82, 0.81, 0.78, 1.0),   // Muted paper
         };
         let borders = BorderColors {
-            subtle: Color::from_hex(0x242428),  // Barely visible dividers
-            default: Color::from_hex(0x343438), // Standard borders
-            strong: Color::from_hex(0x46464E),  // Emphasized edges
-            focus: Color::from_hex(0x4888C8),   // Accent blue focus ring
+            subtle: Color::from_hex(0x242428),    // Barely visible dividers
+            default: Color::from_hex(0x343438),   // Standard borders
+            strong: Color::from_hex(0x46464E),    // Emphasized edges
+            focus: Color::from_hex(0x4888C8),     // Accent blue focus ring
             highlight: Color::from_hex(0x3A3D44), // SPEC-093 v3: bright side (dark theme)
-            shadow: Color::from_hex(0x161819), // Was 0x111316. Slightly lighter for subtlety
+            shadow: Color::from_hex(0x161819),    // Was 0x111316. Slightly lighter for subtlety
         };
         let accents = AccentColors {
             primary: Color::from_hex(0x4888C8),    // Dense professional blue

@@ -331,27 +331,37 @@ impl Widget for Button {
 
                 let (highlight, shadow) = if self.state == ButtonState::Pressed {
                     // Pressed: INVERT sculpting (raised → sunken)
-                    (cx.theme.colors.borders.shadow, cx.theme.colors.borders.highlight)
+                    (
+                        cx.theme.colors.borders.shadow,
+                        cx.theme.colors.borders.highlight,
+                    )
                 } else {
                     // Normal/Hover: raised (highlight top-left, shadow bottom-right)
-                    (cx.theme.colors.borders.highlight, cx.theme.colors.borders.shadow)
+                    (
+                        cx.theme.colors.borders.highlight,
+                        cx.theme.colors.borders.shadow,
+                    )
                 };
 
                 // Top edge — exactly 1 physical pixel
-                cx.scene.push_rect(
-                    RectF::new(bx, by, bw, one_px), highlight, 3, None,
-                );
+                cx.scene
+                    .push_rect(RectF::new(bx, by, bw, one_px), highlight, 3, None);
                 // Left edge
                 cx.scene.push_rect(
-                    RectF::new(bx, by + one_px, one_px, bh - 2.0 * one_px), highlight, 3, None,
+                    RectF::new(bx, by + one_px, one_px, bh - 2.0 * one_px),
+                    highlight,
+                    3,
+                    None,
                 );
                 // Bottom edge
-                cx.scene.push_rect(
-                    RectF::new(bx, bb - one_px, bw, one_px), shadow, 3, None,
-                );
+                cx.scene
+                    .push_rect(RectF::new(bx, bb - one_px, bw, one_px), shadow, 3, None);
                 // Right edge
                 cx.scene.push_rect(
-                    RectF::new(br - one_px, by + one_px, one_px, bh - 2.0 * one_px), shadow, 3, None,
+                    RectF::new(br - one_px, by + one_px, one_px, bh - 2.0 * one_px),
+                    shadow,
+                    3,
+                    None,
                 );
 
                 // SPEC-HAL-093 v3: Focus = thickened dark border (2 physical px), NOT colored ring
@@ -361,19 +371,31 @@ impl Widget for Button {
                     let two_px = 2.0 * one_px;
                     // Top
                     cx.scene.push_rect(
-                        RectF::new(bx, by, bw, two_px), focus_color, LAYER_FOCUS, None,
+                        RectF::new(bx, by, bw, two_px),
+                        focus_color,
+                        LAYER_FOCUS,
+                        None,
                     );
                     // Left
                     cx.scene.push_rect(
-                        RectF::new(bx, by, two_px, bh), focus_color, LAYER_FOCUS, None,
+                        RectF::new(bx, by, two_px, bh),
+                        focus_color,
+                        LAYER_FOCUS,
+                        None,
                     );
                     // Bottom
                     cx.scene.push_rect(
-                        RectF::new(bx, bb - two_px, bw, two_px), focus_color, LAYER_FOCUS, None,
+                        RectF::new(bx, bb - two_px, bw, two_px),
+                        focus_color,
+                        LAYER_FOCUS,
+                        None,
                     );
                     // Right
                     cx.scene.push_rect(
-                        RectF::new(br - two_px, by, two_px, bh), focus_color, LAYER_FOCUS, None,
+                        RectF::new(br - two_px, by, two_px, bh),
+                        focus_color,
+                        LAYER_FOCUS,
+                        None,
                     );
                 }
 

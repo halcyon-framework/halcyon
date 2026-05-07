@@ -401,8 +401,8 @@ impl Widget for Switch {
         let thumb_y_logical = track_y + (track_height - thumb_diameter) * 0.5;
         let thumb_x_snapped = snap_to_physical(thumb_x_logical, scale);
         let thumb_y_snapped = snap_to_physical(thumb_y_logical, scale);
-        let thumb_diameter_snapped = snap_to_physical(thumb_x_logical + thumb_diameter, scale)
-            - thumb_x_snapped;
+        let thumb_diameter_snapped =
+            snap_to_physical(thumb_x_logical + thumb_diameter, scale) - thumb_x_snapped;
         let thumb_rect = RectF::new(
             thumb_x_snapped,
             thumb_y_snapped,

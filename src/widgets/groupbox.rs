@@ -261,12 +261,8 @@ impl Widget for GroupBox {
 
         // 3. Draw background (inside border area only)
         if let Some(bg_color) = self.background {
-            cx.scene.push_rect(
-                RectF::new(bx, by, bw, bh),
-                bg_color,
-                1,
-                cx.scene_key,
-            );
+            cx.scene
+                .push_rect(RectF::new(bx, by, bw, bh), bg_color, 1, cx.scene_key);
         }
 
         // 4. Calculate label position - baseline-correct vertical placement
@@ -308,12 +304,8 @@ impl Widget for GroupBox {
             );
         }
         // Outer left
-        cx.scene.push_rect(
-            RectF::new(bx, by, bt, bh),
-            shadow_color,
-            4,
-            cx.scene_key,
-        );
+        cx.scene
+            .push_rect(RectF::new(bx, by, bt, bh), shadow_color, 4, cx.scene_key);
         // Outer bottom
         cx.scene.push_rect(
             RectF::new(bx, bb - bt, bw, bt),

@@ -10,9 +10,9 @@
 //   Terminal 2 (optional seed): cargo run --example compose_settings
 //   Terminal 3: cargo run --example designer
 
+use serde_json::json;
 use std::io::{self, BufRead, Write};
 use std::time::{Duration, Instant};
-use serde_json::json;
 use tungstenite::Message;
 use tungstenite::client::connect;
 use tungstenite::stream::MaybeTlsStream;
