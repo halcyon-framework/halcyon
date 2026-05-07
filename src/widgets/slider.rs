@@ -168,6 +168,8 @@ pub struct Slider {
     /// Cached geometry from layout for use in handle_event.
     cached_track_length: f32,
     cached_thumb_diameter: f32,
+    /// Actual rendered track width from last paint.
+    cached_paint_width: Cell<f32>,
     hover_t: Cell<f32>,
     hover_anim: Cell<Option<TransitionHandle>>,
     drag_anim: Cell<Option<TransitionHandle>>,
@@ -205,6 +207,7 @@ impl Slider {
             layout_bounds: Size::zero(),
             cached_track_length: 0.0,
             cached_thumb_diameter: 0.0,
+            cached_paint_width: Cell::new(0.0),
             hover_t: Cell::new(0.0),
             hover_anim: Cell::new(None),
             drag_anim: Cell::new(None),
@@ -325,8 +328,9 @@ impl Slider {
     /// Convert a local X position to a domain value.
     /// Convert a local X position to a domain value using cached geometry.
     fn x_to_value(&self, local_x: f32) -> f32 {
+        let track_w = self.cached_paint_width.get();
         let thumb_radius = self.cached_thumb_diameter * 0.5;
-        let usable = self.cached_track_length - self.cached_thumb_diameter;
+        let usable = track_w - self.cached_thumb_diameter;
         let t = if usable > 0.0 {
             ((local_x - thumb_radius) / usable).clamp(0.0, 1.0)
         } else {
@@ -435,6 +439,9 @@ impl Slider {
         let bw = br - bx;
         let bh = bb - by;
         let snapped_track = RectF::new(bx, by, bw, bh);
+
+        // Cache the actual rendered track width for handle_event pointer mapping.
+        self.cached_paint_width.set(bw);
 
         // Background fill
         let track_bg = theme.colors.surfaces.content;
@@ -791,7 +798,8 @@ impl Widget for Slider {
         };
         let track_width = geom.track_length;
 
-        // Cache geometry for handle_event (no theme access in EventContext)
+        // Cache geometry for handle_event (no theme access in EventContext).
+        // This is the minimum width; paint reads rect.width and may render wider.
         self.cached_track_length = track_width;
         self.cached_thumb_diameter = geom.thumb_diameter;
 

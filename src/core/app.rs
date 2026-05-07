@@ -173,6 +173,20 @@ pub fn is_anchor_resolution_active() -> bool {
     ANCHOR_RESOLUTION_ACTIVE.with(|f| f.get())
 }
 
+/// SPEC-HAL-093 v3: Debug widget outline overlay (toggled by F12).
+static DEBUG_WIDGET_OUTLINES: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub fn toggle_debug_outlines() {
+    let prev = DEBUG_WIDGET_OUTLINES.load(std::sync::atomic::Ordering::Relaxed);
+    DEBUG_WIDGET_OUTLINES.store(!prev, std::sync::atomic::Ordering::Relaxed);
+    eprintln!("[DEBUG] Widget outlines: {}", !prev);
+}
+
+pub fn debug_outlines_enabled() -> bool {
+    DEBUG_WIDGET_OUTLINES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 // ============================================================================
 // HAL_PROFILE_RESIZE: Performance counters for resize analysis
 // ============================================================================
@@ -2091,7 +2105,7 @@ pub fn paint_tree(
 
         // SPEC-HAL-024 Stage 7: Paint uses pre-computed absolute_paint_rect
         // SPEC-HAL-035: Start with ancestor_dirty=false; root determines its own dirtiness
-        paint_node(root, &mut cx, tree.any_widget_needs_animation());
+        paint_node(root, &mut cx, tree.any_widget_needs_animation(), 0);
 
         // SPEC-HAL-241: Paint drag proxy ghost after all widgets
         if let Some(drag) = active_drag {
@@ -2130,7 +2144,7 @@ pub fn paint_tree(
 ///
 /// SPEC-HAL-035: ancestor_dirty indicates whether any ancestor is dirty.
 /// If this node AND all ancestors are Unchanged, we can skip painting entirely.
-fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
+fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool, depth: usize) {
     // Get node
     let node = match cx.tree.node(node_id) {
         Some(n) => n,
@@ -2230,6 +2244,55 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
         // SPEC-HAL-083 Phase-9: Clear current painting widget after paint
         #[cfg(debug_assertions)]
         cx.scene.clear_current_painting_widget();
+    }
+
+    // SPEC-HAL-093 v3: Debug widget outline overlay (toggled by F12).
+    if debug_outlines_enabled() {
+        let one_px = 1.0 / cx.scale_factor;
+        let outline_color = match depth % 4 {
+            0 => crate::core::paint::Color::from_srgb(1.0, 0.0, 0.0, 0.5), // Red
+            1 => crate::core::paint::Color::from_srgb(0.0, 0.8, 0.0, 0.5), // Green
+            2 => crate::core::paint::Color::from_srgb(0.0, 0.4, 1.0, 0.5), // Blue
+            _ => crate::core::paint::Color::from_srgb(1.0, 0.6, 0.0, 0.5), // Orange
+        };
+        // Top
+        cx.scene.push_rect(
+            RectF::new(visual_rect.x, visual_rect.y, visual_rect.width, one_px),
+            outline_color,
+            99,
+            None,
+        );
+        // Bottom
+        cx.scene.push_rect(
+            RectF::new(
+                visual_rect.x,
+                visual_rect.y + visual_rect.height - one_px,
+                visual_rect.width,
+                one_px,
+            ),
+            outline_color,
+            99,
+            None,
+        );
+        // Left
+        cx.scene.push_rect(
+            RectF::new(visual_rect.x, visual_rect.y, one_px, visual_rect.height),
+            outline_color,
+            99,
+            None,
+        );
+        // Right
+        cx.scene.push_rect(
+            RectF::new(
+                visual_rect.x + visual_rect.width - one_px,
+                visual_rect.y,
+                one_px,
+                visual_rect.height,
+            ),
+            outline_color,
+            99,
+            None,
+        );
     }
 
     // SPEC-HAL-088 Stage 5: Emit viewport clip for overflow=Clip or scroll containers
@@ -2351,7 +2414,7 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
     // Scroll transform is applied by ScrollNode during batcher flattening.
     // SPEC-HAL-035: Propagate subtree_dirty to children
     for child_id in children {
-        paint_node(child_id, cx, subtree_dirty);
+        paint_node(child_id, cx, subtree_dirty, depth + 1);
     }
 
     // SPEC-HAL-086 Stage 7: End scroll transform if we started one
@@ -4537,6 +4600,13 @@ impl AppRoot {
             ..
         } = event
         {
+            // SPEC-HAL-093 v3: F12 toggles debug widget outline overlay.
+            if *key_code == KeyCode::F12 {
+                toggle_debug_outlines();
+                self.context.request_invalidate();
+                return true;
+            }
+
             // 1. Global shortcuts get first crack
             let mut cx = ScreenContext {
                 app: &mut self.context,
