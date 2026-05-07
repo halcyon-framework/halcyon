@@ -10,7 +10,6 @@ use crate::core::event::{
 };
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::style::{BorderStyle, DecorationStack, DecorationState, FocusStyle};
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
@@ -422,34 +421,68 @@ impl Widget for Checkbox {
             (theme.colors.surfaces.content, hover_border)
         };
 
-        // Build decoration stack with border and focus
-        let stack = DecorationStack::background(bg_color, geom.radius)
-            .with_border(BorderStyle::new(
-                geom.border_thickness,
-                border_color,
-                geom.radius,
-            ))
-            .with_focus(FocusStyle::shadow_ring(
-                theme.focus_ring.spread,
-                theme.focus_ring.softness,
-                theme
-                    .colors
-                    .borders
-                    .focus
-                    .with_alpha(theme.focus_ring.alpha),
-                geom.radius,
-            ));
+        let _ = border_color; // hover-tinted border replaced by sculpted edges
 
-        // Build runtime state
-        let state = DecorationState {
-            focused: false,
-            focus_t: self.focus_t.get(),
-            hover_t: 0.0,
-            draw_hover: false,
-        };
+        // SPEC-HAL-093 v3: Sunken sculpted border for checkbox (input control)
+        // Background fill
+        cx.scene.push_rect(box_rect, bg_color, 2, cx.scene_key);
 
-        // Paint decorations: base_z=2 → border at z=2, background at z=3, focus at z=1
-        stack.paint(cx.scene, box_rect, state, 2);
+        // Sunken border: shadow top-left, highlight bottom-right
+        let bx = box_rect.x;
+        let by = box_rect.y;
+        let bs = box_rect.width; // Already rounded from earlier
+
+        let (shadow, highlight) = (
+            cx.theme.colors.borders.shadow,
+            cx.theme.colors.borders.highlight,
+        );
+
+        // Top edge (shadow — sunken)
+        cx.scene
+            .push_rect(RectF::new(bx, by, bs, 1.0), shadow, 3, None);
+        // Left edge (shadow — sunken)
+        cx.scene
+            .push_rect(RectF::new(bx, by + 1.0, 1.0, bs - 2.0), shadow, 3, None);
+        // Bottom edge (highlight — sunken)
+        cx.scene
+            .push_rect(RectF::new(bx, by + bs - 1.0, bs, 1.0), highlight, 3, None);
+        // Right edge (highlight — sunken)
+        cx.scene.push_rect(
+            RectF::new(bx + bs - 1.0, by + 1.0, 1.0, bs - 2.0),
+            highlight,
+            3,
+            None,
+        );
+
+        // Focus: thickened dark border (replaces colored ring)
+        let focus_alpha = self.focus_t.get();
+        if focus_alpha > 0.001 {
+            let focus_color = cx.theme.colors.borders.strong.with_alpha(focus_alpha);
+            cx.scene.push_rect(
+                RectF::new(bx - 1.0, by - 1.0, bs + 2.0, 2.0),
+                focus_color,
+                crate::core::paint::LAYER_FOCUS,
+                None,
+            );
+            cx.scene.push_rect(
+                RectF::new(bx - 1.0, by - 1.0, 2.0, bs + 2.0),
+                focus_color,
+                crate::core::paint::LAYER_FOCUS,
+                None,
+            );
+            cx.scene.push_rect(
+                RectF::new(bx - 1.0, by + bs - 1.0, bs + 2.0, 2.0),
+                focus_color,
+                crate::core::paint::LAYER_FOCUS,
+                None,
+            );
+            cx.scene.push_rect(
+                RectF::new(bx + bs - 1.0, by - 1.0, 2.0, bs + 2.0),
+                focus_color,
+                crate::core::paint::LAYER_FOCUS,
+                None,
+            );
+        }
 
         // Draw white indicator mark when checked (centered dash on accent background)
         if self.state.checked {
