@@ -11,9 +11,11 @@
 //   Terminal 3: cargo run --example designer
 
 use std::io::{self, BufRead, Write};
+use std::time::{Duration, Instant};
 use serde_json::json;
 use tungstenite::Message;
 use tungstenite::client::connect;
+use tungstenite::stream::MaybeTlsStream;
 
 fn main() {
     let url = std::env::args()
@@ -23,6 +25,12 @@ fn main() {
     println!("Connecting to {}...", url);
 
     let (mut ws, _) = connect(&url).expect("Failed to connect");
+    // Per-iteration read timeout so the response loop can re-check the
+    // 3-second overall deadline instead of blocking forever waiting on
+    // the next agent event.
+    if let MaybeTlsStream::Plain(stream) = ws.get_ref() {
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
+    }
     println!("Connected. Type 'help' for commands.\n");
 
     let stdin = io::stdin();
@@ -59,23 +67,51 @@ fn main() {
             continue;
         }
 
-        // Read response
-        match ws.read() {
-            Ok(Message::Text(resp_bytes)) => {
-                let resp: String = resp_bytes.to_string();
-                let parsed: serde_json::Value =
-                    serde_json::from_str(&resp).unwrap_or_default();
-                if parsed.get("kind").is_some() {
-                    println!(
-                        "  ← {}",
-                        serde_json::to_string_pretty(&parsed).unwrap_or(resp)
-                    );
-                } else {
-                    println!("  ← {}", resp);
+        // Read responses, skipping irrelevant events (FrameRendered, etc.)
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            if Instant::now() > deadline {
+                eprintln!("  (no relevant response within 3s)");
+                break;
+            }
+            match ws.read() {
+                Ok(Message::Text(resp_bytes)) => {
+                    let resp: String = resp_bytes.to_string();
+                    // Skip FrameRendered and other non-composition events
+                    if resp.contains("FrameRendered")
+                        || resp.contains("WidgetFocused")
+                        || resp.contains("WidgetBlurred")
+                    {
+                        continue;
+                    }
+                    // This is a composition response — print and break
+                    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&resp) {
+                        println!(
+                            "  ← {}",
+                            serde_json::to_string_pretty(&parsed).unwrap_or(resp)
+                        );
+                    } else {
+                        println!("  ← {}", resp);
+                    }
+                    break;
+                }
+                Ok(Message::Close(_)) => {
+                    eprintln!("  Connection closed by server");
+                    break;
+                }
+                Ok(_) => continue,
+                Err(tungstenite::Error::Io(ref e))
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        || e.kind() == std::io::ErrorKind::TimedOut =>
+                {
+                    // Per-read timeout — keep polling until deadline.
+                    continue;
+                }
+                Err(e) => {
+                    eprintln!("  Error: {}", e);
+                    break;
                 }
             }
-            Ok(_) => {}
-            Err(e) => eprintln!("  Error: {}", e),
         }
     }
 
