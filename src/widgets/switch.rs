@@ -8,7 +8,7 @@ use crate::core::animation::{Animation, Easing, TransitionHandle};
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
-use crate::core::paint::{Color, RoundedCorners};
+use crate::core::paint::Color;
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
@@ -409,7 +409,6 @@ impl Widget for Switch {
             thumb_diameter_snapped,
             thumb_diameter_snapped,
         );
-        let thumb_radius = thumb_diameter_snapped * 0.5;
 
         let thumb_color = if self.state.disabled {
             theme.colors.typography.muted
@@ -419,14 +418,7 @@ impl Widget for Switch {
             theme.colors.borders.default
         };
 
-        // Path pipeline (radius > 0) for correct z-ordering
-        cx.scene.push_rounded_rect(
-            thumb_rect,
-            thumb_color,
-            RoundedCorners::uniform(thumb_radius),
-            4,
-            None,
-        );
+        cx.scene.push_rect(thumb_rect, thumb_color, 4, None);
 
         // SPEC-HAL-208 INV-C2: Paint label text after track
         if let Some(label_text) = &self.label {

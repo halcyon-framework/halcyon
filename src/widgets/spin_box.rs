@@ -478,7 +478,7 @@ impl Widget for SpinBox {
             None,
         );
         cx.scene.push_rect(
-            RectF::new(inc_x - one_px, by + one_px, one_px, bh - 2.0 * one_px),
+            RectF::new(inc_x, by + one_px, one_px, bh - 2.0 * one_px),
             sep_color,
             3,
             None,
