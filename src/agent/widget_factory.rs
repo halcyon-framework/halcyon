@@ -12,6 +12,7 @@
 // be needed to support it.
 
 use crate::core::layout::FlexParams;
+use crate::core::paint::TrackDisplayStyle;
 use crate::core::widget::Widget;
 use serde_json::Value;
 
@@ -134,8 +135,16 @@ pub fn create_widget(widget_type: &str, config: &Value) -> Option<Box<dyn Widget
             let min = config.get("min").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
             let max = config.get("max").and_then(|v| v.as_f64()).unwrap_or(100.0) as f32;
             let value = config.get("value").and_then(|v| v.as_f64()).unwrap_or(50.0) as f32;
+            let style = match config.get("style").and_then(|v| v.as_str()) {
+                Some("track") => TrackDisplayStyle::Track,
+                Some("pill") => TrackDisplayStyle::Pill,
+                Some("radial") => TrackDisplayStyle::Radial,
+                _ => TrackDisplayStyle::Bar, // Default to Bar for professional UI
+            };
             Some(Box::new(
-                crate::widgets::slider::Slider::new(min, max).with_value(value),
+                crate::widgets::slider::Slider::new(min, max)
+                    .with_value(value)
+                    .with_display_style(style),
             ))
         }
         "SpinBox" => Some(Box::new(crate::widgets::spin_box::SpinBox::new())),

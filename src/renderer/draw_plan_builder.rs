@@ -28,12 +28,31 @@
 use crate::compositor::{
     Contract, MultiSurfaceContract, SceneKey, SurfaceId, SurfaceStackSnapshot,
 };
-use crate::core::scene::SceneGraph;
+use crate::core::scene::{SceneGraph, SceneNode};
 use crate::renderer::batcher::Batcher;
 use crate::renderer::draw_plan::{DrawPlan, SurfaceSceneData};
 use crate::renderer::mesh_cache::MeshCache;
 use std::collections::HashMap;
 use std::marker::PhantomData;
+
+/// SPEC-HAL-163 / INV-BG-TEXT-COHERENCE: Recursively count BG-affecting
+/// scene nodes (filled rects) on a surface, traversing into container
+/// variants (Clip / Layer / Scroll). The flat top-level count missed
+/// rects nested inside ClipNode / ScrollNode children, which produced
+/// false BG-coherence violations when the canvas root was a ScrollArea.
+fn count_bg_affecting(nodes: &[SceneNode]) -> usize {
+    let mut count = 0;
+    for node in nodes {
+        match node {
+            SceneNode::Rect(_) | SceneNode::RoundedRect(_) => count += 1,
+            SceneNode::Clip(clip) => count += count_bg_affecting(&clip.children),
+            SceneNode::Layer(layer) => count += count_bg_affecting(&layer.children),
+            SceneNode::Scroll(scroll) => count += count_bg_affecting(&scroll.children),
+            _ => {}
+        }
+    }
+    count
+}
 
 /// SPEC-HAL-084: Build phase entry point.
 ///
@@ -127,18 +146,10 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
                     .flatten_scene(&scene.root, mesh_cache, scale_factor, current_frame);
                 let frame_batches = self.batcher.build_batches();
 
-                // Count BG-affecting nodes for this surface
-                let rect_nodes = scene
-                    .root
-                    .iter()
-                    .filter(|n| {
-                        matches!(
-                            n,
-                            crate::core::scene::SceneNode::Rect(_)
-                                | crate::core::scene::SceneNode::RoundedRect(_)
-                        )
-                    })
-                    .count();
+                // Count BG-affecting nodes for this surface (recursively —
+                // INV-BG-TEXT-COHERENCE must also see rects nested inside
+                // Clip / Layer / Scroll containers).
+                let rect_nodes = count_bg_affecting(&scene.root);
                 let path_count = frame_batches.paths.len();
                 let text_prims = self
                     .batcher

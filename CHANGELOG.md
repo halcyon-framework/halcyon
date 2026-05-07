@@ -4,6 +4,15 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.15.10-alpha] — 2026-05-07
+
+### Fixed
+- **`INV-BG-TEXT-COHERENCE` false positive when canvas root is a ScrollArea (SPEC-HAL-163)** — `DrawPlanBuilder::build_multi` counted BG-affecting scene nodes only at the top level of `scene.root`, missing rects nested inside `Clip` / `Layer` / `Scroll` containers. A new `count_bg_affecting` helper recurses through those container variants. Unblocks ScrollArea-rooted screens whose Flex background sits inside the ScrollArea's clip.
+
+### Changed
+- **Slider factory now defaults to `TrackDisplayStyle::Bar` (SPEC-HAL-278)** — agent-composed Sliders render as filled bars with edge handles (dense data UI look) instead of the thin track + circle thumb. The factory accepts a `"style"` config key with values `"track"`, `"bar"`, `"pill"`, or `"radial"`; absent or unknown values fall back to `Bar`.
+- **`examples/canvas`** — root widget is once again a wired `ScrollArea` (`new_unwired` + Flex content child + `wire_content`) so canvas content scrolls vertically when it overflows the window. Background is `surfaces.base0` (warm gray) per SPEC-096 v3. Now safe because the BG-coherence count is recursive.
+
 ## [0.15.9-alpha] — 2026-05-07
 
 ### Added
