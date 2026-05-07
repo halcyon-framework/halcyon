@@ -1058,7 +1058,7 @@ impl ColorSpec {
             strong: Color::from_hex(0x46464E),  // Emphasized edges
             focus: Color::from_hex(0x4888C8),   // Accent blue focus ring
             highlight: Color::from_hex(0x3A3D44), // SPEC-093 v3: bright side (dark theme)
-            shadow: Color::from_hex(0x111316),    // SPEC-093 v3: dark side (dark theme)
+            shadow: Color::from_hex(0x161819), // Was 0x111316. Slightly lighter for subtlety
         };
         let accents = AccentColors {
             primary: Color::from_hex(0x4888C8),    // Dense professional blue
@@ -1159,7 +1159,7 @@ impl ColorSpec {
             strong: Color::from_hex(0x8A9099),
             focus: Color::from_hex(0x4A90D9),
             highlight: Color::from_hex(0xFAFAFA), // SPEC-093 v3: bright side of sculpted edge
-            shadow: Color::from_hex(0xA0A4AB),    // SPEC-093 v3: dark side of sculpted edge
+            shadow: Color::from_hex(0xCDD0D5), // Was 0xA0A4AB. 5-6% darker than surface — subtle depth
         };
         let accents = AccentColors {
             primary: Color::from_hex(0x3A7BC8),
