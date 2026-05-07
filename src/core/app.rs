@@ -5858,6 +5858,218 @@ fn write_compact_node(
     }
 }
 
+// SPEC-HAL-319: UI Diff — compact change reporting after composition.
+//
+// After applying a batch of pending compositions, we capture two lightweight
+// snapshots (pre/post) and compute a textual diff. This lets agents observe
+// what changed without re-reading the full compact tree.
+//
+// Bounds are excluded by design — they cascade to many widgets and add noise.
+
+/// Lightweight snapshot of widget tree state for diff computation.
+/// Captures only diffable properties, not bounds.
+#[derive(Clone, Debug, PartialEq)]
+struct WidgetSnapshot {
+    id: u64,
+    type_name: String,
+    label: Option<String>,
+    hint: Option<String>,
+    grow: Option<f32>,
+    spacing: Option<f32>,
+    placeholder: Option<String>,
+    value: Option<f32>,
+    style: Option<String>,
+    parent_id: Option<u64>,
+}
+
+struct TreeSnapshot {
+    widgets: std::collections::HashMap<u64, WidgetSnapshot>,
+}
+
+struct TreeDiff {
+    added: Vec<WidgetSnapshot>,
+    removed: Vec<WidgetSnapshot>,
+    modified: Vec<(WidgetSnapshot, WidgetSnapshot)>,
+    unchanged_count: usize,
+}
+
+fn capture_tree_snapshot(tree: &WidgetTree) -> TreeSnapshot {
+    let mut widgets: std::collections::HashMap<u64, WidgetSnapshot> =
+        std::collections::HashMap::new();
+
+    for (node_id, node) in tree.iter_nodes() {
+        let id = match tree.widget_id_for_node(node_id) {
+            Some(id) => id.0,
+            None => continue,
+        };
+        let type_name = node.widget.debug_type_name().to_string();
+        let label = node.widget.text_info().map(|(t, _, _)| t.to_string());
+        let hint = if node.agent_hint.is_empty() {
+            None
+        } else {
+            Some(node.agent_hint.clone())
+        };
+        let grow = Some(node.flex.grow);
+
+        let mut spacing: Option<f32> = None;
+        let mut placeholder: Option<String> = None;
+        let mut value: Option<f32> = None;
+        let mut style: Option<String> = None;
+
+        if let Some(flex) = node
+            .widget
+            .as_any()
+            .downcast_ref::<crate::widgets::flex::Flex>()
+        {
+            spacing = Some(flex.spacing());
+        }
+        if let Some(tf) = node
+            .widget
+            .as_any()
+            .downcast_ref::<crate::widgets::text_field::TextField>()
+        {
+            placeholder = tf.placeholder().map(|s| s.to_string());
+        }
+        if let Some(slider) = node
+            .widget
+            .as_any()
+            .downcast_ref::<crate::widgets::slider::Slider>()
+        {
+            value = Some(slider.value());
+            style = Some(format!("{:?}", slider.display_style()));
+        }
+        if let Some(pb) = node
+            .widget
+            .as_any()
+            .downcast_ref::<crate::widgets::progress_bar::ProgressBar>()
+        {
+            value = Some(pb.value());
+        }
+
+        let parent_id = node
+            .parent
+            .and_then(|pn| tree.widget_id_for_node(pn).map(|id| id.0));
+
+        widgets.insert(
+            id,
+            WidgetSnapshot {
+                id,
+                type_name,
+                label,
+                hint,
+                grow,
+                spacing,
+                placeholder,
+                value,
+                style,
+                parent_id,
+            },
+        );
+    }
+
+    TreeSnapshot { widgets }
+}
+
+fn compute_tree_diff(pre: &TreeSnapshot, post: &TreeSnapshot) -> TreeDiff {
+    let mut added: Vec<WidgetSnapshot> = Vec::new();
+    let mut removed: Vec<WidgetSnapshot> = Vec::new();
+    let mut modified: Vec<(WidgetSnapshot, WidgetSnapshot)> = Vec::new();
+    let mut unchanged_count: usize = 0;
+
+    for (id, w) in &post.widgets {
+        if !pre.widgets.contains_key(id) {
+            added.push(w.clone());
+        }
+    }
+    for (id, w) in &pre.widgets {
+        match post.widgets.get(id) {
+            None => removed.push(w.clone()),
+            Some(after) => {
+                if w != after {
+                    modified.push((w.clone(), after.clone()));
+                } else {
+                    unchanged_count += 1;
+                }
+            }
+        }
+    }
+
+    added.sort_by_key(|w| w.id);
+    removed.sort_by_key(|w| w.id);
+    modified.sort_by_key(|(_, a)| a.id);
+
+    TreeDiff {
+        added,
+        removed,
+        modified,
+        unchanged_count,
+    }
+}
+
+fn format_tree_diff(diff: &TreeDiff) -> String {
+    let mut out = String::new();
+    let total = diff.added.len() + diff.removed.len() + diff.modified.len();
+    out.push_str(&format!("DIFF ({} changes):\n", total));
+
+    for w in &diff.added {
+        out.push_str(&format!("+ {}:{}", w.id, type_abbrev(&w.type_name)));
+        if let Some(ref label) = w.label {
+            out.push_str(&format!(" \"{}\"", label));
+        }
+        if let Some(pid) = w.parent_id {
+            out.push_str(&format!(" → parent:{}", pid));
+        }
+        out.push('\n');
+    }
+
+    for w in &diff.removed {
+        out.push_str(&format!("- {}:{}", w.id, type_abbrev(&w.type_name)));
+        if let Some(ref label) = w.label {
+            out.push_str(&format!(" \"{}\"", label));
+        }
+        out.push('\n');
+    }
+
+    for (before, after) in &diff.modified {
+        out.push_str(&format!("~ {}:{}", after.id, type_abbrev(&after.type_name)));
+        if before.grow != after.grow {
+            out.push_str(&format!(
+                " grow:{:.0}→{:.0}",
+                before.grow.unwrap_or(0.0),
+                after.grow.unwrap_or(0.0)
+            ));
+        }
+        if before.spacing != after.spacing {
+            out.push_str(&format!(
+                " spacing:{:.0}→{:.0}",
+                before.spacing.unwrap_or(0.0),
+                after.spacing.unwrap_or(0.0)
+            ));
+        }
+        if before.label != after.label {
+            out.push_str(&format!(
+                " text:\"{}\"→\"{}\"",
+                before.label.as_deref().unwrap_or(""),
+                after.label.as_deref().unwrap_or("")
+            ));
+        }
+        if before.hint != after.hint {
+            out.push_str(" hint:changed");
+        }
+        if before.style != after.style {
+            out.push_str(&format!(
+                " style:{}→{}",
+                before.style.as_deref().unwrap_or("?"),
+                after.style.as_deref().unwrap_or("?")
+            ));
+        }
+        out.push('\n');
+    }
+
+    out.push_str(&format!("= {} unchanged\n", diff.unchanged_count));
+    out
+}
+
 fn build_blueprint(tree: &WidgetTree, name: &str) -> serde_json::Value {
     let mut root_data = serde_json::json!({
         "name": name,
@@ -6946,6 +7158,11 @@ impl App {
                                 // Apply pending composition actions (Phase 2 — Deferred Mutations).
                                 // Structural tree mutations happen here, not during event processing,
                                 // so the upcoming layout pass naturally visits all new nodes.
+                                let pre_snapshot = if !pending_compositions.is_empty() {
+                                    Some(capture_tree_snapshot(&widget_tree))
+                                } else {
+                                    None
+                                };
                                 if !pending_compositions.is_empty() {
                                     for action in pending_compositions.drain(..) {
                                         match action {
@@ -7055,6 +7272,22 @@ impl App {
                                                 }
                                             }
                                         }
+                                    }
+                                }
+
+                                // SPEC-HAL-319: Emit a compact diff describing what
+                                // the just-applied composition batch changed, so the
+                                // agent does not have to re-read the full tree.
+                                if let Some(pre) = pre_snapshot {
+                                    let post = capture_tree_snapshot(&widget_tree);
+                                    let diff = compute_tree_diff(&pre, &post);
+                                    if let Some(ref tx) = agent_tx {
+                                        crate::core::agent::emit(
+                                            tx,
+                                            crate::core::agent::AgentEventKind::CompositionDiff {
+                                                diff: format_tree_diff(&diff),
+                                            },
+                                        );
                                     }
                                 }
 

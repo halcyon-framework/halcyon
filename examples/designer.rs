@@ -69,10 +69,16 @@ fn main() {
 
         // Read responses, accepting only known composition responses
         // (whitelist — there are too many noise events to blacklist).
+        // SPEC-HAL-319: A batch of compositions emits one or more
+        // CompositionResult/BlueprintSnapshot events followed by a single
+        // CompositionDiff. Keep reading until the diff arrives (or deadline).
         let deadline = Instant::now() + Duration::from_secs(3);
+        let mut got_diff = false;
         loop {
             if Instant::now() > deadline {
-                eprintln!("  (no composition response within 3s)");
+                if !got_diff {
+                    eprintln!("  (no composition response within 3s)");
+                }
                 break;
             }
             match ws.read() {
@@ -80,6 +86,25 @@ fn main() {
                     let resp: String = resp_bytes.to_string();
                     if !is_composition_response(&resp) {
                         continue; // Skip all non-composition events
+                    }
+                    if resp.contains("CompositionDiff") {
+                        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&resp) {
+                            if let Some(diff_text) = parsed
+                                .get("kind")
+                                .and_then(|k| k.get("CompositionDiff"))
+                                .and_then(|d| d.get("diff"))
+                                .and_then(|s| s.as_str())
+                            {
+                                for diff_line in diff_text.lines() {
+                                    println!("  {}", diff_line);
+                                }
+                                got_diff = true;
+                                break;
+                            }
+                        }
+                        println!("  {}", resp);
+                        got_diff = true;
+                        break;
                     }
                     if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&resp) {
                         println!(
@@ -89,7 +114,6 @@ fn main() {
                     } else {
                         println!("  ← {}", resp);
                     }
-                    break;
                 }
                 Ok(Message::Close(_)) => {
                     eprintln!("  Connection closed");
@@ -120,6 +144,7 @@ fn main() {
 fn is_composition_response(msg: &str) -> bool {
     msg.contains("CompositionResult")
         || msg.contains("BlueprintSnapshot")
+        || msg.contains("CompositionDiff")
         || msg.contains("CompositionError")
 }
 

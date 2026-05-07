@@ -328,6 +328,11 @@ impl TextField {
         self.config.placeholder = Some(placeholder.into());
     }
 
+    /// SPEC-HAL-319: Read placeholder (used by tree snapshot for diff reporting).
+    pub fn placeholder(&self) -> Option<&str> {
+        self.config.placeholder.as_deref()
+    }
+
     /// Mark this TextField as embedded inside a host control (e.g. ComboBox).
     /// When embedded, the TextField skips painting its own background and border,
     /// rendering only text, caret, and selection. The host control owns the outer shell.

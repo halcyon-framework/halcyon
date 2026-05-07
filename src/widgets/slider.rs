@@ -264,6 +264,11 @@ impl Slider {
         self.state.value
     }
 
+    /// SPEC-HAL-319: Read display style (used by tree snapshot for diff reporting).
+    pub fn display_style(&self) -> TrackDisplayStyle {
+        self.display_style
+    }
+
     /// Set the value changed callback (builder pattern).
     pub fn on_value_changed<F>(mut self, callback: F) -> Self
     where
