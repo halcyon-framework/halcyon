@@ -10,7 +10,6 @@
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::widget::Widget;
-use halcyon::core::widget_tree::NodeId;
 use halcyon::prelude::*;
 
 fn main() {
@@ -42,29 +41,11 @@ impl CanvasScreen {
 
 impl Screen for CanvasScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-        // 1. Mount unwired ScrollArea as screen root
-        let scroll_id = cx.mount_child(Box::new(
-            halcyon::widgets::scroll_area::ScrollArea::new_unwired()
+        let root = cx.mount_child(Box::new(
+            Flex::column()
+                .with_spacing(8.0)
+                .with_background(cx.app.theme.colors.surfaces.level1),
         ));
-
-        // 2. Add content Flex as child of ScrollArea
-        let root = cx.tree.add_child(
-            scroll_id,
-            Box::new(
-                Flex::column()
-                    .with_spacing(8.0)
-                    .with_background(cx.app.theme.colors.surfaces.level1),
-            ),
-            None,
-            0,
-        );
-
-        // 3. Wire content to ScrollArea (SPEC-HAL-154: before first layout)
-        if let Some(node) = cx.tree.node_mut(scroll_id) {
-            if let Some(sa) = node.widget.as_any_mut().downcast_mut::<halcyon::widgets::scroll_area::ScrollArea>() {
-                sa.wire_content(root);
-            }
-        }
 
         cx.tree
             .set_agent_hint(root, "Canvas root. Add widgets here.");

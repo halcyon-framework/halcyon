@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.15.7-alpha] — 2026-05-07
+
+### Reverted
+- **`examples/canvas`** — wired ScrollArea root from 0.15.6 triggers `INV-BG-TEXT-COHERENCE`: ScrollArea owns surface 1, text primitives land on it, but the inner Flex's background rect is not counted as BG-affecting on that surface. This is a scene-graph surface-assignment issue, not a composition bug. Reverted to a bare `Flex::column()` root so canvas + compose_settings start cleanly. Vertical scrolling will return once the surface-assignment side is resolved.
+
 ## [0.15.6-alpha] — 2026-05-07
 
 ### Added
