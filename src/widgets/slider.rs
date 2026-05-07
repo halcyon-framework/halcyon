@@ -8,9 +8,8 @@ use std::cell::Cell;
 use crate::core::animation::{Animation, Easing, TransitionHandle};
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
+use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::paint::{Color, RoundedCorners, TrackDisplayStyle};
-use crate::core::style::{BorderStyle, DecorationStack, DecorationState, FocusStyle};
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
@@ -420,43 +419,81 @@ impl Slider {
         let track_length = geom.track_length;
         let track_thickness = geom.track_thickness;
         let thumb_diameter = geom.thumb_diameter;
-        let track_radius = track_thickness * 0.5;
 
         // Track centered vertically
         let track_y = rect.y + (rect.height - track_thickness) * 0.5;
-        let track_rect = RectF::new(rect.x, track_y, track_length, track_thickness);
 
-        // Track colors
+        // SPEC-HAL-093 v3: per-coordinate snap to physical pixel grid;
+        // 1-physical-pixel sunken sculpted border (input control).
+        let scale = cx.scale_factor;
+        let one_px = cx.one_px();
+        let bx = snap_to_physical(rect.x, scale);
+        let by = snap_to_physical(track_y, scale);
+        let br = snap_to_physical(rect.x + track_length, scale);
+        let bb = snap_to_physical(track_y + track_thickness, scale);
+        let bw = br - bx;
+        let bh = bb - by;
+        let snapped_track = RectF::new(bx, by, bw, bh);
+
+        // Background fill
         let track_bg = theme.colors.surfaces.content;
-        let track_border = theme.colors.borders.default;
+        cx.scene.push_rect(snapped_track, track_bg, 2, cx.scene_key);
 
-        // Track decoration
-        let stack = DecorationStack::background(track_bg, track_radius).with_border(
-            BorderStyle::new(geom.border_thickness, track_border, track_radius),
+        // Sunken border: shadow top-left, highlight bottom-right
+        let shadow = theme.colors.borders.shadow;
+        let highlight = theme.colors.borders.highlight;
+        cx.scene
+            .push_rect(RectF::new(bx, by, bw, one_px), shadow, 3, None);
+        cx.scene.push_rect(
+            RectF::new(bx, by + one_px, one_px, bh - 2.0 * one_px),
+            shadow,
+            3,
+            None,
+        );
+        cx.scene
+            .push_rect(RectF::new(bx, bb - one_px, bw, one_px), highlight, 3, None);
+        cx.scene.push_rect(
+            RectF::new(br - one_px, by + one_px, one_px, bh - 2.0 * one_px),
+            highlight,
+            3,
+            None,
         );
 
+        // SPEC-HAL-093 v3: Focus = thickened dark border (2 physical px)
         let focused_and_enabled = self.state.focused && !self.state.disabled;
-        let stack = stack.with_focus(FocusStyle::shadow_ring(
-            theme.focus_ring.spread,
-            theme.focus_ring.softness,
-            theme
-                .colors
-                .borders
-                .focus
-                .with_alpha(theme.focus_ring.alpha),
-            track_radius,
-        ));
-        let deco_state = DecorationState {
-            focused: false,
-            focus_t: if focused_and_enabled {
-                self.focus_t.get()
-            } else {
-                0.0
-            },
-            hover_t: 0.0,
-            draw_hover: false,
+        let focus_alpha = if focused_and_enabled {
+            self.focus_t.get()
+        } else {
+            0.0
         };
-        stack.paint(cx.scene, track_rect, deco_state, 2);
+        if focus_alpha > 0.001 {
+            let focus_color = theme.colors.borders.strong.with_alpha(focus_alpha);
+            let two_px = 2.0 * one_px;
+            cx.scene.push_rect(
+                RectF::new(bx, by, bw, two_px),
+                focus_color,
+                crate::core::paint::LAYER_FOCUS,
+                None,
+            );
+            cx.scene.push_rect(
+                RectF::new(bx, by, two_px, bh),
+                focus_color,
+                crate::core::paint::LAYER_FOCUS,
+                None,
+            );
+            cx.scene.push_rect(
+                RectF::new(bx, bb - two_px, bw, two_px),
+                focus_color,
+                crate::core::paint::LAYER_FOCUS,
+                None,
+            );
+            cx.scene.push_rect(
+                RectF::new(br - two_px, by, two_px, bh),
+                focus_color,
+                crate::core::paint::LAYER_FOCUS,
+                None,
+            );
+        }
 
         // Filled portion of track (from left to thumb center)
         let t = self.thumb_render_t.get();
@@ -474,20 +511,23 @@ impl Slider {
                     .primary
                     .lerp(theme.colors.accents.hover, self.hover_t.get())
             };
-            cx.scene.push_rounded_rect(
-                fill_rect,
-                fill_color,
-                RoundedCorners::uniform(track_radius),
-                3,
-                None,
-            );
+            cx.scene.push_rect(fill_rect, fill_color, 4, None);
         }
 
-        // Thumb
+        // Thumb (raised — circular, snapped position)
         let thumb_x = thumb_center_x - thumb_diameter * 0.5;
-        let thumb_y = rect.y + (rect.height - thumb_diameter) * 0.5;
-        let thumb_rect = RectF::new(thumb_x, thumb_y, thumb_diameter, thumb_diameter);
-        let thumb_radius = thumb_diameter * 0.5;
+        let thumb_y_logical = rect.y + (rect.height - thumb_diameter) * 0.5;
+        let thumb_x_snapped = snap_to_physical(thumb_x, scale);
+        let thumb_y_snapped = snap_to_physical(thumb_y_logical, scale);
+        let thumb_diameter_snapped = snap_to_physical(thumb_x + thumb_diameter, scale)
+            - thumb_x_snapped;
+        let thumb_rect = RectF::new(
+            thumb_x_snapped,
+            thumb_y_snapped,
+            thumb_diameter_snapped,
+            thumb_diameter_snapped,
+        );
+        let thumb_radius = thumb_diameter_snapped * 0.5;
 
         let thumb_color = if self.state.disabled {
             theme.colors.typography.muted
@@ -524,32 +564,73 @@ impl Slider {
         let bar_height = geom.bar_height;
 
         let bar_y = rect.y + (rect.height - bar_height) * 0.5;
-        let bar_rect = RectF::new(rect.x, bar_y, track_length, bar_height);
 
-        // Background (rect pipeline only!)
-        cx.scene
-            .push_rect(bar_rect, theme.colors.surfaces.content, 1, None);
-        cx.scene
-            .push_border_rect(bar_rect, theme.colors.borders.default, 1.0, 2, None);
+        // SPEC-HAL-093 v3: per-coordinate snap to physical pixel grid;
+        // 1-physical-pixel sunken sculpted border (input control).
+        let scale = cx.scale_factor;
+        let one_px = cx.one_px();
+        let bx = snap_to_physical(rect.x, scale);
+        let by = snap_to_physical(bar_y, scale);
+        let br = snap_to_physical(rect.x + track_length, scale);
+        let bb = snap_to_physical(bar_y + bar_height, scale);
+        let bw = br - bx;
+        let bh = bb - by;
+        let snapped_bar = RectF::new(bx, by, bw, bh);
 
-        // Focus ring
+        // Background fill
+        cx.scene
+            .push_rect(snapped_bar, theme.colors.surfaces.content, 1, None);
+
+        // Sunken border: shadow top-left, highlight bottom-right
+        let shadow = theme.colors.borders.shadow;
+        let highlight = theme.colors.borders.highlight;
+        cx.scene
+            .push_rect(RectF::new(bx, by, bw, one_px), shadow, 2, None);
+        cx.scene.push_rect(
+            RectF::new(bx, by + one_px, one_px, bh - 2.0 * one_px),
+            shadow,
+            2,
+            None,
+        );
+        cx.scene
+            .push_rect(RectF::new(bx, bb - one_px, bw, one_px), highlight, 2, None);
+        cx.scene.push_rect(
+            RectF::new(br - one_px, by + one_px, one_px, bh - 2.0 * one_px),
+            highlight,
+            2,
+            None,
+        );
+
+        // SPEC-HAL-093 v3: Focus = thickened dark border (2 physical px)
         if self.state.focused && !self.state.disabled {
             let focus_t = self.focus_t.get();
             if focus_t > 0.001 {
-                let focus_color = theme
-                    .colors
-                    .borders
-                    .focus
-                    .with_alpha(theme.focus_ring.alpha * focus_t);
-                let focus_spread = theme.focus_ring.spread;
-                let focus_rect = RectF::new(
-                    bar_rect.x - focus_spread,
-                    bar_rect.y - focus_spread,
-                    bar_rect.width + 2.0 * focus_spread,
-                    bar_rect.height + 2.0 * focus_spread,
+                let focus_color = theme.colors.borders.strong.with_alpha(focus_t);
+                let two_px = 2.0 * one_px;
+                cx.scene.push_rect(
+                    RectF::new(bx, by, bw, two_px),
+                    focus_color,
+                    crate::core::paint::LAYER_FOCUS,
+                    None,
                 );
-                cx.scene
-                    .push_border_rect(focus_rect, focus_color, 1.5, 1, None);
+                cx.scene.push_rect(
+                    RectF::new(bx, by, two_px, bh),
+                    focus_color,
+                    crate::core::paint::LAYER_FOCUS,
+                    None,
+                );
+                cx.scene.push_rect(
+                    RectF::new(bx, bb - two_px, bw, two_px),
+                    focus_color,
+                    crate::core::paint::LAYER_FOCUS,
+                    None,
+                );
+                cx.scene.push_rect(
+                    RectF::new(br - two_px, by, two_px, bh),
+                    focus_color,
+                    crate::core::paint::LAYER_FOCUS,
+                    None,
+                );
             }
         }
 

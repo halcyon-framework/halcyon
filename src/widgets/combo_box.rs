@@ -13,7 +13,7 @@
 
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{Point, RectF, Size};
+use crate::core::math::{Point, RectF, Size, snap_to_physical};
 use crate::core::paint::{LAYER_CONTENT, LAYER_OVERLAY, RoundedCorners, TextBackgroundSpan};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
@@ -788,10 +788,9 @@ impl Widget for ComboBox {
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         let t = cx.theme;
         let aw = self.affordance_width;
-        let radius = t.geometry.combo_box.radius;
+        let _ = t.geometry.combo_box.radius; // R-0 sharp corners (SPEC-HAL-093 v3)
 
-        // 1. Unified background + border for entire control (single shell, no seam)
-        let (border_color, border_width) = t.control_border(self.focused, self.in_capture, false);
+        // 1. Unified background + sunken sculpted border (input control, single shell)
         let bg_color = match self.input_background_state() {
             InputBgState::Default => t.colors.surfaces.content,
             InputBgState::Browsing => t.colors.combo_box_input.browsing,
@@ -799,18 +798,38 @@ impl Widget for ComboBox {
             InputBgState::NoMatch => t.colors.combo_box_input.no_match,
             InputBgState::Loading => t.colors.combo_box_input.loading,
         };
-        cx.scene.push_rounded_rect(
-            rect,
-            bg_color,
-            RoundedCorners::uniform(radius),
-            0,
-            cx.scene_key,
+
+        // SPEC-HAL-093 v3: per-coordinate snap to physical pixel grid;
+        // 1-physical-pixel sunken sculpted border.
+        let scale = cx.scale_factor;
+        let one_px = cx.one_px();
+        let bx = snap_to_physical(rect.x, scale);
+        let by = snap_to_physical(rect.y, scale);
+        let br = snap_to_physical(rect.x + rect.width, scale);
+        let bb = snap_to_physical(rect.y + rect.height, scale);
+        let bw = br - bx;
+        let bh = bb - by;
+        let snapped = RectF::new(bx, by, bw, bh);
+
+        // Background fill
+        cx.scene.push_rect(snapped, bg_color, 0, cx.scene_key);
+
+        // Sunken border: shadow top-left, highlight bottom-right
+        let shadow = t.colors.borders.shadow;
+        let highlight = t.colors.borders.highlight;
+        cx.scene
+            .push_rect(RectF::new(bx, by, bw, one_px), shadow, 1, None);
+        cx.scene.push_rect(
+            RectF::new(bx, by + one_px, one_px, bh - 2.0 * one_px),
+            shadow,
+            1,
+            None,
         );
-        cx.scene.push_border_rounded_rect(
-            rect,
-            border_color,
-            border_width,
-            RoundedCorners::uniform(radius),
+        cx.scene
+            .push_rect(RectF::new(bx, bb - one_px, bw, one_px), highlight, 1, None);
+        cx.scene.push_rect(
+            RectF::new(br - one_px, by + one_px, one_px, bh - 2.0 * one_px),
+            highlight,
             1,
             None,
         );
@@ -844,18 +863,13 @@ impl Widget for ComboBox {
         }
 
         // 3. Subtle separator between text area and affordance
-        // Uses push_rounded_rect (same path pipeline as shell) to avoid rect/path z-order split.
-        let sep_x = rect.x + rect.width - aw;
-        let sep_rect = RectF {
-            x: sep_x,
-            y: rect.y + t.borders.b1,
-            width: 1.0,
-            height: (rect.height - t.borders.b1 * 2.0).max(0.0),
-        };
-        cx.scene.push_rounded_rect(
-            sep_rect,
+        // SPEC-HAL-093 v3: 1-physical-pixel thickness, snapped to physical pixel grid.
+        let sep_x = snap_to_physical(rect.x + rect.width - aw, scale);
+        let sep_top = by + one_px;
+        let sep_bottom = bb - one_px;
+        cx.scene.push_rect(
+            RectF::new(sep_x, sep_top, one_px, (sep_bottom - sep_top).max(0.0)),
             t.colors.borders.subtle,
-            RoundedCorners::uniform(0.5),
             LAYER_CONTENT,
             None,
         );

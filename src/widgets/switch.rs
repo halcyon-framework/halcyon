@@ -7,9 +7,8 @@ use std::cell::Cell;
 use crate::core::animation::{Animation, Easing, TransitionHandle};
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
+use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::paint::{Color, RoundedCorners};
-use crate::core::style::{BorderStyle, DecorationStack, DecorationState, FocusStyle};
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
@@ -303,70 +302,114 @@ impl Widget for Switch {
 
         let track_width = geom.track_width;
         let track_height = geom.track_height;
-        let track_radius = track_height * 0.5;
 
         // Track centered vertically in rect
         let track_y = rect.y + (rect.height - track_height) * 0.5;
-        let track_rect = RectF::new(rect.x, track_y, track_width, track_height);
 
         // Track colors
-        let (track_bg, track_border) = if self.state.disabled {
+        let track_bg = if self.state.disabled {
             if self.state.on {
-                (theme.colors.borders.default, theme.colors.borders.default)
+                theme.colors.borders.default
             } else {
-                (theme.colors.surfaces.content, theme.colors.borders.default)
+                theme.colors.surfaces.content
             }
         } else if self.state.on {
-            (theme.colors.accents.primary, theme.colors.accents.primary)
+            theme.colors.accents.primary
         } else if self.state.active {
-            (theme.colors.surfaces.level3, theme.colors.borders.focus)
+            theme.colors.surfaces.level3
         } else {
-            let hover_border = theme
-                .colors
-                .borders
-                .default
-                .lerp(theme.colors.borders.focus, self.hover_t.get());
-            (theme.colors.surfaces.content, hover_border)
+            theme.colors.surfaces.content
         };
 
-        // Build track decoration
-        let stack = DecorationStack::background(track_bg, track_radius).with_border(
-            BorderStyle::new(geom.border_thickness, track_border, track_radius),
+        // SPEC-HAL-093 v3: per-coordinate snap to physical pixel grid;
+        // 1-physical-pixel sunken sculpted border (input control).
+        let scale = cx.scale_factor;
+        let one_px = cx.one_px();
+        let bx = snap_to_physical(rect.x, scale);
+        let by = snap_to_physical(track_y, scale);
+        let br = snap_to_physical(rect.x + track_width, scale);
+        let bb = snap_to_physical(track_y + track_height, scale);
+        let bw = br - bx;
+        let bh = bb - by;
+        let snapped_track = RectF::new(bx, by, bw, bh);
+
+        // Background fill
+        cx.scene.push_rect(snapped_track, track_bg, 2, cx.scene_key);
+
+        // Sunken border: shadow top-left, highlight bottom-right
+        let shadow = theme.colors.borders.shadow;
+        let highlight = theme.colors.borders.highlight;
+        cx.scene
+            .push_rect(RectF::new(bx, by, bw, one_px), shadow, 3, None);
+        cx.scene.push_rect(
+            RectF::new(bx, by + one_px, one_px, bh - 2.0 * one_px),
+            shadow,
+            3,
+            None,
+        );
+        cx.scene
+            .push_rect(RectF::new(bx, bb - one_px, bw, one_px), highlight, 3, None);
+        cx.scene.push_rect(
+            RectF::new(br - one_px, by + one_px, one_px, bh - 2.0 * one_px),
+            highlight,
+            3,
+            None,
         );
 
-        // Focus ring on track when focused
+        // SPEC-HAL-093 v3: Focus = thickened dark border (2 physical px)
         let focused_and_enabled = self.state.focused && !self.state.disabled;
-        let stack = stack.with_focus(FocusStyle::shadow_ring(
-            theme.focus_ring.spread,
-            theme.focus_ring.softness,
-            theme
-                .colors
-                .borders
-                .focus
-                .with_alpha(theme.focus_ring.alpha),
-            track_radius,
-        ));
-        let deco_state = DecorationState {
-            focused: false,
-            focus_t: if focused_and_enabled {
-                self.focus_t.get()
-            } else {
-                0.0
-            },
-            hover_t: 0.0,
-            draw_hover: false,
+        let focus_alpha = if focused_and_enabled {
+            self.focus_t.get()
+        } else {
+            0.0
         };
-        stack.paint(cx.scene, track_rect, deco_state, 2);
+        if focus_alpha > 0.001 {
+            let focus_color = theme.colors.borders.strong.with_alpha(focus_alpha);
+            let two_px = 2.0 * one_px;
+            cx.scene.push_rect(
+                RectF::new(bx, by, bw, two_px),
+                focus_color,
+                crate::core::paint::LAYER_FOCUS,
+                None,
+            );
+            cx.scene.push_rect(
+                RectF::new(bx, by, two_px, bh),
+                focus_color,
+                crate::core::paint::LAYER_FOCUS,
+                None,
+            );
+            cx.scene.push_rect(
+                RectF::new(bx, bb - two_px, bw, two_px),
+                focus_color,
+                crate::core::paint::LAYER_FOCUS,
+                None,
+            );
+            cx.scene.push_rect(
+                RectF::new(br - two_px, by, two_px, bh),
+                focus_color,
+                crate::core::paint::LAYER_FOCUS,
+                None,
+            );
+        }
 
-        // Thumb — position interpolated via toggle_t
+        // Thumb — position interpolated via toggle_t (raised — circular, snapped)
         let thumb_diameter = geom.thumb_diameter;
         let thumb_inset = geom.thumb_inset;
         let thumb_travel = track_width - thumb_diameter - thumb_inset * 2.0;
         let t = self.toggle_t.get();
-        let thumb_x = track_rect.x + thumb_inset + thumb_travel * t;
-        let thumb_y = track_rect.y + (track_height - thumb_diameter) * 0.5;
-        let thumb_rect = RectF::new(thumb_x, thumb_y, thumb_diameter, thumb_diameter);
-        let thumb_radius = thumb_diameter * 0.5;
+        let thumb_x_logical = rect.x + thumb_inset + thumb_travel * t;
+        let thumb_y_logical = track_y + (track_height - thumb_diameter) * 0.5;
+        let thumb_x_snapped = snap_to_physical(thumb_x_logical, scale);
+        let thumb_y_snapped = snap_to_physical(thumb_y_logical, scale);
+        let thumb_diameter_snapped = snap_to_physical(thumb_x_logical + thumb_diameter, scale)
+            - thumb_x_snapped;
+        let thumb_rect = RectF::new(
+            thumb_x_snapped,
+            thumb_y_snapped,
+            thumb_diameter_snapped,
+            thumb_diameter_snapped,
+        );
+        let thumb_radius = thumb_diameter_snapped * 0.5;
 
         let thumb_color = if self.state.disabled {
             theme.colors.typography.muted

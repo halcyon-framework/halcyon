@@ -32,7 +32,7 @@ use crate::core::event::{
     Event, EventPhase, ImeEvent, KeyCode, KeyEvent, PointerButton, PointerEventKind,
 };
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{Point, RectF, Size};
+use crate::core::math::{Point, RectF, Size, snap_to_physical};
 use crate::core::paint::{RoundedCorners, TextBackgroundSpan};
 use crate::core::text_edit_delegate as delegate;
 use crate::core::text_edit_policy::{
@@ -833,37 +833,41 @@ impl Widget for TextField {
 
         // Paint background + border (skip when embedded in host control like ComboBox)
         if !self.embedded {
-            let (border_color, border_width) =
-                t.control_border(self.focused, self.in_capture, false);
             let bg_color = t.colors.surfaces.content;
 
-            // Background fill
-            cx.scene.push_rounded_rect(
-                rect,
-                bg_color,
-                RoundedCorners::uniform(geom.radius),
-                0,
-                cx.scene_key,
-            );
+            // SPEC-HAL-093 v3: per-coordinate snap to physical pixel grid;
+            // 1-physical-pixel sunken sculpted border (input control).
+            let scale = cx.scale_factor;
+            let one_px = cx.one_px();
+            let bx = snap_to_physical(rect.x, scale);
+            let by = snap_to_physical(rect.y, scale);
+            let br = snap_to_physical(rect.x + rect.width, scale);
+            let bb = snap_to_physical(rect.y + rect.height, scale);
+            let bw = br - bx;
+            let bh = bb - by;
+            let snapped = RectF::new(bx, by, bw, bh);
 
-            // Border stroke
-            cx.scene.push_border_rounded_rect(
-                rect,
-                border_color,
-                border_width,
-                RoundedCorners::uniform(geom.radius),
+            // Background fill
+            cx.scene.push_rect(snapped, bg_color, 0, cx.scene_key);
+
+            // Sunken border: shadow top-left, highlight bottom-right
+            let shadow = t.colors.borders.shadow;
+            let highlight = t.colors.borders.highlight;
+            cx.scene
+                .push_rect(RectF::new(bx, by, bw, one_px), shadow, 1, None);
+            cx.scene.push_rect(
+                RectF::new(bx, by + one_px, one_px, bh - 2.0 * one_px),
+                shadow,
                 1,
                 None,
             );
-
-            // SPEC-R-013-v2: Subtle inner shadow for recessed input appearance
-            let s = &cx.theme.shadows;
-            cx.paint_inner_shadow(
-                rect,
-                geom.radius,
-                s.input_inner_blur,
-                crate::core::paint::Color::from_srgb(0.0, 0.0, 0.0, s.input_inner_alpha),
-                2, // z above background (1), below text content
+            cx.scene
+                .push_rect(RectF::new(bx, bb - one_px, bw, one_px), highlight, 1, None);
+            cx.scene.push_rect(
+                RectF::new(br - one_px, by + one_px, one_px, bh - 2.0 * one_px),
+                highlight,
+                1,
+                None,
             );
         }
 

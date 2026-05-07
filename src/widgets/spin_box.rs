@@ -30,9 +30,7 @@ use std::cell::Cell;
 use crate::core::animation::{Animation, Easing, TransitionHandle};
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
-use crate::core::paint::RoundedCorners;
-use crate::core::style::{BorderStyle, DecorationStack, DecorationState, FocusStyle};
+use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
@@ -405,51 +403,82 @@ impl Widget for SpinBox {
         let button_width = geom.button_width;
         let value_width = geom.value_width;
         let control_width = button_width + value_width + button_width;
-        let radius = geom.radius;
 
-        // Control rect (dec + value + inc)
-        let control_rect = RectF::new(rect.x, rect.y, control_width, rect.height);
+        // SPEC-HAL-093 v3: per-coordinate snap to physical pixel grid;
+        // 1-physical-pixel sunken sculpted border (input control).
+        let scale = cx.scale_factor;
+        let one_px = cx.one_px();
+        let bx = snap_to_physical(rect.x, scale);
+        let by = snap_to_physical(rect.y, scale);
+        let br = snap_to_physical(rect.x + control_width, scale);
+        let bb = snap_to_physical(rect.y + rect.height, scale);
+        let bw = br - bx;
+        let bh = bb - by;
+        let snapped = RectF::new(bx, by, bw, bh);
 
-        // Background + border via DecorationStack — blend with hover color
+        // Background fill — blend with hover color
         let bg = theme
             .colors
             .controls
             .background
             .lerp(theme.colors.controls.background_hover, self.hover_t.get());
-        let border_color = theme.colors.borders.default;
-        let stack = DecorationStack::background(bg, radius).with_border(BorderStyle::new(
-            geom.border_thickness,
-            border_color,
-            radius,
-        ));
+        cx.scene.push_rect(snapped, bg, 2, cx.scene_key);
 
+        // Sunken border: shadow top-left, highlight bottom-right
+        let shadow = theme.colors.borders.shadow;
+        let highlight = theme.colors.borders.highlight;
+        cx.scene
+            .push_rect(RectF::new(bx, by, bw, one_px), shadow, 3, None);
+        cx.scene.push_rect(
+            RectF::new(bx, by + one_px, one_px, bh - 2.0 * one_px),
+            shadow,
+            3,
+            None,
+        );
+        cx.scene
+            .push_rect(RectF::new(bx, bb - one_px, bw, one_px), highlight, 3, None);
+        cx.scene.push_rect(
+            RectF::new(br - one_px, by + one_px, one_px, bh - 2.0 * one_px),
+            highlight,
+            3,
+            None,
+        );
+
+        // SPEC-HAL-093 v3: Focus = thickened dark border (2 physical px)
         let focused_and_enabled = self.state.focused && !self.state.disabled;
-        let stack = stack.with_focus(FocusStyle::shadow_ring(
-            theme.focus_ring.spread,
-            theme.focus_ring.softness,
-            theme
-                .colors
-                .borders
-                .focus
-                .with_alpha(theme.focus_ring.alpha),
-            radius,
-        ));
-        let deco_state = DecorationState {
-            focused: false,
-            focus_t: if focused_and_enabled {
-                self.focus_t.get()
-            } else {
-                0.0
-            },
-            hover_t: 0.0,
-            draw_hover: false,
+        let focus_alpha = if focused_and_enabled {
+            self.focus_t.get()
+        } else {
+            0.0
         };
-        stack.paint(cx.scene, control_rect, deco_state, 2);
-
-        // All sub-primitives use push_rounded_rect (non-zero radius) to route through
-        // the path pipeline. push_rect uses the rect pipeline which renders BEFORE the
-        // path pipeline, so the DecorationStack fill (push_rounded_rect) would overpaint.
-        let path_radius = RoundedCorners::uniform(0.5);
+        if focus_alpha > 0.001 {
+            let focus_color = theme.colors.borders.strong.with_alpha(focus_alpha);
+            let two_px = 2.0 * one_px;
+            cx.scene.push_rect(
+                RectF::new(bx, by, bw, two_px),
+                focus_color,
+                crate::core::paint::LAYER_FOCUS,
+                None,
+            );
+            cx.scene.push_rect(
+                RectF::new(bx, by, two_px, bh),
+                focus_color,
+                crate::core::paint::LAYER_FOCUS,
+                None,
+            );
+            cx.scene.push_rect(
+                RectF::new(bx, bb - two_px, bw, two_px),
+                focus_color,
+                crate::core::paint::LAYER_FOCUS,
+                None,
+            );
+            cx.scene.push_rect(
+                RectF::new(br - two_px, by, two_px, bh),
+                focus_color,
+                crate::core::paint::LAYER_FOCUS,
+                None,
+            );
+        }
 
         // Pressed button highlight
         if let Some(region) = self.pressed_region {
@@ -457,8 +486,7 @@ impl Widget for SpinBox {
             match region {
                 HitRegion::Decrement => {
                     let r = RectF::new(rect.x, rect.y, button_width, rect.height);
-                    cx.scene
-                        .push_rounded_rect(r, pressed_bg, path_radius, 3, None);
+                    cx.scene.push_rect(r, pressed_bg, 4, None);
                 }
                 HitRegion::Increment => {
                     let r = RectF::new(
@@ -467,31 +495,26 @@ impl Widget for SpinBox {
                         button_width,
                         rect.height,
                     );
-                    cx.scene
-                        .push_rounded_rect(r, pressed_bg, path_radius, 3, None);
+                    cx.scene.push_rect(r, pressed_bg, 4, None);
                 }
                 HitRegion::Value => {}
             }
         }
 
-        // Divider lines between regions
+        // SPEC-HAL-093 v3: 1-physical-pixel divider lines between regions, snapped.
         let divider_color = theme.colors.borders.default;
-        // Left divider (between dec and value)
-        let div1_x = rect.x + button_width;
-        cx.scene.push_rounded_rect(
-            RectF::new(div1_x, rect.y, 1.0, rect.height),
+        let div1_x = snap_to_physical(rect.x + button_width, scale);
+        let div2_x = snap_to_physical(rect.x + button_width + value_width, scale);
+        cx.scene.push_rect(
+            RectF::new(div1_x, by, one_px, bh),
             divider_color,
-            path_radius,
-            4,
+            5,
             None,
         );
-        // Right divider (between value and inc)
-        let div2_x = rect.x + button_width + value_width;
-        cx.scene.push_rounded_rect(
-            RectF::new(div2_x, rect.y, 1.0, rect.height),
+        cx.scene.push_rect(
+            RectF::new(div2_x, by, one_px, bh),
             divider_color,
-            path_radius,
-            4,
+            5,
             None,
         );
 
@@ -507,7 +530,7 @@ impl Widget for SpinBox {
         // Minus symbol in decrement button (centered)
         let dec_center_x = rect.x + button_width * 0.5;
         let dec_center_y = rect.y + rect.height * 0.5;
-        cx.scene.push_rounded_rect(
+        cx.scene.push_rect(
             RectF::new(
                 dec_center_x - sym_width * 0.5,
                 dec_center_y - sym_thickness * 0.5,
@@ -515,8 +538,7 @@ impl Widget for SpinBox {
                 sym_thickness,
             ),
             sym_color,
-            path_radius,
-            5,
+            6,
             None,
         );
 
@@ -524,7 +546,7 @@ impl Widget for SpinBox {
         let inc_center_x = rect.x + button_width + value_width + button_width * 0.5;
         let inc_center_y = rect.y + rect.height * 0.5;
         // Horizontal bar
-        cx.scene.push_rounded_rect(
+        cx.scene.push_rect(
             RectF::new(
                 inc_center_x - sym_width * 0.5,
                 inc_center_y - sym_thickness * 0.5,
@@ -532,12 +554,11 @@ impl Widget for SpinBox {
                 sym_thickness,
             ),
             sym_color,
-            path_radius,
-            5,
+            6,
             None,
         );
         // Vertical bar
-        cx.scene.push_rounded_rect(
+        cx.scene.push_rect(
             RectF::new(
                 inc_center_x - sym_thickness * 0.5,
                 inc_center_y - sym_width * 0.5,
@@ -545,8 +566,7 @@ impl Widget for SpinBox {
                 sym_width,
             ),
             sym_color,
-            path_radius,
-            5,
+            6,
             None,
         );
 
