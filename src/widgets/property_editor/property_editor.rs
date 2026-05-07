@@ -17,7 +17,7 @@ use crate::core::event::{
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::ordered_selection::OrderedIndex;
-use crate::core::paint::{LAYER_CONTENT, LAYER_OVERLAY, TextBackgroundSpan};
+use crate::core::paint::{LAYER_CONTENT, LAYER_OVERLAY, RoundedCorners, TextBackgroundSpan};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::engines::hierarchical::{HierarchicalTabularSubstrate, NodeMeta, VisibleRow};
@@ -2359,7 +2359,6 @@ impl Widget for PropertyEditorBody {
 
                     cx.scene.end_clip();
                 }
-
             }
         }
 
@@ -2415,8 +2414,12 @@ impl Widget for PropertyEditorBody {
             None => return,
         };
 
-        // Find the visible row index for the editing node.
-        let vi = match self.visible_rows.iter().position(|vr| vr.node_id == editing_nid) {
+        // Find the visible row for the editing node.
+        let vi = match self
+            .visible_rows
+            .iter()
+            .position(|vr| vr.node_id == editing_nid)
+        {
             Some(i) => i,
             None => return,
         };
@@ -2438,34 +2441,58 @@ impl Widget for PropertyEditorBody {
 
         let theme = &cx.theme;
         let font_size = theme.typography.font_size;
-        let text_padding = theme.geometry.text_field.padding_x;
         let sf = cx.scene.scale_factor();
 
         let base_x = rect.x;
         let snapped_y = snap_to_physical(rect.y, sf);
         let row_y = snapped_y + (self.first_sorted + vi) as f32 * row_height;
         let cell_x = base_x + slot.x;
+
         let error_font_size = font_size - 1.0;
         let error_run = cx.text_engine.shape(&error, error_font_size);
-        let error_x = cell_x + text_padding;
-        let error_y = row_y + row_height;
-        let text_y = error_y + 2.0;
 
-        // Paint error using push_text_with_backgrounds at overlay z-layer.
-        // TextBackgroundSpan covers the error area, occluding row content beneath.
+        // Tooltip geometry.
+        let pad_x: f32 = 6.0;
+        let pad_y: f32 = 3.0;
+        let radius: f32 = 4.0;
+        let tooltip_x = cell_x;
+        let tooltip_y = row_y + row_height + 1.0;
+        let tooltip_w = error_run.width + pad_x * 2.0;
+        let tooltip_h = error_run.height + pad_y * 2.0;
+        let tooltip_rect = RectF::new(tooltip_x, tooltip_y, tooltip_w, tooltip_h);
+
+        // Rounded background + border (SDF rect pipeline — works in overlay pass).
+        let border_color = crate::core::paint::Color {
+            a: 0.40,
+            ..theme.colors.semantic.error
+        };
+        // Border outline (overlay rect pass — outline only, transparent fill,
+        // does not occlude text).
+        cx.scene.push_border_rounded_rect(
+            tooltip_rect,
+            border_color,
+            1.0,
+            RoundedCorners::uniform(radius),
+            LAYER_OVERLAY + 1,
+            None,
+        );
+
+        // Error text with fill background as TextBackgroundSpan.
+        // TextBackgroundSpan renders in the text pass BEFORE glyphs,
+        // so the fill doesn't cover the error text.
         // Same pattern as ComboBox popup (POPUP_TEXT_LAYER).
-        let bg_width = error_run.width + 8.0;
-        let bg_height = error_run.height + 4.0;
+        let text_x = tooltip_x + pad_x;
+        let text_y = tooltip_y + pad_y;
         cx.scene.push_text_with_backgrounds(
             &error_run,
-            error_x,
+            text_x,
             text_y,
             theme.colors.semantic.error,
             vec![TextBackgroundSpan {
-                x_offset: -4.0,
-                y_offset: -(text_y - error_y),
-                width: bg_width,
-                height: bg_height,
+                x_offset: -pad_x,
+                y_offset: -pad_y,
+                width: tooltip_w,
+                height: tooltip_h,
                 color: theme.colors.surfaces.level3,
             }],
             LAYER_OVERLAY + 2,

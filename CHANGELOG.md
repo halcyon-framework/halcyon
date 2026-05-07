@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.15.8-alpha] — 2026-05-07
+
+### Changed
+- **PropertyEditor validation-error tooltip** — rebuilt as a proper rounded tooltip below the editing cell: SDF-rounded border (overlay rect pass, outline only so it doesn't occlude text), `surfaces.level3` fill carried by a `TextBackgroundSpan` so the fill renders before glyphs in the text pass, error glyphs at `LAYER_OVERLAY + 2`. Replaces the prior flat text-with-background error strip. Tooltip geometry uses 6×3 padding and a 4px corner radius driven from local constants.
+
 ## [0.15.7-alpha] — 2026-05-07
 
 ### Reverted
