@@ -244,6 +244,7 @@ impl ComboBox {
         let borrowed: Vec<(crate::model::selection_resolver::OptionId, &str)> =
             owned.iter().map(|(id, s)| (*id, s.as_str())).collect();
         cb.set_options(&borrowed);
+        cb.set_close_on_text_click(true);
         cb
     }
 
