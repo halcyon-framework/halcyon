@@ -108,6 +108,11 @@ impl Flex {
         self
     }
 
+    /// SPEC-HAL-319: Mutate spacing in place (used by ConfigureWidget).
+    pub fn set_spacing(&mut self, spacing: f32) {
+        self.spacing = spacing;
+    }
+
     pub fn with_align_items(mut self, align: Alignment) -> Self {
         self.align_items = align;
         self

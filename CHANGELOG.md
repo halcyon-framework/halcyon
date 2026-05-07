@@ -4,6 +4,15 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.15.11-alpha] — 2026-05-07
+
+### Added
+- **`AgentAction::ConfigureWidget` is now executable end-to-end (SPEC-HAL-319)** — previously declared but silently dropped. A new `PendingComposition::ConfigureWidget` variant carries the action across Phase 1, and a free `configure_widget` function applies the JSON config to the resolved widget during Phase 2 (Deferred Mutation). Phase 2 marks the node layout-dirty and emits a `CompositionResult { action: "ConfigureWidget", success: true, … }` event back to the agent. Initial property coverage: Flex `spacing`, Label `text`, TextField `placeholder`, Slider `style` + `value`, ProgressBar `value` — easy to extend per widget by adding a downcast block.
+- **In-place setters for ConfigureWidget targets** — `Flex::set_spacing`, `TextField::set_placeholder`, `Slider::set_display_style`, `Slider::set_value`. Mirror the existing builder-style methods so the agent path can mutate widgets after they're mounted.
+
+### Changed
+- **Scrollbar thumb is now sharp-cornered with grip ridges (SPEC-HAL-093 v3)** — `ScrollArea::paint_scrollbars` swaps `push_rounded_rect` for `push_rect` on both axes (R-0, consistent with Halcyon's flat-corner identity) and overlays three classic grip ridges centered on the thumb. Each ridge is a `borders.shadow`/`borders.highlight` pair faded in step with `scrollbar_fade_alpha`, giving the sculpted-edge affordance of a professional desktop scrollbar. Vertical thumb paints horizontal ridges; horizontal thumb paints vertical ridges. Tiny thumbs (height ≤ 10px / width ≤ 10px) skip the grip to avoid crowding.
+
 ## [0.15.10-alpha] — 2026-05-07
 
 ### Fixed

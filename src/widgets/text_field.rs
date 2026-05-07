@@ -323,6 +323,11 @@ impl TextField {
         self
     }
 
+    /// SPEC-HAL-319: Mutate placeholder in place (used by ConfigureWidget).
+    pub fn set_placeholder(&mut self, placeholder: impl Into<String>) {
+        self.config.placeholder = Some(placeholder.into());
+    }
+
     /// Mark this TextField as embedded inside a host control (e.g. ComboBox).
     /// When embedded, the TextField skips painting its own background and border,
     /// rendering only text, caret, and selection. The host control owns the outer shell.

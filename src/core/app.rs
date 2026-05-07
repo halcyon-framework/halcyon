@@ -4968,6 +4968,10 @@ enum PendingComposition {
     Snapshot {
         name: String,
     },
+    ConfigureWidget {
+        widget_id: u64,
+        config: serde_json::Value,
+    },
 }
 
 /// SPEC-HAL-317: Convert an AgentAction into a FusedInputEvent.
@@ -5407,6 +5411,81 @@ fn find_widgets_recursive(
 // ============================================================================
 // SPEC-HAL-319: Composition action processors
 // ============================================================================
+
+/// SPEC-HAL-319: Apply configuration updates to an existing widget.
+fn configure_widget(
+    tree: &mut WidgetTree,
+    node_id: NodeId,
+    config: &serde_json::Value,
+) {
+    if let Some(node) = tree.node_mut(node_id) {
+        let widget = &mut node.widget;
+
+        // Spacing (Flex)
+        if let Some(spacing) = config.get("spacing").and_then(|v| v.as_f64()) {
+            if let Some(flex) = widget
+                .as_any_mut()
+                .downcast_mut::<crate::widgets::flex::Flex>()
+            {
+                flex.set_spacing(spacing as f32);
+            }
+        }
+
+        // Text (Label)
+        if let Some(text) = config.get("text").and_then(|v| v.as_str()) {
+            if let Some(label) = widget
+                .as_any_mut()
+                .downcast_mut::<crate::widgets::label::Label>()
+            {
+                label.set_text(text);
+            }
+        }
+
+        // Placeholder (TextField)
+        if let Some(ph) = config.get("placeholder").and_then(|v| v.as_str()) {
+            if let Some(tf) = widget
+                .as_any_mut()
+                .downcast_mut::<crate::widgets::text_field::TextField>()
+            {
+                tf.set_placeholder(ph);
+            }
+        }
+
+        // Display style (Slider)
+        if let Some(style) = config.get("style").and_then(|v| v.as_str()) {
+            if let Some(slider) = widget
+                .as_any_mut()
+                .downcast_mut::<crate::widgets::slider::Slider>()
+            {
+                use crate::core::paint::TrackDisplayStyle;
+                let ds = match style {
+                    "track" => TrackDisplayStyle::Track,
+                    "bar" => TrackDisplayStyle::Bar,
+                    "pill" => TrackDisplayStyle::Pill,
+                    "radial" => TrackDisplayStyle::Radial,
+                    _ => TrackDisplayStyle::Bar,
+                };
+                slider.set_display_style(ds);
+            }
+        }
+
+        // Value (Slider, ProgressBar)
+        if let Some(value) = config.get("value").and_then(|v| v.as_f64()) {
+            if let Some(slider) = widget
+                .as_any_mut()
+                .downcast_mut::<crate::widgets::slider::Slider>()
+            {
+                slider.set_value(value as f32);
+            }
+            if let Some(pb) = widget
+                .as_any_mut()
+                .downcast_mut::<crate::widgets::progress_bar::ProgressBar>()
+            {
+                pb.set_value(value as f32);
+            }
+        }
+    }
+}
 
 fn process_add_widget(
     tree: &mut WidgetTree,
@@ -6248,6 +6327,17 @@ impl App {
                                                     },
                                                 );
                                             }
+                                            crate::core::agent::AgentAction::ConfigureWidget {
+                                                widget_id,
+                                                config,
+                                            } => {
+                                                pending_compositions.push(
+                                                    PendingComposition::ConfigureWidget {
+                                                        widget_id: *widget_id,
+                                                        config: config.clone(),
+                                                    },
+                                                );
+                                            }
                                             _ => {}
                                         }
                                     }
@@ -6666,6 +6756,37 @@ impl App {
                                                             data: blueprint,
                                                         },
                                                     );
+                                                }
+                                            }
+                                            PendingComposition::ConfigureWidget {
+                                                widget_id,
+                                                config,
+                                            } => {
+                                                let wid =
+                                                    crate::utils::id::TreeWidgetId(widget_id);
+                                                if let Some(node_id) =
+                                                    widget_tree.find_node_by_widget_id(wid)
+                                                {
+                                                    configure_widget(
+                                                        &mut widget_tree,
+                                                        node_id,
+                                                        &config,
+                                                    );
+                                                    widget_tree.mark_layout_dirty(node_id);
+                                                    if let Some(ref tx) = agent_tx {
+                                                        crate::core::agent::emit(
+                                                            tx,
+                                                            crate::core::agent::AgentEventKind::CompositionResult {
+                                                                action: "ConfigureWidget".into(),
+                                                                success: true,
+                                                                widget_id: Some(widget_id),
+                                                                message: format!(
+                                                                    "Configured widget {}",
+                                                                    widget_id
+                                                                ),
+                                                            },
+                                                        );
+                                                    }
                                                 }
                                             }
                                         }

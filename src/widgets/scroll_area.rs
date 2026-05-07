@@ -2051,14 +2051,51 @@ impl ScrollArea {
                 .scrollbar_v
                 .thumb_color(&cx.theme.colors)
                 .with_alpha(self.scrollbar_fade_alpha);
+            // SPEC-HAL-093 v3: thumb-radius = R-0 (sharp corners — Halcyon identity)
             // INV-PAINT-LAYERS-FOCUS: Scrollbar uses LAYER_SCROLLBAR (above focus indicators)
-            cx.scene.push_rounded_rect(
-                abs_thumb,
-                thumb_color,
-                RoundedCorners::uniform(corner_radius),
-                LAYER_SCROLLBAR,
-                cx.scene_key,
-            );
+            cx.scene
+                .push_rect(abs_thumb, thumb_color, LAYER_SCROLLBAR, cx.scene_key);
+
+            // SPEC-HAL-093 v3: classic scrollbar affordance — 3 horizontal
+            // grip ridges centered on the thumb (dark + light pair per ridge,
+            // sculpted-edge effect). Skip when the thumb is too short.
+            let grip_count: u32 = 3;
+            let grip_spacing: f32 = 3.0;
+            let grip_total_height = (grip_count as f32 - 1.0) * grip_spacing;
+            if abs_thumb.height > grip_total_height + 4.0 {
+                let grip_width = 8.0_f32.min(abs_thumb.width * 0.6);
+                let thumb_center_x = abs_thumb.x + abs_thumb.width / 2.0;
+                let thumb_center_y = abs_thumb.y + abs_thumb.height / 2.0;
+                let grip_start_y = thumb_center_y - grip_total_height / 2.0;
+                let grip_x = thumb_center_x - grip_width / 2.0;
+                let grip_color_dark = cx
+                    .theme
+                    .colors
+                    .borders
+                    .shadow
+                    .with_alpha(self.scrollbar_fade_alpha);
+                let grip_color_light = cx
+                    .theme
+                    .colors
+                    .borders
+                    .highlight
+                    .with_alpha(self.scrollbar_fade_alpha);
+                for i in 0..grip_count {
+                    let y = grip_start_y + i as f32 * grip_spacing;
+                    cx.scene.push_rect(
+                        RectF::new(grip_x, y, grip_width, 1.0),
+                        grip_color_dark,
+                        LAYER_SCROLLBAR,
+                        cx.scene_key,
+                    );
+                    cx.scene.push_rect(
+                        RectF::new(grip_x, y + 1.0, grip_width, 1.0),
+                        grip_color_light,
+                        LAYER_SCROLLBAR,
+                        cx.scene_key,
+                    );
+                }
+            }
         }
 
         // Horizontal scrollbar
@@ -2106,14 +2143,51 @@ impl ScrollArea {
                 .scrollbar_h
                 .thumb_color(&cx.theme.colors)
                 .with_alpha(self.scrollbar_fade_alpha);
+            // SPEC-HAL-093 v3: thumb-radius = R-0 (sharp corners — Halcyon identity)
             // INV-PAINT-LAYERS-FOCUS: Scrollbar uses LAYER_SCROLLBAR (above focus indicators)
-            cx.scene.push_rounded_rect(
-                abs_thumb,
-                thumb_color,
-                RoundedCorners::uniform(corner_radius),
-                LAYER_SCROLLBAR,
-                cx.scene_key,
-            );
+            cx.scene
+                .push_rect(abs_thumb, thumb_color, LAYER_SCROLLBAR, cx.scene_key);
+
+            // SPEC-HAL-093 v3: classic scrollbar affordance — 3 vertical
+            // grip ridges centered on the horizontal thumb (dark + light pair
+            // per ridge, sculpted-edge effect). Skip when the thumb is too narrow.
+            let grip_count: u32 = 3;
+            let grip_spacing: f32 = 3.0;
+            let grip_total_width = (grip_count as f32 - 1.0) * grip_spacing;
+            if abs_thumb.width > grip_total_width + 4.0 {
+                let grip_height = 8.0_f32.min(abs_thumb.height * 0.6);
+                let thumb_center_x = abs_thumb.x + abs_thumb.width / 2.0;
+                let thumb_center_y = abs_thumb.y + abs_thumb.height / 2.0;
+                let grip_start_x = thumb_center_x - grip_total_width / 2.0;
+                let grip_y = thumb_center_y - grip_height / 2.0;
+                let grip_color_dark = cx
+                    .theme
+                    .colors
+                    .borders
+                    .shadow
+                    .with_alpha(self.scrollbar_fade_alpha);
+                let grip_color_light = cx
+                    .theme
+                    .colors
+                    .borders
+                    .highlight
+                    .with_alpha(self.scrollbar_fade_alpha);
+                for i in 0..grip_count {
+                    let x = grip_start_x + i as f32 * grip_spacing;
+                    cx.scene.push_rect(
+                        RectF::new(x, grip_y, 1.0, grip_height),
+                        grip_color_dark,
+                        LAYER_SCROLLBAR,
+                        cx.scene_key,
+                    );
+                    cx.scene.push_rect(
+                        RectF::new(x + 1.0, grip_y, 1.0, grip_height),
+                        grip_color_light,
+                        LAYER_SCROLLBAR,
+                        cx.scene_key,
+                    );
+                }
+            }
         }
     }
 

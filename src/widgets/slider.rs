@@ -337,6 +337,17 @@ impl Slider {
         self
     }
 
+    /// SPEC-HAL-319: Mutate display style in place (used by ConfigureWidget).
+    pub fn set_display_style(&mut self, style: TrackDisplayStyle) {
+        self.display_style = style;
+    }
+
+    /// SPEC-HAL-319: Mutate value in place (used by ConfigureWidget).
+    pub fn set_value(&mut self, value: f32) {
+        self.state.value = self.domain.constrain(value);
+        self.update_value_text();
+    }
+
     /// Convert a local X position to a domain value for bar style (no thumb offset).
     fn x_to_value_bar(&self, local_x: f32) -> f32 {
         let t = (local_x / self.cached_track_length).clamp(0.0, 1.0);
