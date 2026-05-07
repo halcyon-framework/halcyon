@@ -249,6 +249,13 @@ impl Widget for GroupBox {
         let border_y = rect.y + extra_above;
         let border_rect_height = rect.height - extra_above;
 
+        // Pixel-snap border coordinates for consistent 1px rendering
+        let bx = rect.x.round();
+        let by = border_y.round();
+        let bw = rect.width.round();
+        let bh = border_rect_height.round();
+        let bottom_y = (rect.y + rect.height).round();
+
         // 3. Draw background (inside border area only)
         if let Some(bg_color) = self.background {
             cx.scene.push_rect(
@@ -273,16 +280,16 @@ impl Widget for GroupBox {
         // Outer line: shadow_color. Inner line: highlight_color (offset 1px inward).
         let bt = border_thickness;
 
-        // Gap around label on top border
-        let gap_start = rect.x + label_margin_left;
-        let gap_end = label_x + label_width + label_gap;
+        // Gap around label on top border (pixel-snapped)
+        let gap_start = (rect.x + label_margin_left).round();
+        let gap_end = (label_x + label_width + label_gap).round();
 
         // ---- OUTER (shadow) ----
 
         // Outer top — left segment
         if gap_start > rect.x {
             cx.scene.push_rect(
-                RectF::new(rect.x, border_y, gap_start - rect.x, bt),
+                RectF::new(bx, by, gap_start - bx, bt),
                 shadow_color,
                 4,
                 cx.scene_key,
@@ -291,7 +298,7 @@ impl Widget for GroupBox {
         // Outer top — right segment (after gap)
         if gap_end < rect.x + rect.width {
             cx.scene.push_rect(
-                RectF::new(gap_end, border_y, rect.x + rect.width - gap_end, bt),
+                RectF::new(gap_end, by, bx + bw - gap_end, bt),
                 shadow_color,
                 4,
                 cx.scene_key,
@@ -299,21 +306,21 @@ impl Widget for GroupBox {
         }
         // Outer left
         cx.scene.push_rect(
-            RectF::new(rect.x, border_y, bt, border_rect_height),
+            RectF::new(bx, by, bt, bh),
             shadow_color,
             4,
             cx.scene_key,
         );
         // Outer bottom
         cx.scene.push_rect(
-            RectF::new(rect.x, rect.y + rect.height - bt, rect.width, bt),
+            RectF::new(bx, bottom_y - bt, bw, bt),
             shadow_color,
             4,
             cx.scene_key,
         );
         // Outer right
         cx.scene.push_rect(
-            RectF::new(rect.x + rect.width - bt, border_y, bt, border_rect_height),
+            RectF::new(bx + bw - bt, by, bt, bh),
             shadow_color,
             4,
             cx.scene_key,
@@ -324,12 +331,7 @@ impl Widget for GroupBox {
         // Inner top — left segment
         if gap_start > rect.x + 1.0 {
             cx.scene.push_rect(
-                RectF::new(
-                    rect.x + 1.0,
-                    border_y + 1.0,
-                    gap_start - rect.x - 1.0,
-                    1.0,
-                ),
+                RectF::new(bx + 1.0, by + 1.0, gap_start - bx - 1.0, 1.0),
                 highlight_color,
                 4,
                 cx.scene_key,
@@ -338,12 +340,7 @@ impl Widget for GroupBox {
         // Inner top — right segment (after gap)
         if gap_end + 1.0 < rect.x + rect.width {
             cx.scene.push_rect(
-                RectF::new(
-                    gap_end,
-                    border_y + 1.0,
-                    rect.x + rect.width - gap_end - 1.0,
-                    1.0,
-                ),
+                RectF::new(gap_end, by + 1.0, bx + bw - gap_end - 1.0, 1.0),
                 highlight_color,
                 4,
                 cx.scene_key,
@@ -351,31 +348,21 @@ impl Widget for GroupBox {
         }
         // Inner left
         cx.scene.push_rect(
-            RectF::new(rect.x + 1.0, border_y + 1.0, 1.0, border_rect_height - 2.0),
+            RectF::new(bx + 1.0, by + 1.0, 1.0, bh - 2.0),
             highlight_color,
             4,
             cx.scene_key,
         );
         // Inner bottom
         cx.scene.push_rect(
-            RectF::new(
-                rect.x + 1.0,
-                rect.y + rect.height - 2.0,
-                rect.width - 2.0,
-                1.0,
-            ),
+            RectF::new(bx + 1.0, bottom_y - 2.0, bw - 2.0, 1.0),
             highlight_color,
             4,
             cx.scene_key,
         );
         // Inner right
         cx.scene.push_rect(
-            RectF::new(
-                rect.x + rect.width - 2.0,
-                border_y + 1.0,
-                1.0,
-                border_rect_height - 2.0,
-            ),
+            RectF::new(bx + bw - 2.0, by + 1.0, 1.0, bh - 2.0),
             highlight_color,
             4,
             cx.scene_key,

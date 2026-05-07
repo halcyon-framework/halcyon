@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.15.14-alpha] — 2026-05-07
+
+### Fixed
+- **GroupBox etched border pixel-snapped (SPEC-HAL-093 v3)** — border thickness was visibly inconsistent across sides and instances because `border_y = rect.y + extra_above` and the title-gap coordinates carried fractional offsets from font-metric math. `paint` now derives `bx`/`by`/`bw`/`bh`/`bottom_y` (and `gap_start`/`gap_end`) by `.round()`-snapping the source rect, then composes all five outer (shadow) and five inner (highlight) 1px segments off those snapped values. The etched groove is unchanged in shape; it just renders crisply on the device pixel grid now.
+
 ## [0.15.13-alpha] — 2026-05-07
 
 ### Changed
