@@ -50,6 +50,7 @@ impl Screen for CanvasScreen {
             Box::new(
                 Flex::column()
                     .with_spacing(8.0)
+                    .with_padding(EdgeInsets::all(8.0))
                     .with_background(cx.app.theme.colors.surfaces.base0),
             ),
             None,
