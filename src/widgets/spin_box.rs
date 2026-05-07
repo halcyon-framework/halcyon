@@ -426,68 +426,58 @@ impl Widget for SpinBox {
         let val_w = inc_x - val_x;
         let inc_w = br - inc_x;
 
-        // --- Decrement button (raised) ---
-        let dec_bg = theme.colors.controls.background;
+        // --- Outer border (sunken — composite input control) ---
         cx.scene
-            .push_rect(RectF::new(dec_x, by, dec_w, bh), dec_bg, 2, None);
-        // Raised border: highlight top-left, shadow bottom-right
-        cx.scene
-            .push_rect(RectF::new(dec_x, by, dec_w, one_px), highlight, 3, None);
+            .push_rect(RectF::new(bx, by, bw, one_px), shadow, 3, None);
         cx.scene.push_rect(
-            RectF::new(dec_x, by + one_px, one_px, bh - 2.0 * one_px),
-            highlight,
-            3,
-            None,
-        );
-        cx.scene
-            .push_rect(RectF::new(dec_x, bb - one_px, dec_w, one_px), shadow, 3, None);
-        cx.scene.push_rect(
-            RectF::new(dec_x + dec_w - one_px, by + one_px, one_px, bh - 2.0 * one_px),
+            RectF::new(bx, by + one_px, one_px, bh - 2.0 * one_px),
             shadow,
             3,
             None,
         );
+        cx.scene
+            .push_rect(RectF::new(bx, bb - one_px, bw, one_px), highlight, 3, None);
+        cx.scene.push_rect(
+            RectF::new(br - one_px, by + one_px, one_px, bh - 2.0 * one_px),
+            highlight,
+            3,
+            None,
+        );
 
-        // --- Value display (sunken, white background) ---
+        // --- Zone backgrounds ---
+        let dec_bg = theme.colors.controls.background;
         let val_bg = theme.colors.surfaces.content;
-        cx.scene
-            .push_rect(RectF::new(val_x, by, val_w, bh), val_bg, 2, cx.scene_key);
-        // Sunken border: shadow top-left, highlight bottom-right
-        cx.scene
-            .push_rect(RectF::new(val_x, by, val_w, one_px), shadow, 3, None);
+        let inc_bg = theme.colors.controls.background;
+        cx.scene.push_rect(
+            RectF::new(bx + one_px, by + one_px, dec_w - one_px, bh - 2.0 * one_px),
+            dec_bg,
+            2,
+            None,
+        );
+        cx.scene.push_rect(
+            RectF::new(val_x, by + one_px, val_w, bh - 2.0 * one_px),
+            val_bg,
+            2,
+            cx.scene_key,
+        );
+        cx.scene.push_rect(
+            RectF::new(inc_x, by + one_px, inc_w - one_px, bh - 2.0 * one_px),
+            inc_bg,
+            2,
+            None,
+        );
+
+        // --- Vertical separators (simple lines, not full borders) ---
+        let sep_color = theme.colors.borders.default;
         cx.scene.push_rect(
             RectF::new(val_x, by + one_px, one_px, bh - 2.0 * one_px),
-            shadow,
+            sep_color,
             3,
             None,
         );
-        cx.scene
-            .push_rect(RectF::new(val_x, bb - one_px, val_w, one_px), highlight, 3, None);
         cx.scene.push_rect(
-            RectF::new(val_x + val_w - one_px, by + one_px, one_px, bh - 2.0 * one_px),
-            highlight,
-            3,
-            None,
-        );
-
-        // --- Increment button (raised) ---
-        let inc_bg = theme.colors.controls.background;
-        cx.scene
-            .push_rect(RectF::new(inc_x, by, inc_w, bh), inc_bg, 2, None);
-        // Raised border
-        cx.scene
-            .push_rect(RectF::new(inc_x, by, inc_w, one_px), highlight, 3, None);
-        cx.scene.push_rect(
-            RectF::new(inc_x, by + one_px, one_px, bh - 2.0 * one_px),
-            highlight,
-            3,
-            None,
-        );
-        cx.scene
-            .push_rect(RectF::new(inc_x, bb - one_px, inc_w, one_px), shadow, 3, None);
-        cx.scene.push_rect(
-            RectF::new(inc_x + inc_w - one_px, by + one_px, one_px, bh - 2.0 * one_px),
-            shadow,
+            RectF::new(inc_x - one_px, by + one_px, one_px, bh - 2.0 * one_px),
+            sep_color,
             3,
             None,
         );
