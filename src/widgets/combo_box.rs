@@ -1363,16 +1363,11 @@ impl Widget for ComboBox {
                             }
                             cx.request_focus();
                         } else if self.close_on_text_click && self.popup_open {
-                            eprintln!("[COMBO] close_on_text_click branch → closing");
                             // Click on text area with popup open — close popup, position cursor
                             self.close_without_commit();
                             self.text_field.handle_event(cx, event, phase);
                             cx.request_focus();
                         } else {
-                            eprintln!(
-                                "[COMBO] text area open branch → popup_open={} close_on_text={}",
-                                self.popup_open, self.close_on_text_click
-                            );
                             // Click on text area — forward to TextField for cursor positioning
                             self.text_field.handle_event(cx, event, phase);
                             if !self.popup_open && self.has_popup_content() {
@@ -1582,9 +1577,10 @@ impl Widget for ComboBox {
     }
 
     fn on_capture_enter(&mut self, _cx: &mut EventContext) {
-        eprintln!("[COMBO] on_capture_enter → popup_open={}", self.popup_open);
+        let was_captured = self.in_capture;
         self.in_capture = true;
-        if !self.popup_open && self.has_popup_content() {
+        // Only open popup on INITIAL capture entry, not re-entry while already captured
+        if !was_captured && !self.popup_open && self.has_popup_content() {
             self.popup_open = true;
             self.popup_scroll_row = 0;
         }
