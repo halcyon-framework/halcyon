@@ -4,6 +4,14 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.15.16-alpha] — 2026-05-07
+
+### Added
+- **`AgentAction::Snapshot { format }` — compact tree format (SPEC-HAL-319)** — `Snapshot` now carries an optional `format: Option<String>` (`#[serde(default)]`, defaults to `None`). When `format == Some("compact")`, the engine produces an indented text outline of the widget tree (~200 tokens for 100 widgets) instead of the full JSON blueprint, and emits it as `BlueprintSnapshot { data: Value::String(...) }`. Existing payloads (`{"Snapshot":{"name":"foo"}}`) keep the full-JSON behaviour.
+- **`build_compact_tree` (`src/core/app.rs`)** — server-side walker that produces the compact format. Skips `ScreenHost` / `ScrollArea` wrappers, abbreviates widget types (`L`, `TF`, `CB`, `SB`, `Sl`, `Chk`, `Sw`, `Btn`, `GB`, `SA`, `Div`, `FS`, `Spacer`, `PB`), collapses Label+Input vertical pairs to `Flex → L"text" + Type`, and renders horizontal Flex rows as `Flex(row) [c1, c2, c3]`. Direction tag shown only for rows; spacing only when non-zero. Bounds and hints omitted (LLM doesn't need them).
+- **`Flex::axis()` / `Flex::spacing()` getters** — small public accessors so the compact tree can read direction/spacing without duplicating Flex internals.
+- **`examples/designer` `ctree` command** — sends `Snapshot { name: "compact", format: "compact" }` and prints the response. `tree` help text updated to distinguish the two formats.
+
 ## [0.15.15-alpha] — 2026-05-07
 
 ### Added

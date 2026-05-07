@@ -164,8 +164,14 @@ pub enum AgentAction {
     /// SPEC-HAL-319: Set agent hint on a node.
     SetHint { widget_id: u64, hint: String },
 
-    /// SPEC-HAL-319: Capture full tree as a blueprint.
-    Snapshot { name: String },
+    /// SPEC-HAL-319: Capture the widget tree.
+    /// `format = None` → full JSON blueprint (default).
+    /// `format = Some("compact")` → compact text tree (~200 tokens for 100 widgets).
+    Snapshot {
+        name: String,
+        #[serde(default)]
+        format: Option<String>,
+    },
 
     /// Query the current UI state. Response arrives as AgentEventKind::QueryResult.
     Query(AgentQuery),

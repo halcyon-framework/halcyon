@@ -113,6 +113,16 @@ impl Flex {
         self.spacing = spacing;
     }
 
+    /// SPEC-HAL-319: Read main-axis direction (used by compact tree snapshot).
+    pub fn axis(&self) -> Axis {
+        self.axis
+    }
+
+    /// SPEC-HAL-319: Read main-axis spacing (used by compact tree snapshot).
+    pub fn spacing(&self) -> f32 {
+        self.spacing
+    }
+
     pub fn with_align_items(mut self, align: Alignment) -> Self {
         self.align_items = align;
         self

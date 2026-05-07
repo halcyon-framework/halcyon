@@ -4967,6 +4967,7 @@ enum PendingComposition {
     },
     Snapshot {
         name: String,
+        format: Option<String>,
     },
     ConfigureWidget {
         widget_id: u64,
@@ -5610,6 +5611,241 @@ fn process_clear_children(
             widget_id: Some(widget_id),
             message: format!("Widget {} not found", widget_id),
         },
+    }
+}
+
+/// SPEC-HAL-319: Compact tree builder. Produces a short, indented text
+/// representation of the widget tree for low-token-budget LLM agents.
+/// ~200 tokens for 100 widgets vs ~5000 for the full JSON blueprint.
+///
+/// Walking rules (from the SPEC-HAL-319 compact tree spec):
+///   * Skip ScreenHost / ScrollArea wrappers, start from the content Flex.
+///   * Vertical Flex with [Label, Input] → `Flex → L"text" + InputType`.
+///   * Horizontal Flex children → `Flex(row) [c1, c2, c3]`.
+///   * GroupBox → `GB "title"` (label text becomes the title).
+///   * Direction shown only for rows; spacing only when non-default.
+///   * Bounds and hints omitted (the agent already wrote them).
+fn build_compact_tree(tree: &WidgetTree) -> String {
+    let mut out = String::new();
+    let Some(root) = tree.root else {
+        return out;
+    };
+    let content_root = find_content_root(tree, root);
+    write_compact_node(tree, content_root, 0, &mut out);
+    out
+}
+
+fn type_abbrev(type_name: &str) -> &str {
+    match type_name {
+        "Label" => "L",
+        "TextField" => "TF",
+        "ComboBox" => "CB",
+        "SpinBox" => "SB",
+        "Slider" => "Sl",
+        "Checkbox" => "Chk",
+        "Switch" => "Sw",
+        "Button" => "Btn",
+        "GroupBox" => "GB",
+        "ScrollArea" => "SA",
+        "Divider" => "Div",
+        "FixedSpacer" => "FS",
+        "FlexSpacer" => "Spacer",
+        "ProgressBar" => "PB",
+        _ => type_name,
+    }
+}
+
+/// Walk past wrapper widgets (ScreenHost / ScrollArea) until we hit the
+/// first widget the agent actually composed. Falls back to the supplied
+/// node if no descendant matches.
+fn find_content_root(
+    tree: &WidgetTree,
+    start: crate::core::widget_tree::NodeId,
+) -> crate::core::widget_tree::NodeId {
+    let mut cur = start;
+    loop {
+        let Some(node) = tree.node(cur) else {
+            return cur;
+        };
+        let ty = node.widget.debug_type_name();
+        if ty != "ScreenHost" && ty != "ScrollArea" {
+            return cur;
+        }
+        let kids = tree.children(cur).clone();
+        if kids.is_empty() {
+            return cur;
+        }
+        cur = kids[0];
+    }
+}
+
+/// Format a Flex tag suffix: `(row)`, `(col,s=8)`, `(row,s=12)`, or empty
+/// for a default vertical Flex with zero spacing.
+fn flex_suffix(node: &crate::core::widget_tree::WidgetNode) -> String {
+    let flex = match node
+        .widget
+        .as_any()
+        .downcast_ref::<crate::widgets::flex::Flex>()
+    {
+        Some(f) => f,
+        None => return String::new(),
+    };
+    let is_row = matches!(flex.axis(), crate::core::layout::Axis::Horizontal);
+    let spacing = flex.spacing();
+    let spacing_nonzero = spacing.abs() > f32::EPSILON;
+    match (is_row, spacing_nonzero) {
+        (false, false) => String::new(),
+        (false, true) => format!("(col,s={})", spacing),
+        (true, false) => "(row)".to_string(),
+        (true, true) => format!("(row,s={})", spacing),
+    }
+}
+
+/// True if `node` is a Flex on the horizontal axis.
+fn is_flex_row(node: &crate::core::widget_tree::WidgetNode) -> bool {
+    node.widget
+        .as_any()
+        .downcast_ref::<crate::widgets::flex::Flex>()
+        .map(|f| matches!(f.axis(), crate::core::layout::Axis::Horizontal))
+        .unwrap_or(false)
+}
+
+/// True if `node` is a vertical Flex whose direct children are exactly
+/// [Label, anything-else-non-empty]. Returns the (label_node, input_node)
+/// pair on success.
+fn label_input_pair(
+    tree: &WidgetTree,
+    node_id: crate::core::widget_tree::NodeId,
+) -> Option<(
+    crate::core::widget_tree::NodeId,
+    crate::core::widget_tree::NodeId,
+)> {
+    let node = tree.node(node_id)?;
+    if node.widget.debug_type_name() != "Flex" {
+        return None;
+    }
+    if is_flex_row(node) {
+        return None;
+    }
+    let kids = tree.children(node_id).clone();
+    if kids.len() != 2 {
+        return None;
+    }
+    let first_ty = tree.node(kids[0])?.widget.debug_type_name();
+    if first_ty != "Label" {
+        return None;
+    }
+    Some((kids[0], kids[1]))
+}
+
+fn extract_text(node: &crate::core::widget_tree::WidgetNode) -> Option<String> {
+    node.widget.text_info().map(|(t, _, _)| t.to_string())
+}
+
+/// Format a child of a Flex(row) inline. Collapses Label+Input column
+/// children to `Flex→ID:Type`, otherwise renders `ID:Type "text"`.
+fn format_row_child(tree: &WidgetTree, node_id: crate::core::widget_tree::NodeId) -> String {
+    let wid = tree
+        .widget_id_for_node(node_id)
+        .map(|id| id.0)
+        .unwrap_or(0);
+    if let Some((_, input_id)) = label_input_pair(tree, node_id) {
+        let input_wid = tree
+            .widget_id_for_node(input_id)
+            .map(|id| id.0)
+            .unwrap_or(0);
+        let input_type = tree
+            .node(input_id)
+            .map(|n| type_abbrev(n.widget.debug_type_name()))
+            .unwrap_or("?");
+        return format!("{}:Flex→{}:{}", wid, input_wid, input_type);
+    }
+    let Some(node) = tree.node(node_id) else {
+        return format!("{}:?", wid);
+    };
+    let ty = type_abbrev(node.widget.debug_type_name());
+    if let Some(text) = extract_text(node).filter(|s| !s.is_empty()) {
+        format!("{}:{}\"{}\"", wid, ty, text)
+    } else {
+        format!("{}:{}", wid, ty)
+    }
+}
+
+fn write_compact_node(
+    tree: &WidgetTree,
+    node_id: crate::core::widget_tree::NodeId,
+    depth: usize,
+    out: &mut String,
+) {
+    let Some(node) = tree.node(node_id) else {
+        return;
+    };
+    let wid = tree
+        .widget_id_for_node(node_id)
+        .map(|id| id.0)
+        .unwrap_or(0);
+    let ty = node.widget.debug_type_name();
+    let indent = "  ".repeat(depth);
+
+    // Flex(row): collapse children to bracket notation on a single line.
+    if ty == "Flex" && is_flex_row(node) {
+        let kids = tree.children(node_id).clone();
+        let inline: Vec<String> = kids
+            .iter()
+            .map(|&c| format_row_child(tree, c))
+            .collect();
+        out.push_str(&format!(
+            "{}{}:Flex{} [{}]\n",
+            indent,
+            wid,
+            flex_suffix(node),
+            inline.join(", "),
+        ));
+        return;
+    }
+
+    // Vertical Flex wrapping [Label, Input]: expand inline as Flex → L"text" + Type.
+    if ty == "Flex" {
+        if let Some((label_id, input_id)) = label_input_pair(tree, node_id) {
+            let label_wid = tree
+                .widget_id_for_node(label_id)
+                .map(|id| id.0)
+                .unwrap_or(0);
+            let input_wid = tree
+                .widget_id_for_node(input_id)
+                .map(|id| id.0)
+                .unwrap_or(0);
+            let label_text = tree
+                .node(label_id)
+                .and_then(extract_text)
+                .unwrap_or_default();
+            let input_type = tree
+                .node(input_id)
+                .map(|n| type_abbrev(n.widget.debug_type_name()))
+                .unwrap_or("?");
+            out.push_str(&format!(
+                "{}{}:Flex → {}:L\"{}\" + {}:{}\n",
+                indent, wid, label_wid, label_text, input_wid, input_type,
+            ));
+            return;
+        }
+    }
+
+    // Default rendering: `ID:Type` (with text suffix on label-bearing widgets)
+    // followed by indented children.
+    let abbrev = type_abbrev(ty);
+    let suffix = match (ty, extract_text(node)) {
+        (_, Some(text)) if !text.is_empty() => format!(" \"{}\"", text),
+        _ => String::new(),
+    };
+    let flex_tag = if ty == "Flex" { flex_suffix(node) } else { String::new() };
+    out.push_str(&format!(
+        "{}{}:{}{}{}\n",
+        indent, wid, abbrev, flex_tag, suffix,
+    ));
+
+    for child_id in tree.children(node_id) {
+        write_compact_node(tree, child_id, depth + 1, out);
     }
 }
 
@@ -6320,10 +6556,14 @@ impl App {
                                                     },
                                                 );
                                             }
-                                            crate::core::agent::AgentAction::Snapshot { name } => {
+                                            crate::core::agent::AgentAction::Snapshot {
+                                                name,
+                                                format,
+                                            } => {
                                                 pending_compositions.push(
                                                     PendingComposition::Snapshot {
                                                         name: name.clone(),
+                                                        format: format.clone(),
                                                     },
                                                 );
                                             }
@@ -6745,15 +6985,22 @@ impl App {
                                                     widget_tree.set_agent_hint(node_id, hint);
                                                 }
                                             }
-                                            PendingComposition::Snapshot { name } => {
+                                            PendingComposition::Snapshot { name, format } => {
                                                 if let Some(ref tx) = agent_tx {
-                                                    let blueprint =
-                                                        build_blueprint(&widget_tree, &name);
+                                                    let data = match format.as_deref() {
+                                                        Some("compact") => {
+                                                            // SPEC-HAL-319: compact text tree for low-token-budget agents.
+                                                            serde_json::Value::String(
+                                                                build_compact_tree(&widget_tree),
+                                                            )
+                                                        }
+                                                        _ => build_blueprint(&widget_tree, &name),
+                                                    };
                                                     crate::core::agent::emit(
                                                         tx,
                                                         crate::core::agent::AgentEventKind::BlueprintSnapshot {
                                                             name,
-                                                            data: blueprint,
+                                                            data,
                                                         },
                                                     );
                                                 }

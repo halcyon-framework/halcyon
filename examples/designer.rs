@@ -187,6 +187,12 @@ fn parse_command(line: &str) -> Option<String> {
             }))
             .unwrap(),
         ),
+        "ctree" => Some(
+            serde_json::to_string(&json!({
+                "Snapshot": { "name": "compact", "format": "compact" }
+            }))
+            .unwrap(),
+        ),
         _ => None,
     }
 }
@@ -197,7 +203,8 @@ fn print_help() {
     println!("    cfg <widget_id> <config>          Configure a widget");
     println!("    rm <widget_id>                    Remove a widget");
     println!("    hint <widget_id> <text>           Set agent hint");
-    println!("    tree                              Print widget tree");
+    println!("    tree                              Print full widget tree (JSON)");
+    println!("    ctree                             Print compact tree (~200 tokens)");
     println!("    help                              Show this help");
     println!("    quit / q                          Exit");
     println!();
