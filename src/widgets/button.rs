@@ -9,7 +9,7 @@ use crate::core::layout::{
     Borders, Constraints, LayoutResult, Margins, Padding, compute_box_model, shrink_constraints,
 };
 use crate::core::math::{RectF, Size};
-use crate::core::paint::{Color, LAYER_FOCUS, RoundedCorners};
+use crate::core::paint::{Color, LAYER_FOCUS};
 use crate::core::scene_identity::SceneNodeKey;
 use crate::core::text_engine::{compute_control_text_baseline_y, draw_text_debug_overlay};
 use crate::core::widget::WidgetDowncast;
@@ -309,57 +309,57 @@ impl Widget for Button {
                 };
                 cx.paint_vertical_gradient(rect, radius, grad_top, grad_bottom, 2, cx.scene_key);
 
-                // Top highlight line
-                if self.state != ButtonState::Pressed {
-                    let highlight = RectF::new(
-                        rect.x + radius,
-                        rect.y + 0.5,
-                        rect.width - radius * 2.0,
-                        1.0,
-                    );
-                    cx.scene
-                        .push_rect(highlight, Color::from_linear(1.0, 1.0, 1.0, 0.35), 3, None);
-                }
+                // SPEC-HAL-093 v3: Sculpted raised border
+                let bx = rect.x.round();
+                let by = rect.y.round();
+                let bw = rect.width.round();
+                let bh = rect.height.round();
 
-                // Bottom shadow line
-                let shadow = RectF::new(
-                    rect.x + radius,
-                    rect.y + rect.height - 1.5,
-                    rect.width - radius * 2.0,
-                    1.0,
-                );
-                cx.scene
-                    .push_rect(shadow, Color::from_linear(0.0, 0.0, 0.0, 0.18), 3, None);
-
-                // Outer structural border
-                let border_color = match self.state {
-                    ButtonState::Hovered => cx.theme.colors.controls.border_hover,
-                    _ => cx.theme.colors.controls.border,
+                let (highlight, shadow) = if self.state == ButtonState::Pressed {
+                    // Pressed: INVERT sculpting (raised → sunken)
+                    (cx.theme.colors.borders.shadow, cx.theme.colors.borders.highlight)
+                } else {
+                    // Normal/Hover: raised (highlight top-left, shadow bottom-right)
+                    (cx.theme.colors.borders.highlight, cx.theme.colors.borders.shadow)
                 };
-                cx.scene.push_border_rounded_rect(
-                    rect,
-                    border_color,
-                    1.0,
-                    RoundedCorners::uniform(radius),
-                    2,
-                    None,
+
+                // Top edge (highlight)
+                cx.scene.push_rect(
+                    RectF::new(bx, by, bw, 1.0), highlight, 3, None,
+                );
+                // Left edge (highlight)
+                cx.scene.push_rect(
+                    RectF::new(bx, by + 1.0, 1.0, bh - 2.0), highlight, 3, None,
+                );
+                // Bottom edge (shadow)
+                cx.scene.push_rect(
+                    RectF::new(bx, by + bh - 1.0, bw, 1.0), shadow, 3, None,
+                );
+                // Right edge (shadow)
+                cx.scene.push_rect(
+                    RectF::new(bx + bw - 1.0, by + 1.0, 1.0, bh - 2.0), shadow, 3, None,
                 );
 
-                // SPEC-HAL-038: Draw focus ring AFTER background — animated via focus_t
+                // SPEC-HAL-093 v3: Focus = thickened dark border, NOT colored ring
                 let focus_alpha = self.focus_t.get();
                 if focus_alpha > 0.001 {
-                    let fr = &cx.theme.focus_ring;
-                    let ring_alpha = fr.alpha * focus_alpha;
-                    cx.scene.push_shadow(
-                        rect,
-                        radius,
-                        crate::core::paint::ShadowMode::Ring,
-                        (0.0, 0.0),
-                        fr.spread,
-                        fr.softness,
-                        cx.theme.colors.borders.focus.with_alpha(ring_alpha),
-                        LAYER_FOCUS,
-                        None,
+                    let focus_color = cx.theme.colors.borders.strong.with_alpha(focus_alpha);
+                    // Draw 2px dark border over the sculpted border
+                    // Top
+                    cx.scene.push_rect(
+                        RectF::new(bx, by, bw, 2.0), focus_color, LAYER_FOCUS, None,
+                    );
+                    // Left
+                    cx.scene.push_rect(
+                        RectF::new(bx, by, 2.0, bh), focus_color, LAYER_FOCUS, None,
+                    );
+                    // Bottom
+                    cx.scene.push_rect(
+                        RectF::new(bx, by + bh - 2.0, bw, 2.0), focus_color, LAYER_FOCUS, None,
+                    );
+                    // Right
+                    cx.scene.push_rect(
+                        RectF::new(bx + bw - 2.0, by, 2.0, bh), focus_color, LAYER_FOCUS, None,
                     );
                 }
 
@@ -372,13 +372,7 @@ impl Widget for Button {
                     let alpha = pressed_alpha * pressed_alpha * cx.theme.styles.pressed.max_alpha;
                     let overlay_color = Color::from_srgb(0.0, 0.0, 0.0, alpha); // Black overlay (straight)
 
-                    cx.scene.push_rounded_rect(
-                        rect,
-                        overlay_color,
-                        RoundedCorners::uniform(cx.theme.geometry.button.radius),
-                        3,
-                        None, // SPEC-HAL-083: sub-primitive, no key
-                    );
+                    cx.scene.push_rect(rect, overlay_color, 3, None);
                 }
 
                 // SPEC-HAL-021: Draw animated hover overlay using hover_t as alpha
@@ -392,13 +386,7 @@ impl Widget for Button {
                     let alpha = hover_alpha * hover_alpha * cx.theme.styles.hover.max_alpha;
                     let overlay_color = Color::from_srgb(1.0, 1.0, 1.0, alpha); // White overlay (straight)
 
-                    cx.scene.push_rounded_rect(
-                        rect,
-                        overlay_color,
-                        RoundedCorners::uniform(cx.theme.geometry.button.radius),
-                        3,
-                        None, // SPEC-HAL-083: sub-primitive, no key
-                    );
+                    cx.scene.push_rect(rect, overlay_color, 3, None);
                 }
             }
 

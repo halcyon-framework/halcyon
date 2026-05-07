@@ -383,7 +383,7 @@ impl GeometrySpec {
                         height: control_height,
                         padding_x: 3.0, // Was 4.0
                         padding_y,
-                        radius: 2.0, // SPEC-HAL-093: R-XS
+                        radius: 0.0, // SPEC-HAL-093 v3: R-0 for all controls
                         icon_size: 14.0,
                         min_hit_size: control_height,
                     },
@@ -391,7 +391,7 @@ impl GeometrySpec {
                         height: control_height, // 28px — LOCKED (do not override)
                         padding_x: 6.0,         // SPEC-HAL-094: P-S
                         padding_y,
-                        radius: 2.0, // SPEC-HAL-093: R-XS (tight)
+                        radius: 0.0, // SPEC-HAL-093 v3: R-0 for all controls
                     },
                     checkbox: CheckboxGeometry {
                         size: 14.0,
@@ -416,7 +416,7 @@ impl GeometrySpec {
                     text_area: TextAreaGeometry { min_height: 100.0 },
                     combo_box: ComboBoxGeometry {
                         affordance_width: 20.0,
-                        radius: 2.0,
+                        radius: 0.0, // SPEC-HAL-093 v3: R-0 for all controls
                     },
                     switch: SwitchGeometry {
                         track_width: 28.0,
@@ -453,7 +453,7 @@ impl GeometrySpec {
                         value_width: 40.0,
                         button_width: 20.0,
                         border_thickness: 1.0,
-                        radius: 2.0,
+                        radius: 0.0, // SPEC-HAL-093 v3: R-0 for all controls
                         label_gap: 6.0,
                     },
                     divider: DividerGeometry { thickness: 1.0 },
@@ -521,7 +521,7 @@ impl GeometrySpec {
                         height: control_height,
                         padding_x: 6.0, // SPEC-HAL-094: P-S
                         padding_y,
-                        radius: 2.0, // Tightened: barely perceptible rounding
+                        radius: 0.0, // SPEC-HAL-093 v3: R-0 for all controls
                     },
                     checkbox: CheckboxGeometry {
                         size: 16.0,
@@ -651,7 +651,7 @@ impl GeometrySpec {
                         height: control_height,
                         padding_x: 16.0,
                         padding_y,
-                        radius: 2.0, // Tightened: barely perceptible rounding
+                        radius: 0.0, // SPEC-HAL-093 v3: R-0 for all controls
                     },
                     checkbox: CheckboxGeometry {
                         size: 18.0,
