@@ -28,6 +28,7 @@ use crate::utils::id::TreeWidgetId;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::scrollbar::ScrollbarV;
 use crate::widgets::text_field::TextField;
+use std::cell::Cell;
 
 // Popup geometry constants.
 const ROW_HEIGHT: f32 = 24.0;
@@ -151,7 +152,7 @@ pub struct ComboBox {
     // Cached from theme for affordance painting and hit-testing
     affordance_width: f32,
     // Cached from layout for pointer hit-testing (total control width)
-    last_layout_width: f32,
+    last_layout_width: Cell<f32>,
     // When true, clicking the text area while popup is open closes the popup
     close_on_text_click: bool,
     // Optional search projection harness (replaces legacy widget-local matching)
@@ -196,7 +197,7 @@ impl ComboBox {
             options_lower: Vec::new(),
             control_height: 0.0,
             affordance_width: 0.0,
-            last_layout_width: 0.0,
+            last_layout_width: Cell::new(0.0),
             close_on_text_click: false,
             search_harness: None,
             match_mode: MatchMode::default(),
@@ -776,16 +777,23 @@ impl Widget for ComboBox {
         };
         let result = self.text_field.layout(cx, text_constraints, &[]);
         self.control_height = result.size.height;
-        self.last_layout_width = constraints.max_width;
+
+        // ComboBox natural width: affordance + minimum text area
+        // This is the PREFERRED width for Flex measure. Flex grow expands it.
+        // The actual rendered width comes from rect.width in paint.
+        let natural_width = (affordance_width + 60.0).min(constraints.max_width);
+        self.last_layout_width.set(natural_width);
+
         // Sync scrollbar config from theme (INV-SCROLLBAR-GEOM-1: canonical sync point)
         self.scrollbar_v.config.thickness = cx.theme.scrollbar_geom.thickness;
         self.scrollbar_v.config.min_thumb_size = cx.theme.scrollbar_geom.min_thumb_size;
         self.scrollbar_v.config.corner_radius = cx.theme.scrollbar_geom.corner_radius;
         self.scrollbar_v.config.hit_expansion = cx.theme.scrollbar_geom.hit_expansion;
-        LayoutResult::fit(Size::new(constraints.max_width, result.size.height))
+        LayoutResult::fit(Size::new(natural_width, result.size.height))
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        self.last_layout_width.set(rect.width);
         let t = cx.theme;
         let aw = self.affordance_width;
         let _ = t.geometry.combo_box.radius; // R-0 sharp corners (SPEC-HAL-093 v3)
@@ -1351,7 +1359,7 @@ impl Widget for ComboBox {
                     if self.popup_open {
                         let popup_height = self.visible_rows() as f32 * ROW_HEIGHT;
                         let in_bounds = local_x >= 0.0
-                            && local_x < self.last_layout_width
+                            && local_x < self.last_layout_width.get()
                             && local_y >= 0.0
                             && local_y < self.control_height + popup_height;
                         if !in_bounds {
@@ -1362,7 +1370,7 @@ impl Widget for ComboBox {
 
                     if local_y < self.control_height {
                         let in_affordance =
-                            local_x >= (self.last_layout_width - self.affordance_width);
+                            local_x >= (self.last_layout_width.get() - self.affordance_width);
                         if in_affordance {
                             // Click on affordance — toggle popup, do NOT forward to TextField
                             if self.popup_open {
@@ -1402,7 +1410,7 @@ impl Widget for ComboBox {
                             let popup_height = viewport;
                             // Same border inset as paint_overlay
                             let border = 1.0;
-                            let inset_w = self.last_layout_width - border;
+                            let inset_w = self.last_layout_width.get() - border;
                             let inset_h = popup_height - 2.0 * border;
                             let local_rect = RectF::new(0.0, 0.0, inset_w, inset_h);
                             let sb_layout = self
@@ -1529,7 +1537,7 @@ impl Widget for ComboBox {
                     // Forward multi-click to TextField for word/line selection
                     let (local_x, local_y) = pe.local_pos;
                     if local_y < self.control_height
-                        && local_x < (self.last_layout_width - self.affordance_width)
+                        && local_x < (self.last_layout_width.get() - self.affordance_width)
                     {
                         self.text_field.handle_event(cx, event, phase)
                     } else {

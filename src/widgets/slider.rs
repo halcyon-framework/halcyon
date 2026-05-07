@@ -431,7 +431,7 @@ impl Slider {
         // 1-physical-pixel sunken sculpted border (input control).
         let scale = cx.scale_factor;
         let one_px = cx.one_px();
-        let actual_track_w = track_length.min(rect.width);
+        let actual_track_w = rect.width;
         let bx = snap_to_physical(rect.x, scale);
         let by = snap_to_physical(track_y, scale);
         let br = snap_to_physical(rect.x + actual_track_w, scale);
@@ -564,7 +564,7 @@ impl Slider {
             None,
         );
 
-        self.paint_label(cx, rect, track_length);
+        self.paint_label(cx, rect, actual_track_w);
     }
 
     fn paint_bar_style(&self, cx: &mut PaintContext, rect: RectF) {
@@ -580,7 +580,7 @@ impl Slider {
         // 1-physical-pixel sunken sculpted border (input control).
         let scale = cx.scale_factor;
         let one_px = cx.one_px();
-        let actual_track_w = track_length.min(rect.width);
+        let actual_track_w = rect.width;
         let bx = snap_to_physical(rect.x, scale);
         let by = snap_to_physical(bar_y, scale);
         let br = snap_to_physical(rect.x + actual_track_w, scale);
@@ -680,7 +680,7 @@ impl Slider {
         );
         cx.scene.push_rect(handle_rect, handle_color, 4, None);
 
-        self.paint_label(cx, rect, track_length);
+        self.paint_label(cx, rect, actual_track_w);
     }
 
     fn paint_radial_style(&self, cx: &mut PaintContext, rect: RectF) {

@@ -25,7 +25,10 @@ use serde_json::Value;
 /// `process_add_widget`) call this after `add_child` and apply the result
 /// via `tree.set_flex(node_id, params)`.
 pub fn extract_flex_params(config: &Value) -> Option<FlexParams> {
-    let grow = config.get("grow").and_then(|v| v.as_f64()).map(|f| f as f32);
+    let grow = config
+        .get("grow")
+        .and_then(|v| v.as_f64())
+        .map(|f| f as f32);
     let shrink = config
         .get("shrink")
         .and_then(|v| v.as_f64())
@@ -65,6 +68,18 @@ pub fn create_widget(widget_type: &str, config: &Value) -> Option<Box<dyn Widget
             };
             if spacing > 0.0 {
                 flex = flex.with_spacing(spacing);
+            }
+            // Support align_items config
+            if let Some(align) = config.get("align_items").and_then(|v| v.as_str()) {
+                use crate::core::layout::Alignment;
+                let alignment = match align {
+                    "start" => Alignment::Start,
+                    "end" => Alignment::End,
+                    "center" => Alignment::Center,
+                    "stretch" => Alignment::Stretch,
+                    _ => Alignment::Start,
+                };
+                flex = flex.with_align_items(alignment);
             }
             Some(Box::new(flex))
         }

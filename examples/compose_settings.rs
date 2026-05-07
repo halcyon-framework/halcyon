@@ -686,7 +686,7 @@ fn add_labeled_field(
         ws,
         parent_id,
         "Flex",
-        r#"{"direction":"column","spacing":2.0}"#,
+        r#"{"direction":"column","spacing":2.0,"align_items":"stretch"}"#,
         None,
     );
     add_widget(
@@ -709,7 +709,15 @@ fn add_labeled_field_row(
     config_json: &str,
     hint: &str,
 ) -> u64 {
-    add_labeled_field_row_with_grow(ws, parent_id, label_text, widget_type, config_json, hint, 1.0)
+    add_labeled_field_row_with_grow(
+        ws,
+        parent_id,
+        label_text,
+        widget_type,
+        config_json,
+        hint,
+        1.0,
+    )
 }
 
 /// Same as `add_labeled_field_row` but lets the caller specify the column's
@@ -728,7 +736,7 @@ fn add_labeled_field_row_with_grow(
         parent_id,
         "Flex",
         &format!(
-            r#"{{"direction":"column","spacing":2.0,"grow":{}}}"#,
+            r#"{{"direction":"column","spacing":2.0,"grow":{},"align_items":"stretch"}}"#,
             grow
         ),
         None,
