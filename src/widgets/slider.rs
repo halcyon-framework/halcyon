@@ -805,7 +805,7 @@ impl Widget for Slider {
 
         // SPEC-HAL-210 INV-D1: Layout accounts for track + label + value label
         let mut total_width = track_width;
-        let mut height = track_height;
+        let mut height = track_height.max(cx.theme.geometry.text_field.height);
 
         if self.label.is_some() || self.show_value {
             let font_size = cx.theme.typography.font_size;
