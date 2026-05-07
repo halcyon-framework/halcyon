@@ -29,7 +29,7 @@ fn main() {
     // 3-second overall deadline instead of blocking forever waiting on
     // the next agent event.
     if let MaybeTlsStream::Plain(stream) = ws.get_ref() {
-        let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
     }
     println!("Connected. Type 'help' for commands.\n");
 
@@ -67,24 +67,20 @@ fn main() {
             continue;
         }
 
-        // Read responses, skipping irrelevant events (FrameRendered, etc.)
+        // Read responses, accepting only known composition responses
+        // (whitelist — there are too many noise events to blacklist).
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
             if Instant::now() > deadline {
-                eprintln!("  (no relevant response within 3s)");
+                eprintln!("  (no composition response within 3s)");
                 break;
             }
             match ws.read() {
                 Ok(Message::Text(resp_bytes)) => {
                     let resp: String = resp_bytes.to_string();
-                    // Skip FrameRendered and other non-composition events
-                    if resp.contains("FrameRendered")
-                        || resp.contains("WidgetFocused")
-                        || resp.contains("WidgetBlurred")
-                    {
-                        continue;
+                    if !is_composition_response(&resp) {
+                        continue; // Skip all non-composition events
                     }
-                    // This is a composition response — print and break
                     if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&resp) {
                         println!(
                             "  ← {}",
@@ -96,7 +92,7 @@ fn main() {
                     break;
                 }
                 Ok(Message::Close(_)) => {
-                    eprintln!("  Connection closed by server");
+                    eprintln!("  Connection closed");
                     break;
                 }
                 Ok(_) => continue,
@@ -117,6 +113,14 @@ fn main() {
 
     let _ = ws.close(None);
     println!("Disconnected.");
+}
+
+/// Composition response kinds we care about. Match by substring on the
+/// raw text frame so we don't have to parse JSON just to filter.
+fn is_composition_response(msg: &str) -> bool {
+    msg.contains("CompositionResult")
+        || msg.contains("BlueprintSnapshot")
+        || msg.contains("CompositionError")
 }
 
 fn parse_command(line: &str) -> Option<String> {

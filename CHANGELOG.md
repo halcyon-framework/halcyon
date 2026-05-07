@@ -4,6 +4,18 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.15.15-alpha] — 2026-05-07
+
+### Added
+- **`examples/designer` — interactive REPL for live UI composition (SPEC-HAL-319)** — connects to a running halcyon canvas via the agent WebSocket and lets you `add` / `cfg` / `rm` / `hint` / `tree` widgets from the terminal. Response loop whitelists composition responses (`CompositionResult`, `BlueprintSnapshot`, `CompositionError`) and skips the canvas's continuous noise events; a 200ms TCP read timeout (set on `MaybeTlsStream::Plain`) lets the loop re-check the 3-second deadline without blocking. `WouldBlock`/`TimedOut` IO errors are mapped to `continue`.
+
+### Changed
+- **`ConfigureWidget` now also drives flex params (SPEC-HAL-319)** — `process_pending_composition` calls `widget_factory::extract_flex_params` on the JSON config and applies the result via `WidgetTree::set_flex(node_id, …)` after `configure_widget`. Sending `{"ConfigureWidget":{"widget_id":N,"config":{"grow":1.0}}}` now sets the grow factor on the tree node and triggers relayout in the same frame.
+- **`examples/canvas` Flex root carries `EdgeInsets::all(8.0)`** — gives canvas content 8px breathing room from the window edges (the `surfaces.base0` background still extends edge-to-edge underneath).
+
+### Fixed
+- **ComboBox text-area click no longer immediately reopens the popup** — `on_capture_enter` opens on **initial** capture entry only (gated on `!was_captured`); re-entry while still captured (which fires after `close_on_text_click` closes the popup) no longer reopens it. Click-to-toggle now works in both directions for `ComboBox::simple()`-built dropdowns.
+
 ## [0.15.14-alpha] — 2026-05-07
 
 ### Fixed
