@@ -5831,21 +5831,30 @@ fn write_compact_node(
         }
     }
 
-    // Default rendering: `ID:Type` (with text suffix on label-bearing widgets)
-    // followed by indented children.
+    // Default rendering: `ID:Type` (with text suffix on label-bearing widgets).
+    // Nodes with indented children wrap them in `{ ... }` for explicit
+    // scoping; leaves get no braces.
     let abbrev = type_abbrev(ty);
     let suffix = match (ty, extract_text(node)) {
         (_, Some(text)) if !text.is_empty() => format!(" \"{}\"", text),
         _ => String::new(),
     };
     let flex_tag = if ty == "Flex" { flex_suffix(node) } else { String::new() };
-    out.push_str(&format!(
-        "{}{}:{}{}{}\n",
-        indent, wid, abbrev, flex_tag, suffix,
-    ));
-
-    for child_id in tree.children(node_id) {
-        write_compact_node(tree, child_id, depth + 1, out);
+    let kids = tree.children(node_id);
+    if kids.is_empty() {
+        out.push_str(&format!(
+            "{}{}:{}{}{}\n",
+            indent, wid, abbrev, flex_tag, suffix,
+        ));
+    } else {
+        out.push_str(&format!(
+            "{}{}:{}{}{} {{\n",
+            indent, wid, abbrev, flex_tag, suffix,
+        ));
+        for child_id in kids {
+            write_compact_node(tree, child_id, depth + 1, out);
+        }
+        out.push_str(&format!("{}}}\n", indent));
     }
 }
 

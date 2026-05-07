@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.15.17-alpha] — 2026-05-07
+
+### Changed
+- **Compact tree snapshot now uses explicit `{ ... }` scope braces (SPEC-HAL-319)** — the default rendering branch in `write_compact_node` opens a brace at the end of the header line for any node that has indented children, and closes it at the parent's indent. Leaves emit no braces. Row-bracket notation (`Flex(row) [c1, c2]`) and collapsed Label+Input pairs are unchanged — they already carry explicit scoping. Removes ambiguity for both human readers and LLM parsers about where each container ends.
+
 ## [0.15.16-alpha] — 2026-05-07
 
 ### Added
