@@ -2105,7 +2105,15 @@ pub fn paint_tree(
 
         // SPEC-HAL-024 Stage 7: Paint uses pre-computed absolute_paint_rect
         // SPEC-HAL-035: Start with ancestor_dirty=false; root determines its own dirtiness
-        paint_node(root, &mut cx, tree.any_widget_needs_animation(), 0);
+        // SPEC-HAL-093 v3: Force full paint when debug outlines are on so the
+        // dirty-tree optimization doesn't skip the outline drawing.
+        let debug_force = debug_outlines_enabled();
+        paint_node(
+            root,
+            &mut cx,
+            tree.any_widget_needs_animation() || debug_force,
+            0,
+        );
 
         // SPEC-HAL-241: Paint drag proxy ghost after all widgets
         if let Some(drag) = active_drag {
@@ -2249,15 +2257,16 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool, dept
     // SPEC-HAL-093 v3: Debug widget outline overlay (toggled by F12).
     if debug_outlines_enabled() {
         let one_px = 1.0 / cx.scale_factor;
+        let thick = 3.0 * one_px; // 3 physical pixels — visible in screenshots
         let outline_color = match depth % 4 {
-            0 => crate::core::paint::Color::from_srgb(1.0, 0.0, 0.0, 0.5), // Red
-            1 => crate::core::paint::Color::from_srgb(0.0, 0.8, 0.0, 0.5), // Green
-            2 => crate::core::paint::Color::from_srgb(0.0, 0.4, 1.0, 0.5), // Blue
-            _ => crate::core::paint::Color::from_srgb(1.0, 0.6, 0.0, 0.5), // Orange
+            0 => crate::core::paint::Color::from_srgb(1.0, 0.0, 0.0, 0.8), // Red
+            1 => crate::core::paint::Color::from_srgb(0.0, 0.8, 0.0, 0.8), // Green
+            2 => crate::core::paint::Color::from_srgb(0.0, 0.4, 1.0, 0.8), // Blue
+            _ => crate::core::paint::Color::from_srgb(1.0, 0.6, 0.0, 0.8), // Orange
         };
         // Top
         cx.scene.push_rect(
-            RectF::new(visual_rect.x, visual_rect.y, visual_rect.width, one_px),
+            RectF::new(visual_rect.x, visual_rect.y, visual_rect.width, thick),
             outline_color,
             99,
             None,
@@ -2266,9 +2275,9 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool, dept
         cx.scene.push_rect(
             RectF::new(
                 visual_rect.x,
-                visual_rect.y + visual_rect.height - one_px,
+                visual_rect.y + visual_rect.height - thick,
                 visual_rect.width,
-                one_px,
+                thick,
             ),
             outline_color,
             99,
@@ -2276,7 +2285,7 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool, dept
         );
         // Left
         cx.scene.push_rect(
-            RectF::new(visual_rect.x, visual_rect.y, one_px, visual_rect.height),
+            RectF::new(visual_rect.x, visual_rect.y, thick, visual_rect.height),
             outline_color,
             99,
             None,
@@ -2284,9 +2293,9 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool, dept
         // Right
         cx.scene.push_rect(
             RectF::new(
-                visual_rect.x + visual_rect.width - one_px,
+                visual_rect.x + visual_rect.width - thick,
                 visual_rect.y,
-                one_px,
+                thick,
                 visual_rect.height,
             ),
             outline_color,
@@ -4601,9 +4610,11 @@ impl AppRoot {
         } = event
         {
             // SPEC-HAL-093 v3: F12 toggles debug widget outline overlay.
+            // Do NOT call request_invalidate() — that triggers a full rebuild,
+            // destroying runtime-composed trees (e.g. canvas + compose_settings).
+            // The next natural frame picks up the static flag change.
             if *key_code == KeyCode::F12 {
                 toggle_debug_outlines();
-                self.context.request_invalidate();
                 return true;
             }
 

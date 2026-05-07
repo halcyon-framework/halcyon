@@ -174,13 +174,14 @@ fn main() {
         r#"{"direction":"row","spacing":8.0}"#,
         Some("Port / timeout / protocol row."),
     );
-    add_labeled_field_row(
+    add_labeled_field_row_with_grow(
         &mut ws,
         net_row,
         "Port",
         "SpinBox",
         r#"{}"#,
         "Server port number (1-65535).",
+        0.0, // No grow — fixed-width SpinBox
     );
     add_labeled_field_row_with_grow(
         &mut ws,
