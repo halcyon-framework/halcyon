@@ -405,7 +405,7 @@ impl Widget for SpinBox {
         let control_width = button_width + value_width + button_width;
 
         // SPEC-HAL-093 v3: per-coordinate snap to physical pixel grid;
-        // 1-physical-pixel sunken sculpted border (input control).
+        // 1-physical-pixel zone borders.
         let scale = cx.scale_factor;
         let one_px = cx.one_px();
         let bx = snap_to_physical(rect.x, scale);
@@ -414,32 +414,80 @@ impl Widget for SpinBox {
         let bb = snap_to_physical(rect.y + rect.height, scale);
         let bw = br - bx;
         let bh = bb - by;
-        let snapped = RectF::new(bx, by, bw, bh);
 
-        // Background fill — blend with hover color
-        let bg = theme
-            .colors
-            .controls
-            .background
-            .lerp(theme.colors.controls.background_hover, self.hover_t.get());
-        cx.scene.push_rect(snapped, bg, 2, cx.scene_key);
-
-        // Sunken border: shadow top-left, highlight bottom-right
         let shadow = theme.colors.borders.shadow;
         let highlight = theme.colors.borders.highlight;
+
+        // Zone geometry (already have button_width, value_width from geom)
+        let dec_x = bx;
+        let val_x = snap_to_physical(rect.x + button_width, scale);
+        let inc_x = snap_to_physical(rect.x + button_width + value_width, scale);
+        let dec_w = val_x - dec_x;
+        let val_w = inc_x - val_x;
+        let inc_w = br - inc_x;
+
+        // --- Decrement button (raised) ---
+        let dec_bg = theme.colors.controls.background;
         cx.scene
-            .push_rect(RectF::new(bx, by, bw, one_px), shadow, 3, None);
+            .push_rect(RectF::new(dec_x, by, dec_w, bh), dec_bg, 2, None);
+        // Raised border: highlight top-left, shadow bottom-right
+        cx.scene
+            .push_rect(RectF::new(dec_x, by, dec_w, one_px), highlight, 3, None);
         cx.scene.push_rect(
-            RectF::new(bx, by + one_px, one_px, bh - 2.0 * one_px),
+            RectF::new(dec_x, by + one_px, one_px, bh - 2.0 * one_px),
+            highlight,
+            3,
+            None,
+        );
+        cx.scene
+            .push_rect(RectF::new(dec_x, bb - one_px, dec_w, one_px), shadow, 3, None);
+        cx.scene.push_rect(
+            RectF::new(dec_x + dec_w - one_px, by + one_px, one_px, bh - 2.0 * one_px),
+            shadow,
+            3,
+            None,
+        );
+
+        // --- Value display (sunken, white background) ---
+        let val_bg = theme.colors.surfaces.content;
+        cx.scene
+            .push_rect(RectF::new(val_x, by, val_w, bh), val_bg, 2, cx.scene_key);
+        // Sunken border: shadow top-left, highlight bottom-right
+        cx.scene
+            .push_rect(RectF::new(val_x, by, val_w, one_px), shadow, 3, None);
+        cx.scene.push_rect(
+            RectF::new(val_x, by + one_px, one_px, bh - 2.0 * one_px),
             shadow,
             3,
             None,
         );
         cx.scene
-            .push_rect(RectF::new(bx, bb - one_px, bw, one_px), highlight, 3, None);
+            .push_rect(RectF::new(val_x, bb - one_px, val_w, one_px), highlight, 3, None);
         cx.scene.push_rect(
-            RectF::new(br - one_px, by + one_px, one_px, bh - 2.0 * one_px),
+            RectF::new(val_x + val_w - one_px, by + one_px, one_px, bh - 2.0 * one_px),
             highlight,
+            3,
+            None,
+        );
+
+        // --- Increment button (raised) ---
+        let inc_bg = theme.colors.controls.background;
+        cx.scene
+            .push_rect(RectF::new(inc_x, by, inc_w, bh), inc_bg, 2, None);
+        // Raised border
+        cx.scene
+            .push_rect(RectF::new(inc_x, by, inc_w, one_px), highlight, 3, None);
+        cx.scene.push_rect(
+            RectF::new(inc_x, by + one_px, one_px, bh - 2.0 * one_px),
+            highlight,
+            3,
+            None,
+        );
+        cx.scene
+            .push_rect(RectF::new(inc_x, bb - one_px, inc_w, one_px), shadow, 3, None);
+        cx.scene.push_rect(
+            RectF::new(inc_x + inc_w - one_px, by + one_px, one_px, bh - 2.0 * one_px),
+            shadow,
             3,
             None,
         );
@@ -485,16 +533,11 @@ impl Widget for SpinBox {
             let pressed_bg = theme.colors.surfaces.level2;
             match region {
                 HitRegion::Decrement => {
-                    let r = RectF::new(rect.x, rect.y, button_width, rect.height);
+                    let r = RectF::new(dec_x, by, dec_w, bh);
                     cx.scene.push_rect(r, pressed_bg, 4, None);
                 }
                 HitRegion::Increment => {
-                    let r = RectF::new(
-                        rect.x + button_width + value_width,
-                        rect.y,
-                        button_width,
-                        rect.height,
-                    );
+                    let r = RectF::new(inc_x, by, inc_w, bh);
                     cx.scene.push_rect(r, pressed_bg, 4, None);
                 }
                 HitRegion::Value => {}
