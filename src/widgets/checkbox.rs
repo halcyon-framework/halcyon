@@ -407,7 +407,7 @@ impl Widget for Checkbox {
                 } else {
                     self.check_anim.set(None);
                 }
-            } else {
+            } else if !self.state.active {
                 self.check_t.set(if self.state.checked { 1.0 } else { 0.0 });
             }
         }
