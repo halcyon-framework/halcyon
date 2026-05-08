@@ -344,22 +344,17 @@ impl Widget for Checkbox {
         let geom = &cx.theme.geometry.checkbox;
         let indicator_size = geom.size;
 
-        // SPEC-HAL-208 INV-B1: Width and height account for indicator + gap + label
-        let (width, height) = if let Some(label_text) = &self.label {
+        // SPEC-HAL-208 INV-B1: Width accounts for indicator + gap + label
+        let width = if let Some(label_text) = &self.label {
             let font_size = cx.theme.typography.font_size;
             let (text_width, _) = cx.text_engine.measure(label_text, font_size);
-            let metrics = cx.text_engine.font_metrics(font_size);
-            // INV-B2: Height = max(indicator, label line height)
-            let label_height = metrics.ascent + metrics.descent;
-            let h = indicator_size.max(label_height);
-            // Width = indicator + gap + text (clamped to constraints)
-            let w = (indicator_size + geom.label_gap + text_width).min(constraints.max_width);
-            (w, h)
+            (indicator_size + geom.label_gap + text_width).min(constraints.max_width)
         } else {
-            // No label: indicator-only (legacy behavior)
-            (constraints.max_width, indicator_size)
+            constraints.max_width
         };
 
+        // Height = control_height for consistent alignment with TextField/SpinBox/etc.
+        let height = cx.theme.geometry.text_field.height;
         let height = height.clamp(constraints.min_height, constraints.max_height);
         self.layout_bounds = Size::new(width, height);
         LayoutResult::fit(self.layout_bounds)
@@ -391,7 +386,7 @@ impl Widget for Checkbox {
         // Checkbox box is square, centered vertically in rect.
         // SPEC-HAL-093 v3: derived rect — snap so the 1px border is consistent.
         let box_size = geom.size;
-        let box_y = rect.y + (rect.height - box_size) * geom.checkmark_leg_ratio;
+        let box_y = rect.y + (rect.height - box_size) / 2.0;
         let box_rect = RectF::new(rect.x, box_y, box_size, box_size);
 
         // Colors based on state — checked fills with accent color

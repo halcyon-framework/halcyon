@@ -249,22 +249,19 @@ impl Widget for Switch {
         _children: &[NodeId],
     ) -> LayoutResult {
         let geom = &cx.theme.geometry.switch;
-        let track_height = geom.track_height;
         let track_width = geom.track_width;
 
         // SPEC-HAL-209 INV-C1: Layout accounts for track + label gap + label text
-        let (width, height) = if let Some(label_text) = &self.label {
+        let width = if let Some(label_text) = &self.label {
             let font_size = cx.theme.typography.font_size;
             let (text_width, _) = cx.text_engine.measure(label_text, font_size);
-            let metrics = cx.text_engine.font_metrics(font_size);
-            let label_height = metrics.ascent + metrics.descent;
-            let h = track_height.max(label_height);
-            let w = (track_width + geom.label_gap + text_width).min(constraints.max_width);
-            (w, h)
+            (track_width + geom.label_gap + text_width).min(constraints.max_width)
         } else {
-            (track_width.min(constraints.max_width), track_height)
+            track_width.min(constraints.max_width)
         };
 
+        // Height = control_height for consistent alignment with TextField/SpinBox/etc.
+        let height = cx.theme.geometry.text_field.height;
         let height = height.clamp(constraints.min_height, constraints.max_height);
         self.layout_bounds = Size::new(width, height);
         LayoutResult::fit(self.layout_bounds)

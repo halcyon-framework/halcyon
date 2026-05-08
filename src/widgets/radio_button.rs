@@ -118,7 +118,7 @@ impl RadioButton {
 
         // Radio circle is square-bounded, centered vertically in rect
         let circle_size = geom.size;
-        let circle_y = rect.y + (rect.height - circle_size) * geom.checkmark_leg_ratio;
+        let circle_y = rect.y + (rect.height - circle_size) / 2.0;
         let circle_rect = RectF::new(rect.x, circle_y, circle_size, circle_size);
 
         // Colors based on projected state — focus changes border color instead of adding ring
@@ -245,10 +245,10 @@ impl Widget for RadioButton {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        // Height = theme checkbox size (reused for radio), Width = max_width
-        let size = cx.theme.geometry.checkbox.size;
+        // Height = control_height for consistent alignment with TextField/SpinBox/etc.
         let width = constraints.max_width;
-        let height = size.clamp(constraints.min_height, constraints.max_height);
+        let height = cx.theme.geometry.text_field.height;
+        let height = height.clamp(constraints.min_height, constraints.max_height);
         LayoutResult::fit(Size::new(width, height))
     }
 
