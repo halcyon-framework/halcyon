@@ -205,9 +205,7 @@ impl Switch {
     /// Returns `Some(new_on)` only when `Activate` toggles state.
     /// Invokes callback and emits binding when state changes.
     pub fn on_semantic_event(&mut self, event: SwitchEvent) -> Option<bool> {
-        eprintln!("[SWITCH] event={:?} before: on={}", event, self.state.on);
         let result = reduce_switch(&mut self.state, event);
-        eprintln!("[SWITCH] after: on={} result={:?}", self.state.on, result);
 
         if let Some(new_on) = result {
             if let Some(callback) = &mut self.on_toggle_changed {
@@ -389,7 +387,6 @@ impl Widget for Switch {
 
         // Thumb — half-width rectangle, full track height, slides between left and right.
         let t = self.toggle_t.get();
-        eprintln!("[SWITCH-PAINT] t={:.2} on={} anim={}", t, self.state.on, self.toggle_anim.get().is_some());
         let thumb_width = track_width / 2.0;
         let thumb_height = track_height;
         let thumb_travel = track_width - thumb_width;

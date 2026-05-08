@@ -441,6 +441,7 @@ impl EventRouter {
                         &Event::Pointer(local_event),
                         None,
                         domain_state,
+                        None,
                     );
                 } else {
                     // No capture: normal hit-test routing
@@ -486,6 +487,7 @@ impl EventRouter {
                             event.clone(),
                             None,
                             domain_state,
+                            None,
                         );
                     }
                 }
@@ -551,6 +553,7 @@ impl EventRouter {
                             &Event::Pointer(local_event),
                             None,
                             domain_state,
+                            None,
                         );
                     }
                 } else {
@@ -575,6 +578,7 @@ impl EventRouter {
                                 event.clone(),
                                 None,
                                 domain_state,
+                                None,
                             );
                         } else {
                             // SPEC-HAL-038 Stage 7: Pointer moved outside all widgets, clear hover
@@ -637,7 +641,7 @@ impl EventRouter {
 
             let event_path = self.build_event_path(tree, target_id);
             // Deprecated method: pass None for text_engine_ptr
-            self.dispatch_pointer_event(tree, &event_path, event, None, domain_state);
+            self.dispatch_pointer_event(tree, &event_path, event, None, domain_state, None);
         }
     }
 
@@ -655,7 +659,7 @@ impl EventRouter {
     ) {
         if let Some(focused_id) = domain_state.focus_manager.focused() {
             // Deprecated method: pass None for text_engine_ptr
-            self.route_to_widget(tree, focused_id, &Event::Key(event), None, domain_state);
+            self.route_to_widget(tree, focused_id, &Event::Key(event), None, domain_state, None);
         }
         // If no widget is focused, key events are dropped
         // TODO: Could add global key handler here
@@ -698,6 +702,7 @@ impl EventRouter {
         event: PointerEvent,
         text_engine_ptr: Option<*mut (dyn crate::core::text_engine::TextEngine + 'te)>,
         domain_state: &mut InteractionDomainState,
+        mut animation: Option<crate::core::animation::AnimationContext<'_>>,
     ) {
         if event_path.is_empty() {
             return;
@@ -734,6 +739,7 @@ impl EventRouter {
                             EventPhase::Target,
                             text_engine_ptr,
                             domain_state,
+                            None,
                         );
                         return;
                     }
@@ -778,6 +784,7 @@ impl EventRouter {
                 EventPhase::Capture,
                 text_engine_ptr,
                 domain_state,
+                None,
             ) {
                 return; // Event consumed
             }
@@ -805,6 +812,7 @@ impl EventRouter {
             EventPhase::Target,
             text_engine_ptr,
             domain_state,
+            animation.take(),
         ) {
             return; // Event consumed
         }
@@ -834,6 +842,7 @@ impl EventRouter {
                     EventPhase::Bubble,
                     text_engine_ptr,
                     domain_state,
+                    None,
                 ) {
                     return; // Event consumed
                 }
@@ -895,6 +904,7 @@ impl EventRouter {
                 EventPhase::Capture,
                 text_engine_ptr,
                 domain_state,
+                None,
             ) {
                 return true; // Event consumed
             }
@@ -915,6 +925,7 @@ impl EventRouter {
         event: PointerEvent,
         text_engine_ptr: Option<*mut (dyn crate::core::text_engine::TextEngine + 'te)>,
         domain_state: &mut InteractionDomainState,
+        mut animation: Option<crate::core::animation::AnimationContext<'_>>,
     ) {
         if event_path.is_empty() {
             return;
@@ -948,6 +959,7 @@ impl EventRouter {
                             EventPhase::Target,
                             text_engine_ptr,
                             domain_state,
+                            None,
                         );
                         return;
                     }
@@ -978,6 +990,7 @@ impl EventRouter {
             EventPhase::Target,
             text_engine_ptr,
             domain_state,
+            animation.take(),
         ) {
             return;
         }
@@ -1004,6 +1017,7 @@ impl EventRouter {
                     EventPhase::Bubble,
                     text_engine_ptr,
                     domain_state,
+                    None,
                 ) {
                     return;
                 }
@@ -1023,6 +1037,7 @@ impl EventRouter {
         phase: EventPhase,
         text_engine_ptr: Option<*mut (dyn crate::core::text_engine::TextEngine + 'te)>,
         domain_state: &mut InteractionDomainState,
+        animation: Option<crate::core::animation::AnimationContext<'_>>,
     ) -> bool {
         use crate::core::widget::EventContext;
 
@@ -1069,7 +1084,7 @@ impl EventRouter {
                     // SAFETY: text_engine_ptr is valid for the duration of route_input_event,
                     // and EventContext does not outlive this scope.
                     text_engine_ptr.map(|p| unsafe { &mut *p }),
-                    None, // SPEC-HAL-021 Stage 2.5: Animation capability optional
+                    animation, // SPEC-HAL-021: Animation capability for handle_event
                     has_capture,
                     self.is_ctrl_double_tap_active(),
                 );
@@ -1262,6 +1277,7 @@ impl EventRouter {
         event: &Event,
         text_engine_ptr: Option<*mut (dyn crate::core::text_engine::TextEngine + 'te)>,
         domain_state: &mut InteractionDomainState,
+        animation: Option<crate::core::animation::AnimationContext<'_>>,
     ) {
         self.dispatch_to_widget(
             tree,
@@ -1270,6 +1286,7 @@ impl EventRouter {
             EventPhase::Target,
             text_engine_ptr,
             domain_state,
+            animation,
         );
     }
 
@@ -3337,6 +3354,7 @@ impl EventRouter {
                             &Event::Pointer(pointer_event),
                             text_engine_ptr,
                             domain_state,
+                            None,
                         );
                     }
                 } else if let Some(hit_result) = hit_result {
@@ -3364,6 +3382,7 @@ impl EventRouter {
                         pointer_event,
                         text_engine_ptr,
                         domain_state,
+                        None,
                     );
                 } else {
                     // Pointer moved outside all widgets, clear hover
@@ -3579,6 +3598,7 @@ impl EventRouter {
                         &Event::Pointer(local_event),
                         text_engine_ptr,
                         domain_state,
+                        animation,
                     );
                 } else if let Some(ref hr) = hit_result {
                     // SPEC-HAL-157: No capture, run target+bubble (capture already ran)
@@ -3606,6 +3626,7 @@ impl EventRouter {
                         pointer_event.clone(),
                         text_engine_ptr,
                         domain_state,
+                        animation,
                     );
                 }
 
@@ -3675,6 +3696,7 @@ impl EventRouter {
                         &Event::Pointer(local_event),
                         text_engine_ptr,
                         domain_state,
+                        animation,
                     );
                 } else if let Some(hit_result) = hit_result {
                     // No capture: route through event path
@@ -3685,6 +3707,7 @@ impl EventRouter {
                         pointer_event,
                         text_engine_ptr,
                         domain_state,
+                        animation,
                     );
                 }
 
@@ -3774,6 +3797,7 @@ impl EventRouter {
                         &Event::Pointer(local_event),
                         text_engine_ptr,
                         domain_state,
+                        None,
                     );
 
                     // SPEC-HAL-241: Check if captured widget wants to initiate drag-and-drop
@@ -3848,6 +3872,7 @@ impl EventRouter {
                         &Event::Pointer(local_event),
                         text_engine_ptr,
                         domain_state,
+                        None,
                     );
                 }
 
@@ -3948,6 +3973,7 @@ impl EventRouter {
                             &Event::Pointer(local_event),
                             text_engine_ptr,
                             domain_state,
+                            None,
                         );
                     }
                 }
@@ -4074,6 +4100,7 @@ impl EventRouter {
                             pointer_event,
                             text_engine_ptr,
                             domain_state,
+                            None,
                         );
                     } else {
                         // No scrollable widget found — clear stale capture
@@ -4161,6 +4188,7 @@ impl EventRouter {
                         EventPhase::Target,
                         text_engine_ptr,
                         domain_state,
+                        None,
                     );
                     if handled {
                         // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
@@ -4540,6 +4568,7 @@ impl EventRouter {
                         EventPhase::Target,
                         text_engine_ptr,
                         domain_state,
+                        None,
                     )
                 } else {
                     false
@@ -4859,6 +4888,7 @@ mod tests {
             EventPhase::Target,
             None, // text_engine_ptr - not needed for this test
             &mut domain_state,
+            None, // animation
         );
     }
 
