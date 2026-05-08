@@ -329,7 +329,11 @@ impl Flex {
         // Cross axis sizing - respect min constraint for tight layouts
         let max_child_cross = items.iter().map(|it| it.cross).fold(0.0, f32::max);
         let cross_min_space = cross_min(&content_constraints, self.axis);
-        let cross_size_final = max_child_cross.max(cross_min_space).min(cross_max_space);
+        let cross_size_final = if self.align_items == Alignment::Stretch && cross_max_space.is_finite() {
+            cross_max_space
+        } else {
+            max_child_cross.max(cross_min_space).min(cross_max_space)
+        };
 
         // Invariant 4.3.2: Cross size respects constraints
         debug_assert!(
