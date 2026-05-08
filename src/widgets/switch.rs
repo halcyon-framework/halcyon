@@ -308,14 +308,14 @@ impl Widget for Switch {
             if self.state.on {
                 theme.colors.borders.default
             } else {
-                theme.colors.surfaces.content
+                theme.colors.surfaces.base0
             }
         } else if self.state.on {
             theme.colors.accents.primary
         } else if self.state.active {
             theme.colors.surfaces.level3
         } else {
-            theme.colors.surfaces.content
+            theme.colors.surfaces.base0
         };
 
         // SPEC-HAL-093 v3: per-coordinate snap to physical pixel grid;
@@ -390,10 +390,11 @@ impl Widget for Switch {
         }
 
         // Thumb — position interpolated via toggle_t (raised — circular, snapped)
-        let thumb_diameter = geom.thumb_diameter;
+        let t = self.toggle_t.get();
+        let thumb_min = geom.thumb_diameter * 0.7;
+        let thumb_diameter = thumb_min + (geom.thumb_diameter - thumb_min) * t;
         let thumb_inset = geom.thumb_inset;
         let thumb_travel = track_width - thumb_diameter - thumb_inset * 2.0;
-        let t = self.toggle_t.get();
         let thumb_x_logical = rect.x + thumb_inset + thumb_travel * t;
         let thumb_y_logical = track_y + (track_height - thumb_diameter) * 0.5;
         let thumb_x_snapped = snap_to_physical(thumb_x_logical, scale);
@@ -412,7 +413,7 @@ impl Widget for Switch {
         } else if self.state.on {
             Color::from_srgb(1.0, 1.0, 1.0, 1.0)
         } else {
-            theme.colors.borders.default
+            theme.colors.borders.strong
         };
 
         cx.scene.push_rect(thumb_rect, thumb_color, 4, None);
@@ -549,7 +550,7 @@ impl Widget for Switch {
                                 let anim = Animation {
                                     from: self.toggle_t.get(),
                                     to: target,
-                                    duration: 0.10,
+                                    duration: 0.20,
                                     easing: Easing::EaseOut,
                                 };
                                 if let Some(handle) = cx.start_animation(anim) {
@@ -580,7 +581,7 @@ impl Widget for Switch {
                             let anim = Animation {
                                 from: self.toggle_t.get(),
                                 to: target,
-                                duration: 0.10,
+                                duration: 0.20,
                                 easing: Easing::EaseOut,
                             };
                             if let Some(handle) = cx.start_animation(anim) {
