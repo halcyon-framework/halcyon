@@ -650,6 +650,23 @@ impl Widget for Checkbox {
                                 self.press_t.set(1.0);
                                 self.press_anim.set(None);
                             }
+                            // Anticipate check transition on press (visual only — state toggles on Up)
+                            let anticipated_target = if self.state.checked { 0.0 } else { 1.0 };
+                            if let Some(old) = self.check_anim.get() {
+                                cx.cancel_animation(old);
+                            }
+                            let check_anim = Animation {
+                                from: self.check_t.get(),
+                                to: anticipated_target,
+                                duration: 0.12,
+                                easing: Easing::EaseOut,
+                            };
+                            if let Some(handle) = cx.start_animation(check_anim) {
+                                self.check_anim.set(Some(handle));
+                            } else {
+                                self.check_t.set(anticipated_target);
+                                self.check_anim.set(None);
+                            }
                             true
                         } else {
                             false
@@ -661,23 +678,7 @@ impl Widget for Checkbox {
                         }
                         if self.state.active && inside {
                             self.on_semantic_event(CheckboxEvent::Activate);
-                            // Animate check transition to new state
-                            let target = if self.state.checked { 1.0 } else { 0.0 };
-                            if let Some(old) = self.check_anim.get() {
-                                cx.cancel_animation(old);
-                            }
-                            let check_anim = Animation {
-                                from: self.check_t.get(),
-                                to: target,
-                                duration: 0.08,
-                                easing: Easing::EaseOut,
-                            };
-                            if let Some(handle) = cx.start_animation(check_anim) {
-                                self.check_anim.set(Some(handle));
-                            } else {
-                                self.check_t.set(target);
-                                self.check_anim.set(None);
-                            }
+                            // check_t animation already in flight from PointerDown.
                             // Release press
                             if let Some(old) = self.press_anim.get() {
                                 cx.cancel_animation(old);
@@ -697,6 +698,23 @@ impl Widget for Checkbox {
                             true
                         } else if self.state.active {
                             self.on_semantic_event(CheckboxEvent::Cancel);
+                            // Reverse anticipated check animation (cancel = undo visual anticipation)
+                            let original = if self.state.checked { 1.0 } else { 0.0 };
+                            if let Some(old) = self.check_anim.get() {
+                                cx.cancel_animation(old);
+                            }
+                            let check_anim = Animation {
+                                from: self.check_t.get(),
+                                to: original,
+                                duration: 0.06,
+                                easing: Easing::EaseIn,
+                            };
+                            if let Some(handle) = cx.start_animation(check_anim) {
+                                self.check_anim.set(Some(handle));
+                            } else {
+                                self.check_t.set(original);
+                                self.check_anim.set(None);
+                            }
                             // Release press
                             if let Some(old) = self.press_anim.get() {
                                 cx.cancel_animation(old);
