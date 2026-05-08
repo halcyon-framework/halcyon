@@ -279,22 +279,6 @@ impl Flex {
             0.0
         };
 
-        // DIAG: Print grow factors for horizontal flex rows with 3+ children
-        if self.axis == Axis::Horizontal && items.len() >= 3 {
-            eprintln!("[FLEX-DIAG] Row with {} children:", items.len());
-            for (i, it) in items.iter().enumerate() {
-                eprintln!(
-                    "  child {}: base_main={:.1}, grow={:.1}, cross={:.1}",
-                    i, it.base_main, it.grow, it.cross
-                );
-            }
-            eprintln!(
-                "  main_max_space={:.1}, total_base={:.1}",
-                main_max_space,
-                items.iter().map(|it| it.base_main).sum::<f32>() + total_spacing
-            );
-        }
-
         // Calculate total base size
         let total_base: f32 = items.iter().map(|it| it.base_main).sum::<f32>() + total_spacing;
 

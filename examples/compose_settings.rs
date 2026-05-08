@@ -275,13 +275,14 @@ fn main() {
         "Color scheme for the interface.",
         4.0,
     );
-    add_labeled_field_row(
+    add_labeled_field_row_with_grow(
         &mut ws,
         theme_row,
         "Font size",
         "SpinBox",
         r#"{}"#,
         "Base UI font size in points.",
+        0.0,
     );
 
     // Sidebar width + Opacity side-by-side
