@@ -205,7 +205,9 @@ impl Switch {
     /// Returns `Some(new_on)` only when `Activate` toggles state.
     /// Invokes callback and emits binding when state changes.
     pub fn on_semantic_event(&mut self, event: SwitchEvent) -> Option<bool> {
+        eprintln!("[SWITCH] event={:?} before: on={}", event, self.state.on);
         let result = reduce_switch(&mut self.state, event);
+        eprintln!("[SWITCH] after: on={} result={:?}", self.state.on, result);
 
         if let Some(new_on) = result {
             if let Some(callback) = &mut self.on_toggle_changed {
@@ -284,6 +286,8 @@ impl Widget for Switch {
                 } else {
                     self.toggle_anim.set(None);
                 }
+            } else {
+                self.toggle_t.set(if self.state.on { 1.0 } else { 0.0 });
             }
             if let Some(handle) = self.focus_anim.get() {
                 if let Some(value) = cx.get_animation::<f32>(handle) {
@@ -305,17 +309,11 @@ impl Widget for Switch {
 
         // Track colors
         let track_bg = if self.state.disabled {
-            if self.state.on {
-                theme.colors.borders.default
-            } else {
-                theme.colors.surfaces.base0
-            }
+            theme.colors.surfaces.content
         } else if self.state.on {
             theme.colors.accents.primary
-        } else if self.state.active {
-            theme.colors.surfaces.level3
         } else {
-            theme.colors.surfaces.base0
+            theme.colors.surfaces.content
         };
 
         // SPEC-HAL-093 v3: per-coordinate snap to physical pixel grid;
@@ -389,24 +387,23 @@ impl Widget for Switch {
             );
         }
 
-        // Thumb — position interpolated via toggle_t (raised — circular, snapped)
+        // Thumb — half-width rectangle, full track height, slides between left and right.
         let t = self.toggle_t.get();
-        let thumb_min = geom.thumb_diameter * 0.7;
-        let thumb_diameter = thumb_min + (geom.thumb_diameter - thumb_min) * t;
-        let thumb_inset = geom.thumb_inset;
-        let thumb_travel = track_width - thumb_diameter - thumb_inset * 2.0;
-        let thumb_x_logical = rect.x + thumb_inset + thumb_travel * t;
-        let thumb_y_logical = track_y + (track_height - thumb_diameter) * 0.5;
+        eprintln!("[SWITCH-PAINT] t={:.2} on={} anim={}", t, self.state.on, self.toggle_anim.get().is_some());
+        let thumb_width = track_width / 2.0;
+        let thumb_height = track_height;
+        let thumb_travel = track_width - thumb_width;
+        let thumb_x_logical = rect.x + thumb_travel * t;
+        let thumb_y_logical = track_y;
+
         let thumb_x_snapped = snap_to_physical(thumb_x_logical, scale);
         let thumb_y_snapped = snap_to_physical(thumb_y_logical, scale);
-        let thumb_diameter_snapped =
-            snap_to_physical(thumb_x_logical + thumb_diameter, scale) - thumb_x_snapped;
-        let thumb_rect = RectF::new(
-            thumb_x_snapped,
-            thumb_y_snapped,
-            thumb_diameter_snapped,
-            thumb_diameter_snapped,
-        );
+        let thumb_w_snapped =
+            snap_to_physical(thumb_x_logical + thumb_width, scale) - thumb_x_snapped;
+        let thumb_h_snapped =
+            snap_to_physical(thumb_y_logical + thumb_height, scale) - thumb_y_snapped;
+
+        let thumb_rect = RectF::new(thumb_x_snapped, thumb_y_snapped, thumb_w_snapped, thumb_h_snapped);
 
         let thumb_color = if self.state.disabled {
             theme.colors.typography.muted
@@ -571,31 +568,8 @@ impl Widget for Switch {
                     _ => false,
                 }
             }
-            // SPEC-HAL-209 INV-B3: Keyboard parity
+            // SPEC-HAL-209 INV-B3: Keyboard activation handled by on_keyboard_activate.
             Event::Key(ke) if ke.is_down => match ke.key_code {
-                KeyCode::Space | KeyCode::Enter => {
-                    if self.state.focused {
-                        let result = self.on_semantic_event(SwitchEvent::Activate);
-                        if let Some(new_on) = result {
-                            let target = if new_on { 1.0 } else { 0.0 };
-                            let anim = Animation {
-                                from: self.toggle_t.get(),
-                                to: target,
-                                duration: 0.20,
-                                easing: Easing::EaseOut,
-                            };
-                            if let Some(handle) = cx.start_animation(anim) {
-                                self.toggle_anim.set(Some(handle));
-                            } else {
-                                self.toggle_t.set(target);
-                                self.toggle_anim.set(None);
-                            }
-                        }
-                        true
-                    } else {
-                        false
-                    }
-                }
                 KeyCode::Escape => {
                     if self.state.active {
                         self.on_semantic_event(SwitchEvent::Cancel);
