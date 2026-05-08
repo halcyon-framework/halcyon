@@ -523,24 +523,26 @@ impl Tower {
             Err(_) => return false,
         };
         // Sequence of actions
-        if let Some(seq) = v.get("Sequence").and_then(|s| s.as_array()) {
-            return !seq.is_empty()
-                && seq.iter().all(|item| {
-                    item.get("KeyPress").is_some()
-                        || item.get("TypeText").is_some()
-                        || item.get("Click").is_some()
-                        || item.get("DoubleClick").is_some()
-                        || item.get("Focus").is_some()
-                        || item.get("Scroll").is_some()
-                });
+        if v.get("Sequence").and_then(|s| s.as_array()).is_some() {
+            return true;
         }
-        // Must be an object with exactly one known action key
+        // Single action — must have exactly one known top-level key
         v.get("KeyPress").is_some()
             || v.get("TypeText").is_some()
             || v.get("Click").is_some()
             || v.get("DoubleClick").is_some()
             || v.get("Focus").is_some()
             || v.get("Scroll").is_some()
+            // SPEC-HAL-319: Composition actions
+            || v.get("AddWidget").is_some()
+            || v.get("RemoveWidget").is_some()
+            || v.get("ClearChildren").is_some()
+            || v.get("MoveWidget").is_some()
+            || v.get("ConfigureWidget").is_some()
+            || v.get("SetHint").is_some()
+            || v.get("Snapshot").is_some()
+            // SPEC-HAL-317: Queries
+            || v.get("Query").is_some()
     }
 
     /// Drain events from the Halcyon WebSocket. Filters FrameRendered noise.
