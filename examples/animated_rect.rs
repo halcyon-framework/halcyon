@@ -141,32 +141,24 @@ impl Widget for AnimatedRect {
             Event::Pointer(pe) => match pe.kind {
                 PointerEventKind::Down if pe.button == Some(PointerButton::Primary) => {
                     cx.request_focus();
-                    true
-                }
-                PointerEventKind::Up if pe.button == Some(PointerButton::Primary) => {
                     let new_on = !self.on.get();
                     self.on.set(new_on);
                     let target = if new_on { 1.0 } else { 0.0 };
                     let from = self.t.get();
+                    if let Some(old) = self.toggle_anim.get() {
+                        cx.cancel_animation(old);
+                    }
                     let anim = Animation {
                         from,
                         to: target,
-                        duration: 0.30,
+                        duration: 0.15,
                         easing: Easing::EaseOut,
                     };
                     if let Some(handle) = cx.start_animation(anim) {
                         self.toggle_anim.set(Some(handle));
-                        eprintln!(
-                            "[ANIMRECT] animation STARTED from={:.2} to={:.2}",
-                            from, target
-                        );
                     } else {
                         self.t.set(target);
                         self.toggle_anim.set(None);
-                        eprintln!(
-                            "[ANIMRECT] animation FAILED (None) — snapped to {:.2}",
-                            target
-                        );
                     }
                     true
                 }
@@ -178,6 +170,10 @@ impl Widget for AnimatedRect {
 
     fn focusable(&self) -> bool {
         true
+    }
+
+    fn needs_animation(&self) -> bool {
+        self.toggle_anim.get().is_some()
     }
 }
 

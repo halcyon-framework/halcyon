@@ -7071,6 +7071,14 @@ impl App {
                                     );
                                 }
 
+                                // SPEC-HAL-021: Keep engine active while timeline animations run.
+                                // Must be BEFORE should_throttle — otherwise throttled frames
+                                // never reach the animation_needed check, starving the animation.
+                                if transition_layer.has_active_animations() {
+                                    ticker.notify_reason(FrameReason::Animation);
+                                    animation_needed = true;
+                                }
+
                                 // Post-route flush: Apply pending actions from screens/widgets
                                 // before build_scene. Enables same-frame application of discrete
                                 // actions (e.g., column auto-size) without affecting continuous
@@ -7201,6 +7209,17 @@ impl App {
                                 // Both are required: one prevents skipping, the other causes delivery.
                                 if tooltip_manager.needs_tick() {
                                     ticker.notify_reason(FrameReason::Timer);
+                                    animation_needed = true;
+                                }
+
+                                // SPEC-HAL-021 / SPEC-HAL-101: Keep engine active during animations.
+                                // Must run BEFORE should_throttle — mirrors run_ui_loop lines 2806-2814.
+                                if widget_tree.any_widget_needs_animation() {
+                                    ticker.notify_reason(FrameReason::Animation);
+                                    animation_needed = true;
+                                }
+                                if transition_layer.has_active_animations() {
+                                    ticker.notify_reason(FrameReason::Animation);
                                     animation_needed = true;
                                 }
 
@@ -7449,10 +7468,6 @@ impl App {
                                 // Widget state may have changed (e.g. capture entered, zone switched)
                                 // and needs_animation() may now return true when it didn't before.
                                 if widget_tree.any_widget_needs_animation() {
-                                    animation_needed = true;
-                                }
-                                // SPEC-HAL-021: Keep frames alive while timeline animations are active.
-                                if transition_layer.has_active_animations() {
                                     animation_needed = true;
                                 }
 

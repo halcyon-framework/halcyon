@@ -484,6 +484,11 @@ impl<'a> AnimationContext<'a> {
     pub fn start<T: Interpolatable>(&mut self, animation: Animation<T>) -> TransitionHandle {
         self.timeline.start(animation)
     }
+
+    /// Cancel an animation by handle.
+    pub fn cancel(&mut self, handle: TransitionHandle) {
+        self.timeline.cancel(handle);
+    }
 }
 
 // ============================================================================

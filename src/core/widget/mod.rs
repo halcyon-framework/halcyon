@@ -1347,6 +1347,13 @@ impl<'a> EventContext<'a> {
         self.animation.as_mut().map(|ctx| ctx.start(animation))
     }
 
+    /// Cancel an in-flight animation by handle.
+    pub fn cancel_animation(&mut self, handle: crate::core::animation::TransitionHandle) {
+        if let Some(ctx) = self.animation.as_mut() {
+            ctx.cancel(handle);
+        }
+    }
+
     /// SPEC-HAL-021 Stage 4: Check if animation capability is available.
     ///
     /// Returns true if this EventContext has animation capability injected.
