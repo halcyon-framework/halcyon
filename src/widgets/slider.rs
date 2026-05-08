@@ -164,7 +164,7 @@ pub struct Slider {
     /// SPEC-HAL-207: Binding key + writer for change store emission.
     binding: Option<(BindingKey, ChangeWriter)>,
     /// Layout-computed bounds for hit-testing.
-    layout_bounds: Size,
+    layout_bounds: Cell<Size>,
     /// Cached geometry from layout for use in handle_event.
     cached_track_length: f32,
     cached_thumb_diameter: f32,
@@ -204,7 +204,7 @@ impl Slider {
             show_value: false,
             on_value_changed: None,
             binding: None,
-            layout_bounds: Size::zero(),
+            layout_bounds: Cell::new(Size::zero()),
             cached_track_length: 0.0,
             cached_thumb_diameter: 0.0,
             cached_paint_width: Cell::new(0.0),
@@ -785,8 +785,8 @@ impl Widget for Slider {
             }
             let width = total_width.min(constraints.max_width);
             let height = height.clamp(constraints.min_height, constraints.max_height);
-            self.layout_bounds = Size::new(width, height);
-            return LayoutResult::fit(self.layout_bounds);
+            self.layout_bounds.set(Size::new(width, height));
+            return LayoutResult::fit(self.layout_bounds.get());
         }
 
         let track_height = match self.display_style {
@@ -828,11 +828,12 @@ impl Widget for Slider {
 
         let width = total_width.min(constraints.max_width);
         let height = height.clamp(constraints.min_height, constraints.max_height);
-        self.layout_bounds = Size::new(width, height);
-        LayoutResult::fit(self.layout_bounds)
+        self.layout_bounds.set(Size::new(width, height));
+        LayoutResult::fit(self.layout_bounds.get())
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        self.layout_bounds.set(Size::new(rect.width, rect.height));
         // Consume hover and focus animations
         {
             let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
@@ -892,10 +893,11 @@ impl Widget for Slider {
             Event::Pointer(pe) => {
                 // SPEC-HAL-210 INV-D3: Full-area hit testing
                 let (local_x, local_y) = pe.local_pos;
+                let bounds = self.layout_bounds.get();
                 let inside = local_x >= 0.0
-                    && local_x <= self.layout_bounds.width
+                    && local_x <= bounds.width
                     && local_y >= 0.0
-                    && local_y <= self.layout_bounds.height;
+                    && local_y <= bounds.height;
 
                 match pe.kind {
                     PointerEventKind::Down
