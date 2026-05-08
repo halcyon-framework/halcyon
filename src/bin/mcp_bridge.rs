@@ -115,6 +115,41 @@ fn tool_definitions() -> Value {
                     },
                     "required": ["instruction"]
                 }
+            },
+            {
+                "name": "halcyon_remove_widget",
+                "description": "Remove a widget and its subtree from the Canvas.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "widget_id": { "type": "number" }
+                    },
+                    "required": ["widget_id"]
+                }
+            },
+            {
+                "name": "halcyon_move_widget",
+                "description": "Reparent a widget under a different parent at a specified index.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "widget_id": { "type": "number" },
+                        "new_parent_id": { "type": "number" },
+                        "index": { "type": "number" }
+                    },
+                    "required": ["widget_id", "new_parent_id"]
+                }
+            },
+            {
+                "name": "halcyon_clear_children",
+                "description": "Remove all children of a container widget. Useful for resetting a section.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "widget_id": { "type": "number" }
+                    },
+                    "required": ["widget_id"]
+                }
             }
         ]
     })
@@ -352,6 +387,120 @@ fn handle_instruct_agent(tower_port: u16, args: &Value) -> Value {
     }
 }
 
+fn handle_remove_widget(canvas_ws: &str, args: &Value) -> Value {
+    let widget_id = args.get("widget_id").and_then(|v| v.as_u64()).unwrap_or(0);
+
+    let action = json!({"RemoveWidget": {"widget_id": widget_id}});
+    let action_str = action.to_string();
+
+    let mut ws = match canvas_connect(canvas_ws) {
+        Ok(w) => w,
+        Err(e) => return err_text(e),
+    };
+    if let Err(e) = canvas_send(&mut ws, &action_str) {
+        return err_text(e);
+    }
+    let response = match canvas_read_until(&mut ws, "CompositionResult", Duration::from_secs(2)) {
+        Ok(v) => v,
+        Err(e) => return err_text(e),
+    };
+    let _ = ws.close(None);
+
+    let success = response
+        .get("success")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let message = response
+        .get("message")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if success {
+        ok_text(format!("Removed widget {}: {}", widget_id, message))
+    } else {
+        err_text(format!("Failed to remove widget {}: {}", widget_id, message))
+    }
+}
+
+fn handle_move_widget(canvas_ws: &str, args: &Value) -> Value {
+    let widget_id = args.get("widget_id").and_then(|v| v.as_u64()).unwrap_or(0);
+    let new_parent_id = args
+        .get("new_parent_id")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    let index = args
+        .get("index")
+        .and_then(|v| v.as_u64())
+        .map(|i| i as usize);
+
+    let action = json!({"MoveWidget": {
+        "widget_id": widget_id,
+        "new_parent_id": new_parent_id,
+        "index": index
+    }});
+    let action_str = action.to_string();
+
+    let mut ws = match canvas_connect(canvas_ws) {
+        Ok(w) => w,
+        Err(e) => return err_text(e),
+    };
+    if let Err(e) = canvas_send(&mut ws, &action_str) {
+        return err_text(e);
+    }
+    let response = match canvas_read_until(&mut ws, "CompositionResult", Duration::from_secs(2)) {
+        Ok(v) => v,
+        Err(e) => return err_text(e),
+    };
+    let _ = ws.close(None);
+
+    let success = response
+        .get("success")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let message = response
+        .get("message")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if success {
+        ok_text(format!("Moved widget {}: {}", widget_id, message))
+    } else {
+        err_text(format!("Failed to move widget {}: {}", widget_id, message))
+    }
+}
+
+fn handle_clear_children(canvas_ws: &str, args: &Value) -> Value {
+    let widget_id = args.get("widget_id").and_then(|v| v.as_u64()).unwrap_or(0);
+
+    let action = json!({"ClearChildren": {"widget_id": widget_id}});
+    let action_str = action.to_string();
+
+    let mut ws = match canvas_connect(canvas_ws) {
+        Ok(w) => w,
+        Err(e) => return err_text(e),
+    };
+    if let Err(e) = canvas_send(&mut ws, &action_str) {
+        return err_text(e);
+    }
+    let response = match canvas_read_until(&mut ws, "CompositionResult", Duration::from_secs(2)) {
+        Ok(v) => v,
+        Err(e) => return err_text(e),
+    };
+    let _ = ws.close(None);
+
+    let success = response
+        .get("success")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let message = response
+        .get("message")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if success {
+        ok_text(format!("Cleared children of widget {}: {}", widget_id, message))
+    } else {
+        err_text(format!("Failed to clear children: {}", message))
+    }
+}
+
 // ---------- Main loop ---------------------------------------------------
 
 fn main() {
@@ -439,6 +588,9 @@ fn main() {
                     "halcyon_add_widget" => handle_add_widget(&canvas_ws, &arguments),
                     "halcyon_configure_widget" => handle_configure_widget(&canvas_ws, &arguments),
                     "halcyon_instruct_agent" => handle_instruct_agent(tower_port, &arguments),
+                    "halcyon_remove_widget" => handle_remove_widget(&canvas_ws, &arguments),
+                    "halcyon_move_widget" => handle_move_widget(&canvas_ws, &arguments),
+                    "halcyon_clear_children" => handle_clear_children(&canvas_ws, &arguments),
                     other => err_text(format!("Unknown tool: {}", other)),
                 };
 
