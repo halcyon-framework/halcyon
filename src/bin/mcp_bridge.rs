@@ -1,0 +1,480 @@
+// SPEC-HAL-320: Halcyon MCP Bridge
+//
+// Speaks MCP (Model Context Protocol) over stdio (JSON-RPC 2.0 with
+// Content-Length framing). Internally bridges to:
+//   - Tower TCP control channel (default: localhost:9318)
+//   - Canvas WebSocket agent server (default: ws://127.0.0.1:9317)
+//
+// Phase 1 tools:
+//   - halcyon_status         — Tower + Canvas connection status
+//   - halcyon_view_tree      — compact tree of current Canvas UI
+//   - halcyon_add_widget     — add widget via composition action
+//   - halcyon_configure_widget — update widget config
+//   - halcyon_instruct_agent — natural-language instruction to Tower
+//
+// All diagnostic output goes to stderr. stdout is reserved for MCP
+// protocol messages exclusively.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use tungstenite::Message;
+use tungstenite::client::connect;
+use tungstenite::stream::MaybeTlsStream;
+
+// ---------- MCP transport (Content-Length framing) -----------------------
+
+fn read_message<R: BufRead>(reader: &mut R) -> Option<Value> {
+    let mut content_length: Option<usize> = None;
+
+    // Read headers until blank line
+    loop {
+        let mut line = String::new();
+        let n = reader.read_line(&mut line).ok()?;
+        if n == 0 {
+            return None; // EOF
+        }
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        if trimmed.is_empty() {
+            break;
+        }
+        if let Some(rest) = trimmed.strip_prefix("Content-Length:") {
+            content_length = rest.trim().parse::<usize>().ok();
+        }
+    }
+
+    let len = content_length?;
+    let mut buf = vec![0u8; len];
+    reader.read_exact(&mut buf).ok()?;
+    serde_json::from_slice::<Value>(&buf).ok()
+}
+
+fn write_message<W: Write>(writer: &mut W, msg: &Value) {
+    let body = serde_json::to_vec(msg).expect("serialize MCP message");
+    let header = format!("Content-Length: {}\r\n\r\n", body.len());
+    let _ = writer.write_all(header.as_bytes());
+    let _ = writer.write_all(&body);
+    let _ = writer.flush();
+}
+
+// ---------- Tool registry -----------------------------------------------
+
+fn tool_definitions() -> Value {
+    json!({
+        "tools": [
+            {
+                "name": "halcyon_status",
+                "description": "Query Tower agent and Canvas connection status. Returns model name, connection state, widget count.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {}
+                }
+            },
+            {
+                "name": "halcyon_view_tree",
+                "description": "Get compact tree representation of the current Canvas UI.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {}
+                }
+            },
+            {
+                "name": "halcyon_add_widget",
+                "description": "Add a widget to the Canvas. Sends an AddWidget composition action.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "parent_id": { "type": "number" },
+                        "widget_type": { "type": "string" },
+                        "config": { "type": "object" }
+                    },
+                    "required": ["parent_id", "widget_type"]
+                }
+            },
+            {
+                "name": "halcyon_configure_widget",
+                "description": "Update widget configuration. Sends a ConfigureWidget composition action.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "widget_id": { "type": "number" },
+                        "config": { "type": "object" }
+                    },
+                    "required": ["widget_id", "config"]
+                }
+            },
+            {
+                "name": "halcyon_instruct_agent",
+                "description": "Send a natural language instruction to Tower. Tower translates via local LLM and executes composition commands.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "instruction": { "type": "string" }
+                    },
+                    "required": ["instruction"]
+                }
+            }
+        ]
+    })
+}
+
+// ---------- Tool result helpers -----------------------------------------
+
+fn ok_text(text: impl Into<String>) -> Value {
+    json!({
+        "content": [{ "type": "text", "text": text.into() }],
+        "isError": false
+    })
+}
+
+fn err_text(text: impl Into<String>) -> Value {
+    json!({
+        "content": [{ "type": "text", "text": text.into() }],
+        "isError": true
+    })
+}
+
+// ---------- Tower TCP helpers -------------------------------------------
+
+fn tower_call(port: u16, request: &str, read_timeout: Duration) -> Result<String, String> {
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .map_err(|e| format!("Tower not reachable on port {}: {}", port, e))?;
+    stream
+        .set_read_timeout(Some(read_timeout))
+        .map_err(|e| format!("set_read_timeout: {}", e))?;
+    stream
+        .set_write_timeout(Some(Duration::from_secs(5)))
+        .map_err(|e| format!("set_write_timeout: {}", e))?;
+
+    let mut line = String::new();
+    line.push_str(request);
+    if !line.ends_with('\n') {
+        line.push('\n');
+    }
+    stream
+        .write_all(line.as_bytes())
+        .map_err(|e| format!("Tower write failed: {}", e))?;
+    stream
+        .flush()
+        .map_err(|e| format!("Tower flush failed: {}", e))?;
+
+    let mut reader = BufReader::new(stream);
+    let mut response = String::new();
+    reader
+        .read_line(&mut response)
+        .map_err(|e| format!("Tower read failed: {}", e))?;
+    Ok(response.trim().to_string())
+}
+
+// ---------- Canvas WebSocket helpers ------------------------------------
+
+type CanvasWs = tungstenite::WebSocket<MaybeTlsStream<std::net::TcpStream>>;
+
+fn canvas_connect(url: &str) -> Result<CanvasWs, String> {
+    let (ws, _resp) =
+        connect(url).map_err(|e| format!("Canvas not reachable on {}: {}", url, e))?;
+    if let MaybeTlsStream::Plain(stream) = ws.get_ref() {
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
+    }
+    Ok(ws)
+}
+
+fn canvas_send(ws: &mut CanvasWs, action: &str) -> Result<(), String> {
+    ws.send(Message::Text(action.into()))
+        .map_err(|e| format!("Canvas send failed: {}", e))
+}
+
+fn canvas_read_until(
+    ws: &mut CanvasWs,
+    needle: &str,
+    timeout: Duration,
+) -> Result<Value, String> {
+    let deadline = std::time::Instant::now() + timeout;
+    while std::time::Instant::now() < deadline {
+        match ws.read() {
+            Ok(Message::Text(text)) => {
+                if text.contains(needle) {
+                    return serde_json::from_str::<Value>(&text)
+                        .map_err(|e| format!("Canvas response parse error: {}", e));
+                }
+            }
+            Ok(Message::Close(_)) => return Err("Canvas closed connection".into()),
+            Ok(_) => {}
+            Err(tungstenite::Error::Io(e))
+                if e.kind() == std::io::ErrorKind::WouldBlock
+                    || e.kind() == std::io::ErrorKind::TimedOut =>
+            {
+                continue;
+            }
+            Err(e) => return Err(format!("Canvas read failed: {}", e)),
+        }
+    }
+    Err(format!("Timeout waiting for {} from Canvas", needle))
+}
+
+// ---------- Tool handlers -----------------------------------------------
+
+fn handle_status(tower_port: u16) -> Value {
+    match tower_call(
+        tower_port,
+        r#"{"type":"status","id":"mcp-1"}"#,
+        Duration::from_secs(5),
+    ) {
+        Ok(line) => ok_text(line),
+        Err(e) => {
+            let body = json!({ "connected": false, "error": e });
+            ok_text(body.to_string())
+        }
+    }
+}
+
+fn handle_view_tree(canvas_ws: &str) -> Value {
+    let mut ws = match canvas_connect(canvas_ws) {
+        Ok(w) => w,
+        Err(e) => return err_text(e),
+    };
+    let action = r#"{"Snapshot":{"name":"mcp","format":"compact"}}"#;
+    if let Err(e) = canvas_send(&mut ws, action) {
+        return err_text(e);
+    }
+    let response = match canvas_read_until(&mut ws, "BlueprintSnapshot", Duration::from_secs(5)) {
+        Ok(v) => v,
+        Err(e) => return err_text(e),
+    };
+    let _ = ws.close(None);
+    let tree = response
+        .get("data")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    ok_text(tree)
+}
+
+fn handle_add_widget(canvas_ws: &str, args: &Value) -> Value {
+    let parent_id = match args.get("parent_id").and_then(|v| v.as_u64()) {
+        Some(n) => n,
+        None => return err_text("missing or invalid parent_id"),
+    };
+    let widget_type = match args.get("widget_type").and_then(|v| v.as_str()) {
+        Some(s) => s.to_string(),
+        None => return err_text("missing or invalid widget_type"),
+    };
+    let config = args
+        .get("config")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+
+    let action = json!({
+        "AddWidget": {
+            "parent_id": parent_id,
+            "widget_type": widget_type,
+            "index": null,
+            "config": config,
+            "hint": null
+        }
+    });
+    let action_str = action.to_string();
+
+    let mut ws = match canvas_connect(canvas_ws) {
+        Ok(w) => w,
+        Err(e) => return err_text(e),
+    };
+    if let Err(e) = canvas_send(&mut ws, &action_str) {
+        return err_text(e);
+    }
+    let response = match canvas_read_until(&mut ws, "CompositionResult", Duration::from_secs(5)) {
+        Ok(v) => v,
+        Err(e) => return err_text(e),
+    };
+    let _ = ws.close(None);
+    ok_text(response.to_string())
+}
+
+fn handle_configure_widget(canvas_ws: &str, args: &Value) -> Value {
+    let widget_id = match args.get("widget_id").and_then(|v| v.as_u64()) {
+        Some(n) => n,
+        None => return err_text("missing or invalid widget_id"),
+    };
+    let config = match args.get("config") {
+        Some(v) => v.clone(),
+        None => return err_text("missing config"),
+    };
+
+    let action = json!({
+        "ConfigureWidget": {
+            "widget_id": widget_id,
+            "config": config
+        }
+    });
+    let action_str = action.to_string();
+
+    let mut ws = match canvas_connect(canvas_ws) {
+        Ok(w) => w,
+        Err(e) => return err_text(e),
+    };
+    if let Err(e) = canvas_send(&mut ws, &action_str) {
+        return err_text(e);
+    }
+    let response = match canvas_read_until(&mut ws, "CompositionResult", Duration::from_secs(5)) {
+        Ok(v) => v,
+        Err(e) => return err_text(e),
+    };
+    let _ = ws.close(None);
+    ok_text(response.to_string())
+}
+
+fn handle_instruct_agent(tower_port: u16, args: &Value) -> Value {
+    let instruction = match args.get("instruction").and_then(|v| v.as_str()) {
+        Some(s) => s.to_string(),
+        None => return err_text("missing or invalid instruction"),
+    };
+
+    let request = json!({
+        "type": "instruct",
+        "id": "mcp-inst",
+        "text": instruction
+    });
+    let req_str = request.to_string();
+
+    match tower_call(tower_port, &req_str, Duration::from_secs(30)) {
+        Ok(line) => {
+            // Extract `detail` if present, else return raw line.
+            if let Ok(parsed) = serde_json::from_str::<Value>(&line) {
+                if let Some(detail) = parsed.get("detail").and_then(|v| v.as_str()) {
+                    return ok_text(detail.to_string());
+                }
+            }
+            ok_text(line)
+        }
+        Err(e) => err_text(e),
+    }
+}
+
+// ---------- Main loop ---------------------------------------------------
+
+fn main() {
+    let canvas_ws = std::env::var("HALCYON_CANVAS_WS")
+        .unwrap_or_else(|_| "ws://127.0.0.1:9317".into());
+    let tower_port: u16 = std::env::var("TOWER_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(9318);
+
+    eprintln!("[MCP Bridge] Starting Halcyon MCP Bridge v0.1.0");
+    eprintln!("[MCP Bridge] Canvas: {}", canvas_ws);
+    eprintln!("[MCP Bridge] Tower: localhost:{}", tower_port);
+
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    let mut reader = BufReader::new(stdin.lock());
+    let mut writer = stdout.lock();
+
+    loop {
+        let msg = match read_message(&mut reader) {
+            Some(m) => m,
+            None => break, // stdin closed
+        };
+
+        let id = msg.get("id").cloned();
+        let method = msg
+            .get("method")
+            .and_then(|m| m.as_str())
+            .unwrap_or("")
+            .to_string();
+
+        match method.as_str() {
+            "initialize" => {
+                if let Some(id) = id {
+                    let resp = json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {
+                            "protocolVersion": "2024-11-05",
+                            "capabilities": { "tools": {} },
+                            "serverInfo": {
+                                "name": "halcyon-mcp-bridge",
+                                "version": "0.1.0"
+                            }
+                        }
+                    });
+                    write_message(&mut writer, &resp);
+                }
+            }
+            "notifications/initialized" => {
+                continue;
+            }
+            "tools/list" => {
+                if let Some(id) = id {
+                    let resp = json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": tool_definitions()
+                    });
+                    write_message(&mut writer, &resp);
+                }
+            }
+            "tools/call" => {
+                let id = match id {
+                    Some(i) => i,
+                    None => continue,
+                };
+                let params = msg.get("params").cloned().unwrap_or_else(|| json!({}));
+                let name = params
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let arguments = params
+                    .get("arguments")
+                    .cloned()
+                    .unwrap_or_else(|| json!({}));
+
+                eprintln!("[MCP Bridge] tools/call: {}", name);
+
+                let result = match name.as_str() {
+                    "halcyon_status" => handle_status(tower_port),
+                    "halcyon_view_tree" => handle_view_tree(&canvas_ws),
+                    "halcyon_add_widget" => handle_add_widget(&canvas_ws, &arguments),
+                    "halcyon_configure_widget" => handle_configure_widget(&canvas_ws, &arguments),
+                    "halcyon_instruct_agent" => handle_instruct_agent(tower_port, &arguments),
+                    other => err_text(format!("Unknown tool: {}", other)),
+                };
+
+                let resp = json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": result
+                });
+                write_message(&mut writer, &resp);
+            }
+            "ping" => {
+                if let Some(id) = id {
+                    let resp = json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {}
+                    });
+                    write_message(&mut writer, &resp);
+                }
+            }
+            _ => {
+                eprintln!("[MCP Bridge] Unknown method: {}", method);
+                if let Some(id) = id {
+                    let resp = json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "error": {
+                            "code": -32601,
+                            "message": format!("Method not found: {}", method)
+                        }
+                    });
+                    write_message(&mut writer, &resp);
+                }
+            }
+        }
+    }
+
+    eprintln!("[MCP Bridge] Shutting down.");
+}

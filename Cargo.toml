@@ -46,6 +46,10 @@ freetype-rs = "0.38.0"
 name = "tower-ctl"
 path = "src/bin/tower_ctl.rs"
 
+[[bin]]
+name = "mcp-bridge"
+path = "src/bin/mcp_bridge.rs"
+
 # Enable test-harness feature for integration tests
 [dev-dependencies]
 halcyon = { path = ".", features = ["test-harness"] }
