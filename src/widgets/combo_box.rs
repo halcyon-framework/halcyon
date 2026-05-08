@@ -981,8 +981,6 @@ impl Widget for ComboBox {
         );
 
         // Full popup background — covers any text beneath popup.
-        // Uses surfaces.level3 (dropdown/popover elevation) for clear
-        // visual distinction from the underlying list/content.
         let popup_bg = cx.theme.colors.surfaces.content;
         let bg_run = cx.text_engine.shape(" ", font_size);
         cx.scene.push_text_with_backgrounds(
@@ -1021,7 +1019,7 @@ impl Widget for ComboBox {
             let bg_color = if self.highlighted_id == Some(*id) {
                 list_colors.row_hover
             } else {
-                cx.theme.colors.surfaces.level3
+                cx.theme.colors.surfaces.content
             };
             let mut backgrounds = vec![TextBackgroundSpan {
                 x_offset: -text_padding,

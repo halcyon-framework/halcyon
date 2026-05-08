@@ -677,6 +677,16 @@ impl Widget for SpinBox {
                                 self.on_semantic_event(SpinBoxEvent::FocusGain);
                                 self.pressed_region = region;
                                 cx.capture_pointer(PointerButton::Primary);
+                                // Activate immediately on press (value is trivially reversible)
+                                match region.unwrap() {
+                                    HitRegion::Decrement => {
+                                        self.on_semantic_event(SpinBoxEvent::Decrement);
+                                    }
+                                    HitRegion::Increment => {
+                                        self.on_semantic_event(SpinBoxEvent::Increment);
+                                    }
+                                    HitRegion::Value => {}
+                                }
                                 true
                             }
                             Some(HitRegion::Value) => {
@@ -691,20 +701,7 @@ impl Widget for SpinBox {
                         if pe.button != Some(PointerButton::Primary) {
                             return false;
                         }
-                        if let Some(pressed) = self.pressed_region.take() {
-                            // INV-C1: Emit only when release is in the same region as press.
-                            // INV-C2: Exactly-once per action.
-                            if region == Some(pressed) {
-                                match pressed {
-                                    HitRegion::Decrement => {
-                                        self.on_semantic_event(SpinBoxEvent::Decrement);
-                                    }
-                                    HitRegion::Increment => {
-                                        self.on_semantic_event(SpinBoxEvent::Increment);
-                                    }
-                                    HitRegion::Value => {}
-                                }
-                            }
+                        if self.pressed_region.take().is_some() {
                             true
                         } else {
                             false
