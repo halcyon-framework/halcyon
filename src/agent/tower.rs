@@ -888,8 +888,8 @@ fn handle_instruct(
             s.widget_count = count;
         }
 
-        // 2. Build prompt.
-        let messages = vec![
+        // 3. Call LLM with retry (up to 3 attempts).
+        let mut messages = vec![
             serde_json::json!({
                 "role": "system",
                 "content": COMPOSITION_SYSTEM_PROMPT
@@ -903,14 +903,46 @@ fn handle_instruct(
             }),
         ];
 
-        // 3. Call LLM.
-        let response = llm
-            .chat(&messages)
-            .map_err(|e| format!("LLM call failed: {}", e))?;
+        let cmd_json = {
+            let mut result = None;
+            for attempt in 0..3u32 {
+                let response = llm
+                    .chat(&messages)
+                    .map_err(|e| format!("LLM call failed: {}", e))?;
 
-        // 4. Parse LLM response — extract JSON, decompose into command list.
-        let cmd_json = Tower::extract_json(&response)
-            .ok_or_else(|| format!("LLM response was not valid JSON: {}", response))?;
+                let trimmed = response.trim();
+                messages.push(serde_json::json!({
+                    "role": "assistant",
+                    "content": trimmed
+                }));
+
+                if let Some(json) = Tower::extract_json(trimmed) {
+                    if Tower::is_valid_action(&json) {
+                        result = Some(json);
+                        break;
+                    } else {
+                        eprintln!("[Tower] Instruct: invalid action schema (attempt {}): {}", attempt + 1, json);
+                        messages.push(serde_json::json!({
+                            "role": "user",
+                            "content": "Your response was not a valid composition command. Respond with ONLY a JSON object using AddWidget, ConfigureWidget, RemoveWidget, MoveWidget, ClearChildren, or a Sequence of these. No extra text."
+                        }));
+                    }
+                } else if trimmed.is_empty() {
+                    eprintln!("[Tower] Instruct: empty response (attempt {})", attempt + 1);
+                    messages.push(serde_json::json!({
+                        "role": "user",
+                        "content": "You returned an empty response. Send a JSON composition command."
+                    }));
+                } else {
+                    eprintln!("[Tower] Instruct: non-JSON response (attempt {}): {}", attempt + 1, trimmed);
+                    messages.push(serde_json::json!({
+                        "role": "user",
+                        "content": "Your response was not valid JSON. Respond with ONLY a raw JSON object. No markdown, no explanation, no code fences."
+                    }));
+                }
+            }
+            result.ok_or_else(|| "LLM failed to produce valid composition commands after 3 attempts".to_string())?
+        };
         let parsed: Value = serde_json::from_str(&cmd_json)
             .map_err(|e| format!("LLM response parse error: {}", e))?;
         let cmd_list: Vec<Value> =
