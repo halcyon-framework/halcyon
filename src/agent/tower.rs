@@ -17,6 +17,14 @@ use tungstenite::Message;
 use tungstenite::client::connect;
 use tungstenite::stream::MaybeTlsStream;
 
+/// Max total character budget for conversation history.
+/// Roughly 3000-4000 tokens at ~4 chars/token.
+const CONTEXT_CHAR_BUDGET: usize = 12_000;
+
+/// Number of recent messages to keep when trimming.
+/// System prompt (index 0) is always kept separately.
+const CONTEXT_KEEP_RECENT: usize = 10;
+
 /// SPEC-HAL-320 control protocol — request from external client (MCP Bridge,
 /// designer, scripts) to the running Tower daemon. Line-delimited JSON.
 #[derive(Debug, Deserialize)]
@@ -418,6 +426,9 @@ impl Tower {
             // Any events generated during LLM inference will be caught by
             // the next iteration's drain_events call — they accumulate
             // in the WebSocket buffer and are not lost.
+
+            // SPEC-HAL-318 §6.2: Trim context to prevent unbounded growth.
+            trim_context(&mut messages);
         }
 
         eprintln!("[Tower] Shutting down.");
@@ -674,6 +685,38 @@ impl Tower {
 
         summary
     }
+}
+
+/// Trim conversation history to stay within context budget.
+/// Keeps: system prompt (index 0) + last CONTEXT_KEEP_RECENT messages.
+/// Drops everything in between.
+fn trim_context(messages: &mut Vec<Value>) {
+    let total_chars: usize = messages.iter().map(|m| {
+        m.get("content")
+            .and_then(|c| c.as_str())
+            .map(|s| s.len())
+            .unwrap_or(0)
+    }).sum();
+
+    if total_chars <= CONTEXT_CHAR_BUDGET {
+        return;
+    }
+
+    if messages.len() <= CONTEXT_KEEP_RECENT + 1 {
+        return; // Not enough messages to trim
+    }
+
+    // Keep system prompt (index 0) + last CONTEXT_KEEP_RECENT messages
+    let keep_from = messages.len() - CONTEXT_KEEP_RECENT;
+    let kept_tail: Vec<Value> = messages.drain(keep_from..).collect();
+    messages.truncate(1); // Keep only system prompt
+    messages.extend(kept_tail);
+
+    eprintln!(
+        "[Tower] Context trimmed: {} messages, ~{} chars",
+        messages.len(),
+        messages.iter().map(|m| m.get("content").and_then(|c| c.as_str()).map(|s| s.len()).unwrap_or(0)).sum::<usize>()
+    );
 }
 
 type SharedWs = Arc<Mutex<tungstenite::WebSocket<MaybeTlsStream<std::net::TcpStream>>>>;
