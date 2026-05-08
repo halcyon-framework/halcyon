@@ -211,6 +211,159 @@ pub fn create_widget(widget_type: &str, config: &Value) -> Option<Box<dyn Widget
         }
         "FlexSpacer" => Some(Box::new(crate::widgets::flex_spacer::FlexSpacer::new())),
 
+        "SectionHeader" => {
+            let text = config.get("text").and_then(|v| v.as_str()).unwrap_or("Section");
+            let mut sh = crate::widgets::section_header::SectionHeader::new(text);
+            if let Some(secondary) = config.get("secondary").and_then(|v| v.as_str()) {
+                sh = sh.with_secondary(secondary);
+            }
+            Some(Box::new(sh))
+        }
+
+        "TextBlock" => {
+            let text = config.get("text").and_then(|v| v.as_str()).unwrap_or("");
+            let mut tb = crate::widgets::text_block::TextBlock::new(text);
+            if let Some(size) = config.get("font_size").and_then(|v| v.as_f64()) {
+                tb = tb.with_size(size as f32);
+            }
+            if let Some(align) = config.get("align").and_then(|v| v.as_str()) {
+                use crate::core::paragraph::TextAlign;
+                let alignment = match align {
+                    "center" => TextAlign::Center,
+                    "right" => TextAlign::Right,
+                    _ => TextAlign::Left,
+                };
+                tb = tb.with_align(alignment);
+            }
+            Some(Box::new(tb))
+        }
+
+        "BusyIndicator" => {
+            let mut bi = crate::widgets::busy_indicator::BusyIndicator::new();
+            if let Some(label) = config.get("label").and_then(|v| v.as_str()) {
+                bi = bi.with_label(label);
+            }
+            Some(Box::new(bi))
+        }
+
+        "Gauge" => {
+            let mut g = crate::widgets::gauge::Gauge::new();
+            if let Some(value) = config.get("value").and_then(|v| v.as_f64()) {
+                g = g.with_value(value);
+            }
+            if let Some(label) = config.get("label").and_then(|v| v.as_str()) {
+                let mut cfg = crate::widgets::gauge::GaugeConfig::default();
+                cfg.label = Some(label.to_string());
+                if let Some(min) = config.get("min").and_then(|v| v.as_f64()) {
+                    cfg.min = min;
+                }
+                if let Some(max) = config.get("max").and_then(|v| v.as_f64()) {
+                    cfg.max = max;
+                }
+                g = g.with_config(cfg);
+                // Re-apply value after config (config changes range)
+                if let Some(value) = config.get("value").and_then(|v| v.as_f64()) {
+                    g = g.with_value(value);
+                }
+            } else {
+                // No label but maybe min/max
+                let has_range = config.get("min").is_some() || config.get("max").is_some();
+                if has_range {
+                    let mut cfg = crate::widgets::gauge::GaugeConfig::default();
+                    if let Some(min) = config.get("min").and_then(|v| v.as_f64()) {
+                        cfg.min = min;
+                    }
+                    if let Some(max) = config.get("max").and_then(|v| v.as_f64()) {
+                        cfg.max = max;
+                    }
+                    g = g.with_config(cfg);
+                    if let Some(value) = config.get("value").and_then(|v| v.as_f64()) {
+                        g = g.with_value(value);
+                    }
+                }
+            }
+            Some(Box::new(g))
+        }
+
+        "LinearGauge" => {
+            let mut cfg = crate::widgets::linear_gauge::LinearGaugeConfig::default();
+            if let Some(min) = config.get("min").and_then(|v| v.as_f64()) {
+                cfg.min = min;
+            }
+            if let Some(max) = config.get("max").and_then(|v| v.as_f64()) {
+                cfg.max = max;
+            }
+            if let Some(label) = config.get("label").and_then(|v| v.as_str()) {
+                cfg.label = Some(label.to_string());
+            }
+            let value = config.get("value").and_then(|v| v.as_f64()).unwrap_or(cfg.min);
+            Some(Box::new(
+                crate::widgets::linear_gauge::LinearGauge::new(cfg).with_value(value),
+            ))
+        }
+
+        "Sparkline" => {
+            let mut sl = crate::widgets::sparkline::Sparkline::new();
+            if let Some(data) = config.get("data").and_then(|v| v.as_array()) {
+                let values: Vec<f64> = data.iter().filter_map(|v| v.as_f64()).collect();
+                sl = sl.with_data(values);
+            }
+            Some(Box::new(sl))
+        }
+
+        "TimePicker" => {
+            let hour = config.get("hour").and_then(|v| v.as_u64()).unwrap_or(12) as u8;
+            let minute = config.get("minute").and_then(|v| v.as_u64()).unwrap_or(0) as u8;
+            let second = config.get("second").and_then(|v| v.as_u64()).map(|n| n as u8);
+            let value = crate::widgets::time_picker::TimeValue { hour, minute, second };
+            let mut tp = crate::widgets::time_picker::TimePicker::new(value);
+            if config.get("show_seconds").and_then(|v| v.as_bool()).unwrap_or(false) {
+                tp = tp.with_seconds(true);
+            }
+            Some(Box::new(tp))
+        }
+
+        "DatePickerField" => {
+            Some(Box::new(crate::widgets::date_picker_field::DatePickerField::new()))
+        }
+
+        "ColorPickerField" => {
+            Some(Box::new(crate::widgets::color_picker_field::ColorPickerField::new()))
+        }
+
+        "SegmentedControl" => {
+            let segments: Vec<crate::widgets::segmented_control::Segment> = config
+                .get("options")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str())
+                        .map(|s| crate::widgets::segmented_control::Segment::new(s))
+                        .collect()
+                })
+                .unwrap_or_else(|| {
+                    vec![
+                        crate::widgets::segmented_control::Segment::new("Option A"),
+                        crate::widgets::segmented_control::Segment::new("Option B"),
+                    ]
+                });
+            let selected = config.get("selected").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            let selected = selected.min(segments.len().saturating_sub(1));
+            Some(Box::new(crate::widgets::segmented_control::SegmentedControl::new(segments, selected)))
+        }
+
+        "RangeSlider" => {
+            let min = config.get("min").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+            let max = config.get("max").and_then(|v| v.as_f64()).unwrap_or(100.0) as f32;
+            let low = config.get("low").and_then(|v| v.as_f64()).unwrap_or(min as f64) as f32;
+            let high = config.get("high").and_then(|v| v.as_f64()).unwrap_or(max as f64) as f32;
+            let mut rs = crate::widgets::range_slider::RangeSlider::new(min, max, low, high);
+            if let Some(label) = config.get("label").and_then(|v| v.as_str()) {
+                rs = rs.with_label(label);
+            }
+            Some(Box::new(rs))
+        }
+
         _ => None,
     }
 }
@@ -218,10 +371,12 @@ pub fn create_widget(widget_type: &str, config: &Value) -> Option<Box<dyn Widget
 /// List of all widget types the factory can create.
 pub fn available_types() -> &'static [&'static str] {
     &[
+        // Layout
         "Flex",
         "Container",
         "GroupBox",
         "ScrollArea",
+        // Input
         "Button",
         "ComboBox",
         "TextField",
@@ -231,9 +386,23 @@ pub fn available_types() -> &'static [&'static str] {
         "Slider",
         "SpinBox",
         "RadioGroup",
+        "SegmentedControl",
+        "RangeSlider",
+        "TimePicker",
+        "DatePickerField",
+        "ColorPickerField",
+        "TagInput",       // Future — complex setup, placeholder
+        // Display
         "Label",
+        "TextBlock",
+        "SectionHeader",
         "ProgressBar",
+        "BusyIndicator",
+        "Gauge",
+        "LinearGauge",
+        "Sparkline",
         "Divider",
+        // Spacers
         "FixedSpacer",
         "FlexSpacer",
     ]
