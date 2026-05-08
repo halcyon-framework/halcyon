@@ -487,11 +487,15 @@ impl Widget for Checkbox {
             None,
         );
 
-        // Press overlay (visual depress on Down)
-        let press_alpha = self.press_t.get();
-        if press_alpha > 0.001 {
-            let alpha = press_alpha * press_alpha * 0.15;
+        // Press overlay: positive = darken (press-in), negative = brighten (release flash)
+        let press_val = self.press_t.get();
+        if press_val > 0.001 {
+            let alpha = press_val * press_val * 0.15;
             let overlay_color = crate::core::paint::Color::from_srgb(0.0, 0.0, 0.0, alpha);
+            cx.scene.push_rect(snapped_box, overlay_color, 3, None);
+        } else if press_val < -0.001 {
+            let alpha = press_val.abs() * 0.5;
+            let overlay_color = crate::core::paint::Color::from_srgb(1.0, 1.0, 1.0, alpha);
             cx.scene.push_rect(snapped_box, overlay_color, 3, None);
         }
 
@@ -679,15 +683,15 @@ impl Widget for Checkbox {
                         if self.state.active && inside {
                             self.on_semantic_event(CheckboxEvent::Activate);
                             // check_t animation already in flight from PointerDown.
-                            // Release press
+                            // Release press with overshoot (back-easing) for "click landed" flash.
                             if let Some(old) = self.press_anim.get() {
                                 cx.cancel_animation(old);
                             }
                             let press_anim = Animation {
-                                from: self.press_t.get(),
+                                from: -0.35,
                                 to: 0.0,
-                                duration: 0.04,
-                                easing: Easing::EaseIn,
+                                duration: 0.15,
+                                easing: Easing::EaseOut,
                             };
                             if let Some(handle) = cx.start_animation(press_anim) {
                                 self.press_anim.set(Some(handle));
