@@ -17,7 +17,7 @@ fn main() {
 
     if args.is_empty() {
         eprintln!("Usage: tower-ctl <command> [args]");
-        eprintln!("Commands: status, findings, objective <text>, report <id>, shutdown");
+        eprintln!("Commands: status, instruct <text>");
         std::process::exit(1);
     }
 
@@ -27,40 +27,13 @@ fn main() {
         .unwrap_or(9318);
 
     let cmd_json = match args[0].as_str() {
-        "status" => r#"{"cmd":"status"}"#.to_string(),
-        "findings" => r#"{"cmd":"findings"}"#.to_string(),
-        "shutdown" => r#"{"cmd":"shutdown"}"#.to_string(),
-        "objective" => {
+        "status" => r#"{"type":"status","id":"ctl-1"}"#.to_string(),
+        "objective" | "instruct" => {
             let text = args.get(1).map(|s| s.as_str()).unwrap_or("explore freely");
             format!(
-                r#"{{"cmd":"objective","instruction":"{}"}}"#,
+                r#"{{"type":"instruct","id":"ctl-2","text":"{}"}}"#,
                 text.replace('"', r#"\""#)
             )
-        }
-        "report" => {
-            let id = args.get(1).map(|s| s.as_str()).unwrap_or("unknown");
-            format!(r#"{{"cmd":"report","id":"{}"}}"#, id)
-        }
-        "query" => {
-            let query_type = args.get(1).map(|s| s.as_str()).unwrap_or("visible_widgets");
-            match query_type {
-                "widgets" | "visible_widgets" => {
-                    r#"{"cmd":"query","query_json":"{\"query\":\"visible_widgets\"}"}"#.to_string()
-                }
-                "focus" | "focus_state" => {
-                    r#"{"cmd":"query","query_json":"{\"query\":\"focus_state\"}"}"#.to_string()
-                }
-                "tab" | "tab_order" => {
-                    r#"{"cmd":"query","query_json":"{\"query\":\"tab_order\"}"}"#.to_string()
-                }
-                "tree" | "widget_tree" => {
-                    r#"{"cmd":"query","query_json":"{\"query\":\"widget_tree\"}"}"#.to_string()
-                }
-                _ => {
-                    eprintln!("Unknown query: {}", query_type);
-                    std::process::exit(1);
-                }
-            }
         }
         other => {
             eprintln!("Unknown command: {}", other);
