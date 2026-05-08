@@ -2922,13 +2922,11 @@ pub fn run_ui_loop<F>(
 
             // Fallback: normal widget routing
             // SPEC-HAL-038 Stage 2: Pass root for Tab navigation
-            // SPEC-HAL-021 Stage 4: Inject animation capability ONLY for PointerMove (hover)
-            // INV-TL-2: Router accepts animation capability but does not own or create it
-            let animation = if matches!(event, FusedInputEvent::PointerMove { .. }) {
-                Some(transition_layer.animation_context())
-            } else {
-                None
-            };
+            // SPEC-HAL-021 Stage 5: Animation capability for all event types.
+            // Hover, toggle, activation — any widget interaction may start animations.
+            // INV-TL-2: Router accepts animation capability but does not own or create it.
+            // Phase-safe: event routing (Phase 1) is before timeline.advance (pre-layout).
+            let animation = Some(transition_layer.animation_context());
             event_router.route_input_event(
                 &mut widget_tree,
                 event,
@@ -6912,6 +6910,13 @@ impl App {
                                 event_router
                                     .set_frame_time_ms(ticker.frame_time_ms(frame_time.now));
 
+                                // SPEC-HAL-021 Stage 5: Advance timeline BEFORE events
+                                // so that animations started during this frame's events
+                                // get start_time = current now (not stale last_update_time).
+                                // ANIM-INV-4: Still before layout (events → advance → layout).
+                                let now_secs = ticker.frame_time_ms(frame_time.now) as f64 / 1000.0;
+                                transition_layer.advance(now_secs);
+
                                 // Route events through AppRoot first
                                 for event in fused_events.drain(..) {
                                     // SPEC-HAL-226A: Track pointer position for tooltip hover detection
@@ -7052,14 +7057,9 @@ impl App {
                                     ) {
                                         continue;
                                     }
-                                    // SPEC-HAL-021 Stage 4: Inject animation capability ONLY for PointerMove
-                                    // INV-TL-2: Router accepts but does not own animation
-                                    let animation =
-                                        if matches!(event, FusedInputEvent::PointerMove { .. }) {
-                                            Some(transition_layer.animation_context())
-                                        } else {
-                                            None
-                                        };
+                                    // SPEC-HAL-021 Stage 5: Animation capability for all event types.
+                                    // INV-TL-2: Router accepts but does not own animation.
+                                    let animation = Some(transition_layer.animation_context());
                                     event_router.route_input_event(
                                         &mut widget_tree,
                                         event,
@@ -7365,12 +7365,9 @@ impl App {
                                 }
 
                                 // Build and render scene
-                                // SPEC-HAL-021 Stage 3: Advance TransitionLayer and pass timeline to build_scene
                                 // SPEC-HAL-078 Stage 3: Pass active_layout_transitions for paint-time interpolation
                                 // SPEC-HAL-078 FIX: transition_layer and active_layout_transitions now mutable
-                                // INV-TL-3: Timeline does not request frames; caller decides when to call
-                                let now_secs = ticker.frame_time_ms(frame_time.now) as f64 / 1000.0;
-                                transition_layer.advance(now_secs);
+                                // SPEC-HAL-021 Stage 5: transition_layer.advance() ran BEFORE event routing.
                                 let frame_time_ms = ticker.frame_time_ms(frame_time.now);
                                 let frame_dt = frame_time.dt.as_secs_f32();
                                 // Take pending focus reveal for post-layout scroll adjustment
@@ -7452,6 +7449,10 @@ impl App {
                                 // Widget state may have changed (e.g. capture entered, zone switched)
                                 // and needs_animation() may now return true when it didn't before.
                                 if widget_tree.any_widget_needs_animation() {
+                                    animation_needed = true;
+                                }
+                                // SPEC-HAL-021: Keep frames alive while timeline animations are active.
+                                if transition_layer.has_active_animations() {
                                     animation_needed = true;
                                 }
 

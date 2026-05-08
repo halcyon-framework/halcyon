@@ -385,82 +385,37 @@ impl Widget for Switch {
             );
         }
 
-        // Thumb — half-width rectangle, full track height, slides between left and right.
+        // Thumb — two-segment rendering.
+        // Left half and right half painted with different colors based on toggle state.
+        // This avoids relying on a moveable rect (which has a rendering issue).
         let t = self.toggle_t.get();
-        let thumb_width = track_width / 2.0;
-        let thumb_height = track_height;
-        let thumb_travel = track_width - thumb_width;
-        let thumb_x_logical = rect.x + thumb_travel * t;
-        let thumb_y_logical = track_y;
+        let half_w = track_width / 2.0;
 
-        let thumb_x_snapped = snap_to_physical(thumb_x_logical, scale);
-        let thumb_y_snapped = snap_to_physical(thumb_y_logical, scale);
-        let thumb_w_snapped =
-            snap_to_physical(thumb_x_logical + thumb_width, scale) - thumb_x_snapped;
-        let thumb_h_snapped =
-            snap_to_physical(thumb_y_logical + thumb_height, scale) - thumb_y_snapped;
+        // Left segment: [bx, bx + half_w]
+        let left_x = bx;
+        let left_w = snap_to_physical(rect.x + half_w, scale) - bx;
 
-        let thumb_rect = RectF::new(thumb_x_snapped, thumb_y_snapped, thumb_w_snapped, thumb_h_snapped);
+        // Right segment: [bx + half_w, bx + track_width]
+        let right_x = snap_to_physical(rect.x + half_w, scale);
+        let right_w = br - right_x;
 
-        let thumb_color = if self.state.disabled {
-            theme.colors.typography.muted
-        } else if self.state.on {
-            Color::from_srgb(1.0, 1.0, 1.0, 1.0)
+        // Colors: ON = left is empty (track bg), right is accent
+        //         OFF = left is thumb color, right is empty (track bg)
+        let (left_color, right_color) = if self.state.disabled {
+            (theme.colors.typography.muted, track_bg)
+        } else if t > 0.5 {
+            // ON: accent on the right
+            (track_bg, theme.colors.accents.primary)
         } else {
-            theme.colors.borders.strong
+            // OFF: muted thumb on the left
+            (theme.colors.borders.strong, track_bg)
         };
 
-        cx.scene.push_rect(thumb_rect, thumb_color, 4, None);
+        let left_rect = RectF::new(left_x, by, left_w, bh);
+        let right_rect = RectF::new(right_x, by, right_w, bh);
 
-        // Thumb border for visual definition
-        let thumb_border_color = if self.state.on {
-            cx.theme.colors.borders.highlight
-        } else {
-            cx.theme.colors.borders.default
-        };
-        // Top
-        cx.scene.push_rect(
-            RectF::new(thumb_rect.x, thumb_rect.y, thumb_rect.width, one_px),
-            thumb_border_color,
-            5,
-            None,
-        );
-        // Left
-        cx.scene.push_rect(
-            RectF::new(
-                thumb_rect.x,
-                thumb_rect.y + one_px,
-                one_px,
-                thumb_rect.height - 2.0 * one_px,
-            ),
-            thumb_border_color,
-            5,
-            None,
-        );
-        // Bottom
-        cx.scene.push_rect(
-            RectF::new(
-                thumb_rect.x,
-                thumb_rect.y + thumb_rect.height - one_px,
-                thumb_rect.width,
-                one_px,
-            ),
-            thumb_border_color,
-            5,
-            None,
-        );
-        // Right
-        cx.scene.push_rect(
-            RectF::new(
-                thumb_rect.x + thumb_rect.width - one_px,
-                thumb_rect.y + one_px,
-                one_px,
-                thumb_rect.height - 2.0 * one_px,
-            ),
-            thumb_border_color,
-            5,
-            None,
-        );
+        cx.scene.push_rect(left_rect, left_color, 4, cx.scene_key);
+        cx.scene.push_rect(right_rect, right_color, 4, cx.scene_key);
 
         // SPEC-HAL-208 INV-C2: Paint label text after track
         if let Some(label_text) = &self.label {
