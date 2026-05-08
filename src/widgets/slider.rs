@@ -170,6 +170,7 @@ pub struct Slider {
     cached_thumb_diameter: f32,
     /// Actual rendered track width from last paint.
     cached_paint_width: Cell<f32>,
+    cached_thumb_snapped: Cell<f32>,
     hover_t: Cell<f32>,
     hover_anim: Cell<Option<TransitionHandle>>,
     drag_anim: Cell<Option<TransitionHandle>>,
@@ -208,6 +209,7 @@ impl Slider {
             cached_track_length: 0.0,
             cached_thumb_diameter: 0.0,
             cached_paint_width: Cell::new(0.0),
+            cached_thumb_snapped: Cell::new(0.0),
             hover_t: Cell::new(0.0),
             hover_anim: Cell::new(None),
             drag_anim: Cell::new(None),
@@ -329,8 +331,9 @@ impl Slider {
     /// Convert a local X position to a domain value using cached geometry.
     fn x_to_value(&self, local_x: f32) -> f32 {
         let track_w = self.cached_paint_width.get();
-        let thumb_radius = self.cached_thumb_diameter * 0.5;
-        let usable = track_w - self.cached_thumb_diameter;
+        let thumb_d = self.cached_thumb_snapped.get();
+        let thumb_radius = thumb_d * 0.5;
+        let usable = track_w - thumb_d;
         let t = if usable > 0.0 {
             ((local_x - thumb_radius) / usable).clamp(0.0, 1.0)
         } else {
@@ -358,7 +361,7 @@ impl Slider {
 
     /// Convert a local X position to a domain value for bar style (no thumb offset).
     fn x_to_value_bar(&self, local_x: f32) -> f32 {
-        let t = (local_x / self.cached_track_length).clamp(0.0, 1.0);
+        let t = (local_x / self.cached_paint_width.get()).clamp(0.0, 1.0);
         self.domain.denormalize(t)
     }
 
@@ -511,6 +514,7 @@ impl Slider {
         let thumb_diameter_snapped =
             snap_to_physical(rect.y + (rect.height + thumb_diameter) * 0.5, scale)
                 - thumb_y_snapped;
+        self.cached_thumb_snapped.set(thumb_diameter_snapped);
         // Thumb position — use actual rendered track width
         let thumb_travel = bw - thumb_diameter_snapped;
         let thumb_x = bx + thumb_travel * t;
@@ -587,6 +591,7 @@ impl Slider {
         let bb = snap_to_physical(bar_y + bar_height, scale);
         let bw = br - bx;
         let bh = bb - by;
+        self.cached_paint_width.set(bw);
         let snapped_bar = RectF::new(bx, by, bw, bh);
 
         // Background fill

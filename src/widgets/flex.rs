@@ -326,6 +326,33 @@ impl Flex {
         // available space. Overflow is reported via LayoutResult.content_size;
         // returned size is clamped to constraints below.
 
+        // Re-layout pass: give children tight main-axis constraints so their
+        // internal layout uses the correct allocated size (CSS Flexbox behavior).
+        // This fixes children that measured with loose constraints but now have
+        // a different final size after grow/shrink distribution.
+        for it in &mut items {
+            // Skip children whose size didn't change
+            if (it.final_main - it.base_main).abs() < 0.5 {
+                continue;
+            }
+            let tight = match self.axis {
+                Axis::Horizontal => Constraints::new(
+                    it.final_main,
+                    it.final_main,
+                    0.0,
+                    cross_max_space,
+                ),
+                Axis::Vertical => Constraints::new(
+                    0.0,
+                    cross_max_space,
+                    it.final_main,
+                    it.final_main,
+                ),
+            };
+            let re_measured = cx.layout_child(it.node, tight);
+            it.cross = cross_size(re_measured, self.axis);
+        }
+
         // Cross axis sizing - respect min constraint for tight layouts
         let max_child_cross = items.iter().map(|it| it.cross).fold(0.0, f32::max);
         let cross_min_space = cross_min(&content_constraints, self.axis);
