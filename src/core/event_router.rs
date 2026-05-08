@@ -1041,15 +1041,6 @@ impl EventRouter {
     ) -> bool {
         use crate::core::widget::EventContext;
 
-        if matches!(event, Event::Pointer(pe) if matches!(pe.kind, PointerEventKind::Up)) {
-            eprintln!(
-                "[DISPATCH] PointerUp for {:?} phase={:?} animation={}",
-                widget_id.0,
-                phase,
-                animation.is_some()
-            );
-        }
-
         // SPEC-HAL-079 Phase-2: Assert we're in Routing phase for widget dispatch
         self.assert_routing_phase();
 

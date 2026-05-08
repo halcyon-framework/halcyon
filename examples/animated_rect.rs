@@ -38,7 +38,6 @@ fn main() {
 struct AnimatedRect {
     id: WidgetInternalId,
     t: Cell<f32>,
-    last_logged_t: Cell<f32>,
     toggle_anim: Cell<Option<TransitionHandle>>,
     on: Cell<bool>,
 }
@@ -48,7 +47,6 @@ impl AnimatedRect {
         Self {
             id: WidgetInternalId::new(),
             t: Cell::new(0.0),
-            last_logged_t: Cell::new(-1.0),
             toggle_anim: Cell::new(None),
             on: Cell::new(false),
         }
@@ -115,14 +113,6 @@ impl Widget for AnimatedRect {
             4,
             cx.scene_key,
         );
-
-        if (t - self.last_logged_t.get()).abs() > 0.01 {
-            eprintln!(
-                "[ANIMRECT] t={:.2} thumb_x={:.1} (rect.x={:.1})",
-                t, thumb_x_logical, rect.x
-            );
-            self.last_logged_t.set(t);
-        }
     }
 
     fn id(&self) -> WidgetInternalId {

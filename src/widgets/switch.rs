@@ -306,13 +306,7 @@ impl Widget for Switch {
         let track_y = rect.y + (rect.height - track_height) * 0.5;
 
         // Track colors
-        let track_bg = if self.state.disabled {
-            theme.colors.surfaces.content
-        } else if self.state.on {
-            theme.colors.accents.primary
-        } else {
-            theme.colors.surfaces.content
-        };
+        let track_bg = theme.colors.surfaces.content;
 
         // SPEC-HAL-093 v3: per-coordinate snap to physical pixel grid;
         // 1-physical-pixel sunken sculpted border (input control).
@@ -385,37 +379,34 @@ impl Widget for Switch {
             );
         }
 
-        // Thumb — two-segment rendering.
-        // Left half and right half painted with different colors based on toggle state.
-        // This avoids relying on a moveable rect (which has a rendering issue).
+        // Thumb — moveable half-width rectangle, slides via toggle_t.
         let t = self.toggle_t.get();
-        let half_w = track_width / 2.0;
+        let thumb_width = track_width / 2.0;
+        let thumb_height = track_height;
+        let thumb_travel = track_width - thumb_width;
+        let thumb_x_logical = rect.x + thumb_travel * t;
+        let thumb_y_logical = track_y;
 
-        // Left segment: [bx, bx + half_w]
-        let left_x = bx;
-        let left_w = snap_to_physical(rect.x + half_w, scale) - bx;
+        let thumb_x_snapped = snap_to_physical(thumb_x_logical, scale);
+        let thumb_y_snapped = snap_to_physical(thumb_y_logical, scale);
+        let thumb_w_snapped =
+            snap_to_physical(thumb_x_logical + thumb_width, scale) - thumb_x_snapped;
+        let thumb_h_snapped =
+            snap_to_physical(thumb_y_logical + thumb_height, scale) - thumb_y_snapped;
 
-        // Right segment: [bx + half_w, bx + track_width]
-        let right_x = snap_to_physical(rect.x + half_w, scale);
-        let right_w = br - right_x;
+        let thumb_rect = RectF::new(
+            thumb_x_snapped, thumb_y_snapped, thumb_w_snapped, thumb_h_snapped,
+        );
 
-        // Colors: ON = left is empty (track bg), right is accent
-        //         OFF = left is thumb color, right is empty (track bg)
-        let (left_color, right_color) = if self.state.disabled {
-            (theme.colors.typography.muted, track_bg)
-        } else if t > 0.5 {
-            // ON: accent on the right
-            (track_bg, theme.colors.accents.primary)
+        let thumb_color = if self.state.disabled {
+            theme.colors.typography.muted
+        } else if self.state.on {
+            theme.colors.accents.primary
         } else {
-            // OFF: muted thumb on the left
-            (theme.colors.borders.strong, track_bg)
+            theme.colors.borders.strong
         };
 
-        let left_rect = RectF::new(left_x, by, left_w, bh);
-        let right_rect = RectF::new(right_x, by, right_w, bh);
-
-        cx.scene.push_rect(left_rect, left_color, 4, cx.scene_key);
-        cx.scene.push_rect(right_rect, right_color, 4, cx.scene_key);
+        cx.scene.push_rect(thumb_rect, thumb_color, 4, cx.scene_key);
 
         // SPEC-HAL-208 INV-C2: Paint label text after track
         if let Some(label_text) = &self.label {
@@ -480,26 +471,18 @@ impl Widget for Switch {
                         }
                         if inside {
                             self.on_semantic_event(SwitchEvent::FocusGain);
-                            self.state.active = true;
-                            cx.capture_pointer(PointerButton::Primary);
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                    // SPEC-HAL-209 INV-B1: Commit only on pointer release inside bounds
-                    PointerEventKind::Up => {
-                        if pe.button != Some(PointerButton::Primary) {
-                            return false;
-                        }
-                        if self.state.active && inside {
+                            // Toggle immediately on press — no PointerUp delay.
                             let result = self.on_semantic_event(SwitchEvent::Activate);
                             if let Some(new_on) = result {
                                 let target = if new_on { 1.0 } else { 0.0 };
+                                // Cancel previous animation if still running
+                                if let Some(old) = self.toggle_anim.get() {
+                                    cx.cancel_animation(old);
+                                }
                                 let anim = Animation {
                                     from: self.toggle_t.get(),
                                     to: target,
-                                    duration: 0.20,
+                                    duration: 0.15,
                                     easing: Easing::EaseOut,
                                 };
                                 if let Some(handle) = cx.start_animation(anim) {
@@ -510,13 +493,11 @@ impl Widget for Switch {
                                 }
                             }
                             true
-                        } else if self.state.active {
-                            self.on_semantic_event(SwitchEvent::Cancel);
-                            true
                         } else {
                             false
                         }
                     }
+                    PointerEventKind::Up => false,
                     _ => false,
                 }
             }
@@ -538,6 +519,10 @@ impl Widget for Switch {
 
     fn focusable(&self) -> bool {
         !self.state.disabled
+    }
+
+    fn needs_animation(&self) -> bool {
+        self.toggle_anim.get().is_some()
     }
 
     fn on_focus(&mut self, cx: &mut EventContext) {
@@ -580,10 +565,13 @@ impl Widget for Switch {
         let result = self.on_semantic_event(SwitchEvent::Activate);
         if let Some(new_on) = result {
             let target = if new_on { 1.0 } else { 0.0 };
+            if let Some(old) = self.toggle_anim.get() {
+                cx.cancel_animation(old);
+            }
             let anim = Animation {
                 from: self.toggle_t.get(),
                 to: target,
-                duration: 0.10,
+                duration: 0.15,
                 easing: Easing::EaseOut,
             };
             if let Some(handle) = cx.start_animation(anim) {
