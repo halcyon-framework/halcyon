@@ -19,11 +19,11 @@ use tungstenite::stream::MaybeTlsStream;
 
 /// Max total character budget for conversation history.
 /// Roughly 3000-4000 tokens at ~4 chars/token.
-const CONTEXT_CHAR_BUDGET: usize = 12_000;
+const CONTEXT_CHAR_BUDGET: usize = 100_000;
 
 /// Number of recent messages to keep when trimming.
 /// System prompt (index 0) is always kept separately.
-const CONTEXT_KEEP_RECENT: usize = 10;
+const CONTEXT_KEEP_RECENT: usize = 20;
 
 /// SPEC-HAL-320 control protocol — request from external client (MCP Bridge,
 /// designer, scripts) to the running Tower daemon. Line-delimited JSON.
@@ -889,17 +889,21 @@ fn handle_instruct(
         }
 
         // 2. Build prompt.
-        let prompt = format!(
-            "{}\n\nCurrent UI:\n{}\n\nInstruction: {}\n\nRespond with JSON composition commands.",
-            system_prompt, tree_text, text
-        );
-        let messages = vec![serde_json::json!({
-            "role": "user",
-            "content": prompt
-        })];
+        let messages = vec![
+            serde_json::json!({
+                "role": "system",
+                "content": system_prompt
+            }),
+            serde_json::json!({
+                "role": "user",
+                "content": format!(
+                    "Current UI:\n{}\n\nInstruction: {}\n\nRespond with JSON composition commands.",
+                    tree_text, text
+                )
+            }),
+        ];
 
         // 3. Call LLM.
-        let _ = max_tokens; // honored via the LlmClient's configured max_tokens
         let response = llm
             .chat(&messages)
             .map_err(|e| format!("LLM call failed: {}", e))?;
