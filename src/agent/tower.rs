@@ -1140,24 +1140,35 @@ Multiple commands in one response:
 
 Available widget types:
   Layout: Flex, Container, GroupBox, ScrollArea
-  Input: TextField, TextArea, ComboBox, Checkbox, Switch, Slider, SpinBox, RadioGroup
-  Display: Label, ProgressBar, Divider
+  Input: TextField, TextArea, ComboBox, Checkbox, Switch, Slider, SpinBox, RadioGroup, SegmentedControl, RangeSlider, TimePicker, DatePickerField, ColorPickerField
+  Display: Label, TextBlock, SectionHeader, ProgressBar, BusyIndicator, Gauge, LinearGauge, Sparkline, Divider
   Spacers: FixedSpacer, FlexSpacer
   Action: Button
 
 Config keys by type:
   Flex: "direction" ("row"|"column"), "spacing" (number), "padding" (number)
   Label: "text" (string)
+  TextBlock: "text" (string), "font_size" (number), "align" ("left"|"center"|"right")
+  SectionHeader: "text" (string), "secondary" (string, optional)
   TextField: "placeholder" (string)
   Button: "text" (string)
   GroupBox: "title" (string)
   Checkbox: "label" (string), "checked" (bool)
-  Switch: "label" (string)
+  Switch: "label" (string), "on" (bool)
   ComboBox: "options" (array of strings), "selected_index" (number)
   Slider: "min" (number), "max" (number), "value" (number)
-  SpinBox: "min" (number), "max" (number), "step" (number), "value" (number)
+  SpinBox: "min" (number), "max" (number), "step" (number), "value" (number), "label" (string)
+  SegmentedControl: "options" (array of strings), "selected" (number, 0-indexed)
+  RangeSlider: "min" (number), "max" (number), "low" (number), "high" (number), "label" (string)
+  TimePicker: "hour" (number 0-23), "minute" (number 0-59), "show_seconds" (bool)
+  DatePickerField: no config needed (opens date popup on click)
+  ColorPickerField: no config needed (opens color popup on click)
+  Gauge: "min" (number), "max" (number), "value" (number), "label" (string)
+  LinearGauge: "min" (number), "max" (number), "value" (number), "label" (string)
+  Sparkline: "data" (array of numbers)
+  ProgressBar: "value" (number, 0.0-1.0)
+  BusyIndicator: "label" (string, optional)
   FixedSpacer: "width" (number), "height" (number)
   Container: "width" (number), "height" (number)
-  ProgressBar: "value" (number, 0.0-1.0)
 
 CRITICAL: Respond with ONLY a raw JSON object. No markdown. No explanation. No code fences."#;
