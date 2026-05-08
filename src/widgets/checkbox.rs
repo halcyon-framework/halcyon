@@ -114,6 +114,14 @@ pub struct Checkbox {
     hover_anim: Cell<Option<TransitionHandle>>,
     focus_t: Cell<f32>,
     focus_anim: Cell<Option<TransitionHandle>>,
+    /// Two-phase press animation [0.0, 1.0]. Visual depress on Down, release on Up.
+    /// Pattern: Button::pressed_t (SPEC-HAL-021-A).
+    press_t: Cell<f32>,
+    press_anim: Cell<Option<TransitionHandle>>,
+    /// Checked state animation [0.0, 1.0]. Drives background color lerp + checkmark appearance.
+    /// Pattern: Switch::toggle_t.
+    check_t: Cell<f32>,
+    check_anim: Cell<Option<TransitionHandle>>,
 }
 
 impl Checkbox {
@@ -130,6 +138,10 @@ impl Checkbox {
             hover_anim: Cell::new(None),
             focus_t: Cell::new(0.0),
             focus_anim: Cell::new(None),
+            press_t: Cell::new(0.0),
+            press_anim: Cell::new(None),
+            check_t: Cell::new(0.0),
+            check_anim: Cell::new(None),
         }
     }
 
@@ -149,6 +161,10 @@ impl Checkbox {
             hover_anim: Cell::new(None),
             focus_t: Cell::new(0.0),
             focus_anim: Cell::new(None),
+            press_t: Cell::new(0.0),
+            press_anim: Cell::new(None),
+            check_t: Cell::new(if checked { 1.0 } else { 0.0 }),
+            check_anim: Cell::new(None),
         }
     }
 
@@ -361,7 +377,7 @@ impl Widget for Checkbox {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        // Consume hover and focus animations
+        // Consume hover, focus, press, and check animations
         {
             let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
             if let Some(handle) = self.hover_anim.get() {
@@ -378,6 +394,22 @@ impl Widget for Checkbox {
                     self.focus_anim.set(None);
                 }
             }
+            if let Some(handle) = self.press_anim.get() {
+                if let Some(value) = cx.get_animation::<f32>(handle) {
+                    self.press_t.set(value);
+                } else {
+                    self.press_anim.set(None);
+                }
+            }
+            if let Some(handle) = self.check_anim.get() {
+                if let Some(value) = cx.get_animation::<f32>(handle) {
+                    self.check_t.set(value);
+                } else {
+                    self.check_anim.set(None);
+                }
+            } else {
+                self.check_t.set(if self.state.checked { 1.0 } else { 0.0 });
+            }
         }
 
         let theme = cx.theme;
@@ -389,27 +421,28 @@ impl Widget for Checkbox {
         let box_y = rect.y + (rect.height - box_size) / 2.0;
         let box_rect = RectF::new(rect.x, box_y, box_size, box_size);
 
-        // Colors based on state — checked fills with accent color
-        let (bg_color, border_color) = if self.state.disabled {
+        let check_t = self.check_t.get();
+
+        // Colors: lerp surface→accent via check_t for smooth check transition.
+        let (bg_color, _border_color) = if self.state.disabled {
             if self.state.checked {
                 (theme.colors.borders.default, theme.colors.borders.default)
             } else {
                 (theme.colors.surfaces.content, theme.colors.borders.default)
             }
-        } else if self.state.checked {
-            (theme.colors.accents.primary, theme.colors.accents.primary)
-        } else if self.state.active {
-            (theme.colors.surfaces.level3, theme.colors.borders.focus)
         } else {
+            let bg = theme
+                .colors
+                .surfaces
+                .content
+                .lerp(theme.colors.accents.primary, check_t);
             let hover_border = theme
                 .colors
                 .borders
                 .default
                 .lerp(theme.colors.borders.focus, self.hover_t.get());
-            (theme.colors.surfaces.content, hover_border)
+            (bg, hover_border)
         };
-
-        let _ = border_color; // hover-tinted border replaced by sculpted edges
 
         // SPEC-HAL-093 v3: per-coordinate snap to physical pixel grid;
         // 1-physical-pixel border thickness regardless of DPI.
@@ -454,6 +487,14 @@ impl Widget for Checkbox {
             None,
         );
 
+        // Press overlay (visual depress on Down)
+        let press_alpha = self.press_t.get();
+        if press_alpha > 0.001 {
+            let alpha = press_alpha * press_alpha * 0.15;
+            let overlay_color = crate::core::paint::Color::from_srgb(0.0, 0.0, 0.0, alpha);
+            cx.scene.push_rect(snapped_box, overlay_color, 3, None);
+        }
+
         // Focus: thickened dark border (replaces colored ring)
         let focus_alpha = self.focus_t.get();
         if focus_alpha > 0.001 {
@@ -485,25 +526,41 @@ impl Widget for Checkbox {
             );
         }
 
-        // Draw white indicator mark when checked (centered dash on accent background)
-        if self.state.checked {
+        // V-shaped checkmark, alpha driven by check_t.
+        if check_t > 0.001 {
+            let geom_cb = &cx.theme.geometry.checkbox;
             let mark_color = if self.state.disabled {
                 theme.colors.surfaces.content
             } else {
-                crate::core::paint::Color::from_srgb(1.0, 1.0, 1.0, 1.0)
+                crate::core::paint::Color::from_srgb(1.0, 1.0, 1.0, check_t)
             };
 
-            // Centered filled square — unambiguous "checked" indicator
-            let dot_size = box_size * 0.4;
-            let dot_x = box_rect.x + (box_size - dot_size) * 0.5;
-            let dot_y = box_rect.y + (box_size - dot_size) * 0.5;
-            let dot_rect = RectF::new(dot_x, dot_y, dot_size, dot_size);
+            let inset = geom_cb.checkmark_inset;
+            let thickness = geom_cb.checkmark_thickness;
+            let leg_ratio = geom_cb.checkmark_leg_ratio;
 
-            // Path pipeline (radius > 0) to maintain z-order with rounded background
-            cx.scene.push_rounded_rect(
-                dot_rect,
+            let left_x = box_rect.x + inset;
+            let right_x = box_rect.x + box_size - inset;
+            let top_y = box_rect.y + inset;
+            let bottom_y = box_rect.y + box_size - inset;
+
+            let mid_x = left_x + (right_x - left_x) * leg_ratio;
+            let mid_y = bottom_y;
+
+            use crate::core::math::Point;
+            cx.scene.push_line(
+                Point::new(left_x, top_y + (bottom_y - top_y) * 0.4),
+                Point::new(mid_x, mid_y),
+                thickness,
                 mark_color,
-                crate::core::paint::RoundedCorners::uniform(1.0),
+                4,
+                None,
+            );
+            cx.scene.push_line(
+                Point::new(mid_x, mid_y),
+                Point::new(right_x, top_y),
+                thickness,
+                mark_color,
                 4,
                 None,
             );
@@ -570,7 +627,6 @@ impl Widget for Checkbox {
                     PointerEventKind::Down
                     | PointerEventKind::DoubleClick
                     | PointerEventKind::TripleClick => {
-                        // Only react to primary (left) button
                         if pe.button != Some(PointerButton::Primary) {
                             return false;
                         }
@@ -578,21 +634,85 @@ impl Widget for Checkbox {
                             self.on_semantic_event(CheckboxEvent::FocusGain);
                             self.state.active = true;
                             cx.capture_pointer(PointerButton::Primary);
+                            // Press animation: depress visual
+                            if let Some(old) = self.press_anim.get() {
+                                cx.cancel_animation(old);
+                            }
+                            let anim = Animation {
+                                from: self.press_t.get(),
+                                to: 1.0,
+                                duration: 0.035,
+                                easing: Easing::EaseOut,
+                            };
+                            if let Some(handle) = cx.start_animation(anim) {
+                                self.press_anim.set(Some(handle));
+                            } else {
+                                self.press_t.set(1.0);
+                                self.press_anim.set(None);
+                            }
                             true
                         } else {
                             false
                         }
                     }
                     PointerEventKind::Up => {
-                        // Only react to primary (left) button
                         if pe.button != Some(PointerButton::Primary) {
                             return false;
                         }
                         if self.state.active && inside {
                             self.on_semantic_event(CheckboxEvent::Activate);
+                            // Animate check transition to new state
+                            let target = if self.state.checked { 1.0 } else { 0.0 };
+                            if let Some(old) = self.check_anim.get() {
+                                cx.cancel_animation(old);
+                            }
+                            let check_anim = Animation {
+                                from: self.check_t.get(),
+                                to: target,
+                                duration: 0.08,
+                                easing: Easing::EaseOut,
+                            };
+                            if let Some(handle) = cx.start_animation(check_anim) {
+                                self.check_anim.set(Some(handle));
+                            } else {
+                                self.check_t.set(target);
+                                self.check_anim.set(None);
+                            }
+                            // Release press
+                            if let Some(old) = self.press_anim.get() {
+                                cx.cancel_animation(old);
+                            }
+                            let press_anim = Animation {
+                                from: self.press_t.get(),
+                                to: 0.0,
+                                duration: 0.04,
+                                easing: Easing::EaseIn,
+                            };
+                            if let Some(handle) = cx.start_animation(press_anim) {
+                                self.press_anim.set(Some(handle));
+                            } else {
+                                self.press_t.set(0.0);
+                                self.press_anim.set(None);
+                            }
                             true
                         } else if self.state.active {
                             self.on_semantic_event(CheckboxEvent::Cancel);
+                            // Release press
+                            if let Some(old) = self.press_anim.get() {
+                                cx.cancel_animation(old);
+                            }
+                            let press_anim = Animation {
+                                from: self.press_t.get(),
+                                to: 0.0,
+                                duration: 0.04,
+                                easing: Easing::EaseIn,
+                            };
+                            if let Some(handle) = cx.start_animation(press_anim) {
+                                self.press_anim.set(Some(handle));
+                            } else {
+                                self.press_t.set(0.0);
+                                self.press_anim.set(None);
+                            }
                             true
                         } else {
                             false
@@ -601,31 +721,27 @@ impl Widget for Checkbox {
                     _ => false,
                 }
             }
-            Event::Key(ke) if ke.is_down => match ke.key_code {
-                KeyCode::Space | KeyCode::Enter => {
-                    if self.state.focused {
-                        self.on_semantic_event(CheckboxEvent::Activate);
-                        true
-                    } else {
-                        false
+            Event::Key(ke) if !ke.is_down => {
+                use crate::core::event::KeyCode;
+                if matches!(ke.key_code, KeyCode::Enter | KeyCode::Space) {
+                    if self.press_t.get() > 0.001 {
+                        self.press_t.set(0.0);
+                        self.press_anim.set(None);
+                        return true;
                     }
                 }
-                KeyCode::Escape => {
-                    if self.state.active {
-                        self.on_semantic_event(CheckboxEvent::Cancel);
-                        true
-                    } else {
-                        false
-                    }
-                }
-                _ => false,
-            },
+                false
+            }
             _ => false,
         }
     }
 
     fn focusable(&self) -> bool {
         !self.state.disabled
+    }
+
+    fn needs_animation(&self) -> bool {
+        self.check_anim.get().is_some() || self.press_anim.get().is_some()
     }
 
     fn on_focus(&mut self, cx: &mut EventContext) {
@@ -665,7 +781,17 @@ impl Widget for Checkbox {
     }
 
     fn on_keyboard_activate(&mut self, _cx: &mut EventContext) {
+        // Action system routes ACTIVATE here on KeyDown.
+        // Animation context is not available in this callback (SPEC-HAL-021 Stage 2.5),
+        // so snap all visual values directly.
         self.on_semantic_event(CheckboxEvent::Activate);
+        // Snap press visual (KeyUp handler will clear it)
+        self.press_t.set(1.0);
+        self.press_anim.set(None);
+        // Snap check visual to match new state
+        let target = if self.state.checked { 1.0 } else { 0.0 };
+        self.check_t.set(target);
+        self.check_anim.set(None);
     }
 
     fn on_hover_enter(&mut self, cx: &mut EventContext) {
@@ -706,6 +832,10 @@ impl Widget for Checkbox {
         self.hover_anim.set(None);
         self.focus_t.set(0.0);
         self.focus_anim.set(None);
+        self.press_t.set(0.0);
+        self.press_anim.set(None);
+        self.check_t.set(if self.state.checked { 1.0 } else { 0.0 });
+        self.check_anim.set(None);
     }
 
     fn debug_type_name(&self) -> &'static str {
