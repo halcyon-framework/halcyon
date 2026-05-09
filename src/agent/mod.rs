@@ -7,7 +7,8 @@
 pub mod llm_client;
 pub mod mock_data;
 pub mod orchestrator;
+pub mod playground_loop;
 pub mod tower;
 pub mod widget_factory;
 
-pub use tower::{Tower, TowerConfig};
+pub use tower::{Tower, TowerConfig, TowerMode};

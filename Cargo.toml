@@ -1,6 +1,6 @@
 [package]
 name = "halcyon"
-version = "0.15.29-alpha"
+version = "0.15.30-alpha"
 edition = "2024"
 
 [features]
@@ -55,6 +55,10 @@ path = "src/bin/mcp_bridge.rs"
 [[bin]]
 name = "wireframe"
 path = "src/bin/wireframe.rs"
+
+[[bin]]
+name = "playground"
+path = "src/bin/playground.rs"
 
 # Enable test-harness feature for integration tests
 [dev-dependencies]

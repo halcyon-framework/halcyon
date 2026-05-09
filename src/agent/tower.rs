@@ -8,13 +8,8 @@
 
 use crate::agent::llm_client::LlmClient;
 use crate::agent::orchestrator::{
-    directive::Directive,
-    dispatch::WsDispatcher,
-    error::FailureMode,
-    id::CompositeId,
-    instruction::Instruction,
-    operation::Operation,
-    task::Task,
+    directive::Directive, dispatch::WsDispatcher, error::FailureMode, id::CompositeId,
+    instruction::Instruction, operation::Operation, task::Task,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -78,6 +73,24 @@ pub enum TowerResponse {
     },
 }
 
+/// Operating mode for the Tower daemon. Controls whether the autonomous
+/// exploration loop runs, whether the playground composition loop runs, or
+/// whether Tower simply parks waiting for control-channel instructions.
+#[derive(Clone, Debug)]
+pub enum TowerMode {
+    /// Autonomous exploration of an existing UI (default — backwards
+    /// compatible with SPEC-HAL-318 callers).
+    Explore,
+    /// No main loop; only the control-channel listener runs. tower-ctl /
+    /// MCP Bridge can issue Instruct commands.
+    Directed,
+    /// Playground autonomous composition. Plan → compose → inspect → refine.
+    Autonomous { objective: String },
+    /// Playground collaborative composition. Read instruction from stdin,
+    /// propose plan, ask for approval, execute.
+    Collaborative,
+}
+
 /// Configuration for the Tower daemon.
 pub struct TowerConfig {
     /// LM Studio (or compatible) API endpoint.
@@ -106,6 +119,8 @@ pub struct TowerConfig {
     pub control_port: Option<u16>,
     /// Delay between actions in a Sequence (ms).
     pub sequence_delay_ms: u64,
+    /// Operating mode. Default = Explore (current behavior).
+    pub mode: TowerMode,
 }
 
 impl Default for TowerConfig {
@@ -125,6 +140,7 @@ impl Default for TowerConfig {
                 .into(),
             control_port: Some(9318),
             sequence_delay_ms: 80,
+            mode: TowerMode::Explore,
         }
     }
 }
@@ -134,15 +150,15 @@ use std::net::TcpListener;
 use std::sync::Mutex;
 
 /// Shared state between the Tower main loop and the control listener.
-struct TowerState {
-    model_name: String,
-    wireframe_connected: bool,
-    processing: bool,
-    widget_count: u32,
+pub(super) struct TowerState {
+    pub(super) model_name: String,
+    pub(super) wireframe_connected: bool,
+    pub(super) processing: bool,
+    pub(super) widget_count: u32,
 }
 
 impl TowerState {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             model_name: String::new(),
             wireframe_connected: false,
@@ -273,6 +289,41 @@ impl Tower {
                     run_control_listener(port, state_c, ws_c, llm_c, system_prompt, max_tokens);
                 });
             eprintln!("[Tower] Control channel on localhost:{}", port);
+        }
+
+        // SPEC-PLAYGROUND: dispatch on mode. Explore falls through to the
+        // legacy exploration loop below; the other modes run their own loop
+        // and return early.
+        match self.config.mode.clone() {
+            TowerMode::Explore => {}
+            TowerMode::Directed => {
+                eprintln!("[Tower] Mode: Directed (control-channel only)");
+                while !shutdown.load(Ordering::Relaxed) {
+                    thread::sleep(Duration::from_millis(200));
+                }
+                eprintln!("[Tower] Shutting down.");
+                let _ = ws.lock().map(|mut g| g.close(None));
+                return;
+            }
+            TowerMode::Autonomous { objective } => {
+                crate::agent::playground_loop::run_autonomous(
+                    objective,
+                    &shutdown,
+                    &state,
+                    &llm,
+                    &ws,
+                    self.config.max_exchanges,
+                );
+                eprintln!("[Tower] Shutting down.");
+                let _ = ws.lock().map(|mut g| g.close(None));
+                return;
+            }
+            TowerMode::Collaborative => {
+                crate::agent::playground_loop::run_collaborative(&shutdown, &state, &llm, &ws);
+                eprintln!("[Tower] Shutting down.");
+                let _ = ws.lock().map(|mut g| g.close(None));
+                return;
+            }
         }
 
         // Conversation state
@@ -503,7 +554,7 @@ impl Tower {
     }
 
     /// Extract JSON from a response that might have markdown fences or preamble.
-    fn extract_json(text: &str) -> Option<String> {
+    pub(super) fn extract_json(text: &str) -> Option<String> {
         let text = text.trim();
 
         // Direct JSON
@@ -537,7 +588,7 @@ impl Tower {
     }
 
     /// Validate that a JSON string is a known AgentAction.
-    fn is_valid_action(json: &str) -> bool {
+    pub(super) fn is_valid_action(json: &str) -> bool {
         let v: Value = match serde_json::from_str(json) {
             Ok(v) => v,
             Err(_) => return false,
@@ -706,12 +757,15 @@ impl Tower {
 /// Keeps: system prompt (index 0) + last CONTEXT_KEEP_RECENT messages.
 /// Drops everything in between.
 fn trim_context(messages: &mut Vec<Value>) {
-    let total_chars: usize = messages.iter().map(|m| {
-        m.get("content")
-            .and_then(|c| c.as_str())
-            .map(|s| s.len())
-            .unwrap_or(0)
-    }).sum();
+    let total_chars: usize = messages
+        .iter()
+        .map(|m| {
+            m.get("content")
+                .and_then(|c| c.as_str())
+                .map(|s| s.len())
+                .unwrap_or(0)
+        })
+        .sum();
 
     if total_chars <= CONTEXT_CHAR_BUDGET {
         return;
@@ -730,11 +784,18 @@ fn trim_context(messages: &mut Vec<Value>) {
     eprintln!(
         "[Tower] Context trimmed: {} messages, ~{} chars",
         messages.len(),
-        messages.iter().map(|m| m.get("content").and_then(|c| c.as_str()).map(|s| s.len()).unwrap_or(0)).sum::<usize>()
+        messages
+            .iter()
+            .map(|m| m
+                .get("content")
+                .and_then(|c| c.as_str())
+                .map(|s| s.len())
+                .unwrap_or(0))
+            .sum::<usize>()
     );
 }
 
-type SharedWs = Arc<Mutex<tungstenite::WebSocket<MaybeTlsStream<std::net::TcpStream>>>>;
+pub(super) type SharedWs = Arc<Mutex<tungstenite::WebSocket<MaybeTlsStream<std::net::TcpStream>>>>;
 
 fn run_control_listener(
     port: u16,
@@ -936,7 +997,11 @@ fn handle_instruct(
                         result = Some(json);
                         break;
                     } else {
-                        eprintln!("[Tower] Instruct: invalid action schema (attempt {}): {}", attempt + 1, json);
+                        eprintln!(
+                            "[Tower] Instruct: invalid action schema (attempt {}): {}",
+                            attempt + 1,
+                            json
+                        );
                         messages.push(serde_json::json!({
                             "role": "user",
                             "content": "Your response was not a valid composition command. Respond with ONLY a JSON object using AddWidget, ConfigureWidget, RemoveWidget, MoveWidget, ClearChildren, or a Sequence of these. No extra text."
@@ -949,14 +1014,20 @@ fn handle_instruct(
                         "content": "You returned an empty response. Send a JSON composition command."
                     }));
                 } else {
-                    eprintln!("[Tower] Instruct: non-JSON response (attempt {}): {}", attempt + 1, trimmed);
+                    eprintln!(
+                        "[Tower] Instruct: non-JSON response (attempt {}): {}",
+                        attempt + 1,
+                        trimmed
+                    );
                     messages.push(serde_json::json!({
                         "role": "user",
                         "content": "Your response was not valid JSON. Respond with ONLY a raw JSON object. No markdown, no explanation, no code fences."
                     }));
                 }
             }
-            result.ok_or_else(|| "LLM failed to produce valid composition commands after 3 attempts".to_string())?
+            result.ok_or_else(|| {
+                "LLM failed to produce valid composition commands after 3 attempts".to_string()
+            })?
         };
         let parsed: Value = serde_json::from_str(&cmd_json)
             .map_err(|e| format!("LLM response parse error: {}", e))?;
@@ -984,10 +1055,8 @@ fn handle_instruct(
         let mut skipped = 0u32;
         for cmd in &cmd_list {
             if let Some(instruction) = value_to_instruction(cmd) {
-                let op_id = CompositeId::new_operation(
-                    directive_id.directive_id(),
-                    task.id.task_id(),
-                );
+                let op_id =
+                    CompositeId::new_operation(directive_id.directive_id(), task.id.task_id());
                 task.add_operation(Operation::new(op_id, instruction));
             } else {
                 eprintln!("[Tower] Instruct: skipping unrecognized command: {}", cmd);
@@ -1001,8 +1070,7 @@ fn handle_instruct(
         let dispatcher = WsDispatcher::new(Arc::clone(ws), 3000);
         let result = directive.execute(&dispatcher);
 
-        let actions_taken = result.tasks_succeeded as u32
-            + result.tasks_failed as u32;
+        let actions_taken = result.tasks_succeeded as u32 + result.tasks_failed as u32;
         let ops_succeeded = directive
             .tasks
             .iter()
@@ -1053,12 +1121,15 @@ fn handle_instruct(
 }
 
 /// Convert a parsed LLM command (AgentAction JSON Value) into an orchestrator Instruction.
-fn value_to_instruction(v: &Value) -> Option<Instruction> {
+pub(super) fn value_to_instruction(v: &Value) -> Option<Instruction> {
     if let Some(obj) = v.get("AddWidget") {
         return Some(Instruction::AddWidget {
             parent_id: obj.get("parent_id")?.as_u64()?,
             widget_type: obj.get("widget_type")?.as_str()?.to_string(),
-            config: obj.get("config").cloned().unwrap_or(Value::Object(Default::default())),
+            config: obj
+                .get("config")
+                .cloned()
+                .unwrap_or(Value::Object(Default::default())),
             hint: obj.get("hint").and_then(|h| h.as_str()).map(String::from),
         });
     }
@@ -1077,7 +1148,10 @@ fn value_to_instruction(v: &Value) -> Option<Instruction> {
         return Some(Instruction::MoveWidget {
             widget_id: obj.get("widget_id")?.as_u64()?,
             new_parent_id: obj.get("new_parent_id")?.as_u64()?,
-            index: obj.get("index").and_then(|v| v.as_u64()).map(|v| v as usize),
+            index: obj
+                .get("index")
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize),
         });
     }
     if let Some(obj) = v.get("ClearChildren") {
@@ -1094,27 +1168,45 @@ fn value_to_instruction(v: &Value) -> Option<Instruction> {
     if let Some(obj) = v.get("CreateTabLayout") {
         return Some(Instruction::CreateTabLayout {
             parent_id: obj.get("parent_id")?.as_u64()?,
-            tabs: obj.get("tabs")?.as_array()?
+            tabs: obj
+                .get("tabs")?
+                .as_array()?
                 .iter()
                 .filter_map(|t| t.as_str().map(String::from))
                 .collect(),
-            index: obj.get("index").and_then(|v| v.as_u64()).map(|v| v as usize),
+            index: obj
+                .get("index")
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize),
         });
     }
     if let Some(obj) = v.get("CreateSplitLayout") {
         return Some(Instruction::CreateSplitLayout {
             parent_id: obj.get("parent_id")?.as_u64()?,
-            orientation: obj.get("orientation").and_then(|o| o.as_str()).unwrap_or("horizontal").to_string(),
+            orientation: obj
+                .get("orientation")
+                .and_then(|o| o.as_str())
+                .unwrap_or("horizontal")
+                .to_string(),
             ratio: obj.get("ratio").and_then(|r| r.as_f64()).map(|r| r as f32),
-            index: obj.get("index").and_then(|v| v.as_u64()).map(|v| v as usize),
+            index: obj
+                .get("index")
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize),
         });
     }
     if let Some(obj) = v.get("CreateFormSection") {
         return Some(Instruction::CreateFormSection {
             parent_id: obj.get("parent_id")?.as_u64()?,
             title: obj.get("title")?.as_str()?.to_string(),
-            description: obj.get("description").and_then(|d| d.as_str()).map(String::from),
-            index: obj.get("index").and_then(|v| v.as_u64()).map(|v| v as usize),
+            description: obj
+                .get("description")
+                .and_then(|d| d.as_str())
+                .map(String::from),
+            index: obj
+                .get("index")
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize),
         });
     }
     if let Some(obj) = v.get("CreateWindowRegion") {
@@ -1123,7 +1215,10 @@ fn value_to_instruction(v: &Value) -> Option<Instruction> {
             title: obj.get("title")?.as_str()?.to_string(),
             width: obj.get("width").and_then(|w| w.as_f64()).map(|w| w as f32),
             height: obj.get("height").and_then(|h| h.as_f64()).map(|h| h as f32),
-            index: obj.get("index").and_then(|v| v.as_u64()).map(|v| v as usize),
+            index: obj
+                .get("index")
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize),
         });
     }
     if let Some(obj) = v.get("Annotate") {
@@ -1137,7 +1232,7 @@ fn value_to_instruction(v: &Value) -> Option<Instruction> {
 
 /// Read messages from the WebSocket until one whose `kind` contains `kind_key`
 /// is found, ignoring others. Returns the inner object under `kind.<kind_key>`.
-fn read_event_blocking(
+pub(super) fn read_event_blocking(
     ws: &mut tungstenite::WebSocket<MaybeTlsStream<std::net::TcpStream>>,
     kind_key: &str,
     timeout_ms: u64,
@@ -1239,7 +1334,7 @@ You receive a UI summary with widget IDs, types, hints, and focus state.
 
 CRITICAL: Respond with ONLY a raw JSON object. No markdown. No explanation."#;
 
-const COMPOSITION_SYSTEM_PROMPT: &str = r#"You are a UI composition agent for Halcyon. You receive the current widget tree and an instruction. You respond with JSON composition commands to modify the UI.
+pub(super) const COMPOSITION_SYSTEM_PROMPT: &str = r#"You are a UI composition agent for Halcyon. You receive the current widget tree and an instruction. You respond with JSON composition commands to modify the UI.
 
 Available commands:
 

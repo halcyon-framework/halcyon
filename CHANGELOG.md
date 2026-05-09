@@ -4,6 +4,18 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.15.30-alpha] — 2026-05-09
+
+### Added
+- **Agent Playground binary (`src/bin/playground.rs`)** — one-binary launch combining a blank GPU canvas, the agent WebSocket server, and an embedded Tower agent. CLI: `--load <file>`, `--auto <objective>`, `--collab`, `--no-tower`, `--llm-url <url>` (accepts full URL or `host:port` shorthand), `--port` (agent ws, default 9317), `--control` (Tower control TCP, default 9318). `--auto`/`--collab`/`--no-tower` are mutually-exclusive paths checked in `Args::parse`.
+- **`agent::TowerMode` enum** (`src/agent/tower.rs`) — `Explore` (existing autonomous-exploration loop, kept as the default for backwards compatibility with `tower_embedded_demo` and SPEC-HAL-318 callers), `Directed` (control-channel only — no main loop, parks waiting for `tower-ctl` / MCP `halcyon_instruct_agent`), `Autonomous { objective }` (playground composition cycle), `Collaborative` (stdin propose/approve/execute). Re-exported from `agent::mod`. `Tower::run` dispatches on `mode` immediately after spawning the control listener; non-`Explore` modes early-return after their loop completes.
+- **`agent::playground_loop` module (`src/agent/playground_loop.rs`)** — composition loops shared by Tower's Autonomous and Collaborative modes:
+  - `run_autonomous(objective, …, max_exchanges)` — Plan → Compose → Inspect → Refine. The plan-phase LLM call breaks the objective into ≤6 screen descriptions; for each screen, Compose generates JSON commands via `COMPOSITION_SYSTEM_PROMPT`, the Inspect/Refine round prompts for `{"status":"DONE"}` or `{"status":"REFINE","commands":<JSON>}` and executes any returned commands, looping up to `MAX_REFINE_ITERATIONS` (4) per screen or until the LLM-call budget (`max_exchanges`) is exhausted.
+  - `run_collaborative(…)` — read instruction from stdin, snapshot the tree, propose composition commands, render them through `pretty_print_actions` (one line per op showing `parent_id`, `widget_type`, `widget_id`, key config fields), prompt `[y/N]`, execute on `y`. `q`/`quit`/EOF/empty-line ends the session.
+  - Both loops reuse `LlmClient`, `WsDispatcher`, `Directive/Task/Operation`, `value_to_instruction`, `Tower::extract_json`, `Tower::is_valid_action`, `read_event_blocking`, and the existing `Snapshot`/`BlueprintSnapshot` flow. `processing` and `widget_count` on shared `TowerState` are updated so `tower-ctl status` reports correctly while a playground loop runs.
+- **`TowerConfig::mode` field** — defaults to `TowerMode::Explore`, so existing `..TowerConfig::default()` callers (e.g. `examples/tower_embedded_demo`) are source-compatible.
+- **`pub(super)` exposure** for `extract_json`, `is_valid_action`, `value_to_instruction`, `read_event_blocking`, `COMPOSITION_SYSTEM_PROMPT`, `TowerState`, and `SharedWs` so the sibling `playground_loop` module can reuse them without duplication.
+
 ## [0.15.17-alpha] — 2026-05-07
 
 ### Changed
