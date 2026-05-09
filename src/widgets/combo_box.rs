@@ -33,7 +33,7 @@ use std::cell::Cell;
 // Popup geometry constants.
 const ROW_HEIGHT: f32 = 24.0;
 /// SPEC-HAL-271 pattern: popup reveal duration in milliseconds.
-const POPUP_REVEAL_MS: f32 = 20.0;
+const POPUP_REVEAL_MS: f32 = 25.0;
 // Popup text z-layer: high z ensures popup text+backgrounds render after normal text
 // in the text pass, covering labels beneath the popup.
 const POPUP_TEXT_LAYER: u32 = LAYER_OVERLAY + 2;
@@ -135,7 +135,7 @@ pub struct ComboBox {
     text_field: TextField,
     // Popup-transient state
     highlighted_id: Option<OptionId>,
-    popup_open: bool,
+    popup_open: Cell<bool>,
     // Focus zone: drives CommitSource from event path, NOT from state inspection
     focus_zone: PopupFocusZone,
     // Widget state
@@ -180,6 +180,12 @@ pub struct ComboBox {
     popup_t: Cell<f32>,
     /// Frame timestamp (ms) when popup opened. Same pattern as MenuSurfaceOverlay::hover_anim_start_ms.
     popup_open_time_ms: Cell<u64>,
+    /// True while popup is animating closed. popup_open stays true during close animation
+    /// so paint_overlay continues running. Set to false when popup_t reaches 0.
+    popup_closing: Cell<bool>,
+    /// Last frame timestamp (ms) cached from paint_overlay. Used by close paths
+    /// that lack an EventContext (close_without_commit, handle_search_intent, set_loading).
+    last_frame_time_ms: Cell<u64>,
 }
 
 impl ComboBox {
@@ -192,7 +198,7 @@ impl ComboBox {
             resolver,
             text_field,
             highlighted_id: None,
-            popup_open: false,
+            popup_open: Cell::new(false),
             focus_zone: PopupFocusZone::TextInput,
             focused: false,
             in_capture: false,
@@ -214,6 +220,8 @@ impl ComboBox {
             loading: false,
             popup_t: Cell::new(0.0),
             popup_open_time_ms: Cell::new(0),
+            popup_closing: Cell::new(false),
+            last_frame_time_ms: Cell::new(0),
         }
     }
 
@@ -396,8 +404,12 @@ impl ComboBox {
     pub fn open_popup(&mut self) {
         self.focused = true;
         self.in_capture = true;
-        if !self.popup_open && self.has_popup_content() {
-            self.popup_open = true;
+        if self.popup_closing.get() {
+            self.popup_closing.set(false);
+            self.popup_open_time_ms.set(self.last_frame_time_ms.get());
+            self.focus_zone = PopupFocusZone::OptionList;
+        } else if !self.popup_open.get() && self.has_popup_content() {
+            self.popup_open.set(true);
             self.popup_t.set(1.0);
             self.popup_open_time_ms.set(0);
             self.popup_scroll_row = 0;
@@ -419,17 +431,19 @@ impl ComboBox {
     pub fn set_loading(&mut self, loading: bool) {
         self.loading = loading;
         if loading {
-            if self.popup_open {
-                self.popup_open = false;
-                self.popup_t.set(0.0);
-                self.popup_open_time_ms.set(0);
+            if self.popup_open.get() &&!self.popup_closing.get() {
+                self.popup_closing.set(true);
+                self.popup_open_time_ms.set(self.last_frame_time_ms.get());
                 self.highlighted_id = None;
                 self.highlight_from_hover = false;
             }
             self.ghost_completion = None;
         } else {
-            if !self.snapshot.items.is_empty() && !self.text_field.text().is_empty() {
-                self.popup_open = true;
+            if self.popup_closing.get() {
+                self.popup_closing.set(false);
+                self.popup_open_time_ms.set(self.last_frame_time_ms.get());
+            } else if !self.snapshot.items.is_empty() && !self.text_field.text().is_empty() {
+                self.popup_open.set(true);
                 self.popup_t.set(1.0);
                 self.popup_open_time_ms.set(0);
                 self.popup_scroll_row = 0;
@@ -479,10 +493,9 @@ impl ComboBox {
         }
 
         // Zero results: collapse popup unconditionally. Input background is the sole signal.
-        if self.popup_open && self.snapshot.items.is_empty() {
-            self.popup_open = false;
-            self.popup_t.set(0.0);
-            self.popup_open_time_ms.set(0);
+        if self.popup_open.get() &&self.snapshot.items.is_empty() && !self.popup_closing.get() {
+            self.popup_closing.set(true);
+            self.popup_open_time_ms.set(self.last_frame_time_ms.get());
         }
 
         self.ghost_completion = self.compute_ghost_completion(&intent.query);
@@ -535,9 +548,10 @@ impl ComboBox {
                     cx.invalidate_layout();
                 }
                 self.committed_latch = Some(value);
-                self.popup_open = false;
-                self.popup_t.set(0.0);
-                self.popup_open_time_ms.set(0);
+                if self.popup_open.get() &&!self.popup_closing.get() {
+                    self.popup_closing.set(true);
+                    self.popup_open_time_ms.set(cx.frame_time_ms());
+                }
                 self.highlighted_id = None;
                 self.highlight_from_hover = false;
                 self.popup_scroll_row = 0;
@@ -554,9 +568,10 @@ impl ComboBox {
     /// SPEC-HAL-201 §6.2: Close without commit.
     /// Triggered by: Escape (when open), blur/focus-loss.
     fn close_without_commit(&mut self) {
-        self.popup_open = false;
-        self.popup_t.set(0.0);
-        self.popup_open_time_ms.set(0);
+        if self.popup_open.get() &&!self.popup_closing.get() {
+            self.popup_closing.set(true);
+            self.popup_open_time_ms.set(self.last_frame_time_ms.get());
+        }
         self.highlighted_id = None; // popup-transient, cleared
         self.highlight_from_hover = false;
         self.popup_scroll_row = 0;
@@ -869,7 +884,7 @@ impl Widget for ComboBox {
         self.text_field.paint(cx, text_rect, &[]);
 
         // 2b. Ghost completion (visual only — muted suffix after typed text, not part of value)
-        if self.popup_open {
+        if self.popup_open.get() {
             if let Some(ref ghost) = self.ghost_completion {
                 let font_size = t.typography.font_size;
                 let text_padding = t.geometry.text_field.padding_x;
@@ -918,7 +933,7 @@ impl Widget for ComboBox {
         // path pipeline, so the DecorationStack fill (push_rounded_rect) would overpaint.
         let bar_radius = RoundedCorners::uniform(0.5);
 
-        if self.popup_open {
+        if self.popup_open.get() {
             // Open: single horizontal bar (collapse indicator)
             let bar_y = aff_rect.y + (aff_rect.height - bar_height) / 2.0;
             cx.scene.push_rounded_rect(
@@ -951,7 +966,7 @@ impl Widget for ComboBox {
     }
 
     fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
-        if !self.popup_open {
+        if !self.popup_open.get() {
             return;
         }
         let visible_rows = self.visible_rows();
@@ -959,18 +974,41 @@ impl Widget for ComboBox {
             return;
         }
 
-        // SPEC-HAL-271 pattern: frame-timestamp reveal animation (same as MenuSurfaceOverlay)
-        let popup_t = if self.popup_open_time_ms.get() > 0 {
-            let elapsed = cx.frame_time_ms().saturating_sub(self.popup_open_time_ms.get()) as f32;
+        // Timestamp-based reveal/close animation (SPEC-HAL-271 pattern)
+        let popup_t = if self.popup_closing.get() {
+            // Closing: animate popup_t toward 0
+            let elapsed =
+                cx.frame_time_ms().saturating_sub(self.popup_open_time_ms.get()) as f32;
             let t = (elapsed / POPUP_REVEAL_MS).min(1.0);
-            // EaseOut: quick start, gentle settle
-            let eased = 1.0 - (1.0 - t) * (1.0 - t);
+            // EaseIn for close: gentle start, quick finish
+            let eased = t * t;
+            let popup_t_val = (1.0 - eased).max(0.0);
+            self.popup_t.set(popup_t_val);
+
+            if popup_t_val <= 0.001 {
+                // Close animation complete — actually close the popup
+                self.popup_open.set(false);
+                self.popup_closing.set(false);
+                self.popup_t.set(0.0);
+                self.popup_open_time_ms.set(0);
+                self.last_frame_time_ms.set(cx.frame_time_ms());
+                return; // Nothing to paint
+            }
+            popup_t_val
+        } else if self.popup_open_time_ms.get() > 0 {
+            // Opening: animate popup_t toward 1
+            let elapsed =
+                cx.frame_time_ms().saturating_sub(self.popup_open_time_ms.get()) as f32;
+            let t = (elapsed / POPUP_REVEAL_MS).min(1.0);
+            let eased = 1.0 - (1.0 - t) * (1.0 - t); // EaseOut
             self.popup_t.set(eased);
             eased
         } else {
             self.popup_t.set(1.0);
             1.0
         };
+
+        self.last_frame_time_ms.set(cx.frame_time_ms());
 
         let font_size = cx.theme.typography.font_size;
         let text_padding = cx.theme.geometry.text_field.padding_x;
@@ -1201,10 +1239,14 @@ impl Widget for ComboBox {
                     true
                 }
                 KeyCode::Enter => {
-                    if !self.popup_open {
+                    if self.popup_closing.get() {
+                        self.popup_closing.set(false);
+                        self.popup_open_time_ms.set(cx.frame_time_ms());
+                        true
+                    } else if !self.popup_open.get() {
                         // Control surface focused + popup closed → open popup (if content exists)
                         if self.has_popup_content() {
-                            self.popup_open = true;
+                            self.popup_open.set(true);
                             self.popup_t.set(0.0);
                             self.popup_open_time_ms.set(cx.frame_time_ms());
                             self.popup_scroll_row = 0;
@@ -1223,7 +1265,7 @@ impl Widget for ComboBox {
                 // Space: no interception — falls through to TextField via catch-all.
                 // Popup opening is handled by Enter, Down, affordance click, and text click.
                 KeyCode::Escape => {
-                    if self.popup_open {
+                    if self.popup_open.get() {
                         self.close_without_commit();
                         true
                     } else {
@@ -1231,9 +1273,13 @@ impl Widget for ComboBox {
                     }
                 }
                 KeyCode::Down => {
-                    if !self.popup_open {
+                    if self.popup_closing.get() {
+                        self.popup_closing.set(false);
+                        self.popup_open_time_ms.set(cx.frame_time_ms());
+                        true
+                    } else if !self.popup_open.get() {
                         if self.has_popup_content() {
-                            self.popup_open = true;
+                            self.popup_open.set(true);
                             self.popup_t.set(0.0);
                             self.popup_open_time_ms.set(cx.frame_time_ms());
                             self.popup_scroll_row = 0;
@@ -1247,7 +1293,7 @@ impl Widget for ComboBox {
                     }
                 }
                 KeyCode::Up => {
-                    if self.popup_open {
+                    if self.popup_open.get() {
                         self.highlight_prev();
                         self.ensure_highlight_visible();
                         self.focus_zone = PopupFocusZone::OptionList;
@@ -1256,7 +1302,7 @@ impl Widget for ComboBox {
                         false
                     }
                 }
-                KeyCode::PageDown if self.popup_open => {
+                KeyCode::PageDown if self.popup_open.get() => {
                     if self.snapshot.items.is_empty() {
                         return true;
                     }
@@ -1278,7 +1324,7 @@ impl Widget for ComboBox {
                     self.ensure_highlight_visible();
                     true
                 }
-                KeyCode::PageUp if self.popup_open => {
+                KeyCode::PageUp if self.popup_open.get() => {
                     if self.snapshot.items.is_empty() {
                         return true;
                     }
@@ -1299,7 +1345,7 @@ impl Widget for ComboBox {
                     self.ensure_highlight_visible();
                     true
                 }
-                KeyCode::Home if self.popup_open => {
+                KeyCode::Home if self.popup_open.get() => {
                     if self.snapshot.items.is_empty() {
                         return true;
                     }
@@ -1309,7 +1355,7 @@ impl Widget for ComboBox {
                     self.ensure_highlight_visible();
                     true
                 }
-                KeyCode::End if self.popup_open => {
+                KeyCode::End if self.popup_open.get() => {
                     if self.snapshot.items.is_empty() {
                         return true;
                     }
@@ -1324,7 +1370,7 @@ impl Widget for ComboBox {
                 _ => {
                     let handled = self.text_field.handle_event(cx, event, phase);
                     if handled {
-                        if self.popup_open {
+                        if self.popup_open.get() {
                             self.focus_zone = PopupFocusZone::TextInput;
                         }
                         let intent = SearchIntent {
@@ -1342,7 +1388,7 @@ impl Widget for ComboBox {
                 // Checked BEFORE the self.focused guard because PropertyEditor
                 // forwards events via dispatch_to_child without granting
                 // framework focus — self.focused is false in that context.
-                if self.popup_open
+                if self.popup_open.get()
                     && self.focus_zone == PopupFocusZone::OptionList
                     && te.text.len() == 1
                     && !te.modifiers.ctrl
@@ -1378,11 +1424,16 @@ impl Widget for ComboBox {
                 if handled {
                     // Don't open popup during loading — external provider will open it
                     // via set_loading(false) when results arrive.
-                    if !self.loading && !self.popup_open {
-                        self.popup_open = true;
-                        self.popup_t.set(0.0);
-                        self.popup_open_time_ms.set(cx.frame_time_ms());
-                        self.popup_scroll_row = 0;
+                    if !self.loading {
+                        if self.popup_closing.get() {
+                            self.popup_closing.set(false);
+                            self.popup_open_time_ms.set(cx.frame_time_ms());
+                        } else if !self.popup_open.get() {
+                            self.popup_open.set(true);
+                            self.popup_t.set(0.0);
+                            self.popup_open_time_ms.set(cx.frame_time_ms());
+                            self.popup_scroll_row = 0;
+                        }
                     }
                     self.focus_zone = PopupFocusZone::TextInput;
                     let intent = SearchIntent {
@@ -1402,7 +1453,7 @@ impl Widget for ComboBox {
                     let (local_x, local_y) = pe.local_pos;
 
                     // Dismiss popup on outside click (backdrop hit region routes here)
-                    if self.popup_open {
+                    if self.popup_open.get() {
                         let popup_height = self.visible_rows() as f32 * ROW_HEIGHT;
                         let in_bounds = local_x >= 0.0
                             && local_x < self.last_layout_width.get()
@@ -1419,23 +1470,25 @@ impl Widget for ComboBox {
                             local_x >= (self.last_layout_width.get() - self.affordance_width);
                         if in_affordance {
                             // Click on affordance — toggle popup, do NOT forward to TextField
-                            if self.popup_open {
-                                self.popup_open = false;
-                                self.popup_t.set(0.0);
-                                self.popup_open_time_ms.set(0);
-                            } else if self.has_popup_content() {
-                                self.popup_open = true;
-                                self.popup_t.set(0.0);
+                            if self.popup_open.get() &&!self.popup_closing.get() {
+                                // Open + not yet closing → start close animation
+                                self.popup_closing.set(true);
                                 self.popup_open_time_ms.set(cx.frame_time_ms());
-                            }
-                            self.popup_scroll_row = 0;
-                            if !self.popup_open {
                                 self.highlighted_id = None;
                                 self.highlight_from_hover = false;
                                 self.ghost_completion = None;
+                            } else if self.popup_closing.get() {
+                                // Closing → cancel, reverse to open
+                                self.popup_closing.set(false);
+                                self.popup_open_time_ms.set(cx.frame_time_ms());
+                            } else if self.has_popup_content() {
+                                self.popup_open.set(true);
+                                self.popup_t.set(0.0);
+                                self.popup_open_time_ms.set(cx.frame_time_ms());
+                                self.popup_scroll_row = 0;
                             }
                             cx.request_focus();
-                        } else if self.close_on_text_click && self.popup_open {
+                        } else if self.close_on_text_click && self.popup_open.get() {
                             // Click on text area with popup open — close popup, position cursor
                             self.close_without_commit();
                             self.text_field.handle_event(cx, event, phase);
@@ -1443,8 +1496,11 @@ impl Widget for ComboBox {
                         } else {
                             // Click on text area — forward to TextField for cursor positioning
                             self.text_field.handle_event(cx, event, phase);
-                            if !self.popup_open && self.has_popup_content() {
-                                self.popup_open = true;
+                            if self.popup_closing.get() {
+                                self.popup_closing.set(false);
+                                self.popup_open_time_ms.set(cx.frame_time_ms());
+                            } else if !self.popup_open.get() && self.has_popup_content() {
+                                self.popup_open.set(true);
                                 self.popup_t.set(0.0);
                                 self.popup_open_time_ms.set(cx.frame_time_ms());
                                 self.popup_scroll_row = 0;
@@ -1452,7 +1508,7 @@ impl Widget for ComboBox {
                             cx.request_focus();
                         }
                         true
-                    } else if self.popup_open {
+                    } else if self.popup_open.get() {
                         // Scrollbar hit check (before row hit) — ScrollbarV infrastructure
                         if self.needs_scrollbar() && local_y >= self.control_height {
                             let visible = self.visible_rows();
@@ -1529,7 +1585,7 @@ impl Widget for ComboBox {
                     }
                 }
                 PointerEventKind::Move => {
-                    if !self.popup_open {
+                    if !self.popup_open.get() {
                         return false;
                     }
                     let (_, local_y) = pe.local_pos;
@@ -1550,7 +1606,7 @@ impl Widget for ComboBox {
                     }
                 }
                 PointerEventKind::Scroll { delta_y, .. } => {
-                    if !self.popup_open {
+                    if !self.popup_open.get() {
                         return false;
                     }
                     let visible_rows = self.visible_rows();
@@ -1577,7 +1633,7 @@ impl Widget for ComboBox {
                         return true;
                     }
                     let (_, local_y) = pe.local_pos;
-                    if self.popup_open {
+                    if self.popup_open.get() {
                         if let Some(row_index) = self.popup_row_hit(local_y) {
                             self.highlighted_id = Some(self.snapshot.items[row_index].0);
                             self.attempt_commit(CommitSource::Selection, cx);
@@ -1616,8 +1672,11 @@ impl Widget for ComboBox {
     }
 
     fn on_keyboard_activate(&mut self, cx: &mut EventContext) {
-        if !self.popup_open && self.has_popup_content() {
-            self.popup_open = true;
+        if self.popup_closing.get() {
+            self.popup_closing.set(false);
+            self.popup_open_time_ms.set(cx.frame_time_ms());
+        } else if !self.popup_open.get() && self.has_popup_content() {
+            self.popup_open.set(true);
             self.popup_t.set(0.0);
             self.popup_open_time_ms.set(cx.frame_time_ms());
             self.popup_scroll_row = 0;
@@ -1625,7 +1684,7 @@ impl Widget for ComboBox {
     }
 
     fn wants_scroll(&self) -> bool {
-        self.popup_open
+        self.popup_open.get()
     }
 
     fn on_focus(&mut self, cx: &mut EventContext) {
@@ -1635,7 +1694,7 @@ impl Widget for ComboBox {
 
     fn on_blur(&mut self, cx: &mut EventContext) {
         self.focused = false;
-        if self.popup_open {
+        if self.popup_open.get() {
             self.close_without_commit();
         }
         self.text_field.on_blur(cx);
@@ -1643,7 +1702,8 @@ impl Widget for ComboBox {
 
     fn needs_animation(&self) -> bool {
         self.loading
-            || (self.popup_open && self.popup_t.get() < 1.0)
+            || (self.popup_open.get() && self.popup_t.get() < 1.0)
+            || self.popup_closing.get()
             || self.text_field.needs_animation()
     }
 
@@ -1661,7 +1721,7 @@ impl Widget for ComboBox {
 
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
         self.in_capture = false;
-        if self.popup_open {
+        if self.popup_open.get() {
             self.close_without_commit();
         }
     }
