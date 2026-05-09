@@ -1177,4 +1177,41 @@ Config keys by type:
   FixedSpacer: "width" (number), "height" (number)
   Container: "width" (number), "height" (number)
 
+Assembly actions (compound structures):
+  CreateTabLayout: {"CreateTabLayout":{"parent_id":N,"tabs":["Tab1","Tab2","Tab3"]}}
+    Creates a tabbed layout with SegmentedControl + N content regions.
+    Returns assembly_id, tab_bar_id, content_ids (array, one per tab).
+    Use content_ids as parent_id for subsequent AddWidget calls.
+
+  CreateSplitLayout: {"CreateSplitLayout":{"parent_id":N,"orientation":"horizontal"}}
+    Creates a two-panel resizable layout.
+    Returns assembly_id, leading_id, trailing_id.
+    orientation: "horizontal" (side-by-side) or "vertical" (top-bottom).
+
+  CreateFormSection: {"CreateFormSection":{"parent_id":N,"title":"Network","description":"Configure connection"}}
+    Creates a labeled GroupBox with content area.
+    Returns assembly_id, content_id. Use content_id for form fields.
+
+  CreateWindowRegion: {"CreateWindowRegion":{"parent_id":N,"title":"Settings","width":600,"height":400}}
+    Creates a region representing a separate OS window (wireframe mode).
+    Returns assembly_id, content_id.
+
+  Annotate: {"Annotate":{"widget_id":N,"note":"This button opens Settings"}}
+    Attach a design note to any widget. Visible in tree output.
+
+Assembly examples:
+  Tabbed settings panel:
+    {"CreateTabLayout":{"parent_id":2,"tabs":["General","Network","Appearance"]}}
+    Then populate each content_id:
+    {"AddWidget":{"parent_id":CONTENT_ID_0,"widget_type":"TextField","config":{"placeholder":"Username"}}}
+
+  Dashboard with sidebar:
+    {"CreateSplitLayout":{"parent_id":2,"orientation":"horizontal"}}
+    Then populate leading_id (sidebar) and trailing_id (main content).
+
+  Form with sections:
+    {"CreateFormSection":{"parent_id":2,"title":"Account","description":"Your login credentials"}}
+    {"AddWidget":{"parent_id":CONTENT_ID,"widget_type":"TextField","config":{"placeholder":"Email"}}}
+    {"AddWidget":{"parent_id":CONTENT_ID,"widget_type":"TextField","config":{"placeholder":"Password"}}}
+
 CRITICAL: Respond with ONLY a raw JSON object. No markdown. No explanation. No code fences."#;
