@@ -301,6 +301,7 @@ fn ask_for_sections(llm: &Arc<LlmClient>, objective: &str) -> Option<Vec<String>
     let messages = vec![json!({ "role": "user", "content": prompt })];
     let response = llm.chat(&messages).ok()?;
     let trimmed = response.trim();
+    eprintln!("[Playground] LLM sections response: {}", trimmed);
 
     let json_str = extract_json_array(trimmed)?;
     let arr: Vec<Value> = serde_json::from_str(&json_str).ok()?;
@@ -329,21 +330,28 @@ fn ask_for_widgets(llm: &Arc<LlmClient>, section_name: &str) -> Option<Vec<Widge
     let messages = vec![json!({ "role": "user", "content": prompt })];
     let response = llm.chat(&messages).ok()?;
     let trimmed = response.trim();
+    eprintln!("[Playground] LLM widgets response: {}", trimmed);
 
-    let json_str = extract_json_array(trimmed)?;
-    let arr: Vec<Value> = serde_json::from_str(&json_str).ok()?;
-
-    let widgets: Vec<WidgetEntry> = arr
-        .iter()
-        .filter_map(|v| {
-            Some(WidgetEntry {
-                type_: v.get("type")?.as_str()?.to_string(),
-                label: v.get("label")?.as_str()?.to_string(),
+    let json_str = extract_json_array(trimmed);
+    if let Some(ref js) = json_str {
+        let arr: Vec<Value> = serde_json::from_str(js).ok()?;
+        let widgets: Vec<WidgetEntry> = arr
+            .iter()
+            .filter_map(|v| {
+                Some(WidgetEntry {
+                    type_: v.get("type")?.as_str()?.to_string(),
+                    label: v.get("label")?.as_str()?.to_string(),
+                })
             })
-        })
-        .collect();
+            .collect();
+        if !widgets.is_empty() {
+            return Some(widgets);
+        }
+    }
 
-    Some(widgets)
+    // Fallback: parse plain text
+    eprintln!("[Playground] JSON parse failed, trying plain text fallback");
+    parse_widget_entries_fallback(trimmed)
 }
 
 /// Step 3: Ask LLM for layout choice. Single keyword answer.
@@ -369,6 +377,7 @@ fn ask_for_layout(
     let messages = vec![json!({ "role": "user", "content": prompt })];
     let response = llm.chat(&messages).ok()?;
     let trimmed = response.trim().to_lowercase();
+    eprintln!("[Playground] LLM layout response: {}", trimmed);
 
     let layout = if trimmed.contains("grid-4") {
         "grid-4"
@@ -385,27 +394,131 @@ fn ask_for_layout(
     Some(layout.to_string())
 }
 
-/// Extract a JSON array from text that may have markdown fences or preamble.
 fn extract_json_array(text: &str) -> Option<String> {
-    if text.starts_with('[') && serde_json::from_str::<Vec<Value>>(text).is_ok() {
-        return Some(text.to_string());
-    }
-
-    let stripped = text.replace("```json", "").replace("```", "").trim().to_string();
-
-    if stripped.starts_with('[') && serde_json::from_str::<Vec<Value>>(&stripped).is_ok() {
-        return Some(stripped);
-    }
-
-    let start = text.find('[')?;
-    let end = text.rfind(']')?;
-    if end > start {
-        let candidate = &text[start..=end];
-        if serde_json::from_str::<Vec<Value>>(candidate).is_ok() {
-            return Some(candidate.to_string());
+    // 1. Try raw parse
+    if text.starts_with('[') {
+        if serde_json::from_str::<Vec<Value>>(text).is_ok() {
+            return Some(text.to_string());
         }
     }
+
+    // 2. Strip markdown fences
+    let stripped = text
+        .replace("```json", "")
+        .replace("```", "")
+        .trim()
+        .to_string();
+    if stripped.starts_with('[') {
+        if serde_json::from_str::<Vec<Value>>(&stripped).is_ok() {
+            return Some(stripped);
+        }
+    }
+
+    // 3. Find first [ and last ] anywhere in text
+    if let (Some(start), Some(end)) = (text.find('['), text.rfind(']')) {
+        if end > start {
+            let candidate = &text[start..=end];
+            if serde_json::from_str::<Vec<Value>>(candidate).is_ok() {
+                return Some(candidate.to_string());
+            }
+        }
+    }
+
+    // 4. Fallback: try to parse as comma-separated or newline-separated plain text
+    // and wrap into a JSON array of strings
+    let lines: Vec<&str> = text
+        .lines()
+        .map(|l| l.trim())
+        .map(|l| {
+            l.trim_start_matches(|c: char| {
+                c.is_numeric() || c == '.' || c == ')' || c == '-' || c == '*'
+            })
+        })
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
+        .filter(|l| !l.starts_with("```"))
+        .filter(|l| l.len() > 1) // Skip single chars
+        .collect();
+
+    if !lines.is_empty() {
+        let arr: Vec<Value> = lines
+            .iter()
+            .map(|l| Value::String(l.to_string()))
+            .collect();
+        eprintln!(
+            "[Playground] Fallback: parsed {} lines as plain text sections",
+            arr.len()
+        );
+        return Some(serde_json::to_string(&arr).ok()?);
+    }
+
     None
+}
+
+/// Try to extract widget entries from LLM text that might not be valid JSON.
+/// Handles cases like "Gauge: CPU Usage" or "- TextField for Username"
+fn parse_widget_entries_fallback(text: &str) -> Option<Vec<WidgetEntry>> {
+    let valid_types = [
+        "Label",
+        "TextField",
+        "TextArea",
+        "Checkbox",
+        "Switch",
+        "Slider",
+        "SpinBox",
+        "ComboBox",
+        "Button",
+        "Gauge",
+        "LinearGauge",
+        "Sparkline",
+        "ProgressBar",
+        "BusyIndicator",
+        "Divider",
+        "SectionHeader",
+    ];
+
+    let mut entries = Vec::new();
+
+    for line in text.lines() {
+        let clean = line
+            .trim()
+            .trim_start_matches(|c: char| {
+                c.is_numeric() || c == '.' || c == ')' || c == '-' || c == '*'
+            })
+            .trim();
+
+        if clean.is_empty() {
+            continue;
+        }
+
+        // Try "Type: Label" or "Type - Label" format
+        for vt in &valid_types {
+            if clean.contains(vt) {
+                let label = clean
+                    .replace(vt, "")
+                    .replace([':', '-', '–', '—'], "")
+                    .trim()
+                    .trim_matches('"')
+                    .to_string();
+                let label = if label.is_empty() {
+                    clean.to_string()
+                } else {
+                    label
+                };
+                entries.push(WidgetEntry {
+                    type_: vt.to_string(),
+                    label,
+                });
+                break;
+            }
+        }
+    }
+
+    if entries.is_empty() {
+        None
+    } else {
+        Some(entries)
+    }
 }
 
 // ---- Tower-side compiler ------------------------------------------------
