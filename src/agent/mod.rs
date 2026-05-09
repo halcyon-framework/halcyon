@@ -6,6 +6,7 @@
 
 pub mod llm_client;
 pub mod mock_data;
+pub mod orchestrator;
 pub mod tower;
 pub mod widget_factory;
 
