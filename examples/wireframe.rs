@@ -1,10 +1,10 @@
-// SPEC-HAL-319: Canvas — blank design surface for agent composition.
+// SPEC-HAL-319: Wireframe — blank design surface for agent composition.
 //
 // Start this, then connect an agent (Tower, WebSocket client, or
 // agent_query) to compose UI layouts at runtime.
 //
 // Usage:
-//   cargo run --example canvas
+//   cargo run --example wireframe
 //   # Then send composition commands via WebSocket on :9317
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
@@ -13,24 +13,24 @@ use halcyon::core::widget::Widget;
 use halcyon::prelude::*;
 
 fn main() {
-    println!("=== Canvas (SPEC-HAL-319) ===");
+    println!("=== Wireframe (SPEC-HAL-319) ===");
     println!("Blank design surface. Connect via ws://localhost:9317");
     println!("Send AddWidget commands to compose the UI.");
 
     let app = App::new(
-        AppConfig::new("Canvas")
+        AppConfig::new("Wireframe")
             .with_size(1200.0, 800.0)
             .with_agent_server(9317),
     );
-    app.run(CanvasScreen::new());
+    app.run(WireframeScreen::new());
 }
 
-struct CanvasScreen {
+struct WireframeScreen {
     needs_rebuild: bool,
     placeholder: Label,
 }
 
-impl CanvasScreen {
+impl WireframeScreen {
     fn new() -> Self {
         Self {
             needs_rebuild: true,
@@ -39,7 +39,7 @@ impl CanvasScreen {
     }
 }
 
-impl Screen for CanvasScreen {
+impl Screen for WireframeScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
         let scroll_id = cx.mount_child(Box::new(
             halcyon::widgets::scroll_area::ScrollArea::new_unwired(),
@@ -68,7 +68,7 @@ impl Screen for CanvasScreen {
         }
 
         cx.tree
-            .set_agent_hint(root, "Canvas root. Add widgets here.");
+            .set_agent_hint(root, "Wireframe root. Add widgets here.");
 
         &mut self.placeholder
     }

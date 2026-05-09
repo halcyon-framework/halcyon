@@ -4609,7 +4609,7 @@ impl AppRoot {
         {
             // SPEC-HAL-093 v3: F12 toggles debug widget outline overlay.
             // Do NOT call request_invalidate() — that triggers a full rebuild,
-            // destroying runtime-composed trees (e.g. canvas + compose_settings).
+            // destroying runtime-composed trees (e.g. wireframe + compose_settings).
             // The next natural frame picks up the static flag change.
             if *key_code == KeyCode::F12 {
                 toggle_debug_outlines();

@@ -3,11 +3,11 @@
 // Speaks MCP (Model Context Protocol) over stdio (JSON-RPC 2.0 with
 // Content-Length framing). Internally bridges to:
 //   - Tower TCP control channel (default: localhost:9318)
-//   - Canvas WebSocket agent server (default: ws://127.0.0.1:9317)
+//   - Wireframe WebSocket agent server (default: ws://127.0.0.1:9317)
 //
 // Phase 1 tools:
-//   - halcyon_status         — Tower + Canvas connection status
-//   - halcyon_view_tree      — compact tree of current Canvas UI
+//   - halcyon_status         — Tower + Wireframe connection status
+//   - halcyon_view_tree      — compact tree of current Wireframe UI
 //   - halcyon_add_widget     — add widget via composition action
 //   - halcyon_configure_widget — update widget config
 //   - halcyon_instruct_agent — natural-language instruction to Tower
@@ -66,7 +66,7 @@ fn tool_definitions() -> Value {
         "tools": [
             {
                 "name": "halcyon_status",
-                "description": "Query Tower agent and Canvas connection status. Returns model name, connection state, widget count.",
+                "description": "Query Tower agent and Wireframe connection status. Returns model name, connection state, widget count.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {}
@@ -74,7 +74,7 @@ fn tool_definitions() -> Value {
             },
             {
                 "name": "halcyon_view_tree",
-                "description": "Get compact tree representation of the current Canvas UI.",
+                "description": "Get compact tree representation of the current Wireframe UI.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {}
@@ -82,7 +82,7 @@ fn tool_definitions() -> Value {
             },
             {
                 "name": "halcyon_add_widget",
-                "description": "Add a widget to the Canvas. Sends an AddWidget composition action.",
+                "description": "Add a widget to the Wireframe. Sends an AddWidget composition action.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -118,7 +118,7 @@ fn tool_definitions() -> Value {
             },
             {
                 "name": "halcyon_remove_widget",
-                "description": "Remove a widget and its subtree from the Canvas.",
+                "description": "Remove a widget and its subtree from the Wireframe.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -203,26 +203,26 @@ fn tower_call(port: u16, request: &str, read_timeout: Duration) -> Result<String
     Ok(response.trim().to_string())
 }
 
-// ---------- Canvas WebSocket helpers ------------------------------------
+// ---------- Wireframe WebSocket helpers ------------------------------------
 
-type CanvasWs = tungstenite::WebSocket<MaybeTlsStream<std::net::TcpStream>>;
+type WireframeWs = tungstenite::WebSocket<MaybeTlsStream<std::net::TcpStream>>;
 
-fn canvas_connect(url: &str) -> Result<CanvasWs, String> {
+fn wireframe_connect(url: &str) -> Result<WireframeWs, String> {
     let (ws, _resp) =
-        connect(url).map_err(|e| format!("Canvas not reachable on {}: {}", url, e))?;
+        connect(url).map_err(|e| format!("Wireframe not reachable on {}: {}", url, e))?;
     if let MaybeTlsStream::Plain(stream) = ws.get_ref() {
         let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
     }
     Ok(ws)
 }
 
-fn canvas_send(ws: &mut CanvasWs, action: &str) -> Result<(), String> {
+fn wireframe_send(ws: &mut WireframeWs, action: &str) -> Result<(), String> {
     ws.send(Message::Text(action.into()))
-        .map_err(|e| format!("Canvas send failed: {}", e))
+        .map_err(|e| format!("Wireframe send failed: {}", e))
 }
 
-fn canvas_read_until(
-    ws: &mut CanvasWs,
+fn wireframe_read_until(
+    ws: &mut WireframeWs,
     needle: &str,
     timeout: Duration,
 ) -> Result<Value, String> {
@@ -232,10 +232,10 @@ fn canvas_read_until(
             Ok(Message::Text(text)) => {
                 if text.contains(needle) {
                     return serde_json::from_str::<Value>(&text)
-                        .map_err(|e| format!("Canvas response parse error: {}", e));
+                        .map_err(|e| format!("Wireframe response parse error: {}", e));
                 }
             }
-            Ok(Message::Close(_)) => return Err("Canvas closed connection".into()),
+            Ok(Message::Close(_)) => return Err("Wireframe closed connection".into()),
             Ok(_) => {}
             Err(tungstenite::Error::Io(e))
                 if e.kind() == std::io::ErrorKind::WouldBlock
@@ -243,10 +243,10 @@ fn canvas_read_until(
             {
                 continue;
             }
-            Err(e) => return Err(format!("Canvas read failed: {}", e)),
+            Err(e) => return Err(format!("Wireframe read failed: {}", e)),
         }
     }
-    Err(format!("Timeout waiting for {} from Canvas", needle))
+    Err(format!("Timeout waiting for {} from Wireframe", needle))
 }
 
 // ---------- Tool handlers -----------------------------------------------
@@ -265,16 +265,16 @@ fn handle_status(tower_port: u16) -> Value {
     }
 }
 
-fn handle_view_tree(canvas_ws: &str) -> Value {
-    let mut ws = match canvas_connect(canvas_ws) {
+fn handle_view_tree(wireframe_ws: &str) -> Value {
+    let mut ws = match wireframe_connect(wireframe_ws) {
         Ok(w) => w,
         Err(e) => return err_text(e),
     };
     let action = r#"{"Snapshot":{"name":"mcp","format":"compact"}}"#;
-    if let Err(e) = canvas_send(&mut ws, action) {
+    if let Err(e) = wireframe_send(&mut ws, action) {
         return err_text(e);
     }
-    let response = match canvas_read_until(&mut ws, "BlueprintSnapshot", Duration::from_secs(5)) {
+    let response = match wireframe_read_until(&mut ws, "BlueprintSnapshot", Duration::from_secs(5)) {
         Ok(v) => v,
         Err(e) => return err_text(e),
     };
@@ -287,7 +287,7 @@ fn handle_view_tree(canvas_ws: &str) -> Value {
     ok_text(tree)
 }
 
-fn handle_add_widget(canvas_ws: &str, args: &Value) -> Value {
+fn handle_add_widget(wireframe_ws: &str, args: &Value) -> Value {
     let parent_id = match args.get("parent_id").and_then(|v| v.as_u64()) {
         Some(n) => n,
         None => return err_text("missing or invalid parent_id"),
@@ -312,14 +312,14 @@ fn handle_add_widget(canvas_ws: &str, args: &Value) -> Value {
     });
     let action_str = action.to_string();
 
-    let mut ws = match canvas_connect(canvas_ws) {
+    let mut ws = match wireframe_connect(wireframe_ws) {
         Ok(w) => w,
         Err(e) => return err_text(e),
     };
-    if let Err(e) = canvas_send(&mut ws, &action_str) {
+    if let Err(e) = wireframe_send(&mut ws, &action_str) {
         return err_text(e);
     }
-    let response = match canvas_read_until(&mut ws, "CompositionResult", Duration::from_secs(5)) {
+    let response = match wireframe_read_until(&mut ws, "CompositionResult", Duration::from_secs(5)) {
         Ok(v) => v,
         Err(e) => return err_text(e),
     };
@@ -327,7 +327,7 @@ fn handle_add_widget(canvas_ws: &str, args: &Value) -> Value {
     ok_text(response.to_string())
 }
 
-fn handle_configure_widget(canvas_ws: &str, args: &Value) -> Value {
+fn handle_configure_widget(wireframe_ws: &str, args: &Value) -> Value {
     let widget_id = match args.get("widget_id").and_then(|v| v.as_u64()) {
         Some(n) => n,
         None => return err_text("missing or invalid widget_id"),
@@ -345,14 +345,14 @@ fn handle_configure_widget(canvas_ws: &str, args: &Value) -> Value {
     });
     let action_str = action.to_string();
 
-    let mut ws = match canvas_connect(canvas_ws) {
+    let mut ws = match wireframe_connect(wireframe_ws) {
         Ok(w) => w,
         Err(e) => return err_text(e),
     };
-    if let Err(e) = canvas_send(&mut ws, &action_str) {
+    if let Err(e) = wireframe_send(&mut ws, &action_str) {
         return err_text(e);
     }
-    let response = match canvas_read_until(&mut ws, "CompositionResult", Duration::from_secs(5)) {
+    let response = match wireframe_read_until(&mut ws, "CompositionResult", Duration::from_secs(5)) {
         Ok(v) => v,
         Err(e) => return err_text(e),
     };
@@ -387,20 +387,20 @@ fn handle_instruct_agent(tower_port: u16, args: &Value) -> Value {
     }
 }
 
-fn handle_remove_widget(canvas_ws: &str, args: &Value) -> Value {
+fn handle_remove_widget(wireframe_ws: &str, args: &Value) -> Value {
     let widget_id = args.get("widget_id").and_then(|v| v.as_u64()).unwrap_or(0);
 
     let action = json!({"RemoveWidget": {"widget_id": widget_id}});
     let action_str = action.to_string();
 
-    let mut ws = match canvas_connect(canvas_ws) {
+    let mut ws = match wireframe_connect(wireframe_ws) {
         Ok(w) => w,
         Err(e) => return err_text(e),
     };
-    if let Err(e) = canvas_send(&mut ws, &action_str) {
+    if let Err(e) = wireframe_send(&mut ws, &action_str) {
         return err_text(e);
     }
-    let response = match canvas_read_until(&mut ws, "CompositionResult", Duration::from_secs(2)) {
+    let response = match wireframe_read_until(&mut ws, "CompositionResult", Duration::from_secs(2)) {
         Ok(v) => v,
         Err(e) => return err_text(e),
     };
@@ -421,7 +421,7 @@ fn handle_remove_widget(canvas_ws: &str, args: &Value) -> Value {
     }
 }
 
-fn handle_move_widget(canvas_ws: &str, args: &Value) -> Value {
+fn handle_move_widget(wireframe_ws: &str, args: &Value) -> Value {
     let widget_id = args.get("widget_id").and_then(|v| v.as_u64()).unwrap_or(0);
     let new_parent_id = args
         .get("new_parent_id")
@@ -439,14 +439,14 @@ fn handle_move_widget(canvas_ws: &str, args: &Value) -> Value {
     }});
     let action_str = action.to_string();
 
-    let mut ws = match canvas_connect(canvas_ws) {
+    let mut ws = match wireframe_connect(wireframe_ws) {
         Ok(w) => w,
         Err(e) => return err_text(e),
     };
-    if let Err(e) = canvas_send(&mut ws, &action_str) {
+    if let Err(e) = wireframe_send(&mut ws, &action_str) {
         return err_text(e);
     }
-    let response = match canvas_read_until(&mut ws, "CompositionResult", Duration::from_secs(2)) {
+    let response = match wireframe_read_until(&mut ws, "CompositionResult", Duration::from_secs(2)) {
         Ok(v) => v,
         Err(e) => return err_text(e),
     };
@@ -467,20 +467,20 @@ fn handle_move_widget(canvas_ws: &str, args: &Value) -> Value {
     }
 }
 
-fn handle_clear_children(canvas_ws: &str, args: &Value) -> Value {
+fn handle_clear_children(wireframe_ws: &str, args: &Value) -> Value {
     let widget_id = args.get("widget_id").and_then(|v| v.as_u64()).unwrap_or(0);
 
     let action = json!({"ClearChildren": {"widget_id": widget_id}});
     let action_str = action.to_string();
 
-    let mut ws = match canvas_connect(canvas_ws) {
+    let mut ws = match wireframe_connect(wireframe_ws) {
         Ok(w) => w,
         Err(e) => return err_text(e),
     };
-    if let Err(e) = canvas_send(&mut ws, &action_str) {
+    if let Err(e) = wireframe_send(&mut ws, &action_str) {
         return err_text(e);
     }
-    let response = match canvas_read_until(&mut ws, "CompositionResult", Duration::from_secs(2)) {
+    let response = match wireframe_read_until(&mut ws, "CompositionResult", Duration::from_secs(2)) {
         Ok(v) => v,
         Err(e) => return err_text(e),
     };
@@ -504,7 +504,7 @@ fn handle_clear_children(canvas_ws: &str, args: &Value) -> Value {
 // ---------- Main loop ---------------------------------------------------
 
 fn main() {
-    let canvas_ws = std::env::var("HALCYON_CANVAS_WS")
+    let wireframe_ws = std::env::var("HALCYON_WIREFRAME_WS")
         .unwrap_or_else(|_| "ws://127.0.0.1:9317".into());
     let tower_port: u16 = std::env::var("TOWER_PORT")
         .ok()
@@ -512,7 +512,7 @@ fn main() {
         .unwrap_or(9318);
 
     eprintln!("[MCP Bridge] Starting Halcyon MCP Bridge v0.1.0");
-    eprintln!("[MCP Bridge] Canvas: {}", canvas_ws);
+    eprintln!("[MCP Bridge] Wireframe: {}", wireframe_ws);
     eprintln!("[MCP Bridge] Tower: localhost:{}", tower_port);
 
     let stdin = std::io::stdin();
@@ -584,13 +584,13 @@ fn main() {
 
                 let result = match name.as_str() {
                     "halcyon_status" => handle_status(tower_port),
-                    "halcyon_view_tree" => handle_view_tree(&canvas_ws),
-                    "halcyon_add_widget" => handle_add_widget(&canvas_ws, &arguments),
-                    "halcyon_configure_widget" => handle_configure_widget(&canvas_ws, &arguments),
+                    "halcyon_view_tree" => handle_view_tree(&wireframe_ws),
+                    "halcyon_add_widget" => handle_add_widget(&wireframe_ws, &arguments),
+                    "halcyon_configure_widget" => handle_configure_widget(&wireframe_ws, &arguments),
                     "halcyon_instruct_agent" => handle_instruct_agent(tower_port, &arguments),
-                    "halcyon_remove_widget" => handle_remove_widget(&canvas_ws, &arguments),
-                    "halcyon_move_widget" => handle_move_widget(&canvas_ws, &arguments),
-                    "halcyon_clear_children" => handle_clear_children(&canvas_ws, &arguments),
+                    "halcyon_remove_widget" => handle_remove_widget(&wireframe_ws, &arguments),
+                    "halcyon_move_widget" => handle_move_widget(&wireframe_ws, &arguments),
+                    "halcyon_clear_children" => handle_clear_children(&wireframe_ws, &arguments),
                     other => err_text(format!("Unknown tool: {}", other)),
                 };
 

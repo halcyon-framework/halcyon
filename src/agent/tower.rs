@@ -38,7 +38,7 @@ pub enum TowerCommand {
     },
 
     /// Natural-language instruction. Tower translates to composition
-    /// commands via the local LLM and dispatches to the canvas.
+    /// commands via the local LLM and dispatches to the wireframe.
     #[serde(rename = "instruct")]
     Instruct {
         #[serde(default)]
@@ -127,7 +127,7 @@ use std::sync::Mutex;
 /// Shared state between the Tower main loop and the control listener.
 struct TowerState {
     model_name: String,
-    canvas_connected: bool,
+    wireframe_connected: bool,
     processing: bool,
     widget_count: u32,
 }
@@ -136,7 +136,7 @@ impl TowerState {
     fn new() -> Self {
         Self {
             model_name: String::new(),
-            canvas_connected: false,
+            wireframe_connected: false,
             processing: false,
             widget_count: 0,
         }
@@ -244,7 +244,7 @@ impl Tower {
         }
 
         if let Ok(mut s) = state.lock() {
-            s.canvas_connected = true;
+            s.wireframe_connected = true;
         }
 
         let llm = Arc::new(llm);
@@ -356,7 +356,7 @@ impl Tower {
             if !send_ok {
                 eprintln!("[Tower] Halcyon connection lost.");
                 if let Ok(mut s) = state.lock() {
-                    s.canvas_connected = false;
+                    s.wireframe_connected = false;
                 }
                 break;
             }
@@ -801,14 +801,14 @@ fn handle_control_command(
             let (model, connected, idle, mut widget_count) = match state.lock() {
                 Ok(s) => (
                     s.model_name.clone(),
-                    s.canvas_connected,
+                    s.wireframe_connected,
                     !s.processing,
                     s.widget_count,
                 ),
                 Err(_) => (String::new(), false, true, 0),
             };
 
-            // Refresh widget_count from canvas if connected and idle.
+            // Refresh widget_count from wireframe if connected and idle.
             if connected && idle {
                 if let Ok(mut g) = ws.lock() {
                     if let Some(data) =
@@ -840,11 +840,11 @@ fn handle_control_command(
 }
 
 /// SPEC-HAL-320 instruction processing flow:
-/// 1. Send compact Snapshot to canvas, read tree.
+/// 1. Send compact Snapshot to wireframe, read tree.
 /// 2. Build prompt = system_prompt + tree + instruction.
 /// 3. Call LLM.
 /// 4. Parse response as composition commands (single or Sequence).
-/// 5. Send each command to canvas, collect CompositionResult events.
+/// 5. Send each command to wireframe, collect CompositionResult events.
 /// 6. Return summary.
 fn handle_instruct(
     id: String,
@@ -861,10 +861,10 @@ fn handle_instruct(
     }
 
     let result = (|| -> Result<(u32, String), String> {
-        // Edit 3: canvas-not-connected guard.
-        let connected = state.lock().map(|s| s.canvas_connected).unwrap_or(false);
+        // Edit 3: wireframe-not-connected guard.
+        let connected = state.lock().map(|s| s.wireframe_connected).unwrap_or(false);
         if !connected {
-            return Err("Canvas not connected".into());
+            return Err("Wireframe not connected".into());
         }
 
         // 1. Send compact Snapshot, read response.
@@ -872,10 +872,10 @@ fn handle_instruct(
             let mut g = ws.lock().map_err(|_| "WS lock poisoned".to_string())?;
             let action = r#"{"Snapshot":{"name":"ctx","format":"compact"}}"#;
             g.send(Message::Text(action.into()))
-                .map_err(|e| format!("Canvas send failed: {}", e))?;
+                .map_err(|e| format!("Wireframe send failed: {}", e))?;
 
             let data = read_event_blocking(&mut g, "BlueprintSnapshot", 3000)
-                .ok_or_else(|| "Snapshot timeout — no response from canvas".to_string())?;
+                .ok_or_else(|| "Snapshot timeout — no response from wireframe".to_string())?;
             data.get("data")
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string())
@@ -960,7 +960,7 @@ fn handle_instruct(
             for cmd in &cmd_list {
                 let cmd_str = serde_json::to_string(cmd).unwrap_or_default();
                 if g.send(Message::Text(cmd_str.into())).is_err() {
-                    details.push("send failed (canvas disconnected)".into());
+                    details.push("send failed (wireframe disconnected)".into());
                     break;
                 }
                 actions_taken += 1;

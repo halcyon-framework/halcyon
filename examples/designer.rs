@@ -1,12 +1,12 @@
 // SPEC-HAL-319: Halcyon Designer REPL — interactive composition.
 //
-// Connects to a running canvas (or any halcyon app started with
+// Connects to a running wireframe (or any halcyon app started with
 // `with_agent_server(...)`) and sends AddWidget / ConfigureWidget /
 // RemoveWidget / SetHint / Snapshot commands from the terminal.
-// Changes appear instantly in the canvas window.
+// Changes appear instantly in the wireframe window.
 //
 // Usage:
-//   Terminal 1: cargo run --example canvas
+//   Terminal 1: cargo run --example wireframe
 //   Terminal 2 (optional seed): cargo run --example compose_settings
 //   Terminal 3: cargo run --example designer
 

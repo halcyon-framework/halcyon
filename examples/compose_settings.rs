@@ -1,10 +1,10 @@
 // SPEC-HAL-319: Settings screen composition script.
 //
-// Connects to a running canvas app and builds a Settings screen
+// Connects to a running wireframe app and builds a Settings screen
 // entirely through agent composition commands.
 //
 // Usage:
-//   Terminal 1: cargo run --example canvas
+//   Terminal 1: cargo run --example wireframe
 //   Terminal 2: cargo run --example compose_settings
 
 use std::time::Duration;
@@ -17,14 +17,14 @@ const WS_URL: &str = "ws://localhost:9317";
 fn main() {
     println!("=== Settings Screen Composer (SPEC-HAL-319) ===");
 
-    let (mut ws, _) = connect(WS_URL).expect("Failed to connect to Halcyon canvas");
-    println!("[Composer] Connected to canvas");
+    let (mut ws, _) = connect(WS_URL).expect("Failed to connect to Halcyon wireframe");
+    println!("[Composer] Connected to wireframe");
 
     if let MaybeTlsStream::Plain(stream) = ws.get_ref() {
         let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
     }
 
-    // Give canvas a moment to initialize
+    // Give wireframe a moment to initialize
     std::thread::sleep(Duration::from_millis(300));
 
     // Step 1: Query current tree to find root widget ID
@@ -535,7 +535,7 @@ fn main() {
         }
     }
 
-    println!("\n[Composer] Done. Check the canvas window.");
+    println!("\n[Composer] Done. Check the wireframe window.");
     let _ = ws.close(None);
 }
 
@@ -587,7 +587,7 @@ fn query_root_id(
 ) -> u64 {
     let tree = query(ws, r#"{"query":"visible_widgets"}"#);
     if let Some(serde_json::Value::Array(widgets)) = tree {
-        // Find the first Flex — that's the canvas root
+        // Find the first Flex — that's the wireframe root
         for w in &widgets {
             let wtype = w.get("widget_type").and_then(|v| v.as_str()).unwrap_or("");
             if wtype == "Flex" {
