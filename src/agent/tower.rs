@@ -7,6 +7,15 @@
 // FORBID-318-2: Validates all actions before forwarding to Halcyon.
 
 use crate::agent::llm_client::LlmClient;
+use crate::agent::orchestrator::{
+    directive::Directive,
+    dispatch::WsDispatcher,
+    error::FailureMode,
+    id::CompositeId,
+    instruction::Instruction,
+    operation::Operation,
+    task::Task,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Arc;
@@ -958,39 +967,67 @@ fn handle_instruct(
                 vec![parsed.clone()]
             };
 
-        // 5. Dispatch each command, collect CompositionResult events.
-        let mut actions_taken: u32 = 0;
-        let mut details: Vec<String> = Vec::new();
-        {
-            let mut g = ws.lock().map_err(|_| "WS lock poisoned".to_string())?;
-            for cmd in &cmd_list {
-                let cmd_str = serde_json::to_string(cmd).unwrap_or_default();
-                if g.send(Message::Text(cmd_str.into())).is_err() {
-                    details.push("send failed (wireframe disconnected)".into());
-                    break;
-                }
-                actions_taken += 1;
+        // 5. Build orchestrator Directive from parsed commands.
+        let directive_id = CompositeId::new_directive();
+        let mut directive = Directive::new(
+            directive_id,
+            format!("instruct: {}", text),
+            true, // strict_completion — stop on first failure
+        );
 
-                if let Some(data) = read_event_blocking(&mut g, "CompositionResult", 1500) {
-                    let success = data
-                        .get("success")
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(false);
-                    let message = data.get("message").and_then(|v| v.as_str()).unwrap_or("");
-                    details.push(format!(
-                        "[{}] {}",
-                        if success { "ok" } else { "fail" },
-                        message
-                    ));
-                }
+        let mut task = Task::new(
+            CompositeId::new_task(directive_id.directive_id()),
+            "composition".to_string(),
+            FailureMode::StopOnFirst,
+        );
+
+        let mut skipped = 0u32;
+        for cmd in &cmd_list {
+            if let Some(instruction) = value_to_instruction(cmd) {
+                let op_id = CompositeId::new_operation(
+                    directive_id.directive_id(),
+                    task.id.task_id(),
+                );
+                task.add_operation(Operation::new(op_id, instruction));
+            } else {
+                eprintln!("[Tower] Instruct: skipping unrecognized command: {}", cmd);
+                skipped += 1;
             }
         }
 
-        let detail = if details.is_empty() {
-            format!("Dispatched {} command(s)", actions_taken)
-        } else {
-            details.join("; ")
-        };
+        directive.add_task(task);
+
+        // 6. Execute via orchestrator.
+        let dispatcher = WsDispatcher::new(Arc::clone(ws), 3000);
+        let result = directive.execute(&dispatcher);
+
+        let actions_taken = result.tasks_succeeded as u32
+            + result.tasks_failed as u32;
+        let ops_succeeded = directive
+            .tasks
+            .iter()
+            .flat_map(|t| &t.operations)
+            .filter(|op| matches!(op.state, crate::agent::orchestrator::State::Completed))
+            .count() as u32;
+        let ops_failed = directive
+            .tasks
+            .iter()
+            .flat_map(|t| &t.operations)
+            .filter(|op| matches!(op.state, crate::agent::orchestrator::State::Failed))
+            .count() as u32;
+
+        let detail = format!(
+            "{}/{} operations succeeded{}",
+            ops_succeeded,
+            ops_succeeded + ops_failed,
+            if skipped > 0 {
+                format!(", {} commands skipped (unrecognized)", skipped)
+            } else {
+                String::new()
+            }
+        );
+
+        let actions_taken = ops_succeeded + ops_failed;
 
         Ok((actions_taken, detail))
     })();
@@ -1013,6 +1050,89 @@ fn handle_instruct(
             detail,
         },
     }
+}
+
+/// Convert a parsed LLM command (AgentAction JSON Value) into an orchestrator Instruction.
+fn value_to_instruction(v: &Value) -> Option<Instruction> {
+    if let Some(obj) = v.get("AddWidget") {
+        return Some(Instruction::AddWidget {
+            parent_id: obj.get("parent_id")?.as_u64()?,
+            widget_type: obj.get("widget_type")?.as_str()?.to_string(),
+            config: obj.get("config").cloned().unwrap_or(Value::Object(Default::default())),
+            hint: obj.get("hint").and_then(|h| h.as_str()).map(String::from),
+        });
+    }
+    if let Some(obj) = v.get("RemoveWidget") {
+        return Some(Instruction::RemoveWidget {
+            widget_id: obj.get("widget_id")?.as_u64()?,
+        });
+    }
+    if let Some(obj) = v.get("ConfigureWidget") {
+        return Some(Instruction::ConfigureWidget {
+            widget_id: obj.get("widget_id")?.as_u64()?,
+            config: obj.get("config")?.clone(),
+        });
+    }
+    if let Some(obj) = v.get("MoveWidget") {
+        return Some(Instruction::MoveWidget {
+            widget_id: obj.get("widget_id")?.as_u64()?,
+            new_parent_id: obj.get("new_parent_id")?.as_u64()?,
+            index: obj.get("index").and_then(|v| v.as_u64()).map(|v| v as usize),
+        });
+    }
+    if let Some(obj) = v.get("ClearChildren") {
+        return Some(Instruction::ClearChildren {
+            widget_id: obj.get("widget_id")?.as_u64()?,
+        });
+    }
+    if let Some(obj) = v.get("SetHint") {
+        return Some(Instruction::SetHint {
+            widget_id: obj.get("widget_id")?.as_u64()?,
+            hint: obj.get("hint")?.as_str()?.to_string(),
+        });
+    }
+    if let Some(obj) = v.get("CreateTabLayout") {
+        return Some(Instruction::CreateTabLayout {
+            parent_id: obj.get("parent_id")?.as_u64()?,
+            tabs: obj.get("tabs")?.as_array()?
+                .iter()
+                .filter_map(|t| t.as_str().map(String::from))
+                .collect(),
+            index: obj.get("index").and_then(|v| v.as_u64()).map(|v| v as usize),
+        });
+    }
+    if let Some(obj) = v.get("CreateSplitLayout") {
+        return Some(Instruction::CreateSplitLayout {
+            parent_id: obj.get("parent_id")?.as_u64()?,
+            orientation: obj.get("orientation").and_then(|o| o.as_str()).unwrap_or("horizontal").to_string(),
+            ratio: obj.get("ratio").and_then(|r| r.as_f64()).map(|r| r as f32),
+            index: obj.get("index").and_then(|v| v.as_u64()).map(|v| v as usize),
+        });
+    }
+    if let Some(obj) = v.get("CreateFormSection") {
+        return Some(Instruction::CreateFormSection {
+            parent_id: obj.get("parent_id")?.as_u64()?,
+            title: obj.get("title")?.as_str()?.to_string(),
+            description: obj.get("description").and_then(|d| d.as_str()).map(String::from),
+            index: obj.get("index").and_then(|v| v.as_u64()).map(|v| v as usize),
+        });
+    }
+    if let Some(obj) = v.get("CreateWindowRegion") {
+        return Some(Instruction::CreateWindowRegion {
+            parent_id: obj.get("parent_id")?.as_u64()?,
+            title: obj.get("title")?.as_str()?.to_string(),
+            width: obj.get("width").and_then(|w| w.as_f64()).map(|w| w as f32),
+            height: obj.get("height").and_then(|h| h.as_f64()).map(|h| h as f32),
+            index: obj.get("index").and_then(|v| v.as_u64()).map(|v| v as usize),
+        });
+    }
+    if let Some(obj) = v.get("Annotate") {
+        return Some(Instruction::Annotate {
+            widget_id: obj.get("widget_id")?.as_u64()?,
+            note: obj.get("note")?.as_str()?.to_string(),
+        });
+    }
+    None
 }
 
 /// Read messages from the WebSocket until one whose `kind` contains `kind_key`
