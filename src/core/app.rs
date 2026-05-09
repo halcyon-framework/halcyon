@@ -5762,8 +5762,21 @@ fn process_clear_children(
     let wid = crate::utils::id::TreeWidgetId(widget_id);
     match tree.find_node_by_widget_id(wid) {
         Some(node_id) => {
-            tree.clear_children(node_id);
-            tree.mark_layout_dirty(node_id);
+            // SPEC-HAL-319: Redirect ScrollArea to content child
+            let target = match resolve_composition_parent(tree, node_id, widget_id) {
+                Ok(n) => n,
+                Err(msg) => {
+                    return crate::core::agent::AgentEventKind::CompositionResult {
+                        action: "ClearChildren".into(),
+                        success: false,
+                        widget_id: Some(widget_id),
+                        message: msg,
+                    };
+                }
+            };
+
+            tree.clear_children(target);
+            tree.mark_layout_dirty(target);
             crate::core::agent::AgentEventKind::CompositionResult {
                 action: "ClearChildren".into(),
                 success: true,
