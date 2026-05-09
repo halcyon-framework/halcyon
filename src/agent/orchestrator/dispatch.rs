@@ -4,9 +4,7 @@
 //! connection to the Wireframe, reads the response.
 
 use crate::agent::orchestrator::{
-    error::DirectiveError,
-    instruction::Instruction,
-    operation::Dispatcher,
+    error::DirectiveError, instruction::Instruction, operation::Dispatcher,
 };
 use serde_json::Value;
 use std::sync::{Arc, Mutex};
@@ -32,18 +30,18 @@ impl Dispatcher for WsDispatcher {
     fn dispatch(&self, instruction: &Instruction) -> Result<Value, DirectiveError> {
         let json_str = instruction_to_json(instruction);
 
-        let mut ws = self.ws.lock().map_err(|_| {
-            DirectiveError::OperationFailed {
+        let mut ws = self
+            .ws
+            .lock()
+            .map_err(|_| DirectiveError::OperationFailed {
                 details: "WebSocket lock poisoned".into(),
-            }
-        })?;
+            })?;
 
         // Send the action
-        ws.send(Message::Text(json_str.into())).map_err(|e| {
-            DirectiveError::OperationFailed {
+        ws.send(Message::Text(json_str.into()))
+            .map_err(|e| DirectiveError::OperationFailed {
                 details: format!("WebSocket send failed: {}", e),
-            }
-        })?;
+            })?;
 
         // Read until CompositionResult or AssemblyResult arrives
         let deadline = std::time::Instant::now() + Duration::from_millis(self.timeout_ms);
@@ -51,9 +49,7 @@ impl Dispatcher for WsDispatcher {
             match ws.read() {
                 Ok(Message::Text(text)) => {
                     // Fast check: does this contain a result kind?
-                    if !text.contains("CompositionResult")
-                        && !text.contains("AssemblyResult")
-                    {
+                    if !text.contains("CompositionResult") && !text.contains("AssemblyResult") {
                         continue; // Skip non-result events (diffs, input events, etc.)
                     }
 

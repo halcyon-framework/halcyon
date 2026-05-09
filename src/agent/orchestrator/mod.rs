@@ -10,7 +10,7 @@ pub mod retry;
 pub mod spec;
 pub mod task;
 
-pub use error::{DirectiveError, FailureMode, Outcome, State};
-pub use operation::Dispatcher;
 pub use directive::DirectiveResult;
 pub use dispatch::WsDispatcher;
+pub use error::{DirectiveError, FailureMode, Outcome, State};
+pub use operation::Dispatcher;

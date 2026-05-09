@@ -15,7 +15,11 @@ use halcyon::prelude::*;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let load_path = args.iter().position(|a| a == "--load").and_then(|i| args.get(i + 1)).cloned();
+    let load_path = args
+        .iter()
+        .position(|a| a == "--load")
+        .and_then(|i| args.get(i + 1))
+        .cloned();
 
     println!("=== Wireframe (SPEC-HAL-319) ===");
     println!("Blank design surface. Connect via ws://localhost:9317");
@@ -41,9 +45,15 @@ fn main() {
                                 match tungstenite::client::connect("ws://127.0.0.1:9317") {
                                     Ok((mut ws, _)) => {
                                         materialize_blueprint(children, root_id, &mut ws);
-                                        eprintln!("[Wireframe] Blueprint loaded: {} top-level nodes", children.len());
+                                        eprintln!(
+                                            "[Wireframe] Blueprint loaded: {} top-level nodes",
+                                            children.len()
+                                        );
                                     }
-                                    Err(e) => eprintln!("[Wireframe] Cannot connect to agent server: {}", e),
+                                    Err(e) => eprintln!(
+                                        "[Wireframe] Cannot connect to agent server: {}",
+                                        e
+                                    ),
                                 }
                             } else {
                                 eprintln!("[Wireframe] Blueprint has no children to load");

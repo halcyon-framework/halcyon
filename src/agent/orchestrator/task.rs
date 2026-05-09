@@ -132,10 +132,7 @@ impl Task {
             });
         } else {
             self.state = State::PartiallyCompleted;
-            self.outcome = Outcome::Failure(format!(
-                "{} operations failed",
-                failed_ops.len()
-            ));
+            self.outcome = Outcome::Failure(format!("{} operations failed", failed_ops.len()));
             events.push(TaskEvent::Failed {
                 task_id: self.id.task_id() as u64,
                 reason: format!("{} operations failed", failed_ops.len()),

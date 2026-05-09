@@ -431,7 +431,7 @@ impl ComboBox {
     pub fn set_loading(&mut self, loading: bool) {
         self.loading = loading;
         if loading {
-            if self.popup_open.get() &&!self.popup_closing.get() {
+            if self.popup_open.get() && !self.popup_closing.get() {
                 self.popup_closing.set(true);
                 self.popup_open_time_ms.set(self.last_frame_time_ms.get());
                 self.highlighted_id = None;
@@ -493,7 +493,7 @@ impl ComboBox {
         }
 
         // Zero results: collapse popup unconditionally. Input background is the sole signal.
-        if self.popup_open.get() &&self.snapshot.items.is_empty() && !self.popup_closing.get() {
+        if self.popup_open.get() && self.snapshot.items.is_empty() && !self.popup_closing.get() {
             self.popup_closing.set(true);
             self.popup_open_time_ms.set(self.last_frame_time_ms.get());
         }
@@ -548,7 +548,7 @@ impl ComboBox {
                     cx.invalidate_layout();
                 }
                 self.committed_latch = Some(value);
-                if self.popup_open.get() &&!self.popup_closing.get() {
+                if self.popup_open.get() && !self.popup_closing.get() {
                     self.popup_closing.set(true);
                     self.popup_open_time_ms.set(cx.frame_time_ms());
                 }
@@ -568,7 +568,7 @@ impl ComboBox {
     /// SPEC-HAL-201 §6.2: Close without commit.
     /// Triggered by: Escape (when open), blur/focus-loss.
     fn close_without_commit(&mut self) {
-        if self.popup_open.get() &&!self.popup_closing.get() {
+        if self.popup_open.get() && !self.popup_closing.get() {
             self.popup_closing.set(true);
             self.popup_open_time_ms.set(self.last_frame_time_ms.get());
         }
@@ -980,8 +980,9 @@ impl Widget for ComboBox {
         // Timestamp-based reveal/close animation (SPEC-HAL-271 pattern)
         let popup_t = if self.popup_closing.get() {
             // Closing: animate popup_t toward 0
-            let elapsed =
-                cx.frame_time_ms().saturating_sub(self.popup_open_time_ms.get()) as f32;
+            let elapsed = cx
+                .frame_time_ms()
+                .saturating_sub(self.popup_open_time_ms.get()) as f32;
             let t = (elapsed / POPUP_REVEAL_MS).min(1.0);
             // EaseIn for close: gentle start, quick finish
             let eased = t * t;
@@ -999,8 +1000,9 @@ impl Widget for ComboBox {
             popup_t_val
         } else if self.popup_open_time_ms.get() > 0 {
             // Opening: animate popup_t toward 1
-            let elapsed =
-                cx.frame_time_ms().saturating_sub(self.popup_open_time_ms.get()) as f32;
+            let elapsed = cx
+                .frame_time_ms()
+                .saturating_sub(self.popup_open_time_ms.get()) as f32;
             let t = (elapsed / POPUP_REVEAL_MS).min(1.0);
             let eased = 1.0 - (1.0 - t) * (1.0 - t); // EaseOut
             self.popup_t.set(eased);
@@ -1470,7 +1472,7 @@ impl Widget for ComboBox {
                             local_x >= (self.last_layout_width.get() - self.affordance_width);
                         if in_affordance {
                             // Click on affordance — toggle popup, do NOT forward to TextField
-                            if self.popup_open.get() &&!self.popup_closing.get() {
+                            if self.popup_open.get() && !self.popup_closing.get() {
                                 // Open + not yet closing → start close animation
                                 self.popup_closing.set(true);
                                 self.popup_open_time_ms.set(cx.frame_time_ms());

@@ -395,7 +395,10 @@ impl Widget for Switch {
             snap_to_physical(thumb_y_logical + thumb_height, scale) - thumb_y_snapped;
 
         let thumb_rect = RectF::new(
-            thumb_x_snapped, thumb_y_snapped, thumb_w_snapped, thumb_h_snapped,
+            thumb_x_snapped,
+            thumb_y_snapped,
+            thumb_w_snapped,
+            thumb_h_snapped,
         );
 
         let thumb_color = if self.state.disabled {

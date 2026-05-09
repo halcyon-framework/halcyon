@@ -659,7 +659,14 @@ impl EventRouter {
     ) {
         if let Some(focused_id) = domain_state.focus_manager.focused() {
             // Deprecated method: pass None for text_engine_ptr
-            self.route_to_widget(tree, focused_id, &Event::Key(event), None, domain_state, None);
+            self.route_to_widget(
+                tree,
+                focused_id,
+                &Event::Key(event),
+                None,
+                domain_state,
+                None,
+            );
         }
         // If no widget is focused, key events are dropped
         // TODO: Could add global key handler here

@@ -2869,7 +2869,10 @@ pub fn run_ui_loop<F>(
                     eprintln!("[F9] Exporting BlueprintSnapshot...");
                     let snapshot = capture_tree_snapshot(&widget_tree);
                     let json = serde_json::to_string_pretty(&snapshot).unwrap_or_default();
-                    let filename = format!("blueprint_{}.json", chrono::Utc::now().format("%Y%m%d_%H%M%S"));
+                    let filename = format!(
+                        "blueprint_{}.json",
+                        chrono::Utc::now().format("%Y%m%d_%H%M%S")
+                    );
                     match std::fs::write(&filename, &json) {
                         Ok(_) => eprintln!("[F9] Blueprint exported to {}", filename),
                         Err(e) => eprintln!("[F9] Export failed: {}", e),
@@ -5832,7 +5835,10 @@ fn process_create_tab_layout(
     let root_config = serde_json::json!({"direction": "column", "spacing": 0});
     let root_widget = widget_factory::create_widget("Flex", &root_config).unwrap();
     let root_node = tree.add_child(parent_node, root_widget, None, 0);
-    let root_wid = tree.widget_id_for_node(root_node).map(|id| id.0).unwrap_or(0);
+    let root_wid = tree
+        .widget_id_for_node(root_node)
+        .map(|id| id.0)
+        .unwrap_or(0);
     tree.set_agent_hint(root_node, "TabLayout assembly root");
 
     // 2. TabBar (visual only — no sink wiring per FORBID-321-1)
@@ -5840,7 +5846,10 @@ fn process_create_tab_layout(
     let tab_config = serde_json::json!({"options": tab_labels});
     if let Some(tab_widget) = widget_factory::create_widget("SegmentedControl", &tab_config) {
         let tab_node = tree.add_child(root_node, tab_widget, None, 0);
-        let tab_wid = tree.widget_id_for_node(tab_node).map(|id| id.0).unwrap_or(0);
+        let tab_wid = tree
+            .widget_id_for_node(tab_node)
+            .map(|id| id.0)
+            .unwrap_or(0);
         tree.set_agent_hint(tab_node, "Tab selector (wireframe — visual only)");
 
         // 3. Divider below tabs
@@ -5853,16 +5862,22 @@ fn process_create_tab_layout(
         for (i, label) in tabs.iter().enumerate() {
             // Section header
             let header_config = serde_json::json!({"text": format!("Tab: {}", label)});
-            if let Some(header_widget) = widget_factory::create_widget("SectionHeader", &header_config) {
+            if let Some(header_widget) =
+                widget_factory::create_widget("SectionHeader", &header_config)
+            {
                 let header_node = tree.add_child(root_node, header_widget, None, 0);
                 tree.mark_layout_dirty(header_node);
             }
 
             // Content container
-            let content_config = serde_json::json!({"direction": "column", "spacing": 8, "padding": 8});
+            let content_config =
+                serde_json::json!({"direction": "column", "spacing": 8, "padding": 8});
             let content_widget = widget_factory::create_widget("Flex", &content_config).unwrap();
             let content_node = tree.add_child(root_node, content_widget, None, 0);
-            let content_wid = tree.widget_id_for_node(content_node).map(|id| id.0).unwrap_or(0);
+            let content_wid = tree
+                .widget_id_for_node(content_node)
+                .map(|id| id.0)
+                .unwrap_or(0);
             tree.set_agent_hint(
                 content_node,
                 format!("Content region for tab '{}' (index {})", label, i),
@@ -5872,7 +5887,9 @@ fn process_create_tab_layout(
 
             // Divider between tabs
             if i < tabs.len() - 1 {
-                if let Some(div_widget) = widget_factory::create_widget("Divider", &serde_json::json!({})) {
+                if let Some(div_widget) =
+                    widget_factory::create_widget("Divider", &serde_json::json!({}))
+                {
                     tree.add_child(root_node, div_widget, None, 0);
                 }
             }
@@ -5939,18 +5956,32 @@ fn process_create_split_layout(
     };
 
     // Wireframe split: use a Flex row/column with two content containers
-    let direction = if orientation == "vertical" { "column" } else { "row" };
+    let direction = if orientation == "vertical" {
+        "column"
+    } else {
+        "row"
+    };
     let root_config = serde_json::json!({"direction": direction, "spacing": 4});
     let root_widget = widget_factory::create_widget("Flex", &root_config).unwrap();
     let root_node = tree.add_child(parent_node, root_widget, None, 0);
-    let root_wid = tree.widget_id_for_node(root_node).map(|id| id.0).unwrap_or(0);
-    tree.set_agent_hint(root_node, format!("SplitLayout ({}) assembly root", orientation));
+    let root_wid = tree
+        .widget_id_for_node(root_node)
+        .map(|id| id.0)
+        .unwrap_or(0);
+    tree.set_agent_hint(
+        root_node,
+        format!("SplitLayout ({}) assembly root", orientation),
+    );
 
     // Leading panel
-    let leading_config = serde_json::json!({"direction": "column", "spacing": 8, "padding": 8, "grow": 1.0});
+    let leading_config =
+        serde_json::json!({"direction": "column", "spacing": 8, "padding": 8, "grow": 1.0});
     let leading_widget = widget_factory::create_widget("Flex", &leading_config).unwrap();
     let leading_node = tree.add_child(root_node, leading_widget, None, 0);
-    let leading_wid = tree.widget_id_for_node(leading_node).map(|id| id.0).unwrap_or(0);
+    let leading_wid = tree
+        .widget_id_for_node(leading_node)
+        .map(|id| id.0)
+        .unwrap_or(0);
     tree.set_agent_hint(leading_node, "Leading panel");
     if let Some(fp) = crate::agent::widget_factory::extract_flex_params(&leading_config) {
         tree.set_flex(leading_node, fp);
@@ -5962,10 +5993,14 @@ fn process_create_split_layout(
     }
 
     // Trailing panel
-    let trailing_config = serde_json::json!({"direction": "column", "spacing": 8, "padding": 8, "grow": 1.0});
+    let trailing_config =
+        serde_json::json!({"direction": "column", "spacing": 8, "padding": 8, "grow": 1.0});
     let trailing_widget = widget_factory::create_widget("Flex", &trailing_config).unwrap();
     let trailing_node = tree.add_child(root_node, trailing_widget, None, 0);
-    let trailing_wid = tree.widget_id_for_node(trailing_node).map(|id| id.0).unwrap_or(0);
+    let trailing_wid = tree
+        .widget_id_for_node(trailing_node)
+        .map(|id| id.0)
+        .unwrap_or(0);
     tree.set_agent_hint(trailing_node, "Trailing panel");
     if let Some(fp) = crate::agent::widget_factory::extract_flex_params(&trailing_config) {
         tree.set_flex(trailing_node, fp);
@@ -6042,7 +6077,10 @@ fn process_create_form_section(
     let content_config = serde_json::json!({"direction": "column", "spacing": 8});
     let content_widget = widget_factory::create_widget("Flex", &content_config).unwrap();
     let content_node = tree.add_child(gb_node, content_widget, None, 0);
-    let content_wid = tree.widget_id_for_node(content_node).map(|id| id.0).unwrap_or(0);
+    let content_wid = tree
+        .widget_id_for_node(content_node)
+        .map(|id| id.0)
+        .unwrap_or(0);
     tree.set_agent_hint(content_node, format!("Content area for '{}'", title));
 
     tree.mark_layout_dirty(gb_node);
@@ -6104,7 +6142,10 @@ fn process_create_window_region(
     let gb_wid = tree.widget_id_for_node(gb_node).map(|id| id.0).unwrap_or(0);
     tree.set_agent_hint(
         gb_node,
-        format!("Window region: '{}'. Implement as separate OS window.", title),
+        format!(
+            "Window region: '{}'. Implement as separate OS window.",
+            title
+        ),
     );
 
     // If dimensions specified, wrap content in a Container
@@ -6125,7 +6166,10 @@ fn process_create_window_region(
     let content_config = serde_json::json!({"direction": "column", "spacing": 8, "padding": 8});
     let content_widget = widget_factory::create_widget("Flex", &content_config).unwrap();
     let content_node = tree.add_child(content_parent, content_widget, None, 0);
-    let content_wid = tree.widget_id_for_node(content_node).map(|id| id.0).unwrap_or(0);
+    let content_wid = tree
+        .widget_id_for_node(content_node)
+        .map(|id| id.0)
+        .unwrap_or(0);
     tree.set_agent_hint(content_node, format!("Window '{}' content area", title));
 
     tree.mark_layout_dirty(gb_node);

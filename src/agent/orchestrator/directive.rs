@@ -88,10 +88,8 @@ impl Directive {
                     // Strict mode: abort on first failure
                     if !task_ok && self.strict_completion {
                         self.state = State::Failed;
-                        self.outcome = Outcome::Failure(format!(
-                            "Task '{}' failed in strict mode",
-                            task.name
-                        ));
+                        self.outcome =
+                            Outcome::Failure(format!("Task '{}' failed in strict mode", task.name));
                         return DirectiveResult {
                             directive_id: self.id.directive_id(),
                             state: self.state,

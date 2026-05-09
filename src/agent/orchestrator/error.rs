@@ -37,9 +37,14 @@ pub enum State {
 }
 
 impl State {
-    pub fn is_new(&self) -> bool { matches!(self, Self::New) }
+    pub fn is_new(&self) -> bool {
+        matches!(self, Self::New)
+    }
     pub fn is_terminal(&self) -> bool {
-        matches!(self, Self::Completed | Self::PartiallyCompleted | Self::Failed | Self::Aborted)
+        matches!(
+            self,
+            Self::Completed | Self::PartiallyCompleted | Self::Failed | Self::Aborted
+        )
     }
 }
 

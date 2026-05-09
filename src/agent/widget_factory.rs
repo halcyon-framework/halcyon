@@ -212,7 +212,10 @@ pub fn create_widget(widget_type: &str, config: &Value) -> Option<Box<dyn Widget
         "FlexSpacer" => Some(Box::new(crate::widgets::flex_spacer::FlexSpacer::new())),
 
         "SectionHeader" => {
-            let text = config.get("text").and_then(|v| v.as_str()).unwrap_or("Section");
+            let text = config
+                .get("text")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Section");
             let mut sh = crate::widgets::section_header::SectionHeader::new(text);
             if let Some(secondary) = config.get("secondary").and_then(|v| v.as_str()) {
                 sh = sh.with_secondary(secondary);
@@ -296,7 +299,10 @@ pub fn create_widget(widget_type: &str, config: &Value) -> Option<Box<dyn Widget
             if let Some(label) = config.get("label").and_then(|v| v.as_str()) {
                 cfg.label = Some(label.to_string());
             }
-            let value = config.get("value").and_then(|v| v.as_f64()).unwrap_or(cfg.min);
+            let value = config
+                .get("value")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(cfg.min);
             Some(Box::new(
                 crate::widgets::linear_gauge::LinearGauge::new(cfg).with_value(value),
             ))
@@ -314,22 +320,33 @@ pub fn create_widget(widget_type: &str, config: &Value) -> Option<Box<dyn Widget
         "TimePicker" => {
             let hour = config.get("hour").and_then(|v| v.as_u64()).unwrap_or(12) as u8;
             let minute = config.get("minute").and_then(|v| v.as_u64()).unwrap_or(0) as u8;
-            let second = config.get("second").and_then(|v| v.as_u64()).map(|n| n as u8);
-            let value = crate::widgets::time_picker::TimeValue { hour, minute, second };
+            let second = config
+                .get("second")
+                .and_then(|v| v.as_u64())
+                .map(|n| n as u8);
+            let value = crate::widgets::time_picker::TimeValue {
+                hour,
+                minute,
+                second,
+            };
             let mut tp = crate::widgets::time_picker::TimePicker::new(value);
-            if config.get("show_seconds").and_then(|v| v.as_bool()).unwrap_or(false) {
+            if config
+                .get("show_seconds")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+            {
                 tp = tp.with_seconds(true);
             }
             Some(Box::new(tp))
         }
 
-        "DatePickerField" => {
-            Some(Box::new(crate::widgets::date_picker_field::DatePickerField::new()))
-        }
+        "DatePickerField" => Some(Box::new(
+            crate::widgets::date_picker_field::DatePickerField::new(),
+        )),
 
-        "ColorPickerField" => {
-            Some(Box::new(crate::widgets::color_picker_field::ColorPickerField::new()))
-        }
+        "ColorPickerField" => Some(Box::new(
+            crate::widgets::color_picker_field::ColorPickerField::new(),
+        )),
 
         "SegmentedControl" => {
             let segments: Vec<crate::widgets::segmented_control::Segment> = config
@@ -349,14 +366,22 @@ pub fn create_widget(widget_type: &str, config: &Value) -> Option<Box<dyn Widget
                 });
             let selected = config.get("selected").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
             let selected = selected.min(segments.len().saturating_sub(1));
-            Some(Box::new(crate::widgets::segmented_control::SegmentedControl::new(segments, selected)))
+            Some(Box::new(
+                crate::widgets::segmented_control::SegmentedControl::new(segments, selected),
+            ))
         }
 
         "RangeSlider" => {
             let min = config.get("min").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
             let max = config.get("max").and_then(|v| v.as_f64()).unwrap_or(100.0) as f32;
-            let low = config.get("low").and_then(|v| v.as_f64()).unwrap_or(min as f64) as f32;
-            let high = config.get("high").and_then(|v| v.as_f64()).unwrap_or(max as f64) as f32;
+            let low = config
+                .get("low")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(min as f64) as f32;
+            let high = config
+                .get("high")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(max as f64) as f32;
             let mut rs = crate::widgets::range_slider::RangeSlider::new(min, max, low, high);
             if let Some(label) = config.get("label").and_then(|v| v.as_str()) {
                 rs = rs.with_label(label);
@@ -391,7 +416,7 @@ pub fn available_types() -> &'static [&'static str] {
         "TimePicker",
         "DatePickerField",
         "ColorPickerField",
-        "TagInput",       // Future — complex setup, placeholder
+        "TagInput", // Future — complex setup, placeholder
         // Display
         "Label",
         "TextBlock",

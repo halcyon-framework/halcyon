@@ -98,9 +98,7 @@ impl Operation {
 
     /// Extract assembly IDs from a successful AssemblyResult.
     pub fn assembly_ids(&self) -> Option<&serde_json::Value> {
-        self.result
-            .as_ref()?
-            .pointer("/kind/AssemblyResult/ids")
+        self.result.as_ref()?.pointer("/kind/AssemblyResult/ids")
     }
 }
 

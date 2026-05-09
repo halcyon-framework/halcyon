@@ -3,8 +3,8 @@ use std::{
     collections::HashMap,
     fmt,
     sync::{
-        atomic::{AtomicU32, Ordering},
         Mutex,
+        atomic::{AtomicU32, Ordering},
     },
 };
 
@@ -157,7 +157,6 @@ impl CompositeId {
     pub fn is_child_of_task(&self, directive_id: u64, task_id: u8) -> bool {
         self.directive_id() == directive_id && self.task_id() == task_id
     }
-
 }
 
 impl From<u64> for CompositeId {

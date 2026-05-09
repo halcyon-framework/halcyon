@@ -374,7 +374,8 @@ fn handle_view_tree(wireframe_ws: &str) -> Value {
     if let Err(e) = wireframe_send(&mut ws, action) {
         return err_text(e);
     }
-    let response = match wireframe_read_until(&mut ws, "BlueprintSnapshot", Duration::from_secs(5)) {
+    let response = match wireframe_read_until(&mut ws, "BlueprintSnapshot", Duration::from_secs(5))
+    {
         Ok(v) => v,
         Err(e) => return err_text(e),
     };
@@ -396,10 +397,7 @@ fn handle_add_widget(wireframe_ws: &str, args: &Value) -> Value {
         Some(s) => s.to_string(),
         None => return err_text("missing or invalid widget_type"),
     };
-    let config = args
-        .get("config")
-        .cloned()
-        .unwrap_or_else(|| json!({}));
+    let config = args.get("config").cloned().unwrap_or_else(|| json!({}));
 
     let action = json!({
         "AddWidget": {
@@ -472,7 +470,8 @@ fn handle_remove_widget(wireframe_ws: &str, args: &Value) -> Value {
     if let Err(e) = wireframe_send(&mut ws, &action_str) {
         return err_text(e);
     }
-    let response = match wireframe_read_until(&mut ws, "CompositionResult", Duration::from_secs(2)) {
+    let response = match wireframe_read_until(&mut ws, "CompositionResult", Duration::from_secs(2))
+    {
         Ok(v) => v,
         Err(e) => return err_text(e),
     };
@@ -489,7 +488,10 @@ fn handle_remove_widget(wireframe_ws: &str, args: &Value) -> Value {
     if success {
         ok_text(format!("Removed widget {}: {}", widget_id, message))
     } else {
-        err_text(format!("Failed to remove widget {}: {}", widget_id, message))
+        err_text(format!(
+            "Failed to remove widget {}: {}",
+            widget_id, message
+        ))
     }
 }
 
@@ -518,7 +520,8 @@ fn handle_move_widget(wireframe_ws: &str, args: &Value) -> Value {
     if let Err(e) = wireframe_send(&mut ws, &action_str) {
         return err_text(e);
     }
-    let response = match wireframe_read_until(&mut ws, "CompositionResult", Duration::from_secs(2)) {
+    let response = match wireframe_read_until(&mut ws, "CompositionResult", Duration::from_secs(2))
+    {
         Ok(v) => v,
         Err(e) => return err_text(e),
     };
@@ -552,7 +555,8 @@ fn handle_clear_children(wireframe_ws: &str, args: &Value) -> Value {
     if let Err(e) = wireframe_send(&mut ws, &action_str) {
         return err_text(e);
     }
-    let response = match wireframe_read_until(&mut ws, "CompositionResult", Duration::from_secs(2)) {
+    let response = match wireframe_read_until(&mut ws, "CompositionResult", Duration::from_secs(2))
+    {
         Ok(v) => v,
         Err(e) => return err_text(e),
     };
@@ -567,7 +571,10 @@ fn handle_clear_children(wireframe_ws: &str, args: &Value) -> Value {
         .and_then(|v| v.as_str())
         .unwrap_or("");
     if success {
-        ok_text(format!("Cleared children of widget {}: {}", widget_id, message))
+        ok_text(format!(
+            "Cleared children of widget {}: {}",
+            widget_id, message
+        ))
     } else {
         err_text(format!("Failed to clear children: {}", message))
     }
@@ -633,9 +640,14 @@ fn handle_create_tab_layout(wireframe_ws: &str, args: &Value) -> Value {
         Some(n) => n,
         None => return err_text("missing parent_id"),
     };
-    let tabs: Vec<String> = args.get("tabs")
+    let tabs: Vec<String> = args
+        .get("tabs")
         .and_then(|v| v.as_array())
-        .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect()
+        })
         .unwrap_or_default();
     if tabs.is_empty() {
         return err_text("tabs array is empty");
@@ -650,7 +662,10 @@ fn handle_create_split_layout(wireframe_ws: &str, args: &Value) -> Value {
         Some(n) => n,
         None => return err_text("missing parent_id"),
     };
-    let orientation = args.get("orientation").and_then(|v| v.as_str()).unwrap_or("horizontal");
+    let orientation = args
+        .get("orientation")
+        .and_then(|v| v.as_str())
+        .unwrap_or("horizontal");
     let ratio = args.get("ratio").and_then(|v| v.as_f64()).map(|r| r as f32);
 
     let action = json!({"CreateSplitLayout": {
@@ -666,7 +681,10 @@ fn handle_create_form_section(wireframe_ws: &str, args: &Value) -> Value {
         Some(n) => n,
         None => return err_text("missing parent_id"),
     };
-    let title = args.get("title").and_then(|v| v.as_str()).unwrap_or("Section");
+    let title = args
+        .get("title")
+        .and_then(|v| v.as_str())
+        .unwrap_or("Section");
     let description = args.get("description").and_then(|v| v.as_str());
 
     let mut action_data = json!({"parent_id": parent_id, "title": title});
@@ -682,9 +700,15 @@ fn handle_create_window_region(wireframe_ws: &str, args: &Value) -> Value {
         Some(n) => n,
         None => return err_text("missing parent_id"),
     };
-    let title = args.get("title").and_then(|v| v.as_str()).unwrap_or("Window");
+    let title = args
+        .get("title")
+        .and_then(|v| v.as_str())
+        .unwrap_or("Window");
     let width = args.get("width").and_then(|v| v.as_f64()).map(|w| w as f32);
-    let height = args.get("height").and_then(|v| v.as_f64()).map(|h| h as f32);
+    let height = args
+        .get("height")
+        .and_then(|v| v.as_f64())
+        .map(|h| h as f32);
 
     let action = json!({"CreateWindowRegion": {
         "parent_id": parent_id,
@@ -724,13 +748,7 @@ fn handle_compose(wireframe_ws: &str, args: &Value) -> Value {
     let mut created: Vec<Value> = Vec::new();
     let mut errors: Vec<String> = Vec::new();
 
-    compose_recursive(
-        &mut ws,
-        parent_id,
-        &children,
-        &mut created,
-        &mut errors,
-    );
+    compose_recursive(&mut ws, parent_id, &children, &mut created, &mut errors);
 
     let summary = serde_json::json!({
         "widgets_created": created.len(),
@@ -757,7 +775,10 @@ fn compose_recursive(
                 continue;
             }
         };
-        let config = child.get("config").cloned().unwrap_or(Value::Object(Default::default()));
+        let config = child
+            .get("config")
+            .cloned()
+            .unwrap_or(Value::Object(Default::default()));
         let hint = child.get("hint").and_then(|v| v.as_str());
         let nested = child.get("children").and_then(|v| v.as_array());
 
@@ -823,8 +844,8 @@ fn compose_recursive(
 // ---------- Main loop ---------------------------------------------------
 
 fn main() {
-    let wireframe_ws = std::env::var("HALCYON_WIREFRAME_WS")
-        .unwrap_or_else(|_| "ws://127.0.0.1:9317".into());
+    let wireframe_ws =
+        std::env::var("HALCYON_WIREFRAME_WS").unwrap_or_else(|_| "ws://127.0.0.1:9317".into());
     let tower_port: u16 = std::env::var("TOWER_PORT")
         .ok()
         .and_then(|p| p.parse().ok())
@@ -905,16 +926,26 @@ fn main() {
                     "halcyon_status" => handle_status(tower_port),
                     "halcyon_view_tree" => handle_view_tree(&wireframe_ws),
                     "halcyon_add_widget" => handle_add_widget(&wireframe_ws, &arguments),
-                    "halcyon_configure_widget" => handle_configure_widget(&wireframe_ws, &arguments),
+                    "halcyon_configure_widget" => {
+                        handle_configure_widget(&wireframe_ws, &arguments)
+                    }
                     "halcyon_instruct_agent" => handle_instruct_agent(tower_port, &arguments),
                     "halcyon_remove_widget" => handle_remove_widget(&wireframe_ws, &arguments),
                     "halcyon_move_widget" => handle_move_widget(&wireframe_ws, &arguments),
                     "halcyon_clear_children" => handle_clear_children(&wireframe_ws, &arguments),
                     "halcyon_widget_catalog" => handle_widget_catalog(),
-                    "halcyon_create_tab_layout" => handle_create_tab_layout(&wireframe_ws, &arguments),
-                    "halcyon_create_split_layout" => handle_create_split_layout(&wireframe_ws, &arguments),
-                    "halcyon_create_form_section" => handle_create_form_section(&wireframe_ws, &arguments),
-                    "halcyon_create_window_region" => handle_create_window_region(&wireframe_ws, &arguments),
+                    "halcyon_create_tab_layout" => {
+                        handle_create_tab_layout(&wireframe_ws, &arguments)
+                    }
+                    "halcyon_create_split_layout" => {
+                        handle_create_split_layout(&wireframe_ws, &arguments)
+                    }
+                    "halcyon_create_form_section" => {
+                        handle_create_form_section(&wireframe_ws, &arguments)
+                    }
+                    "halcyon_create_window_region" => {
+                        handle_create_window_region(&wireframe_ws, &arguments)
+                    }
                     "halcyon_annotate" => handle_annotate(&wireframe_ws, &arguments),
                     "halcyon_compose" => handle_compose(&wireframe_ws, &arguments),
                     other => err_text(format!("Unknown tool: {}", other)),

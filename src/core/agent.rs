@@ -228,10 +228,7 @@ pub enum AgentAction {
     },
 
     /// SPEC-HAL-321: Attach a design-intent annotation to a widget.
-    Annotate {
-        widget_id: u64,
-        note: String,
-    },
+    Annotate { widget_id: u64, note: String },
 
     /// Query the current UI state. Response arrives as AgentEventKind::QueryResult.
     Query(AgentQuery),
