@@ -2,20 +2,22 @@
 //
 // Two cooperative drivers that share Tower's connection setup:
 //
-//   * `run_autonomous`     — plan/compose/inspect/refine cycle.
-//                            Given an objective, breaks it into screens
-//                            and iterates until each section is "DONE"
-//                            or the exchange budget is exhausted.
+//   * `run_autonomous`     — micro-step pipeline. The LLM never writes
+//                            composition JSON; it answers three simple
+//                            questions per section (which sections, which
+//                            widgets, what layout). Tower compiles the
+//                            answers into a widget-spec tree and dispatches
+//                            it as AddWidget calls over the agent WebSocket.
 //
 //   * `run_collaborative`  — read instruction from stdin, propose a plan,
 //                            ask the human for approval, execute.
 //
 // Both loops reuse Tower's control-channel-grade primitives:
 //   - LlmClient for chat completions
-//   - WsDispatcher + Directive/Task/Operation for execution
+//   - WsDispatcher + Directive/Task/Operation for execution (collab)
 //   - read_event_blocking + Snapshot for tree inspection
 //   - value_to_instruction for AgentAction → Instruction conversion
-//   - extract_json + is_valid_action for response sanitisation
+//   - extract_json + is_valid_action for response sanitisation (collab)
 
 use crate::agent::llm_client::LlmClient;
 use crate::agent::orchestrator::{
@@ -26,7 +28,7 @@ use crate::agent::tower::{
     COMPOSITION_SYSTEM_PROMPT, SharedWs, Tower, TowerState, read_event_blocking,
     value_to_instruction,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::io::{self, BufRead, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -34,54 +36,29 @@ use std::thread;
 use std::time::Duration;
 use tungstenite::Message;
 
-const PLAN_SYSTEM_PROMPT: &str = r#"You are planning the structure of a UI for a given objective.
-
-Break the objective into screens or major sections. Respond with JSON ONLY:
-
-{"screens":["short description of screen 1","short description of screen 2"]}
-
-Rules:
-- Maximum 6 screens.
-- Each description under 80 characters.
-- No markdown, no preamble, no explanation.
-- Raw JSON object only."#;
-
-const REFINE_SYSTEM_PROMPT: &str = r#"You are reviewing a partially built Halcyon UI section against its target description.
-
-You receive:
-- The current widget tree (compact format).
-- The target description for this section.
-
-Decide if the section is complete. Respond with EXACTLY one of:
-
-  {"status":"DONE"}
-
-  {"status":"REFINE","commands":<JSON>}
-
-Where <JSON> is either a single composition action object
-(AddWidget, ConfigureWidget, RemoveWidget, MoveWidget, ClearChildren,
-CreateTabLayout, CreateSplitLayout, CreateFormSection, CreateWindowRegion,
-Annotate) or a {"Sequence":[...]} of those actions.
-
-Raw JSON only. No markdown. No explanation."#;
-
-const MAX_REFINE_ITERATIONS: u32 = 4;
-const PLAN_MAX_ATTEMPTS: u32 = 3;
 const COMPOSE_MAX_ATTEMPTS: u32 = 3;
 
-/// Result of a single inspect-and-refine round.
-enum InspectOutcome {
-    Done,
-    Refined { ok: u32, total: u32 },
+/// Wireframe root id used by both PlaygroundScreen and WireframeScreen.
+const ROOT_ID: u64 = 3;
+
+/// One widget entry returned by the LLM in the section-widget step.
+#[derive(Debug, Clone)]
+struct WidgetEntry {
+    type_: String,
+    label: String,
 }
 
-/// Plan → Compose → Inspect → Refine cycle for a given objective.
+/// Micro-step autonomous mode.
 ///
-/// Stops when:
-///   - all planned screens are processed and marked DONE, OR
-///   - `max_exchanges` LLM calls have been made (compose + each refine
-///     count as one exchange each), OR
-///   - shutdown is signalled.
+/// Per session, Tower asks the LLM:
+///   1. Which sections does this objective need? → JSON array of names
+///   2. (per section) What widgets does '<section>' need?
+///                   → JSON array of {type, label}
+///   3. (per section) How should they be laid out?
+///                   → one of row | column | grid-2 | grid-3 | grid-4
+///
+/// Tower compiles each answer into a widget-spec tree and dispatches it
+/// over the agent WebSocket. The LLM never writes AddWidget JSON.
 pub(super) fn run_autonomous(
     objective: String,
     shutdown: &Arc<AtomicBool>,
@@ -97,112 +74,128 @@ pub(super) fn run_autonomous(
         return;
     }
 
-    // Brief pause so the UI can finish initial layout.
     thread::sleep(Duration::from_millis(500));
 
-    // 1. Plan phase.
-    let screens = match plan_screens(llm, &objective) {
+    // Step 1: Plan sections.
+    if let Ok(mut s) = state.lock() {
+        s.processing = true;
+    }
+    let sections = ask_for_sections(llm, &objective);
+    if let Ok(mut s) = state.lock() {
+        s.processing = false;
+    }
+    let sections = match sections {
         Some(s) if !s.is_empty() => s,
         _ => {
-            eprintln!("[Playground] Planning failed or returned no screens. Stopping.");
+            eprintln!("[Playground] Planning failed. Stopping.");
             return;
         }
     };
 
-    eprintln!("[Playground] Plan: {} screen(s)", screens.len());
-    for (i, s) in screens.iter().enumerate() {
+    eprintln!("[Playground] Plan: {} section(s)", sections.len());
+    for (i, s) in sections.iter().enumerate() {
         eprintln!("[Playground]   {}. {}", i + 1, s);
     }
 
-    let mut total_exchanges: u32 = 1; // plan counted as one exchange
+    // Add a title up-front (no LLM exchange).
+    send_add_widget(ws, ROOT_ID, "SectionHeader", &json!({ "text": objective }));
 
-    // 2. For each screen: compose, inspect, refine.
-    for (i, screen) in screens.iter().enumerate() {
+    let mut exchange_count: u32 = 1;
+
+    // Steps 2–5: per section.
+    for section_name in &sections {
         if shutdown.load(Ordering::Relaxed) {
             break;
         }
-        if total_exchanges >= max_exchanges {
+        if exchange_count >= max_exchanges {
             eprintln!(
                 "[Playground] Exchange budget reached ({}/{}). Stopping.",
-                total_exchanges, max_exchanges
+                exchange_count, max_exchanges
             );
             break;
         }
 
         eprintln!();
-        eprintln!(
-            "[Playground] Screen {}/{}: {}",
-            i + 1,
-            screens.len(),
-            screen
-        );
+        eprintln!("[Playground] Building: {}", section_name);
 
-        // Compose.
+        // Step 2: which widgets.
         if let Ok(mut s) = state.lock() {
             s.processing = true;
         }
-        let compose_result = compose_section(llm, ws, state, screen);
+        let widgets = ask_for_widgets(llm, section_name);
         if let Ok(mut s) = state.lock() {
             s.processing = false;
         }
-        total_exchanges += 1;
+        exchange_count += 1;
 
-        match compose_result {
-            Ok((ok, total)) => eprintln!(
-                "[Playground]   Composed: {}/{} operation(s) succeeded",
-                ok, total
-            ),
-            Err(e) => {
-                eprintln!("[Playground]   Compose error: {}", e);
+        let widgets = match widgets {
+            Some(w) if !w.is_empty() => w,
+            _ => {
+                eprintln!("[Playground]   No widgets returned, skipping section");
                 continue;
             }
+        };
+
+        eprintln!(
+            "[Playground]   Widgets: {}",
+            widgets
+                .iter()
+                .map(|w| format!("{}({})", w.type_, w.label))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+
+        // Step 3: layout.
+        if let Ok(mut s) = state.lock() {
+            s.processing = true;
         }
-
-        // Inspect + refine.
-        for refine_iter in 0..MAX_REFINE_ITERATIONS {
-            if shutdown.load(Ordering::Relaxed) {
-                break;
-            }
-            if total_exchanges >= max_exchanges {
-                eprintln!("[Playground]   Exchange budget reached during refinement.");
-                break;
-            }
-
-            if let Ok(mut s) = state.lock() {
-                s.processing = true;
-            }
-            let outcome = inspect_and_refine(llm, ws, state, screen);
-            if let Ok(mut s) = state.lock() {
-                s.processing = false;
-            }
-            total_exchanges += 1;
-
-            match outcome {
-                Ok(InspectOutcome::Done) => {
-                    eprintln!("[Playground]   Section DONE");
-                    break;
-                }
-                Ok(InspectOutcome::Refined { ok, total }) => {
-                    eprintln!(
-                        "[Playground]   Refine {}/{}: {}/{} operation(s) succeeded",
-                        refine_iter + 1,
-                        MAX_REFINE_ITERATIONS,
-                        ok,
-                        total
-                    );
-                }
-                Err(e) => {
-                    eprintln!("[Playground]   Inspect error: {}", e);
-                    break;
-                }
-            }
+        let layout =
+            ask_for_layout(llm, section_name, &widgets).unwrap_or_else(|| "column".into());
+        if let Ok(mut s) = state.lock() {
+            s.processing = false;
         }
+        exchange_count += 1;
+
+        eprintln!("[Playground]   Layout: {}", layout);
+
+        // Step 4: Tower compiles. No LLM.
+        let children = compile_section(section_name, &widgets, &layout);
+
+        // Step 5: dispatch via single WebSocket call. No LLM.
+        let section_spec = json!({
+            "widget_type": "GroupBox",
+            "config": { "title": section_name },
+            "children": children,
+        });
+
+        match send_compose(ws, ROOT_ID, &[section_spec]) {
+            Ok(count) => eprintln!("[Playground]   Created {} widget(s)", count),
+            Err(e) => eprintln!("[Playground]   Compose error: {}", e),
+        }
+    }
+
+    // Action bar at the bottom — fixed, no LLM.
+    let action_bar = vec![
+        json!({ "widget_type": "Divider" }),
+        json!({
+            "widget_type": "Flex",
+            "config": { "direction": "row", "spacing": 8 },
+            "children": [
+                { "widget_type": "FlexSpacer" },
+                { "widget_type": "Button", "config": { "text": "Refresh" } },
+                { "widget_type": "Button", "config": { "text": "Export" } },
+                { "widget_type": "Button", "config": { "text": "Settings" } },
+            ],
+        }),
+    ];
+    if let Err(e) = send_compose(ws, ROOT_ID, &action_bar) {
+        eprintln!("[Playground] Action bar error: {}", e);
     }
 
     eprintln!();
     eprintln!(
-        "[Playground] Autonomous run complete. {} LLM exchange(s) used.",
-        total_exchanges
+        "[Playground] Done. {} LLM exchange(s) used.",
+        exchange_count
     );
 }
 
@@ -293,62 +286,300 @@ pub(super) fn run_collaborative(
     eprintln!("[Playground] Collaborative session ended.");
 }
 
-// ---- shared helpers -----------------------------------------------------
+// ---- micro-step LLM helpers (autonomous mode) ---------------------------
 
-/// Ask the LLM to break the objective into screens. Returns the screen
-/// descriptions, or None on parse / network failure.
-fn plan_screens(llm: &LlmClient, objective: &str) -> Option<Vec<String>> {
-    let mut messages = vec![
-        serde_json::json!({
-            "role": "system",
-            "content": PLAN_SYSTEM_PROMPT,
-        }),
-        serde_json::json!({
-            "role": "user",
-            "content": format!("Objective:\n{}", objective),
-        }),
-    ];
+/// Step 1: Ask LLM for section names. Plain JSON array of strings.
+fn ask_for_sections(llm: &Arc<LlmClient>, objective: &str) -> Option<Vec<String>> {
+    let prompt = format!(
+        "I'm building: {}\n\
+         List the sections this UI should have.\n\
+         Respond with ONLY a JSON array of section name strings. Nothing else.\n\
+         Example: [\"User Profile\", \"Settings\", \"Dashboard\"]",
+        objective
+    );
 
-    for attempt in 0..PLAN_MAX_ATTEMPTS {
-        let response = match llm.chat(&messages) {
-            Ok(r) => r,
-            Err(e) => {
-                eprintln!("[Playground] Plan LLM call failed: {}", e);
-                return None;
-            }
-        };
-        let trimmed = response.trim();
-        messages.push(serde_json::json!({"role": "assistant", "content": trimmed}));
+    let messages = vec![json!({ "role": "user", "content": prompt })];
+    let response = llm.chat(&messages).ok()?;
+    let trimmed = response.trim();
 
-        if let Some(json) = Tower::extract_json(trimmed) {
-            if let Ok(parsed) = serde_json::from_str::<Value>(&json) {
-                if let Some(arr) = parsed.get("screens").and_then(|v| v.as_array()) {
-                    let screens: Vec<String> = arr
-                        .iter()
-                        .filter_map(|v| v.as_str().map(|s| s.trim().to_string()))
-                        .filter(|s| !s.is_empty())
-                        .collect();
-                    if !screens.is_empty() {
-                        return Some(screens);
-                    }
-                }
-            }
+    let json_str = extract_json_array(trimmed)?;
+    let arr: Vec<Value> = serde_json::from_str(&json_str).ok()?;
+
+    let strings: Vec<String> = arr
+        .iter()
+        .filter_map(|v| v.as_str().map(|s| s.trim().to_string()))
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    Some(strings)
+}
+
+/// Step 2: Ask LLM what widgets a section needs. JSON array of {type,label}.
+fn ask_for_widgets(llm: &Arc<LlmClient>, section_name: &str) -> Option<Vec<WidgetEntry>> {
+    let prompt = format!(
+        "The section '{}' needs widgets.\n\
+         List what should go in it.\n\
+         Respond with ONLY a JSON array. Each item: {{\"type\": \"WidgetType\", \"label\": \"Display label\"}}\n\
+         Available types: Label, TextField, TextArea, Checkbox, Switch, Slider, SpinBox, ComboBox, Button, \
+         Gauge, LinearGauge, Sparkline, ProgressBar, BusyIndicator, Divider.\n\
+         Example: [{{\"type\": \"TextField\", \"label\": \"Username\"}}, {{\"type\": \"Checkbox\", \"label\": \"Remember me\"}}]",
+        section_name
+    );
+
+    let messages = vec![json!({ "role": "user", "content": prompt })];
+    let response = llm.chat(&messages).ok()?;
+    let trimmed = response.trim();
+
+    let json_str = extract_json_array(trimmed)?;
+    let arr: Vec<Value> = serde_json::from_str(&json_str).ok()?;
+
+    let widgets: Vec<WidgetEntry> = arr
+        .iter()
+        .filter_map(|v| {
+            Some(WidgetEntry {
+                type_: v.get("type")?.as_str()?.to_string(),
+                label: v.get("label")?.as_str()?.to_string(),
+            })
+        })
+        .collect();
+
+    Some(widgets)
+}
+
+/// Step 3: Ask LLM for layout choice. Single keyword answer.
+fn ask_for_layout(
+    llm: &Arc<LlmClient>,
+    section_name: &str,
+    widgets: &[WidgetEntry],
+) -> Option<String> {
+    let widget_list = widgets
+        .iter()
+        .map(|w| format!("{} ({})", w.label, w.type_))
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    let prompt = format!(
+        "Section '{}' has these widgets: {}\n\
+         How should they be arranged?\n\
+         Respond with ONLY one word: row, column, grid-2, grid-3, or grid-4\n\
+         (grid-N means N items per row)",
+        section_name, widget_list
+    );
+
+    let messages = vec![json!({ "role": "user", "content": prompt })];
+    let response = llm.chat(&messages).ok()?;
+    let trimmed = response.trim().to_lowercase();
+
+    let layout = if trimmed.contains("grid-4") {
+        "grid-4"
+    } else if trimmed.contains("grid-3") {
+        "grid-3"
+    } else if trimmed.contains("grid-2") {
+        "grid-2"
+    } else if trimmed.contains("row") {
+        "row"
+    } else {
+        "column"
+    };
+
+    Some(layout.to_string())
+}
+
+/// Extract a JSON array from text that may have markdown fences or preamble.
+fn extract_json_array(text: &str) -> Option<String> {
+    if text.starts_with('[') && serde_json::from_str::<Vec<Value>>(text).is_ok() {
+        return Some(text.to_string());
+    }
+
+    let stripped = text.replace("```json", "").replace("```", "").trim().to_string();
+
+    if stripped.starts_with('[') && serde_json::from_str::<Vec<Value>>(&stripped).is_ok() {
+        return Some(stripped);
+    }
+
+    let start = text.find('[')?;
+    let end = text.rfind(']')?;
+    if end > start {
+        let candidate = &text[start..=end];
+        if serde_json::from_str::<Vec<Value>>(candidate).is_ok() {
+            return Some(candidate.to_string());
         }
-
-        eprintln!(
-            "[Playground] Plan response invalid (attempt {}/{}): {}",
-            attempt + 1,
-            PLAN_MAX_ATTEMPTS,
-            trimmed
-        );
-        messages.push(serde_json::json!({
-            "role": "user",
-            "content":
-                "Respond with ONLY the JSON object {\"screens\":[\"...\"]}. No prose, no markdown.",
-        }));
     }
     None
 }
+
+// ---- Tower-side compiler ------------------------------------------------
+
+/// Compile a section's widget list and layout choice into a widget-spec
+/// tree (children of the section's GroupBox).
+fn compile_section(_name: &str, widgets: &[WidgetEntry], layout: &str) -> Vec<Value> {
+    let mut children: Vec<Value> = Vec::new();
+
+    match layout {
+        "row" => {
+            let row_children: Vec<Value> = widgets.iter().map(compile_widget).collect();
+            children.push(json!({
+                "widget_type": "Flex",
+                "config": { "direction": "row", "spacing": 8 },
+                "children": row_children,
+            }));
+        }
+        "grid-2" | "grid-3" | "grid-4" => {
+            let cols: usize = layout.strip_prefix("grid-").unwrap().parse().unwrap_or(2);
+            for chunk in widgets.chunks(cols) {
+                let row_children: Vec<Value> = chunk.iter().map(compile_widget).collect();
+                children.push(json!({
+                    "widget_type": "Flex",
+                    "config": { "direction": "row", "spacing": 8 },
+                    "children": row_children,
+                }));
+            }
+        }
+        _ => {
+            // column (default): each widget stacked.
+            for w in widgets {
+                children.push(compile_widget(w));
+            }
+        }
+    }
+
+    children
+}
+
+/// Build a single widget spec, wrapping display widgets with a Label.
+fn compile_widget(w: &WidgetEntry) -> Value {
+    let label = &w.label;
+    let wtype = &w.type_;
+
+    let config: Value = match wtype.as_str() {
+        "Gauge" => json!({ "label": label, "min": 0, "max": 100, "value": 50 }),
+        "LinearGauge" => json!({ "label": label, "min": 0, "max": 100, "value": 50 }),
+        "Sparkline" => json!({ "data": [10, 20, 30, 40, 50, 60, 70, 80] }),
+        "ProgressBar" => json!({ "value": 0.5 }),
+        "TextField" => json!({ "placeholder": label }),
+        "TextArea" => json!({ "placeholder": label }),
+        "Checkbox" | "Switch" => json!({ "label": label }),
+        "Slider" => json!({ "min": 0, "max": 100, "value": 50 }),
+        "SpinBox" => json!({ "min": 0, "max": 100, "value": 0, "label": label }),
+        "ComboBox" => json!({ "options": ["Option 1", "Option 2", "Option 3"] }),
+        "Button" => json!({ "text": label }),
+        "Label" | "SectionHeader" => json!({ "text": label }),
+        "Divider" => json!({}),
+        "BusyIndicator" => json!({ "label": label }),
+        _ => json!({ "text": label }),
+    };
+
+    let needs_label_wrapper = matches!(
+        wtype.as_str(),
+        "Gauge"
+            | "LinearGauge"
+            | "Sparkline"
+            | "ProgressBar"
+            | "Slider"
+            | "SpinBox"
+            | "TextField"
+            | "TextArea"
+            | "ComboBox"
+    );
+
+    if needs_label_wrapper {
+        json!({
+            "widget_type": "Flex",
+            "config": { "direction": "column" },
+            "children": [
+                { "widget_type": "Label", "config": { "text": label } },
+                { "widget_type": wtype, "config": config },
+            ],
+        })
+    } else {
+        json!({
+            "widget_type": wtype,
+            "config": config,
+        })
+    }
+}
+
+// ---- WebSocket send helpers ---------------------------------------------
+
+/// Send a single AddWidget command and return the new widget_id.
+fn send_add_widget(
+    ws: &SharedWs,
+    parent_id: u64,
+    widget_type: &str,
+    config: &Value,
+) -> Option<u64> {
+    let mut g = ws.lock().ok()?;
+    let action = json!({
+        "AddWidget": {
+            "parent_id": parent_id,
+            "widget_type": widget_type,
+            "config": config,
+        }
+    });
+    g.send(Message::Text(serde_json::to_string(&action).ok()?.into()))
+        .ok()?;
+    let resp = read_event_blocking(&mut g, "CompositionResult", 3000)?;
+    resp.get("widget_id").and_then(|v| v.as_u64())
+}
+
+/// Send a batch of widget specs as children of `parent_id`. Returns the
+/// number of widgets created (recursively).
+fn send_compose(ws: &SharedWs, parent_id: u64, specs: &[Value]) -> Result<usize, String> {
+    let mut g = ws.lock().map_err(|_| "WS lock poisoned".to_string())?;
+    let mut created = 0usize;
+    for spec in specs {
+        created += compose_spec_recursive(&mut g, parent_id, spec)?;
+    }
+    Ok(created)
+}
+
+/// Recursively materialise one widget-spec node and its children.
+fn compose_spec_recursive(
+    ws: &mut tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>,
+    parent_id: u64,
+    spec: &Value,
+) -> Result<usize, String> {
+    let widget_type = spec
+        .get("widget_type")
+        .and_then(|v| v.as_str())
+        .ok_or("missing widget_type")?;
+    let config = spec.get("config").cloned().unwrap_or_else(|| json!({}));
+    let children = spec.get("children").and_then(|v| v.as_array());
+
+    let mut action = json!({
+        "AddWidget": {
+            "parent_id": parent_id,
+            "widget_type": widget_type,
+            "config": config,
+        }
+    });
+    if let Some(hint) = spec.get("hint").and_then(|v| v.as_str()) {
+        action["AddWidget"]["hint"] = json!(hint);
+    }
+
+    ws.send(Message::Text(
+        serde_json::to_string(&action).unwrap().into(),
+    ))
+    .map_err(|e| format!("send: {}", e))?;
+
+    let resp = read_event_blocking(ws, "CompositionResult", 3000)
+        .ok_or("timeout reading CompositionResult")?;
+    let new_id = resp
+        .get("widget_id")
+        .and_then(|v| v.as_u64())
+        .ok_or("no widget_id in response")?;
+
+    let mut count = 1;
+    if let Some(kids) = children {
+        for kid in kids {
+            count += compose_spec_recursive(ws, new_id, kid)?;
+        }
+    }
+
+    Ok(count)
+}
+
+// ---- collaborative-mode helpers (kept) ----------------------------------
 
 /// Snapshot the wireframe widget tree (compact format). Returns the tree
 /// text or None on failure / timeout.
@@ -363,100 +594,12 @@ fn snapshot_tree(ws: &SharedWs) -> Option<String> {
         .map(|s| s.to_string())
 }
 
-/// Build composition commands for a screen description and execute them.
-fn compose_section(
-    llm: &LlmClient,
-    ws: &SharedWs,
-    state: &Arc<Mutex<TowerState>>,
-    screen: &str,
-) -> Result<(u32, u32), String> {
-    let tree = snapshot_tree(ws).ok_or_else(|| "snapshot failed".to_string())?;
-    update_widget_count(state, &tree);
-
-    let mut messages = vec![
-        serde_json::json!({
-            "role": "system",
-            "content": COMPOSITION_SYSTEM_PROMPT,
-        }),
-        serde_json::json!({
-            "role": "user",
-            "content": format!(
-                "Current UI:\n{}\n\nBuild this section:\n{}\n\nRespond with JSON composition commands (use Sequence for multiple).",
-                tree, screen
-            ),
-        }),
-    ];
-
-    let cmd_json = call_with_validation(llm, &mut messages, COMPOSE_MAX_ATTEMPTS)
-        .ok_or_else(|| "LLM did not produce valid composition commands".to_string())?;
-
-    execute_commands(ws, &cmd_json, screen)
-}
-
-/// One round of inspect + (optional) refine. Returns Done if the LLM is
-/// satisfied, Refined with execution counts otherwise.
-fn inspect_and_refine(
-    llm: &LlmClient,
-    ws: &SharedWs,
-    state: &Arc<Mutex<TowerState>>,
-    screen: &str,
-) -> Result<InspectOutcome, String> {
-    let tree = snapshot_tree(ws).ok_or_else(|| "snapshot failed".to_string())?;
-    update_widget_count(state, &tree);
-
-    let messages = vec![
-        serde_json::json!({
-            "role": "system",
-            "content": REFINE_SYSTEM_PROMPT,
-        }),
-        serde_json::json!({
-            "role": "user",
-            "content": format!(
-                "Current UI:\n{}\n\nTarget for this section:\n{}",
-                tree, screen
-            ),
-        }),
-    ];
-
-    let response = llm
-        .chat(&messages)
-        .map_err(|e| format!("LLM call failed: {}", e))?;
-    let trimmed = response.trim();
-    let json = Tower::extract_json(trimmed).ok_or_else(|| "no JSON in response".to_string())?;
-    let parsed: Value = serde_json::from_str(&json).map_err(|e| format!("parse error: {}", e))?;
-
-    let status = parsed.get("status").and_then(|v| v.as_str()).unwrap_or("");
-
-    if status.eq_ignore_ascii_case("DONE") {
-        return Ok(InspectOutcome::Done);
-    }
-    if !status.eq_ignore_ascii_case("REFINE") {
-        // Treat unknown status as DONE to avoid runaway loops.
-        return Ok(InspectOutcome::Done);
-    }
-
-    let commands = parsed
-        .get("commands")
-        .ok_or_else(|| "REFINE response missing 'commands'".to_string())?;
-    let commands_str = serde_json::to_string(commands).unwrap_or_default();
-
-    if !Tower::is_valid_action(&commands_str) {
-        return Err(format!("REFINE commands invalid: {}", commands_str));
-    }
-
-    let (ok, total) = execute_commands(ws, &commands_str, screen)?;
-    Ok(InspectOutcome::Refined { ok, total })
-}
-
 /// Build a composition plan for an instruction without executing it.
 /// Used by collaborative mode.
 fn propose_composition(llm: &LlmClient, tree: &str, instruction: &str) -> Option<String> {
     let mut messages = vec![
-        serde_json::json!({
-            "role": "system",
-            "content": COMPOSITION_SYSTEM_PROMPT,
-        }),
-        serde_json::json!({
+        json!({ "role": "system", "content": COMPOSITION_SYSTEM_PROMPT }),
+        json!({
             "role": "user",
             "content": format!(
                 "Current UI:\n{}\n\nInstruction: {}\n\nRespond with JSON composition commands.",
@@ -484,19 +627,19 @@ fn call_with_validation(
             }
         };
         let trimmed = response.trim();
-        messages.push(serde_json::json!({"role": "assistant", "content": trimmed}));
+        messages.push(json!({ "role": "assistant", "content": trimmed }));
 
-        if let Some(json) = Tower::extract_json(trimmed) {
-            if Tower::is_valid_action(&json) {
-                return Some(json);
+        if let Some(j) = Tower::extract_json(trimmed) {
+            if Tower::is_valid_action(&j) {
+                return Some(j);
             }
             eprintln!(
                 "[Playground] Invalid action (attempt {}/{}): {}",
                 attempt + 1,
                 max_attempts,
-                json
+                j
             );
-            messages.push(serde_json::json!({
+            messages.push(json!({
                 "role": "user",
                 "content":
                     "Your response was not a valid composition command. Respond with ONLY a JSON object using AddWidget, ConfigureWidget, RemoveWidget, MoveWidget, ClearChildren, CreateTabLayout, CreateSplitLayout, CreateFormSection, CreateWindowRegion, Annotate, or a {\"Sequence\":[...]} of those.",
@@ -507,7 +650,7 @@ fn call_with_validation(
                 attempt + 1,
                 max_attempts
             );
-            messages.push(serde_json::json!({
+            messages.push(json!({
                 "role": "user",
                 "content": "You returned an empty response. Send a JSON composition command.",
             }));
@@ -518,7 +661,7 @@ fn call_with_validation(
                 max_attempts,
                 trimmed
             );
-            messages.push(serde_json::json!({
+            messages.push(json!({
                 "role": "user",
                 "content": "Your response was not valid JSON. Respond with ONLY a raw JSON object. No markdown.",
             }));
@@ -584,6 +727,7 @@ fn execute_commands(ws: &SharedWs, cmd_json: &str, label: &str) -> Result<(u32, 
     Ok((ops_succeeded, ops_succeeded + ops_failed))
 }
 
+#[allow(dead_code)]
 fn update_widget_count(state: &Arc<Mutex<TowerState>>, tree: &str) {
     let count = tree.lines().filter(|l| !l.trim().is_empty()).count() as u32;
     if let Ok(mut s) = state.lock() {
