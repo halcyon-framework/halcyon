@@ -205,6 +205,36 @@ fn tool_definitions() -> Value {
                     },
                     "required": ["widget_id", "note"]
                 }
+            },
+            {
+                "name": "halcyon_compose",
+                "description": "Compose an entire widget tree from a declarative spec. No IDs needed — parent-child relationships are resolved from the tree structure. Returns the full ID map of created widgets. Use this instead of multiple halcyon_add_widget calls.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "parent_id": {
+                            "type": "number",
+                            "description": "Root parent to attach the tree to (usually 3 for wireframe root)"
+                        },
+                        "children": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "widget_type": { "type": "string" },
+                                    "config": { "type": "object" },
+                                    "hint": { "type": "string" },
+                                    "children": {
+                                        "type": "array",
+                                        "description": "Nested children (recursive)"
+                                    }
+                                },
+                                "required": ["widget_type"]
+                            }
+                        }
+                    },
+                    "required": ["parent_id", "children"]
+                }
             }
         ]
     })
@@ -676,6 +706,120 @@ fn handle_annotate(wireframe_ws: &str, args: &Value) -> Value {
     send_and_read(wireframe_ws, &action.to_string(), "CompositionResult")
 }
 
+fn handle_compose(wireframe_ws: &str, args: &Value) -> Value {
+    let parent_id = match args.get("parent_id").and_then(|v| v.as_u64()) {
+        Some(n) => n,
+        None => return err_text("missing parent_id"),
+    };
+    let children = match args.get("children").and_then(|v| v.as_array()) {
+        Some(arr) => arr.clone(),
+        None => return err_text("missing children array"),
+    };
+
+    let mut ws = match wireframe_connect(wireframe_ws) {
+        Ok(w) => w,
+        Err(e) => return err_text(e),
+    };
+
+    let mut created: Vec<Value> = Vec::new();
+    let mut errors: Vec<String> = Vec::new();
+
+    compose_recursive(
+        &mut ws,
+        parent_id,
+        &children,
+        &mut created,
+        &mut errors,
+    );
+
+    let summary = serde_json::json!({
+        "widgets_created": created.len(),
+        "errors": errors.len(),
+        "created": created,
+        "error_details": errors,
+    });
+
+    ok_text(summary.to_string())
+}
+
+fn compose_recursive(
+    ws: &mut tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>,
+    parent_id: u64,
+    children: &[Value],
+    created: &mut Vec<Value>,
+    errors: &mut Vec<String>,
+) {
+    for child in children {
+        let widget_type = match child.get("widget_type").and_then(|v| v.as_str()) {
+            Some(t) => t,
+            None => {
+                errors.push("child missing widget_type".into());
+                continue;
+            }
+        };
+        let config = child.get("config").cloned().unwrap_or(Value::Object(Default::default()));
+        let hint = child.get("hint").and_then(|v| v.as_str());
+        let nested = child.get("children").and_then(|v| v.as_array());
+
+        // Build the action JSON
+        let mut action = serde_json::json!({
+            "AddWidget": {
+                "parent_id": parent_id,
+                "widget_type": widget_type,
+                "config": config,
+            }
+        });
+        if let Some(h) = hint {
+            action["AddWidget"]["hint"] = Value::String(h.to_string());
+        }
+
+        // Send and read result
+        let action_str = serde_json::to_string(&action).unwrap_or_default();
+        if let Err(e) = wireframe_send(ws, &action_str) {
+            errors.push(format!("send failed for {}: {}", widget_type, e));
+            return; // Connection lost, stop
+        }
+
+        match wireframe_read_until(ws, "CompositionResult", Duration::from_secs(3)) {
+            Ok(response) => {
+                let success = response
+                    .pointer("/kind/CompositionResult/success")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let new_id = response
+                    .pointer("/kind/CompositionResult/widget_id")
+                    .and_then(|v| v.as_u64());
+
+                if success {
+                    let entry = serde_json::json!({
+                        "widget_type": widget_type,
+                        "widget_id": new_id,
+                        "parent_id": parent_id,
+                    });
+                    created.push(entry);
+
+                    // Recurse into nested children using the new widget's ID
+                    if let (Some(id), Some(kids)) = (new_id, nested) {
+                        if !kids.is_empty() {
+                            compose_recursive(ws, id, kids, created, errors);
+                        }
+                    }
+                } else {
+                    let msg = response
+                        .pointer("/kind/CompositionResult/message")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("unknown");
+                    errors.push(format!("{}: {}", widget_type, msg));
+                }
+            }
+            Err(e) => {
+                errors.push(format!("read failed for {}: {}", widget_type, e));
+                return; // Connection lost, stop
+            }
+        }
+    }
+}
+
 // ---------- Main loop ---------------------------------------------------
 
 fn main() {
@@ -772,6 +916,7 @@ fn main() {
                     "halcyon_create_form_section" => handle_create_form_section(&wireframe_ws, &arguments),
                     "halcyon_create_window_region" => handle_create_window_region(&wireframe_ws, &arguments),
                     "halcyon_annotate" => handle_annotate(&wireframe_ws, &arguments),
+                    "halcyon_compose" => handle_compose(&wireframe_ws, &arguments),
                     other => err_text(format!("Unknown tool: {}", other)),
                 };
 
