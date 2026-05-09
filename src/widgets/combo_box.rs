@@ -11,7 +11,6 @@
 //! Presentation snapshot (SPEC-HAL-188A): owned, inert, replace-only, authority-free
 //! option data. The widget stores an internal OptionSnapshot and never interprets labels.
 
-use crate::core::animation::{Animation, Easing, TransitionHandle};
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size, snap_to_physical};
@@ -33,6 +32,8 @@ use std::cell::Cell;
 
 // Popup geometry constants.
 const ROW_HEIGHT: f32 = 24.0;
+/// SPEC-HAL-271 pattern: popup reveal duration in milliseconds.
+const POPUP_REVEAL_MS: f32 = 20.0;
 // Popup text z-layer: high z ensures popup text+backgrounds render after normal text
 // in the text pass, covering labels beneath the popup.
 const POPUP_TEXT_LAYER: u32 = LAYER_OVERLAY + 2;
@@ -177,7 +178,8 @@ pub struct ComboBox {
     // Set externally via set_loading(). Cleared when results arrive.
     loading: bool,
     popup_t: Cell<f32>,
-    popup_anim: Cell<Option<TransitionHandle>>,
+    /// Frame timestamp (ms) when popup opened. Same pattern as MenuSurfaceOverlay::hover_anim_start_ms.
+    popup_open_time_ms: Cell<u64>,
 }
 
 impl ComboBox {
@@ -211,7 +213,7 @@ impl ComboBox {
             ghost_completion: None,
             loading: false,
             popup_t: Cell::new(0.0),
-            popup_anim: Cell::new(None),
+            popup_open_time_ms: Cell::new(0),
         }
     }
 
@@ -397,7 +399,7 @@ impl ComboBox {
         if !self.popup_open && self.has_popup_content() {
             self.popup_open = true;
             self.popup_t.set(1.0);
-            self.popup_anim.set(None);
+            self.popup_open_time_ms.set(0);
             self.popup_scroll_row = 0;
             self.focus_zone = PopupFocusZone::OptionList;
         }
@@ -420,7 +422,7 @@ impl ComboBox {
             if self.popup_open {
                 self.popup_open = false;
                 self.popup_t.set(0.0);
-                self.popup_anim.set(None);
+                self.popup_open_time_ms.set(0);
                 self.highlighted_id = None;
                 self.highlight_from_hover = false;
             }
@@ -429,7 +431,7 @@ impl ComboBox {
             if !self.snapshot.items.is_empty() && !self.text_field.text().is_empty() {
                 self.popup_open = true;
                 self.popup_t.set(1.0);
-                self.popup_anim.set(None);
+                self.popup_open_time_ms.set(0);
                 self.popup_scroll_row = 0;
             }
             let query = self.text_field.text().to_owned();
@@ -480,7 +482,7 @@ impl ComboBox {
         if self.popup_open && self.snapshot.items.is_empty() {
             self.popup_open = false;
             self.popup_t.set(0.0);
-            self.popup_anim.set(None);
+            self.popup_open_time_ms.set(0);
         }
 
         self.ghost_completion = self.compute_ghost_completion(&intent.query);
@@ -535,10 +537,7 @@ impl ComboBox {
                 self.committed_latch = Some(value);
                 self.popup_open = false;
                 self.popup_t.set(0.0);
-                if let Some(old) = self.popup_anim.get() {
-                    cx.cancel_animation(old);
-                }
-                self.popup_anim.set(None);
+                self.popup_open_time_ms.set(0);
                 self.highlighted_id = None;
                 self.highlight_from_hover = false;
                 self.popup_scroll_row = 0;
@@ -557,7 +556,7 @@ impl ComboBox {
     fn close_without_commit(&mut self) {
         self.popup_open = false;
         self.popup_t.set(0.0);
-        self.popup_anim.set(None);
+        self.popup_open_time_ms.set(0);
         self.highlighted_id = None; // popup-transient, cleared
         self.highlight_from_hover = false;
         self.popup_scroll_row = 0;
@@ -960,21 +959,25 @@ impl Widget for ComboBox {
             return;
         }
 
-        if let Some(handle) = self.popup_anim.get() {
-            if let Some(value) = cx.get_animation::<f32>(handle) {
-                self.popup_t.set(value);
-            } else {
-                self.popup_anim.set(None);
-                self.popup_t.set(1.0); // Snap to fully open on completion
-            }
-        }
+        // SPEC-HAL-271 pattern: frame-timestamp reveal animation (same as MenuSurfaceOverlay)
+        let popup_t = if self.popup_open_time_ms.get() > 0 {
+            let elapsed = cx.frame_time_ms().saturating_sub(self.popup_open_time_ms.get()) as f32;
+            let t = (elapsed / POPUP_REVEAL_MS).min(1.0);
+            // EaseOut: quick start, gentle settle
+            let eased = 1.0 - (1.0 - t) * (1.0 - t);
+            self.popup_t.set(eased);
+            eased
+        } else {
+            self.popup_t.set(1.0);
+            1.0
+        };
 
         let font_size = cx.theme.typography.font_size;
         let text_padding = cx.theme.geometry.text_field.padding_x;
         let list_colors = &cx.theme.colors.list;
 
         let full_popup_height = visible_rows as f32 * ROW_HEIGHT;
-        let popup_height = full_popup_height * self.popup_t.get();
+        let popup_height = full_popup_height * popup_t;
         let popup_rect = RectF {
             x: rect.x,
             y: rect.y + rect.height,
@@ -1038,12 +1041,21 @@ impl Widget for ComboBox {
             if item_index >= self.snapshot.items.len() {
                 break;
             }
-            let (id, label) = &self.snapshot.items[item_index];
             let row_y = popup_rect.y + i as f32 * ROW_HEIGHT;
+
+            // Skip rows below animated popup height
+            if row_y >= popup_rect.y + popup_height {
+                break;
+            }
+
+            let (id, label) = &self.snapshot.items[item_index];
 
             let run = cx.text_engine.shape(label, font_size);
             let text_x = popup_rect.x + text_padding;
             let text_y = row_y + (ROW_HEIGHT - run.height) / 2.0;
+
+            let remaining_height = (popup_rect.y + popup_height) - row_y;
+            let row_bg_height = ROW_HEIGHT.min(remaining_height);
 
             // Row background as TextBackgroundSpan (rendered in text pass, before glyphs)
             let bg_color = if self.highlighted_id == Some(*id) {
@@ -1055,7 +1067,7 @@ impl Widget for ComboBox {
                 x_offset: -text_padding,
                 y_offset: -(text_y - row_y),
                 width: popup_rect.width,
-                height: ROW_HEIGHT,
+                height: row_bg_height,
                 color: bg_color,
             }];
 
@@ -1193,22 +1205,8 @@ impl Widget for ComboBox {
                         // Control surface focused + popup closed → open popup (if content exists)
                         if self.has_popup_content() {
                             self.popup_open = true;
-                            // Micro-reveal: 30ms snap rollout
-                            if let Some(old) = self.popup_anim.get() {
-                                cx.cancel_animation(old);
-                            }
-                            let anim = Animation {
-                                from: 0.0,
-                                to: 1.0,
-                                duration: 0.03,
-                                easing: Easing::EaseOut,
-                            };
-                            if let Some(handle) = cx.start_animation(anim) {
-                                self.popup_anim.set(Some(handle));
-                            } else {
-                                self.popup_t.set(1.0);
-                                self.popup_anim.set(None);
-                            }
+                            self.popup_t.set(0.0);
+                            self.popup_open_time_ms.set(cx.frame_time_ms());
                             self.popup_scroll_row = 0;
                         }
                         true
@@ -1236,22 +1234,8 @@ impl Widget for ComboBox {
                     if !self.popup_open {
                         if self.has_popup_content() {
                             self.popup_open = true;
-                            // Micro-reveal: 30ms snap rollout
-                            if let Some(old) = self.popup_anim.get() {
-                                cx.cancel_animation(old);
-                            }
-                            let anim = Animation {
-                                from: 0.0,
-                                to: 1.0,
-                                duration: 0.03,
-                                easing: Easing::EaseOut,
-                            };
-                            if let Some(handle) = cx.start_animation(anim) {
-                                self.popup_anim.set(Some(handle));
-                            } else {
-                                self.popup_t.set(1.0);
-                                self.popup_anim.set(None);
-                            }
+                            self.popup_t.set(0.0);
+                            self.popup_open_time_ms.set(cx.frame_time_ms());
                             self.popup_scroll_row = 0;
                         }
                         true
@@ -1396,22 +1380,8 @@ impl Widget for ComboBox {
                     // via set_loading(false) when results arrive.
                     if !self.loading && !self.popup_open {
                         self.popup_open = true;
-                        // Micro-reveal: 30ms snap rollout
-                        if let Some(old) = self.popup_anim.get() {
-                            cx.cancel_animation(old);
-                        }
-                        let anim = Animation {
-                            from: 0.0,
-                            to: 1.0,
-                            duration: 0.03,
-                            easing: Easing::EaseOut,
-                        };
-                        if let Some(handle) = cx.start_animation(anim) {
-                            self.popup_anim.set(Some(handle));
-                        } else {
-                            self.popup_t.set(1.0);
-                            self.popup_anim.set(None);
-                        }
+                        self.popup_t.set(0.0);
+                        self.popup_open_time_ms.set(cx.frame_time_ms());
                         self.popup_scroll_row = 0;
                     }
                     self.focus_zone = PopupFocusZone::TextInput;
@@ -1452,28 +1422,11 @@ impl Widget for ComboBox {
                             if self.popup_open {
                                 self.popup_open = false;
                                 self.popup_t.set(0.0);
-                                if let Some(old) = self.popup_anim.get() {
-                                    cx.cancel_animation(old);
-                                }
-                                self.popup_anim.set(None);
+                                self.popup_open_time_ms.set(0);
                             } else if self.has_popup_content() {
                                 self.popup_open = true;
-                                // Micro-reveal: 30ms snap rollout
-                                if let Some(old) = self.popup_anim.get() {
-                                    cx.cancel_animation(old);
-                                }
-                                let anim = Animation {
-                                    from: 0.0,
-                                    to: 1.0,
-                                    duration: 0.03,
-                                    easing: Easing::EaseOut,
-                                };
-                                if let Some(handle) = cx.start_animation(anim) {
-                                    self.popup_anim.set(Some(handle));
-                                } else {
-                                    self.popup_t.set(1.0);
-                                    self.popup_anim.set(None);
-                                }
+                                self.popup_t.set(0.0);
+                                self.popup_open_time_ms.set(cx.frame_time_ms());
                             }
                             self.popup_scroll_row = 0;
                             if !self.popup_open {
@@ -1492,22 +1445,8 @@ impl Widget for ComboBox {
                             self.text_field.handle_event(cx, event, phase);
                             if !self.popup_open && self.has_popup_content() {
                                 self.popup_open = true;
-                                // Micro-reveal: 30ms snap rollout
-                                if let Some(old) = self.popup_anim.get() {
-                                    cx.cancel_animation(old);
-                                }
-                                let anim = Animation {
-                                    from: 0.0,
-                                    to: 1.0,
-                                    duration: 0.03,
-                                    easing: Easing::EaseOut,
-                                };
-                                if let Some(handle) = cx.start_animation(anim) {
-                                    self.popup_anim.set(Some(handle));
-                                } else {
-                                    self.popup_t.set(1.0);
-                                    self.popup_anim.set(None);
-                                }
+                                self.popup_t.set(0.0);
+                                self.popup_open_time_ms.set(cx.frame_time_ms());
                                 self.popup_scroll_row = 0;
                             }
                             cx.request_focus();
@@ -1679,22 +1618,8 @@ impl Widget for ComboBox {
     fn on_keyboard_activate(&mut self, cx: &mut EventContext) {
         if !self.popup_open && self.has_popup_content() {
             self.popup_open = true;
-            // Micro-reveal: 30ms snap rollout
-            if let Some(old) = self.popup_anim.get() {
-                cx.cancel_animation(old);
-            }
-            let anim = Animation {
-                from: 0.0,
-                to: 1.0,
-                duration: 0.03,
-                easing: Easing::EaseOut,
-            };
-            if let Some(handle) = cx.start_animation(anim) {
-                self.popup_anim.set(Some(handle));
-            } else {
-                self.popup_t.set(1.0);
-                self.popup_anim.set(None);
-            }
+            self.popup_t.set(0.0);
+            self.popup_open_time_ms.set(cx.frame_time_ms());
             self.popup_scroll_row = 0;
         }
     }
@@ -1718,7 +1643,7 @@ impl Widget for ComboBox {
 
     fn needs_animation(&self) -> bool {
         self.loading
-            || self.popup_anim.get().is_some()
+            || (self.popup_open && self.popup_t.get() < 1.0)
             || self.text_field.needs_animation()
     }
 
@@ -1730,30 +1655,8 @@ impl Widget for ComboBox {
         true
     }
 
-    fn on_capture_enter(&mut self, cx: &mut EventContext) {
-        let was_captured = self.in_capture;
+    fn on_capture_enter(&mut self, _cx: &mut EventContext) {
         self.in_capture = true;
-        // Only open popup on INITIAL capture entry, not re-entry while already captured
-        if !was_captured && !self.popup_open && self.has_popup_content() {
-            self.popup_open = true;
-            // Micro-reveal: 30ms snap rollout
-            if let Some(old) = self.popup_anim.get() {
-                cx.cancel_animation(old);
-            }
-            let anim = Animation {
-                from: 0.0,
-                to: 1.0,
-                duration: 0.03,
-                easing: Easing::EaseOut,
-            };
-            if let Some(handle) = cx.start_animation(anim) {
-                self.popup_anim.set(Some(handle));
-            } else {
-                self.popup_t.set(1.0);
-                self.popup_anim.set(None);
-            }
-            self.popup_scroll_row = 0;
-        }
     }
 
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
