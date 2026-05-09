@@ -399,6 +399,7 @@ impl Widget for Checkbox {
                     self.press_t.set(value);
                 } else {
                     self.press_anim.set(None);
+                    self.press_t.set(0.0);
                 }
             }
             if let Some(handle) = self.check_anim.get() {
@@ -406,6 +407,7 @@ impl Widget for Checkbox {
                     self.check_t.set(value);
                 } else {
                     self.check_anim.set(None);
+                    self.check_t.set(if self.state.checked { 1.0 } else { 0.0 });
                 }
             } else if !self.state.active {
                 self.check_t.set(if self.state.checked { 1.0 } else { 0.0 });
