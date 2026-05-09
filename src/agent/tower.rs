@@ -552,6 +552,12 @@ impl Tower {
             || v.get("ConfigureWidget").is_some()
             || v.get("SetHint").is_some()
             || v.get("Snapshot").is_some()
+            // SPEC-HAL-321: Assembly composition actions
+            || v.get("CreateTabLayout").is_some()
+            || v.get("CreateSplitLayout").is_some()
+            || v.get("CreateFormSection").is_some()
+            || v.get("CreateWindowRegion").is_some()
+            || v.get("Annotate").is_some()
             // SPEC-HAL-317: Queries
             || v.get("Query").is_some()
     }

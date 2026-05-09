@@ -5053,6 +5053,34 @@ enum PendingComposition {
         widget_id: u64,
         config: serde_json::Value,
     },
+    CreateTabLayout {
+        parent_id: u64,
+        tabs: Vec<String>,
+        index: Option<usize>,
+    },
+    CreateSplitLayout {
+        parent_id: u64,
+        orientation: String,
+        ratio: Option<f32>,
+        index: Option<usize>,
+    },
+    CreateFormSection {
+        parent_id: u64,
+        title: String,
+        description: Option<String>,
+        index: Option<usize>,
+    },
+    CreateWindowRegion {
+        parent_id: u64,
+        title: String,
+        width: Option<f32>,
+        height: Option<f32>,
+        index: Option<usize>,
+    },
+    Annotate {
+        widget_id: u64,
+        note: String,
+    },
 }
 
 /// SPEC-HAL-317: Convert an AgentAction into a FusedInputEvent.
@@ -5190,6 +5218,11 @@ fn convert_agent_action(
         AgentAction::ConfigureWidget { .. } => None,
         AgentAction::SetHint { .. } => None,
         AgentAction::Snapshot { .. } => None,
+        AgentAction::CreateTabLayout { .. } => None,
+        AgentAction::CreateSplitLayout { .. } => None,
+        AgentAction::CreateFormSection { .. } => None,
+        AgentAction::CreateWindowRegion { .. } => None,
+        AgentAction::Annotate { .. } => None,
     }
 }
 
@@ -5685,6 +5718,328 @@ fn process_clear_children(
             action: "ClearChildren".into(),
             success: false,
             widget_id: Some(widget_id),
+            message: format!("Widget {} not found", widget_id),
+        },
+    }
+}
+
+fn process_create_tab_layout(
+    tree: &mut WidgetTree,
+    parent_id: u64,
+    tabs: &[String],
+    _index: Option<usize>,
+) -> crate::core::agent::AgentEventKind {
+    use crate::agent::widget_factory;
+
+    let parent_wid = crate::utils::id::TreeWidgetId(parent_id);
+    let parent_node = match tree.find_node_by_widget_id(parent_wid) {
+        Some(id) => id,
+        None => {
+            return crate::core::agent::AgentEventKind::AssemblyResult {
+                action: "CreateTabLayout".into(),
+                success: false,
+                assembly_id: 0,
+                ids: serde_json::json!({}),
+                message: format!("Parent widget {} not found", parent_id),
+            };
+        }
+    };
+
+    // 1. Assembly root: Flex column
+    let root_config = serde_json::json!({"direction": "column", "spacing": 0});
+    let root_widget = widget_factory::create_widget("Flex", &root_config).unwrap();
+    let root_node = tree.add_child(parent_node, root_widget, None, 0);
+    let root_wid = tree.widget_id_for_node(root_node).map(|id| id.0).unwrap_or(0);
+    tree.set_agent_hint(root_node, "TabLayout assembly root");
+
+    // 2. TabBar (visual only — no sink wiring per FORBID-321-1)
+    let tab_labels: Vec<String> = tabs.to_vec();
+    let tab_config = serde_json::json!({"options": tab_labels});
+    if let Some(tab_widget) = widget_factory::create_widget("SegmentedControl", &tab_config) {
+        let tab_node = tree.add_child(root_node, tab_widget, None, 0);
+        let tab_wid = tree.widget_id_for_node(tab_node).map(|id| id.0).unwrap_or(0);
+        tree.set_agent_hint(tab_node, "Tab selector (wireframe — visual only)");
+
+        // 3. Divider below tabs
+        if let Some(div_widget) = widget_factory::create_widget("Divider", &serde_json::json!({})) {
+            tree.add_child(root_node, div_widget, None, 0);
+        }
+
+        // 4. Content regions — one per tab
+        let mut content_ids: Vec<u64> = Vec::new();
+        for (i, label) in tabs.iter().enumerate() {
+            // Section header
+            let header_config = serde_json::json!({"text": format!("Tab: {}", label)});
+            if let Some(header_widget) = widget_factory::create_widget("SectionHeader", &header_config) {
+                let header_node = tree.add_child(root_node, header_widget, None, 0);
+                tree.mark_layout_dirty(header_node);
+            }
+
+            // Content container
+            let content_config = serde_json::json!({"direction": "column", "spacing": 8, "padding": 8});
+            let content_widget = widget_factory::create_widget("Flex", &content_config).unwrap();
+            let content_node = tree.add_child(root_node, content_widget, None, 0);
+            let content_wid = tree.widget_id_for_node(content_node).map(|id| id.0).unwrap_or(0);
+            tree.set_agent_hint(
+                content_node,
+                format!("Content region for tab '{}' (index {})", label, i),
+            );
+            tree.mark_layout_dirty(content_node);
+            content_ids.push(content_wid);
+
+            // Divider between tabs
+            if i < tabs.len() - 1 {
+                if let Some(div_widget) = widget_factory::create_widget("Divider", &serde_json::json!({})) {
+                    tree.add_child(root_node, div_widget, None, 0);
+                }
+            }
+        }
+
+        tree.mark_layout_dirty(root_node);
+        tree.mark_layout_dirty(parent_node);
+
+        crate::core::agent::AgentEventKind::AssemblyResult {
+            action: "CreateTabLayout".into(),
+            success: true,
+            assembly_id: root_wid,
+            ids: serde_json::json!({
+                "tab_bar_id": tab_wid,
+                "content_ids": content_ids
+            }),
+            message: format!("Created TabLayout with {} tabs", tabs.len()),
+        }
+    } else {
+        crate::core::agent::AgentEventKind::AssemblyResult {
+            action: "CreateTabLayout".into(),
+            success: false,
+            assembly_id: root_wid,
+            ids: serde_json::json!({}),
+            message: "Failed to create SegmentedControl for tab bar".into(),
+        }
+    }
+}
+
+fn process_create_split_layout(
+    tree: &mut WidgetTree,
+    parent_id: u64,
+    orientation: &str,
+    _ratio: Option<f32>,
+    _index: Option<usize>,
+) -> crate::core::agent::AgentEventKind {
+    use crate::agent::widget_factory;
+
+    let parent_wid = crate::utils::id::TreeWidgetId(parent_id);
+    let parent_node = match tree.find_node_by_widget_id(parent_wid) {
+        Some(id) => id,
+        None => {
+            return crate::core::agent::AgentEventKind::AssemblyResult {
+                action: "CreateSplitLayout".into(),
+                success: false,
+                assembly_id: 0,
+                ids: serde_json::json!({}),
+                message: format!("Parent widget {} not found", parent_id),
+            };
+        }
+    };
+
+    // Wireframe split: use a Flex row/column with two content containers
+    let direction = if orientation == "vertical" { "column" } else { "row" };
+    let root_config = serde_json::json!({"direction": direction, "spacing": 4});
+    let root_widget = widget_factory::create_widget("Flex", &root_config).unwrap();
+    let root_node = tree.add_child(parent_node, root_widget, None, 0);
+    let root_wid = tree.widget_id_for_node(root_node).map(|id| id.0).unwrap_or(0);
+    tree.set_agent_hint(root_node, format!("SplitLayout ({}) assembly root", orientation));
+
+    // Leading panel
+    let leading_config = serde_json::json!({"direction": "column", "spacing": 8, "padding": 8, "grow": 1.0});
+    let leading_widget = widget_factory::create_widget("Flex", &leading_config).unwrap();
+    let leading_node = tree.add_child(root_node, leading_widget, None, 0);
+    let leading_wid = tree.widget_id_for_node(leading_node).map(|id| id.0).unwrap_or(0);
+    tree.set_agent_hint(leading_node, "Leading panel");
+    if let Some(fp) = crate::agent::widget_factory::extract_flex_params(&leading_config) {
+        tree.set_flex(leading_node, fp);
+    }
+
+    // Divider
+    if let Some(div) = widget_factory::create_widget("Divider", &serde_json::json!({})) {
+        tree.add_child(root_node, div, None, 0);
+    }
+
+    // Trailing panel
+    let trailing_config = serde_json::json!({"direction": "column", "spacing": 8, "padding": 8, "grow": 1.0});
+    let trailing_widget = widget_factory::create_widget("Flex", &trailing_config).unwrap();
+    let trailing_node = tree.add_child(root_node, trailing_widget, None, 0);
+    let trailing_wid = tree.widget_id_for_node(trailing_node).map(|id| id.0).unwrap_or(0);
+    tree.set_agent_hint(trailing_node, "Trailing panel");
+    if let Some(fp) = crate::agent::widget_factory::extract_flex_params(&trailing_config) {
+        tree.set_flex(trailing_node, fp);
+    }
+
+    tree.mark_layout_dirty(root_node);
+    tree.mark_layout_dirty(parent_node);
+
+    crate::core::agent::AgentEventKind::AssemblyResult {
+        action: "CreateSplitLayout".into(),
+        success: true,
+        assembly_id: root_wid,
+        ids: serde_json::json!({
+            "leading_id": leading_wid,
+            "trailing_id": trailing_wid
+        }),
+        message: format!("Created SplitLayout ({})", orientation),
+    }
+}
+
+fn process_create_form_section(
+    tree: &mut WidgetTree,
+    parent_id: u64,
+    title: &str,
+    description: Option<&str>,
+    _index: Option<usize>,
+) -> crate::core::agent::AgentEventKind {
+    use crate::agent::widget_factory;
+
+    let parent_wid = crate::utils::id::TreeWidgetId(parent_id);
+    let parent_node = match tree.find_node_by_widget_id(parent_wid) {
+        Some(id) => id,
+        None => {
+            return crate::core::agent::AgentEventKind::AssemblyResult {
+                action: "CreateFormSection".into(),
+                success: false,
+                assembly_id: 0,
+                ids: serde_json::json!({}),
+                message: format!("Parent widget {} not found", parent_id),
+            };
+        }
+    };
+
+    // GroupBox with title
+    let gb_config = serde_json::json!({"title": title});
+    let gb_widget = widget_factory::create_widget("GroupBox", &gb_config).unwrap();
+    let gb_node = tree.add_child(parent_node, gb_widget, None, 0);
+    let gb_wid = tree.widget_id_for_node(gb_node).map(|id| id.0).unwrap_or(0);
+    tree.set_agent_hint(gb_node, format!("Form section: '{}'", title));
+
+    // Optional description label
+    if let Some(desc) = description {
+        let label_config = serde_json::json!({"text": desc});
+        if let Some(label_widget) = widget_factory::create_widget("Label", &label_config) {
+            let label_node = tree.add_child(gb_node, label_widget, None, 0);
+            tree.mark_layout_dirty(label_node);
+        }
+    }
+
+    // Content container inside the GroupBox
+    let content_config = serde_json::json!({"direction": "column", "spacing": 8});
+    let content_widget = widget_factory::create_widget("Flex", &content_config).unwrap();
+    let content_node = tree.add_child(gb_node, content_widget, None, 0);
+    let content_wid = tree.widget_id_for_node(content_node).map(|id| id.0).unwrap_or(0);
+    tree.set_agent_hint(content_node, format!("Content area for '{}'", title));
+
+    tree.mark_layout_dirty(gb_node);
+    tree.mark_layout_dirty(parent_node);
+
+    crate::core::agent::AgentEventKind::AssemblyResult {
+        action: "CreateFormSection".into(),
+        success: true,
+        assembly_id: gb_wid,
+        ids: serde_json::json!({
+            "content_id": content_wid
+        }),
+        message: format!("Created form section '{}'", title),
+    }
+}
+
+fn process_create_window_region(
+    tree: &mut WidgetTree,
+    parent_id: u64,
+    title: &str,
+    width: Option<f32>,
+    height: Option<f32>,
+    _index: Option<usize>,
+) -> crate::core::agent::AgentEventKind {
+    use crate::agent::widget_factory;
+
+    let parent_wid = crate::utils::id::TreeWidgetId(parent_id);
+    let parent_node = match tree.find_node_by_widget_id(parent_wid) {
+        Some(id) => id,
+        None => {
+            return crate::core::agent::AgentEventKind::AssemblyResult {
+                action: "CreateWindowRegion".into(),
+                success: false,
+                assembly_id: 0,
+                ids: serde_json::json!({}),
+                message: format!("Parent widget {} not found", parent_id),
+            };
+        }
+    };
+
+    // GroupBox representing a window
+    let window_title = format!("[Window] {}", title);
+    let gb_config = serde_json::json!({"title": window_title});
+    let gb_widget = widget_factory::create_widget("GroupBox", &gb_config).unwrap();
+    let gb_node = tree.add_child(parent_node, gb_widget, None, 0);
+    let gb_wid = tree.widget_id_for_node(gb_node).map(|id| id.0).unwrap_or(0);
+    tree.set_agent_hint(
+        gb_node,
+        format!("Window region: '{}'. Implement as separate OS window.", title),
+    );
+
+    // If dimensions specified, wrap content in a Container
+    let content_parent = if width.is_some() || height.is_some() {
+        let container_config = serde_json::json!({
+            "width": width.unwrap_or(400.0),
+            "height": height.unwrap_or(300.0)
+        });
+        let container = widget_factory::create_widget("Container", &container_config).unwrap();
+        let container_node = tree.add_child(gb_node, container, None, 0);
+        tree.mark_layout_dirty(container_node);
+        container_node
+    } else {
+        gb_node
+    };
+
+    // Content Flex column
+    let content_config = serde_json::json!({"direction": "column", "spacing": 8, "padding": 8});
+    let content_widget = widget_factory::create_widget("Flex", &content_config).unwrap();
+    let content_node = tree.add_child(content_parent, content_widget, None, 0);
+    let content_wid = tree.widget_id_for_node(content_node).map(|id| id.0).unwrap_or(0);
+    tree.set_agent_hint(content_node, format!("Window '{}' content area", title));
+
+    tree.mark_layout_dirty(gb_node);
+    tree.mark_layout_dirty(parent_node);
+
+    crate::core::agent::AgentEventKind::AssemblyResult {
+        action: "CreateWindowRegion".into(),
+        success: true,
+        assembly_id: gb_wid,
+        ids: serde_json::json!({
+            "content_id": content_wid
+        }),
+        message: format!("Created window region '{}'", title),
+    }
+}
+
+fn process_annotate(
+    tree: &mut WidgetTree,
+    widget_id: u64,
+    note: &str,
+) -> crate::core::agent::AgentEventKind {
+    let wid = crate::utils::id::TreeWidgetId(widget_id);
+    match tree.find_node_by_widget_id(wid) {
+        Some(node_id) => {
+            tree.set_agent_hint(node_id, note.to_string());
+            crate::core::agent::AgentEventKind::CompositionResult {
+                action: "Annotate".into(),
+                success: true,
+                widget_id: Some(widget_id),
+                message: format!("Annotated widget {}: {}", widget_id, note),
+            }
+        }
+        None => crate::core::agent::AgentEventKind::CompositionResult {
+            action: "Annotate".into(),
+            success: false,
+            widget_id: None,
             message: format!("Widget {} not found", widget_id),
         },
     }
@@ -6870,6 +7225,77 @@ impl App {
                                                     },
                                                 );
                                             }
+                                            crate::core::agent::AgentAction::CreateTabLayout {
+                                                parent_id,
+                                                tabs,
+                                                index,
+                                            } => {
+                                                pending_compositions.push(
+                                                    PendingComposition::CreateTabLayout {
+                                                        parent_id: *parent_id,
+                                                        tabs: tabs.clone(),
+                                                        index: *index,
+                                                    },
+                                                );
+                                            }
+                                            crate::core::agent::AgentAction::CreateSplitLayout {
+                                                parent_id,
+                                                orientation,
+                                                ratio,
+                                                index,
+                                            } => {
+                                                pending_compositions.push(
+                                                    PendingComposition::CreateSplitLayout {
+                                                        parent_id: *parent_id,
+                                                        orientation: orientation.clone(),
+                                                        ratio: *ratio,
+                                                        index: *index,
+                                                    },
+                                                );
+                                            }
+                                            crate::core::agent::AgentAction::CreateFormSection {
+                                                parent_id,
+                                                title,
+                                                description,
+                                                index,
+                                            } => {
+                                                pending_compositions.push(
+                                                    PendingComposition::CreateFormSection {
+                                                        parent_id: *parent_id,
+                                                        title: title.clone(),
+                                                        description: description.clone(),
+                                                        index: *index,
+                                                    },
+                                                );
+                                            }
+                                            crate::core::agent::AgentAction::CreateWindowRegion {
+                                                parent_id,
+                                                title,
+                                                width,
+                                                height,
+                                                index,
+                                            } => {
+                                                pending_compositions.push(
+                                                    PendingComposition::CreateWindowRegion {
+                                                        parent_id: *parent_id,
+                                                        title: title.clone(),
+                                                        width: *width,
+                                                        height: *height,
+                                                        index: *index,
+                                                    },
+                                                );
+                                            }
+                                            crate::core::agent::AgentAction::Annotate {
+                                                widget_id,
+                                                note,
+                                            } => {
+                                                pending_compositions.push(
+                                                    PendingComposition::Annotate {
+                                                        widget_id: *widget_id,
+                                                        note: note.clone(),
+                                                    },
+                                                );
+                                            }
                                             _ => {}
                                         }
                                     }
@@ -7361,6 +7787,84 @@ impl App {
                                                             },
                                                         );
                                                     }
+                                                }
+                                            }
+                                            PendingComposition::CreateTabLayout {
+                                                parent_id,
+                                                tabs,
+                                                index,
+                                            } => {
+                                                if let Some(ref tx) = agent_tx {
+                                                    let result = process_create_tab_layout(
+                                                        &mut widget_tree,
+                                                        parent_id,
+                                                        &tabs,
+                                                        index,
+                                                    );
+                                                    crate::core::agent::emit(tx, result);
+                                                }
+                                            }
+                                            PendingComposition::CreateSplitLayout {
+                                                parent_id,
+                                                orientation,
+                                                ratio,
+                                                index,
+                                            } => {
+                                                if let Some(ref tx) = agent_tx {
+                                                    let result = process_create_split_layout(
+                                                        &mut widget_tree,
+                                                        parent_id,
+                                                        &orientation,
+                                                        ratio,
+                                                        index,
+                                                    );
+                                                    crate::core::agent::emit(tx, result);
+                                                }
+                                            }
+                                            PendingComposition::CreateFormSection {
+                                                parent_id,
+                                                title,
+                                                description,
+                                                index,
+                                            } => {
+                                                if let Some(ref tx) = agent_tx {
+                                                    let result = process_create_form_section(
+                                                        &mut widget_tree,
+                                                        parent_id,
+                                                        &title,
+                                                        description.as_deref(),
+                                                        index,
+                                                    );
+                                                    crate::core::agent::emit(tx, result);
+                                                }
+                                            }
+                                            PendingComposition::CreateWindowRegion {
+                                                parent_id,
+                                                title,
+                                                width,
+                                                height,
+                                                index,
+                                            } => {
+                                                if let Some(ref tx) = agent_tx {
+                                                    let result = process_create_window_region(
+                                                        &mut widget_tree,
+                                                        parent_id,
+                                                        &title,
+                                                        width,
+                                                        height,
+                                                        index,
+                                                    );
+                                                    crate::core::agent::emit(tx, result);
+                                                }
+                                            }
+                                            PendingComposition::Annotate { widget_id, note } => {
+                                                if let Some(ref tx) = agent_tx {
+                                                    let result = process_annotate(
+                                                        &mut widget_tree,
+                                                        widget_id,
+                                                        &note,
+                                                    );
+                                                    crate::core::agent::emit(tx, result);
                                                 }
                                             }
                                         }

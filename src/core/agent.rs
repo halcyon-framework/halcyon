@@ -78,6 +78,15 @@ pub enum AgentEventKind {
     /// commands has been applied. Reports added/removed/modified widgets so
     /// the agent does not have to re-read the entire compact tree.
     CompositionDiff { diff: String },
+
+    /// SPEC-HAL-321: Assembly composition result with multiple IDs.
+    AssemblyResult {
+        action: String,
+        success: bool,
+        assembly_id: u64,
+        ids: serde_json::Value,
+        message: String,
+    },
 }
 
 /// Default channel capacity.
@@ -176,6 +185,52 @@ pub enum AgentAction {
         name: String,
         #[serde(default)]
         format: Option<String>,
+    },
+
+    /// SPEC-HAL-321: Create a tabbed layout with N content regions.
+    CreateTabLayout {
+        parent_id: u64,
+        tabs: Vec<String>,
+        #[serde(default)]
+        index: Option<usize>,
+    },
+
+    /// SPEC-HAL-321: Create a resizable two-region split layout.
+    CreateSplitLayout {
+        parent_id: u64,
+        orientation: String,
+        #[serde(default)]
+        ratio: Option<f32>,
+        #[serde(default)]
+        index: Option<usize>,
+    },
+
+    /// SPEC-HAL-321: Create a labeled form section with content area.
+    CreateFormSection {
+        parent_id: u64,
+        title: String,
+        #[serde(default)]
+        description: Option<String>,
+        #[serde(default)]
+        index: Option<usize>,
+    },
+
+    /// SPEC-HAL-321: Create a window region (wireframe — GroupBox representing a window).
+    CreateWindowRegion {
+        parent_id: u64,
+        title: String,
+        #[serde(default)]
+        width: Option<f32>,
+        #[serde(default)]
+        height: Option<f32>,
+        #[serde(default)]
+        index: Option<usize>,
+    },
+
+    /// SPEC-HAL-321: Attach a design-intent annotation to a widget.
+    Annotate {
+        widget_id: u64,
+        note: String,
     },
 
     /// Query the current UI state. Response arrives as AgentEventKind::QueryResult.
