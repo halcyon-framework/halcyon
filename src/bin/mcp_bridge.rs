@@ -15,7 +15,7 @@
 // All diagnostic output goes to stderr. stdout is reserved for MCP
 // protocol messages exclusively.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
 use std::time::Duration;
 
@@ -24,38 +24,21 @@ use tungstenite::Message;
 use tungstenite::client::connect;
 use tungstenite::stream::MaybeTlsStream;
 
-// ---------- MCP transport (Content-Length framing) -----------------------
+// ---------- MCP transport (newline-delimited JSON) -----------------------
 
 fn read_message<R: BufRead>(reader: &mut R) -> Option<Value> {
-    let mut content_length: Option<usize> = None;
-
-    // Read headers until blank line
-    loop {
-        let mut line = String::new();
-        let n = reader.read_line(&mut line).ok()?;
-        if n == 0 {
-            return None; // EOF
-        }
-        let trimmed = line.trim_end_matches(['\r', '\n']);
-        if trimmed.is_empty() {
-            break;
-        }
-        if let Some(rest) = trimmed.strip_prefix("Content-Length:") {
-            content_length = rest.trim().parse::<usize>().ok();
-        }
+    let mut line = String::new();
+    let n = reader.read_line(&mut line).ok()?;
+    if n == 0 {
+        return None; // EOF
     }
-
-    let len = content_length?;
-    let mut buf = vec![0u8; len];
-    reader.read_exact(&mut buf).ok()?;
-    serde_json::from_slice::<Value>(&buf).ok()
+    serde_json::from_str::<Value>(line.trim()).ok()
 }
 
 fn write_message<W: Write>(writer: &mut W, msg: &Value) {
-    let body = serde_json::to_vec(msg).expect("serialize MCP message");
-    let header = format!("Content-Length: {}\r\n\r\n", body.len());
-    let _ = writer.write_all(header.as_bytes());
-    let _ = writer.write_all(&body);
+    let body = serde_json::to_string(msg).expect("serialize MCP message");
+    let _ = writer.write_all(body.as_bytes());
+    let _ = writer.write_all(b"\n");
     let _ = writer.flush();
 }
 
