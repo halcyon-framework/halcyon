@@ -974,6 +974,9 @@ impl Widget for ComboBox {
             return;
         }
 
+        // Cache frame time for close_without_commit (which has no EventContext)
+        self.last_frame_time_ms.set(cx.frame_time_ms());
+
         // Timestamp-based reveal/close animation (SPEC-HAL-271 pattern)
         let popup_t = if self.popup_closing.get() {
             // Closing: animate popup_t toward 0
@@ -991,7 +994,6 @@ impl Widget for ComboBox {
                 self.popup_closing.set(false);
                 self.popup_t.set(0.0);
                 self.popup_open_time_ms.set(0);
-                self.last_frame_time_ms.set(cx.frame_time_ms());
                 return; // Nothing to paint
             }
             popup_t_val
@@ -1007,8 +1009,6 @@ impl Widget for ComboBox {
             self.popup_t.set(1.0);
             1.0
         };
-
-        self.last_frame_time_ms.set(cx.frame_time_ms());
 
         let font_size = cx.theme.typography.font_size;
         let text_padding = cx.theme.geometry.text_field.padding_x;
