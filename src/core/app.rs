@@ -2863,6 +2863,21 @@ pub fn run_ui_loop<F>(
                 }
             }
 
+            // SPEC-HAL-319: F9 — Export BlueprintSnapshot to disk.
+            if let FusedInputEvent::KeyDown { key_code, .. } = &event {
+                if *key_code == crate::core::event::KeyCode::F9 {
+                    eprintln!("[F9] Exporting BlueprintSnapshot...");
+                    let snapshot = capture_tree_snapshot(&widget_tree);
+                    let json = serde_json::to_string_pretty(&snapshot).unwrap_or_default();
+                    let filename = format!("blueprint_{}.json", chrono::Utc::now().format("%Y%m%d_%H%M%S"));
+                    match std::fs::write(&filename, &json) {
+                        Ok(_) => eprintln!("[F9] Blueprint exported to {}", filename),
+                        Err(e) => eprintln!("[F9] Export failed: {}", e),
+                    }
+                    continue;
+                }
+            }
+
             // SPEC-HAL-151: Active-window gate - drop events from non-active windows
             // except FocusChanged, Resize, and Tick which are always routed
             if !interaction_domains.should_route_event(&event) {
@@ -6388,7 +6403,7 @@ fn write_compact_node(
 
 /// Lightweight snapshot of widget tree state for diff computation.
 /// Captures only diffable properties, not bounds.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 struct WidgetSnapshot {
     id: u64,
     type_name: String,
@@ -6402,6 +6417,7 @@ struct WidgetSnapshot {
     parent_id: Option<u64>,
 }
 
+#[derive(serde::Serialize)]
 struct TreeSnapshot {
     widgets: std::collections::HashMap<u64, WidgetSnapshot>,
 }
@@ -7455,6 +7471,21 @@ impl App {
                                     if let FusedInputEvent::KeyDown { key_code, .. } = &event {
                                         if *key_code == crate::core::event::KeyCode::Escape {
                                             tooltip_manager.escape_pressed();
+                                        }
+                                    }
+
+                                    // SPEC-HAL-319: F9 — Export BlueprintSnapshot to disk.
+                                    if let FusedInputEvent::KeyDown { key_code, .. } = &event {
+                                        if *key_code == crate::core::event::KeyCode::F9 {
+                                            eprintln!("[F9] Exporting BlueprintSnapshot...");
+                                            let snapshot = capture_tree_snapshot(&widget_tree);
+                                            let json = serde_json::to_string_pretty(&snapshot).unwrap_or_default();
+                                            let filename = format!("blueprint_{}.json", chrono::Utc::now().format("%Y%m%d_%H%M%S"));
+                                            match std::fs::write(&filename, &json) {
+                                                Ok(_) => eprintln!("[F9] Blueprint exported to {}", filename),
+                                                Err(e) => eprintln!("[F9] Export failed: {}", e),
+                                            }
+                                            continue; // Consume the event — don't route F9 to widgets
                                         }
                                     }
 

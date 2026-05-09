@@ -52,6 +52,10 @@ path = "src/bin/tower_ctl.rs"
 name = "mcp-bridge"
 path = "src/bin/mcp_bridge.rs"
 
+[[bin]]
+name = "wireframe"
+path = "src/bin/wireframe.rs"
+
 # Enable test-harness feature for integration tests
 [dev-dependencies]
 halcyon = { path = ".", features = ["test-harness"] }
