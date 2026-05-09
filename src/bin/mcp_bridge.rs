@@ -380,7 +380,7 @@ fn handle_view_tree(wireframe_ws: &str) -> Value {
     };
     let _ = ws.close(None);
     let tree = response
-        .get("data")
+        .pointer("/kind/BlueprintSnapshot/data")
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_string();
