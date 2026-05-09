@@ -150,6 +150,78 @@ fn tool_definitions() -> Value {
                     },
                     "required": ["widget_id"]
                 }
+            },
+            {
+                "name": "halcyon_widget_catalog",
+                "description": "List all available widget types with config keys. Call once to learn the composition vocabulary.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {}
+                }
+            },
+            {
+                "name": "halcyon_create_tab_layout",
+                "description": "SPEC-HAL-321: Create a tabbed layout with N content regions. Returns assembly_id, tab_bar_id, content_ids.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "parent_id": { "type": "number" },
+                        "tabs": { "type": "array", "items": { "type": "string" } }
+                    },
+                    "required": ["parent_id", "tabs"]
+                }
+            },
+            {
+                "name": "halcyon_create_split_layout",
+                "description": "SPEC-HAL-321: Create a resizable two-panel layout. Returns assembly_id, leading_id, trailing_id.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "parent_id": { "type": "number" },
+                        "orientation": { "type": "string", "enum": ["horizontal", "vertical"] },
+                        "ratio": { "type": "number" }
+                    },
+                    "required": ["parent_id"]
+                }
+            },
+            {
+                "name": "halcyon_create_form_section",
+                "description": "SPEC-HAL-321: Create a labeled form section (GroupBox + content area). Returns assembly_id, content_id.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "parent_id": { "type": "number" },
+                        "title": { "type": "string" },
+                        "description": { "type": "string" }
+                    },
+                    "required": ["parent_id", "title"]
+                }
+            },
+            {
+                "name": "halcyon_create_window_region",
+                "description": "SPEC-HAL-321: Create a window region (wireframe placeholder for a separate OS window). Returns assembly_id, content_id.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "parent_id": { "type": "number" },
+                        "title": { "type": "string" },
+                        "width": { "type": "number" },
+                        "height": { "type": "number" }
+                    },
+                    "required": ["parent_id", "title"]
+                }
+            },
+            {
+                "name": "halcyon_annotate",
+                "description": "SPEC-HAL-321: Attach a design-intent annotation to a widget. Visible in tree output as [hint].",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "widget_id": { "type": "number" },
+                        "note": { "type": "string" }
+                    },
+                    "required": ["widget_id", "note"]
+                }
             }
         ]
     })
@@ -249,6 +321,21 @@ fn wireframe_read_until(
     Err(format!("Timeout waiting for {} from Wireframe", needle))
 }
 
+fn send_and_read(wireframe_ws: &str, action_str: &str, expected_event: &str) -> Value {
+    let mut ws = match wireframe_connect(wireframe_ws) {
+        Ok(w) => w,
+        Err(e) => return err_text(e),
+    };
+    if let Err(e) = wireframe_send(&mut ws, action_str) {
+        return err_text(e);
+    }
+    let response = match wireframe_read_until(&mut ws, expected_event, Duration::from_secs(5)) {
+        Ok(v) => v,
+        Err(e) => return err_text(e),
+    };
+    ok_text(response.to_string())
+}
+
 // ---------- Tool handlers -----------------------------------------------
 
 fn handle_status(tower_port: u16) -> Value {
@@ -310,21 +397,7 @@ fn handle_add_widget(wireframe_ws: &str, args: &Value) -> Value {
             "hint": null
         }
     });
-    let action_str = action.to_string();
-
-    let mut ws = match wireframe_connect(wireframe_ws) {
-        Ok(w) => w,
-        Err(e) => return err_text(e),
-    };
-    if let Err(e) = wireframe_send(&mut ws, &action_str) {
-        return err_text(e);
-    }
-    let response = match wireframe_read_until(&mut ws, "CompositionResult", Duration::from_secs(5)) {
-        Ok(v) => v,
-        Err(e) => return err_text(e),
-    };
-    let _ = ws.close(None);
-    ok_text(response.to_string())
+    send_and_read(wireframe_ws, &action.to_string(), "CompositionResult")
 }
 
 fn handle_configure_widget(wireframe_ws: &str, args: &Value) -> Value {
@@ -343,21 +416,7 @@ fn handle_configure_widget(wireframe_ws: &str, args: &Value) -> Value {
             "config": config
         }
     });
-    let action_str = action.to_string();
-
-    let mut ws = match wireframe_connect(wireframe_ws) {
-        Ok(w) => w,
-        Err(e) => return err_text(e),
-    };
-    if let Err(e) = wireframe_send(&mut ws, &action_str) {
-        return err_text(e);
-    }
-    let response = match wireframe_read_until(&mut ws, "CompositionResult", Duration::from_secs(5)) {
-        Ok(v) => v,
-        Err(e) => return err_text(e),
-    };
-    let _ = ws.close(None);
-    ok_text(response.to_string())
+    send_and_read(wireframe_ws, &action.to_string(), "CompositionResult")
 }
 
 fn handle_instruct_agent(tower_port: u16, args: &Value) -> Value {
@@ -501,6 +560,139 @@ fn handle_clear_children(wireframe_ws: &str, args: &Value) -> Value {
     }
 }
 
+// ---------- Widget catalog ----------------------------------------------
+
+const WIDGET_CATALOG: &str = r#"HALCYON WIDGET CATALOG (29 types)
+
+LAYOUT
+  Flex         — direction ("row"|"column"), spacing (px), padding (px)
+  Container    — width (px), height (px)
+  GroupBox     — title (string)
+  ScrollArea   — (no config)
+
+INPUT
+  Button              — text (string)
+  TextField           — placeholder (string)
+  TextArea            — (no config)
+  ComboBox            — options ([strings]), selected_index (number)
+  Checkbox            — label (string), checked (bool)
+  Switch              — label (string), on (bool)
+  Slider              — min, max, value (numbers)
+  SpinBox             — min, max, step, value (numbers), label (string)
+  RadioGroup          — (no config)
+  SegmentedControl    — options ([strings]), selected (0-indexed)
+  RangeSlider         — min, max, low, high (numbers), label (string)
+  TimePicker          — hour (0-23), minute (0-59), show_seconds (bool)
+  DatePickerField     — (no config)
+  ColorPickerField    — (no config)
+
+DISPLAY
+  Label          — text (string)
+  TextBlock      — text (string), font_size (px), align ("left"|"center"|"right")
+  SectionHeader  — text (string), secondary (string)
+  ProgressBar    — value (0.0-1.0)
+  BusyIndicator  — label (string)
+  Gauge          — min, max, value (numbers), label (string)
+  LinearGauge    — min, max, value (numbers), label (string)
+  Sparkline      — data ([numbers])
+  Divider        — (no config)
+
+SPACERS
+  FixedSpacer  — width (px), height (px)
+  FlexSpacer   — (no config)
+
+ASSEMBLIES (SPEC-HAL-321)
+  CreateTabLayout      — parent_id, tabs ([strings])
+  CreateSplitLayout    — parent_id, orientation ("horizontal"|"vertical"), ratio (0.0-1.0)
+  CreateFormSection    — parent_id, title, description
+  CreateWindowRegion   — parent_id, title, width, height
+  Annotate             — widget_id, note
+"#;
+
+fn handle_widget_catalog() -> Value {
+    ok_text(WIDGET_CATALOG)
+}
+
+// ---------- Assembly handlers (SPEC-HAL-321) ----------------------------
+
+fn handle_create_tab_layout(wireframe_ws: &str, args: &Value) -> Value {
+    let parent_id = match args.get("parent_id").and_then(|v| v.as_u64()) {
+        Some(n) => n,
+        None => return err_text("missing parent_id"),
+    };
+    let tabs: Vec<String> = args.get("tabs")
+        .and_then(|v| v.as_array())
+        .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        .unwrap_or_default();
+    if tabs.is_empty() {
+        return err_text("tabs array is empty");
+    }
+
+    let action = json!({"CreateTabLayout": {"parent_id": parent_id, "tabs": tabs}});
+    send_and_read(wireframe_ws, &action.to_string(), "AssemblyResult")
+}
+
+fn handle_create_split_layout(wireframe_ws: &str, args: &Value) -> Value {
+    let parent_id = match args.get("parent_id").and_then(|v| v.as_u64()) {
+        Some(n) => n,
+        None => return err_text("missing parent_id"),
+    };
+    let orientation = args.get("orientation").and_then(|v| v.as_str()).unwrap_or("horizontal");
+    let ratio = args.get("ratio").and_then(|v| v.as_f64()).map(|r| r as f32);
+
+    let action = json!({"CreateSplitLayout": {
+        "parent_id": parent_id,
+        "orientation": orientation,
+        "ratio": ratio
+    }});
+    send_and_read(wireframe_ws, &action.to_string(), "AssemblyResult")
+}
+
+fn handle_create_form_section(wireframe_ws: &str, args: &Value) -> Value {
+    let parent_id = match args.get("parent_id").and_then(|v| v.as_u64()) {
+        Some(n) => n,
+        None => return err_text("missing parent_id"),
+    };
+    let title = args.get("title").and_then(|v| v.as_str()).unwrap_or("Section");
+    let description = args.get("description").and_then(|v| v.as_str());
+
+    let mut action_data = json!({"parent_id": parent_id, "title": title});
+    if let Some(desc) = description {
+        action_data["description"] = json!(desc);
+    }
+    let action = json!({"CreateFormSection": action_data});
+    send_and_read(wireframe_ws, &action.to_string(), "AssemblyResult")
+}
+
+fn handle_create_window_region(wireframe_ws: &str, args: &Value) -> Value {
+    let parent_id = match args.get("parent_id").and_then(|v| v.as_u64()) {
+        Some(n) => n,
+        None => return err_text("missing parent_id"),
+    };
+    let title = args.get("title").and_then(|v| v.as_str()).unwrap_or("Window");
+    let width = args.get("width").and_then(|v| v.as_f64()).map(|w| w as f32);
+    let height = args.get("height").and_then(|v| v.as_f64()).map(|h| h as f32);
+
+    let action = json!({"CreateWindowRegion": {
+        "parent_id": parent_id,
+        "title": title,
+        "width": width,
+        "height": height
+    }});
+    send_and_read(wireframe_ws, &action.to_string(), "AssemblyResult")
+}
+
+fn handle_annotate(wireframe_ws: &str, args: &Value) -> Value {
+    let widget_id = match args.get("widget_id").and_then(|v| v.as_u64()) {
+        Some(n) => n,
+        None => return err_text("missing widget_id"),
+    };
+    let note = args.get("note").and_then(|v| v.as_str()).unwrap_or("");
+
+    let action = json!({"Annotate": {"widget_id": widget_id, "note": note}});
+    send_and_read(wireframe_ws, &action.to_string(), "CompositionResult")
+}
+
 // ---------- Main loop ---------------------------------------------------
 
 fn main() {
@@ -591,6 +783,12 @@ fn main() {
                     "halcyon_remove_widget" => handle_remove_widget(&wireframe_ws, &arguments),
                     "halcyon_move_widget" => handle_move_widget(&wireframe_ws, &arguments),
                     "halcyon_clear_children" => handle_clear_children(&wireframe_ws, &arguments),
+                    "halcyon_widget_catalog" => handle_widget_catalog(),
+                    "halcyon_create_tab_layout" => handle_create_tab_layout(&wireframe_ws, &arguments),
+                    "halcyon_create_split_layout" => handle_create_split_layout(&wireframe_ws, &arguments),
+                    "halcyon_create_form_section" => handle_create_form_section(&wireframe_ws, &arguments),
+                    "halcyon_create_window_region" => handle_create_window_region(&wireframe_ws, &arguments),
+                    "halcyon_annotate" => handle_annotate(&wireframe_ws, &arguments),
                     other => err_text(format!("Unknown tool: {}", other)),
                 };
 
