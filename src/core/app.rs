@@ -5597,6 +5597,36 @@ fn configure_widget(tree: &mut WidgetTree, node_id: NodeId, config: &serde_json:
     }
 }
 
+/// SPEC-HAL-319: If the parent is a ScrollArea, redirect to its content child.
+/// ScrollArea only lays out its wired content — arbitrary children cause epoch violations.
+fn resolve_composition_parent(
+    tree: &WidgetTree,
+    parent_node: NodeId,
+    parent_id: u64,
+) -> Result<NodeId, String> {
+    if let Some(node) = tree.node(parent_node) {
+        if node.widget.debug_type_name() == "ScrollArea" {
+            let children = tree.children(parent_node);
+            if let Some(first_child) = children.first().copied() {
+                eprintln!(
+                    "[Composition] Redirecting from ScrollArea (widget {}) to content child",
+                    parent_id
+                );
+                Ok(first_child)
+            } else {
+                Err(format!(
+                    "Parent widget {} is a ScrollArea with no content child",
+                    parent_id
+                ))
+            }
+        } else {
+            Ok(parent_node)
+        }
+    } else {
+        Ok(parent_node)
+    }
+}
+
 fn process_add_widget(
     tree: &mut WidgetTree,
     parent_id: u64,
@@ -5614,6 +5644,18 @@ fn process_add_widget(
                 success: false,
                 widget_id: None,
                 message: format!("Parent widget {} not found", parent_id),
+            };
+        }
+    };
+
+    let parent_node = match resolve_composition_parent(tree, parent_node, parent_id) {
+        Ok(n) => n,
+        Err(msg) => {
+            return crate::core::agent::AgentEventKind::CompositionResult {
+                action: "AddWidget".into(),
+                success: false,
+                widget_id: None,
+                message: msg,
             };
         }
     };
@@ -5745,6 +5787,19 @@ fn process_create_tab_layout(
         }
     };
 
+    let parent_node = match resolve_composition_parent(tree, parent_node, parent_id) {
+        Ok(n) => n,
+        Err(msg) => {
+            return crate::core::agent::AgentEventKind::AssemblyResult {
+                action: "CreateTabLayout".into(),
+                success: false,
+                assembly_id: 0,
+                ids: serde_json::json!({}),
+                message: msg,
+            };
+        }
+    };
+
     // 1. Assembly root: Flex column
     let root_config = serde_json::json!({"direction": "column", "spacing": 0});
     let root_widget = widget_factory::create_widget("Flex", &root_config).unwrap();
@@ -5842,6 +5897,19 @@ fn process_create_split_layout(
         }
     };
 
+    let parent_node = match resolve_composition_parent(tree, parent_node, parent_id) {
+        Ok(n) => n,
+        Err(msg) => {
+            return crate::core::agent::AgentEventKind::AssemblyResult {
+                action: "CreateSplitLayout".into(),
+                success: false,
+                assembly_id: 0,
+                ids: serde_json::json!({}),
+                message: msg,
+            };
+        }
+    };
+
     // Wireframe split: use a Flex row/column with two content containers
     let direction = if orientation == "vertical" { "column" } else { "row" };
     let root_config = serde_json::json!({"direction": direction, "spacing": 4});
@@ -5913,6 +5981,19 @@ fn process_create_form_section(
         }
     };
 
+    let parent_node = match resolve_composition_parent(tree, parent_node, parent_id) {
+        Ok(n) => n,
+        Err(msg) => {
+            return crate::core::agent::AgentEventKind::AssemblyResult {
+                action: "CreateFormSection".into(),
+                success: false,
+                assembly_id: 0,
+                ids: serde_json::json!({}),
+                message: msg,
+            };
+        }
+    };
+
     // GroupBox with title
     let gb_config = serde_json::json!({"title": title});
     let gb_widget = widget_factory::create_widget("GroupBox", &gb_config).unwrap();
@@ -5970,6 +6051,19 @@ fn process_create_window_region(
                 assembly_id: 0,
                 ids: serde_json::json!({}),
                 message: format!("Parent widget {} not found", parent_id),
+            };
+        }
+    };
+
+    let parent_node = match resolve_composition_parent(tree, parent_node, parent_id) {
+        Ok(n) => n,
+        Err(msg) => {
+            return crate::core::agent::AgentEventKind::AssemblyResult {
+                action: "CreateWindowRegion".into(),
+                success: false,
+                assembly_id: 0,
+                ids: serde_json::json!({}),
+                message: msg,
             };
         }
     };
