@@ -5103,7 +5103,7 @@ enum PendingComposition {
         width: f32,
         height: f32,
     },
-    GetWindowSize,
+    GetWindowSize {},
     SetResizable {
         resizable: bool,
     },
@@ -5250,7 +5250,7 @@ fn convert_agent_action(
         AgentAction::CreateWindowRegion { .. } => None,
         AgentAction::Annotate { .. } => None,
         AgentAction::SetWindowSize { .. } => None,
-        AgentAction::GetWindowSize => None,
+        AgentAction::GetWindowSize {} => None,
         AgentAction::SetResizable { .. } => None,
     }
 }
@@ -7485,9 +7485,9 @@ impl App {
                                                     },
                                                 );
                                             }
-                                            crate::core::agent::AgentAction::GetWindowSize => {
+                                            crate::core::agent::AgentAction::GetWindowSize {} => {
                                                 pending_compositions
-                                                    .push(PendingComposition::GetWindowSize);
+                                                    .push(PendingComposition::GetWindowSize {});
                                             }
                                             crate::core::agent::AgentAction::SetResizable {
                                                 resizable,
@@ -8114,7 +8114,7 @@ impl App {
                                                     );
                                                 }
                                             }
-                                            PendingComposition::GetWindowSize => {
+                                            PendingComposition::GetWindowSize {} => {
                                                 eprintln!("[Composition] GetWindowSize");
                                                 let size = window.inner_size();
                                                 eprintln!(

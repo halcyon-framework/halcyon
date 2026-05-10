@@ -234,7 +234,7 @@ pub enum AgentAction {
     SetWindowSize { width: f32, height: f32 },
 
     /// Get the current window inner size.
-    GetWindowSize,
+    GetWindowSize {},
 
     /// Set whether the window is resizable.
     SetResizable { resizable: bool },
