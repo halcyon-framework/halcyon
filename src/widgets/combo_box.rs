@@ -726,6 +726,12 @@ impl ComboBox {
         if self.loading {
             return InputBgState::Loading;
         }
+        // Browsing/Custom/NoMatch are interactive feedback shown DURING
+        // popup browsing. Once the popup is closed (committed state), the
+        // value area should look identical to a TextField — Default.
+        if !self.popup_open.get() {
+            return InputBgState::Default;
+        }
         let text = self.text_field.text();
         if text.is_empty() {
             return InputBgState::Default;
