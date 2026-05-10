@@ -36,6 +36,7 @@ use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, Wid
 use crate::core::widget_tree::NodeId;
 use crate::model::form_binder::{BindingKey, ChangeWriter};
 use crate::utils::id::WidgetInternalId;
+use crate::widgets::text_field::TextField;
 
 // ============================================================================
 // State & Events (SPEC-HAL-212)
@@ -180,6 +181,13 @@ pub struct SpinBox {
     hover_anim: Cell<Option<TransitionHandle>>,
     focus_t: Cell<f32>,
     focus_anim: Cell<Option<TransitionHandle>>,
+    /// Embedded TextField for direct value editing.
+    /// Owned, NOT in the widget tree (ComboBox pattern).
+    editing_field: TextField,
+    /// Whether we're in direct-edit mode.
+    editing: bool,
+    /// Value when editing started (for revert on Escape).
+    edit_start_value: i64,
 }
 
 impl SpinBox {
@@ -209,6 +217,14 @@ impl SpinBox {
             hover_anim: Cell::new(None),
             focus_t: Cell::new(0.0),
             focus_anim: Cell::new(None),
+            editing_field: {
+                let mut tf = TextField::new();
+                tf.set_embedded(true);
+                tf.set_input_filter(|c| c.is_ascii_digit() || c == '-');
+                tf
+            },
+            editing: false,
+            edit_start_value: 0,
         };
         s.update_value_text();
         s
@@ -310,6 +326,42 @@ impl SpinBox {
         let _ = write!(self.value_text, "{}", self.state.value);
     }
 
+    /// Enter direct-edit mode: TextField becomes active with current value selected.
+    fn enter_edit_mode(&mut self, cx: &mut EventContext) {
+        self.editing = true;
+        self.edit_start_value = self.state.value;
+        self.editing_field.set_text(&self.value_text);
+        self.editing_field.select_all();
+        self.editing_field.on_capture_enter(cx);
+    }
+
+    /// Commit edit: parse text, clamp, update value, fire callback.
+    fn commit_edit(&mut self) {
+        let text = self.editing_field.text().to_string();
+        self.editing = false;
+
+        if let Ok(parsed) = text.trim().parse::<i64>() {
+            let clamped = self.domain.constrain(parsed);
+            if clamped != self.state.value {
+                self.state.value = clamped;
+                self.update_value_text();
+                if let Some(cb) = &mut self.on_value_changed {
+                    cb(self.state.value);
+                }
+                if let Some((key, writer)) = &self.binding {
+                    writer.set_f32(*key, self.state.value as f32);
+                }
+            }
+        }
+    }
+
+    /// Cancel edit: revert to value at edit start.
+    fn cancel_edit(&mut self) {
+        self.editing = false;
+        self.state.value = self.edit_start_value;
+        self.update_value_text();
+    }
+
     /// Determine which hit region a local X coordinate falls in.
     /// Returns None for label area (INV-D2: label is non-interactive).
     fn hit_region(&self, local_x: f32) -> Option<HitRegion> {
@@ -403,6 +455,12 @@ impl Widget for SpinBox {
         let width = total_width.min(constraints.max_width);
         let height = height.clamp(constraints.min_height, constraints.max_height);
         self.layout_bounds = Size::new(width, height);
+
+        if self.editing {
+            let tf_constraints = Constraints::tight(Size::new(value_width, height));
+            self.editing_field.layout(cx, tf_constraints, &[]);
+        }
+
         LayoutResult::fit(self.layout_bounds)
     }
 
@@ -626,10 +684,8 @@ impl Widget for SpinBox {
             None,
         );
 
-        // Value text (centered in value region)
+        // Value text (centered in value region) — or embedded TextField when editing.
         let font_size = theme.typography.font_size;
-        let run = cx.text_engine.shape(&self.value_text, font_size);
-        let (text_w, _) = cx.text_engine.measure(&self.value_text, font_size);
         let metrics = cx.text_engine.font_metrics(font_size);
         let baseline_y = rect.y
             + compute_control_text_baseline_y(
@@ -638,16 +694,24 @@ impl Widget for SpinBox {
                 metrics.descent,
                 theme.typography.baseline_offset,
             );
-        let text_y = baseline_y - metrics.ascent;
         let value_region_x = rect.x + button_width;
-        let text_x = value_region_x + (value_width - text_w) * 0.5;
-        let value_color = if self.state.disabled {
-            theme.colors.typography.muted
+
+        if self.editing {
+            let value_rect = RectF::new(value_region_x, rect.y, value_width, rect.height);
+            self.editing_field.paint(cx, value_rect, &[]);
         } else {
-            theme.colors.typography.primary
-        };
-        cx.text_engine
-            .draw(&run, text_x, text_y, value_color, cx.scene);
+            let run = cx.text_engine.shape(&self.value_text, font_size);
+            let (text_w, _) = cx.text_engine.measure(&self.value_text, font_size);
+            let text_y = baseline_y - metrics.ascent;
+            let text_x = value_region_x + (value_width - text_w) * 0.5;
+            let value_color = if self.state.disabled {
+                theme.colors.typography.muted
+            } else {
+                theme.colors.typography.primary
+            };
+            cx.text_engine
+                .draw(&run, text_x, text_y, value_color, cx.scene);
+        }
 
         // SPEC-HAL-208: Paint label text after control
         if let Some(label_text) = &self.label {
@@ -682,6 +746,25 @@ impl Widget for SpinBox {
             return false;
         }
 
+        // If editing, intercept Enter (commit) / Escape (cancel) before any other dispatch.
+        if self.editing {
+            if let Event::Key(ke) = event {
+                if ke.is_down {
+                    match ke.key_code {
+                        KeyCode::Enter => {
+                            self.commit_edit();
+                            return true;
+                        }
+                        KeyCode::Escape => {
+                            self.cancel_edit();
+                            return true;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
         match event {
             Event::Pointer(pe) => {
                 let (local_x, local_y) = pe.local_pos;
@@ -693,6 +776,15 @@ impl Widget for SpinBox {
                 };
 
                 match pe.kind {
+                    // Double-click on value area enters edit mode.
+                    PointerEventKind::DoubleClick
+                        if region == Some(HitRegion::Value)
+                            && pe.button == Some(PointerButton::Primary) =>
+                    {
+                        self.on_semantic_event(SpinBoxEvent::FocusGain);
+                        self.enter_edit_mode(cx);
+                        true
+                    }
                     PointerEventKind::Down
                     | PointerEventKind::DoubleClick
                     | PointerEventKind::TripleClick => {
@@ -703,6 +795,10 @@ impl Widget for SpinBox {
                         // INV-D2: Label clicks do not change value.
                         match region {
                             Some(HitRegion::Decrement) | Some(HitRegion::Increment) => {
+                                // +/- buttons exit edit mode if active (no implicit commit).
+                                if self.editing {
+                                    self.cancel_edit();
+                                }
                                 self.on_semantic_event(SpinBoxEvent::FocusGain);
                                 self.pressed_region = region;
                                 cx.capture_pointer(PointerButton::Primary);
@@ -721,6 +817,9 @@ impl Widget for SpinBox {
                             Some(HitRegion::Value) => {
                                 // Click on value region: focus only, no value change (INV-F2).
                                 self.on_semantic_event(SpinBoxEvent::FocusGain);
+                                if self.editing {
+                                    let _ = self.editing_field.handle_event(cx, event, phase);
+                                }
                                 true
                             }
                             None => false,
@@ -732,6 +831,8 @@ impl Widget for SpinBox {
                         }
                         if self.pressed_region.take().is_some() {
                             true
+                        } else if self.editing {
+                            self.editing_field.handle_event(cx, event, phase)
                         } else {
                             false
                         }
@@ -739,33 +840,62 @@ impl Widget for SpinBox {
                     PointerEventKind::Move => {
                         // During capture, track whether pointer is still in pressed region
                         // for visual feedback only. No value change on move.
-                        self.pressed_region.is_some()
+                        if self.pressed_region.is_some() {
+                            true
+                        } else if self.editing {
+                            self.editing_field.handle_event(cx, event, phase)
+                        } else {
+                            false
+                        }
                     }
-                    _ => false,
+                    _ => {
+                        if self.editing {
+                            self.editing_field.handle_event(cx, event, phase)
+                        } else {
+                            false
+                        }
+                    }
                 }
             }
             // INV-E1: Arrow keys explicit. Up = increment, Down = decrement.
             // INV-E2: Modifier keys inert (no shift/ctrl handling).
-            Event::Key(ke) if ke.is_down => match ke.key_code {
-                KeyCode::Up => {
-                    if self.state.focused {
-                        self.on_semantic_event(SpinBoxEvent::Increment);
-                        true
-                    } else {
-                        false
-                    }
+            Event::Key(ke) if ke.is_down => {
+                // Enter / F2 on focused (not editing) → enter edit mode.
+                if !self.editing
+                    && self.state.focused
+                    && (ke.key_code == KeyCode::Enter || ke.key_code == KeyCode::F2)
+                {
+                    self.enter_edit_mode(cx);
+                    return true;
                 }
-                KeyCode::Down => {
-                    if self.state.focused {
-                        self.on_semantic_event(SpinBoxEvent::Decrement);
-                        true
-                    } else {
-                        false
+                match ke.key_code {
+                    KeyCode::Up => {
+                        if self.state.focused && !self.editing {
+                            self.on_semantic_event(SpinBoxEvent::Increment);
+                            return true;
+                        }
                     }
+                    KeyCode::Down => {
+                        if self.state.focused && !self.editing {
+                            self.on_semantic_event(SpinBoxEvent::Decrement);
+                            return true;
+                        }
+                    }
+                    _ => {}
                 }
-                _ => false,
-            },
-            _ => false,
+                if self.editing {
+                    self.editing_field.handle_event(cx, event, phase)
+                } else {
+                    false
+                }
+            }
+            _ => {
+                if self.editing {
+                    self.editing_field.handle_event(cx, event, phase)
+                } else {
+                    false
+                }
+            }
         }
     }
 
@@ -791,6 +921,10 @@ impl Widget for SpinBox {
 
     fn on_blur(&mut self, cx: &mut EventContext) {
         self.pressed_region = None;
+        // Tab away during editing → value reverts (no implicit commit).
+        if self.editing {
+            self.cancel_edit();
+        }
         self.on_semantic_event(SpinBoxEvent::FocusLoss);
         let anim = Animation {
             from: self.focus_t.get(),

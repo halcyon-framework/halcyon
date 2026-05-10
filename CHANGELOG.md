@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.16.0-alpha] — 2026-05-10
+
+### Added
+- **SpinBox direct text-edit mode (SPEC-HAL-212 INV-C3)** — double-click the value area, or press Enter/F2 while focused, to type a value directly. Embedded `TextField` (ComboBox pattern: owned, not in the widget tree) handles the editing; `Enter` commits the parsed/clamped value, `Escape` reverts. Pressing `+`/`−` or losing focus during an edit reverts the in-progress text (no implicit commit). Input is filtered to digits and `-`. Layout sizes the editing field at the existing computed value width; paint swaps the centered value text for the embedded field when `editing` is true. New private fields on `SpinBox`: `editing_field: TextField`, `editing: bool`, `edit_start_value: i64`. New private fns: `enter_edit_mode`, `commit_edit`, `cancel_edit`.
+
 ## [0.15.30-alpha] — 2026-05-09
 
 ### Added
