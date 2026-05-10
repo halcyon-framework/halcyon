@@ -5722,6 +5722,9 @@ fn process_add_widget(
     // construction.
     if let Some(flex_params) = crate::agent::widget_factory::extract_flex_params(config) {
         tree.set_flex(child_node, flex_params);
+    } else if widget_type == "FlexSpacer" {
+        // FlexSpacer must always have grow=1.0 — that's its entire purpose.
+        tree.set_flex(child_node, crate::core::layout::FlexParams::flexible(1.0));
     }
 
     if let Some(hint_text) = hint {
