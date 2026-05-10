@@ -363,7 +363,24 @@ impl Widget for GroupBox {
             cx.scene_key,
         );
 
-        // 6. Draw label text (on top of border, not clipped)
+        // 6. Caption chip — HTML fieldset/legend pattern. Fill the gap area
+        // in the etched border with the page surface so the caption reads
+        // as a deliberate chip rather than text floating in a transparent
+        // void. Layered above the border (z=4) and below the text glyphs
+        // so any leftover border pixels in the gap are covered.
+        if !self.label.is_empty() && gap_end > gap_start {
+            let chip_pad_y = one_px * 2.0;
+            let chip_y = label_y - chip_pad_y;
+            let chip_h = label_height + chip_pad_y * 2.0;
+            cx.scene.push_rect(
+                RectF::new(gap_start, chip_y, gap_end - gap_start, chip_h),
+                cx.theme.colors.surfaces.base0,
+                5,
+                cx.scene_key,
+            );
+        }
+
+        // 7. Draw label text (on top of chip + border, not clipped)
         let run = cx.text_engine.shape(&self.label, label_font_size);
         cx.text_engine
             .draw(&run, label_x, label_y, label_color, cx.scene);

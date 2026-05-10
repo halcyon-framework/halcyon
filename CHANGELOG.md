@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.20.8-alpha] — 2026-05-10
+
+### Changed
+- **WGT-1: GroupBox caption now sits on a fieldset-style chip** — the existing border-with-gap pattern left the caption hovering in a transparent void over the etched border. Paint now fills the gap area (between `gap_start` and `gap_end`, with a small vertical pad above and below the caption baseline) with `theme.colors.surfaces.base0` at z=5 — above the border (z=4), below the glyphs. The caption reads as a deliberate HTML fieldset/legend chip instead of "text floating across the border line". No layout change, no theme tokens added, no API change. Skipped when the label is empty (no chip to draw).
+
 ## [0.20.7-alpha] — 2026-05-10
 
 ### Changed
