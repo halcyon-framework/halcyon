@@ -971,6 +971,14 @@ impl Widget for ComboBox {
             InputBgState::NoMatch => t.colors.combo_box_input.no_match,
             InputBgState::Loading => t.colors.combo_box_input.loading,
         };
+        eprintln!(
+            "[ComboBox::paint] bg rgba=({:.3},{:.3},{:.3},{:.3}) state={:?}",
+            bg_color.r,
+            bg_color.g,
+            bg_color.b,
+            bg_color.a,
+            self.input_background_state()
+        );
 
         // SPEC-HAL-093 v3: per-coordinate snap to physical pixel grid;
         // 1-physical-pixel sunken sculpted border.

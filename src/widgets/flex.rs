@@ -325,6 +325,18 @@ impl Flex {
                     it.final_main = it.base_main + share;
                 }
             }
+            eprintln!(
+                "[FLEX-GROW] main_max={:.1} total_base={:.1} free={:.1} \
+                 total_grow={:.1} items: {:?}",
+                main_max_space,
+                total_base,
+                free,
+                total_grow,
+                items
+                    .iter()
+                    .map(|it| (it.grow, it.base_main, it.final_main))
+                    .collect::<Vec<_>>()
+            );
         } else {
             // Overflow - shrink items
             let deficit = total_base - main_max_space;
