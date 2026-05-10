@@ -225,15 +225,23 @@ impl Flex {
         let main_max_space = main_max(&content_constraints, self.axis);
         let cross_max_space = cross_max(&content_constraints, self.axis);
 
-        // Measure pass - get base sizes for each child
-        // Use loose constraints so children report their natural size
-        // (needed for flex distribution and alignment to work properly)
-        let measure_constraints = Constraints::new(
-            0.0,
-            content_constraints.max_width,
-            0.0,
-            content_constraints.max_height,
-        );
+        // Measure pass — unbounded on main axis so children report
+        // their natural/intrinsic size, not their maximum.
+        // This is the standard Flexbox measurement model.
+        let measure_constraints = match self.axis {
+            Axis::Horizontal => Constraints::new(
+                0.0,
+                f32::INFINITY, // main axis unbounded
+                0.0,
+                content_constraints.max_height, // cross axis bounded
+            ),
+            Axis::Vertical => Constraints::new(
+                0.0,
+                content_constraints.max_width, // cross axis bounded
+                0.0,
+                f32::INFINITY, // main axis unbounded
+            ),
+        };
         let mut items: Vec<FlexItem> = Vec::with_capacity(children.len());
 
         for &child_id in children {

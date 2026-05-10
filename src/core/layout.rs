@@ -260,7 +260,7 @@ impl FlexParams {
 impl Default for FlexParams {
     fn default() -> Self {
         Self {
-            grow: 0.0,
+            grow: 1.0,
             shrink: 1.0,
             basis: 0.0,
         }
