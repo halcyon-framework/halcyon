@@ -249,7 +249,19 @@ impl Flex {
             let measured_size = cx.layout_child(child_id, measure_constraints);
 
             let measured_main = main_size(measured_size, self.axis);
+            // Clamp: children that return infinity (filled unbounded constraints)
+            // get zero basis — they'll be sized entirely by grow distribution.
+            let measured_main = if measured_main.is_infinite() {
+                0.0
+            } else {
+                measured_main
+            };
             let measured_cross = cross_size(measured_size, self.axis);
+            let measured_cross = if measured_cross.is_infinite() {
+                cross_max_space.min(f32::MAX)
+            } else {
+                measured_cross
+            };
 
             // Invariant 4.1.1-2: Measurements must be valid (non-negative, non-NaN)
             debug_assert!(
