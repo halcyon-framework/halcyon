@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.20.6-alpha] — 2026-05-10
+
+### Fixed
+- **GroupBox top padding actually clears the caption** — `content_y` was `extra_above + border_thickness + padding.top`, which is roughly `label_height/2 + half-border + padding`. Because the caption is centered on the border, its bottom edge sits at `rect.y + label_height`, so the first child crowded the title (zero or negative gap for typical font sizes — most visibly "Current Deployment" overlapping "Rollout Progress" in compose_dashboard). `content_y` is now `label_height.max(border_thickness) + padding.top`, putting the first child a full `padding.top` below the caption's bottom edge.
+
 ## [0.20.5-alpha] — 2026-05-10
 
 ### Fixed

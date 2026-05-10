@@ -131,14 +131,14 @@ impl Widget for GroupBox {
         let metrics = cx.text_engine.metrics(&self.label, label_font_size);
         let label_height = metrics.line_height;
 
-        // 2. Calculate label protrusion above border
-        // Label is centered on the border's vertical midpoint
-        // If label_height > border_thickness, label protrudes above
-        let extra_above = ((label_height - border_thickness) / 2.0).max(0.0);
-
-        // 3. Content starts below: extra_above + border + padding_top
-        // Content is NOT affected by label height - only by border and padding
-        let content_y = extra_above + border_thickness + padding.top;
+        // 2. Content starts below the caption AND the border, plus padding_top.
+        // The caption is centered on the border, so its bottom edge sits at
+        // `rect.y + label_height`. Earlier we used `extra_above + border +
+        // padding.top` (≈ label_height / 2 + half-border + padding), which
+        // made the first child crowd the title — content started at roughly
+        // the caption baseline. Take the larger of the caption bottom and
+        // the border bottom, then add padding.
+        let content_y = label_height.max(border_thickness) + padding.top;
 
         // 4. Derive inner constraints for content
         // CRITICAL: Always give child INFINITY height so it reports true intrinsic size.
