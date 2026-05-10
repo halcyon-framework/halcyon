@@ -5107,6 +5107,10 @@ enum PendingComposition {
     SetResizable {
         resizable: bool,
     },
+    MeasureText {
+        text: String,
+        size: Option<f32>,
+    },
 }
 
 /// SPEC-HAL-317: Convert an AgentAction into a FusedInputEvent.
@@ -5252,6 +5256,7 @@ fn convert_agent_action(
         AgentAction::SetWindowSize { .. } => None,
         AgentAction::GetWindowSize {} => None,
         AgentAction::SetResizable { .. } => None,
+        AgentAction::MeasureText { .. } => None,
     }
 }
 
@@ -7498,6 +7503,17 @@ impl App {
                                                     },
                                                 );
                                             }
+                                            crate::core::agent::AgentAction::MeasureText {
+                                                text,
+                                                size,
+                                            } => {
+                                                pending_compositions.push(
+                                                    PendingComposition::MeasureText {
+                                                        text: text.clone(),
+                                                        size: *size,
+                                                    },
+                                                );
+                                            }
                                             _ => {}
                                         }
                                     }
@@ -8147,6 +8163,27 @@ impl App {
                                                             message: format!(
                                                                 "Resizable: {}",
                                                                 resizable
+                                                            ),
+                                                        },
+                                                    );
+                                                }
+                                            }
+                                            PendingComposition::MeasureText { text, size } => {
+                                                let font_size = size
+                                                    .unwrap_or(theme.typography.font_size);
+                                                let (width, height) = renderer
+                                                    .text_engine_mut()
+                                                    .measure(&text, font_size);
+                                                if let Some(ref tx) = agent_tx {
+                                                    crate::core::agent::emit(
+                                                        tx,
+                                                        crate::core::agent::AgentEventKind::CompositionResult {
+                                                            action: "MeasureText".into(),
+                                                            success: true,
+                                                            widget_id: None,
+                                                            message: format!(
+                                                                "width={:.1},height={:.1},font_size={:.1}",
+                                                                width, height, font_size
                                                             ),
                                                         },
                                                     );

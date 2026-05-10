@@ -163,6 +163,24 @@ fn tool_definitions() -> Value {
                 }
             },
             {
+                "name": "halcyon_measure_text",
+                "description": "Measure text width and height at the theme font size. Use to compute minimum widget widths from content (e.g., widest ComboBox option).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "text": {
+                            "type": "string",
+                            "description": "Text to measure"
+                        },
+                        "size": {
+                            "type": "number",
+                            "description": "Optional font size override (default: theme font size)"
+                        }
+                    },
+                    "required": ["text"]
+                }
+            },
+            {
                 "name": "halcyon_create_tab_layout",
                 "description": "SPEC-HAL-321: Create a tabbed layout with N content regions. Returns assembly_id, tab_bar_id, content_ids.",
                 "inputSchema": {
@@ -725,6 +743,37 @@ fn handle_widget_catalog() -> Value {
     ok_text(WIDGET_CATALOG)
 }
 
+fn handle_measure_text(wireframe_ws: &str, args: &Value) -> Value {
+    let text = args.get("text").and_then(|v| v.as_str()).unwrap_or("");
+    let size = args.get("size").and_then(|v| v.as_f64());
+
+    let mut action = json!({"MeasureText": {"text": text}});
+    if let Some(s) = size {
+        action["MeasureText"]["size"] = json!(s);
+    }
+
+    let action_str = action.to_string();
+    let mut ws = match wireframe_connect(wireframe_ws) {
+        Ok(w) => w,
+        Err(e) => return err_text(e),
+    };
+    if let Err(e) = wireframe_send(&mut ws, &action_str) {
+        return err_text(e);
+    }
+    let response = match wireframe_read_until(&mut ws, "CompositionResult", Duration::from_secs(2))
+    {
+        Ok(v) => v,
+        Err(e) => return err_text(e),
+    };
+    let _ = ws.close(None);
+
+    let message = response
+        .pointer("/kind/CompositionResult/message")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    ok_text(message.to_string())
+}
+
 // ---------- Assembly handlers (SPEC-HAL-321) ----------------------------
 
 fn handle_create_tab_layout(wireframe_ws: &str, args: &Value) -> Value {
@@ -1026,6 +1075,7 @@ fn main() {
                     "halcyon_move_widget" => handle_move_widget(&wireframe_ws, &arguments),
                     "halcyon_clear_children" => handle_clear_children(&wireframe_ws, &arguments),
                     "halcyon_widget_catalog" => handle_widget_catalog(),
+                    "halcyon_measure_text" => handle_measure_text(&wireframe_ws, &arguments),
                     "halcyon_set_window_size" => handle_set_window_size(&wireframe_ws, &arguments),
                     "halcyon_get_window_size" => handle_get_window_size(&wireframe_ws),
                     "halcyon_create_tab_layout" => {

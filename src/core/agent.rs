@@ -239,6 +239,9 @@ pub enum AgentAction {
     /// Set whether the window is resizable.
     SetResizable { resizable: bool },
 
+    /// Measure text width at theme font size.
+    MeasureText { text: String, size: Option<f32> },
+
     /// Query the current UI state. Response arrives as AgentEventKind::QueryResult.
     Query(AgentQuery),
 }
