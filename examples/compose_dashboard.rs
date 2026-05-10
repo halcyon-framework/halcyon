@@ -272,29 +272,32 @@ fn build_configuration_tab(ws: &mut WsSocket, parent_id: u64) {
         r#"{"direction":"row","spacing":8.0}"#,
         None,
     );
-    add_labeled_field_row(
+    add_labeled_field_row_with_grow(
         ws,
         res_row1,
         "CPU Cores",
         "SpinBox",
         r#"{"min":1,"max":64,"step":1,"value":4}"#,
         "Number of CPU cores allocated.",
+        0.0,
     );
-    add_labeled_field_row(
+    add_labeled_field_row_with_grow(
         ws,
         res_row1,
         "Memory (GB)",
         "SpinBox",
         r#"{"min":1,"max":512,"step":1,"value":8}"#,
         "Memory allocation in gigabytes.",
+        0.0,
     );
-    add_labeled_field_row(
+    add_labeled_field_row_with_grow(
         ws,
         res_row1,
         "Replicas",
         "SpinBox",
         r#"{"min":1,"max":100,"step":1,"value":3}"#,
         "Number of service replicas.",
+        0.0,
     );
 
     let res_row2 = add_widget(
@@ -340,13 +343,14 @@ fn build_configuration_tab(ws: &mut WsSocket, parent_id: u64) {
         "Service listen port.",
         0.0,
     );
-    add_labeled_field_row(
+    add_labeled_field_row_with_grow(
         ws,
         net_row1,
         "Protocol",
         "SegmentedControl",
         r#"{"options":["HTTP","gRPC","WebSocket","TCP"],"selected":0}"#,
         "Network protocol.",
+        0.0,
     );
 
     add_labeled_field(
@@ -394,21 +398,23 @@ fn build_configuration_tab(ws: &mut WsSocket, parent_id: u64) {
         r#"{"direction":"row","spacing":8.0}"#,
         None,
     );
-    add_labeled_field_row(
+    add_labeled_field_row_with_grow(
         ws,
         rate_row,
         "Rate Limit (req/s)",
         "SpinBox",
         r#"{"min":10,"max":100000,"step":100,"value":5000}"#,
         "Maximum requests per second.",
+        0.0,
     );
-    add_labeled_field_row(
+    add_labeled_field_row_with_grow(
         ws,
         rate_row,
         "Burst Size",
         "SpinBox",
         r#"{"min":10,"max":10000,"step":50,"value":500}"#,
         "Burst allowance above rate limit.",
+        0.0,
     );
 
     // --- Logging & Observability ---
@@ -429,13 +435,14 @@ fn build_configuration_tab(ws: &mut WsSocket, parent_id: u64) {
         r#"{"options":["Trace","Debug","Info","Warn","Error","Fatal"]}"#,
         "Minimum log level to emit.",
     );
-    add_labeled_field_row(
+    add_labeled_field_row_with_grow(
         ws,
         log_row,
         "Log Format",
         "SegmentedControl",
         r#"{"options":["JSON","Text","Compact"],"selected":0}"#,
         "Log output format.",
+        0.0,
     );
 
     let obs_flags = add_widget(
@@ -641,13 +648,14 @@ fn build_deployment_tab(ws: &mut WsSocket, parent_id: u64) {
         r#"{"options":["main","develop","release/2.4","hotfix/auth-bypass","feature/new-api"]}"#,
         "Git branch to deploy.",
     );
-    add_labeled_field_row(
+    add_labeled_field_row_with_grow(
         ws,
         deploy_row1,
         "Strategy",
         "SegmentedControl",
         r#"{"options":["Rolling","Blue-Green","Canary"],"selected":0}"#,
         "Deployment strategy.",
+        0.0,
     );
 
     let deploy_row2 = add_widget(
@@ -665,13 +673,14 @@ fn build_deployment_tab(ws: &mut WsSocket, parent_id: u64) {
         r#"{"min":1,"max":50,"value":10,"show_value":true}"#,
         "Percentage of traffic routed to canary.",
     );
-    add_labeled_field_row(
+    add_labeled_field_row_with_grow(
         ws,
         deploy_row2,
         "Rollout Timeout (min)",
         "SpinBox",
         r#"{"min":1,"max":120,"step":5,"value":15}"#,
         "Maximum time for rollout before auto-rollback.",
+        0.0,
     );
 
     let deploy_flags = add_widget(
@@ -791,21 +800,23 @@ fn build_schedule_tab(ws: &mut WsSocket, parent_id: u64) {
         r#"{"direction":"row","spacing":8.0}"#,
         None,
     );
-    add_labeled_field_row(
+    add_labeled_field_row_with_grow(
         ws,
         time_row,
         "Start Time",
         "TimePicker",
         r#"{"hour":2,"minute":0,"show_seconds":false}"#,
         "Maintenance window start (UTC).",
+        0.0,
     );
-    add_labeled_field_row(
+    add_labeled_field_row_with_grow(
         ws,
         time_row,
         "Duration (hours)",
         "SpinBox",
         r#"{"min":1,"max":8,"step":1,"value":2}"#,
         "Maintenance window duration.",
+        0.0,
     );
     add_labeled_field_row(
         ws,
@@ -880,13 +891,14 @@ fn build_schedule_tab(ws: &mut WsSocket, parent_id: u64) {
         r#"{"min":0,"max":23,"low":8,"high":18,"label":"h"}"#,
         "Expected peak traffic hours (UTC).",
     );
-    add_labeled_field_row(
+    add_labeled_field_row_with_grow(
         ws,
         scale_row,
         "Peak Replicas",
         "SpinBox",
         r#"{"min":1,"max":50,"step":1,"value":10}"#,
         "Replica count during peak hours.",
+        0.0,
     );
 
     let off_row = add_widget(
@@ -896,21 +908,23 @@ fn build_schedule_tab(ws: &mut WsSocket, parent_id: u64) {
         r#"{"direction":"row","spacing":8.0}"#,
         None,
     );
-    add_labeled_field_row(
+    add_labeled_field_row_with_grow(
         ws,
         off_row,
         "Off-Peak Replicas",
         "SpinBox",
         r#"{"min":1,"max":50,"step":1,"value":2}"#,
         "Replica count during off-peak.",
+        0.0,
     );
-    add_labeled_field_row(
+    add_labeled_field_row_with_grow(
         ws,
         off_row,
         "Scale-Up Time (sec)",
         "SpinBox",
         r#"{"min":10,"max":600,"step":10,"value":60}"#,
         "Time to provision new replicas.",
+        0.0,
     );
 
     // --- Alerting ---
@@ -940,13 +954,14 @@ fn build_schedule_tab(ws: &mut WsSocket, parent_id: u64) {
         r#"{"min":0.1,"max":10.0,"value":2.0,"show_value":true}"#,
         "Alert when error rate exceeds this.",
     );
-    add_labeled_field_row(
+    add_labeled_field_row_with_grow(
         ws,
         alert_row,
         "Latency Threshold (ms)",
         "SpinBox",
         r#"{"min":10,"max":5000,"step":50,"value":500}"#,
         "Alert when p99 latency exceeds this.",
+        0.0,
     );
 
     let alert_channels = add_widget(
