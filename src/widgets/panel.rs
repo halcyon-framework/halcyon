@@ -20,8 +20,12 @@ pub struct Panel {
     pub padding: Padding,
     pub border: Borders,
     pub radius: CornerRadius,
-    /// Background color. None = use theme.colors.surfaces.content (default).
+    /// Background color. None = use theme.colors.surfaces.content (or
+    /// surfaces.level2 — Card-style elevated surface — when title is Some).
     pub background: Option<Color>,
+    /// Optional title rendered as painted chrome at the top of the content
+    /// area, with a 1px separator below. Purely visual — not a child widget.
+    pub title: Option<String>,
 }
 
 impl Panel {
@@ -37,6 +41,23 @@ impl Panel {
             // INV-CONSTRUCTOR-FALLBACK: Inert default; synced from theme in layout()
             radius: CornerRadius::all(6.0),
             background: None, // Default: use theme.colors.surfaces.content
+            title: None,
+        }
+    }
+
+    /// Card-style preset: 2px rounded corners, 12px padding, transparent
+    /// border (paints from theme), and an elevated background chosen
+    /// dynamically in `paint()` because `title` is Some.
+    pub fn card(child: NodeId, title: &str) -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            child,
+            margin: Margins::zero(),
+            padding: Padding::all(12.0),
+            border: Borders::new(1.0, Color::TRANSPARENT),
+            radius: CornerRadius::all(2.0),
+            background: None,
+            title: Some(title.to_string()),
         }
     }
 
@@ -64,6 +85,11 @@ impl Panel {
         self.background = Some(color);
         self
     }
+
+    pub fn with_title(mut self, title: impl Into<String>) -> Self {
+        self.title = Some(title.into());
+        self
+    }
 }
 
 impl WidgetDowncast for Panel {
@@ -89,8 +115,18 @@ impl Widget for Panel {
         let padding = Padding::all(cx.theme.padding.m);
         let border = Borders::new(cx.theme.borders.b1, self.border.color);
 
+        // Title occupies vertical space at the top of the content area when present.
+        let title_height = if self.title.is_some() {
+            cx.theme.typography.font_size + 8.0
+        } else {
+            0.0
+        };
+
         // SPEC-HAL-010: Use canonical box model
-        let child_constraints = shrink_constraints(constraints, self.margin, border, padding);
+        let mut child_constraints = shrink_constraints(constraints, self.margin, border, padding);
+        // Reduce vertical room available to the child by the title strip.
+        child_constraints.max_height = (child_constraints.max_height - title_height).max(0.0);
+        child_constraints.min_height = (child_constraints.min_height - title_height).max(0.0);
 
         // Layout child
         let child_size =
@@ -103,7 +139,7 @@ impl Widget for Panel {
                 let box_model = compute_box_model(size, self.margin, border, padding);
                 let new_rect = RectF::new(
                     box_model.content_offset.0,
-                    box_model.content_offset.1,
+                    box_model.content_offset.1 + title_height,
                     size.width,
                     size.height,
                 );
@@ -135,7 +171,9 @@ impl Widget for Panel {
 
         // SPEC-HAL-010: Final size from box model
         // SPEC-HAL-086 Stage 2: Return LayoutResult (no overflow)
-        let size = compute_box_model(child_size, self.margin, border, padding).size;
+        let mut size = compute_box_model(child_size, self.margin, border, padding).size;
+        // Title strip lives inside the content rect; add it back to the total.
+        size.height += title_height;
         LayoutResult::fit(size)
     }
 
@@ -154,7 +192,15 @@ impl Widget for Panel {
             rect.height - self.margin.vertical(),
         );
 
-        let bg_color = self.background.unwrap_or(cx.theme.colors.surfaces.content);
+        // Card-style elevated background when title is present; otherwise the
+        // default content surface used by plain Panels (no regression).
+        let bg_color = self.background.unwrap_or_else(|| {
+            if self.title.is_some() {
+                cx.theme.colors.surfaces.level2
+            } else {
+                cx.theme.colors.surfaces.content
+            }
+        });
 
         // Build decoration stack with background and optional border
         let stack = if border_width > 0.0 {
@@ -172,6 +218,34 @@ impl Widget for Panel {
 
         // base_z=2: border outer at z=2, background inner at z=3
         stack.paint(cx.scene, panel_rect, state, 2);
+
+        // Title chrome: text top-left inside the panel content area, with a
+        // 1px subtle separator below it spanning the full content width.
+        // Layout reserved `title_height = font_size + 8.0` at the top.
+        if let Some(ref title) = self.title {
+            let font_size = cx.theme.typography.font_size;
+            let title_height = font_size + 8.0;
+            let title_x = panel_rect.x + border_width + self.padding.left;
+            let title_y = panel_rect.y + border_width + 4.0;
+            let title_run = cx.text_engine.shape(title, font_size);
+            cx.text_engine.draw(
+                &title_run,
+                title_x,
+                title_y,
+                cx.theme.colors.typography.primary,
+                cx.scene,
+            );
+
+            let sep_x = panel_rect.x + border_width;
+            let sep_y = panel_rect.y + border_width + title_height;
+            let sep_w = (panel_rect.width - 2.0 * border_width).max(0.0);
+            cx.scene.push_rect(
+                RectF::new(sep_x, sep_y, sep_w, 1.0),
+                cx.theme.colors.borders.subtle,
+                4,
+                None,
+            );
+        }
     }
 
     fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {

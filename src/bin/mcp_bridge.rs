@@ -620,12 +620,13 @@ fn handle_clear_children(wireframe_ws: &str, args: &Value) -> Value {
 
 // ---------- Widget catalog ----------------------------------------------
 
-const WIDGET_CATALOG: &str = r#"HALCYON WIDGET CATALOG (29 types)
+const WIDGET_CATALOG: &str = r#"HALCYON WIDGET CATALOG (30 types)
 
 LAYOUT
   Flex         — direction ("row"|"column"), spacing (px), padding (px)
   Container    — width (px), height (px)
   GroupBox     — title (string)
+  Card         — title (string), radius (px, default 2)
   ScrollArea   — (no config)
 
 INPUT

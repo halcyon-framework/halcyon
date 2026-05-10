@@ -14,6 +14,7 @@
 use crate::core::layout::FlexParams;
 use crate::core::paint::TrackDisplayStyle;
 use crate::core::widget::Widget;
+use crate::core::widget_tree::NodeId;
 use serde_json::Value;
 
 /// Extract FlexParams from a JSON config when any of `grow`, `shrink`, or
@@ -99,6 +100,18 @@ pub fn create_widget(widget_type: &str, config: &Value) -> Option<Box<dyn Widget
                 .and_then(|v| v.as_str())
                 .unwrap_or("Group");
             Some(Box::new(crate::widgets::groupbox::GroupBox::empty(title)))
+        }
+        "Card" => {
+            let title = config
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Card");
+            // Placeholder child; the agent's add_child wires the real child later.
+            let mut panel = crate::widgets::panel::Panel::card(NodeId(0), title);
+            if let Some(radius) = config.get("radius").and_then(|v| v.as_f64()) {
+                panel = panel.with_radius(radius as f32);
+            }
+            Some(Box::new(panel))
         }
         "ScrollArea" => Some(Box::new(crate::widgets::scroll_area::ScrollArea::empty())),
 
@@ -536,6 +549,7 @@ pub fn available_types() -> &'static [&'static str] {
         "Flex",
         "Container",
         "GroupBox",
+        "Card",
         "ScrollArea",
         // Input
         "Button",

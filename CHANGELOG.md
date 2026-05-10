@@ -4,6 +4,13 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.20.12-alpha] — 2026-05-10
+
+### Added
+- **Card preset on Panel** — extended `Panel` with an optional painted `title: Option<String>` field, `with_title()` builder, and a `Panel::card(child, title)` constructor (2px corner radius, 12px padding, transparent border that paints from theme, elevated `surfaces.level2` background applied dynamically when `title` is `Some`). Layout reserves a `title_height = font_size + 8.0` strip at the top of the content area; `paint()` renders the title text in `colors.typography.primary` at the panel's top-left, with a 1px `colors.borders.subtle` separator spanning the content width below it. Plain `Panel::new()` is unchanged — no title, no separator, content surface as before.
+- **Widget factory registration** — `Card` added to `src/agent/widget_factory.rs` (alongside `GroupBox`) with `title` (string) and optional `radius` (px) config keys; placeholder `NodeId(0)` child wired by the agent's `add_child` flow, same as `GroupBox`.
+- **MCP catalog entry** — `Card — title (string), radius (px, default 2)` listed under LAYOUT; widget count bumped 29 → 30.
+
 ## [0.20.11-alpha] — 2026-05-10
 
 ### Fixed
