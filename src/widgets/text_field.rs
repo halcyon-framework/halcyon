@@ -596,8 +596,13 @@ impl TextField {
         let target_w = self.state.layout_cache.caret_thickness();
 
         // Visibility bounds with margin
-        let visible_left = scroll_x_before + caret_margin;
-        let visible_right = scroll_x_before + viewport_width - caret_margin - target_w;
+        let effective_margin = if viewport_width < caret_margin * 2.0 + target_w + 1.0 {
+            0.0
+        } else {
+            caret_margin
+        };
+        let visible_left = scroll_x_before + effective_margin;
+        let visible_right = scroll_x_before + viewport_width - effective_margin - target_w;
 
         // INV-H.VIS2: Target fully visible → return (idempotence)
         if target_x >= visible_left && target_x <= visible_right {
@@ -607,14 +612,14 @@ impl TextField {
         // Compute new scroll position
         let new_scroll_x = if target_x < visible_left {
             // Target left of viewport → align left edge
-            (target_x - caret_margin).max(0.0)
+            (target_x - effective_margin).max(0.0)
         } else {
             // Target right of viewport → align right edge
-            target_x + target_w + caret_margin - viewport_width
+            target_x + target_w + effective_margin - viewport_width
         };
 
         // INV-H.VIS4: Clamp to valid range (no overscroll)
-        let max_scroll = (content_width - viewport_width + caret_margin * 2.0).max(0.0);
+        let max_scroll = (content_width - viewport_width + effective_margin * 2.0).max(0.0);
         let clamped_scroll_x = new_scroll_x.clamp(0.0, max_scroll);
 
         self.state.scroll_x = clamped_scroll_x;
@@ -631,13 +636,20 @@ impl TextField {
                 max_scroll
             );
             // INV-H.VIS1: Target should be visible (with epsilon tolerance)
+            // When viewport is too narrow for margins, relax them gracefully.
+            let effective_margin = if viewport_width < caret_margin * 2.0 + target_w + 1.0 {
+                0.0 // Viewport too narrow for margins — just ensure target is on-screen
+            } else {
+                caret_margin
+            };
             let target_viewport_x = target_x - final_scroll;
             debug_assert!(
-                target_viewport_x >= caret_margin - 0.001
-                    && target_viewport_x + target_w <= viewport_width - caret_margin + 0.001,
-                "INV-H.VIS1 violated: target at {} not visible in viewport width {}",
+                target_viewport_x >= effective_margin - 0.001
+                    && target_viewport_x + target_w <= viewport_width - effective_margin + 0.001,
+                "INV-H.VIS1 violated: target at {} not visible in viewport width {} (margin {})",
                 target_viewport_x,
-                viewport_width
+                viewport_width,
+                effective_margin
             );
         }
     }

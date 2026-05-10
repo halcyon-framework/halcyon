@@ -1018,9 +1018,35 @@ impl Widget for ComboBox {
 
         let full_popup_height = visible_rows as f32 * ROW_HEIGHT;
         let popup_height = full_popup_height * popup_t;
+
+        // SPEC-HAL-271: Auto-placement — prefer below, flip above if insufficient space.
+        let viewport_height = cx
+            .tree
+            .root
+            .and_then(|root| cx.tree.get_rect(root))
+            .map(|r| r.height)
+            .unwrap_or(0.0);
+        let space_below = viewport_height - (rect.y + rect.height);
+        let space_above = rect.y;
+
+        let popup_y = if space_below >= full_popup_height {
+            // Enough space below — open downward (default)
+            rect.y + rect.height
+        } else if space_above >= full_popup_height {
+            // Not enough below, enough above — flip upward
+            rect.y - popup_height
+        } else {
+            // Neither direction has full space — use whichever has more
+            if space_below >= space_above {
+                rect.y + rect.height
+            } else {
+                rect.y - popup_height
+            }
+        };
+
         let popup_rect = RectF {
             x: rect.x,
-            y: rect.y + rect.height,
+            y: popup_y,
             width: rect.width,
             height: popup_height,
         };
