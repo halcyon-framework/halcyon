@@ -186,6 +186,9 @@ pub struct ComboBox {
     /// Last frame timestamp (ms) cached from paint_overlay. Used by close paths
     /// that lack an EventContext (close_without_commit, handle_search_intent, set_loading).
     last_frame_time_ms: Cell<u64>,
+    /// Widest measured option label (logical px). Computed in layout, read in
+    /// paint_overlay to size the popup so the longest option fits without truncation.
+    widest_option_px: Cell<f32>,
 }
 
 impl ComboBox {
@@ -222,6 +225,7 @@ impl ComboBox {
             popup_open_time_ms: Cell::new(0),
             popup_closing: Cell::new(false),
             last_frame_time_ms: Cell::new(0),
+            widest_option_px: Cell::new(0.0),
         }
     }
 
@@ -826,10 +830,40 @@ impl Widget for ComboBox {
         let result = self.text_field.layout(cx, text_constraints, &[]);
         self.control_height = result.size.height;
 
-        // ComboBox natural width: affordance + minimum text area
-        // This is the PREFERRED width for Flex measure. Flex grow expands it.
-        // The actual rendered width comes from rect.width in paint.
-        let natural_width = (affordance_width + 60.0).min(constraints.max_width);
+        // ComboBox natural width: measure widest option to determine
+        // the minimum text area needed. This is the PREFERRED width
+        // for Flex measurement — Flex grow can expand it further.
+        let text_padding = cx.theme.geometry.text_field.padding_x;
+        let font_size = cx.theme.typography.font_size;
+
+        // Find widest option text
+        let widest_option_width = self
+            .snapshot
+            .items
+            .iter()
+            .map(|(_id, label)| {
+                let (w, _) = cx.text_engine.measure(label, font_size);
+                w
+            })
+            .fold(0.0_f32, f32::max);
+
+        // Also consider the current input text width
+        let input_text = self.text_field.text();
+        let input_width = if !input_text.is_empty() {
+            let (w, _) = cx.text_engine.measure(input_text, font_size);
+            w
+        } else {
+            0.0
+        };
+
+        let content_width = widest_option_width.max(input_width);
+        self.widest_option_px.set(content_width);
+
+        // Natural width = text padding (both sides) + widest text + affordance
+        let min_text_area = 60.0_f32; // absolute minimum for empty ComboBox
+        let text_area = content_width.max(min_text_area);
+        let natural_width =
+            (text_padding * 2.0 + text_area + affordance_width).min(constraints.max_width);
         self.last_layout_width.set(natural_width);
 
         // Sync scrollbar config from theme (INV-SCROLLBAR-GEOM-1: canonical sync point)
@@ -1058,11 +1092,12 @@ impl Widget for ComboBox {
             }
         };
 
-        // Popup width: at least 150px or control width, whichever is larger.
-        // Popup left-aligns to control. If it would overflow the viewport right edge,
-        // shift left to stay on-screen.
-        let min_popup_width = 150.0_f32;
-        let popup_width = rect.width.max(min_popup_width);
+        // Popup width: at least as wide as the control, and wide enough to
+        // show the widest option without truncation. Falls back to a 150px
+        // minimum for empty/very-narrow option lists.
+        let text_padding = cx.theme.geometry.text_field.padding_x;
+        let popup_content_width = text_padding * 2.0 + self.widest_option_px.get();
+        let popup_width = rect.width.max(popup_content_width).max(150.0);
 
         let viewport_width = cx
             .tree
