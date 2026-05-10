@@ -248,7 +248,38 @@ pub fn create_widget(widget_type: &str, config: &Value) -> Option<Box<dyn Widget
                 .get("text")
                 .and_then(|v| v.as_str())
                 .unwrap_or("Label");
-            Some(Box::new(crate::widgets::label::Label::new(text)))
+            let mut label = crate::widgets::label::Label::new(text);
+
+            // Font size override
+            if let Some(size) = config.get("size").and_then(|v| v.as_f64()) {
+                label = label.with_size(size as f32);
+            }
+
+            // Named color tokens → concrete Color values.
+            // Hardcoded approximations of common semantic colors for wireframe.
+            // Production code should resolve from theme at paint time.
+            if let Some(color_name) = config.get("color").and_then(|v| v.as_str()) {
+                let to_srgb = |r: u8, g: u8, b: u8| {
+                    crate::core::paint::Color::from_srgb(
+                        r as f32 / 255.0,
+                        g as f32 / 255.0,
+                        b as f32 / 255.0,
+                        1.0,
+                    )
+                };
+                let color = match color_name {
+                    "muted" => to_srgb(140, 140, 140),
+                    "secondary" => to_srgb(100, 100, 100),
+                    "warning" => to_srgb(200, 150, 0),
+                    "error" => to_srgb(200, 50, 50),
+                    "success" => to_srgb(50, 160, 50),
+                    "info" => to_srgb(50, 100, 200),
+                    _ => to_srgb(0, 0, 0),
+                };
+                label = label.with_color(color);
+            }
+
+            Some(Box::new(label))
         }
         "ProgressBar" => {
             let value = config.get("value").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
