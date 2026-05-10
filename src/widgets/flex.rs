@@ -271,6 +271,22 @@ impl Flex {
                 measured_cross
             };
 
+            let child_type = cx
+                .tree
+                .node(child_id)
+                .map(|n| n.widget.debug_type_name())
+                .unwrap_or("?");
+            if child_type == "SpinBox" || child_type == "Flex" {
+                let child_max_w = match self.axis {
+                    Axis::Horizontal => child_constraints.max_width,
+                    Axis::Vertical => child_constraints.max_height,
+                };
+                eprintln!(
+                    "[Flex::measure] axis={:?} child={} grow={:.1} max_w={:.1} measured=({:.1},{:.1})",
+                    self.axis, child_type, flex.grow, child_max_w, measured_main, measured_cross
+                );
+            }
+
             // Invariant 4.1.1-2: Measurements must be valid (non-negative, non-NaN)
             debug_assert!(
                 measured_main >= 0.0 && !measured_main.is_nan(),
