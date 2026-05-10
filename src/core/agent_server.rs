@@ -124,17 +124,25 @@ fn handle_client(
 
         // Client → actions
         match ws.read() {
-            Ok(Message::Text(text)) => match serde_json::from_str::<AgentAction>(&text) {
-                Ok(action) => {
-                    if action_tx.try_send(action).is_ok() {
-                        (wake_fn)();
+            Ok(Message::Text(text)) => {
+                eprintln!("[AgentServer] Received: {}", &text[..text.len().min(200)]);
+                match serde_json::from_str::<AgentAction>(&text) {
+                    Ok(action) => {
+                        eprintln!(
+                            "[AgentServer] Parsed action: {:?}",
+                            std::mem::discriminant(&action)
+                        );
+                        if action_tx.try_send(action).is_ok() {
+                            (wake_fn)();
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("[AgentServer] Parse FAILED: {}", e);
+                        let err = format!(r#"{{"error":"{}"}}"#, e);
+                        let _ = ws.send(Message::Text(err.into()));
                     }
                 }
-                Err(e) => {
-                    let err = format!(r#"{{"error":"{}"}}"#, e);
-                    let _ = ws.send(Message::Text(err.into()));
-                }
-            },
+            }
             Ok(Message::Close(_)) => return,
             Ok(Message::Ping(data)) => {
                 let _ = ws.send(Message::Pong(data));

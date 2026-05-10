@@ -7900,6 +7900,10 @@ impl App {
                                 };
                                 if !pending_compositions.is_empty() {
                                     for action in pending_compositions.drain(..) {
+                                        eprintln!(
+                                            "[Composition] Processing: {:?}",
+                                            std::mem::discriminant(&action)
+                                        );
                                         match action {
                                             PendingComposition::AddWidget {
                                                 parent_id,
@@ -8088,6 +8092,10 @@ impl App {
                                                 width,
                                                 height,
                                             } => {
+                                                eprintln!(
+                                                    "[Composition] SetWindowSize {}x{}",
+                                                    width, height
+                                                );
                                                 let _ = window.request_inner_size(
                                                     winit::dpi::LogicalSize::new(width, height),
                                                 );
@@ -8107,7 +8115,12 @@ impl App {
                                                 }
                                             }
                                             PendingComposition::GetWindowSize => {
+                                                eprintln!("[Composition] GetWindowSize");
                                                 let size = window.inner_size();
+                                                eprintln!(
+                                                    "[Composition] Window size: {}x{}",
+                                                    size.width, size.height
+                                                );
                                                 let w = size.width as f32;
                                                 let h = size.height as f32;
                                                 if let Some(ref tx) = agent_tx {
