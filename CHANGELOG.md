@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.20.2-alpha] — 2026-05-10
+
+### Fixed
+- **ComboBox no longer jumps width after popup selection** — `ComboBox::layout` was returning `intrinsic_width.min(constraints.max_width)`, which under stretch parents (`min_width == max_width == parent_width`) returned the smaller intrinsic width and ignored the parent's stretch request. After a popup interaction triggered a relayout, something else expanded the ComboBox to parent width and the visible width jumped. The intrinsic width is now treated as a floor: `width = intrinsic.max(min_width).min(max_width)`. Stretch parents fill from the first frame; unbounded / grow=0 parents still get the intrinsic width.
+
 ## [0.20.1-alpha] — 2026-05-10
 
 ### Fixed

@@ -934,11 +934,16 @@ impl Widget for ComboBox {
         let content_width = widest_option_width.max(input_width);
         self.widest_option_px.set(content_width);
 
-        // Natural width = text padding (both sides) + widest text + affordance
+        // Natural width = text padding (both sides) + widest text + affordance.
+        // Intrinsic is the FLOOR, not the ceiling: a tight/stretch parent
+        // (min_width == max_width) fills the available space, and a grow=0
+        // parent gets the intrinsic width — no width jump after popup close.
         let min_text_area = 60.0_f32; // absolute minimum for empty ComboBox
         let text_area = content_width.max(min_text_area);
-        let natural_width =
-            (text_padding * 2.0 + text_area + affordance_width).min(constraints.max_width);
+        let intrinsic_width = text_padding * 2.0 + text_area + affordance_width;
+        let natural_width = intrinsic_width
+            .max(constraints.min_width)
+            .min(constraints.max_width);
         self.last_layout_width.set(natural_width);
 
         // Sync scrollbar config from theme (INV-SCROLLBAR-GEOM-1: canonical sync point)
