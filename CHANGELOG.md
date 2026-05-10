@@ -4,6 +4,12 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.20.5-alpha] — 2026-05-10
+
+### Fixed
+- **SegmentedControl focus ring follows the active segment on click** — `Pointer Down` updated `self.selected` but not `self.focused_index`, so the focus ring stayed on whatever the keyboard had last visited. Pointer activation now sets both, matching the keyboard activation path.
+- **SegmentedControl Enter/Space bounds-checks `focused_index` before indexing `self.segments`** — added a `fi < self.segments.len()` short-circuit before `self.segments[fi].enabled`. Defensive against any path that could leave `focused_index` stale; the existing handler would have panicked on a raw index. The arrow/Home/End handlers already go through `next_enabled` / `first_enabled` / `last_enabled`, which return values in `[0, len)`, so they are unaffected.
+
 ## [0.20.4-alpha] — 2026-05-10
 
 ### Fixed

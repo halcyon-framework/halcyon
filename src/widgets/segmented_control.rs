@@ -399,6 +399,10 @@ impl Widget for SegmentedControl {
                         if let Some(idx) = self.index_at_x(lx) {
                             if self.segments[idx].enabled && idx != self.selected {
                                 self.selected = idx;
+                                // Keep the focus ring in sync with the active
+                                // segment — otherwise it stays on whatever the
+                                // last keyboard-focused index was.
+                                self.focused_index = Some(idx);
                                 if let Some(ref mut cb) = self.on_change {
                                     cb(idx);
                                 }
@@ -439,7 +443,13 @@ impl Widget for SegmentedControl {
                 }
                 KeyCode::Enter | KeyCode::Space => {
                     if let Some(fi) = self.focused_index {
-                        if fi != self.selected && self.segments[fi].enabled {
+                        // Bound first: a stale focused_index would otherwise
+                        // panic on `self.segments[fi]` if it ever drifted
+                        // past segments.len().
+                        if fi < self.segments.len()
+                            && fi != self.selected
+                            && self.segments[fi].enabled
+                        {
                             self.selected = fi;
                             if let Some(ref mut cb) = self.on_change {
                                 cb(fi);
