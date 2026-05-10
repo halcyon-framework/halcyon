@@ -11,7 +11,7 @@ use crate::core::paint::{Color, LAYER_CONTENT, RoundedCorners};
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetInternalId;
+use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 
 // ============================================================================
 // Segment Definition
@@ -57,6 +57,11 @@ pub struct SegmentedControl {
     // Animation
     hover_t: Cell<f32>,
     hover_anim: Cell<Option<TransitionHandle>>,
+    /// Sibling widgets to mark layout-dirty when the selection changes.
+    /// Populated by tab-layout assemblies so that switching tabs forces the
+    /// linked TabSwitcher to re-run its layout (otherwise it would be skipped
+    /// as clean and the visible child would not update).
+    invalidate_targets: Vec<TreeWidgetId>,
 }
 
 impl SegmentedControl {
@@ -80,12 +85,19 @@ impl SegmentedControl {
             total_width: 0.0,
             hover_t: Cell::new(0.0),
             hover_anim: Cell::new(None),
+            invalidate_targets: Vec::new(),
         }
     }
 
     pub fn on_change(mut self, f: impl FnMut(usize) + 'static) -> Self {
         self.on_change = Some(Box::new(f));
         self
+    }
+
+    /// Register a sibling widget to mark layout-dirty whenever the selection
+    /// changes. Used by `process_create_tab_layout` to wire a TabSwitcher.
+    pub fn add_invalidate_target(&mut self, target: TreeWidgetId) {
+        self.invalidate_targets.push(target);
     }
 
     pub fn with_equal_width(mut self, equal: bool) -> Self {
@@ -390,6 +402,9 @@ impl Widget for SegmentedControl {
                                 if let Some(ref mut cb) = self.on_change {
                                     cb(idx);
                                 }
+                                for &target in &self.invalidate_targets {
+                                    cx.invalidate_layout_by_id(target);
+                                }
                             }
                         }
                         true
@@ -428,6 +443,9 @@ impl Widget for SegmentedControl {
                             self.selected = fi;
                             if let Some(ref mut cb) = self.on_change {
                                 cb(fi);
+                            }
+                            for &target in &self.invalidate_targets {
+                                cx.invalidate_layout_by_id(target);
                             }
                         }
                     }

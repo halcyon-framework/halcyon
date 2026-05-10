@@ -5860,81 +5860,81 @@ fn process_create_tab_layout(
         .unwrap_or(0);
     tree.set_agent_hint(root_node, "TabLayout assembly root");
 
-    // 2. TabBar (visual only — no sink wiring per FORBID-321-1)
-    let tab_labels: Vec<String> = tabs.to_vec();
-    let tab_config = serde_json::json!({"options": tab_labels});
-    if let Some(tab_widget) = widget_factory::create_widget("SegmentedControl", &tab_config) {
-        let tab_node = tree.add_child(root_node, tab_widget, None, 0);
-        let tab_wid = tree
-            .widget_id_for_node(tab_node)
+    // 2. SegmentedControl tab selector wired to a shared active-tab cell.
+    let active_index = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let segments: Vec<crate::widgets::segmented_control::Segment> = tabs
+        .iter()
+        .map(|t| crate::widgets::segmented_control::Segment::new(t))
+        .collect();
+    let active_writer = active_index.clone();
+    let seg = crate::widgets::segmented_control::SegmentedControl::new(segments, 0).on_change(
+        move |idx| {
+            active_writer.set(idx);
+        },
+    );
+    let tab_node = tree.add_child(root_node, Box::new(seg), None, 0);
+    let tab_wid = tree
+        .widget_id_for_node(tab_node)
+        .map(|id| id.0)
+        .unwrap_or(0);
+    tree.set_agent_hint(tab_node, "Tab selector");
+
+    // 3. Divider below tabs
+    if let Some(div_widget) = widget_factory::create_widget("Divider", &serde_json::json!({})) {
+        tree.add_child(root_node, div_widget, None, 0);
+    }
+
+    // 4. TabSwitcher — content multiplexer; only the active child is shown.
+    let switcher = crate::widgets::tab_switcher::TabSwitcher::new(active_index.clone());
+    let switcher_node = tree.add_child(root_node, Box::new(switcher), None, 0);
+    let switcher_wid = tree
+        .widget_id_for_node(switcher_node)
+        .unwrap_or(crate::utils::id::TreeWidgetId(0));
+    tree.set_agent_hint(switcher_node, "Tab content switcher");
+
+    // 5. Wire SegmentedControl to mark TabSwitcher dirty whenever selection
+    //    changes, so the content actually re-lays out and swaps.
+    if let Some(node) = tree.node_mut(tab_node) {
+        if let Some(seg_widget) =
+            node.widget
+                .as_any_mut()
+                .downcast_mut::<crate::widgets::segmented_control::SegmentedControl>()
+        {
+            seg_widget.add_invalidate_target(switcher_wid);
+        }
+    }
+
+    // 6. Content regions — one per tab, all parented to the switcher.
+    let mut content_ids: Vec<u64> = Vec::new();
+    for (i, label) in tabs.iter().enumerate() {
+        let content_config = serde_json::json!({"direction": "column", "spacing": 8, "padding": 8});
+        let content_widget = widget_factory::create_widget("Flex", &content_config).unwrap();
+        let content_node = tree.add_child(switcher_node, content_widget, None, 0);
+        let content_wid = tree
+            .widget_id_for_node(content_node)
             .map(|id| id.0)
             .unwrap_or(0);
-        tree.set_agent_hint(tab_node, "Tab selector (wireframe — visual only)");
+        tree.set_agent_hint(
+            content_node,
+            format!("Content region for tab '{}' (index {})", label, i),
+        );
+        tree.mark_layout_dirty(content_node);
+        content_ids.push(content_wid);
+    }
 
-        // 3. Divider below tabs
-        if let Some(div_widget) = widget_factory::create_widget("Divider", &serde_json::json!({})) {
-            tree.add_child(root_node, div_widget, None, 0);
-        }
+    tree.mark_layout_dirty(switcher_node);
+    tree.mark_layout_dirty(root_node);
+    tree.mark_layout_dirty(parent_node);
 
-        // 4. Content regions — one per tab
-        let mut content_ids: Vec<u64> = Vec::new();
-        for (i, label) in tabs.iter().enumerate() {
-            // Section header
-            let header_config = serde_json::json!({"text": format!("Tab: {}", label)});
-            if let Some(header_widget) =
-                widget_factory::create_widget("SectionHeader", &header_config)
-            {
-                let header_node = tree.add_child(root_node, header_widget, None, 0);
-                tree.mark_layout_dirty(header_node);
-            }
-
-            // Content container
-            let content_config =
-                serde_json::json!({"direction": "column", "spacing": 8, "padding": 8});
-            let content_widget = widget_factory::create_widget("Flex", &content_config).unwrap();
-            let content_node = tree.add_child(root_node, content_widget, None, 0);
-            let content_wid = tree
-                .widget_id_for_node(content_node)
-                .map(|id| id.0)
-                .unwrap_or(0);
-            tree.set_agent_hint(
-                content_node,
-                format!("Content region for tab '{}' (index {})", label, i),
-            );
-            tree.mark_layout_dirty(content_node);
-            content_ids.push(content_wid);
-
-            // Divider between tabs
-            if i < tabs.len() - 1 {
-                if let Some(div_widget) =
-                    widget_factory::create_widget("Divider", &serde_json::json!({}))
-                {
-                    tree.add_child(root_node, div_widget, None, 0);
-                }
-            }
-        }
-
-        tree.mark_layout_dirty(root_node);
-        tree.mark_layout_dirty(parent_node);
-
-        crate::core::agent::AgentEventKind::AssemblyResult {
-            action: "CreateTabLayout".into(),
-            success: true,
-            assembly_id: root_wid,
-            ids: serde_json::json!({
-                "tab_bar_id": tab_wid,
-                "content_ids": content_ids
-            }),
-            message: format!("Created TabLayout with {} tabs", tabs.len()),
-        }
-    } else {
-        crate::core::agent::AgentEventKind::AssemblyResult {
-            action: "CreateTabLayout".into(),
-            success: false,
-            assembly_id: root_wid,
-            ids: serde_json::json!({}),
-            message: "Failed to create SegmentedControl for tab bar".into(),
-        }
+    crate::core::agent::AgentEventKind::AssemblyResult {
+        action: "CreateTabLayout".into(),
+        success: true,
+        assembly_id: root_wid,
+        ids: serde_json::json!({
+            "tab_bar_id": tab_wid,
+            "content_ids": content_ids
+        }),
+        message: format!("Created TabLayout with {} tabs", tabs.len()),
     }
 }
 

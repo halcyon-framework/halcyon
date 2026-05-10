@@ -4,6 +4,22 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.20.0-alpha] — 2026-05-10
+
+### Added
+- **`TabSwitcher` widget (`src/widgets/tab_switcher.rs`)** — content multiplexer for tab layouts. Owns no widgets of its own; takes children directly from the tree and lays out only the one at `active.get()`. Inactive children are still laid out with `Constraints::tight(Size::zero())` so their `layout_epoch` is stamped (paint invariant) but their rect collapses to `RectF::zero()`, so they paint nothing visible. Selection is shared via `Rc<Cell<usize>>` with the matching tab selector.
+- **`SegmentedControl::add_invalidate_target(TreeWidgetId)`** — register a sibling widget (e.g. a `TabSwitcher`) to mark layout-dirty whenever the selection changes. Invalidation runs after `on_change` fires for both pointer and keyboard activation. Required because the framework's `cx.layout_child` short-circuits clean siblings — a sibling switcher would not see the new selection without explicit invalidation.
+
+### Changed
+- **`process_create_tab_layout` (assembly) — tab content now actually switches.** Previously the assembly placed all content regions as siblings of the SegmentedControl in a single Flex column, with section headers between them, and never wired the selector — content was always visible (designer-mode placeholder). The new shape:
+  1. Assembly root (Flex column).
+  2. `SegmentedControl` selector with an `on_change` closure that writes to a shared `Rc<Cell<usize>>` and an invalidation target wired to the new `TabSwitcher`.
+  3. Divider.
+  4. `TabSwitcher` parented under the assembly root.
+  5. Content regions parented under the `TabSwitcher` (one per tab).
+  
+  The `AssemblyResult.ids` shape is unchanged (`tab_bar_id` + `content_ids`); the `content_ids` order still matches the input `tabs` order. The previous per-tab "Tab: X" `SectionHeader` and inter-tab dividers are gone — they are no longer meaningful with a real switcher.
+
 ## [0.19.1-alpha] — 2026-05-10
 
 ### Fixed

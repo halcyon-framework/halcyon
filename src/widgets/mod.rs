@@ -67,6 +67,7 @@ pub mod spin_box;
 pub mod split_pane;
 pub mod switch;
 pub mod tab_bar;
+pub mod tab_switcher;
 pub mod tabular_view;
 pub mod tag_input;
 pub mod text_area;
@@ -96,6 +97,9 @@ pub use list_view::ListView;
 
 // SPEC-HAL-219: TabBar (Pure Navigation Selector)
 pub use tab_bar::{TabBar, TabId};
+
+// SPEC-HAL-321: TabSwitcher (content multiplexer for tab layouts)
+pub use tab_switcher::TabSwitcher;
 
 // SPEC-HAL-220: Breadcrumbs (Navigation Path Control)
 pub use breadcrumbs::{Breadcrumbs, CrumbId};
