@@ -946,6 +946,15 @@ impl Widget for ComboBox {
             .min(constraints.max_width);
         self.last_layout_width.set(natural_width);
 
+        // After computing the final input field dimensions, re-lay out the
+        // embedded TextField with tight constraints reflecting the actual
+        // paint area. Ensures the TextField's layout cache is rebuilt at
+        // the exact width paint will use, so geometry reads in paint
+        // (boundaries, content_width, etc.) cannot find a stale cache.
+        let field_width = (natural_width - affordance_width).max(0.0);
+        let field_constraints = Constraints::tight(Size::new(field_width, result.size.height));
+        self.text_field.layout(cx, field_constraints, &[]);
+
         // Sync scrollbar config from theme (INV-SCROLLBAR-GEOM-1: canonical sync point)
         self.scrollbar_v.config.thickness = cx.theme.scrollbar_geom.thickness;
         self.scrollbar_v.config.min_thumb_size = cx.theme.scrollbar_geom.min_thumb_size;

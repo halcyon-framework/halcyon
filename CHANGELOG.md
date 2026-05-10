@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.20.11-alpha] — 2026-05-10
+
+### Fixed
+- **ComboBox TextLayoutCache STALE crash on click in showcase Configuration tab** — ComboBox already called `self.text_field.layout(cx, text_constraints, &[])` early in its `layout()` method, but with loose constraints derived from the incoming `constraints.max_width` (which can be much larger than the eventual `natural_width` that ComboBox returns to its parent — e.g., when laid out inside a wide Flex row). The TextField's cached `last_layout_width` therefore did not match the actual paint rect width (`rect.width - affordance_width` at paint line 1012), and any geometry read from the cache after a subsequent mutation could trip the stale-cache assertion. Mirrored the SpinBox `editing_field.layout(cx, Constraints::tight(...), &[])` pattern: after `natural_width` is finalized, re-lay out the TextField with tight constraints (`field_width = natural_width - affordance_width`, `result.size.height`) so the cache is built at the exact width paint will use.
+
 ## [0.20.10-alpha] — 2026-05-10
 
 ### Fixed
