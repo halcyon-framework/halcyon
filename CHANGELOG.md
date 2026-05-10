@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.20.7-alpha] — 2026-05-10
+
+### Changed
+- **WGT-3: ProgressBar default `track_thickness` is now visually prominent** — was 4 / 4 / 6 logical px across compact / regular / comfortable density themes (paint as a hairline that read as "barely visible"). Bumped to 10 / 12 / 16 logical px to match the visual weight of TrackBar's `bar_height` (16 / 20 / 24). Track-style ProgressBars in compose_dashboard now read as bars, not lines. Theme-only change; no widget code touched, so callers that override `track_thickness` are unaffected.
+
 ## [0.20.6-alpha] — 2026-05-10
 
 ### Fixed

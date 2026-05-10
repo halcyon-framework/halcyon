@@ -435,7 +435,7 @@ impl GeometrySpec {
                     },
                     progress_bar: ProgressBarGeometry {
                         track_length: 120.0,
-                        track_thickness: 4.0,
+                        track_thickness: 10.0,
                         border_thickness: 1.0,
                         radius: 2.0,
                         label_gap: 6.0,
@@ -565,7 +565,7 @@ impl GeometrySpec {
                     },
                     progress_bar: ProgressBarGeometry {
                         track_length: 150.0,
-                        track_thickness: 4.0,
+                        track_thickness: 12.0,
                         border_thickness: 1.0,
                         radius: 2.0,
                         label_gap: 8.0,
@@ -695,7 +695,7 @@ impl GeometrySpec {
                     },
                     progress_bar: ProgressBarGeometry {
                         track_length: 180.0,
-                        track_thickness: 6.0,
+                        track_thickness: 16.0,
                         border_thickness: 1.0,
                         radius: 3.0,
                         label_gap: 8.0,
