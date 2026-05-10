@@ -335,6 +335,81 @@ Three approaches, from lightest to heaviest:
 Choose based on density: settings screens → headers or containers.
 Dense forms → GroupBox. Don't mix approaches in one screen.
 
+### 3.6 Inline Descriptions
+
+Settings and form fields benefit from a second line of muted text
+explaining what the field does. This answers "what does this do?"
+without requiring a tooltip hover.
+
+```
+File Sharing                                    [═══]
+Share files and folders with other devices
+```
+
+The description uses `typography.muted` at ~11px. It sits below
+the label in the left column, before the FlexSpacer. The control
+stays right-aligned, vertically centered with the label (not the
+description).
+
+Use descriptions when:
+- The label alone is ambiguous ("Auto-remediation" — of what?)
+- The setting has non-obvious consequences
+- First-time users need guidance
+
+Skip descriptions when:
+- The label is self-explanatory ("Dark mode", "Port")
+- Space is tight (property editor layout)
+- The setting is common knowledge for the target audience
+
+### 3.7 Contextual Warnings and Info
+
+Colored text below a field providing urgency-appropriate context.
+Uses theme semantic colors:
+
+- **Info** (`semantic.info` / blue): neutral context.
+  "Changes take effect after restart."
+- **Warning** (`semantic.warning` / amber): caution, not blocking.
+  "This disables encryption for all connections."
+- **Error** (`semantic.error` / red): problem, needs attention.
+  "Port 8080 is already in use."
+- **Success** (`semantic.success` / green): confirmation.
+  "Connection verified."
+
+Warnings appear below the field, at ~11px, same position as
+descriptions. They are contextual — shown when relevant, not
+always visible.
+
+### 3.8 Emphasis — Required vs Optional
+
+Fields have importance. Communicate it visually:
+
+**Required fields:** red asterisk after the label. The standard
+across all desktop and web UI. `Label("Port *")` with the
+asterisk in `semantic.error` color. Convention: if most fields
+are required, mark only the optional ones instead.
+
+**Optional fields:** "(optional)" suffix in muted text after
+the label. `Label("Description (optional)")` with the suffix
+in `typography.muted`.
+
+**Convention choice:** pick one approach per screen:
+- Most required → mark optional ones "(optional)"
+- Most optional → mark required ones with "*"
+- Never mark both on the same screen
+
+### 3.9 Value-Level Emphasis
+
+Draw attention to specific values based on state:
+
+- **Normal value:** `typography.primary` (default)
+- **At capacity:** `semantic.warning` (amber) — "250,000 / 250,000"
+- **Critical:** `semantic.error` (red) — "0 connections"
+- **Healthy:** `semantic.success` (green) — "All systems operational"
+- **Muted/disabled:** `typography.muted` (gray) — inactive values
+
+Use sparingly. If every value is colored, none stand out.
+Color should be exceptional, not decorative.
+
 ---
 
 ## 4. Common Sense Heuristics
@@ -402,7 +477,7 @@ The FlexSpacer pushes the control to the right edge.
       "config": {"direction": "column"},
       "children": [
         {"widget_type": "Label", "config": {"text": "File Sharing"}},
-        {"widget_type": "Label", "config": {"text": "Share files with other devices", "size": 11}}
+        {"widget_type": "Label", "config": {"text": "Share files with other devices", "size": 11, "color": "muted"}}
       ]
     },
     {"widget_type": "FlexSpacer"},
@@ -411,7 +486,48 @@ The FlexSpacer pushes the control to the right edge.
 }
 ```
 
-### 5.3 Labeled Field (Stacked — Form Layout)
+### 5.3 Settings Row with Warning
+
+```json
+{
+  "widget_type": "Flex",
+  "config": {"direction": "row", "spacing": 8},
+  "children": [
+    {
+      "widget_type": "Flex",
+      "config": {"direction": "column"},
+      "children": [
+        {"widget_type": "Label", "config": {"text": "Encryption"}},
+        {"widget_type": "Label", "config": {"text": "⚠ Changing encryption requires restart", "size": 11, "color": "warning"}}
+      ]
+    },
+    {"widget_type": "FlexSpacer"},
+    {"widget_type": "ComboBox", "config": {"options": ["AES-256", "ChaCha20"], "default": "AES-256"}}
+  ]
+}
+```
+
+### 5.4 Required Field (Form Layout)
+
+```json
+{
+  "widget_type": "Flex",
+  "config": {"direction": "column"},
+  "children": [
+    {
+      "widget_type": "Flex",
+      "config": {"direction": "row", "spacing": 4},
+      "children": [
+        {"widget_type": "Label", "config": {"text": "Port"}},
+        {"widget_type": "Label", "config": {"text": "*", "color": "error"}}
+      ]
+    },
+    {"widget_type": "TextField", "config": {"placeholder": "8080"}}
+  ]
+}
+```
+
+### 5.5 Labeled Field (Stacked — Form Layout)
 
 ```json
 {
@@ -617,10 +733,10 @@ increase density. If too cramped, reduce columns or add space.
 
 ## 9. Future Directions
 
-- Text measurement tool (halcyon_measure_text) for content-aware sizing
-- Viewport query tool for spatial computation
+- ComboBox intrinsic width from widest option (layout improvement)
 - Space utilization coefficient (filled vs empty)
 - Layout templates (settings screen, login form, dashboard)
 - Responsive rules (column collapse below breakpoints)
 - Density modes (compact / comfortable / spacious)
-- Proportional negotiation helpers (basis/grow/shrink computation)
+- Color config for Label via named tokens ("muted", "warning", "error", "success")
+- Required field indicator as first-class composition pattern
