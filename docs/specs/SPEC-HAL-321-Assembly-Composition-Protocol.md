@@ -345,4 +345,89 @@ New tools exposed via mcp-bridge for assembly actions:
 - **SPEC-HAL-228 (NavigationHost):** Wireframe mode does NOT use NavigationHost. Live mode (Phase 3) will wire assembly tab/wizard navigation through NavigationHost.
 - **SPEC-HAL-319 (Runtime UI Composition):** Assembly actions are a superset. Widget-level actions remain unchanged. Assembly actions decompose into widget-level operations internally.
 - **SPEC-HAL-082 (Multi-Window):** CreateWindowRegion in wireframe mode simulates windows as GroupBox regions. Live mode (future) could create real OS windows.
+
+# 11. Declarative Composition Extensions
+
+`halcyon_compose` (the bulk-compose MCP tool) accepts a JSON tree of widget specs. Two extensions let a single compose call describe layouts that previously needed multiple round-trips.
+
+## 11.1 Named References — `ref` / `for`
+
+The orchestrator assigns widget IDs at materialization time, so a spec written ahead of time can't say "this Label belongs to that Switch." Two optional fields solve this:
+
+- **`"ref": "<name>"`** — assigns a user-defined name to this widget. Stored in the compose call's local ref table.
+- **`"config.for": "<name>"`** — references another widget by name. After the entire tree is materialized, the bridge resolves every `for` to the matching ref's widget ID and emits a `ConfigureWidget` with `for_widget_id = target` so the widget can wire itself up.
+
+Example — clicking the Label toggles the Switch:
+
+```json
+{
+  "widget_type": "Flex",
+  "config": {"direction": "row", "spacing": 8},
+  "children": [
+    {"widget_type": "Label", "config": {"text": "Beta dashboard", "for": "beta"}},
+    {"widget_type": "FlexSpacer"},
+    {"widget_type": "Switch", "config": {"label": ""}, "ref": "beta"}
+  ]
+}
+```
+
+Resolution semantics:
+
+- A `for` that names no known `ref` is silently ignored — no error.
+- A `ref` with no consumer is silently kept — useful for forward references and for tab content slots (see 11.2).
+- Refs are scoped to a single `halcyon_compose` call. They do not persist across compose calls.
+
+Widget support today:
+
+- **Label** consumes `for_widget_id` and dispatches a synthetic primary `PointerDown` to the target on click. Switch and Checkbox toggle on `Down`, so this is sufficient.
+- Other widgets may opt in by reading `for_widget_id` in their factory branch and acting on it. The bridge always sends the `ConfigureWidget`; ignoring it is allowed.
+
+## 11.2 TabLayout `tab_children`
+
+`CreateTabLayout` returns content area IDs in `AssemblyResult.ids.content_ids` — but those IDs are only known after the call. To populate the tabs in the same compose call, use `tab_children`:
+
+```json
+{
+  "widget_type": "TabLayout",
+  "config": {"tabs": ["General", "Security", "Advanced"]},
+  "tab_children": {
+    "General":  [ {"widget_type": "Checkbox", "config": {"label": "Dark mode"}} ],
+    "Security": [ {"widget_type": "ComboBox", "config": {"options": ["AES-256", "ChaCha20"]}} ],
+    "Advanced": [ {"widget_type": "Label",    "config": {"text": "No settings yet", "color": "muted"}} ]
+  }
+}
+```
+
+Compose engine flow when `widget_type == "TabLayout"`:
+
+1. Send `CreateTabLayout { parent_id, tabs }` and read `AssemblyResult`.
+2. Extract `assembly_id` and `ids.content_ids` from the response.
+3. Append the assembly to `created` with the `content_ids` array surfaced for caller visibility.
+4. For each label in `config.tabs`, if `tab_children["<label>"]` exists, recurse those children into `content_ids[i]` (the i-th content area).
+
+Auto-published refs when the TabLayout has a `ref`:
+
+- **`"<ref>"`** → assembly_id (the TabLayout root)
+- **`"<ref>:<tab_label>"`** → that tab's content_id
+
+Example (using both extensions together — siblings can target a specific tab's content slot once `parent_ref` lands):
+
+```json
+{
+  "widget_type": "TabLayout", "ref": "settings",
+  "config": {"tabs": ["General", "Security"]},
+  "tab_children": {
+    "General":  [ {"widget_type": "Checkbox", "config": {"label": "Dark mode"}} ],
+    "Security": [ {"widget_type": "Checkbox", "config": {"label": "Two-factor auth"}} ]
+  }
+}
+```
+
+After this call: `settings` resolves to the assembly id, `settings:General` to the General content id, `settings:Security` to the Security content id.
+
+Boundary behavior:
+
+- Tab labels in `tab_children` that don't appear in `config.tabs` are silently ignored.
+- Tabs without a `tab_children` entry stay empty (no content widgets added).
+- The standard `children` field is NOT used on a TabLayout spec — content slots are filled exclusively via `tab_children`.
 - **SPEC-HAL-310 (Navigator):** Navigator's multi-view pattern (Grid/List/Thumbnail modes) is a natural candidate for a future CreateNavigator assembly action.
