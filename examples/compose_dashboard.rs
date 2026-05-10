@@ -144,7 +144,7 @@ fn build_sidebar(ws: &mut WsSocket, parent_id: u64) {
         ws,
         parent_id,
         "CPU Usage",
-        "Gauge",
+        "LinearGauge",
         r#"{"min":0,"max":100,"value":67,"label":"%"}"#,
         "Current CPU utilization.",
     );
