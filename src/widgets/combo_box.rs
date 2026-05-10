@@ -1044,10 +1044,29 @@ impl Widget for ComboBox {
             }
         };
 
+        // Popup width: at least 150px or control width, whichever is larger.
+        // Popup left-aligns to control. If it would overflow the viewport right edge,
+        // shift left to stay on-screen.
+        let min_popup_width = 150.0_f32;
+        let popup_width = rect.width.max(min_popup_width);
+
+        let viewport_width = cx
+            .tree
+            .root
+            .and_then(|root| cx.tree.get_rect(root))
+            .map(|r| r.width)
+            .unwrap_or(0.0);
+        let popup_x = if rect.x + popup_width > viewport_width {
+            // Would overflow right — shift left
+            (viewport_width - popup_width).max(0.0)
+        } else {
+            rect.x
+        };
+
         let popup_rect = RectF {
-            x: rect.x,
+            x: popup_x,
             y: popup_y,
-            width: rect.width,
+            width: popup_width,
             height: popup_height,
         };
 
