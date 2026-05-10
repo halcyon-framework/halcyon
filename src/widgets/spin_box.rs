@@ -333,6 +333,10 @@ impl SpinBox {
         self.editing_field.set_text(&self.value_text);
         self.editing_field.select_all();
         self.editing_field.on_capture_enter(cx);
+        // The embedded TextField is owned (not in the tree), so set_text() marked
+        // its layout cache stale but the framework's traversal won't reach it.
+        // Invalidate so SpinBox::layout() runs before paint and rebuilds the cache.
+        cx.invalidate_layout();
     }
 
     /// Commit edit: parse text, clamp, update value, fire callback.
