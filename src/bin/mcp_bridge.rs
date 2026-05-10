@@ -671,11 +671,11 @@ fn handle_set_window_size(wireframe_ws: &str, args: &Value) -> Value {
     let _ = ws.close(None);
 
     let success = response
-        .get("success")
+        .pointer("/kind/CompositionResult/success")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
     let message = response
-        .get("message")
+        .pointer("/kind/CompositionResult/message")
         .and_then(|v| v.as_str())
         .unwrap_or("");
     if success {
@@ -707,11 +707,11 @@ fn handle_get_window_size(wireframe_ws: &str) -> Value {
     let _ = ws.close(None);
 
     let success = response
-        .get("success")
+        .pointer("/kind/CompositionResult/success")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
     let message = response
-        .get("message")
+        .pointer("/kind/CompositionResult/message")
         .and_then(|v| v.as_str())
         .unwrap_or("");
     if success {
