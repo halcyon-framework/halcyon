@@ -972,6 +972,104 @@ fn compose_recursive(
         let nested = child.get("children").and_then(|v| v.as_array());
         let ref_name = child.get("ref").and_then(|v| v.as_str());
 
+        // SPEC-HAL-321: TabLayout is an assembly, not a normal widget. The
+        // engine creates the tab bar + N content areas; the compose tree
+        // populates each content area via tab_children: { "<label>": [...] }.
+        if widget_type == "TabLayout" {
+            let tabs: Vec<String> = config
+                .get("tabs")
+                .and_then(|t| t.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default();
+
+            let action = serde_json::json!({
+                "CreateTabLayout": { "parent_id": parent_id, "tabs": tabs }
+            });
+            let action_str = action.to_string();
+            if let Err(e) = wireframe_send(ws, &action_str) {
+                errors.push(format!("send failed for TabLayout: {}", e));
+                return;
+            }
+
+            match wireframe_read_until(ws, "AssemblyResult", Duration::from_secs(5)) {
+                Ok(response) => {
+                    let success = response
+                        .pointer("/kind/AssemblyResult/success")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    let assembly_id = response
+                        .pointer("/kind/AssemblyResult/assembly_id")
+                        .and_then(|v| v.as_u64());
+                    let content_ids: Vec<u64> = response
+                        .pointer("/kind/AssemblyResult/ids/content_ids")
+                        .and_then(|v| v.as_array())
+                        .map(|arr| arr.iter().filter_map(|id| id.as_u64()).collect())
+                        .unwrap_or_default();
+
+                    if success {
+                        let entry = serde_json::json!({
+                            "widget_type": "TabLayout",
+                            "widget_id": assembly_id,
+                            "parent_id": parent_id,
+                            "content_ids": content_ids,
+                        });
+                        created.push(entry);
+
+                        if let Some(id) = assembly_id {
+                            composed.push((id, child.clone()));
+                            if let Some(name) = ref_name {
+                                refs.insert(name.to_string(), id);
+                                // Also expose per-tab content area refs as
+                                // "<ref>:<tab_label>" so siblings can target
+                                // a specific tab's content slot.
+                                for (i, tab_label) in tabs.iter().enumerate() {
+                                    if let Some(content_id) = content_ids.get(i) {
+                                        refs.insert(format!("{}:{}", name, tab_label), *content_id);
+                                    }
+                                }
+                            }
+                        }
+
+                        // Populate each tab's content area from tab_children.
+                        if let Some(tab_children) =
+                            child.get("tab_children").and_then(|v| v.as_object())
+                        {
+                            for (i, tab_label) in tabs.iter().enumerate() {
+                                let content_id = match content_ids.get(i) {
+                                    Some(id) => *id,
+                                    None => continue,
+                                };
+                                if let Some(kids) =
+                                    tab_children.get(tab_label).and_then(|v| v.as_array())
+                                {
+                                    if !kids.is_empty() {
+                                        compose_recursive(
+                                            ws, content_id, kids, created, errors, refs, composed,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        let msg = response
+                            .pointer("/kind/AssemblyResult/message")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("unknown");
+                        errors.push(format!("TabLayout: {}", msg));
+                    }
+                }
+                Err(e) => {
+                    errors.push(format!("read failed for TabLayout: {}", e));
+                    return;
+                }
+            }
+            continue;
+        }
+
         // Build the action JSON
         let mut action = serde_json::json!({
             "AddWidget": {
