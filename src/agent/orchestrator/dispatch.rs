@@ -237,6 +237,18 @@ fn instruction_to_json(instruction: &Instruction) -> String {
         Instruction::Snapshot { name } => {
             serde_json::json!({"Snapshot": {"name": name, "format": "compact"}})
         }
+
+        Instruction::SetWindowSize { width, height } => {
+            serde_json::json!({"SetWindowSize": {"width": width, "height": height}})
+        }
+
+        Instruction::GetWindowSize => {
+            serde_json::json!({"GetWindowSize": {}})
+        }
+
+        Instruction::SetResizable { resizable } => {
+            serde_json::json!({"SetResizable": {"resizable": resizable}})
+        }
     };
 
     serde_json::to_string(&value).unwrap_or_default()

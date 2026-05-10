@@ -72,4 +72,13 @@ pub enum Instruction {
 
     /// Capture a snapshot of the tree.
     Snapshot { name: String },
+
+    /// Set window dimensions.
+    SetWindowSize { width: f32, height: f32 },
+
+    /// Get window dimensions.
+    GetWindowSize,
+
+    /// Set whether window is resizable.
+    SetResizable { resizable: bool },
 }

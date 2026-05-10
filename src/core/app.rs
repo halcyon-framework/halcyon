@@ -5099,6 +5099,14 @@ enum PendingComposition {
         widget_id: u64,
         note: String,
     },
+    SetWindowSize {
+        width: f32,
+        height: f32,
+    },
+    GetWindowSize,
+    SetResizable {
+        resizable: bool,
+    },
 }
 
 /// SPEC-HAL-317: Convert an AgentAction into a FusedInputEvent.
@@ -5241,6 +5249,9 @@ fn convert_agent_action(
         AgentAction::CreateFormSection { .. } => None,
         AgentAction::CreateWindowRegion { .. } => None,
         AgentAction::Annotate { .. } => None,
+        AgentAction::SetWindowSize { .. } => None,
+        AgentAction::GetWindowSize => None,
+        AgentAction::SetResizable { .. } => None,
     }
 }
 
@@ -7463,6 +7474,30 @@ impl App {
                                                     },
                                                 );
                                             }
+                                            crate::core::agent::AgentAction::SetWindowSize {
+                                                width,
+                                                height,
+                                            } => {
+                                                pending_compositions.push(
+                                                    PendingComposition::SetWindowSize {
+                                                        width: *width,
+                                                        height: *height,
+                                                    },
+                                                );
+                                            }
+                                            crate::core::agent::AgentAction::GetWindowSize => {
+                                                pending_compositions
+                                                    .push(PendingComposition::GetWindowSize);
+                                            }
+                                            crate::core::agent::AgentAction::SetResizable {
+                                                resizable,
+                                            } => {
+                                                pending_compositions.push(
+                                                    PendingComposition::SetResizable {
+                                                        resizable: *resizable,
+                                                    },
+                                                );
+                                            }
                                             _ => {}
                                         }
                                     }
@@ -8047,6 +8082,61 @@ impl App {
                                                         &note,
                                                     );
                                                     crate::core::agent::emit(tx, result);
+                                                }
+                                            }
+                                            PendingComposition::SetWindowSize {
+                                                width,
+                                                height,
+                                            } => {
+                                                let _ = window.request_inner_size(
+                                                    winit::dpi::LogicalSize::new(width, height),
+                                                );
+                                                if let Some(ref tx) = agent_tx {
+                                                    crate::core::agent::emit(
+                                                        tx,
+                                                        crate::core::agent::AgentEventKind::CompositionResult {
+                                                            action: "SetWindowSize".into(),
+                                                            success: true,
+                                                            widget_id: None,
+                                                            message: format!(
+                                                                "Window resized to {}x{}",
+                                                                width, height
+                                                            ),
+                                                        },
+                                                    );
+                                                }
+                                            }
+                                            PendingComposition::GetWindowSize => {
+                                                let size = window.inner_size();
+                                                let w = size.width as f32;
+                                                let h = size.height as f32;
+                                                if let Some(ref tx) = agent_tx {
+                                                    crate::core::agent::emit(
+                                                        tx,
+                                                        crate::core::agent::AgentEventKind::CompositionResult {
+                                                            action: "GetWindowSize".into(),
+                                                            success: true,
+                                                            widget_id: None,
+                                                            message: format!("{}x{}", w, h),
+                                                        },
+                                                    );
+                                                }
+                                            }
+                                            PendingComposition::SetResizable { resizable } => {
+                                                window.set_resizable(resizable);
+                                                if let Some(ref tx) = agent_tx {
+                                                    crate::core::agent::emit(
+                                                        tx,
+                                                        crate::core::agent::AgentEventKind::CompositionResult {
+                                                            action: "SetResizable".into(),
+                                                            success: true,
+                                                            widget_id: None,
+                                                            message: format!(
+                                                                "Resizable: {}",
+                                                                resizable
+                                                            ),
+                                                        },
+                                                    );
                                                 }
                                             }
                                         }

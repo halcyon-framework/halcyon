@@ -143,6 +143,26 @@ fn tool_definitions() -> Value {
                 }
             },
             {
+                "name": "halcyon_set_window_size",
+                "description": "Set the wireframe window dimensions.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "width": { "type": "number" },
+                        "height": { "type": "number" }
+                    },
+                    "required": ["width", "height"]
+                }
+            },
+            {
+                "name": "halcyon_get_window_size",
+                "description": "Get the current wireframe window dimensions.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {}
+                }
+            },
+            {
                 "name": "halcyon_create_tab_layout",
                 "description": "SPEC-HAL-321: Create a tabbed layout with N content regions. Returns assembly_id, tab_bar_id, content_ids.",
                 "inputSchema": {
@@ -629,6 +649,78 @@ ASSEMBLIES (SPEC-HAL-321)
   Annotate             — widget_id, note
 "#;
 
+fn handle_set_window_size(wireframe_ws: &str, args: &Value) -> Value {
+    let width = args.get("width").and_then(|v| v.as_f64()).unwrap_or(800.0);
+    let height = args.get("height").and_then(|v| v.as_f64()).unwrap_or(600.0);
+
+    let action = json!({"SetWindowSize": {"width": width, "height": height}});
+    let action_str = action.to_string();
+
+    let mut ws = match wireframe_connect(wireframe_ws) {
+        Ok(w) => w,
+        Err(e) => return err_text(e),
+    };
+    if let Err(e) = wireframe_send(&mut ws, &action_str) {
+        return err_text(e);
+    }
+    let response = match wireframe_read_until(&mut ws, "CompositionResult", Duration::from_secs(2))
+    {
+        Ok(v) => v,
+        Err(e) => return err_text(e),
+    };
+    let _ = ws.close(None);
+
+    let success = response
+        .get("success")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let message = response
+        .get("message")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if success {
+        ok_text(format!(
+            "Window resized to {}x{}: {}",
+            width, height, message
+        ))
+    } else {
+        err_text(format!("Failed to resize window: {}", message))
+    }
+}
+
+fn handle_get_window_size(wireframe_ws: &str) -> Value {
+    let action = json!({"GetWindowSize": {}});
+    let action_str = action.to_string();
+
+    let mut ws = match wireframe_connect(wireframe_ws) {
+        Ok(w) => w,
+        Err(e) => return err_text(e),
+    };
+    if let Err(e) = wireframe_send(&mut ws, &action_str) {
+        return err_text(e);
+    }
+    let response = match wireframe_read_until(&mut ws, "CompositionResult", Duration::from_secs(2))
+    {
+        Ok(v) => v,
+        Err(e) => return err_text(e),
+    };
+    let _ = ws.close(None);
+
+    let success = response
+        .get("success")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let message = response
+        .get("message")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if success {
+        ok_text(message.to_string())
+    } else {
+        err_text(format!("Failed to get window size: {}", message))
+    }
+}
+
 fn handle_widget_catalog() -> Value {
     ok_text(WIDGET_CATALOG)
 }
@@ -934,6 +1026,8 @@ fn main() {
                     "halcyon_move_widget" => handle_move_widget(&wireframe_ws, &arguments),
                     "halcyon_clear_children" => handle_clear_children(&wireframe_ws, &arguments),
                     "halcyon_widget_catalog" => handle_widget_catalog(),
+                    "halcyon_set_window_size" => handle_set_window_size(&wireframe_ws, &arguments),
+                    "halcyon_get_window_size" => handle_get_window_size(&wireframe_ws),
                     "halcyon_create_tab_layout" => {
                         handle_create_tab_layout(&wireframe_ws, &arguments)
                     }
