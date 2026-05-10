@@ -36,7 +36,7 @@ impl SectionHeader {
 
     /// INV-E3: Primary text font size — emphasized, theme-proportional.
     fn primary_font_size(base: f32) -> f32 {
-        (base * 1.15).round()
+        (base * 1.25).round()
     }
 
     /// Gap between primary and secondary text — theme-proportional.
@@ -68,7 +68,13 @@ impl Widget for SectionHeader {
         let (primary_w, _) = cx.text_engine.measure(&self.primary, primary_font_size);
         let primary_metrics = cx.text_engine.metrics(&self.primary, primary_font_size);
 
-        let mut total_height = primary_metrics.line_height;
+        let top_margin = if constraints.min_height > 0.0 {
+            0.0 // Don't add margin if constrained
+        } else {
+            8.0 // Breathing room above section header
+        };
+
+        let mut total_height = top_margin + primary_metrics.line_height;
         let mut max_width = primary_w;
 
         // Measure optional secondary text (regular size)
@@ -91,18 +97,24 @@ impl Widget for SectionHeader {
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         let base_font_size = cx.theme.typography.font_size;
         let primary_font_size = Self::primary_font_size(base_font_size);
+        let top_margin = 8.0;
 
-        // INV-E3: Primary text — emphasized size, primary color
+        // INV-E3: Primary text — emphasized size, muted color (structural marker)
         let primary_run = cx.text_engine.shape(&self.primary, primary_font_size);
-        let primary_color = cx.theme.colors.typography.primary;
-        cx.text_engine
-            .draw(&primary_run, rect.x, rect.y, primary_color, cx.scene);
+        let primary_color = cx.theme.colors.typography.muted;
+        cx.text_engine.draw(
+            &primary_run,
+            rect.x,
+            rect.y + top_margin,
+            primary_color,
+            cx.scene,
+        );
 
         // INV-E3: Secondary text — regular size, secondary color
         if let Some(ref secondary) = self.secondary {
             let primary_metrics = cx.text_engine.metrics(&self.primary, primary_font_size);
             let gap = Self::text_gap(primary_metrics.line_height);
-            let secondary_y = rect.y + primary_metrics.line_height + gap;
+            let secondary_y = rect.y + top_margin + primary_metrics.line_height + gap;
 
             let secondary_run = cx.text_engine.shape(secondary, base_font_size);
             let secondary_color = cx.theme.colors.typography.secondary;
