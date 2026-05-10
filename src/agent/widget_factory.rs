@@ -111,15 +111,39 @@ pub fn create_widget(widget_type: &str, config: &Value) -> Option<Box<dyn Widget
             Some(Box::new(crate::widgets::button::Button::with_text(text)))
         }
         "ComboBox" => {
-            let options: Vec<String> = config
-                .get("options")
-                .and_then(|v| v.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                        .collect()
-                })
-                .unwrap_or_else(|| vec!["Option A".into(), "Option B".into(), "Option C".into()]);
+            let raw_options = config.get("options").and_then(|v| v.as_array());
+
+            // Detect format: first element is an object with "label" → rich;
+            // otherwise simple list of strings.
+            let rich_pairs: Option<Vec<(String, String)>> = raw_options.and_then(|arr| {
+                if arr.first().and_then(|v| v.as_object()).is_some() {
+                    Some(
+                        arr.iter()
+                            .filter_map(|v| {
+                                let label = v.get("label")?.as_str()?.to_string();
+                                let value = v.get("value")?.as_str()?.to_string();
+                                Some((label, value))
+                            })
+                            .collect(),
+                    )
+                } else {
+                    None
+                }
+            });
+
+            let simple_labels: Vec<String> = if rich_pairs.is_some() {
+                Vec::new()
+            } else {
+                raw_options
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                            .collect()
+                    })
+                    .unwrap_or_else(|| {
+                        vec!["Option A".into(), "Option B".into(), "Option C".into()]
+                    })
+            };
 
             let allow_empty = config
                 .get("allow_empty")
@@ -131,20 +155,33 @@ pub fn create_widget(widget_type: &str, config: &Value) -> Option<Box<dyn Widget
                 .and_then(|v| v.as_str())
                 .unwrap_or("—");
 
-            let mut display_options = Vec::new();
-            if allow_empty {
-                display_options.push(empty_label.to_string());
-            }
-            display_options.extend(options.clone());
+            let mut cb = if let Some(pairs) = &rich_pairs {
+                let mut display_pairs: Vec<(String, String)> = Vec::new();
+                if allow_empty {
+                    display_pairs.push((empty_label.to_string(), String::new()));
+                }
+                display_pairs.extend(pairs.iter().cloned());
+                crate::widgets::combo_box::ComboBox::simple_with_values(display_pairs)
+            } else {
+                let mut display_options: Vec<String> = Vec::new();
+                if allow_empty {
+                    display_options.push(empty_label.to_string());
+                }
+                display_options.extend(simple_labels.iter().cloned());
+                crate::widgets::combo_box::ComboBox::simple(display_options)
+            };
 
-            let mut cb = crate::widgets::combo_box::ComboBox::simple(display_options);
-
-            // Set initial value: explicit default, or first option
+            // Set initial value: explicit default, or first option's label
+            let first_label: Option<String> = if let Some(pairs) = &rich_pairs {
+                pairs.first().map(|(label, _)| label.clone())
+            } else {
+                simple_labels.first().cloned()
+            };
             let default_value = config
                 .get("default")
                 .and_then(|v| v.as_str())
                 .map(String::from)
-                .or_else(|| options.first().cloned());
+                .or(first_label);
 
             if let Some(val) = default_value {
                 cb.set_input_text(val);

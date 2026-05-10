@@ -189,6 +189,9 @@ pub struct ComboBox {
     /// Widest measured option label (logical px). Computed in layout, read in
     /// paint_overlay to size the popup so the longest option fits without truncation.
     widest_option_px: Cell<f32>,
+    /// Programmatic values for each option (parallel by OptionId to snapshot.items).
+    /// Empty vec or empty string means label IS the value (simple mode).
+    option_values: Vec<(OptionId, String)>,
 }
 
 impl ComboBox {
@@ -226,6 +229,7 @@ impl ComboBox {
             popup_closing: Cell::new(false),
             last_frame_time_ms: Cell::new(0),
             widest_option_px: Cell::new(0.0),
+            option_values: Vec::new(),
         }
     }
 
@@ -266,6 +270,85 @@ impl ComboBox {
         cb.set_options(&borrowed);
         cb.set_close_on_text_click(true);
         cb
+    }
+
+    /// Standalone constructor for runtime composition with separate display
+    /// labels and programmatic values. Display shows the label; the value is
+    /// retrieved via `committed_value_string()`.
+    pub fn simple_with_values(options: Vec<(String, String)>) -> Self {
+        use crate::model::selection_resolver::{
+            CommittedValue, RejectionReason, ResolverDecision, ResolverHandle, ResolverInput,
+            SelectionResolver,
+        };
+
+        struct PickHighlightedResolver;
+        impl SelectionResolver for PickHighlightedResolver {
+            fn resolve(&self, input: &ResolverInput<'_>) -> ResolverDecision {
+                if let Some(id) = input.highlighted_id {
+                    ResolverDecision::Commit(CommittedValue::ExistingOption(id))
+                } else {
+                    ResolverDecision::Reject(RejectionReason::NoMatch)
+                }
+            }
+        }
+
+        let mut cb = Self::new(ResolverHandle::new(PickHighlightedResolver));
+
+        let entries: Vec<(OptionId, String, String)> = options
+            .into_iter()
+            .enumerate()
+            .map(|(i, (label, value))| (OptionId::from_raw(i as u64), label, value))
+            .collect();
+
+        let label_only: Vec<(OptionId, &str)> = entries
+            .iter()
+            .map(|(id, label, _)| (*id, label.as_str()))
+            .collect();
+        cb.set_options(&label_only);
+
+        cb.option_values = entries
+            .iter()
+            .map(|(id, _, value)| (*id, value.clone()))
+            .collect();
+
+        cb.set_close_on_text_click(true);
+        cb
+    }
+
+    /// Set options with separate display labels and programmatic values.
+    pub fn set_options_with_values(&mut self, options: &[(OptionId, &str, &str)]) {
+        let label_only: Vec<(OptionId, &str)> =
+            options.iter().map(|(id, label, _)| (*id, *label)).collect();
+        self.set_options(&label_only);
+
+        self.option_values = options
+            .iter()
+            .map(|(id, _, value)| (*id, value.to_string()))
+            .collect();
+    }
+
+    /// Programmatic value for the currently latched commit, or None if no
+    /// commit is pending. Returns the rich-mode value string when set, else
+    /// falls back to the display label (simple mode).
+    pub fn committed_value_string(&self) -> Option<String> {
+        let committed = self.committed_latch.as_ref()?;
+        match committed {
+            CommittedValue::ExistingOption(id) => {
+                if let Some((_, value)) =
+                    self.option_values.iter().find(|(opt_id, _)| *opt_id == *id)
+                {
+                    if !value.is_empty() {
+                        return Some(value.clone());
+                    }
+                }
+                self.snapshot
+                    .items
+                    .iter()
+                    .find(|(opt_id, _)| *opt_id == *id)
+                    .map(|(_, label)| label.clone())
+            }
+            _ => None,
+        }
     }
 
     /// Replace-only snapshot update (SPEC-HAL-188A §4.2).
