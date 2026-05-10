@@ -942,6 +942,12 @@ impl Slider {
         self.value_field.set_text(&self.value_text);
         self.value_field.select_all();
         self.value_field.on_capture_enter(cx);
+        // The embedded TextField is owned (not in the tree), so set_text() marked
+        // its layout cache stale but the framework's traversal won't reach it.
+        // Invalidate so Slider::layout() runs before paint and rebuilds the cache
+        // via the existing `if self.value_editing { self.value_field.layout(...) }`
+        // branch.
+        cx.invalidate_layout();
     }
 
     /// Commit value edit: parse, clamp, update value.

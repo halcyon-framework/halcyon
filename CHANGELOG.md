@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.19.1-alpha] — 2026-05-10
+
+### Fixed
+- **Slider edit-mode entry no longer panics with `TextLayoutCache STALE`** — same shape as the SpinBox 0.17.1 fix. `enter_value_edit()` calls `value_field.set_text()`, marking the embedded TextField's layout cache stale; the field is owned (not in the widget tree) so the framework's layout traversal does not reach it on its own. `enter_value_edit` now calls `cx.invalidate_layout()` so `Slider::layout()` runs before paint and rebuilds the cache via the existing `if self.value_editing { self.value_field.layout(...) }` branch. Without this, double-clicking the value chip panicked when paint read the stale cache before any layout pass had run.
+
 ## [0.19.0-alpha] — 2026-05-10
 
 ### Added
