@@ -148,8 +148,8 @@ fn tool_definitions() -> Value {
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "width": { "type": "number" },
-                        "height": { "type": "number" }
+                        "width": { "type": "number", "description": "Window width in logical pixels" },
+                        "height": { "type": "number", "description": "Window height in logical pixels" }
                     },
                     "required": ["width", "height"]
                 }
