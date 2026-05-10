@@ -149,8 +149,7 @@ pub(super) fn run_autonomous(
         if let Ok(mut s) = state.lock() {
             s.processing = true;
         }
-        let layout =
-            ask_for_layout(llm, section_name, &widgets).unwrap_or_else(|| "column".into());
+        let layout = ask_for_layout(llm, section_name, &widgets).unwrap_or_else(|| "column".into());
         if let Ok(mut s) = state.lock() {
             s.processing = false;
         }
@@ -441,10 +440,7 @@ fn extract_json_array(text: &str) -> Option<String> {
         .collect();
 
     if !lines.is_empty() {
-        let arr: Vec<Value> = lines
-            .iter()
-            .map(|l| Value::String(l.to_string()))
-            .collect();
+        let arr: Vec<Value> = lines.iter().map(|l| Value::String(l.to_string())).collect();
         eprintln!(
             "[Playground] Fallback: parsed {} lines as plain text sections",
             arr.len()
