@@ -2423,6 +2423,15 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool, dept
     // Scroll transform is applied by ScrollNode during batcher flattening.
     // SPEC-HAL-035: Propagate subtree_dirty to children
     for child_id in children {
+        // SPEC-HAL-321: Skip children whose rect has been collapsed to zero
+        // by a content multiplexer (e.g. TabSwitcher hides inactive tabs by
+        // setting rect to zero). Layout was still run on these nodes (so
+        // INV-PAINT-REQUIRES-LAYOUT-EPOCH holds), but they must not paint.
+        if let Some(child_rect) = cx.tree.get_absolute_paint_rect(child_id) {
+            if child_rect.width <= 0.0 && child_rect.height <= 0.0 {
+                continue;
+            }
+        }
         paint_node(child_id, cx, subtree_dirty, depth + 1);
     }
 

@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.20.3-alpha] — 2026-05-10
+
+### Fixed
+- **TabSwitcher inactive tabs no longer paint over active content** — `paint_node` iterated children unconditionally; zero-size layout did not stop the framework from descending into the subtree, so inactive tab content rendered on top of the active tab at (0,0). The traversal now skips children whose `absolute_paint_rect` has both `width ≤ 0` and `height ≤ 0`. Layout still runs on those nodes (TabSwitcher lays them out with `Constraints::tight(Size::zero())`), so `INV-PAINT-REQUIRES-LAYOUT-EPOCH` is still satisfied; only paint is skipped. Normal widgets always have non-zero rects, so this only affects content multiplexers that deliberately collapse children.
+
 ## [0.20.2-alpha] — 2026-05-10
 
 ### Fixed
