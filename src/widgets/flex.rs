@@ -316,7 +316,10 @@ impl Flex {
             let free = (main_max_space - total_base).max(0.0);
             let total_grow: f32 = items.iter().map(|it| it.grow).sum();
 
-            if total_grow > 0.0 {
+            // Guard: if free space is infinite (parent gave unbounded
+            // constraints, e.g., ScrollArea), don't distribute.
+            // Children stay at their base_main.
+            if total_grow > 0.0 && free.is_finite() {
                 for it in &mut items {
                     let share = free * (it.grow / total_grow);
                     it.final_main = it.base_main + share;
