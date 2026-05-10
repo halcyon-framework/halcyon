@@ -402,10 +402,6 @@ impl Widget for SpinBox {
 
         let width = total_width.min(constraints.max_width);
         let height = height.clamp(constraints.min_height, constraints.max_height);
-        eprintln!(
-            "[SpinBox::layout] max_w={:.1} total={:.1} btn={:.1} val={:.1} final={:.1}",
-            constraints.max_width, total_width, button_width, value_width, width
-        );
         self.layout_bounds = Size::new(width, height);
         LayoutResult::fit(self.layout_bounds)
     }

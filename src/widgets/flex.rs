@@ -225,34 +225,20 @@ impl Flex {
         let main_max_space = main_max(&content_constraints, self.axis);
         let cross_max_space = cross_max(&content_constraints, self.axis);
 
-        // Default measure constraints: bounded on both axes (fill behavior
-        // for children with grow > 0). Children with grow == 0 are measured
-        // separately with unbounded main-axis so they report natural size.
-        let measure_constraints = Constraints::new(
-            0.0,
-            content_constraints.max_width,
-            0.0,
-            content_constraints.max_height,
-        );
         let mut items: Vec<FlexItem> = Vec::with_capacity(children.len());
 
         for &child_id in children {
             let flex = cx.tree.get_flex(child_id);
 
-            // Children with grow=0 are measured with unbounded main-axis
-            // so they report their natural/intrinsic size.
-            // Children with grow>0 use bounded measurement (fill behavior).
-            let child_constraints = if flex.grow == 0.0 {
-                match self.axis {
-                    Axis::Horizontal => {
-                        Constraints::new(0.0, f32::INFINITY, 0.0, content_constraints.max_height)
-                    }
-                    Axis::Vertical => {
-                        Constraints::new(0.0, content_constraints.max_width, 0.0, f32::INFINITY)
-                    }
+            // Measure ALL children with unbounded main axis to get
+            // natural/intrinsic size. Grow distribution adds space later.
+            let child_constraints = match self.axis {
+                Axis::Horizontal => {
+                    Constraints::new(0.0, f32::INFINITY, 0.0, content_constraints.max_height)
                 }
-            } else {
-                measure_constraints
+                Axis::Vertical => {
+                    Constraints::new(0.0, content_constraints.max_width, 0.0, f32::INFINITY)
+                }
             };
 
             let measured_size = cx.layout_child(child_id, child_constraints);
@@ -270,22 +256,6 @@ impl Flex {
             } else {
                 measured_cross
             };
-
-            let child_type = cx
-                .tree
-                .node(child_id)
-                .map(|n| n.widget.debug_type_name())
-                .unwrap_or("?");
-            if child_type == "SpinBox" || child_type == "Flex" {
-                let child_max_w = match self.axis {
-                    Axis::Horizontal => child_constraints.max_width,
-                    Axis::Vertical => child_constraints.max_height,
-                };
-                eprintln!(
-                    "[Flex::measure] axis={:?} child={} grow={:.1} max_w={:.1} measured=({:.1},{:.1})",
-                    self.axis, child_type, flex.grow, child_max_w, measured_main, measured_cross
-                );
-            }
 
             // Invariant 4.1.1-2: Measurements must be valid (non-negative, non-NaN)
             debug_assert!(

@@ -366,12 +366,6 @@ impl Widget for Button {
 
                 // SPEC-HAL-093 v3: Focus = thickened dark border (2 physical px), NOT colored ring
                 let focus_alpha = self.focus_t.get();
-                eprintln!(
-                    "[Button::paint] focused={} focus_t={:.3} alpha_gate={}",
-                    self.focused,
-                    focus_alpha,
-                    focus_alpha > 0.001
-                );
                 if focus_alpha > 0.001 {
                     let focus_color = cx.theme.colors.borders.strong.with_alpha(focus_alpha);
                     let two_px = 2.0 * one_px;
