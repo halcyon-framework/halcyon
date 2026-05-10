@@ -596,6 +596,15 @@ impl TextField {
     /// SPEC-HAL-141: Takes &mut self - called from layout/event phase only, not paint.
     fn ensure_focus_visible(&mut self, text_viewport: RectF, caret_margin: f32) {
         let viewport_width = text_viewport.width;
+
+        // Guard: zero-width viewport during intermediate layout passes
+        // (e.g. rapid composition while the tree is still being built).
+        // Scrolling is meaningless in a zero-width viewport, and the
+        // post-condition assertion below cannot hold.
+        if viewport_width < 1.0 {
+            return;
+        }
+
         let content_width = self.text_width_from_boundaries();
         let scroll_x_before = self.state.scroll_x;
 

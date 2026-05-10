@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.20.1-alpha] — 2026-05-10
+
+### Fixed
+- **TextField INV-H.VIS1 panic on zero-width viewport** — `ensure_focus_visible` now returns early when `viewport_width < 1.0`. During rapid composition (e.g. compose_dashboard building dozens of widgets in a frame), TextField can receive a transient layout pass with `max_width == 0` before the tree is fully laid out; the existing post-condition asserted the focus target is visible inside the viewport, which cannot hold for a zero-width viewport. The assertion is unchanged for non-zero viewports.
+
 ## [0.20.0-alpha] — 2026-05-10
 
 ### Added
