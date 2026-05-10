@@ -172,7 +172,9 @@ impl VirtualizationEngine {
         // Last visible (exclusive): first row whose top > viewport_bottom.
         // Row i has top = i*h. Old code processes row if top <= viewport_bottom.
         // Exclusive end = floor(viewport_bottom / h) + 1.
-        let last = ((viewport_bottom / h).floor().max(0.0) as usize + 1).min(row_count);
+        let last = ((viewport_bottom / h).floor().max(0.0) as usize)
+            .saturating_add(1)
+            .min(row_count);
 
         let y_offset = first as f32 * h;
         (first, last, y_offset)
