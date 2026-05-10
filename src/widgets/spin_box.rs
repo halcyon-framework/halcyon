@@ -354,8 +354,37 @@ impl Widget for SpinBox {
     ) -> LayoutResult {
         let geom = &cx.theme.geometry.spin_box;
         let button_width = geom.button_width;
-        let value_width = geom.value_width;
         let height = geom.height;
+
+        // Content-aware value area: fits the widest formatted value in the
+        // [min..max] range so a SpinBox in a tight Flex row (grow=0) doesn't
+        // clip its own digits. Falls back to the theme value_width and a
+        // "999" floor so an unbounded SpinBox stays usable.
+        let font_size = cx.theme.typography.font_size;
+        let padding_x = cx.theme.geometry.text_field.padding_x;
+        let widest_value_text = match (self.domain.min, self.domain.max) {
+            (Some(lo), Some(hi)) => {
+                let lo_text = format!("{}", lo);
+                let hi_text = format!("{}", hi);
+                if hi_text.len() >= lo_text.len() {
+                    hi_text
+                } else {
+                    lo_text
+                }
+            }
+            (Some(v), None) | (None, Some(v)) => format!("{}", v),
+            (None, None) => self.value_text.clone(),
+        };
+        let widest_text_w = if widest_value_text.is_empty() {
+            0.0
+        } else {
+            cx.text_engine.measure(&widest_value_text, font_size).0
+        };
+        let floor_w = cx.text_engine.measure("999", font_size).0;
+        let value_width = (widest_text_w + padding_x * 2.0)
+            .max(floor_w + padding_x * 2.0)
+            .max(geom.value_width);
+
         let control_width = button_width + value_width + button_width;
 
         // Cache geometry for handle_event (no theme access in EventContext).

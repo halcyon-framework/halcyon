@@ -227,7 +227,25 @@ pub fn create_widget(widget_type: &str, config: &Value) -> Option<Box<dyn Widget
                     .with_display_style(style),
             ))
         }
-        "SpinBox" => Some(Box::new(crate::widgets::spin_box::SpinBox::new())),
+        "SpinBox" => {
+            let mut sb = crate::widgets::spin_box::SpinBox::new();
+            if let Some(min) = config.get("min").and_then(|v| v.as_i64()) {
+                sb = sb.with_min(min);
+            }
+            if let Some(max) = config.get("max").and_then(|v| v.as_i64()) {
+                sb = sb.with_max(max);
+            }
+            if let Some(step) = config.get("step").and_then(|v| v.as_i64()) {
+                sb = sb.with_step(step);
+            }
+            if let Some(value) = config.get("value").and_then(|v| v.as_i64()) {
+                sb = sb.with_value(value);
+            }
+            if let Some(label) = config.get("label").and_then(|v| v.as_str()) {
+                sb = sb.with_label(label);
+            }
+            Some(Box::new(sb))
+        }
         "RadioGroup" => {
             let count = config
                 .get("options")
