@@ -92,6 +92,16 @@ impl SliderDomain {
     }
 }
 
+/// Which side the editable value field appears on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ValueFieldSide {
+    /// Value field appears to the left of the track.
+    Left,
+    /// Value field appears to the right of the track.
+    #[default]
+    Right,
+}
+
 /// Pure reducer for Slider state.
 ///
 /// Returns `Some(new_value)` when value actually changes.
@@ -188,6 +198,11 @@ pub struct Slider {
     value_edit_start: f32,
     /// Cached value field rect (widget-local coords) from paint, for hit-testing.
     cached_value_field_rect: Cell<RectF>,
+    /// Which side the value field appears on (Left or Right).
+    value_field_side: ValueFieldSide,
+    /// Cached widget-local x where the track starts. Set in paint, read by
+    /// x_to_value/x_to_value_bar so hit-testing matches the side-aware paint.
+    cached_track_offset_x: Cell<f32>,
 }
 
 impl Slider {
@@ -236,7 +251,15 @@ impl Slider {
             value_editing: false,
             value_edit_start: 0.0,
             cached_value_field_rect: Cell::new(RectF::zero()),
+            value_field_side: ValueFieldSide::Right,
+            cached_track_offset_x: Cell::new(0.0),
         }
+    }
+
+    /// Place the editable value field on the given side of the track.
+    pub fn with_value_field_side(mut self, side: ValueFieldSide) -> Self {
+        self.value_field_side = side;
+        self
     }
 
     /// Create a slider with a step value.
@@ -352,8 +375,11 @@ impl Slider {
         let thumb_d = self.cached_thumb_snapped.get();
         let thumb_radius = thumb_d * 0.5;
         let usable = track_w - thumb_d;
+        // Translate widget-local x to track-local x (track may be offset when
+        // value field is on the left).
+        let track_local_x = local_x - self.cached_track_offset_x.get();
         let t = if usable > 0.0 {
-            ((local_x - thumb_radius) / usable).clamp(0.0, 1.0)
+            ((track_local_x - thumb_radius) / usable).clamp(0.0, 1.0)
         } else {
             0.0
         };
@@ -379,18 +405,22 @@ impl Slider {
 
     /// Convert a local X position to a domain value for bar style (no thumb offset).
     fn x_to_value_bar(&self, local_x: f32) -> f32 {
-        let t = (local_x / self.cached_paint_width.get()).clamp(0.0, 1.0);
+        let track_local_x = local_x - self.cached_track_offset_x.get();
+        let t = (track_local_x / self.cached_paint_width.get()).clamp(0.0, 1.0);
         self.domain.denormalize(t)
     }
 
-    fn paint_label(&self, cx: &mut PaintContext, rect: RectF, track_length: f32) {
+    fn paint_label(&self, cx: &mut PaintContext, rect: RectF, track_x: f32, actual_track_w: f32) {
         let theme = cx.theme;
         let geom = &theme.geometry.slider;
-        let mut text_x = rect.x + track_length;
+
+        // Label is always drawn after the track end.
+        let mut label_x = track_x + actual_track_w;
+        let mut label_w = 0.0_f32;
 
         // SPEC-HAL-208 INV-C2: Paint label text after track
         if let Some(label_text) = &self.label {
-            text_x += geom.label_gap;
+            label_x += geom.label_gap;
             let font_size = theme.typography.font_size;
             let run = cx.text_engine.shape(label_text, font_size);
             let metrics = cx.text_engine.font_metrics(font_size);
@@ -408,23 +438,36 @@ impl Slider {
                 theme.colors.typography.primary
             };
             let (w, _) = cx.text_engine.measure(label_text, font_size);
+            label_w = w;
             cx.text_engine
-                .draw(&run, text_x, label_y, text_color, cx.scene);
-            text_x += w;
+                .draw(&run, label_x, label_y, text_color, cx.scene);
         }
 
         // SPEC-HAL-210 INV-C2 (revised): Value label may be editable.
         if self.show_value {
-            text_x += geom.label_gap;
             let font_size = theme.typography.font_size;
             let padding_x = theme.geometry.text_field.padding_x;
             let max_text = self.max_value_text();
             let (max_w, _) = cx.text_engine.measure(&max_text, font_size);
             let value_field_width = max_w + padding_x * 2.0;
-            let value_rect = RectF::new(text_x, rect.y, value_field_width, rect.height);
+
+            // Value field x depends on configured side.
+            let value_field_x = match self.value_field_side {
+                ValueFieldSide::Right => {
+                    // Right of track (after the label, if any).
+                    if self.label.is_some() {
+                        label_x + label_w + geom.label_gap
+                    } else {
+                        track_x + actual_track_w + geom.label_gap
+                    }
+                }
+                ValueFieldSide::Left => rect.x,
+            };
+
+            let value_rect = RectF::new(value_field_x, rect.y, value_field_width, rect.height);
             // Cache rect in widget-local coords for hit-testing.
             self.cached_value_field_rect.set(RectF::new(
-                text_x - rect.x,
+                value_field_x - rect.x,
                 0.0,
                 value_field_width,
                 rect.height,
@@ -499,7 +542,7 @@ impl Slider {
         let theme = cx.theme;
         let geom = &theme.geometry.slider;
 
-        let track_length = geom.track_length;
+        let _track_length = geom.track_length;
         let track_thickness = geom.track_thickness;
         let thumb_diameter = geom.thumb_diameter;
 
@@ -510,17 +553,51 @@ impl Slider {
         // 1-physical-pixel sunken sculpted border (input control).
         let scale = cx.scale_factor;
         let one_px = cx.one_px();
-        let actual_track_w = rect.width;
-        let bx = snap_to_physical(rect.x, scale);
+
+        // Reserve space for the optional label and value field so the track
+        // (and its hit area) does not overlap them. Compute side-aware track_x.
+        let font_size = theme.typography.font_size;
+        let label_w = if let Some(label_text) = &self.label {
+            cx.text_engine.measure(label_text, font_size).0
+        } else {
+            0.0
+        };
+        let value_field_width = if self.show_value {
+            let padding_x = theme.geometry.text_field.padding_x;
+            let max_text = self.max_value_text();
+            let (max_w, _) = cx.text_engine.measure(&max_text, font_size);
+            max_w + padding_x * 2.0
+        } else {
+            0.0
+        };
+        let label_extras = if self.label.is_some() {
+            geom.label_gap + label_w
+        } else {
+            0.0
+        };
+        let value_extras = if self.show_value {
+            geom.label_gap + value_field_width
+        } else {
+            0.0
+        };
+        let actual_track_w = (rect.width - label_extras - value_extras).max(0.0);
+        let track_x = if self.show_value && self.value_field_side == ValueFieldSide::Left {
+            rect.x + value_field_width + geom.label_gap
+        } else {
+            rect.x
+        };
+
+        let bx = snap_to_physical(track_x, scale);
         let by = snap_to_physical(track_y, scale);
-        let br = snap_to_physical(rect.x + actual_track_w, scale);
+        let br = snap_to_physical(track_x + actual_track_w, scale);
         let bb = snap_to_physical(track_y + track_thickness, scale);
         let bw = br - bx;
         let bh = bb - by;
         let snapped_track = RectF::new(bx, by, bw, bh);
 
-        // Cache the actual rendered track width for handle_event pointer mapping.
+        // Cache the actual rendered track width and offset for handle_event pointer mapping.
         self.cached_paint_width.set(bw);
+        self.cached_track_offset_x.set(track_x - rect.x);
 
         // Background fill
         let track_bg = theme.colors.surfaces.content;
@@ -644,14 +721,14 @@ impl Slider {
             None,
         );
 
-        self.paint_label(cx, rect, actual_track_w);
+        self.paint_label(cx, rect, track_x, actual_track_w);
     }
 
     fn paint_bar_style(&self, cx: &mut PaintContext, rect: RectF) {
         let theme = cx.theme;
         let geom = &theme.geometry.track_bar;
         let slider_geom = &theme.geometry.slider;
-        let track_length = slider_geom.track_length;
+        let _track_length = slider_geom.track_length;
         let bar_height = geom.bar_height;
 
         let bar_y = rect.y + (rect.height - bar_height) * 0.5;
@@ -660,14 +737,48 @@ impl Slider {
         // 1-physical-pixel sunken sculpted border (input control).
         let scale = cx.scale_factor;
         let one_px = cx.one_px();
-        let actual_track_w = rect.width;
-        let bx = snap_to_physical(rect.x, scale);
+
+        // Reserve space for the optional label and value field so the bar
+        // (and its hit area) does not overlap them. Compute side-aware track_x.
+        let font_size = theme.typography.font_size;
+        let label_w = if let Some(label_text) = &self.label {
+            cx.text_engine.measure(label_text, font_size).0
+        } else {
+            0.0
+        };
+        let value_field_width = if self.show_value {
+            let padding_x = theme.geometry.text_field.padding_x;
+            let max_text = self.max_value_text();
+            let (max_w, _) = cx.text_engine.measure(&max_text, font_size);
+            max_w + padding_x * 2.0
+        } else {
+            0.0
+        };
+        let label_extras = if self.label.is_some() {
+            slider_geom.label_gap + label_w
+        } else {
+            0.0
+        };
+        let value_extras = if self.show_value {
+            slider_geom.label_gap + value_field_width
+        } else {
+            0.0
+        };
+        let actual_track_w = (rect.width - label_extras - value_extras).max(0.0);
+        let track_x = if self.show_value && self.value_field_side == ValueFieldSide::Left {
+            rect.x + value_field_width + slider_geom.label_gap
+        } else {
+            rect.x
+        };
+
+        let bx = snap_to_physical(track_x, scale);
         let by = snap_to_physical(bar_y, scale);
-        let br = snap_to_physical(rect.x + actual_track_w, scale);
+        let br = snap_to_physical(track_x + actual_track_w, scale);
         let bb = snap_to_physical(bar_y + bar_height, scale);
         let bw = br - bx;
         let bh = bb - by;
         self.cached_paint_width.set(bw);
+        self.cached_track_offset_x.set(track_x - rect.x);
         let snapped_bar = RectF::new(bx, by, bw, bh);
 
         // Background fill
@@ -761,7 +872,7 @@ impl Slider {
         );
         cx.scene.push_rect(handle_rect, handle_color, 4, None);
 
-        self.paint_label(cx, rect, actual_track_w);
+        self.paint_label(cx, rect, track_x, actual_track_w);
     }
 
     fn paint_radial_style(&self, cx: &mut PaintContext, rect: RectF) {
@@ -804,7 +915,10 @@ impl Slider {
             None,
         );
 
-        self.paint_label(cx, rect, size);
+        // Radial gauge does not support side switching — track_x is rect.x,
+        // actual_track_w is the gauge size; value field/label still flow after.
+        self.cached_track_offset_x.set(0.0);
+        self.paint_label(cx, rect, rect.x, size);
     }
 
     /// Compute the widest formatted value text in the domain range.

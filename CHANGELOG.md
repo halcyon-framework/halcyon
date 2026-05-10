@@ -4,6 +4,19 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.19.0-alpha] — 2026-05-10
+
+### Added
+- **`Slider::with_value_field_side(ValueFieldSide)`** — pick which side of the track the editable value field appears on. New `pub enum ValueFieldSide { Left, Right }` (default `Right`). With `Left`, the value chip renders at `rect.x` and the track starts at `rect.x + value_field_width + label_gap`; with `Right` (default), the track starts at `rect.x` and the value chip follows the track (and label, if any).
+- **`widget_factory` Slider config: `value_side: "left" | "right"`** — JSON-composed sliders can pick the side without a code change.
+- **Slider track now reserves space for label + value field** — `paint_track_style` and `paint_bar_style` compute `actual_track_w = rect.width - label_extras - value_extras`, so the track no longer extends across the value chip area. Required for the side switch to work; also makes the value chip stay inside the slider's own bounds (and the cached hit-test rect).
+
+### Changed
+- **`Slider::paint_label` signature** — now takes `(track_x, actual_track_w)` instead of just `track_length`, so it can position the label after the track and the value field per `value_field_side`. Internal change; no public API impact.
+
+### Fixed
+- **Slider hit-testing accounts for the track offset** — `x_to_value` and `x_to_value_bar` now subtract a new `cached_track_offset_x` from the local pointer x, so dragging works whether the value chip is on the left or right of the track.
+
 ## [0.18.0-alpha] — 2026-05-10
 
 ### Added

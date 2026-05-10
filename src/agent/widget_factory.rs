@@ -231,6 +231,16 @@ pub fn create_widget(widget_type: &str, config: &Value) -> Option<Box<dyn Widget
             {
                 slider = slider.with_value_display();
             }
+            if let Some(side) = config.get("value_side").and_then(|v| v.as_str()) {
+                slider =
+                    match side {
+                        "left" => slider
+                            .with_value_field_side(crate::widgets::slider::ValueFieldSide::Left),
+                        "right" => slider
+                            .with_value_field_side(crate::widgets::slider::ValueFieldSide::Right),
+                        _ => slider,
+                    };
+            }
             Some(Box::new(slider))
         }
         "SpinBox" => {
