@@ -137,6 +137,14 @@ impl Widget for Label {
         let run = cx.text_engine.shape(&self.text, font_size);
         let color = self.color.unwrap_or(cx.theme.colors.typography.primary);
 
+        // Clip text that exceeds allocated width to prevent overflow
+        // into adjacent siblings.
+        let needs_clip = run.width > rect.width + 0.5;
+
+        if needs_clip {
+            cx.scene.begin_clip(rect, None);
+        }
+
         // SPEC-HAL-315: Draw with selection highlight if active.
         if let Some(ref sel) = self.text_selection {
             if sel.has_selection() {
@@ -149,11 +157,18 @@ impl Widget for Label {
                 let spans = selection_spans(&run, start, end, run.height, 0.0, highlight_color);
                 cx.text_engine
                     .draw_with_backgrounds(&run, rect.x, rect.y, color, spans, cx.scene);
+                if needs_clip {
+                    cx.scene.end_clip();
+                }
                 return;
             }
         }
 
         cx.text_engine.draw(&run, rect.x, rect.y, color, cx.scene);
+
+        if needs_clip {
+            cx.scene.end_clip();
+        }
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
