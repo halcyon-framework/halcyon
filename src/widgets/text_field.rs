@@ -635,21 +635,19 @@ impl TextField {
                 final_scroll,
                 max_scroll
             );
-            // INV-H.VIS1: Target should be visible (with epsilon tolerance)
-            // When viewport is too narrow for margins, relax them gracefully.
-            let effective_margin = if viewport_width < caret_margin * 2.0 + target_w + 1.0 {
-                0.0 // Viewport too narrow for margins — just ensure target is on-screen
-            } else {
-                caret_margin
-            };
+            // INV-H.VIS1: Target should be visible.
+            // Margin is best-effort: at content boundaries (target_x near 0 or near
+            // content_width), scroll can't create margin because it clamps to [0, max_scroll].
+            // Only assert the target is actually on-screen.
             let target_viewport_x = target_x - final_scroll;
             debug_assert!(
-                target_viewport_x >= effective_margin - 0.001
-                    && target_viewport_x + target_w <= viewport_width - effective_margin + 0.001,
-                "INV-H.VIS1 violated: target at {} not visible in viewport width {} (margin {})",
+                target_viewport_x >= -0.5 && target_viewport_x + target_w <= viewport_width + 0.5,
+                "INV-H.VIS1 violated: target at {:.1} not visible in viewport width {:.1} \
+                 (scroll={:.1}, target_x={:.1})",
                 target_viewport_x,
                 viewport_width,
-                effective_margin
+                final_scroll,
+                target_x
             );
         }
     }
