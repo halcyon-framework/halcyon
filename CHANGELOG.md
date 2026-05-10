@@ -4,6 +4,14 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.18.0-alpha] — 2026-05-10
+
+### Added
+- **`TextField::with_text_align(TextAlign)`** — opt-in horizontal text alignment within the viewport. Reuses the canonical `core::paragraph::TextAlign` (`Left` / `Center` / `Right`, default `Left`). Center/Right only apply when text fits the viewport; once text overflows the viewport, alignment is ignored and the field reverts to the existing left-anchored scroll behavior. Caret position and selection backgrounds inherit the alignment offset since they are drawn relative to the run's `text_x`. Placeholder text and the empty-text caret are aligned by the same rule.
+
+### Changed
+- **SpinBox edit-mode TextField is now centered** — the embedded `editing_field` is initialized with `with_text_align(TextAlign::Center)` so the value text remains centered in the value region during editing, matching the centered display-mode rendering. Removes the visual jump that previously occurred when entering edit mode.
+
 ## [0.17.1-alpha] — 2026-05-10
 
 ### Fixed

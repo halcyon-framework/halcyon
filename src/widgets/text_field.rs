@@ -34,6 +34,7 @@ use crate::core::event::{
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size, snap_to_physical};
 use crate::core::paint::{RoundedCorners, TextBackgroundSpan};
+use crate::core::paragraph::TextAlign;
 use crate::core::text_edit_delegate as delegate;
 use crate::core::text_edit_policy::{
     PolicyDecision, TextEditPolicy, TextEditingPolicy, decide_text_edit_policy,
@@ -197,6 +198,12 @@ pub struct TextField {
     on_submit_redirect: Option<TreeWidgetId>,
     /// After on_cancel/on_capture_escape fires, redirect focus to this widget.
     on_escape_redirect: Option<TreeWidgetId>,
+    /// Text alignment within the viewport. Default: Left.
+    /// Center and Right only apply when text is shorter than
+    /// the viewport. When text overflows (scrolling active),
+    /// alignment is ignored — text is always left-anchored
+    /// with scroll offset.
+    text_align: TextAlign,
 }
 
 impl TextField {
@@ -225,7 +232,14 @@ impl TextField {
             select_all_on_capture: false,
             on_submit_redirect: None,
             on_escape_redirect: None,
+            text_align: TextAlign::Left,
         }
+    }
+
+    /// Set text alignment within the viewport. Default: Left.
+    pub fn with_text_align(mut self, align: TextAlign) -> Self {
+        self.text_align = align;
+        self
     }
 
     pub fn set_on_submit<F: FnMut(&str) + 'static>(&mut self, f: F) {
@@ -876,8 +890,22 @@ impl Widget for TextField {
         // SPEC-HAL-141: ensure_focus_visible is now called from layout, not paint.
         // Paint only reads scroll_x, never writes it.
 
-        // Text X with scroll offset applied
-        let text_x = text_viewport.x - self.state.scroll_x;
+        let viewport_width = text_viewport.width;
+        let scroll_x = self.state.scroll_x;
+        let text_align = self.text_align;
+        // Alignment helper: when text fits the viewport, honor text_align;
+        // otherwise (overflow), keep the existing left-anchored scroll behavior.
+        let align_x_for = |text_width: f32| -> f32 {
+            if text_width <= viewport_width {
+                match text_align {
+                    TextAlign::Left => text_viewport.x,
+                    TextAlign::Center => text_viewport.x + (viewport_width - text_width) / 2.0,
+                    TextAlign::Right => text_viewport.x + viewport_width - text_width,
+                }
+            } else {
+                text_viewport.x - scroll_x
+            }
+        };
 
         // Begin clip
         cx.scene.begin_clip(text_viewport, None);
@@ -886,12 +914,13 @@ impl Widget for TextField {
         let mut sel_color = t.colors.accents.muted;
         sel_color.a = t.typography.selection_alpha;
 
-        let scroll_x = self.state.scroll_x;
         let caret_height = ascent + descent;
 
         // Draw text or placeholder with integrated selection/caret backgrounds
         let text = self.state.document.text();
         if !text.is_empty() {
+            let text_width = self.text_width_from_boundaries();
+            let text_x = align_x_for(text_width);
             let mut backgrounds = Vec::new();
 
             // Build selection background span if focused and selection active
@@ -938,15 +967,18 @@ impl Widget for TextField {
             );
         } else if let Some(ref placeholder) = self.config.placeholder {
             if !placeholder.is_empty() {
+                let (ph_width, _) = cx.text_engine.measure(placeholder, font_size);
+                let placeholder_x = align_x_for(ph_width);
                 let run = cx.text_engine.shape(placeholder, font_size);
                 let mut color = t.colors.typography.muted;
                 color.a = t.typography.placeholder_opacity;
                 cx.text_engine
-                    .draw(&run, text_viewport.x, text_top_y, color, cx.scene);
+                    .draw(&run, placeholder_x, text_top_y, color, cx.scene);
             }
 
             // Draw caret via text pipeline for cross-pipeline z-order
             if self.in_capture && self.blink_caret_visible.get() {
+                let caret_x = align_x_for(0.0);
                 let caret_bg = vec![TextBackgroundSpan {
                     x_offset: 0.0,
                     y_offset: 0.0,
@@ -957,7 +989,7 @@ impl Widget for TextField {
                 let empty_run = cx.text_engine.shape("\u{200B}", font_size);
                 cx.text_engine.draw_with_backgrounds(
                     &empty_run,
-                    text_viewport.x,
+                    caret_x,
                     text_top_y,
                     t.colors.typography.primary,
                     caret_bg,
@@ -967,6 +999,7 @@ impl Widget for TextField {
         } else {
             // No text and no placeholder - just draw caret if captured
             if self.in_capture && self.blink_caret_visible.get() {
+                let caret_x = align_x_for(0.0);
                 let caret_bg = vec![TextBackgroundSpan {
                     x_offset: 0.0,
                     y_offset: 0.0,
@@ -977,7 +1010,7 @@ impl Widget for TextField {
                 let empty_run = cx.text_engine.shape("\u{200B}", font_size);
                 cx.text_engine.draw_with_backgrounds(
                     &empty_run,
-                    text_viewport.x,
+                    caret_x,
                     text_top_y,
                     t.colors.typography.primary,
                     caret_bg,

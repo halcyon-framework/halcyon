@@ -31,6 +31,7 @@ use crate::core::animation::{Animation, Easing, TransitionHandle};
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
+use crate::core::paragraph::TextAlign;
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
@@ -218,7 +219,7 @@ impl SpinBox {
             focus_t: Cell::new(0.0),
             focus_anim: Cell::new(None),
             editing_field: {
-                let mut tf = TextField::new();
+                let mut tf = TextField::new().with_text_align(TextAlign::Center);
                 tf.set_embedded(true);
                 tf.set_input_filter(|c| c.is_ascii_digit() || c == '-');
                 tf
