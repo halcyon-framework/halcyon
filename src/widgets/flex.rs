@@ -225,40 +225,48 @@ impl Flex {
         let main_max_space = main_max(&content_constraints, self.axis);
         let cross_max_space = cross_max(&content_constraints, self.axis);
 
-        // Measure pass — unbounded on main axis so children report
-        // their natural/intrinsic size, not their maximum.
-        // This is the standard Flexbox measurement model.
-        let measure_constraints = match self.axis {
-            Axis::Horizontal => Constraints::new(
-                0.0,
-                f32::INFINITY, // main axis unbounded
-                0.0,
-                content_constraints.max_height, // cross axis bounded
-            ),
-            Axis::Vertical => Constraints::new(
-                0.0,
-                content_constraints.max_width, // cross axis bounded
-                0.0,
-                f32::INFINITY, // main axis unbounded
-            ),
-        };
+        // Default measure constraints: bounded on both axes (fill behavior
+        // for children with grow > 0). Children with grow == 0 are measured
+        // separately with unbounded main-axis so they report natural size.
+        let measure_constraints = Constraints::new(
+            0.0,
+            content_constraints.max_width,
+            0.0,
+            content_constraints.max_height,
+        );
         let mut items: Vec<FlexItem> = Vec::with_capacity(children.len());
 
         for &child_id in children {
             let flex = cx.tree.get_flex(child_id);
-            let measured_size = cx.layout_child(child_id, measure_constraints);
 
+            // Children with grow=0 are measured with unbounded main-axis
+            // so they report their natural/intrinsic size.
+            // Children with grow>0 use bounded measurement (fill behavior).
+            let child_constraints = if flex.grow == 0.0 {
+                match self.axis {
+                    Axis::Horizontal => {
+                        Constraints::new(0.0, f32::INFINITY, 0.0, content_constraints.max_height)
+                    }
+                    Axis::Vertical => {
+                        Constraints::new(0.0, content_constraints.max_width, 0.0, f32::INFINITY)
+                    }
+                }
+            } else {
+                measure_constraints
+            };
+
+            let measured_size = cx.layout_child(child_id, child_constraints);
             let measured_main = main_size(measured_size, self.axis);
-            // Clamp: children that return infinity (filled unbounded constraints)
-            // get zero basis — they'll be sized entirely by grow distribution.
+            let measured_cross = cross_size(measured_size, self.axis);
+
+            // Clamp infinity (safety net for nested layouts)
             let measured_main = if measured_main.is_infinite() {
                 0.0
             } else {
                 measured_main
             };
-            let measured_cross = cross_size(measured_size, self.axis);
             let measured_cross = if measured_cross.is_infinite() {
-                cross_max_space.min(f32::MAX)
+                cross_max_space
             } else {
                 measured_cross
             };
