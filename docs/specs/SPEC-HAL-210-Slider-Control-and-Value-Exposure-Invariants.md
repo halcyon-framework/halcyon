@@ -127,15 +127,27 @@ This exposure is **purely visual**.
 
 ---
 
-### INV-C2: No Editable Value Field
+### INV-C2: Optional Editable Value Field
 
-Slider must never allow:
+If a value label is exposed, it **may** be made editable as an
+optional, declarative feature.
 
-- text input
-- direct editing
-- cursor placement
+When editing is enabled:
 
-Value exposure is read-only.
+- entry into edit mode is explicit (e.g. double-click on the value)
+- commit is explicit (Enter)
+- cancel is explicit (Escape)
+- focus loss reverts to the value at edit start (no implicit commit)
+- typed input is parsed and clamped to the domain on commit
+- parse failure reverts silently
+
+When the slider is not in edit mode, the value field is non-interactive
+and read-only. Pointer drag and keyboard adjustment continue to operate
+on the slider proper, independent of the value field.
+
+Value editing must reuse the embedded TextField infrastructure
+(SPEC-HAL-101, ComboBox pattern). It must not introduce a new text
+editing mechanism.
 
 ---
 

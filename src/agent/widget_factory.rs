@@ -221,11 +221,17 @@ pub fn create_widget(widget_type: &str, config: &Value) -> Option<Box<dyn Widget
                 Some("radial") => TrackDisplayStyle::Radial,
                 _ => TrackDisplayStyle::Bar, // Default to Bar for professional UI
             };
-            Some(Box::new(
-                crate::widgets::slider::Slider::new(min, max)
-                    .with_value(value)
-                    .with_display_style(style),
-            ))
+            let mut slider = crate::widgets::slider::Slider::new(min, max)
+                .with_value(value)
+                .with_display_style(style);
+            if config
+                .get("show_value")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+            {
+                slider = slider.with_value_display();
+            }
+            Some(Box::new(slider))
         }
         "SpinBox" => {
             let mut sb = crate::widgets::spin_box::SpinBox::new();

@@ -8,13 +8,14 @@ use std::cell::Cell;
 use crate::core::animation::{Animation, Easing, TransitionHandle};
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size, snap_to_physical};
+use crate::core::math::{Point, RectF, Size, snap_to_physical};
 use crate::core::paint::{Color, RoundedCorners, TrackDisplayStyle};
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::model::form_binder::{BindingKey, ChangeWriter};
 use crate::utils::id::WidgetInternalId;
+use crate::widgets::text_field::TextField;
 
 // ============================================================================
 // State & Events (SPEC-HAL-210)
@@ -179,6 +180,14 @@ pub struct Slider {
     focus_t: Cell<f32>,
     focus_anim: Cell<Option<TransitionHandle>>,
     display_style: TrackDisplayStyle,
+    /// Embedded TextField for direct value editing (ComboBox pattern).
+    value_field: TextField,
+    /// Whether value field is in edit mode.
+    value_editing: bool,
+    /// Value when editing started (for revert on Escape).
+    value_edit_start: f32,
+    /// Cached value field rect (widget-local coords) from paint, for hit-testing.
+    cached_value_field_rect: Cell<RectF>,
 }
 
 impl Slider {
@@ -218,6 +227,15 @@ impl Slider {
             focus_t: Cell::new(0.0),
             focus_anim: Cell::new(None),
             display_style: TrackDisplayStyle::Track,
+            value_field: {
+                let mut tf = TextField::new();
+                tf.set_embedded(true);
+                tf.set_input_filter(|c| c.is_ascii_digit() || c == '.' || c == '-');
+                tf
+            },
+            value_editing: false,
+            value_edit_start: 0.0,
+            cached_value_field_rect: Cell::new(RectF::zero()),
         }
     }
 
@@ -395,27 +413,85 @@ impl Slider {
             text_x += w;
         }
 
-        // SPEC-HAL-210 INV-C1: Value label (owned, read-only)
-        if self.show_value && !self.value_text.is_empty() {
+        // SPEC-HAL-210 INV-C2 (revised): Value label may be editable.
+        if self.show_value {
             text_x += geom.label_gap;
             let font_size = theme.typography.font_size;
-            let run = cx.text_engine.shape(&self.value_text, font_size);
-            let metrics = cx.text_engine.font_metrics(font_size);
-            let baseline_y = rect.y
-                + compute_control_text_baseline_y(
-                    rect.height,
-                    metrics.ascent,
-                    metrics.descent,
-                    theme.typography.baseline_offset,
-                );
-            let label_y = baseline_y - metrics.ascent;
-            let text_color = if self.state.disabled {
-                theme.colors.typography.muted
+            let padding_x = theme.geometry.text_field.padding_x;
+            let max_text = self.max_value_text();
+            let (max_w, _) = cx.text_engine.measure(&max_text, font_size);
+            let value_field_width = max_w + padding_x * 2.0;
+            let value_rect = RectF::new(text_x, rect.y, value_field_width, rect.height);
+            // Cache rect in widget-local coords for hit-testing.
+            self.cached_value_field_rect.set(RectF::new(
+                text_x - rect.x,
+                0.0,
+                value_field_width,
+                rect.height,
+            ));
+
+            if self.value_editing {
+                self.value_field.paint(cx, value_rect, &[]);
             } else {
-                theme.colors.typography.secondary
-            };
-            cx.text_engine
-                .draw(&run, text_x, label_y, text_color, cx.scene);
+                // Sunken input background (matches TextField appearance).
+                let scale = cx.scale_factor;
+                let one_px = cx.one_px();
+                let bx = snap_to_physical(value_rect.x, scale);
+                let by = snap_to_physical(value_rect.y, scale);
+                let br = snap_to_physical(value_rect.x + value_rect.width, scale);
+                let bb = snap_to_physical(value_rect.y + value_rect.height, scale);
+                let bw = br - bx;
+                let bh = bb - by;
+                let snapped = RectF::new(bx, by, bw, bh);
+
+                let bg_color = theme.colors.surfaces.content;
+                cx.scene.push_rect(snapped, bg_color, 3, cx.scene_key);
+
+                let shadow = theme.colors.borders.shadow;
+                let highlight = theme.colors.borders.highlight;
+                cx.scene
+                    .push_rect(RectF::new(bx, by, bw, one_px), shadow, 4, None);
+                cx.scene.push_rect(
+                    RectF::new(bx, by + one_px, one_px, bh - 2.0 * one_px),
+                    shadow,
+                    4,
+                    None,
+                );
+                cx.scene
+                    .push_rect(RectF::new(bx, bb - one_px, bw, one_px), highlight, 4, None);
+                cx.scene.push_rect(
+                    RectF::new(br - one_px, by + one_px, one_px, bh - 2.0 * one_px),
+                    highlight,
+                    4,
+                    None,
+                );
+
+                if !self.value_text.is_empty() {
+                    let (text_w, _) = cx.text_engine.measure(&self.value_text, font_size);
+                    let centered_x = value_rect.x + (value_field_width - text_w) / 2.0;
+                    let metrics = cx.text_engine.font_metrics(font_size);
+                    let baseline_y = rect.y
+                        + compute_control_text_baseline_y(
+                            rect.height,
+                            metrics.ascent,
+                            metrics.descent,
+                            theme.typography.baseline_offset,
+                        );
+                    let run = cx.text_engine.shape(&self.value_text, font_size);
+                    let text_color = if self.state.disabled {
+                        theme.colors.typography.muted
+                    } else {
+                        theme.colors.typography.primary
+                    };
+                    cx.text_engine.draw(
+                        &run,
+                        centered_x,
+                        baseline_y - metrics.ascent,
+                        text_color,
+                        cx.scene,
+                    );
+                }
+            }
         }
     }
 
@@ -731,6 +807,55 @@ impl Slider {
         self.paint_label(cx, rect, size);
     }
 
+    /// Compute the widest formatted value text in the domain range.
+    /// Used to size the value field so it doesn't resize as the value changes.
+    fn max_value_text(&self) -> String {
+        if let Some(fmt) = &self.value_formatter {
+            let a = fmt(self.domain.min);
+            let b = fmt(self.domain.max);
+            if a.len() >= b.len() { a } else { b }
+        } else {
+            let a = format!("{:.1}", self.domain.min);
+            let b = format!("{:.1}", self.domain.max);
+            if a.len() >= b.len() { a } else { b }
+        }
+    }
+
+    /// Enter direct-edit mode for the value field.
+    fn enter_value_edit(&mut self, cx: &mut EventContext) {
+        self.value_editing = true;
+        self.value_edit_start = self.state.value;
+        self.value_field.set_text(&self.value_text);
+        self.value_field.select_all();
+        self.value_field.on_capture_enter(cx);
+    }
+
+    /// Commit value edit: parse, clamp, update value.
+    fn commit_value_edit(&mut self) {
+        let text = self.value_field.text().to_string();
+        self.value_editing = false;
+        if let Ok(parsed) = text.trim().parse::<f32>() {
+            let clamped = self.domain.constrain(parsed);
+            if (clamped - self.state.value).abs() > f32::EPSILON {
+                self.state.value = clamped;
+                self.update_value_text();
+                if let Some(cb) = &mut self.on_value_changed {
+                    cb(self.state.value);
+                }
+                if let Some((key, writer)) = &self.binding {
+                    writer.set_f32(*key, self.state.value);
+                }
+            }
+        }
+    }
+
+    /// Cancel value edit: revert to value at edit start.
+    fn cancel_value_edit(&mut self) {
+        self.value_editing = false;
+        self.state.value = self.value_edit_start;
+        self.update_value_text();
+    }
+
     /// Convert pointer position to domain value for radial style (angular mapping).
     fn angle_to_value(&self, local_x: f32, local_y: f32, size: f32) -> f32 {
         let center_x = size * 0.5;
@@ -783,10 +908,17 @@ impl Widget for Slider {
                 let (text_width, _) = cx.text_engine.measure(label_text, font_size);
                 total_width += geom.label_gap + text_width;
             }
-            if self.show_value && !self.value_text.is_empty() {
+            if self.show_value {
+                let max_text = self.max_value_text();
                 let font_size = cx.theme.typography.font_size;
-                let (text_width, _) = cx.text_engine.measure(&self.value_text, font_size);
-                total_width += geom.label_gap + text_width;
+                let padding_x = cx.theme.geometry.text_field.padding_x;
+                let (text_w, _) = cx.text_engine.measure(&max_text, font_size);
+                let value_field_width = text_w + padding_x * 2.0;
+                total_width += geom.label_gap + value_field_width;
+                if self.value_editing {
+                    let tf_constraints = Constraints::tight(Size::new(value_field_width, height));
+                    self.value_field.layout(cx, tf_constraints, &[]);
+                }
             }
             let width = total_width.min(constraints.max_width);
             let height = height.clamp(constraints.min_height, constraints.max_height);
@@ -825,10 +957,17 @@ impl Widget for Slider {
             total_width += geom.label_gap + text_width;
         }
 
-        if self.show_value && !self.value_text.is_empty() {
+        if self.show_value {
+            let max_text = self.max_value_text();
             let font_size = cx.theme.typography.font_size;
-            let (text_width, _) = cx.text_engine.measure(&self.value_text, font_size);
-            total_width += geom.label_gap + text_width;
+            let padding_x = cx.theme.geometry.text_field.padding_x;
+            let (text_w, _) = cx.text_engine.measure(&max_text, font_size);
+            let value_field_width = text_w + padding_x * 2.0;
+            total_width += geom.label_gap + value_field_width;
+            if self.value_editing {
+                let tf_constraints = Constraints::tight(Size::new(value_field_width, height));
+                self.value_field.layout(cx, tf_constraints, &[]);
+            }
         }
 
         let width = total_width.min(constraints.max_width);
@@ -894,6 +1033,30 @@ impl Widget for Slider {
             return false;
         }
 
+        // If editing the value field, intercept Enter/Escape and forward all other
+        // events to the TextField. If TextField handles, return; otherwise fall
+        // through to normal slider handling (e.g. click on track cancels edit).
+        if self.value_editing {
+            if let Event::Key(ke) = event {
+                if ke.is_down {
+                    match ke.key_code {
+                        KeyCode::Enter => {
+                            self.commit_value_edit();
+                            return true;
+                        }
+                        KeyCode::Escape => {
+                            self.cancel_value_edit();
+                            return true;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if self.value_field.handle_event(cx, event, phase) {
+                return true;
+            }
+        }
+
         match event {
             Event::Pointer(pe) => {
                 // SPEC-HAL-210 INV-D3: Full-area hit testing
@@ -904,6 +1067,19 @@ impl Widget for Slider {
                     && local_y >= 0.0
                     && local_y <= bounds.height;
 
+                // Double-click on value field → enter edit mode.
+                if pe.kind == PointerEventKind::DoubleClick
+                    && self.show_value
+                    && pe.button == Some(PointerButton::Primary)
+                {
+                    let vr = self.cached_value_field_rect.get();
+                    if vr.contains(Point::new(local_x, local_y)) {
+                        self.on_semantic_event(SliderEvent::FocusGain);
+                        self.enter_value_edit(cx);
+                        return true;
+                    }
+                }
+
                 match pe.kind {
                     PointerEventKind::Down
                     | PointerEventKind::DoubleClick
@@ -912,6 +1088,10 @@ impl Widget for Slider {
                             return false;
                         }
                         if inside {
+                            // Pointer down on slider proper exits any in-progress edit (revert).
+                            if self.value_editing {
+                                self.cancel_value_edit();
+                            }
                             self.on_semantic_event(SliderEvent::FocusGain);
                             self.state.active = true;
                             // SPEC-HAL-210 INV-B1: Set value on click position
@@ -977,110 +1157,127 @@ impl Widget for Slider {
                 }
             }
             // SPEC-HAL-210 INV-B3: Keyboard parity
-            Event::Key(ke) if ke.is_down => match ke.key_code {
-                KeyCode::Right => {
-                    if self.state.focused {
-                        let old_t = self.thumb_render_t.get();
-                        self.on_semantic_event(SliderEvent::Adjust(self.domain.small_delta()));
-                        let new_t = self.domain.normalize(self.state.value);
-                        if (new_t - old_t).abs() > 0.001 {
-                            let anim = Animation {
-                                from: old_t,
-                                to: new_t,
-                                duration: 0.08,
-                                easing: Easing::EaseOut,
-                            };
-                            if let Some(handle) = cx.start_animation(anim) {
-                                self.thumb_anim.set(Some(handle));
+            Event::Key(ke) if ke.is_down => {
+                if !self.value_editing {
+                    match ke.key_code {
+                        KeyCode::Right => {
+                            if self.state.focused {
+                                let old_t = self.thumb_render_t.get();
+                                self.on_semantic_event(SliderEvent::Adjust(
+                                    self.domain.small_delta(),
+                                ));
+                                let new_t = self.domain.normalize(self.state.value);
+                                if (new_t - old_t).abs() > 0.001 {
+                                    let anim = Animation {
+                                        from: old_t,
+                                        to: new_t,
+                                        duration: 0.08,
+                                        easing: Easing::EaseOut,
+                                    };
+                                    if let Some(handle) = cx.start_animation(anim) {
+                                        self.thumb_anim.set(Some(handle));
+                                    }
+                                }
+                                return true;
                             }
+                            return false;
                         }
-                        true
-                    } else {
-                        false
-                    }
-                }
-                KeyCode::Left => {
-                    if self.state.focused {
-                        let old_t = self.thumb_render_t.get();
-                        self.on_semantic_event(SliderEvent::Adjust(-self.domain.small_delta()));
-                        let new_t = self.domain.normalize(self.state.value);
-                        if (new_t - old_t).abs() > 0.001 {
-                            let anim = Animation {
-                                from: old_t,
-                                to: new_t,
-                                duration: 0.08,
-                                easing: Easing::EaseOut,
-                            };
-                            if let Some(handle) = cx.start_animation(anim) {
-                                self.thumb_anim.set(Some(handle));
+                        KeyCode::Left => {
+                            if self.state.focused {
+                                let old_t = self.thumb_render_t.get();
+                                self.on_semantic_event(SliderEvent::Adjust(
+                                    -self.domain.small_delta(),
+                                ));
+                                let new_t = self.domain.normalize(self.state.value);
+                                if (new_t - old_t).abs() > 0.001 {
+                                    let anim = Animation {
+                                        from: old_t,
+                                        to: new_t,
+                                        duration: 0.08,
+                                        easing: Easing::EaseOut,
+                                    };
+                                    if let Some(handle) = cx.start_animation(anim) {
+                                        self.thumb_anim.set(Some(handle));
+                                    }
+                                }
+                                return true;
                             }
+                            return false;
                         }
-                        true
-                    } else {
-                        false
-                    }
-                }
-                KeyCode::PageUp => {
-                    if self.state.focused {
-                        let old_t = self.thumb_render_t.get();
-                        self.on_semantic_event(SliderEvent::Adjust(self.domain.large_delta()));
-                        let new_t = self.domain.normalize(self.state.value);
-                        if (new_t - old_t).abs() > 0.001 {
-                            let anim = Animation {
-                                from: old_t,
-                                to: new_t,
-                                duration: 0.08,
-                                easing: Easing::EaseOut,
-                            };
-                            if let Some(handle) = cx.start_animation(anim) {
-                                self.thumb_anim.set(Some(handle));
+                        KeyCode::PageUp => {
+                            if self.state.focused {
+                                let old_t = self.thumb_render_t.get();
+                                self.on_semantic_event(SliderEvent::Adjust(
+                                    self.domain.large_delta(),
+                                ));
+                                let new_t = self.domain.normalize(self.state.value);
+                                if (new_t - old_t).abs() > 0.001 {
+                                    let anim = Animation {
+                                        from: old_t,
+                                        to: new_t,
+                                        duration: 0.08,
+                                        easing: Easing::EaseOut,
+                                    };
+                                    if let Some(handle) = cx.start_animation(anim) {
+                                        self.thumb_anim.set(Some(handle));
+                                    }
+                                }
+                                return true;
                             }
+                            return false;
                         }
-                        true
-                    } else {
-                        false
-                    }
-                }
-                KeyCode::PageDown => {
-                    if self.state.focused {
-                        let old_t = self.thumb_render_t.get();
-                        self.on_semantic_event(SliderEvent::Adjust(-self.domain.large_delta()));
-                        let new_t = self.domain.normalize(self.state.value);
-                        if (new_t - old_t).abs() > 0.001 {
-                            let anim = Animation {
-                                from: old_t,
-                                to: new_t,
-                                duration: 0.08,
-                                easing: Easing::EaseOut,
-                            };
-                            if let Some(handle) = cx.start_animation(anim) {
-                                self.thumb_anim.set(Some(handle));
+                        KeyCode::PageDown => {
+                            if self.state.focused {
+                                let old_t = self.thumb_render_t.get();
+                                self.on_semantic_event(SliderEvent::Adjust(
+                                    -self.domain.large_delta(),
+                                ));
+                                let new_t = self.domain.normalize(self.state.value);
+                                if (new_t - old_t).abs() > 0.001 {
+                                    let anim = Animation {
+                                        from: old_t,
+                                        to: new_t,
+                                        duration: 0.08,
+                                        easing: Easing::EaseOut,
+                                    };
+                                    if let Some(handle) = cx.start_animation(anim) {
+                                        self.thumb_anim.set(Some(handle));
+                                    }
+                                }
+                                return true;
                             }
+                            return false;
                         }
-                        true
-                    } else {
-                        false
+                        KeyCode::Home => {
+                            if self.state.focused {
+                                self.on_semantic_event(SliderEvent::SetValue(self.domain.min));
+                                return true;
+                            }
+                            return false;
+                        }
+                        KeyCode::End => {
+                            if self.state.focused {
+                                self.on_semantic_event(SliderEvent::SetValue(self.domain.max));
+                                return true;
+                            }
+                            return false;
+                        }
+                        _ => {}
                     }
                 }
-                KeyCode::Home => {
-                    if self.state.focused {
-                        self.on_semantic_event(SliderEvent::SetValue(self.domain.min));
-                        true
-                    } else {
-                        false
-                    }
+                if self.value_editing {
+                    self.value_field.handle_event(cx, event, phase)
+                } else {
+                    false
                 }
-                KeyCode::End => {
-                    if self.state.focused {
-                        self.on_semantic_event(SliderEvent::SetValue(self.domain.max));
-                        true
-                    } else {
-                        false
-                    }
+            }
+            _ => {
+                if self.value_editing {
+                    self.value_field.handle_event(cx, event, phase)
+                } else {
+                    false
                 }
-                _ => false,
-            },
-            _ => false,
+            }
         }
     }
 
@@ -1105,6 +1302,10 @@ impl Widget for Slider {
     }
 
     fn on_blur(&mut self, cx: &mut EventContext) {
+        // Focus loss reverts in-progress edit (no implicit commit).
+        if self.value_editing {
+            self.cancel_value_edit();
+        }
         self.on_semantic_event(SliderEvent::FocusLoss);
         let anim = Animation {
             from: self.focus_t.get(),

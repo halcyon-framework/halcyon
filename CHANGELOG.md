@@ -4,6 +4,15 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.17.0-alpha] — 2026-05-10
+
+### Changed
+- **SPEC-HAL-210 INV-C2 amended** — `Slider` may now expose an **optional editable** value field. Replaces the prior "no editable value field" rule. Edit mode is opt-in, entered explicitly (double-click), commit is explicit (Enter), cancel is explicit (Escape), focus loss reverts (no implicit commit), parse failure reverts silently, typed input is parsed and clamped to the domain on commit. Editing must reuse the embedded TextField infrastructure (SPEC-HAL-101, ComboBox pattern). Slider drag and keyboard adjustment continue to operate on the slider proper, independent of the value field.
+
+### Added
+- **Slider editable value field (SPEC-HAL-210 INV-C2 amended)** — when `with_value_display()` is enabled, the value label is rendered as a sunken-input chip; double-clicking it activates an embedded `TextField` (owned, not in the tree) with the current value pre-selected. `Enter` commits parsed-and-clamped `f32`, `Escape` reverts, focus loss reverts, parse failure reverts silently. While editing, slider drag and arrow keys are routed to the TextField for caret/cursor; clicking the track during an edit cancels it and starts a normal drag at the click position. Field width is sized once from the widest formatted text in `[min, max]` so it does not resize as the value changes. New private fields on `Slider`: `value_field: TextField`, `value_editing: bool`, `value_edit_start: f32`, `cached_value_field_rect: Cell<RectF>`. New private fns: `max_value_text`, `enter_value_edit`, `commit_value_edit`, `cancel_value_edit`.
+- **`widget_factory` Slider config: `show_value: bool`** — when present and true, the factory calls `Slider::with_value_display()` so JSON-composed sliders can opt into the editable value chip without a code change.
+
 ## [0.16.0-alpha] — 2026-05-10
 
 ### Added
