@@ -489,7 +489,6 @@ impl ComboBox {
     /// on_capture_enter. Used by PropertyEditor to auto-open
     /// the dropdown on activation without framework focus.
     pub fn open_popup(&mut self) {
-        eprintln!("[ComboBox] open_popup: current='{}'", self.input_text());
         self.focused = true;
         self.in_capture = true;
         if self.popup_closing.get() {
@@ -591,11 +590,6 @@ impl ComboBox {
 
     /// Single auditable commit function. Called only on explicit user action.
     fn attempt_commit(&mut self, source: CommitSource, cx: &mut EventContext) {
-        eprintln!(
-            "[ComboBox] attempt_commit: highlight={:?} input='{}'",
-            self.highlighted_id,
-            self.input_text()
-        );
         let decision = {
             let entries: Vec<OptionEntry<'_>> = self
                 .snapshot
@@ -632,10 +626,6 @@ impl ComboBox {
                         .map(|(_, label)| label.clone()),
                     CommittedValue::CustomValue(text) => Some(text.clone()),
                 };
-                eprintln!(
-                    "[ComboBox] commit resolved: value='{}'",
-                    display_text.as_deref().unwrap_or("")
-                );
                 if let Some(text) = display_text {
                     self.text_field = TextField::new().with_text(text);
                     self.text_field.set_embedded(true);
@@ -643,10 +633,6 @@ impl ComboBox {
                         self.text_field.on_focus(cx);
                     }
                     cx.invalidate_layout();
-                    eprintln!(
-                        "[ComboBox] after set_input_text: display='{}'",
-                        self.input_text()
-                    );
                 }
                 self.committed_latch = Some(value);
                 if self.popup_open.get() && !self.popup_closing.get() {
@@ -971,14 +957,6 @@ impl Widget for ComboBox {
             InputBgState::NoMatch => t.colors.combo_box_input.no_match,
             InputBgState::Loading => t.colors.combo_box_input.loading,
         };
-        eprintln!(
-            "[ComboBox::paint] bg rgba=({:.3},{:.3},{:.3},{:.3}) state={:?}",
-            bg_color.r,
-            bg_color.g,
-            bg_color.b,
-            bg_color.a,
-            self.input_background_state()
-        );
 
         // SPEC-HAL-093 v3: per-coordinate snap to physical pixel grid;
         // 1-physical-pixel sunken sculpted border.
@@ -1823,7 +1801,6 @@ impl Widget for ComboBox {
                     if self.popup_open.get() {
                         if let Some(row_index) = self.popup_row_hit(local_y) {
                             self.highlighted_id = Some(self.snapshot.items[row_index].0);
-                            eprintln!("[ComboBox] option clicked: id={:?}", self.highlighted_id);
                             self.attempt_commit(CommitSource::Selection, cx);
                         }
                     }

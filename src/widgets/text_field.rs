@@ -844,10 +844,6 @@ impl Widget for TextField {
         // Paint background + border (skip when embedded in host control like ComboBox)
         if !self.embedded {
             let bg_color = t.colors.surfaces.content;
-            eprintln!(
-                "[TextField::paint] bg rgba=({:.3},{:.3},{:.3},{:.3})",
-                bg_color.r, bg_color.g, bg_color.b, bg_color.a
-            );
 
             // SPEC-HAL-093 v3: per-coordinate snap to physical pixel grid;
             // 1-physical-pixel sunken sculpted border (input control).
