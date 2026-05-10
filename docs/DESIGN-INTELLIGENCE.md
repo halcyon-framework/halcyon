@@ -1,4 +1,4 @@
-# Halcyon Design Language for AI-Composed UIs
+# Halcyon Design Intelligence
 
 ## Purpose
 
@@ -7,13 +7,14 @@ that govern how an AI agent (Daedalus, Tower, or any MCP client)
 should compose professional-grade UI layouts using Halcyon's widget
 vocabulary.
 
-The composition tools work. The missing layer is *design intelligence*:
-how to arrange widgets so the result looks like software designed by a
-human with 10 years of UX experience — not a naive vertical dump with
-wrong widget types.
+Two layers of intelligence:
+1. **Widget selection** — choosing the right widget for each value
+2. **Layout paradigm** — choosing the right spatial arrangement
+   for the screen's purpose
 
-This is a living document. Every rule here was earned through real
-composition failures on real wireframes.
+Every rule here was earned through real composition failures on
+real wireframes, and validated against how macOS, Windows, and
+professional desktop applications actually lay things out.
 
 ---
 
@@ -153,75 +154,186 @@ Use for "loading" states, not for values.
 
 ---
 
-## 2. Spatial Efficiency
+## 2. Layout Paradigms
 
-### 2.1 Horizontal Before Vertical
+Before placing a single widget, decide the paradigm. The paradigm
+determines everything: row structure, label placement, spacing,
+grouping, and density. Using the wrong paradigm is worse than
+using the wrong widget.
 
-Screen real estate is wide, not tall. Related fields go side-by-side.
+### 2.1 Settings Layout
 
-- First name / Last name → row
-- Theme / Font size → row
-- Port / Timeout / Protocol → row
+**When:** preferences, configuration, system settings, feature flags.
 
-A field gets a full row only when it needs the width (email address,
-server URL, multi-line text area, search box).
+**Pattern:** vertical list of full-width rows. Each row: label on
+the left edge, control on the right edge, same horizontal line.
+One setting per row. Generous breathing room.
 
-### 2.2 Column Limits
+This is what macOS System Preferences, Windows 11 Settings, VS Code
+settings, and every professional settings screen uses.
 
-**Maximum 3 labeled field pairs per row.** Four is too tight — labels
-overlap, widgets get cramped. Three columns of (Label + Widget) is
-the practical maximum at typical window widths.
+**Characteristics:**
+- Single column of full-width rows
+- Label left-aligned, control right-aligned (same row)
+- Optional description text (muted) below the label
+- Sections separated by plain text headers, not heavy borders
+- Switches for live toggles, no Apply button needed
+- Spacious vertical rhythm (12-16px between rows)
 
-For compact controls without labels (checkboxes, switches), up to
-4 per row is fine because the label is built into the widget.
-
-### 2.3 Label Placement
-
-**Stacked labels** (above field): spacious, scan-friendly. For
-primary forms and registration screens.
-
-**Inline labels** (left of field): compact, dense. For settings
-panels and property editors.
-
-Choose based on form purpose, not aesthetics.
-
-### 2.4 Compact Controls in Rows
-
-Checkboxes and switches are small. One per row wastes space:
-
+**Example row structure:**
 ```
-BAD:                          GOOD:
-☐ Use TLS                    ☐ Use TLS  ☐ Verify certs  ☐ Compress
-☐ Verify certs
-☐ Compress
+┌─────────────────────────────────────────────────────┐
+│ Screen Sharing                              [═══]   │
+│ Off                                                 │
+├─────────────────────────────────────────────────────┤
+│ File Sharing                                [═══]   │
+│ ● On                                               │
+└─────────────────────────────────────────────────────┘
 ```
 
-Group 2-4 checkboxes/switches per horizontal row.
+### 2.2 Form Layout
+
+**When:** data entry, registration, configuration editing with
+an Apply/Save button, dialogs.
+
+**Pattern:** labeled fields arranged to use horizontal space
+efficiently. Multiple fields per row when they're related and
+short. Label above field (stacked). Apply/Save button at bottom.
+
+**Characteristics:**
+- 2-3 fields per row for short values (name, city, zip)
+- Full-width row for long values (email, URL, description)
+- Label above field (stacked), not inline
+- GroupBox or section header for grouping
+- Checkboxes for boolean flags (Apply-gated)
+- Action bar at bottom: right-aligned buttons
+
+**Example:**
+```
+┌ Personal Information ─────────────────────┐
+│ First name          Last name             │
+│ [________________]  [________________]    │
+│                                           │
+│ Email                                     │
+│ [______________________________________]  │
+│                                           │
+│ ☐ Subscribe to newsletter                 │
+└───────────────────────────────────────────┘
+           [Cancel] [Save]
+```
+
+### 2.3 Dashboard Layout
+
+**When:** monitoring, analytics, overview screens, status displays.
+
+**Pattern:** zones of read-only display widgets. KPI cards at top,
+charts in the middle, tables at bottom. Multiple columns for
+side-by-side metrics.
+
+**Characteristics:**
+- Content zones, not rows of fields
+- Gauge, LinearGauge, Sparkline, ProgressBar for metrics
+- Tables for detailed data
+- Minimal input widgets (filter dropdowns, date pickers)
+- Dense information, compact spacing
+
+### 2.4 Property Editor Layout
+
+**When:** inspector panels, object properties, debug views.
+
+**Pattern:** compact two-column grid. Narrow label on left,
+narrow control on right. Very dense, minimal spacing. Unity
+Inspector, VS Code properties, Photoshop panels.
+
+**Characteristics:**
+- Fixed-width label column, remaining width for control
+- Every row is label + control, no stacking
+- Minimal vertical spacing (2-4px)
+- Scroll for overflow
+- Collapsible sections
+
+### 2.5 Choosing the Paradigm
+
+```
+Is it preferences/settings with toggles?
+  → Settings Layout (§2.1)
+
+Is it data entry with Save/Apply?
+  → Form Layout (§2.2)
+
+Is it monitoring/status/analytics?
+  → Dashboard Layout (§2.3)
+
+Is it a side panel showing object properties?
+  → Property Editor Layout (§2.4)
+```
 
 ---
 
-## 3. Logical Grouping
+## 3. Spatial Rules
 
-### 3.1 GroupBox as Section
+### 3.1 Content-Aware Sizing
 
-Every logical group gets a GroupBox. Title describes the domain:
-"Networking", "Security & Compliance", "Feature Flags."
+Widgets have constraints — controls with known content (ComboBox,
+SpinBox, Checkbox) should size to their content. Flexible controls
+(TextField, TextArea) take remaining space.
 
-### 3.2 Section Weight
+- **Constrained (grow=0):** ComboBox, SpinBox, Checkbox, Button —
+  size to content, don't stretch
+- **Flexible (grow=1):** TextField, TextArea, Slider —
+  take remaining space after constrained siblings are allocated
 
-- **Primary** (identity, core settings): top, spacious, stacked labels
-- **Secondary** (appearance, network): middle, inline labels, 2-3 columns
-- **Tertiary** (advanced, debug): bottom, dense, compact controls
+### 3.2 Horizontal Grouping (Form Layout)
 
-### 3.3 Action Buttons
+In form layout, related short fields go side-by-side:
 
-Always at the bottom, right-aligned:
+- First name / Last name → row
+- City / State / Zip → row
+- Port / Protocol → row
+
+A field gets a full row when it needs the width: email, URL,
+file path, description, search box.
+
+Maximum 3 labeled field pairs per row. For compact controls
+(checkboxes), up to 4 per row.
+
+### 3.3 Vertical Rhythm
+
+Consistent spacing creates visual hierarchy through whitespace:
+
+- Between items within a section: 8px
+- Between sections: 16-24px
+- Between groups: 12px
+- Row padding inside settings rows: 8-12px vertical
+
+### 3.4 Right-Alignment for Controls
+
+In settings layout, controls (switches, dropdowns, values) are
+RIGHT-ALIGNED. This creates a clean vertical edge on the right
+that the eye follows. Labels are left-aligned.
 
 ```
-[FlexSpacer] [Export] [Validate] [Revert] [Apply]
+Label text                              [Control]
+Another label                           [Control]
+A longer label text here                [Control]
 ```
 
-Primary action (Apply) rightmost. Destructive (Revert) with separation.
+### 3.5 Section Separation
+
+Three approaches, from lightest to heaviest:
+
+1. **Section header** — bold text, optional separator line below.
+   Lightest. Used by macOS, many modern desktop apps.
+
+2. **Subtle container** — soft background with rounded corners.
+   Windows 11 style. Groups related settings visually.
+
+3. **GroupBox** — bordered fieldset with legend. Heaviest.
+   Traditional desktop (Qt, WPF, WinForms). Clear boundaries
+   but visually dense. Appropriate for forms with many sections.
+
+Choose based on density: settings screens → headers or containers.
+Dense forms → GroupBox. Don't mix approaches in one screen.
 
 ---
 
@@ -262,7 +374,44 @@ Never use an input widget (Slider, SpinBox) for a read-only value.
 
 ## 5. Composition Patterns
 
-### 5.1 Labeled Field (Stacked)
+### 5.1 Settings Row (Label-Left, Control-Right)
+
+```json
+{
+  "widget_type": "Flex",
+  "config": {"direction": "row", "spacing": 8},
+  "children": [
+    {"widget_type": "Label", "config": {"text": "Screen Sharing"}},
+    {"widget_type": "FlexSpacer"},
+    {"widget_type": "Switch", "config": {"label": ""}}
+  ]
+}
+```
+
+The FlexSpacer pushes the control to the right edge.
+
+### 5.2 Settings Row with Description
+
+```json
+{
+  "widget_type": "Flex",
+  "config": {"direction": "row", "spacing": 8},
+  "children": [
+    {
+      "widget_type": "Flex",
+      "config": {"direction": "column"},
+      "children": [
+        {"widget_type": "Label", "config": {"text": "File Sharing"}},
+        {"widget_type": "Label", "config": {"text": "Share files with other devices", "size": 11}}
+      ]
+    },
+    {"widget_type": "FlexSpacer"},
+    {"widget_type": "Switch", "config": {"label": ""}}
+  ]
+}
+```
+
+### 5.3 Labeled Field (Stacked — Form Layout)
 
 ```json
 {
@@ -275,21 +424,29 @@ Never use an input widget (Slider, SpinBox) for a read-only value.
 }
 ```
 
-### 5.2 Side-by-Side Fields (Max 3)
+### 5.4 Side-by-Side Fields (Form Layout, Max 3)
 
 ```json
 {
   "widget_type": "Flex",
-  "config": {"direction": "row", "spacing": 8},
+  "config": {"direction": "row", "spacing": 12},
   "children": [
-    // field 1 (stacked label + widget)
-    // field 2
-    // field 3 (maximum)
+    {"widget_type": "Flex", "config": {"direction": "column", "grow": 1}, "children": [
+      {"widget_type": "Label", "config": {"text": "Organization"}},
+      {"widget_type": "TextField", "config": {"placeholder": "Acme Corp"}}
+    ]},
+    {"widget_type": "Flex", "config": {"direction": "column", "grow": 0}, "children": [
+      {"widget_type": "Label", "config": {"text": "Environment"}},
+      {"widget_type": "ComboBox", "config": {"options": ["production", "staging", "dev"]}}
+    ]}
   ]
 }
 ```
 
-### 5.3 Toggle Group (Checkboxes in Row)
+Note grow=1 on the TextField column (fills remaining space),
+grow=0 on the ComboBox column (content width only).
+
+### 5.5 Toggle Group (Checkboxes in Row)
 
 ```json
 {
@@ -303,18 +460,31 @@ Never use an input widget (Slider, SpinBox) for a read-only value.
 }
 ```
 
-### 5.4 Section (GroupBox)
+### 5.6 Section Header (Lightweight)
+
+```json
+{"widget_type": "SectionHeader", "config": {"text": "Networking"}}
+```
+
+Or for settings layout with separator:
+```json
+[
+  {"widget_type": "Divider"},
+  {"widget_type": "SectionHeader", "config": {"text": "Networking"}}
+]
+```
+
+### 5.7 GroupBox Section (Form Layout)
 
 ```json
 {
   "widget_type": "GroupBox",
   "config": {"title": "Network"},
-  "hint": "Connection settings",
   "children": [ ... ]
 }
 ```
 
-### 5.5 Action Bar
+### 5.8 Action Bar
 
 ```json
 {
@@ -357,9 +527,19 @@ they could share a row. Wastes space, forces scrolling.
 The data type (integer, float) does not determine the widget.
 The INTERACTION determines the widget. Most numbers are typed.
 
+### 6.7 Form Layout for Settings
+Using multi-column label-above-field layout for a preferences
+screen. Settings screens use label-left/control-right in full-
+width rows. Forms and settings are different paradigms.
+
+### 6.8 Equal Flex Division for Mixed Content
+Giving a ComboBox and a TextField equal width in a row. The
+ComboBox only needs content width; the TextField should get
+the rest. Use grow=0 for constrained, grow=1 for flexible.
+
 ---
 
-## 7. Decision Flowchart
+## 7. Decision Flowchart — Widget Selection
 
 ```
 Is it read-only?
@@ -392,11 +572,55 @@ TextField.
 
 ---
 
-## 8. Future Directions
+## 8. Spatial Awareness Protocol
 
-- Layout templates (settings screen, form, dashboard, dialog)
+Before composing any UI, follow this sequence:
+
+### 8.1 Query the Canvas
+
+1. Call `halcyon_get_window_size` — know the available space
+2. Set window size if needed: `halcyon_set_window_size`
+3. Decide: is this a full application or a dialog?
+
+### 8.2 Choose the Paradigm
+
+Based on the content purpose (§2.5), pick: settings, form,
+dashboard, or property editor.
+
+### 8.3 Plan Sections
+
+List the logical groups. Decide section separation (headers,
+containers, GroupBox) based on the paradigm.
+
+### 8.4 Assign Widget Types
+
+For each value, run the decision flowchart (§7). Assign widget
+types based on interaction, not data type.
+
+### 8.5 Assign Proportions
+
+For each row with multiple widgets:
+- Constrained widgets (ComboBox, SpinBox, Checkbox): grow=0
+- Flexible widgets (TextField, TextArea): grow=1
+- The Flex distributes remaining space to flexible widgets
+
+### 8.6 Compose
+
+Build the tree in one or few `halcyon_compose` calls.
+
+### 8.7 Evaluate (Future)
+
+After composing, evaluate space utilization. If too sparse,
+increase density. If too cramped, reduce columns or add space.
+
+---
+
+## 9. Future Directions
+
+- Text measurement tool (halcyon_measure_text) for content-aware sizing
+- Viewport query tool for spatial computation
+- Space utilization coefficient (filled vs empty)
+- Layout templates (settings screen, login form, dashboard)
 - Responsive rules (column collapse below breakpoints)
 - Density modes (compact / comfortable / spacious)
-- Accessibility (tab order, screen reader flow)
-- Color emphasis (primary/secondary actions, required fields)
-- Constraint system (min/max width on fields, fixed label widths)
+- Proportional negotiation helpers (basis/grow/shrink computation)
