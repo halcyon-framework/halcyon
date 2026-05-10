@@ -1,4 +1,8 @@
 // Flex layout widgets (FlexRow / FlexColumn)
+//
+// Invariants:
+// - INV-FLEX-MEASURE-UNBOUNDED: All children measured unbounded;
+//   grow distributes free space after measurement.
 
 use crate::core::layout::{
     Alignment, Axis, Borders, Constraints, EdgeInsets, FlexWrap, Justification, LayoutResult,
@@ -9,47 +13,6 @@ use crate::core::paint::Color;
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
-
-// ============================================================================
-// HAL_DEBUG_WRAP_TRANSITION: Track wrap behavior during resize
-// Only logs when width actually changes (not every frame)
-// ============================================================================
-#[cfg(debug_assertions)]
-mod wrap_transition_debug {
-    use std::cell::RefCell;
-
-    thread_local! {
-        /// Track previous main_max per widget ID to detect width changes
-        static PREV_MAIN_MAX: RefCell<std::collections::HashMap<u64, f32>> =
-            RefCell::new(std::collections::HashMap::new());
-        /// Count layout_wrap calls this frame
-        static WRAP_CALL_COUNT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-    }
-
-    pub fn check_width_change(widget_id: u64, main_max: f32) -> Option<f32> {
-        PREV_MAIN_MAX.with(|map| {
-            let mut map = map.borrow_mut();
-            let prev = map.get(&widget_id).copied();
-            map.insert(widget_id, main_max);
-            match prev {
-                Some(p) if (p - main_max).abs() > 0.5 => Some(p),
-                _ => None,
-            }
-        })
-    }
-
-    pub fn increment_wrap_call() -> u32 {
-        WRAP_CALL_COUNT.with(|c| {
-            let n = c.get() + 1;
-            c.set(n);
-            n
-        })
-    }
-
-    pub fn reset_wrap_call_count() {
-        WRAP_CALL_COUNT.with(|c| c.set(0));
-    }
-}
 
 /// Flex layout container
 pub struct Flex {
@@ -230,8 +193,12 @@ impl Flex {
         for &child_id in children {
             let flex = cx.tree.get_flex(child_id);
 
-            // Measure ALL children with unbounded main axis to get
-            // natural/intrinsic size. Grow distribution adds space later.
+            // INV-FLEX-MEASURE-UNBOUNDED: ALL children are measured with
+            // unbounded main-axis constraints regardless of grow value.
+            // Grow distribution operates on natural sizes, not bounded
+            // measurements. Bounded measurement for grow>0 children causes
+            // false overflow → shrink crushes grow=0 siblings.
+            // See: Port/Timeout/Protocol row bug (2026-05-10).
             let child_constraints = match self.axis {
                 Axis::Horizontal => {
                     Constraints::new(0.0, f32::INFINITY, 0.0, content_constraints.max_height)
@@ -599,21 +566,6 @@ impl Flex {
         let main_max_space = main_max(&content_constraints, self.axis);
         let cross_max_space = cross_max(&content_constraints, self.axis);
 
-        // HAL_DEBUG_FLEX_WRAP: Log wrap layout entry (cached env var check)
-        static DEBUG_FLEX_WRAP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let debug_flex_wrap =
-            *DEBUG_FLEX_WRAP.get_or_init(|| std::env::var_os("HAL_DEBUG_FLEX_WRAP").is_some());
-
-        if debug_flex_wrap {
-            eprintln!(
-                "[HAL_DEBUG_FLEX_WRAP] layout_wrap: axis={:?} children={} main_max={:.1} cross_max={:.1}",
-                self.axis,
-                children.len(),
-                main_max_space,
-                cross_max_space
-            );
-        }
-
         // ---------- 1) MEASURE ALL CHILDREN ----------
         // Use loose constraints so children report their natural size
         // (needed for flex distribution and alignment to work properly)
@@ -716,47 +668,6 @@ impl Flex {
 
         if !current.items.is_empty() {
             lines.push(current);
-        }
-
-        // HAL_DEBUG_FLEX_WRAP: Log line grouping result
-        if debug_flex_wrap {
-            eprintln!(
-                "[HAL_DEBUG_FLEX_WRAP]   lines={} items_per_line={:?}",
-                lines.len(),
-                lines.iter().map(|l| l.items.len()).collect::<Vec<_>>()
-            );
-        }
-
-        // HAL_DEBUG_WRAP_TRANSITION: Log only when width changes (resize detection)
-        #[cfg(debug_assertions)]
-        if std::env::var_os("HAL_DEBUG_WRAP_TRANSITION").is_some() {
-            let widget_id = self.id.raw();
-            let call_num = wrap_transition_debug::increment_wrap_call();
-
-            if let Some(prev_main) =
-                wrap_transition_debug::check_width_change(widget_id, main_max_space)
-            {
-                let items_per_line: Vec<usize> = lines.iter().map(|l| l.items.len()).collect();
-                let total_cross: f32 = lines.iter().map(|l| l.cross_max).sum::<f32>()
-                    + if lines.len() > 1 {
-                        self.spacing * (lines.len() as f32 - 1.0)
-                    } else {
-                        0.0
-                    };
-
-                eprintln!(
-                    "[WRAP_TRANSITION] call={} children={} width: {:.1} -> {:.1} (delta={:.1}) \
-                     lines={} items_per_line={:?} cross_total={:.1}",
-                    call_num,
-                    children.len(),
-                    prev_main,
-                    main_max_space,
-                    main_max_space - prev_main,
-                    lines.len(),
-                    items_per_line,
-                    total_cross
-                );
-            }
         }
 
         // ---------- 3) FLEX DISTRIBUTION PER LINE ----------
@@ -951,10 +862,6 @@ impl Flex {
         // the node's own height won't change - children still need constraint propagation.
         let cross_unconstrained = cross_max_space.is_infinite();
 
-        // HAL_DEBUG_FLEX_WRAP: Track relayout stats
-        let mut relayout_skipped = 0u32;
-        let mut relayout_performed = 0u32;
-
         for line in &lines {
             for it in &line.items {
                 let width_unchanged = (it.measured_main - it.final_main).abs() < 0.001;
@@ -964,7 +871,6 @@ impl Flex {
                 // NOT mean children are width-insensitive. Children must receive new constraints
                 // when width changes, even if parent height is stable.
                 if cross_unconstrained && width_unchanged {
-                    relayout_skipped += 1;
                     continue;
                 }
 
@@ -972,17 +878,8 @@ impl Flex {
                 if let Some(rect) = cx.tree.get_rect(it.node) {
                     let constraints = Constraints::new(rect.width, rect.width, 0.0, f32::INFINITY);
                     cx.relayout_child_with_constraints(it.node, constraints);
-                    relayout_performed += 1;
                 }
             }
-        }
-
-        // HAL_DEBUG_FLEX_WRAP: Log relayout optimization stats
-        if debug_flex_wrap && (relayout_skipped > 0 || relayout_performed > 0) {
-            eprintln!(
-                "[HAL_DEBUG_FLEX_WRAP]   relayout: skipped={} performed={}",
-                relayout_skipped, relayout_performed
-            );
         }
 
         // ---------- 4.5) UPDATE LINE HEIGHTS AFTER SECOND PASS ----------
@@ -1126,17 +1023,6 @@ impl Flex {
         let full_content = size_from_axes(final_main, updated_cross_total, self.axis);
         let full_bm = compute_box_model(full_content, margin, border, padding);
         let full_content_size = full_bm.size;
-
-        // HAL_DEBUG_FLEX_WRAP: Log final sizes
-        if debug_flex_wrap {
-            eprintln!(
-                "[HAL_DEBUG_FLEX_WRAP]   final_size=({:.1},{:.1}) cross_size_final={:.1} updated_cross_total={:.1}",
-                constrained_size.width,
-                constrained_size.height,
-                cross_size_final,
-                updated_cross_total
-            );
-        }
 
         LayoutResult::new(constrained_size, full_content_size)
     }
