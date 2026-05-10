@@ -120,9 +120,37 @@ pub fn create_widget(widget_type: &str, config: &Value) -> Option<Box<dyn Widget
                         .collect()
                 })
                 .unwrap_or_else(|| vec!["Option A".into(), "Option B".into(), "Option C".into()]);
-            Some(Box::new(crate::widgets::combo_box::ComboBox::simple(
-                options,
-            )))
+
+            let allow_empty = config
+                .get("allow_empty")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+
+            let empty_label = config
+                .get("empty_label")
+                .and_then(|v| v.as_str())
+                .unwrap_or("—");
+
+            let mut display_options = Vec::new();
+            if allow_empty {
+                display_options.push(empty_label.to_string());
+            }
+            display_options.extend(options.clone());
+
+            let mut cb = crate::widgets::combo_box::ComboBox::simple(display_options);
+
+            // Set initial value: explicit default, or first option
+            let default_value = config
+                .get("default")
+                .and_then(|v| v.as_str())
+                .map(String::from)
+                .or_else(|| options.first().cloned());
+
+            if let Some(val) = default_value {
+                cb.set_input_text(val);
+            }
+
+            Some(Box::new(cb))
         }
         "TextField" => {
             let mut tf = crate::widgets::text_field::TextField::new();
