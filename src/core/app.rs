@@ -5951,7 +5951,7 @@ fn process_create_split_layout(
     tree: &mut WidgetTree,
     parent_id: u64,
     orientation: &str,
-    _ratio: Option<f32>,
+    ratio: Option<f32>,
     _index: Option<usize>,
 ) -> crate::core::agent::AgentEventKind {
     use crate::agent::widget_factory;
@@ -6001,9 +6001,22 @@ fn process_create_split_layout(
         format!("SplitLayout ({}) assembly root", orientation),
     );
 
+    // Honor the requested ratio (default 0.5 = even split). The leading
+    // panel gets `ratio` of the available space, the trailing panel gets
+    // `1.0 - ratio`. Both panels stretch to fill the cross axis so children
+    // (e.g. ComboBox) fill the panel width from the first frame.
+    let ratio_val = ratio.unwrap_or(0.5);
+    let leading_grow = ratio_val;
+    let trailing_grow = 1.0 - ratio_val;
+
     // Leading panel
-    let leading_config =
-        serde_json::json!({"direction": "column", "spacing": 8, "padding": 8, "grow": 1.0});
+    let leading_config = serde_json::json!({
+        "direction": "column",
+        "spacing": 8,
+        "padding": 8,
+        "grow": leading_grow,
+        "align_items": "stretch"
+    });
     let leading_widget = widget_factory::create_widget("Flex", &leading_config).unwrap();
     let leading_node = tree.add_child(root_node, leading_widget, None, 0);
     let leading_wid = tree
@@ -6021,8 +6034,13 @@ fn process_create_split_layout(
     }
 
     // Trailing panel
-    let trailing_config =
-        serde_json::json!({"direction": "column", "spacing": 8, "padding": 8, "grow": 1.0});
+    let trailing_config = serde_json::json!({
+        "direction": "column",
+        "spacing": 8,
+        "padding": 8,
+        "grow": trailing_grow,
+        "align_items": "stretch"
+    });
     let trailing_widget = widget_factory::create_widget("Flex", &trailing_config).unwrap();
     let trailing_node = tree.add_child(root_node, trailing_widget, None, 0);
     let trailing_wid = tree

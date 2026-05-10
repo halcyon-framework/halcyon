@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.20.4-alpha] — 2026-05-10
+
+### Fixed
+- **`process_create_split_layout` now honours `ratio` and stretches panel children** — the assembly was throwing the `ratio` away (`_ratio: Option<f32>`) and giving both panels `grow: 1.0`, so the split was always 50/50 regardless of the requested ratio. Panels also lacked `align_items: "stretch"`, so children sized to intrinsic width on the first frame and only grew to panel width after a popup interaction triggered a relayout (visible width jump on ComboBox in a sidebar). The function now sets `leading_grow = ratio.unwrap_or(0.5)`, `trailing_grow = 1.0 - leading_grow`, and adds `align_items: "stretch"` to both panel configs. A 0.22 ratio now produces a ~22% / ~78% split with children filling the panel width from the first frame.
+
 ## [0.20.3-alpha] — 2026-05-10
 
 ### Fixed
