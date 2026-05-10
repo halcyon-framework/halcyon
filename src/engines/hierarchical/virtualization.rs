@@ -65,7 +65,9 @@ impl HierarchicalBlockVirtualization {
         }
         let first = (viewport_top / h).floor().max(0.0) as usize;
         let first = first.min(row_count);
-        let last = ((viewport_bottom / h).floor().max(0.0) as usize + 1).min(row_count);
+        let last = ((viewport_bottom / h).floor().max(0.0) as usize)
+            .saturating_add(1)
+            .min(row_count);
         let y_offset = first as f32 * h;
         (first, last, y_offset)
     }

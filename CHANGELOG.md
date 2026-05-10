@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.20.10-alpha] — 2026-05-10
+
+### Fixed
+- **HierarchicalBlockVirtualization integer overflow on PropertyEditor startup** — same bug class as 0.20.9-alpha, second site at `src/engines/hierarchical/virtualization.rs:68`. `compute_fixed_height` panicked with `attempt to add with overflow` because `((viewport_bottom / h).floor().max(0.0) as usize + 1)` overflows when the float-to-`usize` cast saturates to `usize::MAX` on degenerate early-layout inputs. Replaced `+ 1` with `.saturating_add(1)`; `.min(row_count)` clamps to a valid index. The hierarchical virtualization engine no longer panics; PropertyEditor demo starts cleanly.
+
 ## [0.20.9-alpha] — 2026-05-10
 
 ### Fixed
