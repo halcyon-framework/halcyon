@@ -1024,9 +1024,254 @@ impl ShowcaseScreen {
             .with_display_style(halcyon::core::paint::TrackDisplayStyle::Pill);
         cx.tree.add_child(pb_row, Box::new(pb3), None, 2);
 
+        // ─── GroupBox: Dropdowns & Pickers ───
+        let dp_box = cx.tree.add_child(
+            col,
+            Box::new(GroupBox::new(NodeId(0), "Dropdowns & Pickers")),
+            None,
+            4,
+        );
+        let dp_col =
+            cx.tree
+                .add_child(dp_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
+        halcyon::replace_widget!(
+            cx.tree,
+            dp_box,
+            GroupBox::new(dp_col, "Dropdowns & Pickers")
+                .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
+        );
+
+        // Row 1: ComboBox (grow=1) | TimePicker (grow=0)
+        let dp_row1 = cx.tree.add_child(
+            dp_col,
+            Box::new(Flex::row().with_spacing(8.0)),
+            None,
+            0,
+        );
+
+        let env_col = cx.tree.add_child(
+            dp_row1,
+            Box::new(Flex::column().with_spacing(2.0)),
+            None,
+            0,
+        );
+        cx.tree.set_flex(env_col, FlexParams::flexible(1.0));
+        cx.tree
+            .add_child(env_col, Box::new(Label::new("Environment")), None, 0);
+        let cb = halcyon::widgets::combo_box::ComboBox::simple(vec![
+            "Production".into(),
+            "Staging".into(),
+            "Development".into(),
+            "Testing".into(),
+            "Canary".into(),
+        ]);
+        cx.tree.add_child(env_col, Box::new(cb), None, 1);
+
+        let st_col = cx.tree.add_child(
+            dp_row1,
+            Box::new(Flex::column().with_spacing(2.0)),
+            None,
+            1,
+        );
+        cx.tree
+            .add_child(st_col, Box::new(Label::new("Schedule Time")), None, 0);
+        let tp = halcyon::widgets::time_picker::TimePicker::new(
+            halcyon::widgets::time_picker::TimeValue::new(14, 30, None),
+        );
+        cx.tree.add_child(st_col, Box::new(tp), None, 1);
+
+        // Row 2: DatePickerField (grow=1) | ColorPickerField (grow=1)
+        let dp_row2 = cx.tree.add_child(
+            dp_col,
+            Box::new(Flex::row().with_spacing(8.0)),
+            None,
+            1,
+        );
+
+        let sd_col = cx.tree.add_child(
+            dp_row2,
+            Box::new(Flex::column().with_spacing(2.0)),
+            None,
+            0,
+        );
+        cx.tree.set_flex(sd_col, FlexParams::flexible(1.0));
+        cx.tree
+            .add_child(sd_col, Box::new(Label::new("Start Date")), None, 0);
+        let dpf = halcyon::widgets::date_picker_field::DatePickerField::new();
+        cx.tree.add_child(sd_col, Box::new(dpf), None, 1);
+
+        let tc_col = cx.tree.add_child(
+            dp_row2,
+            Box::new(Flex::column().with_spacing(2.0)),
+            None,
+            1,
+        );
+        cx.tree.set_flex(tc_col, FlexParams::flexible(1.0));
+        cx.tree
+            .add_child(tc_col, Box::new(Label::new("Theme Color")), None, 0);
+        let cpf = halcyon::widgets::color_picker_field::ColorPickerField::new();
+        cx.tree.add_child(tc_col, Box::new(cpf), None, 1);
+
+        // ─── GroupBox: Radio & Tags ───
+        let rt_box = cx.tree.add_child(
+            col,
+            Box::new(GroupBox::new(NodeId(0), "Radio & Tags")),
+            None,
+            5,
+        );
+        let rt_col =
+            cx.tree
+                .add_child(rt_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
+        halcyon::replace_widget!(
+            cx.tree,
+            rt_box,
+            GroupBox::new(rt_col, "Radio & Tags")
+                .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
+        );
+
+        // RadioGroup — Size selection
+        let rg_options = [
+            (halcyon::widgets::radio_group::RadioId(0), "Small"),
+            (halcyon::widgets::radio_group::RadioId(1), "Medium"),
+            (halcyon::widgets::radio_group::RadioId(2), "Large"),
+            (halcyon::widgets::radio_group::RadioId(3), "Custom"),
+        ];
+        let rg = halcyon::widgets::radio_group_widget::RadioGroup::with_labeled_options(
+            halcyon::widgets::radio_group_widget::RadioGroupId(1),
+            &rg_options,
+        );
+        cx.tree.add_child(rt_col, Box::new(rg), None, 0);
+
+        // TagInput — pre-populated with rust/gpu/wgpu
+        let tag_items = vec![
+            halcyon::widgets::tag_input::TagItem {
+                id: 0,
+                label: "rust".to_string(),
+                group: None,
+                enabled: true,
+            },
+            halcyon::widgets::tag_input::TagItem {
+                id: 1,
+                label: "gpu".to_string(),
+                group: None,
+                enabled: true,
+            },
+            halcyon::widgets::tag_input::TagItem {
+                id: 2,
+                label: "wgpu".to_string(),
+                group: None,
+                enabled: true,
+            },
+            halcyon::widgets::tag_input::TagItem {
+                id: 3,
+                label: "wgsl".to_string(),
+                group: None,
+                enabled: true,
+            },
+            halcyon::widgets::tag_input::TagItem {
+                id: 4,
+                label: "shaders".to_string(),
+                group: None,
+                enabled: true,
+            },
+        ];
+        let ti = halcyon::widgets::tag_input::TagInput::new()
+            .with_items(tag_items)
+            .with_selection(&[0, 1, 2]);
+        cx.tree.add_child(rt_col, Box::new(ti), None, 1);
+
+        // ─── GroupBox: Indicators ───
+        let ind_box = cx.tree.add_child(
+            col,
+            Box::new(GroupBox::new(NodeId(0), "Indicators")),
+            None,
+            6,
+        );
+        let ind_col = cx.tree.add_child(
+            ind_box,
+            Box::new(Flex::column().with_spacing(8.0)),
+            None,
+            0,
+        );
+        halcyon::replace_widget!(
+            cx.tree,
+            ind_box,
+            GroupBox::new(ind_col, "Indicators")
+                .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
+        );
+
+        // LinearGauge: Disk Usage
+        let lg1 = LinearGauge::new(LinearGaugeConfig {
+            min: 0.0,
+            max: 100.0,
+            label: Some("Disk Usage".to_string()),
+            ..Default::default()
+        })
+        .with_value(72.0);
+        cx.tree.add_child(ind_col, Box::new(lg1), None, 0);
+
+        // LinearGauge: Network Load
+        let lg2 = LinearGauge::new(LinearGaugeConfig {
+            min: 0.0,
+            max: 100.0,
+            label: Some("Network Load".to_string()),
+            ..Default::default()
+        })
+        .with_value(35.0);
+        cx.tree.add_child(ind_col, Box::new(lg2), None, 1);
+
+        // BusyIndicator
+        let bi = halcyon::widgets::busy_indicator::BusyIndicator::new()
+            .with_label("Indexing files...");
+        cx.tree.add_child(ind_col, Box::new(bi), None, 2);
+
+        // Divider between sections
+        cx.tree
+            .add_child(ind_col, Box::new(Divider::horizontal()), None, 3);
+
+        // SectionHeader
+        let sh = halcyon::widgets::section_header::SectionHeader::new("Status Overview")
+            .with_secondary("All systems operational");
+        cx.tree.add_child(ind_col, Box::new(sh), None, 4);
+
+        // ─── GroupBox: Sliders (Advanced) ───
+        let sla_box = cx.tree.add_child(
+            col,
+            Box::new(GroupBox::new(NodeId(0), "Sliders (Advanced)")),
+            None,
+            7,
+        );
+        let sla_col = cx.tree.add_child(
+            sla_box,
+            Box::new(Flex::column().with_spacing(8.0)),
+            None,
+            0,
+        );
+        halcyon::replace_widget!(
+            cx.tree,
+            sla_box,
+            GroupBox::new(sla_col, "Sliders (Advanced)")
+                .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
+        );
+
+        // Slider with editable value display (right side, default)
+        let sl_val = halcyon::widgets::slider::Slider::new(0.0, 100.0)
+            .with_value(42.0)
+            .with_label("Opacity")
+            .with_value_display();
+        cx.tree.add_child(sla_col, Box::new(sl_val), None, 0);
+
+        // Slider with value field on left side
+        let sl_left = halcyon::widgets::slider::Slider::new(0.0, 100.0)
+            .with_value(75.0)
+            .with_label("Temperature")
+            .with_value_display()
+            .with_value_field_side(halcyon::widgets::slider::ValueFieldSide::Left);
+        cx.tree.add_child(sla_col, Box::new(sl_left), None, 1);
+
         // Bottom padding
         cx.tree
-            .add_child(col, Box::new(FixedSpacer::vertical(8.0)), None, 4);
+            .add_child(col, Box::new(FixedSpacer::vertical(8.0)), None, 8);
     }
 
     fn update_values(&self, tree: &mut halcyon::core::widget_tree::WidgetTree) {
