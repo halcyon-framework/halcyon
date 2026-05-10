@@ -188,7 +188,7 @@ fn main() {
         net_row,
         "Timeout (seconds)",
         "Slider",
-        r#"{"min":1.0,"max":120.0,"value":30.0}"#,
+        r#"{"min":1.0,"max":120.0,"value":30.0,"show_value":true}"#,
         "Connection timeout in seconds.",
         2.0,
     );
@@ -298,7 +298,7 @@ fn main() {
         metrics_row,
         "Sidebar width",
         "Slider",
-        r#"{"min":150.0,"max":400.0,"value":250.0}"#,
+        r#"{"min":150.0,"max":400.0,"value":250.0,"show_value":true}"#,
         "Width of the application sidebar in pixels.",
     );
     add_labeled_field_row(
@@ -306,7 +306,7 @@ fn main() {
         metrics_row,
         "Opacity",
         "Slider",
-        r#"{"min":0.5,"max":1.0,"value":1.0}"#,
+        r#"{"min":0.5,"max":1.0,"value":1.0,"show_value":true}"#,
         "Window opacity, from semi-transparent to fully opaque.",
     );
 
