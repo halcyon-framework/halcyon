@@ -888,12 +888,58 @@ fn handle_compose(wireframe_ws: &str, args: &Value) -> Value {
 
     let mut created: Vec<Value> = Vec::new();
     let mut errors: Vec<String> = Vec::new();
+    let mut refs: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
+    let mut composed: Vec<(u64, Value)> = Vec::new();
 
-    compose_recursive(&mut ws, parent_id, &children, &mut created, &mut errors);
+    compose_recursive(
+        &mut ws,
+        parent_id,
+        &children,
+        &mut created,
+        &mut errors,
+        &mut refs,
+        &mut composed,
+    );
+
+    // Resolve "for" references: every composed widget whose config has a
+    // "for" field that names a known ref gets a follow-up ConfigureWidget
+    // with for_widget_id = target. Unknown refs are silently ignored.
+    let mut refs_resolved: usize = 0;
+    for (widget_id, spec) in &composed {
+        let for_ref = spec
+            .get("config")
+            .and_then(|c| c.get("for"))
+            .and_then(|v| v.as_str());
+        let target_id = match for_ref.and_then(|name| refs.get(name)) {
+            Some(id) => *id,
+            None => continue,
+        };
+        let action = serde_json::json!({
+            "ConfigureWidget": {
+                "widget_id": widget_id,
+                "config": { "for_widget_id": target_id }
+            }
+        });
+        if wireframe_send(&mut ws, &action.to_string()).is_err() {
+            errors.push(format!(
+                "ref resolution: send failed for widget {}",
+                widget_id
+            ));
+            continue;
+        }
+        match wireframe_read_until(&mut ws, "CompositionResult", Duration::from_secs(2)) {
+            Ok(_) => refs_resolved += 1,
+            Err(e) => errors.push(format!(
+                "ref resolution: read failed for widget {}: {}",
+                widget_id, e
+            )),
+        }
+    }
 
     let summary = serde_json::json!({
         "widgets_created": created.len(),
         "errors": errors.len(),
+        "refs_resolved": refs_resolved,
         "created": created,
         "error_details": errors,
     });
@@ -907,6 +953,8 @@ fn compose_recursive(
     children: &[Value],
     created: &mut Vec<Value>,
     errors: &mut Vec<String>,
+    refs: &mut std::collections::HashMap<String, u64>,
+    composed: &mut Vec<(u64, Value)>,
 ) {
     for child in children {
         let widget_type = match child.get("widget_type").and_then(|v| v.as_str()) {
@@ -922,6 +970,7 @@ fn compose_recursive(
             .unwrap_or(Value::Object(Default::default()));
         let hint = child.get("hint").and_then(|v| v.as_str());
         let nested = child.get("children").and_then(|v| v.as_array());
+        let ref_name = child.get("ref").and_then(|v| v.as_str());
 
         // Build the action JSON
         let mut action = serde_json::json!({
@@ -960,10 +1009,17 @@ fn compose_recursive(
                     });
                     created.push(entry);
 
+                    if let Some(id) = new_id {
+                        composed.push((id, child.clone()));
+                        if let Some(name) = ref_name {
+                            refs.insert(name.to_string(), id);
+                        }
+                    }
+
                     // Recurse into nested children using the new widget's ID
                     if let (Some(id), Some(kids)) = (new_id, nested) {
                         if !kids.is_empty() {
-                            compose_recursive(ws, id, kids, created, errors);
+                            compose_recursive(ws, id, kids, created, errors, refs, composed);
                         }
                     }
                 } else {

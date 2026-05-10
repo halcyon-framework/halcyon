@@ -279,6 +279,12 @@ pub fn create_widget(widget_type: &str, config: &Value) -> Option<Box<dyn Widget
                 label = label.with_color(color);
             }
 
+            // for_widget_id: set by ref resolution post-compose. When present,
+            // clicking this label dispatches to the target widget.
+            if let Some(target_id) = config.get("for_widget_id").and_then(|v| v.as_u64()) {
+                label.set_for_widget(target_id);
+            }
+
             Some(Box::new(label))
         }
         "ProgressBar" => {

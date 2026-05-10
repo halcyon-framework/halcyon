@@ -19,4 +19,9 @@ pub struct WidgetSpec {
 
     /// Children (recursive).
     pub children: Vec<WidgetSpec>,
+
+    /// Optional user-defined name. Other widgets can reference this widget
+    /// via `config.for = ref_name` and the orchestrator resolves the link
+    /// after all widgets are materialized (see compose ref/for system).
+    pub ref_name: Option<String>,
 }

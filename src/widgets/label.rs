@@ -26,6 +26,10 @@ pub struct Label {
     /// SPEC-HAL-315: Optional read-only text selection.
     /// None = no selection (default, zero overhead). Some = opt-in selectable.
     text_selection: Option<ReadOnlyTextSelection>,
+    /// Optional ref/for target: when set, clicking the label dispatches a
+    /// synthetic primary-button press to the target widget so a Label can
+    /// activate a sibling Switch/Checkbox/Button.
+    for_widget_id: Option<u64>,
 }
 
 impl Label {
@@ -38,7 +42,13 @@ impl Label {
             paint_disabled: false,
             resolved_font_size: 13.0, // EnterpriseGrid baseline (synced in layout)
             text_selection: None,
+            for_widget_id: None,
         }
+    }
+
+    /// Set the target widget that clicks on this label should activate.
+    pub fn set_for_widget(&mut self, widget_id: u64) {
+        self.for_widget_id = Some(widget_id);
     }
 
     pub fn with_size(mut self, size: f32) -> Self {
@@ -172,10 +182,35 @@ impl Widget for Label {
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
-        let sel = match self.text_selection.as_mut() {
-            Some(s) => s,
-            None => return false,
-        };
+        // ref/for: if no text selection but a for_widget_id is set, forward
+        // primary-button presses to the target widget. Switch/Checkbox toggle
+        // on PointerDown so a synthetic Down with local_pos inside the
+        // target's bounds is enough.
+        if self.text_selection.is_none() {
+            if let Some(target_raw) = self.for_widget_id {
+                if let Event::Pointer(pe) = event {
+                    if (phase == EventPhase::Target || phase == EventPhase::Bubble)
+                        && pe.kind == PointerEventKind::Down
+                        && pe.button == Some(PointerButton::Primary)
+                    {
+                        let target = crate::utils::id::TreeWidgetId(target_raw);
+                        let synthetic = Event::Pointer(crate::core::event::PointerEvent {
+                            id: crate::core::event::PointerId::MOUSE,
+                            global_pos: pe.global_pos,
+                            local_pos: (1.0, 1.0),
+                            kind: PointerEventKind::Down,
+                            button: Some(PointerButton::Primary),
+                            modifiers: pe.modifiers,
+                            pointer_type: crate::core::event::PointerType::Mouse,
+                        });
+                        cx.dispatch_to_child(target, &synthetic, EventPhase::Target);
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+        let sel = self.text_selection.as_mut().unwrap();
 
         // Resolve font size once for all branches.
         let font_size = self.resolved_font_size;
@@ -302,7 +337,7 @@ impl Widget for Label {
     }
 
     fn hit_testable(&self) -> bool {
-        self.is_selectable()
+        self.is_selectable() || self.for_widget_id.is_some()
     }
 
     fn focusable(&self) -> bool {
