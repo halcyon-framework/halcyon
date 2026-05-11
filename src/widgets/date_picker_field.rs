@@ -31,6 +31,21 @@ pub enum PopupPlacement {
     Auto,
 }
 
+/// Controls when the DatePickerField popup closes after selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DateFieldCommitMode {
+    /// Single click on a date commits and closes the popup.
+    /// Default for single-date pickers.
+    CommitOnClick,
+    /// Single click highlights, popup stays open. Enter or
+    /// double-click commits and closes.
+    CommitOnDoubleClick,
+    /// Popup stays open until explicitly closed (Escape, outside
+    /// click, or Enter). Selection is updated live but popup
+    /// remains for browsing.
+    ExplicitCommit,
+}
+
 pub struct DatePickerField {
     id: WidgetInternalId,
     picker: DatePickerWidget,
@@ -43,6 +58,7 @@ pub struct DatePickerField {
     placement: PopupPlacement,
     window_height: f32,
     cached_open_above: Cell<bool>,
+    commit_mode: DateFieldCommitMode,
 }
 
 impl DatePickerField {
@@ -59,7 +75,13 @@ impl DatePickerField {
             placement: PopupPlacement::Below,
             window_height: 0.0,
             cached_open_above: Cell::new(false),
+            commit_mode: DateFieldCommitMode::CommitOnClick,
         }
+    }
+
+    pub fn with_commit_mode(mut self, mode: DateFieldCommitMode) -> Self {
+        self.commit_mode = mode;
+        self
     }
 
     pub fn with_today(mut self, today: DateValue) -> Self {
@@ -407,11 +429,26 @@ impl Widget for DatePickerField {
                                     &Event::Pointer(translated),
                                     EventPhase::Target,
                                 );
-                                // If a date was selected (dirty=true), close popup.
-                                // Arrow clicks (month/year nav) don't set dirty — popup stays open.
-                                if self.picker.state_mut().take_changed().is_some() {
-                                    self.popup_open = false;
-                                    cx.release_keyboard_capture();
+                                let changed = self.picker.state_mut().take_changed().is_some();
+                                match self.commit_mode {
+                                    DateFieldCommitMode::CommitOnClick => {
+                                        if changed {
+                                            self.popup_open = false;
+                                            cx.release_keyboard_capture();
+                                        }
+                                    }
+                                    DateFieldCommitMode::CommitOnDoubleClick => {
+                                        // Single click selects but doesn't close.
+                                        // DoubleClick on a date cell closes.
+                                        if changed && pe.kind == PointerEventKind::DoubleClick {
+                                            self.popup_open = false;
+                                            cx.release_keyboard_capture();
+                                        }
+                                    }
+                                    DateFieldCommitMode::ExplicitCommit => {
+                                        // Selection updates live, popup stays open.
+                                        // User closes via Escape, Enter, or outside click.
+                                    }
                                 }
                                 return consumed;
                             } else {
