@@ -853,26 +853,28 @@ impl Widget for TextField {
             let bh = bb - by;
             let snapped = RectF::new(bx, by, bw, bh);
 
-            // Background fill
-            cx.scene.push_rect(snapped, bg_color, 0, cx.scene_key);
+            // Background fill (control bg sits at z=2 so it paints above
+            // container backgrounds at z=0–1 regardless of paint order).
+            cx.scene.push_rect(snapped, bg_color, 2, cx.scene_key);
 
-            // Sunken border: shadow top-left, highlight bottom-right
+            // Sunken border: shadow top-left, highlight bottom-right (z=3,
+            // one layer above the control background).
             let shadow = t.colors.borders.shadow;
             let highlight = t.colors.borders.highlight;
             cx.scene
-                .push_rect(RectF::new(bx, by, bw, one_px), shadow, 1, None);
+                .push_rect(RectF::new(bx, by, bw, one_px), shadow, 3, None);
             cx.scene.push_rect(
                 RectF::new(bx, by + one_px, one_px, bh - 2.0 * one_px),
                 shadow,
-                1,
+                3,
                 None,
             );
             cx.scene
-                .push_rect(RectF::new(bx, bb - one_px, bw, one_px), highlight, 1, None);
+                .push_rect(RectF::new(bx, bb - one_px, bw, one_px), highlight, 3, None);
             cx.scene.push_rect(
                 RectF::new(br - one_px, by + one_px, one_px, bh - 2.0 * one_px),
                 highlight,
-                1,
+                3,
                 None,
             );
         }

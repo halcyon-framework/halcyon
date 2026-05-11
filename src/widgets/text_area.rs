@@ -1652,18 +1652,19 @@ impl Widget for TextArea {
         let t = cx.theme;
         let geom = t.geometry.text_field; // Reuse text_field geometry for now
 
-        // Border
+        // Border (z=3 — same control-border layer as TextField/ComboBox).
         let (border_color, _border_width) = t.control_border(self.focused, self.in_capture, false);
         cx.scene.push_rounded_rect(
             rect,
             border_color,
             RoundedCorners::uniform(geom.radius),
-            0,
+            3,
             None,
         );
         emit_rect_count += 1; // Border
 
-        // Background (inset by border width to avoid overlap)
+        // Background (inset by border width to avoid overlap; z=2 so the
+        // control bg paints above container backgrounds at z=0–1).
         let bg_color = t.colors.surfaces.content;
         let border_w = t.borders.b1;
         let inset_rect = RectF::new(
@@ -1676,7 +1677,7 @@ impl Widget for TextArea {
             inset_rect,
             bg_color,
             RoundedCorners::uniform((geom.radius - border_w).max(0.0)),
-            1,
+            2,
             cx.scene_key,
         );
         emit_rect_count += 1; // Background

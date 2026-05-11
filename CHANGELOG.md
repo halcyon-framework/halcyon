@@ -4,6 +4,18 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.20.18-alpha] — 2026-05-11
+
+### Fixed
+- **Control backgrounds painted at z=2 (containers stay at z=0–1)** so child fills always sit above their container regardless of paint order — same-z fights between Panel/Card (z=0) and child controls (z=0) had been letting the parent grey win on some draws. Convention now in force across the input widgets:
+  - Containers (Panel, GroupBox): bg z=0–1
+  - Controls: bg z=2, borders z=3, hover z=3–4, focus rings z=5 (`LAYER_FOCUS`)
+- Concrete edits:
+  - `src/widgets/text_field.rs` — bg `0 → 2`, sculpted-border edges (4 rects) `1 → 3`.
+  - `src/widgets/combo_box.rs` — bg `0 → 2`, sculpted-border edges (4 rects) `1 → 3`.
+  - `src/widgets/text_area.rs` — rounded border `0 → 3`, inset bg `1 → 2`. Inner shadow at z=2 left as-is (paint-order keeps it above bg since it's emitted after).
+- Already-correct sites confirmed (no edit): `checkbox.rs` (bg z=2, border z=3), `switch.rs` (track z=2, border z=3), `spin_box.rs` (zone bgs z=2, border z=3), `button.rs` (gradient z=2), `slider.rs` (track z=2, thumb z=5).
+
 ## [0.20.17-alpha] — 2026-05-11
 
 ### Fixed
