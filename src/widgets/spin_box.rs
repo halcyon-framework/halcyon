@@ -176,6 +176,13 @@ pub struct SpinBox {
     cached_button_width: f32,
     /// Cached total control width (buttons + value, excluding label).
     cached_control_width: f32,
+    /// Cached value region width from layout (content-aware).
+    /// Paint MUST use this, not geom.value_width — SPEC-PM-009.
+    cached_value_width: f32,
+    /// Cached font size from layout (EventContext has no theme).
+    cached_font_size: f32,
+    /// Cached TextField padding_x from layout (EventContext has no theme).
+    cached_text_field_padding_x: f32,
     /// Currently pressed region (for press/release semantics). INV-D3.
     pressed_region: Option<HitRegion>,
     hover_t: Cell<f32>,
@@ -213,6 +220,10 @@ impl SpinBox {
             layout_bounds: Size::zero(),
             cached_button_width: 0.0,
             cached_control_width: 0.0,
+            cached_value_width: 0.0,
+            // INV-CONSTRUCTOR-FALLBACK: synced from theme in layout()
+            cached_font_size: 13.0,
+            cached_text_field_padding_x: 0.0,
             pressed_region: None,
             hover_t: Cell::new(0.0),
             hover_anim: Cell::new(None),
@@ -334,9 +345,18 @@ impl SpinBox {
         self.editing_field.set_text(&self.value_text);
         self.editing_field.select_all();
         self.editing_field.on_capture_enter(cx);
-        // The embedded TextField is owned (not in the tree), so set_text() marked
-        // its layout cache stale but the framework's traversal won't reach it.
-        // Invalidate so SpinBox::layout() runs before paint and rebuilds the cache.
+        // The embedded TextField is owned (not in the tree); set_text() marked
+        // its layout cache stale and the framework's traversal won't reach it.
+        // Rebuild the editing_field cache NOW so paint between this event and
+        // the next layout pass sees fresh data. Same pattern as ComboBox
+        // attempt_commit (1afbcf29).
+        let text_width =
+            (self.cached_value_width - self.cached_text_field_padding_x * 2.0).max(0.0);
+        self.editing_field.rebuild_layout_cache(
+            text_width,
+            self.cached_font_size,
+            cx.text_engine(),
+        );
         cx.invalidate_layout();
     }
 
@@ -447,6 +467,9 @@ impl Widget for SpinBox {
         // Cache geometry for handle_event (no theme access in EventContext).
         self.cached_button_width = button_width;
         self.cached_control_width = control_width;
+        self.cached_value_width = value_width;
+        self.cached_font_size = font_size;
+        self.cached_text_field_padding_x = padding_x;
 
         let mut total_width = control_width;
 
@@ -493,8 +516,10 @@ impl Widget for SpinBox {
         let geom = &theme.geometry.spin_box;
 
         let button_width = geom.button_width;
-        let value_width = geom.value_width;
-        let control_width = button_width + value_width + button_width;
+        // SPEC-PM-009: read content-aware width from the layout cache;
+        // geom.value_width is only the theme floor.
+        let value_width = self.cached_value_width;
+        let control_width = self.cached_control_width;
 
         // SPEC-HAL-093 v3: per-coordinate snap to physical pixel grid;
         // 1-physical-pixel zone borders.

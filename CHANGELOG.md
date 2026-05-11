@@ -4,6 +4,12 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.20.26-alpha] — 2026-05-11
+
+### Fixed
+- **SpinBox PM-009 dual-source geometry in paint** — `SpinBox::layout()` computes a content-aware `value_width = max(widest_text+2*pad, "999"+2*pad, geom.value_width)` and lays the editing field out at that width, but `paint()` was re-reading the raw theme constant `geom.value_width`. When the content-aware width was greater than the theme floor, the editing field was painted into a narrower rect than it was laid out for; center-aligned text positioned at the wrong offset. Paint now reads `self.cached_value_width` and `self.cached_control_width` populated by layout — single source.
+- **SpinBox editing_field cache rebuild after `set_text`** — `enter_edit_mode` calls `self.editing_field.set_text(&self.value_text)` which marks the cache stale. The framework's next layout pass picks it up, but paint can run first. Added an explicit `self.editing_field.rebuild_layout_cache(text_width, font_size, text_engine)` immediately after `set_text` — same pattern as ComboBox `attempt_commit` (1afbcf29). New cached fields: `cached_value_width`, `cached_font_size`, `cached_text_field_padding_x` (synced from theme in layout, accessed from event handlers which have no theme access).
+
 ## [0.20.25-alpha] — 2026-05-11
 
 ### Fixed
