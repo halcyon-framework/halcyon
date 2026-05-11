@@ -203,6 +203,10 @@ pub struct Slider {
     /// Cached widget-local x where the track starts. Set in paint, read by
     /// x_to_value/x_to_value_bar so hit-testing matches the side-aware paint.
     cached_track_offset_x: Cell<f32>,
+    /// Cached from layout for enter_value_edit (EventContext has no theme).
+    cached_font_size: f32,
+    /// Cached from layout for enter_value_edit (EventContext has no theme).
+    cached_text_field_padding_x: f32,
 }
 
 impl Slider {
@@ -253,6 +257,9 @@ impl Slider {
             cached_value_field_rect: Cell::new(RectF::zero()),
             value_field_side: ValueFieldSide::Right,
             cached_track_offset_x: Cell::new(0.0),
+            // INV-CONSTRUCTOR-FALLBACK: synced from theme in layout()
+            cached_font_size: 13.0,
+            cached_text_field_padding_x: 0.0,
         }
     }
 
@@ -942,6 +949,20 @@ impl Slider {
         self.value_field.set_text(&self.value_text);
         self.value_field.select_all();
         self.value_field.on_capture_enter(cx);
+        // Explicit cache rebuild so paint sees fresh data + correct
+        // ascent/descent even before the framework re-layouts.
+        // Same pattern as SpinBox enter_edit_mode.
+        {
+            let max_text = self.max_value_text();
+            let text_w = 60.0_f32; // approximate; layout will correct
+            let field_width = (text_w).max(0.0);
+            let _ = max_text;
+            self.value_field.rebuild_layout_cache(
+                field_width,
+                self.cached_font_size,
+                cx.text_engine(),
+            );
+        }
         // The embedded TextField is owned (not in the tree), so set_text() marked
         // its layout cache stale but the framework's traversal won't reach it.
         // Invalidate so Slider::layout() runs before paint and rebuilds the cache
@@ -1032,6 +1053,8 @@ impl Widget for Slider {
                 let max_text = self.max_value_text();
                 let font_size = cx.theme.typography.font_size;
                 let padding_x = cx.theme.geometry.text_field.padding_x;
+                self.cached_font_size = font_size;
+                self.cached_text_field_padding_x = padding_x;
                 let (text_w, _) = cx.text_engine.measure(&max_text, font_size);
                 let value_field_width = text_w + padding_x * 2.0;
                 total_width += geom.label_gap + value_field_width;
@@ -1081,6 +1104,8 @@ impl Widget for Slider {
             let max_text = self.max_value_text();
             let font_size = cx.theme.typography.font_size;
             let padding_x = cx.theme.geometry.text_field.padding_x;
+            self.cached_font_size = font_size;
+            self.cached_text_field_padding_x = padding_x;
             let (text_w, _) = cx.text_engine.measure(&max_text, font_size);
             let value_field_width = text_w + padding_x * 2.0;
             total_width += geom.label_gap + value_field_width;
