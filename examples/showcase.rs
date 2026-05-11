@@ -1069,7 +1069,11 @@ impl ShowcaseScreen {
 
         let st_col = cx.tree.add_child(
             dp_row1,
-            Box::new(Flex::column().with_spacing(2.0)),
+            Box::new(
+                Flex::column()
+                    .with_spacing(2.0)
+                    .with_align_items(halcyon::core::layout::Alignment::Start),
+            ),
             None,
             1,
         );
