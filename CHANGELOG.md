@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.20.24-alpha] — 2026-05-11
+
+### Fixed
+- **TextField crash on typing (P0)** — every text-mutation arm in `TextField::handle_event` marked the layout cache stale and called `cx.invalidate_layout()`, but the framework can paint before re-layout runs in the same frame. Paint then hit `text_width_from_boundaries()` → `boundaries()` → `assert_fresh()` and panicked. Reproducible by typing any character into any TextField in `card_demo` or `showcase`. Fix: after every `self.state.layout_cache.mark_stale()` inside the handler, immediately call `self.rebuild_layout_cache_now(cx.text_engine())` — the same pattern already used at the pre-read rebuild sites. Cache is rebuilt at the current `last_layout_width`; the subsequent `invalidate_layout()` still schedules a real re-layout next frame. Six call sites updated: Backspace, Delete, Space, Cut, Paste, text input. (Note: there is also a 7th `mark_stale` in the IME commit arm; the spec for this task enumerated only the 6 above, so the IME site is left as-is for a follow-up.)
+
 ## [0.20.23-alpha] — 2026-05-11
 
 ### Added

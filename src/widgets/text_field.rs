@@ -1301,6 +1301,7 @@ impl Widget for TextField {
                         self.state.document.mark_modified();
                         self.layout_dirty.set(true);
                         self.state.layout_cache.mark_stale();
+                        self.rebuild_layout_cache_now(cx.text_engine());
                         cx.invalidate_layout();
                         self.fire_on_change();
                         cursor_moved = true;
@@ -1328,6 +1329,7 @@ impl Widget for TextField {
                         self.state.document.mark_modified();
                         self.layout_dirty.set(true);
                         self.state.layout_cache.mark_stale();
+                        self.rebuild_layout_cache_now(cx.text_engine());
                         cx.invalidate_layout();
                         self.fire_on_change();
                         cursor_moved = true;
@@ -1348,6 +1350,7 @@ impl Widget for TextField {
                         self.state.document.mark_modified();
                         self.layout_dirty.set(true);
                         self.state.layout_cache.mark_stale();
+                        self.rebuild_layout_cache_now(cx.text_engine());
                         cx.invalidate_layout();
                         self.fire_on_change();
                         return true;
@@ -1454,6 +1457,7 @@ impl Widget for TextField {
                         self.state.document.mark_modified();
                         self.layout_dirty.set(true);
                         self.state.layout_cache.mark_stale();
+                        self.rebuild_layout_cache_now(cx.text_engine());
                         cx.invalidate_layout();
                         self.reset_caret_blink(cx);
                         self.fire_on_change();
@@ -1491,6 +1495,7 @@ impl Widget for TextField {
                             self.reset_caret_blink(cx);
                             self.layout_dirty.set(true);
                             self.state.layout_cache.mark_stale();
+                            self.rebuild_layout_cache_now(cx.text_engine());
                             cx.invalidate_layout();
                             self.fire_on_change();
                         }
@@ -1530,6 +1535,7 @@ impl Widget for TextField {
                 self.reset_caret_blink(cx);
                 self.layout_dirty.set(true);
                 self.state.layout_cache.mark_stale();
+                self.rebuild_layout_cache_now(cx.text_engine());
                 self.fire_on_change();
                 cx.invalidate_layout();
                 true
