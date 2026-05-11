@@ -6,7 +6,7 @@ use crate::core::layout::{
     shrink_constraints,
 };
 use crate::core::math::RectF;
-use crate::core::paint::Color;
+use crate::core::paint::{Color, ShadowMode};
 use crate::core::style::{BorderStyle, DecorationStack, DecorationState};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
@@ -45,9 +45,9 @@ impl Panel {
         }
     }
 
-    /// Card-style preset: 2px rounded corners, 12px padding, transparent
-    /// border (paints from theme), and an elevated background chosen
-    /// dynamically in `paint()` because `title` is Some.
+    /// Card-style preset: 4px rounded corners, 12px padding, transparent
+    /// border (Card paints a visible theme border in `paint()` because
+    /// `title` is Some), and an elevated background chosen dynamically.
     pub fn card(child: NodeId, title: &str) -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -55,7 +55,7 @@ impl Panel {
             margin: Margins::zero(),
             padding: Padding::all(12.0),
             border: Borders::new(1.0, Color::TRANSPARENT),
-            radius: CornerRadius::all(2.0),
+            radius: CornerRadius::all(4.0),
             background: None,
             title: Some(title.to_string()),
         }
@@ -202,11 +202,39 @@ impl Widget for Panel {
             }
         });
 
+        // Card mode: subtle drop shadow under the panel to lift it off the
+        // page surface. Pushed BEFORE the background so its z-index sits
+        // beneath the decoration stack (background is at base_z=2; shadow
+        // here is z=1).
+        if self.title.is_some() {
+            cx.scene.push_shadow(
+                panel_rect,
+                self.radius.top_left,
+                ShadowMode::Drop,
+                (0.0, 1.0),
+                0.0,
+                3.0,
+                Color::from_linear(0.0, 0.0, 0.0, 0.08),
+                1,
+                None,
+            );
+        }
+
+        // Border color: Card mode uses the theme's default border so the card
+        // has a visible outline. Plain Panels honor the constructor-set
+        // border color (transparent by default — preserves prior visuals
+        // for callers that didn't opt in to a colored border).
+        let border_color = if self.title.is_some() {
+            cx.theme.colors.borders.default
+        } else {
+            self.border.color
+        };
+
         // Build decoration stack with background and optional border
         let stack = if border_width > 0.0 {
             DecorationStack::background(bg_color, radius).with_border(BorderStyle::new(
                 border_width,
-                cx.theme.colors.borders.default,
+                border_color,
                 radius,
             ))
         } else {

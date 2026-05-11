@@ -4,6 +4,15 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.20.14-alpha] — 2026-05-11
+
+### Changed
+- **Card visual polish** — `Panel` paint() now lifts Card-mode panels off the page surface and gives them a defined edge:
+  - Subtle drop shadow (`ShadowMode::Drop`, offset `(0, 1)`, blur 3.0, color `from_linear(0,0,0,0.08)`, z=1) pushed before the background when `title.is_some()`.
+  - Border color in Card mode is now `colors.borders.default` (visible outline). Plain `Panel::new()` honors the constructor-set `self.border.color` (transparent by default — preserves prior look for callers that didn't opt into a colored border).
+  - `Panel::card()` corner radius bumped 2px → 4px so the rounding actually reads.
+  - Title bar background tint deferred per the spec's "skip if complex" allowance — `push_rect` is single-radius and per-corner rounding via that path would have required additional plumbing; shadow + visible border were sufficient to distinguish Cards from GroupBoxes.
+
 ## [0.20.13-alpha] — 2026-05-11
 
 ### Changed
