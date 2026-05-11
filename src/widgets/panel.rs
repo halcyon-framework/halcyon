@@ -20,8 +20,8 @@ pub struct Panel {
     pub padding: Padding,
     pub border: Borders,
     pub radius: CornerRadius,
-    /// Background color. None = use `surfaces.level1` for Card mode
-    /// (title is Some) or `surfaces.base0` for plain Panel.
+    /// Background color. None = `surfaces.content` for Card mode (title
+    /// is Some), `surfaces.base0` for plain Panel.
     pub background: Option<Color>,
     /// Optional title rendered as painted chrome at the top of the content
     /// area, with a 1px separator below. Purely visual — not a child widget.
@@ -195,29 +195,31 @@ impl Widget for Panel {
         // Card-style elevated background when title is present; otherwise the
         // page-surface default (`surfaces.base0` — the same color the scene
         // clear uses, so a Panel-as-root produces the wireframe-style page
-        // wash by default). Card uses `surfaces.level1` (semantic: panels,
-        // sidebars) to provide visible contrast against the base0 canvas.
+        // wash by default). Card uses `surfaces.content` — lighter than base0
+        // in both themes — to create the illusion of a floating surface.
         let bg_color = self.background.unwrap_or_else(|| {
             if self.title.is_some() {
-                cx.theme.colors.surfaces.level1
+                // Elevated surface: lighter than base0 canvas.
+                // Light theme: white card on gray canvas (macOS/Windows pattern).
+                // Dark theme: 0x19191C on 0x111113 (Material elevation model).
+                cx.theme.colors.surfaces.content
             } else {
                 cx.theme.colors.surfaces.base0
             }
         });
 
-        // Card mode: subtle drop shadow under the panel to lift it off the
-        // page surface. Pushed BEFORE the background; z=0 keeps the shadow
-        // at or below the decoration stack (which now also paints at base
-        // z=0 so it sits underneath child content rather than over it).
+        // Card mode: drop shadow under the panel to create elevation off the
+        // page surface. blur=6, alpha=15%, spread=0.5 — visible but not
+        // dominant. Pushed BEFORE the background at z=0.
         if self.title.is_some() {
             cx.scene.push_shadow(
                 panel_rect,
                 self.radius.top_left,
                 ShadowMode::Drop,
-                (0.0, 1.0),
-                0.0,
-                3.0,
-                Color::from_linear(0.0, 0.0, 0.0, 0.08),
+                (0.0, 1.5),
+                0.5,
+                6.0,
+                Color::from_linear(0.0, 0.0, 0.0, 0.15),
                 0,
                 None,
             );
