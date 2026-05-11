@@ -357,6 +357,7 @@ impl SpinBox {
             self.cached_font_size,
             cx.text_engine(),
         );
+        cx.request_keyboard_capture();
         cx.invalidate_layout();
     }
 
@@ -1022,8 +1023,11 @@ impl Widget for SpinBox {
         // SpinBox already handles arrow keys when focused — no additional state needed
     }
 
-    fn on_capture_leave(&mut self, _cx: &mut EventContext) {
-        // No-op
+    fn on_capture_leave(&mut self, cx: &mut EventContext) {
+        if self.editing {
+            self.cancel_edit();
+            cx.invalidate_layout();
+        }
     }
 
     fn debug_type_name(&self) -> &'static str {
