@@ -193,15 +193,15 @@ impl Widget for Panel {
         );
 
         // Card-style elevated background when title is present; otherwise the
-        // default content surface used by plain Panels (no regression).
-        // Card uses a barely-darker tint of the page surface (`base0`) so the
-        // contained area is just a whisper darker than the window background
-        // — not a separate dark block like `surfaces.level2` was.
+        // page-surface default (`surfaces.base0` — the same color the scene
+        // clear uses, so a Panel-as-root produces the wireframe-style page
+        // wash by default rather than a stark white block). Card uses a
+        // ghost-level darker tint of base0.
         let bg_color = self.background.unwrap_or_else(|| {
             if self.title.is_some() {
                 cx.theme.colors.surfaces.base0.darken(0.004)
             } else {
-                cx.theme.colors.surfaces.content
+                cx.theme.colors.surfaces.base0
             }
         });
 

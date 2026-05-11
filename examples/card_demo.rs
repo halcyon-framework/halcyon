@@ -93,24 +93,25 @@ impl Screen for CardDemoScreen {
         let panel_node = cx.mount_child(Box::new(Label::new("")));
         let outer = cx.tree.add_child(
             panel_node,
-            Box::new(
-                Flex::column()
-                    .with_spacing(12.0)
-                    .with_background(cx.app.theme.colors.surfaces.base0),
-            ),
+            Box::new(Flex::column().with_spacing(12.0)),
             None,
             0,
         );
         halcyon::replace_widget!(cx.tree, panel_node, Panel::new(outer).with_padding(16.0));
 
-        // ScrollArea wraps the page column so long content scrolls.
+        // ScrollArea wraps the page column so long content scrolls. The page
+        // Flex carries the wireframe-style page background.
         let scroll = cx
             .tree
             .add_child(outer, Box::new(ScrollArea::new(NodeId(0))), None, 0);
         cx.tree.set_flex(scroll, FlexParams::flexible(1.0));
         let page = cx.tree.add_child(
             scroll,
-            Box::new(Flex::column().with_spacing(16.0)),
+            Box::new(
+                Flex::column()
+                    .with_spacing(16.0)
+                    .with_background(cx.app.theme.colors.surfaces.base0),
+            ),
             None,
             0,
         );
