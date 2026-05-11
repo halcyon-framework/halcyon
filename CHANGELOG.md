@@ -4,6 +4,12 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.20.15-alpha] — 2026-05-11
+
+### Changed
+- **Checkbox box has a flat 1px `borders.default` border** instead of the prior sunken sculpted border (shadow top-left + highlight bottom-right). Background remains `surfaces.content`. The flat border reads cleanly against any container surface — page, GroupBox, or elevated Card — so the box is no longer effectively invisible inside a Card whose background sits close to the box fill. The previously-unused `_border_color` (which lerped to `borders.focus` on hover) is gone; border color is now plain `borders.default` per the task spec.
+- **Audit of TextField / TextArea / ComboBox / Switch backgrounds**: each already filled with `theme.colors.surfaces.content` (verified at `text_field.rs:842`, `text_area.rs:1667`, `combo_box.rs:974` for `InputBgState::Default`, `switch.rs:309`). Spec's literal condition for changing the Switch off-track ("if it matches the Card background") was not triggered — `surfaces.content` (`#19191C`) and `surfaces.level2` (`#202024`) are distinct hex values — so no Switch change was made. No widget bg changes in this version.
+
 ## [0.20.14-alpha] — 2026-05-11
 
 ### Changed

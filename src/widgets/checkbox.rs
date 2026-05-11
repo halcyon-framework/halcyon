@@ -426,25 +426,22 @@ impl Widget for Checkbox {
         let check_t = self.check_t.get();
 
         // Colors: lerp surface→accent via check_t for smooth check transition.
-        let (bg_color, _border_color) = if self.state.disabled {
+        let bg_color = if self.state.disabled {
             if self.state.checked {
-                (theme.colors.borders.default, theme.colors.borders.default)
+                theme.colors.borders.default
             } else {
-                (theme.colors.surfaces.content, theme.colors.borders.default)
+                theme.colors.surfaces.content
             }
         } else {
-            let bg = theme
+            theme
                 .colors
                 .surfaces
                 .content
-                .lerp(theme.colors.accents.primary, check_t);
-            let hover_border = theme
-                .colors
-                .borders
-                .default
-                .lerp(theme.colors.borders.focus, self.hover_t.get());
-            (bg, hover_border)
+                .lerp(theme.colors.accents.primary, check_t)
         };
+        // Visible 1px border so the checkbox box reads against any container
+        // surface (page, GroupBox, or elevated Card background).
+        let border_color = theme.colors.borders.default;
 
         // SPEC-HAL-093 v3: per-coordinate snap to physical pixel grid;
         // 1-physical-pixel border thickness regardless of DPI.
@@ -458,33 +455,27 @@ impl Widget for Checkbox {
         let bh = bb - by;
         let snapped_box = RectF::new(bx, by, bw, bh);
 
-        // SPEC-HAL-093 v3: Sunken sculpted border for checkbox (input control)
         // Background fill
         cx.scene.push_rect(snapped_box, bg_color, 2, cx.scene_key);
 
-        // Sunken border: shadow top-left, highlight bottom-right
-        let (shadow, highlight) = (
-            cx.theme.colors.borders.shadow,
-            cx.theme.colors.borders.highlight,
-        );
-
-        // Top edge (shadow — sunken)
+        // Flat 1px border (borders.default) on all four edges.
         cx.scene
-            .push_rect(RectF::new(bx, by, bw, one_px), shadow, 3, None);
-        // Left edge (shadow — sunken)
+            .push_rect(RectF::new(bx, by, bw, one_px), border_color, 3, None);
         cx.scene.push_rect(
             RectF::new(bx, by + one_px, one_px, bh - 2.0 * one_px),
-            shadow,
+            border_color,
             3,
             None,
         );
-        // Bottom edge (highlight — sunken)
-        cx.scene
-            .push_rect(RectF::new(bx, bb - one_px, bw, one_px), highlight, 3, None);
-        // Right edge (highlight — sunken)
+        cx.scene.push_rect(
+            RectF::new(bx, bb - one_px, bw, one_px),
+            border_color,
+            3,
+            None,
+        );
         cx.scene.push_rect(
             RectF::new(br - one_px, by + one_px, one_px, bh - 2.0 * one_px),
-            highlight,
+            border_color,
             3,
             None,
         );
