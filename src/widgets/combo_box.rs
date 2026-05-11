@@ -632,6 +632,17 @@ impl ComboBox {
                     if self.focused {
                         self.text_field.on_focus(cx);
                     }
+                    // The fresh TextField's cache is marked stale by
+                    // `with_text` and its `last_layout_width` is 0. The
+                    // framework will re-layout on the next frame, but
+                    // paint may run first — rebuild the cache NOW with
+                    // the same content width paint will see (cached from
+                    // the most recent layout pass), so paint's
+                    // `boundaries()` read does not trip `assert_fresh`.
+                    let text_width =
+                        (self.last_layout_width.get() - self.affordance_width).max(0.0);
+                    self.text_field
+                        .rebuild_layout_cache(text_width, cx.text_engine());
                     cx.invalidate_layout();
                 }
                 self.committed_latch = Some(value);

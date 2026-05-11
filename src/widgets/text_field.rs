@@ -717,6 +717,26 @@ impl TextField {
         cache.rebuild(doc.text(), doc_version, self.last_layout_width, text_engine);
         self.layout_dirty.set(false);
     }
+
+    /// Public hook for hosts (e.g. ComboBox) that mutate or replace the
+    /// embedded TextField during event handling — `set_text()` or rebuilding
+    /// the TextField marks the cache stale, but the framework's next layout
+    /// pass may not run before paint. Call this from the event handler with
+    /// the width paint will use (typically the host's cached content width)
+    /// so the next paint reads a fresh cache instead of tripping
+    /// `assert_fresh`.
+    pub fn rebuild_layout_cache(
+        &mut self,
+        layout_width: f32,
+        text_engine: &mut dyn crate::core::text_engine::TextEngine,
+    ) {
+        self.last_layout_width = layout_width;
+        let doc = &self.state.document;
+        let doc_version = doc.version();
+        let cache = &mut self.state.layout_cache;
+        cache.rebuild(doc.text(), doc_version, layout_width, text_engine);
+        self.layout_dirty.set(false);
+    }
 }
 
 impl Default for TextField {

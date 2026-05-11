@@ -4,6 +4,16 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.20.21-alpha] — 2026-05-11
+
+### Fixed
+- **ComboBox stale-cache crash on popup selection** — `attempt_commit` replaces the embedded `text_field` with a fresh `TextField::new().with_text(text)` whenever the user picks an option. `with_text` marks the new TextField's `layout_cache` stale, but the framework's next layout pass may not run before the next paint, so `paint` → `text_width_from_boundaries` → `boundaries()` tripped `assert_fresh` and crashed. The earlier `c8eb02b` fix added `text_field.layout()` inside ComboBox's own `layout()` method, which works for layout-time text changes but not for event-time text changes (popup commits).
+
+### Added
+- `TextField::rebuild_layout_cache(layout_width, text_engine)` — public hook for hosts that mutate or replace the embedded TextField during event handling. Sets `last_layout_width`, rebuilds the cache, clears `layout_dirty`. Distinct from the existing private `rebuild_layout_cache_now` because it accepts an explicit width (a freshly-constructed TextField has `last_layout_width = 0`, which would otherwise produce a degenerate cache).
+
+ComboBox `attempt_commit` now calls `self.text_field.rebuild_layout_cache(self.last_layout_width.get() - self.affordance_width, cx.text_engine())` immediately after replacing the TextField, using the content width cached from the most recent layout pass. `cx.invalidate_layout()` is still called so a proper re-layout schedules for the next frame, but paint between this event and that re-layout no longer trips the stale-cache assertion.
+
 ## [0.20.20-alpha] — 2026-05-11
 
 ### Changed
