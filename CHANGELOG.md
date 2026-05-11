@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.20.16-alpha] — 2026-05-11
+
+### Fixed
+- **Slider thumb (Track style) now paints above the track fill** — `paint_track_style` was emitting the thumb `push_rounded_rect` at z=4, the same z as the filled portion of the track. With matching z-indices the renderer's tie-breaking was painting the thumb under the rail, hiding the circle. Bumped the thumb to z=5 so it sits one layer above the fill (z=4), the borders (z=3), and the track background (z=2). `paint_bar_style` (handle z=4 above fill z=3) and `paint_radial_style` (single `push_radial_gauge`) were already correctly stacked and untouched.
+
 ## [0.20.15-alpha] — 2026-05-11
 
 ### Changed

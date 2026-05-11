@@ -717,7 +717,7 @@ impl Slider {
             thumb_rect,
             thumb_color,
             RoundedCorners::uniform(thumb_radius),
-            4,
+            5,
             None,
         );
 
