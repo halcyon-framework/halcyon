@@ -48,7 +48,7 @@
 //!
 //! # Run with:
 //! ```
-//! cargo run --release --example signal_dialog_demo
+//! cargo run --release --example signal_dialog
 //! ```
 
 use halcyon::compositor::{Compositor, MultiSurfaceContract, SceneKey};

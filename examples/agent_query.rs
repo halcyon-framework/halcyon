@@ -3,7 +3,7 @@
 // Connects to a running Halcyon app and sends a UI query.
 //
 // Usage:
-//   cargo run --example agent_demo          (terminal 1)
+//   cargo run --example agent          (terminal 1)
 //   cargo run --example agent_query -- widgets   (terminal 2)
 //   cargo run --example agent_query -- focus
 //   cargo run --example agent_query -- tab

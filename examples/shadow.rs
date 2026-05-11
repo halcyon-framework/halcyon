@@ -4,7 +4,7 @@
 // Demonstrates: popup shadows, directional light, recessed inputs,
 // elevation scale, focus rings, and scroll edge hints.
 //
-// Run: cargo run --example shadow_demo
+// Run: cargo run --example shadow
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{FusedInputEvent, KeyCode};

@@ -3,7 +3,7 @@
 //! Renders all 10 built-in icons at three sizes (S=12, L=16, XL=20)
 //! in a windowed app so geometry can be visually verified.
 //!
-//! Run with: cargo run --example icon_gallery_demo
+//! Run with: cargo run --example icon_gallery
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;

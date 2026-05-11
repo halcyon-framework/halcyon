@@ -3,7 +3,7 @@
 // Demonstrates FocusStyle::ShadowRing, BorderWidths, and RoundedCorners
 // extensions. Custom demo widgets only — no production widgets modified.
 //
-// Run: cargo run --example border_focus_demo
+// Run: cargo run --example border_focus
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{FusedInputEvent, KeyCode};

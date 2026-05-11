@@ -45,7 +45,7 @@ fn main() {
         Ok(s) => s,
         Err(e) => {
             eprintln!("Cannot connect to Tower on port {}: {}", port, e);
-            eprintln!("Is Tower running? Start it with: cargo run --example tower_embedded_demo");
+            eprintln!("Is Tower running? Start it with: cargo run --example tower_embedded");
             std::process::exit(1);
         }
     };

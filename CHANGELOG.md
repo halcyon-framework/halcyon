@@ -125,7 +125,7 @@ ComboBox `attempt_commit` now calls `self.text_field.rebuild_layout_cache(self.l
 ## [0.20.9-alpha] — 2026-05-10
 
 ### Fixed
-- **VirtualizationEngine integer overflow on EventLog startup** — `compute_fixed_height` panicked with `attempt to add with overflow` at `src/engines/virtualization/mod.rs:175`. The expression `((viewport_bottom / h).floor().max(0.0) as usize + 1)` overflows when the float-to-`usize` cast saturates to `usize::MAX` (which happens on degenerate early-layout inputs where the viewport extent is huge or non-finite relative to row height); the subsequent `+ 1` then wraps. Replaced the bare `+ 1` with `.saturating_add(1)`. The downstream `.min(row_count)` clamps the result back into a valid index range. The virtualization engine no longer panics on degenerate viewport/height combinations; `cargo run --example eventlog_demo` now starts cleanly.
+- **VirtualizationEngine integer overflow on EventLog startup** — `compute_fixed_height` panicked with `attempt to add with overflow` at `src/engines/virtualization/mod.rs:175`. The expression `((viewport_bottom / h).floor().max(0.0) as usize + 1)` overflows when the float-to-`usize` cast saturates to `usize::MAX` (which happens on degenerate early-layout inputs where the viewport extent is huge or non-finite relative to row height); the subsequent `+ 1` then wraps. Replaced the bare `+ 1` with `.saturating_add(1)`. The downstream `.min(row_count)` clamps the result back into a valid index range. The virtualization engine no longer panics on degenerate viewport/height combinations; `cargo run --example eventlog` now starts cleanly.
 
 ## [0.20.8-alpha] — 2026-05-10
 

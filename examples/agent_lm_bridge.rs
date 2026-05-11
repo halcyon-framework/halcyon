@@ -6,7 +6,7 @@
 //
 // Usage:
 //   1. Start LM Studio with a model loaded
-//   2. cargo run --example agent_demo
+//   2. cargo run --example agent
 //   3. cargo run --example agent_lm_bridge
 
 use halcyon::agent::{Tower, TowerConfig};

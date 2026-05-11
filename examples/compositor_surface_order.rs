@@ -26,7 +26,7 @@
 //!
 //! # Run with:
 //! ```
-//! cargo run --release --example compositor_surface_order_demo
+//! cargo run --release --example compositor_surface_order
 //! ```
 
 use halcyon::compositor::{Compositor, SceneKey, SurfaceId};

@@ -4,7 +4,7 @@
 //
 // Usage:
 //   1. Start LM Studio with a model loaded
-//   2. cargo run --example tower_embedded_demo
+//   2. cargo run --example tower_embedded
 
 use halcyon::agent::TowerConfig;
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};

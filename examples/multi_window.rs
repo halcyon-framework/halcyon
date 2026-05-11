@@ -27,7 +27,7 @@
 //!
 //! # Run with:
 //! ```
-//! cargo run --release --example multi_window_demo
+//! cargo run --release --example multi_window
 //! ```
 
 use halcyon::compositor::{Compositor, MultiSurfaceContract, SceneKey};

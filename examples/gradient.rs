@@ -3,7 +3,7 @@
 // Reference sheet showing gradient capabilities: linear, radial,
 // rounded corners, and practical UI use cases.
 //
-// Run: cargo run --example gradient_demo
+// Run: cargo run --example gradient
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{FusedInputEvent, KeyCode};
