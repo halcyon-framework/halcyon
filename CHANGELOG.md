@@ -4,6 +4,15 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.20.13-alpha] — 2026-05-11
+
+### Changed
+- **Button background uses a 4-stop Fresnel/Aero-style vertical gradient** — replaced the flat 2-stop `paint_vertical_gradient(top, bottom)` call with a multi-stop `push_gradient_rect(&GradientDef { stops, ... })` to produce a glossy raised look: bright highlight band concentrated in the top 45%, sharp transition near the midpoint, darker base in the bottom half. Per-state stops:
+  - Normal: `(0.00, +0.10) → (0.45, +0.06) → (0.50, -0.01) → (1.00, -0.04)`
+  - Hovered: `(0.00, +0.14) → (0.45, +0.08) → (0.50, +0.01) → (1.00, -0.02)`
+  - Pressed (inverted, "pressed in"): `(0.00, -0.04) → (0.50, -0.01) → (0.55, +0.06) → (1.00, +0.10)`
+  - Linear, p0=(0,0), p1=(0,1). The downstream sculpted-edge highlight/shadow rects and focus ring are unchanged.
+
 ## [0.20.12-alpha] — 2026-05-10
 
 ### Added

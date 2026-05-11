@@ -9,7 +9,7 @@ use crate::core::layout::{
     Borders, Constraints, LayoutResult, Margins, Padding, compute_box_model, shrink_constraints,
 };
 use crate::core::math::{RectF, Size, snap_to_physical};
-use crate::core::paint::{Color, LAYER_FOCUS};
+use crate::core::paint::{Color, ColorStop, GradientDef, GradientKind, LAYER_FOCUS};
 use crate::core::scene_identity::SceneNodeKey;
 use crate::core::text_engine::{compute_control_text_baseline_y, draw_text_debug_overlay};
 use crate::core::widget::WidgetDowncast;
@@ -302,10 +302,65 @@ impl Widget for Button {
                 // SPEC-HAL-083: Only the primary primitive gets the scene key.
                 // Sub-primitives (border, overlays) use None to avoid duplicate keys.
                 let radius = cx.theme.geometry.button.radius;
-                let (grad_top, grad_bottom) = match self.state {
-                    ButtonState::Pressed => (bg_color.darken(0.02), bg_color.lighten(0.02)),
-                    ButtonState::Hovered => (bg_color.lighten(0.06), bg_color.darken(0.02)),
-                    _ => (bg_color.lighten(0.04), bg_color.darken(0.02)),
+                // Fresnel/Aero-style 4-stop vertical gradient: bright glossy
+                // band in the top half, sharp transition near the midpoint,
+                // darker base below. Pressed inverts the highlight to the
+                // bottom for a "pressed in" feel.
+                let stops: Vec<ColorStop> = match self.state {
+                    ButtonState::Normal => vec![
+                        ColorStop {
+                            offset: 0.00,
+                            color: bg_color.lighten(0.10),
+                        },
+                        ColorStop {
+                            offset: 0.45,
+                            color: bg_color.lighten(0.06),
+                        },
+                        ColorStop {
+                            offset: 0.50,
+                            color: bg_color.darken(0.01),
+                        },
+                        ColorStop {
+                            offset: 1.00,
+                            color: bg_color.darken(0.04),
+                        },
+                    ],
+                    ButtonState::Hovered => vec![
+                        ColorStop {
+                            offset: 0.00,
+                            color: bg_color.lighten(0.14),
+                        },
+                        ColorStop {
+                            offset: 0.45,
+                            color: bg_color.lighten(0.08),
+                        },
+                        ColorStop {
+                            offset: 0.50,
+                            color: bg_color.lighten(0.01),
+                        },
+                        ColorStop {
+                            offset: 1.00,
+                            color: bg_color.darken(0.02),
+                        },
+                    ],
+                    ButtonState::Pressed => vec![
+                        ColorStop {
+                            offset: 0.00,
+                            color: bg_color.darken(0.04),
+                        },
+                        ColorStop {
+                            offset: 0.50,
+                            color: bg_color.darken(0.01),
+                        },
+                        ColorStop {
+                            offset: 0.55,
+                            color: bg_color.lighten(0.06),
+                        },
+                        ColorStop {
+                            offset: 1.00,
+                            color: bg_color.lighten(0.10),
+                        },
+                    ],
                 };
 
                 // SPEC-HAL-093 v3: per-coordinate snap to physical pixel grid;
@@ -320,11 +375,15 @@ impl Widget for Button {
                 let bh = bb - by;
                 let snapped_rect = RectF::new(bx, by, bw, bh);
 
-                cx.paint_vertical_gradient(
+                cx.scene.push_gradient_rect(
                     snapped_rect,
                     radius,
-                    grad_top,
-                    grad_bottom,
+                    &GradientDef {
+                        kind: GradientKind::Linear,
+                        stops,
+                        p0: (0.0, 0.0),
+                        p1: (0.0, 1.0),
+                    },
                     2,
                     cx.scene_key,
                 );
