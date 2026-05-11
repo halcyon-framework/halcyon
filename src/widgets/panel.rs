@@ -207,28 +207,27 @@ impl Widget for Panel {
             }
         });
 
-        // Card mode: drop shadow for elevation. blur=6, alpha=15%, spread=0.5
-        // — visible but not dominant. z=0 keeps shadow below content.
+        // Card mode: wide soft drop shadow for elevation. blur=10, alpha=10%,
+        // no spread — atmospheric, not sharp. Shadow is the sole edge
+        // definition (no visible border). z=0 keeps shadow below content.
         if self.title.is_some() {
             cx.scene.push_shadow(
                 panel_rect,
                 self.radius.top_left,
                 ShadowMode::Drop,
-                (0.0, 1.5),
-                0.5,
-                6.0,
-                Color::from_linear(0.0, 0.0, 0.0, 0.15),
+                (0.0, 2.0),
+                0.0,
+                10.0,
+                Color::from_linear(0.0, 0.0, 0.0, 0.10),
                 0,
                 None,
             );
         }
 
-        // Border color: Card mode uses the theme's default border so the card
-        // has a visible outline. Plain Panels honor the constructor-set
-        // border color (transparent by default — preserves prior visuals
-        // for callers that didn't opt in to a colored border).
+        // Border color: Card mode uses transparent (shadow-only elevation).
+        // Plain Panels honor the constructor-set border color.
         let border_color = if self.title.is_some() {
-            cx.theme.colors.borders.default
+            Color::TRANSPARENT
         } else {
             self.border.color
         };
