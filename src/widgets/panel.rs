@@ -20,8 +20,8 @@ pub struct Panel {
     pub padding: Padding,
     pub border: Borders,
     pub radius: CornerRadius,
-    /// Background color. None = use theme.colors.surfaces.content (or
-    /// surfaces.level2 — Card-style elevated surface — when title is Some).
+    /// Background color. None = use `surfaces.level1` for Card mode
+    /// (title is Some) or `surfaces.base0` for plain Panel.
     pub background: Option<Color>,
     /// Optional title rendered as painted chrome at the top of the content
     /// area, with a 1px separator below. Purely visual — not a child widget.
@@ -195,11 +195,11 @@ impl Widget for Panel {
         // Card-style elevated background when title is present; otherwise the
         // page-surface default (`surfaces.base0` — the same color the scene
         // clear uses, so a Panel-as-root produces the wireframe-style page
-        // wash by default rather than a stark white block). Card uses a
-        // ghost-level darker tint of base0.
+        // wash by default). Card uses `surfaces.level1` (semantic: panels,
+        // sidebars) to provide visible contrast against the base0 canvas.
         let bg_color = self.background.unwrap_or_else(|| {
             if self.title.is_some() {
-                cx.theme.colors.surfaces.base0.darken(0.004)
+                cx.theme.colors.surfaces.level1
             } else {
                 cx.theme.colors.surfaces.base0
             }
