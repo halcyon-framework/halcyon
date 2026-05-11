@@ -725,12 +725,21 @@ impl TextField {
     /// the width paint will use (typically the host's cached content width)
     /// so the next paint reads a fresh cache instead of tripping
     /// `assert_fresh`.
+    ///
+    /// `font_size` is needed to populate `ascent`/`descent` so paint can
+    /// compute the correct text baseline before the next `layout()` pass
+    /// runs — without this, a freshly-replaced TextField's metrics are 0
+    /// and text renders shifted/clipped.
     pub fn rebuild_layout_cache(
         &mut self,
         layout_width: f32,
+        font_size: f32,
         text_engine: &mut dyn crate::core::text_engine::TextEngine,
     ) {
         self.last_layout_width = layout_width;
+        let metrics = text_engine.font_metrics(font_size);
+        self.ascent = metrics.ascent;
+        self.descent = metrics.descent;
         let doc = &self.state.document;
         let doc_version = doc.version();
         let cache = &mut self.state.layout_cache;

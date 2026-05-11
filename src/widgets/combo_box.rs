@@ -153,6 +153,8 @@ pub struct ComboBox {
     control_height: f32,
     // Cached from theme for affordance painting and hit-testing
     affordance_width: f32,
+    // Cached from theme for rebuild_layout_cache (EventContext has no theme)
+    font_size: f32,
     // Cached from layout for pointer hit-testing (total control width)
     last_layout_width: Cell<f32>,
     // When true, clicking the text area while popup is open closes the popup
@@ -214,6 +216,8 @@ impl ComboBox {
             options_lower: Vec::new(),
             control_height: 0.0,
             affordance_width: 0.0,
+            // INV-CONSTRUCTOR-FALLBACK: synced from theme in layout()
+            font_size: 13.0,
             last_layout_width: Cell::new(0.0),
             close_on_text_click: false,
             search_harness: None,
@@ -641,8 +645,11 @@ impl ComboBox {
                     // `boundaries()` read does not trip `assert_fresh`.
                     let text_width =
                         (self.last_layout_width.get() - self.affordance_width).max(0.0);
-                    self.text_field
-                        .rebuild_layout_cache(text_width, cx.text_engine());
+                    self.text_field.rebuild_layout_cache(
+                        text_width,
+                        self.font_size,
+                        cx.text_engine(),
+                    );
                     cx.invalidate_layout();
                 }
                 self.committed_latch = Some(value);
@@ -909,6 +916,7 @@ impl Widget for ComboBox {
     ) -> LayoutResult {
         let affordance_width = cx.theme.geometry.combo_box.affordance_width;
         self.affordance_width = affordance_width;
+        self.font_size = cx.theme.typography.font_size;
         let text_constraints = Constraints {
             max_width: (constraints.max_width - affordance_width).max(0.0),
             ..constraints
