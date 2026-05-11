@@ -660,9 +660,12 @@ impl ShowcaseScreen {
                 ..Default::default()
             })
             .with_value(0.0);
-        let gpu_id =
-            cx.tree
-                .add_child(gauge_grid_id, Box::new(gpu_gauge), None, gauge_specs.len() as i16);
+        let gpu_id = cx.tree.add_child(
+            gauge_grid_id,
+            Box::new(gpu_gauge),
+            None,
+            gauge_specs.len() as i16,
+        );
         cx.tree.set_flex(gpu_id, gauge_flex);
         self.gauge_ids.push(gpu_id);
 
@@ -1054,9 +1057,9 @@ impl ShowcaseScreen {
             None,
             4,
         );
-        let dp_col =
-            cx.tree
-                .add_child(dp_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
+        let dp_col = cx
+            .tree
+            .add_child(dp_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
         halcyon::replace_widget!(
             cx.tree,
             dp_box,
@@ -1065,19 +1068,13 @@ impl ShowcaseScreen {
         );
 
         // Row 1: ComboBox (grow=1) | TimePicker (grow=0)
-        let dp_row1 = cx.tree.add_child(
-            dp_col,
-            Box::new(Flex::row().with_spacing(8.0)),
-            None,
-            0,
-        );
+        let dp_row1 = cx
+            .tree
+            .add_child(dp_col, Box::new(Flex::row().with_spacing(8.0)), None, 0);
 
-        let env_col = cx.tree.add_child(
-            dp_row1,
-            Box::new(Flex::column().with_spacing(2.0)),
-            None,
-            0,
-        );
+        let env_col =
+            cx.tree
+                .add_child(dp_row1, Box::new(Flex::column().with_spacing(2.0)), None, 0);
         cx.tree.set_flex(env_col, FlexParams::flexible(1.0));
         cx.tree
             .add_child(env_col, Box::new(Label::new("Environment")), None, 0);
@@ -1108,31 +1105,22 @@ impl ShowcaseScreen {
         cx.tree.add_child(st_col, Box::new(tp), None, 1);
 
         // Row 2: DatePickerField (grow=1) | ColorPickerField (grow=1)
-        let dp_row2 = cx.tree.add_child(
-            dp_col,
-            Box::new(Flex::row().with_spacing(8.0)),
-            None,
-            1,
-        );
+        let dp_row2 = cx
+            .tree
+            .add_child(dp_col, Box::new(Flex::row().with_spacing(8.0)), None, 1);
 
-        let sd_col = cx.tree.add_child(
-            dp_row2,
-            Box::new(Flex::column().with_spacing(2.0)),
-            None,
-            0,
-        );
+        let sd_col =
+            cx.tree
+                .add_child(dp_row2, Box::new(Flex::column().with_spacing(2.0)), None, 0);
         cx.tree.set_flex(sd_col, FlexParams::flexible(1.0));
         cx.tree
             .add_child(sd_col, Box::new(Label::new("Start Date")), None, 0);
         let dpf = halcyon::widgets::date_picker_field::DatePickerField::new();
         cx.tree.add_child(sd_col, Box::new(dpf), None, 1);
 
-        let tc_col = cx.tree.add_child(
-            dp_row2,
-            Box::new(Flex::column().with_spacing(2.0)),
-            None,
-            1,
-        );
+        let tc_col =
+            cx.tree
+                .add_child(dp_row2, Box::new(Flex::column().with_spacing(2.0)), None, 1);
         cx.tree.set_flex(tc_col, FlexParams::flexible(1.0));
         cx.tree
             .add_child(tc_col, Box::new(Label::new("Theme Color")), None, 0);
@@ -1146,9 +1134,9 @@ impl ShowcaseScreen {
             None,
             5,
         );
-        let rt_col =
-            cx.tree
-                .add_child(rt_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
+        let rt_col = cx
+            .tree
+            .add_child(rt_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
         halcyon::replace_widget!(
             cx.tree,
             rt_box,
@@ -1214,12 +1202,9 @@ impl ShowcaseScreen {
             None,
             6,
         );
-        let ind_col = cx.tree.add_child(
-            ind_box,
-            Box::new(Flex::column().with_spacing(8.0)),
-            None,
-            0,
-        );
+        let ind_col =
+            cx.tree
+                .add_child(ind_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
         halcyon::replace_widget!(
             cx.tree,
             ind_box,
@@ -1248,8 +1233,8 @@ impl ShowcaseScreen {
         cx.tree.add_child(ind_col, Box::new(lg2), None, 1);
 
         // BusyIndicator
-        let bi = halcyon::widgets::busy_indicator::BusyIndicator::new()
-            .with_label("Indexing files...");
+        let bi =
+            halcyon::widgets::busy_indicator::BusyIndicator::new().with_label("Indexing files...");
         cx.tree.add_child(ind_col, Box::new(bi), None, 2);
 
         // Divider between sections
@@ -1268,12 +1253,9 @@ impl ShowcaseScreen {
             None,
             7,
         );
-        let sla_col = cx.tree.add_child(
-            sla_box,
-            Box::new(Flex::column().with_spacing(8.0)),
-            None,
-            0,
-        );
+        let sla_col =
+            cx.tree
+                .add_child(sla_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
         halcyon::replace_widget!(
             cx.tree,
             sla_box,
@@ -1602,6 +1584,14 @@ impl Screen for ShowcaseScreen {
 }
 
 fn main() {
-    let app = App::new(AppConfig::new("Halcyon Ops \u{2014} Showcase").with_size(1400.0, 900.0));
-    app.run(ShowcaseScreen::new());
+    std::thread::Builder::new()
+        .stack_size(32 << 20) // 32 MB
+        .spawn(|| {
+            let app =
+                App::new(AppConfig::new("Halcyon Ops \u{2014} Showcase").with_size(1400.0, 900.0));
+            app.run(ShowcaseScreen::new());
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }

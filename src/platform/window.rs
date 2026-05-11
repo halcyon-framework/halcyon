@@ -527,7 +527,13 @@ fn physical_key_to_char(code: WinitKeyCode) -> Option<char> {
 
 /// Create event loop
 pub fn create_event_loop() -> EventLoop<()> {
-    EventLoop::new().unwrap()
+    let mut builder = EventLoop::<()>::with_user_event();
+    #[cfg(target_os = "windows")]
+    {
+        use winit::platform::windows::EventLoopBuilderExtWindows;
+        builder.with_any_thread(true);
+    }
+    builder.build().unwrap()
 }
 
 /// Set control flow for event loop

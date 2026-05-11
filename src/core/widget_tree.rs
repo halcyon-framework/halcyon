@@ -797,6 +797,15 @@ impl WidgetTree {
         assert_rect_mutation_authorized("WidgetTree::set_rect");
 
         if let Some(node) = self.node_mut(node_id) {
+            // DEBUG TRAP: catch TimePicker rect width overwrite
+            if (node.rect.width - 54.0).abs() < 1.0 && (rect.width - 80.0).abs() < 2.0 {
+                eprintln!(
+                    "[RECT-TRAP] set_rect: node {:?} width {:.1} → {:.1}",
+                    node_id, node.rect.width, rect.width
+                );
+                // Uncomment for stack trace:
+                // panic!("RECT-TRAP: caught overwrite");
+            }
             node.rect = rect;
         }
     }
@@ -1481,6 +1490,15 @@ impl WidgetTree {
 
             // Update widget and rect, but keep the same tree-managed node.id
             node.widget = widget;
+            // DEBUG TRAP: catch TimePicker rect width overwrite
+            if (node.rect.width - 54.0).abs() < 1.0 && (rect.width - 80.0).abs() < 2.0 {
+                eprintln!(
+                    "[RECT-TRAP] restore_widget: node {:?} width {:.1} → {:.1}",
+                    node_id, node.rect.width, rect.width
+                );
+                // Uncomment for stack trace:
+                // panic!("RECT-TRAP: caught overwrite");
+            }
             node.rect = rect;
             // id_to_node mapping stays unchanged since node.id doesn't change
         }
