@@ -4,7 +4,7 @@
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;
-use halcyon::core::layout::FlexParams;
+use halcyon::core::layout::{Alignment, FlexParams};
 use halcyon::core::paint::Color;
 use halcyon::core::widget::Widget;
 use halcyon::core::widget_tree::NodeId;
@@ -43,7 +43,11 @@ impl CardDemoScreen {
         );
         let card_col = cx.tree.add_child(
             card_box,
-            Box::new(Flex::column().with_spacing(6.0)),
+            Box::new(
+                Flex::column()
+                    .with_spacing(6.0)
+                    .with_align_items(Alignment::Stretch),
+            ),
             None,
             0,
         );
@@ -261,7 +265,11 @@ impl Screen for CardDemoScreen {
             );
             let col = cx.tree.add_child(
                 card_box,
-                Box::new(Flex::column().with_spacing(6.0)),
+                Box::new(
+                    Flex::column()
+                        .with_spacing(6.0)
+                        .with_align_items(Alignment::Stretch),
+                ),
                 None,
                 0,
             );
@@ -303,7 +311,11 @@ impl Screen for CardDemoScreen {
             );
             let col = cx.tree.add_child(
                 card_box,
-                Box::new(Flex::column().with_spacing(6.0)),
+                Box::new(
+                    Flex::column()
+                        .with_spacing(6.0)
+                        .with_align_items(Alignment::Stretch),
+                ),
                 None,
                 0,
             );
@@ -338,7 +350,11 @@ impl Screen for CardDemoScreen {
             );
             let col = cx.tree.add_child(
                 card_box,
-                Box::new(Flex::column().with_spacing(6.0)),
+                Box::new(
+                    Flex::column()
+                        .with_spacing(6.0)
+                        .with_align_items(Alignment::Stretch),
+                ),
                 None,
                 0,
             );
@@ -389,7 +405,11 @@ impl Screen for CardDemoScreen {
         // Column 1: ComboBox + TimePicker
         let c1 = cx.tree.add_child(
             svc_row,
-            Box::new(Flex::column().with_spacing(6.0)),
+            Box::new(
+                Flex::column()
+                    .with_spacing(6.0)
+                    .with_align_items(Alignment::Stretch),
+            ),
             None,
             0,
         );
@@ -412,7 +432,11 @@ impl Screen for CardDemoScreen {
         // Column 2: Slider + RangeSlider
         let c2 = cx.tree.add_child(
             svc_row,
-            Box::new(Flex::column().with_spacing(6.0)),
+            Box::new(
+                Flex::column()
+                    .with_spacing(6.0)
+                    .with_align_items(Alignment::Stretch),
+            ),
             None,
             1,
         );
@@ -429,7 +453,11 @@ impl Screen for CardDemoScreen {
         // Column 3: Buttons
         let c3 = cx.tree.add_child(
             svc_row,
-            Box::new(Flex::column().with_spacing(6.0)),
+            Box::new(
+                Flex::column()
+                    .with_spacing(6.0)
+                    .with_align_items(Alignment::Stretch),
+            ),
             None,
             2,
         );
