@@ -960,17 +960,29 @@ impl Widget for TextField {
         let text = self.state.document.text();
         if !text.is_empty() {
             if self.layout_dirty.get() {
-                // Cache is stale (a mutation occurred, layout hasn't rebuilt
-                // yet). Use the text engine directly for this frame — no
-                // boundary reads, no selection/caret (one-frame delay is
-                // acceptable; layout + rebuild runs next frame).
-                let (text_width, _) = cx.text_engine.measure(text, font_size);
-                let text_x = align_x_for(text_width);
+                // Cache is stale (mutation between layout and paint, or a
+                // freshly-constructed TextField whose ascent/descent are
+                // still 0). Recompute metrics + text position from the text
+                // engine directly. No boundary reads. Selection/caret skip
+                // one frame (layout rebuilds cache next frame).
+                let metrics = cx.text_engine.font_metrics(font_size);
+                let fresh_ascent = metrics.ascent;
+                let fresh_descent = metrics.descent;
+                let fresh_baseline_y = rect.y
+                    + compute_control_text_baseline_y(
+                        rect.height,
+                        fresh_ascent,
+                        fresh_descent,
+                        baseline_offset,
+                    );
+                let fresh_text_top_y = fresh_baseline_y - fresh_ascent;
+                let (fresh_text_width, _) = cx.text_engine.measure(text, font_size);
+                let fresh_text_x = align_x_for(fresh_text_width);
                 let run = cx.text_engine.shape(text, font_size);
                 cx.text_engine.draw(
                     &run,
-                    text_x,
-                    text_top_y,
+                    fresh_text_x,
+                    fresh_text_top_y,
                     t.colors.typography.primary,
                     cx.scene,
                 );
