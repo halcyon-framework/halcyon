@@ -515,9 +515,9 @@ impl Widget for SpinBox {
         let theme = cx.theme;
         let geom = &theme.geometry.spin_box;
 
-        let button_width = geom.button_width;
-        // SPEC-PM-009: read content-aware width from the layout cache;
-        // geom.value_width is only the theme floor.
+        // SPEC-PM-009: all paint geometry read from the layout cache.
+        // geom.* is only the theme input; layout owns the final values.
+        let button_width = self.cached_button_width;
         let value_width = self.cached_value_width;
         let control_width = self.cached_control_width;
 
