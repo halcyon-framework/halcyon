@@ -5,7 +5,7 @@ use std::cell::Cell;
 
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
+use crate::core::math::{Point, RectF, Size};
 use crate::core::paint::{Color, RoundedCorners};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
@@ -29,6 +29,12 @@ pub struct ColorPickerField {
     cached_popup_h: f32,
     cached_popup_pad: f32,
     cached_trigger_h: f32,
+    /// Color snapshot when popup opened — used for Cancel/revert.
+    pre_open_color: Color,
+    /// OK button rect in popup-local coordinates (popup origin = 0,0).
+    cached_ok_rect: Cell<RectF>,
+    /// Cancel button rect in popup-local coordinates.
+    cached_cancel_rect: Cell<RectF>,
 }
 
 impl ColorPickerField {
@@ -48,6 +54,9 @@ impl ColorPickerField {
             cached_popup_h: 0.0,
             cached_popup_pad: 0.0,
             cached_trigger_h: 0.0,
+            pre_open_color: Color::WHITE,
+            cached_ok_rect: Cell::new(RectF::zero()),
+            cached_cancel_rect: Cell::new(RectF::zero()),
         }
     }
 
@@ -124,18 +133,19 @@ impl Widget for ColorPickerField {
         let geom = &cx.theme.geometry.color_picker;
         let sv = geom.sv_size;
         let pad = geom.popup_padding;
-        let popup_inner_h = sv + geom.strip_gap + geom.hue_strip_height;
+        let picker_inner_h = sv + geom.strip_gap + geom.hue_strip_height;
+        let button_bar_h = 28.0;
         let picker_constraints = Constraints {
             min_width: sv,
             max_width: sv,
-            min_height: popup_inner_h,
-            max_height: popup_inner_h,
+            min_height: picker_inner_h,
+            max_height: picker_inner_h,
         };
         self.picker.layout(cx, picker_constraints, &[]);
 
         // Cache geometry for handle_event (EventContext has no theme)
         self.cached_popup_w = sv + 2.0 * pad;
-        self.cached_popup_h = popup_inner_h + 2.0 * pad;
+        self.cached_popup_h = picker_inner_h + button_bar_h + 2.0 * pad;
         self.cached_popup_pad = pad;
         self.cached_trigger_h = geom.swatch_height;
 
@@ -186,7 +196,9 @@ impl Widget for ColorPickerField {
         let sv = geom.sv_size;
         let pad = geom.popup_padding;
         let popup_w = sv + 2.0 * pad;
-        let popup_inner_h = sv + geom.strip_gap + geom.hue_strip_height;
+        let picker_inner_h = sv + geom.strip_gap + geom.hue_strip_height;
+        let button_bar_h = 28.0;
+        let popup_inner_h = picker_inner_h + button_bar_h;
         let popup_h = popup_inner_h + 2.0 * pad;
         let trigger_h = geom.swatch_height;
 
@@ -227,7 +239,7 @@ impl Widget for ColorPickerField {
         // Popup background — MUST be text pipeline (overlay pass has no text rendering)
         {
             use crate::core::paint::{LAYER_OVERLAY, TextBackgroundSpan};
-            let bg_color = cx.theme.colors.surfaces.level2;
+            let bg_color = cx.theme.colors.surfaces.content;
             let bg_run = cx.text_engine.shape(" ", cx.theme.typography.font_size);
             cx.scene.push_text_with_backgrounds(
                 &bg_run,
@@ -247,10 +259,71 @@ impl Widget for ColorPickerField {
         }
 
         // Picker content rect (inset by popup_padding)
-        let picker_rect = RectF::new(popup_rect.x + pad, popup_rect.y + pad, sv, popup_inner_h);
+        let picker_rect = RectF::new(popup_rect.x + pad, popup_rect.y + pad, sv, picker_inner_h);
 
         // Delegate to picker's paint
         self.picker.paint(cx, picker_rect, &[]);
+
+        // Button bar: OK (right) and Cancel (left of OK)
+        use crate::core::paint::LAYER_OVERLAY;
+        let bar_y = popup_rect.y + pad + sv + geom.strip_gap + geom.hue_strip_height + 4.0;
+        let btn_h = 20.0;
+        let btn_w = 50.0;
+        let btn_gap = 6.0;
+
+        // OK button
+        let ok_x = popup_rect.x + popup_w - pad - btn_w;
+        let ok_rect = RectF::new(ok_x, bar_y, btn_w, btn_h);
+        cx.scene.push_rounded_rect(
+            ok_rect,
+            cx.theme.colors.accents.primary,
+            RoundedCorners::uniform(3.0),
+            LAYER_OVERLAY + 2,
+            None,
+        );
+        let ok_run = cx.text_engine.shape("OK", cx.theme.typography.font_size);
+        let (ok_tw, _) = cx.text_engine.measure("OK", cx.theme.typography.font_size);
+        cx.text_engine.draw(
+            &ok_run,
+            ok_x + (btn_w - ok_tw) / 2.0,
+            bar_y + 3.0,
+            Color::WHITE,
+            cx.scene,
+        );
+
+        // Cancel button
+        let cancel_x = ok_x - btn_gap - btn_w;
+        let cancel_rect = RectF::new(cancel_x, bar_y, btn_w, btn_h);
+        cx.scene.push_rounded_rect(
+            cancel_rect,
+            cx.theme.colors.surfaces.level1,
+            RoundedCorners::uniform(3.0),
+            LAYER_OVERLAY + 2,
+            None,
+        );
+        let cancel_run = cx.text_engine.shape("Cancel", cx.theme.typography.font_size);
+        let (cancel_tw, _) = cx.text_engine.measure("Cancel", cx.theme.typography.font_size);
+        cx.text_engine.draw(
+            &cancel_run,
+            cancel_x + (btn_w - cancel_tw) / 2.0,
+            bar_y + 3.0,
+            cx.theme.colors.typography.primary,
+            cx.scene,
+        );
+
+        // Cache button rects in popup-local coordinates for hit-testing.
+        self.cached_ok_rect.set(RectF::new(
+            ok_x - popup_rect.x,
+            bar_y - popup_rect.y,
+            btn_w,
+            btn_h,
+        ));
+        self.cached_cancel_rect.set(RectF::new(
+            cancel_x - popup_rect.x,
+            bar_y - popup_rect.y,
+            btn_w,
+            btn_h,
+        ));
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
@@ -313,6 +386,31 @@ impl Widget for ColorPickerField {
                                     && lx < popup_w
                             };
                             if in_popup {
+                                // Popup-local coordinates for button hit test.
+                                let popup_local_x = lx;
+                                let popup_local_y = if self.cached_open_above.get() {
+                                    ly + popup_h
+                                } else {
+                                    ly - trigger_h
+                                };
+                                let click = Point::new(popup_local_x, popup_local_y);
+
+                                let ok_r = self.cached_ok_rect.get();
+                                if ok_r.width > 0.0 && ok_r.contains(click) {
+                                    // OK = commit (keep current color)
+                                    self.popup_open = false;
+                                    cx.release_keyboard_capture();
+                                    return true;
+                                }
+                                let cancel_r = self.cached_cancel_rect.get();
+                                if cancel_r.width > 0.0 && cancel_r.contains(click) {
+                                    // Cancel = revert
+                                    self.picker.set_color(self.pre_open_color);
+                                    self.popup_open = false;
+                                    cx.release_keyboard_capture();
+                                    return true;
+                                }
+
                                 let translated_y = if self.cached_open_above.get() {
                                     ly + popup_h - pad
                                 } else {
@@ -326,11 +424,13 @@ impl Widget for ColorPickerField {
                                     EventPhase::Target,
                                 );
                             } else {
-                                // Outside popup — dismiss (backdrop click)
+                                // Outside popup — Cancel: revert to pre-open color
+                                self.picker.set_color(self.pre_open_color);
                                 self.popup_open = false;
                                 return true;
                             }
                         } else {
+                            self.pre_open_color = self.picker.color();
                             self.popup_open = true;
                             cx.request_keyboard_capture();
                             return true;
@@ -368,6 +468,8 @@ impl Widget for ColorPickerField {
             }
             Event::Key(ke) if ke.is_down && self.popup_open => {
                 if ke.key_code == KeyCode::Escape {
+                    // Cancel: revert to pre-open color
+                    self.picker.set_color(self.pre_open_color);
                     self.popup_open = false;
                     cx.release_keyboard_capture();
                     return true;
@@ -376,6 +478,7 @@ impl Widget for ColorPickerField {
             }
             Event::Key(ke) if ke.is_down => {
                 if ke.key_code == KeyCode::Enter || ke.key_code == KeyCode::Space {
+                    self.pre_open_color = self.picker.color();
                     self.popup_open = true;
                     cx.request_keyboard_capture();
                     return true;
