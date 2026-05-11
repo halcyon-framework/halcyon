@@ -455,6 +455,7 @@ impl TextArea {
             // INV-TEXT-GEOM-PHASE: Mark cache stale after document mutation
             self.layout_dirty.set(true);
             self.state.layout_cache.mark_stale();
+            self.rebuild_layout_cache_now(cx.text_engine());
             cx.invalidate_layout();
             self.reset_caret_blink(cx);
         }
@@ -475,6 +476,7 @@ impl TextArea {
             // INV-TEXT-GEOM-PHASE: Mark cache stale after document mutation
             self.layout_dirty.set(true);
             self.state.layout_cache.mark_stale();
+            self.rebuild_layout_cache_now(cx.text_engine());
             cx.invalidate_layout();
             self.reset_caret_blink(cx);
         }
@@ -1743,6 +1745,7 @@ impl Widget for TextArea {
         // frame and the normal path resumes — one-frame gap is
         // imperceptible.
         if self.layout_dirty.get() {
+            cx.scene.end_clip();
             return;
         }
         let lines = self.state.layout_cache.lines();
