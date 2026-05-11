@@ -203,9 +203,9 @@ impl Widget for Panel {
         });
 
         // Card mode: subtle drop shadow under the panel to lift it off the
-        // page surface. Pushed BEFORE the background so its z-index sits
-        // beneath the decoration stack (background is at base_z=2; shadow
-        // here is z=1).
+        // page surface. Pushed BEFORE the background; z=0 keeps the shadow
+        // at or below the decoration stack (which now also paints at base
+        // z=0 so it sits underneath child content rather than over it).
         if self.title.is_some() {
             cx.scene.push_shadow(
                 panel_rect,
@@ -215,7 +215,7 @@ impl Widget for Panel {
                 0.0,
                 3.0,
                 Color::from_linear(0.0, 0.0, 0.0, 0.08),
-                1,
+                0,
                 None,
             );
         }
@@ -244,8 +244,12 @@ impl Widget for Panel {
         // No focus, no hover for Panel (pure chrome)
         let state = DecorationState::default();
 
-        // base_z=2: border outer at z=2, background inner at z=3
-        stack.paint(cx.scene, panel_rect, state, 2);
+        // base_z=0: container background sits below child content. Children
+        // paint at z=0+ after the parent in traversal order, so child
+        // backgrounds (z=0) appear on top of this background (z=0) due to
+        // later paint order — controls inside the Panel are no longer
+        // covered by the parent's gray fill.
+        stack.paint(cx.scene, panel_rect, state, 0);
 
         // Title chrome: text top-left inside the panel content area, with a
         // 1px subtle separator below it spanning the full content width.

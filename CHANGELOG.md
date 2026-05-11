@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.20.17-alpha] — 2026-05-11
+
+### Fixed
+- **Panel/Card background no longer covers child controls** — `paint()` was calling `stack.paint(cx.scene, panel_rect, state, 2)`, putting the container's background fill at z=2/3. Children paint after the parent in traversal order but at z=0 (e.g., `TextField` does `push_rect(rect, bg, 0, ...)`), so the parent's higher-z gray fill covered every child input background — TextFields, Checkbox boxes, ComboBox/SpinBox input areas all blended into the Card. Lowered the decoration stack base z-index to 0 so child paint at z=0 ends up visually on top via later draw order. Also dropped the Card-mode drop-shadow z from 1 to 0 so it sits at or below the (now z=0) decoration stack rather than between the background and child content. Panel-only change; no widget z-indices touched.
+
 ## [0.20.16-alpha] — 2026-05-11
 
 ### Fixed
