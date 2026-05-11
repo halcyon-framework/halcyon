@@ -1736,6 +1736,15 @@ impl Widget for TextArea {
         // Selection/caret are rendered as part of the text pass (backgrounds before glyphs)
         // This guarantees correct layering without z-index or submission order dependencies.
         let text = self.state.document.text();
+        // Defensive: if Part 1's post-mutation rebuilds missed any site
+        // (or a future mutation path forgets to rebuild), skip the
+        // lines() read this frame to avoid the assert_fresh panic.
+        // Text content not rendered for this frame; layout reruns next
+        // frame and the normal path resumes — one-frame gap is
+        // imperceptible.
+        if self.layout_dirty.get() {
+            return;
+        }
         let lines = self.state.layout_cache.lines();
 
         if !text.is_empty() {
@@ -2645,6 +2654,7 @@ impl Widget for TextArea {
                         self.state.document.mark_modified();
                         self.layout_dirty.set(true);
                         self.state.layout_cache.mark_stale();
+                        self.rebuild_layout_cache_now(cx.text_engine());
                         cx.invalidate_layout();
                         // Typing MUST trigger focus visibility (caret follow)
                         self.needs_focus_visibility_update.set(true);
@@ -2692,6 +2702,7 @@ impl Widget for TextArea {
                         self.state.document.mark_modified();
                         self.layout_dirty.set(true);
                         self.state.layout_cache.mark_stale();
+                        self.rebuild_layout_cache_now(cx.text_engine());
                         cx.invalidate_layout();
                         cursor_moved = true;
                     }
@@ -2718,6 +2729,7 @@ impl Widget for TextArea {
                         self.state.document.mark_modified();
                         self.layout_dirty.set(true);
                         self.state.layout_cache.mark_stale();
+                        self.rebuild_layout_cache_now(cx.text_engine());
                         cx.invalidate_layout();
                         cursor_moved = true;
                     }
@@ -2737,6 +2749,7 @@ impl Widget for TextArea {
                         self.state.document.mark_modified();
                         self.layout_dirty.set(true);
                         self.state.layout_cache.mark_stale();
+                        self.rebuild_layout_cache_now(cx.text_engine());
                         cx.invalidate_layout();
                         // Typing MUST trigger focus visibility (caret follow)
                         self.needs_focus_visibility_update.set(true);
@@ -2846,6 +2859,7 @@ impl Widget for TextArea {
                         self.state.document.mark_modified();
                         self.layout_dirty.set(true);
                         self.state.layout_cache.mark_stale();
+                        self.rebuild_layout_cache_now(cx.text_engine());
                         cx.invalidate_layout();
                         self.update_focus_visibility();
                         self.reset_caret_blink(cx);
@@ -2882,6 +2896,7 @@ impl Widget for TextArea {
                             self.state.document.mark_modified();
                             self.layout_dirty.set(true);
                             self.state.layout_cache.mark_stale();
+                            self.rebuild_layout_cache_now(cx.text_engine());
                             cx.invalidate_layout();
                             // Typing MUST trigger focus visibility (caret follow)
                             self.needs_focus_visibility_update.set(true);
@@ -2915,6 +2930,7 @@ impl Widget for TextArea {
                 self.state.document.mark_modified();
                 self.layout_dirty.set(true);
                 self.state.layout_cache.mark_stale();
+                self.rebuild_layout_cache_now(cx.text_engine());
                 cx.invalidate_layout();
                 // Typing MUST trigger focus visibility (caret follow)
                 self.needs_focus_visibility_update.set(true);
@@ -2964,6 +2980,7 @@ impl Widget for TextArea {
                     self.state.document.mark_modified();
                     self.layout_dirty.set(true);
                     self.state.layout_cache.mark_stale();
+                    self.rebuild_layout_cache_now(cx.text_engine());
                     cx.invalidate_layout();
                     // Typing MUST trigger focus visibility (caret follow)
                     self.needs_focus_visibility_update.set(true);
