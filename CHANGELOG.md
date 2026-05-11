@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.20.25-alpha] — 2026-05-11
+
+### Fixed
+- **TextField paint defensive guard for stale layout cache** — patching every per-site `mark_stale` in `handle_event` (0.20.24-alpha) covers the six text-mutation arms but is fragile against future text changes and against hosts that mutate the embedded TextField (SpinBox `set_text` on double-click, ComboBox fresh-TextField after `attempt_commit`, IME commit arm, etc.). Added a single defensive check in `TextField::paint`: when `self.layout_dirty.get()` is true, the non-empty text branch bypasses the boundary-cache reads entirely and renders via `cx.text_engine.measure(...)` + `shape(...)` + `draw(...)` directly. The next frame's layout pass rebuilds the cache and the normal `draw_with_backgrounds` path (selection highlights + caret) resumes. Trade-off: selection/caret are not drawn for the one frame after a mutation that didn't synchronously rebuild — imperceptible in practice.
+
 ## [0.20.24-alpha] — 2026-05-11
 
 ### Fixed

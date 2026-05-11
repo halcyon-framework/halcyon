@@ -959,52 +959,71 @@ impl Widget for TextField {
         // Draw text or placeholder with integrated selection/caret backgrounds
         let text = self.state.document.text();
         if !text.is_empty() {
-            let text_width = self.text_width_from_boundaries();
-            let text_x = align_x_for(text_width);
-            let mut backgrounds = Vec::new();
+            if self.layout_dirty.get() {
+                // Cache is stale (a mutation occurred, layout hasn't rebuilt
+                // yet). Use the text engine directly for this frame — no
+                // boundary reads, no selection/caret (one-frame delay is
+                // acceptable; layout + rebuild runs next frame).
+                let (text_width, _) = cx.text_engine.measure(text, font_size);
+                let text_x = align_x_for(text_width);
+                let run = cx.text_engine.shape(text, font_size);
+                cx.text_engine.draw(
+                    &run,
+                    text_x,
+                    text_top_y,
+                    t.colors.typography.primary,
+                    cx.scene,
+                );
+            } else {
+                // Normal path — cache is fresh, full rendering with
+                // selection highlights and caret.
+                let text_width = self.text_width_from_boundaries();
+                let text_x = align_x_for(text_width);
+                let mut backgrounds = Vec::new();
 
-            // Build selection background span if focused and selection active
-            if self.focused && self.state.selection.anchor != self.state.selection.head {
-                let sel_start = self.state.selection.anchor.min(self.state.selection.head);
-                let sel_end = self.state.selection.anchor.max(self.state.selection.head);
+                // Build selection background span if focused and selection active
+                if self.focused && self.state.selection.anchor != self.state.selection.head {
+                    let sel_start = self.state.selection.anchor.min(self.state.selection.head);
+                    let sel_end = self.state.selection.anchor.max(self.state.selection.head);
 
-                let x0_logical = self.x_for_selection_start(sel_start);
-                let x1_logical = self.x_for_selection_end(sel_end);
-                let sel_width = x1_logical - x0_logical;
+                    let x0_logical = self.x_for_selection_start(sel_start);
+                    let x1_logical = self.x_for_selection_end(sel_end);
+                    let sel_width = x1_logical - x0_logical;
 
-                if sel_width > 0.01 {
+                    if sel_width > 0.01 {
+                        backgrounds.push(TextBackgroundSpan {
+                            x_offset: x0_logical,
+                            y_offset: 0.0,
+                            width: sel_width,
+                            height: caret_height,
+                            color: sel_color,
+                        });
+                    }
+                }
+
+                // Build caret background span if captured and visible
+                if self.in_capture && self.blink_caret_visible.get() {
+                    let caret_x_logical = self.caret_x_from_boundaries(caret_idx);
                     backgrounds.push(TextBackgroundSpan {
-                        x_offset: x0_logical,
+                        x_offset: caret_x_logical,
                         y_offset: 0.0,
-                        width: sel_width,
+                        width: t.typography.caret_thickness,
                         height: caret_height,
-                        color: sel_color,
+                        color: t.colors.accents.primary,
                     });
                 }
-            }
 
-            // Build caret background span if captured and visible
-            if self.in_capture && self.blink_caret_visible.get() {
-                let caret_x_logical = self.caret_x_from_boundaries(caret_idx);
-                backgrounds.push(TextBackgroundSpan {
-                    x_offset: caret_x_logical,
-                    y_offset: 0.0,
-                    width: t.typography.caret_thickness,
-                    height: caret_height,
-                    color: t.colors.accents.primary,
-                });
+                // Draw text with integrated backgrounds (selection renders before glyphs, caret after)
+                let run = cx.text_engine.shape(text, font_size);
+                cx.text_engine.draw_with_backgrounds(
+                    &run,
+                    text_x,
+                    text_top_y,
+                    t.colors.typography.primary,
+                    backgrounds,
+                    cx.scene,
+                );
             }
-
-            // Draw text with integrated backgrounds (selection renders before glyphs, caret after)
-            let run = cx.text_engine.shape(text, font_size);
-            cx.text_engine.draw_with_backgrounds(
-                &run,
-                text_x,
-                text_top_y,
-                t.colors.typography.primary,
-                backgrounds,
-                cx.scene,
-            );
         } else if let Some(ref placeholder) = self.config.placeholder {
             if !placeholder.is_empty() {
                 let (ph_width, _) = cx.text_engine.measure(placeholder, font_size);
