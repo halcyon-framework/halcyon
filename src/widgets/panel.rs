@@ -199,7 +199,7 @@ impl Widget for Panel {
         // — not a separate dark block like `surfaces.level2` was.
         let bg_color = self.background.unwrap_or_else(|| {
             if self.title.is_some() {
-                cx.theme.colors.surfaces.base0.darken(0.015)
+                cx.theme.colors.surfaces.base0.darken(0.008)
             } else {
                 cx.theme.colors.surfaces.content
             }

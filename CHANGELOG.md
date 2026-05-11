@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.20.20-alpha] — 2026-05-11
+
+### Changed
+- **Card background darken amount dialed back further** — `Panel::paint()` Card-mode default now uses `surfaces.base0.darken(0.008)` (was `0.015`). Resulting tint is ~`#EAEAEC` — only ~2 units darker than `base0` (`#ECECEC`). Almost-invisible elevation: the contained area's boundary registers without a visible color change. Plain `Panel::new()` background unchanged.
+
 ## [0.20.19-alpha] — 2026-05-11
 
 ### Changed
