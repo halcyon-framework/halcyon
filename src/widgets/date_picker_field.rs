@@ -407,8 +407,12 @@ impl Widget for DatePickerField {
                                     &Event::Pointer(translated),
                                     EventPhase::Target,
                                 );
-                                // Drain dirty flag but do NOT close popup on click
-                                self.picker.state_mut().take_changed();
+                                // If a date was selected (dirty=true), close popup.
+                                // Arrow clicks (month/year nav) don't set dirty — popup stays open.
+                                if self.picker.state_mut().take_changed().is_some() {
+                                    self.popup_open = false;
+                                    cx.release_keyboard_capture();
+                                }
                                 return consumed;
                             } else {
                                 // Outside popup — dismiss (backdrop click)
