@@ -576,7 +576,7 @@ impl ShowcaseScreen {
                 GaugeFillStyle::IntensityRamp,
                 GaugeMode::Fill,
                 270.0,
-                50.0,
+                0.0,
             ),
         ];
 
