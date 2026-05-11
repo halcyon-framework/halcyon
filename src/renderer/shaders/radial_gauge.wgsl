@@ -194,8 +194,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
         let tick_alpha = max(is_major * in_major_radius, is_minor * in_minor_radius);
 
-        if (tick_alpha > 0.01) {
-            color = mix(color, params.tick_color, vec4<f32>(tick_alpha));
+        if (arc_pos > tick_half_width && arc_pos < 1.0 - tick_half_width) {
+            if (tick_alpha > 0.01) {
+                color = mix(color, params.tick_color, vec4<f32>(tick_alpha));
+            }
         }
     }
 

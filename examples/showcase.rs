@@ -343,7 +343,7 @@ impl DataEngine {
             beta: Metric::new(60.0, 0.0, 100.0, 0xCAFE_BABE, 62, true),
             gamma: Metric::new(30.0, 0.0, 100.0, 0x1337_C0DE, 100, true),
             delta: Metric::new(15.0, 0.0, 100.0, 0xBAAD_F00D, 80, true),
-            omega: Metric::new(75.0, 0.0, 100.0, 0xFACE_CAFE, 120, true),
+            omega: Metric::new(0.0, -100.0, 100.0, 0xFACE_CAFE, 120, true),
             spark_a: Metric::new(500.0, 0.0, 1000.0, 0xB001_0001, 33, true),
             spark_b: Metric::new(200.0, 0.0, 500.0, 0xB001_0002, 55, true),
             logs: VecDeque::with_capacity(500),
@@ -554,10 +554,10 @@ impl ShowcaseScreen {
             (
                 "DISK I/O",
                 &self.engine.gamma,
-                Color::from_hex(0xE67E22),
+                Color::from_hex(0x00BCD4),
                 GaugeFillStyle::Solid,
                 GaugeMode::Needle,
-                180.0,
+                270.0,
                 0.0,
             ),
             (
@@ -566,16 +566,7 @@ impl ShowcaseScreen {
                 Color::from_hex(0xE74C3C),
                 GaugeFillStyle::Solid,
                 GaugeMode::Fill,
-                270.0,
-                0.0,
-            ),
-            (
-                "GPU",
-                &self.engine.omega,
-                Color::from_hex(0x1ABC9C),
-                GaugeFillStyle::IntensityRamp,
-                GaugeMode::Fill,
-                270.0,
+                360.0,
                 0.0,
             ),
         ];
@@ -643,6 +634,38 @@ impl ShowcaseScreen {
             cx.tree.set_flex(g_id, gauge_flex);
             self.gauge_ids.push(g_id);
         }
+
+        // GPU: Bidirectional sentiment gauge (origin at center = 0)
+        let gpu_gauge = Gauge::new()
+            .with_config(GaugeConfig {
+                min: -100.0,
+                max: 100.0,
+                origin: 0.0,
+                arc_degrees: 270.0,
+                zones: Vec::new(),
+                mode: GaugeMode::Fill,
+                label: Some("GPU".to_string()),
+                fill_color: Some(Color::from_hex(0x1ABC9C)),
+                fill_style: GaugeFillStyle::IntensityRamp,
+                show_pointer: true,
+                thickness: 0.15,
+                formatter: Some(self.fmt_val.clone()),
+                tick_marks: GaugeTickMarks {
+                    major_divisions: 4,
+                    minor_per_major: 1,
+                    show_labels: true,
+                    ..Default::default()
+                },
+                live: true,
+                ..Default::default()
+            })
+            .with_value(0.0);
+        let gpu_id =
+            cx.tree
+                .add_child(gauge_grid_id, Box::new(gpu_gauge), None, gauge_specs.len() as i16);
+        cx.tree.set_flex(gpu_id, gauge_flex);
+        self.gauge_ids.push(gpu_id);
+
         // ─── Combined row: CPU Cores (left) + Metrics History (right) ───
         // ─── Section: Metrics ──────────────────────
         let metrics_box = cx.tree.add_child(
