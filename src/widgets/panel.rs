@@ -20,8 +20,8 @@ pub struct Panel {
     pub padding: Padding,
     pub border: Borders,
     pub radius: CornerRadius,
-    /// Background color. None = `surfaces.content` for Card mode (title
-    /// is Some), `surfaces.base0` for plain Panel.
+    /// Background color. None = `surfaces.card` for Card mode (title is
+    /// Some), `surfaces.base0` for plain Panel.
     pub background: Option<Color>,
     /// Optional title rendered as painted chrome at the top of the content
     /// area, with a 1px separator below. Purely visual — not a child widget.
@@ -195,22 +195,20 @@ impl Widget for Panel {
         // Card-style elevated background when title is present; otherwise the
         // page-surface default (`surfaces.base0` — the same color the scene
         // clear uses, so a Panel-as-root produces the wireframe-style page
-        // wash by default). Card uses `surfaces.content` — lighter than base0
-        // in both themes — to create the illusion of a floating surface.
+        // wash by default). Card uses `surfaces.card` — a dedicated elevation
+        // token, slightly lighter than base0, calibrated per theme.
         let bg_color = self.background.unwrap_or_else(|| {
             if self.title.is_some() {
-                // Elevated surface: lighter than base0 canvas.
-                // Light theme: white card on gray canvas (macOS/Windows pattern).
-                // Dark theme: 0x19191C on 0x111113 (Material elevation model).
-                cx.theme.colors.surfaces.content
+                // Elevated surface: calibrated per-theme token, slightly lighter
+                // than base0 canvas. Not white, not darker — subtle lift.
+                cx.theme.colors.surfaces.card
             } else {
                 cx.theme.colors.surfaces.base0
             }
         });
 
-        // Card mode: drop shadow under the panel to create elevation off the
-        // page surface. blur=6, alpha=15%, spread=0.5 — visible but not
-        // dominant. Pushed BEFORE the background at z=0.
+        // Card mode: drop shadow for elevation. blur=6, alpha=15%, spread=0.5
+        // — visible but not dominant. z=0 keeps shadow below content.
         if self.title.is_some() {
             cx.scene.push_shadow(
                 panel_rect,

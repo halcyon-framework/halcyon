@@ -4,6 +4,17 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.20.23-alpha] — 2026-05-11
+
+### Added
+- **`SurfaceColors::card` theme token** — dedicated elevated-card surface, calibrated per theme so a single value reads correctly in both. Previous attempts using `base0.darken(...)`, `surfaces.content`, or `surfaces.level1` all failed to land in the right perceptual zone in both themes simultaneously (linear-space math diverges at brightness extremes).
+  - Light: `#F2F3F5` (6 sRGB levels above base0 `#ECECEC`, not white).
+  - Dark: `#18181B` (7 sRGB levels above base0 `#111113`, Material-style elevation).
+
+### Changed
+- **`Panel` Card-mode bg** now uses `surfaces.card` (was `surfaces.content`). Combined with the visible drop shadow already in place (offset `(0, 1.5)`, spread `0.5`, blur `6.0`, alpha `0.15`), Cards read as elevated surfaces against the canvas in both themes without becoming pure white in light theme. Plain `Panel::new()` and explicit `with_background` overrides unchanged. Doc comment on the `background` field updated.
+- **`GroupBox` caption chip default** now uses `surfaces.card` (was `surfaces.level1`). Chip now matches Card surfaces when GroupBox sits on a Card, and remains visible against the base0 canvas. Explicit `GroupBox::with_background(c)` still wins (chip = `c`).
+
 ## [0.20.22-alpha] — 2026-05-11
 
 ### Changed

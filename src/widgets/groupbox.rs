@@ -373,11 +373,11 @@ impl Widget for GroupBox {
             let chip_y = label_y - chip_pad_y;
             let chip_h = label_height + chip_pad_y * 2.0;
             // Caption chip uses the GroupBox's own background if set,
-            // otherwise level1 so the chip is always visible as a
-            // subtle badge — even when GroupBox sits on base0.
+            // otherwise surfaces.card so the chip is always visible
+            // as a subtle badge — even on a base0 canvas.
             let chip_color = self
                 .background
-                .unwrap_or(cx.theme.colors.surfaces.level1);
+                .unwrap_or(cx.theme.colors.surfaces.card);
             cx.scene.push_rect(
                 RectF::new(gap_start, chip_y, gap_end - gap_start, chip_h),
                 chip_color,

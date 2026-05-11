@@ -838,6 +838,9 @@ pub struct SurfaceColors {
     pub level2: Color,
     /// Dropdowns, popovers, tooltips, modal overlays
     pub level3: Color,
+    /// Elevated card / container surface — between base0 and content.
+    /// Subtle lift: perceptible against canvas, not white.
+    pub card: Color,
 }
 
 /// Text colors — typography per SPEC-HAL-096 Section 3.1
@@ -1037,6 +1040,7 @@ impl ColorSpec {
             level1: Color::from_hex(0x161618),  // Sidebars, panels
             level2: Color::from_hex(0x202024),  // Hover states, selected
             level3: Color::from_hex(0x28282E),  // Dropdowns, popovers
+            card: Color::from_hex(0x18181B),    // 7 levels above base0 (0x111113)
         };
         let typography = TextColors {
             primary: Color::from_hex(0xDCDCDE),   // Body text — warm white
@@ -1138,6 +1142,7 @@ impl ColorSpec {
             level1: Color::from_hex(0xE4E5E8),  // Sidebars, panels
             level2: Color::from_hex(0xD8DAE0),  // Hover states, selected rows
             level3: Color::from_hex(0xF0F1F3),  // Dropdowns, popovers, tooltips
+            card: Color::from_hex(0xF2F3F5),    // 6 levels above base0 (0xECECEC), not white
         };
         let typography = TextColors {
             primary: Color::from_hex(0x1C1E22),   // Body text, data, labels
