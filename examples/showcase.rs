@@ -1419,9 +1419,12 @@ impl Screen for ShowcaseScreen {
 
         // BG prepass: Panel as root (bare Flex causes INV-BG-PREPASS crash)
         let panel_node = cx.mount_child(Box::new(Label::new("")));
-        let outer = cx
-            .tree
-            .add_child(panel_node, Box::new(Flex::column()), None, 0);
+        let outer = cx.tree.add_child(
+            panel_node,
+            Box::new(Flex::column().with_background(cx.app.theme.colors.surfaces.base0)),
+            None,
+            0,
+        );
         halcyon::replace_widget!(cx.tree, panel_node, Panel::new(outer).with_padding(0.0));
 
         // slot 0: top padding

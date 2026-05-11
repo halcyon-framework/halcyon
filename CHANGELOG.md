@@ -4,6 +4,14 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.20.19-alpha] — 2026-05-11
+
+### Changed
+- **Card background tint dialed back from `surfaces.level2` to `surfaces.base0.darken(0.015)`** — `level2` (`#D8DAE0`) was reading as a separate dark block ("dark territory") rather than a contained area. The default Card-mode background is now ~`#E8E8EA` — only ~4 units darker than the page surface (`base0` = `#ECECEC`) — a barely-perceptible elevation that reads as a deliberate enclosure without dominating the page. Plain `Panel::new()` background unchanged (`surfaces.content`).
+
+### Examples
+- `examples/card_demo.rs`, `examples/showcase.rs` — root content `Flex::column` now sets `.with_background(cx.app.theme.colors.surfaces.base0)` so the page reads with the same warm-grey wash as the wireframe example. Card backgrounds are now visible *against* this page tint, instead of merging with a default-white window background.
+
 ## [0.20.18-alpha] — 2026-05-11
 
 ### Fixed
