@@ -316,7 +316,7 @@ impl Widget for DatePickerField {
         // (occluding it) but before picker text at LAYER_OVERLAY + 2.
         {
             use crate::core::paint::{LAYER_OVERLAY, TextBackgroundSpan};
-            let bg_color = cx.theme.colors.surfaces.level2;
+            let bg_color = cx.theme.colors.surfaces.content;
             let bg_run = cx.text_engine.shape(" ", cx.theme.typography.font_size);
             cx.scene.push_text_with_backgrounds(
                 &bg_run,
