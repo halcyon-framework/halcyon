@@ -40,6 +40,9 @@ pub struct RadioGroup {
     buttons: Vec<RadioButton>,
     /// Cached member height from layout (for hit testing)
     member_height: f32,
+    /// Cached max content width (indicator + gap + widest label).
+    /// Used for x hit-testing — clicks beyond this width are ignored.
+    cached_content_width: f32,
     /// SPEC-HAL-141: Layout-computed bounds for hit-testing.
     /// NOT authoritative geometry - WidgetNode owns that.
     /// Written: layout phase only. Read: event handlers.
@@ -67,6 +70,7 @@ impl RadioGroup {
             members: members.to_vec(),
             buttons,
             member_height: 0.0,
+            cached_content_width: 0.0,
             layout_bounds: Size::zero(),
             on_selection_changed: None,
             binding: None,
@@ -90,6 +94,7 @@ impl RadioGroup {
             members,
             buttons,
             member_height: 0.0,
+            cached_content_width: 0.0,
             layout_bounds: Size::zero(),
             on_selection_changed: None,
             binding: None,
@@ -344,6 +349,22 @@ impl Widget for RadioGroup {
         let total_height = member_height * (self.members.len() as f32);
         let height = total_height.clamp(constraints.min_height, constraints.max_height);
         let width = constraints.max_width;
+
+        let indicator_size = cx.theme.geometry.checkbox.size;
+        let label_gap = cx.theme.geometry.checkbox.label_gap;
+        let font_size = cx.theme.typography.font_size;
+        let mut max_content_w = indicator_size; // minimum: just the indicator
+        for button in &self.buttons {
+            if let Some(label) = button.label() {
+                let (text_w, _) = cx.text_engine.measure(label, font_size);
+                let content_w = indicator_size + label_gap + text_w;
+                if content_w > max_content_w {
+                    max_content_w = content_w;
+                }
+            }
+        }
+        self.cached_content_width = max_content_w;
+
         // Cache bounds for hit-testing
         self.layout_bounds = Size::new(width, height);
         LayoutResult::fit(self.layout_bounds)
@@ -383,7 +404,7 @@ impl Widget for RadioGroup {
                 // SPEC-HAL-208 INV-D1: Hit test uses full layout bounds (indicator + label per row)
                 let (local_x, local_y) = pe.local_pos;
                 let inside = local_x >= 0.0
-                    && local_x <= self.layout_bounds.width
+                    && local_x <= self.cached_content_width
                     && local_y >= 0.0
                     && local_y <= self.layout_bounds.height;
 

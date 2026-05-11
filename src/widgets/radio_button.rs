@@ -84,6 +84,11 @@ impl RadioButton {
         self.id
     }
 
+    /// Get the integrated label text, if any.
+    pub fn label(&self) -> Option<&str> {
+        self.label.as_deref()
+    }
+
     /// Project state from the group.
     ///
     /// This is the sole source of semantic state for this widget.

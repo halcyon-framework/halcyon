@@ -110,6 +110,9 @@ pub struct Checkbox {
     /// NOT authoritative geometry - WidgetNode owns that.
     /// Written: layout phase only. Read: event handlers.
     layout_bounds: Size,
+    /// Cached content width (indicator + gap + label).
+    /// Used for x hit-testing — clicks beyond this width are ignored.
+    cached_content_width: f32,
     hover_t: Cell<f32>,
     hover_anim: Cell<Option<TransitionHandle>>,
     focus_t: Cell<f32>,
@@ -134,6 +137,7 @@ impl Checkbox {
             on_toggle_changed: None,
             binding: None,
             layout_bounds: Size::zero(),
+            cached_content_width: 0.0,
             hover_t: Cell::new(0.0),
             hover_anim: Cell::new(None),
             focus_t: Cell::new(0.0),
@@ -157,6 +161,7 @@ impl Checkbox {
             on_toggle_changed: None,
             binding: None,
             layout_bounds: Size::zero(),
+            cached_content_width: 0.0,
             hover_t: Cell::new(0.0),
             hover_anim: Cell::new(None),
             focus_t: Cell::new(0.0),
@@ -361,10 +366,16 @@ impl Widget for Checkbox {
         let indicator_size = geom.size;
 
         // SPEC-HAL-208 INV-B1: Width accounts for indicator + gap + label
-        let width = if let Some(label_text) = &self.label {
+        let content_width = if let Some(label_text) = &self.label {
             let font_size = cx.theme.typography.font_size;
             let (text_width, _) = cx.text_engine.measure(label_text, font_size);
-            (indicator_size + geom.label_gap + text_width).min(constraints.max_width)
+            indicator_size + geom.label_gap + text_width
+        } else {
+            indicator_size
+        };
+        self.cached_content_width = content_width;
+        let width = if self.label.is_some() {
+            content_width.min(constraints.max_width)
         } else {
             constraints.max_width
         };
@@ -613,10 +624,10 @@ impl Widget for Checkbox {
 
         match event {
             Event::Pointer(pe) => {
-                // SPEC-HAL-208 INV-D1: Hit test uses full layout bounds (indicator + label)
+                // SPEC-HAL-208 INV-D1: Hit test uses content width (indicator + gap + label)
                 let (local_x, local_y) = pe.local_pos;
                 let inside = local_x >= 0.0
-                    && local_x <= self.layout_bounds.width
+                    && local_x <= self.cached_content_width
                     && local_y >= 0.0
                     && local_y <= self.layout_bounds.height;
 
