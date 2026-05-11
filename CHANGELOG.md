@@ -4,6 +4,17 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.20.17-alpha] — 2026-05-11
+
+### Changed
+- **Light theme: stronger control border colors on elevated surfaces** — `ColorSpec::light()` border tokens darkened so controls (Checkbox, TextField, Button, SpinBox, ComboBox, etc.) read against `surfaces.level2` Card/GroupBox backgrounds:
+  - `borders.default`: `0xB8BCC4` → `0xA0A4AC` (~22% contrast vs `level2`, ~30% vs `content`)
+  - `borders.subtle`: `0xD0D2D6` → `0xC0C2C8`
+  - `borders.shadow` (sculpted-border shadow side): `0xCDD0D5` → `0xB0B4BC`
+  - `highlight`, `strong`, and `focus` unchanged.
+  - Per-widget code untouched — every control already references these tokens.
+  - Dark theme intentionally left as-is (sufficient contrast already).
+
 ## [0.20.16-alpha] — 2026-05-11
 
 ### Fixed

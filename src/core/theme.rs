@@ -1154,12 +1154,12 @@ impl ColorSpec {
             file: Color::from_srgb(0.88, 0.87, 0.84, 1.0),   // Warm off-white/cream paper
         };
         let borders = BorderColors {
-            subtle: Color::from_hex(0xD0D2D6),
-            default: Color::from_hex(0xB8BCC4),
+            subtle: Color::from_hex(0xC0C2C8), // was 0xD0D2D6 — darken so subtle separators read on level2
+            default: Color::from_hex(0xA0A4AC), // was 0xB8BCC4 — ~22% contrast vs level2, ~30% vs content
             strong: Color::from_hex(0x8A9099),
             focus: Color::from_hex(0x4A90D9),
             highlight: Color::from_hex(0xFAFAFA), // SPEC-093 v3: bright side of sculpted edge
-            shadow: Color::from_hex(0xCDD0D5), // Was 0xA0A4AB. 5-6% darker than surface — subtle depth
+            shadow: Color::from_hex(0xB0B4BC), // was 0xCDD0D5 — darken sculpted-border shadow to match
         };
         let accents = AccentColors {
             primary: Color::from_hex(0x3A7BC8),
