@@ -171,7 +171,7 @@ impl Widget for DatePickerField {
             rect,
             t.colors.surfaces.content,
             RoundedCorners::uniform(radius),
-            0,
+            2,
             cx.scene_key,
         );
 
@@ -181,7 +181,7 @@ impl Widget for DatePickerField {
             border_color,
             border_width,
             RoundedCorners::uniform(radius),
-            1,
+            3,
             None,
         );
 

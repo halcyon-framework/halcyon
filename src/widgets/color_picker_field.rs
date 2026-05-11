@@ -162,7 +162,7 @@ impl Widget for ColorPickerField {
             rect,
             fill_color,
             RoundedCorners::uniform(geom.swatch_radius),
-            0,
+            2,
             cx.scene_key,
         );
 
@@ -172,7 +172,7 @@ impl Widget for ColorPickerField {
             border_color,
             border_width,
             RoundedCorners::uniform(geom.swatch_radius),
-            1,
+            3,
             None,
         );
     }
