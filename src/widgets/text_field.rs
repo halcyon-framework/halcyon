@@ -204,6 +204,8 @@ pub struct TextField {
     /// alignment is ignored — text is always left-anchored
     /// with scroll offset.
     text_align: TextAlign,
+    /// Cached paint rect width for hit-test alignment in handle_event.
+    cached_paint_rect_width: Cell<f32>,
 }
 
 impl TextField {
@@ -233,6 +235,7 @@ impl TextField {
             on_submit_redirect: None,
             on_escape_redirect: None,
             text_align: TextAlign::Left,
+            cached_paint_rect_width: Cell::new(0.0),
         }
     }
 
@@ -557,6 +560,29 @@ impl TextField {
         boundaries.last().map(|b| b.x_logical).unwrap_or(0.0)
     }
 
+    /// Compute the x offset from text_viewport.x to the aligned text start.
+    /// Returns 0.0 for Left, centering offset for Center, right offset for Right.
+    /// When text overflows the viewport, returns 0.0 (scroll takes over).
+    fn alignment_offset(&self) -> f32 {
+        if self.text_align == TextAlign::Left {
+            return 0.0;
+        }
+        let rect_width = self.cached_paint_rect_width.get();
+        if rect_width <= 0.0 {
+            return 0.0;
+        }
+        let viewport_width = (rect_width - self.padding_x * 2.0).max(0.0);
+        let text_width = self.text_width_from_boundaries();
+        if text_width > viewport_width {
+            return 0.0; // overflow — scroll mode, no alignment offset
+        }
+        match self.text_align {
+            TextAlign::Left => 0.0,
+            TextAlign::Center => (viewport_width - text_width) / 2.0,
+            TextAlign::Right => viewport_width - text_width,
+        }
+    }
+
     // =========================================================================
     // Focus target helpers (SPEC-HAL-109 Stage H.1)
     // =========================================================================
@@ -736,14 +762,15 @@ impl TextField {
         font_size: f32,
         text_engine: &mut dyn crate::core::text_engine::TextEngine,
     ) {
-        self.last_layout_width = layout_width;
+        self.last_layout_width = self.layout_width_for_policy(layout_width);
         let metrics = text_engine.font_metrics(font_size);
         self.ascent = metrics.ascent;
         self.descent = metrics.descent;
         let doc = &self.state.document;
         let doc_version = doc.version();
         let cache = &mut self.state.layout_cache;
-        cache.rebuild(doc.text(), doc_version, layout_width, text_engine);
+        cache.set_font_size(font_size);
+        cache.rebuild(doc.text(), doc_version, self.last_layout_width, text_engine);
         self.layout_dirty.set(false);
     }
 }
@@ -862,6 +889,8 @@ impl Widget for TextField {
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         self.update_caret_blink_from_frame_time(cx.frame_time_ms(), 530);
+
+        self.cached_paint_rect_width.set(rect.width);
 
         let t = cx.theme;
         let geom = t.geometry.text_field;
@@ -1139,7 +1168,8 @@ impl Widget for TextField {
                         // Immediate caret placement via hit-test
                         let boundaries = self.state.layout_cache.boundaries();
                         let scroll_x = self.state.scroll_x;
-                        let x_logical = pe.local_pos.0 - padding_x + scroll_x;
+                        let align_offset = self.alignment_offset();
+                        let x_logical = pe.local_pos.0 - padding_x - align_offset + scroll_x;
                         let hit_pos = hit_test_x_y(boundaries, x_logical, 0.0);
 
                         // SPEC-HAL-107 §6.7: Selection reset rules
@@ -1171,7 +1201,8 @@ impl Widget for TextField {
                             }
                             let boundaries = self.state.layout_cache.boundaries();
                             let scroll_x = self.state.scroll_x;
-                            let x_logical = pe.local_pos.0 - padding_x + scroll_x;
+                            let align_offset = self.alignment_offset();
+                            let x_logical = pe.local_pos.0 - padding_x - align_offset + scroll_x;
                             let hit_pos = hit_test_x_y(boundaries, x_logical, 0.0);
 
                             // Update selection: anchor stays, head follows mouse
@@ -1206,7 +1237,8 @@ impl Widget for TextField {
                         let boundaries = self.state.layout_cache.boundaries();
                         let text = self.state.document.text();
                         let scroll_x = self.state.scroll_x;
-                        let x_logical = pe.local_pos.0 - padding_x + scroll_x;
+                        let align_offset = self.alignment_offset();
+                        let x_logical = pe.local_pos.0 - padding_x - align_offset + scroll_x;
                         let hit_pos = hit_test_x_y(boundaries, x_logical, 0.0);
                         let word = find_word_at(boundaries, text, hit_pos);
 

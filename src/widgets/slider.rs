@@ -480,67 +480,65 @@ impl Slider {
                 rect.height,
             ));
 
+            // Sunken input background (always visible, editing or not).
+            let scale = cx.scale_factor;
+            let one_px = cx.one_px();
+            let bx = snap_to_physical(value_rect.x, scale);
+            let by = snap_to_physical(value_rect.y, scale);
+            let br = snap_to_physical(value_rect.x + value_rect.width, scale);
+            let bb = snap_to_physical(value_rect.y + value_rect.height, scale);
+            let bw = br - bx;
+            let bh = bb - by;
+            let snapped = RectF::new(bx, by, bw, bh);
+
+            let bg_color = theme.colors.surfaces.content;
+            cx.scene.push_rect(snapped, bg_color, 3, cx.scene_key);
+
+            let shadow = theme.colors.borders.shadow;
+            let highlight = theme.colors.borders.highlight;
+            cx.scene
+                .push_rect(RectF::new(bx, by, bw, one_px), shadow, 4, None);
+            cx.scene.push_rect(
+                RectF::new(bx, by + one_px, one_px, bh - 2.0 * one_px),
+                shadow,
+                4,
+                None,
+            );
+            cx.scene
+                .push_rect(RectF::new(bx, bb - one_px, bw, one_px), highlight, 4, None);
+            cx.scene.push_rect(
+                RectF::new(br - one_px, by + one_px, one_px, bh - 2.0 * one_px),
+                highlight,
+                4,
+                None,
+            );
+
             if self.value_editing {
                 self.value_field.paint(cx, value_rect, &[]);
-            } else {
-                // Sunken input background (matches TextField appearance).
-                let scale = cx.scale_factor;
-                let one_px = cx.one_px();
-                let bx = snap_to_physical(value_rect.x, scale);
-                let by = snap_to_physical(value_rect.y, scale);
-                let br = snap_to_physical(value_rect.x + value_rect.width, scale);
-                let bb = snap_to_physical(value_rect.y + value_rect.height, scale);
-                let bw = br - bx;
-                let bh = bb - by;
-                let snapped = RectF::new(bx, by, bw, bh);
-
-                let bg_color = theme.colors.surfaces.content;
-                cx.scene.push_rect(snapped, bg_color, 3, cx.scene_key);
-
-                let shadow = theme.colors.borders.shadow;
-                let highlight = theme.colors.borders.highlight;
-                cx.scene
-                    .push_rect(RectF::new(bx, by, bw, one_px), shadow, 4, None);
-                cx.scene.push_rect(
-                    RectF::new(bx, by + one_px, one_px, bh - 2.0 * one_px),
-                    shadow,
-                    4,
-                    None,
-                );
-                cx.scene
-                    .push_rect(RectF::new(bx, bb - one_px, bw, one_px), highlight, 4, None);
-                cx.scene.push_rect(
-                    RectF::new(br - one_px, by + one_px, one_px, bh - 2.0 * one_px),
-                    highlight,
-                    4,
-                    None,
-                );
-
-                if !self.value_text.is_empty() {
-                    let (text_w, _) = cx.text_engine.measure(&self.value_text, font_size);
-                    let centered_x = value_rect.x + (value_field_width - text_w) / 2.0;
-                    let metrics = cx.text_engine.font_metrics(font_size);
-                    let baseline_y = rect.y
-                        + compute_control_text_baseline_y(
-                            rect.height,
-                            metrics.ascent,
-                            metrics.descent,
-                            theme.typography.baseline_offset,
-                        );
-                    let run = cx.text_engine.shape(&self.value_text, font_size);
-                    let text_color = if self.state.disabled {
-                        theme.colors.typography.muted
-                    } else {
-                        theme.colors.typography.primary
-                    };
-                    cx.text_engine.draw(
-                        &run,
-                        centered_x,
-                        baseline_y - metrics.ascent,
-                        text_color,
-                        cx.scene,
+            } else if !self.value_text.is_empty() {
+                let (text_w, _) = cx.text_engine.measure(&self.value_text, font_size);
+                let centered_x = value_rect.x + (value_field_width - text_w) / 2.0;
+                let metrics = cx.text_engine.font_metrics(font_size);
+                let baseline_y = rect.y
+                    + compute_control_text_baseline_y(
+                        rect.height,
+                        metrics.ascent,
+                        metrics.descent,
+                        theme.typography.baseline_offset,
                     );
-                }
+                let run = cx.text_engine.shape(&self.value_text, font_size);
+                let text_color = if self.state.disabled {
+                    theme.colors.typography.muted
+                } else {
+                    theme.colors.typography.primary
+                };
+                cx.text_engine.draw(
+                    &run,
+                    centered_x,
+                    baseline_y - metrics.ascent,
+                    text_color,
+                    cx.scene,
+                );
             }
         }
     }
@@ -1197,8 +1195,34 @@ impl Widget for Slider {
                     }
                 }
             }
-            if self.value_field.handle_event(cx, event, phase) {
-                return true;
+
+            // Gate pointer events: only forward to value_field if the
+            // pointer is inside the value field rect. Clicks outside
+            // cancel edit and fall through to normal slider handling.
+            if let Event::Pointer(pe) = event {
+                let (local_x, local_y) = pe.local_pos;
+                let vr = self.cached_value_field_rect.get();
+                if vr.width > 0.0 && vr.contains(Point::new(local_x, local_y)) {
+                    // Click inside value field → forward to TextField
+                    if self.value_field.handle_event(cx, event, phase) {
+                        return true;
+                    }
+                } else if pe.kind == PointerEventKind::Down
+                    || pe.kind == PointerEventKind::DoubleClick
+                {
+                    // Click outside value field → cancel edit, fall through
+                    // to normal slider handling (track click, drag, etc.)
+                    self.cancel_value_edit();
+                    // DON'T return — fall through to the match event below
+                }
+                // Move/Up outside value field during editing: ignore
+                // (fall through to normal handler)
+            } else {
+                // Non-pointer events (Key not handled above, Text, etc.)
+                // → forward to value_field
+                if self.value_field.handle_event(cx, event, phase) {
+                    return true;
+                }
             }
         }
 
@@ -1233,6 +1257,17 @@ impl Widget for Slider {
                             return false;
                         }
                         if inside {
+                            // Guard: single click on value field does NOT move the slider.
+                            // Double-click on value field is handled above (enter_value_edit).
+                            // Single click on the value field just focuses.
+                            if self.show_value {
+                                let vr = self.cached_value_field_rect.get();
+                                if vr.width > 0.0 && vr.contains(Point::new(local_x, local_y)) {
+                                    self.on_semantic_event(SliderEvent::FocusGain);
+                                    return true;
+                                }
+                            }
+
                             // Pointer down on slider proper exits any in-progress edit (revert).
                             if self.value_editing {
                                 self.cancel_value_edit();
