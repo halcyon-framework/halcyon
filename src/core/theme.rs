@@ -462,7 +462,7 @@ impl GeometrySpec {
                         hue_strip_height: 12.0,
                         strip_gap: 6.0,
                         hex_field_width: 80.0,
-                        swatch_height: 20.0,
+                        swatch_height: control_height,
                         swatch_width: 32.0,
                         radius: 2.0,
                         swatch_radius: 2.0,
