@@ -4805,20 +4805,76 @@ impl EventRouter {
                     None
                 };
 
-                // SPEC-HAL-176: Widget gets first dibs on TextInput.
-                let consumed = if let Some(focused_id) = domain_state.focus_manager.focused() {
-                    let text_event = crate::core::event::TextInputEvent { text, modifiers };
-                    self.dispatch_to_widget(
-                        tree,
-                        focused_id,
-                        &Event::Text(text_event),
-                        EventPhase::Target,
-                        text_engine_ptr,
-                        domain_state,
-                        None,
-                    )
+                // SPEC-HAL-326: In Navigation mode, translate hjkl/i to
+                // Key events so widgets receive Left/Right/Up/Down/Enter
+                // (not Text events they can't handle).
+                let consumed = if domain_state.keyboard_mode
+                    == crate::core::event::KeyboardAuthorityMode::Navigation
+                {
+                    let translated = first_char.and_then(|ch| match ch {
+                        'h' => Some(KeyCode::Left),
+                        'j' => Some(KeyCode::Down),
+                        'k' => Some(KeyCode::Up),
+                        'l' => Some(KeyCode::Right),
+                        'i' => Some(KeyCode::Enter),
+                        _ => None,
+                    });
+
+                    if let Some(key_code) = translated {
+                        // Dispatch as Key event — widget sees Left/Right/etc.
+                        if let Some(focused_id) = domain_state.focus_manager.focused() {
+                            let key_event = crate::core::event::KeyEvent {
+                                key_code,
+                                is_down: true,
+                                is_repeat: false,
+                                modifiers,
+                                text: None,
+                            };
+                            self.dispatch_to_widget(
+                                tree,
+                                focused_id,
+                                &Event::Key(key_event),
+                                EventPhase::Target,
+                                text_engine_ptr,
+                                domain_state,
+                                None,
+                            )
+                        } else {
+                            false
+                        }
+                    } else {
+                        // Not a nav key — dispatch as normal Text event
+                        if let Some(focused_id) = domain_state.focus_manager.focused() {
+                            let text_event = crate::core::event::TextInputEvent { text, modifiers };
+                            self.dispatch_to_widget(
+                                tree,
+                                focused_id,
+                                &Event::Text(text_event),
+                                EventPhase::Target,
+                                text_engine_ptr,
+                                domain_state,
+                                None,
+                            )
+                        } else {
+                            false
+                        }
+                    }
                 } else {
-                    false
+                    // Capture mode: dispatch as Text (typing the letter)
+                    if let Some(focused_id) = domain_state.focus_manager.focused() {
+                        let text_event = crate::core::event::TextInputEvent { text, modifiers };
+                        self.dispatch_to_widget(
+                            tree,
+                            focused_id,
+                            &Event::Text(text_event),
+                            EventPhase::Target,
+                            text_engine_ptr,
+                            domain_state,
+                            None,
+                        )
+                    } else {
+                        false
+                    }
                 };
 
                 // SPEC-HAL-176: Binding registry fallback for unconsumed TextInput.
