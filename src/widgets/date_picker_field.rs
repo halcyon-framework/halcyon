@@ -17,8 +17,6 @@ use crate::widgets::date_picker::{
     DATEPICKER_H, DATEPICKER_W, DateMark, DatePickerState, DatePickerWidget, DatePolicy,
 };
 
-const TRIGGER_HEIGHT: f32 = 30.0;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PopupPlacement {
     /// Always open below the trigger (default).
@@ -65,6 +63,8 @@ pub struct DatePickerField {
     cached_ok_rect: Cell<RectF>,
     /// Cached Cancel button rect (popup-local coordinates) for hit-testing.
     cached_cancel_rect: Cell<RectF>,
+    /// Trigger height computed in layout from theme; consumed by handle_event.
+    cached_trigger_height: Cell<f32>,
 }
 
 impl DatePickerField {
@@ -85,6 +85,7 @@ impl DatePickerField {
             pre_open_date: None,
             cached_ok_rect: Cell::new(RectF::zero()),
             cached_cancel_rect: Cell::new(RectF::zero()),
+            cached_trigger_height: Cell::new(24.0),
         }
     }
 
@@ -212,7 +213,9 @@ impl Widget for DatePickerField {
         let width = DATEPICKER_W
             .min(constraints.max_width)
             .max(constraints.min_width);
-        LayoutResult::fit(Size::new(width, cx.theme.geometry.text_field.height))
+        let height = cx.theme.geometry.text_field.height;
+        self.cached_trigger_height.set(height);
+        LayoutResult::fit(Size::new(width, height))
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
@@ -474,6 +477,7 @@ impl Widget for DatePickerField {
         }
 
         let popup_h = self.popup_height();
+        let trigger_h = self.cached_trigger_height.get();
         match event {
             Event::Pointer(pe) => {
                 let (lx, ly) = pe.local_pos;
@@ -484,8 +488,8 @@ impl Widget for DatePickerField {
                             let in_popup = if self.cached_open_above.get() {
                                 ly < 0.0 && ly > -popup_h && lx >= 0.0 && lx < DATEPICKER_W
                             } else {
-                                ly > TRIGGER_HEIGHT
-                                    && ly < TRIGGER_HEIGHT + popup_h
+                                ly > trigger_h
+                                    && ly < trigger_h + popup_h
                                     && lx >= 0.0
                                     && lx < DATEPICKER_W
                             };
@@ -493,7 +497,7 @@ impl Widget for DatePickerField {
                                 let translated_y = if self.cached_open_above.get() {
                                     ly + popup_h
                                 } else {
-                                    ly - TRIGGER_HEIGHT
+                                    ly - trigger_h
                                 };
                                 let mut translated = pe.clone();
                                 translated.local_pos = (lx, translated_y);
@@ -505,7 +509,7 @@ impl Widget for DatePickerField {
                                 return consumed;
                             }
                         }
-                        self.hovered = ly >= 0.0 && ly < TRIGGER_HEIGHT;
+                        self.hovered = ly >= 0.0 && ly < trigger_h;
                         true
                     }
                     PointerEventKind::Down
@@ -519,8 +523,8 @@ impl Widget for DatePickerField {
                             let in_popup = if self.cached_open_above.get() {
                                 ly < 0.0 && ly > -popup_h && lx >= 0.0 && lx < DATEPICKER_W
                             } else {
-                                ly > TRIGGER_HEIGHT
-                                    && ly < TRIGGER_HEIGHT + popup_h
+                                ly > trigger_h
+                                    && ly < trigger_h + popup_h
                                     && lx >= 0.0
                                     && lx < DATEPICKER_W
                             };
@@ -530,7 +534,7 @@ impl Widget for DatePickerField {
                                     let popup_local_y = if self.cached_open_above.get() {
                                         ly + popup_h
                                     } else {
-                                        ly - TRIGGER_HEIGHT
+                                        ly - trigger_h
                                     };
                                     let ok_r = self.cached_ok_rect.get();
                                     if ok_r.width > 0.0
@@ -556,7 +560,7 @@ impl Widget for DatePickerField {
                                 let translated_y = if self.cached_open_above.get() {
                                     ly + popup_h
                                 } else {
-                                    ly - TRIGGER_HEIGHT
+                                    ly - trigger_h
                                 };
                                 let mut translated = pe.clone();
                                 translated.local_pos = (lx, translated_y);
@@ -604,8 +608,8 @@ impl Widget for DatePickerField {
                             let in_popup = if self.cached_open_above.get() {
                                 ly < 0.0 && ly > -popup_h && lx >= 0.0 && lx < DATEPICKER_W
                             } else {
-                                ly > TRIGGER_HEIGHT
-                                    && ly < TRIGGER_HEIGHT + popup_h
+                                ly > trigger_h
+                                    && ly < trigger_h + popup_h
                                     && lx >= 0.0
                                     && lx < DATEPICKER_W
                             };
@@ -613,7 +617,7 @@ impl Widget for DatePickerField {
                                 let translated_y = if self.cached_open_above.get() {
                                     ly + popup_h
                                 } else {
-                                    ly - TRIGGER_HEIGHT
+                                    ly - trigger_h
                                 };
                                 let mut translated = pe.clone();
                                 translated.local_pos = (lx, translated_y);
