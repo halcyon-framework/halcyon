@@ -757,6 +757,13 @@ impl Widget for SpinBox {
             cx.text_engine
                 .draw(&run, label_x, label_y, label_color, cx.scene);
         }
+
+        if self.editing {
+            let color = cx.theme.colors.borders.focus;
+            let two_px = 2.0 / cx.scale_factor;
+            cx.scene
+                .push_border_rect(rect, color, two_px, crate::core::paint::LAYER_FOCUS, None);
+        }
     }
 
     fn id(&self) -> WidgetInternalId {

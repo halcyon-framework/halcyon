@@ -3122,40 +3122,13 @@ impl EventRouter {
                 true
             }
             ActionId::FOCUS_LEFT => {
-                if let Some(_root_id) = root {
-                    let tree_nav = focused_id
-                        .and_then(|fid| Self::navigate_tree_structured(tree, fid, Direction::Left));
-                    if let Some(target) = tree_nav {
-                        self.request_focus_for_widget(tree, target, domain_state);
-                        true
-                    } else {
-                        // No tree target for Left — let key pass through
-                        // to widget for internal navigation (tab switching,
-                        // slider value changes, etc.)
-                        false
-                    }
-                } else {
-                    false
-                }
+                // Widget-first: always fall through to route_input_event.
+                // The widget gets Left first (tab switching, slider values,
+                // cursor movement). If widget returns false, tree navigation
+                // runs in the route_input_event fallback path.
+                false
             }
-            ActionId::FOCUS_RIGHT => {
-                if let Some(_root_id) = root {
-                    let tree_nav = focused_id.and_then(|fid| {
-                        Self::navigate_tree_structured(tree, fid, Direction::Right)
-                    });
-                    if let Some(target) = tree_nav {
-                        self.request_focus_for_widget(tree, target, domain_state);
-                        true
-                    } else {
-                        // No tree target for Right — let key pass through
-                        // to widget for internal navigation (tab switching,
-                        // slider value changes, etc.)
-                        false
-                    }
-                } else {
-                    false
-                }
-            }
+            ActionId::FOCUS_RIGHT => false,
             ActionId::FOCUS_UP => {
                 if let Some(root_id) = root {
                     let tree_nav = focused_id
@@ -4576,6 +4549,29 @@ impl EventRouter {
                         return;
                     }
                     // No root provided, fall through to normal routing
+                }
+
+                // SPEC-HAL-326: Tree-structured Left/Right fallback.
+                // Only reached if widget didn't handle Left/Right.
+                if matches!(translated_key, KeyCode::Left | KeyCode::Right) {
+                    let direction = if translated_key == KeyCode::Left {
+                        Direction::Left
+                    } else {
+                        Direction::Right
+                    };
+                    if let Some(focused_id) = domain_state.focus_manager.focused() {
+                        if let Some(target) =
+                            Self::navigate_tree_structured(tree, focused_id, direction)
+                        {
+                            self.request_focus_for_widget(tree, target, domain_state);
+                            self.complete_remaining_phases(
+                                InputPipelinePhase::Routing,
+                                pointer_id,
+                                event_kind,
+                            );
+                            return;
+                        }
+                    }
                 }
 
                 // SPEC-HAL-131E: Intercept Up/Down for projected focus navigation

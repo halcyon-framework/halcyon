@@ -1136,12 +1136,14 @@ impl Widget for TextField {
         // End clip
         cx.scene.end_clip();
 
+        // Focus / capture outline
         if self.in_capture {
+            // Capture: solid blue border
             let color = cx.theme.colors.borders.focus;
             let two_px = 2.0 / cx.scale_factor;
             cx.scene
                 .push_border_rect(rect, color, two_px, crate::core::paint::LAYER_FOCUS, None);
-        } else {
+        } else if self.focus_t.get() > 0.001 {
             cx.paint_focus_ring(rect, self.focus_t.get(), geom.radius);
         }
     }

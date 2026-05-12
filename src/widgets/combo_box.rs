@@ -1138,7 +1138,14 @@ impl Widget for ComboBox {
             );
         }
 
-        cx.paint_focus_ring(rect, self.focus_t.get(), t.geometry.combo_box.radius);
+        if self.in_capture {
+            let color = cx.theme.colors.borders.focus;
+            let two_px = 2.0 / cx.scale_factor;
+            cx.scene
+                .push_border_rect(rect, color, two_px, crate::core::paint::LAYER_FOCUS, None);
+        } else {
+            cx.paint_focus_ring(rect, self.focus_t.get(), t.geometry.combo_box.radius);
+        }
     }
 
     fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
