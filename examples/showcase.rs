@@ -1042,20 +1042,17 @@ impl ShowcaseScreen {
             None,
             1,
         );
-        let pb1 = ProgressBar::new().with_value(0.65).with_label("Track");
-        cx.tree.add_child(pb_row, Box::new(pb1), None, 0);
-
         let pb2 = ProgressBar::new()
             .with_value(0.45)
             .with_label("Bar")
             .with_display_style(halcyon::core::paint::TrackDisplayStyle::Bar);
-        cx.tree.add_child(pb_row, Box::new(pb2), None, 1);
+        cx.tree.add_child(pb_row, Box::new(pb2), None, 0);
 
         let pb3 = ProgressBar::new()
             .with_value(0.80)
             .with_label("Pill")
             .with_display_style(halcyon::core::paint::TrackDisplayStyle::Pill);
-        cx.tree.add_child(pb_row, Box::new(pb3), None, 2);
+        cx.tree.add_child(pb_row, Box::new(pb3), None, 1);
 
         // ─── GroupBox: Dropdowns & Pickers ───
         let dp_box = cx.tree.add_child(
@@ -1597,6 +1594,6 @@ impl Screen for ShowcaseScreen {
 }
 
 fn main() {
-    let app = App::new(AppConfig::new("Halcyon Ops \u{2014} Showcase").with_size(1400.0, 900.0));
+    let app = App::new(AppConfig::new("Halcyon Ops \u{2014} Showcase").with_size(780.0, 900.0));
     app.run(ShowcaseScreen::new());
 }

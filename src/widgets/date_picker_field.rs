@@ -212,7 +212,7 @@ impl Widget for DatePickerField {
         let width = DATEPICKER_W
             .min(constraints.max_width)
             .max(constraints.min_width);
-        LayoutResult::fit(Size::new(width, TRIGGER_HEIGHT))
+        LayoutResult::fit(Size::new(width, cx.theme.geometry.text_field.height))
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
