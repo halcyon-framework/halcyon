@@ -2798,45 +2798,27 @@ impl EventRouter {
         let Some(focused_node_id) = tree.find_node_by_widget_id(focused_id) else {
             return false;
         };
-        // Collect only VISIBLE focusable widgets (screen-space rects)
-        let viewport = tree.get_absolute_paint_rect(root).unwrap_or_default();
-        let mut visible_focusables: Vec<(TreeWidgetId, RectF, NodeId)> = Vec::new();
-        FocusManager::collect_visible_focusables_screen_space(
-            tree,
-            root,
-            viewport,
-            &mut visible_focusables,
-        );
+        let focused_rect = tree
+            .get_absolute_paint_rect(focused_node_id)
+            .unwrap_or_default();
+        let focused_center_x = focused_rect.x + focused_rect.width / 2.0;
+        let focused_center_y = focused_rect.y + focused_rect.height / 2.0;
 
-        // Get focused widget's SCREEN-SPACE rect
-        let focused_screen_rect = visible_focusables
-            .iter()
-            .find(|(id, _, _)| *id == focused_id)
-            .map(|(_, rect, _)| *rect)
-            .unwrap_or_else(|| {
-                tree.get_absolute_paint_rect(focused_node_id)
-                    .unwrap_or_default()
-            });
+        const PERP_TOLERANCE: f32 = 8.0;
 
-        let focused_center_x = focused_screen_rect.x + focused_screen_rect.width / 2.0;
-        let focused_center_y = focused_screen_rect.y + focused_screen_rect.height / 2.0;
-
-        // Perpendicular tolerance: widgets within this band on any axis are considered
-        // co-located. Used for both direction filtering and sort comparison.
-        // Must absorb proportional-font width jitter (~2px) and layout rounding (~1px)
-        // while still distinguishing separate columns/rows (100px+ apart).
-        const PERP_TOLERANCE: f32 = 30.0;
-
-        // Collect candidates with their screen-space geometry
         let mut candidates: Vec<(TreeWidgetId, f32, f32, usize)> = Vec::new();
 
-        for (idx, &(candidate_id, screen_rect, _node_id)) in visible_focusables.iter().enumerate() {
+        for (idx, &candidate_id) in domain_state.focus_manager.focus_chain().iter().enumerate() {
             if candidate_id == focused_id {
                 continue;
             }
 
-            let center_x = screen_rect.x + screen_rect.width / 2.0;
-            let center_y = screen_rect.y + screen_rect.height / 2.0;
+            let Some(node_id) = tree.find_node_by_widget_id(candidate_id) else {
+                continue;
+            };
+            let rect = tree.get_absolute_paint_rect(node_id).unwrap_or_default();
+            let center_x = rect.x + rect.width / 2.0;
+            let center_y = rect.y + rect.height / 2.0;
 
             let in_direction = match direction {
                 Direction::Up => center_y < focused_center_y - PERP_TOLERANCE,
