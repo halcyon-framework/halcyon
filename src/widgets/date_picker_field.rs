@@ -7,7 +7,7 @@ use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEvent
 use crate::core::icon::IconId;
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::RoundedCorners;
+use crate::core::paint::{Color, RoundedCorners};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
 use crate::model::date_value::DateValue;
@@ -59,6 +59,12 @@ pub struct DatePickerField {
     window_height: f32,
     cached_open_above: Cell<bool>,
     commit_mode: DateFieldCommitMode,
+    /// Snapshot of selected date when popup opened — for Cancel revert.
+    pre_open_date: Option<DateValue>,
+    /// Cached OK button rect (popup-local coordinates) for hit-testing.
+    cached_ok_rect: Cell<RectF>,
+    /// Cached Cancel button rect (popup-local coordinates) for hit-testing.
+    cached_cancel_rect: Cell<RectF>,
 }
 
 impl DatePickerField {
@@ -76,6 +82,9 @@ impl DatePickerField {
             window_height: 0.0,
             cached_open_above: Cell::new(false),
             commit_mode: DateFieldCommitMode::CommitOnClick,
+            pre_open_date: None,
+            cached_ok_rect: Cell::new(RectF::zero()),
+            cached_cancel_rect: Cell::new(RectF::zero()),
         }
     }
 
@@ -146,6 +155,32 @@ impl DatePickerField {
 
     pub fn state_mut(&mut self) -> &mut DatePickerState {
         self.picker.state_mut()
+    }
+
+    fn shows_buttons(&self) -> bool {
+        self.commit_mode != DateFieldCommitMode::CommitOnClick
+    }
+
+    /// Effective popup height (taller when buttons are shown).
+    fn popup_height(&self) -> f32 {
+        if self.shows_buttons() {
+            DATEPICKER_H + 32.0
+        } else {
+            DATEPICKER_H
+        }
+    }
+
+    fn cancel_and_close(&mut self, cx: &mut EventContext) {
+        if self.shows_buttons() {
+            self.picker.state_mut().set_selected(self.pre_open_date);
+        }
+        self.popup_open = false;
+        cx.release_keyboard_capture();
+    }
+
+    fn commit_and_close(&mut self, cx: &mut EventContext) {
+        self.popup_open = false;
+        cx.release_keyboard_capture();
     }
 }
 
@@ -299,12 +334,13 @@ impl Widget for DatePickerField {
             return;
         }
 
+        let popup_h = self.popup_height();
         let open_above = self.resolve_open_above(rect);
         self.cached_open_above.set(open_above);
         let popup_rect = if open_above {
-            RectF::new(rect.x, rect.y - DATEPICKER_H, DATEPICKER_W, DATEPICKER_H)
+            RectF::new(rect.x, rect.y - popup_h, DATEPICKER_W, popup_h)
         } else {
-            RectF::new(rect.x, rect.y + rect.height, DATEPICKER_W, DATEPICKER_H)
+            RectF::new(rect.x, rect.y + rect.height, DATEPICKER_W, popup_h)
         };
 
         // Full-window backdrop for click-away dismissal (registered first, checked last)
@@ -349,7 +385,7 @@ impl Widget for DatePickerField {
                     x_offset: 0.0,
                     y_offset: 0.0,
                     width: DATEPICKER_W,
-                    height: DATEPICKER_H,
+                    height: popup_h,
                     color: bg_color,
                 }],
                 LAYER_OVERLAY + 1,
@@ -359,6 +395,77 @@ impl Widget for DatePickerField {
 
         // Delegate to picker's paint
         self.picker.paint(cx, popup_rect, &[]);
+
+        if self.shows_buttons() {
+            use crate::core::paint::LAYER_OVERLAY;
+            let bar_y = popup_rect.y + DATEPICKER_H + 4.0;
+            let btn_h = 20.0;
+            let btn_w = 50.0;
+            let btn_gap = 6.0;
+            let pad = 8.0;
+
+            // OK button (right-aligned)
+            let ok_x = popup_rect.x + DATEPICKER_W - pad - btn_w;
+            let ok_rect = RectF::new(ok_x, bar_y, btn_w, btn_h);
+            cx.scene.push_rounded_rect(
+                ok_rect,
+                cx.theme.colors.accents.primary,
+                RoundedCorners::uniform(3.0),
+                LAYER_OVERLAY + 2,
+                None,
+            );
+            let ok_run = cx.text_engine.shape("OK", cx.theme.typography.font_size);
+            let (ok_tw, _) = cx.text_engine.measure("OK", cx.theme.typography.font_size);
+            cx.scene.push_text_with_backgrounds(
+                &ok_run,
+                ok_x + (btn_w - ok_tw) / 2.0,
+                bar_y + 3.0,
+                Color::WHITE,
+                vec![],
+                LAYER_OVERLAY + 3,
+                None,
+            );
+
+            // Cancel button (left of OK)
+            let cancel_x = ok_x - btn_gap - btn_w;
+            let cancel_rect = RectF::new(cancel_x, bar_y, btn_w, btn_h);
+            cx.scene.push_rounded_rect(
+                cancel_rect,
+                cx.theme.colors.surfaces.level1,
+                RoundedCorners::uniform(3.0),
+                LAYER_OVERLAY + 2,
+                None,
+            );
+            let cancel_run = cx
+                .text_engine
+                .shape("Cancel", cx.theme.typography.font_size);
+            let (cancel_tw, _) = cx
+                .text_engine
+                .measure("Cancel", cx.theme.typography.font_size);
+            cx.scene.push_text_with_backgrounds(
+                &cancel_run,
+                cancel_x + (btn_w - cancel_tw) / 2.0,
+                bar_y + 3.0,
+                cx.theme.colors.typography.primary,
+                vec![],
+                LAYER_OVERLAY + 3,
+                None,
+            );
+
+            // Cache rects in popup-local coordinates
+            self.cached_ok_rect.set(RectF::new(
+                ok_x - popup_rect.x,
+                bar_y - popup_rect.y,
+                btn_w,
+                btn_h,
+            ));
+            self.cached_cancel_rect.set(RectF::new(
+                cancel_x - popup_rect.x,
+                bar_y - popup_rect.y,
+                btn_w,
+                btn_h,
+            ));
+        }
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
@@ -366,6 +473,7 @@ impl Widget for DatePickerField {
             return false;
         }
 
+        let popup_h = self.popup_height();
         match event {
             Event::Pointer(pe) => {
                 let (lx, ly) = pe.local_pos;
@@ -374,16 +482,16 @@ impl Widget for DatePickerField {
                     PointerEventKind::Move => {
                         if self.popup_open {
                             let in_popup = if self.cached_open_above.get() {
-                                ly < 0.0 && ly > -DATEPICKER_H && lx >= 0.0 && lx < DATEPICKER_W
+                                ly < 0.0 && ly > -popup_h && lx >= 0.0 && lx < DATEPICKER_W
                             } else {
                                 ly > TRIGGER_HEIGHT
-                                    && ly < TRIGGER_HEIGHT + DATEPICKER_H
+                                    && ly < TRIGGER_HEIGHT + popup_h
                                     && lx >= 0.0
                                     && lx < DATEPICKER_W
                             };
                             if in_popup {
                                 let translated_y = if self.cached_open_above.get() {
-                                    ly + DATEPICKER_H
+                                    ly + popup_h
                                 } else {
                                     ly - TRIGGER_HEIGHT
                                 };
@@ -409,16 +517,44 @@ impl Widget for DatePickerField {
 
                         if self.popup_open {
                             let in_popup = if self.cached_open_above.get() {
-                                ly < 0.0 && ly > -DATEPICKER_H && lx >= 0.0 && lx < DATEPICKER_W
+                                ly < 0.0 && ly > -popup_h && lx >= 0.0 && lx < DATEPICKER_W
                             } else {
                                 ly > TRIGGER_HEIGHT
-                                    && ly < TRIGGER_HEIGHT + DATEPICKER_H
+                                    && ly < TRIGGER_HEIGHT + popup_h
                                     && lx >= 0.0
                                     && lx < DATEPICKER_W
                             };
                             if in_popup {
+                                if self.shows_buttons() {
+                                    let popup_local_x = lx;
+                                    let popup_local_y = if self.cached_open_above.get() {
+                                        ly + popup_h
+                                    } else {
+                                        ly - TRIGGER_HEIGHT
+                                    };
+                                    let ok_r = self.cached_ok_rect.get();
+                                    if ok_r.width > 0.0
+                                        && popup_local_x >= ok_r.x
+                                        && popup_local_x <= ok_r.x + ok_r.width
+                                        && popup_local_y >= ok_r.y
+                                        && popup_local_y <= ok_r.y + ok_r.height
+                                    {
+                                        self.commit_and_close(cx);
+                                        return true;
+                                    }
+                                    let cancel_r = self.cached_cancel_rect.get();
+                                    if cancel_r.width > 0.0
+                                        && popup_local_x >= cancel_r.x
+                                        && popup_local_x <= cancel_r.x + cancel_r.width
+                                        && popup_local_y >= cancel_r.y
+                                        && popup_local_y <= cancel_r.y + cancel_r.height
+                                    {
+                                        self.cancel_and_close(cx);
+                                        return true;
+                                    }
+                                }
                                 let translated_y = if self.cached_open_above.get() {
-                                    ly + DATEPICKER_H
+                                    ly + popup_h
                                 } else {
                                     ly - TRIGGER_HEIGHT
                                 };
@@ -453,10 +589,11 @@ impl Widget for DatePickerField {
                                 return consumed;
                             } else {
                                 // Outside popup — dismiss (backdrop click)
-                                self.popup_open = false;
+                                self.cancel_and_close(cx);
                                 return true;
                             }
                         } else {
+                            self.pre_open_date = self.picker.state().selected();
                             self.popup_open = true;
                             cx.request_keyboard_capture();
                             return true;
@@ -465,16 +602,16 @@ impl Widget for DatePickerField {
                     PointerEventKind::Up => {
                         if self.popup_open {
                             let in_popup = if self.cached_open_above.get() {
-                                ly < 0.0 && ly > -DATEPICKER_H && lx >= 0.0 && lx < DATEPICKER_W
+                                ly < 0.0 && ly > -popup_h && lx >= 0.0 && lx < DATEPICKER_W
                             } else {
                                 ly > TRIGGER_HEIGHT
-                                    && ly < TRIGGER_HEIGHT + DATEPICKER_H
+                                    && ly < TRIGGER_HEIGHT + popup_h
                                     && lx >= 0.0
                                     && lx < DATEPICKER_W
                             };
                             if in_popup {
                                 let translated_y = if self.cached_open_above.get() {
-                                    ly + DATEPICKER_H
+                                    ly + popup_h
                                 } else {
                                     ly - TRIGGER_HEIGHT
                                 };
@@ -494,8 +631,7 @@ impl Widget for DatePickerField {
             }
             Event::Key(ke) if ke.is_down && self.popup_open => {
                 if ke.key_code == KeyCode::Escape {
-                    self.popup_open = false;
-                    cx.release_keyboard_capture();
+                    self.cancel_and_close(cx);
                     return true;
                 }
                 if ke.key_code == KeyCode::Enter {

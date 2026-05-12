@@ -255,6 +255,15 @@ impl DatePickerState {
             None
         }
     }
+
+    /// Set the selected date directly (used for revert on cancel).
+    pub fn set_selected(&mut self, date: Option<DateValue>) {
+        self.selected = date;
+        if let Some(d) = date {
+            self.view_year = d.year;
+            self.view_month = d.month;
+        }
+    }
 }
 
 // ============================================================================
