@@ -2825,7 +2825,7 @@ impl EventRouter {
         // co-located. Used for both direction filtering and sort comparison.
         // Must absorb proportional-font width jitter (~2px) and layout rounding (~1px)
         // while still distinguishing separate columns/rows (100px+ apart).
-        const PERP_TOLERANCE: f32 = 10.0;
+        const PERP_TOLERANCE: f32 = 30.0;
 
         // Collect candidates with their screen-space geometry
         let mut candidates: Vec<(TreeWidgetId, f32, f32, usize)> = Vec::new();
@@ -2854,45 +2854,41 @@ impl EventRouter {
             return false;
         }
 
-        // Sort candidates by:
-        // 1. Perpendicular axis offset (minimize) — with tolerance band
-        // 2. Travel axis distance (minimize)
-        // 3. DFS index (tiebreaker)
         candidates.sort_by(|a, b| {
             let (_, ax, ay, a_idx) = *a;
             let (_, bx, by, b_idx) = *b;
 
             match direction {
                 Direction::Up | Direction::Down => {
-                    // Perpendicular = x offset from focused center
-                    let perp_a = (ax - focused_center_x).abs();
-                    let perp_b = (bx - focused_center_x).abs();
-                    if (perp_a - perp_b).abs() > PERP_TOLERANCE {
-                        return perp_a.partial_cmp(&perp_b).unwrap();
-                    }
-                    // Within tolerance band: sort by travel distance
+                    // Primary: travel distance (y, minimize)
                     let travel_a = (ay - focused_center_y).abs();
                     let travel_b = (by - focused_center_y).abs();
-                    if (travel_a - travel_b).abs() > 0.01 {
+                    if (travel_a - travel_b).abs() > 1.0 {
                         return travel_a.partial_cmp(&travel_b).unwrap();
+                    }
+                    // Tiebreaker: perpendicular distance (x, minimize)
+                    let perp_a = (ax - focused_center_x).abs();
+                    let perp_b = (bx - focused_center_x).abs();
+                    if (perp_a - perp_b).abs() > 1.0 {
+                        return perp_a.partial_cmp(&perp_b).unwrap();
                     }
                 }
                 Direction::Left | Direction::Right => {
-                    // Perpendicular = y offset from focused center
-                    let perp_a = (ay - focused_center_y).abs();
-                    let perp_b = (by - focused_center_y).abs();
-                    if (perp_a - perp_b).abs() > PERP_TOLERANCE {
-                        return perp_a.partial_cmp(&perp_b).unwrap();
-                    }
-                    // Within tolerance band: sort by travel distance
+                    // Primary: travel distance (x, minimize)
                     let travel_a = (ax - focused_center_x).abs();
                     let travel_b = (bx - focused_center_x).abs();
-                    if (travel_a - travel_b).abs() > 0.01 {
+                    if (travel_a - travel_b).abs() > 1.0 {
                         return travel_a.partial_cmp(&travel_b).unwrap();
+                    }
+                    // Tiebreaker: perpendicular distance (y, minimize)
+                    let perp_a = (ay - focused_center_y).abs();
+                    let perp_b = (by - focused_center_y).abs();
+                    if (perp_a - perp_b).abs() > 1.0 {
+                        return perp_a.partial_cmp(&perp_b).unwrap();
                     }
                 }
             }
-            // DFS order tiebreaker
+            // Final tiebreaker: DFS order
             a_idx.cmp(&b_idx)
         });
 
