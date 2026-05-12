@@ -521,13 +521,22 @@ impl ShowcaseScreen {
             None,
             0,
         );
-        let gauge_grid = FlowGrid::new(110.0).with_spacing(8.0);
-        let gauge_flex = gauge_grid.item_flex_params();
-        let gauge_grid_id = cx.tree.add_child(gauges_box, Box::new(gauge_grid), None, 0);
+        let gauge_col = cx.tree.add_child(
+            gauges_box,
+            Box::new(Flex::column().with_spacing(8.0)),
+            None,
+            0,
+        );
+        let gauge_row1 =
+            cx.tree
+                .add_child(gauge_col, Box::new(Flex::row().with_spacing(8.0)), None, 0);
+        let gauge_row2 =
+            cx.tree
+                .add_child(gauge_col, Box::new(Flex::row().with_spacing(8.0)), None, 1);
         halcyon::replace_widget!(
             cx.tree,
             gauges_box,
-            GroupBox::new(gauge_grid_id, "System Gauges")
+            GroupBox::new(gauge_col, "System Gauges")
                 .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
         );
 
@@ -628,10 +637,13 @@ impl ShowcaseScreen {
                     ..Default::default()
                 })
                 .with_value(metric.value);
-            let g_id = cx
-                .tree
-                .add_child(gauge_grid_id, Box::new(g), None, i as i16);
-            cx.tree.set_flex(g_id, gauge_flex);
+            let (parent, order) = if i < 3 {
+                (gauge_row1, i as i16)
+            } else {
+                (gauge_row2, (i - 3) as i16)
+            };
+            let g_id = cx.tree.add_child(parent, Box::new(g), None, order);
+            cx.tree.set_flex(g_id, FlexParams::flexible(1.0));
             self.gauge_ids.push(g_id);
         }
 
@@ -660,13 +672,8 @@ impl ShowcaseScreen {
                 ..Default::default()
             })
             .with_value(0.0);
-        let gpu_id = cx.tree.add_child(
-            gauge_grid_id,
-            Box::new(gpu_gauge),
-            None,
-            gauge_specs.len() as i16,
-        );
-        cx.tree.set_flex(gpu_id, gauge_flex);
+        let gpu_id = cx.tree.add_child(gauge_row2, Box::new(gpu_gauge), None, 1);
+        cx.tree.set_flex(gpu_id, FlexParams::flexible(1.0));
         self.gauge_ids.push(gpu_id);
 
         // ─── Combined row: CPU Cores (left) + Metrics History (right) ───
@@ -1067,14 +1074,15 @@ impl ShowcaseScreen {
                 .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
         );
 
-        // Row 1: ComboBox (grow=1) | TimePicker (grow=0)
-        let dp_row1 = cx
+        // Single row: Environment | Start Date | Schedule Time | Theme Color
+        let dp_row = cx
             .tree
-            .add_child(dp_col, Box::new(Flex::row().with_spacing(8.0)), None, 0);
+            .add_child(dp_col, Box::new(Flex::row().with_spacing(12.0)), None, 0);
 
+        // Environment (grow=1)
         let env_col =
             cx.tree
-                .add_child(dp_row1, Box::new(Flex::column().with_spacing(2.0)), None, 0);
+                .add_child(dp_row, Box::new(Flex::column().with_spacing(2.0)), None, 0);
         cx.tree.set_flex(env_col, FlexParams::flexible(1.0));
         cx.tree
             .add_child(env_col, Box::new(Label::new("Environment")), None, 0);
@@ -1087,15 +1095,26 @@ impl ShowcaseScreen {
         ]);
         cx.tree.add_child(env_col, Box::new(cb), None, 1);
 
+        // Start Date (grow=1)
+        let sd_col = cx
+            .tree
+            .add_child(dp_row, Box::new(Flex::column().with_spacing(2.0)), None, 1);
+        cx.tree.set_flex(sd_col, FlexParams::flexible(1.0));
+        cx.tree
+            .add_child(sd_col, Box::new(Label::new("Start Date")), None, 0);
+        let dpf = halcyon::widgets::date_picker_field::DatePickerField::new();
+        cx.tree.add_child(sd_col, Box::new(dpf), None, 1);
+
+        // Schedule Time (grow=0)
         let st_col = cx.tree.add_child(
-            dp_row1,
+            dp_row,
             Box::new(
                 Flex::column()
                     .with_spacing(2.0)
                     .with_align_items(halcyon::core::layout::Alignment::Start),
             ),
             None,
-            1,
+            2,
         );
         cx.tree
             .add_child(st_col, Box::new(Label::new("Schedule Time")), None, 0);
@@ -1104,27 +1123,21 @@ impl ShowcaseScreen {
         );
         cx.tree.add_child(st_col, Box::new(tp), None, 1);
 
-        // Row 2: DatePickerField (grow=1) | ColorPickerField (grow=1)
-        let dp_row2 = cx
-            .tree
-            .add_child(dp_col, Box::new(Flex::row().with_spacing(8.0)), None, 1);
-
-        let sd_col =
-            cx.tree
-                .add_child(dp_row2, Box::new(Flex::column().with_spacing(2.0)), None, 0);
-        cx.tree.set_flex(sd_col, FlexParams::flexible(1.0));
-        cx.tree
-            .add_child(sd_col, Box::new(Label::new("Start Date")), None, 0);
-        let dpf = halcyon::widgets::date_picker_field::DatePickerField::new();
-        cx.tree.add_child(sd_col, Box::new(dpf), None, 1);
-
-        let tc_col =
-            cx.tree
-                .add_child(dp_row2, Box::new(Flex::column().with_spacing(2.0)), None, 1);
-        cx.tree.set_flex(tc_col, FlexParams::flexible(1.0));
+        // Theme Color (grow=0)
+        let tc_col = cx.tree.add_child(
+            dp_row,
+            Box::new(
+                Flex::column()
+                    .with_spacing(2.0)
+                    .with_align_items(halcyon::core::layout::Alignment::Start),
+            ),
+            None,
+            3,
+        );
         cx.tree
             .add_child(tc_col, Box::new(Label::new("Theme Color")), None, 0);
-        let cpf = halcyon::widgets::color_picker_field::ColorPickerField::new();
+        let cpf = halcyon::widgets::color_picker_field::ColorPickerField::new()
+            .with_color(Color::from_hex(0xFF0000));
         cx.tree.add_child(tc_col, Box::new(cpf), None, 1);
 
         // ─── GroupBox: Radio & Tags ───
