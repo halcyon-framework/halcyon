@@ -850,7 +850,7 @@ impl FocusManager {
     ///
     /// INV-FOCUS-COORDSPACE: Computes screen_rect = absolute_paint_rect - scroll_offset
     /// so that visibility check compares rects in the same coordinate space.
-    fn collect_visible_focusables_screen_space(
+    pub(crate) fn collect_visible_focusables_screen_space(
         tree: &crate::core::widget_tree::WidgetTree,
         node_id: NodeId,
         viewport: RectF,

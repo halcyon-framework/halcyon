@@ -18,12 +18,13 @@
 
 use crate::core::drag_drop::DragSession;
 use crate::core::event::{
-    CancellationReason, CursorIcon, Event, EventPhase, FusedInputEvent, GestureArbiter,
-    InputPipelinePhase, InteractionDomainState, KeyCode, KeyEvent, Modifiers, PointerButton,
-    PointerEvent, PointerEventKind, PointerId, PointerType,
+    CancellationReason, CursorIcon, Event, EventPhase, FocusManager, FusedInputEvent,
+    GestureArbiter, InputPipelinePhase, InteractionDomainState, KeyCode, KeyEvent,
+    KeyboardAuthorityMode, Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerId,
+    PointerType,
 };
-use crate::core::math::Point;
-use crate::core::widget_tree::WidgetTree;
+use crate::core::math::{Point, RectF};
+use crate::core::widget_tree::{NodeId, WidgetTree};
 use crate::utils::id::TreeWidgetId;
 use std::cell::Cell;
 
@@ -2797,13 +2798,28 @@ impl EventRouter {
         let Some(focused_node_id) = tree.find_node_by_widget_id(focused_id) else {
             return false;
         };
-        let focused_rect = tree
-            .get_absolute_paint_rect(focused_node_id)
-            .unwrap_or_default();
+        // Collect only VISIBLE focusable widgets (screen-space rects)
+        let viewport = tree.get_absolute_paint_rect(root).unwrap_or_default();
+        let mut visible_focusables: Vec<(TreeWidgetId, RectF, NodeId)> = Vec::new();
+        FocusManager::collect_visible_focusables_screen_space(
+            tree,
+            root,
+            viewport,
+            &mut visible_focusables,
+        );
 
-        // Center of focused widget
-        let focused_center_x = focused_rect.x + focused_rect.width / 2.0;
-        let focused_center_y = focused_rect.y + focused_rect.height / 2.0;
+        // Get focused widget's SCREEN-SPACE rect
+        let focused_screen_rect = visible_focusables
+            .iter()
+            .find(|(id, _, _)| *id == focused_id)
+            .map(|(_, rect, _)| *rect)
+            .unwrap_or_else(|| {
+                tree.get_absolute_paint_rect(focused_node_id)
+                    .unwrap_or_default()
+            });
+
+        let focused_center_x = focused_screen_rect.x + focused_screen_rect.width / 2.0;
+        let focused_center_y = focused_screen_rect.y + focused_screen_rect.height / 2.0;
 
         // Perpendicular tolerance: widgets within this band on any axis are considered
         // co-located. Used for both direction filtering and sort comparison.
@@ -2811,32 +2827,17 @@ impl EventRouter {
         // while still distinguishing separate columns/rows (100px+ apart).
         const PERP_TOLERANCE: f32 = 10.0;
 
-        // Collect candidates with their geometry and DFS index
+        // Collect candidates with their screen-space geometry
         let mut candidates: Vec<(TreeWidgetId, f32, f32, usize)> = Vec::new();
 
-        for (dfs_index, &candidate_id) in
-            domain_state.focus_manager.focus_chain().iter().enumerate()
-        {
-            // Skip current focused widget
+        for (idx, &(candidate_id, screen_rect, _node_id)) in visible_focusables.iter().enumerate() {
             if candidate_id == focused_id {
                 continue;
             }
 
-            // Get candidate geometry
-            // SPEC-HAL-141: Use getter for private geometry field
-            let Some(node_id) = tree.find_node_by_widget_id(candidate_id) else {
-                continue;
-            };
-            let rect = tree.get_absolute_paint_rect(node_id).unwrap_or_default();
+            let center_x = screen_rect.x + screen_rect.width / 2.0;
+            let center_y = screen_rect.y + screen_rect.height / 2.0;
 
-            let center_x = rect.x + rect.width / 2.0;
-            let center_y = rect.y + rect.height / 2.0;
-
-            // Direction filter with dead zone.
-            // Candidate center must be at least PERP_TOLERANCE pixels in the
-            // navigation direction. Prevents sub-pixel center jitter (from
-            // proportional font widths or layout rounding) from creating false
-            // candidates on the wrong axis.
             let in_direction = match direction {
                 Direction::Up => center_y < focused_center_y - PERP_TOLERANCE,
                 Direction::Down => center_y > focused_center_y + PERP_TOLERANCE,
@@ -2845,7 +2846,7 @@ impl EventRouter {
             };
 
             if in_direction {
-                candidates.push((candidate_id, center_x, center_y, dfs_index));
+                candidates.push((candidate_id, center_x, center_y, idx));
             }
         }
 
@@ -4176,9 +4177,25 @@ impl EventRouter {
                 // ===== PHASE 3: Routing =====
                 self.enter_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
 
+                // Framework-level hjkl→Arrows + i→Enter translation (Navigation mode only).
+                // In Capture mode keys pass through unchanged so 'h' etc. type the letter.
+                let translated_key =
+                    if domain_state.keyboard_mode == KeyboardAuthorityMode::Navigation {
+                        match key_code {
+                            KeyCode::Character('h') => KeyCode::Left,
+                            KeyCode::Character('j') => KeyCode::Down,
+                            KeyCode::Character('k') => KeyCode::Up,
+                            KeyCode::Character('l') => KeyCode::Right,
+                            KeyCode::Character('i') => KeyCode::Enter,
+                            other => other,
+                        }
+                    } else {
+                        key_code
+                    };
+
                 // SPEC-HAL-107: Build KeyEvent first, dispatch to focused widget before fallbacks
                 let key_event = KeyEvent {
-                    key_code,
+                    key_code: translated_key,
                     is_down: true,
                     is_repeat: repeat,
                     modifiers,
