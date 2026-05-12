@@ -583,18 +583,23 @@ impl ShowcaseScreen {
         let zones = vec![
             GaugeZone {
                 start: 0.0,
+                end: 30.0,
+                color: Color::from_hex(0x3498DB), // blue — idle
+            },
+            GaugeZone {
+                start: 30.0,
                 end: 60.0,
-                color: Color::from_hex(0x2ECC71),
+                color: Color::from_hex(0x2ECC71), // green — normal
             },
             GaugeZone {
                 start: 60.0,
                 end: 85.0,
-                color: Color::from_hex(0xF39C12),
+                color: Color::from_hex(0xF39C12), // orange — warning
             },
             GaugeZone {
                 start: 85.0,
                 end: 100.0,
-                color: Color::from_hex(0xE74C3C),
+                color: Color::from_hex(0xE74C3C), // red — critical
             },
         ];
 
