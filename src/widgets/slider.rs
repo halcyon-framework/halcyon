@@ -727,6 +727,8 @@ impl Slider {
         );
 
         self.paint_label(cx, rect, track_x, actual_track_w);
+
+        cx.paint_focus_ring(rect, self.focus_t.get(), 0.0);
     }
 
     fn paint_bar_style(&self, cx: &mut PaintContext, rect: RectF) {
@@ -878,6 +880,8 @@ impl Slider {
         cx.scene.push_rect(handle_rect, handle_color, 4, None);
 
         self.paint_label(cx, rect, track_x, actual_track_w);
+
+        cx.paint_focus_ring(rect, self.focus_t.get(), 0.0);
     }
 
     fn paint_radial_style(&self, cx: &mut PaintContext, rect: RectF) {

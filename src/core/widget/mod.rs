@@ -952,6 +952,20 @@ impl<'a> PaintContext<'a> {
             None,
         );
     }
+
+    /// Paint a standard focus ring around a rect.
+    /// Uses borders.focus color at LAYER_FOCUS.
+    /// Call from any widget's paint() when focus_t > 0.
+    pub fn paint_focus_ring(&mut self, rect: RectF, focus_t: f32, radius: f32) {
+        if focus_t < 0.001 {
+            return;
+        }
+        let color = self.theme.colors.borders.focus.with_alpha(focus_t);
+        let two_px = 2.0 / self.scale_factor;
+        // 2-physical-pixel border at LAYER_FOCUS (z=5)
+        self.scene
+            .push_border_rect(rect, color, two_px, crate::core::paint::LAYER_FOCUS, None);
+    }
 }
 
 /// Context provided during event handling (SPEC-HAL-009)

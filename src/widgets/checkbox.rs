@@ -601,6 +601,8 @@ impl Widget for Checkbox {
             cx.text_engine
                 .draw(&run, label_x, label_y, text_color, cx.scene);
         }
+
+        cx.paint_focus_ring(rect, self.focus_t.get(), geom.radius);
     }
 
     fn id(&self) -> WidgetInternalId {

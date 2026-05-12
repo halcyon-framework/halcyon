@@ -11,6 +11,7 @@
 //! Presentation snapshot (SPEC-HAL-188A): owned, inert, replace-only, authority-free
 //! option data. The widget stores an internal OptionSnapshot and never interprets labels.
 
+use crate::core::animation::{Animation, Easing, TransitionHandle};
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size, snap_to_physical};
@@ -194,6 +195,8 @@ pub struct ComboBox {
     /// Programmatic values for each option (parallel by OptionId to snapshot.items).
     /// Empty vec or empty string means label IS the value (simple mode).
     option_values: Vec<(OptionId, String)>,
+    focus_t: Cell<f32>,
+    focus_anim: Cell<Option<TransitionHandle>>,
 }
 
 impl ComboBox {
@@ -234,6 +237,8 @@ impl ComboBox {
             last_frame_time_ms: Cell::new(0),
             widest_option_px: Cell::new(0.0),
             option_values: Vec::new(),
+            focus_t: Cell::new(0.0),
+            focus_anim: Cell::new(None),
         }
     }
 
@@ -983,6 +988,17 @@ impl Widget for ComboBox {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        {
+            let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
+            if let Some(handle) = self.focus_anim.get() {
+                if let Some(value) = cx.get_animation::<f32>(handle) {
+                    self.focus_t.set(value);
+                } else {
+                    self.focus_anim.set(None);
+                }
+            }
+        }
+
         self.last_layout_width.set(rect.width);
         let t = cx.theme;
         let aw = self.affordance_width;
@@ -1121,6 +1137,8 @@ impl Widget for ComboBox {
                 None,
             );
         }
+
+        cx.paint_focus_ring(rect, self.focus_t.get(), t.geometry.combo_box.radius);
     }
 
     fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
@@ -1896,6 +1914,18 @@ impl Widget for ComboBox {
     fn on_focus(&mut self, cx: &mut EventContext) {
         self.focused = true;
         self.text_field.on_focus(cx);
+        let anim = Animation {
+            from: self.focus_t.get(),
+            to: 1.0,
+            duration: 0.08,
+            easing: Easing::EaseOut,
+        };
+        if let Some(handle) = cx.start_animation(anim) {
+            self.focus_anim.set(Some(handle));
+        } else {
+            self.focus_t.set(1.0);
+            self.focus_anim.set(None);
+        }
     }
 
     fn on_blur(&mut self, cx: &mut EventContext) {
@@ -1904,6 +1934,18 @@ impl Widget for ComboBox {
             self.close_without_commit();
         }
         self.text_field.on_blur(cx);
+        let anim = Animation {
+            from: self.focus_t.get(),
+            to: 0.0,
+            duration: 0.08,
+            easing: Easing::EaseIn,
+        };
+        if let Some(handle) = cx.start_animation(anim) {
+            self.focus_anim.set(Some(handle));
+        } else {
+            self.focus_t.set(0.0);
+            self.focus_anim.set(None);
+        }
     }
 
     fn needs_animation(&self) -> bool {

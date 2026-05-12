@@ -2,6 +2,9 @@
 // SPEC-HAL-208: Integrated label support — labels are owned per row, not external siblings.
 // Owns RadioGroupState, wires RadioButton members to the reducer.
 
+use std::cell::Cell;
+
+use crate::core::animation::{Animation, Easing, TransitionHandle};
 use crate::core::event::{
     Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEvent, PointerEventKind,
 };
@@ -52,6 +55,8 @@ pub struct RadioGroup {
     on_selection_changed: Option<Box<dyn FnMut(RadioGroupId, Option<RadioId>)>>,
     /// SPEC-HAL-207: Binding key + writer for change store emission.
     binding: Option<(BindingKey, ChangeWriter)>,
+    focus_t: Cell<f32>,
+    focus_anim: Cell<Option<TransitionHandle>>,
 }
 
 impl RadioGroup {
@@ -74,6 +79,8 @@ impl RadioGroup {
             layout_bounds: Size::zero(),
             on_selection_changed: None,
             binding: None,
+            focus_t: Cell::new(0.0),
+            focus_anim: Cell::new(None),
         }
     }
 
@@ -98,6 +105,8 @@ impl RadioGroup {
             layout_bounds: Size::zero(),
             on_selection_changed: None,
             binding: None,
+            focus_t: Cell::new(0.0),
+            focus_anim: Cell::new(None),
         }
     }
 
@@ -371,6 +380,17 @@ impl Widget for RadioGroup {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        {
+            let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
+            if let Some(handle) = self.focus_anim.get() {
+                if let Some(value) = cx.get_animation::<f32>(handle) {
+                    self.focus_t.set(value);
+                } else {
+                    self.focus_anim.set(None);
+                }
+            }
+        }
+
         // Paint each RadioButton using shared group state
         let member_height = cx.theme.geometry.checkbox.size;
 
@@ -379,6 +399,8 @@ impl Widget for RadioGroup {
             let button_rect = RectF::new(rect.x, y, rect.width, member_height);
             button.paint_with_group(cx, button_rect, &self.state);
         }
+
+        cx.paint_focus_ring(rect, self.focus_t.get(), 0.0);
     }
 
     fn id(&self) -> WidgetInternalId {
@@ -495,7 +517,7 @@ impl Widget for RadioGroup {
         !self.state.disabled && !self.members.is_empty()
     }
 
-    fn on_focus(&mut self, _cx: &mut EventContext) {
+    fn on_focus(&mut self, cx: &mut EventContext) {
         // When group gains focus, focus first member (or selected member if any)
         let target = self
             .state
@@ -504,12 +526,36 @@ impl Widget for RadioGroup {
         if let Some(id) = target {
             self.on_semantic_event(RadioGroupEvent::FocusGain(id));
         }
+        let anim = Animation {
+            from: self.focus_t.get(),
+            to: 1.0,
+            duration: 0.08,
+            easing: Easing::EaseOut,
+        };
+        if let Some(handle) = cx.start_animation(anim) {
+            self.focus_anim.set(Some(handle));
+        } else {
+            self.focus_t.set(1.0);
+            self.focus_anim.set(None);
+        }
     }
 
-    fn on_blur(&mut self, _cx: &mut EventContext) {
+    fn on_blur(&mut self, cx: &mut EventContext) {
         // When group loses focus, clear internal focus
         if let Some(focused) = self.state.focused {
             self.on_semantic_event(RadioGroupEvent::FocusLoss(focused));
+        }
+        let anim = Animation {
+            from: self.focus_t.get(),
+            to: 0.0,
+            duration: 0.08,
+            easing: Easing::EaseIn,
+        };
+        if let Some(handle) = cx.start_animation(anim) {
+            self.focus_anim.set(Some(handle));
+        } else {
+            self.focus_t.set(0.0);
+            self.focus_anim.set(None);
         }
     }
 
