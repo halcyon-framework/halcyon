@@ -1905,6 +1905,14 @@ pub trait Widget: Any + sealed::WidgetDowncast {
         false
     }
 
+    /// SPEC-HAL-326: The layout axis of this container's children.
+    /// Returns None for leaf widgets or containers without
+    /// spatial ordering. Used by tree-structured focus navigation
+    /// to determine sibling traversal direction.
+    fn layout_axis(&self) -> Option<crate::core::layout::Axis> {
+        None
+    }
+
     /// SPEC-HAL-101 Stage-4C: Whether this widget needs continuous animation frames.
     ///
     /// Widgets that return true will cause the engine to continue running

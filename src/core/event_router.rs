@@ -23,6 +23,7 @@ use crate::core::event::{
     KeyboardAuthorityMode, Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerId,
     PointerType,
 };
+use crate::core::layout::Axis;
 use crate::core::math::{Point, RectF};
 use crate::core::widget_tree::{NodeId, WidgetTree};
 use crate::utils::id::TreeWidgetId;
@@ -2928,6 +2929,43 @@ impl EventRouter {
         true
     }
 
+    /// SPEC-HAL-326: Tree-structured directional navigation.
+    ///
+    /// Returns the TreeWidgetId to focus, or None if no
+    /// tree-based navigation is possible (falls back to
+    /// geometric).
+    fn navigate_tree_structured(
+        tree: &WidgetTree,
+        focused_id: TreeWidgetId,
+        direction: Direction,
+    ) -> Option<TreeWidgetId> {
+        let focused_node_id = tree.find_node_by_widget_id(focused_id)?;
+
+        // Walk up from focused widget to find the nearest
+        // ancestor with a layout_axis
+        let (container_node_id, container_axis) = find_axis_container(tree, focused_node_id)?;
+
+        // Determine if direction is along or across the axis
+        let along_axis = match (container_axis, direction) {
+            (Axis::Horizontal, Direction::Left | Direction::Right) => true,
+            (Axis::Vertical, Direction::Up | Direction::Down) => true,
+            _ => false,
+        };
+
+        let forward = matches!(direction, Direction::Right | Direction::Down);
+
+        if along_axis {
+            // Navigate within container: next/prev sibling
+            navigate_sibling(tree, container_node_id, focused_node_id, forward).or_else(|| {
+                // At container boundary: exit to parent
+                navigate_exit_container(tree, container_node_id, direction)
+            })
+        } else {
+            // Navigate across container: exit to parent
+            navigate_exit_container(tree, container_node_id, direction)
+        }
+    }
+
     // ========================================================================
     // SPEC-HAL-038 Stage 6: Keyboard Activation
     // ========================================================================
@@ -3010,6 +3048,8 @@ impl EventRouter {
         use crate::core::event::KeyboardAuthorityMode;
         use crate::runtime::actions::ActionId;
 
+        let focused_id = domain_state.focus_manager.focused();
+
         match action_id {
             ActionId::FOCUS_NEXT => {
                 if let Some(root_id) = root {
@@ -3083,28 +3123,57 @@ impl EventRouter {
             }
             ActionId::FOCUS_LEFT => {
                 if let Some(root_id) = root {
-                    self.navigate_directional(tree, root_id, Direction::Left, domain_state)
+                    let tree_nav = focused_id
+                        .and_then(|fid| Self::navigate_tree_structured(tree, fid, Direction::Left));
+                    if let Some(target) = tree_nav {
+                        self.request_focus_for_widget(tree, target, domain_state);
+                        true
+                    } else {
+                        self.navigate_directional(tree, root_id, Direction::Left, domain_state)
+                    }
                 } else {
                     false
                 }
             }
             ActionId::FOCUS_RIGHT => {
                 if let Some(root_id) = root {
-                    self.navigate_directional(tree, root_id, Direction::Right, domain_state)
+                    let tree_nav = focused_id.and_then(|fid| {
+                        Self::navigate_tree_structured(tree, fid, Direction::Right)
+                    });
+                    if let Some(target) = tree_nav {
+                        self.request_focus_for_widget(tree, target, domain_state);
+                        true
+                    } else {
+                        self.navigate_directional(tree, root_id, Direction::Right, domain_state)
+                    }
                 } else {
                     false
                 }
             }
             ActionId::FOCUS_UP => {
                 if let Some(root_id) = root {
-                    self.navigate_directional(tree, root_id, Direction::Up, domain_state)
+                    let tree_nav = focused_id
+                        .and_then(|fid| Self::navigate_tree_structured(tree, fid, Direction::Up));
+                    if let Some(target) = tree_nav {
+                        self.request_focus_for_widget(tree, target, domain_state);
+                        true
+                    } else {
+                        self.navigate_directional(tree, root_id, Direction::Up, domain_state)
+                    }
                 } else {
                     false
                 }
             }
             ActionId::FOCUS_DOWN => {
                 if let Some(root_id) = root {
-                    self.navigate_directional(tree, root_id, Direction::Down, domain_state)
+                    let tree_nav = focused_id
+                        .and_then(|fid| Self::navigate_tree_structured(tree, fid, Direction::Down));
+                    if let Some(target) = tree_nav {
+                        self.request_focus_for_widget(tree, target, domain_state);
+                        true
+                    } else {
+                        self.navigate_directional(tree, root_id, Direction::Down, domain_state)
+                    }
                 } else {
                     false
                 }
@@ -3247,6 +3316,140 @@ impl EventRouter {
     pub fn hovered(&self, domain_state: &InteractionDomainState) -> Option<TreeWidgetId> {
         domain_state.hovered_widget
     }
+}
+
+// ============================================================================
+// SPEC-HAL-326: Tree-Structured Focus Navigation helpers (free functions)
+// ============================================================================
+
+/// Walk up from `node_id` to find the nearest ancestor
+/// whose widget returns Some from layout_axis().
+/// Returns (ancestor_node_id, axis).
+fn find_axis_container(tree: &WidgetTree, node_id: NodeId) -> Option<(NodeId, Axis)> {
+    let mut current = tree.node(node_id)?.parent;
+    while let Some(parent_id) = current {
+        if let Some(parent_node) = tree.node(parent_id) {
+            if let Some(axis) = parent_node.widget.layout_axis() {
+                return Some((parent_id, axis));
+            }
+            current = parent_node.parent;
+        } else {
+            break;
+        }
+    }
+    None
+}
+
+/// Find the next/prev focusable sibling (or descendant
+/// of a sibling) in the container's child list.
+fn navigate_sibling(
+    tree: &WidgetTree,
+    container_id: NodeId,
+    current_node_id: NodeId,
+    forward: bool,
+) -> Option<TreeWidgetId> {
+    // Collect children of container
+    let children = collect_children(tree, container_id);
+
+    // Find which child subtree contains current_node_id
+    let current_child_idx = children.iter().position(|&child_id| {
+        child_id == current_node_id || tree.is_descendant(current_node_id, child_id)
+    })?;
+
+    // Try siblings in order
+    if forward {
+        for idx in (current_child_idx + 1)..children.len() {
+            if let Some(target) = first_focusable_in_subtree(tree, children[idx], true) {
+                return Some(target);
+            }
+        }
+    } else {
+        for idx in (0..current_child_idx).rev() {
+            if let Some(target) = first_focusable_in_subtree(tree, children[idx], false) {
+                return Some(target);
+            }
+        }
+    }
+
+    None // At boundary — no more siblings
+}
+
+/// Exit the current container and navigate at the parent level.
+fn navigate_exit_container(
+    tree: &WidgetTree,
+    container_id: NodeId,
+    direction: Direction,
+) -> Option<TreeWidgetId> {
+    // Find the container's parent axis container
+    let (parent_container_id, parent_axis) = find_axis_container(tree, container_id)?;
+
+    let along_parent = match (parent_axis, direction) {
+        (Axis::Horizontal, Direction::Left | Direction::Right) => true,
+        (Axis::Vertical, Direction::Up | Direction::Down) => true,
+        _ => false,
+    };
+
+    let forward = matches!(direction, Direction::Right | Direction::Down);
+
+    if along_parent {
+        // Navigate siblings at parent level
+        navigate_sibling(tree, parent_container_id, container_id, forward).or_else(|| {
+            // Recurse: exit parent container too
+            navigate_exit_container(tree, parent_container_id, direction)
+        })
+    } else {
+        // Still cross-axis — keep exiting
+        navigate_exit_container(tree, parent_container_id, direction)
+    }
+}
+
+/// Find the first (or last) focusable widget in a subtree.
+/// DFS traversal, returns first focusable found.
+fn first_focusable_in_subtree(
+    tree: &WidgetTree,
+    root_id: NodeId,
+    first: bool, // true = first (DFS forward), false = last (DFS reverse)
+) -> Option<TreeWidgetId> {
+    let node = tree.node(root_id)?;
+
+    // Check if this node itself is focusable
+    if node.widget.focusable() {
+        return Some(node.id);
+    }
+
+    // Recurse into children
+    let children = collect_children(tree, root_id);
+    let iter: Box<dyn Iterator<Item = &NodeId>> = if first {
+        Box::new(children.iter())
+    } else {
+        Box::new(children.iter().rev())
+    };
+
+    for &child_id in iter {
+        if let Some(target) = first_focusable_in_subtree(tree, child_id, first) {
+            return Some(target);
+        }
+    }
+
+    None
+}
+
+/// Collect child NodeIds from linked list into a Vec.
+fn collect_children(tree: &WidgetTree, parent_id: NodeId) -> Vec<NodeId> {
+    let mut children = Vec::new();
+    let Some(parent) = tree.node(parent_id) else {
+        return children;
+    };
+    let mut current = parent.first_child;
+    while let Some(child_id) = current {
+        children.push(child_id);
+        if let Some(child) = tree.node(child_id) {
+            current = child.next_sibling;
+        } else {
+            break;
+        }
+    }
+    children
 }
 
 // ============================================================================

@@ -1071,4 +1071,8 @@ impl Widget for Flex {
     fn debug_type_name(&self) -> &'static str {
         "Flex"
     }
+
+    fn layout_axis(&self) -> Option<crate::core::layout::Axis> {
+        Some(self.axis)
+    }
 }
