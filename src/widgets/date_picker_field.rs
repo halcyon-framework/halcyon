@@ -8,6 +8,7 @@ use crate::core::icon::IconId;
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::paint::{Color, RoundedCorners};
+use crate::core::popup::compute_popup_rect;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
 use crate::model::date_value::DateValue;
@@ -16,18 +17,6 @@ use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use crate::widgets::date_picker::{
     DATEPICKER_H, DATEPICKER_W, DateMark, DatePickerState, DatePickerWidget, DatePolicy,
 };
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PopupPlacement {
-    /// Always open below the trigger (default).
-    Below,
-    /// Always open above the trigger.
-    Above,
-    /// Open below if space allows, otherwise open above.
-    /// Requires `with_window_height()` to be set for correct behavior.
-    /// Falls back to Below if window_height is 0.0.
-    Auto,
-}
 
 /// Controls when the DatePickerField popup closes after selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,9 +42,12 @@ pub struct DatePickerField {
     in_capture: bool,
     placeholder: String,
     cached_trigger_rect: Cell<RectF>,
-    placement: PopupPlacement,
-    window_height: f32,
     cached_open_above: Cell<bool>,
+    /// Popup origin offset relative to trigger origin, in trigger-local
+    /// coordinates. (popup_rect.x - trigger.x, popup_rect.y - trigger.y).
+    /// Populated by paint_overlay (via compute_popup_rect) and consumed
+    /// by handle_event for hit-testing.
+    cached_popup_offset: Cell<(f32, f32)>,
     commit_mode: DateFieldCommitMode,
     /// Snapshot of selected date when popup opened — for Cancel revert.
     pre_open_date: Option<DateValue>,
@@ -78,9 +70,8 @@ impl DatePickerField {
             in_capture: false,
             placeholder: String::new(),
             cached_trigger_rect: Cell::new(RectF::zero()),
-            placement: PopupPlacement::Below,
-            window_height: 0.0,
             cached_open_above: Cell::new(false),
+            cached_popup_offset: Cell::new((0.0, 0.0)),
             commit_mode: DateFieldCommitMode::CommitOnClick,
             pre_open_date: None,
             cached_ok_rect: Cell::new(RectF::zero()),
@@ -122,32 +113,6 @@ impl DatePickerField {
     pub fn with_placeholder(mut self, s: &str) -> Self {
         self.placeholder = s.to_string();
         self
-    }
-
-    pub fn with_placement(mut self, placement: PopupPlacement) -> Self {
-        self.placement = placement;
-        self
-    }
-
-    pub fn with_window_height(mut self, h: f32) -> Self {
-        self.window_height = h;
-        self
-    }
-
-    fn resolve_open_above(&self, trigger_abs_rect: RectF) -> bool {
-        match self.placement {
-            PopupPlacement::Below => false,
-            PopupPlacement::Above => true,
-            PopupPlacement::Auto => {
-                if self.window_height <= 0.0 {
-                    return false;
-                }
-                let space_below =
-                    self.window_height - (trigger_abs_rect.y + trigger_abs_rect.height);
-                let space_above = trigger_abs_rect.y;
-                space_below < DATEPICKER_H && space_above >= DATEPICKER_H
-            }
-        }
     }
 
     pub fn state(&self) -> &DatePickerState {
@@ -338,13 +303,12 @@ impl Widget for DatePickerField {
         }
 
         let popup_h = self.popup_height();
-        let open_above = self.resolve_open_above(rect);
+        let (viewport_w, viewport_h) = cx.viewport_size();
+        let (popup_rect, open_above) =
+            compute_popup_rect(rect, DATEPICKER_W, popup_h, viewport_w, viewport_h);
         self.cached_open_above.set(open_above);
-        let popup_rect = if open_above {
-            RectF::new(rect.x, rect.y - popup_h, DATEPICKER_W, popup_h)
-        } else {
-            RectF::new(rect.x, rect.y + rect.height, DATEPICKER_W, popup_h)
-        };
+        self.cached_popup_offset
+            .set((popup_rect.x - rect.x, popup_rect.y - rect.y));
 
         // Full-window backdrop for click-away dismissal (registered first, checked last)
         cx.register_overlay_hit_region(OverlayHitRegion {
@@ -478,6 +442,7 @@ impl Widget for DatePickerField {
 
         let popup_h = self.popup_height();
         let trigger_h = self.cached_trigger_height.get();
+        let (off_x, off_y) = self.cached_popup_offset.get();
         match event {
             Event::Pointer(pe) => {
                 let (lx, ly) = pe.local_pos;
@@ -485,22 +450,15 @@ impl Widget for DatePickerField {
                 match pe.kind {
                     PointerEventKind::Move => {
                         if self.popup_open {
-                            let in_popup = if self.cached_open_above.get() {
-                                ly < 0.0 && ly > -popup_h && lx >= 0.0 && lx < DATEPICKER_W
-                            } else {
-                                ly > trigger_h
-                                    && ly < trigger_h + popup_h
-                                    && lx >= 0.0
-                                    && lx < DATEPICKER_W
-                            };
+                            let popup_local_x = lx - off_x;
+                            let popup_local_y = ly - off_y;
+                            let in_popup = popup_local_x >= 0.0
+                                && popup_local_x < DATEPICKER_W
+                                && popup_local_y >= 0.0
+                                && popup_local_y < popup_h;
                             if in_popup {
-                                let translated_y = if self.cached_open_above.get() {
-                                    ly + popup_h
-                                } else {
-                                    ly - trigger_h
-                                };
                                 let mut translated = pe.clone();
-                                translated.local_pos = (lx, translated_y);
+                                translated.local_pos = (popup_local_x, popup_local_y);
                                 let consumed = self.picker.handle_event(
                                     cx,
                                     &Event::Pointer(translated),
@@ -520,22 +478,14 @@ impl Widget for DatePickerField {
                         }
 
                         if self.popup_open {
-                            let in_popup = if self.cached_open_above.get() {
-                                ly < 0.0 && ly > -popup_h && lx >= 0.0 && lx < DATEPICKER_W
-                            } else {
-                                ly > trigger_h
-                                    && ly < trigger_h + popup_h
-                                    && lx >= 0.0
-                                    && lx < DATEPICKER_W
-                            };
+                            let popup_local_x = lx - off_x;
+                            let popup_local_y = ly - off_y;
+                            let in_popup = popup_local_x >= 0.0
+                                && popup_local_x < DATEPICKER_W
+                                && popup_local_y >= 0.0
+                                && popup_local_y < popup_h;
                             if in_popup {
                                 if self.shows_buttons() {
-                                    let popup_local_x = lx;
-                                    let popup_local_y = if self.cached_open_above.get() {
-                                        ly + popup_h
-                                    } else {
-                                        ly - trigger_h
-                                    };
                                     let ok_r = self.cached_ok_rect.get();
                                     if ok_r.width > 0.0
                                         && popup_local_x >= ok_r.x
@@ -557,13 +507,8 @@ impl Widget for DatePickerField {
                                         return true;
                                     }
                                 }
-                                let translated_y = if self.cached_open_above.get() {
-                                    ly + popup_h
-                                } else {
-                                    ly - trigger_h
-                                };
                                 let mut translated = pe.clone();
-                                translated.local_pos = (lx, translated_y);
+                                translated.local_pos = (popup_local_x, popup_local_y);
                                 let consumed = self.picker.handle_event(
                                     cx,
                                     &Event::Pointer(translated),
@@ -605,22 +550,15 @@ impl Widget for DatePickerField {
                     }
                     PointerEventKind::Up => {
                         if self.popup_open {
-                            let in_popup = if self.cached_open_above.get() {
-                                ly < 0.0 && ly > -popup_h && lx >= 0.0 && lx < DATEPICKER_W
-                            } else {
-                                ly > trigger_h
-                                    && ly < trigger_h + popup_h
-                                    && lx >= 0.0
-                                    && lx < DATEPICKER_W
-                            };
+                            let popup_local_x = lx - off_x;
+                            let popup_local_y = ly - off_y;
+                            let in_popup = popup_local_x >= 0.0
+                                && popup_local_x < DATEPICKER_W
+                                && popup_local_y >= 0.0
+                                && popup_local_y < popup_h;
                             if in_popup {
-                                let translated_y = if self.cached_open_above.get() {
-                                    ly + popup_h
-                                } else {
-                                    ly - trigger_h
-                                };
                                 let mut translated = pe.clone();
-                                translated.local_pos = (lx, translated_y);
+                                translated.local_pos = (popup_local_x, popup_local_y);
                                 return self.picker.handle_event(
                                     cx,
                                     &Event::Pointer(translated),

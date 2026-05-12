@@ -7,11 +7,11 @@ use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEvent
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
 use crate::core::paint::{Color, RoundedCorners, TextBackgroundSpan};
+use crate::core::popup::compute_popup_rect;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use crate::widgets::color_picker::ColorPicker;
-use crate::widgets::date_picker_field::PopupPlacement;
 
 pub struct ColorPickerField {
     id: WidgetInternalId,
@@ -21,9 +21,12 @@ pub struct ColorPickerField {
     hovered: bool,
     in_capture: bool,
     cached_trigger_rect: Cell<RectF>,
-    placement: PopupPlacement,
-    window_height: f32,
     cached_open_above: Cell<bool>,
+    /// Popup origin offset relative to trigger origin, in trigger-local
+    /// coordinates. (popup_rect.x - trigger.x, popup_rect.y - trigger.y).
+    /// Populated by paint_overlay (via compute_popup_rect) and consumed
+    /// by handle_event for hit-testing.
+    cached_popup_offset: Cell<(f32, f32)>,
     // Cached geometry from layout (EventContext has no theme access)
     cached_popup_w: f32,
     cached_popup_h: f32,
@@ -47,9 +50,8 @@ impl ColorPickerField {
             hovered: false,
             in_capture: false,
             cached_trigger_rect: Cell::new(RectF::zero()),
-            placement: PopupPlacement::Below,
-            window_height: 0.0,
             cached_open_above: Cell::new(false),
+            cached_popup_offset: Cell::new((0.0, 0.0)),
             cached_popup_w: 0.0,
             cached_popup_h: 0.0,
             cached_popup_pad: 0.0,
@@ -62,16 +64,6 @@ impl ColorPickerField {
 
     pub fn with_color(mut self, color: Color) -> Self {
         self.picker.set_color(color);
-        self
-    }
-
-    pub fn with_placement(mut self, placement: PopupPlacement) -> Self {
-        self.placement = placement;
-        self
-    }
-
-    pub fn with_window_height(mut self, h: f32) -> Self {
-        self.window_height = h;
         self
     }
 
@@ -89,22 +81,6 @@ impl ColorPickerField {
 
     pub fn picker_mut(&mut self) -> &mut ColorPicker {
         &mut self.picker
-    }
-
-    fn resolve_open_above(&self, trigger_abs_rect: RectF, popup_h: f32) -> bool {
-        match self.placement {
-            PopupPlacement::Below => false,
-            PopupPlacement::Above => true,
-            PopupPlacement::Auto => {
-                if self.window_height <= 0.0 {
-                    return false;
-                }
-                let space_below =
-                    self.window_height - (trigger_abs_rect.y + trigger_abs_rect.height);
-                let space_above = trigger_abs_rect.y;
-                space_below < popup_h && space_above >= popup_h
-            }
-        }
     }
 }
 
@@ -202,13 +178,12 @@ impl Widget for ColorPickerField {
         let popup_h = popup_inner_h + 2.0 * pad;
         let trigger_h = geom.swatch_height;
 
-        let open_above = self.resolve_open_above(rect, popup_h);
+        let (viewport_w, viewport_h) = cx.viewport_size();
+        let (popup_rect, open_above) =
+            compute_popup_rect(rect, popup_w, popup_h, viewport_w, viewport_h);
         self.cached_open_above.set(open_above);
-        let popup_rect = if open_above {
-            RectF::new(rect.x, rect.y - popup_h, popup_w, popup_h)
-        } else {
-            RectF::new(rect.x, rect.y + trigger_h, popup_w, popup_h)
-        };
+        self.cached_popup_offset
+            .set((popup_rect.x - rect.x, popup_rect.y - rect.y));
 
         // Full-window backdrop for click-away dismissal
         cx.register_overlay_hit_region(OverlayHitRegion {
@@ -345,6 +320,7 @@ impl Widget for ColorPickerField {
         let popup_h = self.cached_popup_h;
         let pad = self.cached_popup_pad;
         let trigger_h = self.cached_trigger_h;
+        let (off_x, off_y) = self.cached_popup_offset.get();
 
         match event {
             Event::Pointer(pe) => {
@@ -353,22 +329,15 @@ impl Widget for ColorPickerField {
                 match pe.kind {
                     PointerEventKind::Move => {
                         if self.popup_open {
-                            let in_popup = if self.cached_open_above.get() {
-                                ly < 0.0 && ly > -popup_h && lx >= 0.0 && lx < popup_w
-                            } else {
-                                ly > trigger_h
-                                    && ly < trigger_h + popup_h
-                                    && lx >= 0.0
-                                    && lx < popup_w
-                            };
+                            let popup_local_x = lx - off_x;
+                            let popup_local_y = ly - off_y;
+                            let in_popup = popup_local_x >= 0.0
+                                && popup_local_x < popup_w
+                                && popup_local_y >= 0.0
+                                && popup_local_y < popup_h;
                             if in_popup {
-                                let translated_y = if self.cached_open_above.get() {
-                                    ly + popup_h - pad
-                                } else {
-                                    ly - trigger_h - pad
-                                };
                                 let mut translated = pe.clone();
-                                translated.local_pos = (lx - pad, translated_y);
+                                translated.local_pos = (popup_local_x - pad, popup_local_y - pad);
                                 return self.picker.handle_event(
                                     cx,
                                     &Event::Pointer(translated),
@@ -387,22 +356,13 @@ impl Widget for ColorPickerField {
                         }
 
                         if self.popup_open {
-                            let in_popup = if self.cached_open_above.get() {
-                                ly < 0.0 && ly > -popup_h && lx >= 0.0 && lx < popup_w
-                            } else {
-                                ly > trigger_h
-                                    && ly < trigger_h + popup_h
-                                    && lx >= 0.0
-                                    && lx < popup_w
-                            };
+                            let popup_local_x = lx - off_x;
+                            let popup_local_y = ly - off_y;
+                            let in_popup = popup_local_x >= 0.0
+                                && popup_local_x < popup_w
+                                && popup_local_y >= 0.0
+                                && popup_local_y < popup_h;
                             if in_popup {
-                                // Popup-local coordinates for button hit test.
-                                let popup_local_x = lx;
-                                let popup_local_y = if self.cached_open_above.get() {
-                                    ly + popup_h
-                                } else {
-                                    ly - trigger_h
-                                };
                                 let click = Point::new(popup_local_x, popup_local_y);
 
                                 let ok_r = self.cached_ok_rect.get();
@@ -421,13 +381,8 @@ impl Widget for ColorPickerField {
                                     return true;
                                 }
 
-                                let translated_y = if self.cached_open_above.get() {
-                                    ly + popup_h - pad
-                                } else {
-                                    ly - trigger_h - pad
-                                };
                                 let mut translated = pe.clone();
-                                translated.local_pos = (lx - pad, translated_y);
+                                translated.local_pos = (popup_local_x - pad, popup_local_y - pad);
                                 return self.picker.handle_event(
                                     cx,
                                     &Event::Pointer(translated),
@@ -448,22 +403,15 @@ impl Widget for ColorPickerField {
                     }
                     PointerEventKind::Up => {
                         if self.popup_open {
-                            let in_popup = if self.cached_open_above.get() {
-                                ly < 0.0 && ly > -popup_h && lx >= 0.0 && lx < popup_w
-                            } else {
-                                ly > trigger_h
-                                    && ly < trigger_h + popup_h
-                                    && lx >= 0.0
-                                    && lx < popup_w
-                            };
+                            let popup_local_x = lx - off_x;
+                            let popup_local_y = ly - off_y;
+                            let in_popup = popup_local_x >= 0.0
+                                && popup_local_x < popup_w
+                                && popup_local_y >= 0.0
+                                && popup_local_y < popup_h;
                             if in_popup {
-                                let translated_y = if self.cached_open_above.get() {
-                                    ly + popup_h - pad
-                                } else {
-                                    ly - trigger_h - pad
-                                };
                                 let mut translated = pe.clone();
-                                translated.local_pos = (lx - pad, translated_y);
+                                translated.local_pos = (popup_local_x - pad, popup_local_y - pad);
                                 return self.picker.handle_event(
                                     cx,
                                     &Event::Pointer(translated),

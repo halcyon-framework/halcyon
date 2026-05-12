@@ -552,6 +552,17 @@ impl<'a> PaintContext<'a> {
         1.0 / self.scale_factor
     }
 
+    /// Root viewport size (window content area, in logical pixels).
+    /// Falls back to (0.0, 0.0) if the tree has no root rect yet.
+    pub fn viewport_size(&self) -> (f32, f32) {
+        if let Some(root_id) = self.tree.root {
+            if let Some(rect) = self.tree.get_rect(root_id) {
+                return (rect.width, rect.height);
+            }
+        }
+        (0.0, 0.0)
+    }
+
     /// SPEC-HAL-190: Look up authority from the nearest ancestor.
     ///
     /// Returns a Projection to the authority if an ancestor provides it.
@@ -1186,6 +1197,22 @@ impl<'a> EventContext<'a> {
     /// Widget stays focused in Navigation mode.
     pub fn release_keyboard_capture(&mut self) {
         self.keyboard_capture_release_requested = true;
+    }
+
+    /// Root viewport size (window content area, in logical pixels).
+    /// Falls back to (0.0, 0.0) if the tree has no root rect yet.
+    pub fn viewport_size(&self) -> (f32, f32) {
+        // Safety: tree pointer is valid for duration of event dispatch.
+        unsafe {
+            if let Some(tree) = self.tree.as_ref() {
+                if let Some(root_id) = tree.root {
+                    if let Some(rect) = tree.get_rect(root_id) {
+                        return (rect.width, rect.height);
+                    }
+                }
+            }
+        }
+        (0.0, 0.0)
     }
 
     /// Dispatch an event to a child widget by TreeWidgetId.

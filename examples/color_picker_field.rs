@@ -54,12 +54,8 @@ impl Screen for ColorPickerFieldDemoScreen {
             .add_child(field_row, Box::new(FixedSpacer::horizontal(20.0)), None, 0);
         cx.tree
             .add_child(field_row, Box::new(Label::new("Color:")), None, 1);
-        cx.tree.add_child(
-            field_row,
-            Box::new(ColorPickerField::new().with_window_height(400.0)),
-            None,
-            2,
-        );
+        cx.tree
+            .add_child(field_row, Box::new(ColorPickerField::new()), None, 2);
 
         // Help text
         let help_row = cx

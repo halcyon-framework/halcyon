@@ -29,6 +29,7 @@ pub mod ordered_selection;
 pub mod overlay_root;
 pub mod paint;
 pub mod paragraph;
+pub mod popup;
 pub mod rect_authority;
 pub mod resize_settling;
 pub mod scene;
