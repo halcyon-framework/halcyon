@@ -2892,6 +2892,46 @@ impl EventRouter {
             a_idx.cmp(&b_idx)
         });
 
+        // After sort, before picking winner
+        if !candidates.is_empty() {
+            let show = candidates.len().min(3);
+            eprintln!(
+                "[NAV] {:?} from ({:.0},{:.0}) — {} candidates, top {}:",
+                direction,
+                focused_center_x,
+                focused_center_y,
+                candidates.len(),
+                show,
+            );
+            for i in 0..show {
+                let (id, cx, cy, idx) = candidates[i];
+                let travel = match direction {
+                    Direction::Up | Direction::Down => (cy - focused_center_y).abs(),
+                    Direction::Left | Direction::Right => (cx - focused_center_x).abs(),
+                };
+                let perp = match direction {
+                    Direction::Up | Direction::Down => (cx - focused_center_x).abs(),
+                    Direction::Left | Direction::Right => (cy - focused_center_y).abs(),
+                };
+                // Get widget type name for identification
+                let type_name = tree
+                    .find_node_by_widget_id(id)
+                    .and_then(|nid| tree.node(nid))
+                    .map(|n| n.widget.debug_type_name())
+                    .unwrap_or("?");
+                eprintln!(
+                    "  #{}: {} id={} center=({:.0},{:.0}) travel={:.0} perp={:.0}",
+                    i + 1,
+                    type_name,
+                    id.0,
+                    cx,
+                    cy,
+                    travel,
+                    perp,
+                );
+            }
+        }
+
         // Focus the best candidate
         let (target_id, _, _, _) = candidates[0];
         self.request_focus_for_widget(tree, target_id, domain_state);
