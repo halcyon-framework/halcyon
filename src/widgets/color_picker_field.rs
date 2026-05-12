@@ -283,12 +283,14 @@ impl Widget for ColorPickerField {
         );
         let ok_run = cx.text_engine.shape("OK", cx.theme.typography.font_size);
         let (ok_tw, _) = cx.text_engine.measure("OK", cx.theme.typography.font_size);
-        cx.text_engine.draw(
+        cx.scene.push_text_with_backgrounds(
             &ok_run,
             ok_x + (btn_w - ok_tw) / 2.0,
             bar_y + 3.0,
             Color::WHITE,
-            cx.scene,
+            vec![],
+            LAYER_OVERLAY + 3,
+            None,
         );
 
         // Cancel button
@@ -301,14 +303,20 @@ impl Widget for ColorPickerField {
             LAYER_OVERLAY + 2,
             None,
         );
-        let cancel_run = cx.text_engine.shape("Cancel", cx.theme.typography.font_size);
-        let (cancel_tw, _) = cx.text_engine.measure("Cancel", cx.theme.typography.font_size);
-        cx.text_engine.draw(
+        let cancel_run = cx
+            .text_engine
+            .shape("Cancel", cx.theme.typography.font_size);
+        let (cancel_tw, _) = cx
+            .text_engine
+            .measure("Cancel", cx.theme.typography.font_size);
+        cx.scene.push_text_with_backgrounds(
             &cancel_run,
             cancel_x + (btn_w - cancel_tw) / 2.0,
             bar_y + 3.0,
             cx.theme.colors.typography.primary,
-            cx.scene,
+            vec![],
+            LAYER_OVERLAY + 3,
+            None,
         );
 
         // Cache button rects in popup-local coordinates for hit-testing.
