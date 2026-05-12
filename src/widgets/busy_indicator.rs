@@ -262,6 +262,7 @@ impl BusyIndicator {
             0.15,
             track_color,
             fill_color,
+            fill_color,
             0.0,
             1.0,
             0.0,

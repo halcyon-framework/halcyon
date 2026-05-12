@@ -346,11 +346,12 @@ struct RadialGaugeParamsUniform {
     zone3_range: [f32; 4],
     zone3_color: [f32; 4],
     // Tick marks (32 bytes)
-    major_divisions: u32,   // 4 @ 208
-    minor_per_major: u32,   // 4 @ 212
-    tick_length_major: f32, // 4 @ 216
-    tick_length_minor: f32, // 4 @ 220
-    tick_color: [f32; 4],   // 16 @ 224 — total: 240
+    major_divisions: u32,          // 4 @ 208
+    minor_per_major: u32,          // 4 @ 212
+    tick_length_major: f32,        // 4 @ 216
+    tick_length_minor: f32,        // 4 @ 220
+    tick_color: [f32; 4],          // 16 @ 224
+    fill_color_negative: [f32; 4], // 16 @ 240 — total: 256
 }
 
 /// SPEC-R-012-v2: Maximum number of unique gradient param sets per frame.
@@ -3307,6 +3308,7 @@ impl WgpuRenderer {
                 thickness,
                 track_color,
                 fill_color,
+                fill_color_negative,
                 start_angle,
                 sweep_angle,
                 origin_fill,
@@ -3352,6 +3354,7 @@ impl WgpuRenderer {
                         tick_length_major: *tick_length_major,
                         tick_length_minor: *tick_length_minor,
                         tick_color: *tick_color,
+                        fill_color_negative: *fill_color_negative,
                     };
                     (slot, params)
                 });

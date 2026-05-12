@@ -885,6 +885,9 @@ pub struct RadialGaugeNode {
     pub track_color: [f32; 4],
     /// Fill color as [r, g, b, a] in linear space
     pub fill_color: [f32; 4],
+    /// Fill color for negative direction (value < origin).
+    /// Defaults to fill_color when no split is desired.
+    pub fill_color_negative: [f32; 4],
     /// Arc start angle in normalized [0, 1] (0 = top, clockwise).
     pub start_angle: f32,
     /// Arc sweep in normalized [0, 1] (1 = full circle).
@@ -2142,6 +2145,7 @@ impl SceneBuilder {
         thickness: f32,
         track_color: Color,
         fill_color: Color,
+        fill_color_negative: Color,
         start_angle: f32,
         sweep_angle: f32,
         origin_fill: f32,
@@ -2165,6 +2169,12 @@ impl SceneBuilder {
             thickness,
             track_color: [track_color.r, track_color.g, track_color.b, track_color.a],
             fill_color: [fill_color.r, fill_color.g, fill_color.b, fill_color.a],
+            fill_color_negative: [
+                fill_color_negative.r,
+                fill_color_negative.g,
+                fill_color_negative.b,
+                fill_color_negative.a,
+            ],
             start_angle,
             sweep_angle,
             origin_fill,
@@ -2479,6 +2489,7 @@ impl PaintSink for SceneBuilder {
         thickness: f32,
         track_color: paint::Color,
         fill_color: paint::Color,
+        fill_color_negative: paint::Color,
         start_angle: f32,
         sweep_angle: f32,
         origin_fill: f32,
@@ -2500,6 +2511,7 @@ impl PaintSink for SceneBuilder {
             thickness,
             track_color.into(),
             fill_color.into(),
+            fill_color_negative.into(),
             start_angle,
             sweep_angle,
             origin_fill,

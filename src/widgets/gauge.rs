@@ -34,6 +34,11 @@ pub struct GaugeConfig {
     pub track_color: Option<Color>,
     /// Fill arc color. None = theme accent primary.
     pub fill_color: Option<Color>,
+    /// Fill color for negative direction (value < origin).
+    /// When None, fill_color is used for both directions.
+    /// When Some, this color is used for values below origin,
+    /// fill_color for values above origin.
+    pub fill_color_negative: Option<Color>,
     /// Fill rendering style. Default: Solid.
     pub fill_style: GaugeFillStyle,
     /// Tick marks on the arc. Default: none.
@@ -61,6 +66,7 @@ impl Default for GaugeConfig {
             thickness: 0.15,
             track_color: None,
             fill_color: None,
+            fill_color_negative: None,
             fill_style: GaugeFillStyle::Solid,
             tick_marks: GaugeTickMarks::default(),
             show_pointer: false,
@@ -229,6 +235,7 @@ impl Widget for Gauge {
         // Colors
         let track_color = cfg.track_color.unwrap_or(cx.theme.colors.gauge.track);
         let fill_color = cfg.fill_color.unwrap_or(cx.theme.colors.gauge.fill);
+        let fill_color_negative = cfg.fill_color_negative.unwrap_or(fill_color);
 
         // Build zone array (max 4)
         let zone_count = cfg.zones.len().min(4) as u32;
@@ -272,6 +279,7 @@ impl Widget for Gauge {
             cfg.thickness,
             track_color,
             fill_color,
+            fill_color_negative,
             start_norm,
             sweep_norm,
             origin_fill,

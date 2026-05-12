@@ -37,6 +37,7 @@ struct RadialGaugeParams {
     tick_length_major: f32,
     tick_length_minor: f32,
     tick_color: vec4<f32>,
+    fill_color_negative: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -124,7 +125,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
         if (params.fill_style == 0u) {
             // Solid: filled = fill_color, unfilled = track
-            color = mix(params.track_color, params.fill_color, is_filled);
+            let fill_c = select(params.fill_color_negative, params.fill_color, params.fill >= params.origin_fill);
+            color = mix(params.track_color, fill_c, is_filled);
 
         } else if (params.fill_style == 1u) {
             // Zone-colored: filled = zone colors, unfilled = track
@@ -138,13 +140,14 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         } else if (params.fill_style == 3u) {
             // Intensity ramp: fill_color ramps from 0 at origin to full at value
             // Unfilled = track. Filled = fill_color at ramped opacity over track.
+            let fill_c = select(params.fill_color_negative, params.fill_color, params.fill >= params.origin_fill);
             let fill_span = fill_max - fill_min;
             var intensity = 0.0;
             if (fill_span > 0.001) {
                 let dist_from_origin = abs(arc_pos - params.origin_fill) / fill_span;
                 intensity = 0.3 + 0.7 * clamp(dist_from_origin, 0.0, 1.0);
             }
-            let ramped = mix(params.track_color, params.fill_color, intensity);
+            let ramped = mix(params.track_color, fill_c, intensity);
             color = mix(params.track_color, ramped, is_filled);
 
         } else if (params.fill_style == 4u) {

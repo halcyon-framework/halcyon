@@ -541,6 +541,7 @@ pub trait PaintSink {
         thickness: f32,
         track_color: Color,
         fill_color: Color,
+        fill_color_negative: Color,
         start_angle: f32,
         sweep_angle: f32,
         origin_fill: f32,
