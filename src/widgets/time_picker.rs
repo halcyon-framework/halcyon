@@ -270,7 +270,7 @@ impl TimePicker {
 
     /// Paint when used standalone (not in popup). Uses push_rect for backgrounds.
     fn paint_standalone(&self, cx: &mut PaintContext, rect: RectF) {
-        eprintln!("[TP-PAINT] rect.w={:.1}", rect.width);
+        let rect = RectF::new(rect.x, rect.y, self.cached_width.get(), rect.height);
         let t = cx.theme;
         let geom = &t.geometry.time_picker;
 
@@ -851,10 +851,6 @@ impl Widget for TimePicker {
         self.cached_separator_width.set(geom.separator_width);
         self.cached_ampm_width.set(geom.ampm_width);
         let width = w.min(constraints.max_width);
-        eprintln!(
-            "[TP-DIAG] w={:.1} min_w={:.1} max_w={:.1} → width={:.1}",
-            w, constraints.min_width, constraints.max_width, width
-        );
         let height = h.max(constraints.min_height).min(constraints.max_height);
         LayoutResult::fit(Size::new(width, height))
     }

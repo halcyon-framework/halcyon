@@ -111,7 +111,7 @@ impl JumpGenerator {
                 .seed
                 .wrapping_mul(6364136223846793005)
                 .wrapping_add(1442695040888963407);
-            let rand_norm = ((self.seed >> 33) as f64) / (u32::MAX as f64);
+            let rand_norm = ((self.seed >> 32) as f64) / (u32::MAX as f64);
             self.value = self.min + rand_norm * (self.max - self.min);
             Some(self.value)
         } else {
@@ -1584,14 +1584,6 @@ impl Screen for ShowcaseScreen {
 }
 
 fn main() {
-    std::thread::Builder::new()
-        .stack_size(32 << 20) // 32 MB
-        .spawn(|| {
-            let app =
-                App::new(AppConfig::new("Halcyon Ops \u{2014} Showcase").with_size(1400.0, 900.0));
-            app.run(ShowcaseScreen::new());
-        })
-        .unwrap()
-        .join()
-        .unwrap();
+    let app = App::new(AppConfig::new("Halcyon Ops \u{2014} Showcase").with_size(1400.0, 900.0));
+    app.run(ShowcaseScreen::new());
 }
