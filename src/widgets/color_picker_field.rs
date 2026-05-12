@@ -277,7 +277,7 @@ impl Widget for ColorPickerField {
         let ok_run = cx.text_engine.shape("OK", cx.theme.typography.font_size);
         let (ok_tw, _) = cx.text_engine.measure("OK", cx.theme.typography.font_size);
         let ok_text_x = ok_x + (btn_w - ok_tw) / 2.0;
-        let ok_text_y = bar_y + 3.0;
+        let ok_text_y = bar_y + (btn_h - ok_run.height) / 2.0;
         cx.scene.push_text_with_backgrounds(
             &ok_run,
             ok_text_x,
@@ -285,7 +285,7 @@ impl Widget for ColorPickerField {
             Color::WHITE,
             vec![TextBackgroundSpan {
                 x_offset: ok_x - ok_text_x,
-                y_offset: -3.0,
+                y_offset: -(btn_h - ok_run.height) / 2.0,
                 width: btn_w,
                 height: btn_h,
                 color: cx.theme.colors.accents.primary,
@@ -304,7 +304,7 @@ impl Widget for ColorPickerField {
             .text_engine
             .measure("Cancel", cx.theme.typography.font_size);
         let cancel_text_x = cancel_x + (btn_w - cancel_tw) / 2.0;
-        let cancel_text_y = bar_y + 3.0;
+        let cancel_text_y = bar_y + (btn_h - cancel_run.height) / 2.0;
         cx.scene.push_text_with_backgrounds(
             &cancel_run,
             cancel_text_x,
@@ -312,7 +312,7 @@ impl Widget for ColorPickerField {
             cx.theme.colors.typography.primary,
             vec![TextBackgroundSpan {
                 x_offset: cancel_x - cancel_text_x,
-                y_offset: -3.0,
+                y_offset: -(btn_h - cancel_run.height) / 2.0,
                 width: btn_w,
                 height: btn_h,
                 color: cx.theme.colors.surfaces.level1,
