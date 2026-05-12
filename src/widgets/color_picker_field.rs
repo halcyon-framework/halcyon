@@ -289,7 +289,7 @@ impl Widget for ColorPickerField {
             bar_y + 3.0,
             Color::WHITE,
             vec![],
-            LAYER_OVERLAY + 3,
+            LAYER_OVERLAY + 2,
             None,
         );
 
@@ -315,7 +315,7 @@ impl Widget for ColorPickerField {
             bar_y + 3.0,
             cx.theme.colors.typography.primary,
             vec![],
-            LAYER_OVERLAY + 3,
+            LAYER_OVERLAY + 2,
             None,
         );
 
