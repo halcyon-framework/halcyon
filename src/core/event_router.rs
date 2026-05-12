@@ -3122,21 +3122,24 @@ impl EventRouter {
                 true
             }
             ActionId::FOCUS_LEFT => {
-                if let Some(root_id) = root {
+                if let Some(_root_id) = root {
                     let tree_nav = focused_id
                         .and_then(|fid| Self::navigate_tree_structured(tree, fid, Direction::Left));
                     if let Some(target) = tree_nav {
                         self.request_focus_for_widget(tree, target, domain_state);
                         true
                     } else {
-                        self.navigate_directional(tree, root_id, Direction::Left, domain_state)
+                        // No tree target for Left — let key pass through
+                        // to widget for internal navigation (tab switching,
+                        // slider value changes, etc.)
+                        false
                     }
                 } else {
                     false
                 }
             }
             ActionId::FOCUS_RIGHT => {
-                if let Some(root_id) = root {
+                if let Some(_root_id) = root {
                     let tree_nav = focused_id.and_then(|fid| {
                         Self::navigate_tree_structured(tree, fid, Direction::Right)
                     });
@@ -3144,7 +3147,10 @@ impl EventRouter {
                         self.request_focus_for_widget(tree, target, domain_state);
                         true
                     } else {
-                        self.navigate_directional(tree, root_id, Direction::Right, domain_state)
+                        // No tree target for Right — let key pass through
+                        // to widget for internal navigation (tab switching,
+                        // slider value changes, etc.)
+                        false
                     }
                 } else {
                     false

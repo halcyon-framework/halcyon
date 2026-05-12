@@ -26,6 +26,7 @@
 //
 // ============================================================================
 
+use crate::core::animation::{Animation, Easing, TransitionHandle};
 use crate::core::editing::{Selection, TextCursor, WordBoundary, find_word_at, hit_test_x_y};
 use crate::core::editing_history::{EditKind, EditSnapshot, UndoHistory};
 use crate::core::event::{
@@ -206,6 +207,8 @@ pub struct TextField {
     text_align: TextAlign,
     /// Cached paint rect width for hit-test alignment in handle_event.
     cached_paint_rect_width: Cell<f32>,
+    focus_t: Cell<f32>,
+    focus_anim: Cell<Option<TransitionHandle>>,
 }
 
 impl TextField {
@@ -236,6 +239,8 @@ impl TextField {
             on_escape_redirect: None,
             text_align: TextAlign::Left,
             cached_paint_rect_width: Cell::new(0.0),
+            focus_t: Cell::new(0.0),
+            focus_anim: Cell::new(None),
         }
     }
 
@@ -888,6 +893,15 @@ impl Widget for TextField {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        if let Some(handle) = self.focus_anim.get() {
+            let _guard = crate::core::rect_authority::AllowPaintMutationGuard::enter();
+            if let Some(value) = cx.get_animation::<f32>(handle) {
+                self.focus_t.set(value);
+            } else {
+                self.focus_anim.set(None);
+            }
+        }
+
         self.update_caret_blink_from_frame_time(cx.frame_time_ms(), 530);
 
         self.cached_paint_rect_width.set(rect.width);
@@ -1121,6 +1135,15 @@ impl Widget for TextField {
 
         // End clip
         cx.scene.end_clip();
+
+        if self.in_capture {
+            let color = cx.theme.colors.borders.focus;
+            let two_px = 2.0 / cx.scale_factor;
+            cx.scene
+                .push_border_rect(rect, color, two_px, crate::core::paint::LAYER_FOCUS, None);
+        } else {
+            cx.paint_focus_ring(rect, self.focus_t.get(), geom.radius);
+        }
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
@@ -1683,9 +1706,21 @@ impl Widget for TextField {
         self.focused = true;
         self.blink_caret_visible.set(true);
         self.blink_last_ms.set(cx.frame_time_ms());
+        let anim = Animation {
+            from: self.focus_t.get(),
+            to: 1.0,
+            duration: 0.08,
+            easing: Easing::EaseOut,
+        };
+        if let Some(handle) = cx.start_animation(anim) {
+            self.focus_anim.set(Some(handle));
+        } else {
+            self.focus_t.set(1.0);
+            self.focus_anim.set(None);
+        }
     }
 
-    fn on_blur(&mut self, _cx: &mut EventContext) {
+    fn on_blur(&mut self, cx: &mut EventContext) {
         tracing::info!("TextField: on_blur");
         self.focused = false;
         self.blink_caret_visible.set(false);
@@ -1694,6 +1729,18 @@ impl Widget for TextField {
         // SPEC-HAL-055 Stage 1.1: Clear IME composition on blur
         self.state.clear_composition();
         self.state.undo_history.resume();
+        let anim = Animation {
+            from: self.focus_t.get(),
+            to: 0.0,
+            duration: 0.08,
+            easing: Easing::EaseIn,
+        };
+        if let Some(handle) = cx.start_animation(anim) {
+            self.focus_anim.set(Some(handle));
+        } else {
+            self.focus_t.set(0.0);
+            self.focus_anim.set(None);
+        }
     }
 
     fn on_hover_enter(&mut self, cx: &mut EventContext) {
