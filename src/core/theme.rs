@@ -1663,7 +1663,7 @@ impl Default for FocusRingSpec {
             spread: 1.0,
             softness: 0.8,
             alpha: 0.35,
-            capture_color: Color::from_hex(0xF08030),
+            capture_color: Color::from_hex(0x4A90D9),
         }
     }
 }

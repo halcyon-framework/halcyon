@@ -35,12 +35,9 @@ impl CardDemoScreen {
         index: i16,
         title: &str,
     ) -> NodeId {
-        let card_box = cx.tree.add_child(
-            parent,
-            Box::new(Panel::card(NodeId(0), title)),
-            None,
-            index,
-        );
+        let card_box =
+            cx.tree
+                .add_child(parent, Box::new(Panel::card(NodeId(0), title)), None, index);
         let card_col = cx.tree.add_child(
             card_box,
             Box::new(
@@ -68,12 +65,9 @@ impl CardDemoScreen {
             None,
             index,
         );
-        let gb_col = cx.tree.add_child(
-            gb_box,
-            Box::new(Flex::column().with_spacing(6.0)),
-            None,
-            0,
-        );
+        let gb_col = cx
+            .tree
+            .add_child(gb_box, Box::new(Flex::column().with_spacing(6.0)), None, 0);
         halcyon::replace_widget!(cx.tree, gb_box, GroupBox::new(gb_col, title));
         gb_box
     }
@@ -129,12 +123,9 @@ impl Screen for CardDemoScreen {
         );
 
         // Row 1: User Profile (Card | GroupBox)
-        let row1 = cx.tree.add_child(
-            page,
-            Box::new(Flex::row().with_spacing(12.0)),
-            None,
-            1,
-        );
+        let row1 = cx
+            .tree
+            .add_child(page, Box::new(Flex::row().with_spacing(12.0)), None, 1);
 
         let card1 = self.build_card(cx, row1, 0, "User Profile");
         cx.tree.set_flex(card1, FlexParams::flexible(1.0));
@@ -143,9 +134,7 @@ impl Screen for CardDemoScreen {
             .add_child(card1_col, Box::new(Label::new("Name")), None, 0);
         cx.tree.add_child(
             card1_col,
-            Box::new(
-                halcyon::widgets::text_field::TextField::new().with_placeholder("Jane Doe"),
-            ),
+            Box::new(halcyon::widgets::text_field::TextField::new().with_placeholder("Jane Doe")),
             None,
             1,
         );
@@ -154,8 +143,7 @@ impl Screen for CardDemoScreen {
         cx.tree.add_child(
             card1_col,
             Box::new(
-                halcyon::widgets::text_field::TextField::new()
-                    .with_placeholder("jane@example.com"),
+                halcyon::widgets::text_field::TextField::new().with_placeholder("jane@example.com"),
             ),
             None,
             3,
@@ -168,9 +156,7 @@ impl Screen for CardDemoScreen {
             .add_child(gb1_col, Box::new(Label::new("Name")), None, 0);
         cx.tree.add_child(
             gb1_col,
-            Box::new(
-                halcyon::widgets::text_field::TextField::new().with_placeholder("Jane Doe"),
-            ),
+            Box::new(halcyon::widgets::text_field::TextField::new().with_placeholder("Jane Doe")),
             None,
             1,
         );
@@ -179,29 +165,23 @@ impl Screen for CardDemoScreen {
         cx.tree.add_child(
             gb1_col,
             Box::new(
-                halcyon::widgets::text_field::TextField::new()
-                    .with_placeholder("jane@example.com"),
+                halcyon::widgets::text_field::TextField::new().with_placeholder("jane@example.com"),
             ),
             None,
             3,
         );
 
         // Row 2: Preferences (Card | GroupBox)
-        let row2 = cx.tree.add_child(
-            page,
-            Box::new(Flex::row().with_spacing(12.0)),
-            None,
-            2,
-        );
+        let row2 = cx
+            .tree
+            .add_child(page, Box::new(Flex::row().with_spacing(12.0)), None, 2);
 
         let card2 = self.build_card(cx, row2, 0, "Preferences");
         cx.tree.set_flex(card2, FlexParams::flexible(1.0));
         let card2_col = Self::inner_col(cx, card2);
         cx.tree.add_child(
             card2_col,
-            Box::new(
-                halcyon::widgets::checkbox::Checkbox::checked(true).with_label("Dark mode"),
-            ),
+            Box::new(halcyon::widgets::checkbox::Checkbox::checked(true).with_label("Dark mode")),
             None,
             0,
         );
@@ -223,9 +203,7 @@ impl Screen for CardDemoScreen {
         let gb2_col = Self::inner_col(cx, gb2);
         cx.tree.add_child(
             gb2_col,
-            Box::new(
-                halcyon::widgets::checkbox::Checkbox::checked(true).with_label("Dark mode"),
-            ),
+            Box::new(halcyon::widgets::checkbox::Checkbox::checked(true).with_label("Dark mode")),
             None,
             0,
         );
@@ -253,12 +231,9 @@ impl Screen for CardDemoScreen {
             3,
         );
 
-        let styles_row = cx.tree.add_child(
-            page,
-            Box::new(Flex::row().with_spacing(12.0)),
-            None,
-            4,
-        );
+        let styles_row = cx
+            .tree
+            .add_child(page, Box::new(Flex::row().with_spacing(12.0)), None, 4);
 
         // Default Card
         let s1 = {
@@ -389,10 +364,8 @@ impl Screen for CardDemoScreen {
         cx.tree.add_child(
             page,
             Box::new(
-                halcyon::widgets::section_header::SectionHeader::new(
-                    "Card with Complex Content",
-                )
-                .with_secondary("a wide card with a 3-column inner row"),
+                halcyon::widgets::section_header::SectionHeader::new("Card with Complex Content")
+                    .with_secondary("a wide card with a 3-column inner row"),
             ),
             None,
             5,
@@ -400,12 +373,9 @@ impl Screen for CardDemoScreen {
 
         let svc = self.build_card(cx, page, 6, "Service Configuration");
         let svc_col = Self::inner_col(cx, svc);
-        let svc_row = cx.tree.add_child(
-            svc_col,
-            Box::new(Flex::row().with_spacing(12.0)),
-            None,
-            0,
-        );
+        let svc_row = cx
+            .tree
+            .add_child(svc_col, Box::new(Flex::row().with_spacing(12.0)), None, 0);
 
         // Column 1: ComboBox + TimePicker
         let c1 = cx.tree.add_child(
@@ -511,12 +481,9 @@ impl Screen for CardDemoScreen {
             7,
         );
 
-        let plain_panel = cx.tree.add_child(
-            page,
-            Box::new(Panel::new(NodeId(0))),
-            None,
-            8,
-        );
+        let plain_panel = cx
+            .tree
+            .add_child(page, Box::new(Panel::new(NodeId(0))), None, 8);
         let plain_col = cx.tree.add_child(
             plain_panel,
             Box::new(Flex::column().with_spacing(6.0)),

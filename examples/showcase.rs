@@ -1082,11 +1082,10 @@ impl ShowcaseScreen {
             .tree
             .add_child(dp_col, Box::new(Flex::row().with_spacing(12.0)), None, 0);
 
-        // Environment (grow=1)
+        // Environment (grow=0)
         let env_col =
             cx.tree
                 .add_child(dp_row, Box::new(Flex::column().with_spacing(2.0)), None, 0);
-        cx.tree.set_flex(env_col, FlexParams::flexible(1.0));
         cx.tree
             .add_child(env_col, Box::new(Label::new("Environment")), None, 0);
         let cb = halcyon::widgets::combo_box::ComboBox::simple(vec![
@@ -1098,11 +1097,10 @@ impl ShowcaseScreen {
         ]);
         cx.tree.add_child(env_col, Box::new(cb), None, 1);
 
-        // Start Date (grow=1)
+        // Start Date (grow=0)
         let sd_col = cx
             .tree
             .add_child(dp_row, Box::new(Flex::column().with_spacing(2.0)), None, 1);
-        cx.tree.set_flex(sd_col, FlexParams::flexible(1.0));
         cx.tree
             .add_child(sd_col, Box::new(Label::new("Start Date")), None, 0);
         let dpf = halcyon::widgets::date_picker_field::DatePickerField::new();
