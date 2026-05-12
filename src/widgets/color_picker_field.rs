@@ -6,7 +6,7 @@ use std::cell::Cell;
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
-use crate::core::paint::{Color, RoundedCorners};
+use crate::core::paint::{Color, RoundedCorners, TextBackgroundSpan};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
@@ -271,50 +271,52 @@ impl Widget for ColorPickerField {
         let btn_w = 50.0;
         let btn_gap = 6.0;
 
-        // OK button
+        // OK button — unified: background span + text in one call
         let ok_x = popup_rect.x + popup_w - pad - btn_w;
         let ok_rect = RectF::new(ok_x, bar_y, btn_w, btn_h);
-        cx.scene.push_rounded_rect(
-            ok_rect,
-            cx.theme.colors.accents.primary,
-            RoundedCorners::uniform(3.0),
-            LAYER_OVERLAY + 2,
-            None,
-        );
         let ok_run = cx.text_engine.shape("OK", cx.theme.typography.font_size);
         let (ok_tw, _) = cx.text_engine.measure("OK", cx.theme.typography.font_size);
+        let ok_text_x = ok_x + (btn_w - ok_tw) / 2.0;
+        let ok_text_y = bar_y + 3.0;
         cx.scene.push_text_with_backgrounds(
             &ok_run,
-            ok_x + (btn_w - ok_tw) / 2.0,
-            bar_y + 3.0,
+            ok_text_x,
+            ok_text_y,
             Color::WHITE,
-            vec![],
+            vec![TextBackgroundSpan {
+                x_offset: ok_x - ok_text_x,
+                y_offset: -3.0,
+                width: btn_w,
+                height: btn_h,
+                color: cx.theme.colors.accents.primary,
+            }],
             LAYER_OVERLAY + 2,
             None,
         );
 
-        // Cancel button
+        // Cancel button — unified: background span + text in one call
         let cancel_x = ok_x - btn_gap - btn_w;
         let cancel_rect = RectF::new(cancel_x, bar_y, btn_w, btn_h);
-        cx.scene.push_rounded_rect(
-            cancel_rect,
-            cx.theme.colors.surfaces.level1,
-            RoundedCorners::uniform(3.0),
-            LAYER_OVERLAY + 2,
-            None,
-        );
         let cancel_run = cx
             .text_engine
             .shape("Cancel", cx.theme.typography.font_size);
         let (cancel_tw, _) = cx
             .text_engine
             .measure("Cancel", cx.theme.typography.font_size);
+        let cancel_text_x = cancel_x + (btn_w - cancel_tw) / 2.0;
+        let cancel_text_y = bar_y + 3.0;
         cx.scene.push_text_with_backgrounds(
             &cancel_run,
-            cancel_x + (btn_w - cancel_tw) / 2.0,
-            bar_y + 3.0,
+            cancel_text_x,
+            cancel_text_y,
             cx.theme.colors.typography.primary,
-            vec![],
+            vec![TextBackgroundSpan {
+                x_offset: cancel_x - cancel_text_x,
+                y_offset: -3.0,
+                width: btn_w,
+                height: btn_h,
+                color: cx.theme.colors.surfaces.level1,
+            }],
             LAYER_OVERLAY + 2,
             None,
         );
