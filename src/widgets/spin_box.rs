@@ -28,7 +28,9 @@
 use std::cell::Cell;
 
 use crate::core::animation::{Animation, Easing, TransitionHandle};
-use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
+use crate::core::event::{
+    Event, EventPhase, KeyCode, KeyboardAuthorityMode, PointerButton, PointerEventKind,
+};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::paragraph::TextAlign;
@@ -726,10 +728,11 @@ impl Widget for SpinBox {
                 theme.typography.baseline_offset,
             );
         let value_region_x = rect.x + button_width;
+        // Focus ring on the value field area only, not full widget
+        let field_rect = RectF::new(value_region_x, rect.y, value_width, rect.height);
 
         if self.editing {
-            let value_rect = RectF::new(value_region_x, rect.y, value_width, rect.height);
-            self.editing_field.paint(cx, value_rect, &[]);
+            self.editing_field.paint(cx, field_rect, &[]);
         } else {
             let run = cx.text_engine.shape(&self.value_text, font_size);
             let (text_w, _) = cx.text_engine.measure(&self.value_text, font_size);
@@ -758,11 +761,19 @@ impl Widget for SpinBox {
                 .draw(&run, label_x, label_y, label_color, cx.scene);
         }
 
+        // Focus ring on the value field area only, not full widget
         if self.editing {
             let color = cx.theme.colors.borders.focus;
             let two_px = 2.0 / cx.scale_factor;
-            cx.scene
-                .push_border_rect(rect, color, two_px, crate::core::paint::LAYER_FOCUS, None);
+            cx.scene.push_border_rect(
+                field_rect,
+                color,
+                two_px,
+                crate::core::paint::LAYER_FOCUS,
+                None,
+            );
+        } else {
+            cx.paint_focus_ring(field_rect, self.focus_t.get(), geom.radius);
         }
     }
 
@@ -907,16 +918,25 @@ impl Widget for SpinBox {
                     return true;
                 }
                 match ke.key_code {
-                    KeyCode::Up => {
-                        if self.state.focused && !self.editing {
-                            self.on_semantic_event(SpinBoxEvent::Increment);
-                            return true;
+                    KeyCode::Up | KeyCode::Down => {
+                        if cx.keyboard_mode != KeyboardAuthorityMode::Capture {
+                            return false; // Let framework handle navigation
                         }
-                    }
-                    KeyCode::Down => {
-                        if self.state.focused && !self.editing {
-                            self.on_semantic_event(SpinBoxEvent::Decrement);
-                            return true;
+                        // ... existing value change logic ...
+                        match ke.key_code {
+                            KeyCode::Up => {
+                                if self.state.focused && !self.editing {
+                                    self.on_semantic_event(SpinBoxEvent::Increment);
+                                    return true;
+                                }
+                            }
+                            KeyCode::Down => {
+                                if self.state.focused && !self.editing {
+                                    self.on_semantic_event(SpinBoxEvent::Decrement);
+                                    return true;
+                                }
+                            }
+                            _ => unreachable!(),
                         }
                     }
                     _ => {}

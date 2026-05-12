@@ -1096,6 +1096,7 @@ impl EventRouter {
                     animation, // SPEC-HAL-021: Animation capability for handle_event
                     has_capture,
                     self.is_ctrl_double_tap_active(),
+                    domain_state.keyboard_mode,
                 );
                 let handled = node.widget.handle_event(&mut cx, event, phase);
 
@@ -1165,6 +1166,7 @@ impl EventRouter {
                                     None,
                                     false,
                                     false,
+                                    domain_state.keyboard_mode,
                                 );
                                 tnode.widget.on_capture_enter(&mut cx2);
                             }
@@ -1206,6 +1208,7 @@ impl EventRouter {
                                 None,
                                 false,
                                 false,
+                                domain_state.keyboard_mode,
                             );
                             node.widget.on_capture_enter(&mut cx2);
                         }
@@ -1234,6 +1237,7 @@ impl EventRouter {
                                 None,
                                 false,
                                 false,
+                                domain_state.keyboard_mode,
                             );
                             node.widget.on_capture_leave(&mut cx2);
                         }
@@ -1444,6 +1448,7 @@ impl EventRouter {
                                 None, // SPEC-HAL-021 Stage 2.5: Animation not needed for gesture cancel
                                 false, // Capture not relevant for lifecycle callbacks
                                 false, // SPEC-HAL-268: Not relevant for lifecycle callbacks
+                                domain_state.keyboard_mode,
                             );
                             node.widget.on_gesture_cancel(&mut cx, *loser_kind);
                             tracing::debug!(
@@ -1467,6 +1472,7 @@ impl EventRouter {
                             None, // SPEC-HAL-021 Stage 2.5: Animation not needed for gesture commit
                             false, // Capture not relevant for lifecycle callbacks
                             false, // SPEC-HAL-268: Not relevant for lifecycle callbacks
+                            domain_state.keyboard_mode,
                         );
                         node.widget.on_gesture_commit(&mut cx, winner_kind);
                         tracing::debug!(
@@ -1595,6 +1601,7 @@ impl EventRouter {
                         None, // SPEC-HAL-021 Stage 2.5: Animation not needed for gesture cancel
                         false, // Capture not relevant for lifecycle callbacks
                         false, // SPEC-HAL-268: Not relevant for lifecycle callbacks
+                        domain_state.keyboard_mode,
                     );
                     node.widget.on_gesture_cancel(&mut cx, *kind);
                     tracing::debug!(
@@ -1898,6 +1905,7 @@ impl EventRouter {
                         None, // SPEC-HAL-021 Stage 2.5: Animation optional
                         false, // Capture not relevant for projected actions
                         false, // SPEC-HAL-268: Not relevant for projected actions
+                        domain_state.keyboard_mode,
                     );
 
                     match action {
@@ -1944,6 +1952,7 @@ impl EventRouter {
                     None,  // SPEC-HAL-021 Stage 2.5: Animation optional
                     false, // Capture not relevant for projected actions
                     false, // SPEC-HAL-268: Not relevant for projected actions
+                    domain_state.keyboard_mode,
                 );
 
                 // INV-NO-IMPLICIT-REALIZE-1: handle_projected_action must not trigger realization
@@ -2065,6 +2074,7 @@ impl EventRouter {
                             None,
                             false,
                             false,
+                            domain_state.keyboard_mode,
                         );
                         node.widget.on_capture_leave(&mut cx);
                     }
@@ -2085,6 +2095,7 @@ impl EventRouter {
                         None, // SPEC-HAL-021 Stage 2.5: Animation not needed for blur
                         false, // Capture not relevant for lifecycle callbacks
                         false, // SPEC-HAL-268: Not relevant for lifecycle callbacks
+                        domain_state.keyboard_mode,
                     );
                     node.widget.on_blur(&mut cx);
                     tracing::debug!(
@@ -2108,6 +2119,7 @@ impl EventRouter {
                         None, // SPEC-HAL-021 Stage 2.5: Animation not needed for focus
                         false, // Capture not relevant for lifecycle callbacks
                         false, // SPEC-HAL-268: Not relevant for lifecycle callbacks
+                        domain_state.keyboard_mode,
                     );
                     node.widget.on_focus(&mut cx);
                     tracing::debug!(
@@ -2188,6 +2200,7 @@ impl EventRouter {
                 None,
                 false,
                 false,
+                domain_state.keyboard_mode,
             );
             node.widget.on_capture_enter(&mut cx);
         }
@@ -2221,6 +2234,7 @@ impl EventRouter {
                             None,
                             false,
                             false,
+                            domain_state.keyboard_mode,
                         );
                         node.widget.on_capture_leave(&mut cx);
                     }
@@ -2238,6 +2252,7 @@ impl EventRouter {
                         None, // SPEC-HAL-021 Stage 2.5: Animation not needed for blur
                         false, // Capture not relevant for lifecycle callbacks
                         false, // SPEC-HAL-268: Not relevant for lifecycle callbacks
+                        domain_state.keyboard_mode,
                     );
                     node.widget.on_blur(&mut cx);
                     tracing::debug!(
@@ -2279,6 +2294,7 @@ impl EventRouter {
                 None,
                 false,
                 false,
+                domain_state.keyboard_mode,
             );
             let r = node.widget.on_capture_escape(&mut cx);
             (r, cx.focus_redirect())
@@ -2321,6 +2337,7 @@ impl EventRouter {
                 None,
                 false,
                 false,
+                domain_state.keyboard_mode,
             );
             node.widget.on_capture_leave(&mut cx);
         }
@@ -2730,6 +2747,7 @@ impl EventRouter {
                             None,
                             false,
                             false,
+                            domain_state.keyboard_mode,
                         );
                         if node
                             .widget
@@ -3016,6 +3034,7 @@ impl EventRouter {
                 None,  // SPEC-HAL-021 Stage 2.5: Animation optional
                 false, // Capture not relevant for lifecycle callbacks
                 false, // SPEC-HAL-268: Not relevant for lifecycle callbacks
+                domain_state.keyboard_mode,
             );
             node.widget.on_keyboard_activate(&mut cx);
             tracing::debug!(
@@ -3104,6 +3123,7 @@ impl EventRouter {
                             None,
                             false,
                             false,
+                            domain_state.keyboard_mode,
                         );
                         node.widget.on_capture_enter(&mut cx);
                     }
@@ -3235,6 +3255,7 @@ impl EventRouter {
                         anim_for_leave,
                         false, // Capture not relevant for lifecycle callbacks
                         false, // SPEC-HAL-268: Not relevant for lifecycle callbacks
+                        domain_state.keyboard_mode,
                     );
                     node.widget.on_hover_leave(&mut cx);
                     tracing::debug!(
@@ -3261,6 +3282,7 @@ impl EventRouter {
                         animation, // Remaining animation (or None if consumed by on_hover_leave)
                         false, // Capture not relevant for lifecycle callbacks
                         false, // SPEC-HAL-268: Not relevant for lifecycle callbacks
+                        domain_state.keyboard_mode,
                     );
                     node.widget.on_hover_enter(&mut cx);
                     tracing::debug!(
@@ -4531,6 +4553,7 @@ impl EventRouter {
                                                 None,
                                                 false,
                                                 false,
+                                                domain_state.keyboard_mode,
                                             );
                                             node.widget.on_capture_enter(&mut cx);
                                         }

@@ -6,7 +6,9 @@
 use std::cell::Cell;
 
 use crate::core::animation::{Animation, Easing, TransitionHandle};
-use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
+use crate::core::event::{
+    Event, EventPhase, KeyCode, KeyboardAuthorityMode, PointerButton, PointerEventKind,
+};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size, snap_to_physical};
 use crate::core::paint::{Color, RoundedCorners, TrackDisplayStyle};
@@ -1346,6 +1348,9 @@ impl Widget for Slider {
                 if !self.value_editing {
                     match ke.key_code {
                         KeyCode::Right => {
+                            if cx.keyboard_mode != KeyboardAuthorityMode::Capture {
+                                return false;
+                            }
                             if self.state.focused {
                                 let old_t = self.thumb_render_t.get();
                                 self.on_semantic_event(SliderEvent::Adjust(
@@ -1368,6 +1373,9 @@ impl Widget for Slider {
                             return false;
                         }
                         KeyCode::Left => {
+                            if cx.keyboard_mode != KeyboardAuthorityMode::Capture {
+                                return false;
+                            }
                             if self.state.focused {
                                 let old_t = self.thumb_render_t.get();
                                 self.on_semantic_event(SliderEvent::Adjust(

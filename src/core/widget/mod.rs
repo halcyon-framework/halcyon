@@ -1044,6 +1044,11 @@ pub struct EventContext<'a> {
     cursor_requested: Option<crate::core::event::CursorIcon>,
     /// SPEC-HAL-268: True when Ctrl was double-tapped and is held
     ctrl_double_tap_active: bool,
+    /// SPEC-HAL-176: Current keyboard authority mode.
+    /// Widgets check this to decide whether arrow keys should
+    /// change values (Capture) or be ignored for navigation
+    /// (Navigation).
+    pub keyboard_mode: crate::core::event::KeyboardAuthorityMode,
 }
 
 impl<'a> EventContext<'a> {
@@ -1056,6 +1061,7 @@ impl<'a> EventContext<'a> {
         animation: Option<crate::core::animation::AnimationContext<'a>>,
         has_pointer_capture: bool,
         ctrl_double_tap_active: bool,
+        keyboard_mode: crate::core::event::KeyboardAuthorityMode,
     ) -> Self {
         Self {
             widget_id,
@@ -1090,6 +1096,7 @@ impl<'a> EventContext<'a> {
             cursor_requested: None,
             // SPEC-HAL-268: Double-tap Ctrl state
             ctrl_double_tap_active,
+            keyboard_mode,
         }
     }
 
@@ -1142,6 +1149,7 @@ impl<'a> EventContext<'a> {
             cursor_requested: None,
             // SPEC-HAL-268: Not propagated through fused path
             ctrl_double_tap_active: false,
+            keyboard_mode: crate::core::event::KeyboardAuthorityMode::Navigation,
         }
     }
 

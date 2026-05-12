@@ -2552,6 +2552,10 @@ fn dispatch_engine_action(
                             "SPEC-HAL-176: Escape consumed by widget (internal zone switch)"
                         );
                     }
+                    eprintln!(
+                        "[ESC] consumed={} mode_after={:?}",
+                        consumed, domain_state.keyboard_mode
+                    );
                     true
                 } else {
                     false
