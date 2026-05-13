@@ -1899,19 +1899,8 @@ impl Widget for ComboBox {
     }
 
     fn accepts_keyboard_activation(&self) -> bool {
-        true
-    }
-
-    fn on_keyboard_activate(&mut self, cx: &mut EventContext) {
-        if self.popup_closing.get() {
-            self.popup_closing.set(false);
-            self.popup_open_time_ms.set(cx.frame_time_ms());
-        } else if !self.popup_open.get() && self.has_popup_content() {
-            self.popup_open.set(true);
-            self.popup_t.set(0.0);
-            self.popup_open_time_ms.set(cx.frame_time_ms());
-            self.popup_scroll_row = 0;
-        }
+        // SPEC-HAL-328 Category E: popup widgets use capture entry, not keyboard activation.
+        false
     }
 
     fn wants_scroll(&self) -> bool {
@@ -1970,8 +1959,18 @@ impl Widget for ComboBox {
         true
     }
 
-    fn on_capture_enter(&mut self, _cx: &mut EventContext) {
+    fn on_capture_enter(&mut self, cx: &mut EventContext) {
         self.in_capture = true;
+        // SPEC-HAL-328 Category E: I/Enter (via enter_widget action) opens popup.
+        if self.popup_closing.get() {
+            self.popup_closing.set(false);
+            self.popup_open_time_ms.set(cx.frame_time_ms());
+        } else if !self.popup_open.get() && self.has_popup_content() {
+            self.popup_open.set(true);
+            self.popup_t.set(0.0);
+            self.popup_open_time_ms.set(cx.frame_time_ms());
+            self.popup_scroll_row = 0;
+        }
     }
 
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {

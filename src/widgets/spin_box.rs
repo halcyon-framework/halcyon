@@ -604,41 +604,9 @@ impl Widget for SpinBox {
             None,
         );
 
-        // SPEC-HAL-093 v3: Focus = thickened dark border (2 physical px)
-        let focused_and_enabled = self.state.focused && !self.state.disabled;
-        let focus_alpha = if focused_and_enabled {
-            self.focus_t.get()
-        } else {
-            0.0
-        };
-        if focus_alpha > 0.001 {
-            let focus_color = theme.colors.borders.strong.with_alpha(focus_alpha);
-            let two_px = 2.0 * one_px;
-            cx.scene.push_rect(
-                RectF::new(bx, by, bw, two_px),
-                focus_color,
-                crate::core::paint::LAYER_FOCUS,
-                None,
-            );
-            cx.scene.push_rect(
-                RectF::new(bx, by, two_px, bh),
-                focus_color,
-                crate::core::paint::LAYER_FOCUS,
-                None,
-            );
-            cx.scene.push_rect(
-                RectF::new(bx, bb - two_px, bw, two_px),
-                focus_color,
-                crate::core::paint::LAYER_FOCUS,
-                None,
-            );
-            cx.scene.push_rect(
-                RectF::new(br - two_px, by, two_px, bh),
-                focus_color,
-                crate::core::paint::LAYER_FOCUS,
-                None,
-            );
-        }
+        // SPEC-HAL-328: Focus ring is painted on the embedded value field only
+        // (see cx.paint_focus_ring(field_rect, ...) below), not on the full
+        // widget — the +/- buttons are not part of the focus target.
 
         // Pressed button highlight
         if let Some(region) = self.pressed_region {

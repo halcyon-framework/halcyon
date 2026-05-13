@@ -378,7 +378,7 @@ impl Widget for Breadcrumbs {
         }
     }
 
-    fn handle_event(&mut self, _cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         if phase != EventPhase::Target {
             return false;
         }
@@ -414,6 +414,7 @@ impl Widget for Breadcrumbs {
                         {
                             self.focus_index = i;
                             self.activate_crumb(i);
+                            cx.request_continuous_frames();
                             return true;
                         }
                     }
@@ -423,14 +424,17 @@ impl Widget for Breadcrumbs {
             Event::Key(ke) if ke.is_down => match ke.key_code {
                 KeyCode::Left => {
                     self.move_focus(-1);
+                    cx.request_continuous_frames();
                     true
                 }
                 KeyCode::Right => {
                     self.move_focus(1);
+                    cx.request_continuous_frames();
                     true
                 }
                 KeyCode::Enter | KeyCode::Space => {
                     self.activate_crumb(self.focus_index);
+                    cx.request_continuous_frames();
                     true
                 }
                 _ => false,

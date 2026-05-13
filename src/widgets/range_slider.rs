@@ -8,7 +8,9 @@
 use std::cell::Cell;
 
 use crate::core::animation::{Animation, Easing, TransitionHandle};
-use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
+use crate::core::event::{
+    Event, EventPhase, KeyCode, KeyboardAuthorityMode, PointerButton, PointerEventKind,
+};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::paint::{RoundedCorners, TrackDisplayStyle};
@@ -981,48 +983,59 @@ impl Widget for RangeSlider {
                     _ => false,
                 }
             }
-            Event::Key(ke) if ke.is_down && self.focused => match ke.key_code {
-                KeyCode::Right | KeyCode::Up => {
-                    self.adjust_handle(self.focused_handle, self.domain.small_delta());
-                    true
+            Event::Key(ke) if ke.is_down && self.focused => {
+                // SPEC-HAL-328 INV-FC-1: Category C arrows only respond in Capture mode.
+                if cx.keyboard_mode != KeyboardAuthorityMode::Capture {
+                    return false;
                 }
-                KeyCode::Left | KeyCode::Down => {
-                    self.adjust_handle(self.focused_handle, -self.domain.small_delta());
-                    true
-                }
-                KeyCode::Tab => {
-                    // Toggle focused handle between Low and High
-                    self.focused_handle = if ke.modifiers.shift {
-                        RangeHandle::Low
-                    } else {
-                        RangeHandle::High
-                    };
-                    true
-                }
-                KeyCode::Home => {
-                    match self.focused_handle {
-                        RangeHandle::Low => {
-                            self.set_handle_value(RangeHandle::Low, self.domain.min)
-                        }
-                        RangeHandle::High => {
-                            self.set_handle_value(RangeHandle::High, self.value.low)
-                        }
+                match ke.key_code {
+                    KeyCode::Right | KeyCode::Up => {
+                        self.adjust_handle(self.focused_handle, self.domain.small_delta());
+                        cx.request_continuous_frames();
+                        true
                     }
-                    true
-                }
-                KeyCode::End => {
-                    match self.focused_handle {
-                        RangeHandle::Low => {
-                            self.set_handle_value(RangeHandle::Low, self.value.high)
-                        }
-                        RangeHandle::High => {
-                            self.set_handle_value(RangeHandle::High, self.domain.max)
-                        }
+                    KeyCode::Left | KeyCode::Down => {
+                        self.adjust_handle(self.focused_handle, -self.domain.small_delta());
+                        cx.request_continuous_frames();
+                        true
                     }
-                    true
+                    KeyCode::Tab => {
+                        // Toggle focused handle between Low and High
+                        self.focused_handle = if ke.modifiers.shift {
+                            RangeHandle::Low
+                        } else {
+                            RangeHandle::High
+                        };
+                        cx.request_continuous_frames();
+                        true
+                    }
+                    KeyCode::Home => {
+                        match self.focused_handle {
+                            RangeHandle::Low => {
+                                self.set_handle_value(RangeHandle::Low, self.domain.min)
+                            }
+                            RangeHandle::High => {
+                                self.set_handle_value(RangeHandle::High, self.value.low)
+                            }
+                        }
+                        cx.request_continuous_frames();
+                        true
+                    }
+                    KeyCode::End => {
+                        match self.focused_handle {
+                            RangeHandle::Low => {
+                                self.set_handle_value(RangeHandle::Low, self.value.high)
+                            }
+                            RangeHandle::High => {
+                                self.set_handle_value(RangeHandle::High, self.domain.max)
+                            }
+                        }
+                        cx.request_continuous_frames();
+                        true
+                    }
+                    _ => false,
                 }
-                _ => false,
-            },
+            }
             _ => false,
         }
     }

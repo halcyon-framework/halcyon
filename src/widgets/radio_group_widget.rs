@@ -400,7 +400,15 @@ impl Widget for RadioGroup {
             button.paint_with_group(cx, button_rect, &self.state);
         }
 
-        cx.paint_focus_ring(rect, self.focus_t.get(), 0.0);
+        // Focus ring on the currently focused option row, not the entire group.
+        if let Some(focused_id) = self.state.focused {
+            if let Some(idx) = self.members.iter().position(|&m| m == focused_id) {
+                let y = rect.y + (idx as f32) * member_height;
+                let focus_rect =
+                    RectF::new(rect.x, y, self.cached_content_width, member_height);
+                cx.paint_focus_ring(focus_rect, self.focus_t.get(), 0.0);
+            }
+        }
     }
 
     fn id(&self) -> WidgetInternalId {
@@ -478,6 +486,7 @@ impl Widget for RadioGroup {
                 KeyCode::Up => {
                     if let Some(next) = self.prev_member() {
                         self.on_semantic_event(RadioGroupEvent::FocusGain(next));
+                        cx.request_continuous_frames();
                         true
                     } else {
                         false
@@ -486,6 +495,7 @@ impl Widget for RadioGroup {
                 KeyCode::Down => {
                     if let Some(next) = self.next_member() {
                         self.on_semantic_event(RadioGroupEvent::FocusGain(next));
+                        cx.request_continuous_frames();
                         true
                     } else {
                         false
@@ -494,6 +504,7 @@ impl Widget for RadioGroup {
                 KeyCode::Space | KeyCode::Enter => {
                     if let Some(focused) = self.state.focused {
                         self.on_semantic_event(RadioGroupEvent::Activate(focused));
+                        cx.request_continuous_frames();
                         true
                     } else {
                         false

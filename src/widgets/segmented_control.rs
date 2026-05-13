@@ -409,6 +409,7 @@ impl Widget for SegmentedControl {
                                 for &target in &self.invalidate_targets {
                                     cx.invalidate_layout_by_id(target);
                                 }
+                                cx.request_continuous_frames();
                             }
                         }
                         true
@@ -421,6 +422,7 @@ impl Widget for SegmentedControl {
                     if let Some(fi) = self.focused_index {
                         if let Some(next) = self.next_enabled(fi, false) {
                             self.focused_index = Some(next);
+                            cx.request_continuous_frames();
                         }
                     }
                     true
@@ -429,16 +431,19 @@ impl Widget for SegmentedControl {
                     if let Some(fi) = self.focused_index {
                         if let Some(next) = self.next_enabled(fi, true) {
                             self.focused_index = Some(next);
+                            cx.request_continuous_frames();
                         }
                     }
                     true
                 }
                 KeyCode::Home => {
                     self.focused_index = self.first_enabled();
+                    cx.request_continuous_frames();
                     true
                 }
                 KeyCode::End => {
                     self.focused_index = self.last_enabled();
+                    cx.request_continuous_frames();
                     true
                 }
                 KeyCode::Enter | KeyCode::Space => {
@@ -457,6 +462,7 @@ impl Widget for SegmentedControl {
                             for &target in &self.invalidate_targets {
                                 cx.invalidate_layout_by_id(target);
                             }
+                            cx.request_continuous_frames();
                         }
                     }
                     true
@@ -472,6 +478,10 @@ impl Widget for SegmentedControl {
     }
 
     fn focusable(&self) -> bool {
+        true
+    }
+
+    fn accepts_keyboard_activation(&self) -> bool {
         true
     }
 
