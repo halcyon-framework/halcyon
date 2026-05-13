@@ -446,27 +446,6 @@ impl Widget for SegmentedControl {
                     cx.request_continuous_frames();
                     true
                 }
-                KeyCode::Enter | KeyCode::Space => {
-                    if let Some(fi) = self.focused_index {
-                        // Bound first: a stale focused_index would otherwise
-                        // panic on `self.segments[fi]` if it ever drifted
-                        // past segments.len().
-                        if fi < self.segments.len()
-                            && fi != self.selected
-                            && self.segments[fi].enabled
-                        {
-                            self.selected = fi;
-                            if let Some(ref mut cb) = self.on_change {
-                                cb(fi);
-                            }
-                            for &target in &self.invalidate_targets {
-                                cx.invalidate_layout_by_id(target);
-                            }
-                            cx.request_continuous_frames();
-                        }
-                    }
-                    true
-                }
                 _ => false,
             },
             _ => false,
@@ -479,6 +458,27 @@ impl Widget for SegmentedControl {
 
     fn focusable(&self) -> bool {
         true
+    }
+
+    fn on_keyboard_activate(&mut self, cx: &mut EventContext) {
+        if let Some(fi) = self.focused_index {
+            // Bound first: a stale focused_index would otherwise
+            // panic on `self.segments[fi]` if it ever drifted
+            // past segments.len().
+            if fi < self.segments.len()
+                && fi != self.selected
+                && self.segments[fi].enabled
+            {
+                self.selected = fi;
+                if let Some(ref mut cb) = self.on_change {
+                    cb(fi);
+                }
+                for &target in &self.invalidate_targets {
+                    cx.invalidate_layout_by_id(target);
+                }
+                cx.request_continuous_frames();
+            }
+        }
     }
 
     fn accepts_keyboard_activation(&self) -> bool {

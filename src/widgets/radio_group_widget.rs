@@ -511,15 +511,6 @@ impl Widget for RadioGroup {
                         false
                     }
                 }
-                KeyCode::Space | KeyCode::Enter => {
-                    if let Some(focused) = self.state.focused {
-                        self.on_semantic_event(RadioGroupEvent::Activate(focused));
-                        cx.request_continuous_frames();
-                        true
-                    } else {
-                        false
-                    }
-                }
                 KeyCode::Escape => {
                     // Category B: never consume Escape.
                     // Framework handles defocus (SPEC-HAL-328 INV-FC-5).
@@ -581,10 +572,11 @@ impl Widget for RadioGroup {
         !self.state.disabled && !self.members.is_empty()
     }
 
-    fn on_keyboard_activate(&mut self, _cx: &mut EventContext) {
+    fn on_keyboard_activate(&mut self, cx: &mut EventContext) {
         // Activate the focused member
         if let Some(focused) = self.state.focused {
             self.on_semantic_event(RadioGroupEvent::Activate(focused));
+            cx.request_continuous_frames();
         }
     }
 

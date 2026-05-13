@@ -328,11 +328,12 @@ impl Widget for TabBar {
         !self.disabled
     }
 
-    fn on_keyboard_activate(&mut self, _cx: &mut EventContext) {
+    fn on_keyboard_activate(&mut self, cx: &mut EventContext) {
         if self.disabled {
             return;
         }
         self.activate_tab(self.focus_index);
+        cx.request_continuous_frames();
     }
 
     fn hit_testable(&self) -> bool {

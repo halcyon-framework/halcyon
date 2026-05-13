@@ -2528,6 +2528,8 @@ fn dispatch_engine_action(
     use crate::core::event::KeyboardAuthorityMode;
     use crate::runtime::binding_registry::InputPattern;
 
+    eprintln!("[DISPATCH] event={:?}", std::mem::discriminant(event));
+
     // KeyDown: control keys (arrows, Tab, Enter, Escape, Space, F-keys)
     if let FusedInputEvent::KeyDown {
         key_code,
@@ -2535,6 +2537,7 @@ fn dispatch_engine_action(
         ..
     } = event
     {
+        eprintln!("[DISPATCH-KD] key={:?}", key_code);
         return match domain_state.keyboard_mode {
             KeyboardAuthorityMode::Capture => {
                 // SPEC-HAL-328 §3.2 / INV-KBD-MODE-4: Escape unconditionally
@@ -2583,6 +2586,7 @@ fn dispatch_engine_action(
     {
         if text.len() == 1 && !modifiers.ctrl && !modifiers.alt && !modifiers.meta {
             let ch = text.chars().next().unwrap();
+            eprintln!("[DISPATCH-TI] text={:?} ch={:?}", text, ch);
             return match domain_state.keyboard_mode {
                 KeyboardAuthorityMode::Capture => false,
                 KeyboardAuthorityMode::Navigation => {

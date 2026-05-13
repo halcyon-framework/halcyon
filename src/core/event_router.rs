@@ -2987,6 +2987,11 @@ impl EventRouter {
                 domain_state.keyboard_mode,
             );
             node.widget.on_keyboard_activate(&mut cx);
+            // Propagate continuous-frames request from the widget so the
+            // visual update lands on the same frame as the activation.
+            if cx.continuous_frames_requested() {
+                self.continuous_frames_requested = true;
+            }
             tracing::debug!(
                 "SPEC-HAL-038 Stage 6: Activated TreeWidgetId({:?}) via keyboard",
                 focused_id.0
