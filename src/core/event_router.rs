@@ -2959,6 +2959,14 @@ impl EventRouter {
     ) -> Option<TreeWidgetId> {
         let focused_node_id = tree.find_node_by_widget_id(focused_id)?;
 
+        // SPEC-HAL-326 §3.5: Sticky cursor reference — the focused
+        // widget's left edge, used to pick the nearest entry in a
+        // target row when crossing axes.
+        let ref_x = tree
+            .get_absolute_paint_rect(focused_node_id)
+            .map(|r| r.x)
+            .unwrap_or(0.0);
+
         // Walk up from focused widget to find the nearest
         // ancestor with a layout_axis
         let (container_node_id, container_axis) = find_axis_container(tree, focused_node_id)?;
@@ -2974,13 +2982,15 @@ impl EventRouter {
 
         if along_axis {
             // Navigate within container: next/prev sibling
-            navigate_sibling(tree, container_node_id, focused_node_id, forward).or_else(|| {
-                // At container boundary: exit to parent
-                navigate_exit_container(tree, container_node_id, direction)
-            })
+            navigate_sibling(tree, container_node_id, focused_node_id, forward, ref_x).or_else(
+                || {
+                    // At container boundary: exit to parent
+                    navigate_exit_container(tree, container_node_id, direction, ref_x)
+                },
+            )
         } else {
             // Navigate across container: exit to parent
-            navigate_exit_container(tree, container_node_id, direction)
+            navigate_exit_container(tree, container_node_id, direction, ref_x)
         }
     }
 
@@ -3348,6 +3358,7 @@ fn navigate_sibling(
     container_id: NodeId,
     current_node_id: NodeId,
     forward: bool,
+    ref_x: f32,
 ) -> Option<TreeWidgetId> {
     // Collect children of container
     let children = collect_children(tree, container_id);
@@ -3357,16 +3368,32 @@ fn navigate_sibling(
         child_id == current_node_id || tree.is_descendant(current_node_id, child_id)
     })?;
 
+    // SPEC-HAL-326 §3.5/INV-FNAV-6: pick the entry into a sibling subtree.
+    // If the sibling root is a horizontal container, use sticky-cursor
+    // (nearest-by-x). Otherwise fall back to first/last focusable.
+    let pick = |child_id: NodeId| -> Option<TreeWidgetId> {
+        let is_horizontal = tree
+            .node(child_id)
+            .and_then(|n| n.widget.layout_axis())
+            .map(|a| a == Axis::Horizontal)
+            .unwrap_or(false);
+        if is_horizontal {
+            nearest_focusable_in_subtree_by_x(tree, child_id, ref_x)
+        } else {
+            first_focusable_in_subtree(tree, child_id, forward)
+        }
+    };
+
     // Try siblings in order
     if forward {
         for idx in (current_child_idx + 1)..children.len() {
-            if let Some(target) = first_focusable_in_subtree(tree, children[idx], true) {
+            if let Some(target) = pick(children[idx]) {
                 return Some(target);
             }
         }
     } else {
         for idx in (0..current_child_idx).rev() {
-            if let Some(target) = first_focusable_in_subtree(tree, children[idx], false) {
+            if let Some(target) = pick(children[idx]) {
                 return Some(target);
             }
         }
@@ -3380,6 +3407,7 @@ fn navigate_exit_container(
     tree: &WidgetTree,
     container_id: NodeId,
     direction: Direction,
+    ref_x: f32,
 ) -> Option<TreeWidgetId> {
     // Find the container's parent axis container
     let (parent_container_id, parent_axis) = find_axis_container(tree, container_id)?;
@@ -3394,13 +3422,13 @@ fn navigate_exit_container(
 
     if along_parent {
         // Navigate siblings at parent level
-        navigate_sibling(tree, parent_container_id, container_id, forward).or_else(|| {
+        navigate_sibling(tree, parent_container_id, container_id, forward, ref_x).or_else(|| {
             // Recurse: exit parent container too
-            navigate_exit_container(tree, parent_container_id, direction)
+            navigate_exit_container(tree, parent_container_id, direction, ref_x)
         })
     } else {
         // Still cross-axis — keep exiting
-        navigate_exit_container(tree, parent_container_id, direction)
+        navigate_exit_container(tree, parent_container_id, direction, ref_x)
     }
 }
 
@@ -3451,6 +3479,57 @@ fn collect_children(tree: &WidgetTree, parent_id: NodeId) -> Vec<NodeId> {
         }
     }
     children
+}
+
+/// Find the focusable descendant in `subtree` whose left edge
+/// (paint_rect.x) is closest to `ref_x`.
+fn nearest_focusable_in_subtree_by_x(
+    tree: &WidgetTree,
+    root_id: NodeId,
+    ref_x: f32,
+) -> Option<TreeWidgetId> {
+    // Collect all focusable descendants
+    let mut candidates: Vec<(TreeWidgetId, f32)> = Vec::new();
+    collect_focusable_descendants_with_x(tree, root_id, &mut candidates);
+
+    // Pick the one with min |x - ref_x|
+    candidates
+        .into_iter()
+        .min_by(|(_, ax), (_, bx)| {
+            let da = (ax - ref_x).abs();
+            let db = (bx - ref_x).abs();
+            da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .map(|(id, _)| id)
+}
+
+fn collect_focusable_descendants_with_x(
+    tree: &WidgetTree,
+    node_id: NodeId,
+    out: &mut Vec<(TreeWidgetId, f32)>,
+) {
+    let Some(node) = tree.node(node_id) else {
+        return;
+    };
+
+    if node.widget.focusable() {
+        let x = tree
+            .get_absolute_paint_rect(node_id)
+            .map(|r| r.x)
+            .unwrap_or(0.0);
+        out.push((node.id, x));
+    }
+
+    // Recurse children
+    let mut child = node.first_child;
+    while let Some(child_id) = child {
+        collect_focusable_descendants_with_x(tree, child_id, out);
+        if let Some(c) = tree.node(child_id) {
+            child = c.next_sibling;
+        } else {
+            break;
+        }
+    }
 }
 
 // ============================================================================

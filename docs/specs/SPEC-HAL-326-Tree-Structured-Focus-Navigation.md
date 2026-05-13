@@ -91,6 +91,55 @@ scrolls it into view. No viewport filtering needed — the
 tree structure determines navigation targets, scroll-reveal
 makes them visible.
 
+### 3.5 Sticky Cursor (Cross-Axis Position Memory)
+
+When navigating cross-axis (Down/Up from a horizontal row,
+Left/Right from a vertical column), pure tree navigation
+enters the next row at its FIRST child. This ignores the
+user's horizontal position.
+
+**Example:** Checkboxes [Enable logging] [Verbose output]
+[Auto-restart] above switches [Dark mode] [Notifications].
+Down from Auto-restart (rightmost) should land on
+Notifications (nearest below), not Dark mode (first child).
+
+**Rule:** When crossing from one row to the next via Up/Down,
+the algorithm remembers the current widget's **x-position**
+and picks the child in the target row whose x-position is
+closest.
+
+```text
+navigate_cross_axis(current_widget, target_row):
+  1. ref_x = current_widget.paint_rect.x  (left edge)
+  2. candidates = focusable descendants of target_row
+  3. pick candidate with min |candidate.paint_rect.x - ref_x|
+```
+
+When crossing columns via Left/Right (rare), the same
+applies with y-position.
+
+This is the "sticky cursor" pattern from text editors: the
+cursor maintains its column when moving between lines.
+
+### 3.6 Active Area Reference Point
+
+Widgets report their **active area** — the visually
+meaningful region — not their full layout allocation.
+
+A checkbox stretched to 300px wide has an active area of
+~120px (indicator + label). A full-width TextField has an
+active area equal to its layout rect.
+
+For navigation distance calculations, the reference point
+is the **left edge** (`paint_rect.x`) of the widget, not
+its geometric center. This matches human perception: users
+perceive a widget's position as "where it starts," not
+"where its center is."
+
+If a widget provides a `focus_anchor_x()` method, that
+value is used instead of `paint_rect.x`. Default:
+`paint_rect.x`.
+
 ## 4. Implementation Sketch
 
 ### 4.1 Widget Trait Addition
@@ -197,9 +246,12 @@ sort when tree structure is available.
 **INV-FNAV-2**: Focus can always reach every focusable widget
 via repeated navigation. No widget is inaccessible.
 
-**INV-FNAV-3**: Navigation is reversible: Right then Left
-returns to the same widget. Down then Up returns to the same
-widget (within the same container).
+**INV-FNAV-3**: Navigation is reversible within a row:
+Right then Left returns to the same widget. Down then Up
+returns to the same widget when the sticky cursor
+x-position matches. If x-positions differ across rows,
+Down then Up may land on a different widget in the
+original row (the one closest to the sticky x).
 
 **INV-FNAV-4**: Navigation crosses container boundaries
 transparently. The user doesn't need to know about GroupBoxes
@@ -208,6 +260,12 @@ the next logical widget.
 
 **INV-FNAV-5**: Scroll-to-reveal fires on every focus change.
 Navigation targets are never filtered by viewport visibility.
+
+**INV-FNAV-6**: Cross-axis navigation uses sticky cursor.
+The target widget in the destination row is the one whose
+left edge is closest to the source widget's left edge.
+First-child bias only applies when all candidates are
+equidistant.
 
 ## 7. Forbidden
 
