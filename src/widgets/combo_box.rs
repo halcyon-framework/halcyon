@@ -539,7 +539,7 @@ impl ComboBox {
                 self.popup_closing.set(false);
                 self.popup_open_time_ms.set(self.last_frame_time_ms.get());
             } else if !self.snapshot.items.is_empty() && !self.text_field.text().is_empty() {
-                self.popup_open.set(true);
+                    self.popup_open.set(true);
                 self.popup_t.set(1.0);
                 self.popup_open_time_ms.set(0);
                 self.popup_scroll_row = 0;
@@ -1451,7 +1451,10 @@ impl Widget for ComboBox {
         }
 
         match event {
-            Event::Key(ke) if ke.is_down => match ke.key_code {
+            Event::Key(ke) if ke.is_down
+                && cx.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Capture =>
+            {
+                match ke.key_code {
                 // Loading guards: Enter commits text if allow_custom_value, nav keys are no-op.
                 KeyCode::Enter if self.loading => {
                     if self.allow_custom_value {
@@ -1477,7 +1480,7 @@ impl Widget for ComboBox {
                     } else if !self.popup_open.get() {
                         // Control surface focused + popup closed → open popup (if content exists)
                         if self.has_popup_content() {
-                            self.popup_open.set(true);
+                                            self.popup_open.set(true);
                             self.popup_t.set(0.0);
                             self.popup_open_time_ms.set(cx.frame_time_ms());
                             self.popup_scroll_row = 0;
@@ -1510,7 +1513,7 @@ impl Widget for ComboBox {
                         true
                     } else if !self.popup_open.get() {
                         if self.has_popup_content() {
-                            self.popup_open.set(true);
+                                            self.popup_open.set(true);
                             self.popup_t.set(0.0);
                             self.popup_open_time_ms.set(cx.frame_time_ms());
                             self.popup_scroll_row = 0;
@@ -1613,7 +1616,8 @@ impl Widget for ComboBox {
                     }
                     handled
                 }
-            },
+                }
+            }
             Event::Text(te) => {
                 // j/k navigation when popup is open and option list is focused.
                 // Checked BEFORE the self.focused guard because PropertyEditor
@@ -1660,7 +1664,7 @@ impl Widget for ComboBox {
                             self.popup_closing.set(false);
                             self.popup_open_time_ms.set(cx.frame_time_ms());
                         } else if !self.popup_open.get() {
-                            self.popup_open.set(true);
+                                            self.popup_open.set(true);
                             self.popup_t.set(0.0);
                             self.popup_open_time_ms.set(cx.frame_time_ms());
                             self.popup_scroll_row = 0;
@@ -1713,7 +1717,7 @@ impl Widget for ComboBox {
                                 self.popup_closing.set(false);
                                 self.popup_open_time_ms.set(cx.frame_time_ms());
                             } else if self.has_popup_content() {
-                                self.popup_open.set(true);
+                                                    self.popup_open.set(true);
                                 self.popup_t.set(0.0);
                                 self.popup_open_time_ms.set(cx.frame_time_ms());
                                 self.popup_scroll_row = 0;
@@ -1731,7 +1735,7 @@ impl Widget for ComboBox {
                                 self.popup_closing.set(false);
                                 self.popup_open_time_ms.set(cx.frame_time_ms());
                             } else if !self.popup_open.get() && self.has_popup_content() {
-                                self.popup_open.set(true);
+                                                    self.popup_open.set(true);
                                 self.popup_t.set(0.0);
                                 self.popup_open_time_ms.set(cx.frame_time_ms());
                                 self.popup_scroll_row = 0;
