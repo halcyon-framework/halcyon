@@ -5054,6 +5054,10 @@ impl EventRouter {
                     }
                 };
 
+                if consumed && translated.is_some() {
+                    self.continuous_frames_requested = true;
+                }
+
                 // Widget didn't handle it — try tree navigation
                 if !consumed {
                     if let Some(key_code) = translated {
