@@ -1317,6 +1317,9 @@ impl Widget for TextField {
                         if let Some(target) = self.on_submit_redirect {
                             cx.redirect_focus(target);
                         }
+                        // SPEC-HAL-328 §11.4: single-line TextField Enter
+                        // commits and releases capture.
+                        cx.release_keyboard_capture();
                         return true;
                     }
                     KeyCode::Escape => {
@@ -1772,17 +1775,6 @@ impl Widget for TextField {
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
         self.in_capture = false;
         // Keep focused — capture release doesn't blur
-    }
-
-    fn on_capture_escape(&mut self, cx: &mut EventContext) -> bool {
-        if let Some(cb) = &mut self.on_cancel {
-            cb();
-            cx.invalidate_layout();
-        }
-        if let Some(target) = self.on_escape_redirect {
-            cx.redirect_focus(target);
-        }
-        false // Always release capture
     }
 
     fn debug_type_name(&self) -> &'static str {

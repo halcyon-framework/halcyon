@@ -668,6 +668,8 @@ impl ComboBox {
                 self.scrollbar_v = ScrollbarV::new();
                 self.option_press_active = false;
                 self.ghost_completion = None;
+                // SPEC-HAL-328 §3.8: widget-initiated capture release on commit.
+                cx.release_keyboard_capture();
             }
             ResolverDecision::Reject(_) => {
                 // No fallback. No retry. No state mutation.

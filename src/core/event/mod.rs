@@ -476,8 +476,6 @@ pub struct FocusManager {
     /// Survives clear_focus (ESC, window deactivation clear, etc.).
     /// Used to restore focus position on TAB entry when no widget is currently focused.
     last_user_focused: Option<TreeWidgetId>,
-    /// Last focused widget before defocus (for resume).
-    last_focused: Option<TreeWidgetId>,
 }
 
 impl FocusManager {
@@ -488,23 +486,7 @@ impl FocusManager {
             focus_scope_stack: Vec::new(),
             last_focused_before_deactivate: None,
             last_user_focused: None,
-            last_focused: None,
         }
-    }
-
-    /// Clear focus and remember the last focused widget.
-    /// Called when Escape is pressed in Navigation mode.
-    pub fn defocus(&mut self) {
-        if let Some(current) = self.focused {
-            self.last_focused = Some(current);
-            self.focused = None;
-        }
-    }
-
-    /// Resume focus from last_focused, or return None if
-    /// no focus history exists.
-    pub fn resume_focus(&mut self) -> Option<TreeWidgetId> {
-        self.last_focused.take()
     }
 
     pub fn focused(&self) -> Option<TreeWidgetId> {

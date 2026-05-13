@@ -774,6 +774,8 @@ impl Widget for SpinBox {
                     match ke.key_code {
                         KeyCode::Enter => {
                             self.commit_edit();
+                            // SPEC-HAL-328 §3.8: commit releases capture.
+                            cx.release_keyboard_capture();
                             return true;
                         }
                         KeyCode::Escape => {

@@ -130,6 +130,8 @@ pub struct RangeSlider {
     hover_anim: Cell<Option<TransitionHandle>>,
     focus_t: Cell<f32>,
     focus_anim: Cell<Option<TransitionHandle>>,
+    /// SPEC-HAL-328 §12: capture indicator state.
+    in_capture: bool,
     drag_anim: Cell<Option<TransitionHandle>>,
     low_render_t: Cell<f32>,
     high_render_t: Cell<f32>,
@@ -172,6 +174,7 @@ impl RangeSlider {
             hover_anim: Cell::new(None),
             focus_t: Cell::new(0.0),
             focus_anim: Cell::new(None),
+            in_capture: false,
             drag_anim: Cell::new(None),
             low_render_t: Cell::new(0.0),
             high_render_t: Cell::new(0.0),
@@ -835,6 +838,19 @@ impl Widget for RangeSlider {
             }
             TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => self.paint_bar_style(cx, rect),
         }
+
+        // SPEC-HAL-328 §12: capture indicator on the widget rect.
+        if self.in_capture {
+            let color = cx.theme.colors.borders.focus;
+            let w = 2.0 / cx.scale_factor;
+            cx.scene.push_border_rect(
+                rect,
+                color,
+                w,
+                crate::core::paint::LAYER_FOCUS,
+                None,
+            );
+        }
     }
 
     fn id(&self) -> WidgetInternalId {
@@ -1136,10 +1152,10 @@ impl Widget for RangeSlider {
     }
 
     fn on_capture_enter(&mut self, _cx: &mut EventContext) {
-        // RangeSlider already handles arrow keys when focused — no additional state needed
+        self.in_capture = true;
     }
 
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
-        // No-op
+        self.in_capture = false;
     }
 }

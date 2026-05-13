@@ -2537,24 +2537,24 @@ fn dispatch_engine_action(
     {
         return match domain_state.keyboard_mode {
             KeyboardAuthorityMode::Capture => {
-                // INV-176-ESC-1 (amended): Escape is first offered to the captured widget.
-                // If widget returns true, capture continues (widget handled it internally).
-                // If widget returns false, capture is released normally.
+                // SPEC-HAL-328 §3.2 / INV-KBD-MODE-4: Escape unconditionally
+                // releases capture. No widget consultation. No veto.
                 if *key_code == crate::core::event::KeyCode::Escape {
-                    let consumed = event_router.offer_capture_escape(widget_tree, domain_state);
-                    if !consumed {
-                        domain_state.keyboard_mode = KeyboardAuthorityMode::Navigation;
-                        event_router.notify_capture_leave(widget_tree, domain_state);
-                        tracing::debug!(
-                            "SPEC-HAL-176: Escape released capture, returned to Navigation"
-                        );
-                    } else {
-                        tracing::debug!(
-                            "SPEC-HAL-176: Escape consumed by widget (internal zone switch)"
-                        );
-                    }
+                    domain_state.keyboard_mode = KeyboardAuthorityMode::Navigation;
+                    event_router.notify_capture_leave(widget_tree, domain_state, text_engine);
+                    event_router.request_continuous_frames_after_mode_transition();
+                    tracing::debug!(
+                        "SPEC-HAL-176: Escape released capture, returned to Navigation"
+                    );
                     true
+                } else if modifiers.ctrl || modifiers.alt || modifiers.meta {
+                    // SPEC-HAL-328 §2.4: Modifier combos fall through so
+                    // route_input_event can offer them to the widget first
+                    // and then to the App-scope binding registry.
+                    false
                 } else {
+                    // Plain keys (and Tab/Shift+Tab) fall through to
+                    // route_input_event for widget-first dispatch (§3.7).
                     false
                 }
             }

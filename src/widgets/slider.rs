@@ -191,6 +191,8 @@ pub struct Slider {
     thumb_anim: Cell<Option<TransitionHandle>>,
     focus_t: Cell<f32>,
     focus_anim: Cell<Option<TransitionHandle>>,
+    /// SPEC-HAL-328 §12: capture indicator state.
+    in_capture: bool,
     display_style: TrackDisplayStyle,
     /// Embedded TextField for direct value editing (ComboBox pattern).
     value_field: TextField,
@@ -247,6 +249,7 @@ impl Slider {
             thumb_anim: Cell::new(None),
             focus_t: Cell::new(0.0),
             focus_anim: Cell::new(None),
+            in_capture: false,
             display_style: TrackDisplayStyle::Track,
             value_field: {
                 let mut tf = TextField::new();
@@ -730,7 +733,19 @@ impl Slider {
 
         self.paint_label(cx, rect, track_x, actual_track_w);
 
-        cx.paint_focus_ring(rect, self.focus_t.get(), 0.0);
+        if self.in_capture {
+            let color = cx.theme.colors.borders.focus;
+            let w = 2.0 / cx.scale_factor;
+            cx.scene.push_border_rect(
+                rect,
+                color,
+                w,
+                crate::core::paint::LAYER_FOCUS,
+                None,
+            );
+        } else {
+            cx.paint_focus_ring(rect, self.focus_t.get(), 0.0);
+        }
     }
 
     fn paint_bar_style(&self, cx: &mut PaintContext, rect: RectF) {
@@ -883,7 +898,19 @@ impl Slider {
 
         self.paint_label(cx, rect, track_x, actual_track_w);
 
-        cx.paint_focus_ring(rect, self.focus_t.get(), 0.0);
+        if self.in_capture {
+            let color = cx.theme.colors.borders.focus;
+            let w = 2.0 / cx.scale_factor;
+            cx.scene.push_border_rect(
+                rect,
+                color,
+                w,
+                crate::core::paint::LAYER_FOCUS,
+                None,
+            );
+        } else {
+            cx.paint_focus_ring(rect, self.focus_t.get(), 0.0);
+        }
     }
 
     fn paint_radial_style(&self, cx: &mut PaintContext, rect: RectF) {
@@ -1563,11 +1590,11 @@ impl Widget for Slider {
     }
 
     fn on_capture_enter(&mut self, _cx: &mut EventContext) {
-        // Slider already handles arrow keys when focused — no additional state needed
+        self.in_capture = true;
     }
 
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
-        // No-op
+        self.in_capture = false;
     }
 
     fn debug_type_name(&self) -> &'static str {

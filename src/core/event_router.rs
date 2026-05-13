@@ -313,6 +313,14 @@ impl EventRouter {
         self.continuous_frames_requested = false;
     }
 
+    /// SPEC-HAL-328 §15: framework guarantee — after a mode transition
+    /// (Capture↔Navigation), focus change, or scope push/pop, request
+    /// a continuous frame so the visual update lands immediately even
+    /// if the widget's lifecycle callbacks forgot to request one.
+    pub fn request_continuous_frames_after_mode_transition(&mut self) {
+        self.continuous_frames_requested = true;
+    }
+
     /// Take the requested cursor icon, if any.
     ///
     /// INV-CURSOR-EPHEMERAL: Cursor requests are per-frame. The value is
@@ -1233,7 +1241,7 @@ impl EventRouter {
                                 tree_ptr2,
                                 self.frame_time_ms,
                                 clipboard_ptr2,
-                                None,
+                                text_engine_ptr.map(|p| unsafe { &mut *p }),
                                 None,
                                 false,
                                 false,
@@ -1241,6 +1249,9 @@ impl EventRouter {
                             );
                             node.widget.on_capture_leave(&mut cx2);
                         }
+                        // SPEC-HAL-328 §15: framework guarantees a continuous
+                        // frame on mode transition.
+                        self.continuous_frames_requested = true;
                     }
                 }
 
@@ -2045,6 +2056,9 @@ impl EventRouter {
             return;
         }
 
+        // SPEC-HAL-328 §15: framework guarantees a continuous frame on focus change.
+        self.continuous_frames_requested = true;
+
         // INV-FOCUS-ENTRY-SCROLL-NEUTRALITY: When entering focus (old_focus == None),
         // ensure any stale pending_focus_reveal is cleared. This can happen when:
         // 1. Focus was cleared explicitly (via clear_focus)
@@ -2204,6 +2218,9 @@ impl EventRouter {
             );
             node.widget.on_capture_enter(&mut cx);
         }
+        // SPEC-HAL-328 §15: framework guarantees a continuous frame on
+        // pointer-initiated capture entry.
+        self.continuous_frames_requested = true;
     }
 
     /// SPEC-HAL-038: Clear focus from the currently focused widget.
@@ -2267,55 +2284,13 @@ impl EventRouter {
         }
     }
 
-    /// Offer Escape to the captured widget before releasing capture.
-    /// Returns true if the widget consumed it (internal zone switch).
-    pub fn offer_capture_escape(
-        &mut self,
-        tree: &mut WidgetTree,
-        domain_state: &mut InteractionDomainState,
-    ) -> bool {
-        use crate::core::widget::EventContext;
-
-        let Some(focused_id) = domain_state.focus_manager.focused() else {
-            return false;
-        };
-        let Some(node_id) = tree.find_node_by_widget_id(focused_id) else {
-            return false;
-        };
-        let tree_ptr = tree as *mut WidgetTree;
-        let clipboard_ptr = self.clipboard_ptr();
-        let (result, redirect) = if let Some(node) = tree.node_mut(node_id) {
-            let mut cx = EventContext::new(
-                focused_id,
-                tree_ptr,
-                self.frame_time_ms,
-                clipboard_ptr,
-                None,
-                None,
-                false,
-                false,
-                domain_state.keyboard_mode,
-            );
-            let r = node.widget.on_capture_escape(&mut cx);
-            (r, cx.focus_redirect())
-        } else {
-            (false, None)
-        };
-
-        // Process focus redirect AFTER releasing the node borrow.
-        if let Some(redirect_id) = redirect {
-            self.request_focus_for_widget(tree, redirect_id, domain_state);
-        }
-
-        result
-    }
-
     /// Notify the focused widget that it has lost Capture mode.
     /// Called when Escape releases Capture in app.rs.
     pub fn notify_capture_leave(
         &mut self,
         tree: &mut WidgetTree,
         domain_state: &mut InteractionDomainState,
+        text_engine: &mut dyn crate::core::text_engine::TextEngine,
     ) {
         use crate::core::widget::EventContext;
 
@@ -2333,7 +2308,9 @@ impl EventRouter {
                 tree_ptr,
                 self.frame_time_ms,
                 clipboard_ptr,
-                None,
+                Some(unsafe {
+                    &mut *(text_engine as *mut dyn crate::core::text_engine::TextEngine)
+                }),
                 None,
                 false,
                 false,
@@ -2760,48 +2737,8 @@ impl EventRouter {
             }
         }
 
-        // SPEC-HAL-328 INV-FC-7: In Navigation mode, Escape defocuses.
-        // The last focused widget is remembered so the next navigation
-        // input can resume focus from that widget.
-        if domain_state.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Navigation {
-            if domain_state.focus_manager.focused().is_some() {
-                use crate::core::widget::EventContext;
-                let focused_id = domain_state.focus_manager.focused().unwrap();
-                domain_state.focus_manager.defocus();
-                // Trigger on_blur for the widget
-                let tree_ptr = tree as *mut WidgetTree;
-                let clipboard_ptr = self.clipboard_ptr();
-                if let Some(node_id) = tree.find_node_by_widget_id(focused_id) {
-                    if let Some(node) = tree.node_mut(node_id) {
-                        let mut cx = EventContext::new(
-                            focused_id,
-                            tree_ptr,
-                            self.frame_time_ms,
-                            clipboard_ptr,
-                            None,
-                            None,
-                            false,
-                            false,
-                            domain_state.keyboard_mode,
-                        );
-                        node.widget.on_blur(&mut cx);
-                    }
-                }
-                // Reveal target is no longer valid.
-                self.pending_focus_reveal = None;
-                tracing::debug!("SPEC-HAL-328 INV-FC-7: ESC defocused (parked)");
-                return true;
-            }
-        }
-
-        // Capture mode (or no widget focused) → fall back to clear_focus.
-        if domain_state.focus_manager.focused().is_some() {
-            self.clear_focus(tree, domain_state);
-            tracing::debug!("SPEC-HAL-038 Stage 5: ESC cleared focus");
-            return true;
-        }
-
-        // Nothing to do
+        // SPEC-HAL-328 §6 / INV-KBD-MODE-5: Escape in Navigation at root
+        // scope is a NO-OP. Focus does not change.
         false
     }
 
@@ -2854,10 +2791,15 @@ impl EventRouter {
         let focused_rect = tree
             .get_absolute_paint_rect(focused_node_id)
             .unwrap_or_default();
+        // SPEC-HAL-328 §8.1: edge-based directional filtering. A candidate
+        // qualifies only if its leading edge in the search direction lies on
+        // the far side of the focused widget's trailing edge.
+        let focused_left = focused_rect.x;
+        let focused_right = focused_rect.x + focused_rect.width;
+        let focused_top = focused_rect.y;
+        let focused_bottom = focused_rect.y + focused_rect.height;
         let focused_center_x = focused_rect.x + focused_rect.width / 2.0;
         let focused_center_y = focused_rect.y + focused_rect.height / 2.0;
-
-        const PERP_TOLERANCE: f32 = 8.0;
 
         let mut candidates: Vec<(TreeWidgetId, f32, f32, usize)> = Vec::new();
 
@@ -2870,14 +2812,18 @@ impl EventRouter {
                 continue;
             };
             let rect = tree.get_absolute_paint_rect(node_id).unwrap_or_default();
+            let cand_left = rect.x;
+            let cand_right = rect.x + rect.width;
+            let cand_top = rect.y;
+            let cand_bottom = rect.y + rect.height;
             let center_x = rect.x + rect.width / 2.0;
             let center_y = rect.y + rect.height / 2.0;
 
             let in_direction = match direction {
-                Direction::Up => center_y < focused_center_y - PERP_TOLERANCE,
-                Direction::Down => center_y > focused_center_y + PERP_TOLERANCE,
-                Direction::Left => center_x < focused_center_x - PERP_TOLERANCE,
-                Direction::Right => center_x > focused_center_x + PERP_TOLERANCE,
+                Direction::Up => cand_bottom <= focused_top,
+                Direction::Down => cand_top >= focused_bottom,
+                Direction::Left => cand_right <= focused_left,
+                Direction::Right => cand_left >= focused_right,
             };
 
             if in_direction {
@@ -2926,46 +2872,6 @@ impl EventRouter {
             // Final tiebreaker: DFS order
             a_idx.cmp(&b_idx)
         });
-
-        // After sort, before picking winner
-        if !candidates.is_empty() {
-            let show = candidates.len().min(3);
-            eprintln!(
-                "[NAV] {:?} from ({:.0},{:.0}) — {} candidates, top {}:",
-                direction,
-                focused_center_x,
-                focused_center_y,
-                candidates.len(),
-                show,
-            );
-            for i in 0..show {
-                let (id, cx, cy, idx) = candidates[i];
-                let travel = match direction {
-                    Direction::Up | Direction::Down => (cy - focused_center_y).abs(),
-                    Direction::Left | Direction::Right => (cx - focused_center_x).abs(),
-                };
-                let perp = match direction {
-                    Direction::Up | Direction::Down => (cx - focused_center_x).abs(),
-                    Direction::Left | Direction::Right => (cy - focused_center_y).abs(),
-                };
-                // Get widget type name for identification
-                let type_name = tree
-                    .find_node_by_widget_id(id)
-                    .and_then(|nid| tree.node(nid))
-                    .map(|n| n.widget.debug_type_name())
-                    .unwrap_or("?");
-                eprintln!(
-                    "  #{}: {} id={} center=({:.0},{:.0}) travel={:.0} perp={:.0}",
-                    i + 1,
-                    type_name,
-                    id.0,
-                    cx,
-                    cy,
-                    travel,
-                    perp,
-                );
-            }
-        }
 
         // Focus the best candidate
         let (target_id, _, _, _) = candidates[0];
@@ -3114,25 +3020,6 @@ impl EventRouter {
 
         let focused_id = domain_state.focus_manager.focused();
 
-        // SPEC-HAL-328 INV-FC-7: If no widget is focused, the first
-        // navigation key after defocus resumes focus on the parked
-        // widget rather than navigating from the top of the tree.
-        let is_nav_action = matches!(
-            action_id,
-            ActionId::FOCUS_NEXT
-                | ActionId::FOCUS_PREV
-                | ActionId::FOCUS_UP
-                | ActionId::FOCUS_DOWN
-                | ActionId::FOCUS_LEFT
-                | ActionId::FOCUS_RIGHT
-        );
-        if is_nav_action && domain_state.focus_manager.focused().is_none() {
-            if let Some(last) = domain_state.focus_manager.resume_focus() {
-                self.request_focus_for_widget(tree, last, domain_state);
-                return true;
-            }
-        }
-
         match action_id {
             ActionId::FOCUS_NEXT => {
                 if let Some(root_id) = root {
@@ -3194,17 +3081,28 @@ impl EventRouter {
                         );
                         node.widget.on_capture_enter(&mut cx);
                     }
+                    // SPEC-HAL-328 §15: framework guarantees a continuous frame
+                    // on mode transition.
+                    self.continuous_frames_requested = true;
                     tracing::debug!(
                         "SPEC-HAL-176: Entered Capture mode for widget {:?}",
                         focused_id
                     );
                     return true;
                 }
+                if is_activate {
+                    // SPEC-HAL-328 §3.1 + §3.3: non-capturable widget with
+                    // accepts_keyboard_activation() → fire activation.
+                    return self.activate_focused_widget(tree, domain_state);
+                }
                 // defines_focus_scope → Phase 3 (push scope, not yet implemented)
                 false
             }
             ActionId::RELEASE_CAPTURE => {
                 domain_state.keyboard_mode = KeyboardAuthorityMode::Navigation;
+                // SPEC-HAL-328 §15: framework guarantees a continuous frame
+                // on mode transition.
+                self.continuous_frames_requested = true;
                 tracing::debug!("SPEC-HAL-176: Released capture, returned to Navigation mode");
                 true
             }
@@ -4596,7 +4494,8 @@ impl EventRouter {
                         // Release capture and fall through to Tab navigation
                         domain_state.keyboard_mode =
                             crate::core::event::KeyboardAuthorityMode::Navigation;
-                        self.notify_capture_leave(tree, domain_state);
+                        let te = unsafe { &mut *text_engine_ptr.unwrap() };
+                        self.notify_capture_leave(tree, domain_state, te);
                     } else {
                         self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
                         self.enter_phase(InputPipelinePhase::PostProcess, pointer_id, event_kind);
@@ -4666,8 +4565,9 @@ impl EventRouter {
                         let reverse = modifiers.shift;
                         self.handle_tab_navigation(tree, root_id, reverse, domain_state);
 
-                        // Auto-capture: if Tab came from Capture mode, enter Capture on the
-                        // new target if it is capture_eligible.
+                        // SPEC-HAL-328 §3.7: Tab auto-capture chain. If Tab
+                        // came from Capture mode and the new target is
+                        // capture_eligible, enter Capture on it.
                         if tab_from_capture {
                             if let Some(new_id) = domain_state.focus_manager.focused() {
                                 if let Some(node_id) = tree.find_node_by_widget_id(new_id) {
@@ -4685,7 +4585,7 @@ impl EventRouter {
                                                 tree_ptr,
                                                 self.frame_time_ms,
                                                 clipboard_ptr,
-                                                None,
+                                                text_engine_ptr.map(|p| unsafe { &mut *p }),
                                                 None,
                                                 false,
                                                 false,
@@ -4696,6 +4596,9 @@ impl EventRouter {
                                     }
                                 }
                             }
+                            // SPEC-HAL-328 §15: framework guarantees a
+                            // continuous frame on mode transition.
+                            self.continuous_frames_requested = true;
                         }
 
                         // INV-079-NO-SKIP-PHASES: Complete remaining phases before return

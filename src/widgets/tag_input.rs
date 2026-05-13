@@ -1995,22 +1995,6 @@ impl Widget for TagInput {
         }
     }
 
-    fn on_capture_escape(&mut self, _cx: &mut EventContext) -> bool {
-        if !self.inline_input.text().is_empty() {
-            self.inline_input.clear_document();
-            if self.popup_open {
-                self.refilter_from_input();
-            }
-            true // stay in capture
-        } else {
-            if self.popup_open {
-                self.close_popup_revert();
-            }
-            self.inline_input.on_capture_leave(_cx);
-            false // release capture
-        }
-    }
-
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
         self.in_capture = false;
         self.inline_input.on_capture_leave(_cx);

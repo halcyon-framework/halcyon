@@ -4655,54 +4655,6 @@ impl Widget for Plot {
         true
     }
 
-    fn on_capture_escape(&mut self, _cx: &mut EventContext) -> bool {
-        // SPEC-HAL-297: Cancel tool gesture, then deactivate tool
-        if self.tool_gesture_active {
-            let transform = Transform::from_view_state(
-                &self.view_state,
-                self.layout_rect.width,
-                self.layout_rect.height,
-            );
-            self.tools[self.active_tool_index].handle_gesture(
-                tool::GesturePhase::Cancel,
-                0.0,
-                0.0,
-                &transform,
-                crate::core::event::Modifiers::default(),
-            );
-            self.tool_gesture_active = false;
-            self.render_generation += 1;
-            return true;
-        }
-        if self.active_tool_index > 0 {
-            self.tools[self.active_tool_index].deactivate();
-            self.active_tool_index = 0;
-            self.render_generation += 1;
-            return true;
-        }
-
-        // Cancel level drag
-        if let Some(drag) = self.level_drag.take() {
-            if let Some(level) = self.price_levels.iter_mut().find(|l| l.id == drag.level_id) {
-                level.y = drag.original_y;
-            }
-            self.render_generation += 1;
-            return true;
-        }
-
-        // Two-tier Escape:
-        // 1. If selection exists → clear it, stay in capture
-        // 2. If no selection → return false (framework releases capture)
-        if !self.object_selection.is_empty() {
-            self.object_selection.clear();
-            self.pending_events
-                .push(PlotSelectionEvent::SelectionCleared);
-            true
-        } else {
-            false
-        }
-    }
-
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
         self.in_capture = false;
         self.space_held = false;
