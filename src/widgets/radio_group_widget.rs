@@ -292,7 +292,8 @@ impl RadioGroup {
         }
     }
 
-    /// Get the previous member in the list (with wrap).
+    /// Get the previous member in the list. Returns None at the boundary
+    /// so the framework can navigate away from the group.
     fn prev_member(&self) -> Option<RadioId> {
         if self.members.is_empty() {
             return None;
@@ -303,16 +304,15 @@ impl RadioGroup {
             .and_then(|f| self.members.iter().position(|&m| m == f))
             .unwrap_or(0);
 
-        // Wrap to end if at beginning
-        let prev_index = if current_index == 0 {
-            self.members.len() - 1
+        if current_index == 0 {
+            None // At boundary — let framework navigate away
         } else {
-            current_index - 1
-        };
-        Some(self.members[prev_index])
+            Some(self.members[current_index - 1])
+        }
     }
 
-    /// Get the next member in the list (with wrap).
+    /// Get the next member in the list. Returns None at the boundary
+    /// so the framework can navigate away from the group.
     fn next_member(&self) -> Option<RadioId> {
         if self.members.is_empty() {
             return None;
@@ -323,9 +323,12 @@ impl RadioGroup {
             .and_then(|f| self.members.iter().position(|&m| m == f))
             .unwrap_or(self.members.len() - 1);
 
-        // Wrap to beginning if at end
-        let next_index = (current_index + 1) % self.members.len();
-        Some(self.members[next_index])
+        let next_index = current_index + 1;
+        if next_index >= self.members.len() {
+            None // At boundary — let framework navigate away
+        } else {
+            Some(self.members[next_index])
+        }
     }
 }
 
