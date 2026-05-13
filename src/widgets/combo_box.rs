@@ -1885,6 +1885,15 @@ impl Widget for ComboBox {
                 }
                 _ => false,
             },
+            Event::Key(_) | Event::Text(_) => {
+                // SPEC-HAL-328 Category E: keyboard events only in Capture mode.
+                // In Navigation mode, return false → framework handles navigation.
+                if cx.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Capture {
+                    self.text_field.handle_event(cx, event, phase)
+                } else {
+                    false
+                }
+            }
             // Forward key-up, IME, and other events to TextField
             _ => self.text_field.handle_event(cx, event, phase),
         }
@@ -1909,7 +1918,8 @@ impl Widget for ComboBox {
 
     fn on_focus(&mut self, cx: &mut EventContext) {
         self.focused = true;
-        self.text_field.on_focus(cx);
+        // SPEC-HAL-328 Category E: do NOT activate the embedded TextField
+        // in Navigation mode. TextField is activated only on Capture entry.
         let anim = Animation {
             from: self.focus_t.get(),
             to: 1.0,
@@ -1961,6 +1971,8 @@ impl Widget for ComboBox {
 
     fn on_capture_enter(&mut self, cx: &mut EventContext) {
         self.in_capture = true;
+        // SPEC-HAL-328 Category E: activate the embedded TextField now.
+        self.text_field.on_focus(cx);
         // SPEC-HAL-328 Category E: I/Enter (via enter_widget action) opens popup.
         if self.popup_closing.get() {
             self.popup_closing.set(false);
@@ -1973,8 +1985,10 @@ impl Widget for ComboBox {
         }
     }
 
-    fn on_capture_leave(&mut self, _cx: &mut EventContext) {
+    fn on_capture_leave(&mut self, cx: &mut EventContext) {
         self.in_capture = false;
+        // SPEC-HAL-328 Category E: deactivate the embedded TextField.
+        self.text_field.on_blur(cx);
         if self.popup_open.get() {
             self.close_without_commit();
         }
