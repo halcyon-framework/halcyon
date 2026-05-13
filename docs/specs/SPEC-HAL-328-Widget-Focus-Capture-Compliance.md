@@ -183,6 +183,12 @@ separate interaction context.
 **Visual:** Focus ring in Navigation. Capture indicator +
 open popup in Capture.
 
+**hjkl in Capture mode:** When popup is open and focus is
+on the option list, `j/k` navigate options (widget-internal
+translation). When typing in the text field, `j/k` type
+letters. This translation is widget-level — the framework
+cannot know whether the user is browsing vs typing.
+
 ---
 
 ### 3.6 Category F: Display-Only (Not Focusable)

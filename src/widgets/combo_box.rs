@@ -1619,66 +1619,36 @@ impl Widget for ComboBox {
                 }
             }
             Event::Text(te) => {
-                // j/k navigation when popup is open and option list is focused.
-                // Checked BEFORE the self.focused guard because PropertyEditor
-                // forwards events via dispatch_to_child without granting
-                // framework focus — self.focused is false in that context.
-                if self.popup_open.get()
-                    && self.focus_zone == PopupFocusZone::OptionList
-                    && te.text.len() == 1
-                    && !te.modifiers.ctrl
-                    && !te.modifiers.alt
-                    && !te.modifiers.meta
+                if cx.keyboard_mode
+                    != crate::core::event::KeyboardAuthorityMode::Capture
                 {
-                    match te.text.chars().next().unwrap() {
-                        'j' | 'J' => {
+                    return false;
+                }
+
+                // When browsing popup options, translate hjkl to navigation.
+                // When typing in the text field, pass through as text.
+                if self.popup_open.get() {
+                    match te.text.as_str() {
+                        "j" => {
                             self.highlight_next();
                             self.ensure_highlight_visible();
+                            self.focus_zone = PopupFocusZone::OptionList;
+                            cx.request_continuous_frames();
                             return true;
                         }
-                        'k' | 'K' => {
+                        "k" => {
                             self.highlight_prev();
                             self.ensure_highlight_visible();
-                            return true;
-                        }
-                        'i' | 'I' => {
-                            if self.highlighted_id.is_some() {
-                                self.attempt_commit(CommitSource::Selection, cx);
-                            } else {
-                                self.close_without_commit();
-                            }
+                            self.focus_zone = PopupFocusZone::OptionList;
+                            cx.request_continuous_frames();
                             return true;
                         }
                         _ => {}
                     }
                 }
-                if !self.focused {
-                    return false;
-                }
-                let handled = self.text_field.handle_event(cx, event, phase);
-                if handled {
-                    // Don't open popup during loading — external provider will open it
-                    // via set_loading(false) when results arrive.
-                    if !self.loading {
-                        if self.popup_closing.get() {
-                            self.popup_closing.set(false);
-                            self.popup_open_time_ms.set(cx.frame_time_ms());
-                        } else if !self.popup_open.get() {
-                                            self.popup_open.set(true);
-                            self.popup_t.set(0.0);
-                            self.popup_open_time_ms.set(cx.frame_time_ms());
-                            self.popup_scroll_row = 0;
-                        }
-                    }
-                    self.focus_zone = PopupFocusZone::TextInput;
-                    let intent = SearchIntent {
-                        query: self.text_field.text().to_owned(),
-                        origin: SearchIntentOrigin::TextInput,
-                    };
-                    self.handle_search_intent(intent);
-                    self.ensure_highlight_visible();
-                }
-                handled
+
+                // Default: forward to TextField for text input
+                self.text_field.handle_event(cx, event, phase)
             }
             Event::Pointer(pe) => match pe.kind {
                 PointerEventKind::Down => {
