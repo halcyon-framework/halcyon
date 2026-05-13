@@ -1014,8 +1014,9 @@ impl Widget for SpinBox {
         !self.state.disabled
     }
 
-    fn on_capture_enter(&mut self, _cx: &mut EventContext) {
-        // SpinBox already handles arrow keys when focused — no additional state needed
+    fn on_capture_enter(&mut self, cx: &mut EventContext) {
+        // SPEC-HAL-328 Category C: I/Enter enters Capture → start editing.
+        self.enter_edit_mode(cx);
     }
 
     fn on_capture_leave(&mut self, cx: &mut EventContext) {

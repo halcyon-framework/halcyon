@@ -400,13 +400,20 @@ impl Widget for RadioGroup {
             button.paint_with_group(cx, button_rect, &self.state);
         }
 
-        // Focus ring on the currently focused option row, not the entire group.
+        // Focus ring on the radio circle, not the full row.
         if let Some(focused_id) = self.state.focused {
             if let Some(idx) = self.members.iter().position(|&m| m == focused_id) {
-                let y = rect.y + (idx as f32) * member_height;
-                let focus_rect =
-                    RectF::new(rect.x, y, self.cached_content_width, member_height);
-                cx.paint_focus_ring(focus_rect, self.focus_t.get(), 0.0);
+                let option_x = rect.x;
+                let option_y = rect.y + (idx as f32) * member_height;
+                let row_h = member_height;
+                let circle_size = cx.theme.geometry.checkbox.size;
+                let circle_rect = RectF::new(
+                    option_x,
+                    option_y + (row_h - circle_size) / 2.0,
+                    circle_size,
+                    circle_size,
+                );
+                cx.paint_focus_ring(circle_rect, self.focus_t.get(), circle_size / 2.0);
             }
         }
     }
@@ -511,12 +518,9 @@ impl Widget for RadioGroup {
                     }
                 }
                 KeyCode::Escape => {
-                    if let Some(focused) = self.state.focused {
-                        self.on_semantic_event(RadioGroupEvent::Cancel(focused));
-                        true
-                    } else {
-                        false
-                    }
+                    // Category B: never consume Escape.
+                    // Framework handles defocus (SPEC-HAL-328 INV-FC-5).
+                    false
                 }
                 _ => false,
             },
