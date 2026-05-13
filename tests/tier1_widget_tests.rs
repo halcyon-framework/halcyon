@@ -245,6 +245,7 @@ fn test_button_state_machine() {
         None,  // SPEC-HAL-021 Stage 2.5: Animation capability optional
         false, // has_pointer_capture
         false, // SPEC-HAL-268: Not relevant for tests
+        crate::core::event::KeyboardAuthorityMode::Navigation,
     );
     let down_event = Event::Pointer(PointerEvent {
         id: PointerId::MOUSE,
@@ -270,6 +271,7 @@ fn test_button_state_machine() {
         None,  // SPEC-HAL-021 Stage 2.5: Animation capability optional
         false, // has_pointer_capture
         false, // SPEC-HAL-268: Not relevant for tests
+        crate::core::event::KeyboardAuthorityMode::Navigation,
     );
     let up_event = Event::Pointer(PointerEvent {
         id: PointerId::MOUSE,

@@ -4715,27 +4715,62 @@ impl EventRouter {
                     }
                 }
 
-                // SPEC-HAL-038 Stage 5: Intercept arrow keys for directional navigation
-                let arrow_direction = match key_code {
-                    KeyCode::Up => Some(Direction::Up),
-                    KeyCode::Down => Some(Direction::Down),
-                    KeyCode::Left => Some(Direction::Left),
-                    KeyCode::Right => Some(Direction::Right),
-                    _ => None,
-                };
-                if let Some(dir) = arrow_direction {
-                    if let Some(root_id) = root {
-                        if self.navigate_directional(tree, root_id, dir, domain_state) {
-                            // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
-                            self.complete_remaining_phases(
-                                InputPipelinePhase::Routing,
-                                pointer_id,
-                                event_kind,
-                            );
-                            return;
+                match translated_key {
+                    KeyCode::Left | KeyCode::Right => {
+                        // SPEC-HAL-326: Tree navigation only for Left/Right.
+                        // No geometric fallback — prevents chaotic jumps.
+                        let direction = if translated_key == KeyCode::Left {
+                            Direction::Left
+                        } else {
+                            Direction::Right
+                        };
+                        if let Some(focused_id) = domain_state.focus_manager.focused() {
+                            if let Some(target) =
+                                Self::navigate_tree_structured(tree, focused_id, direction)
+                            {
+                                self.request_focus_for_widget(tree, target, domain_state);
+                                self.complete_remaining_phases(
+                                    InputPipelinePhase::Routing,
+                                    pointer_id,
+                                    event_kind,
+                                );
+                                return;
+                            }
                         }
                     }
-                    // No root or no navigation target, fall through to normal routing
+                    KeyCode::Up | KeyCode::Down => {
+                        // Tree navigation first, geometric fallback for Up/Down
+                        let direction = if translated_key == KeyCode::Up {
+                            Direction::Up
+                        } else {
+                            Direction::Down
+                        };
+                        if let Some(focused_id) = domain_state.focus_manager.focused() {
+                            if let Some(target) =
+                                Self::navigate_tree_structured(tree, focused_id, direction)
+                            {
+                                self.request_focus_for_widget(tree, target, domain_state);
+                                self.complete_remaining_phases(
+                                    InputPipelinePhase::Routing,
+                                    pointer_id,
+                                    event_kind,
+                                );
+                                return;
+                            }
+                        }
+                        // Geometric fallback for Up/Down only
+                        if let Some(root_id) = root {
+                            if self.navigate_directional(tree, root_id, direction, domain_state) {
+                                self.complete_remaining_phases(
+                                    InputPipelinePhase::Routing,
+                                    pointer_id,
+                                    event_kind,
+                                );
+                                return;
+                            }
+                        }
+                    }
+                    _ => {}
                 }
 
                 // No fallback handled it, route normally (will be a no-op if already dispatched)
@@ -4831,59 +4866,46 @@ impl EventRouter {
                 // SPEC-HAL-326: In Navigation mode, translate hjkl/i to
                 // Key events so widgets receive Left/Right/Up/Down/Enter
                 // (not Text events they can't handle).
-                let consumed = if domain_state.keyboard_mode
+                let translated = if domain_state.keyboard_mode
                     == crate::core::event::KeyboardAuthorityMode::Navigation
                 {
-                    let translated = first_char.and_then(|ch| match ch {
+                    first_char.and_then(|ch| match ch {
                         'h' => Some(KeyCode::Left),
                         'j' => Some(KeyCode::Down),
                         'k' => Some(KeyCode::Up),
                         'l' => Some(KeyCode::Right),
                         'i' => Some(KeyCode::Enter),
                         _ => None,
-                    });
+                    })
+                } else {
+                    None
+                };
 
-                    if let Some(key_code) = translated {
-                        // Dispatch as Key event — widget sees Left/Right/etc.
-                        if let Some(focused_id) = domain_state.focus_manager.focused() {
-                            let key_event = crate::core::event::KeyEvent {
-                                key_code,
-                                is_down: true,
-                                is_repeat: false,
-                                modifiers,
-                                text: None,
-                            };
-                            self.dispatch_to_widget(
-                                tree,
-                                focused_id,
-                                &Event::Key(key_event),
-                                EventPhase::Target,
-                                text_engine_ptr,
-                                domain_state,
-                                None,
-                            )
-                        } else {
-                            false
-                        }
+                let consumed = if let Some(key_code) = translated {
+                    // Dispatch as Key event — widget sees Left/Right/etc.
+                    if let Some(focused_id) = domain_state.focus_manager.focused() {
+                        let key_event = crate::core::event::KeyEvent {
+                            key_code,
+                            is_down: true,
+                            is_repeat: false,
+                            modifiers,
+                            text: None,
+                        };
+                        self.dispatch_to_widget(
+                            tree,
+                            focused_id,
+                            &Event::Key(key_event),
+                            EventPhase::Target,
+                            text_engine_ptr,
+                            domain_state,
+                            None,
+                        )
                     } else {
-                        // Not a nav key — dispatch as normal Text event
-                        if let Some(focused_id) = domain_state.focus_manager.focused() {
-                            let text_event = crate::core::event::TextInputEvent { text, modifiers };
-                            self.dispatch_to_widget(
-                                tree,
-                                focused_id,
-                                &Event::Text(text_event),
-                                EventPhase::Target,
-                                text_engine_ptr,
-                                domain_state,
-                                None,
-                            )
-                        } else {
-                            false
-                        }
+                        false
                     }
                 } else {
-                    // Capture mode: dispatch as Text (typing the letter)
+                    // Non-translated path: Navigation+non-nav char OR Capture mode.
+                    // Dispatch as Text (typing the letter or normal text input).
                     if let Some(focused_id) = domain_state.focus_manager.focused() {
                         let text_event = crate::core::event::TextInputEvent { text, modifiers };
                         self.dispatch_to_widget(
@@ -4899,6 +4921,50 @@ impl EventRouter {
                         false
                     }
                 };
+
+                // Widget didn't handle it — try tree navigation
+                if !consumed {
+                    if let Some(key_code) = translated {
+                        let direction = match key_code {
+                            KeyCode::Left => Some(Direction::Left),
+                            KeyCode::Right => Some(Direction::Right),
+                            KeyCode::Up => Some(Direction::Up),
+                            KeyCode::Down => Some(Direction::Down),
+                            _ => None,
+                        };
+                        if let Some(dir) = direction {
+                            if let Some(focused_id) = domain_state.focus_manager.focused() {
+                                if let Some(target) =
+                                    Self::navigate_tree_structured(tree, focused_id, dir)
+                                {
+                                    self.request_focus_for_widget(tree, target, domain_state);
+                                    self.continuous_frames_requested = true;
+                                    self.complete_remaining_phases(
+                                        InputPipelinePhase::Routing,
+                                        pointer_id,
+                                        event_kind,
+                                    );
+                                    return;
+                                }
+                            }
+                            // For Up/Down: geometric fallback
+                            if matches!(dir, Direction::Up | Direction::Down) {
+                                if let Some(root_id) = root {
+                                    if self.navigate_directional(tree, root_id, dir, domain_state) {
+                                        self.continuous_frames_requested = true;
+                                        self.complete_remaining_phases(
+                                            InputPipelinePhase::Routing,
+                                            pointer_id,
+                                            event_kind,
+                                        );
+                                        return;
+                                    }
+                                }
+                            }
+                            // Left/Right with no tree target: do nothing (no geometric chaos)
+                        }
+                    }
+                }
 
                 // SPEC-HAL-176: Binding registry fallback for unconsumed TextInput.
                 // Mirrors arrow spatial nav fallback at KeyDown line 4278.

@@ -3605,6 +3605,7 @@ impl TextArea {
             None,  // SPEC-HAL-021 Stage 2.5: Animation capability optional
             false, // has_pointer_capture
             false, // SPEC-HAL-268: Not relevant for test helpers
+            crate::core::event::KeyboardAuthorityMode::Navigation,
         );
         self.handle_scrollbar_down(&mut cx, &pe)
     }
@@ -3629,6 +3630,7 @@ impl TextArea {
             None,  // SPEC-HAL-021 Stage 2.5: Animation capability optional
             false, // has_pointer_capture
             false, // SPEC-HAL-268: Not relevant for test helpers
+            crate::core::event::KeyboardAuthorityMode::Navigation,
         );
         self.handle_scrollbar_h_down(&mut cx, &pe)
     }

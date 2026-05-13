@@ -98,6 +98,7 @@ fn get_event_context(tree: &mut WidgetTree, root: NodeId) -> EventContext<'_> {
         None,  // SPEC-HAL-021 Stage 2.5: Animation capability optional
         false, // has_pointer_capture
         false, // SPEC-HAL-268: Not relevant for tests
+        crate::core::event::KeyboardAuthorityMode::Navigation,
     )
 }
 
