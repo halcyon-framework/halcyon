@@ -2760,7 +2760,41 @@ impl EventRouter {
             }
         }
 
-        // If a widget is focused, clear focus
+        // SPEC-HAL-328 INV-FC-7: In Navigation mode, Escape defocuses.
+        // The last focused widget is remembered so the next navigation
+        // input can resume focus from that widget.
+        if domain_state.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Navigation {
+            if domain_state.focus_manager.focused().is_some() {
+                use crate::core::widget::EventContext;
+                let focused_id = domain_state.focus_manager.focused().unwrap();
+                domain_state.focus_manager.defocus();
+                // Trigger on_blur for the widget
+                let tree_ptr = tree as *mut WidgetTree;
+                let clipboard_ptr = self.clipboard_ptr();
+                if let Some(node_id) = tree.find_node_by_widget_id(focused_id) {
+                    if let Some(node) = tree.node_mut(node_id) {
+                        let mut cx = EventContext::new(
+                            focused_id,
+                            tree_ptr,
+                            self.frame_time_ms,
+                            clipboard_ptr,
+                            None,
+                            None,
+                            false,
+                            false,
+                            domain_state.keyboard_mode,
+                        );
+                        node.widget.on_blur(&mut cx);
+                    }
+                }
+                // Reveal target is no longer valid.
+                self.pending_focus_reveal = None;
+                tracing::debug!("SPEC-HAL-328 INV-FC-7: ESC defocused (parked)");
+                return true;
+            }
+        }
+
+        // Capture mode (or no widget focused) → fall back to clear_focus.
         if domain_state.focus_manager.focused().is_some() {
             self.clear_focus(tree, domain_state);
             tracing::debug!("SPEC-HAL-038 Stage 5: ESC cleared focus");
@@ -3078,6 +3112,25 @@ impl EventRouter {
         use crate::runtime::actions::ActionId;
 
         let focused_id = domain_state.focus_manager.focused();
+
+        // SPEC-HAL-328 INV-FC-7: If no widget is focused, the first
+        // navigation key after defocus resumes focus on the parked
+        // widget rather than navigating from the top of the tree.
+        let is_nav_action = matches!(
+            action_id,
+            ActionId::FOCUS_NEXT
+                | ActionId::FOCUS_PREV
+                | ActionId::FOCUS_UP
+                | ActionId::FOCUS_DOWN
+                | ActionId::FOCUS_LEFT
+                | ActionId::FOCUS_RIGHT
+        );
+        if is_nav_action && domain_state.focus_manager.focused().is_none() {
+            if let Some(last) = domain_state.focus_manager.resume_focus() {
+                self.request_focus_for_widget(tree, last, domain_state);
+                return true;
+            }
+        }
 
         match action_id {
             ActionId::FOCUS_NEXT => {

@@ -35,6 +35,12 @@ H/J/K/L type characters (text widgets) or are consumed
 by the widget. Escape exits Capture and returns to
 Navigation.
 
+**Escape in Navigation Mode** — removes focus entirely. No
+widget has focus, no focus ring is visible. The framework
+remembers the last focused widget. The next navigation key
+(Tab, arrows, HJKL) resumes focus from the remembered
+widget, not from the top of the tree.
+
 ---
 
 ## 3. Widget Categories
@@ -56,7 +62,7 @@ Never enter Capture mode.
 |---------------------|---------------------|--------------|
 | Arrows / HJKL       | framework navigates | N/A          |
 | I / Enter / Space    | fire action         | N/A          |
-| Escape               | (no effect)         | N/A          |
+| Escape               | defocus (park)      | N/A          |
 
 **Visual:** Focus ring in Navigation. Brief press animation
 on activation. No capture indicator.
@@ -81,7 +87,7 @@ Capture mode.
 |---------------------|----------------------------|--------------|
 | Arrows / HL         | navigate within widget     | N/A          |
 | I / Enter / Space    | activate focused item      | N/A          |
-| Escape               | (no effect)                | N/A          |
+| Escape               | defocus (park)             | N/A          |
 
 **Visual:** Focus ring on widget. Internal highlight on
 active segment/option.
@@ -114,7 +120,7 @@ between widgets.
 |---------------------|---------------------|---------------------|
 | Arrows / HJKL       | framework navigates | change value        |
 | I / Enter            | enter Capture       | (commit / no-op)    |
-| Escape               | (no effect)         | exit Capture        |
+| Escape               | defocus (park)      | exit Capture        |
 
 **Visual:** Focus ring in Navigation. Capture indicator
 (thicker/brighter border) in Capture.
@@ -144,7 +150,7 @@ interaction requires Capture mode.
 | H/J/K/L              | framework navigates | type letter         |
 | I / Enter            | enter Capture       | newline / commit    |
 | Other keys           | (no effect)         | type character      |
-| Escape               | (no effect)         | exit Capture        |
+| Escape               | defocus (park)      | exit Capture        |
 
 **Visual:** Focus ring in Navigation. Capture indicator +
 visible caret in Capture.
@@ -172,7 +178,7 @@ separate interaction context.
 |---------------------|---------------------|-----------------------|
 | Arrows / HJKL       | framework navigates | navigate popup items  |
 | I / Enter            | open popup          | select item / confirm |
-| Escape               | (no effect)         | close popup           |
+| Escape               | defocus (park)      | close popup           |
 
 **Visual:** Focus ring in Navigation. Capture indicator +
 open popup in Capture.
@@ -248,6 +254,10 @@ capture indicator in Capture mode.
 
 **INV-FC-6**: State changes from keyboard interaction MUST
 request continuous frames.
+
+**INV-FC-7**: Escape in Navigation mode clears focus. The
+last focused widget is remembered. Next navigation input
+resumes from the remembered widget.
 
 ---
 
