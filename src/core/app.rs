@@ -2523,6 +2523,7 @@ fn dispatch_engine_action(
     widget_tree: &mut WidgetTree,
     active_root: NodeId,
     domain_state: &mut crate::core::event::InteractionDomainState,
+    text_engine: &mut dyn crate::core::text_engine::TextEngine,
 ) -> bool {
     use crate::core::event::KeyboardAuthorityMode;
     use crate::runtime::binding_registry::InputPattern;
@@ -2566,6 +2567,7 @@ fn dispatch_engine_action(
                         id,
                         Some(active_root),
                         domain_state,
+                        text_engine,
                     ),
                     _ => false,
                 }
@@ -2596,6 +2598,7 @@ fn dispatch_engine_action(
                                 id,
                                 Some(active_root),
                                 domain_state,
+                                text_engine,
                             )
                         }
                         _ => false,
@@ -2943,6 +2946,7 @@ pub fn run_ui_loop<F>(
                 &mut widget_tree,
                 active_root,
                 domain_state,
+                text_engine.as_mut(),
             ) {
                 continue;
             }
@@ -7743,6 +7747,7 @@ impl App {
                                         &mut widget_tree,
                                         active_root,
                                         domain_state,
+                                        renderer.text_engine_mut(),
                                     ) {
                                         continue;
                                     }

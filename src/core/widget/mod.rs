@@ -1382,6 +1382,14 @@ impl<'a> EventContext<'a> {
         )
     }
 
+    /// Non-panicking accessor for callers that may run from lifecycle
+    /// callbacks (e.g., `on_capture_enter`) where text_engine may not be
+    /// available. Returns None instead of panicking; callers should defer
+    /// any layout-cache rebuild to the next paint/layout pass.
+    pub fn try_text_engine(&mut self) -> Option<&mut (dyn TextEngine + 'a)> {
+        self.text_engine.as_deref_mut()
+    }
+
     /// SPEC-HAL-021 Stage 2.5: Start an animation on the timeline.
     ///
     /// Returns a TransitionHandle that can be used to query the animated value.

@@ -3107,6 +3107,7 @@ impl EventRouter {
         action_id: crate::runtime::actions::ActionId,
         root: Option<crate::core::widget_tree::NodeId>,
         domain_state: &mut InteractionDomainState,
+        text_engine: &mut dyn crate::core::text_engine::TextEngine,
     ) -> bool {
         use crate::core::event::KeyboardAuthorityMode;
         use crate::runtime::actions::ActionId;
@@ -3182,7 +3183,10 @@ impl EventRouter {
                             tree_ptr,
                             self.frame_time_ms,
                             clipboard_ptr,
-                            None,
+                            Some(unsafe {
+                                &mut *(text_engine
+                                    as *mut dyn crate::core::text_engine::TextEngine)
+                            }),
                             None,
                             false,
                             false,
@@ -5114,7 +5118,10 @@ impl EventRouter {
                             );
                         if let Some(action_id) = binding_registry.lookup(&pattern) {
                             if action_id.is_engine_action() {
-                                self.handle_engine_action(tree, action_id, root, domain_state);
+                                let te = unsafe { &mut *text_engine_ptr.unwrap() };
+                                self.handle_engine_action(
+                                    tree, action_id, root, domain_state, te,
+                                );
                             }
                         }
                     }

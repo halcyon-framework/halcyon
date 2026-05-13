@@ -788,8 +788,11 @@ impl Widget for TagInput {
         let text_padding = t.geometry.text_field.padding_x;
 
         // ── Control background + border ──
+        // SPEC-HAL-328: capture indicator lives on the embedded inline_input
+        // (drawn by TextField::paint), not on the full TagInput rect. The
+        // outer border only reflects focus + validation state.
         let (border_color, border_width) =
-            t.control_border(self.focused, self.in_capture, self.validation_error);
+            t.control_border(self.focused, false, self.validation_error);
         let no_match_creating = self.in_capture
             && self.tag_creation_mode == TagCreationMode::Hybrid
             && !self.inline_input.text().is_empty()

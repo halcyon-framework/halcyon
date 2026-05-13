@@ -352,13 +352,17 @@ impl SpinBox {
         // Rebuild the editing_field cache NOW so paint between this event and
         // the next layout pass sees fresh data. Same pattern as ComboBox
         // attempt_commit (1afbcf29).
+        //
+        // Defensive: text_engine may not be available when on_capture_enter is
+        // dispatched from handle_engine_action. In that case, the next layout
+        // pass will rebuild the cache.
         let text_width =
             (self.cached_value_width - self.cached_text_field_padding_x * 2.0).max(0.0);
-        self.editing_field.rebuild_layout_cache(
-            text_width,
-            self.cached_font_size,
-            cx.text_engine(),
-        );
+        let font_size = self.cached_font_size;
+        if let Some(te) = cx.try_text_engine() {
+            self.editing_field
+                .rebuild_layout_cache(text_width, font_size, te);
+        }
         cx.request_keyboard_capture();
         cx.invalidate_layout();
     }
