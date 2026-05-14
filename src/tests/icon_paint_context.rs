@@ -303,6 +303,8 @@ fn test_paint_context_has_icon_registry() {
         &mut overlay_regions,
         &mut tooltip_triggers,
         1.0,
+        None,
+        crate::core::event::KeyboardAuthorityMode::Navigation,
     );
 
     assert!(
@@ -335,6 +337,8 @@ fn test_push_icon_through_paint_context() {
         &mut overlay_regions,
         &mut tooltip_triggers,
         1.0,
+        None,
+        crate::core::event::KeyboardAuthorityMode::Navigation,
     );
 
     // Push folder icon through the PaintContext scene sink
@@ -373,6 +377,8 @@ fn test_all_builtins_accessible() {
         &mut overlay_regions,
         &mut tooltip_triggers,
         1.0,
+        None,
+        crate::core::event::KeyboardAuthorityMode::Navigation,
     );
 
     let all_ids = [

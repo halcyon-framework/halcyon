@@ -8,7 +8,7 @@ pub mod guard;
 // ============================================================================
 
 use crate::core::authority::AuthorityOwner;
-use crate::core::event::{Event, EventPhase};
+use crate::core::event::{Event, EventPhase, KeyboardAuthorityMode};
 use crate::core::icon::IconRegistry;
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
@@ -502,6 +502,14 @@ pub struct PaintContext<'a> {
     /// SPEC-HAL-093 v3: Display DPI scale factor (1.0 = 100%, 1.5 = 150%, 2.0 = 200%).
     /// Used by widgets to snap paint rects to the physical pixel grid.
     pub scale_factor: f32,
+    /// SPEC-HAL-328 §12.6: TreeWidgetId of the focused widget at paint time,
+    /// as projected by the engine from `FocusManager::focused()`. None when no
+    /// widget is focused. Consumed by `PaintContext::is_focused`.
+    focused_widget: Option<TreeWidgetId>,
+    /// SPEC-HAL-328 §12.6: Keyboard authority mode at paint time, projected by
+    /// the engine from `InteractionDomainState::keyboard_mode`. Consumed by
+    /// `PaintContext::has_capture`.
+    keyboard_mode: KeyboardAuthorityMode,
 }
 
 impl<'a> PaintContext<'a> {
@@ -517,6 +525,8 @@ impl<'a> PaintContext<'a> {
         overlay_hit_regions: &'a mut Vec<OverlayHitRegion>,
         tooltip_triggers: &'a mut Vec<TooltipTrigger>,
         scale_factor: f32,
+        focused_widget: Option<TreeWidgetId>,
+        keyboard_mode: KeyboardAuthorityMode,
     ) -> Self {
         Self {
             tree,
@@ -534,6 +544,8 @@ impl<'a> PaintContext<'a> {
             current_node: None,
             tooltip_triggers,
             scale_factor,
+            focused_widget,
+            keyboard_mode,
         }
     }
 
@@ -543,6 +555,42 @@ impl<'a> PaintContext<'a> {
     /// Used for authority lookup.
     pub(crate) fn set_current_node(&mut self, node_id: crate::core::widget_tree::NodeId) {
         self.current_node = Some(node_id);
+    }
+
+    /// SPEC-HAL-328 §12.6: Whether the widget currently being painted holds
+    /// focus, per the framework's `FocusManager`.
+    ///
+    /// Returns false when no widget is focused, when this method is called
+    /// outside an active widget paint (current_node unset), or when the
+    /// current node's `TreeWidgetId` does not match the focused widget.
+    ///
+    /// INV-FC-NO-PARALLEL-STATE: This is the SOLE permitted source of
+    /// paint-time focus state. Widgets MUST NOT mirror this in local fields.
+    pub fn is_focused(&self) -> bool {
+        let Some(node_id) = self.current_node else {
+            return false;
+        };
+        let Some(focused) = self.focused_widget else {
+            return false;
+        };
+        self.tree
+            .node(node_id)
+            .map(|n| n.id == focused)
+            .unwrap_or(false)
+    }
+
+    /// SPEC-HAL-328 §12.6: Whether the widget currently being painted is
+    /// focused AND the keyboard authority mode is `Capture`.
+    ///
+    /// Equivalent to `self.is_focused() && keyboard_mode == Capture`. Use this
+    /// where the widget's visual differs by capture state (caret visibility,
+    /// editing chrome, etc.).
+    ///
+    /// INV-FC-NO-PARALLEL-STATE: This is the SOLE permitted source of
+    /// paint-time capture state. Widgets MUST NOT mirror `in_capture` /
+    /// `editing` flags for paint.
+    pub fn has_capture(&self) -> bool {
+        self.is_focused() && self.keyboard_mode == KeyboardAuthorityMode::Capture
     }
 
     /// SPEC-HAL-093 v3: Logical size of exactly 1 physical pixel at the current

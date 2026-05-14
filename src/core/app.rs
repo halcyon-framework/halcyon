@@ -1392,6 +1392,8 @@ pub fn build_scene(
     active_drag: Option<&crate::core::drag_drop::DragSession>,
     tooltip_triggers: &mut Vec<crate::model::tooltip::TooltipTrigger>,
     tooltip_render: Option<&TooltipRenderState>,
+    focused_widget: Option<TreeWidgetId>,
+    keyboard_mode: crate::core::event::KeyboardAuthorityMode,
 ) -> SceneGraph {
     // =========================================================================
     // SPEC-HAL-131A/C ENGINE LAW: Frame Pipeline Ordering
@@ -1583,6 +1585,8 @@ pub fn build_scene(
             active_drag,
             tooltip_triggers,
             tooltip_render,
+            focused_widget,
+            keyboard_mode,
         )
     };
 
@@ -1652,6 +1656,8 @@ pub fn run_single_frame(
             None, // No active drag in single-frame render
             &mut tooltip_triggers,
             None, // No tooltip in single-frame render
+            None, // No focused widget in single-frame render
+            crate::core::event::KeyboardAuthorityMode::Navigation,
         )
     };
 
@@ -2079,6 +2085,8 @@ pub fn paint_tree(
     active_drag: Option<&crate::core::drag_drop::DragSession>,
     tooltip_triggers: &mut Vec<crate::model::tooltip::TooltipTrigger>,
     tooltip_render: Option<&TooltipRenderState>,
+    focused_widget: Option<crate::utils::id::TreeWidgetId>,
+    keyboard_mode: crate::core::event::KeyboardAuthorityMode,
 ) -> (SceneGraph, Vec<crate::core::widget_tree::OverlayHitRegion>) {
     let mut scene_builder = SceneBuilder::with_scale_factor(scale_factor);
 
@@ -2101,6 +2109,8 @@ pub fn paint_tree(
             &mut overlay_hit_regions,
             tooltip_triggers,
             scale_factor,
+            focused_widget,
+            keyboard_mode,
         );
 
         // SPEC-HAL-024 Stage 7: Paint uses pre-computed absolute_paint_rect
@@ -3058,6 +3068,8 @@ pub fn run_ui_loop<F>(
         // Take pending focus reveal for post-layout scroll adjustment
         let pending_focus_reveal = event_router.take_pending_focus_reveal();
         let active_drag = interaction_domains.primary_state().drag_drop.session();
+        let focused_widget = interaction_domains.primary_state().focus_manager.focused();
+        let keyboard_mode = interaction_domains.primary_state().keyboard_mode;
         // SPEC-HAL-226A: Tick tooltip timer BEFORE build_scene so paint can render the tooltip.
         tooltip_manager.tick(frame_dt, frame_time_ms);
         let tooltip_render = if tooltip_manager.is_visible() {
@@ -3106,6 +3118,8 @@ pub fn run_ui_loop<F>(
             active_drag,
             &mut tooltip_triggers,
             tooltip_render.as_ref(),
+            focused_widget,
+            keyboard_mode,
         );
 
         // SPEC-HAL-260: Apply deferred focus + capture from layout phase.
@@ -8225,6 +8239,8 @@ impl App {
 
                                 let build_scene_start = Instant::now();
                                 let active_drag = interaction_domains.primary_state().drag_drop.session();
+                                let focused_widget = interaction_domains.primary_state().focus_manager.focused();
+                                let keyboard_mode = interaction_domains.primary_state().keyboard_mode;
 
                                 // SPEC-HAL-226A: Tick tooltip timer BEFORE build_scene.
                                 tooltip_manager.tick(frame_dt, frame_time_ms);
@@ -8274,6 +8290,8 @@ impl App {
                                     active_drag,
                                     &mut tooltip_triggers,
                                     tooltip_render.as_ref(),
+                                    focused_widget,
+                                    keyboard_mode,
                                 );
                                 resize_profiler::add_build_scene_time_us(build_scene_start.elapsed().as_micros() as u64);
 

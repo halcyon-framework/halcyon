@@ -591,6 +591,8 @@ fn test_authority_lookup_in_paint() {
         &mut overlay_regions,
         &mut tooltip_triggers,
         1.0,
+        None,
+        crate::core::event::KeyboardAuthorityMode::Navigation,
     );
     cx.set_current_node(footer_id);
 
@@ -779,6 +781,8 @@ fn test_full_phase_sequence() {
             &mut overlay_regions,
             &mut tooltip_triggers,
             1.0,
+            None,
+            crate::core::event::KeyboardAuthorityMode::Navigation,
         );
         cx.set_current_node(footer_id);
 
