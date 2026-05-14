@@ -810,11 +810,12 @@ This supersedes the framework-owned indicator design from prior versions of this
 
 ### 12.1 Principle
 
-Every widget has a resting visual signature: borders, fills, shadows, accent colors, sculpting, gradient stops. Focus and capture states are expressed by **modulating one of these existing properties**, never by adding a new primitive.
+Every widget has a resting visual signature: borders, fills, shadows, accent colors, sculpting, gradient stops. Focus and capture states are expressed by **one coordinated emphasis pass** — a single, synchronized modulation of one or more existing properties, never by adding a new primitive.
 
 - No new borders, rings, overlays, glows, shadows, or geometries are added when a widget enters Navigation focus or Capture.
-- The widget's primitive count must not change between resting and focused / captured states.
-- The chosen modulated property must exist in the widget's resting paint.
+- The widget's primitive count, types, and z-layers must not change between resting and focused / captured states.
+- Every primitive that participates in the emphasis pass must exist in the widget's resting paint at perceptible intensity. A primitive at zero alpha / zero spread in resting that "appears" on focus is treated as a new primitive and is forbidden.
+- Multiple primitives MAY participate in the emphasis pass as long as they respond to the SAME state signal in coordination — shadow intensifies AND fill saturates AND border thickens together, never independently. The pass is one coherent shift in the widget's appearance.
 
 ### 12.2 State Queries
 
@@ -844,18 +845,18 @@ The widget pushes its border with the returned color and width at its normal bor
 
 ### 12.4 Per-Widget Indication Patterns
 
-The modulated property depends on the widget's resting signature. Each widget picks **one** property from its existing paint and modulates only that. The choice is per-widget design and must be approved as part of the widget's migration; the constraint is uniform across categories: the chosen property must exist in the resting (unfocused) paint, and no new primitive is introduced.
+The modulated properties depend on the widget's resting signature. Each widget defines a coordinated emphasis pass — one to several existing properties modulating in concert under focus / capture. The pass design is per-widget and must be approved as part of the widget's migration. Uniform constraints: every modulated property must exist in the resting paint at perceptible intensity; primitive count / types / z-layers do not change; the modulations respond to the same state signal (`cx.is_focused()` / `cx.has_capture()`).
 
-| Category | Representative widgets | Resting signature | Focus/Capture modulation |
-|----------|------------------------|-------------------|---------------------------|
-| Text inputs | TextField, TextArea, ComboBox trigger, SpinBox value-field, DatePickerField, ColorPickerField, TimePicker, TagInput, embedded slider value-fields | Intrinsic 1px border + inset shadow + content area | `Theme::control_border` per §12.3 — border color swaps `borders.default` → `borders.focus`, width thickens `1.0` → `2.0` in Capture |
-| Continuous-value controls | Slider, RangeSlider, radial gauges | Track + thumb + accent fill | Accent fill color saturates from `accents.primary` toward `accents.hover` |
-| Activation toggles | Checkbox, Switch | Box / rail border + checkmark / knob | Box / rail border color swaps `borders.default` → `borders.focus`; width unchanged or thickened to `focus_ring.focused_width` |
-| Activation buttons | Button | Gradient stops + sculpted highlight/shadow border | Sculpted highlight stop swaps to `borders.focus` |
-| Scope containers | RadioGroup, SegmentedControl, TabBar, BreadcrumbBar | Active item's existing emphasis (selected fill, active tab background) | Focused internal item's existing emphasis intensifies — its intrinsic border thickens or its background shifts toward the corresponding hover state |
-| Popup contents | ComboBox option list, DatePicker grid, color picker swatches | Item resting background + hover state | Highlighted item's existing hover background intensifies (single increment of the hover blend already present); no new ring around the popup or the highlighted item |
-| List / tree rows | ListView, TreeView rows / cells | Row resting background, alternating-row fill, hover background | Focused row's existing hover-state background intensifies |
-| Display-only | Label, GroupBox, ProgressBar, Separator, BusyIndicator, FlowGrid, Flex, ScrollArea, StatusLabel | — | None — Category F widgets are not focusable |
+| Category | Representative widgets | Resting signature | Coordinated emphasis pass (focus / capture) |
+|----------|------------------------|-------------------|----------------------------------------------|
+| Text inputs | TextField, TextArea, ComboBox trigger, SpinBox value-field, DatePickerField, ColorPickerField, TimePicker, TagInput, embedded slider value-fields | Intrinsic 1px border + inset shadow + content area | `Theme::control_border` per §12.3 — border color swaps `borders.default` → `borders.focus`, width thickens `1.0` → `2.0` in Capture. The existing inset shadow MAY also intensify in coordination if the widget's design calls for it. |
+| Continuous-value controls | Slider, RangeSlider, radial gauges | Track sculpting (shadow edges + highlight edges) + thumb + accent fill | **Coordinated:** track sculpting edges intensify (`borders.shadow` → toward `borders.focus`-tinted shadow, or alpha/spread bump), AND accent fill saturates from `accents.primary` toward `accents.hover`. Both modulations are in the same emphasis pass. |
+| Activation toggles | Checkbox, Switch | Box / rail border + checkmark / knob | Box / rail border color swaps `borders.default` → `borders.focus`; width MAY thicken to `focus_ring.focused_width`. Sculpting edges (if present) MAY intensify in coordination. |
+| Activation buttons | Button | Gradient stops + sculpted highlight/shadow border | Sculpted highlight stop swaps to `borders.focus`; gradient stops MAY tint coordinately. |
+| Scope containers | RadioGroup, SegmentedControl, TabBar, BreadcrumbBar | Active item's existing emphasis (selected fill, active tab background, member border) | Focused internal item's existing emphasis intensifies via coordinated modulation of its intrinsic border + background. |
+| Popup contents | ComboBox option list, DatePicker grid, color picker swatches | Item resting background + hover state | Highlighted item's existing hover background intensifies; no new ring around the popup or the highlighted item. |
+| List / tree rows | ListView, TreeView rows / cells | Row resting background, alternating-row fill, hover background | Focused row's existing hover-state background intensifies; row separator color MAY tint coordinately. |
+| Display-only | Label, GroupBox, ProgressBar, Separator, BusyIndicator, FlowGrid, Flex, ScrollArea, StatusLabel | — | None — Category F widgets are not focusable. |
 
 ### 12.5 Composite Widget Internal Focus
 
@@ -867,11 +868,19 @@ The composite paints the focused internal element's modulated property per §12.
 
 **INV-FC-NO-PARALLEL-STATE.** Widgets MUST NOT maintain `in_capture` / `editing` / `captured` / equivalent boolean fields tracking focus or capture state. Capture state is queried at the point of use via `cx.has_capture()` (paint) or `cx.keyboard_mode == KeyboardAuthorityMode::Capture` (event handlers). The widget MAY keep `self.focused: bool` updated by `on_focus` / `on_blur` for orthogonal purposes (caret-blink scheduling, hover suppression), but MUST NOT make it the sole input to focus/capture visual indication.
 
-**INV-FC-NO-NEW-GEOMETRY.** The focus and capture indication MUST be a modulation of a primitive the widget already paints in its resting (unfocused, uncaptured) state. The widget's primitive count, primitive types, and primitive z-layers MUST NOT change between resting and focused / captured states. Adding a new border, ring, overlay, glow, or shadow on focus or capture entry is forbidden.
+**INV-FC-NO-NEW-GEOMETRY.** Every primitive that participates in the focus/capture emphasis pass MUST exist in the widget's resting (unfocused, uncaptured) paint at perceptible intensity. The widget's primitive count, primitive types, and primitive z-layers MUST NOT change between resting and focused / captured states. Adding a new border, ring, overlay, glow, or shadow on focus or capture entry is forbidden.
+
+A primitive emitted at zero alpha or zero spread at rest, becoming visible only on focus, is treated as new geometry — at zero it effectively does not exist, so its visual appearance on focus is an addition. Reference rule: would the primitive be visually distinguishable from "not painted" in resting state? If no, the primitive does not exist in resting and cannot participate in the emphasis pass.
 
 **INV-FC-CONTROL-BORDER.** Controls with an intrinsic border (the categories listed in the first row of §12.4) consult `Theme::control_border(focused, captured, error)` as the canonical source for border color and width. Direct selection of border color or width based on focus/capture state outside this helper is forbidden; centralization of the branch logic in one helper is required so future SPEC adjustments propagate uniformly.
 
-**INV-FC-SINGLETON.** Exactly one focus/capture visual indication is present per widget per frame. If a widget's resting signature contains multiple modulatable elements (e.g., Slider has both thumb fill and accent fill), one is chosen for indication and the others remain at resting values. The choice is per-widget design.
+**INV-FC-SINGLETON.** A widget's focus/capture visual indication is a single coordinated emphasis pass per frame. The pass MAY modulate multiple existing primitives in concert (shadow + fill + border + sculpting, etc.) provided that:
+
+1. Every modulated primitive exists in the widget's resting paint at perceptible intensity (INV-FC-NO-NEW-GEOMETRY).
+2. All modulated primitives respond to the same state signal (`cx.is_focused()` / `cx.has_capture()`). They modulate together, not independently — they cannot represent different states.
+3. The total visual change between resting and focused / captured remains coherent (one shift, not a chaotic ensemble). Subtle and coordinated, not loud.
+
+"Singleton" refers to the emphasis pass, not to the primitive count. The intent is to express one state change clearly. The choice of which primitives participate is per-widget design.
 
 **INV-FC-NO-OVERLAY-PAINT.** No widget paints at `LAYER_FOCUS` for the purpose of focus or capture indication. Indication occurs through the widget's existing primitives at their normal z-layers.
 
@@ -883,7 +892,7 @@ The composite paints the focused internal element's modulated property per §12.
 
 ### 12.7 Prohibitions
 
-**FORBID-FC-NEW-PRIMITIVE.** No widget shall introduce a new visual primitive (border, ring, shadow, overlay, glow, gradient layer) to indicate focus or capture state. Existing primitives are modulated; no primitive is added between the resting and focused/captured paints.
+**FORBID-FC-NEW-PRIMITIVE.** No widget shall introduce a new visual primitive (border, ring, shadow, overlay, glow, gradient layer) on focus or capture entry. The primitive set the widget paints in resting is the same set it paints in focused and captured states; only the attributes (color, alpha, width, spread) of those primitives may modulate. A primitive emitted at imperceptible intensity in resting that becomes perceptible only on focus violates this rule — at imperceptible intensity it is effectively new.
 
 **FORBID-FC-CAPTURE-COLOR.** `theme.focus_ring.capture_color` is removed. The captured state uses `colors.borders.focus` — same color as focused, distinguished only by width.
 
