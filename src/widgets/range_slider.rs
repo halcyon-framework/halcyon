@@ -14,7 +14,7 @@ use crate::core::event::{
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::paint::{RoundedCorners, TrackDisplayStyle};
-use crate::core::style::{BorderStyle, DecorationStack, DecorationState, FocusStyle};
+use crate::core::style::{BorderStyle, DecorationStack, DecorationState};
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
@@ -128,10 +128,6 @@ pub struct RangeSlider {
     // Animation state
     hover_t: Cell<f32>,
     hover_anim: Cell<Option<TransitionHandle>>,
-    focus_t: Cell<f32>,
-    focus_anim: Cell<Option<TransitionHandle>>,
-    /// SPEC-HAL-328 §12: capture indicator state.
-    in_capture: bool,
     drag_anim: Cell<Option<TransitionHandle>>,
     low_render_t: Cell<f32>,
     high_render_t: Cell<f32>,
@@ -172,9 +168,6 @@ impl RangeSlider {
             cached_handle_hit_width: 0.0,
             hover_t: Cell::new(0.0),
             hover_anim: Cell::new(None),
-            focus_t: Cell::new(0.0),
-            focus_anim: Cell::new(None),
-            in_capture: false,
             drag_anim: Cell::new(None),
             low_render_t: Cell::new(0.0),
             high_render_t: Cell::new(0.0),
@@ -482,24 +475,12 @@ impl RangeSlider {
             BorderStyle::new(geom.border_thickness, track_border, track_radius),
         );
 
-        let focused_and_enabled = self.focused && !self.disabled;
-        let stack = stack.with_focus(FocusStyle::shadow_ring(
-            theme.focus_ring.spread,
-            theme.focus_ring.softness,
-            theme
-                .colors
-                .borders
-                .focus
-                .with_alpha(theme.focus_ring.alpha),
-            track_radius,
-        ));
+        // SPEC-HAL-328 §12.4 (amended): No focus ring on the track. Focus and
+        // capture indication go through the accent-fill saturation modulation
+        // below. The track stack paints background + border only.
         let deco_state = DecorationState {
             focused: false,
-            focus_t: if focused_and_enabled {
-                self.focus_t.get()
-            } else {
-                0.0
-            },
+            focus_t: 0.0,
             hover_t: 0.0,
             draw_hover: false,
         };
@@ -529,14 +510,24 @@ impl RangeSlider {
         let fill_width = high_cx - low_cx;
         if fill_width > 0.0 {
             let fill_rect = RectF::new(low_cx, track_y, fill_width, track_thickness);
+            // SPEC-HAL-328 §12.4: accent fill saturates with focus / capture
+            // emphasis combined into the existing hover_t-driven blend.
+            let focus_emphasis = if cx.has_capture() {
+                1.0
+            } else if cx.is_focused() {
+                0.5
+            } else {
+                0.0
+            };
             let fill_color = if self.disabled {
                 theme.colors.borders.default
             } else {
+                let blend = self.hover_t.get().max(focus_emphasis);
                 theme
                     .colors
                     .accents
                     .primary
-                    .lerp(theme.colors.accents.hover, self.hover_t.get())
+                    .lerp(theme.colors.accents.hover, blend)
             };
             cx.scene.push_rounded_rect(
                 fill_rect,
@@ -614,27 +605,6 @@ impl RangeSlider {
         cx.scene
             .push_border_rect(bar_rect, theme.colors.borders.default, 1.0, 2, None);
 
-        // Focus ring
-        if self.focused && !self.disabled {
-            let focus_t = self.focus_t.get();
-            if focus_t > 0.001 {
-                let focus_color = theme
-                    .colors
-                    .borders
-                    .focus
-                    .with_alpha(theme.focus_ring.alpha * focus_t);
-                let focus_spread = theme.focus_ring.spread;
-                let focus_rect = RectF::new(
-                    bar_rect.x - focus_spread,
-                    bar_rect.y - focus_spread,
-                    bar_rect.width + 2.0 * focus_spread,
-                    bar_rect.height + 2.0 * focus_spread,
-                );
-                cx.scene
-                    .push_border_rect(focus_rect, focus_color, 1.5, 1, None);
-            }
-        }
-
         // Anchor tick marks
         let anchor_color = theme.colors.borders.strong;
         for &anchor in &self.anchors {
@@ -658,15 +628,28 @@ impl RangeSlider {
         let fill_width = high_x - low_x;
         if fill_width > 0.0 {
             let fill_rect = RectF::new(low_x, bar_y, fill_width, bar_height);
+            // SPEC-HAL-328 §12.4: accent fill saturates from `accents.primary`
+            // toward `accents.hover` by an emphasis factor that combines the
+            // existing center_hover_t-driven blend with focus / capture state.
+            // INV-FC-NO-NEW-GEOMETRY: same `fill_color` value used by the same
+            // `push_rect` call — no new primitive.
+            let focus_emphasis = if cx.has_capture() {
+                1.0
+            } else if cx.is_focused() {
+                0.5
+            } else {
+                0.0
+            };
             let ct = self.center_hover_t.get();
             let fill_color = if self.disabled {
                 theme.colors.borders.default
             } else {
+                let blend = (ct * 0.4).max(focus_emphasis);
                 theme
                     .colors
                     .accents
                     .primary
-                    .lerp(theme.colors.accents.hover, ct * 0.4)
+                    .lerp(theme.colors.accents.hover, blend)
             };
             cx.scene.push_rect(fill_rect, fill_color, 3, None);
         }
@@ -797,13 +780,6 @@ impl Widget for RangeSlider {
                     self.hover_anim.set(None);
                 }
             }
-            if let Some(handle) = self.focus_anim.get() {
-                if let Some(value) = cx.get_animation::<f32>(handle) {
-                    self.focus_t.set(value);
-                } else {
-                    self.focus_anim.set(None);
-                }
-            }
             // Consume bar hover zone animations
             if let Some(h) = self.low_edge_hover_anim.get() {
                 if let Some(v) = cx.get_animation::<f32>(h) {
@@ -837,14 +813,6 @@ impl Widget for RangeSlider {
                 self.paint_track_style(cx, rect)
             }
             TrackDisplayStyle::Bar | TrackDisplayStyle::Pill => self.paint_bar_style(cx, rect),
-        }
-
-        // SPEC-HAL-328 §12: capture indicator on the widget rect.
-        if self.in_capture {
-            let color = cx.theme.colors.borders.focus;
-            let w = 2.0 / cx.scale_factor;
-            cx.scene
-                .push_border_rect(rect, color, w, crate::core::paint::LAYER_FOCUS, None);
         }
     }
 
@@ -1055,38 +1023,14 @@ impl Widget for RangeSlider {
         !self.disabled
     }
 
-    fn on_focus(&mut self, cx: &mut EventContext) {
+    fn on_focus(&mut self, _cx: &mut EventContext) {
         self.focused = true;
         self.focused_handle = RangeHandle::Low;
-        let anim = Animation {
-            from: self.focus_t.get(),
-            to: 1.0,
-            duration: 0.08,
-            easing: Easing::EaseOut,
-        };
-        if let Some(handle) = cx.start_animation(anim) {
-            self.focus_anim.set(Some(handle));
-        } else {
-            self.focus_t.set(1.0);
-            self.focus_anim.set(None);
-        }
     }
 
-    fn on_blur(&mut self, cx: &mut EventContext) {
+    fn on_blur(&mut self, _cx: &mut EventContext) {
         self.focused = false;
         self.drag_mode = None;
-        let anim = Animation {
-            from: self.focus_t.get(),
-            to: 0.0,
-            duration: 0.08,
-            easing: Easing::EaseIn,
-        };
-        if let Some(handle) = cx.start_animation(anim) {
-            self.focus_anim.set(Some(handle));
-        } else {
-            self.focus_t.set(0.0);
-            self.focus_anim.set(None);
-        }
     }
 
     fn accepts_keyboard_activation(&self) -> bool {
@@ -1134,8 +1078,6 @@ impl Widget for RangeSlider {
     fn on_mount(&mut self) {
         self.hover_t.set(0.0);
         self.hover_anim.set(None);
-        self.focus_t.set(0.0);
-        self.focus_anim.set(None);
     }
 
     fn debug_type_name(&self) -> &'static str {
@@ -1147,10 +1089,10 @@ impl Widget for RangeSlider {
     }
 
     fn on_capture_enter(&mut self, _cx: &mut EventContext) {
-        self.in_capture = true;
+        // Capture state observed via PaintContext::has_capture(); no local mirror.
     }
 
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
-        self.in_capture = false;
+        // Capture state observed via PaintContext::has_capture(); no local mirror.
     }
 }
