@@ -11,7 +11,7 @@ use crate::core::event::{
 };
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size, snap_to_physical};
-use crate::core::paint::{Color, RoundedCorners, TrackDisplayStyle};
+use crate::core::paint::{Color, RoundedCorners, ShadowMode, TrackDisplayStyle};
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
@@ -602,6 +602,47 @@ impl Slider {
         self.cached_paint_width.set(bw);
         self.cached_track_offset_x.set(track_x - rect.x);
 
+        // SPEC-HAL-328 §12 (amended): one coordinated emphasis pass. The
+        // signal is `focus_emphasis`, used by both the shadow ring (added
+        // below) and the accent fill saturation (added later in this method).
+        // Resting = 0.0, Navigation focus = 0.5, Capture = 1.0.
+        let focus_emphasis = if cx.has_capture() {
+            1.0
+        } else if cx.is_focused() {
+            0.5
+        } else {
+            0.0
+        };
+
+        // SPEC-HAL-328 §12.4 (amended): coordinated emphasis pass — shadow
+        // ring channel. Renders at z=1 below all track primitives. Color
+        // lerps `borders.shadow` → `borders.focus` by focus_emphasis; alpha
+        // lerps from `focus_ring.alpha * 0.4` (subtle resting depth) toward
+        // full `focus_ring.alpha` at capture. INV-FC-NO-NEW-GEOMETRY: the
+        // primitive is present in every state at perceptible intensity;
+        // only its color and alpha attributes modulate.
+        let shadow_rest_alpha = theme.focus_ring.alpha * 0.4;
+        let shadow_full_alpha = theme.focus_ring.alpha;
+        let shadow_alpha =
+            shadow_rest_alpha + (shadow_full_alpha - shadow_rest_alpha) * focus_emphasis;
+        let shadow_color = theme
+            .colors
+            .borders
+            .shadow
+            .lerp(theme.colors.borders.focus, focus_emphasis)
+            .with_alpha(shadow_alpha);
+        cx.scene.push_shadow(
+            snapped_track,
+            0.0,
+            ShadowMode::Ring,
+            (0.0, 0.0),
+            theme.focus_ring.spread,
+            theme.focus_ring.softness,
+            shadow_color,
+            1,
+            None,
+        );
+
         // Background fill
         let track_bg = theme.colors.surfaces.content;
         cx.scene.push_rect(snapped_track, track_bg, 2, cx.scene_key);
@@ -645,15 +686,10 @@ impl Slider {
         let fill_width = thumb_center_x - bx;
         if fill_width > 0.0 {
             let fill_rect = RectF::new(bx, by, fill_width, bh);
-            // SPEC-HAL-328 §12.4: accent fill saturates with focus / capture
-            // emphasis combined into the existing hover_t-driven blend.
-            let focus_emphasis = if cx.has_capture() {
-                1.0
-            } else if cx.is_focused() {
-                0.5
-            } else {
-                0.0
-            };
+            // SPEC-HAL-328 §12.4 (amended): accent fill saturation is one
+            // channel of the coordinated emphasis pass; the shadow ring
+            // above is the other. Both modulate from the same focus_emphasis
+            // signal hoisted at the top of the method.
             let fill_color = if self.state.disabled {
                 theme.colors.borders.default
             } else {
