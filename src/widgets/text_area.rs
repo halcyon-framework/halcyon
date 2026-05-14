@@ -75,7 +75,8 @@ use crate::core::editing::{
 };
 use crate::core::editing_history::{EditKind, EditSnapshot, UndoHistory};
 use crate::core::event::{
-    Event, EventPhase, ImeEvent, KeyCode, KeyEvent, PointerButton, PointerEventKind,
+    Event, EventPhase, ImeEvent, KeyCode, KeyEvent, KeyboardAuthorityMode, PointerButton,
+    PointerEventKind,
 };
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
@@ -205,7 +206,6 @@ pub struct TextArea {
     state: TextAreaState,
     focused: bool,
     hover: bool,
-    in_capture: bool,
     /// SPEC-HAL-159: Visual-only blink state. Mutated during paint with AllowPaintMutationGuard.
     blink_last_ms: Cell<u64>,
     /// SPEC-HAL-159: Visual-only blink state. Mutated during paint with AllowPaintMutationGuard.
@@ -287,7 +287,6 @@ impl TextArea {
             state: TextAreaState::new(),
             focused: false,
             hover: false,
-            in_capture: false,
             blink_last_ms: Cell::new(0),
             blink_caret_visible: Cell::new(false),
             blink_accumulated_secs: Cell::new(0.0),
@@ -1654,9 +1653,12 @@ impl Widget for TextArea {
         let t = cx.theme;
         let geom = t.geometry.text_field; // Reuse text_field geometry for now
 
-        // Border (z=2 — painted BEHIND the inset background so only a 1px
-        // frame remains visible around the edges).
-        let (border_color, _border_width) = t.control_border(self.focused, self.in_capture, false);
+        // SPEC-HAL-328 §12: TextArea paints its resting border (color =
+        // borders.default) at all times. The framework paint pass emits the
+        // focus / capture ring on top at LAYER_FOCUS per the widget's
+        // `focus_indicator_geometry` hook (default = own_rect, radius 0).
+        // The orange `focus_ring.capture_color` is no longer consulted.
+        let border_color = t.colors.borders.default;
         cx.scene.push_rounded_rect(
             rect,
             border_color,
@@ -1868,7 +1870,7 @@ impl Widget for TextArea {
 
         // SPEC-EXIT-A1: Caret as text-native vertical bar
         // Rendered after all text nodes so it appears above glyphs
-        let caret_emitted = self.in_capture && self.blink_caret_visible.get();
+        let caret_emitted = cx.has_capture() && self.blink_caret_visible.get();
         if caret_emitted {
             let (_, caret_x) = self.caret_position(self.state.cursor.pos);
             let caret_y = self.caret_content_y();
@@ -1949,7 +1951,9 @@ impl Widget for TextArea {
         self.reset_caret_blink_on_activity(cx);
 
         // SPEC-HAL-108 §13: Centralized policy enforcement (focused Key/Text only)
-        if self.in_capture && matches!(event, Event::Key(_) | Event::Text(_)) {
+        if cx.keyboard_mode == KeyboardAuthorityMode::Capture
+            && matches!(event, Event::Key(_) | Event::Text(_))
+        {
             let policy = TextEditPolicy {
                 enabled: self.config.is_enabled,
                 read_only: self.config.is_read_only,
@@ -2280,7 +2284,7 @@ impl Widget for TextArea {
                 is_down: true,
                 modifiers,
                 ..
-            }) if self.in_capture => {
+            }) if cx.keyboard_mode == KeyboardAuthorityMode::Capture => {
                 // PERF: Early exit for key codes not handled by this match.
                 // During key repeat, the OS sends both KeyDown and Text events.
                 // Printable character KeyDown events fall through to `_ => {}`
@@ -2769,7 +2773,7 @@ impl Widget for TextArea {
                 }
                 cursor_moved
             }
-            Event::Text(text_event) if self.in_capture => {
+            Event::Text(text_event) if cx.keyboard_mode == KeyboardAuthorityMode::Capture => {
                 #[cfg(target_os = "macos")]
                 let shortcut_mod = text_event.modifiers.meta;
                 #[cfg(not(target_os = "macos"))]
@@ -2941,65 +2945,67 @@ impl Widget for TextArea {
                 self.reset_caret_blink(cx);
                 true
             }
-            Event::Ime(ime_event) if self.in_capture => match ime_event {
-                ImeEvent::PreEdit { text, cursor: _ } => {
-                    delegate::handle_ime_preedit(
-                        &mut self.state.ime_pre_composition_snapshot,
-                        &mut self.state.undo_history,
-                        self.state.document.text(),
-                        &self.state.cursor,
-                        &self.state.selection,
-                    );
-                    let _ = text;
-                    self.reset_caret_blink(cx);
-                    true
-                }
-                ImeEvent::Commit { text } => {
-                    self.state.undo_history.resume();
-                    let before = self
-                        .state
-                        .ime_pre_composition_snapshot
-                        .take()
-                        .unwrap_or_else(|| {
-                            delegate::capture_snapshot(
-                                self.state.document.text(),
-                                &self.state.cursor,
-                                &self.state.selection,
-                            )
-                        });
-                    // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
-                    if self.layout_dirty.get() {
-                        self.rebuild_layout_cache_now(cx.text_engine());
+            Event::Ime(ime_event) if cx.keyboard_mode == KeyboardAuthorityMode::Capture => {
+                match ime_event {
+                    ImeEvent::PreEdit { text, cursor: _ } => {
+                        delegate::handle_ime_preedit(
+                            &mut self.state.ime_pre_composition_snapshot,
+                            &mut self.state.undo_history,
+                            self.state.document.text(),
+                            &self.state.cursor,
+                            &self.state.selection,
+                        );
+                        let _ = text;
+                        self.reset_caret_blink(cx);
+                        true
                     }
-                    let boundaries = self.state.layout_cache.boundaries();
-                    delegate::perform_ime_commit_insert(
-                        self.state.document.content_mut(),
-                        &mut self.state.selection,
-                        &mut self.state.cursor,
-                        boundaries,
-                        text,
-                    );
-                    let timestamp = cx.frame_time_ms();
-                    self.record_edit(before, EditKind::ImeCommit, timestamp);
-                    self.state.document.mark_modified();
-                    self.layout_dirty.set(true);
-                    self.state.layout_cache.mark_stale();
-                    self.rebuild_layout_cache_now(cx.text_engine());
-                    cx.invalidate_layout();
-                    // Typing MUST trigger focus visibility (caret follow)
-                    self.needs_focus_visibility_update.set(true);
-                    self.reset_caret_blink(cx);
-                    true
+                    ImeEvent::Commit { text } => {
+                        self.state.undo_history.resume();
+                        let before = self
+                            .state
+                            .ime_pre_composition_snapshot
+                            .take()
+                            .unwrap_or_else(|| {
+                                delegate::capture_snapshot(
+                                    self.state.document.text(),
+                                    &self.state.cursor,
+                                    &self.state.selection,
+                                )
+                            });
+                        // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
+                        if self.layout_dirty.get() {
+                            self.rebuild_layout_cache_now(cx.text_engine());
+                        }
+                        let boundaries = self.state.layout_cache.boundaries();
+                        delegate::perform_ime_commit_insert(
+                            self.state.document.content_mut(),
+                            &mut self.state.selection,
+                            &mut self.state.cursor,
+                            boundaries,
+                            text,
+                        );
+                        let timestamp = cx.frame_time_ms();
+                        self.record_edit(before, EditKind::ImeCommit, timestamp);
+                        self.state.document.mark_modified();
+                        self.layout_dirty.set(true);
+                        self.state.layout_cache.mark_stale();
+                        self.rebuild_layout_cache_now(cx.text_engine());
+                        cx.invalidate_layout();
+                        // Typing MUST trigger focus visibility (caret follow)
+                        self.needs_focus_visibility_update.set(true);
+                        self.reset_caret_blink(cx);
+                        true
+                    }
+                    ImeEvent::Cancel => {
+                        delegate::handle_ime_cancel(
+                            &mut self.state.ime_pre_composition_snapshot,
+                            &mut self.state.undo_history,
+                        );
+                        self.reset_caret_blink(cx);
+                        true
+                    }
                 }
-                ImeEvent::Cancel => {
-                    delegate::handle_ime_cancel(
-                        &mut self.state.ime_pre_composition_snapshot,
-                        &mut self.state.undo_history,
-                    );
-                    self.reset_caret_blink(cx);
-                    true
-                }
-            },
+            }
             _ => false,
         }
     }
@@ -3013,7 +3019,7 @@ impl Widget for TextArea {
     }
 
     fn needs_animation(&self) -> bool {
-        self.in_capture || self.state.scroll.borrow().needs_animation()
+        self.focused || self.state.scroll.borrow().needs_animation()
     }
 
     fn wants_scroll(&self) -> bool {
@@ -3071,14 +3077,18 @@ impl Widget for TextArea {
     }
 
     fn on_capture_enter(&mut self, cx: &mut EventContext) {
-        self.in_capture = true;
         self.focused = true;
         self.reset_caret_blink_on_activity(cx);
     }
 
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
-        self.in_capture = false;
         // Keep focused — capture release doesn't blur
+    }
+
+    /// SPEC-HAL-328 §12: TextArea uses the framework focus indicator paint
+    /// pass. Returns `false` so the framework emits the §12-compliant ring.
+    fn paints_own_focus_indicator(&self) -> bool {
+        false
     }
 
     fn debug_type_name(&self) -> &'static str {
