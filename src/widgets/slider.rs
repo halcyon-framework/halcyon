@@ -189,10 +189,6 @@ pub struct Slider {
     drag_anim: Cell<Option<TransitionHandle>>,
     thumb_render_t: Cell<f32>,
     thumb_anim: Cell<Option<TransitionHandle>>,
-    /// SPEC-HAL-328 §12.5: Cached rect for the framework focus indicator.
-    /// Written by each `paint_*_style` method near the end of paint, read by
-    /// `focus_indicator_geometry()`. Defaults to `RectF::zero()` before first paint.
-    cached_focus_indicator_rect: Cell<RectF>,
     display_style: TrackDisplayStyle,
     /// Embedded TextField for direct value editing (ComboBox pattern).
     value_field: TextField,
@@ -247,7 +243,6 @@ impl Slider {
             drag_anim: Cell::new(None),
             thumb_render_t: Cell::new(0.0),
             thumb_anim: Cell::new(None),
-            cached_focus_indicator_rect: Cell::new(RectF::zero()),
             display_style: TrackDisplayStyle::Track,
             value_field: {
                 let mut tf = TextField::new();
@@ -650,14 +645,24 @@ impl Slider {
         let fill_width = thumb_center_x - bx;
         if fill_width > 0.0 {
             let fill_rect = RectF::new(bx, by, fill_width, bh);
+            // SPEC-HAL-328 §12.4: accent fill saturates with focus / capture
+            // emphasis combined into the existing hover_t-driven blend.
+            let focus_emphasis = if cx.has_capture() {
+                1.0
+            } else if cx.is_focused() {
+                0.5
+            } else {
+                0.0
+            };
             let fill_color = if self.state.disabled {
                 theme.colors.borders.default
             } else {
+                let blend = self.hover_t.get().max(focus_emphasis);
                 theme
                     .colors
                     .accents
                     .primary
-                    .lerp(theme.colors.accents.hover, self.hover_t.get())
+                    .lerp(theme.colors.accents.hover, blend)
             };
             cx.scene.push_rect(fill_rect, fill_color, 4, None);
         }
@@ -694,15 +699,6 @@ impl Slider {
         );
 
         self.paint_label(cx, rect, track_x, actual_track_w);
-
-        // SPEC-HAL-328 §12.5: Cache the bounding rect of track + thumb (vertical
-        // extent of whichever is larger) as the focus indicator geometry. The
-        // framework paint pass reads this via `focus_indicator_geometry()` and
-        // emits the §12-compliant ring sized by keyboard_mode.
-        let track_top = by.min(thumb_y_snapped);
-        let track_bot = (by + bh).max(thumb_y_snapped + thumb_diameter_snapped);
-        self.cached_focus_indicator_rect
-            .set(RectF::new(bx, track_top, bw, track_bot - track_top));
     }
 
     fn paint_bar_style(&self, cx: &mut PaintContext, rect: RectF) {
@@ -791,14 +787,24 @@ impl Slider {
         let fill_x = t * bw;
         if fill_x > 0.0 {
             let fill_rect = RectF::new(bx, bar_y, fill_x, bar_height);
+            // SPEC-HAL-328 §12.4: accent fill saturates with focus / capture
+            // emphasis combined into the existing hover_t-driven blend.
+            let focus_emphasis = if cx.has_capture() {
+                1.0
+            } else if cx.is_focused() {
+                0.5
+            } else {
+                0.0
+            };
             let fill_color = if self.state.disabled {
                 theme.colors.borders.default
             } else {
+                let blend = self.hover_t.get().max(focus_emphasis);
                 theme
                     .colors
                     .accents
                     .primary
-                    .lerp(theme.colors.accents.hover, self.hover_t.get())
+                    .lerp(theme.colors.accents.hover, blend)
             };
             cx.scene.push_rect(fill_rect, fill_color, 3, None);
         }
@@ -821,11 +827,6 @@ impl Slider {
         cx.scene.push_rect(handle_rect, handle_color, 4, None);
 
         self.paint_label(cx, rect, track_x, actual_track_w);
-
-        // SPEC-HAL-328 §12.5: Cache the bar rect as the focus indicator geometry.
-        // The framework paint pass reads this via `focus_indicator_geometry()`
-        // and emits the §12-compliant ring here, sized by keyboard_mode.
-        self.cached_focus_indicator_rect.set(snapped_bar);
     }
 
     fn paint_radial_style(&self, cx: &mut PaintContext, rect: RectF) {
@@ -833,14 +834,27 @@ impl Slider {
         let size = theme.geometry.track_bar.bar_height * 2.0;
 
         let track_color = theme.colors.surfaces.content;
+        // SPEC-HAL-328 §12.4: the accent fill saturates from `accents.primary`
+        // toward `accents.hover` by an emphasis factor that combines the
+        // hover_t already driving the lerp with focus / capture state.
+        // INV-FC-NO-NEW-GEOMETRY: same `fill_color` value used by the same
+        // `push_radial_gauge` call — no new primitive.
+        let focus_emphasis = if cx.has_capture() {
+            1.0
+        } else if cx.is_focused() {
+            0.5
+        } else {
+            0.0
+        };
         let fill_color = if self.state.disabled {
             theme.colors.borders.default
         } else {
+            let blend = self.hover_t.get().max(focus_emphasis);
             theme
                 .colors
                 .accents
                 .primary
-                .lerp(theme.colors.accents.hover, self.hover_t.get())
+                .lerp(theme.colors.accents.hover, blend)
         };
 
         let fill = self.thumb_render_t.get();
@@ -873,10 +887,6 @@ impl Slider {
         // actual_track_w is the gauge size; value field/label still flow after.
         self.cached_track_offset_x.set(0.0);
         self.paint_label(cx, rect, rect.x, size);
-
-        // SPEC-HAL-328 §12.5: Cache the gauge rect as the focus indicator
-        // geometry. Framework paints the §12-compliant ring here.
-        self.cached_focus_indicator_rect.set(gauge_rect);
     }
 
     /// Compute the widest formatted value text in the domain range.
@@ -1481,27 +1491,6 @@ impl Widget for Slider {
 
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
         // Capture state observed via PaintContext::has_capture(); no local mirror.
-    }
-
-    /// SPEC-HAL-328 §12: Slider uses the framework focus indicator paint pass.
-    fn paints_own_focus_indicator(&self) -> bool {
-        false
-    }
-
-    /// SPEC-HAL-328 §12.5: Slider is a composite widget. The focus ring wraps
-    /// only the interactive control surface (track + thumb for Track/Bar styles,
-    /// gauge for Radial style) — NOT the label or value field.
-    ///
-    /// `cached_focus_indicator_rect` is written by each paint_*_style method
-    /// near the end of paint and read here. paint always runs before the
-    /// framework's `paint_focus_indicator` call, so the cache is fresh.
-    fn focus_indicator_geometry(
-        &self,
-        _own_rect: crate::core::math::RectF,
-    ) -> crate::core::widget::FocusIndicatorGeometry {
-        crate::core::widget::FocusIndicatorGeometry::for_rect(
-            self.cached_focus_indicator_rect.get(),
-        )
     }
 
     fn debug_type_name(&self) -> &'static str {
