@@ -969,12 +969,24 @@ impl Widget for RangeSlider {
                 }
                 match ke.key_code {
                     KeyCode::Right | KeyCode::Up => {
-                        self.adjust_handle(self.focused_handle, self.domain.small_delta());
+                        let handle = if ke.modifiers.shift {
+                            RangeHandle::High
+                        } else {
+                            RangeHandle::Low
+                        };
+                        self.adjust_handle(handle, self.domain.small_delta());
+                        self.focused_handle = handle;
                         cx.request_continuous_frames();
                         true
                     }
                     KeyCode::Left | KeyCode::Down => {
-                        self.adjust_handle(self.focused_handle, -self.domain.small_delta());
+                        let handle = if ke.modifiers.shift {
+                            RangeHandle::High
+                        } else {
+                            RangeHandle::Low
+                        };
+                        self.adjust_handle(handle, -self.domain.small_delta());
+                        self.focused_handle = handle;
                         cx.request_continuous_frames();
                         true
                     }
@@ -1015,22 +1027,30 @@ impl Widget for RangeSlider {
                     _ => false,
                 }
             }
-            // SPEC-HAL-210 INV-B3 + SPEC-HAL-176: Plain unmodified h/l in
-            // Capture mode act as small-delta decrement/increment of the
-            // focused handle. h/l arrive as Event::Text (not KeyDown) for
-            // unmodified letter keys; widget-owned interpretation in Capture
-            // mode per the keyboard authority spec.
+            // SPEC-HAL-210 INV-B3 + SPEC-HAL-176: Plain h/l in Capture mode
+            // adjusts the Low handle by small_delta; Shift+h / Shift+l
+            // adjusts the High handle. Mirrors the arrow keys' shift-modifier
+            // handle selection above. h/l arrive as Event::Text (not KeyDown)
+            // for unmodified letter keys; Shift produces "H" / "L". Handle
+            // selection is read from te.modifiers.shift (authoritative even
+            // under CapsLock).
             Event::Text(te)
                 if self.focused
                     && cx.keyboard_mode == KeyboardAuthorityMode::Capture
-                    && (te.text == "h" || te.text == "l") =>
+                    && matches!(te.text.as_str(), "h" | "H" | "l" | "L") =>
             {
-                let delta = if te.text == "l" {
+                let delta = if te.text.eq_ignore_ascii_case("l") {
                     self.domain.small_delta()
                 } else {
                     -self.domain.small_delta()
                 };
-                self.adjust_handle(self.focused_handle, delta);
+                let handle = if te.modifiers.shift {
+                    RangeHandle::High
+                } else {
+                    RangeHandle::Low
+                };
+                self.adjust_handle(handle, delta);
+                self.focused_handle = handle;
                 cx.request_continuous_frames();
                 true
             }
