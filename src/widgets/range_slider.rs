@@ -843,13 +843,8 @@ impl Widget for RangeSlider {
         if self.in_capture {
             let color = cx.theme.colors.borders.focus;
             let w = 2.0 / cx.scale_factor;
-            cx.scene.push_border_rect(
-                rect,
-                color,
-                w,
-                crate::core::paint::LAYER_FOCUS,
-                None,
-            );
+            cx.scene
+                .push_border_rect(rect, color, w, crate::core::paint::LAYER_FOCUS, None);
         }
     }
 

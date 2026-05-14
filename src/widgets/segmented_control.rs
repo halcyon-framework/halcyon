@@ -465,10 +465,7 @@ impl Widget for SegmentedControl {
             // Bound first: a stale focused_index would otherwise
             // panic on `self.segments[fi]` if it ever drifted
             // past segments.len().
-            if fi < self.segments.len()
-                && fi != self.selected
-                && self.segments[fi].enabled
-            {
+            if fi < self.segments.len() && fi != self.selected && self.segments[fi].enabled {
                 self.selected = fi;
                 if let Some(ref mut cb) = self.on_change {
                     cb(fi);

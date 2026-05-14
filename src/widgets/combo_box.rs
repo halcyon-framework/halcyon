@@ -539,7 +539,7 @@ impl ComboBox {
                 self.popup_closing.set(false);
                 self.popup_open_time_ms.set(self.last_frame_time_ms.get());
             } else if !self.snapshot.items.is_empty() && !self.text_field.text().is_empty() {
-                    self.popup_open.set(true);
+                self.popup_open.set(true);
                 self.popup_t.set(1.0);
                 self.popup_open_time_ms.set(0);
                 self.popup_scroll_row = 0;
@@ -1453,177 +1453,176 @@ impl Widget for ComboBox {
         }
 
         match event {
-            Event::Key(ke) if ke.is_down
-                && cx.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Capture =>
+            Event::Key(ke)
+                if ke.is_down
+                    && cx.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Capture =>
             {
                 match ke.key_code {
-                // Loading guards: Enter commits text if allow_custom_value, nav keys are no-op.
-                KeyCode::Enter if self.loading => {
-                    if self.allow_custom_value {
-                        self.attempt_commit(CommitSource::InputConfirm, cx);
-                    }
-                    true
-                }
-                KeyCode::Down
-                | KeyCode::Up
-                | KeyCode::PageDown
-                | KeyCode::PageUp
-                | KeyCode::Home
-                | KeyCode::End
-                    if self.loading =>
-                {
-                    true
-                }
-                KeyCode::Enter => {
-                    if self.popup_closing.get() {
-                        self.popup_closing.set(false);
-                        self.popup_open_time_ms.set(cx.frame_time_ms());
-                        true
-                    } else if !self.popup_open.get() {
-                        // Control surface focused + popup closed → open popup (if content exists)
-                        if self.has_popup_content() {
-                                            self.popup_open.set(true);
-                            self.popup_t.set(0.0);
-                            self.popup_open_time_ms.set(cx.frame_time_ms());
-                            self.popup_scroll_row = 0;
+                    // Loading guards: Enter commits text if allow_custom_value, nav keys are no-op.
+                    KeyCode::Enter if self.loading => {
+                        if self.allow_custom_value {
+                            self.attempt_commit(CommitSource::InputConfirm, cx);
                         }
                         true
-                    } else {
-                        // Popup open: commit source from focus_zone
-                        let source = match self.focus_zone {
-                            PopupFocusZone::TextInput => CommitSource::InputConfirm,
-                            PopupFocusZone::OptionList => CommitSource::Selection,
-                        };
-                        self.attempt_commit(source, cx);
+                    }
+                    KeyCode::Down
+                    | KeyCode::Up
+                    | KeyCode::PageDown
+                    | KeyCode::PageUp
+                    | KeyCode::Home
+                    | KeyCode::End
+                        if self.loading =>
+                    {
                         true
                     }
-                }
-                // Space: no interception — falls through to TextField via catch-all.
-                // Popup opening is handled by Enter, Down, affordance click, and text click.
-                KeyCode::Escape => {
-                    if self.popup_open.get() {
-                        self.close_without_commit();
-                        true
-                    } else {
-                        false
-                    }
-                }
-                KeyCode::Down => {
-                    if self.popup_closing.get() {
-                        self.popup_closing.set(false);
-                        self.popup_open_time_ms.set(cx.frame_time_ms());
-                        true
-                    } else if !self.popup_open.get() {
-                        if self.has_popup_content() {
-                                            self.popup_open.set(true);
-                            self.popup_t.set(0.0);
+                    KeyCode::Enter => {
+                        if self.popup_closing.get() {
+                            self.popup_closing.set(false);
                             self.popup_open_time_ms.set(cx.frame_time_ms());
-                            self.popup_scroll_row = 0;
+                            true
+                        } else if !self.popup_open.get() {
+                            // Control surface focused + popup closed → open popup (if content exists)
+                            if self.has_popup_content() {
+                                self.popup_open.set(true);
+                                self.popup_t.set(0.0);
+                                self.popup_open_time_ms.set(cx.frame_time_ms());
+                                self.popup_scroll_row = 0;
+                            }
+                            true
+                        } else {
+                            // Popup open: commit source from focus_zone
+                            let source = match self.focus_zone {
+                                PopupFocusZone::TextInput => CommitSource::InputConfirm,
+                                PopupFocusZone::OptionList => CommitSource::Selection,
+                            };
+                            self.attempt_commit(source, cx);
+                            true
                         }
-                        true
-                    } else {
-                        self.highlight_next();
-                        self.ensure_highlight_visible();
-                        self.focus_zone = PopupFocusZone::OptionList;
-                        true
                     }
-                }
-                KeyCode::Up => {
-                    if self.popup_open.get() {
-                        self.highlight_prev();
-                        self.ensure_highlight_visible();
-                        self.focus_zone = PopupFocusZone::OptionList;
-                        true
-                    } else {
-                        false
-                    }
-                }
-                KeyCode::PageDown if self.popup_open.get() => {
-                    if self.snapshot.items.is_empty() {
-                        return true;
-                    }
-                    self.highlight_from_hover = false;
-                    let visible = self.visible_rows();
-                    let last = self.snapshot.items.len() - 1;
-                    let idx = self
-                        .highlighted_id
-                        .and_then(|id| {
-                            self.snapshot
-                                .items
-                                .iter()
-                                .position(|(item_id, _)| *item_id == id)
-                        })
-                        .unwrap_or(0);
-                    let target = (idx + visible).min(last);
-                    self.highlighted_id = Some(self.snapshot.items[target].0);
-                    self.focus_zone = PopupFocusZone::OptionList;
-                    self.ensure_highlight_visible();
-                    true
-                }
-                KeyCode::PageUp if self.popup_open.get() => {
-                    if self.snapshot.items.is_empty() {
-                        return true;
-                    }
-                    self.highlight_from_hover = false;
-                    let visible = self.visible_rows();
-                    let idx = self
-                        .highlighted_id
-                        .and_then(|id| {
-                            self.snapshot
-                                .items
-                                .iter()
-                                .position(|(item_id, _)| *item_id == id)
-                        })
-                        .unwrap_or(0);
-                    let target = idx.saturating_sub(visible);
-                    self.highlighted_id = Some(self.snapshot.items[target].0);
-                    self.focus_zone = PopupFocusZone::OptionList;
-                    self.ensure_highlight_visible();
-                    true
-                }
-                KeyCode::Home if self.popup_open.get() => {
-                    if self.snapshot.items.is_empty() {
-                        return true;
-                    }
-                    self.highlight_from_hover = false;
-                    self.highlighted_id = Some(self.snapshot.items[0].0);
-                    self.focus_zone = PopupFocusZone::OptionList;
-                    self.ensure_highlight_visible();
-                    true
-                }
-                KeyCode::End if self.popup_open.get() => {
-                    if self.snapshot.items.is_empty() {
-                        return true;
-                    }
-                    self.highlight_from_hover = false;
-                    let last = self.snapshot.items.len() - 1;
-                    self.highlighted_id = Some(self.snapshot.items[last].0);
-                    self.focus_zone = PopupFocusZone::OptionList;
-                    self.ensure_highlight_visible();
-                    true
-                }
-                // Forward all other key-down events to TextField
-                _ => {
-                    let handled = self.text_field.handle_event(cx, event, phase);
-                    if handled {
+                    // Space: no interception — falls through to TextField via catch-all.
+                    // Popup opening is handled by Enter, Down, affordance click, and text click.
+                    KeyCode::Escape => {
                         if self.popup_open.get() {
-                            self.focus_zone = PopupFocusZone::TextInput;
+                            self.close_without_commit();
+                            true
+                        } else {
+                            false
                         }
-                        let intent = SearchIntent {
-                            query: self.text_field.text().to_owned(),
-                            origin: SearchIntentOrigin::KeyAction,
-                        };
-                        self.handle_search_intent(intent);
-                        self.ensure_highlight_visible();
                     }
-                    handled
-                }
+                    KeyCode::Down => {
+                        if self.popup_closing.get() {
+                            self.popup_closing.set(false);
+                            self.popup_open_time_ms.set(cx.frame_time_ms());
+                            true
+                        } else if !self.popup_open.get() {
+                            if self.has_popup_content() {
+                                self.popup_open.set(true);
+                                self.popup_t.set(0.0);
+                                self.popup_open_time_ms.set(cx.frame_time_ms());
+                                self.popup_scroll_row = 0;
+                            }
+                            true
+                        } else {
+                            self.highlight_next();
+                            self.ensure_highlight_visible();
+                            self.focus_zone = PopupFocusZone::OptionList;
+                            true
+                        }
+                    }
+                    KeyCode::Up => {
+                        if self.popup_open.get() {
+                            self.highlight_prev();
+                            self.ensure_highlight_visible();
+                            self.focus_zone = PopupFocusZone::OptionList;
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    KeyCode::PageDown if self.popup_open.get() => {
+                        if self.snapshot.items.is_empty() {
+                            return true;
+                        }
+                        self.highlight_from_hover = false;
+                        let visible = self.visible_rows();
+                        let last = self.snapshot.items.len() - 1;
+                        let idx = self
+                            .highlighted_id
+                            .and_then(|id| {
+                                self.snapshot
+                                    .items
+                                    .iter()
+                                    .position(|(item_id, _)| *item_id == id)
+                            })
+                            .unwrap_or(0);
+                        let target = (idx + visible).min(last);
+                        self.highlighted_id = Some(self.snapshot.items[target].0);
+                        self.focus_zone = PopupFocusZone::OptionList;
+                        self.ensure_highlight_visible();
+                        true
+                    }
+                    KeyCode::PageUp if self.popup_open.get() => {
+                        if self.snapshot.items.is_empty() {
+                            return true;
+                        }
+                        self.highlight_from_hover = false;
+                        let visible = self.visible_rows();
+                        let idx = self
+                            .highlighted_id
+                            .and_then(|id| {
+                                self.snapshot
+                                    .items
+                                    .iter()
+                                    .position(|(item_id, _)| *item_id == id)
+                            })
+                            .unwrap_or(0);
+                        let target = idx.saturating_sub(visible);
+                        self.highlighted_id = Some(self.snapshot.items[target].0);
+                        self.focus_zone = PopupFocusZone::OptionList;
+                        self.ensure_highlight_visible();
+                        true
+                    }
+                    KeyCode::Home if self.popup_open.get() => {
+                        if self.snapshot.items.is_empty() {
+                            return true;
+                        }
+                        self.highlight_from_hover = false;
+                        self.highlighted_id = Some(self.snapshot.items[0].0);
+                        self.focus_zone = PopupFocusZone::OptionList;
+                        self.ensure_highlight_visible();
+                        true
+                    }
+                    KeyCode::End if self.popup_open.get() => {
+                        if self.snapshot.items.is_empty() {
+                            return true;
+                        }
+                        self.highlight_from_hover = false;
+                        let last = self.snapshot.items.len() - 1;
+                        self.highlighted_id = Some(self.snapshot.items[last].0);
+                        self.focus_zone = PopupFocusZone::OptionList;
+                        self.ensure_highlight_visible();
+                        true
+                    }
+                    // Forward all other key-down events to TextField
+                    _ => {
+                        let handled = self.text_field.handle_event(cx, event, phase);
+                        if handled {
+                            if self.popup_open.get() {
+                                self.focus_zone = PopupFocusZone::TextInput;
+                            }
+                            let intent = SearchIntent {
+                                query: self.text_field.text().to_owned(),
+                                origin: SearchIntentOrigin::KeyAction,
+                            };
+                            self.handle_search_intent(intent);
+                            self.ensure_highlight_visible();
+                        }
+                        handled
+                    }
                 }
             }
             Event::Text(te) => {
-                if cx.keyboard_mode
-                    != crate::core::event::KeyboardAuthorityMode::Capture
-                {
+                if cx.keyboard_mode != crate::core::event::KeyboardAuthorityMode::Capture {
                     return false;
                 }
 
@@ -1689,7 +1688,7 @@ impl Widget for ComboBox {
                                 self.popup_closing.set(false);
                                 self.popup_open_time_ms.set(cx.frame_time_ms());
                             } else if self.has_popup_content() {
-                                                    self.popup_open.set(true);
+                                self.popup_open.set(true);
                                 self.popup_t.set(0.0);
                                 self.popup_open_time_ms.set(cx.frame_time_ms());
                                 self.popup_scroll_row = 0;
@@ -1707,7 +1706,7 @@ impl Widget for ComboBox {
                                 self.popup_closing.set(false);
                                 self.popup_open_time_ms.set(cx.frame_time_ms());
                             } else if !self.popup_open.get() && self.has_popup_content() {
-                                                    self.popup_open.set(true);
+                                self.popup_open.set(true);
                                 self.popup_t.set(0.0);
                                 self.popup_open_time_ms.set(cx.frame_time_ms());
                                 self.popup_scroll_row = 0;

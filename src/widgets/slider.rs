@@ -736,13 +736,8 @@ impl Slider {
         if self.in_capture {
             let color = cx.theme.colors.borders.focus;
             let w = 2.0 / cx.scale_factor;
-            cx.scene.push_border_rect(
-                rect,
-                color,
-                w,
-                crate::core::paint::LAYER_FOCUS,
-                None,
-            );
+            cx.scene
+                .push_border_rect(rect, color, w, crate::core::paint::LAYER_FOCUS, None);
         } else {
             cx.paint_focus_ring(rect, self.focus_t.get(), 0.0);
         }
@@ -901,13 +896,8 @@ impl Slider {
         if self.in_capture {
             let color = cx.theme.colors.borders.focus;
             let w = 2.0 / cx.scale_factor;
-            cx.scene.push_border_rect(
-                rect,
-                color,
-                w,
-                crate::core::paint::LAYER_FOCUS,
-                None,
-            );
+            cx.scene
+                .push_border_rect(rect, color, w, crate::core::paint::LAYER_FOCUS, None);
         } else {
             cx.paint_focus_ring(rect, self.focus_t.get(), 0.0);
         }

@@ -292,10 +292,6 @@ impl Widget for TabBar {
                     self.move_focus(1);
                     true
                 }
-                KeyCode::Enter | KeyCode::Space => {
-                    self.activate_tab(self.focus_index);
-                    true
-                }
                 _ => false,
             },
             _ => false,

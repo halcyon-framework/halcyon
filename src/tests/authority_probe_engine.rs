@@ -194,6 +194,7 @@ impl PaintSink for VoidPaintSink {
         _thickness: f32,
         _track_color: Color,
         _fill_color: Color,
+        _fill_color_negative: Color,
         _start_angle: f32,
         _sweep_angle: f32,
         _origin_fill: f32,

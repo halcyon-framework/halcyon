@@ -3076,8 +3076,7 @@ impl EventRouter {
                             self.frame_time_ms,
                             clipboard_ptr,
                             Some(unsafe {
-                                &mut *(text_engine
-                                    as *mut dyn crate::core::text_engine::TextEngine)
+                                &mut *(text_engine as *mut dyn crate::core::text_engine::TextEngine)
                             }),
                             None,
                             false,
@@ -5027,9 +5026,7 @@ impl EventRouter {
                         if let Some(action_id) = binding_registry.lookup(&pattern) {
                             if action_id.is_engine_action() {
                                 let te = unsafe { &mut *text_engine_ptr.unwrap() };
-                                self.handle_engine_action(
-                                    tree, action_id, root, domain_state, te,
-                                );
+                                self.handle_engine_action(tree, action_id, root, domain_state, te);
                             }
                         }
                     }
