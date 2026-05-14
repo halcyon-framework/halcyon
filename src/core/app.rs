@@ -2125,9 +2125,6 @@ pub fn paint_tree(
             0,
         );
 
-        // SPEC-HAL-328 §12: Framework-owned focus / capture indicator pass.
-        cx.paint_focus_indicator();
-
         // SPEC-HAL-241: Paint drag proxy ghost after all widgets
         if let Some(drag) = active_drag {
             if drag.ghost_alpha > 0.001 {
@@ -2266,6 +2263,15 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool, dept
         #[cfg(debug_assertions)]
         cx.scene.clear_current_painting_widget();
     }
+
+    // SPEC-HAL-328 §12: Emit the framework focus indicator inside the same
+    // scroll-node / clip scope as the widget's own primitives. paint_node's
+    // ancestors have already pushed `begin_scroll` / `begin_clip` wrappings
+    // for any scroll containers between root and this node, so the indicator
+    // primitive gets the same scroll translation as everything the widget
+    // just painted. No-op if widget_id is not the focused widget or if the
+    // widget opts out via `paints_own_focus_indicator() == true`.
+    cx.paint_focus_indicator_for(widget_id, visual_rect);
 
     // SPEC-HAL-093 v3: Debug widget outline overlay (toggled by F12).
     if debug_outlines_enabled() {

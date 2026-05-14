@@ -614,27 +614,40 @@ impl<'a> PaintContext<'a> {
 
     /// SPEC-HAL-328 §12: Framework-owned focus and capture indicator paint pass.
     ///
-    /// Called once per frame by `paint_tree` after widget paint completes.
-    /// Reads `focused_widget` (projected from `FocusManager::focused()`) and
-    /// `keyboard_mode` (projected from `InteractionDomainState::keyboard_mode`)
-    /// to determine target and width; reads the widget's
-    /// `focus_indicator_geometry` hook for rect + radius; emits a single
-    /// border primitive at `LAYER_FOCUS` in `theme.colors.borders.focus`.
+    /// Called from inside `paint_node` immediately after `widget.paint(...)`
+    /// completes, for every widget. Emits the indicator only when
+    /// `widget_id == self.focused_widget` and the widget does not opt out via
+    /// `paints_own_focus_indicator() == true`.
     ///
-    /// Skips widgets that return `true` from `paints_own_focus_indicator()`
-    /// — those widgets continue to paint their own focus visuals via legacy
-    /// code paths until they migrate.
+    /// Must be invoked from inside `paint_node` (NOT from outside the paint
+    /// recursion) so the scene-graph `begin_scroll` / `begin_clip` wrappings
+    /// established by ancestor scroll containers also wrap the indicator
+    /// primitive. Calling this from outside the recursion would emit the ring
+    /// at the unscrolled `absolute_paint_rect` while the widget itself sits at
+    /// its scrolled visual position — the bug this signature exists to prevent.
+    ///
+    /// `visual_rect` is the absolute pre-scroll rect that `widget.paint` was
+    /// called with (same value passed by `paint_node`). Default
+    /// `focus_indicator_geometry` returns `for_rect(visual_rect)`; widgets
+    /// that override may return a cached sub-rect (also in absolute pre-scroll
+    /// coords).
     ///
     /// Invariants enforced here:
-    /// - INV-FC-SINGLETON: at most one indicator emitted per frame.
+    /// - INV-FC-SINGLETON: at most one indicator emitted per frame (caller
+    ///   contract — only `paint_node` invokes this, and only the focused
+    ///   widget's invocation emits).
     /// - INV-FC-WIDTHS: width comes from `theme.focus_ring.focused_width` or
     ///   `captured_width`, never from a widget.
     /// - INV-FC-COLOR: color is `theme.colors.borders.focus` for both states.
-    pub(crate) fn paint_focus_indicator(&mut self) {
-        let Some(focused) = self.focused_widget else {
+    pub(crate) fn paint_focus_indicator_for(
+        &mut self,
+        widget_id: crate::utils::id::TreeWidgetId,
+        visual_rect: crate::core::math::RectF,
+    ) {
+        if self.focused_widget != Some(widget_id) {
             return;
-        };
-        let Some(node_id) = self.tree.find_node_by_widget_id(focused) else {
+        }
+        let Some(node_id) = self.tree.find_node_by_widget_id(widget_id) else {
             return;
         };
         let Some(node) = self.tree.node(node_id) else {
@@ -643,10 +656,7 @@ impl<'a> PaintContext<'a> {
         if node.widget.paints_own_focus_indicator() {
             return;
         }
-        let Some(own_rect) = self.tree.get_absolute_paint_rect(node_id) else {
-            return;
-        };
-        let geom = node.widget.focus_indicator_geometry(own_rect);
+        let geom = node.widget.focus_indicator_geometry(visual_rect);
         let width = match self.keyboard_mode {
             KeyboardAuthorityMode::Capture => self.theme.focus_ring.captured_width,
             KeyboardAuthorityMode::Navigation => self.theme.focus_ring.focused_width,
