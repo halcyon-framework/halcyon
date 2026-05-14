@@ -916,23 +916,67 @@ impl Widget for TextField {
             // container backgrounds at z=0–1 regardless of paint order).
             cx.scene.push_rect(snapped, bg_color, 2, cx.scene_key);
 
-            // Sunken border: shadow top-left, highlight bottom-right (z=3,
-            // one layer above the control background).
-            let shadow = t.colors.borders.shadow;
-            let highlight = t.colors.borders.highlight;
+            // SPEC-HAL-328 §12.3 (amended): Theme::control_border supplies the
+            // state-conditioned color and width. The widget paints the SAME 4
+            // edge primitives in every state at z-layer 3 — only the colors
+            // and edge thickness are modulated. INV-FC-NO-NEW-GEOMETRY: no
+            // new primitive is introduced when focus or capture engages.
+            //
+            // Resting: 4 edges, top+left in `borders.shadow`, bottom+right in
+            // `borders.highlight`, thickness 1 physical pixel — sunken
+            // sculpted look.
+            // Focused (Navigation): 4 edges all in `borders.focus`, thickness
+            // `focus_ring.focused_width` (1.0 logical pixel) — uniform colored
+            // border.
+            // Captured (Capture mode): 4 edges all in `borders.focus`,
+            // thickness `focus_ring.captured_width` (2.0 logical pixels) —
+            // uniform colored border, thicker.
+            let (border_color, border_w_logical) =
+                t.control_border(cx.is_focused(), cx.has_capture(), false);
+            let edge_thick = if cx.is_focused() {
+                border_w_logical
+            } else {
+                one_px
+            };
+            let top_color = if cx.is_focused() {
+                border_color
+            } else {
+                t.colors.borders.shadow
+            };
+            let left_color = top_color;
+            let bottom_color = if cx.is_focused() {
+                border_color
+            } else {
+                t.colors.borders.highlight
+            };
+            let right_color = bottom_color;
+
+            // Top edge — full width, top-aligned.
             cx.scene
-                .push_rect(RectF::new(bx, by, bw, one_px), shadow, 3, None);
+                .push_rect(RectF::new(bx, by, bw, edge_thick), top_color, 3, None);
+            // Left edge — vertically inset to avoid corner overlap.
             cx.scene.push_rect(
-                RectF::new(bx, by + one_px, one_px, bh - 2.0 * one_px),
-                shadow,
+                RectF::new(bx, by + edge_thick, edge_thick, bh - 2.0 * edge_thick),
+                left_color,
                 3,
                 None,
             );
-            cx.scene
-                .push_rect(RectF::new(bx, bb - one_px, bw, one_px), highlight, 3, None);
+            // Bottom edge — full width, bottom-aligned.
             cx.scene.push_rect(
-                RectF::new(br - one_px, by + one_px, one_px, bh - 2.0 * one_px),
-                highlight,
+                RectF::new(bx, bb - edge_thick, bw, edge_thick),
+                bottom_color,
+                3,
+                None,
+            );
+            // Right edge — vertically inset to avoid corner overlap.
+            cx.scene.push_rect(
+                RectF::new(
+                    br - edge_thick,
+                    by + edge_thick,
+                    edge_thick,
+                    bh - 2.0 * edge_thick,
+                ),
+                right_color,
                 3,
                 None,
             );
@@ -1700,12 +1744,6 @@ impl Widget for TextField {
         // SPEC-HAL-055 Stage 1.1: Clear IME composition on blur
         self.state.clear_composition();
         self.state.undo_history.resume();
-    }
-
-    /// SPEC-HAL-328 §12: TextField uses the framework focus indicator paint
-    /// pass. Returns `false` so the framework emits the §12-compliant ring.
-    fn paints_own_focus_indicator(&self) -> bool {
-        false
     }
 
     fn on_hover_enter(&mut self, cx: &mut EventContext) {
