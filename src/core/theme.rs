@@ -1799,21 +1799,30 @@ impl Theme {
         self.geometry = GeometrySpec::for_density(density, &self.typography);
     }
 
-    /// Three-state control border: unfocused → focused → captured.
+    /// SPEC-HAL-328 §12.3 (canonical pattern for bordered controls).
     ///
-    /// The canonical border rule for all capture-eligible widgets.
-    /// Returns (border_color, border_width).
+    /// Returns (border_color, border_width) for the four states of a
+    /// capture-eligible control with an intrinsic border. The captured state
+    /// uses the same color as focused — distinguished only by width. There
+    /// is no per-state hue change; the previous orange `capture_color` is no
+    /// longer consulted here (FORBID-FC-CAPTURE-COLOR).
     ///
-    /// - Unfocused: `borders.default`, 1.0px
-    /// - Focused (navigation mode): `borders.focus`, 1.0px
-    /// - Captured (editing mode): `focus_ring.capture_color`, 1.0px
+    /// | State        | Color                   | Width                            |
+    /// |--------------|-------------------------|----------------------------------|
+    /// | error        | `colors.semantic.error` | `1.0`                            |
+    /// | captured     | `colors.borders.focus`  | `focus_ring.captured_width`      |
+    /// | focused      | `colors.borders.focus`  | `focus_ring.focused_width`       |
+    /// | resting      | `colors.borders.default`| `1.0`                            |
+    ///
+    /// Per INV-FC-CONTROL-BORDER, widgets with an intrinsic border MUST
+    /// consult this helper rather than selecting color/width inline.
     pub fn control_border(&self, focused: bool, captured: bool, error: bool) -> (Color, f32) {
         if error {
             (self.colors.semantic.error, 1.0)
         } else if captured {
-            (self.focus_ring.capture_color, 1.0)
+            (self.colors.borders.focus, self.focus_ring.captured_width)
         } else if focused {
-            (self.colors.borders.focus, 1.0)
+            (self.colors.borders.focus, self.focus_ring.focused_width)
         } else {
             (self.colors.borders.default, 1.0)
         }
