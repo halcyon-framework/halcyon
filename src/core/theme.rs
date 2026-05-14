@@ -1655,6 +1655,12 @@ pub struct FocusRingSpec {
     pub softness: f32,
     pub alpha: f32,
     pub capture_color: Color,
+    /// SPEC-HAL-328 §12.3: Indicator width when the widget is focused but
+    /// not captured (Navigation mode). Logical pixels.
+    pub focused_width: f32,
+    /// SPEC-HAL-328 §12.3: Indicator width when the widget is focused and
+    /// captured (Capture mode). Logical pixels.
+    pub captured_width: f32,
 }
 
 impl Default for FocusRingSpec {
@@ -1664,6 +1670,8 @@ impl Default for FocusRingSpec {
             softness: 0.8,
             alpha: 0.35,
             capture_color: Color::from_hex(0x4A90D9),
+            focused_width: 1.0,
+            captured_width: 2.0,
         }
     }
 }

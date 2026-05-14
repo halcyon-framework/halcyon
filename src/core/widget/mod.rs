@@ -1659,6 +1659,41 @@ impl<'a> UpdateContext<'a> {
     }
 }
 
+// ============================================================================
+// FocusIndicatorGeometry (SPEC-HAL-328 §12.2)
+// ============================================================================
+
+/// SPEC-HAL-328 §12.2: Widget-supplied geometry for the framework's focus
+/// and capture indicator paint pass.
+///
+/// Widgets express the rect to outline and its corner radius. The framework
+/// owns the color, width, animation, and z-order per §12.1 — these fields
+/// describe only the target shape.
+///
+/// The default returned by `Widget::focus_indicator_geometry` is the widget's
+/// own rect with radius 0. Composite widgets and embedded controls override
+/// the trait method to return a sub-rect: SpinBox returns its embedded
+/// value-field rect; RadioGroup returns the focused member's circle rect;
+/// TabBar returns the active tab's rect; ListView returns the focused row's
+/// rect.
+#[derive(Debug, Clone, Copy)]
+pub struct FocusIndicatorGeometry {
+    /// Rect to outline, in the same coordinate space as the widget's paint
+    /// rect (scene-coordinate, post-layout).
+    pub rect: RectF,
+    /// Corner radius applied to the indicator. 0.0 for square corners.
+    pub radius: f32,
+}
+
+impl FocusIndicatorGeometry {
+    /// Construct geometry covering the widget's own rect with no rounding.
+    /// Used by the default `Widget::focus_indicator_geometry` implementation
+    /// and by simple widgets that want the default visual.
+    pub fn for_rect(rect: RectF) -> Self {
+        Self { rect, radius: 0.0 }
+    }
+}
+
 /// Core widget trait - all UI components implement this
 ///
 /// Note: Widgets must also implement `WidgetDowncast` (sealed trait) for
@@ -1968,6 +2003,28 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     /// - Window lost focus
     /// Default is no-op.
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {}
+
+    /// SPEC-HAL-328 §12.2: Geometry of the focus / capture indicator the
+    /// framework paints on this widget when it holds focus.
+    ///
+    /// Default returns the widget's own rect with no corner rounding. Widgets
+    /// with internal focus targets override this to return the sub-rect of
+    /// the actually-focused element:
+    ///
+    /// - SpinBox returns its embedded value-field rect.
+    /// - RadioGroup returns the focused member's circle rect.
+    /// - TabBar returns the active tab's rect.
+    /// - ListView returns the focused row's rect.
+    ///
+    /// The returned rect MUST be in the same coordinate space as `own_rect`
+    /// (scene-coordinate, post-layout).
+    ///
+    /// INV-FC-WIDGET-GEOMETRY (SPEC-HAL-328 §12.6): this is the sole widget
+    /// input to the framework's focus indicator paint pass. Widgets MUST NOT
+    /// paint the indicator themselves (FORBID-FC-INLINE-PAINT).
+    fn focus_indicator_geometry(&self, own_rect: RectF) -> FocusIndicatorGeometry {
+        FocusIndicatorGeometry::for_rect(own_rect)
+    }
 
     // ========================================================================
     // SPEC-HAL-038 Stage 3: Focus Scopes
