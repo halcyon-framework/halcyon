@@ -1653,12 +1653,21 @@ impl Widget for TextArea {
         let t = cx.theme;
         let geom = t.geometry.text_field; // Reuse text_field geometry for now
 
-        // SPEC-HAL-328 §12: TextArea paints its resting border (color =
-        // borders.default) at all times. The framework paint pass emits the
-        // focus / capture ring on top at LAYER_FOCUS per the widget's
-        // `focus_indicator_geometry` hook (default = own_rect, radius 0).
-        // The orange `focus_ring.capture_color` is no longer consulted.
-        let border_color = t.colors.borders.default;
+        // SPEC-HAL-328 §12.3 (amended): Theme::control_border supplies the
+        // state-conditioned border color AND width. The border rect (z=2) is
+        // drawn at full widget rect; the background fill (z=3) is inset by
+        // `border_w` so only a frame of thickness `border_w` is visible.
+        // Both primitives exist in every state — only `border_color` and the
+        // inset amount are modulated. INV-FC-NO-NEW-GEOMETRY: no new
+        // primitive is introduced when focus or capture engages.
+        //
+        // Resting: (borders.default, 1.0) — gray frame, 1 logical pixel.
+        // Focused (Navigation): (borders.focus, focus_ring.focused_width) —
+        //   blue frame, 1 logical pixel. Same thickness as resting, color
+        //   shift announces focus.
+        // Captured (Capture mode): (borders.focus, focus_ring.captured_width)
+        //   — blue frame, 2 logical pixels. Same color as focused, thicker.
+        let (border_color, border_w) = t.control_border(cx.is_focused(), cx.has_capture(), false);
         cx.scene.push_rounded_rect(
             rect,
             border_color,
@@ -1669,9 +1678,8 @@ impl Widget for TextArea {
         emit_rect_count += 1; // Border
 
         // Background (inset by border width; z=3 so it paints ON TOP of the
-        // border, leaving only a 1px border frame visible around the edges).
+        // border, leaving only the `border_w`-thick frame visible at the edges).
         let bg_color = t.colors.surfaces.content;
-        let border_w = t.borders.b1;
         let inset_rect = RectF::new(
             rect.x + border_w,
             rect.y + border_w,
@@ -3083,12 +3091,6 @@ impl Widget for TextArea {
 
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
         // Keep focused — capture release doesn't blur
-    }
-
-    /// SPEC-HAL-328 §12: TextArea uses the framework focus indicator paint
-    /// pass. Returns `false` so the framework emits the §12-compliant ring.
-    fn paints_own_focus_indicator(&self) -> bool {
-        false
     }
 
     fn debug_type_name(&self) -> &'static str {
