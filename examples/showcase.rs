@@ -1552,7 +1552,15 @@ impl Screen for ShowcaseScreen {
     }
 
     fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
-        // Poll tab sink
+        // Demo Law: never consume input, never consume Escape
+        false
+    }
+
+    fn flush_pending_actions(&mut self, _cx: &mut ScreenContext<'_>) {
+        // Poll selection sinks once per frame, after all events have routed.
+        // Doing this in handle_input (per-event, before dispatch) misses
+        // single-event activations like `i` (TextInput only, no follow-up
+        // KeyUp) that set the sink during dispatch_engine_action.
         if let Some(id) = self.tab_sink.take() {
             if let Some(section) = Section::from_tab_id(id) {
                 self.current_section = section;
@@ -1567,9 +1575,6 @@ impl Screen for ShowcaseScreen {
                 self.needs_rebuild = true;
             }
         }
-
-        // Demo Law: never consume input, never consume Escape
-        false
     }
 
     fn take_rebuild_flag(&mut self) -> bool {

@@ -123,15 +123,6 @@ impl Screen for TabBarDemoScreen {
     }
 
     fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
-        // Poll selection sink
-        if let Some(id) = self.sink.take() {
-            let label = label_for_id(id.0);
-            println!("TabSelected: {} (id={})", label, id.0);
-            self.last_event = Some(format!("Selected: {} (id={})", label, id.0));
-            self.active_tab = Some(id);
-            self.needs_rebuild = true;
-        }
-
         match event {
             FusedInputEvent::KeyDown {
                 key_code: KeyCode::Escape,
@@ -141,6 +132,20 @@ impl Screen for TabBarDemoScreen {
                 true
             }
             _ => false,
+        }
+    }
+
+    fn flush_pending_actions(&mut self, _cx: &mut ScreenContext<'_>) {
+        // Poll selection sink after all events have routed for this frame.
+        // Runs once per frame regardless of whether the press emitted a
+        // follow-up event (e.g., character keys like `i` produce only
+        // TextInput; control keys like Enter produce KeyDown+KeyUp).
+        if let Some(id) = self.sink.take() {
+            let label = label_for_id(id.0);
+            println!("TabSelected: {} (id={})", label, id.0);
+            self.last_event = Some(format!("Selected: {} (id={})", label, id.0));
+            self.active_tab = Some(id);
+            self.needs_rebuild = true;
         }
     }
 
