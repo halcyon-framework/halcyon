@@ -804,242 +804,111 @@ BusyIndicator, FlowGrid, Flex, ScrollArea, StatusLabel
 
 ## 12. Visual Indication of Focus and Capture
 
-Focus and capture indication is **framework-owned**. The
-framework draws the indicator. Widgets describe what to
-outline. Nothing more.
+Focus and capture indication is **widget-owned and intrinsic**. Every focusable widget indicates its Navigation-focus and Capture state by modulating an element it already paints in its resting (unfocused, uncaptured) visual signature. The framework provides state queries; it does not paint indicators.
 
-The previous arrangement — every capture-eligible widget
-maintaining its own `in_capture` field and painting its
-own border at `LAYER_FOCUS` — produced widespread drift:
-multiple incompatible paint helpers, three different
-"indicator" colors, and widgets visually indistinguishable
-between Focused and Captured states. This section makes
-the visual contract framework-enforced and mechanically
-auditable.
+This supersedes the framework-owned indicator design from prior versions of this section. The framework-paint approach produced focus rings visually disjoint from the widgets they indicated, especially on non-text controls where a rectangular outline around a slider, checkbox, or radio button reads as noise rather than as a property of the widget itself. The corrected design returns visual authority to the widget while keeping state authority in the framework.
 
-### 12.1 Authority Split
+### 12.1 Principle
 
-The framework owns:
+Every widget has a resting visual signature: borders, fills, shadows, accent colors, sculpting, gradient stops. Focus and capture states are expressed by **modulating one of these existing properties**, never by adding a new primitive.
 
-- When the indicator paints (focused widget exists / does
-  not exist; keyboard_mode determines width)
-- What color (theme constant)
-- What width (theme constant per state)
-- What animation (focus-in alpha curve, capture transitions)
-- What z-order (`LAYER_FOCUS`)
-- The animation handle's lifecycle
+- No new borders, rings, overlays, glows, shadows, or geometries are added when a widget enters Navigation focus or Capture.
+- The widget's primitive count must not change between resting and focused / captured states.
+- The chosen modulated property must exist in the widget's resting paint.
 
-The widget owns:
+### 12.2 State Queries
 
-- The rect to outline
-- The corner radius of that rect
+The widget reads focus and capture state from the framework, never from local mirror fields:
 
-The widget MUST NOT influence color, width, animation,
-alpha, or layer.
+- In paint: `cx.is_focused()`, `cx.has_capture()`.
+- In event handlers: `cx.keyboard_mode == KeyboardAuthorityMode::Capture`, `cx.keyboard_mode == KeyboardAuthorityMode::Navigation`.
 
-### 12.2 Widget Geometry Hook
+Queries are consulted at the point of use. A widget MAY keep a `self.focused: bool` updated by `on_focus` / `on_blur` callbacks where that flag drives behavior orthogonal to the focus/capture visual (e.g., caret-blink scheduling, hover-suppression while focused). The flag MUST NOT be the sole input to the focus/capture visual — that consults `cx.is_focused()` / `cx.has_capture()` directly.
 
-Every widget declares its indicator target via:
+### 12.3 Canonical Pattern for Bordered Controls
 
-```rust
-fn focus_indicator_geometry(
-    &self,
-    own_rect: RectF,
-) -> FocusIndicatorGeometry;
-```
+Capture-eligible controls with an intrinsic border (TextField, TextArea, ComboBox trigger, SpinBox value-field, embedded value-fields inside Slider / RangeSlider, DatePickerField trigger, ColorPickerField trigger, TimePicker, TagInput) consult `Theme::control_border(focused, captured, error) -> (Color, f32)` as the canonical source for the border color and width of their intrinsic border draw.
 
-where:
+The function returns:
 
-```rust
-pub struct FocusIndicatorGeometry {
-    pub rect: RectF,
-    pub radius: f32,
-}
-```
+| Branch              | Color                   | Width                                 |
+|---------------------|-------------------------|---------------------------------------|
+| `error == true`     | `colors.semantic.error` | `1.0`                                 |
+| `captured == true`  | `colors.borders.focus`  | `focus_ring.captured_width` (= `2.0`) |
+| `focused == true`   | `colors.borders.focus`  | `focus_ring.focused_width`  (= `1.0`) |
+| default             | `colors.borders.default`| `1.0`                                 |
 
-Default implementation:
+Captured returns the same COLOR as focused; only the width thickens. There is no orange "capture color". The previous `theme.focus_ring.capture_color` field is removed (FORBID-FC-CAPTURE-COLOR).
 
-```rust
-fn focus_indicator_geometry(
-    &self,
-    own_rect: RectF,
-) -> FocusIndicatorGeometry {
-    FocusIndicatorGeometry {
-        rect: own_rect,
-        radius: 0.0,
-    }
-}
-```
+The widget pushes its border with the returned color and width at its normal border z-layer (not at `LAYER_FOCUS`). Other intrinsic elements (background, inset shadow, content) are unchanged across focus/capture states unless the widget category in §12.4 specifies otherwise.
 
-The returned rect MUST be in the same coordinate space as
-`own_rect` (scene-coordinate, post-layout).
+### 12.4 Per-Widget Indication Patterns
 
-Composite widgets and embedded controls override this to
-return a sub-rect. The widget is free to compute the rect
-from its own internal layout state (which row is focused,
-which tab is active, where the embedded field is laid out).
+The modulated property depends on the widget's resting signature. Each widget picks **one** property from its existing paint and modulates only that. The choice is per-widget design and must be approved as part of the widget's migration; the constraint is uniform across categories: the chosen property must exist in the resting (unfocused) paint, and no new primitive is introduced.
 
-### 12.3 Visual States
+| Category | Representative widgets | Resting signature | Focus/Capture modulation |
+|----------|------------------------|-------------------|---------------------------|
+| Text inputs | TextField, TextArea, ComboBox trigger, SpinBox value-field, DatePickerField, ColorPickerField, TimePicker, TagInput, embedded slider value-fields | Intrinsic 1px border + inset shadow + content area | `Theme::control_border` per §12.3 — border color swaps `borders.default` → `borders.focus`, width thickens `1.0` → `2.0` in Capture |
+| Continuous-value controls | Slider, RangeSlider, radial gauges | Track + thumb + accent fill | Accent fill color saturates from `accents.primary` toward `accents.hover` |
+| Activation toggles | Checkbox, Switch | Box / rail border + checkmark / knob | Box / rail border color swaps `borders.default` → `borders.focus`; width unchanged or thickened to `focus_ring.focused_width` |
+| Activation buttons | Button | Gradient stops + sculpted highlight/shadow border | Sculpted highlight stop swaps to `borders.focus` |
+| Scope containers | RadioGroup, SegmentedControl, TabBar, BreadcrumbBar | Active item's existing emphasis (selected fill, active tab background) | Focused internal item's existing emphasis intensifies — its intrinsic border thickens or its background shifts toward the corresponding hover state |
+| Popup contents | ComboBox option list, DatePicker grid, color picker swatches | Item resting background + hover state | Highlighted item's existing hover background intensifies (single increment of the hover blend already present); no new ring around the popup or the highlighted item |
+| List / tree rows | ListView, TreeView rows / cells | Row resting background, alternating-row fill, hover background | Focused row's existing hover-state background intensifies |
+| Display-only | Label, GroupBox, ProgressBar, Separator, BusyIndicator, FlowGrid, Flex, ScrollArea, StatusLabel | — | None — Category F widgets are not focusable |
 
-| State              | Color           | Width                                | Animation             |
-|--------------------|-----------------|--------------------------------------|-----------------------|
-| Unfocused          | none            | 0                                    | —                     |
-| Focused            | `borders.focus` | `theme.focus_ring.focused_width`     | 80 ms alpha ease-out  |
-| Focused + Captured | `borders.focus` | `theme.focus_ring.captured_width`    | instantaneous         |
-| Disabled           | none            | 0                                    | —                     |
+### 12.5 Composite Widget Internal Focus
 
-Authored width defaults:
+Per INV-F0, framework focus is on a single widget. Composite widgets (ListView, TreeView, RadioGroup, TabBar, SegmentedControl) hold framework focus on the composite itself; the internal focused element is widget-internal state owned by the composite.
 
-- `theme.focus_ring.focused_width = 1.0` (logical pixels)
-- `theme.focus_ring.captured_width = 2.0` (logical pixels)
-
-These are the ONLY sources for indicator widths. No widget
-may use any other constant.
-
-Color is `theme.colors.borders.focus` for BOTH the Focused
-and Focused+Captured states. The Focused state is visually
-lighter (narrower); the Captured state is visually heavier
-(wider). The color does not change between modes.
-
-### 12.4 Animation Contract
-
-The framework owns one focus animation handle. Lifecycle:
-
-- **Focus acquired** (focused widget changes from None or
-  from another widget): cancel any in-flight focus
-  animation, start alpha 0→1 over 80 ms with EaseOut.
-  The indicator paints on the new widget's
-  `focus_indicator_geometry` rect.
-- **Capture entered**: cancel any in-flight focus
-  animation immediately. The capture indicator (heavier
-  width) renders at full opacity on the next frame.
-- **Capture released, focus retained**: capture indicator
-  disappears immediately. Focus ring animates alpha 0→1
-  over 80 ms.
-- **Focus lost** (focused widget changes to None): cancel
-  any in-flight focus animation. The indicator disappears
-  immediately.
-
-The animation handle is owned by the framework's focus
-machinery, registered against the application's animation
-timeline (SPEC-HAL-021). Widgets do not start, cancel, or
-read this animation.
-
-### 12.5 Composite Widget Sub-Rect Selection
-
-Per INV-F0, focus is always on a single widget identified
-by `FocusManager.focused`. For composite widgets — Category
-S, plus any widget with internal navigable elements — the
-parent widget owns the internal focus state and returns the
-appropriate sub-rect from `focus_indicator_geometry`.
-
-Examples:
-
-- **RadioGroup**: returns the rect (and radius) of the
-  currently focused member's circle.
-- **TabBar**: returns the active tab's rect.
-- **ListView / TreeView**: returns the focused row's or
-  cell's rect.
-- **SegmentedControl**: returns the active segment's rect.
-- **SpinBox**: returns the embedded value-field's rect.
-  The −/+ buttons are not part of the focus surface.
-- **ComboBox**: returns the trigger rect. The highlighted
-  popup option is internal selection state, not §12
-  indication, and is drawn by the widget itself with its
-  own fill.
-
-The framework draws the §12-compliant indicator on the
-returned rect. The widget never paints the indicator
-itself.
+The composite paints the focused internal element's modulated property per §12.4 — the focused row's background intensifies, the focused radio's border thickens, the active tab's emphasis sharpens. The framework does not paint anything for internal focused elements. The composite's `paint()` method consults `cx.is_focused()` (the composite is the focused widget) and applies the modulation to whichever internal element is the current internal target.
 
 ### 12.6 Invariants
 
-**INV-FC-2**: The framework MUST emit a visible focus
-indicator for the focused widget when keyboard_mode is
-Navigation. There is no "invisible focus" state for a
-focusable widget. (Composite widgets satisfy this via the
-geometry hook returning their internal target's rect; the
-indicator paint is the same.)
+**INV-FC-NO-PARALLEL-STATE.** Widgets MUST NOT maintain `in_capture` / `editing` / `captured` / equivalent boolean fields tracking focus or capture state. Capture state is queried at the point of use via `cx.has_capture()` (paint) or `cx.keyboard_mode == KeyboardAuthorityMode::Capture` (event handlers). The widget MAY keep `self.focused: bool` updated by `on_focus` / `on_blur` for orthogonal purposes (caret-blink scheduling, hover suppression), but MUST NOT make it the sole input to focus/capture visual indication.
 
-**INV-FC-3**: The framework MUST emit a visible capture
-indicator for the focused widget when keyboard_mode is
-Capture. The capture indicator differs from the focus
-indicator only in width.
+**INV-FC-NO-NEW-GEOMETRY.** The focus and capture indication MUST be a modulation of a primitive the widget already paints in its resting (unfocused, uncaptured) state. The widget's primitive count, primitive types, and primitive z-layers MUST NOT change between resting and focused / captured states. Adding a new border, ring, overlay, glow, or shadow on focus or capture entry is forbidden.
 
-**INV-FC-7**: `on_capture_enter` and `on_capture_leave`
-MUST receive an `EventContext` that includes `text_engine`.
-This is the root cause of historic SpinBox panics —
-`handle_engine_action` created EventContext without
-text_engine.
+**INV-FC-CONTROL-BORDER.** Controls with an intrinsic border (the categories listed in the first row of §12.4) consult `Theme::control_border(focused, captured, error)` as the canonical source for border color and width. Direct selection of border color or width based on focus/capture state outside this helper is forbidden; centralization of the branch logic in one helper is required so future SPEC adjustments propagate uniformly.
 
-**INV-FC-PAINT-OWNER**: Focus and capture indicator paint
-is framework-owned. Widgets MUST NOT emit borders, shadows,
-or any visual primitive at `LAYER_FOCUS` for the purpose
-of focus or capture indication.
+**INV-FC-SINGLETON.** Exactly one focus/capture visual indication is present per widget per frame. If a widget's resting signature contains multiple modulatable elements (e.g., Slider has both thumb fill and accent fill), one is chosen for indication and the others remain at resting values. The choice is per-widget design.
 
-**INV-FC-WIDGET-GEOMETRY**: Widgets express their
-indicator target via `focus_indicator_geometry(&self,
-own_rect)`. The default returns `own_rect` with radius 0.
-This is the SOLE widget input to the indicator paint pass.
+**INV-FC-NO-OVERLAY-PAINT.** No widget paints at `LAYER_FOCUS` for the purpose of focus or capture indication. Indication occurs through the widget's existing primitives at their normal z-layers.
 
-**INV-FC-NO-PARALLEL-STATE**: Widgets MUST NOT maintain
-`in_capture` / `editing` / `captured` / equivalent boolean
-fields. Capture state is read from framework authority:
+**INV-FC-2 (retained, restated for widget-owned context).** Every focusable widget MUST exhibit a visible focus indication when it is the focused widget in Navigation mode. Composite widgets satisfy this through internal-element modulation per §12.5. "Invisible focus" on a focusable widget is forbidden.
 
-- In event handlers: `cx.keyboard_mode == Capture`.
-- In paint: `cx.has_capture()`.
-- In other code paths: via the projected framework state.
+**INV-FC-3 (retained, restated).** Every focusable widget MUST exhibit a visible capture indication, distinct from its focus indication, when it is the focused widget in Capture mode. Distinction may be by intensity (a wider border, a more saturated fill, a stronger background), not by adding a new primitive.
 
-Where a widget needs to know "am I currently the focused
-widget" or "am I currently captured" — for caret
-visibility, popup chrome, or other mode-specific content —
-the queries are `cx.is_focused()` and `cx.has_capture()`,
-both consulted at the point of use, not cached.
-
-**INV-FC-WIDTHS**: Indicator widths come exclusively from
-`theme.focus_ring.focused_width` and
-`theme.focus_ring.captured_width`. No widget, no helper,
-and no other code path computes its own width for the
-focus or capture indicator.
-
-**INV-FC-COLOR**: Both the focus and capture indicators
-use `theme.colors.borders.focus`. There is no per-state
-color difference and no per-theme override.
-
-**INV-FC-SINGLETON**: Exactly one focus indicator is
-painted per frame, on the rect returned by
-`focus_indicator_geometry` of `FocusManager.focused`.
-Zero indicators are painted when no widget is focused. The
-indicator is a singleton because focus is a singleton
-(INV-F0).
+**INV-FC-7 (retained).** `on_capture_enter` and `on_capture_leave` MUST receive an `EventContext` that includes `text_engine`.
 
 ### 12.7 Prohibitions
 
-**FORBID-FC-INLINE-PAINT**: No widget shall call
-`push_border_rect`, `push_border_rounded_rect`,
-`push_shadow` with `ShadowMode::Ring`, or any other paint
-primitive at `LAYER_FOCUS` for focus or capture
-indication. The framework's focus paint pass is the
-exclusive emitter at this layer for this purpose.
+**FORBID-FC-NEW-PRIMITIVE.** No widget shall introduce a new visual primitive (border, ring, shadow, overlay, glow, gradient layer) to indicate focus or capture state. Existing primitives are modulated; no primitive is added between the resting and focused/captured paints.
 
-**FORBID-FC-CONTROL-BORDER-CAPTURE**: The captured and
-focused branches of `Theme::control_border` are removed.
-The function survives only for the unfocused/default
-border of capture-eligible controls (the resting state
-border that distinguishes the control from its background).
-Focus and capture indication go through the framework
-path per this section.
+**FORBID-FC-CAPTURE-COLOR.** `theme.focus_ring.capture_color` is removed. The captured state uses `colors.borders.focus` — same color as focused, distinguished only by width.
 
-**FORBID-FC-WIDGET-FOCUS-ANIM**: Widgets MUST NOT manage
-their own focus alpha animation. Per-widget `focus_t:
-Cell<f32>` and `focus_anim: Cell<Option<TransitionHandle>>`
-fields are removed. The framework owns the focus
-animation.
+**FORBID-FC-PARALLEL-STATE.** No `in_capture`, `captured`, `editing_focus`, or equivalent boolean fields kept on widgets for the purpose of paint or event gating on capture status. Queries through `cx.has_capture()` / `cx.keyboard_mode` only.
 
-**FORBID-FC-CUSTOM-INDICATOR-COLOR**: No widget, theme
-extension, or helper may introduce an alternate color for
-the focus or capture indicator. The single source is
-`borders.focus`.
+**FORBID-FC-WIDGET-ANIMATION.** No per-widget focus-alpha animation field (`focus_t: Cell<f32>` / `focus_anim: Cell<Option<TransitionHandle>>` or equivalent). Focus/capture transitions are instantaneous at paint time. Smooth visual transitions, where desired, ride on the widget's existing animator handles (e.g., a `hover_t` color lerp the widget already uses for hover) — never on a new dedicated focus animator.
+
+**FORBID-FC-FRAMEWORK-INDICATOR.** The framework does not paint focus or capture indicators. The infrastructure listed in §12.8 is to be removed as widgets complete their intrinsic migrations.
+
+### 12.8 Framework Infrastructure Deprecation
+
+The following framework infrastructure is deprecated. It is to be removed once every widget has migrated to widget-owned intrinsic indication per this section:
+
+- `Widget::focus_indicator_geometry` trait method.
+- `Widget::paints_own_focus_indicator` trait method.
+- `FocusIndicatorGeometry` struct.
+- `PaintContext::paint_focus_indicator_for` method and the invocation site inside `paint_node`.
+- `theme.focus_ring.capture_color` field.
+
+Surviving theme fields:
+
+- `theme.colors.borders.focus` — canonical "focused / captured" color, consulted by widgets for intrinsic emphasis (color swap, sculpting highlight, popup row background intensification, etc.).
+- `theme.focus_ring.focused_width` (`= 1.0`) and `theme.focus_ring.captured_width` (`= 2.0`) — canonical intrinsic-border widths consulted by `Theme::control_border` and by other widgets that thicken an intrinsic border under focus or capture.
+
+The `focus_ring` namespace may be renamed in a future amendment (e.g., to `focus_border_width` and `capture_border_width`) once the framework "ring" terminology no longer reflects the indication mechanism. Out of scope for this amendment.
 
 ---
 
@@ -1071,28 +940,17 @@ text_engine.
 
 ## 14. Composite Widget Focus Targets
 
-Composite widgets (ListView, TreeView, RadioGroup, TabBar,
-SegmentedControl) hold focus on a single widget per INV-F0
-— the composite itself. Internal navigation among their
-items mutates internal state (focused row, active tab,
-focused member) without violating the focus singleton.
+Composite widgets (ListView, TreeView, RadioGroup, TabBar, SegmentedControl) hold framework focus on a single widget per INV-F0 — the composite itself. Internal navigation among items mutates internal state (focused row, active tab, focused member) without violating the focus singleton.
 
-The §12 visual indicator paints on the rect returned by
-the composite's `focus_indicator_geometry` implementation,
-which selects the sub-rect corresponding to the internal
-focused element. There is no separate "composite focus
-mechanism" — the geometry hook is the mechanism, used
-uniformly for simple and composite widgets.
+Visual indication for the internal focused element follows §12.4 / §12.5: the composite paints the internal element's existing emphasis at intensified levels when the composite is itself the focused widget. There is no separate "composite focus mechanism" — the widget's own paint method is the mechanism.
 
-Composite-specific rules unchanged from prior versions of
-this section:
+Composite-specific rules unchanged from prior versions of this section:
 
-- Focus enters only via explicit interaction
-- Navigation within is relative to internal structure
-- Scroll does not move focus
-- Focus is anchored by identity (RowId, ColumnId, WidgetId),
-  not by index or pixel position
-- Virtualization must not destroy focus
+- Focus enters only via explicit interaction.
+- Navigation within is relative to internal structure.
+- Scroll does not move focus.
+- Focus is anchored by identity (RowId, ColumnId, WidgetId), not by index or pixel position.
+- Virtualization must not destroy focus.
 
 (SPEC-HAL-184)
 
