@@ -93,7 +93,7 @@ When a key is pressed in Capture mode:
 3. **Modifier combo (Ctrl/Alt/Meta + key):**
    a. Dispatch to captured widget first
    b. If widget returns false → binding registry lookup
-      at App scope
+   at App scope
    c. If binding found → execute action
    d. If no binding → drop silently
 4. **All other keys (plain, Shift+key):**
@@ -133,9 +133,9 @@ state. No hardcoded key handlers. No bypass paths.
       (Button fires click, Checkbox toggles)
 6. If none of the above apply (widget is focusable but
    declares no activation, capture, or scope):
-   - enter_widget is a no-op
-   - Mode stays Navigation
-   - No event fires
+    - enter_widget is a no-op
+    - Mode stays Navigation
+    - No event fires
 
 **Pointer-initiated:** Mouse click on a capturable widget
 immediately enters Capture. The transition goes through
@@ -283,8 +283,8 @@ When Tab is pressed in Capture mode:
    a. Release capture (on_capture_leave fires)
    b. Execute focus_next (structural navigation)
    c. If the newly focused widget has
-      `capture_eligible() == true`, immediately enter
-      Capture on it (on_capture_enter fires)
+   `capture_eligible() == true`, immediately enter
+   Capture on it (on_capture_enter fires)
    d. If not capture_eligible, mode returns to Navigation
 
 This enables seamless form Tab-through: the user edits
@@ -350,8 +350,8 @@ with input, popup with its own scope) opens while a widget
 is captured, capture is **suspended**, not released:
 
 1. The overlay's scope takes precedence
-2. Capture state is preserved (in_capture flag, edit text,
-   caret position)
+2. Capture state is preserved (caret position, edit text,
+   selection, scroll)
 3. When the overlay dismisses, if the suspended widget
    still exists and is still focused, capture **resumes**
    (on_capture_enter is NOT re-fired — capture is
@@ -362,6 +362,10 @@ is captured, capture is **suspended**, not released:
 
 This preserves the editing context across transient
 overlays so the user does not lose work to incidental UI.
+
+Note: capture state suspension/restoration is framework-
+internal bookkeeping. Widgets MUST NOT mirror this state
+in their own fields (see §12.6, INV-FC-NO-PARALLEL-STATE).
 
 ---
 
@@ -604,10 +608,17 @@ fn focusable(&self) -> bool;          // default: false
 fn capture_eligible(&self) -> bool;   // default: false
 fn defines_focus_scope(&self) -> bool;// default: false
 fn accepts_keyboard_activation(&self) -> bool; // default: false
+fn focus_indicator_geometry(            // default: own_rect, theme radius
+    &self,
+    own_rect: RectF,
+) -> FocusIndicatorGeometry;
 ```
 
 These are static declarations, not runtime queries
-(INV-KBD-MODE-7).
+(INV-KBD-MODE-7). `focus_indicator_geometry` may read
+internal widget state (e.g., which row of a list is the
+focus target) but MUST NOT depend on transient interaction
+state in a way that violates the same invariant.
 
 ### 10.1 Activation vs Capture Entry
 
@@ -791,42 +802,244 @@ BusyIndicator, FlowGrid, Flex, ScrollArea, StatusLabel
 
 ---
 
-## 12. Visual States
+## 12. Visual Indication of Focus and Capture
 
-| State     | Border Color         | Border Width     | Style       |
-|-----------|----------------------|------------------|-------------|
-| Unfocused | none                 | 0                | —           |
-| Focused   | `borders.focus`      | 1px (logical)    | solid       |
-| Captured  | `borders.focus`      | 2px (logical)    | solid       |
-| Disabled  | none                 | 0                | grayed out  |
+Focus and capture indication is **framework-owned**. The
+framework draws the indicator. Widgets describe what to
+outline. Nothing more.
 
-Focused: 1px border in theme focus color. Subtle, visible.
-Captured: 2px border in same color. Visually heavier,
-indicating the widget owns the keyboard.
+The previous arrangement — every capture-eligible widget
+maintaining its own `in_capture` field and painting its
+own border at `LAYER_FOCUS` — produced widespread drift:
+multiple incompatible paint helpers, three different
+"indicator" colors, and widgets visually indistinguishable
+between Focused and Captured states. This section makes
+the visual contract framework-enforced and mechanically
+auditable.
 
-Both use `cx.theme.colors.borders.focus` for color.
-Width is logical pixels (divided by scale_factor for
-physical rendering).
+### 12.1 Authority Split
 
-Focus ring uses `paint_focus_ring(rect, focus_t, radius)`
-which animates in/out over 80ms. Capture indicator is
-always fully visible (no animation — capture transitions
-are instantaneous from the user's perspective).
+The framework owns:
 
-**Focus-to-capture visual transition:**
+- When the indicator paints (focused widget exists / does
+  not exist; keyboard_mode determines width)
+- What color (theme constant)
+- What width (theme constant per state)
+- What animation (focus-in alpha curve, capture transitions)
+- What z-order (`LAYER_FOCUS`)
+- The animation handle's lifecycle
 
-- On capture entry: cancel any in-flight focus-ring
-  animation, the capture indicator renders at full
-  opacity immediately on the next frame.
-- On capture exit: the capture indicator disappears
-  immediately, the focus ring animates 0→1 over 80ms.
+The widget owns:
 
-**INV-FC-2:** Every focusable widget MUST provide a visible
-focus indication in Navigation mode. For most widgets,
-this is a focus ring (§12). Composite widgets (ListView,
-TreeView) may use row/cell highlighting instead. The
-indication must be unambiguous — the user must always
-know which widget has focus.
+- The rect to outline
+- The corner radius of that rect
+
+The widget MUST NOT influence color, width, animation,
+alpha, or layer.
+
+### 12.2 Widget Geometry Hook
+
+Every widget declares its indicator target via:
+
+```rust
+fn focus_indicator_geometry(
+    &self,
+    own_rect: RectF,
+) -> FocusIndicatorGeometry;
+```
+
+where:
+
+```rust
+pub struct FocusIndicatorGeometry {
+    pub rect: RectF,
+    pub radius: f32,
+}
+```
+
+Default implementation:
+
+```rust
+fn focus_indicator_geometry(
+    &self,
+    own_rect: RectF,
+) -> FocusIndicatorGeometry {
+    FocusIndicatorGeometry {
+        rect: own_rect,
+        radius: 0.0,
+    }
+}
+```
+
+The returned rect MUST be in the same coordinate space as
+`own_rect` (scene-coordinate, post-layout).
+
+Composite widgets and embedded controls override this to
+return a sub-rect. The widget is free to compute the rect
+from its own internal layout state (which row is focused,
+which tab is active, where the embedded field is laid out).
+
+### 12.3 Visual States
+
+| State              | Color           | Width                                | Animation             |
+|--------------------|-----------------|--------------------------------------|-----------------------|
+| Unfocused          | none            | 0                                    | —                     |
+| Focused            | `borders.focus` | `theme.focus_ring.focused_width`     | 80 ms alpha ease-out  |
+| Focused + Captured | `borders.focus` | `theme.focus_ring.captured_width`    | instantaneous         |
+| Disabled           | none            | 0                                    | —                     |
+
+Authored width defaults:
+
+- `theme.focus_ring.focused_width = 1.0` (logical pixels)
+- `theme.focus_ring.captured_width = 2.0` (logical pixels)
+
+These are the ONLY sources for indicator widths. No widget
+may use any other constant.
+
+Color is `theme.colors.borders.focus` for BOTH the Focused
+and Focused+Captured states. The Focused state is visually
+lighter (narrower); the Captured state is visually heavier
+(wider). The color does not change between modes.
+
+### 12.4 Animation Contract
+
+The framework owns one focus animation handle. Lifecycle:
+
+- **Focus acquired** (focused widget changes from None or
+  from another widget): cancel any in-flight focus
+  animation, start alpha 0→1 over 80 ms with EaseOut.
+  The indicator paints on the new widget's
+  `focus_indicator_geometry` rect.
+- **Capture entered**: cancel any in-flight focus
+  animation immediately. The capture indicator (heavier
+  width) renders at full opacity on the next frame.
+- **Capture released, focus retained**: capture indicator
+  disappears immediately. Focus ring animates alpha 0→1
+  over 80 ms.
+- **Focus lost** (focused widget changes to None): cancel
+  any in-flight focus animation. The indicator disappears
+  immediately.
+
+The animation handle is owned by the framework's focus
+machinery, registered against the application's animation
+timeline (SPEC-HAL-021). Widgets do not start, cancel, or
+read this animation.
+
+### 12.5 Composite Widget Sub-Rect Selection
+
+Per INV-F0, focus is always on a single widget identified
+by `FocusManager.focused`. For composite widgets — Category
+S, plus any widget with internal navigable elements — the
+parent widget owns the internal focus state and returns the
+appropriate sub-rect from `focus_indicator_geometry`.
+
+Examples:
+
+- **RadioGroup**: returns the rect (and radius) of the
+  currently focused member's circle.
+- **TabBar**: returns the active tab's rect.
+- **ListView / TreeView**: returns the focused row's or
+  cell's rect.
+- **SegmentedControl**: returns the active segment's rect.
+- **SpinBox**: returns the embedded value-field's rect.
+  The −/+ buttons are not part of the focus surface.
+- **ComboBox**: returns the trigger rect. The highlighted
+  popup option is internal selection state, not §12
+  indication, and is drawn by the widget itself with its
+  own fill.
+
+The framework draws the §12-compliant indicator on the
+returned rect. The widget never paints the indicator
+itself.
+
+### 12.6 Invariants
+
+**INV-FC-2**: The framework MUST emit a visible focus
+indicator for the focused widget when keyboard_mode is
+Navigation. There is no "invisible focus" state for a
+focusable widget. (Composite widgets satisfy this via the
+geometry hook returning their internal target's rect; the
+indicator paint is the same.)
+
+**INV-FC-3**: The framework MUST emit a visible capture
+indicator for the focused widget when keyboard_mode is
+Capture. The capture indicator differs from the focus
+indicator only in width.
+
+**INV-FC-7**: `on_capture_enter` and `on_capture_leave`
+MUST receive an `EventContext` that includes `text_engine`.
+This is the root cause of historic SpinBox panics —
+`handle_engine_action` created EventContext without
+text_engine.
+
+**INV-FC-PAINT-OWNER**: Focus and capture indicator paint
+is framework-owned. Widgets MUST NOT emit borders, shadows,
+or any visual primitive at `LAYER_FOCUS` for the purpose
+of focus or capture indication.
+
+**INV-FC-WIDGET-GEOMETRY**: Widgets express their
+indicator target via `focus_indicator_geometry(&self,
+own_rect)`. The default returns `own_rect` with radius 0.
+This is the SOLE widget input to the indicator paint pass.
+
+**INV-FC-NO-PARALLEL-STATE**: Widgets MUST NOT maintain
+`in_capture` / `editing` / `captured` / equivalent boolean
+fields. Capture state is read from framework authority:
+
+- In event handlers: `cx.keyboard_mode == Capture`.
+- In paint: `cx.has_capture()`.
+- In other code paths: via the projected framework state.
+
+Where a widget needs to know "am I currently the focused
+widget" or "am I currently captured" — for caret
+visibility, popup chrome, or other mode-specific content —
+the queries are `cx.is_focused()` and `cx.has_capture()`,
+both consulted at the point of use, not cached.
+
+**INV-FC-WIDTHS**: Indicator widths come exclusively from
+`theme.focus_ring.focused_width` and
+`theme.focus_ring.captured_width`. No widget, no helper,
+and no other code path computes its own width for the
+focus or capture indicator.
+
+**INV-FC-COLOR**: Both the focus and capture indicators
+use `theme.colors.borders.focus`. There is no per-state
+color difference and no per-theme override.
+
+**INV-FC-SINGLETON**: Exactly one focus indicator is
+painted per frame, on the rect returned by
+`focus_indicator_geometry` of `FocusManager.focused`.
+Zero indicators are painted when no widget is focused. The
+indicator is a singleton because focus is a singleton
+(INV-F0).
+
+### 12.7 Prohibitions
+
+**FORBID-FC-INLINE-PAINT**: No widget shall call
+`push_border_rect`, `push_border_rounded_rect`,
+`push_shadow` with `ShadowMode::Ring`, or any other paint
+primitive at `LAYER_FOCUS` for focus or capture
+indication. The framework's focus paint pass is the
+exclusive emitter at this layer for this purpose.
+
+**FORBID-FC-CONTROL-BORDER-CAPTURE**: The captured and
+focused branches of `Theme::control_border` are removed.
+The function survives only for the unfocused/default
+border of capture-eligible controls (the resting state
+border that distinguishes the control from its background).
+Focus and capture indication go through the framework
+path per this section.
+
+**FORBID-FC-WIDGET-FOCUS-ANIM**: Widgets MUST NOT manage
+their own focus alpha animation. Per-widget `focus_t:
+Cell<f32>` and `focus_anim: Cell<Option<TransitionHandle>>`
+fields are removed. The framework owns the focus
+animation.
+
+**FORBID-FC-CUSTOM-INDICATOR-COLOR**: No widget, theme
+extension, or helper may introduce an alternate color for
+the focus or capture indicator. The single source is
+`borders.focus`.
 
 ---
 
@@ -856,9 +1069,23 @@ text_engine.
 
 ---
 
-## 14. Composite Widget Focus (SPEC-HAL-184)
+## 14. Composite Widget Focus Targets
 
-Composite widgets (ListView, TreeView) follow scope rules:
+Composite widgets (ListView, TreeView, RadioGroup, TabBar,
+SegmentedControl) hold focus on a single widget per INV-F0
+— the composite itself. Internal navigation among their
+items mutates internal state (focused row, active tab,
+focused member) without violating the focus singleton.
+
+The §12 visual indicator paints on the rect returned by
+the composite's `focus_indicator_geometry` implementation,
+which selects the sub-rect corresponding to the internal
+focused element. There is no separate "composite focus
+mechanism" — the geometry hook is the mechanism, used
+uniformly for simple and composite widgets.
+
+Composite-specific rules unchanged from prior versions of
+this section:
 
 - Focus enters only via explicit interaction
 - Navigation within is relative to internal structure
@@ -866,6 +1093,8 @@ Composite widgets (ListView, TreeView) follow scope rules:
 - Focus is anchored by identity (RowId, ColumnId, WidgetId),
   not by index or pixel position
 - Virtualization must not destroy focus
+
+(SPEC-HAL-184)
 
 ---
 
@@ -896,6 +1125,9 @@ are also requested by the framework.
 
 After pointer-initiated capture (§3.1 pointer path),
 continuous frames are requested.
+
+The framework-owned focus animation (§12.4) also drives
+continuous frames during the 80 ms alpha transitions.
 
 ---
 
@@ -939,10 +1171,22 @@ From SPEC-HAL-089:
 - ESC never writes focus memory
 
 From this spec:
-- INV-FC-2: Visible focus indication in Navigation
-  (focus ring or composite-widget row/cell highlight)
-- INV-FC-3: Capture indicator in Capture
-- INV-FC-7: text_engine in on_capture_enter
+- INV-FC-2: Framework emits visible focus indicator in
+  Navigation mode (§12.6)
+- INV-FC-3: Framework emits visible capture indicator in
+  Capture mode (§12.6)
+- INV-FC-7: text_engine in on_capture_enter / on_capture_leave
+- INV-FC-PAINT-OWNER: Focus / capture indicator paint is
+  framework-owned (§12.6)
+- INV-FC-WIDGET-GEOMETRY: Widgets express indicator target
+  via `focus_indicator_geometry` (§12.6)
+- INV-FC-NO-PARALLEL-STATE: No widget-local capture state
+  (§12.6)
+- INV-FC-WIDTHS: Theme constants govern indicator widths
+  (§12.6)
+- INV-FC-COLOR: Single color (`borders.focus`) for both
+  states (§12.6)
+- INV-FC-SINGLETON: One indicator per frame (§12.6)
 
 ---
 
@@ -956,6 +1200,14 @@ From this spec:
 - FORBID-FC-DEFOCUS-ON-ESCAPE: Escape does not defocus
 - FORBID-FC-FOCUS-MEMORY-ON-ESCAPE: Escape does not
   write or read focus memory
+- FORBID-FC-INLINE-PAINT: No widget paints focus or
+  capture indicators (§12.7)
+- FORBID-FC-CONTROL-BORDER-CAPTURE: `Theme::control_border`
+  retains only the unfocused/default branch (§12.7)
+- FORBID-FC-WIDGET-FOCUS-ANIM: No widget manages its own
+  focus alpha animation (§12.7)
+- FORBID-FC-CUSTOM-INDICATOR-COLOR: No alternate color for
+  the indicator (§12.7)
 
 ---
 
