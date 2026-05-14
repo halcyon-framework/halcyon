@@ -968,12 +968,12 @@ impl Widget for RangeSlider {
                     return false;
                 }
                 match ke.key_code {
-                    KeyCode::Right | KeyCode::Up => {
+                    KeyCode::Right | KeyCode::Up | KeyCode::Character('l') => {
                         self.adjust_handle(self.focused_handle, self.domain.small_delta());
                         cx.request_continuous_frames();
                         true
                     }
-                    KeyCode::Left | KeyCode::Down => {
+                    KeyCode::Left | KeyCode::Down | KeyCode::Character('h') => {
                         self.adjust_handle(self.focused_handle, -self.domain.small_delta());
                         cx.request_continuous_frames();
                         true

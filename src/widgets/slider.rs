@@ -1332,7 +1332,7 @@ impl Widget for Slider {
             Event::Key(ke) if ke.is_down => {
                 if !self.value_editing {
                     match ke.key_code {
-                        KeyCode::Right => {
+                        KeyCode::Right | KeyCode::Character('l') => {
                             if cx.keyboard_mode != KeyboardAuthorityMode::Capture {
                                 return false;
                             }
@@ -1357,7 +1357,7 @@ impl Widget for Slider {
                             }
                             return false;
                         }
-                        KeyCode::Left => {
+                        KeyCode::Left | KeyCode::Character('h') => {
                             if cx.keyboard_mode != KeyboardAuthorityMode::Capture {
                                 return false;
                             }
