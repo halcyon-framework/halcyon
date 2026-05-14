@@ -968,12 +968,12 @@ impl Widget for RangeSlider {
                     return false;
                 }
                 match ke.key_code {
-                    KeyCode::Right | KeyCode::Up | KeyCode::Character('l') => {
+                    KeyCode::Right | KeyCode::Up => {
                         self.adjust_handle(self.focused_handle, self.domain.small_delta());
                         cx.request_continuous_frames();
                         true
                     }
-                    KeyCode::Left | KeyCode::Down | KeyCode::Character('h') => {
+                    KeyCode::Left | KeyCode::Down => {
                         self.adjust_handle(self.focused_handle, -self.domain.small_delta());
                         cx.request_continuous_frames();
                         true
@@ -1014,6 +1014,25 @@ impl Widget for RangeSlider {
                     }
                     _ => false,
                 }
+            }
+            // SPEC-HAL-210 INV-B3 + SPEC-HAL-176: Plain unmodified h/l in
+            // Capture mode act as small-delta decrement/increment of the
+            // focused handle. h/l arrive as Event::Text (not KeyDown) for
+            // unmodified letter keys; widget-owned interpretation in Capture
+            // mode per the keyboard authority spec.
+            Event::Text(te)
+                if self.focused
+                    && cx.keyboard_mode == KeyboardAuthorityMode::Capture
+                    && (te.text == "h" || te.text == "l") =>
+            {
+                let delta = if te.text == "l" {
+                    self.domain.small_delta()
+                } else {
+                    -self.domain.small_delta()
+                };
+                self.adjust_handle(self.focused_handle, delta);
+                cx.request_continuous_frames();
+                true
             }
             _ => false,
         }

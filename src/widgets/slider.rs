@@ -1332,7 +1332,7 @@ impl Widget for Slider {
             Event::Key(ke) if ke.is_down => {
                 if !self.value_editing {
                     match ke.key_code {
-                        KeyCode::Right | KeyCode::Character('l') => {
+                        KeyCode::Right => {
                             if cx.keyboard_mode != KeyboardAuthorityMode::Capture {
                                 return false;
                             }
@@ -1357,7 +1357,7 @@ impl Widget for Slider {
                             }
                             return false;
                         }
-                        KeyCode::Left | KeyCode::Character('h') => {
+                        KeyCode::Left => {
                             if cx.keyboard_mode != KeyboardAuthorityMode::Capture {
                                 return false;
                             }
@@ -1448,6 +1448,43 @@ impl Widget for Slider {
                 } else {
                     false
                 }
+            }
+            // SPEC-HAL-210 INV-B3 + SPEC-HAL-176: Plain unmodified h/l in
+            // Capture mode act as small-delta decrement/increment, mirroring
+            // the KeyCode::Left/Right Capture-mode behavior. h/l arrive as
+            // Event::Text (not KeyDown) for unmodified letter keys per the
+            // platform layer. Widget-owned interpretation in Capture mode.
+            Event::Text(te) => {
+                if !self.value_editing
+                    && self.state.focused
+                    && cx.keyboard_mode == KeyboardAuthorityMode::Capture
+                    && (te.text == "h" || te.text == "l")
+                {
+                    let delta = if te.text == "l" {
+                        self.domain.small_delta()
+                    } else {
+                        -self.domain.small_delta()
+                    };
+                    let old_t = self.thumb_render_t.get();
+                    self.on_semantic_event(SliderEvent::Adjust(delta));
+                    let new_t = self.domain.normalize(self.state.value);
+                    if (new_t - old_t).abs() > 0.001 {
+                        let anim = Animation {
+                            from: old_t,
+                            to: new_t,
+                            duration: 0.08,
+                            easing: Easing::EaseOut,
+                        };
+                        if let Some(handle) = cx.start_animation(anim) {
+                            self.thumb_anim.set(Some(handle));
+                        }
+                    }
+                    return true;
+                }
+                if self.value_editing {
+                    return self.value_field.handle_event(cx, event, phase);
+                }
+                false
             }
             _ => {
                 if self.value_editing {
