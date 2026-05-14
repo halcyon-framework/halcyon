@@ -619,25 +619,24 @@ impl Slider {
         };
 
         // SPEC-HAL-328 §12.4 (amended): coordinated emphasis pass — shadow
-        // ring channel. Two-fold magnitude: Navigation focus renders at half
-        // the theme.focus_ring magnitude across every dimension (spread,
-        // softness, alpha); Capture renders at the full theme magnitude.
-        // Color is `borders.focus` in both states. The 2:1 ratio gives
-        // INV-FC-3 distinction by intensity, not by adding a new primitive.
+        // ring channel. Spread and softness are constant at theme.focus_ring
+        // values across both focus states; only alpha modulates. Capture
+        // distinguishes from Navigation focus by darker opacity at the same
+        // physical width (not by widening). INV-FC-3 distinction by alpha.
         if cx.is_focused() || cx.has_capture() {
-            let magnitude = if cx.has_capture() { 1.0 } else { 0.5 };
+            let alpha_mul = if cx.has_capture() { 2.0 } else { 1.3 };
             let shadow_color = theme
                 .colors
                 .borders
                 .focus
-                .with_alpha(theme.focus_ring.alpha * magnitude);
+                .with_alpha(theme.focus_ring.alpha * alpha_mul);
             cx.scene.push_shadow(
                 snapped_track,
                 0.0,
                 ShadowMode::Ring,
                 (0.0, 0.0),
-                theme.focus_ring.spread * magnitude,
-                theme.focus_ring.softness * magnitude,
+                theme.focus_ring.spread,
+                theme.focus_ring.softness,
                 shadow_color,
                 1,
                 None,
