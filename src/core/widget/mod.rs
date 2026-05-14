@@ -593,6 +593,67 @@ impl<'a> PaintContext<'a> {
         self.is_focused() && self.keyboard_mode == KeyboardAuthorityMode::Capture
     }
 
+    /// SPEC-HAL-328 §12: Framework-owned focus and capture indicator paint pass.
+    ///
+    /// Called once per frame by `paint_tree` after widget paint completes.
+    /// Reads `focused_widget` (projected from `FocusManager::focused()`) and
+    /// `keyboard_mode` (projected from `InteractionDomainState::keyboard_mode`)
+    /// to determine target and width; reads the widget's
+    /// `focus_indicator_geometry` hook for rect + radius; emits a single
+    /// border primitive at `LAYER_FOCUS` in `theme.colors.borders.focus`.
+    ///
+    /// Skips widgets that return `true` from `paints_own_focus_indicator()`
+    /// — those widgets continue to paint their own focus visuals via legacy
+    /// code paths until they migrate.
+    ///
+    /// Invariants enforced here:
+    /// - INV-FC-SINGLETON: at most one indicator emitted per frame.
+    /// - INV-FC-WIDTHS: width comes from `theme.focus_ring.focused_width` or
+    ///   `captured_width`, never from a widget.
+    /// - INV-FC-COLOR: color is `theme.colors.borders.focus` for both states.
+    pub(crate) fn paint_focus_indicator(&mut self) {
+        let Some(focused) = self.focused_widget else {
+            return;
+        };
+        let Some(node_id) = self.tree.find_node_by_widget_id(focused) else {
+            return;
+        };
+        let Some(node) = self.tree.node(node_id) else {
+            return;
+        };
+        if node.widget.paints_own_focus_indicator() {
+            return;
+        }
+        let Some(own_rect) = self.tree.get_absolute_paint_rect(node_id) else {
+            return;
+        };
+        let geom = node.widget.focus_indicator_geometry(own_rect);
+        let width = match self.keyboard_mode {
+            KeyboardAuthorityMode::Capture => self.theme.focus_ring.captured_width,
+            KeyboardAuthorityMode::Navigation => self.theme.focus_ring.focused_width,
+        };
+        let color = self.theme.colors.borders.focus;
+        if geom.radius > 0.0 {
+            let corners = crate::core::paint::RoundedCorners::uniform(geom.radius);
+            self.scene.push_border_rounded_rect(
+                geom.rect,
+                color,
+                width,
+                corners,
+                crate::core::paint::LAYER_FOCUS,
+                None,
+            );
+        } else {
+            self.scene.push_border_rect(
+                geom.rect,
+                color,
+                width,
+                crate::core::paint::LAYER_FOCUS,
+                None,
+            );
+        }
+    }
+
     /// SPEC-HAL-093 v3: Logical size of exactly 1 physical pixel at the current
     /// display scale. Use as the thickness for crisp 1-device-pixel borders.
     #[inline]
@@ -2072,6 +2133,24 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     /// paint the indicator themselves (FORBID-FC-INLINE-PAINT).
     fn focus_indicator_geometry(&self, own_rect: RectF) -> FocusIndicatorGeometry {
         FocusIndicatorGeometry::for_rect(own_rect)
+    }
+
+    /// SPEC-HAL-328 §12: Whether this widget paints its own focus and capture
+    /// indicator (legacy path) instead of using the framework paint pass.
+    ///
+    /// Default returns `true` for the duration of the §12 migration. The
+    /// framework's focus paint pass skips widgets that return `true` and lets
+    /// them continue emitting their own focus visuals.
+    ///
+    /// Widgets that have migrated to the framework path override this to
+    /// return `false`, remove their inline focus paint, and (per
+    /// INV-FC-NO-PARALLEL-STATE) remove any local `in_capture` / `focus_t` /
+    /// `focus_anim` state.
+    ///
+    /// When all widgets are migrated, the default flips to `false` and all
+    /// remaining overrides are removed (final cleanup task).
+    fn paints_own_focus_indicator(&self) -> bool {
+        true
     }
 
     // ========================================================================

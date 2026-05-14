@@ -2125,6 +2125,9 @@ pub fn paint_tree(
             0,
         );
 
+        // SPEC-HAL-328 §12: Framework-owned focus / capture indicator pass.
+        cx.paint_focus_indicator();
+
         // SPEC-HAL-241: Paint drag proxy ghost after all widgets
         if let Some(drag) = active_drag {
             if drag.ghost_alpha > 0.001 {
