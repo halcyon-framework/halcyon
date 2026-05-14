@@ -619,30 +619,25 @@ impl Slider {
         };
 
         // SPEC-HAL-328 §12.4 (amended): coordinated emphasis pass — shadow
-        // ring channel. Theme values directly; emit gated on focus/capture
-        // state. Capture distinguished from Navigation focus by doubled
-        // spread (focused: focus_ring.spread = 1.0; captured: 2.0). Matches
-        // the visual the original RangeSlider used before the §12 migrations
-        // and matches the focused_width / captured_width pattern §12.3
-        // applies to bordered controls.
+        // ring channel. Two-fold magnitude: Navigation focus renders at half
+        // the theme.focus_ring magnitude across every dimension (spread,
+        // softness, alpha); Capture renders at the full theme magnitude.
+        // Color is `borders.focus` in both states. The 2:1 ratio gives
+        // INV-FC-3 distinction by intensity, not by adding a new primitive.
         if cx.is_focused() || cx.has_capture() {
-            let shadow_spread = if cx.has_capture() {
-                theme.focus_ring.spread * 2.0
-            } else {
-                theme.focus_ring.spread
-            };
+            let magnitude = if cx.has_capture() { 1.0 } else { 0.5 };
             let shadow_color = theme
                 .colors
                 .borders
                 .focus
-                .with_alpha(theme.focus_ring.alpha);
+                .with_alpha(theme.focus_ring.alpha * magnitude);
             cx.scene.push_shadow(
                 snapped_track,
                 0.0,
                 ShadowMode::Ring,
                 (0.0, 0.0),
-                shadow_spread,
-                theme.focus_ring.softness,
+                theme.focus_ring.spread * magnitude,
+                theme.focus_ring.softness * magnitude,
                 shadow_color,
                 1,
                 None,
