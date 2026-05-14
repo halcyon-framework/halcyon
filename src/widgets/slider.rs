@@ -609,20 +609,32 @@ impl Slider {
         let focus_emphasis = if cx.has_capture() {
             1.0
         } else if cx.is_focused() {
-            0.5
+            0.7
         } else {
             0.0
         };
 
         // SPEC-HAL-328 §12.4 (amended): coordinated emphasis pass — shadow
-        // ring channel. Renders at z=1 below all track primitives. Color
-        // lerps `borders.shadow` → `borders.focus` by focus_emphasis; alpha
-        // lerps from `focus_ring.alpha * 0.4` (subtle resting depth) toward
-        // full `focus_ring.alpha` at capture. INV-FC-NO-NEW-GEOMETRY: the
-        // primitive is present in every state at perceptible intensity;
-        // only its color and alpha attributes modulate.
-        let shadow_rest_alpha = theme.focus_ring.alpha * 0.4;
-        let shadow_full_alpha = theme.focus_ring.alpha;
+        // ring channel. Renders at z=1 below all track primitives. The
+        // primitive is emitted in every state at perceptible intensity
+        // (INV-FC-NO-NEW-GEOMETRY); only its attributes modulate:
+        //   spread:    1.0 (rest) → 5.0 (capture)
+        //   softness:  1.0 (rest) → 4.0 (capture)
+        //   alpha:     0.12 (rest) → 0.75 (capture)
+        //   color:     borders.shadow (rest) → borders.focus (capture)
+        // Navigation focus reads as ~70% of the full emphasis on every axis,
+        // distinct from rest (clearly visible glow) and from Capture
+        // (slightly less wide, slightly less opaque) per INV-FC-3.
+        let shadow_rest_spread = 1.0;
+        let shadow_full_spread = 5.0;
+        let shadow_rest_softness = 1.0;
+        let shadow_full_softness = 4.0;
+        let shadow_rest_alpha = 0.12;
+        let shadow_full_alpha = 0.75;
+        let shadow_spread =
+            shadow_rest_spread + (shadow_full_spread - shadow_rest_spread) * focus_emphasis;
+        let shadow_softness =
+            shadow_rest_softness + (shadow_full_softness - shadow_rest_softness) * focus_emphasis;
         let shadow_alpha =
             shadow_rest_alpha + (shadow_full_alpha - shadow_rest_alpha) * focus_emphasis;
         let shadow_color = theme
@@ -636,8 +648,8 @@ impl Slider {
             0.0,
             ShadowMode::Ring,
             (0.0, 0.0),
-            theme.focus_ring.spread,
-            theme.focus_ring.softness,
+            shadow_spread,
+            shadow_softness,
             shadow_color,
             1,
             None,
