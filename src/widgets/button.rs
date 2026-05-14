@@ -757,12 +757,30 @@ impl Widget for Button {
         true
     }
 
-    fn on_keyboard_activate(&mut self, _cx: &mut EventContext) {
-        tracing::info!("Button {:?}: keyboard activation (Enter/Space)", self.id.0);
-        // Brief visual feedback: show pressed state
-        // State will reset to Normal/Hovered on next pointer interaction
-        // TODO: Proper animation system would reset after ~100ms delay
-        self.state = ButtonState::Pressed;
+    fn on_keyboard_activate(&mut self, cx: &mut EventContext) {
+        tracing::info!("Button {:?}: keyboard activation", self.id.0);
+
+        // SPEC-HAL-021-A: Visual press feedback via pressed_t animation pulse.
+        // Keyboard activation has no paired release event (unlike PointerDown/Up),
+        // so we drive the entire press-then-release visual cycle through
+        // pressed_t here: snap to 1.0 for the press cue, animate to 0.0 over
+        // ~120ms for the release. The pointer-style `ButtonState::Pressed`
+        // is NOT engaged — that state machine depends on a paired Up event
+        // and would otherwise leave the button stuck in the Pressed visual.
+        self.pressed_t.set(1.0);
+        let anim = Animation {
+            from: 1.0,
+            to: 0.0,
+            duration: 0.12,
+            easing: Easing::EaseIn,
+        };
+        if let Some(handle) = cx.start_animation(anim) {
+            self.pressed_anim.set(Some(handle));
+        } else {
+            self.pressed_t.set(0.0);
+            self.pressed_anim.set(None);
+        }
+
         if let Some(callback) = &mut self.on_click {
             callback();
         }
