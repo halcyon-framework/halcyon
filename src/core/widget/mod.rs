@@ -106,6 +106,25 @@ impl<'a> LayoutContext<'a> {
         self.current_node
     }
 
+    /// SPEC-HAL-328 §3.1: Defer focus to the current widget. Processed after
+    /// layout completes by the engine's `deferred_focus` handler — see
+    /// `src/core/app.rs` post-build_scene block, which calls
+    /// `request_focus_for_widget` and (if `capture_eligible`)
+    /// `enter_capture_for_widget`.
+    ///
+    /// This is the proper mechanism for programmatic Capture entry from
+    /// layout time. The framework fires `on_focus` and `on_capture_enter`
+    /// normally. Widgets MUST NOT set framework focus or capture state
+    /// directly (INV-FC-NO-PARALLEL-STATE).
+    ///
+    /// No-op if `current_node` is unset (which should not happen in normal
+    /// layout phase — the engine sets it before invoking `widget.layout()`).
+    pub fn defer_focus_to_self(&mut self) {
+        if let Some(node_id) = self.current_node {
+            self.tree.deferred_focus = Some(node_id);
+        }
+    }
+
     /// SPEC-HAL-031: Subscribe to a signal and get its current value.
     /// The current widget node is automatically subscribed to receive
     /// targeted invalidation when the signal value changes.

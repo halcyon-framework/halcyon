@@ -26,11 +26,11 @@
 //
 // ============================================================================
 
-use crate::core::animation::{Animation, Easing, TransitionHandle};
 use crate::core::editing::{Selection, TextCursor, WordBoundary, find_word_at, hit_test_x_y};
 use crate::core::editing_history::{EditKind, EditSnapshot, UndoHistory};
 use crate::core::event::{
-    Event, EventPhase, ImeEvent, KeyCode, KeyEvent, PointerButton, PointerEventKind,
+    Event, EventPhase, ImeEvent, KeyCode, KeyEvent, KeyboardAuthorityMode, PointerButton,
+    PointerEventKind,
 };
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size, snap_to_physical};
@@ -159,7 +159,6 @@ pub struct TextField {
     state: TextFieldState,
     focused: bool,
     hover: bool,
-    in_capture: bool,
     /// SPEC-HAL-159: Visual-only blink state. Mutated during paint with AllowPaintMutationGuard.
     blink_last_ms: Cell<u64>,
     /// SPEC-HAL-159: Visual-only blink state. Mutated during paint with AllowPaintMutationGuard.
@@ -207,8 +206,6 @@ pub struct TextField {
     text_align: TextAlign,
     /// Cached paint rect width for hit-test alignment in handle_event.
     cached_paint_rect_width: Cell<f32>,
-    focus_t: Cell<f32>,
-    focus_anim: Cell<Option<TransitionHandle>>,
 }
 
 impl TextField {
@@ -218,7 +215,6 @@ impl TextField {
             state: TextFieldState::new(),
             focused: false,
             hover: false,
-            in_capture: false,
             blink_last_ms: Cell::new(0),
             blink_caret_visible: Cell::new(false),
             config: TextFieldConfig::default(),
@@ -239,8 +235,6 @@ impl TextField {
             on_escape_redirect: None,
             text_align: TextAlign::Left,
             cached_paint_rect_width: Cell::new(0.0),
-            focus_t: Cell::new(0.0),
-            focus_anim: Cell::new(None),
         }
     }
 
@@ -804,9 +798,11 @@ impl Widget for TextField {
     ) -> LayoutResult {
         if self.start_captured {
             self.start_captured = false;
-            self.in_capture = true;
-            self.focused = true;
-            self.blink_caret_visible.set(true);
+            // SPEC-HAL-328 §3.1: request focus + capture via the proper framework
+            // machinery. The post-layout handler fires `on_focus` and
+            // `on_capture_enter`, which set `self.focused` and
+            // `self.blink_caret_visible` for us — no direct state writes here.
+            cx.defer_focus_to_self();
             // Place cursor at end of text so user can append.
             self.state.cursor.pos = self.state.document.text().len();
             self.state.cursor.preferred_x = None;
@@ -893,15 +889,6 @@ impl Widget for TextField {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        if let Some(handle) = self.focus_anim.get() {
-            let _guard = crate::core::rect_authority::AllowPaintMutationGuard::enter();
-            if let Some(value) = cx.get_animation::<f32>(handle) {
-                self.focus_t.set(value);
-            } else {
-                self.focus_anim.set(None);
-            }
-        }
-
         self.update_caret_blink_from_frame_time(cx.frame_time_ms(), 530);
 
         self.cached_paint_rect_width.set(rect.width);
@@ -1057,7 +1044,7 @@ impl Widget for TextField {
                 }
 
                 // Build caret background span if captured and visible
-                if self.in_capture && self.blink_caret_visible.get() {
+                if cx.has_capture() && self.blink_caret_visible.get() {
                     let caret_x_logical = self.caret_x_from_boundaries(caret_idx);
                     backgrounds.push(TextBackgroundSpan {
                         x_offset: caret_x_logical,
@@ -1091,7 +1078,7 @@ impl Widget for TextField {
             }
 
             // Draw caret via text pipeline for cross-pipeline z-order
-            if self.in_capture && self.blink_caret_visible.get() {
+            if cx.has_capture() && self.blink_caret_visible.get() {
                 let caret_x = align_x_for(0.0);
                 let caret_bg = vec![TextBackgroundSpan {
                     x_offset: 0.0,
@@ -1112,7 +1099,7 @@ impl Widget for TextField {
             }
         } else {
             // No text and no placeholder - just draw caret if captured
-            if self.in_capture && self.blink_caret_visible.get() {
+            if cx.has_capture() && self.blink_caret_visible.get() {
                 let caret_x = align_x_for(0.0);
                 let caret_bg = vec![TextBackgroundSpan {
                     x_offset: 0.0,
@@ -1135,17 +1122,6 @@ impl Widget for TextField {
 
         // End clip
         cx.scene.end_clip();
-
-        // Focus / capture outline
-        if self.in_capture {
-            // Capture: solid blue border
-            let color = cx.theme.colors.borders.focus;
-            let two_px = 2.0 / cx.scale_factor;
-            cx.scene
-                .push_border_rect(rect, color, two_px, crate::core::paint::LAYER_FOCUS, None);
-        } else if self.focus_t.get() > 0.001 {
-            cx.paint_focus_ring(rect, self.focus_t.get(), geom.radius);
-        }
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
@@ -1157,7 +1133,9 @@ impl Widget for TextField {
         self.reset_caret_blink_on_activity(cx);
 
         // SPEC-HAL-108 §13: Centralized policy enforcement (focused Key/Text only)
-        if self.in_capture && matches!(event, Event::Key(_) | Event::Text(_)) {
+        if cx.keyboard_mode == KeyboardAuthorityMode::Capture
+            && matches!(event, Event::Key(_) | Event::Text(_))
+        {
             let policy = TextEditPolicy {
                 enabled: self.config.is_enabled,
                 read_only: self.config.is_read_only,
@@ -1300,7 +1278,7 @@ impl Widget for TextField {
                 modifiers,
                 is_down: true,
                 ..
-            }) if self.in_capture => {
+            }) if cx.keyboard_mode == KeyboardAuthorityMode::Capture => {
                 // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
                 if self.layout_dirty.get() {
                     self.rebuild_layout_cache_now(cx.text_engine());
@@ -1455,7 +1433,7 @@ impl Widget for TextField {
                 cursor_moved
             }
             // SPEC-HAL-107: Text input via substrate
-            Event::Text(text_event) if self.in_capture => {
+            Event::Text(text_event) if cx.keyboard_mode == KeyboardAuthorityMode::Capture => {
                 // Clipboard and selection shortcuts: Cmd (macOS) or Ctrl (Windows/Linux)
                 #[cfg(target_os = "macos")]
                 let shortcut_mod = text_event.modifiers.meta;
@@ -1632,7 +1610,7 @@ impl Widget for TextField {
                 true
             }
             // SPEC-HAL-055 Stage 1.1: IME composition events
-            Event::Ime(ime_event) if self.in_capture => {
+            Event::Ime(ime_event) if cx.keyboard_mode == KeyboardAuthorityMode::Capture => {
                 match ime_event {
                     ImeEvent::PreEdit { text, cursor: _ } => {
                         delegate::handle_ime_preedit(
@@ -1703,7 +1681,7 @@ impl Widget for TextField {
     }
 
     fn needs_animation(&self) -> bool {
-        self.in_capture
+        self.focused
     }
 
     fn on_focus(&mut self, cx: &mut EventContext) {
@@ -1711,21 +1689,9 @@ impl Widget for TextField {
         self.focused = true;
         self.blink_caret_visible.set(true);
         self.blink_last_ms.set(cx.frame_time_ms());
-        let anim = Animation {
-            from: self.focus_t.get(),
-            to: 1.0,
-            duration: 0.08,
-            easing: Easing::EaseOut,
-        };
-        if let Some(handle) = cx.start_animation(anim) {
-            self.focus_anim.set(Some(handle));
-        } else {
-            self.focus_t.set(1.0);
-            self.focus_anim.set(None);
-        }
     }
 
-    fn on_blur(&mut self, cx: &mut EventContext) {
+    fn on_blur(&mut self, _cx: &mut EventContext) {
         tracing::info!("TextField: on_blur");
         self.focused = false;
         self.blink_caret_visible.set(false);
@@ -1734,18 +1700,12 @@ impl Widget for TextField {
         // SPEC-HAL-055 Stage 1.1: Clear IME composition on blur
         self.state.clear_composition();
         self.state.undo_history.resume();
-        let anim = Animation {
-            from: self.focus_t.get(),
-            to: 0.0,
-            duration: 0.08,
-            easing: Easing::EaseIn,
-        };
-        if let Some(handle) = cx.start_animation(anim) {
-            self.focus_anim.set(Some(handle));
-        } else {
-            self.focus_t.set(0.0);
-            self.focus_anim.set(None);
-        }
+    }
+
+    /// SPEC-HAL-328 §12: TextField uses the framework focus indicator paint
+    /// pass. Returns `false` so the framework emits the §12-compliant ring.
+    fn paints_own_focus_indicator(&self) -> bool {
+        false
     }
 
     fn on_hover_enter(&mut self, cx: &mut EventContext) {
@@ -1764,7 +1724,6 @@ impl Widget for TextField {
     }
 
     fn on_capture_enter(&mut self, _cx: &mut EventContext) {
-        self.in_capture = true;
         if self.select_all_on_capture {
             self.select_all();
         }
@@ -1773,7 +1732,6 @@ impl Widget for TextField {
     }
 
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
-        self.in_capture = false;
         // Keep focused — capture release doesn't blur
     }
 
