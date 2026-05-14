@@ -602,58 +602,52 @@ impl Slider {
         self.cached_paint_width.set(bw);
         self.cached_track_offset_x.set(track_x - rect.x);
 
-        // SPEC-HAL-328 §12 (amended): one coordinated emphasis pass. The
-        // signal is `focus_emphasis`, used by both the shadow ring (added
-        // below) and the accent fill saturation (added later in this method).
-        // Resting = 0.0, Navigation focus = 0.5, Capture = 1.0.
-        let focus_emphasis = if cx.has_capture() {
+        // SPEC-HAL-328 §12 (amended): coordinated emphasis pass for Slider
+        // Track. Two channels driven by focus/capture state:
+        //   (a) Shadow ring (next block): theme.focus_ring values, emitted
+        //       only when focused or captured; spread doubles in Capture
+        //       for INV-FC-3 distinction (mirrors §12.3 focused_width vs
+        //       captured_width pattern for bordered controls).
+        //   (b) Accent fill saturation (later in this method): jumps to
+        //       full hover saturation (lerp 1.0) when focused or captured —
+        //       matches the visual the slider produces on pointer hover.
+        //       `focus_emphasis` is the binary signal feeding the fill block.
+        let focus_emphasis = if cx.is_focused() || cx.has_capture() {
             1.0
-        } else if cx.is_focused() {
-            0.7
         } else {
             0.0
         };
 
         // SPEC-HAL-328 §12.4 (amended): coordinated emphasis pass — shadow
-        // ring channel. Renders at z=1 below all track primitives. The
-        // primitive is emitted in every state at perceptible intensity
-        // (INV-FC-NO-NEW-GEOMETRY); only its attributes modulate:
-        //   spread:    1.0 (rest) → 5.0 (capture)
-        //   softness:  1.0 (rest) → 4.0 (capture)
-        //   alpha:     0.12 (rest) → 0.75 (capture)
-        //   color:     borders.shadow (rest) → borders.focus (capture)
-        // Navigation focus reads as ~70% of the full emphasis on every axis,
-        // distinct from rest (clearly visible glow) and from Capture
-        // (slightly less wide, slightly less opaque) per INV-FC-3.
-        let shadow_rest_spread = 1.0;
-        let shadow_full_spread = 5.0;
-        let shadow_rest_softness = 1.0;
-        let shadow_full_softness = 4.0;
-        let shadow_rest_alpha = 0.12;
-        let shadow_full_alpha = 0.75;
-        let shadow_spread =
-            shadow_rest_spread + (shadow_full_spread - shadow_rest_spread) * focus_emphasis;
-        let shadow_softness =
-            shadow_rest_softness + (shadow_full_softness - shadow_rest_softness) * focus_emphasis;
-        let shadow_alpha =
-            shadow_rest_alpha + (shadow_full_alpha - shadow_rest_alpha) * focus_emphasis;
-        let shadow_color = theme
-            .colors
-            .borders
-            .shadow
-            .lerp(theme.colors.borders.focus, focus_emphasis)
-            .with_alpha(shadow_alpha);
-        cx.scene.push_shadow(
-            snapped_track,
-            0.0,
-            ShadowMode::Ring,
-            (0.0, 0.0),
-            shadow_spread,
-            shadow_softness,
-            shadow_color,
-            1,
-            None,
-        );
+        // ring channel. Theme values directly; emit gated on focus/capture
+        // state. Capture distinguished from Navigation focus by doubled
+        // spread (focused: focus_ring.spread = 1.0; captured: 2.0). Matches
+        // the visual the original RangeSlider used before the §12 migrations
+        // and matches the focused_width / captured_width pattern §12.3
+        // applies to bordered controls.
+        if cx.is_focused() || cx.has_capture() {
+            let shadow_spread = if cx.has_capture() {
+                theme.focus_ring.spread * 2.0
+            } else {
+                theme.focus_ring.spread
+            };
+            let shadow_color = theme
+                .colors
+                .borders
+                .focus
+                .with_alpha(theme.focus_ring.alpha);
+            cx.scene.push_shadow(
+                snapped_track,
+                0.0,
+                ShadowMode::Ring,
+                (0.0, 0.0),
+                shadow_spread,
+                theme.focus_ring.softness,
+                shadow_color,
+                1,
+                None,
+            );
+        }
 
         // Background fill
         let track_bg = theme.colors.surfaces.content;
