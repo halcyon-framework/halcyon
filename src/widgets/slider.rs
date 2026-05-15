@@ -12,6 +12,7 @@ use crate::core::event::{
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size, snap_to_physical};
 use crate::core::paint::{Color, RoundedCorners, ShadowMode, TrackDisplayStyle};
+use crate::core::paragraph::TextAlign;
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
@@ -245,7 +246,7 @@ impl Slider {
             thumb_anim: Cell::new(None),
             display_style: TrackDisplayStyle::Track,
             value_field: {
-                let mut tf = TextField::new();
+                let mut tf = TextField::new().with_text_align(TextAlign::Center);
                 tf.set_embedded(true);
                 tf.set_input_filter(|c| c.is_ascii_digit() || c == '.' || c == '-');
                 tf
