@@ -118,7 +118,7 @@ fn main() {
                             position.y as f32 / scale_factor,
                         );
 
-                        if let Some(halcyon_event) = convert_window_event(
+                        for halcyon_event in convert_window_event(
                             &win_event,
                             WindowId::PRIMARY,
                             scale_factor,
@@ -131,15 +131,17 @@ fn main() {
                         }
 
                         last_cursor_pos = new_pos;
-                    } else if let Some(halcyon_event) = convert_window_event(
-                        &win_event,
-                        WindowId::PRIMARY,
-                        scale_factor,
-                        last_cursor_pos,
-                        current_modifiers,
-                    ) {
-                        if let HalcyonEvent::RawInput(raw) = halcyon_event {
-                            let _ = input_tx.send(raw);
+                    } else {
+                        for halcyon_event in convert_window_event(
+                            &win_event,
+                            WindowId::PRIMARY,
+                            scale_factor,
+                            last_cursor_pos,
+                            current_modifiers,
+                        ) {
+                            if let HalcyonEvent::RawInput(raw) = halcyon_event {
+                                let _ = input_tx.send(raw);
+                            }
                         }
                     }
 

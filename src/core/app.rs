@@ -2582,53 +2582,36 @@ fn dispatch_engine_action(
                 let pattern = InputPattern::from_key_modifiers(*key_code, *modifiers);
                 let action_id = binding_registry.lookup(&pattern);
                 match action_id {
-                    Some(id) if id.is_engine_action() => event_router.handle_engine_action(
-                        widget_tree,
-                        id,
-                        Some(active_root),
-                        domain_state,
-                        text_engine,
-                        animation,
-                    ),
+                    // SPEC-HAL-328 §3.7: Spatial navigation (FOCUS_LEFT/
+                    // RIGHT/UP/DOWN) is routed widget-first via
+                    // route_input_event so widgets can override arrow
+                    // semantics (Slider value steps, RadioGroup member
+                    // selection, etc.). Non-spatial engine actions
+                    // (ACTIVATE, ENTER_WIDGET, ESCAPE, etc.) consume
+                    // here.
+                    Some(id) if id.is_engine_action() && !id.is_spatial_navigation() => {
+                        event_router.handle_engine_action(
+                            widget_tree,
+                            id,
+                            Some(active_root),
+                            domain_state,
+                            text_engine,
+                            animation,
+                        )
+                    }
                     _ => false,
                 }
             }
         };
     }
 
-    // TextInput: character keys (hjkl, i, etc.)
-    // Platform layer emits these as TextInput, not KeyDown.
-    if let FusedInputEvent::TextInput {
-        text, modifiers, ..
-    } = event
-    {
-        if text.len() == 1 && !modifiers.ctrl && !modifiers.alt && !modifiers.meta {
-            let ch = text.chars().next().unwrap();
-            return match domain_state.keyboard_mode {
-                KeyboardAuthorityMode::Capture => false,
-                KeyboardAuthorityMode::Navigation => {
-                    let pattern = InputPattern::from_key_modifiers(
-                        crate::core::event::KeyCode::Character(ch),
-                        *modifiers,
-                    );
-                    let action_id = binding_registry.lookup(&pattern);
-                    match action_id {
-                        Some(id) if id.is_engine_action() && !id.is_spatial_navigation() => {
-                            event_router.handle_engine_action(
-                                widget_tree,
-                                id,
-                                Some(active_root),
-                                domain_state,
-                                text_engine,
-                                animation,
-                            )
-                        }
-                        _ => false,
-                    }
-                }
-            };
-        }
-    }
+    // SPEC-HAL-176: TextInput no longer triggers framework bindings.
+    // After the paired-keyboard-events platform fix, every character
+    // key emits a paired Key event (Down/Up); those drive bindings
+    // through the KeyDown branch above. TextInput is purely a
+    // one-shot Press event for composed text destined for focused
+    // input controls (TextField, TextArea) and is dispatched via
+    // route_input_event's TextInput branch.
 
     false
 }
@@ -7100,14 +7083,16 @@ impl App {
                                 position.x as f32 / scale_factor,
                                 position.y as f32 / scale_factor,
                             );
-                            if let Some(HalcyonEvent::RawInput(raw)) = convert_window_event(
+                            for halcyon_event in convert_window_event(
                                 &win_event,
                                 WindowId::PRIMARY,
                                 scale_factor,
                                 last_cursor_pos,
                                 current_modifiers,
                             ) {
-                                input_fusion.process_raw(raw, &mut fused_events);
+                                if let HalcyonEvent::RawInput(raw) = halcyon_event {
+                                    input_fusion.process_raw(raw, &mut fused_events);
+                                }
                             }
                             last_cursor_pos = new_pos;
                             ticker.notify_reason(FrameReason::Input);
@@ -7119,22 +7104,24 @@ impl App {
                                     linux_continuous_redraw_latch = true;
                                 }
                             }
-                        } else if let Some(halcyon_event) = convert_window_event(
-                            &win_event,
-                            WindowId::PRIMARY,
-                            scale_factor,
-                            last_cursor_pos,
-                            current_modifiers,
-                        ) {
-                            if let HalcyonEvent::RawInput(raw) = halcyon_event {
-                                input_fusion.process_raw(raw, &mut fused_events);
-                                ticker.notify_reason(FrameReason::Input);
-                                pending_render = true;
+                        } else {
+                            for halcyon_event in convert_window_event(
+                                &win_event,
+                                WindowId::PRIMARY,
+                                scale_factor,
+                                last_cursor_pos,
+                                current_modifiers,
+                            ) {
+                                if let HalcyonEvent::RawInput(raw) = halcyon_event {
+                                    input_fusion.process_raw(raw, &mut fused_events);
+                                    ticker.notify_reason(FrameReason::Input);
+                                    pending_render = true;
 
-                                #[cfg(target_os = "linux")]
-                                {
-                                    if in_resize_burst {
-                                        linux_continuous_redraw_latch = true;
+                                    #[cfg(target_os = "linux")]
+                                    {
+                                        if in_resize_burst {
+                                            linux_continuous_redraw_latch = true;
+                                        }
                                     }
                                 }
                             }

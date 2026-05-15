@@ -222,7 +222,7 @@ pub fn convert_window_event(
     scale_factor: f32,
     last_cursor_pos: (f32, f32),
     current_modifiers: Modifiers,
-) -> Option<HalcyonEvent> {
+) -> Vec<HalcyonEvent> {
     let time = Instant::now();
 
     match event {
@@ -235,18 +235,18 @@ pub fn convert_window_event(
                 scale_factor as f64,
             );
 
-            Some(HalcyonEvent::Window(WindowEvent::Resized {
+            vec![HalcyonEvent::Window(WindowEvent::Resized {
                 width: logical.x.round() as u32,
                 height: logical.y.round() as u32,
-            }))
+            })]
         }
 
-        WinitWindowEvent::CloseRequested => Some(HalcyonEvent::Window(WindowEvent::CloseRequested)),
+        WinitWindowEvent::CloseRequested => vec![HalcyonEvent::Window(WindowEvent::CloseRequested)],
 
         WinitWindowEvent::ScaleFactorChanged { scale_factor, .. } => {
-            Some(HalcyonEvent::Window(WindowEvent::ScaleFactorChanged {
+            vec![HalcyonEvent::Window(WindowEvent::ScaleFactorChanged {
                 scale_factor: *scale_factor as f32,
-            }))
+            })]
         }
 
         // Pointer events -> HalcyonEvent::RawInput
@@ -261,13 +261,13 @@ pub fn convert_window_event(
                 logical_pos.y - last_cursor_pos.1,
             );
 
-            Some(HalcyonEvent::RawInput(RawInputEvent::PointerMoved {
+            vec![HalcyonEvent::RawInput(RawInputEvent::PointerMoved {
                 window_id,
                 time,
                 device: PointerDevice::Mouse,
                 position: logical_pos,
                 delta,
-            }))
+            })]
         }
 
         WinitWindowEvent::MouseInput { state, button, .. } => {
@@ -275,7 +275,7 @@ pub fn convert_window_event(
                 MouseButton::Left => PointerButton::Primary,
                 MouseButton::Right => PointerButton::Secondary,
                 MouseButton::Middle => PointerButton::Auxiliary,
-                _ => return None,
+                _ => return vec![],
             };
 
             let button_state = match state {
@@ -283,14 +283,14 @@ pub fn convert_window_event(
                 ElementState::Released => RawButtonState::Released,
             };
 
-            Some(HalcyonEvent::RawInput(RawInputEvent::PointerButton {
+            vec![HalcyonEvent::RawInput(RawInputEvent::PointerButton {
                 window_id,
                 time,
                 device: PointerDevice::Mouse,
                 button: pointer_button,
                 state: button_state,
                 position: Point::new(last_cursor_pos.0, last_cursor_pos.1),
-            }))
+            })]
         }
 
         // SPEC-HAL-024 Stage 5: Use coords helper for Physical → Logical conversion
@@ -303,18 +303,32 @@ pub fn convert_window_event(
                 }
             };
 
-            Some(HalcyonEvent::RawInput(RawInputEvent::PointerWheel {
+            vec![HalcyonEvent::RawInput(RawInputEvent::PointerWheel {
                 window_id,
                 time,
                 device: PointerDevice::Mouse,
                 delta: wheel_delta,
                 position: Point::new(last_cursor_pos.0, last_cursor_pos.1),
-            }))
+            })]
         }
 
-        // Keyboard events -> HalcyonEvent::RawInput
         WinitWindowEvent::KeyboardInput { event, .. } => {
-            // Check for control keys first
+            // SPEC-HAL-038 Stage 6 / SPEC-HAL-176: Foundational keyboard
+            // emission. Every keyboard event becomes a paired Key event
+            // (Down/Up) with HalcyonKeyCode. On Press, if the event has
+            // composed text, a SECONDARY TextInput event is emitted.
+            //
+            // Key events are the canonical stream — bindings dispatch
+            // through them. TextInput is for typing into focused input
+            // controls only; it never triggers framework bindings.
+            //
+            // Carve-out: clipboard combos (Cmd/Ctrl + A/C/V/X/Z/Y) emit
+            // TextInput only, no Key event — TextField's Text-event
+            // clipboard handler is the sole consumer for those, and
+            // emitting Key alongside would create a parallel consumer
+            // path with no clear authority.
+
+            // Step 1: Map physical_key to a HalcyonKeyCode.
             let control_key = match event.physical_key {
                 PhysicalKey::Code(WinitKeyCode::Enter) => Some(HalcyonKeyCode::Enter),
                 PhysicalKey::Code(WinitKeyCode::Tab) => Some(HalcyonKeyCode::Tab),
@@ -342,7 +356,6 @@ pub fn convert_window_event(
                 PhysicalKey::Code(WinitKeyCode::F10) => Some(HalcyonKeyCode::F10),
                 PhysicalKey::Code(WinitKeyCode::F11) => Some(HalcyonKeyCode::F11),
                 PhysicalKey::Code(WinitKeyCode::F12) => Some(HalcyonKeyCode::F12),
-                // Modifier keys - generate events so event_router can track state changes
                 PhysicalKey::Code(WinitKeyCode::ShiftLeft | WinitKeyCode::ShiftRight) => {
                     Some(HalcyonKeyCode::Shift)
                 }
@@ -358,93 +371,82 @@ pub fn convert_window_event(
                 _ => None,
             };
 
-            // If it's a control key, send Key event
-            if let Some(key_code) = control_key {
-                let key_state = match event.state {
-                    ElementState::Pressed => KeyState::Down,
-                    ElementState::Released => KeyState::Up,
-                };
-                return Some(HalcyonEvent::RawInput(RawInputEvent::Key {
-                    window_id,
-                    time,
-                    key_code,
-                    state: key_state,
-                    repeat: event.repeat,
-                    modifiers: current_modifiers,
-                }));
-            }
-
-            // Modifier+letter: generate Key event with Character key code.
-            // Without this, Ctrl+S arrives as TextInput("\x13") which
-            // loses the key identity. KeyDown preserves both the character
-            // and the modifier state.
-            // Clipboard shortcuts (Ctrl+C/V/X/Z/A/Y) fall through to
-            // TextInput so existing TextField handling continues to work.
-            if event.state == ElementState::Pressed
-                && (current_modifiers.ctrl || current_modifiers.alt || current_modifiers.meta)
-            {
-                let is_clipboard_shortcut = {
-                    let ch = match &event.logical_key {
-                        winit::keyboard::Key::Character(s) => s.chars().next(),
-                        _ => None,
-                    };
-                    let is_cmd = if cfg!(target_os = "macos") {
-                        current_modifiers.meta
-                    } else {
-                        current_modifiers.ctrl
-                    };
-                    is_cmd
-                        && matches!(
-                            ch,
-                            Some(
-                                'a' | 'c'
-                                    | 'v'
-                                    | 'x'
-                                    | 'z'
-                                    | 'y'
-                                    | 'A'
-                                    | 'C'
-                                    | 'V'
-                                    | 'X'
-                                    | 'Z'
-                                    | 'Y'
-                            )
-                        )
-                };
-
-                if !is_clipboard_shortcut {
-                    let ch = match &event.logical_key {
-                        winit::keyboard::Key::Character(s) => {
-                            s.chars().next().map(|c| c.to_ascii_lowercase())
-                        }
-                        _ => None,
-                    };
-                    let ch = ch
-                        .filter(|c| c.is_ascii_alphanumeric() || "->=[]\\',./ ".contains(*c))
-                        .or_else(|| match event.physical_key {
-                            PhysicalKey::Code(code) => physical_key_to_char(code),
-                            _ => None,
-                        });
-
-                    if let Some(c) = ch {
-                        return Some(HalcyonEvent::RawInput(RawInputEvent::Key {
-                            window_id,
-                            time,
-                            key_code: HalcyonKeyCode::Character(c),
-                            state: KeyState::Down,
-                            repeat: event.repeat,
-                            modifiers: current_modifiers,
-                        }));
+            let halcyon_key_code: Option<HalcyonKeyCode> = if let Some(ck) = control_key {
+                Some(ck)
+            } else {
+                // Character key: extract char from logical_key, fall back
+                // to physical_key mapping if logical_key is non-character
+                // (e.g., dead keys on some platforms).
+                let ch = match &event.logical_key {
+                    winit::keyboard::Key::Character(s) => {
+                        s.chars().next().map(|c| c.to_ascii_lowercase())
                     }
+                    _ => None,
+                };
+                ch.filter(|c| c.is_ascii_alphanumeric() || "->=[]\\',./ ".contains(*c))
+                    .or_else(|| match event.physical_key {
+                        PhysicalKey::Code(code) => physical_key_to_char(code),
+                        _ => None,
+                    })
+                    .map(HalcyonKeyCode::Character)
+            };
+
+            // Step 2: Determine if this is a clipboard shortcut combo —
+            // those emit TextInput only (existing carve-out, preserved
+            // verbatim so TextField clipboard behavior is unchanged).
+            let is_clipboard_shortcut = if current_modifiers.ctrl
+                || current_modifiers.alt
+                || current_modifiers.meta
+            {
+                let ch = match &event.logical_key {
+                    winit::keyboard::Key::Character(s) => s.chars().next(),
+                    _ => None,
+                };
+                let is_cmd = if cfg!(target_os = "macos") {
+                    current_modifiers.meta
+                } else {
+                    current_modifiers.ctrl
+                };
+                is_cmd
+                    && matches!(
+                        ch,
+                        Some('a' | 'c' | 'v' | 'x' | 'z' | 'y' | 'A' | 'C' | 'V' | 'X' | 'Z' | 'Y')
+                    )
+            } else {
+                false
+            };
+
+            let mut events: Vec<HalcyonEvent> = Vec::new();
+
+            // Step 3: Emit paired Key event (Down on Press, Up on Release),
+            // unless this is a clipboard shortcut (suppressed).
+            if !is_clipboard_shortcut {
+                if let Some(key_code) = halcyon_key_code {
+                    let key_state = match event.state {
+                        ElementState::Pressed => KeyState::Down,
+                        ElementState::Released => KeyState::Up,
+                    };
+                    events.push(HalcyonEvent::RawInput(RawInputEvent::Key {
+                        window_id,
+                        time,
+                        key_code,
+                        state: key_state,
+                        repeat: event.repeat,
+                        modifiers: current_modifiers,
+                    }));
                 }
-                // Clipboard shortcuts fall through to TextInput below.
             }
 
-            // For text input: generate TextInput event on key press
+            // Step 4: On Press with non-empty composed text, emit
+            // secondary TextInput event. For Capture mode this drives
+            // text insertion in TextField/TextArea. For Navigation mode
+            // it's a no-op (widgets don't consume Text events in
+            // Navigation), but emitting it preserves IME-composition
+            // semantics and the clipboard-shortcut path.
             if event.state == ElementState::Pressed {
                 if let Some(text) = &event.text {
                     if !text.is_empty() {
-                        return Some(HalcyonEvent::RawInput(RawInputEvent::TextInput {
+                        events.push(HalcyonEvent::RawInput(RawInputEvent::TextInput {
                             window_id,
                             time,
                             text: text.to_string(),
@@ -454,18 +456,18 @@ pub fn convert_window_event(
                 }
             }
 
-            None
+            events
         }
 
         WinitWindowEvent::Focused(focused) => {
-            Some(HalcyonEvent::RawInput(RawInputEvent::FocusChanged {
+            vec![HalcyonEvent::RawInput(RawInputEvent::FocusChanged {
                 window_id,
                 time,
                 focused: *focused,
-            }))
+            })]
         }
 
-        _ => None,
+        _ => vec![],
     }
 }
 

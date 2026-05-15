@@ -130,7 +130,7 @@ fn main() {
                         );
 
                         // Convert and send to UI thread
-                        if let Some(halcyon_event) = convert_window_event(
+                        for halcyon_event in convert_window_event(
                             &win_event,
                             WindowId::PRIMARY,
                             scale_factor,
@@ -143,16 +143,18 @@ fn main() {
                         }
 
                         last_cursor_pos = new_pos;
-                    } else if let Some(halcyon_event) = convert_window_event(
-                        &win_event,
-                        WindowId::PRIMARY,
-                        scale_factor,
-                        last_cursor_pos,
-                        current_modifiers,
-                    ) {
-                        // SPEC-HAL-044: Send raw input to UI thread
-                        if let HalcyonEvent::RawInput(raw) = halcyon_event {
-                            let _ = input_tx.send(raw);
+                    } else {
+                        for halcyon_event in convert_window_event(
+                            &win_event,
+                            WindowId::PRIMARY,
+                            scale_factor,
+                            last_cursor_pos,
+                            current_modifiers,
+                        ) {
+                            // SPEC-HAL-044: Send raw input to UI thread
+                            if let HalcyonEvent::RawInput(raw) = halcyon_event {
+                                let _ = input_tx.send(raw);
+                            }
                         }
                     }
 

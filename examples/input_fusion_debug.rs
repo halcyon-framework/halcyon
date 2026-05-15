@@ -101,7 +101,7 @@ fn main() {
                             position.x as f32 / scale_factor,
                             position.y as f32 / scale_factor,
                         );
-                        if let Some(halcyon_event) = convert_window_event(
+                        for halcyon_event in convert_window_event(
                             &win_event,
                             WindowId::PRIMARY,
                             scale_factor,
@@ -127,41 +127,43 @@ fn main() {
                             }
                         }
                         last_cursor_pos = new_pos;
-                    } else if let Some(halcyon_event) = convert_window_event(
-                        &win_event,
-                        WindowId::PRIMARY,
-                        scale_factor,
-                        last_cursor_pos,
-                        current_modifiers,
-                    ) {
-                        match halcyon_event {
-                            HalcyonEvent::RawInput(raw) => {
-                                input_fusion.process_raw(raw, &mut fused_events);
-                                for fused in fused_events.drain(..) {
-                                    log_fused_event(&fused);
+                    } else {
+                        for halcyon_event in convert_window_event(
+                            &win_event,
+                            WindowId::PRIMARY,
+                            scale_factor,
+                            last_cursor_pos,
+                            current_modifiers,
+                        ) {
+                            match halcyon_event {
+                                HalcyonEvent::RawInput(raw) => {
+                                    input_fusion.process_raw(raw, &mut fused_events);
+                                    for fused in fused_events.drain(..) {
+                                        log_fused_event(&fused);
 
-                                    // Exit on Escape
-                                    if let FusedInputEvent::KeyDown { key_code, .. } = &fused {
-                                        if matches!(key_code, KeyCode::Escape) {
-                                            elwt.exit();
-                                            return;
+                                        // Exit on Escape
+                                        if let FusedInputEvent::KeyDown { key_code, .. } = &fused {
+                                            if matches!(key_code, KeyCode::Escape) {
+                                                elwt.exit();
+                                                return;
+                                            }
                                         }
-                                    }
 
-                                    // SPEC-HAL-021 Stage 4: Pass None for animation (examples don't need it)
-                                    event_router.route_input_event(
-                                        &mut widget_tree,
-                                        fused,
-                                        Some(root),
-                                        renderer.text_engine_mut(),
-                                        None,
-                                        &mut domain_state,
-                                        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
-                                    );
+                                        // SPEC-HAL-021 Stage 4: Pass None for animation (examples don't need it)
+                                        event_router.route_input_event(
+                                            &mut widget_tree,
+                                            fused,
+                                            Some(root),
+                                            renderer.text_engine_mut(),
+                                            None,
+                                            &mut domain_state,
+                                            &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
+                                        );
+                                    }
+                                    window.request_redraw();
                                 }
-                                window.request_redraw();
+                                HalcyonEvent::Window(_) => {}
                             }
-                            HalcyonEvent::Window(_) => {}
                         }
                     }
 

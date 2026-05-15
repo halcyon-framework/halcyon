@@ -155,53 +155,53 @@ fn main() {
                             position.x as f32 / scale_factor,
                             position.y as f32 / scale_factor,
                         );
-                        if let Some(HalcyonEvent::RawInput(raw)) =
-                            convert_window_event(&win_event, WindowId::PRIMARY, scale_factor, last_cursor_pos, current_modifiers)
-                        {
-                            input_fusion.process_raw(raw, &mut fused_events);
-                            for fused in fused_events.drain(..) {
-                                // SPEC-HAL-021 Stage 4: Pass None for animation (examples don't need it)
-                                event_router.route_input_event(&mut widget_tree, fused, Some(root), renderer.text_engine_mut(), None, &mut domain_state, &mut halcyon::runtime::binding_registry::BindingRegistry::new());
-                            }
-                        }
-                        last_cursor_pos = new_pos;
-                    } else if let Some(halcyon_event) =
-                        convert_window_event(&win_event, WindowId::PRIMARY, scale_factor, last_cursor_pos, current_modifiers)
-                    {
-                        match halcyon_event {
-                            HalcyonEvent::RawInput(raw) => {
+                        for halcyon_event in convert_window_event(&win_event, WindowId::PRIMARY, scale_factor, last_cursor_pos, current_modifiers) {
+                            if let HalcyonEvent::RawInput(raw) = halcyon_event {
                                 input_fusion.process_raw(raw, &mut fused_events);
                                 for fused in fused_events.drain(..) {
-                                    // Handle shortcut events
-                                    if let FusedInputEvent::Shortcut { id, .. } = &fused {
-                                        if *id == ctrl_s_id {
-                                            println!("[SHORTCUT] Ctrl+S fired - SAVE action!");
-                                        } else if *id == ctrl_shift_p_id {
-                                            println!(
-                                                "[SHORTCUT] Ctrl+Shift+P fired - COMMAND PALETTE action!"
-                                            );
-                                        } else if *id == ctrl_n_id {
-                                            println!("[SHORTCUT] Ctrl+N fired - NEW action!");
-                                        } else if *id == ctrl_o_id {
-                                            println!("[SHORTCUT] Ctrl+O fired - OPEN action!");
-                                        }
-                                    }
-
-                                    // Exit on Escape
-                                    if let FusedInputEvent::KeyDown { key_code, .. } = &fused {
-                                        if matches!(key_code, KeyCode::Escape) {
-                                            println!("Escape pressed, exiting...");
-                                            elwt.exit();
-                                            return;
-                                        }
-                                    }
-
                                     // SPEC-HAL-021 Stage 4: Pass None for animation (examples don't need it)
                                     event_router.route_input_event(&mut widget_tree, fused, Some(root), renderer.text_engine_mut(), None, &mut domain_state, &mut halcyon::runtime::binding_registry::BindingRegistry::new());
                                 }
-                                window.request_redraw();
                             }
-                            HalcyonEvent::Window(_) => {}
+                        }
+                        last_cursor_pos = new_pos;
+                    } else {
+                        for halcyon_event in convert_window_event(&win_event, WindowId::PRIMARY, scale_factor, last_cursor_pos, current_modifiers) {
+                            match halcyon_event {
+                                HalcyonEvent::RawInput(raw) => {
+                                    input_fusion.process_raw(raw, &mut fused_events);
+                                    for fused in fused_events.drain(..) {
+                                        // Handle shortcut events
+                                        if let FusedInputEvent::Shortcut { id, .. } = &fused {
+                                            if *id == ctrl_s_id {
+                                                println!("[SHORTCUT] Ctrl+S fired - SAVE action!");
+                                            } else if *id == ctrl_shift_p_id {
+                                                println!(
+                                                    "[SHORTCUT] Ctrl+Shift+P fired - COMMAND PALETTE action!"
+                                                );
+                                            } else if *id == ctrl_n_id {
+                                                println!("[SHORTCUT] Ctrl+N fired - NEW action!");
+                                            } else if *id == ctrl_o_id {
+                                                println!("[SHORTCUT] Ctrl+O fired - OPEN action!");
+                                            }
+                                        }
+
+                                        // Exit on Escape
+                                        if let FusedInputEvent::KeyDown { key_code, .. } = &fused {
+                                            if matches!(key_code, KeyCode::Escape) {
+                                                println!("Escape pressed, exiting...");
+                                                elwt.exit();
+                                                return;
+                                            }
+                                        }
+
+                                        // SPEC-HAL-021 Stage 4: Pass None for animation (examples don't need it)
+                                        event_router.route_input_event(&mut widget_tree, fused, Some(root), renderer.text_engine_mut(), None, &mut domain_state, &mut halcyon::runtime::binding_registry::BindingRegistry::new());
+                                    }
+                                    window.request_redraw();
+                                }
+                                HalcyonEvent::Window(_) => {}
+                            }
                         }
                     }
 
