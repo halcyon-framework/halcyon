@@ -961,6 +961,16 @@ impl Slider {
                 cx.text_engine(),
             );
         }
+        // SPEC-HAL-176 / SPEC-HAL-328 §3: an embedded TextField placed into
+        // edit mode requires the domain to transition to Capture so its
+        // caret renders (TextField paint gates caret on `cx.has_capture()`)
+        // and keyboard input reaches it (TextField's Key/Text arms gate on
+        // `cx.keyboard_mode == Capture`). Without this request, the user
+        // sees selection but no caret, typing does nothing, and a second
+        // click is required — which TextField responds to by requesting
+        // capture itself (text_field.rs:1204) but at the cost of collapsing
+        // the selection. Match SpinBox enter_edit_mode (spin_box.rs:366).
+        cx.request_keyboard_capture();
         // The embedded TextField is owned (not in the tree), so set_text() marked
         // its layout cache stale but the framework's traversal won't reach it.
         // Invalidate so Slider::layout() runs before paint and rebuilds the cache
