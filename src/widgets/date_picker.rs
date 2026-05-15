@@ -1331,7 +1331,9 @@ impl Widget for DatePickerWidget {
                 }
                 // Year-jump mode: Enter applies partial buffer, other non-character keys cancel
                 if self.year_jump_buffer.is_some() {
-                    if ke.key_code == KeyCode::Enter {
+                    if ke.key_code == KeyCode::Enter
+                        || matches!(ke.key_code, KeyCode::Character('i'))
+                    {
                         let buf = self.year_jump_buffer.take().unwrap();
                         if buf.len() >= 4 {
                             if let Ok(year) = buf[..4].parse::<i32>() {
@@ -1436,6 +1438,27 @@ impl Widget for DatePickerWidget {
                             cx.release_keyboard_capture();
                             true
                         }
+                    }
+                    KeyCode::Character('i') if self.in_capture => {
+                        // SPEC-HAL-176: `i` is the Navigation-mode Enter alias.
+                        // In Capture mode, `i` mirrors plain Enter Capture branch.
+                        //
+                        // Navigation-mode entry (`i` → ENTER_WIDGET → Capture) is
+                        // handled exclusively by the framework binding registry —
+                        // dispatch_engine_action consumes the Key(Character('i'))
+                        // event before route_input_event runs. handle_event only
+                        // sees Character('i') here when already in Capture, where
+                        // dispatch_engine_action's Capture branch returns false
+                        // for plain keys and lets the event fall through.
+                        //
+                        // The paired TextInput("i") that arrives in the same
+                        // frame is harmless: after this arm runs, release_capture
+                        // flips in_capture to false, and the Event::Text branch's
+                        // `if self.in_capture` guard rejects the Text event.
+                        self.flush_digit_buffer();
+                        self.commit_cursor_selection();
+                        cx.release_keyboard_capture();
+                        true
                     }
                     KeyCode::Space => {
                         self.flush_digit_buffer();
@@ -1542,17 +1565,6 @@ impl Widget for DatePickerWidget {
                     'g' => {
                         self.flush_digit_buffer();
                         self.year_jump_buffer = Some(String::new());
-                        true
-                    }
-                    'i' => {
-                        // SPEC-HAL-176: `i` is the Navigation-mode Enter alias.
-                        // In Capture mode, `i` mirrors plain Enter: commit the
-                        // cursor-pointed date and release capture. Identical to
-                        // the KeyCode::Enter Capture branch at the top of
-                        // handle_event.
-                        self.flush_digit_buffer();
-                        self.commit_cursor_selection();
-                        cx.release_keyboard_capture();
                         true
                     }
                     c if c.is_ascii_digit() => {
