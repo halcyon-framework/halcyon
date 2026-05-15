@@ -7,6 +7,10 @@ use crate::core::widget_tree::NodeId;
 use crate::utils::id::TreeWidgetId;
 use std::collections::HashMap;
 
+/// SPEC-HAL-326 §12.x INV-F9: Re-exported for widget-facing directional
+/// focus entry. Widgets read this via `EventContext::focus_entry_direction()`.
+pub use crate::core::event_router::Direction;
+
 // ============================================================================
 // SPEC-HAL-151: Window Identity & Interaction Domains
 // ============================================================================

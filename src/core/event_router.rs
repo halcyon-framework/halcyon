@@ -44,9 +44,14 @@ enum CtrlDoubleTapState {
 // SPEC-HAL-038 Stage 5: Directional Navigation
 // ============================================================================
 
-/// Direction for arrow-key focus navigation.
+/// Direction for arrow-key focus navigation and directional focus entry.
+///
+/// Used internally by the navigation algorithm and surfaced to widgets via
+/// `EventContext::focus_entry_direction()` so composite widgets with
+/// internal focus targets (RadioGroup, TabBar, etc.) can choose the
+/// correct internal entry point.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Direction {
+pub enum Direction {
     Up,
     Down,
     Left,
@@ -106,6 +111,12 @@ pub struct EventRouter {
     pub(crate) cursor_hidden_sticky: bool,
     /// SPEC-HAL-317: Optional sender for agent event observation.
     agent_tx: Option<crate::core::agent::AgentEventSender>,
+    /// SPEC-HAL-326 §12.x INV-F9: One-shot side channel for directional
+    /// focus entry. Set by `request_focus_for_widget_directional` before
+    /// the focus mutation; consumed (taken) by `request_focus_for_widget`
+    /// when constructing the `on_focus` EventContext. Cleared after every
+    /// focus dispatch so non-directional callers always see None.
+    pending_focus_entry_direction: Option<Direction>,
 }
 
 impl EventRouter {
@@ -129,6 +140,8 @@ impl EventRouter {
             cursor_hidden_sticky: false,
             // SPEC-HAL-317: No agent attached initially
             agent_tx: None,
+            // SPEC-HAL-326 §12.x INV-F9: No pending directional entry tag
+            pending_focus_entry_direction: None,
         }
     }
 
@@ -2066,6 +2079,10 @@ impl EventRouter {
 
         // If no change, nothing to do
         if old_focus.is_none() && new_focus.is_none() {
+            // SPEC-HAL-326 §12.x INV-F9: Clear pending directional tag even
+            // on no-op so a stale tag doesn't leak to a later non-directional
+            // request_focus_for_widget call.
+            self.pending_focus_entry_direction = None;
             return;
         }
 
@@ -2148,6 +2165,12 @@ impl EventRouter {
                         false, // SPEC-HAL-268: Not relevant for lifecycle callbacks
                         domain_state.keyboard_mode,
                     );
+                    // SPEC-HAL-326 §12.x INV-F9: Consume the one-shot directional
+                    // entry tag. The directional `request_focus_for_widget_directional`
+                    // wrapper sets this before calling us. Non-directional callers
+                    // leave it as None. We `take()` it so subsequent focus changes
+                    // start clean.
+                    cx.set_focus_entry_direction(self.pending_focus_entry_direction.take());
                     node.widget.on_focus(&mut cx);
                     tracing::debug!(
                         "SPEC-HAL-038: on_focus called for TreeWidgetId({:?})",
@@ -2197,6 +2220,27 @@ impl EventRouter {
                 },
             );
         }
+    }
+
+    /// SPEC-HAL-326 §12.x INV-F9: Directional variant of
+    /// `request_focus_for_widget`. Tags the upcoming `on_focus`
+    /// dispatch with the direction the user is navigating from, so
+    /// composite widgets with internal focus targets (RadioGroup,
+    /// TabBar, etc.) can choose the spatially-correct internal entry
+    /// point.
+    ///
+    /// Identical to `request_focus_for_widget` in every other respect:
+    /// fires `on_blur` on the old focus, fires `on_focus` on the new
+    /// focus, manages scroll reveal, emits agent events.
+    pub fn request_focus_for_widget_directional(
+        &mut self,
+        tree: &mut WidgetTree,
+        widget_id: TreeWidgetId,
+        direction: Direction,
+        domain_state: &mut InteractionDomainState,
+    ) {
+        self.pending_focus_entry_direction = Some(direction);
+        self.request_focus_for_widget(tree, widget_id, domain_state);
     }
 
     /// SPEC-HAL-260: Enter keyboard Capture mode for a widget.
@@ -2888,7 +2932,7 @@ impl EventRouter {
 
         // Focus the best candidate
         let (target_id, _, _, _) = candidates[0];
-        self.request_focus_for_widget(tree, target_id, domain_state);
+        self.request_focus_for_widget_directional(tree, target_id, direction, domain_state);
 
         tracing::debug!(
             "SPEC-HAL-038 Stage 5: Directional {:?} from {:?} to {:?}",
@@ -3143,7 +3187,12 @@ impl EventRouter {
                     let tree_nav = focused_id
                         .and_then(|fid| Self::navigate_tree_structured(tree, fid, Direction::Up));
                     if let Some(target) = tree_nav {
-                        self.request_focus_for_widget(tree, target, domain_state);
+                        self.request_focus_for_widget_directional(
+                            tree,
+                            target,
+                            Direction::Up,
+                            domain_state,
+                        );
                         true
                     } else {
                         self.navigate_directional(tree, root_id, Direction::Up, domain_state)
@@ -3157,7 +3206,12 @@ impl EventRouter {
                     let tree_nav = focused_id
                         .and_then(|fid| Self::navigate_tree_structured(tree, fid, Direction::Down));
                     if let Some(target) = tree_nav {
-                        self.request_focus_for_widget(tree, target, domain_state);
+                        self.request_focus_for_widget_directional(
+                            tree,
+                            target,
+                            Direction::Down,
+                            domain_state,
+                        );
                         true
                     } else {
                         self.navigate_directional(tree, root_id, Direction::Down, domain_state)
@@ -4693,7 +4747,12 @@ impl EventRouter {
                         if let Some(target) =
                             Self::navigate_tree_structured(tree, focused_id, direction)
                         {
-                            self.request_focus_for_widget(tree, target, domain_state);
+                            self.request_focus_for_widget_directional(
+                                tree,
+                                target,
+                                direction,
+                                domain_state,
+                            );
                             self.complete_remaining_phases(
                                 InputPipelinePhase::Routing,
                                 pointer_id,
@@ -4835,7 +4894,12 @@ impl EventRouter {
                             if let Some(target) =
                                 Self::navigate_tree_structured(tree, focused_id, direction)
                             {
-                                self.request_focus_for_widget(tree, target, domain_state);
+                                self.request_focus_for_widget_directional(
+                                    tree,
+                                    target,
+                                    direction,
+                                    domain_state,
+                                );
                                 self.complete_remaining_phases(
                                     InputPipelinePhase::Routing,
                                     pointer_id,
@@ -4856,7 +4920,12 @@ impl EventRouter {
                             if let Some(target) =
                                 Self::navigate_tree_structured(tree, focused_id, direction)
                             {
-                                self.request_focus_for_widget(tree, target, domain_state);
+                                self.request_focus_for_widget_directional(
+                                    tree,
+                                    target,
+                                    direction,
+                                    domain_state,
+                                );
                                 self.complete_remaining_phases(
                                     InputPipelinePhase::Routing,
                                     pointer_id,

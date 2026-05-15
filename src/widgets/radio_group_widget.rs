@@ -527,11 +527,27 @@ impl Widget for RadioGroup {
     }
 
     fn on_focus(&mut self, cx: &mut EventContext) {
-        // When group gains focus, focus first member (or selected member if any)
-        let target = self
-            .state
-            .selected
-            .or_else(|| self.members.first().copied());
+        // SPEC-HAL-326 §12.x INV-F9: Directional focus entry.
+        // When the framework hands us focus via directional keyboard
+        // navigation, pick the internal member by entry direction:
+        //   - Up   (entering from below) → bottommost member.
+        //   - Down (entering from above) → topmost member.
+        //   - Left/Right or non-directional (Tab/click/programmatic)
+        //     → selected member if any, else first.
+        //
+        // Members are stored in display order (top-to-bottom for the
+        // current single-column RadioGroup layout). Left/Right falls
+        // back to the default because multi-column layout does not
+        // yet exist; when it does, this match expands.
+        use crate::core::event::Direction;
+        let target = match cx.focus_entry_direction() {
+            Some(Direction::Up) => self.members.last().copied(),
+            Some(Direction::Down) => self.members.first().copied(),
+            Some(Direction::Left) | Some(Direction::Right) | None => self
+                .state
+                .selected
+                .or_else(|| self.members.first().copied()),
+        };
         if let Some(id) = target {
             self.on_semantic_event(RadioGroupEvent::FocusGain(id));
         }

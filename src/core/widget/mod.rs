@@ -1187,6 +1187,17 @@ pub struct EventContext<'a> {
     /// change values (Capture) or be ignored for navigation
     /// (Navigation).
     pub keyboard_mode: crate::core::event::KeyboardAuthorityMode,
+
+    /// SPEC-HAL-326 §12.x INV-F9: When focus is changing via directional
+    /// keyboard navigation (Up/Down/Left/Right arrows or hjkl aliases),
+    /// the framework sets this to the direction the focus is arriving
+    /// from. None for Tab/programmatic/click focus, or when the framework
+    /// has no direction context.
+    ///
+    /// Composite widgets with internal focus targets (RadioGroup, TabBar,
+    /// future ListView, etc.) read this in `on_focus` to choose which
+    /// internal element to focus. Simple widgets ignore it.
+    focus_entry_direction: Option<crate::core::event::Direction>,
 }
 
 impl<'a> EventContext<'a> {
@@ -1235,6 +1246,7 @@ impl<'a> EventContext<'a> {
             // SPEC-HAL-268: Double-tap Ctrl state
             ctrl_double_tap_active,
             keyboard_mode,
+            focus_entry_direction: None,
         }
     }
 
@@ -1288,6 +1300,7 @@ impl<'a> EventContext<'a> {
             // SPEC-HAL-268: Not propagated through fused path
             ctrl_double_tap_active: false,
             keyboard_mode: crate::core::event::KeyboardAuthorityMode::Navigation,
+            focus_entry_direction: None,
         }
     }
 
@@ -1497,6 +1510,26 @@ impl<'a> EventContext<'a> {
     /// Used for caret blinking and other time-based widget state.
     pub fn frame_time_ms(&self) -> u64 {
         self.frame_time_ms
+    }
+
+    /// SPEC-HAL-326 §12.x INV-F9: Get the direction from which focus is
+    /// arriving, if any. Set by the framework on directional keyboard
+    /// navigation; None for Tab, programmatic, click, or non-directional
+    /// focus changes.
+    ///
+    /// Composite widgets read this in `on_focus` to choose internal
+    /// entry point. For RadioGroup: Up → bottommost member; Down →
+    /// topmost; Left/Right → selected-or-first (default).
+    pub fn focus_entry_direction(&self) -> Option<crate::core::event::Direction> {
+        self.focus_entry_direction
+    }
+
+    /// Framework-only: set the directional entry tag for the next
+    /// `on_focus` call. Called by `EventRouter::request_focus_for_widget`
+    /// after constructing the EventContext but before dispatching
+    /// `on_focus`. Not intended for widget use.
+    pub fn set_focus_entry_direction(&mut self, direction: Option<crate::core::event::Direction>) {
+        self.focus_entry_direction = direction;
     }
 
     /// INV-TEXT-GEOM-PHASE: Get mutable text engine for synchronous layout cache rebuild.
