@@ -1644,6 +1644,20 @@ impl Widget for ComboBox {
                             cx.request_continuous_frames();
                             return true;
                         }
+                        // SPEC-HAL-176 + SPEC-HAL-328: `i` in Capture mode
+                        // with popup open commits the highlighted option,
+                        // mirroring Enter and matching the framework's
+                        // Navigation-mode `i → Enter` translation. Without
+                        // this arm, plain `i` falls through to TextField and
+                        // gets typed as a character into the input.
+                        "i" => {
+                            let source = match self.focus_zone {
+                                PopupFocusZone::TextInput => CommitSource::InputConfirm,
+                                PopupFocusZone::OptionList => CommitSource::Selection,
+                            };
+                            self.attempt_commit(source, cx);
+                            return true;
+                        }
                         _ => {}
                     }
                 }
