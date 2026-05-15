@@ -60,6 +60,15 @@ pub struct Button {
     /// SPEC-HAL-021-A: Handle to active pressed animation (if any)
     /// Exposed for testing.
     pub pressed_anim: Cell<Option<TransitionHandle>>,
+    /// SPEC-HAL-038 Stage 6 / SPEC-HAL-021-A: Active during the keyboard
+    /// activation press-pulse window. Drives the unified visual press
+    /// feedback (bg_color, gradient stops, sculpting inversion) alongside
+    /// `state == ButtonState::Pressed`. `state` itself cannot be mutated
+    /// from paint (no Cell, paint has only &self), so this flag captures
+    /// the transient press-visual intent and is cleared by paint when
+    /// `pressed_anim` completes. Mouse activation does not use this flag —
+    /// it engages `state = ButtonState::Pressed` directly.
+    pub keyboard_pulse_active: Cell<bool>,
     focus_t: Cell<f32>,
     focus_anim: Cell<Option<TransitionHandle>>,
     /// SPEC-HAL-207: Binding for click emission via ChangeWriter.
@@ -82,6 +91,7 @@ impl Button {
             hover_anim: Cell::new(None),
             pressed_t: Cell::new(0.0),
             pressed_anim: Cell::new(None),
+            keyboard_pulse_active: Cell::new(false),
             focus_t: Cell::new(0.0),
             focus_anim: Cell::new(None),
             binding: None,
@@ -104,6 +114,7 @@ impl Button {
             hover_anim: Cell::new(None),
             pressed_t: Cell::new(0.0),
             pressed_anim: Cell::new(None),
+            keyboard_pulse_active: Cell::new(false),
             focus_t: Cell::new(0.0),
             focus_anim: Cell::new(None),
             binding: None,
@@ -256,6 +267,9 @@ impl Widget for Button {
                         self.pressed_t.set(value);
                     } else {
                         self.pressed_anim.set(None);
+                        // Keyboard pulse window ends with the animation.
+                        // No-op if the flag was never set (mouse path).
+                        self.keyboard_pulse_active.set(false);
                     }
                 }
 
@@ -269,12 +283,20 @@ impl Widget for Button {
                 }
             }
 
-            // SPEC-HAL-011 Section 3.6: Draw background based on state
+            // SPEC-HAL-011 Section 3.6 + SPEC-HAL-038 Stage 6: Unified visual
+            // press selector. Mouse engages state==Pressed; keyboard engages
+            // keyboard_pulse_active. Either contributes the same visual.
+            let visual_pressed =
+                self.state == ButtonState::Pressed || self.keyboard_pulse_active.get();
+
+            // Draw background based on visual press state
             // Use dedicated control tokens for proper contrast (no accent colors)
-            let bg_color = match self.state {
-                ButtonState::Pressed => cx.theme.colors.controls.background_pressed,
-                ButtonState::Hovered => cx.theme.colors.controls.background_hover,
-                ButtonState::Normal => cx.theme.colors.controls.background,
+            let bg_color = if visual_pressed {
+                cx.theme.colors.controls.background_pressed
+            } else if self.state == ButtonState::Hovered {
+                cx.theme.colors.controls.background_hover
+            } else {
+                cx.theme.colors.controls.background
             };
 
             // ========================================================================
@@ -306,44 +328,8 @@ impl Widget for Button {
                 // band in the top half, sharp transition near the midpoint,
                 // darker base below. Pressed inverts the highlight to the
                 // bottom for a "pressed in" feel.
-                let stops: Vec<ColorStop> = match self.state {
-                    ButtonState::Normal => vec![
-                        ColorStop {
-                            offset: 0.00,
-                            color: bg_color.lighten(0.10),
-                        },
-                        ColorStop {
-                            offset: 0.45,
-                            color: bg_color.lighten(0.06),
-                        },
-                        ColorStop {
-                            offset: 0.50,
-                            color: bg_color.darken(0.01),
-                        },
-                        ColorStop {
-                            offset: 1.00,
-                            color: bg_color.darken(0.04),
-                        },
-                    ],
-                    ButtonState::Hovered => vec![
-                        ColorStop {
-                            offset: 0.00,
-                            color: bg_color.lighten(0.14),
-                        },
-                        ColorStop {
-                            offset: 0.45,
-                            color: bg_color.lighten(0.08),
-                        },
-                        ColorStop {
-                            offset: 0.50,
-                            color: bg_color.lighten(0.01),
-                        },
-                        ColorStop {
-                            offset: 1.00,
-                            color: bg_color.darken(0.02),
-                        },
-                    ],
-                    ButtonState::Pressed => vec![
+                let stops: Vec<ColorStop> = if visual_pressed {
+                    vec![
                         ColorStop {
                             offset: 0.00,
                             color: bg_color.darken(0.04),
@@ -360,7 +346,45 @@ impl Widget for Button {
                             offset: 1.00,
                             color: bg_color.lighten(0.10),
                         },
-                    ],
+                    ]
+                } else if self.state == ButtonState::Hovered {
+                    vec![
+                        ColorStop {
+                            offset: 0.00,
+                            color: bg_color.lighten(0.14),
+                        },
+                        ColorStop {
+                            offset: 0.45,
+                            color: bg_color.lighten(0.08),
+                        },
+                        ColorStop {
+                            offset: 0.50,
+                            color: bg_color.lighten(0.01),
+                        },
+                        ColorStop {
+                            offset: 1.00,
+                            color: bg_color.darken(0.02),
+                        },
+                    ]
+                } else {
+                    vec![
+                        ColorStop {
+                            offset: 0.00,
+                            color: bg_color.lighten(0.10),
+                        },
+                        ColorStop {
+                            offset: 0.45,
+                            color: bg_color.lighten(0.06),
+                        },
+                        ColorStop {
+                            offset: 0.50,
+                            color: bg_color.darken(0.01),
+                        },
+                        ColorStop {
+                            offset: 1.00,
+                            color: bg_color.darken(0.04),
+                        },
+                    ]
                 };
 
                 // SPEC-HAL-093 v3: per-coordinate snap to physical pixel grid;
@@ -388,7 +412,7 @@ impl Widget for Button {
                     cx.scene_key,
                 );
 
-                let (highlight, shadow) = if self.state == ButtonState::Pressed {
+                let (highlight, shadow) = if visual_pressed {
                     // Pressed: INVERT sculpting (raised → sunken)
                     (
                         cx.theme.colors.borders.shadow,
@@ -474,7 +498,7 @@ impl Widget for Button {
                 // Only draw hover overlay when NOT in Pressed state (pressed takes visual priority)
                 // This prevents double-overlay that washes out button appearance
                 let hover_alpha = self.hover_t.get();
-                if hover_alpha > 0.001 && self.state != ButtonState::Pressed {
+                if hover_alpha > 0.001 && !visual_pressed {
                     // Light overlay for hover brightening effect
                     // Quadratic ramp gives faster visual response without harsh snap
                     // Alpha contract: pass STRAIGHT alpha to GPU, shader premultiplies
@@ -760,13 +784,18 @@ impl Widget for Button {
     fn on_keyboard_activate(&mut self, cx: &mut EventContext) {
         tracing::info!("Button {:?}: keyboard activation", self.id.0);
 
-        // SPEC-HAL-021-A: Visual press feedback via pressed_t animation pulse.
-        // Keyboard activation has no paired release event (unlike PointerDown/Up),
-        // so we drive the entire press-then-release visual cycle through
-        // pressed_t here: snap to 1.0 for the press cue, animate to 0.0 over
-        // ~120ms for the release. The pointer-style `ButtonState::Pressed`
-        // is NOT engaged — that state machine depends on a paired Up event
-        // and would otherwise leave the button stuck in the Pressed visual.
+        // SPEC-HAL-021-A: Visual press feedback via pressed_t animation pulse
+        // PLUS keyboard_pulse_active flag. The pulse flag engages the same
+        // visual decisions (bg_color, gradient stops, sculpting) that
+        // `state == ButtonState::Pressed` engages for the mouse path, so the
+        // keyboard activation produces identical visual click feedback to
+        // a mouse click. `state` itself stays at its current value
+        // (Normal/Hovered) because the state machine depends on paired
+        // PointerDown/Up events; keyboard activation has no paired release
+        // event. The pulse flag is the keyboard equivalent — set here,
+        // cleared by paint when the pressed_anim animation completes (the
+        // existing Cell-mutation block at the top of paint).
+        self.keyboard_pulse_active.set(true);
         self.pressed_t.set(1.0);
         let anim = Animation {
             from: 1.0,
@@ -777,8 +806,11 @@ impl Widget for Button {
         if let Some(handle) = cx.start_animation(anim) {
             self.pressed_anim.set(Some(handle));
         } else {
+            // No animation capability available — release the pulse
+            // immediately so the visual press cue doesn't get stuck.
             self.pressed_t.set(0.0);
             self.pressed_anim.set(None);
+            self.keyboard_pulse_active.set(false);
         }
 
         if let Some(callback) = &mut self.on_click {
@@ -843,6 +875,7 @@ impl Widget for Button {
         self.hover_anim.set(None);
         self.pressed_t.set(0.0);
         self.pressed_anim.set(None);
+        self.keyboard_pulse_active.set(false);
         self.focus_t.set(0.0);
         self.focus_anim.set(None);
     }
