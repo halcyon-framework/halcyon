@@ -13,7 +13,7 @@ use crate::core::event::{
 };
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::{RoundedCorners, TrackDisplayStyle};
+use crate::core::paint::{RoundedCorners, ShadowMode, TrackDisplayStyle};
 use crate::core::style::{BorderStyle, DecorationStack, DecorationState};
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
@@ -470,14 +470,45 @@ impl RangeSlider {
         let track_bg = theme.colors.surfaces.content;
         let track_border = theme.colors.borders.default;
 
-        // Track decoration (same as Slider)
+        // SPEC-HAL-328 §12 (amended): coordinated emphasis pass for RangeSlider
+        // Track. Two channels driven by focus/capture state:
+        //   (a) Shadow ring (next block): theme.focus_ring values, emitted
+        //       only when focused or captured; alpha modulates per state for
+        //       INV-FC-3 distinction (1.3x at Navigation, 2.0x at Capture).
+        //   (b) Accent fill saturation (later): jumps to full hover saturation
+        //       when focused or captured. Mirrors Slider's pattern.
+        let focus_emphasis = if cx.is_focused() || cx.has_capture() {
+            1.0
+        } else {
+            0.0
+        };
+
+        // Shadow ring channel — z=1 below the track decoration stack at z=2.
+        // Spread/softness constant at theme values; only alpha modulates.
+        if cx.is_focused() || cx.has_capture() {
+            let alpha_mul = if cx.has_capture() { 2.0 } else { 1.3 };
+            let shadow_color = theme
+                .colors
+                .borders
+                .focus
+                .with_alpha(theme.focus_ring.alpha * alpha_mul);
+            cx.scene.push_shadow(
+                track_rect,
+                track_radius,
+                ShadowMode::Ring,
+                (0.0, 0.0),
+                theme.focus_ring.spread,
+                theme.focus_ring.softness,
+                shadow_color,
+                1,
+                None,
+            );
+        }
+
+        // Track decoration
         let stack = DecorationStack::background(track_bg, track_radius).with_border(
             BorderStyle::new(geom.border_thickness, track_border, track_radius),
         );
-
-        // SPEC-HAL-328 §12.4 (amended): No focus ring on the track. Focus and
-        // capture indication go through the accent-fill saturation modulation
-        // below. The track stack paints background + border only.
         let deco_state = DecorationState {
             focused: false,
             focus_t: 0.0,
@@ -510,15 +541,9 @@ impl RangeSlider {
         let fill_width = high_cx - low_cx;
         if fill_width > 0.0 {
             let fill_rect = RectF::new(low_cx, track_y, fill_width, track_thickness);
-            // SPEC-HAL-328 §12.4: accent fill saturates with focus / capture
-            // emphasis combined into the existing hover_t-driven blend.
-            let focus_emphasis = if cx.has_capture() {
-                1.0
-            } else if cx.is_focused() {
-                0.5
-            } else {
-                0.0
-            };
+            // SPEC-HAL-328 §12.4 (amended): accent fill saturation reads the
+            // hoisted focus_emphasis at the top of the method (one coordinated
+            // emphasis pass with the shadow ring above).
             let fill_color = if self.disabled {
                 theme.colors.borders.default
             } else {
@@ -599,6 +624,38 @@ impl RangeSlider {
         let bar_y = rect.y + (rect.height - bar_height) * 0.5;
         let bar_rect = RectF::new(rect.x, bar_y, track_length, bar_height);
 
+        // SPEC-HAL-328 §12 (amended): coordinated emphasis pass for RangeSlider
+        // Bar style. Mirrors paint_track_style. Two channels:
+        //   (a) Shadow ring (next block).
+        //   (b) Accent fill saturation (later in this method).
+        let focus_emphasis = if cx.is_focused() || cx.has_capture() {
+            1.0
+        } else {
+            0.0
+        };
+
+        // Shadow ring channel — z=0 below the background at z=1.
+        // Bar is rectangular (no rounded corners); shape_radius = 0.0.
+        if cx.is_focused() || cx.has_capture() {
+            let alpha_mul = if cx.has_capture() { 2.0 } else { 1.3 };
+            let shadow_color = theme
+                .colors
+                .borders
+                .focus
+                .with_alpha(theme.focus_ring.alpha * alpha_mul);
+            cx.scene.push_shadow(
+                bar_rect,
+                0.0,
+                ShadowMode::Ring,
+                (0.0, 0.0),
+                theme.focus_ring.spread,
+                theme.focus_ring.softness,
+                shadow_color,
+                0,
+                None,
+            );
+        }
+
         // Background + border
         cx.scene
             .push_rect(bar_rect, theme.colors.surfaces.content, 1, None);
@@ -628,18 +685,10 @@ impl RangeSlider {
         let fill_width = high_x - low_x;
         if fill_width > 0.0 {
             let fill_rect = RectF::new(low_x, bar_y, fill_width, bar_height);
-            // SPEC-HAL-328 §12.4: accent fill saturates from `accents.primary`
-            // toward `accents.hover` by an emphasis factor that combines the
-            // existing center_hover_t-driven blend with focus / capture state.
-            // INV-FC-NO-NEW-GEOMETRY: same `fill_color` value used by the same
-            // `push_rect` call — no new primitive.
-            let focus_emphasis = if cx.has_capture() {
-                1.0
-            } else if cx.is_focused() {
-                0.5
-            } else {
-                0.0
-            };
+            // SPEC-HAL-328 §12.4 (amended): accent fill saturation reads the
+            // hoisted focus_emphasis at the top of the method. Existing hover
+            // contribution (center_hover_t * 0.4) is preserved; focus state
+            // dominates via .max() — jumps fill to full hover saturation.
             let ct = self.center_hover_t.get();
             let fill_color = if self.disabled {
                 theme.colors.borders.default
