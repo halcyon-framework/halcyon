@@ -1544,6 +1544,17 @@ impl Widget for DatePickerWidget {
                         self.year_jump_buffer = Some(String::new());
                         true
                     }
+                    'i' => {
+                        // SPEC-HAL-176: `i` is the Navigation-mode Enter alias.
+                        // In Capture mode, `i` mirrors plain Enter: commit the
+                        // cursor-pointed date and release capture. Identical to
+                        // the KeyCode::Enter Capture branch at the top of
+                        // handle_event.
+                        self.flush_digit_buffer();
+                        self.commit_cursor_selection();
+                        cx.release_keyboard_capture();
+                        true
+                    }
                     c if c.is_ascii_digit() => {
                         let digit = c as u8 - b'0';
                         let now = cx.frame_time_ms();
