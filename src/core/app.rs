@@ -2543,6 +2543,7 @@ fn dispatch_engine_action(
     active_root: NodeId,
     domain_state: &mut crate::core::event::InteractionDomainState,
     text_engine: &mut dyn crate::core::text_engine::TextEngine,
+    animation: Option<crate::core::animation::AnimationContext<'_>>,
 ) -> bool {
     use crate::core::event::KeyboardAuthorityMode;
     use crate::runtime::binding_registry::InputPattern;
@@ -2587,6 +2588,7 @@ fn dispatch_engine_action(
                         Some(active_root),
                         domain_state,
                         text_engine,
+                        animation,
                     ),
                     _ => false,
                 }
@@ -2618,6 +2620,7 @@ fn dispatch_engine_action(
                                 Some(active_root),
                                 domain_state,
                                 text_engine,
+                                animation,
                             )
                         }
                         _ => false,
@@ -2924,6 +2927,17 @@ pub fn run_ui_loop<F>(
                 continue;
             }
 
+            // SPEC-HAL-021 Stage 5 / SPEC-HAL-038 Stage 6: Construct animation
+            // capability BEFORE dispatch_engine_action so keyboard activation
+            // (Enter/Space/i via binding registry → handle_engine_action →
+            // activate_focused_widget → on_keyboard_activate) can start
+            // animations like Button's press-pulse feedback. If the engine
+            // action consumes the event, the animation context is moved in
+            // and dropped with the call; otherwise a fresh context is built
+            // for the fallback route_input_event path below.
+            // INV-TL-2: Router accepts animation capability but does not own or create it.
+            let animation = Some(transition_layer.animation_context());
+
             // SPEC-HAL-176: Engine action dispatch (shared with App::run)
             if dispatch_engine_action(
                 &event,
@@ -2933,13 +2947,15 @@ pub fn run_ui_loop<F>(
                 active_root,
                 domain_state,
                 text_engine.as_mut(),
+                animation,
             ) {
                 continue;
             }
 
             // Fallback: normal widget routing
             // SPEC-HAL-038 Stage 2: Pass root for Tab navigation
-            // SPEC-HAL-021 Stage 5: Animation capability for all event types.
+            // SPEC-HAL-021 Stage 5: Fresh animation context for fallback path —
+            // the one passed to dispatch_engine_action was moved into that call.
             // Hover, toggle, activation — any widget interaction may start animations.
             // INV-TL-2: Router accepts animation capability but does not own or create it.
             // Phase-safe: event routing (Phase 1) is before timeline.advance (pre-layout).
@@ -7726,6 +7742,10 @@ impl App {
                                     {
                                         continue;
                                     }
+                                    // SPEC-HAL-021 Stage 5 / SPEC-HAL-038 Stage 6: Construct
+                                    // animation capability BEFORE dispatch_engine_action so
+                                    // keyboard activation receives it.
+                                    let animation = Some(transition_layer.animation_context());
                                     // SPEC-HAL-176: Engine action dispatch (shared with run_ui_loop)
                                     if dispatch_engine_action(
                                         &event,
@@ -7735,6 +7755,7 @@ impl App {
                                         active_root,
                                         domain_state,
                                         renderer.text_engine_mut(),
+                                        animation,
                                     ) {
                                         continue;
                                     }

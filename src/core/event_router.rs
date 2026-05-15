@@ -2960,6 +2960,7 @@ impl EventRouter {
         &mut self,
         tree: &mut WidgetTree,
         domain_state: &mut InteractionDomainState,
+        animation: Option<crate::core::animation::AnimationContext<'_>>,
     ) -> bool {
         use crate::core::widget::EventContext;
 
@@ -2992,10 +2993,10 @@ impl EventRouter {
                 tree_ptr,
                 self.frame_time_ms,
                 clipboard_ptr,
-                None,  // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
-                None,  // SPEC-HAL-021 Stage 2.5: Animation optional
-                false, // Capture not relevant for lifecycle callbacks
-                false, // SPEC-HAL-268: Not relevant for lifecycle callbacks
+                None,      // INV-TEXT-GEOM-PHASE: text_engine not needed for lifecycle callbacks
+                animation, // SPEC-HAL-021 Stage 4: animation capability for press-pulse feedback
+                false,     // Capture not relevant for lifecycle callbacks
+                false,     // SPEC-HAL-268: Not relevant for lifecycle callbacks
                 domain_state.keyboard_mode,
             );
             node.widget.on_keyboard_activate(&mut cx);
@@ -3031,6 +3032,7 @@ impl EventRouter {
         root: Option<crate::core::widget_tree::NodeId>,
         domain_state: &mut InteractionDomainState,
         text_engine: &mut dyn crate::core::text_engine::TextEngine,
+        animation: Option<crate::core::animation::AnimationContext<'_>>,
     ) -> bool {
         use crate::core::event::KeyboardAuthorityMode;
         use crate::runtime::actions::ActionId;
@@ -3052,7 +3054,7 @@ impl EventRouter {
                     false
                 }
             }
-            ActionId::ACTIVATE => self.activate_focused_widget(tree, domain_state),
+            ActionId::ACTIVATE => self.activate_focused_widget(tree, domain_state, animation),
             ActionId::EXIT_SCOPE => self.handle_escape(tree, domain_state),
             ActionId::ENTER_WIDGET => {
                 let Some(focused_id) = domain_state.focus_manager.focused() else {
@@ -3109,7 +3111,7 @@ impl EventRouter {
                 if is_activate {
                     // SPEC-HAL-328 §3.1 + §3.3: non-capturable widget with
                     // accepts_keyboard_activation() → fire activation.
-                    return self.activate_focused_widget(tree, domain_state);
+                    return self.activate_focused_widget(tree, domain_state, animation);
                 }
                 // defines_focus_scope → Phase 3 (push scope, not yet implemented)
                 false
@@ -3548,7 +3550,7 @@ impl EventRouter {
         event: FusedInputEvent,
         root: Option<crate::core::widget_tree::NodeId>,
         text_engine: &mut dyn crate::core::text_engine::TextEngine,
-        animation: Option<crate::core::animation::AnimationContext<'_>>,
+        mut animation: Option<crate::core::animation::AnimationContext<'_>>,
         domain_state: &mut InteractionDomainState,
         binding_registry: &mut crate::runtime::binding_registry::BindingRegistry,
     ) {
@@ -4563,7 +4565,7 @@ impl EventRouter {
                         }
                     }
 
-                    if self.activate_focused_widget(tree, domain_state) {
+                    if self.activate_focused_widget(tree, domain_state, animation.take()) {
                         // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
                         self.complete_remaining_phases(
                             InputPipelinePhase::Routing,
@@ -5038,7 +5040,14 @@ impl EventRouter {
                         if let Some(action_id) = binding_registry.lookup(&pattern) {
                             if action_id.is_engine_action() {
                                 let te = unsafe { &mut *text_engine_ptr.unwrap() };
-                                self.handle_engine_action(tree, action_id, root, domain_state, te);
+                                self.handle_engine_action(
+                                    tree,
+                                    action_id,
+                                    root,
+                                    domain_state,
+                                    te,
+                                    animation.take(),
+                                );
                             }
                         }
                     }
