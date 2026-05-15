@@ -341,7 +341,21 @@ impl SpinBox {
     }
 
     /// Enter direct-edit mode: TextField becomes active with current value selected.
+    ///
+    /// Idempotent: an already-editing SpinBox is a no-op. The double-click
+    /// path calls this from `handle_event` (with full cx including
+    /// text_engine), then `request_keyboard_capture` makes the framework call
+    /// `on_capture_enter`, which would re-invoke this. The 2nd call's cx has
+    /// no text_engine, so `set_text` re-marks the layout cache stale without
+    /// rebuilding it — leaving the embedded TextField's `layout_dirty=true`
+    /// and forcing the next paint into the stale-cache fallback that skips
+    /// selection and caret rendering. The guard collapses the double-call
+    /// into a single execution from the path that has the resources to do
+    /// it correctly.
     fn enter_edit_mode(&mut self, cx: &mut EventContext) {
+        if self.editing {
+            return;
+        }
         self.editing = true;
         self.edit_start_value = self.state.value;
         self.editing_field.set_text(&self.value_text);
