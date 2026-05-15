@@ -443,9 +443,23 @@ pub fn convert_window_event(
             // it's a no-op (widgets don't consume Text events in
             // Navigation), but emitting it preserves IME-composition
             // semantics and the clipboard-shortcut path.
+            //
+            // SPEC-HAL-038 §6 / SPEC-HAL-176: TextInput carries TYPABLE
+            // text only. winit's `event.text` field is non-empty for
+            // control keys on some platforms — Backspace ("\u{8}"),
+            // Delete ("\u{7f}"), Enter ("\r"/"\n"), Tab ("\t"), Escape
+            // ("\u{1b}"). These keys are dispatched as Key events via
+            // Step 3; emitting them as TextInput too would cause
+            // TextField/TextArea to insert the Cc character as literal
+            // text, corrupting the buffer's grapheme bookkeeping.
+            //
+            // Filter: drop any string containing ANY Cc (General_Category
+            // =Control) character. Space (U+0020, category Zs) passes —
+            // typing spaces is unaffected. Letters, digits, symbols,
+            // combining marks, IME composed text all pass.
             if event.state == ElementState::Pressed {
                 if let Some(text) = &event.text {
-                    if !text.is_empty() {
+                    if !text.is_empty() && text.chars().all(|c| !c.is_control()) {
                         events.push(HalcyonEvent::RawInput(RawInputEvent::TextInput {
                             window_id,
                             time,
