@@ -616,14 +616,6 @@ impl Widget for DatePickerField {
                 self.picker.state_mut().take_changed(); // drain, do not close
                 consumed
             }
-            Event::Text(te) if !self.popup_open => {
-                if te.text == "i" && !te.modifiers.ctrl && !te.modifiers.alt && !te.modifiers.meta {
-                    self.popup_open = true;
-                    cx.request_keyboard_capture();
-                    return true;
-                }
-                false
-            }
             _ => false,
         }
     }
