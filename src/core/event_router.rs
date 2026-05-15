@@ -666,6 +666,7 @@ impl EventRouter {
         tree: &mut WidgetTree,
         event: KeyEvent,
         domain_state: &mut InteractionDomainState,
+        animation: Option<crate::core::animation::AnimationContext<'_>>,
     ) {
         if let Some(focused_id) = domain_state.focus_manager.focused() {
             // Deprecated method: pass None for text_engine_ptr
@@ -675,7 +676,7 @@ impl EventRouter {
                 &Event::Key(event),
                 None,
                 domain_state,
-                None,
+                animation,
             );
         }
         // If no widget is focused, key events are dropped
@@ -4831,7 +4832,7 @@ impl EventRouter {
                 }
 
                 // No fallback handled it, route normally (will be a no-op if already dispatched)
-                self.route_key_event(tree, key_event, domain_state);
+                self.route_key_event(tree, key_event, domain_state, animation.take());
 
                 // ===== End of PHASE 3: Routing =====
                 self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
@@ -4890,7 +4891,7 @@ impl EventRouter {
                     modifiers,
                     text: None,
                 };
-                self.route_key_event(tree, key_event, domain_state);
+                self.route_key_event(tree, key_event, domain_state, animation.take());
 
                 self.exit_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
 

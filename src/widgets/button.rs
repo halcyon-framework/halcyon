@@ -261,15 +261,17 @@ impl Widget for Button {
                     }
                 }
 
-                // SPEC-HAL-021-A: Consume pressed animation value
+                // SPEC-HAL-021-A: Consume pressed animation value.
+                // Mouse and keyboard paths use identical animation
+                // mechanics — the only difference is which event handler
+                // owns keyboard_pulse_active. Paint does NOT clear the
+                // flag; on_keyboard_activate (KeyDown) sets it, KeyUp
+                // (handle_event) and on_blur (cancellation) clear it.
                 if let Some(handle) = self.pressed_anim.get() {
                     if let Some(value) = cx.get_animation::<f32>(handle) {
                         self.pressed_t.set(value);
                     } else {
                         self.pressed_anim.set(None);
-                        // Keyboard pulse window ends with the animation.
-                        // No-op if the flag was never set (mouse path).
-                        self.keyboard_pulse_active.set(false);
                     }
                 }
 
@@ -711,17 +713,59 @@ impl Widget for Button {
                 }
                 _ => false,
             },
-            // SPEC-HAL-038 Stage 6: Handle KeyUp to reset pressed state after keyboard activation
+            // SPEC-HAL-038 Stage 6 + SPEC-HAL-021-A: Paired keyboard release
+            // matching mouse PointerUp. KeyUp clears the press visual,
+            // animates pressed_t 1→0 in 80ms (identical to mouse Up), and
+            // fires on_click — identical semantics to PointerUp inside.
             Event::Key(ke) if !ke.is_down => {
                 use crate::core::event::KeyCode;
-                if matches!(ke.key_code, KeyCode::Enter | KeyCode::Space) {
-                    // Reset to normal when Enter/Space is released
-                    if self.state == ButtonState::Pressed {
-                        self.state = ButtonState::Normal;
-                        return true;
-                    }
+                // Match all activation keys: hard Enter/Space plus the
+                // Navigation-mode Enter alias 'i'. The framework's
+                // KeyDown 'i'→Enter translation in route_input_event
+                // does NOT apply to KeyUp (the KeyUp handler dispatches
+                // raw key_code), so we accept KeyCode::Character('i')
+                // here directly.
+                let is_activation_key = matches!(
+                    ke.key_code,
+                    KeyCode::Enter | KeyCode::Space | KeyCode::Character('i')
+                );
+                if !is_activation_key {
+                    return false;
                 }
-                false
+                // Only release if we engaged the press in on_keyboard_activate.
+                // Without this guard, an unrelated KeyUp for the focused
+                // widget (e.g., Tab release after focus moved here) could
+                // fire on_click spuriously.
+                if !self.keyboard_pulse_active.get() {
+                    return false;
+                }
+                self.keyboard_pulse_active.set(false);
+
+                // SPEC-HAL-021-A: Mirror mouse PointerUp press-out animation
+                // (80ms EaseIn, pressed_t 1→0).
+                let anim = Animation {
+                    from: self.pressed_t.get(),
+                    to: 0.0,
+                    duration: 0.08,
+                    easing: Easing::EaseIn,
+                };
+                if let Some(handle) = cx.start_animation(anim) {
+                    self.pressed_anim.set(Some(handle));
+                } else {
+                    self.pressed_t.set(0.0);
+                    self.pressed_anim.set(None);
+                }
+
+                // SPEC-HAL-011: Fire on_click — matches mouse PointerUp inside.
+                tracing::info!("Button {:?}: keyboard release -> firing click", self.id.0);
+                if let Some(callback) = &mut self.on_click {
+                    callback();
+                }
+                // SPEC-HAL-207: Emit via FormBinder binding.
+                if let Some((key, writer)) = &self.binding {
+                    writer.set_bool(*key, true);
+                }
+                true
             }
             _ => false,
         }
@@ -759,6 +803,28 @@ impl Widget for Button {
     fn on_blur(&mut self, cx: &mut EventContext) {
         self.focused = false;
         tracing::debug!("Button {:?}: lost focus", self.id.0);
+
+        // SPEC-HAL-038 Stage 6: Cancel keyboard press if focus is lost
+        // while a key is held. Mirrors mouse "release outside" semantics
+        // — no click fires, visual returns to normal. Without this,
+        // keyboard_pulse_active and pressed_t would remain at 1.0
+        // forever once focus moved away mid-press.
+        if self.keyboard_pulse_active.get() {
+            self.keyboard_pulse_active.set(false);
+            let release_anim = Animation {
+                from: self.pressed_t.get(),
+                to: 0.0,
+                duration: 0.08,
+                easing: Easing::EaseIn,
+            };
+            if let Some(handle) = cx.start_animation(release_anim) {
+                self.pressed_anim.set(Some(handle));
+            } else {
+                self.pressed_t.set(0.0);
+                self.pressed_anim.set(None);
+            }
+        }
+
         let anim = Animation {
             from: self.focus_t.get(),
             to: 0.0,
@@ -782,43 +848,37 @@ impl Widget for Button {
     }
 
     fn on_keyboard_activate(&mut self, cx: &mut EventContext) {
-        tracing::info!("Button {:?}: keyboard activation", self.id.0);
-
-        // SPEC-HAL-021-A: Visual press feedback via pressed_t animation pulse
-        // PLUS keyboard_pulse_active flag. The pulse flag engages the same
-        // visual decisions (bg_color, gradient stops, sculpting) that
-        // `state == ButtonState::Pressed` engages for the mouse path, so the
-        // keyboard activation produces identical visual click feedback to
-        // a mouse click. `state` itself stays at its current value
-        // (Normal/Hovered) because the state machine depends on paired
-        // PointerDown/Up events; keyboard activation has no paired release
-        // event. The pulse flag is the keyboard equivalent — set here,
-        // cleared by paint when the pressed_anim animation completes (the
-        // existing Cell-mutation block at the top of paint).
+        // SPEC-HAL-038 Stage 6 + SPEC-HAL-021-A: Paired keyboard press matching
+        // mouse Down/Up. KeyDown engages the press visual (held); the paired
+        // KeyUp event in handle_event releases the press and fires on_click.
+        // Identical semantics to PointerDown→PointerUp.
+        //
+        // Autorepeat guard: the framework fires on_keyboard_activate repeatedly
+        // while the key is held (KeyDown autorepeat for Enter/Space, TextInput
+        // autorepeat for 'i'). Subsequent invocations while the press is
+        // already engaged are no-ops — the visual stays held without
+        // re-triggering the press-in animation.
+        if self.keyboard_pulse_active.get() {
+            return;
+        }
+        tracing::info!("Button {:?}: keyboard press-down", self.id.0);
         self.keyboard_pulse_active.set(true);
-        self.pressed_t.set(1.0);
+
+        // SPEC-HAL-021-A: Mirror mouse PointerDown press-in animation
+        // (35ms EaseOut, pressed_t 0→1). After completion pressed_t stays
+        // at 1.0 (held) — paint's pressed_anim consumption no longer
+        // auto-clears keyboard_pulse_active.
         let anim = Animation {
-            from: 1.0,
-            to: 0.0,
-            duration: 0.12,
-            easing: Easing::EaseIn,
+            from: self.pressed_t.get(),
+            to: 1.0,
+            duration: 0.035,
+            easing: Easing::EaseOut,
         };
         if let Some(handle) = cx.start_animation(anim) {
             self.pressed_anim.set(Some(handle));
         } else {
-            // No animation capability available — release the pulse
-            // immediately so the visual press cue doesn't get stuck.
-            self.pressed_t.set(0.0);
+            self.pressed_t.set(1.0);
             self.pressed_anim.set(None);
-            self.keyboard_pulse_active.set(false);
-        }
-
-        if let Some(callback) = &mut self.on_click {
-            callback();
-        }
-        // SPEC-HAL-207: Emit via FormBinder binding
-        if let Some((key, writer)) = &self.binding {
-            writer.set_bool(*key, true);
         }
     }
 
