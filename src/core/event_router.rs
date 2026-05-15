@@ -1195,35 +1195,47 @@ impl EventRouter {
                     domain_state.focus_manager.set_focus(Some(widget_id));
                 }
                 if cx.is_keyboard_capture_requested() {
-                    // Widget requested direct Capture entry on click.
-                    // Only honour if the widget is capture_eligible.
-                    let eligible = tree
-                        .node(node_id)
-                        .map_or(false, |n| n.widget.capture_eligible());
-                    if eligible {
-                        domain_state.keyboard_mode =
-                            crate::core::event::KeyboardAuthorityMode::Capture;
-                        // Notify widget it entered Capture
-                        let tree_ptr2 = tree as *mut WidgetTree;
-                        let clipboard_ptr2 = self.clipboard_ptr();
-                        if let Some(node) = tree.node_mut(node_id) {
-                            let mut cx2 = EventContext::new(
-                                widget_id,
-                                tree_ptr2,
-                                self.frame_time_ms,
-                                clipboard_ptr2,
-                                None,
-                                None,
-                                false,
-                                false,
-                                domain_state.keyboard_mode,
+                    // SPEC-HAL-176 INV-176-MODE-2: A request_keyboard_capture
+                    // when the domain is ALREADY in Capture is not a
+                    // transition. Skip on_capture_enter to avoid spurious
+                    // re-entries that break widgets with embedded sub-widgets
+                    // (e.g., ComboBox + TextField: TextField's Pointer Down
+                    // requests capture, and without this guard the parent's
+                    // on_capture_enter re-fires and may resurrect transient
+                    // state like a closing popup).
+                    if domain_state.keyboard_mode
+                        != crate::core::event::KeyboardAuthorityMode::Capture
+                    {
+                        // Widget requested direct Capture entry on click.
+                        // Only honour if the widget is capture_eligible.
+                        let eligible = tree
+                            .node(node_id)
+                            .map_or(false, |n| n.widget.capture_eligible());
+                        if eligible {
+                            domain_state.keyboard_mode =
+                                crate::core::event::KeyboardAuthorityMode::Capture;
+                            // Notify widget it entered Capture
+                            let tree_ptr2 = tree as *mut WidgetTree;
+                            let clipboard_ptr2 = self.clipboard_ptr();
+                            if let Some(node) = tree.node_mut(node_id) {
+                                let mut cx2 = EventContext::new(
+                                    widget_id,
+                                    tree_ptr2,
+                                    self.frame_time_ms,
+                                    clipboard_ptr2,
+                                    None,
+                                    None,
+                                    false,
+                                    false,
+                                    domain_state.keyboard_mode,
+                                );
+                                node.widget.on_capture_enter(&mut cx2);
+                            }
+                            tracing::debug!(
+                                "SPEC-HAL-176: Capture entered via request_keyboard_capture for widget {:?}",
+                                widget_id
                             );
-                            node.widget.on_capture_enter(&mut cx2);
                         }
-                        tracing::debug!(
-                            "SPEC-HAL-176: Capture entered via request_keyboard_capture for widget {:?}",
-                            widget_id
-                        );
                     }
                 }
 
