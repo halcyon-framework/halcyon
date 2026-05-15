@@ -556,6 +556,36 @@ impl DatePickerWidget {
         }
     }
 
+    /// SPEC-HAL-176: Commit the keyboard cursor's date as the selection
+    /// unconditionally — no toggle, never deselects on repeat.
+    ///
+    /// Behaviorally identical to `commit_cursor_selection` EXCEPT for
+    /// the toggle: when `state.selected == Some(cursor)`, this method
+    /// is a no-op (idempotent), whereas `commit_cursor_selection`
+    /// deselects.
+    ///
+    /// Used by the `i` Enter-alias key path (in both standalone
+    /// DatePickerWidget and DatePickerField-embedded modes), and by
+    /// DatePickerField's `i` handling. Respects `policy_allows` and
+    /// `state.is_enabled` constraints — disabled and policy-excluded
+    /// dates are not committed.
+    ///
+    /// Emits the binding via `emit_binding` if the commit actually
+    /// changed the selection (dirty flag set).
+    pub fn force_commit_cursor(&mut self) {
+        if let Some(cursor) = self.state.kbd_cursor {
+            if !self.policy_allows(cursor) {
+                return;
+            }
+            if self.state.is_enabled(cursor) {
+                self.state.commit_kbd_cursor();
+                if self.state.dirty {
+                    self.emit_binding();
+                }
+            }
+        }
+    }
+
     fn emit_binding(&self) {
         if let Some((key, writer)) = &self.binding {
             let text = self
@@ -1441,22 +1471,29 @@ impl Widget for DatePickerWidget {
                     }
                     KeyCode::Character('i') if self.in_capture => {
                         // SPEC-HAL-176: `i` is the Navigation-mode Enter alias.
-                        // In Capture mode, `i` mirrors plain Enter Capture branch.
+                        // In Capture mode, `i` commits the cursor's date and
+                        // releases capture. Unlike plain Enter, `i` uses
+                        // `force_commit_cursor` (no toggle): pressing `i` on
+                        // the already-selected date is idempotent — it does
+                        // NOT deselect. JC's spec: "no matter what interaction
+                        // policy of DatePicker dictates, pressing `i` on the
+                        // date will select AND commit it."
                         //
-                        // Navigation-mode entry (`i` → ENTER_WIDGET → Capture) is
-                        // handled exclusively by the framework binding registry —
-                        // dispatch_engine_action consumes the Key(Character('i'))
-                        // event before route_input_event runs. handle_event only
-                        // sees Character('i') here when already in Capture, where
-                        // dispatch_engine_action's Capture branch returns false
-                        // for plain keys and lets the event fall through.
+                        // Navigation-mode entry (`i` → ENTER_WIDGET → Capture)
+                        // is handled exclusively by the framework binding
+                        // registry — dispatch_engine_action consumes the
+                        // Key(Character('i')) event before route_input_event
+                        // runs. handle_event only sees Character('i') here
+                        // when already in Capture, where dispatch_engine_action's
+                        // Capture branch returns false for plain keys and lets
+                        // the event fall through.
                         //
                         // The paired TextInput("i") that arrives in the same
                         // frame is harmless: after this arm runs, release_capture
                         // flips in_capture to false, and the Event::Text branch's
                         // `if self.in_capture` guard rejects the Text event.
                         self.flush_digit_buffer();
-                        self.commit_cursor_selection();
+                        self.force_commit_cursor();
                         cx.release_keyboard_capture();
                         true
                     }

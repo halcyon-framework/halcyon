@@ -576,9 +576,22 @@ impl Widget for DatePickerField {
                     self.cancel_and_close(cx);
                     return true;
                 }
-                if ke.key_code == KeyCode::Enter {
-                    // If year-jump buffer is active, forward to picker (partial commit).
-                    // Otherwise treat Enter as field commit — close popup.
+                if ke.key_code == KeyCode::Enter || matches!(ke.key_code, KeyCode::Character('i')) {
+                    // SPEC-HAL-176: `i` is the Navigation-mode Enter alias.
+                    // Both Enter and `i` commit the cursor's date and close
+                    // the popup unconditionally — they bypass `commit_mode`
+                    // (CommitOnClick / CommitOnDoubleClick / ExplicitCommit),
+                    // which governs pointer interaction only. JC's spec:
+                    // "no matter what interaction policy of DatePicker
+                    // dictates, pressing `i` on the date will select AND
+                    // commit it."
+                    //
+                    // If year-jump buffer is active, the picker's year-jump
+                    // apply block consumes Enter or `i` to apply the partial
+                    // buffer (no popup close). Otherwise forward, drain, and
+                    // close synchronously — explicit popup_open=false plus
+                    // release_keyboard_capture for same-frame consistency,
+                    // mirroring the prior Enter path.
                     let consumed = self.picker.handle_event(cx, event, EventPhase::Target);
                     self.picker.state_mut().take_changed(); // drain
                     if !self.picker.is_year_jump_active() {
