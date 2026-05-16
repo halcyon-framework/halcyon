@@ -26,8 +26,7 @@ data, professional layout, smooth interactions.
 
 ## Missing Widgets (not demonstrated anywhere)
 
-TextBlock, SplitPane, EventLog, Toast,
-TreeView (if available for direct use).
+TextBlock, SplitPane, EventLog, Toast, TreeView.
 
 ## Expansion Plan
 
@@ -37,13 +36,19 @@ All seven Phase 1 widgets are demonstrated in
 above.
 
 ### Phase 2: Processes tab
-Simulated process list using Flex rows:
-- Header row (PID, Name, CPU%, Mem, Status)
-- 15-20 process rows with mock data
-- Some with BusyIndicator spinners
-- LinearGauge bars for CPU/memory per process
-- "Kill Process" buttons
-- SectionHeader for grouping
+Process table built on `ListView` (SPEC-HAL-187/188 consumer of `TabularSubstrate`). The Flex-row prototype that landed at commit `9526cdc6` is superseded — Flex has no shared column geometry authority between header and rows, so column alignment fails (INV-164-2). See `docs/WIDGET-CATALOG.md` §13 for the substrate architecture.
+
+Target shape:
+- 5 columns: PID, Name, CPU%, Mem, Status. Column geometry resolved once by the substrate; header / body / footer share it.
+- 15–20 process rows with mock data driven by `DataEngine`.
+- `ProcessesDataSource` implementing `DataSource` (SPEC-HAL-188). `Snapshot` mode initially; can switch to `Live` later.
+- Custom `CellPainter` if CPU% / Mem are rendered as bars (pending JC decision — see `DAEDALUS.md` §11). Otherwise `DefaultCellPainter` formats values per column.
+- Standard ListView affordances: column resize via separator drag; selection via click; horizontal scroll if total column width exceeds viewport.
+
+Follow-on refinements (separate tasks, authored after conversion lands):
+- `BusyIndicator` per active row (e.g. `rustc`) — mechanics depend on cell hosting decision.
+- "Kill Process" affordance per row — same dependency.
+- `SectionHeader` ("Active processes (N)") above the table.
 
 ### Phase 3: Logs tab
 Live log viewer:

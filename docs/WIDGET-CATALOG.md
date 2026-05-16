@@ -385,3 +385,254 @@ These are non-negotiable. Violating any of them is a bug.
 6. **Snapshot-based rendering.** Scene graph immutable once built.
 7. **WidgetTree is sole owner.** No external widget storage.
 8. **No async UI mutation.** Cross-thread via channel + drain in update().
+
+---
+
+## 13. Tabular Subsystem
+
+`ListView`, `TreeView`, and any future column-oriented consumer
+(Grid, PropertyEditor) are projections over a single shared
+foundation: `TabularSubstrate`. The substrate owns geometry,
+selection, focus, navigation, and sort affordances. Consumers
+add their own rendering and consumer-specific lifecycle.
+
+### Authority map
+
+```
+DataSource (consumer impl, FROZEN trait)
+  owns row identity, cell values, invalidation events
+        │
+        ▼
+DataAdapter<S>  (SPEC-HAL-188)
+  integration seam, drains invalidations, manages epochs
+        │
+        ▼
+TabularSubstrate  (SPEC-HAL-164–178, SEALED)
+  column model, geometry, row projection, selection,
+  focus, navigation, sort, intent policy
+        │
+        ▼
+ListView / TreeView / ...  (composite widgets)
+  wires substrate to header / body / footer / scroll;
+  installs CellPainter, optional row widget factory
+```
+
+**INV-164-2:** Header, Body, and Footer MUST NOT compute
+column widths independently. All three consume one resolved
+geometry from the substrate. Violations produce "header
+doesn't line up with rows" — a structural failure, not a
+styling one.
+
+### Data contract
+
+```rust
+pub trait DataSource {
+    fn row_ids(&self) -> &[RowId];
+    fn extent(&self) -> Extent;     // Exact(n), Streaming, Unknown, ...
+    fn mode(&self) -> UniverseMode; // Snapshot | Live
+    fn read_cell(&self, row: RowId, column: ColumnId) -> ValueState<CellValue>;
+    fn capabilities(&self, row: RowId, column: ColumnId) -> CellCapabilities;
+    fn drain_invalidation_events(&mut self) -> Vec<DataInvalidationEvent>;
+}
+```
+
+`CellValue` is a frozen sum type:
+`Null | Bool(bool) | Int(i64) | Float(f64) | String(String)`.
+Variants may be added; existing variants are stable.
+
+Row identity is owned by the data source. Consumers MUST NOT
+synthesize indices, cache visible-row lists across frames, or
+expose index-based access (SPEC-HAL-187 INV-ROW-INDEX-EPHEMERAL).
+
+### Column model
+
+```rust
+let col = Column::new(preferred_width)
+    .with_min_width(60.0)
+    .with_max_width(400.0)
+    .with_flex(1.0)
+    .with_scroll_domain(ColumnScrollDomain::PinnedLeft) // or Scrollable (default)
+    .with_resizable(false)   // default true
+    .with_reorderable(false); // default true
+
+let column_id = list_view.add_column_raw("Title", col);
+// short form (defaults for everything else):
+let column_id = list_view.add_column("Title", 120.0);
+```
+
+### Rendering paths (two, gated by `ExpansionPolicy`)
+
+**1. Collapsed cells → `CellPainter` (paint-time delegate).**
+For each realized row, the body iterates substrate column slots
+and calls `cell_painter.paint_cell(cx, rect, row_id, column_id,
+value, ...)` per cell. `DefaultCellPainter` renders text from
+`CellValue`. A custom painter dispatches on `ColumnId` and may
+paint anything via primitive scene calls (`push_rect`,
+`push_rounded_rect`, `push_text_with_backgrounds`, etc.).
+SPEC-HAL-310.
+
+**2. Expanded rows → widget subtree.** Set via
+`set_row_widget_factory(Fn(RowId) -> Box<dyn Widget>)`. The
+factory is invoked once per row when the row expands
+(SPEC-HAL-313 §3.5); the produced widget lives until the row
+collapses. `ExpandableRowHost` manages the subtree.
+
+**Foot-gun.** `RowHost` (SPEC-HAL-189) and `CellHost`
+(SPEC-HAL-189) exist but are **lifecycle-tracking placeholders,
+not widget storage**. Comments in
+`src/widgets/list_view/row_host.rs:44-47` and
+`src/widgets/tabular_view/cell_lifecycle.rs:41-44` state:
+*"placeholder for actual widget reference. In a full
+implementation, this would hold actual child widget references.
+For the current implementation, we track existence and dirty
+state only."* They track identity by `RowId` / `(RowId,
+ColumnId)` and dirty flags across scroll, reorder, and value
+updates — they do not store widget instances. The "Cell widget
+hosting" claim in `src/widgets/list_view/mod.rs` describes
+design intent; the implementation is paint-only via
+`CellPainter`.
+
+Consequence: a collapsed cell cannot host an arbitrary widget
+like `LinearGauge`. To draw a bar gauge in a collapsed cell,
+paint it from a custom `CellPainter` using scene primitives. To
+host a full widget per row, expand the row and use the row
+widget factory.
+
+### Custom CellPainter pattern (production reference: `src/widgets/event_log/severity_painter.rs`)
+
+```rust
+pub struct MyCellPainter {
+    important_column: ColumnId,
+    text_column_a: ColumnId,
+    text_column_b: ColumnId,
+    source: Rc<RefCell<MyDataSource>>, // optional, for aux reads
+    default: DefaultCellPainter,        // fallback for un-customized columns
+}
+
+impl CellPainter for MyCellPainter {
+    fn paint_cell(&self, cx: &mut PaintContext, rect: RectF,
+                  row_id: RowId, column_id: ColumnId,
+                  value: ValueState<CellValue>, selected: bool,
+                  font_size: f32, text_padding: f32) {
+        if column_id == self.important_column {
+            // custom paint: scene primitives. Read aux data from
+            // self.source.borrow() if needed.
+        } else {
+            self.default.paint_cell(cx, rect, row_id, column_id,
+                                    value, selected, font_size, text_padding);
+        }
+    }
+}
+
+list_view.set_cell_painter(Box::new(MyCellPainter::new(...)));
+```
+
+The existing codebase does not extract "indicator widget"
+abstractions — painters call scene primitives directly. If two
+painters need to share visuals, extract a free function taking
+`(cx, rect, params)` and call it from both painters and any
+matching widget's `paint` method.
+
+### Virtualization
+
+`substrate.body().realized_rows()` returns the rows that need
+painting this frame. The substrate decides which based on
+viewport. The 10,000-row demo at `examples/listview.rs`
+realizes ~34 rows.
+
+Identity survives scroll, reorder, value and policy
+invalidation. Hosts clear only on `BaseOrderReplaced`
+(SPEC-HAL-189 INV-189-RECREATION). Scroll-based eviction,
+visibility-based eviction, and index-keyed pooling are
+forbidden.
+
+### Canonical wiring (order-sensitive)
+
+Body and footer widgets share `Rc` state with `ListView` and
+must be created from it BEFORE `ListView` is moved into the
+tree.
+
+```rust
+let source = MyDataSource::new();
+let mut list_view = ListView::new(source);
+
+let col_a = list_view.add_column("A", 100.0);
+let col_b = list_view.add_column("B", 200.0);
+list_view.adapter_mut().source_mut().set_columns(col_a, col_b);
+
+list_view.set_cell_painter(Box::new(MyCellPainter::new(col_a, col_b)));
+list_view.set_footer_height(24.0);
+
+// Horizontal-scroll link binds header/footer to body scroll.
+let hscroll_link = HorizontalScrollLink::new();
+let hscroll_freeze = Rc::new(Cell::new(false));
+list_view.set_horizontal_scroll_link(hscroll_link.clone(), hscroll_freeze.clone());
+
+// Create body and footer BEFORE moving list_view.
+let body_widget = list_view.create_body_widget();
+let footer_widget = list_view.create_footer_widget();
+
+// Tree:
+//   root (Flex column)
+//     └─ ListView (flexible 1.0)
+//          ├─ ScrollArea (unwired, h-scrollbar on, link wired)
+//          │     └─ ListViewBody  ← scroll_area.wire_content(body_id)
+//          └─ ListViewFooter
+let lv_id = cx.tree.add_child(root, Box::new(list_view), None, 0);
+cx.tree.set_flex(lv_id, FlexParams::flexible(1.0));
+
+let scroll_area = ScrollArea::new_unwired()
+    .enable_horizontal_scrollbar(true)
+    .with_horizontal_scroll_link(hscroll_link)
+    .with_horizontal_freeze(hscroll_freeze);
+let sa_id = cx.tree.add_child(lv_id, Box::new(scroll_area), None, 0);
+let body_id = cx.tree.add_child(sa_id, Box::new(body_widget), None, 0);
+if let Some(node) = cx.tree.node_mut(sa_id) {
+    if let Some(sa) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
+        sa.wire_content(body_id);
+    }
+}
+cx.tree.add_child(lv_id, Box::new(footer_widget), None, 0);
+```
+
+### TreeView
+
+`TreeView` (SPEC-HAL-259) uses `HierarchicalTabularSubstrate` —
+a hierarchical projection over the same column primitives that
+adds disclosure toggles and parent/child topology. Same
+authority model, same `DataSource` contract, same column
+geometry sharing. Available for direct use;
+`examples/treeview.rs` is the reference demo.
+
+### Reference reading
+
+- `examples/listview.rs` — canonical 5-column, 10,000-row demo. Horizontal scroll, pinned column, column resize.
+- `examples/treeview.rs` — TreeView demo.
+- `src/widgets/event_log/severity_painter.rs` — production custom `CellPainter` (text columns + colored indicator column).
+- `src/widgets/list_view/list_view.rs` — public API surface.
+- `src/widgets/list_view/cell_painter.rs` — `CellPainter` trait, `DefaultCellPainter`.
+- `src/widgets/tabular_view/mod.rs` — substrate root, SPEC index 164–178.
+- `src/widgets/tabular_view/data_adapter.rs` — `DataSource`, `CellValue`, `ValueState`, invalidation events.
+
+### SPEC index
+
+- SPEC-HAL-164 — Root abstraction and invariants
+- SPEC-HAL-165 — Column model and geometry resolution
+- SPEC-HAL-166 — Header domain
+- SPEC-HAL-167 — Body domain and row projection
+- SPEC-HAL-168 — Horizontal geometry resolution
+- SPEC-HAL-169 — Column resize interaction contract
+- SPEC-HAL-170 — Column separators and visual guides
+- SPEC-HAL-171 — Sort and header affordances
+- SPEC-HAL-172 — Tree projection
+- SPEC-HAL-173 — Cell content projection contract
+- SPEC-HAL-174 / 174A — Inline editing lifecycle
+- SPEC-HAL-175 — Cell focus and navigation semantics
+- SPEC-HAL-177 — Deferred intent queue semantics
+- SPEC-HAL-178 — Row selection semantics
+- SPEC-HAL-187 / 188 / 189 — ListView data, host, lifecycle contracts
+- SPEC-HAL-179 / 179A — ListView authoritative demo
+- SPEC-HAL-259 — Hierarchical substrate / TreeView
+- SPEC-HAL-310 — CellPainter delegate
+- SPEC-HAL-312 / 312A — EventLog (custom painter consumer)
+- SPEC-HAL-313 — Expandable rows / widget factory
