@@ -1297,6 +1297,89 @@ impl ShowcaseScreen {
             .add_child(col, Box::new(FixedSpacer::vertical(8.0)), None, 8);
     }
 
+    fn build_processes(&self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
+        // SPEC-HAL-088 / SHOWCASE.md Phase 2 starter: table skeleton with header
+        // row + six static mock rows. All cells are Labels; columns align by
+        // sharing flex weights between header and data rows. Live data,
+        // LinearGauge-in-row, BusyIndicator, Kill button, and SectionHeader
+        // are subsequent one-problem-at-a-time tasks.
+
+        let scroll = cx
+            .tree
+            .add_child(parent, Box::new(ScrollArea::new(NodeId(0))), None, 0);
+        cx.tree.set_flex(scroll, FlexParams::flexible(1.0));
+
+        let col = cx
+            .tree
+            .add_child(scroll, Box::new(Flex::column().with_spacing(4.0)), None, 0);
+        halcyon::replace_widget!(cx.tree, scroll, ScrollArea::new(col));
+
+        // Column flex weights — applied identically to header and every data
+        // row so columns line up vertically. PID and CPU%/Mem are narrow;
+        // Name is the widest; Status is mid-width.
+        const PID_FLEX: f32 = 1.0;
+        const NAME_FLEX: f32 = 4.0;
+        const CPU_FLEX: f32 = 1.0;
+        const MEM_FLEX: f32 = 1.0;
+        const STATUS_FLEX: f32 = 2.0;
+
+        // ─── Header row ───
+        let header = cx
+            .tree
+            .add_child(col, Box::new(Flex::row().with_spacing(8.0)), None, 0);
+        let h_pid = cx
+            .tree
+            .add_child(header, Box::new(Label::new("PID")), None, 0);
+        cx.tree.set_flex(h_pid, FlexParams::flexible(PID_FLEX));
+        let h_name = cx
+            .tree
+            .add_child(header, Box::new(Label::new("Name")), None, 1);
+        cx.tree.set_flex(h_name, FlexParams::flexible(NAME_FLEX));
+        let h_cpu = cx
+            .tree
+            .add_child(header, Box::new(Label::new("CPU%")), None, 2);
+        cx.tree.set_flex(h_cpu, FlexParams::flexible(CPU_FLEX));
+        let h_mem = cx
+            .tree
+            .add_child(header, Box::new(Label::new("Mem")), None, 3);
+        cx.tree.set_flex(h_mem, FlexParams::flexible(MEM_FLEX));
+        let h_status = cx
+            .tree
+            .add_child(header, Box::new(Label::new("Status")), None, 4);
+        cx.tree
+            .set_flex(h_status, FlexParams::flexible(STATUS_FLEX));
+
+        // ─── Mock data rows ───
+        let processes: &[(&str, &str, &str, &str, &str)] = &[
+            ("1234", "halcyon", "12.5%", "245 MB", "Running"),
+            ("1456", "rustc", "85.2%", "1.2 GB", "Running"),
+            ("892", "wgpu-server", "3.1%", "180 MB", "Sleeping"),
+            ("5678", "node", "45.8%", "512 MB", "Running"),
+            ("4321", "Code Helper", "8.3%", "320 MB", "Running"),
+            ("2109", "firefox", "22.1%", "1.8 GB", "Running"),
+        ];
+
+        for (idx, (pid, name, cpu, mem, status)) in processes.iter().enumerate() {
+            let z = (idx as i16) + 1; // header is 0; data rows are 1..=N.
+            let row = cx
+                .tree
+                .add_child(col, Box::new(Flex::row().with_spacing(8.0)), None, z);
+            let c_pid = cx.tree.add_child(row, Box::new(Label::new(*pid)), None, 0);
+            cx.tree.set_flex(c_pid, FlexParams::flexible(PID_FLEX));
+            let c_name = cx.tree.add_child(row, Box::new(Label::new(*name)), None, 1);
+            cx.tree.set_flex(c_name, FlexParams::flexible(NAME_FLEX));
+            let c_cpu = cx.tree.add_child(row, Box::new(Label::new(*cpu)), None, 2);
+            cx.tree.set_flex(c_cpu, FlexParams::flexible(CPU_FLEX));
+            let c_mem = cx.tree.add_child(row, Box::new(Label::new(*mem)), None, 3);
+            cx.tree.set_flex(c_mem, FlexParams::flexible(MEM_FLEX));
+            let c_status = cx
+                .tree
+                .add_child(row, Box::new(Label::new(*status)), None, 4);
+            cx.tree
+                .set_flex(c_status, FlexParams::flexible(STATUS_FLEX));
+        }
+    }
+
     fn update_values(&self, tree: &mut halcyon::core::widget_tree::WidgetTree) {
         use halcyon::core::widget_tree::WidgetDirty;
         use halcyon::widgets::gauge::Gauge;
@@ -1496,6 +1579,7 @@ impl Screen for ShowcaseScreen {
         match self.current_section {
             Section::Dashboard => self.build_dashboard(cx, content_node),
             Section::Configuration => self.build_configuration(cx, content_node),
+            Section::Processes => self.build_processes(cx, content_node),
             _ => {
                 let content_text = format!(
                     "{} \u{2014} CPU: {:.1}%  MEM: {:.1}%",
