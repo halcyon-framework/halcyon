@@ -11,9 +11,14 @@ data, professional layout, smooth interactions.
 
 - **Dashboard**: 5 radial gauges (live), 7 sparklines (live),
   system status switches. Live at 79fps.
-- **Configuration**: TextField, TextArea, SpinBox, Checkboxes,
-  Switches, SegmentedControl, Sliders, RangeSlider, Buttons,
-  ProgressBar.
+- **Configuration**: Eight GroupBox subsections. Text Input
+  (TextField × 2, SpinBox, TextArea), Selection (Checkboxes,
+  Switches, SegmentedControl), Range (Sliders × 2, RangeSlider),
+  Buttons & Actions (Buttons × 3, ProgressBar × 2), Dropdowns &
+  Pickers (ComboBox, DatePickerField, TimePicker,
+  ColorPickerField), Radio & Tags (RadioGroup, TagInput),
+  Indicators (LinearGauge × 2, BusyIndicator, Divider,
+  SectionHeader), Sliders (Advanced) with value display.
 - **Processes**: stub
 - **Logs**: stub
 - **Network**: stub
@@ -21,22 +26,15 @@ data, professional layout, smooth interactions.
 
 ## Missing Widgets (not demonstrated anywhere)
 
-ComboBox, DatePickerField, ColorPickerField, TimePicker,
-RadioGroup, LinearGauge, BusyIndicator, Divider,
-SectionHeader, TextBlock, SplitPane, EventLog, TagInput,
-Toast, TreeView (if available for direct use).
+TextBlock, SplitPane, EventLog, Toast,
+TreeView (if available for direct use).
 
 ## Expansion Plan
 
-### Phase 1: Configuration tab expansion
-Add the missing input widgets to Configuration:
-- ComboBox (with real options)
-- DatePickerField
-- ColorPickerField
-- TimePicker
-- RadioGroup
-- TagInput (if available)
-- Slider with show_value + value side
+### Phase 1: Configuration tab expansion — ✓ COMPLETE
+All seven Phase 1 widgets are demonstrated in
+`examples/showcase.rs::build_configuration`. See "Current State"
+above.
 
 ### Phase 2: Processes tab
 Simulated process list using Flex rows:
