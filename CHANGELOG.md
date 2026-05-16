@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.20.27-alpha] — 2026-05-16
+
+### Added
+- **`paint_linear_gauge` public free function** (`src/widgets/linear_gauge.rs`) — extracted from the private `LinearGauge::paint_horizontal` / `paint_vertical` methods so external call sites (e.g. custom `CellPainter` implementations in tabular-view consumers) render identical gauge output without instantiating a widget. Public dispatcher `pub fn paint_linear_gauge(cx, rect, cfg, value)` plus private `paint_linear_gauge_horizontal` / `paint_linear_gauge_vertical`; `LinearGauge::paint` now delegates to it. Single source of truth, pre-empts SPEC-PM-009 (Dual-Source Geometry Drift). Behavior byte-for-byte unchanged. SPEC-HAL-311.
+
 ## [0.20.26-alpha] — 2026-05-11
 
 ### Fixed
