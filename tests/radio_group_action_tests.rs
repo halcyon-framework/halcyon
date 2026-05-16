@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use halcyon::core::event::KeyboardAuthorityMode;
 use halcyon::core::layout::Constraints;
 use halcyon::core::math::RectF;
 use halcyon::core::scene::SceneBuilder;
@@ -316,6 +317,8 @@ fn paint_emits_nothing() {
         &mut overlay_hit_regions,
         &mut tooltip_triggers,
         1.0,
+        None,                              // focused_widget: SPEC-HAL-328 §12.6
+        KeyboardAuthorityMode::Navigation, // keyboard_mode: SPEC-HAL-176, default
     );
     let rect = RectF::new(0.0, 0.0, 100.0, 60.0);
     group.paint(&mut paint_cx, rect, &[]);
