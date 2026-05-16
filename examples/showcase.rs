@@ -1368,9 +1368,40 @@ impl ShowcaseScreen {
             cx.tree.set_flex(c_pid, FlexParams::flexible(PID_FLEX));
             let c_name = cx.tree.add_child(row, Box::new(Label::new(*name)), None, 1);
             cx.tree.set_flex(c_name, FlexParams::flexible(NAME_FLEX));
-            let c_cpu = cx.tree.add_child(row, Box::new(Label::new(*cpu)), None, 2);
+            // CPU% cell: LinearGauge 0–100, value parsed from "N.N%" mock string.
+            let cpu_value = cpu.trim_end_matches('%').parse::<f64>().unwrap();
+            let cpu_gauge = LinearGauge::new(LinearGaugeConfig {
+                min: 0.0,
+                max: 100.0,
+                formatter: Some(Arc::new(|v| format!("{:.1}%", v))),
+                ..Default::default()
+            })
+            .with_value(cpu_value);
+            let c_cpu = cx.tree.add_child(row, Box::new(cpu_gauge), None, 2);
             cx.tree.set_flex(c_cpu, FlexParams::flexible(CPU_FLEX));
-            let c_mem = cx.tree.add_child(row, Box::new(Label::new(*mem)), None, 3);
+
+            // Mem cell: LinearGauge 0–2048 MB, value parsed from "N MB" or "N.N GB" mock string.
+            let mem_value = if let Some(num) = mem.strip_suffix(" GB") {
+                num.parse::<f64>().unwrap() * 1024.0
+            } else if let Some(num) = mem.strip_suffix(" MB") {
+                num.parse::<f64>().unwrap()
+            } else {
+                0.0
+            };
+            let mem_gauge = LinearGauge::new(LinearGaugeConfig {
+                min: 0.0,
+                max: 2048.0,
+                formatter: Some(Arc::new(|v| {
+                    if v >= 1024.0 {
+                        format!("{:.1} GB", v / 1024.0)
+                    } else {
+                        format!("{:.0} MB", v)
+                    }
+                })),
+                ..Default::default()
+            })
+            .with_value(mem_value);
+            let c_mem = cx.tree.add_child(row, Box::new(mem_gauge), None, 3);
             cx.tree.set_flex(c_mem, FlexParams::flexible(MEM_FLEX));
             let c_status = cx
                 .tree
