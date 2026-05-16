@@ -1,4 +1,4 @@
-// Halcyon Ops — Showcase App
+// Halcyon — Showcase App
 // Single-screen demo with tabbed navigation, breadcrumbs, and status bar.
 // Content for each section is added in subsequent tasks.
 
@@ -45,23 +45,23 @@ use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Section {
-    Dashboard,
-    Processes,
-    Configuration,
-    Logs,
-    Network,
-    About,
+    Indicators,
+    Tables,
+    Inputs,
+    Console,
+    Charts,
+    Overlays,
 }
 
 impl Section {
     fn label(self) -> &'static str {
         match self {
-            Section::Dashboard => "Dashboard",
-            Section::Processes => "Processes",
-            Section::Configuration => "Configuration",
-            Section::Logs => "Logs",
-            Section::Network => "Network",
-            Section::About => "About",
+            Section::Indicators => "Dashboard",
+            Section::Tables => "Processes",
+            Section::Inputs => "Configuration",
+            Section::Console => "Logs",
+            Section::Charts => "Network",
+            Section::Overlays => "About",
         }
     }
 
@@ -71,24 +71,24 @@ impl Section {
 
     fn from_tab_id(id: TabId) -> Option<Self> {
         match id.0 {
-            1 => Some(Section::Dashboard),
-            2 => Some(Section::Processes),
-            3 => Some(Section::Configuration),
-            4 => Some(Section::Logs),
-            5 => Some(Section::Network),
-            6 => Some(Section::About),
+            1 => Some(Section::Indicators),
+            2 => Some(Section::Tables),
+            3 => Some(Section::Inputs),
+            4 => Some(Section::Console),
+            5 => Some(Section::Charts),
+            6 => Some(Section::Overlays),
             _ => None,
         }
     }
 
     fn all() -> &'static [Section] {
         &[
-            Section::Dashboard,
-            Section::Processes,
-            Section::Configuration,
-            Section::Logs,
-            Section::Network,
-            Section::About,
+            Section::Indicators,
+            Section::Tables,
+            Section::Inputs,
+            Section::Console,
+            Section::Charts,
+            Section::Overlays,
         ]
     }
 }
@@ -732,7 +732,7 @@ impl ShowcaseScreen {
     fn new() -> Self {
         Self {
             placeholder: Label::new(""),
-            current_section: Section::Dashboard,
+            current_section: Section::Indicators,
             tab_sink: tab_bar_sink(),
             breadcrumb_sink: breadcrumbs_sink(),
             engine: DataEngine::new(),
@@ -757,7 +757,7 @@ impl ShowcaseScreen {
 }
 
 impl ShowcaseScreen {
-    fn build_dashboard(&mut self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
+    fn build_indicators(&mut self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
         self.gauge_ids.clear();
         self.core_ids.clear();
         self.sparkline_ids.clear();
@@ -1079,7 +1079,7 @@ impl ShowcaseScreen {
             .add_child(dashboard_col, Box::new(FixedSpacer::vertical(4.0)), None, 3);
     }
 
-    fn build_configuration(&self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
+    fn build_inputs(&self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
         let scroll = cx
             .tree
             .add_child(parent, Box::new(ScrollArea::new(NodeId(0))), None, 0);
@@ -1557,7 +1557,7 @@ impl ShowcaseScreen {
             .add_child(col, Box::new(FixedSpacer::vertical(8.0)), None, 8);
     }
 
-    fn build_processes(&self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
+    fn build_tables(&self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
         // SPEC-HAL-187/188 ListView consumer (TabularSubstrate projection).
         // Column geometry is owned by the substrate (INV-164-2): one
         // resolved width per column, shared by header / body / footer.
@@ -1781,7 +1781,7 @@ impl Screen for ShowcaseScreen {
         // slot 1: breadcrumbs
         let mut breadcrumbs = Breadcrumbs::new(self.breadcrumb_sink.clone());
         breadcrumbs.set_crumbs(&[
-            (CrumbId(0), "Halcyon Ops", true),
+            (CrumbId(0), "Halcyon Showcase", true),
             (
                 CrumbId(self.current_section as u32 + 1),
                 self.current_section.label(),
@@ -1818,9 +1818,9 @@ impl Screen for ShowcaseScreen {
         cx.tree.set_flex(content_node, FlexParams::flexible(1.0));
 
         match self.current_section {
-            Section::Dashboard => self.build_dashboard(cx, content_node),
-            Section::Configuration => self.build_configuration(cx, content_node),
-            Section::Processes => self.build_processes(cx, content_node),
+            Section::Indicators => self.build_indicators(cx, content_node),
+            Section::Inputs => self.build_inputs(cx, content_node),
+            Section::Tables => self.build_tables(cx, content_node),
             _ => {
                 let content_text = format!(
                     "{} \u{2014} CPU: {:.1}%  MEM: {:.1}%",
@@ -1896,7 +1896,7 @@ impl Screen for ShowcaseScreen {
         // Poll breadcrumb sink — clicking "Halcyon Ops" goes to Dashboard
         if let Some(crumb_id) = self.breadcrumb_sink.take() {
             if crumb_id == CrumbId(0) {
-                self.current_section = Section::Dashboard;
+                self.current_section = Section::Indicators;
                 self.needs_rebuild = true;
             }
         }
@@ -1928,6 +1928,6 @@ impl Screen for ShowcaseScreen {
 }
 
 fn main() {
-    let app = App::new(AppConfig::new("Halcyon Ops \u{2014} Showcase").with_size(780.0, 900.0));
+    let app = App::new(AppConfig::new("Halcyon \u{2014} Showcase").with_size(780.0, 900.0));
     app.run(ShowcaseScreen::new());
 }
