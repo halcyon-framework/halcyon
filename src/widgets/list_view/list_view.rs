@@ -422,12 +422,6 @@ impl<S: DataSource> ListView<S> {
     // =========================================================================
 
     fn handle_keyboard(&mut self, cx: &mut EventContext, event: &KeyEvent) -> bool {
-        // DIAGNOSTIC: keyboard nav drift — remove after diagnosis
-        eprintln!(
-            "[KBD-NAV-ENTRY] key={:?} is_down={} modifiers={:?}",
-            event.key_code, event.is_down, event.modifiers,
-        );
-
         if !event.is_down {
             return false;
         }
@@ -532,19 +526,6 @@ impl<S: DataSource> ListView<S> {
                     core.substrate.handle_intent(intent);
                 }
                 core.set_focus(target_index);
-
-                // DIAGNOSTIC: keyboard nav drift — remove after diagnosis
-                let sel: Vec<_> = core
-                    .substrate
-                    .ordered_selection()
-                    .selected_keys_iter()
-                    .copied()
-                    .collect();
-                let focus = core.substrate.focus_state().focused();
-                eprintln!(
-                    "[KBD-NAV] key={:?} target_index={} target_row_id={:?} intents={:?} selection={:?} focus={:?}",
-                    event.key_code, target_index, target_row_id, intents, sel, focus,
-                );
             } else {
                 // No valid target (empty list). set_focus is a no-op but preserves behavior.
                 self.core.borrow_mut().set_focus(target_index);
