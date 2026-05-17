@@ -42,26 +42,34 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 // ─── Section enum ────────────────────────────────────────
+//
+// Seven honest widget categories. Each variant maps to one tab.
+// Tab order = enum declaration order (tab_id derives from discriminant).
+// Per-tab content is built by a dedicated `build_<section>` method;
+// tabs without a dedicated method fall through to the placeholder
+// Label in `build()`.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Section {
     Indicators,
+    Controls,
+    Text,
     Tables,
-    Inputs,
-    Console,
-    Charts,
+    LiveData,
+    Plot,
     Overlays,
 }
 
 impl Section {
     fn label(self) -> &'static str {
         match self {
-            Section::Indicators => "Dashboard",
-            Section::Tables => "Processes",
-            Section::Inputs => "Configuration",
-            Section::Console => "Logs",
-            Section::Charts => "Network",
-            Section::Overlays => "About",
+            Section::Indicators => "Indicators",
+            Section::Controls => "Controls",
+            Section::Text => "Text",
+            Section::Tables => "Tables",
+            Section::LiveData => "Live Data",
+            Section::Plot => "Plot",
+            Section::Overlays => "Overlays",
         }
     }
 
@@ -72,11 +80,12 @@ impl Section {
     fn from_tab_id(id: TabId) -> Option<Self> {
         match id.0 {
             1 => Some(Section::Indicators),
-            2 => Some(Section::Tables),
-            3 => Some(Section::Inputs),
-            4 => Some(Section::Console),
-            5 => Some(Section::Charts),
-            6 => Some(Section::Overlays),
+            2 => Some(Section::Controls),
+            3 => Some(Section::Text),
+            4 => Some(Section::Tables),
+            5 => Some(Section::LiveData),
+            6 => Some(Section::Plot),
+            7 => Some(Section::Overlays),
             _ => None,
         }
     }
@@ -84,10 +93,11 @@ impl Section {
     fn all() -> &'static [Section] {
         &[
             Section::Indicators,
+            Section::Controls,
+            Section::Text,
             Section::Tables,
-            Section::Inputs,
-            Section::Console,
-            Section::Charts,
+            Section::LiveData,
+            Section::Plot,
             Section::Overlays,
         ]
     }
@@ -1079,7 +1089,7 @@ impl ShowcaseScreen {
             .add_child(dashboard_col, Box::new(FixedSpacer::vertical(4.0)), None, 3);
     }
 
-    fn build_inputs(&self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
+    fn build_controls(&self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
         let scroll = cx
             .tree
             .add_child(parent, Box::new(ScrollArea::new(NodeId(0))), None, 0);
@@ -1819,7 +1829,7 @@ impl Screen for ShowcaseScreen {
 
         match self.current_section {
             Section::Indicators => self.build_indicators(cx, content_node),
-            Section::Inputs => self.build_inputs(cx, content_node),
+            Section::Controls => self.build_controls(cx, content_node),
             Section::Tables => self.build_tables(cx, content_node),
             _ => {
                 let content_text = format!(
