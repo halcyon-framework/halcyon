@@ -365,13 +365,24 @@ impl TabularIntentPolicy {
         context: &IntentContext,
     ) -> Vec<TabularIntent> {
         match key {
-            // Navigation keys: Up/Down/Home/End/PageUp/PageDown
+            // Navigation keys: Up/Down/Home/End/PageUp/PageDown, plus vim-style j/k.
+            //
+            // SPEC-HAL-313 §3.3: j/k are intra-list row navigation. They reach this
+            // policy only in Capture mode — in Navigation mode the framework
+            // (route_input_event hjkl→Arrow translation) rewrites them to Down/Up
+            // before they reach the widget. Without these arms, Capture-mode j/k
+            // would fall to the wildcard `_ => Vec::new()` below: handle_keyboard's
+            // j/k arms would still compute target_index and call set_focus, but no
+            // SelectionIntent would fire, leaving selection on the previous row
+            // while focus advances.
             KeyCode::Up
             | KeyCode::Down
             | KeyCode::Home
             | KeyCode::End
             | KeyCode::PageUp
-            | KeyCode::PageDown => self.interpret_navigation(modifiers, context),
+            | KeyCode::PageDown
+            | KeyCode::Character('j')
+            | KeyCode::Character('k') => self.interpret_navigation(modifiers, context),
 
             // Enter: expansion toggle (if enabled) or activation
             KeyCode::Enter => {

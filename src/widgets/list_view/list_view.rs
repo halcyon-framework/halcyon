@@ -422,6 +422,12 @@ impl<S: DataSource> ListView<S> {
     // =========================================================================
 
     fn handle_keyboard(&mut self, cx: &mut EventContext, event: &KeyEvent) -> bool {
+        // DIAGNOSTIC: keyboard nav drift — remove after diagnosis
+        eprintln!(
+            "[KBD-NAV-ENTRY] key={:?} is_down={} modifiers={:?}",
+            event.key_code, event.is_down, event.modifiers,
+        );
+
         if !event.is_down {
             return false;
         }
@@ -526,6 +532,19 @@ impl<S: DataSource> ListView<S> {
                     core.substrate.handle_intent(intent);
                 }
                 core.set_focus(target_index);
+
+                // DIAGNOSTIC: keyboard nav drift — remove after diagnosis
+                let sel: Vec<_> = core
+                    .substrate
+                    .ordered_selection()
+                    .selected_keys_iter()
+                    .copied()
+                    .collect();
+                let focus = core.substrate.focus_state().focused();
+                eprintln!(
+                    "[KBD-NAV] key={:?} target_index={} target_row_id={:?} intents={:?} selection={:?} focus={:?}",
+                    event.key_code, target_index, target_row_id, intents, sel, focus,
+                );
             } else {
                 // No valid target (empty list). set_focus is a no-op but preserves behavior.
                 self.core.borrow_mut().set_focus(target_index);
@@ -2523,27 +2542,26 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                     }
                 }
             }
-            Event::Text(te) => {
-                if phase != EventPhase::Target {
-                    return false;
-                }
-                // SPEC-HAL-313: In Capture mode, character keys arrive as TextInput.
-                // Convert single characters to synthetic KeyEvent and route through
-                // handle_keyboard so IntentPolicy handles h/l/i and the navigation
-                // block handles j/k.
-                if te.text.len() == 1 {
-                    let ch = te.text.chars().next().unwrap();
-                    let synthetic = KeyEvent {
-                        key_code: KeyCode::Character(ch),
-                        is_down: true,
-                        is_repeat: false,
-                        modifiers: te.modifiers,
-                        text: None,
-                    };
-                    self.handle_keyboard(cx, &synthetic)
-                } else {
-                    false
-                }
+            Event::Text(_) => {
+                // SPEC-HAL-176: TextInput is reserved for composed text destined for
+                // focused input controls (TextField, TextArea). ListView is not an
+                // input control. Every character keypress (in both Navigation and
+                // Capture modes) is delivered to widgets via the paired Event::Key
+                // dispatched from route_input_event's KeyDown branch — see
+                // platform/window.rs Step 3 (lines 423-437) which emits the Key
+                // event for any non-clipboard character keypress regardless of
+                // mode, and core/app.rs:2606-2614 which restates SPEC-HAL-176.
+                //
+                // The previous synthesize-KeyEvent-from-Text path in this arm
+                // caused double-dispatch: each printable keypress reached
+                // handle_keyboard once via the real Key event AND once via the
+                // synthetic Key reconstructed from the paired TextInput. With
+                // the navigation policy treating j/k as row navigation, that
+                // produced a two-row skip per physical press; with the policy
+                // not treating j/k as navigation, it produced selection drift
+                // (focus moved twice, selection only once). Both symptoms are
+                // resolved by ignoring Event::Text here.
+                false
             }
             _ => false,
         }
