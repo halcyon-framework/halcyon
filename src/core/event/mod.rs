@@ -2393,6 +2393,16 @@ pub struct InteractionDomainState {
     pub scroll_capture_owner: Option<TreeWidgetId>,
     /// SPEC-HAL-176: Current keyboard authority mode for this domain.
     pub keyboard_mode: KeyboardAuthorityMode,
+    /// SPEC-HAL-176: Timestamp of the most recent `KeyDown` consumed by
+    /// `dispatch_engine_action`. The platform layer timestamps each paired
+    /// `Key` + `TextInput` emission with the same `Instant`; matching on
+    /// `time` lets the engine swallow the paired `TextInput` from a press
+    /// whose Key half was a binding/mode-switch, preventing characters from
+    /// leaking into focused input controls. Cleared by any subsequent
+    /// `TextInput` (matched or not) and overwritten by the next consumed
+    /// `KeyDown`. `None` outside the short window between a consumed
+    /// `KeyDown` and its paired `TextInput`.
+    pub swallow_text_at: Option<std::time::Instant>,
 }
 
 impl InteractionDomainState {
@@ -2407,6 +2417,7 @@ impl InteractionDomainState {
             drag_drop: DragDropState::new(),
             scroll_capture_owner: None,
             keyboard_mode: KeyboardAuthorityMode::default(),
+            swallow_text_at: None,
         }
     }
 }

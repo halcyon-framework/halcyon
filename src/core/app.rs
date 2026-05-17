@@ -2550,12 +2550,13 @@ fn dispatch_engine_action(
 
     // KeyDown: control keys (arrows, Tab, Enter, Escape, Space, F-keys)
     if let FusedInputEvent::KeyDown {
+        time,
         key_code,
         modifiers,
         ..
     } = event
     {
-        return match domain_state.keyboard_mode {
+        let consumed = match domain_state.keyboard_mode {
             KeyboardAuthorityMode::Capture => {
                 // SPEC-HAL-328 §3.2 / INV-KBD-MODE-4: Escape unconditionally
                 // releases capture. No widget consultation. No veto.
@@ -2603,15 +2604,38 @@ fn dispatch_engine_action(
                 }
             }
         };
+
+        // SPEC-HAL-176: When this Key was consumed at engine level (mode
+        // switch, ENTER_WIDGET, ACTIVATE, EXIT_SCOPE, Escape-release-capture,
+        // etc.), arm the paired-TextInput suppression. The platform layer
+        // (window.rs convert_window_event) timestamps Key and TextInput from
+        // a single physical press with the same `Instant`, so a time match
+        // on the next TextInput identifies the paired residue.
+        if consumed {
+            domain_state.swallow_text_at = Some(*time);
+        }
+
+        return consumed;
     }
 
-    // SPEC-HAL-176: TextInput no longer triggers framework bindings.
-    // After the paired-keyboard-events platform fix, every character
-    // key emits a paired Key event (Down/Up); those drive bindings
-    // through the KeyDown branch above. TextInput is purely a
-    // one-shot Press event for composed text destined for focused
-    // input controls (TextField, TextArea) and is dispatched via
-    // route_input_event's TextInput branch.
+    // SPEC-HAL-176: TextInput is dispatched to focused input controls
+    // (TextField, TextArea) for typing. When the paired KeyDown of this
+    // press was consumed at engine level above, suppress the residue here
+    // so that e.g. pressing `i` in Navigation mode performs the mode
+    // switch without also typing `i` into the focused TextField. Match
+    // by timestamp — paired Key and TextInput share the same `Instant`
+    // assigned by the platform layer.
+    if let FusedInputEvent::TextInput { time, .. } = event {
+        let armed = domain_state.swallow_text_at;
+        // Clear the flag on every TextInput, whether matched or not — the
+        // paired TextInput always arrives immediately after its Key, so a
+        // non-matching TextInput means the armed press never had a paired
+        // TextInput (e.g. Escape) and the flag is stale.
+        domain_state.swallow_text_at = None;
+        if armed == Some(*time) {
+            return true;
+        }
+    }
 
     false
 }
