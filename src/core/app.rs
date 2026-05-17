@@ -3156,15 +3156,29 @@ pub fn run_ui_loop<F>(
 
         // SPEC-HAL-260: Apply deferred focus + capture from layout phase.
         if let Some(focus_node) = widget_tree.deferred_focus.take() {
+            eprintln!(
+                "[PE-ACTIVATE-DIAG] #4 app.deferred_focus consumer: focus_node={:?} taken",
+                focus_node
+            );
             if let Some(wid) = widget_tree.widget_id_for_node(focus_node) {
                 let domain_state = interaction_domains.primary_state_mut();
+                let mode_before = domain_state.keyboard_mode;
                 event_router.request_focus_for_widget(&mut widget_tree, wid, domain_state);
+                eprintln!(
+                    "[PE-ACTIVATE-DIAG] #4b app.deferred_focus: request_focus_for_widget called, wid={:?}, focused_after={:?}",
+                    wid,
+                    domain_state.focus_manager.focused()
+                );
                 // Only enter Capture mode if the widget supports it.
                 // Non-capture widgets (e.g., PropertyEditor) get focus
                 // in Navigation mode — keyboard events route normally.
                 let is_capture_eligible = widget_tree
                     .node(focus_node)
                     .map_or(false, |n| n.widget.capture_eligible());
+                eprintln!(
+                    "[PE-ACTIVATE-DIAG] #4c app.deferred_focus: capture_eligible={}, mode_before={:?}",
+                    is_capture_eligible, mode_before
+                );
                 if is_capture_eligible {
                     event_router.enter_capture_for_widget(
                         &mut widget_tree,
@@ -3172,7 +3186,16 @@ pub fn run_ui_loop<F>(
                         focus_node,
                         domain_state,
                     );
+                    eprintln!(
+                        "[PE-ACTIVATE-DIAG] #4d app.deferred_focus: enter_capture_for_widget called, mode_after={:?}",
+                        domain_state.keyboard_mode
+                    );
                 }
+            } else {
+                eprintln!(
+                    "[PE-ACTIVATE-DIAG] #4 app.deferred_focus: widget_id_for_node returned None for focus_node={:?}",
+                    focus_node
+                );
             }
         }
         // Deferred focus changed widget state — need another frame.
@@ -8335,6 +8358,55 @@ impl App {
                                     keyboard_mode,
                                 );
                                 resize_profiler::add_build_scene_time_us(build_scene_start.elapsed().as_micros() as u64);
+
+                                // SPEC-HAL-260: Apply deferred focus + capture from layout phase.
+                                // Mirrors run_ui_loop:3157-3177. Required for widgets that mount
+                                // children during layout and need them focused immediately
+                                // (PropertyEditor → embedded TextField on edit activation).
+                                if let Some(focus_node) = widget_tree.deferred_focus.take() {
+                                    eprintln!(
+                                        "[PE-ACTIVATE-DIAG] #4 app.deferred_focus consumer: focus_node={:?} taken",
+                                        focus_node
+                                    );
+                                    if let Some(wid) = widget_tree.widget_id_for_node(focus_node) {
+                                        let domain_state = interaction_domains.primary_state_mut();
+                                        let mode_before = domain_state.keyboard_mode;
+                                        event_router.request_focus_for_widget(&mut widget_tree, wid, domain_state);
+                                        eprintln!(
+                                            "[PE-ACTIVATE-DIAG] #4b app.deferred_focus: request_focus_for_widget called, wid={:?}, focused_after={:?}",
+                                            wid,
+                                            domain_state.focus_manager.focused()
+                                        );
+                                        // Only enter Capture mode if the widget supports it.
+                                        // Non-capture widgets (e.g., PropertyEditor) get focus
+                                        // in Navigation mode — keyboard events route normally.
+                                        let is_capture_eligible = widget_tree
+                                            .node(focus_node)
+                                            .map_or(false, |n| n.widget.capture_eligible());
+                                        eprintln!(
+                                            "[PE-ACTIVATE-DIAG] #4c app.deferred_focus: capture_eligible={}, mode_before={:?}",
+                                            is_capture_eligible,
+                                            mode_before
+                                        );
+                                        if is_capture_eligible {
+                                            event_router.enter_capture_for_widget(
+                                                &mut widget_tree,
+                                                wid,
+                                                focus_node,
+                                                domain_state,
+                                            );
+                                            eprintln!(
+                                                "[PE-ACTIVATE-DIAG] #4d app.deferred_focus: enter_capture_for_widget called, mode_after={:?}",
+                                                domain_state.keyboard_mode
+                                            );
+                                        }
+                                    } else {
+                                        eprintln!(
+                                            "[PE-ACTIVATE-DIAG] #4 app.deferred_focus: widget_id_for_node returned None for focus_node={:?}",
+                                            focus_node
+                                        );
+                                    }
+                                }
 
                                 // SPEC-HAL-226A: Update tooltip manager from this frame's triggers.
                                 {

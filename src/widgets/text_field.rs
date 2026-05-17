@@ -797,6 +797,10 @@ impl Widget for TextField {
         _children: &[NodeId],
     ) -> LayoutResult {
         if self.start_captured {
+            eprintln!(
+                "[PE-ACTIVATE-DIAG] #2 TF.layout: start_captured=true entered, text_len={}",
+                self.state.document.text().len()
+            );
             self.start_captured = false;
             // SPEC-HAL-328 §3.1: request focus + capture via the proper framework
             // machinery. The post-layout handler fires `on_focus` and
@@ -807,6 +811,10 @@ impl Widget for TextField {
             self.state.cursor.pos = self.state.document.text().len();
             self.state.cursor.preferred_x = None;
             self.state.selection.clear(self.state.cursor.pos);
+            eprintln!(
+                "[PE-ACTIVATE-DIAG] #2b TF.layout: defer_focus_to_self called, cursor.pos={}",
+                self.state.cursor.pos
+            );
         }
         // INV-GEOM-SYNC-TEXTFIELD: Theme geometry sync (CANONICAL LOCATION)
         // Theme → cached field sync MUST happen here in layout(), before paint/event.
@@ -1762,6 +1770,12 @@ impl Widget for TextField {
     }
 
     fn on_capture_enter(&mut self, _cx: &mut EventContext) {
+        eprintln!(
+            "[PE-ACTIVATE-DIAG] #5 TF.on_capture_enter: fired, select_all_on_capture={}, text_len={}, cursor.pos={}",
+            self.select_all_on_capture,
+            self.state.document.text().len(),
+            self.state.cursor.pos
+        );
         if self.select_all_on_capture {
             self.select_all();
         }
@@ -1770,6 +1784,7 @@ impl Widget for TextField {
     }
 
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
+        eprintln!("[PE-ACTIVATE-DIAG] #5b TF.on_capture_leave: fired (capture released)");
         // Keep focused — capture release doesn't blur
     }
 
