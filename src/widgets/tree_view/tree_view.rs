@@ -944,20 +944,24 @@ impl Widget for TreeView {
             return false;
         }
 
-        // SPEC-HAL-176: TextInput → synthetic KeyEvent for hjkl parity with arrows.
-        // Modifiers preserved: Shift+j = Shift+Down (extend selection).
-        if let Event::Text(te) = event {
-            if phase == EventPhase::Target && te.text.len() == 1 {
-                let ch = te.text.chars().next().unwrap();
-                let synthetic = KeyEvent {
-                    key_code: KeyCode::Character(ch),
-                    is_down: true,
-                    is_repeat: false,
-                    modifiers: te.modifiers,
-                    text: None,
-                };
-                return self.handle_keyboard(cx, &synthetic);
-            }
+        // SPEC-HAL-176: TextInput is reserved for composed text destined for
+        // focused input controls (TextField, TextArea). TreeView is not an
+        // input control. Every character keypress (in both Navigation and
+        // Capture modes) is delivered via the paired Event::Key dispatched
+        // from route_input_event's KeyDown branch — see platform/window.rs
+        // Step 3 (lines 423-437) which emits the Key event for any
+        // non-clipboard character keypress regardless of mode, and
+        // core/app.rs:2606-2614 which restates SPEC-HAL-176.
+        //
+        // The previous synthesize-KeyEvent-from-Text path in this block
+        // caused double-dispatch: each printable keypress reached
+        // handle_keyboard once via the real Key event AND once via the
+        // synthetic Key reconstructed from the paired TextInput. handle_keyboard
+        // already dispatches Character('j')/('k')/('h')/('l') and Cmd/Shift
+        // variants on the Key path (lines 586-625, 652-697, 747-760), so the
+        // synthetic path was pure duplication. Ignoring Event::Text here closes
+        // the duplicate path.
+        if let Event::Text(_) = event {
             return false;
         }
 
