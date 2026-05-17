@@ -4505,6 +4505,7 @@ impl EventRouter {
             }
 
             FusedInputEvent::KeyDown {
+                time,
                 key_code,
                 modifiers,
                 repeat,
@@ -4593,6 +4594,17 @@ impl EventRouter {
                         None,
                     );
                     if handled {
+                        // SPEC-HAL-176: Widget consumed the Key — arm the
+                        // paired-TextInput suppression so the residue Text
+                        // event from this same physical press (matched by
+                        // `time` assigned in platform/window.rs
+                        // convert_window_event) is swallowed by
+                        // dispatch_engine_action's TextInput branch instead
+                        // of reaching the widget. Symmetric to the engine-
+                        // level consumption flag write in
+                        // dispatch_engine_action's KeyDown branch.
+                        domain_state.swallow_text_at = Some(time);
+
                         // INV-079-NO-SKIP-PHASES: Complete remaining phases before return
                         self.complete_remaining_phases(
                             InputPipelinePhase::Routing,
