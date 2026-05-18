@@ -1,0 +1,350 @@
+// =============================================================================
+// SPEC-HAL-260A §8, §12, §13: PropertyEditorCore + Intent Dispatch
+// =============================================================================
+//
+// PropertyEditorCore owns the runtime state shared by PE Outer, Body, and
+// Footer through `Rc<RefCell<PropertyEditorCore>>`. 22 fields per §8.1.
+//
+// dispatch_intent (§12.2) is the single funnel for mutating `selection`,
+// `focused_column`, `edit_session`, `hts` topology, and `validation_error`.
+// INV-PE-INTENT-FUNNEL: no public mutator routes around it.
+//
+// Sub-intent variants (ColumnIntent, EditIntent, TreeIntent) are minimal
+// here — just enough to satisfy §13.2's accessor calls and the edit /
+// column / tree cycle skeleton. They EXTEND in Phase B (Body event
+// handlers) and Phase O (Outer keyboard handler) as call sites emit them.
+// SPEC §12.1 does not enumerate variants; the accessors in §13.2 imply
+// the minimum shape.
+//
+// `apply_*_intent` helpers are stubs in this task; bodies land with their
+// call sites in B/O.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+use crate::core::ordered_selection::{
+    OrderedSelectionAction, OrderedSelectionState, reduce_ordered_selection,
+};
+use crate::core::scroll_container::HorizontalScrollLink;
+use crate::core::widget_tree::NodeId;
+use crate::engines::hierarchical::HierarchicalTabularSubstrate;
+use crate::utils::id::TreeWidgetId;
+use crate::widgets::tabular_view::column::ColumnId;
+
+use super::policy::PropertyEditorPolicy;
+use super::types::{
+    AdvanceDirection, ColumnKind, PermissionAction, PermissionQuery, PermissionResult,
+    PropertyDataSource, PropertyNode, PropertyValue,
+};
+
+// ----------------------------------------------------------------------------
+// §8.1 EditSession
+// ----------------------------------------------------------------------------
+
+/// SPEC-HAL-260A §8.1: the active edit session. At most one is `Some` at
+/// any time (INV-PE-SINGLE-EDIT).
+pub struct EditSession {
+    pub row_id: u64,
+    pub column_id: ColumnId,
+    /// Editor's widget id, set after the editor is mounted in Body's
+    /// layout pass.
+    pub child_widget_id: Option<TreeWidgetId>,
+    /// Editor's tree node id, set in the same pass. Used by Body's
+    /// edit-session reconciliation to find and remove the editor child
+    /// when the session ends (deferred tree mutation — INV-PE-TREE-DEFERRED).
+    pub editor_node_id: Option<NodeId>,
+}
+
+// ----------------------------------------------------------------------------
+// §12.1 PEIntent + sub-intents
+// ----------------------------------------------------------------------------
+
+/// SPEC-HAL-260A §12.1: top-level intent. Every state-changing event
+/// handler constructs one of these and calls
+/// `PropertyEditorCore::dispatch_intent`.
+pub enum PEIntent {
+    Selection(OrderedSelectionAction<u64>),
+    Column(ColumnIntent),
+    Edit(EditIntent),
+    Tree(TreeIntent),
+    Activate { row_id: u64 },
+    DataLayer(DataLayerIntent),
+}
+
+/// SPEC-HAL-260A §10.2 / §12: column-axis intents. Variant set is the
+/// minimum needed for §13.2's `target_column()` accessor; Phase O may add
+/// `Next`, `Previous`, `First`, `Last` (corresponding to the §10.2
+/// `focus_column_*` ops) as keyboard handlers emit them.
+pub enum ColumnIntent {
+    To { column_id: ColumnId },
+}
+
+impl ColumnIntent {
+    pub fn target_column(&self) -> ColumnId {
+        match self {
+            ColumnIntent::To { column_id } => *column_id,
+        }
+    }
+}
+
+/// SPEC-HAL-260A §6, §12: edit-cycle intents. Variant set is the minimum
+/// needed for §13.2's `row_id()` and `column_id()` accessors plus the
+/// edit-cycle phases (begin / commit / cancel / commit-and-advance).
+pub enum EditIntent {
+    Begin {
+        row_id: u64,
+        column_id: ColumnId,
+    },
+    Commit {
+        row_id: u64,
+        column_id: ColumnId,
+        new_value: PropertyValue,
+    },
+    Cancel {
+        row_id: u64,
+        column_id: ColumnId,
+    },
+    CommitAndAdvance {
+        row_id: u64,
+        column_id: ColumnId,
+        new_value: PropertyValue,
+        direction: AdvanceDirection,
+    },
+}
+
+impl EditIntent {
+    pub fn row_id(&self) -> u64 {
+        match self {
+            EditIntent::Begin { row_id, .. }
+            | EditIntent::Commit { row_id, .. }
+            | EditIntent::Cancel { row_id, .. }
+            | EditIntent::CommitAndAdvance { row_id, .. } => *row_id,
+        }
+    }
+
+    pub fn column_id(&self) -> ColumnId {
+        match self {
+            EditIntent::Begin { column_id, .. }
+            | EditIntent::Commit { column_id, .. }
+            | EditIntent::Cancel { column_id, .. }
+            | EditIntent::CommitAndAdvance { column_id, .. } => *column_id,
+        }
+    }
+}
+
+/// SPEC-HAL-260A §12: tree-structural intents. Variant set is the minimum
+/// for §13.2's `row_index()` accessor; the disclosure-toggle call site in
+/// Body (B4) emits `ToggleExpand`.
+pub enum TreeIntent {
+    ToggleExpand { row_index: usize },
+}
+
+impl TreeIntent {
+    pub fn row_index(&self) -> usize {
+        match self {
+            TreeIntent::ToggleExpand { row_index } => *row_index,
+        }
+    }
+}
+
+/// SPEC-HAL-260A §12.1: reserved for future filter / sort / search /
+/// grouping intents. No variants in this SPEC's scope.
+pub enum DataLayerIntent {}
+
+// ----------------------------------------------------------------------------
+// §8.1 PropertyEditorCore — 22 fields
+// ----------------------------------------------------------------------------
+
+/// SPEC-HAL-260A §8.1: runtime state shared by Outer, Body, and Footer
+/// through `Rc<RefCell<PropertyEditorCore>>` (§8.3). Field ownership is
+/// declared in §8.2.
+pub(crate) struct PropertyEditorCore {
+    // --- Topology + geometry (HTS owns row + column axes) ---
+    pub(crate) hts: HierarchicalTabularSubstrate,
+    pub(crate) column_kinds: HashMap<ColumnId, ColumnKind>,
+    pub(crate) name_column_id: ColumnId,
+    pub(crate) tree_column_id: ColumnId,
+    pub(crate) value_column_ids: Vec<ColumnId>,
+    pub(crate) column_titles: HashMap<ColumnId, String>,
+    pub(crate) column_readonly: HashSet<ColumnId>,
+
+    // --- Property data (consumer-provided) ---
+    pub(crate) data_source: Option<Rc<RefCell<dyn PropertyDataSource>>>,
+    pub(crate) property_nodes: HashMap<u64, PropertyNode>,
+    pub(crate) data_revision: u64,
+
+    // --- Row-axis selection / focus (reducer-managed) ---
+    pub(crate) selection: OrderedSelectionState<u64>,
+
+    // --- Column-axis focus (PE-local) ---
+    pub(crate) focused_column: Option<ColumnId>,
+    pub(crate) last_data_column: Option<ColumnId>,
+
+    // --- Edit state (single-edit invariant) ---
+    pub(crate) edit_session: Option<EditSession>,
+
+    // --- Drag selection (TreeView pattern) ---
+    pub(crate) selection_drag_anchor: Option<u64>,
+    pub(crate) selection_drag_active: bool,
+    pub(crate) selection_drag_did_extend: bool,
+
+    // --- Column resize (outer-managed; TreeView pattern) ---
+    pub(crate) hovered_separator: Option<ColumnId>,
+    pub(crate) active_resize_separator: Option<ColumnId>,
+
+    // --- Hover (cell-level, paint affordance) ---
+    pub(crate) hovered_cell: Option<(u64, ColumnId)>,
+
+    // --- Body ↔ outer signaling ---
+    pub(crate) body_widget_id: Option<TreeWidgetId>,
+    pub(crate) requested_scroll_y: Option<f32>,
+    pub(crate) focused: bool,
+    pub(crate) scale_factor: f32,
+    pub(crate) horizontal_scroll_link: Option<HorizontalScrollLink>,
+
+    // --- Interaction policy ---
+    pub(crate) policy: PropertyEditorPolicy,
+
+    // --- Validation feedback (display cache only; §3.5 FORBID-DLS-1) ---
+    pub(crate) validation_error: Option<String>,
+}
+
+// ----------------------------------------------------------------------------
+// §12.2 dispatch_intent — the single funnel
+// §13.2 build_permission_query — permission gate inside the funnel
+// ----------------------------------------------------------------------------
+
+impl PropertyEditorCore {
+    /// SPEC-HAL-260A §12.2: single dispatch funnel. INV-PE-INTENT-FUNNEL.
+    ///
+    /// Returns `true` if the intent was applied, `false` if the permission
+    /// gate denied it.
+    pub(crate) fn dispatch_intent(&mut self, intent: PEIntent) -> bool {
+        // §13.1: permission gate. Default `Permit`; consumer-provided
+        // `permission_check` may deny. `matches!` instead of `==` because
+        // PermissionResult does not derive PartialEq (SPEC §5.6) — semantics
+        // are identical.
+        if let Some(ds) = &self.data_source {
+            let query = self.build_permission_query(&intent);
+            if matches!(ds.borrow().permission_check(query), PermissionResult::Deny) {
+                return false;
+            }
+        }
+
+        match intent {
+            PEIntent::Selection(action) => {
+                let _ = reduce_ordered_selection(&mut self.selection, action, &self.hts);
+            }
+            PEIntent::Column(c) => self.apply_column_intent(c),
+            PEIntent::Edit(e) => self.apply_edit_intent(e),
+            PEIntent::Tree(t) => self.apply_tree_intent(t),
+            PEIntent::Activate { row_id } => self.activate_row(row_id),
+            PEIntent::DataLayer(d) => self.forward_to_data_layer(d),
+        }
+        true
+    }
+
+    /// SPEC-HAL-260A §13.2: construct the permission query for a given
+    /// intent. Used inside `dispatch_intent` above.
+    fn build_permission_query(&self, intent: &PEIntent) -> PermissionQuery {
+        match intent {
+            PEIntent::Selection(action) => PermissionQuery {
+                row_id: extract_row_from_action(action).unwrap_or(0),
+                column_index: None,
+                action: match action {
+                    OrderedSelectionAction::DragSelect { .. } => PermissionAction::DragExtend,
+                    _ => PermissionAction::Select,
+                },
+            },
+            PEIntent::Column(c) => PermissionQuery {
+                row_id: self.selection.focus_key.unwrap_or(0),
+                column_index: Some(self.column_index_of(c.target_column())),
+                action: PermissionAction::Focus,
+            },
+            PEIntent::Edit(e) => PermissionQuery {
+                row_id: e.row_id(),
+                column_index: Some(self.column_index_of(e.column_id())),
+                action: PermissionAction::Edit,
+            },
+            PEIntent::Tree(t) => PermissionQuery {
+                row_id: self.node_id_for_index(t.row_index()),
+                column_index: None,
+                action: PermissionAction::Tree,
+            },
+            PEIntent::Activate { row_id } => PermissionQuery {
+                row_id: *row_id,
+                column_index: None,
+                action: PermissionAction::Activate,
+            },
+            PEIntent::DataLayer(_) => PermissionQuery {
+                // Future port supplies query shape per variant.
+                row_id: 0,
+                column_index: None,
+                action: PermissionAction::Select,
+            },
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Helpers — stubs in T4; full bodies land with their call sites.
+    // ------------------------------------------------------------------------
+
+    /// Map ColumnId → display column index. Phase O: lookup against the
+    /// HTS column model + value_column_ids ordering.
+    fn column_index_of(&self, _column_id: ColumnId) -> usize {
+        0
+    }
+
+    /// Map row index (HTS visible-row index) → node_id. Phase B: lookup
+    /// against the HTS visible_rows snapshot.
+    fn node_id_for_index(&self, _row_index: usize) -> u64 {
+        0
+    }
+
+    /// Apply a column-axis intent. Phase O: §10.2 column nav ops against
+    /// `navigable_columns_for_row(focus_key)`; updates `focused_column`
+    /// and `last_data_column` per §10.3.
+    fn apply_column_intent(&mut self, _intent: ColumnIntent) {}
+
+    /// Apply an edit-cycle intent. Phase B: Begin sets `edit_session`;
+    /// Commit / Cancel / CommitAndAdvance clear and (for the advance case)
+    /// re-set with the new cell coordinates. INV-PE-SINGLE-EDIT enforced
+    /// here.
+    fn apply_edit_intent(&mut self, _intent: EditIntent) {}
+
+    /// Apply a tree-structural intent. Phase O / B4: `hts.toggle_by_id`
+    /// for `ToggleExpand`.
+    fn apply_tree_intent(&mut self, _intent: TreeIntent) {}
+
+    /// Activation behavior on the focused row. Phase O: per §10.5,
+    /// activation toggles expansion on Section / tree-column targets;
+    /// Bool cells route through always-mounted Checkbox (§6.2); other
+    /// editable cells emit `EditIntent::Begin`.
+    fn activate_row(&mut self, _row_id: u64) {}
+
+    /// Forward a data-layer intent to the consumer. Future feature port.
+    fn forward_to_data_layer(&mut self, _intent: DataLayerIntent) {
+        // Empty enum has no variants; matched here for completeness.
+    }
+}
+
+// ----------------------------------------------------------------------------
+// Free helpers
+// ----------------------------------------------------------------------------
+
+/// SPEC-HAL-260A §13.2: extract the row key from a selection action, if the
+/// variant carries one. Returns `None` for actions that operate on the
+/// current focus (FocusPrevious, FocusNext, etc.); caller passes
+/// `.unwrap_or(0)` per the SPEC.
+fn extract_row_from_action(action: &OrderedSelectionAction<u64>) -> Option<u64> {
+    use OrderedSelectionAction::*;
+    match action {
+        Select { key } | Toggle { key } | ExtendTo { key } | FocusTo { key } => Some(*key),
+        DragSelect { current, .. } => Some(*current),
+        // Focus*, Extend*, MoveFocus*, ToggleFocused, ClearSelection,
+        // SelectAll, DragEnd, FocusPage, ExtendPage, MoveFocusPage —
+        // no row key carried in the action; the gate sees row 0.
+        _ => None,
+    }
+}
