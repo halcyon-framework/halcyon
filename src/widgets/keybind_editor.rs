@@ -76,6 +76,25 @@ enum KeyOutcome {
     /// Non-modifier Key Down committed: value set, conflict computed,
     /// on_change fired. Caller must release capture programmatically.
     CommitAndRelease,
+    /// SPEC-HAL-329 §5.5 / INV-KBE-BACKSPACE-CLEARS: Backspace with no
+    /// modifiers held cleared value to None; on_change(None) fired;
+    /// last_conflict cleared. Caller must release capture programmatically.
+    /// Functionally identical to CommitAndRelease at the cx adapter; the
+    /// distinct variant exists so tests can assert which path fired.
+    ClearAndRelease,
+}
+
+/// SPEC-HAL-329 §5.6: pointer state-machine outcome. Pure transition; the
+/// cx adapter (`handle_pointer_down`) applies the framework effect.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PointerOutcome {
+    /// Single Pointer Down: consume the event (suppress framework auto-capture
+    /// per §3.1) but do NOT enter Capture. Focus follows from the framework's
+    /// separate focus-on-Pointer-Down path.
+    ConsumeNoOp,
+    /// Second Pointer Down within the double-click window: consume the event
+    /// and programmatically enter Capture (cx.request_keyboard_capture()).
+    ConsumeAndEnterCapture,
 }
 
 pub struct KeybindEditor {
@@ -211,6 +230,35 @@ impl KeybindEditor {
             return KeyOutcome::Consumed;
         }
 
+        // Backspace clear path. SPEC-HAL-329 §5.5 / INV-KBE-BACKSPACE-CLEARS.
+        // Backspace Key Down with NO modifiers held mutates value to None,
+        // fires on_change(None), and releases capture. With any modifier
+        // held, Backspace falls through to the standard non-modifier commit
+        // path. Key Up of Backspace alone falls through to the Key Up branch
+        // below (Consumed, no clear).
+        if key.key_code == KeyCode::Backspace && key.is_down {
+            let no_modifiers_held = !self.modifier_tracker.ctrl
+                && !self.modifier_tracker.alt
+                && !self.modifier_tracker.shift
+                && !self.modifier_tracker.meta;
+            if no_modifiers_held {
+                // Guard parallel to FORBID-KBE-MULTI-COMMIT: clear path is
+                // also single-shot. After clear, capture is released; further
+                // events route through Navigation mode.
+                if !self.in_capture {
+                    return KeyOutcome::NotConsumed;
+                }
+                self.value = None;
+                self.last_conflict = None;
+                if let Some(cb) = &self.on_change {
+                    cb(None);
+                }
+                return KeyOutcome::ClearAndRelease;
+            }
+            // Backspace + at least one modifier held → fall through to the
+            // standard non-modifier commit path below.
+        }
+
         // Non-modifier key. Commit fires on Key Down only; Key Up is
         // observed but does not commit.
         if !key.is_down {
@@ -256,8 +304,31 @@ impl KeybindEditor {
         match self.process_key(cx.keyboard_mode, key) {
             KeyOutcome::NotConsumed => false,
             KeyOutcome::Consumed => true,
-            KeyOutcome::CommitAndRelease => {
+            KeyOutcome::CommitAndRelease | KeyOutcome::ClearAndRelease => {
                 cx.release_keyboard_capture();
+                true
+            }
+        }
+    }
+
+    /// SPEC-HAL-329 §5.6 / INV-KBE-DOUBLE-CLICK-ENTRY: pointer state
+    /// machine. Pure transition keyed off the framework's click_count.
+    /// click_count == 1 → suppress framework auto-capture; click_count >= 2
+    /// → programmatically enter Capture.
+    fn process_pointer(&self, click_count: u32) -> PointerOutcome {
+        if click_count >= 2 {
+            PointerOutcome::ConsumeAndEnterCapture
+        } else {
+            PointerOutcome::ConsumeNoOp
+        }
+    }
+
+    /// cx-facing adapter for pointer Down. Mirror of handle_key.
+    fn handle_pointer_down(&mut self, cx: &mut EventContext) -> bool {
+        match self.process_pointer(cx.click_count()) {
+            PointerOutcome::ConsumeNoOp => true,
+            PointerOutcome::ConsumeAndEnterCapture => {
+                cx.request_keyboard_capture();
                 true
             }
         }
@@ -469,11 +540,13 @@ impl Widget for KeybindEditor {
             Event::Pointer(p)
                 if p.kind == PointerEventKind::Down && p.button == Some(PointerButton::Primary) =>
             {
-                // SPEC-HAL-329 §5.2 / SPEC-HAL-328 §3.1 pointer path: the
-                // framework engages capture via the engine action chain and
-                // dispatches ENTER_WIDGET; on_capture_enter then runs. The
-                // widget does not consume the event.
-                false
+                // SPEC-HAL-329 §5.6 / INV-KBE-DOUBLE-CLICK-ENTRY: single
+                // Pointer Down is consumed to suppress the framework's §3.1
+                // single-click auto-capture path; the second click within the
+                // double-click window programmatically enters Capture. The
+                // framework's focus-on-Pointer-Down path still runs (we do
+                // not block focus, only the auto-capture side effect).
+                self.handle_pointer_down(cx)
             }
             _ => false,
         }
@@ -779,5 +852,86 @@ mod tests {
         // set_value clears the conflict (value changed programmatically).
         e.set_value(None);
         assert!(e.last_conflict.is_none());
+    }
+
+    // 11. INV-KBE-BACKSPACE-CLEARS: Backspace alone (no modifiers held)
+    // clears value to None and fires on_change(None).
+    #[test]
+    fn inv_kbe_backspace_clears_no_modifiers() {
+        let initial = sc(KeyCode::F1, false, false, false, false);
+        let (mut e, log) = editor_with_log();
+        e.set_value(Some(initial));
+        // Pre-set a conflict to verify it is cleared.
+        e.last_conflict = Some(ConflictInfo {
+            message: "stale".into(),
+        });
+        e.enter_capture_core();
+        let out = e.process_key(CAP, &kd(KeyCode::Backspace));
+        assert_eq!(out, KeyOutcome::ClearAndRelease);
+        assert_eq!(e.value(), None);
+        assert!(e.last_conflict.is_none());
+        assert_eq!(log.borrow().len(), 1);
+        assert_eq!(log.borrow()[0], None);
+    }
+
+    // 12. Backspace with at least one modifier held is captured as a normal
+    // binding (commit path, not clear path).
+    #[test]
+    fn backspace_with_modifier_commits_normally() {
+        let (mut e, log) = editor_with_log();
+        e.enter_capture_core();
+        assert_eq!(
+            e.process_key(CAP, &kd(KeyCode::Control)),
+            KeyOutcome::Consumed
+        );
+        let out = e.process_key(CAP, &kd(KeyCode::Backspace));
+        assert_eq!(out, KeyOutcome::CommitAndRelease);
+        assert_eq!(
+            e.value(),
+            Some(sc(KeyCode::Backspace, true, false, false, false))
+        );
+        assert_eq!(log.borrow().len(), 1);
+        assert_eq!(
+            log.borrow()[0],
+            Some(sc(KeyCode::Backspace, true, false, false, false))
+        );
+    }
+
+    // 13. Backspace Key Up alone (no Key Down precedent in this capture)
+    // is observed but ignored — clear fires on Key Down only.
+    #[test]
+    fn backspace_keyup_alone_ignored() {
+        let (mut e, log) = editor_with_log();
+        e.enter_capture_core();
+        let out = e.process_key(CAP, &ku(KeyCode::Backspace));
+        assert_eq!(out, KeyOutcome::Consumed);
+        assert_eq!(e.value(), None);
+        assert_eq!(log.borrow().len(), 0);
+        assert!(e.in_capture);
+    }
+
+    // 14. INV-KBE-DOUBLE-CLICK-ENTRY: single Pointer Down is consumed but
+    // does NOT enter Capture programmatically.
+    #[test]
+    fn inv_kbe_double_click_entry_single_click_no_capture() {
+        let mut e = KeybindEditor::new();
+        let out = e.process_pointer(1);
+        assert_eq!(out, PointerOutcome::ConsumeNoOp);
+        assert!(!e.in_capture);
+    }
+
+    // 15. INV-KBE-DOUBLE-CLICK-ENTRY: second Pointer Down (click_count >= 2)
+    // signals programmatic capture entry. (The framework dispatches
+    // on_capture_enter after the cx adapter calls request_keyboard_capture;
+    // in_capture is mutated there, not by process_pointer.)
+    #[test]
+    fn inv_kbe_double_click_entry_double_click_enters_capture() {
+        let mut e = KeybindEditor::new();
+        let out = e.process_pointer(2);
+        assert_eq!(out, PointerOutcome::ConsumeAndEnterCapture);
+        // Higher click counts (triple, etc.) also signal entry — guard is
+        // click_count >= 2, not == 2.
+        let out_triple = e.process_pointer(3);
+        assert_eq!(out_triple, PointerOutcome::ConsumeAndEnterCapture);
     }
 }
