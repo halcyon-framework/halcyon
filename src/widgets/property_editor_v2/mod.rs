@@ -17,8 +17,14 @@
 // T3 adds `policy`; T4 adds `core`; T5 adds `editor_registry`; B1+ adds
 // `body`; O1+ adds `property_editor`; I1 adds `footer`.
 
+pub mod policy;
 pub mod types;
 
+pub use policy::{
+    EditDisposition, EditTrigger, EmptyAreaClickAction, HeaderClickAction, HoverAction,
+    PointerDownAction, PropertyEditorPolicy, SectionCursorColumn, TabBoundary, TabRowEnd,
+    WrapBehavior,
+};
 pub use types::{
     AdvanceDirection, ColumnKind, EditExitReason, PermissionAction, PermissionQuery,
     PermissionResult, PropertyDataSource, PropertyNode, PropertyValue,
