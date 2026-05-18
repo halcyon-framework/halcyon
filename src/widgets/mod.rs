@@ -52,6 +52,7 @@ pub mod panel;
 pub mod popup_menu;
 pub mod progress_bar;
 pub mod property_editor;
+pub mod property_editor_v2;
 pub mod radio_button;
 pub mod radio_group;
 pub mod radio_group_widget;
