@@ -800,6 +800,24 @@ Not focusable. Not in focus chain.
 **Widgets:** Label, GroupBox, ProgressBar, Separator,
 BusyIndicator, FlowGrid, Flex, ScrollArea, StatusLabel
 
+### 11.K Category K: Single-Stroke Capture
+
+Capture mode is entered for the purpose of binding one keystroke. The first non-modifier Key Down captures the combination as a value and releases capture programmatically.
+
+**Widgets:** KeybindEditor (SPEC-HAL-329)
+
+| Declaration                     | Value |
+|---------------------------------|-------|
+| `capture_eligible()`            | true  |
+| `defines_focus_scope()`         | false |
+| `accepts_keyboard_activation()` | false |
+
+Navigation: ALL keys → return false (framework navigates). `i` / Enter → enter Capture. Capture: modifier Key Down/Up → tracked internally; non-modifier Key Down → build value, fire callback, release capture programmatically. Escape → framework releases unconditionally (§3.2); value unchanged. Tab / Shift+Tab → return false; framework handles (§3.7); value unchanged.
+
+**handle_event MUST** check `cx.keyboard_mode == Capture` before treating any key as a binding intent.
+
+**Escape and Tab are not capturable as bindings via Category K widgets.** Both are framework-reserved per §3.2 and §3.7. A future SPEC could introduce a "raw capture" sub-mode to lift this restriction; until then, this is a documented limitation of Category K.
+
 ---
 
 ## 12. Visual Indication of Focus and Capture
