@@ -240,6 +240,25 @@ pub struct ConflictInfo {
 
 The widget displays `message` verbatim. The widget does not interpret `ConflictInfo` semantics.
 
+## 6.5 Displacement (caller pattern, non-normative)
+
+Some applications enforce that a given `Shortcut` is bound to at most one action at a time: when the user binds a shortcut already bound elsewhere, the prior binding is cleared. The widget does NOT implement this — displacement is purely a caller pattern, composed from the existing public API.
+
+Canonical pattern:
+
+1. Caller maintains an external binding model (e.g., `Rc<RefCell<[Option<Shortcut>; N]>>` keyed by editor index, or `HashMap<EditorId, Option<Shortcut>>`).
+2. Each editor's `on_change(Some(s))` handler:
+   - Scans the model for any other entry whose value equals `s`. For each found, sets that entry to `None`.
+   - Sets the calling editor's entry to `Some(s)`.
+   - Triggers a rebuild (e.g., by setting a dirty flag the Screen's `take_rebuild_flag` consumes).
+3. On the next layout cycle, the Screen rebuilds the widget tree from the updated model. Each `KeybindEditor` is instantiated with `.with_value(model[i])` — the displaced editor mounts with `None` and renders its placeholder.
+
+Alternative without rebuild: caller holds widget references and calls `set_value(None)` on the displaced editor directly. `set_value` is silent (does NOT fire `on_change`) per §7.2, so this does not cascade.
+
+This pattern is distinct from §6.4 conflict-warning display: §6.4 surfaces information about a conflict (no state change); displacement resolves a conflict by mutating state.
+
+See `examples/keybind_editor.rs` for a working demonstration using the rebuild approach.
+
 ---
 
 # 7. Public API
