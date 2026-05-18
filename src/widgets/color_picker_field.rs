@@ -38,6 +38,11 @@ pub struct ColorPickerField {
     cached_ok_rect: Cell<RectF>,
     /// Cancel button rect in popup-local coordinates.
     cached_cancel_rect: Cell<RectF>,
+    /// Fired when the user commits via the OK button. Argument: the selected color.
+    on_committed: Option<Box<dyn Fn(Color)>>,
+    /// Fired when the user cancels via Cancel button, outside-popup click, or Escape.
+    /// The widget reverts the color to its pre-open value before this fires.
+    on_cancelled: Option<Box<dyn Fn()>>,
 }
 
 impl ColorPickerField {
@@ -59,6 +64,8 @@ impl ColorPickerField {
             pre_open_color: Color::WHITE,
             cached_ok_rect: Cell::new(RectF::zero()),
             cached_cancel_rect: Cell::new(RectF::zero()),
+            on_committed: None,
+            on_cancelled: None,
         }
     }
 
@@ -81,6 +88,19 @@ impl ColorPickerField {
 
     pub fn picker_mut(&mut self) -> &mut ColorPicker {
         &mut self.picker
+    }
+
+    /// Set the callback fired when the user commits via the OK button.
+    /// The argument is the color selected at commit time.
+    pub fn set_on_committed<F: Fn(Color) + 'static>(&mut self, f: F) {
+        self.on_committed = Some(Box::new(f));
+    }
+
+    /// Set the callback fired when the user cancels via the Cancel button,
+    /// a click outside the popup, or Escape. The color is reverted to its
+    /// pre-open value by the widget before this fires.
+    pub fn set_on_cancelled<F: Fn() + 'static>(&mut self, f: F) {
+        self.on_cancelled = Some(Box::new(f));
     }
 }
 
@@ -370,6 +390,10 @@ impl Widget for ColorPickerField {
                                     // OK = commit (keep current color)
                                     self.popup_open = false;
                                     cx.release_keyboard_capture();
+                                    let committed = self.picker.color();
+                                    if let Some(cb) = self.on_committed.as_ref() {
+                                        cb(committed);
+                                    }
                                     return true;
                                 }
                                 let cancel_r = self.cached_cancel_rect.get();
@@ -378,6 +402,9 @@ impl Widget for ColorPickerField {
                                     self.picker.set_color(self.pre_open_color);
                                     self.popup_open = false;
                                     cx.release_keyboard_capture();
+                                    if let Some(cb) = self.on_cancelled.as_ref() {
+                                        cb();
+                                    }
                                     return true;
                                 }
 
@@ -392,6 +419,9 @@ impl Widget for ColorPickerField {
                                 // Outside popup — Cancel: revert to pre-open color
                                 self.picker.set_color(self.pre_open_color);
                                 self.popup_open = false;
+                                if let Some(cb) = self.on_cancelled.as_ref() {
+                                    cb();
+                                }
                                 return true;
                             }
                         } else {
@@ -430,6 +460,9 @@ impl Widget for ColorPickerField {
                     self.picker.set_color(self.pre_open_color);
                     self.popup_open = false;
                     cx.release_keyboard_capture();
+                    if let Some(cb) = self.on_cancelled.as_ref() {
+                        cb();
+                    }
                     return true;
                 }
                 false
