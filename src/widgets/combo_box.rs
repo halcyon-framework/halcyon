@@ -197,6 +197,14 @@ pub struct ComboBox {
     option_values: Vec<(OptionId, String)>,
     focus_t: Cell<f32>,
     focus_anim: Cell<Option<TransitionHandle>>,
+    /// Fired in `attempt_commit` when a value commits via the resolver.
+    /// Argument: the committed value (`ExistingOption` or `CustomValue`).
+    on_committed: Option<Box<dyn Fn(&CommittedValue)>>,
+    /// Fired in `close_without_commit` when the popup closes without a
+    /// commit (Escape, blur, focus-loss). Suppressed when a commit is
+    /// already pending in `committed_latch` to avoid double-fire during
+    /// post-commit tear-down.
+    on_cancelled: Option<Box<dyn Fn()>>,
 }
 
 impl ComboBox {
@@ -239,6 +247,8 @@ impl ComboBox {
             option_values: Vec::new(),
             focus_t: Cell::new(0.0),
             focus_anim: Cell::new(None),
+            on_committed: None,
+            on_cancelled: None,
         }
     }
 
@@ -670,6 +680,10 @@ impl ComboBox {
                 self.ghost_completion = None;
                 // SPEC-HAL-328 §3.8: widget-initiated capture release on commit.
                 cx.release_keyboard_capture();
+                if let Some(cb) = self.on_committed.as_ref() {
+                    // committed_latch was just set above; unwrap is safe.
+                    cb(self.committed_latch.as_ref().unwrap());
+                }
             }
             ResolverDecision::Reject(_) => {
                 // No fallback. No retry. No state mutation.
@@ -680,7 +694,8 @@ impl ComboBox {
     /// SPEC-HAL-201 §6.2: Close without commit.
     /// Triggered by: Escape (when open), blur/focus-loss.
     fn close_without_commit(&mut self) {
-        if self.popup_open.get() && !self.popup_closing.get() {
+        let was_open = self.popup_open.get() && !self.popup_closing.get();
+        if was_open {
             self.popup_closing.set(true);
             self.popup_open_time_ms.set(self.last_frame_time_ms.get());
         }
@@ -691,6 +706,13 @@ impl ComboBox {
         self.option_press_active = false;
         self.ghost_completion = None;
         // TextField text PRESERVED (control-surface state, not popup-transient)
+        // Fire on_cancelled only when the popup was actually open AND no
+        // commit is pending — avoids double-fire during post-commit tear-down.
+        if was_open && self.committed_latch.is_none() {
+            if let Some(cb) = self.on_cancelled.as_ref() {
+                cb();
+            }
+        }
     }
 
     /// Move highlight to next option in list.
@@ -902,6 +924,20 @@ impl ComboBox {
         } else {
             None
         }
+    }
+
+    /// Set the callback fired when a value commits successfully via the
+    /// internal resolver. The argument is the committed value
+    /// (`ExistingOption` or `CustomValue`).
+    pub fn set_on_committed<F: Fn(&CommittedValue) + 'static>(&mut self, f: F) {
+        self.on_committed = Some(Box::new(f));
+    }
+
+    /// Set the callback fired when the popup closes without a commit
+    /// (Escape, blur, or focus-loss). Not fired if a commit is already
+    /// pending in `committed_latch`.
+    pub fn set_on_cancelled<F: Fn() + 'static>(&mut self, f: F) {
+        self.on_cancelled = Some(Box::new(f));
     }
 }
 
