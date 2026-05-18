@@ -198,6 +198,16 @@ pub struct SpinBox {
     editing: bool,
     /// Value when editing started (for revert on Escape).
     edit_start_value: i64,
+    /// SPEC-HAL-260A §6.3: fired when an edit cycle ends with a successful
+    /// commit (direct-edit Enter, or `force_commit` while in editing mode).
+    /// Per-step Increment/Decrement do NOT fire this — they use the
+    /// existing `on_value_changed` callback (INV-C1).
+    on_commit: Option<Box<dyn Fn(i64)>>,
+    /// SPEC-HAL-260A §6.3: fired when the user cancels the direct-edit
+    /// cycle via Escape. Not fired from internal `cancel_edit` invocations
+    /// triggered by blur, capture-leave, or +/- button presses during
+    /// editing — those are state cleanup, not user-explicit cancel intent.
+    on_cancel: Option<Box<dyn Fn()>>,
 }
 
 impl SpinBox {
@@ -239,6 +249,8 @@ impl SpinBox {
             },
             editing: false,
             edit_start_value: 0,
+            on_commit: None,
+            on_cancel: None,
         };
         s.update_value_text();
         s
@@ -308,6 +320,33 @@ impl SpinBox {
     pub fn set_binding(&mut self, key: &str, writer: ChangeWriter) {
         let binding_key = writer.intern(key);
         self.binding = Some((binding_key, writer));
+    }
+
+    /// SPEC-HAL-260A §6.3: set the callback fired on successful commit of
+    /// an edit cycle (direct-edit Enter, or `force_commit` while in
+    /// editing mode). Argument: the final clamped value.
+    pub fn set_on_commit<F: Fn(i64) + 'static>(&mut self, f: F) {
+        self.on_commit = Some(Box::new(f));
+    }
+
+    /// SPEC-HAL-260A §6.3: set the callback fired when the user cancels
+    /// direct-edit via Escape.
+    pub fn set_on_cancel<F: Fn() + 'static>(&mut self, f: F) {
+        self.on_cancel = Some(Box::new(f));
+    }
+
+    /// SPEC-HAL-260A §6.3 (blur_disposition = Commit): force a commit of
+    /// the current state regardless of editing mode. If currently in
+    /// direct-edit mode, runs the same logic as Enter (parse the field
+    /// text, clamp, update state, fire `on_value_changed` and `on_commit`).
+    /// Returns the final value. Consumed by PropertyEditor during cell
+    /// teardown so PE blur / cell-to-cell move commits typed-but-not-Enter
+    /// values per policy.
+    pub fn force_commit(&mut self) -> i64 {
+        if self.editing {
+            self.commit_edit();
+        }
+        self.state.value
     }
 
     /// Get immutable reference to state.
@@ -381,7 +420,7 @@ impl SpinBox {
         cx.invalidate_layout();
     }
 
-    /// Commit edit: parse text, clamp, update value, fire callback.
+    /// Commit edit: parse text, clamp, update value, fire callbacks.
     fn commit_edit(&mut self) {
         let text = self.editing_field.text().to_string();
         self.editing = false;
@@ -397,6 +436,13 @@ impl SpinBox {
                 if let Some((key, writer)) = &self.binding {
                     writer.set_f32(*key, self.state.value as f32);
                 }
+            }
+            // SPEC-HAL-260A §6.3: fire on_commit on parse success regardless
+            // of whether the value changed. User's Enter is explicit commit
+            // intent; PropertyEditor wants the signal even for no-op commits
+            // (typed-the-same-value-and-pressed-Enter).
+            if let Some(cb) = self.on_commit.as_ref() {
+                cb(self.state.value);
             }
         }
     }
@@ -794,6 +840,14 @@ impl Widget for SpinBox {
                         }
                         KeyCode::Escape => {
                             self.cancel_edit();
+                            // SPEC-HAL-260A §6.3: Escape during direct-edit
+                            // is explicit user cancel intent. Other
+                            // cancel_edit invocations (blur, capture-leave,
+                            // +/- click during edit) are internal state
+                            // cleanup and do NOT fire this callback.
+                            if let Some(cb) = self.on_cancel.as_ref() {
+                                cb();
+                            }
                             return true;
                         }
                         _ => {}
