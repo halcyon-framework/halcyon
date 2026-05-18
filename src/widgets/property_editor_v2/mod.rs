@@ -13,6 +13,13 @@
 // Module location and migration policy: SPEC-HAL-260A §4.2.
 // Task sequence: `docs/PropertyEditor-Rewrite-Plan-Step-4.md`.
 //
-// This file is intentionally banner-only. Submodules (`types`, `policy`,
-// `core`, `editor_registry`, `body`, `property_editor`, `footer`) are
-// added in T2 onward as each lands.
+// Submodules land one at a time per the Step 4 plan. T2 adds `types`;
+// T3 adds `policy`; T4 adds `core`; T5 adds `editor_registry`; B1+ adds
+// `body`; O1+ adds `property_editor`; I1 adds `footer`.
+
+pub mod types;
+
+pub use types::{
+    AdvanceDirection, ColumnKind, EditExitReason, PermissionAction, PermissionQuery,
+    PermissionResult, PropertyDataSource, PropertyNode, PropertyValue,
+};
