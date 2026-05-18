@@ -38,6 +38,7 @@ pub mod flex_spacer;
 pub mod flow_grid;
 pub mod gauge;
 pub mod groupbox;
+pub mod keybind_editor;
 pub mod label;
 pub mod linear_gauge;
 pub mod list;
@@ -109,3 +110,6 @@ pub use tooltip_surface::TooltipSurface;
 
 // SPEC-HAL-238: DatePickerField (Trigger + Anchored Popup)
 pub use date_picker_field::DatePickerField;
+
+// SPEC-HAL-329: KeybindEditor (Single-Stroke Capture, Category K)
+pub use keybind_editor::{ConflictInfo, KeybindEditor};

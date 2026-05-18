@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.21.0-alpha] — 2026-05-18
+
+### Added
+- **`KeybindEditor` widget** (`src/widgets/keybind_editor.rs`) — SPEC-HAL-329, Category K (Single-Stroke Capture) per SPEC-HAL-328 §11.K. Standalone widget editing `Option<Shortcut>` via one-stroke keyboard capture: capture entry flips to a prompt, the first non-modifier Key Down builds a verbatim `Shortcut` from the event + tracked modifier state, fires `on_change`, and programmatically releases capture. Producer of `Shortcut` values only — does not touch `BindingRegistry` (INV-KBE-NO-REGISTRY). Escape/Tab are framework-reserved and never consumed (INV-KBE-NO-OVERRIDE-ESCAPE/TAB); commit is exactly one explicit user keystroke (INV-KBE-EXPLICIT-COMMIT); value display is canonical via `Shortcut::to_display_string()` (INV-KBE-DISPLAY-CANONICAL). Public API: `new`, `with_value`/`with_placeholder`/`with_capture_prompt`/`with_conflict_check`/`on_change` builders, `value`/`set_value`/`cancel`, plus optional `ConflictInfo` display callback. Re-exported as `halcyon::widgets::{KeybindEditor, ConflictInfo}`. 10 inline conformance tests covering §9 invariants and §10 forbidden behaviors.
+
 ## [0.20.27-alpha] — 2026-05-16
 
 ### Added
