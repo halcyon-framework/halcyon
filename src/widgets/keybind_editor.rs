@@ -84,19 +84,6 @@ enum KeyOutcome {
     ClearAndRelease,
 }
 
-/// SPEC-HAL-329 §5.6: pointer state-machine outcome. Pure transition; the
-/// cx adapter (`handle_pointer_down`) applies the framework effect.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PointerOutcome {
-    /// Single Pointer Down: consume the event (suppress framework auto-capture
-    /// per §3.1) but do NOT enter Capture. Focus follows from the framework's
-    /// separate focus-on-Pointer-Down path.
-    ConsumeNoOp,
-    /// Second Pointer Down within the double-click window: consume the event
-    /// and programmatically enter Capture (cx.request_keyboard_capture()).
-    ConsumeAndEnterCapture,
-}
-
 pub struct KeybindEditor {
     id: WidgetInternalId,
     value: Option<Shortcut>,
@@ -311,29 +298,6 @@ impl KeybindEditor {
         }
     }
 
-    /// SPEC-HAL-329 §5.6 / INV-KBE-DOUBLE-CLICK-ENTRY: pointer state
-    /// machine. Pure transition keyed off the framework's click_count.
-    /// click_count == 1 → suppress framework auto-capture; click_count >= 2
-    /// → programmatically enter Capture.
-    fn process_pointer(&self, click_count: u32) -> PointerOutcome {
-        if click_count >= 2 {
-            PointerOutcome::ConsumeAndEnterCapture
-        } else {
-            PointerOutcome::ConsumeNoOp
-        }
-    }
-
-    /// cx-facing adapter for pointer Down. Mirror of handle_key.
-    fn handle_pointer_down(&mut self, cx: &mut EventContext) -> bool {
-        match self.process_pointer(cx.click_count()) {
-            PointerOutcome::ConsumeNoOp => true,
-            PointerOutcome::ConsumeAndEnterCapture => {
-                cx.request_keyboard_capture();
-                true
-            }
-        }
-    }
-
     /// SPEC-HAL-329 §6.1 / §6.2: the string the widget renders.
     /// In capture: the capture prompt. Else: the canonical display of the
     /// value (INV-KBE-DISPLAY-CANONICAL) or the placeholder.
@@ -540,13 +504,15 @@ impl Widget for KeybindEditor {
             Event::Pointer(p)
                 if p.kind == PointerEventKind::Down && p.button == Some(PointerButton::Primary) =>
             {
-                // SPEC-HAL-329 §5.6 / INV-KBE-DOUBLE-CLICK-ENTRY: single
-                // Pointer Down is consumed to suppress the framework's §3.1
-                // single-click auto-capture path; the second click within the
-                // double-click window programmatically enters Capture. The
-                // framework's focus-on-Pointer-Down path still runs (we do
-                // not block focus, only the auto-capture side effect).
-                self.handle_pointer_down(cx)
+                // SPEC-HAL-329 §5.2 / SPEC-HAL-328 §3.1 pointer path. Pattern
+                // verbatim from TextField (src/widgets/text_field.rs:1212):
+                // capture-eligible widgets explicitly request keyboard
+                // capture on Pointer Down. The framework routes the request
+                // through the engine action chain and dispatches
+                // on_capture_enter. The framework does NOT auto-engage
+                // capture on click — widgets call this themselves.
+                cx.request_keyboard_capture();
+                true
             }
             _ => false,
         }
@@ -908,30 +874,5 @@ mod tests {
         assert_eq!(e.value(), None);
         assert_eq!(log.borrow().len(), 0);
         assert!(e.in_capture);
-    }
-
-    // 14. INV-KBE-DOUBLE-CLICK-ENTRY: single Pointer Down is consumed but
-    // does NOT enter Capture programmatically.
-    #[test]
-    fn inv_kbe_double_click_entry_single_click_no_capture() {
-        let mut e = KeybindEditor::new();
-        let out = e.process_pointer(1);
-        assert_eq!(out, PointerOutcome::ConsumeNoOp);
-        assert!(!e.in_capture);
-    }
-
-    // 15. INV-KBE-DOUBLE-CLICK-ENTRY: second Pointer Down (click_count >= 2)
-    // signals programmatic capture entry. (The framework dispatches
-    // on_capture_enter after the cx adapter calls request_keyboard_capture;
-    // in_capture is mutated there, not by process_pointer.)
-    #[test]
-    fn inv_kbe_double_click_entry_double_click_enters_capture() {
-        let mut e = KeybindEditor::new();
-        let out = e.process_pointer(2);
-        assert_eq!(out, PointerOutcome::ConsumeAndEnterCapture);
-        // Higher click counts (triple, etc.) also signal entry — guard is
-        // click_count >= 2, not == 2.
-        let out_triple = e.process_pointer(3);
-        assert_eq!(out_triple, PointerOutcome::ConsumeAndEnterCapture);
     }
 }

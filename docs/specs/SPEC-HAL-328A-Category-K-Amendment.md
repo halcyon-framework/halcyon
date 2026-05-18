@@ -155,8 +155,7 @@ The widget operates in two states, mirroring the framework's keyboard authority 
 | From | Event | To | Side effects |
 |---|---|---|---|
 | Idle | `i` / Enter (Navigation-mode activation) | Capturing | Framework engages capture; widget's `on_capture_enter` fires; widget initializes modifier-state tracker = empty; widget's display flips to capture affordance. |
-| Idle | Single Pointer Down on widget | Idle (focus only) | Widget consumes the event (returns `true`); framework sets focus but does NOT enter Capture. Widget records the click time for double-click detection. Deviates from SPEC-HAL-328 §3.1 single-click default — see §5.6 and INV-KBE-DOUBLE-CLICK-ENTRY. |
-| Idle | Double Pointer Down (second click within the double-click window) | Capturing | Widget programmatically enters Capture via the engine action chain (parallels the `i` / Enter path). `on_capture_enter` fires; modifier tracker initializes empty. |
+| Idle | Pointer Down on widget (Primary button) | Capturing | Widget calls `cx.request_keyboard_capture()` and returns `true` (TextField pattern, SPEC-HAL-328 §3.1 pointer path). Framework routes the request through the engine action chain; `on_capture_enter` fires; modifier tracker initializes empty. |
 | Capturing | Key Down: modifier key (Ctrl / Alt / Shift / Meta only) | Capturing | Update internal modifier-state tracker. No commit. |
 | Capturing | Key Up: modifier key | Capturing | Update internal modifier-state tracker. No commit. |
 | Capturing | Key Down: `Backspace` with NO modifiers held | Idle | Clear: `value = None`; fire `on_change(None)`; clear `last_conflict`; programmatically `cx.release_keyboard_capture`. See §5.5 / INV-KBE-BACKSPACE-CLEARS. |
@@ -196,21 +195,6 @@ This is an explicit user command and satisfies INV-KBE-EXPLICIT-COMMIT — the `
 `Backspace` with any modifier held (`Ctrl+Backspace`, `Alt+Backspace`, `Shift+Backspace`, `Meta+Backspace`, or any combination) is a normal non-modifier key and is captured as a binding via the standard non-modifier Key Down path (§5.2). This preserves the ability to bind modified-Backspace combinations to actions while reserving the unmodified case for clearing.
 
 The trade-off: `Backspace` alone cannot be bound as a single-key shortcut via this widget. This is a documented limitation of Category K, parallel to the Escape / Tab limitations (§3.2).
-
-## 5.6 Pointer entry — double-click required
-
-Pointer-initiated capture entry requires a double-click; a single click focuses the widget without entering Capture.
-
-Rationale: in a keybind editor, accidental capture entry is destructive — any subsequent keystroke (intended for navigation, text input elsewhere, or simply ambient typing) would silently rebind the widget. Single-click capture entry (the SPEC-HAL-328 §3.1 default for Category K widgets) is unsafe for this widget class.
-
-Mechanism (widget-internal; no SPEC-HAL-328 amendment required):
-
-1. The widget consumes single Pointer Down events on itself (returns `true` from `handle_event`), suppressing the framework's default §3.1 capture-entry path.
-2. The widget records the click timestamp.
-3. On a second Pointer Down within the platform's double-click window (see framework convention used by SPEC-HAL-260A §11.1 `EditTrigger::DoubleClick` — same primitive), the widget programmatically enters Capture by issuing the engine ENTER_WIDGET action (or the equivalent framework API used by other widgets that drive their own capture entry).
-4. The framework dispatches `on_capture_enter`; the state machine proceeds per §5.2.
-
-Single clicks still cause focus transition normally — the framework's focus-on-Pointer-Down path is not suppressed, only the auto-capture-entry path is.
 
 ---
 
@@ -304,7 +288,7 @@ impl KeybindEditor {
 
 `handle_event`:
 
-- In Navigation mode (`cx.keyboard_mode == Navigation`): returns `false` for all key events — framework handles navigation. The widget consumes single Pointer Down on itself (returns `true`) to suppress the framework's default §3.1 single-click capture-entry path, and tracks click timing internally. On a second Pointer Down within the double-click window, the widget programmatically enters Capture via the engine action chain. See §5.6.
+- In Navigation mode (`cx.keyboard_mode == Navigation`): returns `false` for all key events — framework handles navigation. On Pointer Down with the Primary button, calls `cx.request_keyboard_capture()` and returns `true` (TextField pattern); the framework routes through the engine action chain and dispatches `on_capture_enter`.
 - In Capture mode (`cx.keyboard_mode == Capture`): processes Key events per §5.2. Returns `true` when consuming a non-modifier Key Down (commit path) or unmodified Backspace Key Down (clear path, §5.5); returns `true` while tracking modifier Key Down / Up; returns `false` for Tab / Shift+Tab (framework handles); returns `false` for Escape (framework handles).
 
 ---
@@ -347,8 +331,6 @@ The widget is consumed by PE; PE never reaches into the `BindingRegistry` to reg
 **INV-KBE-SOVEREIGNTY.** The widget's capture state is engine-derived. OS-level focus or activation signals do not trigger commit, cancel, or capture state changes beyond what the framework's normal capture / blur path delivers. (Reaffirms SPEC-HAL-001 §2.5.)
 
 **INV-KBE-BACKSPACE-CLEARS.** In capture mode, `Backspace` Key Down with no modifiers held mutates `value` to `None`, fires `on_change(None)`, clears `last_conflict`, and releases capture programmatically. `Backspace` with at least one modifier held is a normal non-modifier capture per the standard §5.2 commit path. This is the sole user-driven path that sets `value` to `None`; programmatic `set_value(None)` does not fire `on_change` (INV-KBE-EXPLICIT-COMMIT preserved — Backspace clear IS an explicit user action).
-
-**INV-KBE-DOUBLE-CLICK-ENTRY.** Pointer-initiated Capture entry requires a double-click. A single Pointer Down focuses the widget without entering Capture; the second Pointer Down within the double-click window programmatically enters Capture via the engine action chain. This deviates from the SPEC-HAL-328 §3.1 single-click default for Category K widgets; the deviation is widget-internal (no HAL-328 amendment required) and is justified by the destructive nature of accidental capture in a keybind editor (§5.6). Keyboard entry (`i` / Enter) is unchanged — single-action capture entry remains valid from the keyboard.
 
 ---
 

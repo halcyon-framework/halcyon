@@ -4,6 +4,17 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.21.1-alpha] — 2026-05-18
+
+### Added
+- **`KeybindEditor` Backspace-clear** (SPEC-HAL-329 §5.5 / INV-KBE-BACKSPACE-CLEARS) — in capture mode, `Backspace` with no modifiers held clears `value` to `None`, fires `on_change(None)`, clears `last_conflict`, and releases capture (new `KeyOutcome::ClearAndRelease`). `Backspace` with any modifier held is captured as a normal binding via the standard commit path.
+
+### Fixed
+- **`KeybindEditor` single-click capture entry** — Pointer Down (Primary) now explicitly calls `cx.request_keyboard_capture()` and returns `true`, matching the canonical `TextField` pointer pattern (`src/widgets/text_field.rs:1212`). Previously the widget returned `false` expecting framework auto-engagement that never occurs, so clicking the editor did not enter Capture. Public API (SPEC-HAL-329 §7) unchanged.
+
+### Changed
+- **SPEC-HAL-329 amended** (`docs/specs/SPEC-HAL-328A-Category-K-Amendment.md`): §3.2 Backspace caveat; §5.2 Backspace-clear transition row and single-click pointer row; §5.4 Backspace carve-out; new §5.5 (Backspace clear behavior); §7.3 handle_event description; §9 INV-KBE-BACKSPACE-CLEARS. The double-click capture-entry deviation (transient §5.6 / INV-KBE-DOUBLE-CLICK-ENTRY) was introduced then fully reverted — single-click entry is retained, consistent with SPEC-HAL-328 §3.1 and PropertyEditor activation.
+
 ## [0.21.0-alpha] — 2026-05-18
 
 ### Added
