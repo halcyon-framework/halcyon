@@ -1,0 +1,998 @@
+# SPEC-HAL-260A: **PropertyEditor**
+
+### *Composite widget for hierarchical property inspection and editing, governed by Data-Layer Sovereignty*
+
+**Author:** JC
+**Status:** Binding
+**Supersedes:** SPEC-HAL-260 (the prior PropertyEditor design — "PropertyEditor and Grid Specialization Model" — is retired as a structural specification; that document remains as a historical reference only).
+**Depends on:**
+
+- SPEC-HAL-001 (Core Architecture)
+- SPEC-HAL-002 (Constitution & Architectural Invariants)
+- SPEC-HAL-002A (Constitution Amendment Guidelines)
+- SPEC-HAL-259 (HierarchicalTabularSubstrate Architecture)
+- SPEC-HAL-328 (Keyboard Authority, Focus, and Capture)
+- SPEC-HAL-020A/C (Action System core model; Binding Registry)
+- SPEC-HAL-329 (KeybindEditor — Single-Stroke Keybinding Capture Widget) — forthcoming; consumed by PE's `PropertyValue::KeyBinding` editor binding.
+
+---
+
+# 1. Purpose and Scope
+
+## 1.1 What PropertyEditor is
+
+PropertyEditor is Halcyon's composite widget for inspecting and editing a hierarchical set of named property values. It renders a multi-column tabular view over a tree of `PropertyNode` rows, supports per-cell editing through framework-standard inline editor widgets, and exposes selection, focus, expand/collapse, and cell-mode navigation semantics consistent with the rest of Halcyon's data-list widget family (ListView, TreeView).
+
+PropertyEditor is built on the HierarchicalTabularSubstrate (HTS, SPEC-HAL-259) for row-axis virtualization, column geometry, and hierarchical topology. It composes the framework's existing inline editor widgets — `TextField`, `SpinBox`, `Checkbox`, `ComboBox`, `ColorPickerField`, `KeybindEditor` (SPEC-HAL-329) — without reinventing any of them.
+
+## 1.2 What this SPEC governs
+
+This SPEC defines:
+
+- The architectural principle (Data-Layer Sovereignty) under which PropertyEditor operates.
+- The widget's structural composition and module organization.
+- The data model carried into and out of PropertyEditor.
+- The state model owned by `PropertyEditorCore`.
+- Cell-mode navigation: the two-axis cursor, its addressing model, its preservation rules across row-kind transitions.
+- The interaction policy surface.
+- The intent dispatch pipeline and the permission gate seam.
+- The editor lifecycle (mount-on-demand for value editors; always-mounted Checkbox for Bool).
+- The layout and paint phase order.
+- The complete set of named invariants and forbidden behaviors that bind the implementation.
+- The mapping to Halcyon's Constitution (SPEC-HAL-002 §3.7, §3.11, §4.11) and Core Architecture (SPEC-HAL-001 §2.5).
+
+## 1.3 Supersession
+
+The prior SPEC-HAL-260 ("PropertyEditor and Grid Specialization Model") is retired as the governing structural specification. Its content remains in `docs/specs/` for historical reference; it must not be cited as authority in new work. All implementations and task artifacts authored after this SPEC lands cite SPEC-HAL-260A.
+
+A "Superseded by SPEC-HAL-260A" header on the prior SPEC document is added as a separate documentation task.
+
+## 1.4 Non-goals
+
+Section §16 enumerates non-goals in detail. Summary: filtering, sorting, search, dynamic grouping, pagination, multi-select cell-mode (spreadsheet-style range selection), framework-level multi-clip child support, the full access-policy port, and any new `PropertyValue` variants are explicitly out of scope.
+
+---
+
+# 2. Dependencies
+
+## 2.1 Constitutional
+
+- **SPEC-HAL-001 §2.5** — Sovereignty Boundary. OS focus signals are advisory; semantic authority is engine-owned. See §17 for citation map.
+- **SPEC-HAL-002 §3.7** — No Direct UI Mutation From Callbacks. Editor `on_exit` callbacks mutate PE-owned state only; tree-structural mutations (child node removal on edit-end) are deferred to Body's next layout pass. See §9 / §17.
+- **SPEC-HAL-002 §3.11** — No Interpretive Intent Resolution. Editor commits are verbatim; PE does not normalize, auto-match, or reconcile typed input against existing options at commit time. See §9 / §17.
+- **SPEC-HAL-002 §4.11** — Explicit Commit Authority. Every commit originates from an explicit user command (pointer activation, keyboard activation, or programmatic via Context). See §9 / §17.
+
+## 2.2 Subsystem
+
+- **SPEC-HAL-259** — HierarchicalTabularSubstrate. PE consumes HTS for row-axis virtualization, column geometry, expansion state, and visible-row enumeration. PE does not extend HTS; PE does not touch the SEALED BASE (TabularSubstrate, SPECs 164–178).
+- **SPEC-HAL-328** — Keyboard Authority, Focus, and Capture. PE is a composite focusable widget; its inline editors are Category C/D/E/K (see §11.3–§11.5 and §11.K of SPEC-HAL-328 / SPEC-HAL-329 amendment).
+- **SPEC-HAL-020A** — Action System Core Model. PE does not register actions; PE's keyboard handling routes through framework engine actions (ENTER_WIDGET, RELEASE_CAPTURE, FOCUS_*) per SPEC-HAL-328.
+- **SPEC-HAL-020C** — Binding Registry. PE does not interact with the BindingRegistry directly. The `KeybindEditor` widget (SPEC-HAL-329) likewise produces values only; registration is the caller's responsibility — for PE, that means the consumer's `commit_cell` handler decides what (if anything) to do with a committed `PropertyValue::KeyBinding`.
+- **SPEC-HAL-329** — KeybindEditor. PE's editor registry returns a `KeybindEditor` instance for `PropertyValue::KeyBinding` cells; the editor's `on_change` callback is wired into PE's standard commit funnel.
+
+## 2.3 Reused infrastructure (consumed, not modified)
+
+| Subsystem | Source |
+|---|---|
+| Hierarchical topology / virtualization | `src/engines/hierarchical/` (HTS) |
+| Row-axis selection reducer | `src/core/ordered_selection/` |
+| Horizontal scroll linking | `src/core/scroll_container::HorizontalScrollLink` |
+| Tree paint primitives (disclosure, guide lines) | `src/widgets/tabular_view/tree_paint.rs` |
+| Direction enum | `src/core/event_router::Direction` |
+| WidgetKey encoding | `src/core/widget_tree::WidgetKey` |
+| Inline editor widgets | `text_field`, `spin_box`, `checkbox`, `combo_box`, `color_picker_field`, `keybind_editor` (SPEC-HAL-329) |
+| ScrollArea (composite outer wrapping Body) | `src/widgets/scroll_area.rs` |
+
+PE rewrites none of the above. All infrastructure is consumed via existing public APIs.
+
+---
+
+# 3. Architectural Principle: Data-Layer Sovereignty
+
+PropertyEditor operates under a strict separation between two state domains. The boundary is architectural and binding on every present and future feature.
+
+## 3.1 Data domain vs view domain
+
+**Data domain** — owned by the consumer's implementation of the `PropertyDataSource` trait. Includes:
+
+- The set of property nodes (existence, count).
+- Parent / child relationships (tree topology).
+- Row order (default order, sort).
+- The visible subset (filter result).
+- The values held in cells.
+- Validation rules and outcomes.
+- Permission rules and outcomes.
+- Per-cell formatting beyond `PropertyValue::display_text()`.
+
+**View domain** — owned by `PropertyEditorCore`. Includes:
+
+- Expansion state (delegated to HTS).
+- Row-axis focus and selection (delegated to the `OrderedSelectionState` reducer).
+- Column-axis cursor (`focused_column`).
+- Column widths (delegated to HTS).
+- Column display order.
+- Active edit session.
+- Hover state, scroll position.
+- Cached display copies of permission and validation outcomes.
+
+## 3.2 Intent emission vs decision
+
+PropertyEditor **emits intents** about data-domain concerns. The data layer **decides**. PropertyEditor never applies data-domain operations.
+
+PropertyEditor **mutates view-domain state directly**, subject to the invariants and forbidden behaviors in §9.
+
+When PE needs the data layer to do something — commit a value, accept an edit, change permission state — the request travels through an intent. The data layer's response is observed by PE only by reading back through `properties()` (after a `revision()` bump) or through the relevant query method on `PropertyDataSource`.
+
+## 3.3 Read-only awareness
+
+Data-Layer Sovereignty does not require obliviousness. PropertyEditor MAY read data-layer state to display it. PropertyEditor MUST NOT mutate that state.
+
+Concrete examples (none implemented in this SPEC's scope; all consequent on future feature work):
+
+- If data is sorted by column X descending, PE renders a sort indicator on column X's header. Sort state is read from `PropertyDataSource::sort_state()` (to be added when sort lands).
+- If a filter is active, PE may render an "N of M shown" status. Filter state is read from `PropertyDataSource::filter_state()` (to be added when filter lands).
+- If grouping is applied, PE renders group separators / counts as the consumer reports them.
+
+Pattern: the widget reads via a data-layer query; the widget displays based on the result; the widget does not mutate the underlying state. Each new query method lands on `PropertyDataSource` as the corresponding feature lands.
+
+## 3.4 INV-DLS-1
+
+**INV-DLS-1 (Data-Layer Sovereignty):** PropertyEditor never mutates the visible set of rows, their order, their values, or their validation/permission outcomes. PropertyEditor emits intents for data-domain operations and observes their effect by re-reading the data layer after a revision bump.
+
+Violation indicators: PE state that mirrors filter query strings, sort columns, validation results held independently of the data layer, value caches that mutate without a `commit_cell` round-trip.
+
+## 3.5 FORBID-DLS-1
+
+**FORBID-DLS-1:** No PropertyEditor field or method may modify, transform, filter, sort, group, or otherwise project the data-domain state away from what `PropertyDataSource::properties()` returns. The displayed set of rows is exactly what the data source returns; the order is exactly the order it returns them in.
+
+The validation-error display cache (§5 / §8) is a single-string read-back of the data layer's last validation outcome, not a parallel validation engine. It is reset by Body when the editing cell is replaced or re-entered.
+
+---
+
+# 4. PropertyEditor Structural Shape
+
+## 4.1 Composition
+
+```
+PropertyEditor (composite outer widget — focusable)
+  ├─ ScrollArea (scroll state, scrollbars, clipping, smooth scroll)
+  │   └─ PropertyEditorBody (content widget — owns layout, paint, body pointer events)
+  │         └─ HierarchicalTabularSubstrate (HTS)
+  │             [accessed via shared Rc<RefCell<PropertyEditorCore>>]
+  └─ PropertyEditorFooter (optional second child — pure visual)
+```
+
+Mirrors TreeView's composition exactly. No filter child widget is part of the structural diagram (§16 non-goals; §3 sovereignty).
+
+## 4.2 Module organization
+
+PropertyEditor lives at `src/widgets/property_editor/`. Files:
+
+| File | Role |
+|---|---|
+| `mod.rs` | Module banner with SPEC citations; public re-exports. |
+| `types.rs` | `PropertyValue`, `PropertyNode`, `PropertyDataSource`, `ColumnKind`, `EditExitReason`, `AdvanceDirection`, `PermissionQuery`, `PermissionResult`, `PermissionAction`. |
+| `property_editor.rs` | `PropertyEditor` composite outer widget. Keyboard handling. Column resize. |
+| `body.rs` | `PropertyEditorBody` content widget. Layout, paint, pointer events, child widget reconciliation. |
+| `core.rs` | `PropertyEditorCore` struct, `EditSession`, helper functions (`request_scroll_to_focus`, `ensure_focus_visible`, `dispatch_intent`). |
+| `policy.rs` | `PropertyEditorPolicy` and sub-enums. |
+| `editor_registry.rs` | `create_edit_widget` factory; per-variant editor mounting. |
+| `footer.rs` | `PropertyEditorFooter`. Optional, parallels `tree_view/footer.rs`. |
+
+The migration path (§15) builds the new module beside the old (`property_editor_v2/`) and swaps at the end.
+
+---
+
+# 5. Data Model
+
+## 5.1 PropertyValue (carried over verbatim)
+
+```rust
+pub enum PropertyValue {
+    String(String),
+    Integer(i64),
+    Float(f64),
+    Bool(bool),
+    Choice { selected: usize, options: Vec<String> },
+    Color(ColorRgba),
+    KeyBinding(Shortcut),         // see §6.4 — type is the canonical Shortcut from SPEC-HAL-020A
+    ReadOnly(Box<PropertyValue>),
+    Section,
+}
+
+impl PropertyValue {
+    pub fn display_text(&self) -> String;
+    pub fn is_editable(&self) -> bool;
+}
+```
+
+`PropertyValue::KeyBinding` carries the canonical `Shortcut` type from the Action System (SPEC-HAL-020A, `src/runtime/actions.rs`), not a free-form string. PE displays bindings using `Shortcut::to_display_string()` — the existing canonical format already used by PE keybind display, command palette, and serialization.
+
+## 5.2 PropertyNode (carried over verbatim)
+
+The hierarchical row data type. One node per row. Holds the node's identity, parent linkage, the per-column values, and a Section flag.
+
+## 5.3 PropertyDataSource trait
+
+```rust
+pub trait PropertyDataSource {
+    fn properties(&self) -> Vec<PropertyNode>;
+    fn revision(&self) -> u64;
+    fn commit_cell(
+        &mut self,
+        row_id: u64,
+        column_index: usize,
+        new_value: PropertyValue,
+    ) -> bool;
+    fn validate(
+        &self,
+        row_id: u64,
+        column_index: usize,
+        candidate: &PropertyValue,
+    ) -> Result<(), String> { Ok(()) }
+
+    fn permission_check(&self, _query: PermissionQuery) -> PermissionResult {
+        PermissionResult::Permit
+    }
+
+    // Future query hooks (each lands with its corresponding feature):
+    // fn sort_state(&self) -> Option<SortState>;
+    // fn filter_state(&self) -> Option<FilterState>;
+    // fn group_state(&self) -> Option<GroupState>;
+}
+```
+
+The default `permission_check` always permits, preserving today's behavior for callers that have not opted into the access policy port.
+
+`commit_cell` returns `bool`: `true` accepts the value, `false` rejects it. On rejection, PE displays the validation error string (if `validate` returned `Err`) inline against the editing cell.
+
+## 5.4 ColumnKind
+
+```rust
+#[non_exhaustive]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ColumnKind {
+    /// Holds property values; subject to per-cell editability.
+    Data,
+    /// Structural / informational (tree label, future Indicator or Action
+    /// columns). Not editable. May render disclosure toggles. May be a
+    /// cursor target on Section rows.
+    NonData,
+}
+```
+
+`#[non_exhaustive]` is mandatory — future widening to `Name | Indicator | Action | …` must not break trait users.
+
+## 5.5 EditExitReason
+
+```rust
+#[derive(Copy, Clone, Debug)]
+pub enum EditExitReason {
+    /// Editor signaled value should be committed.
+    Commit,
+    /// Editor signaled value should be discarded (Escape path).
+    Cancel,
+    /// Editor signaled commit and request cell-mode advance.
+    CommitAndAdvance { direction: AdvanceDirection },
+    /// Editor was forcibly unmounted (PE-side, e.g. blur policy = Cancel).
+    ForcedCancel,
+}
+
+#[derive(Copy, Clone, Debug)]
+pub enum AdvanceDirection { Next, Previous }
+```
+
+## 5.6 Permission types
+
+```rust
+pub struct PermissionQuery {
+    pub row_id: u64,
+    pub column_index: Option<usize>,
+    pub action: PermissionAction,
+}
+
+#[non_exhaustive]
+#[derive(Copy, Clone, Debug)]
+pub enum PermissionAction {
+    Focus,
+    Select,
+    Edit,
+    Activate,
+    DragExtend,
+    Tree,
+}
+
+#[derive(Copy, Clone, Debug)]
+pub enum PermissionResult {
+    Permit,
+    Deny,
+}
+```
+
+`PermissionAction` is `#[non_exhaustive]` — the access policy port (deferred per §16) extends it without breaking callers.
+
+---
+
+# 6. Editor Mounting Strategy
+
+## 6.1 Two pools plus the active edit session
+
+PropertyEditorBody owns child editor widgets through three mechanisms, each reconciled in every layout pass:
+
+| Mechanism | Storage | Lifecycle | Used for |
+|---|---|---|---|
+| Disclosure-toggle pool | `disclosure_toggles: HashMap<u64, NodeId>` keyed by `node_id` | Mounted when the row has children AND is visible; unmounted otherwise. | Tree expand / collapse toggles (identical to TreeView body). |
+| Always-mounted-editor pool | `always_mounted_editors: HashMap<(u64, ColumnId), NodeId>` keyed by `(node_id, column_id)` | Mounted when the cell is `Bool` AND visible AND `permission_check(Edit)` permits; unmounted otherwise. | The Checkbox for `PropertyValue::Bool` cells. |
+| Active edit session | `core.edit_session: Option<EditSession>` | Mounted on `RequestBeginEdit`; unmounted on commit / cancel / forced unmount. | All other editor variants (mount-on-demand). |
+
+The active edit session is single-valued: at most one edit session is active at any moment (INV-PE-SINGLE-EDIT, §9).
+
+## 6.2 Always-mounted Checkbox for Bool
+
+Bool cells are toggled by direct activation, with no separate "begin edit" / "commit edit" cycle. The Checkbox is mounted as a child of the cell when the cell is visible and editable; its `on_change` closure calls `consumer.commit_cell` directly. This matches the DisclosureToggle pattern in TreeView body.
+
+The always-mounted Checkbox does NOT route through the `edit_session` mechanism. It is keyed in a separate `HashMap` and reconciled independently.
+
+## 6.3 Mount-on-demand factory
+
+```rust
+pub(crate) fn create_edit_widget(
+    value: &PropertyValue,
+    cell_key: (u64, ColumnId),
+    on_exit: Box<dyn Fn(EditExitReason, Option<PropertyValue>)>,
+) -> Box<dyn Widget> {
+    match value {
+        PropertyValue::String(s)         => Box::new(make_text_field(s, cell_key, on_exit)),
+        PropertyValue::Integer(n)        => Box::new(make_spinbox_int(*n, cell_key, on_exit)),
+        PropertyValue::Float(f)          => Box::new(make_spinbox_float(*f, cell_key, on_exit)),
+        PropertyValue::Choice { selected, options } =>
+            Box::new(make_combo_box(*selected, options.clone(), cell_key, on_exit)),
+        PropertyValue::Color(c)          => Box::new(make_color_picker_field(*c, cell_key, on_exit)),
+        PropertyValue::KeyBinding(s)     => Box::new(make_keybind_editor(*s, cell_key, on_exit)),
+        PropertyValue::Bool(_)           => panic!("Bool is always-mounted; not produced by create_edit_widget"),
+        PropertyValue::ReadOnly(_)       => panic!("ReadOnly is non-editable; not produced"),
+        PropertyValue::Section           => panic!("Section is non-editable"),
+    }
+}
+```
+
+Each `make_*` constructor wires the editor's `on_change` / `on_commit` / `on_cancel` / `on_advance` callbacks into the `on_exit` closure with the appropriate `EditExitReason`. Per-editor mapping:
+
+| Editor (SPEC) | Trigger | EditExitReason |
+|---|---|---|
+| TextField (HAL-013, 014) | Enter | `Commit` |
+| TextField | Escape (framework path) | `Cancel` (via `on_capture_leave` handler) |
+| TextField | Tab / Shift+Tab | `CommitAndAdvance { Next | Previous }` |
+| SpinBox (HAL-212) | Enter | `Commit` |
+| ComboBox (HAL-201–206) | option selection | `Commit` |
+| ColorPickerField (HAL-272) | color selection | `Commit` |
+| KeybindEditor (HAL-329) | one-shot key capture | `Commit` |
+| any editor | PE blur, policy = Commit | `Commit` (via outer on_blur) |
+| any editor | PE blur, policy = Cancel | `Cancel` |
+| any editor | forced unmount | `ForcedCancel` |
+
+## 6.4 KeybindEditor integration (SPEC-HAL-329)
+
+For `PropertyValue::KeyBinding(Shortcut)` cells, the editor is a `KeybindEditor` widget per SPEC-HAL-329. The widget captures a single keystroke via the one-shot capture model (SPEC-HAL-329 §3): first non-modifier Key Down in capture mode builds a `Shortcut`, fires the editor's `on_change`, and releases capture programmatically. Escape via framework path releases capture without committing.
+
+PE does not register the captured `Shortcut` with the `BindingRegistry` itself. The captured value flows through `commit_cell(row_id, col_index, PropertyValue::KeyBinding(shortcut))`. The consumer (the application owning the keybind data) is responsible for any subsequent registration with `BindingRegistry` at its chosen layer and priority. PE remains stateless re: data-layer state (§3, §3.5).
+
+The `KeybindEditor` widget is consumed by PE through `make_keybind_editor` in `editor_registry.rs`. The widget itself is not part of the PropertyEditor module — it lives at `src/widgets/keybind_editor.rs` per SPEC-HAL-329.
+
+## 6.5 Editor exit and tree-structural deferral
+
+The editor's `on_exit` closure is invoked by the editor when the user triggers a commit, cancel, or advance. The closure:
+
+1. Mutates `core.edit_session` (clears it on commit/cancel; leaves it for advance with the new cell coordinates).
+2. May mutate `core.validation_error` to surface a rejection message.
+3. May call `consumer.commit_cell(...)` on the data source.
+
+The closure does NOT directly remove the editor's child node from the widget tree. Tree-structural removal of the editor child is **deferred to Body's next layout pass**, which observes `edit_session == None` together with a lingering `editor_node_id` and removes the node at that point.
+
+This deferral satisfies SPEC-HAL-002 §3.7 (No Direct UI Mutation From Callbacks); see §17.
+
+---
+
+# 7. Column Structure
+
+## 7.1 Column model
+
+PropertyEditor presents one tree column plus zero or more data columns. The tree column carries the hierarchical name display (disclosure toggle, indent, label). Data columns carry editable per-cell values.
+
+The tree column is always a `NonData` column; it is the *first* `NonData` column. The current rewrite emits exactly one `NonData` column (the tree column) plus one or more `Data` columns. Future widening (Indicator, Action) is permitted by `#[non_exhaustive] ColumnKind`.
+
+## 7.2 Column registration (builder API)
+
+```rust
+impl PropertyEditor {
+    pub fn add_name_column(&mut self, title: impl Into<String>) -> ColumnId;
+    pub fn add_value_column(&mut self, title: impl Into<String>) -> ColumnId;
+}
+```
+
+`add_name_column` registers a `NonData` column and sets `tree_column_id`. Calling `add_name_column` more than once is a programming error (panic in debug).
+
+`add_value_column` registers a `Data` column.
+
+## 7.3 WidgetKey encoding for cell children
+
+Cell editor child widgets are identified by composite keys:
+
+```rust
+fn cell_widget_key(node_id: u64, column_index: u32) -> WidgetKey {
+    // Bits 63..16: node_id low bits. Bits 15..1: column_index. Bit 0: type tag = 1.
+    let tag = 1u64;
+    let col = (column_index as u64 & 0x7FFF) << 1;
+    let node = (node_id & 0x0000_FFFF_FFFF_FFFF) << 16;
+    WidgetKey::U64(node | col | tag)
+}
+
+fn disclosure_widget_key(node_id: u64) -> WidgetKey {
+    WidgetKey::U64((node_id << 1) | 1)
+}
+```
+
+The two pools' key layouts do not collide. Column index is capped at 32767 (well above realistic). Node IDs above 2^48 are not supported by this packing — documented limit; not a runtime concern given current `node_id` allocation.
+
+---
+
+# 8. PropertyEditor Composition (state ownership)
+
+## 8.1 PropertyEditorCore
+
+```rust
+pub(crate) struct PropertyEditorCore {
+    // --- Topology + geometry (HTS owns row + column axes) ---
+    pub(crate) hts: HierarchicalTabularSubstrate,
+    pub(crate) column_kinds: HashMap<ColumnId, ColumnKind>,
+    pub(crate) name_column_id: ColumnId,
+    pub(crate) tree_column_id: ColumnId,
+    pub(crate) value_column_ids: Vec<ColumnId>,
+    pub(crate) column_titles: HashMap<ColumnId, String>,
+    pub(crate) column_readonly: HashSet<ColumnId>,
+
+    // --- Property data (consumer-provided) ---
+    pub(crate) data_source: Option<Rc<RefCell<dyn PropertyDataSource>>>,
+    pub(crate) property_nodes: HashMap<u64, PropertyNode>,
+    pub(crate) data_revision: u64,
+
+    // --- Row-axis selection / focus (reducer-managed) ---
+    pub(crate) selection: OrderedSelectionState<u64>,
+
+    // --- Column-axis focus (PE-local) ---
+    pub(crate) focused_column: Option<ColumnId>,
+    pub(crate) last_data_column: Option<ColumnId>,
+
+    // --- Edit state (single-edit invariant) ---
+    pub(crate) edit_session: Option<EditSession>,
+
+    // --- Drag selection (TreeView pattern) ---
+    pub(crate) selection_drag_anchor: Option<u64>,
+    pub(crate) selection_drag_active: bool,
+    pub(crate) selection_drag_did_extend: bool,
+
+    // --- Column resize (outer-managed; TreeView pattern) ---
+    pub(crate) hovered_separator: Option<ColumnId>,
+    pub(crate) active_resize_separator: Option<ColumnId>,
+
+    // --- Hover (cell-level, paint affordance) ---
+    pub(crate) hovered_cell: Option<(u64, ColumnId)>,
+
+    // --- Body ↔ outer signaling ---
+    pub(crate) body_widget_id: Option<TreeWidgetId>,
+    pub(crate) requested_scroll_y: Option<f32>,
+    pub(crate) focused: bool,
+    pub(crate) scale_factor: f32,
+    pub(crate) horizontal_scroll_link: Option<HorizontalScrollLink>,
+
+    // --- Interaction policy ---
+    pub(crate) policy: PropertyEditorPolicy,
+
+    // --- Validation feedback (display cache only; §3.5 FORBID-DLS-1) ---
+    pub(crate) validation_error: Option<String>,
+}
+
+pub(crate) struct EditSession {
+    pub(crate) row_id: u64,
+    pub(crate) column_id: ColumnId,
+    pub(crate) child_widget_id: Option<TreeWidgetId>,
+    pub(crate) editor_node_id: Option<NodeId>,
+}
+```
+
+**22 fields.** Reducer-managed concerns (row-axis selection, focus) and HTS-managed concerns (expansion, geometry) are not duplicated.
+
+## 8.2 Ownership table
+
+| Field | Writer(s) | Reader(s) |
+|---|---|---|
+| `hts` | Outer (mutations via API), Body (visible_rows, scroll sync) | Outer, Body, Footer |
+| `column_kinds`, `name_column_id`, `tree_column_id`, `value_column_ids`, `column_titles`, `column_readonly` | Outer (builder API + `rebuild_hts_data`) | Outer, Body |
+| `data_source` | Outer (`set_data_source`) | Outer, Body |
+| `property_nodes`, `data_revision` | Outer (`rebuild_hts_data` after `revision()` change) | Outer, Body |
+| `selection` | Outer + Body (via reducer, through `dispatch_intent`) | Outer, Body, Footer |
+| `focused_column`, `last_data_column` | Outer (keyboard) + Body (pointer), through `dispatch_intent` | Outer, Body (paint) |
+| `edit_session` | Body (mount on intent) + edit callback (clear) | Outer (guards), Body |
+| `selection_drag_*` | Body | Body |
+| `hovered_separator`, `active_resize_separator` | Outer | All (paint) |
+| `hovered_cell` | Body | Body (paint) |
+| `body_widget_id` | Body (first event) | Outer (invalidate) |
+| `requested_scroll_y` | Outer (after keyboard nav) | Body (`take_requested_scroll_y`) |
+| `focused` | Outer (`on_focus` / `on_blur`) | Body (paint color) |
+| `scale_factor` | Outer (paint) | Outer (geometry resolve) |
+| `horizontal_scroll_link` | Outer (init) | All (paint) |
+| `policy` | Outer (builder API) | Outer, Body |
+| `validation_error` | Outer (post-commit) + Body (clear on edit re-enter) | Body (paint inline error) |
+
+## 8.3 The shared-cell discipline
+
+`PropertyEditorCore` is held behind `Rc<RefCell<PropertyEditorCore>>`. Outer, Body, and Footer hold clones of the `Rc`. All cross-widget communication is through Core. No widget holds a reference to another widget.
+
+This satisfies SPEC-HAL-002 §3.1 (no direct references between UI elements) and Pillar C (ID-through-IDs, not references). The `Rc<RefCell<…>>` shares ownership of one cell, not references between widgets.
+
+---
+
+# 9. PropertyEditor Invariants
+
+## 9.1 Core invariants
+
+**INV-DLS-1 (Data-Layer Sovereignty).** PropertyEditor never mutates the visible set of rows, their order, their values, or their validation / permission outcomes. PE emits intents for data-domain operations and re-reads `properties()` after revision bump. (§3.4)
+
+**INV-PE-SINGLE-EDIT.** At most one edit session is active. `core.edit_session` is `Some` for exactly one cell at a time. Attempting to begin an edit while another is active is a programming error: PE must commit / cancel the active session first.
+
+**INV-CELL-1.** `focused_column` without `focus_key` is normalized to `(None, None)` at every layout entry. Cursor state `(None, Some(col))` is invalid and cleared eagerly.
+
+**INV-CELL-2.** After any row-axis focus change, `focused_column` is a member of `navigable_columns_for_row(new_row)`. The `last_data_column` cache (§10.3) restores prior column when a Data row regains the cursor; otherwise the cursor clamps to the row's first navigable column.
+
+**INV-PE-INTENT-FUNNEL.** All mutations of `selection`, `focused_column`, `edit_session`, `hts` (tree state), and `validation_error` route through `PropertyEditorCore::dispatch_intent` (§12). No event handler may mutate these fields directly. The permission gate (§13) lives inside `dispatch_intent`.
+
+**INV-PE-COMMIT-EXPLICIT.** Every commit originates from an explicit user command — pointer activation, keyboard activation, programmatic command routed through Context, or PE blur in the policy `blur_disposition = Commit` configuration where the blur itself was caused by user action. PE never infers a commit from OS-deactivation signals or other advisory inputs. (Reaffirms SPEC-HAL-002 §4.11; see §17.)
+
+**INV-PE-VERBATIM-COMMIT.** When `consumer.commit_cell` is called, the value passed is exactly the value the editor surfaced to PE via `on_exit`. PE does not normalize, auto-match, lowercase, trim, substitute, or otherwise reinterpret the editor's output. Editor-internal disambiguation (e.g., ComboBox's selected option vs typed text) is the editor's responsibility, governed by SPEC-HAL-002 §3.11. (See §17.)
+
+**INV-PE-SOVEREIGNTY.** PropertyEditor derives focus / capture / modality / routing dispositions from engine state, not OS state. OS focus signals are advisory only. The blur-disposition policy (§11) acts on engine-state blur, not OS window deactivation. (Reaffirms SPEC-HAL-001 §2.5; see §17.)
+
+**INV-PE-TREE-DEFERRED.** Editor `on_exit` callbacks do not directly remove editor child widgets from the widget tree. Tree-structural changes for editor mount / unmount happen during Body's layout pass (§14). The callback mutates `core.edit_session`; the next layout pass observes the change and applies the structural mutation. (Reaffirms SPEC-HAL-002 §3.7; see §17.)
+
+## 9.2 Forbidden behaviors
+
+**FORBID-DLS-1.** No PE field or method may modify, transform, filter, sort, group, or otherwise project the data-domain state away from what `PropertyDataSource::properties()` returns. (§3.5)
+
+**FORBID-PE-MULTI-EDIT.** Mounting a second editor while an `edit_session` is active is forbidden. Begin-edit operations that target a different cell first commit (or cancel, per policy) the active session.
+
+**FORBID-PE-BYPASS-FUNNEL.** Direct mutation of `selection`, `focused_column`, `edit_session`, `hts` topology / expansion, or `validation_error` from event handlers or from outside `dispatch_intent` is forbidden. All mutations route through the funnel.
+
+**FORBID-PE-PERMISSION-BYPASS.** Every state-changing event handler must construct a `PermissionQuery` and pass it through `dispatch_intent`. The `permission_check` default (`Permit`) is the no-op path; consumer-provided implementations gate access.
+
+**FORBID-PE-AUTO-MATCH-AT-COMMIT.** PE does not match typed input to existing options at commit time. PE does not case-normalize commits. PE does not substitute "the closest option" for "what the user typed." (Reaffirms SPEC-HAL-002 §3.11.)
+
+**FORBID-PE-COMMIT-FROM-OS-BLUR.** PE does not commit edits in response to OS window deactivation or other OS-originated focus signals. Blur disposition fires only when blur originated from user action within engine semantics. (Reaffirms SPEC-HAL-001 §2.5.)
+
+**FORBID-PE-CALLBACK-TREE-MUTATION.** Editor `on_exit` callbacks must not call into the widget tree's structural mutation API (`tree.remove_node`, `tree.add_child`, etc.) on PE's editor children. Such mutations are performed during Body's layout pass.
+
+**FORBID-PE-FILTER-IN-VIEW.** PropertyEditor does not implement a filter UI, a sort UI, a search UI, or a dynamic-grouping UI. These features, when introduced, route through `PropertyDataSource` query methods and intents emitted to the consumer. (§3, §16.)
+
+---
+
+# 10. Cell-Mode Navigation
+
+## 10.1 Cursor addressing
+
+The cursor is a pair `(row_key, column_id)`:
+
+- `row_key` = `core.selection.focus_key: Option<u64>` (reducer-managed).
+- `column_id` = `core.focused_column: Option<ColumnId>` (PE-local).
+
+Valid states:
+
+| `focus_key` | `focused_column` | Meaning |
+|---|---|---|
+| `None` | `None` | No cursor. Initial state, or after scope-pop. |
+| `Some(rk)` | `None` | Row-only focus. Transient; promoted to a cell on next layout if columns exist. |
+| `Some(rk)` | `Some(cc)` | Cell focus. Normal operating state. |
+| `None` | `Some(cc)` | Invalid. INV-CELL-1 cleans this at layout entry. |
+
+## 10.2 Column navigation operations
+
+```rust
+fn focus_column_next(&mut self) -> bool;
+fn focus_column_previous(&mut self) -> bool;
+fn focus_column_first(&mut self) -> bool;
+fn focus_column_last(&mut self) -> bool;
+fn focus_column_to(&mut self, column_id: ColumnId) -> bool;
+```
+
+All operations consult `navigable_columns_for_row(focus_key)`:
+
+```rust
+fn navigable_columns_for_row(&self, row_id: u64) -> &[ColumnId] {
+    if self.is_section_row(row_id) {
+        // Section rows: only the first NonData column (the tree column).
+        std::slice::from_ref(&self.tree_column_id)
+    } else {
+        // Data rows: tree column + all value columns, in display order.
+        &self.all_columns_in_order
+    }
+}
+```
+
+Wrap behavior follows `policy.wrap_column_axis`. Default: `NoWrap`.
+
+## 10.3 Column preservation across row-kind transitions
+
+When the cursor crosses between Data rows and Section rows on row-axis navigation:
+
+- **Data row → Section row.** Cache current `focused_column` in `last_data_column`. Set `focused_column = tree_column_id`.
+- **Section row → Data row** with `last_data_column = Some(cc)` AND `cc` is in the new row's navigable set: set `focused_column = cc`.
+- **Section row → Data row** with `last_data_column = Some(cc)` AND `cc` is NOT in the new row's navigable set: clamp to first Data column.
+- **Section row → Data row** with `last_data_column = None`: set `focused_column` to first Data column (skip the name / tree column — intuitive default for entering data table region).
+
+`ensure_focus_visible` is extended to enforce INV-CELL-2 after expand / collapse-induced re-anchor.
+
+## 10.4 Tab cell traversal
+
+Tab and Shift+Tab traverse cells within PE under the policy `tab_at_row_end` and `tab_at_last_cell`. Defaults: `tab_at_row_end = WrapToNextRow`, `tab_at_last_cell = NoOp`.
+
+**INV-PE-TAB-PE-DRIVEN.** Tab cell traversal is PE-driven, not framework-driven via `focus_next` + auto-capture. Rationale: mount-on-demand makes per-cell focusable children impossible in Navigation mode; the framework's auto-capture chain (SPEC-HAL-328 §3.7) targets adjacent capture-eligible widgets in structural tree order, which PE's virtual cells do not provide.
+
+Concrete behavior:
+
+- **Navigation Tab in PE.** PE Outer's `handle_keyboard` consumes Tab in Navigation mode: advances cursor cell-by-cell per `tab_at_row_end` / `tab_at_last_cell`; returns `true` to consume.
+- **Capture Tab in editor.** Editor commits, fires `on_exit(CommitAndAdvance, value)`, returns `true`. PE's exit closure advances cursor + mounts next editor + requests capture.
+- **At PE's last cell with `tab_at_last_cell = NoOp` (default).** Tab is consumed as a no-op (INV-F8 trap inside PE scope).
+- **At PE's last cell with `tab_at_last_cell = WrapToFirstCell`.** Tab wraps to the first navigable cell of the first visible row.
+
+The framework's release + focus_next + auto-capture chain (§3.7 of HAL-328) is reserved for boundary transitions out of PE entirely; it is not invoked for PE-internal cell traversal.
+
+## 10.5 Keyboard binding summary
+
+In Navigation mode, with PE focused:
+
+| Input | Action |
+|---|---|
+| h / ArrowLeft | Cursor left within row (or no-op if leftmost; no tree-collapse from data columns) |
+| l / ArrowRight | Cursor right within row (or descend to first child on expanded tree row from the tree column) |
+| j / ArrowDown | Row focus down |
+| k / ArrowUp | Row focus up |
+| Tab | Cell next (§10.4) |
+| Shift+Tab | Cell previous |
+| i / Enter | If cell editable: begin edit (mount editor + capture). If cell is `Bool`: toggle (always-mounted Checkbox activate). If row is Section / tree column: toggle expansion. |
+| Space | Toggle row selection (`OrderedSelectionAction::ToggleFocused`) |
+| Escape | Framework: release capture if in capture; otherwise pop scope or no-op. PE never overrides. (SPEC-HAL-328 §3.2; FORBID-KBD-ESCAPE-SEMANTICS.) |
+
+---
+
+# 11. Interaction Policy
+
+```rust
+#[derive(Clone, Debug)]
+pub struct PropertyEditorPolicy {
+    pub wrap_row_axis: WrapBehavior,
+    pub wrap_column_axis: WrapBehavior,
+    pub tab_at_row_end: TabRowEnd,
+    pub tab_at_last_cell: TabBoundary,
+    pub edit_trigger: EditTrigger,
+    pub pointer_down_on_cell: PointerDownAction,
+    pub hover: HoverAction,
+    pub blur_disposition: EditDisposition,
+    pub click_elsewhere_disposition: EditDisposition,
+    pub section_row_cursor_column: SectionCursorColumn,
+    pub header_click: HeaderClickAction,
+    pub empty_area_click: EmptyAreaClickAction,
+}
+
+#[derive(Copy, Clone, Debug)] pub enum WrapBehavior { NoWrap, Wrap }
+#[derive(Copy, Clone, Debug)] pub enum TabRowEnd { WrapToNextRow, StayInRow }
+#[derive(Copy, Clone, Debug)] pub enum TabBoundary { NoOp, WrapToFirstCell }
+#[derive(Copy, Clone, Debug)] pub enum EditTrigger { SingleClick, DoubleClick, EnterOrI, ManualOnly }
+#[derive(Copy, Clone, Debug)] pub enum PointerDownAction { MoveCursor, MoveCursorAndBeginEdit }
+#[derive(Copy, Clone, Debug)] pub enum HoverAction { None, Highlight }
+#[derive(Copy, Clone, Debug)] pub enum EditDisposition { Commit, Cancel }
+#[derive(Copy, Clone, Debug)] pub enum SectionCursorColumn { FirstNonData, FirstColumn }
+#[derive(Copy, Clone, Debug)] pub enum HeaderClickAction { None, Sort }
+#[derive(Copy, Clone, Debug)] pub enum EmptyAreaClickAction { FocusEditor, NoOp }
+```
+
+## 11.1 Defaults
+
+`Default for PropertyEditorPolicy`:
+
+```text
+wrap_row_axis              = NoWrap
+wrap_column_axis           = NoWrap
+tab_at_row_end             = WrapToNextRow
+tab_at_last_cell           = NoOp
+edit_trigger               = DoubleClick
+pointer_down_on_cell       = MoveCursor
+hover                      = Highlight
+blur_disposition           = Commit
+click_elsewhere_disposition= Commit
+section_row_cursor_column  = FirstNonData
+header_click               = None
+empty_area_click           = FocusEditor
+```
+
+## 11.2 `HeaderClickAction::Sort`
+
+`Sort` does not implement sorting inside PE; it emits an intent that the consumer's data layer handles. The intent variant is reserved in `DataLayerIntent` (§12). No emitter ships in this rewrite; the variant exists so the future feature has its seam.
+
+## 11.3 Blur disposition (`blur_disposition` and `click_elsewhere_disposition`)
+
+Both are `EditDisposition::Commit` by default. Both fire only on engine-state blur (focus change initiated by user action within PE / Halcyon's domain). OS-deactivation blur is not a trigger (INV-PE-SOVEREIGNTY; FORBID-PE-COMMIT-FROM-OS-BLUR).
+
+---
+
+# 12. Intent Dispatch Pipeline
+
+## 12.1 Funnel
+
+```rust
+pub enum PEIntent {
+    Selection(OrderedSelectionAction<u64>),
+    Column(ColumnIntent),
+    Edit(EditIntent),
+    Tree(TreeIntent),
+    Activate { row_id: u64 },
+    DataLayer(DataLayerIntent),
+}
+
+pub enum DataLayerIntent {
+    // Reserved for future filter / sort / search / grouping intents.
+    // No variants emit in this SPEC's scope. The variant exists so the
+    // funnel honors data-layer intents without architectural change
+    // when those features land.
+}
+```
+
+Every event handler that would mutate `selection`, `focused_column`, `edit_session`, `hts` topology, or `validation_error` constructs a `PEIntent` and calls `core.dispatch_intent(intent) -> bool`.
+
+## 12.2 `dispatch_intent`
+
+```rust
+impl PropertyEditorCore {
+    pub(crate) fn dispatch_intent(&mut self, intent: PEIntent) -> bool {
+        // Permission gate.
+        if let Some(ds) = &self.data_source {
+            let query = self.build_permission_query(&intent);
+            if ds.borrow().permission_check(query) == PermissionResult::Deny {
+                return false;
+            }
+        }
+        match intent {
+            PEIntent::Selection(action) => {
+                reduce_ordered_selection(&mut self.selection, action, &self.hts);
+            }
+            PEIntent::Column(c)         => self.apply_column_intent(c),
+            PEIntent::Edit(e)           => self.apply_edit_intent(e),
+            PEIntent::Tree(t)           => self.apply_tree_intent(t),
+            PEIntent::Activate { row_id } => self.activate_row(row_id),
+            PEIntent::DataLayer(d)      => self.forward_to_data_layer(d),
+        }
+        true
+    }
+}
+```
+
+`apply_column_intent`, `apply_edit_intent`, `apply_tree_intent` are PE-local helpers that perform the view-domain mutation. `forward_to_data_layer` issues the corresponding call on `data_source` (when variants ship).
+
+## 12.3 Post-dispatch side effects
+
+After a successful `dispatch_intent` call, the caller (event handler) applies side effects:
+
+- `request_scroll_to_focus(core)` after focus changes.
+- `ensure_focus_visible(core, visible_rows)` after tree-structural changes.
+- `cx.invalidate_layout()` or `cx.invalidate_layout_by_id(body_id)` after any visible state change.
+
+These are not in `dispatch_intent` itself, because they require `cx`. They are uniformly applied at the event-handler return path.
+
+---
+
+# 13. Permission Gate
+
+## 13.1 Foundational seam
+
+`PropertyDataSource::permission_check` (§5.3) is the seam. Default implementation: `Permit`. Consumers that opt into the access policy port (future SPEC) override.
+
+## 13.2 Query construction
+
+`PropertyEditorCore::build_permission_query(intent)` maps a `PEIntent` to a `PermissionQuery`:
+
+```rust
+fn build_permission_query(&self, intent: &PEIntent) -> PermissionQuery {
+    match intent {
+        PEIntent::Selection(action) => PermissionQuery {
+            row_id: extract_row_from_action(action).unwrap_or(0),
+            column_index: None,
+            action: match action {
+                OrderedSelectionAction::DragSelect { .. } => PermissionAction::DragExtend,
+                _ => PermissionAction::Select,
+            },
+        },
+        PEIntent::Column(c) => PermissionQuery {
+            row_id: self.selection.focus_key.unwrap_or(0),
+            column_index: Some(self.column_index_of(c.target_column())),
+            action: PermissionAction::Focus,
+        },
+        PEIntent::Edit(e) => PermissionQuery {
+            row_id: e.row_id(),
+            column_index: Some(self.column_index_of(e.column_id())),
+            action: PermissionAction::Edit,
+        },
+        PEIntent::Tree(t) => PermissionQuery {
+            row_id: self.node_id_for_index(t.row_index()),
+            column_index: None,
+            action: PermissionAction::Tree,
+        },
+        PEIntent::Activate { row_id } => PermissionQuery {
+            row_id: *row_id,
+            column_index: None,
+            action: PermissionAction::Activate,
+        },
+        PEIntent::DataLayer(_) => /* port supplies query shape per variant */ {
+            PermissionQuery { row_id: 0, column_index: None, action: PermissionAction::Select }
+        },
+    }
+}
+```
+
+## 13.3 Caching
+
+Per-frame caching of permission outcomes is deferred to the access policy port. This SPEC mandates only the seam and the default-permit behavior. The port is free to add caching, batch queries, or staleness invalidation without breaking this SPEC.
+
+---
+
+# 14. Layout and Paint Phase Order
+
+## 14.1 PE Outer layout
+
+1. Cache theme values (`font_size`, `text_padding`).
+2. Resolve HTS column geometry once at composite level.
+3. Layout `children[0]` (ScrollArea wrapping Body) at the body area.
+4. Layout `children[1]` (Footer) below.
+5. If `edit_session.is_some()` AND the editor's column was resized between layouts: `cx.invalidate_layout_by_id(body_id)` to re-position the editor child.
+
+## 14.2 PE Body layout
+
+1. `core.hts.set_viewport_height(...)`.
+2. `(visible, total) = core.hts.visible_rows_with_total()`.
+3. Compute `first_sorted`, `content_height`.
+4. Reconcile `disclosure_toggles` pool.
+5. Reconcile `always_mounted_editors` pool (Bool cells in visible Data rows where `permission_check(Edit)` permits).
+6. **Edit session reconciliation:**
+    - If `edit_session.is_some()` AND `editor_node_id.is_none()`: create editor via `create_edit_widget`; add as child to Body; store `editor_node_id`; layout_child + set_child_rect inside the cell; `cx.request_keyboard_capture(editor_widget_id)`.
+    - If `edit_session.is_some()` AND `editor_node_id.is_some()`: keep existing editor; layout_child + set_child_rect (cell rect may have moved).
+    - If `edit_session.is_none()` AND Body's `current_edit_node.is_some()`: remove the editor child node from the tree (deferred tree-structural mutation per INV-PE-TREE-DEFERRED); clear `current_edit_node`.
+7. Set `tree_col_clip` via `clip_bounds`.
+8. Return `LayoutResult::new(viewport_size, content_size)`.
+
+## 14.3 PE Body paint (Z-order, lowest to highest)
+
+1. `LAYER_CONTENT − 2`: row background.
+2. `LAYER_CONTENT − 2`: per-row selection background.
+3. `LAYER_CONTENT`: per-row focus border (selected / focused rows).
+4. `LAYER_CONTENT`: per-cell focus border (only at the `(focus_key, focused_column)` cell).
+5. `LAYER_CONTENT − 1`: tree guide lines (clipped to tree column).
+6. `LAYER_CONTENT`: per-cell content — tree column rendering, Data column value display, validation error text (if any) on the editing cell.
+7. `LAYER_CONTENT`: hovered cell highlight (subtle background tint).
+8. `LAYER_CONTENT + 1`: column separators (subtle pass).
+9. `LAYER_CONTENT + 2`: column separators (hovered / active pass).
+
+Editor child widget paints at the framework's child paint pass within its set child rect. Body suppresses its own per-cell content paint for the cell occupied by the active editor and for Bool cells (the always-mounted Checkbox occupies that paint space).
+
+---
+
+# 15. Migration Path
+
+## 15.1 Build beside the old, swap at the end
+
+1. New module lives at `src/widgets/property_editor_v2/` during construction.
+2. The existing `src/widgets/property_editor/` continues to compile and run. Showcase and demos that depend on it remain functional throughout the migration.
+3. Each CC task implementing this SPEC is bounded: one section of this SPEC, complete and verifiable on its own.
+4. When the new module is complete and demonstrated, `src/widgets/mod.rs` re-exports from `property_editor_v2`; the old `property_editor/` directory is removed in a final cleanup task.
+
+## 15.2 Task sequencing (informative; the binding plan is Step 4)
+
+Indicative order:
+
+1. `types.rs` carry-over + new types.
+2. `core.rs` skeleton.
+3. `policy.rs`.
+4. `editor_registry.rs` factory + types (consumes existing editor widgets + the forthcoming `KeybindEditor` per SPEC-HAL-329).
+5. `body.rs` skeleton (Widget impl, HTS wiring).
+6. `body.rs` layout (visible rows, geometry, scroll sync).
+7. `body.rs` paint (rows, cells, selection, focus).
+8. `body.rs` disclosure reconciliation.
+9. `body.rs` always-mounted editor reconciliation (Bool).
+10. `body.rs` edit_session reconciliation (mount-on-demand editors).
+11. `body.rs` pointer event handling (cell focus, drag-select, double-click activation).
+12. `property_editor.rs` skeleton + composition.
+13. `property_editor.rs` layout + paint (header).
+14. `property_editor.rs` keyboard handling (Navigation mode bindings).
+15. `property_editor.rs` column resize.
+16. `dispatch_intent` integration (permission gate location).
+17. Demo: multi-column showcase exercising every PropertyValue archetype.
+18. Swap imports; delete old `src/widgets/property_editor/`.
+
+The KeybindEditor SPEC (SPEC-HAL-329) and its implementation land before step 4 of the above sequence, so `editor_registry.rs` consumes a real widget. Step 4's task plan sequences the SPEC-HAL-329 work explicitly.
+
+---
+
+# 16. Non-Goals
+
+This SPEC governs only the PropertyEditor rewrite. The following are out of scope:
+
+- **TabularSubstrate (SEALED BASE, SPECs 164–178).** Not touched.
+- **ListView, TreeView.** PE mirrors TreeView's composition patterns; TreeView itself is unchanged.
+- **HierarchicalTabularSubstrate, hierarchical engines.** Consumed only; not modified.
+- **Inline editor widgets** (`TextField`, `SpinBox`, `Checkbox`, `ComboBox`, `ColorPickerField`). Consumed only; not modified.
+- **`KeybindEditor`** lives at `src/widgets/keybind_editor.rs` per SPEC-HAL-329, not inside the PropertyEditor module.
+- **Framework focus / capture / keyboard machinery** (SPECs 038, 089, 126, 140, 176, 184, 235, 326, 328). PE complies; PE does not modify.
+- **Access policy / permissions (full port).** Deferred. This SPEC mandates the foundational seam (§13) and the default-permit behavior; the port introduces caching, batching, action enum extensions, and richer query shapes.
+- **Filter / sort / search.** Data-layer concerns per §3 / FORBID-PE-FILTER-IN-VIEW. UI affordances, if introduced later, route through data-layer queries and intents. New `PropertyDataSource` query methods (`sort_state`, `filter_state`, etc.) land with their corresponding features.
+- **Dynamic grouping / aggregation.** Deferred. Static grouping via `PropertyValue::Section` is already supported.
+- **Pagination.** N/A. HTS virtualization renders arbitrarily large datasets without pagination.
+- **File / Resource cell archetype.** Deferred. The general "resource" abstraction (covering file, link, etc.) is a future SPEC.
+- **Date / Duration / URL / Email / Range / Tags / other future `PropertyValue` variants.** Deferred.
+- **Multi-clip child widget support in the framework.** Deferred. Cell-level paint discipline relies on each editor staying inside its set child rect.
+- **Sort on header click.** The intent variant is reserved (§11.2); no emitter ships.
+- **Context menu (right-click).** Deferred.
+- **Multi-select cell-mode (spreadsheet-style range across cells × rows).** Out of scope; PE's selection is row-axis only.
+
+---
+
+# 17. Constitutional Compliance Citations
+
+## 17.1 SPEC-HAL-001 §2.5 — Sovereignty Boundary
+
+OS focus signals are advisory; engine state is authoritative.
+
+- **INV-PE-SOVEREIGNTY** (§9.1): PE derives focus / capture / modality / routing dispositions from engine state, not OS state.
+- **FORBID-PE-COMMIT-FROM-OS-BLUR** (§9.2): blur disposition fires only on engine-state blur; OS-deactivation does not trigger commit.
+
+## 17.2 SPEC-HAL-002 §3.7 — No Direct UI Mutation From Callbacks
+
+Widget callbacks must not mutate other widgets or the tree directly.
+
+- **INV-PE-TREE-DEFERRED** (§9.1): editor `on_exit` callbacks mutate `core.edit_session` only. Tree-structural removal of the editor child happens during Body's next layout pass (§14.2 step 6).
+- **FORBID-PE-CALLBACK-TREE-MUTATION** (§9.2): editor exit callbacks must not call `tree.remove_node`, `tree.add_child`, or any other structural tree API.
+
+## 17.3 SPEC-HAL-002 §3.11 — No Interpretive Intent Resolution
+
+Widgets must not reinterpret, normalize, infer, or reconcile user intent.
+
+- **INV-PE-VERBATIM-COMMIT** (§9.1): values passed to `commit_cell` are exactly what the editor surfaced via `on_exit`. No normalization at the PE boundary.
+- **FORBID-PE-AUTO-MATCH-AT-COMMIT** (§9.2): PE does not match typed input to existing options, does not case-normalize, does not substitute closest options.
+
+Editor-internal disambiguation (e.g., ComboBox's selected option vs free-typed text) is the editor's responsibility, governed independently by SPEC-HAL-002 §3.11 within each editor's SPEC.
+
+## 17.4 SPEC-HAL-002 §4.11 — Explicit Commit Authority
+
+All commits originate from explicit user command.
+
+- **INV-PE-COMMIT-EXPLICIT** (§9.1): every commit traces to pointer activation, keyboard activation, or programmatic command via Context. Blur-disposition commits are permitted only when the blur was caused by user action within engine semantics. OS-deactivation blur, programmatic focus shifts triggered by non-user code, and other inferred signals do not commit.
+
+## 17.5 SPEC-HAL-259 — HierarchicalTabularSubstrate Architecture
+
+HTS is the sole topology authority for PE's row and column axes. PE consumes HTS APIs; PE does not extend or modify HTS or its underlying TabularSubstrate.
+
+## 17.6 SPEC-HAL-328 — Keyboard Authority, Focus, and Capture
+
+PE complies with the keyboard authority model. PE's editors are Category C (SpinBox), D (TextField), E (ComboBox / ColorPickerField), and K (KeybindEditor, SPEC-HAL-329). PE Outer is a focus-scope container during cell-mode operation (Tab is trapped per INV-PE-TAB-PE-DRIVEN, §10.4); Escape is owned unconditionally by the framework per SPEC-HAL-328 §3.2 and FORBID-KBD-ESCAPE-SEMANTICS.
+
+---
+
+# 18. Resolved Decisions
+
+The Step 2 design document raised two open questions for JC. Resolutions are in force here:
+
+## 18.1 KeyBinding editor (Step 2 §14.1, OQ6)
+
+**Resolved: SPEC-HAL-329 (forthcoming) — a standalone `KeybindEditor` widget at `src/widgets/keybind_editor.rs`.** PE consumes it via `editor_registry.rs`. The widget produces `Shortcut` values via one-shot capture; registration with `BindingRegistry` is the consumer's responsibility, not the widget's and not PE's. See §6.4.
+
+## 18.2 Filter feature (Step 2 §14.2, OQ8)
+
+**Resolved: drop filter UI from PE per §3 Data-Layer Sovereignty.** Filtering is a data-layer concern. The consumer's `properties()` returns the filtered set; PE displays it. If a filter UI affordance is needed in the future, it returns as a separate composable widget that wraps PE and emits intents to the data layer (FORBID-PE-FILTER-IN-VIEW, §9.2; non-goal, §16).
+
+---
+
+**End of SPEC-HAL-260A.**
