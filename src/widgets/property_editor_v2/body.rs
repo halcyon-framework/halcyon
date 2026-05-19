@@ -45,11 +45,12 @@ use crate::core::widget_tree::{NodeId, WidgetKey};
 use crate::engines::cell_source::PropertyValue;
 use crate::engines::hierarchical::VisibleRow;
 use crate::utils::id::WidgetInternalId;
+use crate::widgets::checkbox::Checkbox;
 use crate::widgets::disclosure_toggle::DisclosureToggle;
 use crate::widgets::tabular_view::column::ColumnId;
 
-use super::core::PropertyEditorCore;
-use super::types::ColumnKind;
+use super::core::{EditIntent, PEIntent, PropertyEditorCore};
+use super::types::{ColumnKind, PermissionAction, PermissionQuery, PermissionResult};
 
 /// SPEC-HAL-260A §14.3: tree indentation per depth level (pixels).
 /// Matches the established PE visual cadence carried over from SPEC-HAL-260.
@@ -291,8 +292,145 @@ impl Widget for PropertyEditorBody {
             }
         }
 
-        // SPEC §14.2 steps 5–6: child reconciliation. Deferred:
-        //   step 5 → B5 (always_mounted_editors)
+        // SPEC §14.2 step 5: always_mounted_editors reconciliation (Bool
+        // cells). SPEC §6.2: Bool cells get an always-mounted Checkbox
+        // child. The toggle callback emits an EditIntent::Commit through
+        // dispatch_intent — INV-PE-INTENT-FUNNEL. Bool is the ONLY
+        // always-mounted variant; all other editable variants mount on
+        // demand via the edit session (§6.1, reconciled in B6).
+        //
+        // Eligibility: cell exists AND value is Bool AND `cell.editable`
+        // AND `permission_check(Edit)` permits. Data source is captured
+        // via Rc clone so per-cell `cell()` lookups happen outside the
+        // long-lived core borrow.
+        let core_b5 = self.core.borrow();
+        let data_source = core_b5.data_source.clone();
+        let value_col_ids: Vec<ColumnId> = core_b5.value_column_ids.clone();
+        let column_kinds_b5: HashMap<ColumnId, ColumnKind> = core_b5.column_kinds.clone();
+        let body_slots_b5: Vec<_> = core_b5.hts.column_layout().body_slots().collect();
+        drop(core_b5);
+
+        // Eligibility list: tuple shape
+        // (visible_row_index, node_id, column_id, column_index, current_bool).
+        let eligible_bool_cells: Vec<(usize, u64, ColumnId, usize, bool)> =
+            if let Some(ds) = data_source.as_ref() {
+                let ds_ref = ds.borrow();
+                let mut v = Vec::new();
+                for (vi, vr) in self.visible_rows.iter().enumerate() {
+                    for (col_idx, &col_id) in value_col_ids.iter().enumerate() {
+                        if column_kinds_b5.get(&col_id) != Some(&ColumnKind::Data) {
+                            continue;
+                        }
+                        let cell = match ds_ref.cell(vr.node_id, col_id) {
+                            Some(c) => c,
+                            None => continue,
+                        };
+                        let current_bool = match cell.value {
+                            PropertyValue::Bool(b) => b,
+                            _ => continue,
+                        };
+                        if !cell.editable {
+                            continue;
+                        }
+                        let perm = ds_ref.permission_check(PermissionQuery {
+                            row_id: vr.node_id,
+                            column_index: Some(col_idx),
+                            action: PermissionAction::Edit,
+                        });
+                        if matches!(perm, PermissionResult::Deny) {
+                            continue;
+                        }
+                        v.push((vi, vr.node_id, col_id, col_idx, current_bool));
+                    }
+                }
+                v
+            } else {
+                Vec::new()
+            };
+
+        let eligible_bool_keys: HashSet<(u64, ColumnId)> = eligible_bool_cells
+            .iter()
+            .map(|(_, n, c, _, _)| (*n, *c))
+            .collect();
+
+        // Remove stale (in pool but no longer eligible).
+        let stale_bool: Vec<(u64, ColumnId)> = self
+            .always_mounted_editors
+            .keys()
+            .filter(|key| !eligible_bool_keys.contains(key))
+            .copied()
+            .collect();
+        for key in stale_bool {
+            if let Some(child_node) = self.always_mounted_editors.remove(&key) {
+                cx.tree.remove_node(child_node);
+            }
+        }
+
+        // Mount / sync each eligible cell.
+        let checkbox_size = cx.theme.geometry.checkbox.size;
+        let cell_text_padding = cx.theme.list_geom.padding_x;
+        let checkbox_constraints = Constraints::tight(Size::new(checkbox_size, row_height));
+
+        for (vi, node_id, col_id, col_idx, current_bool) in eligible_bool_cells {
+            let key_pair = (node_id, col_id);
+            let child_node = if let Some(&existing) = self.always_mounted_editors.get(&key_pair) {
+                // Sync state from the cell value. `set_checked` does NOT
+                // fire `on_toggle_changed` (CHECKBOX-EXT) — avoids the
+                // commit re-entrancy loop on revision-driven mirror.
+                if let Some(n) = cx.tree.node_mut(existing) {
+                    if let Some(cb) = n.widget.as_any_mut().downcast_mut::<Checkbox>() {
+                        if cb.is_checked() != current_bool {
+                            cb.set_checked(current_bool);
+                        }
+                    }
+                }
+                existing
+            } else {
+                let core_rc = self.core.clone();
+                let captured_col_id = col_id;
+                let cb = Checkbox::checked(current_bool).on_toggle_changed(move |new_val| {
+                    // INV-PE-INTENT-FUNNEL: route through dispatch_intent.
+                    // The gate runs permission_check then
+                    // apply_edit_intent::Commit calls commit_cell on
+                    // the data source.
+                    let intent = PEIntent::Edit(EditIntent::Commit {
+                        row_id: node_id,
+                        column_id: captured_col_id,
+                        new_value: PropertyValue::Bool(new_val),
+                    });
+                    core_rc.borrow_mut().dispatch_intent(intent);
+                });
+                // SPEC §7.3 cell_widget_key: tag bit 0 = 1; node_id high
+                // 48 bits in bits 16-63; column_index 15 bits in bits 1-15.
+                // Disjoint from disclosure (`node_id << 1`, tag bit 0 = 0)
+                // per SPEC-7.3-FIX.
+                let key_u64 = ((node_id & 0x0000_FFFF_FFFF_FFFF) << 16)
+                    | ((col_idx as u64 & 0x7FFF) << 1)
+                    | 1;
+                let key = Some(WidgetKey::U64(key_u64));
+                let child = cx.tree.add_child(self_node_id, Box::new(cb), key, 0);
+                self.always_mounted_editors.insert(key_pair, child);
+                child
+            };
+
+            cx.layout_child(child_node, checkbox_constraints);
+
+            // Position: cell leading edge + text_padding, centered
+            // vertically. Slot lookup is unconditional — eligibility was
+            // derived from value_col_ids ∩ ColumnKind::Data, so the slot
+            // must exist (else there's a column-registration mismatch).
+            if let Some(slot) = body_slots_b5.iter().find(|s| s.column_id == col_id) {
+                let cb_x = slot.x + cell_text_padding;
+                let cy_offset = (row_height - checkbox_size) / 2.0;
+                let by = (self.first_sorted + vi) as f32 * row_height + cy_offset;
+                cx.set_child_rect(
+                    child_node,
+                    RectF::new(cb_x, by, checkbox_size, checkbox_size),
+                );
+            }
+        }
+
+        // SPEC §14.2 step 6: edit-session editor reconciliation. Deferred:
         //   step 6 → B6 (current_edit_node + edit-session mount/unmount)
 
         // SPEC §14.2 step 7: tree_col_clip in widget-local coordinates.

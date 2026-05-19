@@ -291,10 +291,17 @@ impl PropertyEditorCore {
     // Helpers — stubs in T4; full bodies land with their call sites.
     // ------------------------------------------------------------------------
 
-    /// Map ColumnId → display column index. Phase O: lookup against the
-    /// HTS column model + value_column_ids ordering.
-    fn column_index_of(&self, _column_id: ColumnId) -> usize {
-        0
+    /// Map ColumnId → display column index (position in `value_column_ids`).
+    /// Used by `build_permission_query` for the gate's `column_index` and by
+    /// Body to encode `cell_widget_key` (SPEC §7.3). Callers must pass Data
+    /// column IDs; NonData / unregistered IDs return `usize::MAX` as a "no
+    /// valid index" sentinel — gate consumers should treat that as
+    /// "not cell-specific" and degrade gracefully.
+    fn column_index_of(&self, column_id: ColumnId) -> usize {
+        self.value_column_ids
+            .iter()
+            .position(|&id| id == column_id)
+            .unwrap_or(usize::MAX)
     }
 
     /// Map row index (HTS visible-row index) → node_id. Phase B: lookup
@@ -308,11 +315,53 @@ impl PropertyEditorCore {
     /// and `last_data_column` per §10.3.
     fn apply_column_intent(&mut self, _intent: ColumnIntent) {}
 
-    /// Apply an edit-cycle intent. Phase B: Begin sets `edit_session`;
-    /// Commit / Cancel / CommitAndAdvance clear and (for the advance case)
-    /// re-set with the new cell coordinates. INV-PE-SINGLE-EDIT enforced
-    /// here.
-    fn apply_edit_intent(&mut self, _intent: EditIntent) {}
+    /// Apply an edit-cycle intent. B5 fills the Commit case (drives the
+    /// always-mounted Bool Checkbox commit path and any other Commit
+    /// emitter). Begin / Cancel / CommitAndAdvance stay stubbed until
+    /// their call sites land (B6 / O3); INV-PE-SINGLE-EDIT will be
+    /// enforced once Begin lands.
+    fn apply_edit_intent(&mut self, intent: EditIntent) {
+        match intent {
+            EditIntent::Commit {
+                row_id,
+                column_id,
+                new_value,
+            } => {
+                if let Some(ds) = &self.data_source {
+                    let mut ds_mut = ds.borrow_mut();
+                    let accepted = ds_mut.commit_cell(row_id, column_id, new_value.clone());
+                    if accepted {
+                        // Clear validation error and clear the edit
+                        // session if this commit ended one. Bool's
+                        // always-mounted Checkbox does not open a
+                        // session, so the check is a no-op for Bool but
+                        // active for future inline-editor commits.
+                        self.validation_error = None;
+                        if self.edit_session.as_ref().map(|s| (s.row_id, s.column_id))
+                            == Some((row_id, column_id))
+                        {
+                            self.edit_session = None;
+                        }
+                    } else {
+                        // Commit rejected per SPEC §5.3 — capture the
+                        // `validate` error message. None if validate
+                        // returned Ok despite commit_cell rejecting
+                        // (consumer's prerogative; PE displays whatever
+                        // validate returned).
+                        self.validation_error =
+                            ds_mut.validate(row_id, column_id, &new_value).err();
+                    }
+                }
+            }
+            // Bodies land with their call sites:
+            //   Begin            → B6 (mount-on-demand editor)
+            //   Cancel           → B6 (editor exit path)
+            //   CommitAndAdvance → O3 (keyboard advance handler)
+            EditIntent::Begin { .. } => {}
+            EditIntent::Cancel { .. } => {}
+            EditIntent::CommitAndAdvance { .. } => {}
+        }
+    }
 
     /// Apply a tree-structural intent. Phase O / B4: `hts.toggle_by_id`
     /// for `ToggleExpand`.
