@@ -7,6 +7,7 @@
 // or rendering dependencies.
 // =============================================================================
 
+pub mod cell_source;
 pub mod column_geometry;
 pub mod hierarchical;
 pub mod row_topology;

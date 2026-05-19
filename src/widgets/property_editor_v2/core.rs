@@ -28,6 +28,7 @@ use crate::core::ordered_selection::{
 };
 use crate::core::scroll_container::HorizontalScrollLink;
 use crate::core::widget_tree::NodeId;
+use crate::engines::cell_source::PropertyValue;
 use crate::engines::hierarchical::HierarchicalTabularSubstrate;
 use crate::utils::id::TreeWidgetId;
 use crate::widgets::tabular_view::column::ColumnId;
@@ -35,7 +36,7 @@ use crate::widgets::tabular_view::column::ColumnId;
 use super::policy::PropertyEditorPolicy;
 use super::types::{
     AdvanceDirection, ColumnKind, PermissionAction, PermissionQuery, PermissionResult,
-    PropertyDataSource, PropertyNode, PropertyValue,
+    PropertyDataSource, PropertyNode,
 };
 
 // ----------------------------------------------------------------------------

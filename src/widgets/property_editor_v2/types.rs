@@ -2,134 +2,42 @@
 // SPEC-HAL-260A §5: PropertyEditor Data Model
 // =============================================================================
 //
-// PropertyValue carries over from SPEC-HAL-260 with two variant signature
-// updates per §5.1:
-//   * KeyBinding now carries the canonical Shortcut from SPEC-HAL-020A
-//     (src/runtime/actions.rs), not a free-form string.
-//   * ReadOnly wraps another PropertyValue (Boxed for size).
+// PropertyValue and Cell + the CellSource trait live in
+// `src/engines/cell_source/mod.rs` — universal cell-access foundation
+// shared with future tabular widgets (flat data grids, spreadsheets).
 //
-// PropertyNode is verbatim carryover.
-//
-// PropertyDataSource is slimmer than SPEC-HAL-260's trait: no separate
-// commit(), no value_columns(), no cell_value(). Permission gate is added.
-// Old PE module retains the old trait — T2 does not touch it.
-//
-// §5.4-§5.6 introduce ColumnKind, EditExitReason, AdvanceDirection, and the
-// permission types.
+// This file holds the PE-specific types:
+//   - PropertyNode: tree-structural row metadata (node_id, label, parent
+//     linkage, section flag). NO value — values come from the CellSource
+//     via cell(row_id, column_id).
+//   - PropertyDataSource: extends CellSource with tree topology (nodes())
+//     and the §13 permission gate.
+//   - ColumnKind, EditExitReason, AdvanceDirection, PermissionQuery /
+//     PermissionAction / PermissionResult.
 
-use crate::core::paint::Color;
-use crate::core::scene::linear_to_srgb;
-use crate::runtime::actions::Shortcut;
+use crate::engines::cell_source::CellSource;
 
 // ----------------------------------------------------------------------------
-// §5.1 PropertyValue
+// §5.2 PropertyNode
 // ----------------------------------------------------------------------------
 
-/// Value types supported by PropertyEditor.
+/// A single property row in the PropertyEditor tree.
 ///
-/// Each variant determines which editor widget mounts in the value cell.
-/// `Bool` is always-mounted (Checkbox, §6.2); the other editable variants
-/// mount on demand via the active edit session (§6.1).
-#[derive(Debug, Clone)]
-pub enum PropertyValue {
-    /// Free-form text. Mounts TextField (SPEC-HAL-013, 014).
-    String(String),
-    /// Integer value. Mounts SpinBox (SPEC-HAL-212).
-    Integer(i64),
-    /// Floating point value. Mounts SpinBox (SPEC-HAL-212).
-    Float(f64),
-    /// Boolean toggle. Always-mounted Checkbox (§6.2).
-    Bool(bool),
-    /// Choice from fixed options. Mounts ComboBox (SPEC-HAL-201–206).
-    Choice {
-        selected: usize,
-        options: Vec<String>,
-    },
-    /// Color value. Mounts ColorPickerField (SPEC-HAL-272).
-    Color(Color),
-    /// Key binding. Mounts KeybindEditor (SPEC-HAL-329).
-    ///
-    /// SPEC-HAL-260A §5.1: carries the canonical `Shortcut` from
-    /// `src/runtime/actions.rs` (Action System, SPEC-HAL-020A), NOT a
-    /// free-form string. Display uses `Shortcut::to_display_string()`.
-    KeyBinding(Shortcut),
-    /// Read-only wrapper. Renders the inner value's display_text() but is
-    /// non-editable. Boxed to keep the enum size bounded.
-    ReadOnly(Box<PropertyValue>),
-    /// Section header (group label, no value). No editor.
-    Section,
-}
-
-impl PropertyValue {
-    /// Display string for the value column.
-    pub fn display_text(&self) -> String {
-        match self {
-            PropertyValue::String(s) => s.clone(),
-            PropertyValue::Integer(n) => n.to_string(),
-            PropertyValue::Float(f) => format!("{:.2}", f),
-            PropertyValue::Bool(b) => {
-                if *b {
-                    "Yes".to_string()
-                } else {
-                    "No".to_string()
-                }
-            }
-            PropertyValue::Choice { selected, options } => {
-                options.get(*selected).cloned().unwrap_or_default()
-            }
-            PropertyValue::Color(c) => {
-                // Color stores linear RGB internally; convert to sRGB for hex.
-                let r = linear_to_srgb(c.r);
-                let g = linear_to_srgb(c.g);
-                let b = linear_to_srgb(c.b);
-                format!(
-                    "#{:02X}{:02X}{:02X}",
-                    (r * 255.0).round().clamp(0.0, 255.0) as u8,
-                    (g * 255.0).round().clamp(0.0, 255.0) as u8,
-                    (b * 255.0).round().clamp(0.0, 255.0) as u8,
-                )
-            }
-            PropertyValue::KeyBinding(s) => s.to_display_string(),
-            PropertyValue::ReadOnly(inner) => inner.display_text(),
-            PropertyValue::Section => String::new(),
-        }
-    }
-
-    /// Whether the variant supports edit.
-    ///
-    /// SPEC-HAL-260A §5.1: Section and ReadOnly are non-editable; all other
-    /// variants are editable when the per-cell permission gate (§13) permits.
-    pub fn is_editable(&self) -> bool {
-        !matches!(self, PropertyValue::Section | PropertyValue::ReadOnly(_))
-    }
-
-    /// Whether this value type is a section header.
-    pub fn is_section(&self) -> bool {
-        matches!(self, PropertyValue::Section)
-    }
-}
-
-// ----------------------------------------------------------------------------
-// §5.2 PropertyNode (carried over from SPEC-HAL-260)
-// ----------------------------------------------------------------------------
-
-/// A single property in the PropertyEditor tree.
-///
-/// One node per row. Holds the node's identity, parent linkage, the column-0
-/// value, and editable flag. Mapping to multi-column layouts is handled by
-/// the policy / column model (not in this file).
+/// Tree-structural metadata ONLY — identity, label, parent linkage, section
+/// flag. Cell values are NOT carried by PropertyNode; they come from the
+/// `CellSource` via `cell(row_id, column_id)` (see
+/// `src/engines/cell_source/mod.rs`).
 pub struct PropertyNode {
     /// Stable identifier. Maps 1:1 to HTS NodeMeta.node_id.
     pub node_id: u64,
-    /// Display name shown in the name column.
+    /// Display name shown in the tree column.
     pub label: String,
-    /// Current value (column 0).
-    pub value: PropertyValue,
-    /// Whether the user can edit this property at all (subject to the
-    /// per-cell permission gate at §13).
-    pub editable: bool,
     /// Parent node_id (None for root-level properties).
     pub parent_id: Option<u64>,
+    /// Section header flag. Section rows have no editable cells; PE Body
+    /// paints them with a distinct background per §14.3. Cells for section
+    /// rows return `None` from `CellSource::cell()`.
+    pub is_section: bool,
 }
 
 // ----------------------------------------------------------------------------
@@ -138,33 +46,13 @@ pub struct PropertyNode {
 
 /// Data source for PropertyEditor.
 ///
-/// SPEC-HAL-260A §5.3: slimmer than the prior SPEC-HAL-260 trait — no
-/// separate `commit(...)`, no `value_columns()`, no `cell_value(...)`.
-/// Column layout is governed by the policy / column model, not by the
-/// data source.
-pub trait PropertyDataSource {
-    /// Return the full property tree.
-    fn properties(&self) -> Vec<PropertyNode>;
-
-    /// Monotonic revision counter. PropertyEditor re-reads `properties()`
-    /// when revision changes.
-    fn revision(&self) -> u64;
-
-    /// Commit a value edit for a specific cell. Returns `true` to accept,
-    /// `false` to reject. On rejection, PE displays the `validate` error
-    /// (if any) inline against the editing cell.
-    fn commit_cell(&mut self, row_id: u64, column_index: usize, new_value: PropertyValue) -> bool;
-
-    /// Validate a candidate value before commit. Returns `Ok(())` if valid,
-    /// `Err(msg)` if invalid. Default: always valid.
-    fn validate(
-        &self,
-        _row_id: u64,
-        _column_index: usize,
-        _candidate: &PropertyValue,
-    ) -> Result<(), String> {
-        Ok(())
-    }
+/// Extends `CellSource` (universal cell access — `cell()`, `commit_cell()`,
+/// `validate()`, `revision()`) with PE-specific concerns: tree topology
+/// (`nodes()`) and the §13 permission gate.
+pub trait PropertyDataSource: CellSource {
+    /// Return the full property tree (rows as PropertyNode topology). Cell
+    /// values come separately via `CellSource::cell()`.
+    fn nodes(&self) -> Vec<PropertyNode>;
 
     /// Per-cell permission gate. Default: always permit (preserves today's
     /// behavior for callers that have not opted into the access policy).

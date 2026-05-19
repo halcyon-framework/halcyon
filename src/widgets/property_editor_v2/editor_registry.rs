@@ -47,13 +47,16 @@ use crate::widgets::spin_box::SpinBox;
 use crate::widgets::tabular_view::column::ColumnId;
 use crate::widgets::text_field::TextField;
 
-use super::types::{EditExitReason, PropertyValue};
+use crate::engines::cell_source::PropertyValue;
+
+use super::types::EditExitReason;
 
 /// SPEC-HAL-260A §6.3: mount-on-demand factory. Given a `PropertyValue`,
 /// returns the corresponding editor widget with `on_exit` wired into the
 /// editor's commit/cancel callbacks. Panics for variants that are not
-/// editor-mounted: `Bool` is always-mounted (§6.2); `ReadOnly` and
-/// `Section` are not editable.
+/// editor-mounted: `Bool` is always-mounted (§6.2); `ReadOnly` is not
+/// editable. Section rows have no editable cells — Body's edit-cycle gate
+/// rejects them before calling here.
 pub(crate) fn create_edit_widget(
     value: &PropertyValue,
     cell_key: (u64, ColumnId),
@@ -76,7 +79,6 @@ pub(crate) fn create_edit_widget(
         PropertyValue::KeyBinding(s) => Box::new(make_keybind_editor(*s, cell_key, on_exit)),
         PropertyValue::Bool(_) => panic!("Bool is always-mounted; not editor-produced"),
         PropertyValue::ReadOnly(_) => panic!("ReadOnly is non-editable"),
-        PropertyValue::Section => panic!("Section is non-editable"),
     }
 }
 
