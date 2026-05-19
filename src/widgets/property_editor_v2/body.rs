@@ -1174,6 +1174,91 @@ impl Widget for PropertyEditorBody {
                     cx.invalidate_layout();
                     true
                 }
+                PointerEventKind::DoubleClick => {
+                    // SPEC §10.5: activation behavior on the hit cell.
+                    // - NonData column (tree column) + row has children
+                    //   → toggle expand. Direct `hts.toggle_by_id` call,
+                    //   matching B4's disclosure pattern (Tree topology
+                    //   bypass of the intent funnel — pre-existing; META
+                    //   cleanup tracked separately).
+                    // - Data column + cell editable + value not Bool /
+                    //   ReadOnly → emit EditIntent::Begin through the
+                    //   funnel. Permission gate runs; on accept,
+                    //   apply_edit_intent::Begin sets edit_session and
+                    //   B6's reconciliation mounts the editor next pass.
+                    if phase != EventPhase::Target {
+                        return false;
+                    }
+                    if pe.button != Some(PointerButton::Primary) {
+                        return false;
+                    }
+                    let Some(rect) = cx.widget_global_rect() else {
+                        return false;
+                    };
+                    let local_x = pe.global_pos.0 - rect.x;
+                    if self.is_on_separator(local_x) {
+                        return false;
+                    }
+                    let local_y = pe.global_pos.1 - rect.y;
+                    let (node_id, col_id) = match self.hit_test_cell(local_x, local_y) {
+                        Some(pair) => pair,
+                        None => return false,
+                    };
+                    let has_children = self
+                        .visible_rows
+                        .iter()
+                        .find(|vr| vr.node_id == node_id)
+                        .map(|vr| vr.has_children)
+                        .unwrap_or(false);
+                    let column_kind = self.core.borrow().column_kinds.get(&col_id).copied();
+                    match column_kind {
+                        Some(ColumnKind::NonData) => {
+                            if !has_children {
+                                return false;
+                            }
+                            self.core.borrow_mut().hts.toggle_by_id(node_id);
+                            cx.invalidate_layout();
+                            true
+                        }
+                        Some(ColumnKind::Data) => {
+                            // Determine eligibility: cell exists, is
+                            // editable, value is not Bool (always-mounted
+                            // Checkbox owns Bool toggle per §6.2) and not
+                            // ReadOnly (structurally non-editable). The
+                            // permission gate runs inside dispatch_intent;
+                            // we do not pre-check it.
+                            let editable_non_bool = {
+                                let core = self.core.borrow();
+                                let ds = core.data_source.clone();
+                                drop(core);
+                                ds.as_ref()
+                                    .and_then(|ds| {
+                                        ds.borrow().cell(node_id, col_id).map(|c| {
+                                            c.editable
+                                                && !matches!(
+                                                    c.value,
+                                                    PropertyValue::Bool(_)
+                                                        | PropertyValue::ReadOnly(_)
+                                                )
+                                        })
+                                    })
+                                    .unwrap_or(false)
+                            };
+                            if !editable_non_bool {
+                                return false;
+                            }
+                            self.core.borrow_mut().dispatch_intent(PEIntent::Edit(
+                                EditIntent::Begin {
+                                    row_id: node_id,
+                                    column_id: col_id,
+                                },
+                            ));
+                            cx.invalidate_layout();
+                            true
+                        }
+                        None => false,
+                    }
+                }
                 _ => false,
             },
             _ => false,
