@@ -19,7 +19,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use crate::core::event::{Event, EventPhase, KeyCode};
+use crate::core::event::{CursorIcon, Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::ordered_selection::{
@@ -44,6 +44,45 @@ const DEFAULT_ROW_HEIGHT: f32 = 24.0;
 /// Reserved height for the header strip (pixels). O2 paints the header
 /// background, column titles, and column separators into this region.
 const DEFAULT_HEADER_HEIGHT: f32 = 24.0;
+
+/// Hit-test slop for column separator detection (pixels, each side).
+/// Mirrors `tree_view::SEPARATOR_HIT_HALF_WIDTH` at tree_view.rs:127.
+const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
+
+/// Column resize state machine. Mirrors TreeView's `ResizeState`
+/// (tree_view.rs:133–145). States: `Idle → Armed → Dragging → Idle`.
+///
+/// - `Armed`: PointerDown landed on a separator. `start_x` and
+///   `initial_width` are captured; no drag has started yet.
+/// - `Dragging`: first PointerMove after Arm transitions here, the
+///   pointer is captured by PE Outer, and subsequent Moves stream
+///   width updates to HTS until PointerUp.
+///
+/// SPEC §10.5 forbids PE Escape handling; consequently there is no
+/// `cancel_resize` path that rolls back to `initial_width` — the
+/// `initial_width` field is kept for shape parity with TreeView but is
+/// unread today. (If a future SPEC amendment ever permits PE-side
+/// Escape, the rollback restores trivially.)
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ResizeState {
+    Idle,
+    Armed {
+        column_id: ColumnId,
+        start_x: f32,
+        initial_width: f32,
+    },
+    Dragging {
+        column_id: ColumnId,
+        start_x: f32,
+        initial_width: f32,
+    },
+}
+
+impl Default for ResizeState {
+    fn default() -> Self {
+        Self::Idle
+    }
+}
 
 /// Compute scroll target to reveal the currently focused row.
 ///
@@ -118,6 +157,11 @@ pub struct PropertyEditor {
     /// Cached body height from the last layout pass. Used by row-axis
     /// keyboard handling (PageUp/PageDown page size).
     body_height: f32,
+    /// O4: column resize state machine. `Idle` between drags; `Armed`
+    /// from PointerDown on a separator until first PointerMove;
+    /// `Dragging` while the pointer is captured streaming width
+    /// updates. See `ResizeState` doc above.
+    resize_state: ResizeState,
 }
 
 impl PropertyEditor {
@@ -208,7 +252,86 @@ impl PropertyEditor {
             })),
             header_height: DEFAULT_HEADER_HEIGHT,
             body_height: 0.0,
+            resize_state: ResizeState::Idle,
         }
+    }
+
+    // =========================================================================
+    // O4: column resize internals (SPEC-HAL-260A §8.2 / §11.2)
+    // =========================================================================
+
+    /// Hit-test header separators against a viewport-local X coordinate.
+    /// Returns the column whose right-edge separator is within
+    /// `SEPARATOR_HIT_HALF_WIDTH` of `local_x`. Skips the rightmost
+    /// column (no separator after it). Direct port of
+    /// `TreeView::hit_test_separator` (tree_view.rs:352–377).
+    ///
+    /// Uses `try_column_layout()` (non-panicking) because geometry may
+    /// not be resolved during event dispatch — same reason TreeView's
+    /// event-path code does (line 358).
+    ///
+    /// Scrollable-domain slots are tested in content-local space
+    /// (`local_x + scroll_x`) to keep hit-bands aligned with their
+    /// painted positions after horizontal scroll.
+    fn hit_test_separator(&self, local_x: f32) -> Option<ColumnId> {
+        let core = self.core.borrow();
+        let scroll_x = core
+            .horizontal_scroll_link
+            .as_ref()
+            .map_or(0.0, |l| l.get());
+        let slots: Vec<_> = core.hts.try_column_layout()?.header_slots().collect();
+        drop(core);
+
+        if slots.is_empty() {
+            return None;
+        }
+
+        for slot in &slots[..slots.len().saturating_sub(1)] {
+            let sep_x = slot.x + slot.width - 1.0;
+            let test_x = if slot.scroll_domain == ColumnScrollDomain::Scrollable {
+                local_x + scroll_x
+            } else {
+                local_x
+            };
+            if (test_x - sep_x).abs() <= SEPARATOR_HIT_HALF_WIDTH {
+                return Some(slot.column_id);
+            }
+        }
+        None
+    }
+
+    /// Resolve a column's current width via the HTS geometry view.
+    /// Returns None if geometry is unresolved this evaluation (e.g.
+    /// pre-first-layout) or the column id is not registered. Mirrors
+    /// `TreeView::get_column_width` (tree_view.rs:408–414).
+    fn get_column_width(&self, column_id: ColumnId) -> Option<f32> {
+        let core = self.core.borrow();
+        core.hts
+            .try_column_layout()?
+            .get(column_id)
+            .map(|s| s.width)
+    }
+
+    /// Apply a new column width via HTS. HTS internally clamps to the
+    /// column's `min_width` per the `Column` model (PE's defaults:
+    /// Name 100px, Value 80px — `new()` lines 139–140). Mirrors
+    /// `TreeView::apply_column_width` (tree_view.rs:417–422).
+    fn apply_column_width(&mut self, column_id: ColumnId, width: f32) {
+        self.core
+            .borrow_mut()
+            .hts
+            .set_column_width(column_id, width);
+    }
+
+    /// Commit current resize state: width sticks, all transient
+    /// affordance flags clear. Called from PointerUp (both Armed and
+    /// Dragging paths). Mirrors `TreeView::finalize_resize`
+    /// (tree_view.rs:425–430).
+    fn finalize_resize(&mut self) {
+        self.resize_state = ResizeState::Idle;
+        let mut core = self.core.borrow_mut();
+        core.active_resize_separator = None;
+        core.hovered_separator = None;
     }
 
     /// Create the body content widget (`PropertyEditorBody`).
@@ -394,6 +517,165 @@ impl Widget for PropertyEditor {
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        // -----------------------------------------------------------------
+        // O4: column resize (SPEC-HAL-260A §8.2 / §11.2).
+        //
+        // Mirrors `TreeView::handle_event`'s pointer block
+        // (tree_view.rs:972–1043 Move; 1048–1109 Down; 1114–1136 Up).
+        //
+        // Phase discipline (INV-SEPARATOR-HITTEST-EXCLUDES-SCROLLBAR):
+        //   - Move(Idle), Down, Up(Armed) accept Target + Bubble only.
+        //     Capture-phase routing in those states is reserved for
+        //     ScrollArea horizontal-scrollbar overlay hits.
+        //   - Move(Dragging) and Up(Dragging) accept Target + Capture
+        //     because the captured pointer routes through Capture once
+        //     the drag transition has taken capture.
+        //
+        // SPEC §10.5 forbids PE-side Escape handling: no drag-cancel
+        // on Escape. If a drag is in flight when the framework releases
+        // the pointer (e.g. capture revoked), the next PointerUp from
+        // Idle just no-ops; state will reset on a subsequent
+        // PointerDown / Up cycle. Acceptable for the conformant path.
+        // -----------------------------------------------------------------
+        if let Event::Pointer(pe) = event {
+            match pe.kind {
+                // ----------------------------------------------------
+                // Move
+                // ----------------------------------------------------
+                PointerEventKind::Move => match self.resize_state {
+                    ResizeState::Idle => {
+                        if phase != EventPhase::Target && phase != EventPhase::Bubble {
+                            return false;
+                        }
+                        if cx.has_pointer_capture() {
+                            return false;
+                        }
+                        let Some(rect) = cx.widget_global_rect() else {
+                            return false;
+                        };
+                        let local_x = pe.global_pos.0 - rect.x;
+                        let hit_sep = self.hit_test_separator(local_x);
+                        self.core.borrow_mut().hovered_separator = hit_sep;
+                        if hit_sep.is_some() {
+                            cx.request_cursor(CursorIcon::ColResize);
+                        }
+                        return false;
+                    }
+                    ResizeState::Armed {
+                        column_id,
+                        start_x,
+                        initial_width,
+                    } => {
+                        // First move after arm: transition Armed →
+                        // Dragging, take pointer capture, apply the
+                        // first width delta.
+                        self.resize_state = ResizeState::Dragging {
+                            column_id,
+                            start_x,
+                            initial_width,
+                        };
+                        cx.capture_pointer(PointerButton::Primary);
+                        let delta_x = pe.global_pos.0 - start_x;
+                        let new_width = initial_width + delta_x;
+                        self.apply_column_width(column_id, new_width);
+                        cx.invalidate_layout();
+                        if let Some(body_id) = self.core.borrow().body_widget_id {
+                            cx.invalidate_layout_by_id(body_id);
+                        }
+                        cx.request_continuous_frames();
+                        cx.request_cursor(CursorIcon::ColResize);
+                        return true;
+                    }
+                    ResizeState::Dragging {
+                        column_id,
+                        start_x,
+                        initial_width,
+                    } => {
+                        if phase != EventPhase::Capture && phase != EventPhase::Target {
+                            return false;
+                        }
+                        let delta_x = pe.global_pos.0 - start_x;
+                        let new_width = initial_width + delta_x;
+                        self.apply_column_width(column_id, new_width);
+                        cx.invalidate_layout();
+                        if let Some(body_id) = self.core.borrow().body_widget_id {
+                            cx.invalidate_layout_by_id(body_id);
+                        }
+                        cx.request_continuous_frames();
+                        cx.request_cursor(CursorIcon::ColResize);
+                        return true;
+                    }
+                },
+                // ----------------------------------------------------
+                // Down — arm resize on separator hit
+                // ----------------------------------------------------
+                PointerEventKind::Down => {
+                    if pe.button != Some(PointerButton::Primary) {
+                        return false;
+                    }
+                    if !matches!(self.resize_state, ResizeState::Idle) {
+                        return false;
+                    }
+                    if phase != EventPhase::Target && phase != EventPhase::Bubble {
+                        return false;
+                    }
+                    if cx.has_pointer_capture() {
+                        return false;
+                    }
+                    let Some(rect) = cx.widget_global_rect() else {
+                        return false;
+                    };
+                    let local_x = pe.global_pos.0 - rect.x;
+                    let Some(column_id) = self.hit_test_separator(local_x) else {
+                        return false;
+                    };
+                    let initial_width = self.get_column_width(column_id).unwrap_or(100.0);
+                    self.resize_state = ResizeState::Armed {
+                        column_id,
+                        start_x: pe.global_pos.0,
+                        initial_width,
+                    };
+                    self.core.borrow_mut().active_resize_separator = Some(column_id);
+                    cx.request_cursor(CursorIcon::ColResize);
+                    return true;
+                }
+                // ----------------------------------------------------
+                // Up — finalize resize (commit current width)
+                // ----------------------------------------------------
+                PointerEventKind::Up => {
+                    if pe.button != Some(PointerButton::Primary) {
+                        return false;
+                    }
+                    match self.resize_state {
+                        ResizeState::Dragging { .. } => {
+                            if phase == EventPhase::Capture || phase == EventPhase::Target {
+                                cx.release_pointer();
+                                self.finalize_resize();
+                                return true;
+                            }
+                            return false;
+                        }
+                        ResizeState::Armed { .. } => {
+                            if phase == EventPhase::Target || phase == EventPhase::Bubble {
+                                self.finalize_resize();
+                                return true;
+                            }
+                            return false;
+                        }
+                        ResizeState::Idle => {
+                            return false;
+                        }
+                    }
+                }
+                // ----------------------------------------------------
+                // All other pointer kinds (Scroll, DoubleClick,
+                // TripleClick, DragStart): not handled by O4. Returning
+                // false lets the event continue its normal phase walk.
+                // ----------------------------------------------------
+                _ => return false,
+            }
+        }
+
         // O3a: row-axis keyboard navigation only. Target-only —
         // bubble / capture phases are not consumed here. O3b adds Left
         // / Right (column nav); O3c adds Enter / Space / F2 / Escape;
