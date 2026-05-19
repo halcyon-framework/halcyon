@@ -21,6 +21,7 @@ pub(crate) mod body;
 pub(crate) mod core;
 pub(crate) mod editor_registry;
 pub mod policy;
+pub(crate) mod property_editor;
 pub mod types;
 
 // Re-export the universal cell-access types under PE v2 for ergonomic
@@ -33,6 +34,7 @@ pub use policy::{
     PointerDownAction, PropertyEditorPolicy, SectionCursorColumn, TabBoundary, TabRowEnd,
     WrapBehavior,
 };
+pub use property_editor::PropertyEditor;
 pub use types::{
     AdvanceDirection, ColumnKind, EditExitReason, PermissionAction, PermissionQuery,
     PermissionResult, PropertyDataSource, PropertyNode,
