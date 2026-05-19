@@ -310,6 +310,49 @@ impl PropertyEditorCore {
         0
     }
 
+    /// SPEC-HAL-260A §5.2: row carries the Section flag.
+    ///
+    /// Returns `false` for unknown row ids (data not yet loaded, stale
+    /// id from a prior revision). Treated as a Data row in that case;
+    /// callers using `navigable_columns_for_row` will see the full
+    /// column list, which is the safe default.
+    pub(crate) fn is_section_row(&self, row_id: u64) -> bool {
+        self.property_nodes
+            .get(&row_id)
+            .map_or(false, |n| n.is_section)
+    }
+
+    /// SPEC-HAL-260A §10.2: ordered list of columns navigable by the
+    /// cursor on the given row.
+    ///
+    /// - Section rows: only the tree column. FORBID-PE-SECTION-DATA-CURSOR
+    ///   (Step 1 §12) forbids Data-column cursor placement on Section
+    ///   rows, so cell-mode navigation must never propose one.
+    /// - Data rows: every registered column in HTS display order
+    ///   (`column_layout().header_slots()`: pinned-left → scrollable →
+    ///   pinned-right). Matches the slot order O3b's `next_column`
+    ///   walks for Left / Right arrow navigation.
+    ///
+    /// Allocates `Vec<ColumnId>` per call. Acceptable at keyboard rate.
+    /// SPEC §10.2 sketches the signature as `&[ColumnId]` over a
+    /// cached `all_columns_in_order` field; that cache is a future
+    /// optimization, not part of this task.
+    pub(crate) fn navigable_columns_for_row(&self, row_id: u64) -> Vec<ColumnId> {
+        // Bind the GeometryView to a local; otherwise the temporary
+        // returned by `column_layout()` drops at end-of-expression while
+        // `header_slots()`'s iterator still borrows it (E0716).
+        let layout = self.hts.column_layout();
+        if self.is_section_row(row_id) {
+            layout
+                .header_slots()
+                .filter(|s| s.column_id == self.tree_column_id)
+                .map(|s| s.column_id)
+                .collect()
+        } else {
+            layout.header_slots().map(|s| s.column_id).collect()
+        }
+    }
+
     /// Apply a column-axis intent. SPEC-HAL-260A §10.2 / §10.3:
     /// `focused_column` updates unconditionally for any intent target;
     /// `last_data_column` tracks the most recently focused Data column.

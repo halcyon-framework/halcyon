@@ -35,7 +35,7 @@ use crate::widgets::tabular_view::column::ColumnId;
 
 use super::body::PropertyEditorBody;
 use super::core::{ColumnIntent, PEIntent, PropertyEditorCore};
-use super::policy::PropertyEditorPolicy;
+use super::policy::{PropertyEditorPolicy, TabBoundary, TabRowEnd};
 use super::types::ColumnKind;
 
 /// Default row height for PE rows (pixels). Matches the old PE baseline.
@@ -463,6 +463,203 @@ impl Widget for PropertyEditor {
                 .dispatch_intent(PEIntent::Selection(OrderedSelectionAction::ToggleFocused));
             cx.invalidate_layout();
             return true;
+        }
+
+        // O3d: Tab / Shift+Tab cell traversal (Navigation mode).
+        // SPEC-HAL-260A §10.4 + INV-PE-TAB-PE-DRIVEN: PE consumes Tab
+        // inside its focus scope; the framework's focus_next chain is
+        // reserved for boundary exits (suppressed here by
+        // tab_at_last_cell = NoOp default).
+        //
+        // Forward (direction = +1) / Shift+Tab (direction = -1):
+        // - Within row: step to next / previous navigable column.
+        // - At row-end column: per `tab_at_row_end` — StayInRow consumes
+        //   without movement; WrapToNextRow attempts a row-axis move via
+        //   FocusNext / FocusPrevious, then column-resets to the first /
+        //   last navigable column of the new row.
+        // - At PE's overall last (or first) cell: per `tab_at_last_cell`
+        //   — NoOp consumes without movement; WrapToFirstCell wraps to
+        //   the first / last row and first / last navigable column.
+        //
+        // Ctrl / Meta / Alt + Tab is NOT consumed — those modifier combos
+        // belong to app-level or OS-level handlers.
+        if matches!(key.key_code, KeyCode::Tab) {
+            if key.modifiers.ctrl || key.modifiers.meta || key.modifiers.alt {
+                return false;
+            }
+            let direction: i32 = if key.modifiers.shift { -1 } else { 1 };
+
+            // Snapshot navigation context under a single borrow.
+            let (focus_key, current_col, nav_cols, cur_row_idx, total_rows, p_row_end, p_last_cell) = {
+                let core = self.core.borrow();
+                let focus_key = core.selection.focus_key;
+                let current_col = core.focused_column;
+                let nav_cols = focus_key
+                    .map(|rk| core.navigable_columns_for_row(rk))
+                    .unwrap_or_default();
+                let total_rows = core.hts.len();
+                let cur_row_idx = focus_key.and_then(|k| core.hts.index_of(k));
+                let p_row_end = core.policy.tab_at_row_end;
+                let p_last_cell = core.policy.tab_at_last_cell;
+                (
+                    focus_key,
+                    current_col,
+                    nav_cols,
+                    cur_row_idx,
+                    total_rows,
+                    p_row_end,
+                    p_last_cell,
+                )
+            };
+
+            // No focus or no navigable columns: consume Tab (INV-F8
+            // trap) without movement.
+            let Some(_focus_key) = focus_key else {
+                return true;
+            };
+            if nav_cols.is_empty() {
+                return true;
+            }
+
+            // Locate the current column inside the navigable list.
+            // None = either no column focused yet (first Tab), or
+            // current column is stale (no longer registered / not
+            // navigable on this row kind). Both treated as "clamp to
+            // edge" — forward clamps to first, backward to last.
+            let col_pos = current_col.and_then(|c| nav_cols.iter().position(|x| *x == c));
+
+            if col_pos.is_none() {
+                let target = if direction > 0 {
+                    nav_cols[0]
+                } else {
+                    nav_cols[nav_cols.len() - 1]
+                };
+                self.core
+                    .borrow_mut()
+                    .dispatch_intent(PEIntent::Column(ColumnIntent::To { column_id: target }));
+                cx.invalidate_layout();
+                return true;
+            }
+            let col_pos = col_pos.unwrap();
+
+            // Within-row column step?
+            let can_step_within_row = if direction > 0 {
+                col_pos + 1 < nav_cols.len()
+            } else {
+                col_pos > 0
+            };
+            if can_step_within_row {
+                let new_col = if direction > 0 {
+                    nav_cols[col_pos + 1]
+                } else {
+                    nav_cols[col_pos - 1]
+                };
+                self.core
+                    .borrow_mut()
+                    .dispatch_intent(PEIntent::Column(ColumnIntent::To { column_id: new_col }));
+                cx.invalidate_layout();
+                return true;
+            }
+
+            // Row-end (forward) or row-start (backward). Consult policy.
+            let can_step_row = match (cur_row_idx, direction) {
+                (Some(i), d) if d > 0 && i + 1 < total_rows => true,
+                (Some(i), d) if d < 0 && i > 0 => true,
+                _ => false,
+            };
+
+            if can_step_row {
+                match p_row_end {
+                    TabRowEnd::StayInRow => {
+                        // Consume without movement.
+                        return true;
+                    }
+                    TabRowEnd::WrapToNextRow => {
+                        let action = if direction > 0 {
+                            OrderedSelectionAction::FocusNext
+                        } else {
+                            OrderedSelectionAction::FocusPrevious
+                        };
+                        self.core
+                            .borrow_mut()
+                            .dispatch_intent(PEIntent::Selection(action));
+                        // Re-read focus_key to discover the new row,
+                        // then column-reset.
+                        let (new_row, new_col) = {
+                            let core = self.core.borrow();
+                            let new_row = core.selection.focus_key;
+                            let new_col = new_row.and_then(|r| {
+                                let nc = core.navigable_columns_for_row(r);
+                                if direction > 0 {
+                                    nc.first().copied()
+                                } else {
+                                    nc.last().copied()
+                                }
+                            });
+                            (new_row, new_col)
+                        };
+                        if new_row.is_some() {
+                            if let Some(c) = new_col {
+                                self.core.borrow_mut().dispatch_intent(PEIntent::Column(
+                                    ColumnIntent::To { column_id: c },
+                                ));
+                            }
+                            let mut core = self.core.borrow_mut();
+                            request_scroll_to_focus(&mut core);
+                            drop(core);
+                        }
+                        cx.invalidate_layout();
+                        return true;
+                    }
+                }
+            }
+
+            // PE's overall last (forward) or first (backward) cell.
+            match p_last_cell {
+                TabBoundary::NoOp => {
+                    return true;
+                }
+                TabBoundary::WrapToFirstCell => {
+                    // Guard against empty oracle: this branch is
+                    // reachable with `total_rows == 0` when focus_key
+                    // is stale (Some but not in the oracle —
+                    // cur_row_idx then None, can_step_row then false,
+                    // falls here). `key_at` panics on out-of-bounds
+                    // per its trait docstring
+                    // (ordered_selection/mod.rs:77-78).
+                    if total_rows == 0 {
+                        return true;
+                    }
+                    let target_row_idx = if direction > 0 { 0 } else { total_rows - 1 };
+                    // `key_at` returns `u64` directly, NOT Option<u64>
+                    // (HTS impl at hierarchical/mod.rs:579-582). With
+                    // the `total_rows == 0` guard above, the call is
+                    // panic-safe.
+                    let target_row = self.core.borrow().hts.key_at(target_row_idx);
+                    let new_col = {
+                        let core = self.core.borrow();
+                        let nc = core.navigable_columns_for_row(target_row);
+                        if direction > 0 {
+                            nc.first().copied()
+                        } else {
+                            nc.last().copied()
+                        }
+                    };
+                    self.core.borrow_mut().dispatch_intent(PEIntent::Selection(
+                        OrderedSelectionAction::Select { key: target_row },
+                    ));
+                    if let Some(c) = new_col {
+                        self.core
+                            .borrow_mut()
+                            .dispatch_intent(PEIntent::Column(ColumnIntent::To { column_id: c }));
+                    }
+                    let mut core = self.core.borrow_mut();
+                    request_scroll_to_focus(&mut core);
+                    drop(core);
+                    cx.invalidate_layout();
+                    return true;
+                }
+            }
         }
 
         // Page size from cached body_height. Falls back to 10 when
