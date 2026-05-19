@@ -353,12 +353,38 @@ impl PropertyEditorCore {
                     }
                 }
             }
-            // Bodies land with their call sites:
-            //   Begin            → B6 (mount-on-demand editor)
-            //   Cancel           → B6 (editor exit path)
-            //   CommitAndAdvance → O3 (keyboard advance handler)
-            EditIntent::Begin { .. } => {}
-            EditIntent::Cancel { .. } => {}
+            // INV-PE-SINGLE-EDIT: reject Begin if a session is already
+            // active. Caller (B7 / O3) must end any existing session via
+            // Cancel or Commit first. The new session is created with
+            // both `child_widget_id` and `editor_node_id` as None; Body's
+            // reconciliation step (B6) mounts the editor and populates
+            // both fields after `add_child`.
+            EditIntent::Begin { row_id, column_id } => {
+                if self.edit_session.is_some() {
+                    return;
+                }
+                self.edit_session = Some(EditSession {
+                    row_id,
+                    column_id,
+                    child_widget_id: None,
+                    editor_node_id: None,
+                });
+                self.validation_error = None;
+            }
+            // Clear the session only if it matches the cell. Stale Cancel
+            // intents (already-ended or different-cell session) are
+            // silent no-ops — the caller is responsible for tracking
+            // which session it's ending.
+            EditIntent::Cancel { row_id, column_id } => {
+                if self.edit_session.as_ref().map(|s| (s.row_id, s.column_id))
+                    == Some((row_id, column_id))
+                {
+                    self.edit_session = None;
+                    self.validation_error = None;
+                }
+            }
+            // CommitAndAdvance → O3 (keyboard advance handler — needs
+            // column nav from §10.2).
             EditIntent::CommitAndAdvance { .. } => {}
         }
     }

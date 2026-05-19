@@ -50,7 +50,10 @@ use crate::widgets::disclosure_toggle::DisclosureToggle;
 use crate::widgets::tabular_view::column::ColumnId;
 
 use super::core::{EditIntent, PEIntent, PropertyEditorCore};
-use super::types::{ColumnKind, PermissionAction, PermissionQuery, PermissionResult};
+use super::editor_registry::create_edit_widget;
+use super::types::{
+    ColumnKind, EditExitReason, PermissionAction, PermissionQuery, PermissionResult,
+};
 
 /// SPEC-HAL-260A §14.3: tree indentation per depth level (pixels).
 /// Matches the established PE visual cadence carried over from SPEC-HAL-260.
@@ -430,8 +433,133 @@ impl Widget for PropertyEditorBody {
             }
         }
 
-        // SPEC §14.2 step 6: edit-session editor reconciliation. Deferred:
-        //   step 6 → B6 (current_edit_node + edit-session mount/unmount)
+        // SPEC §14.2 step 6: edit-session editor reconciliation. SPEC §6.3:
+        // the edit-session editor is mount-on-demand; one editor active
+        // at a time (INV-PE-SINGLE-EDIT). Body observes `core.edit_session`
+        // and transitions its `current_edit_node` accordingly.
+        //
+        // State machine:
+        //   edit_session None  + current_edit_node None  → no-op.
+        //   edit_session None  + current_edit_node Some → unmount.
+        //   edit_session Some + current_edit_node None  → mount.
+        //   edit_session Some + current_edit_node Some → reposition only.
+        //
+        // Change-cell ("session X ends, session Y begins") spans TWO
+        // layout passes — INV-PE-SINGLE-EDIT forces the caller (B7 / O3)
+        // to clear the old session before issuing Begin for the new
+        // cell.
+
+        let core_b6 = self.core.borrow();
+        let value_col_ids_b6: Vec<ColumnId> = core_b6.value_column_ids.clone();
+        let body_slots_b6: Vec<_> = core_b6.hts.column_layout().body_slots().collect();
+        let session_snapshot: Option<(u64, ColumnId)> = core_b6
+            .edit_session
+            .as_ref()
+            .map(|s| (s.row_id, s.column_id));
+        drop(core_b6);
+
+        // Step 6a: mount / unmount transition.
+        if session_snapshot.is_none() {
+            if let Some(node) = self.current_edit_node.take() {
+                cx.tree.remove_node(node);
+            }
+        } else if self.current_edit_node.is_none() {
+            let (row_id, column_id) = session_snapshot.unwrap();
+
+            // Read initial cell value via a short borrow. PropertyValue
+            // is cloneable; we clone out so the data source borrow ends
+            // before mounting (which uses self.core for the closure).
+            let initial_value: Option<PropertyValue> = self
+                .core
+                .borrow()
+                .data_source
+                .as_ref()
+                .and_then(|ds| ds.borrow().cell(row_id, column_id).map(|c| c.value));
+
+            if let Some(initial_value) = initial_value {
+                let core_rc = self.core.clone();
+                let captured_row_id = row_id;
+                let captured_col_id = column_id;
+                let on_exit: Box<dyn Fn(EditExitReason, Option<PropertyValue>)> =
+                    Box::new(move |reason, value| {
+                        // Route the editor's exit signal through the
+                        // intent funnel — INV-PE-INTENT-FUNNEL.
+                        let intent = match (reason, value) {
+                            (EditExitReason::Commit, Some(v)) => {
+                                Some(PEIntent::Edit(EditIntent::Commit {
+                                    row_id: captured_row_id,
+                                    column_id: captured_col_id,
+                                    new_value: v,
+                                }))
+                            }
+                            (EditExitReason::Cancel | EditExitReason::ForcedCancel, _) => {
+                                Some(PEIntent::Edit(EditIntent::Cancel {
+                                    row_id: captured_row_id,
+                                    column_id: captured_col_id,
+                                }))
+                            }
+                            (EditExitReason::CommitAndAdvance { direction }, Some(v)) => {
+                                Some(PEIntent::Edit(EditIntent::CommitAndAdvance {
+                                    row_id: captured_row_id,
+                                    column_id: captured_col_id,
+                                    new_value: v,
+                                    direction,
+                                }))
+                            }
+                            // (Commit, None) and (CommitAndAdvance, None):
+                            // editor signaled commit with no value → drop.
+                            _ => None,
+                        };
+                        if let Some(intent) = intent {
+                            core_rc.borrow_mut().dispatch_intent(intent);
+                        }
+                    });
+
+                let widget = create_edit_widget(&initial_value, (row_id, column_id), on_exit);
+
+                // SPEC §7.3 cell_widget_key (same encoding as B5 — tag
+                // bit 0 = 1, node_id high bits, column_index mid bits).
+                let col_idx = value_col_ids_b6
+                    .iter()
+                    .position(|&id| id == column_id)
+                    .unwrap_or(0);
+                let key_u64 =
+                    ((row_id & 0x0000_FFFF_FFFF_FFFF) << 16) | ((col_idx as u64 & 0x7FFF) << 1) | 1;
+                let key = Some(WidgetKey::U64(key_u64));
+                let child = cx.tree.add_child(self_node_id, widget, key, 0);
+                self.current_edit_node = Some(child);
+
+                // Populate the session's editor identity fields. SPEC
+                // §8.1: `editor_node_id` is read by Body's next-pass
+                // reconciliation; `child_widget_id` is read by Phase O /
+                // B7 for keyboard event routing into the editor.
+                let widget_id = cx.tree.widget_id_for_node(child);
+                if let Some(session) = self.core.borrow_mut().edit_session.as_mut() {
+                    session.editor_node_id = Some(child);
+                    session.child_widget_id = widget_id;
+                }
+            }
+        }
+
+        // Step 6b: position the active editor (whether just-mounted or
+        // persisted from previous pass). Editor occupies the full cell
+        // rect — slot.width × row_height at (slot.x, row top). If the
+        // row scrolled out of view (no entry in visible_rows), the
+        // editor stays in the tree but isn't laid out this pass; when
+        // the row scrolls back in, it gets repositioned. Active session
+        // is NOT cancelled by scroll (SPEC §11.2).
+        if let Some(editor_node) = self.current_edit_node {
+            if let Some((row_id, column_id)) = session_snapshot {
+                let vi = self.visible_rows.iter().position(|vr| vr.node_id == row_id);
+                let slot = body_slots_b6.iter().find(|s| s.column_id == column_id);
+                if let (Some(vi), Some(slot)) = (vi, slot) {
+                    let editor_constraints = Constraints::tight(Size::new(slot.width, row_height));
+                    cx.layout_child(editor_node, editor_constraints);
+                    let by = (self.first_sorted + vi) as f32 * row_height;
+                    cx.set_child_rect(editor_node, RectF::new(slot.x, by, slot.width, row_height));
+                }
+            }
+        }
 
         // SPEC §14.2 step 7: tree_col_clip in widget-local coordinates.
         // Height = content_height (not viewport) because the clip lives
