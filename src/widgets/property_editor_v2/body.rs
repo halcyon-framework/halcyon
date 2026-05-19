@@ -34,18 +34,19 @@
 
 use std::any::Any;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::scene::LAYER_CONTENT;
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
+use crate::core::widget_tree::{NodeId, WidgetKey};
 use crate::engines::cell_source::PropertyValue;
 use crate::engines::hierarchical::VisibleRow;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::tabular_view::column::ColumnId;
+use crate::widgets::tree_view::disclosure_toggle::DisclosureToggle;
 
 use super::core::PropertyEditorCore;
 use super::types::ColumnKind;
@@ -133,7 +134,7 @@ impl PropertyEditorBody {
 impl Widget for PropertyEditorBody {
     fn layout(
         &mut self,
-        _cx: &mut LayoutContext,
+        cx: &mut LayoutContext,
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
@@ -174,8 +175,115 @@ impl Widget for PropertyEditorBody {
             0
         };
 
-        // SPEC §14.2 steps 4–6: child reconciliation. Deferred:
-        //   step 4 → B4 (disclosure_toggles)
+        // SPEC §14.2 step 4: disclosure-toggle child reconciliation.
+        // Mirrors TreeViewBody's pattern (tree_view/body.rs:268-369).
+        // HTS is sole topology authority (SPEC-HAL-259); toggle widgets
+        // request expansion via `core.hts.toggle_by_id(node_id)` and PE
+        // re-reads the projection on the next layout pass.
+        //
+        // PE preset `TreeChromeConfig.disclosure_click_enabled` is false
+        // (row double-click is the SPEC-preferred expand path, wired by
+        // B7), but wiring `on_toggle` on the widget keeps a direct click
+        // on the indicator zone working — matches TreeView pattern. The
+        // preset is a hint, not a hard click block.
+        let self_node_id = cx
+            .current_node()
+            .expect("PropertyEditorBody must have current_node during layout");
+
+        if let Some((tree_slot_x, tree_slot_width)) = tree_slot_geom {
+            // Eligibility: row has children AND the toggle's right edge
+            // fits inside the tree-column clip boundary. Matches
+            // TreeViewBody's effective_right derivation exactly so paint
+            // (B3a) and reconciliation agree on which toggles render.
+            let effective_right = tree_slot_x + tree_slot_width - 1.0;
+
+            let eligible_ids: HashSet<u64> = self
+                .visible_rows
+                .iter()
+                .filter(|vr| vr.has_children)
+                .filter(|vr| {
+                    let indent = vr.depth as f32 * TREE_INDENT_STEP;
+                    let bx = tree_slot_x + indent + (TREE_INDENT_STEP - TREE_CONTROL_WIDTH) * 0.5;
+                    bx + TREE_CONTROL_WIDTH <= effective_right
+                })
+                .map(|vr| vr.node_id)
+                .collect();
+
+            // Remove stale toggles (INV-CHILD-BOUNDED: pool stays bounded
+            // by eligibility, not by historical mount state).
+            let stale: Vec<u64> = self
+                .disclosure_toggles
+                .keys()
+                .filter(|id| !eligible_ids.contains(id))
+                .copied()
+                .collect();
+            for id in stale {
+                if let Some(child_node) = self.disclosure_toggles.remove(&id) {
+                    cx.tree.remove_node(child_node);
+                }
+            }
+
+            let disclosure_constraints =
+                Constraints::tight(Size::new(TREE_CONTROL_WIDTH, row_height));
+
+            for (i, vr) in self.visible_rows.iter().enumerate() {
+                if !eligible_ids.contains(&vr.node_id) {
+                    continue;
+                }
+                let node_id = vr.node_id;
+
+                let child_node = if let Some(&existing) = self.disclosure_toggles.get(&node_id) {
+                    // Sync expanded state from HTS projection — HTS is
+                    // sole topology authority; widget mirrors.
+                    if let Some(n) = cx.tree.node_mut(existing) {
+                        if let Some(dt) = n.widget.as_any_mut().downcast_mut::<DisclosureToggle>() {
+                            dt.set_expanded(vr.expanded);
+                        }
+                    }
+                    existing
+                } else {
+                    // Create new toggle. Callback routes the click to
+                    // HTS. Captures `node_id` by value (Copy) — no
+                    // aliasing into per-row state.
+                    let core_rc = self.core.clone();
+                    let dt = DisclosureToggle::new(vr.expanded).on_toggle(move || {
+                        core_rc.borrow_mut().hts.toggle_by_id(node_id);
+                    });
+                    // Key encoding per SPEC §7.3: `(node_id << 1) | 1`.
+                    // Cell editor children use a different bit layout
+                    // (cell_widget_key — node_id high bits, column_index
+                    // mid bits, tag bit 0 = 1). Pools cannot collide.
+                    let key = Some(WidgetKey::U64((node_id << 1) | 1));
+                    let child = cx.tree.add_child(self_node_id, Box::new(dt), key, 0);
+                    self.disclosure_toggles.insert(node_id, child);
+                    child
+                };
+
+                cx.layout_child(child_node, disclosure_constraints);
+
+                // Position in content-local coords. Tree column slot's
+                // origin + depth indent + horizontal centering inside
+                // TREE_INDENT_STEP. Y is `(first_sorted + i) * row_height`
+                // (content-local, the ScrollNode applies scroll offset
+                // at paint time).
+                let indent = vr.depth as f32 * TREE_INDENT_STEP;
+                let bx = tree_slot_x + indent + (TREE_INDENT_STEP - TREE_CONTROL_WIDTH) * 0.5;
+                let by = (self.first_sorted + i) as f32 * row_height;
+                cx.set_child_rect(
+                    child_node,
+                    RectF::new(bx, by, TREE_CONTROL_WIDTH, row_height),
+                );
+            }
+        } else {
+            // Tree column not registered in body_slots yet (partial
+            // setup before Phase O composes PE). Drain any toggles that
+            // somehow accumulated; nothing to mount.
+            for (_, child_node) in self.disclosure_toggles.drain() {
+                cx.tree.remove_node(child_node);
+            }
+        }
+
+        // SPEC §14.2 steps 5–6: child reconciliation. Deferred:
         //   step 5 → B5 (always_mounted_editors)
         //   step 6 → B6 (current_edit_node + edit-session mount/unmount)
 
