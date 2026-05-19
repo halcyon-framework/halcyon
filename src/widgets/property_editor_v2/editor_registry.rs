@@ -1,0 +1,245 @@
+// =============================================================================
+// SPEC-HAL-260A §6.3: PropertyEditor edit-widget factory
+// =============================================================================
+//
+// `create_edit_widget` is the mount-on-demand factory consumed by
+// PropertyEditorBody's edit-session reconciliation. Given a PropertyValue
+// and an `on_exit` callback, it constructs the right editor widget for the
+// variant and wires the editor's commit/cancel callbacks into `on_exit`
+// with the appropriate `EditExitReason`.
+//
+// Per-editor mapping (SPEC §6.3 table, lines 361–372):
+//
+// | Editor             | Trigger                       | EditExitReason |
+// |--------------------|-------------------------------|----------------|
+// | TextField          | Enter                         | Commit         |
+// | TextField          | Escape                        | Cancel         |
+// | TextField          | Tab / Shift+Tab               | (PE Body) *    |
+// | SpinBox            | direct-edit Enter             | Commit         |
+// | SpinBox            | force_commit (PE blur)        | Commit         |
+// | SpinBox            | Escape during direct-edit     | Cancel         |
+// | ComboBox           | option commit (resolver)      | Commit         |
+// | ComboBox           | Escape / blur (no commit)     | Cancel         |
+// | ColorPickerField   | OK button                     | Commit         |
+// | ColorPickerField   | Cancel / outside / Escape     | Cancel         |
+// | KeybindEditor      | one-shot key capture          | Commit         |
+// | KeybindEditor      | Backspace-clear (no mods)     | Cancel **      |
+// | KeybindEditor      | Escape (framework path)       | (PE Body) ***  |
+//
+//   *  PE Body intercepts Tab at parent level before forwarding events to
+//      the editor child. TextField has no on_tab hook.
+//   ** PropertyValue::KeyBinding(Shortcut) has no empty variant, so the
+//      widget's clear-intent (on_change(None)) routes through Cancel.
+// ***  KeybindEditor does not fire on_change on Escape; PE Body observes
+//      capture-leave on the editor child and emits Cancel externally.
+
+use std::rc::Rc;
+
+use crate::core::paint::Color;
+use crate::core::widget::Widget;
+use crate::model::default_selection_resolver::DefaultSelectionResolver;
+use crate::model::selection_resolver::{CommittedValue, OptionId, ResolverHandle};
+use crate::runtime::actions::Shortcut;
+use crate::widgets::color_picker_field::ColorPickerField;
+use crate::widgets::combo_box::ComboBox;
+use crate::widgets::keybind_editor::KeybindEditor;
+use crate::widgets::spin_box::SpinBox;
+use crate::widgets::tabular_view::column::ColumnId;
+use crate::widgets::text_field::TextField;
+
+use super::types::{EditExitReason, PropertyValue};
+
+/// SPEC-HAL-260A §6.3: mount-on-demand factory. Given a `PropertyValue`,
+/// returns the corresponding editor widget with `on_exit` wired into the
+/// editor's commit/cancel callbacks. Panics for variants that are not
+/// editor-mounted: `Bool` is always-mounted (§6.2); `ReadOnly` and
+/// `Section` are not editable.
+pub(crate) fn create_edit_widget(
+    value: &PropertyValue,
+    cell_key: (u64, ColumnId),
+    on_exit: Box<dyn Fn(EditExitReason, Option<PropertyValue>)>,
+) -> Box<dyn Widget> {
+    // Convert the Box<dyn Fn> into an Rc so individual make_* constructors
+    // can clone the handle for each callback closure they wire.
+    let on_exit: Rc<dyn Fn(EditExitReason, Option<PropertyValue>)> = Rc::from(on_exit);
+    match value {
+        PropertyValue::String(s) => Box::new(make_text_field(s, cell_key, on_exit)),
+        PropertyValue::Integer(n) => Box::new(make_spinbox_int(*n, cell_key, on_exit)),
+        PropertyValue::Float(f) => Box::new(make_spinbox_float(*f, cell_key, on_exit)),
+        PropertyValue::Choice { selected, options } => Box::new(make_combo_box(
+            *selected,
+            options.clone(),
+            cell_key,
+            on_exit,
+        )),
+        PropertyValue::Color(c) => Box::new(make_color_picker_field(*c, cell_key, on_exit)),
+        PropertyValue::KeyBinding(s) => Box::new(make_keybind_editor(*s, cell_key, on_exit)),
+        PropertyValue::Bool(_) => panic!("Bool is always-mounted; not editor-produced"),
+        PropertyValue::ReadOnly(_) => panic!("ReadOnly is non-editable"),
+        PropertyValue::Section => panic!("Section is non-editable"),
+    }
+}
+
+// ----------------------------------------------------------------------------
+// Per-variant constructors
+// ----------------------------------------------------------------------------
+
+/// TextField for `PropertyValue::String`. Wires Enter→Commit and
+/// Escape→Cancel. Tab/Shift+Tab → CommitAndAdvance is handled at the PE
+/// Body parent level (Body intercepts Tab before forwarding to the editor
+/// child). `select_all_on_capture` is enabled for spreadsheet-style cell
+/// editing — entering capture selects all so typing replaces.
+fn make_text_field(
+    initial: &str,
+    _cell_key: (u64, ColumnId),
+    on_exit: Rc<dyn Fn(EditExitReason, Option<PropertyValue>)>,
+) -> TextField {
+    let mut tf = TextField::new().with_text(initial);
+    tf.set_select_all_on_capture(true);
+    let on_exit_submit = on_exit.clone();
+    tf.set_on_submit(move |text: &str| {
+        on_exit_submit(
+            EditExitReason::Commit,
+            Some(PropertyValue::String(text.to_string())),
+        );
+    });
+    let on_exit_cancel = on_exit;
+    tf.set_on_cancel(move || {
+        on_exit_cancel(EditExitReason::Cancel, None);
+    });
+    tf
+}
+
+/// SpinBox for `PropertyValue::Integer`. Wires the SpinBox callbacks:
+/// `on_commit` (direct-edit Enter or `force_commit` from PE) → Commit;
+/// `on_cancel` (Escape during direct-edit) → Cancel. Per-step Increment /
+/// Decrement button clicks update SpinBox state silently; PE Body calls
+/// `force_commit()` on cell teardown to flush typed-but-not-Enter values
+/// per `blur_disposition` policy (§11.1, §11.3).
+fn make_spinbox_int(
+    initial: i64,
+    _cell_key: (u64, ColumnId),
+    on_exit: Rc<dyn Fn(EditExitReason, Option<PropertyValue>)>,
+) -> SpinBox {
+    let mut sb = SpinBox::new().with_value(initial);
+    let on_exit_commit = on_exit.clone();
+    sb.set_on_commit(move |v: i64| {
+        on_exit_commit(EditExitReason::Commit, Some(PropertyValue::Integer(v)));
+    });
+    let on_exit_cancel = on_exit;
+    sb.set_on_cancel(move || {
+        on_exit_cancel(EditExitReason::Cancel, None);
+    });
+    sb
+}
+
+/// Float editor for `PropertyValue::Float(f64)`. SPEC §6.3 line 347 names
+/// this `make_spinbox_float` for symmetry with the int variant; the
+/// implementation is a TextField with a numeric input filter — there is
+/// no FloatSpinBox widget. Wires Enter→Commit (parsing the typed text as
+/// `f64`); on parse failure of typed Enter, routes Cancel. Escape→Cancel.
+fn make_spinbox_float(
+    initial: f64,
+    _cell_key: (u64, ColumnId),
+    on_exit: Rc<dyn Fn(EditExitReason, Option<PropertyValue>)>,
+) -> TextField {
+    let mut tf = TextField::new().with_text(format!("{}", initial));
+    tf.set_select_all_on_capture(true);
+    tf.set_input_filter(|c: char| {
+        c.is_ascii_digit() || c == '.' || c == '-' || c == '+' || c == 'e' || c == 'E'
+    });
+    let on_exit_submit = on_exit.clone();
+    tf.set_on_submit(move |text: &str| match text.trim().parse::<f64>() {
+        Ok(v) => on_exit_submit(EditExitReason::Commit, Some(PropertyValue::Float(v))),
+        Err(_) => on_exit_submit(EditExitReason::Cancel, None),
+    });
+    let on_exit_cancel = on_exit;
+    tf.set_on_cancel(move || {
+        on_exit_cancel(EditExitReason::Cancel, None);
+    });
+    tf
+}
+
+/// ComboBox for `PropertyValue::Choice`. Options are registered with
+/// `OptionId::from_raw(i)` so the OptionId's raw value IS the index into
+/// the options vec — `make_combo_box` reads it back via
+/// `OptionId::raw() as usize`. Wires the ComboBox callbacks:
+/// `on_committed` → Commit (with the resolved new selected index);
+/// `on_cancelled` → Cancel. `CustomValue` commits are dropped per
+/// FORBID-PE-AUTO-MATCH-AT-COMMIT (§9.2): PE never substitutes a typed
+/// value for an option.
+fn make_combo_box(
+    selected: usize,
+    options: Vec<String>,
+    _cell_key: (u64, ColumnId),
+    on_exit: Rc<dyn Fn(EditExitReason, Option<PropertyValue>)>,
+) -> ComboBox {
+    let resolver = ResolverHandle::new(DefaultSelectionResolver::strict());
+    let mut cb = ComboBox::new(resolver);
+    let opts: Vec<(OptionId, &str)> = options
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (OptionId::from_raw(i as u64), s.as_str()))
+        .collect();
+    cb.set_options(&opts);
+    if selected < options.len() {
+        cb.set_input_text(options[selected].clone());
+    }
+    let options_for_commit = options;
+    let on_exit_commit = on_exit.clone();
+    cb.set_on_committed(move |committed: &CommittedValue| {
+        if let CommittedValue::ExistingOption(opt_id) = committed {
+            let new_selected = opt_id.raw() as usize;
+            let new_value = PropertyValue::Choice {
+                selected: new_selected,
+                options: options_for_commit.clone(),
+            };
+            on_exit_commit(EditExitReason::Commit, Some(new_value));
+        }
+        // CustomValue is dropped — FORBID-PE-AUTO-MATCH-AT-COMMIT (§9.2).
+    });
+    let on_exit_cancel = on_exit;
+    cb.set_on_cancelled(move || {
+        on_exit_cancel(EditExitReason::Cancel, None);
+    });
+    cb
+}
+
+/// ColorPickerField for `PropertyValue::Color`. Wires the ColorPickerField
+/// callbacks: `on_committed` (OK button) → Commit; `on_cancelled` (Cancel
+/// button / outside-click / Escape) → Cancel.
+fn make_color_picker_field(
+    initial: Color,
+    _cell_key: (u64, ColumnId),
+    on_exit: Rc<dyn Fn(EditExitReason, Option<PropertyValue>)>,
+) -> ColorPickerField {
+    let mut field = ColorPickerField::new().with_color(initial);
+    let on_exit_commit = on_exit.clone();
+    field.set_on_committed(move |c: Color| {
+        on_exit_commit(EditExitReason::Commit, Some(PropertyValue::Color(c)));
+    });
+    let on_exit_cancel = on_exit;
+    field.set_on_cancelled(move || {
+        on_exit_cancel(EditExitReason::Cancel, None);
+    });
+    field
+}
+
+/// KeybindEditor for `PropertyValue::KeyBinding`. Wires `on_change`:
+/// `Some(Shortcut)` → Commit; `None` (Backspace-clear with no modifiers)
+/// → Cancel. Escape during capture does NOT fire `on_change` (widget's
+/// `on_capture_leave` per SPEC-HAL-329 §5.3 / INV-KBE-NO-OVERRIDE-ESCAPE);
+/// PE Body detects capture-leave on this widget and emits Cancel
+/// externally (Phase B concern).
+fn make_keybind_editor(
+    initial: Shortcut,
+    _cell_key: (u64, ColumnId),
+    on_exit: Rc<dyn Fn(EditExitReason, Option<PropertyValue>)>,
+) -> KeybindEditor {
+    KeybindEditor::new()
+        .with_value(Some(initial))
+        .on_change(move |new_value: Option<Shortcut>| match new_value {
+            Some(s) => on_exit(EditExitReason::Commit, Some(PropertyValue::KeyBinding(s))),
+            None => on_exit(EditExitReason::Cancel, None),
+        })
+}

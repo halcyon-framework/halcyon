@@ -18,6 +18,7 @@
 // `body`; O1+ adds `property_editor`; I1 adds `footer`.
 
 pub(crate) mod core;
+pub(crate) mod editor_registry;
 pub mod policy;
 pub mod types;
 
