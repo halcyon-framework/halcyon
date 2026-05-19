@@ -19,18 +19,21 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use crate::core::event::{Event, EventPhase, KeyCode, KeyEvent};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
-use crate::core::ordered_selection::{OrderedSelectionState, SelectionMode};
+use crate::core::ordered_selection::{
+    OrderedIndex, OrderedSelectionAction, OrderedSelectionState, SelectionMode,
+};
 use crate::core::scene::LAYER_CONTENT;
 use crate::core::scroll_container::HorizontalScrollLink;
-use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::engines::hierarchical::HierarchicalTabularSubstrate;
 use crate::model::tabular::column::{Column, ColumnModel, ColumnScrollDomain};
 use crate::utils::id::WidgetInternalId;
 
 use super::body::PropertyEditorBody;
-use super::core::PropertyEditorCore;
+use super::core::{PEIntent, PropertyEditorCore};
 use super::policy::PropertyEditorPolicy;
 use super::types::ColumnKind;
 
@@ -40,6 +43,35 @@ const DEFAULT_ROW_HEIGHT: f32 = 24.0;
 /// Reserved height for the header strip (pixels). O2 paints the header
 /// background, column titles, and column separators into this region.
 const DEFAULT_HEADER_HEIGHT: f32 = 24.0;
+
+/// Compute scroll target to reveal the currently focused row.
+///
+/// Sets `core.requested_scroll_y` if the focused row is outside the
+/// viewport. No-op if no row is focused, row height is zero, or the
+/// focused node is no longer in the sorted enumeration. Direct port of
+/// TreeView's `request_scroll_to_focus` at `tree_view.rs:51-72`.
+fn request_scroll_to_focus(core: &mut PropertyEditorCore) {
+    let Some(focus_id) = core.selection.focus_key else {
+        return;
+    };
+    let rh = core.hts.row_height();
+    if rh <= 0.0 {
+        return;
+    }
+    let Some(sorted_index) = core.hts.index_of(focus_id) else {
+        return;
+    };
+    let row_top = sorted_index as f32 * rh;
+    let row_bottom = row_top + rh;
+    let scroll_y = core.hts.scroll_offset();
+    let viewport_h = core.hts.viewport_height();
+
+    if row_top < scroll_y {
+        core.requested_scroll_y = Some(row_top);
+    } else if row_bottom > scroll_y + viewport_h {
+        core.requested_scroll_y = Some(row_bottom - viewport_h);
+    }
+}
 
 /// SPEC-HAL-260A §4.1: outer composite widget. Owns the shared
 /// `PropertyEditorCore` and composes the body below a reserved header
@@ -54,6 +86,9 @@ pub struct PropertyEditor {
     core: Rc<RefCell<PropertyEditorCore>>,
     /// Reserved height for the header strip. O2 paints into this region.
     header_height: f32,
+    /// Cached body height from the last layout pass. Used by row-axis
+    /// keyboard handling (PageUp/PageDown page size).
+    body_height: f32,
 }
 
 impl PropertyEditor {
@@ -143,6 +178,7 @@ impl PropertyEditor {
                 validation_error: None,
             })),
             header_height: DEFAULT_HEADER_HEIGHT,
+            body_height: 0.0,
         }
     }
 
@@ -174,6 +210,7 @@ impl Widget for PropertyEditor {
         let h = constraints.max_height;
         let header_h = self.header_height;
         let body_h = (h - header_h).max(0.0);
+        self.body_height = body_h;
 
         // Resolve column geometry once at composite level — before any
         // child layout. Body is a pure consumer of resolved geometry
@@ -327,14 +364,104 @@ impl Widget for PropertyEditor {
         );
     }
 
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        // O3a: row-axis keyboard navigation only. Target-only —
+        // bubble / capture phases are not consumed here. O3b adds Left
+        // / Right (column nav); O3c adds Enter / Space / F2 / Escape;
+        // O3d adds Tab (CommitAndAdvance during edit).
+        if phase != EventPhase::Target {
+            return false;
+        }
+        let Event::Key(key) = event else {
+            return false;
+        };
+        if !key.is_down {
+            return false;
+        }
+
+        // Page size from cached body_height. Falls back to 10 when
+        // body_height hasn't been populated yet (pre-first-layout edge
+        // case during programmatic event injection).
+        let page_size = {
+            let core = self.core.borrow();
+            let rh = core.hts.row_height();
+            if rh > 0.0 && self.body_height > 0.0 {
+                (self.body_height / rh).floor().max(1.0) as isize
+            } else {
+                10
+            }
+        };
+
+        // Map row-axis keys to OrderedSelectionAction. Modifier
+        // semantics:
+        //   plain     → Focus*       (move focus, replace selection)
+        //   Shift     → Extend*      (extend selection from anchor)
+        //   Ctrl/Meta → MoveFocus*   (move focus only, keep selection)
+        let action: OrderedSelectionAction<u64> = match key.key_code {
+            KeyCode::Up if key.modifiers.shift => OrderedSelectionAction::ExtendPrevious,
+            KeyCode::Up if key.modifiers.ctrl || key.modifiers.meta => {
+                OrderedSelectionAction::MoveFocusPrevious
+            }
+            KeyCode::Up => OrderedSelectionAction::FocusPrevious,
+
+            KeyCode::Down if key.modifiers.shift => OrderedSelectionAction::ExtendNext,
+            KeyCode::Down if key.modifiers.ctrl || key.modifiers.meta => {
+                OrderedSelectionAction::MoveFocusNext
+            }
+            KeyCode::Down => OrderedSelectionAction::FocusNext,
+
+            KeyCode::Home if key.modifiers.shift => OrderedSelectionAction::ExtendFirst,
+            KeyCode::Home if key.modifiers.ctrl || key.modifiers.meta => {
+                OrderedSelectionAction::MoveFocusFirst
+            }
+            KeyCode::Home => OrderedSelectionAction::FocusFirst,
+
+            KeyCode::End if key.modifiers.shift => OrderedSelectionAction::ExtendLast,
+            KeyCode::End if key.modifiers.ctrl || key.modifiers.meta => {
+                OrderedSelectionAction::MoveFocusLast
+            }
+            KeyCode::End => OrderedSelectionAction::FocusLast,
+
+            KeyCode::PageUp if key.modifiers.shift => {
+                OrderedSelectionAction::ExtendPage { delta: -page_size }
+            }
+            KeyCode::PageUp => OrderedSelectionAction::FocusPage { delta: -page_size },
+
+            KeyCode::PageDown if key.modifiers.shift => {
+                OrderedSelectionAction::ExtendPage { delta: page_size }
+            }
+            KeyCode::PageDown => OrderedSelectionAction::FocusPage { delta: page_size },
+
+            _ => return false,
+        };
+
+        // Route through the intent funnel (INV-PE-INTENT-FUNNEL — the
+        // permission gate runs first). After dispatch, request scroll
+        // reveal for the new focused row before invalidating layout.
+        let mut core = self.core.borrow_mut();
+        core.dispatch_intent(PEIntent::Selection(action));
+        request_scroll_to_focus(&mut core);
+        drop(core);
+        cx.invalidate_layout();
+        true
+    }
+
     fn id(&self) -> WidgetInternalId {
         self.id
     }
 
     fn focusable(&self) -> bool {
-        // SPEC-HAL-260A §10: PE is a focus target. O3 will further
-        // declare it as a focus scope (`defines_focus_scope`) for
-        // contained Tab navigation.
+        // SPEC-HAL-260A §10: PE is a focus target.
+        true
+    }
+
+    fn defines_focus_scope(&self) -> bool {
+        // SPEC-HAL-176 / SPEC-HAL-038 Stage 3: PE is a focus scope root
+        // — Tab navigation is confined to PE's focusable descendants
+        // (currently the active inline editor when one is mounted by
+        // B6). Mutually exclusive with `capture_eligible` (which stays
+        // default `false` for PE — PE itself does not consume raw
+        // keyboard input as text).
         true
     }
 
