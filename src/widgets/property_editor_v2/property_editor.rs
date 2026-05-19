@@ -432,6 +432,39 @@ impl Widget for PropertyEditor {
             return false;
         }
 
+        // O3c: activation. SPEC-HAL-260A §10.5:
+        //   Enter / `i` → `PEIntent::Activate { row_id: focus_key }`.
+        //   Cell-aware effect routed inside `activate_row` (core.rs).
+        //   Space → `OrderedSelectionAction::ToggleFocused` (row
+        //   selection toggle, uniform across cell archetypes).
+        // No focus_key → no row to activate / toggle; return false so
+        // framework can route the key elsewhere. Escape is NOT handled
+        // here — SPEC §10.5 + FORBID-KBD-ESCAPE-SEMANTICS reserve it
+        // for the framework.
+        let is_activate = matches!(key.key_code, KeyCode::Enter)
+            || matches!(key.key_code, KeyCode::Character('i'));
+        if is_activate {
+            let Some(row_id) = self.core.borrow().selection.focus_key else {
+                return false;
+            };
+            self.core
+                .borrow_mut()
+                .dispatch_intent(PEIntent::Activate { row_id });
+            cx.invalidate_layout();
+            return true;
+        }
+        if matches!(key.key_code, KeyCode::Space) {
+            let has_focus = self.core.borrow().selection.focus_key.is_some();
+            if !has_focus {
+                return false;
+            }
+            self.core
+                .borrow_mut()
+                .dispatch_intent(PEIntent::Selection(OrderedSelectionAction::ToggleFocused));
+            cx.invalidate_layout();
+            return true;
+        }
+
         // Page size from cached body_height. Falls back to 10 when
         // body_height hasn't been populated yet (pre-first-layout edge
         // case during programmatic event injection).

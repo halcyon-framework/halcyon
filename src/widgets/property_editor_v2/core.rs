@@ -409,11 +409,81 @@ impl PropertyEditorCore {
     /// for `ToggleExpand`.
     fn apply_tree_intent(&mut self, _intent: TreeIntent) {}
 
-    /// Activation behavior on the focused row. Phase O: per §10.5,
-    /// activation toggles expansion on Section / tree-column targets;
-    /// Bool cells route through always-mounted Checkbox (§6.2); other
-    /// editable cells emit `EditIntent::Begin`.
-    fn activate_row(&mut self, _row_id: u64) {}
+    /// Activation behavior on the focused row. SPEC-HAL-260A §10.5 +
+    /// Step 1 §7.4: column-kind-aware dispatch.
+    ///
+    /// - `focused_column == None` → no-op.
+    /// - NonData column on a row with children → `hts.toggle_by_id`
+    ///   (B4 / B7c META bypass of the intent funnel; same shape as
+    ///   the pointer-side disclosure / double-click path).
+    /// - NonData column on a leaf row → no-op.
+    /// - Data column, cell `Bool(b)` + editable → emit
+    ///   `EditIntent::Commit { row, col, Bool(!b) }` via
+    ///   `apply_edit_intent`. Matches the always-mounted Checkbox's
+    ///   `on_change` commit path (SPEC §6.2).
+    /// - Data column, cell editable, non-Bool, non-ReadOnly → emit
+    ///   `EditIntent::Begin` via `apply_edit_intent` (INV-PE-SINGLE-EDIT
+    ///   enforced inside that helper at core.rs:378–389).
+    /// - Otherwise (cell missing, ReadOnly, not editable, unregistered
+    ///   column) → no-op.
+    ///
+    /// The Activate permission gate has already run at the top of
+    /// `dispatch_intent` (core.rs:229–234, query at :276–280). The
+    /// internal call to `apply_edit_intent` is not a new intent
+    /// emission and does not re-run the gate; this is consistent
+    /// with the row-level shape of `PEIntent::Activate` (no
+    /// `column_index` in the gate query — SPEC §13.2).
+    fn activate_row(&mut self, row_id: u64) {
+        let Some(column_id) = self.focused_column else {
+            return;
+        };
+
+        let column_kind = self.column_kinds.get(&column_id).copied();
+        match column_kind {
+            Some(ColumnKind::NonData) => {
+                let topo = self.hts.topology();
+                let has_children = topo
+                    .index_for_id(row_id)
+                    .map(|idx| topo.has_children(idx))
+                    .unwrap_or(false);
+                if !has_children {
+                    return;
+                }
+                self.hts.toggle_by_id(row_id);
+            }
+            Some(ColumnKind::Data) => {
+                let cell = {
+                    let ds = self.data_source.clone();
+                    ds.as_ref()
+                        .and_then(|ds| ds.borrow().cell(row_id, column_id))
+                };
+                let Some(cell) = cell else {
+                    return;
+                };
+                if !cell.editable {
+                    return;
+                }
+                match cell.value {
+                    PropertyValue::Bool(b) => {
+                        self.apply_edit_intent(EditIntent::Commit {
+                            row_id,
+                            column_id,
+                            new_value: PropertyValue::Bool(!b),
+                        });
+                    }
+                    PropertyValue::ReadOnly(_) => {
+                        // Structurally non-editable.
+                    }
+                    _ => {
+                        self.apply_edit_intent(EditIntent::Begin { row_id, column_id });
+                    }
+                }
+            }
+            None => {
+                // Unregistered column.
+            }
+        }
+    }
 
     /// Forward a data-layer intent to the consumer. Future feature port.
     fn forward_to_data_layer(&mut self, _intent: DataLayerIntent) {
