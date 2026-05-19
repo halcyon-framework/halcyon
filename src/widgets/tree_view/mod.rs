@@ -17,7 +17,6 @@
 // =============================================================================
 
 mod body;
-mod disclosure_toggle;
 mod footer;
 mod tree_view;
 

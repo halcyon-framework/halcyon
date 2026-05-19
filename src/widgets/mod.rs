@@ -29,6 +29,7 @@ pub mod date_picker;
 pub mod date_picker_field;
 pub mod dialog;
 pub mod disclosure_indicator;
+pub mod disclosure_toggle;
 pub mod divider;
 pub mod dropdown_menu;
 pub mod event_log;

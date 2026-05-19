@@ -45,8 +45,8 @@ use crate::core::widget_tree::{NodeId, WidgetKey};
 use crate::engines::cell_source::PropertyValue;
 use crate::engines::hierarchical::VisibleRow;
 use crate::utils::id::WidgetInternalId;
+use crate::widgets::disclosure_toggle::DisclosureToggle;
 use crate::widgets::tabular_view::column::ColumnId;
-use crate::widgets::tree_view::disclosure_toggle::DisclosureToggle;
 
 use super::core::PropertyEditorCore;
 use super::types::ColumnKind;

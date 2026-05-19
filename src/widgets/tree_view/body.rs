@@ -39,9 +39,9 @@ use crate::engines::hierarchical::{HierarchicalTabularSubstrate, VisibleRow};
 use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy};
 use crate::widgets::tabular_view::expandable_row_host::ExpandableRowHost;
 
-use super::disclosure_toggle::DisclosureToggle;
 use super::tree_view::{SEPARATOR_HIT_HALF_WIDTH, ensure_focus_visible};
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
+use crate::widgets::disclosure_toggle::DisclosureToggle;
 use crate::widgets::tabular_view::column::ColumnId;
 use crate::widgets::tabular_view::row::{RowId, RowProjection};
 use crate::widgets::tabular_view::tree_paint::{self, TreeRenderData};
