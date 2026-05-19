@@ -344,7 +344,10 @@ impl Widget for TreeViewBody {
                     let dt = DisclosureToggle::new(vr.expanded).on_toggle(move || {
                         core_rc.borrow_mut().hts.toggle_by_id(node_id);
                     });
-                    let key = Some(WidgetKey::U64((node_id << 1) | 1));
+                    // Disclosure tag = bit 0 = 0 (`node_id << 1`). Cell-
+                    // editor pools use bit 0 = 1, making the two pools
+                    // structurally disjoint regardless of node_id range.
+                    let key = Some(WidgetKey::U64(node_id << 1));
                     let child = cx.tree.add_child(self_node_id, Box::new(dt), key, 0);
                     self.disclosure_nodes.insert(node_id, child);
                     child

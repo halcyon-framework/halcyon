@@ -249,11 +249,19 @@ impl Widget for PropertyEditorBody {
                     let dt = DisclosureToggle::new(vr.expanded).on_toggle(move || {
                         core_rc.borrow_mut().hts.toggle_by_id(node_id);
                     });
-                    // Key encoding per SPEC §7.3: `(node_id << 1) | 1`.
-                    // Cell editor children use a different bit layout
-                    // (cell_widget_key — node_id high bits, column_index
-                    // mid bits, tag bit 0 = 1). Pools cannot collide.
-                    let key = Some(WidgetKey::U64((node_id << 1) | 1));
+                    // Key encoding: disclosure tag = bit 0 = 0
+                    // (`node_id << 1`). Cell-editor pool uses bit 0 = 1
+                    // (`cell_widget_key` — node_id high bits, column
+                    // index mid bits, tag bit 0 = 1). The opposing tag
+                    // bits make the two pools structurally disjoint, so
+                    // no key collision is possible at any node_id range.
+                    //
+                    // SPEC §7.3 historically specified both pools with
+                    // tag = 1, which produced real collisions at
+                    // `node_id_d == (node_id_c << 15) | col` (triggered
+                    // by any PE with node_ids ≥ 2^15). This implementation
+                    // fixes the bug; SPEC text amendment pending (META).
+                    let key = Some(WidgetKey::U64(node_id << 1));
                     let child = cx.tree.add_child(self_node_id, Box::new(dt), key, 0);
                     self.disclosure_toggles.insert(node_id, child);
                     child
