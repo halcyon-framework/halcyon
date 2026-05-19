@@ -20,6 +20,7 @@
 pub(crate) mod body;
 pub(crate) mod core;
 pub(crate) mod editor_registry;
+pub(crate) mod footer;
 pub mod policy;
 pub(crate) mod property_editor;
 pub mod types;
@@ -29,6 +30,7 @@ pub mod types;
 pub use crate::engines::cell_source::{Cell, CellSource, PropertyValue};
 
 pub use core::{ColumnIntent, DataLayerIntent, EditIntent, EditSession, PEIntent, TreeIntent};
+pub use footer::PropertyEditorFooter;
 pub use policy::{
     EditDisposition, EditTrigger, EmptyAreaClickAction, HeaderClickAction, HoverAction,
     PointerDownAction, PropertyEditorPolicy, SectionCursorColumn, TabBoundary, TabRowEnd,

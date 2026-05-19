@@ -35,6 +35,7 @@ use crate::widgets::tabular_view::column::ColumnId;
 
 use super::body::PropertyEditorBody;
 use super::core::{ColumnIntent, PEIntent, PropertyEditorCore};
+use super::footer::PropertyEditorFooter;
 use super::policy::{PropertyEditorPolicy, TabBoundary, TabRowEnd};
 use super::types::ColumnKind;
 
@@ -162,6 +163,13 @@ pub struct PropertyEditor {
     /// `Dragging` while the pointer is captured streaming width
     /// updates. See `ResizeState` doc above.
     resize_state: ResizeState,
+    /// I1: reserved height for the optional footer strip. `0.0` (the
+    /// default) means no footer; the second child slot is ignored by
+    /// layout. Set via `set_footer_height` before `create_footer_widget`.
+    footer_height: f32,
+    /// I1: guard against double-creation of the footer child. Mirrors
+    /// `tree_view::TreeView::footer_taken`.
+    footer_taken: bool,
 }
 
 impl PropertyEditor {
@@ -253,6 +261,8 @@ impl PropertyEditor {
             header_height: DEFAULT_HEADER_HEIGHT,
             body_height: 0.0,
             resize_state: ResizeState::Idle,
+            footer_height: 0.0,
+            footer_taken: false,
         }
     }
 
@@ -334,6 +344,29 @@ impl PropertyEditor {
         core.hovered_separator = None;
     }
 
+    /// I1: set the footer height. `0.0` (default) disables the footer
+    /// band; layout will not reserve space for it and any second child
+    /// is ignored. Mirrors `TreeView::set_footer_height`.
+    pub fn set_footer_height(&mut self, h: f32) {
+        self.footer_height = h;
+    }
+
+    /// I1: create the footer widget (`PropertyEditorFooter`).
+    ///
+    /// Call this before adding PE to the widget tree. Add the returned
+    /// footer as the second child of `PropertyEditor` (after the
+    /// `ScrollArea` body child). Mirrors `TreeView::create_footer_widget`.
+    ///
+    /// Panics if called more than once.
+    pub fn create_footer_widget(&mut self) -> PropertyEditorFooter {
+        assert!(
+            !self.footer_taken,
+            "create_footer_widget() called more than once"
+        );
+        self.footer_taken = true;
+        PropertyEditorFooter::new(self.core.clone())
+    }
+
     /// Create the body content widget (`PropertyEditorBody`).
     ///
     /// Call this before adding PE to the widget tree. Add the returned
@@ -361,7 +394,8 @@ impl Widget for PropertyEditor {
         let w = constraints.max_width;
         let h = constraints.max_height;
         let header_h = self.header_height;
-        let body_h = (h - header_h).max(0.0);
+        let footer_h = self.footer_height;
+        let body_h = (h - header_h - footer_h).max(0.0);
         self.body_height = body_h;
 
         // Resolve column geometry once at composite level — before any
@@ -370,13 +404,23 @@ impl Widget for PropertyEditor {
         let sf = self.core.borrow().scale_factor;
         self.core.borrow_mut().hts.resolve_geometry(w, sf);
 
-        // O1: single child — typically the consumer-wrapped
-        // ScrollArea+Body. O2 will add a header sibling (Outer-painted)
-        // and possibly a footer below.
+        // Child 0 — body (typically a consumer-wrapped ScrollArea + Body).
+        // Header is painted by PE Outer at the top strip.
         if !children.is_empty() {
             let c = Constraints::new(w, w, body_h, body_h);
             cx.layout_child(children[0], c);
             cx.set_child_rect(children[0], RectF::new(0.0, header_h, w, body_h));
+        }
+
+        // I1: child 1 — optional footer (`PropertyEditorFooter`). Laid
+        // out below the body band when both (a) `footer_height > 0` and
+        // (b) a second child is present. When `footer_height == 0` any
+        // second child is left un-laid-out, matching the "no footer"
+        // contract of `set_footer_height(0.0)`.
+        if footer_h > 0.0 && children.len() >= 2 {
+            let c = Constraints::new(w, w, footer_h, footer_h);
+            cx.layout_child(children[1], c);
+            cx.set_child_rect(children[1], RectF::new(0.0, header_h + body_h, w, footer_h));
         }
 
         let size = Size::new(w, h);
