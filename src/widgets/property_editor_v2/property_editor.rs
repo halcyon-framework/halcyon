@@ -20,12 +20,13 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
+use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::ordered_selection::{OrderedSelectionState, SelectionMode};
+use crate::core::scene::LAYER_CONTENT;
 use crate::core::scroll_container::HorizontalScrollLink;
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::engines::hierarchical::HierarchicalTabularSubstrate;
-use crate::model::tabular::column::{Column, ColumnModel};
+use crate::model::tabular::column::{Column, ColumnModel, ColumnScrollDomain};
 use crate::utils::id::WidgetInternalId;
 
 use super::body::PropertyEditorBody;
@@ -195,13 +196,135 @@ impl Widget for PropertyEditor {
 
     fn paint(
         &self,
-        _cx: &mut PaintContext,
-        _rect: RectF,
+        cx: &mut PaintContext,
+        rect: RectF,
         _children: &[crate::core::widget_tree::NodeId],
     ) {
-        // O2 fills the header paint (background, column titles, column
-        // separators). Body and other children paint themselves via the
-        // framework's tree traversal.
+        // SPEC-HAL-260A §14.5: header paint — background fill, column
+        // titles (vertically centered, per-slot clipped), column
+        // separators (1px subtle / 2px hover / 2px focus-colored
+        // active), and a 1px header bottom border. Body and any other
+        // children paint themselves via framework tree traversal; this
+        // method owns only the header strip. Mirror of TreeView at
+        // `tree_view.rs:828-936`.
+        let theme = cx.theme;
+        let header_h = self.header_height;
+
+        // Sync `scale_factor` from paint context. The next layout pass
+        // uses it for column geometry resolution. RefCell interior
+        // mutability does not violate `&self` — state lives behind
+        // Rc<RefCell>, not as widget-owned mutable state.
+        self.core.borrow_mut().scale_factor = cx.scene.scale_factor();
+
+        // Header background — full strip width.
+        let header_rect = RectF::new(rect.x, rect.y, rect.width, header_h);
+        cx.scene.push_rect(
+            header_rect,
+            theme.colors.list.header_background,
+            LAYER_CONTENT,
+            None,
+        );
+
+        // Collect slots, titles, scroll_x, and separator state in a
+        // single core borrow.
+        let core = self.core.borrow();
+        let slots: Vec<_> = core.hts.column_layout().header_slots().collect();
+        let titles: Vec<_> = slots
+            .iter()
+            .map(|s| core.column_titles.get(&s.column_id).cloned())
+            .collect();
+        let scroll_x = core
+            .horizontal_scroll_link
+            .as_ref()
+            .map_or(0.0, |l| l.get());
+        let hovered_sep = core.hovered_separator;
+        let active_sep = core.active_resize_separator;
+        drop(core);
+
+        let font_size = theme.typography.font_size;
+        let text_padding = theme.list_geom.padding_x;
+        let header_text_color = theme.colors.typography.secondary;
+        let separator_color = theme.colors.borders.default;
+
+        // Header clip — constrains title text + separators to the
+        // header strip. Per-slot clips below further constrain each
+        // title to its column boundary.
+        cx.scene.begin_clip(header_rect, None);
+        let sf = cx.scene.scale_factor();
+        let snapped_x = snap_to_physical(rect.x, sf);
+        let slot_count = slots.len();
+
+        for (i, (slot, title)) in slots.iter().zip(titles.iter()).enumerate() {
+            // Scroll-domain-aware X: subtract scroll_x only for
+            // scrollable columns; pinned columns ignore horizontal
+            // scroll.
+            let visual_x = if slot.scroll_domain == ColumnScrollDomain::Scrollable {
+                snapped_x + slot.x - scroll_x
+            } else {
+                snapped_x + slot.x
+            };
+
+            // Separator X — snap in content space, then subtract
+            // scroll_x for scrollable columns. Matches the per-slot
+            // clip right edge for consistent rounding.
+            let sep_x = if slot.scroll_domain == ColumnScrollDomain::Scrollable {
+                snap_to_physical(snapped_x + slot.x + slot.width - 1.0, sf) - scroll_x
+            } else {
+                snap_to_physical(snapped_x + slot.x + slot.width - 1.0, sf)
+            };
+
+            // Per-slot clip — keeps long titles from overflowing into
+            // adjacent columns. Right edge aligns with the separator X
+            // so the title text never overlaps the separator pixel.
+            let cell_clip_w = (sep_x - visual_x).max(0.0);
+            cx.scene
+                .begin_clip(RectF::new(visual_x, rect.y, cell_clip_w, header_h), None);
+
+            if let Some(title) = title {
+                let run = cx.text_engine.shape(title, font_size);
+                let text_y = rect.y + (header_h - run.height) / 2.0;
+                let text_x = visual_x + text_padding;
+                cx.text_engine
+                    .draw(&run, text_x, text_y, header_text_color, cx.scene);
+            }
+
+            cx.scene.end_clip();
+
+            // Column separator (skip after last column). Width / color
+            // vary with hover/active state — O4 mutates
+            // `hovered_separator` / `active_resize_separator` from
+            // pointer events; for now both are None and all separators
+            // paint at 1px default.
+            if i < slot_count - 1 {
+                let is_active = active_sep == Some(slot.column_id);
+                let is_hovered = hovered_sep == Some(slot.column_id);
+                let (sep_width, sep_color) = if is_active {
+                    (2.0, theme.colors.borders.focus)
+                } else if is_hovered {
+                    (2.0, theme.colors.borders.default)
+                } else {
+                    (1.0, separator_color)
+                };
+                cx.scene.push_rect(
+                    RectF::new(sep_x, rect.y, sep_width, header_h),
+                    sep_color,
+                    LAYER_CONTENT + 1,
+                    None,
+                );
+            }
+        }
+
+        cx.scene.end_clip();
+
+        // Header bottom border — outside the header clip; full PE
+        // width.
+        let border_y = snap_to_physical(rect.y + header_h - 1.0, sf);
+        cx.scene.push_rect(
+            RectF::new(rect.x, border_y, rect.width, 1.0),
+            separator_color,
+            LAYER_CONTENT + 1,
+            None,
+        );
     }
 
     fn id(&self) -> WidgetInternalId {
