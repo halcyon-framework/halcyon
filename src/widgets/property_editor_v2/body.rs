@@ -37,9 +37,10 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use crate::core::event::{Event, EventPhase, PointerEventKind};
+use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
+use crate::core::ordered_selection::OrderedSelectionAction;
 use crate::core::scene::LAYER_CONTENT;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, WidgetKey};
@@ -66,6 +67,12 @@ const TREE_INDENT_STEP: f32 = 20.0;
 /// positioned within it. Body does not render the disclosure indicator
 /// itself.
 const TREE_CONTROL_WIDTH: f32 = 16.0;
+
+/// Hit-test slop for column separator detection (pixels, each side).
+/// PointerDown within this distance of a separator's centerline bubbles
+/// to outer/header for resize-arming (INV-RESIZE-ARM-FORWARDING).
+/// Matches `TreeViewBody`'s value.
+const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
 
 /// SPEC-HAL-260A §4.1, §6.1: row-content widget inside PE Outer's
 /// ScrollArea. Shares `PropertyEditorCore` with PE Outer through
@@ -191,6 +198,32 @@ impl PropertyEditorBody {
             .find(|s| geometry_x >= s.x && geometry_x < s.x + s.width)
             .map(|s| s.column_id)?;
         Some((node_id, col_id))
+    }
+
+    /// Check whether viewport-local X falls on a column separator.
+    ///
+    /// PointerDown on a separator bubbles to outer/header for
+    /// resize-arming instead of being consumed as a row click
+    /// (INV-RESIZE-ARM-FORWARDING). Slop is symmetric around each
+    /// separator's centerline (`slot.x + slot.width - 1.0`). Mirror of
+    /// `TreeViewBody::is_on_separator`.
+    fn is_on_separator(&self, local_x: f32) -> bool {
+        let core = self.core.borrow();
+        let scroll_x = core
+            .horizontal_scroll_link
+            .as_ref()
+            .map_or(0.0, |l| l.get());
+        let slots: Vec<_> = core.hts.column_layout().body_slots().collect();
+        drop(core);
+
+        if slots.len() <= 1 {
+            return false;
+        }
+
+        let geometry_x = local_x + scroll_x;
+        slots[..slots.len() - 1].iter().any(|slot| {
+            (geometry_x - (slot.x + slot.width - 1.0)).abs() <= SEPARATOR_HIT_HALF_WIDTH
+        })
     }
 }
 
@@ -992,33 +1025,154 @@ impl Widget for PropertyEditorBody {
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
-        // B7a: hover routing only. Target-only — bubble / capture phase
-        // events do not update hover state (avoids stale hover when the
-        // pointer is over a child widget that hasn't yet emitted a Move).
-        // B7b/c will extend with Down/Up/DoubleClick handling and the
-        // drag-capture phase override.
-        if phase != EventPhase::Target {
+        // Phase filter: Target-only for non-drag events. During an active
+        // drag, the pointer is captured by this widget and Move/Up arrive
+        // in Capture phase — those must pass through too. B7c will add
+        // DoubleClick (Target-only).
+        let drag_active = self.core.borrow().selection_drag_active;
+        if phase != EventPhase::Target && !(drag_active && phase == EventPhase::Capture) {
             return false;
         }
 
         match event {
             Event::Pointer(pe) => match pe.kind {
-                PointerEventKind::Move => {
+                PointerEventKind::Down => {
+                    if pe.button != Some(PointerButton::Primary) {
+                        return false;
+                    }
                     let Some(rect) = cx.widget_global_rect() else {
                         return false;
                     };
                     let local_x = pe.global_pos.0 - rect.x;
+
+                    // INV-RESIZE-ARM-FORWARDING: clicks on column
+                    // separators bubble to outer/header for resize arming.
+                    if self.is_on_separator(local_x) {
+                        return false;
+                    }
+
                     let local_y = pe.global_pos.1 - rect.y;
-                    let new_hovered = self.hit_test_cell(local_x, local_y);
-                    let mut core = self.core.borrow_mut();
-                    if core.hovered_cell != new_hovered {
-                        core.hovered_cell = new_hovered;
+                    let vi = match self.hit_test_row(local_y) {
+                        Some(vi) => vi,
+                        None => return false,
+                    };
+                    let node_id = self.visible_rows[vi].node_id;
+
+                    if pe.modifiers.shift {
+                        // Shift+Click: arm a drag session. Selection
+                        // dispatches on PointerUp (DragEnd if the pointer
+                        // moved to a different row, ExtendTo otherwise —
+                        // mirrors ListView's action_extend_to_row pattern).
+                        let mut core = self.core.borrow_mut();
+                        core.selection_drag_anchor = Some(node_id);
+                        core.selection_drag_active = true;
+                        core.selection_drag_did_extend = false;
+                        drop(core);
+                        cx.capture_pointer(PointerButton::Primary);
+                    } else {
+                        // Plain or Ctrl/Meta click. Clear any prior drag
+                        // state (defensive — should already be clear),
+                        // then dispatch Select or Toggle through the
+                        // intent funnel (INV-PE-INTENT-FUNNEL — the
+                        // permission gate runs first).
+                        let action = if pe.modifiers.ctrl || pe.modifiers.meta {
+                            OrderedSelectionAction::Toggle { key: node_id }
+                        } else {
+                            OrderedSelectionAction::Select { key: node_id }
+                        };
+                        let mut core = self.core.borrow_mut();
+                        core.selection_drag_anchor = None;
+                        core.selection_drag_active = false;
+                        core.selection_drag_did_extend = false;
+                        core.dispatch_intent(PEIntent::Selection(action));
                         drop(core);
                         cx.invalidate_layout();
                     }
-                    // Don't consume Move — other widgets (e.g., scrollbar
-                    // hover) may also want it.
-                    false
+                    true
+                }
+                PointerEventKind::Move => {
+                    // Drag-active: route to drag-extend. Otherwise: hover
+                    // routing (B7a).
+                    let (move_drag_active, anchor_opt) = {
+                        let core = self.core.borrow();
+                        (core.selection_drag_active, core.selection_drag_anchor)
+                    };
+
+                    if move_drag_active {
+                        let anchor = match anchor_opt {
+                            Some(a) => a,
+                            None => return false,
+                        };
+                        let Some(rect) = cx.widget_global_rect() else {
+                            return false;
+                        };
+                        let local_y = pe.global_pos.1 - rect.y;
+                        if let Some(vi) = self.hit_test_row(local_y) {
+                            let current_id = self.visible_rows[vi].node_id;
+                            // Only dispatch when pointer reaches a row
+                            // different from the anchor.
+                            if current_id != anchor {
+                                let mut core = self.core.borrow_mut();
+                                core.selection_drag_did_extend = true;
+                                core.dispatch_intent(PEIntent::Selection(
+                                    OrderedSelectionAction::DragSelect {
+                                        anchor,
+                                        current: current_id,
+                                    },
+                                ));
+                                drop(core);
+                                cx.invalidate_layout();
+                            }
+                        }
+                        true
+                    } else {
+                        // B7a hover routing — unchanged behavior.
+                        let Some(rect) = cx.widget_global_rect() else {
+                            return false;
+                        };
+                        let local_x = pe.global_pos.0 - rect.x;
+                        let local_y = pe.global_pos.1 - rect.y;
+                        let new_hovered = self.hit_test_cell(local_x, local_y);
+                        let mut core = self.core.borrow_mut();
+                        if core.hovered_cell != new_hovered {
+                            core.hovered_cell = new_hovered;
+                            drop(core);
+                            cx.invalidate_layout();
+                        }
+                        false
+                    }
+                }
+                PointerEventKind::Up => {
+                    if !drag_active {
+                        return false;
+                    }
+                    let (did_extend, anchor_row) = {
+                        let core = self.core.borrow();
+                        (core.selection_drag_did_extend, core.selection_drag_anchor)
+                    };
+
+                    // Compute the terminal action:
+                    //   did_extend → DragEnd (commit the drag-built range).
+                    //   else (Shift+Click with no movement) → ExtendTo
+                    //   (extend from existing anchor to clicked row).
+                    let terminal = if did_extend {
+                        Some(OrderedSelectionAction::DragEnd)
+                    } else {
+                        anchor_row.map(|key| OrderedSelectionAction::ExtendTo { key })
+                    };
+
+                    let mut core = self.core.borrow_mut();
+                    core.selection_drag_anchor = None;
+                    core.selection_drag_active = false;
+                    core.selection_drag_did_extend = false;
+                    if let Some(action) = terminal {
+                        core.dispatch_intent(PEIntent::Selection(action));
+                    }
+                    drop(core);
+
+                    cx.release_pointer();
+                    cx.invalidate_layout();
+                    true
                 }
                 _ => false,
             },
