@@ -31,9 +31,10 @@ use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, Wid
 use crate::engines::hierarchical::HierarchicalTabularSubstrate;
 use crate::model::tabular::column::{Column, ColumnModel, ColumnScrollDomain};
 use crate::utils::id::WidgetInternalId;
+use crate::widgets::tabular_view::column::ColumnId;
 
 use super::body::PropertyEditorBody;
-use super::core::{PEIntent, PropertyEditorCore};
+use super::core::{ColumnIntent, PEIntent, PropertyEditorCore};
 use super::policy::PropertyEditorPolicy;
 use super::types::ColumnKind;
 
@@ -71,6 +72,34 @@ fn request_scroll_to_focus(core: &mut PropertyEditorCore) {
     } else if row_bottom > scroll_y + viewport_h {
         core.requested_scroll_y = Some(row_bottom - viewport_h);
     }
+}
+
+/// O3b helper. Compute the next/previous column from `focused_column`
+/// in slot order. Direction is `+1` (Right / next) or `-1` (Left /
+/// previous). Returns `None` when there is no target — empty slot
+/// list, or already at the edge in the requested direction (no wrap
+/// per SPEC §10.2).
+///
+/// First press with `focused_column = None`: Right starts at the
+/// first slot, Left starts at the last slot. Slot order is the
+/// visual order from HTS column layout (pinned-left, then
+/// scrollable, then pinned-right).
+fn next_column(core: &PropertyEditorCore, direction: i32) -> Option<ColumnId> {
+    let slots: Vec<_> = core.hts.column_layout().header_slots().collect();
+    if slots.is_empty() {
+        return None;
+    }
+    let current_idx = core
+        .focused_column
+        .and_then(|c| slots.iter().position(|s| s.column_id == c));
+    let target_idx = match (current_idx, direction) {
+        (None, d) if d > 0 => Some(0),
+        (None, _) => Some(slots.len() - 1),
+        (Some(i), d) if d > 0 && i + 1 < slots.len() => Some(i + 1),
+        (Some(i), d) if d < 0 && i > 0 => Some(i - 1),
+        _ => None,
+    };
+    target_idx.map(|i| slots[i].column_id)
 }
 
 /// SPEC-HAL-260A §4.1: outer composite widget. Owns the shared
@@ -376,6 +405,30 @@ impl Widget for PropertyEditor {
             return false;
         };
         if !key.is_down {
+            return false;
+        }
+
+        // O3b: column-axis nav (Left / Right). Walks slot order; no
+        // wrap. Independent from the row-axis match below — Left /
+        // Right do not consume page_size or share OrderedSelection
+        // semantics. Emitted as `ColumnIntent::To { column_id }`
+        // through the intent funnel (INV-PE-INTENT-FUNNEL — the
+        // permission gate decides Permit / Deny). Horizontal
+        // scroll-to-reveal for the newly focused column is a separate
+        // concern (HorizontalScrollLink) deferred past O3b.
+        if matches!(key.key_code, KeyCode::Left | KeyCode::Right) {
+            let direction: i32 = if key.key_code == KeyCode::Left { -1 } else { 1 };
+            let target_col = {
+                let core = self.core.borrow();
+                next_column(&core, direction)
+            };
+            if let Some(column_id) = target_col {
+                self.core
+                    .borrow_mut()
+                    .dispatch_intent(PEIntent::Column(ColumnIntent::To { column_id }));
+                cx.invalidate_layout();
+                return true;
+            }
             return false;
         }
 

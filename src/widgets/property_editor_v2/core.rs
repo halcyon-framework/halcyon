@@ -310,10 +310,26 @@ impl PropertyEditorCore {
         0
     }
 
-    /// Apply a column-axis intent. Phase O: §10.2 column nav ops against
-    /// `navigable_columns_for_row(focus_key)`; updates `focused_column`
-    /// and `last_data_column` per §10.3.
-    fn apply_column_intent(&mut self, _intent: ColumnIntent) {}
+    /// Apply a column-axis intent. SPEC-HAL-260A §10.2 / §10.3:
+    /// `focused_column` updates unconditionally for any intent target;
+    /// `last_data_column` tracks the most recently focused Data column.
+    /// NonData column focus leaves `last_data_column` untouched —
+    /// preserves the "fall back to last data column when row changes"
+    /// semantics §10.3 specifies.
+    ///
+    /// O3b emits `ColumnIntent::To` for Left/Right arrow keys; future
+    /// phases (column reordering, programmatic focus) emit the same
+    /// variant.
+    fn apply_column_intent(&mut self, intent: ColumnIntent) {
+        match intent {
+            ColumnIntent::To { column_id } => {
+                self.focused_column = Some(column_id);
+                if self.column_kinds.get(&column_id) == Some(&ColumnKind::Data) {
+                    self.last_data_column = Some(column_id);
+                }
+            }
+        }
+    }
 
     /// Apply an edit-cycle intent. B5 fills the Commit case (drives the
     /// always-mounted Bool Checkbox commit path and any other Commit
