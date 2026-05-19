@@ -38,7 +38,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
+use crate::core::math::{RectF, Size, snap_to_physical};
+use crate::core::scene::LAYER_CONTENT;
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::engines::hierarchical::VisibleRow;
@@ -46,6 +47,17 @@ use crate::utils::id::WidgetInternalId;
 use crate::widgets::tabular_view::column::ColumnId;
 
 use super::core::PropertyEditorCore;
+
+/// SPEC-HAL-260A §14.3: tree indentation per depth level (pixels).
+/// Matches the established PE visual cadence carried over from SPEC-HAL-260.
+const TREE_INDENT_STEP: f32 = 20.0;
+
+/// SPEC-HAL-260A §14.3 / §6.1: width reserved for the disclosure-toggle
+/// child widget in the tree column. Body reserves this horizontal slot in
+/// every row's tree cell; the `DisclosureToggle` child (mounted by B4) is
+/// positioned within it. Body does not render the disclosure indicator
+/// itself.
+const TREE_CONTROL_WIDTH: f32 = 16.0;
 
 /// SPEC-HAL-260A §4.1, §6.1: row-content widget inside PE Outer's
 /// ScrollArea. Shares `PropertyEditorCore` with PE Outer through
@@ -181,10 +193,161 @@ impl Widget for PropertyEditorBody {
         LayoutResult::new(size, content_size)
     }
 
-    fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {
-        // B3 implements per SPEC-HAL-260A §14.3 (Z-ordered paint pass:
-        // row background → selection → focus border → tree guides → cell
-        // content → hover → column separators).
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        let theme = cx.theme;
+        let font_size = theme.typography.font_size;
+        let sf = cx.scale_factor;
+
+        // Full content width for row backgrounds — spans the entire
+        // scrollable extent (not just the viewport). Resolved before the
+        // early-empty return so the default background paints even when
+        // there are no visible rows.
+        let content_width = self.core.borrow().hts.column_layout().total_width();
+        let row_bg_width = content_width.max(rect.width);
+
+        // SPEC §14.3 pass 1: default row background at LAYER_CONTENT − 2.
+        // Underlies all per-row passes; height covers the full content
+        // extent (or viewport, whichever is larger) so empty space below
+        // visible rows still gets the body's neutral background.
+        cx.scene.push_rect(
+            RectF::new(
+                rect.x,
+                rect.y,
+                row_bg_width,
+                self.content_height.max(rect.height),
+            ),
+            theme.colors.list.row_background,
+            LAYER_CONTENT - 2,
+            None,
+        );
+
+        if self.visible_rows.is_empty() {
+            return;
+        }
+
+        // --- State extraction (one borrow, drop) ---
+        // Per-visible-row queries (is_section, is_selected, is_focused)
+        // are precomputed under the borrow so paint loops below don't
+        // re-enter the RefCell.
+        let core = self.core.borrow();
+        let row_height = core.hts.row_height();
+        let tree_col_id = core.tree_column_id;
+        let slots: Vec<_> = core.hts.column_layout().body_slots().collect();
+        let focused = core.focused;
+        let row_meta: Vec<(bool, bool, bool)> = self
+            .visible_rows
+            .iter()
+            .map(|vr| {
+                let is_section = core
+                    .property_nodes
+                    .get(&vr.node_id)
+                    .map(|n| n.is_section)
+                    .unwrap_or(false);
+                let is_selected = core.selection.is_selected(vr.node_id);
+                let is_focused = core.selection.is_focused(vr.node_id);
+                (is_section, is_selected, is_focused)
+            })
+            .collect();
+        drop(core);
+
+        let base_x = rect.x;
+        let snapped_y = snap_to_physical(rect.y, sf);
+        let first_sorted = self.first_sorted;
+        // INV: canonical row-Y derivation. Every per-row primitive uses
+        // this — no per-pass drift, no visible-index-only variant.
+        let row_y_abs = |vi: usize| -> f32 { snapped_y + (first_sorted + vi) as f32 * row_height };
+
+        let list_colors = &theme.colors.list;
+        let tree_slot = slots.iter().find(|s| s.column_id == tree_col_id).copied();
+
+        // SPEC §14.3 pass 2: per-row backgrounds. Section header strip
+        // wins over selection (sections are non-selectable per SPEC §10.2
+        // — the strip background is the dominant visual). Otherwise,
+        // selected rows get the active / inactive selection color.
+        // SPEC §14.3 pass 3: row focus border at LAYER_CONTENT (above the
+        // background passes, so it sits on top of any selection / section
+        // fill). Painted only when the row is the selection focus key.
+        for (i, _vr) in self.visible_rows.iter().enumerate() {
+            let (is_section, is_selected, is_focused) = row_meta[i];
+            let row_y = row_y_abs(i);
+            let row_rect = RectF::new(base_x, row_y, row_bg_width, row_height);
+
+            if is_section {
+                cx.scene.push_rect(
+                    row_rect,
+                    list_colors.header_background,
+                    LAYER_CONTENT - 2,
+                    None,
+                );
+            } else if is_selected {
+                let sel_color = if focused {
+                    list_colors.row_selected
+                } else {
+                    list_colors.row_selected_inactive
+                };
+                cx.scene
+                    .push_rect(row_rect, sel_color, LAYER_CONTENT - 2, None);
+            }
+
+            if is_focused {
+                cx.scene.push_border_rect(
+                    row_rect,
+                    theme.colors.borders.focus,
+                    1.0,
+                    LAYER_CONTENT,
+                    None,
+                );
+            }
+        }
+
+        // SPEC §14.3 pass 6 (tree-column portion): per-row label rendering
+        // inside the tree column slot. Disclosure indicator is painted by
+        // the `DisclosureToggle` child widget (B4); Body reserves
+        // `TREE_CONTROL_WIDTH` for it but does not render the indicator.
+        // Section rows get the same label render — their distinct
+        // background (painted above) carries the visual distinction.
+        // Data-column content (cell values + validation error overlay) is
+        // B3b.
+        if let Some(ts) = tree_slot {
+            let tree_col_x = base_x + ts.x;
+            // INV-CLIP-EDGE-ON-SEPARATOR: right edge derived from the same
+            // canonical separator X used by the separator paint pass
+            // (base_x + slot.x + slot.width - 1.0). Cell clip stops one
+            // physical pixel short of the right edge so the column
+            // separator is visible.
+            let col_sep_x = snap_to_physical(tree_col_x + ts.width - 1.0, sf);
+            let cell_clip_w = (col_sep_x - tree_col_x).max(0.0);
+            let text_padding = theme.list_geom.padding_x;
+
+            for (i, vr) in self.visible_rows.iter().enumerate() {
+                let (_is_section, is_selected, _is_focused) = row_meta[i];
+                let row_y = row_y_abs(i);
+                let text_color = if is_selected {
+                    list_colors.text_selected
+                } else {
+                    list_colors.text
+                };
+
+                let cell_rect = RectF::new(tree_col_x, row_y, cell_clip_w, row_height);
+                cx.scene.begin_clip(cell_rect, None);
+
+                let indent = vr.depth as f32 * TREE_INDENT_STEP;
+                // Label starts after the depth indent plus the reserved
+                // disclosure zone plus text padding. Disclosure widget
+                // sits inside [tree_col_x + indent, tree_col_x + indent +
+                // TREE_CONTROL_WIDTH] — B4 positions it there.
+                let text_x = tree_col_x + indent + TREE_CONTROL_WIDTH + text_padding;
+                let max_w = cell_clip_w - indent - TREE_CONTROL_WIDTH - text_padding;
+                if max_w > 0.0 && !vr.label.is_empty() {
+                    let run = cx.text_engine.shape(&vr.label, font_size);
+                    let text_y = row_y + (row_height - run.height) / 2.0;
+                    cx.text_engine
+                        .draw(&run, text_x, text_y, text_color, cx.scene);
+                }
+
+                cx.scene.end_clip();
+            }
+        }
     }
 
     fn id(&self) -> WidgetInternalId {
