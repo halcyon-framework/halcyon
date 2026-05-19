@@ -187,6 +187,18 @@ impl Checkbox {
         self.label = Some(text.into());
     }
 
+    /// Set checked state without firing `on_toggle_changed`.
+    ///
+    /// For external state sync (e.g., parent widget re-reading a data
+    /// source after a revision bump and mirroring the new value into a
+    /// pooled Checkbox). User-initiated toggles still route through
+    /// `on_semantic_event`, which DOES fire the callback. Animation
+    /// interpolation (`check_t`) picks up the new state on the next
+    /// paint pass — no explicit handle reset needed here.
+    pub fn set_checked(&mut self, checked: bool) {
+        self.state.checked = checked;
+    }
+
     /// Set disabled state.
     pub fn set_disabled(&mut self, disabled: bool) {
         self.state.disabled = disabled;
