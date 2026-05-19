@@ -42,11 +42,13 @@ use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::scene::LAYER_CONTENT;
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
+use crate::engines::cell_source::PropertyValue;
 use crate::engines::hierarchical::VisibleRow;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::tabular_view::column::ColumnId;
 
 use super::core::PropertyEditorCore;
+use super::types::ColumnKind;
 
 /// SPEC-HAL-260A §14.3: tree indentation per depth level (pixels).
 /// Matches the established PE visual cadence carried over from SPEC-HAL-260.
@@ -346,6 +348,204 @@ impl Widget for PropertyEditorBody {
                 }
 
                 cx.scene.end_clip();
+            }
+        }
+
+        // ====================================================================
+        // B3b passes — data cells (pass 6 data) + cell focus (pass 4) +
+        // hover (pass 7) + column separators (passes 8 + 9).
+        //
+        // Second borrow scoped to B3b reads. `data_source` is cloned (Rc
+        // clone — cheap) so per-cell `cell()` lookups happen without
+        // holding the core borrow.
+        // ====================================================================
+        let core = self.core.borrow();
+        let column_kinds: HashMap<ColumnId, ColumnKind> = core.column_kinds.clone();
+        let focused_column = core.focused_column;
+        let focus_key = core.selection.focused_key();
+        let edit_session_cell = core
+            .edit_session
+            .as_ref()
+            .map(|es| (es.row_id, es.column_id));
+        let hovered_cell = core.hovered_cell;
+        let hovered_sep = core.hovered_separator;
+        let active_sep = core.active_resize_separator;
+        let scroll_y = core.hts.scroll_offset();
+        let data_source = core.data_source.clone();
+        let sep_slots: Vec<_> = core.hts.column_layout().header_slots().collect();
+        drop(core);
+
+        let text_padding = theme.list_geom.padding_x;
+
+        // --------------------------------------------------------------------
+        // Data column content + cell focus border + hover highlight.
+        //
+        // Iterates visible rows × column slots. Filters: tree column
+        // skipped (rendered in B3a); NonData columns skipped (no values).
+        // Per-cell suppression: active editor cell (editor child paints
+        // itself); Bool cell (always-mounted Checkbox paints itself).
+        // --------------------------------------------------------------------
+        for (i, _vr) in self.visible_rows.iter().enumerate() {
+            let (is_section, is_selected, _is_focused) = row_meta[i];
+            let row_y = row_y_abs(i);
+            let row_id = self.visible_rows[i].node_id;
+
+            for slot in &slots {
+                if slot.column_id == tree_col_id {
+                    continue;
+                }
+                if column_kinds.get(&slot.column_id) != Some(&ColumnKind::Data) {
+                    continue;
+                }
+
+                let cell_x = base_x + slot.x;
+                let col_sep_x = snap_to_physical(cell_x + slot.width - 1.0, sf);
+                let cell_clip_w = (col_sep_x - cell_x).max(0.0);
+                let cell_rect = RectF::new(cell_x, row_y, cell_clip_w, row_height);
+
+                // SPEC §14.3 pass 7: hover highlight. Painted before
+                // content so subsequent text sits on top within the same
+                // layer (insertion order).
+                if hovered_cell == Some((row_id, slot.column_id)) {
+                    cx.scene
+                        .push_rect(cell_rect, list_colors.row_hover, LAYER_CONTENT, None);
+                }
+
+                // Section rows have no cell values — skip content
+                // entirely. Cell focus border still applies below.
+                if !is_section {
+                    let cell_opt = data_source
+                        .as_ref()
+                        .and_then(|ds| ds.borrow().cell(row_id, slot.column_id));
+
+                    let is_edit_cell = edit_session_cell == Some((row_id, slot.column_id));
+                    let is_bool_cell = matches!(
+                        cell_opt.as_ref().map(|c| &c.value),
+                        Some(PropertyValue::Bool(_))
+                    );
+
+                    if !is_edit_cell && !is_bool_cell {
+                        if let Some(cell) = cell_opt.as_ref() {
+                            cx.scene.begin_clip(cell_rect, None);
+
+                            // Color swatch for Color values: small square
+                            // at cell start, text offset right by
+                            // swatch_size + gap.
+                            let mut swatch_offset = 0.0_f32;
+                            if let PropertyValue::Color(c) = &cell.value {
+                                let swatch_size = row_height - 6.0;
+                                let swatch_x = cell_x + text_padding;
+                                let swatch_y = row_y + (row_height - swatch_size) / 2.0;
+                                cx.scene.push_rect(
+                                    RectF::new(swatch_x, swatch_y, swatch_size, swatch_size),
+                                    *c,
+                                    LAYER_CONTENT,
+                                    None,
+                                );
+                                cx.scene.push_border_rect(
+                                    RectF::new(swatch_x, swatch_y, swatch_size, swatch_size),
+                                    theme.colors.borders.subtle,
+                                    1.0,
+                                    LAYER_CONTENT + 1,
+                                    None,
+                                );
+                                swatch_offset = swatch_size + 4.0;
+                            }
+
+                            let display = cell.value.display_text();
+                            if !display.is_empty() {
+                                // Readonly visual = Cell.editable is false
+                                // OR value variant is ReadOnly. Either
+                                // signal dims the text.
+                                let is_readonly = !cell.editable
+                                    || matches!(cell.value, PropertyValue::ReadOnly(_));
+                                let value_color = if is_readonly {
+                                    theme.colors.typography.secondary
+                                } else if is_selected {
+                                    list_colors.text_selected
+                                } else {
+                                    list_colors.text
+                                };
+                                let run = cx.text_engine.shape(&display, font_size);
+                                let text_y = row_y + (row_height - run.height) / 2.0;
+                                let text_x = cell_x + text_padding + swatch_offset;
+                                cx.text_engine
+                                    .draw(&run, text_x, text_y, value_color, cx.scene);
+                            }
+
+                            cx.scene.end_clip();
+                        }
+                    }
+                }
+
+                // SPEC §14.3 pass 4: per-cell focus border at the
+                // (focus_key, focused_column) cell. Painted after content
+                // so the border sits on top within LAYER_CONTENT.
+                if focus_key == Some(row_id) && focused_column == Some(slot.column_id) {
+                    cx.scene.push_border_rect(
+                        cell_rect,
+                        theme.colors.borders.focus,
+                        1.0,
+                        LAYER_CONTENT,
+                        None,
+                    );
+                }
+            }
+        }
+
+        // --------------------------------------------------------------------
+        // Column separators — SPEC §14.3 passes 8 + 9.
+        //
+        // Two passes, both iterate inter-column slots (skip last — no
+        // separator after the rightmost column). Pass 8 paints subtle 1px
+        // separators at LAYER_CONTENT + 1 for non-hovered, non-active
+        // columns. Pass 9 paints 2px focus / default separators at
+        // LAYER_CONTENT + 2 for the active or hovered column.
+        //
+        // SPEC-PM-007: passes strictly above backgrounds to avoid
+        // clip-hash ordering flicker.
+        //
+        // Separator X uses content-space snap; ScrollNode applies the
+        // horizontal scroll offset. Y derived as rect.y + scroll_y so
+        // separators always span the visible viewport regardless of
+        // scroll position (TreeView / old PE pattern).
+        // --------------------------------------------------------------------
+        {
+            let inter_column_slots = &sep_slots[..sep_slots.len().saturating_sub(1)];
+
+            for slot in inter_column_slots {
+                let is_active = active_sep == Some(slot.column_id);
+                let is_hovered = hovered_sep == Some(slot.column_id);
+                if is_active || is_hovered {
+                    continue;
+                }
+                let sep_x = snap_to_physical(base_x + slot.x + slot.width - 1.0, sf);
+                cx.scene.push_rect(
+                    RectF::new(sep_x, rect.y + scroll_y, 1.0, rect.height),
+                    theme.colors.borders.subtle,
+                    LAYER_CONTENT + 1,
+                    None,
+                );
+            }
+
+            for slot in inter_column_slots {
+                let is_active = active_sep == Some(slot.column_id);
+                let is_hovered = hovered_sep == Some(slot.column_id);
+                if !is_active && !is_hovered {
+                    continue;
+                }
+                let sep_x = snap_to_physical(base_x + slot.x + slot.width - 1.0, sf);
+                let (sep_w, sep_color) = if is_active {
+                    (2.0, theme.colors.borders.focus)
+                } else {
+                    (2.0, theme.colors.borders.default)
+                };
+                cx.scene.push_rect(
+                    RectF::new(sep_x, rect.y + scroll_y, sep_w, rect.height),
+                    sep_color,
+                    LAYER_CONTENT + 2,
+                    None,
+                );
             }
         }
     }
