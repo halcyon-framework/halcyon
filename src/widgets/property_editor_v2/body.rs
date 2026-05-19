@@ -37,10 +37,11 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use crate::core::event::{Event, EventPhase, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::scene::LAYER_CONTENT;
-use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, WidgetKey};
 use crate::engines::cell_source::PropertyValue;
 use crate::engines::hierarchical::VisibleRow;
@@ -132,6 +133,64 @@ impl PropertyEditorBody {
             always_mounted_editors: HashMap::new(),
             current_edit_node: None,
         }
+    }
+
+    /// Hit-test: viewport-local Y → visible row index.
+    ///
+    /// `local_y` is viewport-local (pointer global Y − widget global rect Y).
+    /// Adds scroll offset to convert to content Y, maps to sorted row index,
+    /// then offsets by `first_sorted` to get an index into
+    /// `self.visible_rows`. Mirror of `TreeViewBody::hit_test_row`.
+    fn hit_test_row(&self, local_y: f32) -> Option<usize> {
+        let core = self.core.borrow();
+        let row_height = core.hts.row_height();
+        let scroll_offset = core.hts.scroll_offset();
+        drop(core);
+
+        if row_height <= 0.0 || local_y < 0.0 || local_y >= self.viewport_height {
+            return None;
+        }
+
+        let content_y = local_y + scroll_offset;
+        let sorted_index = (content_y / row_height).floor() as usize;
+
+        if sorted_index < self.first_sorted {
+            return None;
+        }
+        let vi = sorted_index - self.first_sorted;
+        if vi < self.visible_rows.len() {
+            Some(vi)
+        } else {
+            None
+        }
+    }
+
+    /// Hit-test: viewport-local (X, Y) → (node_id, column_id).
+    ///
+    /// Combines `hit_test_row` for the row axis with a body-slot scan for
+    /// the column axis. Horizontal scroll is folded in via
+    /// `horizontal_scroll_link`. Returns None if either axis misses — row
+    /// outside the visible range OR X outside every column slot. NonData
+    /// (tree) columns are returned same as Data columns; the caller
+    /// classifies via `column_kinds` if needed.
+    fn hit_test_cell(&self, local_x: f32, local_y: f32) -> Option<(u64, ColumnId)> {
+        let vi = self.hit_test_row(local_y)?;
+        let node_id = self.visible_rows.get(vi)?.node_id;
+
+        let core = self.core.borrow();
+        let scroll_x = core
+            .horizontal_scroll_link
+            .as_ref()
+            .map_or(0.0, |l| l.get());
+        let slots: Vec<_> = core.hts.column_layout().body_slots().collect();
+        drop(core);
+
+        let geometry_x = local_x + scroll_x;
+        let col_id = slots
+            .iter()
+            .find(|s| geometry_x >= s.x && geometry_x < s.x + s.width)
+            .map(|s| s.column_id)?;
+        Some((node_id, col_id))
     }
 }
 
@@ -929,6 +988,55 @@ impl Widget for PropertyEditorBody {
                     None,
                 );
             }
+        }
+    }
+
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        // B7a: hover routing only. Target-only — bubble / capture phase
+        // events do not update hover state (avoids stale hover when the
+        // pointer is over a child widget that hasn't yet emitted a Move).
+        // B7b/c will extend with Down/Up/DoubleClick handling and the
+        // drag-capture phase override.
+        if phase != EventPhase::Target {
+            return false;
+        }
+
+        match event {
+            Event::Pointer(pe) => match pe.kind {
+                PointerEventKind::Move => {
+                    let Some(rect) = cx.widget_global_rect() else {
+                        return false;
+                    };
+                    let local_x = pe.global_pos.0 - rect.x;
+                    let local_y = pe.global_pos.1 - rect.y;
+                    let new_hovered = self.hit_test_cell(local_x, local_y);
+                    let mut core = self.core.borrow_mut();
+                    if core.hovered_cell != new_hovered {
+                        core.hovered_cell = new_hovered;
+                        drop(core);
+                        cx.invalidate_layout();
+                    }
+                    // Don't consume Move — other widgets (e.g., scrollbar
+                    // hover) may also want it.
+                    false
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// SPEC-HAL-038 Stage 7: pointer left this widget's bounds (moved to
+    /// a different widget or out of the window). Clear the cell-hover
+    /// state so the cell-hover background stops painting. NOT called
+    /// when the pointer leaves via PointerDown on this widget (capture
+    /// takes over) — that case is handled in B7b.
+    fn on_hover_leave(&mut self, cx: &mut EventContext) {
+        let mut core = self.core.borrow_mut();
+        if core.hovered_cell.is_some() {
+            core.hovered_cell = None;
+            drop(core);
+            cx.invalidate_layout();
         }
     }
 
