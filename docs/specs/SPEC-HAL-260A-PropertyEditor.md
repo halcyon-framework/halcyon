@@ -1010,7 +1010,7 @@ This SPEC governs only the PropertyEditor rewrite. The following are out of scop
 - **Framework focus / capture / keyboard machinery** (SPECs 038, 089, 126, 140, 176, 184, 235, 326, 328). PE complies; PE does not modify.
 - **Access policy / permissions (full port).** Deferred. This SPEC mandates the foundational seam (§13) and the default-permit behavior; the port introduces caching, batching, action enum extensions, and richer query shapes.
 - **Filter / sort / search.** Data-layer concerns per §3 / FORBID-PE-FILTER-IN-VIEW. UI affordances, if introduced later, route through data-layer queries and intents. New `PropertyDataSource` query methods (`sort_state`, `filter_state`, etc.) land with their corresponding features.
-- **Dynamic grouping / aggregation.** Deferred. Static grouping via `PropertyValue::Section` is already supported.
+- **Dynamic grouping / aggregation.** Deferred. Static grouping via `PropertyNode.is_section` (§5.5) is already supported.
 - **Pagination.** N/A. HTS virtualization renders arbitrarily large datasets without pagination.
 - **File / Resource cell archetype.** Deferred. The general "resource" abstraction (covering file, link, etc.) is a future SPEC.
 - **Date / Duration / URL / Email / Range / Tags / other future `PropertyValue` variants.** Deferred.
@@ -1072,7 +1072,7 @@ The Step 2 design document raised two open questions for JC. Resolutions are in 
 
 ## 18.2 Filter feature (Step 2 §14.2, OQ8)
 
-**Resolved: drop filter UI from PE per §3 Data-Layer Sovereignty.** Filtering is a data-layer concern. The consumer's `properties()` returns the filtered set; PE displays it. If a filter UI affordance is needed in the future, it returns as a separate composable widget that wraps PE and emits intents to the data layer (FORBID-PE-FILTER-IN-VIEW, §9.2; non-goal, §16).
+**Resolved: drop filter UI from PE per §3 Data-Layer Sovereignty.** Filtering is a data-layer concern. The consumer's `nodes()` returns the filtered row topology and `cell()` returns the filtered cells; PE re-reads via the data source after a `revision()` bump and displays the result. If a filter UI affordance is needed in the future, it returns as a separate composable widget that wraps PE and emits intents to the data layer (FORBID-PE-FILTER-IN-VIEW, §9.2; non-goal, §16).
 
 ---
 
