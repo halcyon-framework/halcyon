@@ -15,9 +15,6 @@
 // | TextField          | Enter                         | Commit         |
 // | TextField          | Escape                        | Cancel         |
 // | TextField          | Tab / Shift+Tab               | (PE Body) *    |
-// | SpinBox            | direct-edit Enter             | Commit         |
-// | SpinBox            | force_commit (PE blur)        | Commit         |
-// | SpinBox            | Escape during direct-edit     | Cancel         |
 // | ComboBox           | option commit (resolver)      | Commit         |
 // | ComboBox           | Escape / blur (no commit)     | Cancel         |
 // | ColorPickerField   | OK button                     | Commit         |
@@ -43,7 +40,6 @@ use crate::runtime::actions::Shortcut;
 use crate::widgets::color_picker_field::ColorPickerField;
 use crate::widgets::combo_box::ComboBox;
 use crate::widgets::keybind_editor::KeybindEditor;
-use crate::widgets::spin_box::SpinBox;
 use crate::widgets::tabular_view::column::ColumnId;
 use crate::widgets::text_field::TextField;
 
@@ -112,27 +108,30 @@ fn make_text_field(
     tf
 }
 
-/// SpinBox for `PropertyValue::Integer`. Wires the SpinBox callbacks:
-/// `on_commit` (direct-edit Enter or `force_commit` from PE) → Commit;
-/// `on_cancel` (Escape during direct-edit) → Cancel. Per-step Increment /
-/// Decrement button clicks update SpinBox state silently; PE Body calls
-/// `force_commit()` on cell teardown to flush typed-but-not-Enter values
-/// per `blur_disposition` policy (§11.1, §11.3).
+/// Integer editor for `PropertyValue::Integer(i64)`. SPEC §6.3 names this
+/// `make_spinbox_int` for symmetry with the float variant; the
+/// implementation is a TextField with an integer input filter — PE v2 has
+/// no integer SpinBox editor (JC directive 2026-05-20). Wires Enter →
+/// Commit (parsing the typed text as `i64`); on parse failure of typed
+/// Enter, routes Cancel. Escape → Cancel.
 fn make_spinbox_int(
     initial: i64,
     _cell_key: (u64, ColumnId),
     on_exit: Rc<dyn Fn(EditExitReason, Option<PropertyValue>)>,
-) -> SpinBox {
-    let mut sb = SpinBox::new().with_value(initial);
-    let on_exit_commit = on_exit.clone();
-    sb.set_on_commit(move |v: i64| {
-        on_exit_commit(EditExitReason::Commit, Some(PropertyValue::Integer(v)));
+) -> TextField {
+    let mut tf = TextField::new().with_text(format!("{}", initial));
+    tf.set_select_all_on_capture(true);
+    tf.set_input_filter(|c: char| c.is_ascii_digit() || c == '-' || c == '+');
+    let on_exit_submit = on_exit.clone();
+    tf.set_on_submit(move |text: &str| match text.trim().parse::<i64>() {
+        Ok(v) => on_exit_submit(EditExitReason::Commit, Some(PropertyValue::Integer(v))),
+        Err(_) => on_exit_submit(EditExitReason::Cancel, None),
     });
     let on_exit_cancel = on_exit;
-    sb.set_on_cancel(move || {
+    tf.set_on_cancel(move || {
         on_exit_cancel(EditExitReason::Cancel, None);
     });
-    sb
+    tf
 }
 
 /// Float editor for `PropertyValue::Float(f64)`. SPEC §6.3 line 347 names
