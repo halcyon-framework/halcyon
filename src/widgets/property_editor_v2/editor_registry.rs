@@ -170,6 +170,12 @@ fn make_spinbox_float(
 /// `on_cancelled` → Cancel. `CustomValue` commits are dropped per
 /// FORBID-PE-AUTO-MATCH-AT-COMMIT (§9.2): PE never substitutes a typed
 /// value for an option.
+///
+/// SPEC-HAL-260A §6.3 primary-action-ready contract: calls
+/// `ComboBox::open_popup()` before returning so the popup is visible
+/// from the moment the editor mounts. The user pays one click for
+/// double-click edit intent; they should not pay another click to
+/// open the dropdown.
 fn make_combo_box(
     selected: usize,
     options: Vec<String>,
@@ -204,6 +210,18 @@ fn make_combo_box(
     cb.set_on_cancelled(move || {
         on_exit_cancel(EditExitReason::Cancel, None);
     });
+
+    // SPEC-HAL-260A §6.3 primary-action-ready contract: PE editors mount
+    // in response to a definitive edit-intent gesture (double-click on a
+    // Data cell, or `i`/Enter on a focused cell). After that gesture,
+    // the editor must land in its primary-action state — for ComboBox,
+    // popup open and ready to select. `ComboBox::open_popup` is the
+    // public API authored for exactly this call site (see its doc
+    // comment); it sets `focused`, `in_capture`, and `popup_open` without
+    // requesting framework keyboard capture, so the framework's
+    // KeyboardAuthorityMode stays in Navigation at mount time.
+    cb.open_popup();
+
     cb
 }
 
