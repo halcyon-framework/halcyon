@@ -879,7 +879,7 @@ impl Widget for PropertyEditorBody {
             let row_id = self.visible_rows[i].node_id;
 
             for slot in &slots {
-                if slot.column_id == tree_col_id {
+                if Some(slot.column_id) == tree_col_id {
                     continue;
                 }
                 if column_kinds.get(&slot.column_id) != Some(&ColumnKind::Data) {
