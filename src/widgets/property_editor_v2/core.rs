@@ -304,10 +304,24 @@ impl PropertyEditorCore {
             .unwrap_or(usize::MAX)
     }
 
-    /// Map row index (HTS visible-row index) → node_id. Phase B: lookup
-    /// against the HTS visible_rows snapshot.
-    fn node_id_for_index(&self, _row_index: usize) -> u64 {
-        0
+    /// Map a sorted-enumeration row index → node_id for the gate's
+    /// `PEIntent::Tree` query (SPEC-HAL-260A §13.2). Uses
+    /// `OrderedIndex::key_at` — the same resolver `apply_tree_intent`
+    /// uses (core.rs:468). Out-of-bounds (stale caller-supplied index)
+    /// returns the `0` sentinel rather than panicking, matching the
+    /// `extract_row_from_action(...).unwrap_or(0)` and
+    /// `selection.focus_key.unwrap_or(0)` conventions already used in
+    /// `build_permission_query` for unresolvable row identities.
+    /// Consumer `permission_check` implementations are expected to
+    /// deny or no-op on row_id=0 if they enforce a non-trivial access
+    /// policy; the matched `apply_tree_intent` call additionally
+    /// bound-checks and silently no-ops on the same stale index.
+    fn node_id_for_index(&self, row_index: usize) -> u64 {
+        if row_index < self.hts.len() {
+            self.hts.key_at(row_index)
+        } else {
+            0
+        }
     }
 
     /// SPEC-HAL-260A §5.2: row carries the Section flag.
