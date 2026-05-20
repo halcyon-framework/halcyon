@@ -1392,9 +1392,24 @@ impl Widget for PropertyEditorBody {
     }
 
     fn clip_bounds(&self) -> Option<RectF> {
-        // Constrains disclosure-toggle children to the tree column.
-        // `tree_col_clip` is populated in B2; None until then.
-        self.tree_col_clip
+        // SPEC-HAL-260A: Body has three categories of children —
+        // disclosure toggles (tree column), always-mounted Bool
+        // Checkboxes (§6.1, Data columns), and inline editors (§6.3,
+        // Data columns). A widget-wide clip cannot serve all three.
+        //
+        // Disclosure-toggle horizontal containment is provided by the
+        // eligibility filter at the disclosure-reconciliation site
+        // (layout step 4): a toggle is filtered out before mount
+        // whenever `bx + TREE_CONTROL_WIDTH > effective_right`. That
+        // filter is the primary defense; the previous body-wide
+        // `tree_col_clip` was a redundant secondary defense whose
+        // destructive side effect was to suppress the §6.1 / §6.3
+        // children that live outside the tree column.
+        //
+        // `self.tree_col_clip` is still populated in layout step 7 in
+        // case a future per-child clip site needs it; intentionally
+        // not returned here.
+        None
     }
 }
 
