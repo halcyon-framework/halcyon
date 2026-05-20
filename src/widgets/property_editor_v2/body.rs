@@ -1072,6 +1072,50 @@ impl Widget for PropertyEditorBody {
                     };
                     let node_id = self.visible_rows[vi].node_id;
 
+                    // SPEC-HAL-331 §6.2 click-routing precedence rule.
+                    // Compute cell hit once; reused by both the precedence
+                    // check below and the plain-click branch's column
+                    // dispatch (which previously called hit_test_cell at
+                    // line 1115 — that call is removed in this edit).
+                    let cell_hit = self.hit_test_cell(local_x, local_y);
+
+                    // INV-331-7: cells in edit state suppress PE Body's
+                    // pointer dispatch on their bounds. Read the session
+                    // snapshot under a short borrow so the cross-cell
+                    // Cancel below can take a fresh borrow_mut without
+                    // aliasing.
+                    let edit_session_snapshot = self
+                        .core
+                        .borrow()
+                        .edit_session
+                        .as_ref()
+                        .map(|s| (s.row_id, s.column_id));
+                    if let Some((sess_row, sess_col)) = edit_session_snapshot {
+                        let same_cell = cell_hit
+                            .map(|(r, c)| r == sess_row && c == sess_col)
+                            .unwrap_or(false);
+                        if same_cell {
+                            // INV-331-7: editor owns clicks on its own
+                            // bounds. The event was already delivered to
+                            // the editor child (deeper hit target) before
+                            // bubbling here; PE Body emits nothing.
+                            return false;
+                        }
+                        // Cross-cell click while edit_session active.
+                        // INV-PE-SINGLE-EDIT (body.rs:550-553) requires
+                        // the active session to be cleared before any
+                        // new-cell Selection / Edit dispatch. SPEC-HAL-260A
+                        // §11 click_elsewhere_disposition is hardcoded to
+                        // Cancel here pending force_commit infrastructure
+                        // (SPEC-HAL-331 followup task).
+                        self.core.borrow_mut().dispatch_intent(PEIntent::Edit(
+                            EditIntent::Cancel {
+                                row_id: sess_row,
+                                column_id: sess_col,
+                            },
+                        ));
+                    }
+
                     if pe.modifiers.shift {
                         // Shift+Click: arm a drag session. Selection
                         // dispatches on PointerUp (DragEnd if the pointer
@@ -1112,7 +1156,7 @@ impl Widget for PropertyEditorBody {
                         // `focused_column` at whatever it was — matches
                         // the keyboard pathway's "no change when no
                         // navigable target" behavior.
-                        let cell_col = self.hit_test_cell(local_x, local_y).map(|(_, c)| c);
+                        let cell_col = cell_hit.map(|(_, c)| c);
 
                         let mut core = self.core.borrow_mut();
                         core.selection_drag_anchor = None;
@@ -1241,6 +1285,39 @@ impl Widget for PropertyEditorBody {
                         Some(pair) => pair,
                         None => return false,
                     };
+
+                    // SPEC-HAL-331 §6.2 / INV-331-7: DoubleClick on a cell
+                    // in edit state is the editor's gesture (e.g. text
+                    // field word-selection), not a re-trigger of
+                    // edit-begin. PE Body suppresses.
+                    //
+                    // Different-cell DoubleClick during an active session
+                    // is unreachable in practice — the preceding
+                    // PointerDown already issued the cross-cell Cancel
+                    // (see Edit 1) and apply_edit_intent::Cancel cleared
+                    // edit_session before DoubleClick fires. Defensive
+                    // guard remains in case the permission gate denies
+                    // the Cancel: emit Cancel again so INV-PE-SINGLE-EDIT
+                    // is not violated by the subsequent Begin dispatch
+                    // below.
+                    let edit_session_snapshot = self
+                        .core
+                        .borrow()
+                        .edit_session
+                        .as_ref()
+                        .map(|s| (s.row_id, s.column_id));
+                    if let Some((sess_row, sess_col)) = edit_session_snapshot {
+                        if sess_row == node_id && sess_col == col_id {
+                            return false;
+                        }
+                        self.core.borrow_mut().dispatch_intent(PEIntent::Edit(
+                            EditIntent::Cancel {
+                                row_id: sess_row,
+                                column_id: sess_col,
+                            },
+                        ));
+                    }
+
                     let has_children = self
                         .visible_rows
                         .iter()
