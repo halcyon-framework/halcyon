@@ -121,7 +121,7 @@ PropertyEditor **emits intents** about data-domain concerns. The data layer **de
 
 PropertyEditor **mutates view-domain state directly**, subject to the invariants and forbidden behaviors in §9.
 
-When PE needs the data layer to do something — commit a value, accept an edit, change permission state — the request travels through an intent. The data layer's response is observed by PE only by reading back through `properties()` (after a `revision()` bump) or through the relevant query method on `PropertyDataSource`.
+When PE needs the data layer to do something — commit a value, accept an edit, change permission state — the request travels through an intent. The data layer's response is observed by PE only by reading back: tree topology via `PropertyDataSource::nodes()`, cell values via `CellSource::cell(row_id, column_id)`, both after a `revision()` bump, or through other query methods on `PropertyDataSource`.
 
 ## 3.3 Read-only awareness
 
@@ -143,7 +143,7 @@ Violation indicators: PE state that mirrors filter query strings, sort columns, 
 
 ## 3.5 FORBID-DLS-1
 
-**FORBID-DLS-1:** No PropertyEditor field or method may modify, transform, filter, sort, group, or otherwise project the data-domain state away from what `PropertyDataSource::properties()` returns. The displayed set of rows is exactly what the data source returns; the order is exactly the order it returns them in.
+**FORBID-DLS-1:** No PropertyEditor field or method may modify, transform, filter, sort, group, or otherwise project the data-domain state away from what `PropertyDataSource::nodes()` returns (for row topology) or what `CellSource::cell()` returns (for cell values). The displayed set of rows is exactly what the data source returns; the order is exactly the order it returns them in.
 
 The validation-error display cache (§5 / §8) is a single-string read-back of the data layer's last validation outcome, not a parallel validation engine. It is reset by Body when the editing cell is replaced or re-entered.
 
@@ -185,7 +185,22 @@ The migration path (§15) builds the new module beside the old (`property_editor
 
 # 5. Data Model
 
-## 5.1 PropertyValue (carried over verbatim)
+## 5.1 The trait hierarchy and addressing model
+
+PropertyEditor's data model is layered. The `CellSource` trait (in `src/engines/cell_source/`) is a universal cell-access primitive shared by every cell-addressed widget. PropertyEditor consumes it today; future tabular widgets — flat data grids, spreadsheets — consume it when they land. `PropertyDataSource` extends `CellSource` with PE-specific concerns: tree topology (`nodes()`) and the permission gate (§13).
+
+The hierarchy separates STRUCTURE from CONTENT:
+
+- **STRUCTURE** is widget-specific. PE uses tree topology (`PropertyNode` with parent linkage). A flat grid would use ordered row enumeration. A spreadsheet would use sparse infinite addressing. Each widget's structural trait sits on top of `CellSource`.
+- **CONTENT** is universal. Every cell-addressed widget addresses cells by `(row_id, column_id: ColumnId)` and reads / writes `Cell { value, editable }`. That surface lives in `CellSource`.
+
+The addressing model at the data-source boundary is `ColumnId`. This is the stable column identity used throughout PE internally — see §6.1 editor pool keying, §6.3 mount factory, §8.1 PropertyEditorCore column fields, §10.1 cursor addressing. The data-source trait boundary matches.
+
+The permission gate (§13) is the one exception. `PermissionQuery.column_index: Option<usize>` (§5.9) carries an integer column index, not a `ColumnId`. The gate is the consumer-facing surface for the deferred access policy port (§16); the port was designed against integer indices and the gate retains that shape to receive it. PE Core bridges `ColumnId → column_index` via `column_index_of` at gate-query construction time (§13.2).
+
+## 5.2 PropertyValue
+
+`PropertyValue` is the typed value carried by a `Cell`. It is defined in `src/engines/cell_source/mod.rs` because it is part of the universal content surface, not PE-specific.
 
 ```rust
 pub enum PropertyValue {
@@ -194,10 +209,9 @@ pub enum PropertyValue {
     Float(f64),
     Bool(bool),
     Choice { selected: usize, options: Vec<String> },
-    Color(ColorRgba),
-    KeyBinding(Shortcut),         // see §6.4 — type is the canonical Shortcut from SPEC-HAL-020A
+    Color(Color),
+    KeyBinding(Shortcut),         // see §6.4 — Shortcut from SPEC-HAL-020A
     ReadOnly(Box<PropertyValue>),
-    Section,
 }
 
 impl PropertyValue {
@@ -206,47 +220,115 @@ impl PropertyValue {
 }
 ```
 
-`PropertyValue::KeyBinding` carries the canonical `Shortcut` type from the Action System (SPEC-HAL-020A, `src/runtime/actions.rs`), not a free-form string. PE displays bindings using `Shortcut::to_display_string()` — the existing canonical format already used by PE keybind display, command palette, and serialization.
+`PropertyValue::KeyBinding` carries the canonical `Shortcut` type from the Action System (SPEC-HAL-020A, `src/runtime/actions.rs`), not a free-form string. PE displays bindings using `Shortcut::to_display_string()` — the existing canonical format already used by command palette and serialization.
 
-## 5.2 PropertyNode (carried over verbatim)
+`is_editable()` returns `false` only for the `ReadOnly` variant; all other variants are variant-level editable. Per-cell editability is the `Cell.editable` flag (§5.3) layered on top of this; consumer-side gating layers again via `permission_check` (§13).
 
-The hierarchical row data type. One node per row. Holds the node's identity, parent linkage, the per-column values, and a Section flag.
+**`Section` is not a `PropertyValue` variant.** A section row carries no value at any column; it is a structural property of the row, expressed via `PropertyNode.is_section` (§5.5). When a cell-addressed widget queries `CellSource::cell(row_id, column_id)` for a column on a section row, the source returns `None`. PE Body paints section rows with a distinct background per §14.3.
 
-## 5.3 PropertyDataSource trait
+## 5.3 Cell
 
 ```rust
-pub trait PropertyDataSource {
-    fn properties(&self) -> Vec<PropertyNode>;
-    fn revision(&self) -> u64;
+pub struct Cell {
+    pub value: PropertyValue,
+    pub editable: bool,
+}
+```
+
+`Cell` is the universal unit returned by `CellSource::cell(row_id, column_id) -> Option<Cell>`. `None` from `cell()` signals "no cell exists at this address" — used for section rows in PE, and for sparse-storage cells in future widgets that have not been written.
+
+`editable` is per-cell. The consumer computes it — typically the column's default editability AND'd with row-level or cell-level overrides (calculated cells non-editable, locked rows non-editable). Per-cell `editable` layers on top of `PropertyValue::is_editable()` (variant-level; only `ReadOnly` is false there) and is gated again by `PropertyDataSource::permission_check` (consumer-side policy, §13). A cell is effectively editable only when all three permit. PE Body's editor mounting (§6) respects the composite predicate.
+
+Per-cell `editable` is the ONLY override `Cell` carries. Permission outcomes, validation results, formatting hints, and column-kind echoes are held off `Cell` — they are either queries with their own lifecycle and caching strategy, or column-level schema set once at registration. `Cell` is the read-hot path: every paint pass calls `cell()` per visible row × per visible column. `Cell` stays cheap.
+
+## 5.4 CellSource trait
+
+```rust
+pub trait CellSource {
+    /// Read the cell at (row_id, column_id). Returns `None` when no cell
+    /// exists at this address.
+    fn cell(&self, row_id: u64, column_id: ColumnId) -> Option<Cell>;
+
+    /// Commit a new value to the cell at (row_id, column_id). Returns
+    /// `true` to accept, `false` to reject. On rejection, the consuming
+    /// widget displays the `validate()` error (if any) inline against
+    /// the editing cell.
     fn commit_cell(
         &mut self,
         row_id: u64,
-        column_index: usize,
+        column_id: ColumnId,
         new_value: PropertyValue,
     ) -> bool;
+
+    /// Validate a candidate value before commit. Returns `Ok(())` if
+    /// valid, `Err(msg)` if invalid. Default: always valid.
     fn validate(
         &self,
-        row_id: u64,
-        column_index: usize,
-        candidate: &PropertyValue,
-    ) -> Result<(), String> { Ok(()) }
+        _row_id: u64,
+        _column_id: ColumnId,
+        _candidate: &PropertyValue,
+    ) -> Result<(), String> {
+        Ok(())
+    }
 
+    /// Monotonic revision counter. Consuming widgets re-read cells when
+    /// revision changes.
+    fn revision(&self) -> u64;
+}
+```
+
+`CellSource` is the universal cell-access seam. Any widget that presents row-keyed cellular data in `(row_id, column_id)` addressing consumes a `CellSource`.
+
+`commit_cell` returns `bool`: `true` accepts the new value; `false` rejects it. On rejection, PE displays the `validate()` error string (if any) inline against the editing cell — see §8.1's `validation_error` cache, which is the display-side read-back of the data layer's last validation outcome (§3.5 FORBID-DLS-1 confirms this is a one-string display cache, not a parallel validation engine).
+
+`revision()` is the monotonic counter consuming widgets watch to know when the data has changed. PE Body re-reads `nodes()` and re-resolves visible cells via `cell()` when the cached `data_revision` falls behind `revision()`.
+
+## 5.5 PropertyNode
+
+```rust
+pub struct PropertyNode {
+    pub node_id: u64,
+    pub label: String,
+    pub parent_id: Option<u64>,
+    pub is_section: bool,
+}
+```
+
+The PE-specific row data type — tree-structural metadata only. One node per row. Holds identity, parent linkage, the display label, and the section flag. Cell values are not carried by `PropertyNode`; they come from the `CellSource` via `cell(row_id, column_id)`.
+
+`node_id` is stable, maps 1:1 to HTS `NodeMeta.node_id`. `parent_id` is `None` for root-level nodes. `is_section` flags rows that carry no cell values (see §5.2); for such rows, `cell()` returns `None` at every column.
+
+## 5.6 PropertyDataSource trait
+
+```rust
+pub trait PropertyDataSource: CellSource {
+    /// Return the full property tree (rows as PropertyNode topology).
+    /// Cell values come separately via `CellSource::cell()`.
+    fn nodes(&self) -> Vec<PropertyNode>;
+
+    /// Per-cell permission gate. Default: always permit, preserving
+    /// today's behavior for callers that have not opted into the
+    /// access policy port (§16).
     fn permission_check(&self, _query: PermissionQuery) -> PermissionResult {
         PermissionResult::Permit
     }
 
-    // Future query hooks (each lands with its corresponding feature):
+    // Future query hooks (each lands with its corresponding feature
+    // and the data-domain principle of §3 Data-Layer Sovereignty):
     // fn sort_state(&self) -> Option<SortState>;
     // fn filter_state(&self) -> Option<FilterState>;
     // fn group_state(&self) -> Option<GroupState>;
 }
 ```
 
-The default `permission_check` always permits, preserving today's behavior for callers that have not opted into the access policy port.
+`PropertyDataSource` extends `CellSource` with PE-specific concerns:
 
-`commit_cell` returns `bool`: `true` accepts the value, `false` rejects it. On rejection, PE displays the validation error string (if `validate` returned `Err`) inline against the editing cell.
+- `nodes()` returns the property tree as `PropertyNode` topology. Cell values come separately via the inherited `CellSource::cell()` / `commit_cell()` / `validate()` / `revision()`.
+- `permission_check` is the §13 gate. Default: always permit. The gate is a foundational seam reserved for the access policy port (§16); the port supplies caching, batched queries, and richer action enum variants without breaking this SPEC.
 
-## 5.4 ColumnKind
+The future query hooks (sort / filter / group) land on `PropertyDataSource` when the corresponding features land, per §3 Data-Layer Sovereignty. They are structural queries about which rows to return and in what order — distinct from the universal cell-access surface that stays in `CellSource`.
+
+## 5.7 ColumnKind
 
 ```rust
 #[non_exhaustive]
@@ -263,7 +345,7 @@ pub enum ColumnKind {
 
 `#[non_exhaustive]` is mandatory — future widening to `Name | Indicator | Action | …` must not break trait users.
 
-## 5.5 EditExitReason
+## 5.8 EditExitReason
 
 ```rust
 #[derive(Copy, Clone, Debug)]
@@ -282,7 +364,7 @@ pub enum EditExitReason {
 pub enum AdvanceDirection { Next, Previous }
 ```
 
-## 5.6 Permission types
+## 5.9 Permission types
 
 ```rust
 pub struct PermissionQuery {
@@ -309,7 +391,7 @@ pub enum PermissionResult {
 }
 ```
 
-`PermissionAction` is `#[non_exhaustive]` — the access policy port (deferred per §16) extends it without breaking callers.
+`column_index: Option<usize>` — the gate's consumer-facing addressing is integer-indexed per §5.1. PE Core bridges `ColumnId → column_index` via `column_index_of` at gate-query construction time (§13.2). `PermissionAction` is `#[non_exhaustive]` — the access policy port (deferred per §16) extends it without breaking callers.
 
 ---
 
@@ -351,7 +433,6 @@ pub(crate) fn create_edit_widget(
         PropertyValue::KeyBinding(s)     => Box::new(make_keybind_editor(*s, cell_key, on_exit)),
         PropertyValue::Bool(_)           => panic!("Bool is always-mounted; not produced by create_edit_widget"),
         PropertyValue::ReadOnly(_)       => panic!("ReadOnly is non-editable; not produced"),
-        PropertyValue::Section           => panic!("Section is non-editable"),
     }
 }
 ```
@@ -536,7 +617,7 @@ This satisfies SPEC-HAL-002 §3.1 (no direct references between UI elements) and
 
 ## 9.1 Core invariants
 
-**INV-DLS-1 (Data-Layer Sovereignty).** PropertyEditor never mutates the visible set of rows, their order, their values, or their validation / permission outcomes. PE emits intents for data-domain operations and re-reads `properties()` after revision bump. (§3.4)
+**INV-DLS-1 (Data-Layer Sovereignty).** PropertyEditor never mutates the visible set of rows, their order, their values, or their validation / permission outcomes. PE emits intents for data-domain operations and re-reads the data source — `nodes()` for topology, `cell()` for cell values — after revision bump. (§3.4)
 
 **INV-PE-SINGLE-EDIT.** At most one edit session is active. `core.edit_session` is `Some` for exactly one cell at a time. Attempting to begin an edit while another is active is a programming error: PE must commit / cancel the active session first.
 
@@ -556,7 +637,7 @@ This satisfies SPEC-HAL-002 §3.1 (no direct references between UI elements) and
 
 ## 9.2 Forbidden behaviors
 
-**FORBID-DLS-1.** No PE field or method may modify, transform, filter, sort, group, or otherwise project the data-domain state away from what `PropertyDataSource::properties()` returns. (§3.5)
+**FORBID-DLS-1.** No PE field or method may modify, transform, filter, sort, group, or otherwise project the data-domain state away from what the data source returns — `nodes()` for topology, `cell()` for cell values. (§3.5)
 
 **FORBID-PE-MULTI-EDIT.** Mounting a second editor while an `edit_session` is active is forbidden. Begin-edit operations that target a different cell first commit (or cancel, per policy) the active session.
 
