@@ -122,6 +122,21 @@ pub struct PropertyEditorBody {
     /// `core.edit_session` clears (INV-PE-TREE-DEFERRED — tree-structural
     /// mutations happen in layout, not in event handlers).
     current_edit_node: Option<NodeId>,
+    /// `(row_id, column_id)` of the cell whose editor is mounted as
+    /// `current_edit_node`. Tracks tree truth, not state truth — set in
+    /// the same layout step that calls `add_child` for the editor, cleared
+    /// in the same step that calls `remove_node`. Paired with
+    /// `current_edit_node`: both are `Some` together or `None` together,
+    /// never one without the other.
+    ///
+    /// Read by paint to decide `is_edit_cell` during the gap between a
+    /// commit/cancel event (which clears `core.edit_session` synchronously)
+    /// and the layout pass that removes the editor child from the tree
+    /// (INV-PE-TREE-DEFERRED). During that gap, `edit_session_cell` is
+    /// `None` but the editor child is still mounted; Body MUST skip inline
+    /// cell-value drawing for the cell or both renderings paint at the
+    /// same rect.
+    current_edit_cell: Option<(u64, ColumnId)>,
 }
 
 impl PropertyEditorBody {
@@ -139,6 +154,7 @@ impl PropertyEditorBody {
             disclosure_toggles: HashMap::new(),
             always_mounted_editors: HashMap::new(),
             current_edit_node: None,
+            current_edit_cell: None,
         }
     }
 
@@ -565,6 +581,11 @@ impl Widget for PropertyEditorBody {
         if session_snapshot.is_none() {
             if let Some(node) = self.current_edit_node.take() {
                 cx.tree.remove_node(node);
+                // Paired with current_edit_node — clear in the same layout
+                // step that removes the editor child. Body's paint reads
+                // this field to decide `is_edit_cell` (tree truth, not
+                // state truth) — see the field doc comment.
+                self.current_edit_cell = None;
             }
         } else if self.current_edit_node.is_none() {
             let (row_id, column_id) = session_snapshot.unwrap();
@@ -631,6 +652,7 @@ impl Widget for PropertyEditorBody {
                 let key = Some(WidgetKey::U64(key_u64));
                 let child = cx.tree.add_child(self_node_id, widget, key, 0);
                 self.current_edit_node = Some(child);
+                self.current_edit_cell = Some((row_id, column_id));
 
                 // Populate the session's editor identity fields. SPEC
                 // §8.1: `editor_node_id` is read by Body's next-pass
@@ -928,7 +950,18 @@ impl Widget for PropertyEditorBody {
                         .as_ref()
                         .and_then(|ds| ds.borrow().cell(row_id, slot.column_id));
 
-                    let is_edit_cell = edit_session_cell == Some((row_id, slot.column_id));
+                    // Tree truth: skip inline drawing for the cell whose
+                    // editor child is currently mounted, regardless of
+                    // whether `edit_session` has already cleared in core.
+                    // During the gap between a commit/cancel event and the
+                    // next layout pass that unmounts the editor child
+                    // (INV-PE-TREE-DEFERRED), `edit_session_cell` reads
+                    // `None` but `current_edit_cell` still names the cell —
+                    // and `paint_node` will still recurse into the
+                    // mounted editor child. Painting inline here would
+                    // double-render the cell. See `current_edit_cell` doc.
+                    let is_edit_cell = edit_session_cell == Some((row_id, slot.column_id))
+                        || self.current_edit_cell == Some((row_id, slot.column_id));
                     let is_bool_cell = matches!(
                         cell_opt.as_ref().map(|c| &c.value),
                         Some(PropertyValue::Bool(_))
