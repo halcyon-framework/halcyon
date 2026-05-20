@@ -78,7 +78,7 @@ const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
 /// ScrollArea. Shares `PropertyEditorCore` with PE Outer through
 /// `Rc<RefCell<...>>`. Owns layout, paint, body pointer events; does NOT
 /// own keyboard handling, focus scope, or capture coordination.
-pub(crate) struct PropertyEditorBody {
+pub struct PropertyEditorBody {
     id: WidgetInternalId,
     core: Rc<RefCell<PropertyEditorCore>>,
 

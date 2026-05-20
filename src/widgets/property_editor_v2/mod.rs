@@ -29,6 +29,7 @@ pub mod types;
 // consumer imports. Sources of truth live in `src/engines/cell_source/`.
 pub use crate::engines::cell_source::{Cell, CellSource, PropertyValue};
 
+pub use body::PropertyEditorBody;
 pub use core::{ColumnIntent, DataLayerIntent, EditIntent, EditSession, PEIntent, TreeIntent};
 pub use footer::PropertyEditorFooter;
 pub use policy::{
