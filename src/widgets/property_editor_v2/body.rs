@@ -51,7 +51,7 @@ use crate::widgets::checkbox::Checkbox;
 use crate::widgets::disclosure_toggle::DisclosureToggle;
 use crate::widgets::tabular_view::column::ColumnId;
 
-use super::core::{EditIntent, PEIntent, PropertyEditorCore, TreeIntent};
+use super::core::{ColumnIntent, EditIntent, PEIntent, PropertyEditorCore, TreeIntent};
 use super::editor_registry::create_edit_widget;
 use super::types::{
     ColumnKind, EditExitReason, PermissionAction, PermissionQuery, PermissionResult,
@@ -1094,11 +1094,34 @@ impl Widget for PropertyEditorBody {
                         } else {
                             OrderedSelectionAction::Select { key: node_id }
                         };
+
+                        // SPEC-HAL-260A INV-CELL-2 (pointer pathway):
+                        // pointer clicks are row-axis focus changes; the
+                        // invariant requires that after any such change,
+                        // `focused_column` is a member of
+                        // `navigable_columns_for_row(new_row)`. Identify
+                        // the clicked column via `hit_test_cell` BEFORE
+                        // taking the `core.borrow_mut()` below, so the
+                        // internal `core.borrow()` inside `hit_test_cell`
+                        // does not conflict with the outer mut borrow.
+                        // The cached `local_x` / `local_y` here are the
+                        // same viewport-local coordinates already
+                        // computed for `hit_test_row` (lines 1060, 1068).
+                        // Cell hit-test returning None (click landed in
+                        // horizontal gap past the last column) leaves
+                        // `focused_column` at whatever it was — matches
+                        // the keyboard pathway's "no change when no
+                        // navigable target" behavior.
+                        let cell_col = self.hit_test_cell(local_x, local_y).map(|(_, c)| c);
+
                         let mut core = self.core.borrow_mut();
                         core.selection_drag_anchor = None;
                         core.selection_drag_active = false;
                         core.selection_drag_did_extend = false;
                         core.dispatch_intent(PEIntent::Selection(action));
+                        if let Some(column_id) = cell_col {
+                            core.dispatch_intent(PEIntent::Column(ColumnIntent::To { column_id }));
+                        }
                         drop(core);
                         cx.invalidate_layout();
                     }
