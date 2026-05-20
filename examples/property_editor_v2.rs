@@ -348,6 +348,24 @@ impl Screen for PEv2DemoScreen {
         // Tab (focus traversal), and all other framework keys.
         false
     }
+
+    fn mark_rebuild(&mut self) {
+        // SPEC-HAL-018 incremental-rebuild pattern: no-op. The `built: bool`
+        // guard above ensures the widget tree is constructed exactly once
+        // on the first frame; this no-op prevents the engine from setting
+        // an internal "needs rebuild" flag that would later cause the
+        // subtree to be cleared.
+    }
+
+    fn take_rebuild_flag(&mut self) -> bool {
+        // SPEC-HAL-018 incremental-rebuild pattern: always return false so
+        // the engine never clears and re-asks for the screen subtree.
+        // Pairs with the `built: bool` guard in `build` and is required
+        // because `PropertyEditorCore` carries interactive state
+        // (selection, focused_column, edit_session) that would be
+        // destroyed on per-frame reconstruction of `PropertyEditor`.
+        false
+    }
 }
 
 // =============================================================================
