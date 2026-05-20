@@ -564,6 +564,10 @@ impl Widget for PropertyEditorBody {
         // Step 6a: mount / unmount transition.
         if session_snapshot.is_none() {
             if let Some(node) = self.current_edit_node.take() {
+                eprintln!(
+                    "[PE-EDIT-DIAG] unmount: edit_session cleared — removing editor node={:?}",
+                    node
+                );
                 cx.tree.remove_node(node);
             }
         } else if self.current_edit_node.is_none() {
@@ -580,6 +584,23 @@ impl Widget for PropertyEditorBody {
                 .and_then(|ds| ds.borrow().cell(row_id, column_id).map(|c| c.value));
 
             if let Some(initial_value) = initial_value {
+                eprintln!(
+                    "[PE-EDIT-DIAG] mount: row_id={} column_id={:?} value_variant={}",
+                    row_id,
+                    column_id,
+                    match &initial_value {
+                        PropertyValue::String(s) => format!("String(len={})", s.len()),
+                        PropertyValue::Integer(n) => format!("Integer({})", n),
+                        PropertyValue::Float(f) => format!("Float({})", f),
+                        PropertyValue::Bool(b) => format!("Bool({})", b),
+                        PropertyValue::Choice { selected, options } => {
+                            format!("Choice(selected={}, n_options={})", selected, options.len())
+                        }
+                        PropertyValue::Color(_) => "Color".to_string(),
+                        PropertyValue::KeyBinding(_) => "KeyBinding".to_string(),
+                        PropertyValue::ReadOnly(_) => "ReadOnly".to_string(),
+                    }
+                );
                 let core_rc = self.core.clone();
                 let captured_row_id = row_id;
                 let captured_col_id = column_id;
@@ -619,6 +640,10 @@ impl Widget for PropertyEditorBody {
                     });
 
                 let widget = create_edit_widget(&initial_value, (row_id, column_id), on_exit);
+                eprintln!(
+                    "[PE-EDIT-DIAG] mount: create_edit_widget returned widget debug_type_name={:?}",
+                    widget.debug_type_name()
+                );
 
                 // SPEC §7.3 cell_widget_key (same encoding as B5 — tag
                 // bit 0 = 1, node_id high bits, column_index mid bits).
@@ -637,6 +662,10 @@ impl Widget for PropertyEditorBody {
                 // reconciliation; `child_widget_id` is read by Phase O /
                 // B7 for keyboard event routing into the editor.
                 let widget_id = cx.tree.widget_id_for_node(child);
+                eprintln!(
+                    "[PE-EDIT-DIAG] mount: added to tree — child={:?} widget_id={:?}",
+                    child, widget_id
+                );
                 if let Some(session) = self.core.borrow_mut().edit_session.as_mut() {
                     session.editor_node_id = Some(child);
                     session.child_widget_id = widget_id;
@@ -660,6 +689,26 @@ impl Widget for PropertyEditorBody {
                     cx.layout_child(editor_node, editor_constraints);
                     let by = (self.first_sorted + vi) as f32 * row_height;
                     cx.set_child_rect(editor_node, RectF::new(slot.x, by, slot.width, row_height));
+                    eprintln!(
+                        "[PE-EDIT-DIAG] position: editor_node={:?} row_id={} column_id={:?} vi={} first_sorted={} slot=(x={}, w={}) by={} row_height={}",
+                        editor_node,
+                        row_id,
+                        column_id,
+                        vi,
+                        self.first_sorted,
+                        slot.x,
+                        slot.width,
+                        by,
+                        row_height
+                    );
+                } else {
+                    eprintln!(
+                        "[PE-EDIT-DIAG] position: SKIPPED — row_id={} column_id={:?} vi={:?} slot={:?}",
+                        row_id,
+                        column_id,
+                        vi,
+                        slot.map(|s| (s.x, s.width))
+                    );
                 }
             }
         }
