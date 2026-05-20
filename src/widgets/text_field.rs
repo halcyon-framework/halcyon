@@ -206,6 +206,14 @@ pub struct TextField {
     text_align: TextAlign,
     /// Cached paint rect width for hit-test alignment in handle_event.
     cached_paint_rect_width: Cell<f32>,
+    /// Set true before `on_submit` fires and `release_keyboard_capture` is
+    /// called from the Enter handler. Read by `on_capture_leave` to skip
+    /// firing `on_cancel` on the commit path (avoiding double-dispatch).
+    /// Cleared at the end of `on_capture_leave`. Same shape as ComboBox's
+    /// `committed_latch` guard. SPEC-HAL-328 §3.2: capture release is the
+    /// framework's domain; this flag only disambiguates the cause for the
+    /// consumer-facing callback.
+    commit_pending: bool,
 }
 
 impl TextField {
@@ -235,6 +243,7 @@ impl TextField {
             on_escape_redirect: None,
             text_align: TextAlign::Left,
             cached_paint_rect_width: Cell::new(0.0),
+            commit_pending: false,
         }
     }
 
@@ -1340,6 +1349,11 @@ impl Widget for TextField {
 
                 match key_code {
                     KeyCode::Enter => {
+                        // Mark commit-in-progress BEFORE on_submit so the
+                        // ensuing release_keyboard_capture's on_capture_leave
+                        // sees the flag and skips firing on_cancel (would be
+                        // a double-dispatch — see on_capture_leave below).
+                        self.commit_pending = true;
                         if let Some(cb) = &mut self.on_submit {
                             cb(self.state.document.text());
                             cx.invalidate_layout();
@@ -1784,8 +1798,27 @@ impl Widget for TextField {
     }
 
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
-        eprintln!("[PE-ACTIVATE-DIAG] #5b TF.on_capture_leave: fired (capture released)");
-        // Keep focused — capture release doesn't blur
+        // SPEC-HAL-328 §3.2: capture release is the framework's domain.
+        // This is the notification — the widget reacts to capture loss
+        // without consulting Escape itself (framework already intercepted).
+        //
+        // Edit-lifecycle signal: if a commit just fired (Enter path), the
+        // commit_pending flag is set; skip on_cancel to avoid double
+        // dispatch with the on_submit that already ran. All other
+        // capture-release paths (framework Escape, focus-elsewhere,
+        // programmatic) reach here with commit_pending=false and DO fire
+        // on_cancel. Consumers (PE editor_registry — SPEC-HAL-260A §6.3)
+        // route this to EditIntent::Cancel which clears edit_session.
+        //
+        // Same shape as ComboBox::on_capture_leave → close_without_commit
+        // → on_cancelled guard against committed_latch.
+        if !self.commit_pending {
+            if let Some(cb) = &mut self.on_cancel {
+                cb();
+            }
+        }
+        self.commit_pending = false;
+        // Keep focused — capture release doesn't blur.
     }
 
     fn debug_type_name(&self) -> &'static str {
