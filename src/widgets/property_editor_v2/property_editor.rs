@@ -593,7 +593,12 @@ impl Widget for PropertyEditor {
         drop(core);
 
         let font_size = theme.typography.font_size;
-        let text_padding = theme.list_geom.padding_x;
+        // SPEC-HAL-260A §14.5: header titles align with data column text
+        // inset so each column reads as a vertical strip with one
+        // consistent left edge. Body B3b uses `text_field.padding_x`
+        // (matches editor children); header mirrors. See body.rs:910
+        // comment for rationale.
+        let text_padding = theme.geometry.text_field.padding_x;
         let header_text_color = theme.colors.typography.secondary;
         let separator_color = theme.colors.borders.default;
 

@@ -907,7 +907,15 @@ impl Widget for PropertyEditorBody {
         let sep_slots: Vec<_> = core.hts.column_layout().header_slots().collect();
         drop(core);
 
-        let text_padding = theme.list_geom.padding_x;
+        // SPEC-HAL-260A §14.3: data column text inset MUST match the inset
+        // used by editor widgets that mount into the same cell rect
+        // (TextField, ComboBox's embedded TextField, KeybindEditor). The
+        // editor side uses `theme.geometry.text_field.padding_x`; aligning
+        // Body's inline drawing to the same value eliminates the visible
+        // horizontal jump between display and edit states. Compact density:
+        // 3.0 (text_field) vs 6.0 (list_geom). Tree-column padding (line
+        // ~854) stays at list_geom.padding_x — no editor mounts there.
+        let text_padding = theme.geometry.text_field.padding_x;
 
         // --------------------------------------------------------------------
         // Data column content + cell focus border + hover highlight.
