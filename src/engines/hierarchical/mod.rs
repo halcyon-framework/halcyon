@@ -23,7 +23,7 @@ use crate::core::ordered_selection::OrderedIndex;
 use crate::engines::column_geometry::{ColumnGeometryEngine, GeometryView};
 use crate::engines::row_topology::TopologyEngine;
 use crate::engines::virtualization::VirtualizationStrategy;
-use crate::model::tabular::column::{self, ColumnId, ColumnModel};
+use crate::model::tabular::column::{self, Column, ColumnId, ColumnModel};
 use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy, RowExpansion};
 use crate::model::tabular::row_heights::RowHeights;
 
@@ -193,6 +193,39 @@ impl HierarchicalTabularSubstrate {
             self.geometry.invalidate();
             self.revision_counter += 1;
         }
+    }
+
+    /// Append a column to the column model.
+    ///
+    /// Mirrors `set_columns` (full replacement) and `set_column_width`
+    /// (single property mutation) — the column-model mutation pattern.
+    /// Pushes `column` at the end of the model, invalidates cached
+    /// geometry so the next `resolve_geometry()` recomputes slots, and
+    /// bumps the revision counter so observers re-read.
+    ///
+    /// Returns the appended column's `ColumnId` (taken from `column.id`)
+    /// for caller convenience. Consumers that store column IDs in
+    /// ordered metadata — e.g. PE Core's `value_column_ids: Vec<ColumnId>`
+    /// per SPEC-HAL-260A §8.1 — chain directly:
+    ///
+    /// ```ignore
+    /// let col_id = hts.add_column(Column::new(120.0).with_flex(1.0));
+    /// self.value_column_ids.push(col_id);
+    /// ```
+    ///
+    /// SPEC-HAL-165 INV-1 / INV-3: Column Model is owned exclusively by
+    /// the substrate; widgets do not create columns directly. This
+    /// method is the substrate-side seam for column append.
+    ///
+    /// SPEC-HAL-165 INV-4 / INV-5 / INV-6: Geometry is not resolved
+    /// here. Cached geometry is invalidated; the next layout pass
+    /// performs resolution.
+    pub fn add_column(&mut self, column: Column) -> ColumnId {
+        let id = column.id;
+        self.column_model.push(column);
+        self.geometry.invalidate();
+        self.revision_counter += 1;
+        id
     }
 
     /// Set uniform row height.

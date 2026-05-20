@@ -14,6 +14,7 @@
 // =============================================================================
 
 use crate::engines::hierarchical::{HierarchicalTabularSubstrate, NodeMeta, VisibleRow};
+use crate::model::tabular::column::Column;
 use crate::model::tabular::row_heights::RowHeights;
 
 // =============================================================================
@@ -753,4 +754,42 @@ fn toggle_by_unknown_id_is_noop() {
     let rev = hts.revision();
     hts.toggle_by_id(u64::MAX); // guaranteed not in dataset
     assert_eq!(hts.revision(), rev);
+}
+
+// =============================================================================
+// 13. Column model mutators
+// =============================================================================
+
+#[test]
+fn add_column_invalidates_geometry_and_bumps_revision() {
+    let mut hts = HierarchicalTabularSubstrate::new();
+
+    // Establish a resolved-geometry baseline so the invalidation
+    // assertion below has a real before/after contrast.
+    hts.resolve_geometry(800.0, 1.0);
+    assert!(
+        hts.try_column_layout().is_some(),
+        "geometry should be resolved before add_column"
+    );
+
+    let revision_before = hts.revision();
+    let column = Column::new(120.0);
+    let column_id = column.id;
+    let returned_id = hts.add_column(column);
+
+    // Contract: returned ID matches the column's pre-allocated ID.
+    assert_eq!(returned_id, column_id, "add_column returns the column's ID");
+
+    // Contract: revision counter advanced (observers re-read).
+    assert!(
+        hts.revision() > revision_before,
+        "add_column bumps the revision counter"
+    );
+
+    // Contract: cached geometry was invalidated (next layout
+    // pass must re-resolve).
+    assert!(
+        hts.try_column_layout().is_none(),
+        "add_column invalidates cached geometry"
+    );
 }
