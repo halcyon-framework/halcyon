@@ -28,7 +28,7 @@ use crate::core::ordered_selection::{
 use crate::core::scene::LAYER_CONTENT;
 use crate::core::scroll_container::HorizontalScrollLink;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::engines::hierarchical::HierarchicalTabularSubstrate;
+use crate::engines::hierarchical::{HierarchicalTabularSubstrate, NodeMeta};
 use crate::model::tabular::column::{Column, ColumnModel, ColumnScrollDomain};
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::tabular_view::column::ColumnId;
@@ -37,7 +37,7 @@ use super::body::PropertyEditorBody;
 use super::core::{ColumnIntent, PEIntent, PropertyEditorCore};
 use super::footer::PropertyEditorFooter;
 use super::policy::{PropertyEditorPolicy, TabBoundary, TabRowEnd};
-use super::types::ColumnKind;
+use super::types::{ColumnKind, PropertyDataSource};
 
 /// Default row height for PE rows (pixels). Matches the old PE baseline.
 const DEFAULT_ROW_HEIGHT: f32 = 24.0;
@@ -181,9 +181,11 @@ impl PropertyEditor {
     /// - **Value** column: `ColumnKind::Data`. 200px preferred, 80px min,
     ///   flex 1.
     ///
-    /// Consumers can replace columns later via a `set_columns` API
-    /// (Phase O; not yet implemented). The default covers the common
-    /// two-column property-editor shape until then.
+    /// Consumers add additional value columns via `add_value_column`,
+    /// register a `PropertyDataSource` via `set_data_source`, and install
+    /// a non-default interaction policy via `with_policy` (SPEC-HAL-260A
+    /// §7.2 / §8.2). The default two-column shape is the starting state;
+    /// the builders extend it.
     pub fn new() -> Self {
         let mut hts = HierarchicalTabularSubstrate::new();
         hts.set_row_height(DEFAULT_ROW_HEIGHT);
@@ -264,6 +266,88 @@ impl PropertyEditor {
             footer_height: 0.0,
             footer_taken: false,
         }
+    }
+
+    // =========================================================================
+    // O1: Builder API (SPEC-HAL-260A §7.2 / §8.2)
+    // =========================================================================
+
+    /// Install a `PropertyEditorPolicy` at construction time (consuming
+    /// builder).
+    ///
+    /// Chains with `PropertyEditor::new()`:
+    /// ```ignore
+    /// let pe = PropertyEditor::new().with_policy(my_policy);
+    /// ```
+    ///
+    /// Policy fields cover tab traversal, cursor behavior, wrap policy,
+    /// edit triggers, blur disposition, and other configuration knobs
+    /// per SPEC-HAL-260A §11. Default policy is installed by `new()`;
+    /// this builder replaces it.
+    ///
+    /// SPEC-HAL-260A §8.2 ownership: `policy` is written by Outer (builder
+    /// API). This is the builder entry point.
+    pub fn with_policy(self, policy: PropertyEditorPolicy) -> Self {
+        self.core.borrow_mut().policy = policy;
+        self
+    }
+
+    /// Append a value column to PE.
+    ///
+    /// Appends a `ColumnKind::Data` column with PE-default geometry
+    /// (preferred 200px, min 80px, flex 1.0). Forwards to the substrate
+    /// `HierarchicalTabularSubstrate::add_column` mutator (SPEC-HAL-165
+    /// INV-1 / INV-3) which owns the column model. Updates PE-side
+    /// per-column metadata (`column_kinds`, `column_titles`,
+    /// `value_column_ids`) per SPEC-HAL-260A §8.1 / §8.2.
+    ///
+    /// Returns the `ColumnId` allocated for the new column. Consumers
+    /// store this to address cells in the column via
+    /// `CellSource::cell(row_id, column_id)` and to apply per-cell
+    /// editability via `Cell.editable`.
+    ///
+    /// Multiple calls append additional columns; columns appear in call
+    /// order after the default Name + default Value pair created by
+    /// `new()`.
+    ///
+    /// SPEC-HAL-260A §7.2: builder signature
+    /// `add_value_column(&mut self, title: impl Into<String>) -> ColumnId`.
+    pub fn add_value_column(&mut self, title: impl Into<String>) -> ColumnId {
+        let mut core = self.core.borrow_mut();
+        let column = Column::new(200.0).with_min_width(80.0).with_flex(1.0);
+        let column_id = core.hts.add_column(column);
+        core.column_kinds.insert(column_id, ColumnKind::Data);
+        core.column_titles.insert(column_id, title.into());
+        core.value_column_ids.push(column_id);
+        column_id
+    }
+
+    /// Register a `PropertyDataSource` and rebuild the HTS topology
+    /// from it.
+    ///
+    /// Stores the data source in `core.data_source`, then calls
+    /// `rebuild_hts_data` to convert `data_source.nodes()` into
+    /// `NodeMeta` topology and push to HTS via `hts.set_tree_data`.
+    /// Updates `core.property_nodes` (the keyed `PropertyNode` map
+    /// per SPEC-HAL-260A §8.1) and caches `core.data_revision`.
+    ///
+    /// Calling `set_data_source` while an edit session is active is a
+    /// programming pattern that may leave the edit session referencing
+    /// stale node / column IDs. PE does not clear `edit_session` here;
+    /// the reducer and mounting code (§6) observe stale IDs as transient
+    /// per INV-DLS-1's read-back-after-revision-bump pattern. Consumers
+    /// who swap data sources at runtime should commit or cancel any
+    /// active edit first.
+    ///
+    /// SPEC-HAL-260A §8.2 ownership: `data_source` written by Outer
+    /// (`set_data_source`); `property_nodes` and `data_revision` written
+    /// by Outer (`rebuild_hts_data` after `revision()` change). This is
+    /// the initial-load path; runtime revision-change detection in PE
+    /// Outer's layout pass is a separate concern (next task).
+    pub fn set_data_source(&mut self, source: Rc<RefCell<dyn PropertyDataSource>>) {
+        let mut core = self.core.borrow_mut();
+        core.data_source = Some(source);
+        core.rebuild_hts_data();
     }
 
     // =========================================================================

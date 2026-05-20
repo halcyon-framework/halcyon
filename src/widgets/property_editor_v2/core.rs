@@ -29,7 +29,7 @@ use crate::core::ordered_selection::{
 use crate::core::scroll_container::HorizontalScrollLink;
 use crate::core::widget_tree::NodeId;
 use crate::engines::cell_source::PropertyValue;
-use crate::engines::hierarchical::HierarchicalTabularSubstrate;
+use crate::engines::hierarchical::{HierarchicalTabularSubstrate, NodeMeta};
 use crate::utils::id::TreeWidgetId;
 use crate::widgets::tabular_view::column::ColumnId;
 
@@ -578,11 +578,97 @@ impl PropertyEditorCore {
     fn forward_to_data_layer(&mut self, _intent: DataLayerIntent) {
         // Empty enum has no variants; matched here for completeness.
     }
+
+    /// Rebuild HTS tree topology from the registered data source.
+    ///
+    /// Reads `data_source.nodes()` and `data_source.revision()`, converts
+    /// the `PropertyNode` list to `NodeMeta` topology, pushes the topology
+    /// to HTS via `set_tree_data`, repopulates `property_nodes`, and
+    /// caches the new `data_revision`.
+    ///
+    /// Idempotent w.r.t. revision: calling this when the source has not
+    /// advanced its `revision()` still rebuilds verbatim. Callers that
+    /// want revision-gated rebuild check `data_revision` against
+    /// `source.revision()` themselves and skip this call when equal.
+    ///
+    /// No-op when `data_source` is `None`.
+    ///
+    /// SPEC-HAL-260A §8.2: writer attribution for `property_nodes` and
+    /// `data_revision`. SPEC-HAL-260A §3.4 INV-DLS-1: PE re-reads the
+    /// data source; PE does not mutate the data source.
+    ///
+    /// SPEC-HAL-259 INV-HTS-PREORDER: the consumer's `nodes()` must
+    /// return nodes in strict pre-order traversal. `build_node_metas`
+    /// preserves the ordering; `hts.set_tree_data` debug-asserts pre-order
+    /// on receipt.
+    pub(crate) fn rebuild_hts_data(&mut self) {
+        let Some(source) = self.data_source.clone() else {
+            return;
+        };
+        let (nodes, revision) = {
+            let ds = source.borrow();
+            (ds.nodes(), ds.revision())
+        };
+
+        let node_metas = build_node_metas(&nodes);
+        self.hts.set_tree_data(node_metas);
+
+        self.property_nodes.clear();
+        self.property_nodes.reserve(nodes.len());
+        for node in nodes {
+            self.property_nodes.insert(node.node_id, node);
+        }
+
+        self.data_revision = revision;
+    }
 }
 
 // ----------------------------------------------------------------------------
 // Free helpers
 // ----------------------------------------------------------------------------
+
+/// Convert a `PropertyNode` list (in consumer-supplied pre-order) to a
+/// `NodeMeta` list suitable for `HierarchicalTabularSubstrate::set_tree_data`.
+///
+/// Builds the parent-index map from `parent_id` lookups, computes per-row
+/// depth from parent depth, and computes `has_children` by scanning which
+/// `parent_id` values are referenced. Preserves input ordering.
+///
+/// SPEC-HAL-259 INV-HTS-PREORDER: the input must be in pre-order. This
+/// function does not reorder. If the consumer violates pre-order, HTS's
+/// `set_tree_data` debug-asserts on receipt.
+fn build_node_metas(props: &[PropertyNode]) -> Vec<NodeMeta> {
+    // Collect the set of parent_ids referenced — gives has_children
+    // for each node in O(N) after the scan.
+    let referenced_parents: HashSet<u64> = props.iter().filter_map(|p| p.parent_id).collect();
+
+    // Map node_id -> index in the input vec. Lets parent_index resolve
+    // in O(1) per node.
+    let id_to_index: HashMap<u64, usize> = props
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (p.node_id, i))
+        .collect();
+
+    let mut metas: Vec<NodeMeta> = Vec::with_capacity(props.len());
+    for prop in props {
+        let parent_index = prop
+            .parent_id
+            .and_then(|pid| id_to_index.get(&pid).copied());
+        let depth = parent_index.map_or(0, |pi| metas[pi].depth + 1);
+        let has_children = referenced_parents.contains(&prop.node_id);
+
+        metas.push(NodeMeta {
+            node_id: prop.node_id,
+            parent_index,
+            depth,
+            has_children,
+            label: prop.label.clone(),
+        });
+    }
+
+    metas
+}
 
 /// SPEC-HAL-260A §13.2: extract the row key from a selection action, if the
 /// variant carries one. Returns `None` for actions that operate on the
