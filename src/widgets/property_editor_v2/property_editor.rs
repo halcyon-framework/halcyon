@@ -173,51 +173,36 @@ pub struct PropertyEditor {
 }
 
 impl PropertyEditor {
-    /// Create a new PropertyEditor with default Name + Value columns.
+    /// Create a new, empty PropertyEditor (no columns, no data source).
     ///
-    /// Defaults match the SPEC-HAL-260 baseline (carried into v2):
-    /// - **Name** column: `ColumnKind::NonData`; also serves as the tree
-    ///   column (hosts disclosure toggles). 200px preferred, 100px min.
-    /// - **Value** column: `ColumnKind::Data`. 200px preferred, 80px min,
-    ///   flex 1.
+    /// PE is configured via the builders per SPEC-HAL-260A §7.2:
+    /// - `add_name_column(title)` — register the Name / tree column
+    ///   (`ColumnKind::NonData`). Required exactly once before PE is
+    ///   mounted for meaningful rendering. Calling it more than once is
+    ///   a programming error (debug panic).
+    /// - `add_value_column(title)` — register zero or more value columns
+    ///   (`ColumnKind::Data`).
+    /// - `set_data_source(source)` — register a `PropertyDataSource`.
+    /// - `with_policy(policy)` — install a non-default interaction policy
+    ///   (consuming chained builder).
     ///
-    /// Consumers add additional value columns via `add_value_column`,
-    /// register a `PropertyDataSource` via `set_data_source`, and install
-    /// a non-default interaction policy via `with_policy` (SPEC-HAL-260A
-    /// §7.2 / §8.2). The default two-column shape is the starting state;
-    /// the builders extend it.
+    /// Body's layout / paint degrade to empty rendering for the tree-column
+    /// slot when `name_column_id` is `None` (consumer hasn't called
+    /// `add_name_column` yet); no panic.
     pub fn new() -> Self {
         let mut hts = HierarchicalTabularSubstrate::new();
         hts.set_row_height(DEFAULT_ROW_HEIGHT);
-
-        let name_col = Column::new(200.0).with_min_width(100.0);
-        let value_col = Column::new(200.0).with_min_width(80.0).with_flex(1.0);
-        let name_column_id = name_col.id;
-        let value_column_id = value_col.id;
-
-        let mut model = ColumnModel::new();
-        model.push(name_col);
-        model.push(value_col);
-        hts.set_columns(model);
-
-        let mut column_kinds = HashMap::new();
-        column_kinds.insert(name_column_id, ColumnKind::NonData);
-        column_kinds.insert(value_column_id, ColumnKind::Data);
-
-        let mut column_titles = HashMap::new();
-        column_titles.insert(name_column_id, "Name".to_string());
-        column_titles.insert(value_column_id, "Value".to_string());
 
         Self {
             id: WidgetInternalId::new(),
             core: Rc::new(RefCell::new(PropertyEditorCore {
                 // --- Topology + geometry ---
                 hts,
-                column_kinds,
-                name_column_id,
-                tree_column_id: name_column_id,
-                value_column_ids: vec![value_column_id],
-                column_titles,
+                column_kinds: HashMap::new(),
+                name_column_id: None,
+                tree_column_id: None,
+                value_column_ids: Vec::new(),
+                column_titles: HashMap::new(),
                 column_readonly: HashSet::new(),
 
                 // --- Property data ---
@@ -290,6 +275,35 @@ impl PropertyEditor {
     pub fn with_policy(self, policy: PropertyEditorPolicy) -> Self {
         self.core.borrow_mut().policy = policy;
         self
+    }
+
+    /// Register the Name column (also the tree column).
+    ///
+    /// Constructs a `ColumnKind::NonData` column with PE-default geometry
+    /// (preferred 200px, min 100px) and forwards to
+    /// `HierarchicalTabularSubstrate::add_column` (SPEC-HAL-165 INV-1 /
+    /// INV-3). Sets both `name_column_id` and `tree_column_id` to
+    /// `Some(id)`; registers PE-side metadata (`column_kinds`,
+    /// `column_titles`).
+    ///
+    /// Returns the allocated `ColumnId`.
+    ///
+    /// SPEC-HAL-260A §7.2: calling `add_name_column` more than once is a
+    /// programming error (debug panic). The Name column is the tree
+    /// column; PE supports exactly one tree column per §7.1.
+    pub fn add_name_column(&mut self, title: impl Into<String>) -> ColumnId {
+        let mut core = self.core.borrow_mut();
+        debug_assert!(
+            core.name_column_id.is_none(),
+            "add_name_column called more than once (SPEC-HAL-260A §7.2)"
+        );
+        let column = Column::new(200.0).with_min_width(100.0);
+        let column_id = core.hts.add_column(column);
+        core.column_kinds.insert(column_id, ColumnKind::NonData);
+        core.column_titles.insert(column_id, title.into());
+        core.name_column_id = Some(column_id);
+        core.tree_column_id = Some(column_id);
+        column_id
     }
 
     /// Append a value column to PE.

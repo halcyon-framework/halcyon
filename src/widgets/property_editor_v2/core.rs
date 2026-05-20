@@ -164,8 +164,8 @@ pub(crate) struct PropertyEditorCore {
     // --- Topology + geometry (HTS owns row + column axes) ---
     pub(crate) hts: HierarchicalTabularSubstrate,
     pub(crate) column_kinds: HashMap<ColumnId, ColumnKind>,
-    pub(crate) name_column_id: ColumnId,
-    pub(crate) tree_column_id: ColumnId,
+    pub(crate) name_column_id: Option<ColumnId>,
+    pub(crate) tree_column_id: Option<ColumnId>,
     pub(crate) value_column_ids: Vec<ColumnId>,
     pub(crate) column_titles: HashMap<ColumnId, String>,
     pub(crate) column_readonly: HashSet<ColumnId>,
@@ -359,7 +359,7 @@ impl PropertyEditorCore {
         if self.is_section_row(row_id) {
             layout
                 .header_slots()
-                .filter(|s| s.column_id == self.tree_column_id)
+                .filter(|s| Some(s.column_id) == self.tree_column_id)
                 .map(|s| s.column_id)
                 .collect()
         } else {

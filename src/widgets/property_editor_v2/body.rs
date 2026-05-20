@@ -256,7 +256,7 @@ impl Widget for PropertyEditorBody {
             .hts
             .column_layout()
             .body_slots()
-            .find(|s| s.column_id == tree_col_id)
+            .find(|s| Some(s.column_id) == tree_col_id)
             .map(|s| (s.x, s.width));
         drop(core);
 
@@ -745,7 +745,10 @@ impl Widget for PropertyEditorBody {
         let row_y_abs = |vi: usize| -> f32 { snapped_y + (first_sorted + vi) as f32 * row_height };
 
         let list_colors = &theme.colors.list;
-        let tree_slot = slots.iter().find(|s| s.column_id == tree_col_id).copied();
+        let tree_slot = slots
+            .iter()
+            .find(|s| Some(s.column_id) == tree_col_id)
+            .copied();
 
         // SPEC §14.3 pass 2: per-row backgrounds. Section header strip
         // wins over selection (sections are non-selectable per SPEC §10.2
