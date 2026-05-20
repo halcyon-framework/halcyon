@@ -40,7 +40,7 @@ use std::rc::Rc;
 use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
-use crate::core::ordered_selection::OrderedSelectionAction;
+use crate::core::ordered_selection::{OrderedIndex, OrderedSelectionAction};
 use crate::core::scene::LAYER_CONTENT;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, WidgetKey};
@@ -51,7 +51,7 @@ use crate::widgets::checkbox::Checkbox;
 use crate::widgets::disclosure_toggle::DisclosureToggle;
 use crate::widgets::tabular_view::column::ColumnId;
 
-use super::core::{EditIntent, PEIntent, PropertyEditorCore};
+use super::core::{EditIntent, PEIntent, PropertyEditorCore, TreeIntent};
 use super::editor_registry::create_edit_widget;
 use super::types::{
     ColumnKind, EditExitReason, PermissionAction, PermissionQuery, PermissionResult,
@@ -338,12 +338,23 @@ impl Widget for PropertyEditorBody {
                     }
                     existing
                 } else {
-                    // Create new toggle. Callback routes the click to
-                    // HTS. Captures `node_id` by value (Copy) — no
-                    // aliasing into per-row state.
+                    // Create new toggle. Callback routes the click
+                    // through the intent funnel — SPEC §12.1
+                    // INV-PE-INTENT-FUNNEL: the permission gate must
+                    // run for tree topology mutations. Captures
+                    // `node_id` by value (Copy) — no aliasing into
+                    // per-row state. `row_index` is resolved at
+                    // callback time, NOT at mount time, because rows
+                    // above this one may have expanded or collapsed
+                    // between mount and click, shifting the index.
                     let core_rc = self.core.clone();
                     let dt = DisclosureToggle::new(vr.expanded).on_toggle(move || {
-                        core_rc.borrow_mut().hts.toggle_by_id(node_id);
+                        let row_index_opt = core_rc.borrow().hts.index_of(node_id);
+                        if let Some(row_index) = row_index_opt {
+                            core_rc.borrow_mut().dispatch_intent(PEIntent::Tree(
+                                TreeIntent::ToggleExpand { row_index },
+                            ));
+                        }
                     });
                     // Key encoding: disclosure tag = bit 0 = 0
                     // (`node_id << 1`). Cell-editor pool uses bit 0 = 1
@@ -1216,7 +1227,19 @@ impl Widget for PropertyEditorBody {
                             if !has_children {
                                 return false;
                             }
-                            self.core.borrow_mut().hts.toggle_by_id(node_id);
+                            // INV-PE-INTENT-FUNNEL: route topology
+                            // mutation through `dispatch_intent` so the
+                            // permission gate (Tree action, no column)
+                            // runs for tree-cell DoubleClick. Resolve
+                            // node_id → row_index dynamically; if the
+                            // row is no longer in the sorted set (stale
+                            // hit-test result) the dispatch is skipped.
+                            let row_index_opt = self.core.borrow().hts.index_of(node_id);
+                            if let Some(row_index) = row_index_opt {
+                                self.core.borrow_mut().dispatch_intent(PEIntent::Tree(
+                                    TreeIntent::ToggleExpand { row_index },
+                                ));
+                            }
                             cx.invalidate_layout();
                             true
                         }

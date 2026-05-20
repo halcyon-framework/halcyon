@@ -24,7 +24,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::core::ordered_selection::{
-    OrderedSelectionAction, OrderedSelectionState, reduce_ordered_selection,
+    OrderedIndex, OrderedSelectionAction, OrderedSelectionState, reduce_ordered_selection,
 };
 use crate::core::scroll_container::HorizontalScrollLink;
 use crate::core::widget_tree::NodeId;
@@ -448,9 +448,29 @@ impl PropertyEditorCore {
         }
     }
 
-    /// Apply a tree-structural intent. Phase O / B4: `hts.toggle_by_id`
-    /// for `ToggleExpand`.
-    fn apply_tree_intent(&mut self, _intent: TreeIntent) {}
+    /// Apply a tree-structural intent (SPEC-HAL-260A §12.2). The
+    /// permission gate has already run for the inbound `PEIntent::Tree`
+    /// before this helper is invoked (core.rs:229–234, query at
+    /// :271–275). Internal callers (e.g. `activate_row`'s NonData
+    /// branch) are inside an outer gated `dispatch_intent` and call
+    /// this helper directly — that is consistent with the
+    /// `apply_edit_intent` pattern (SPEC §13.2 row-level activation
+    /// gate) and is not a funnel bypass.
+    fn apply_tree_intent(&mut self, intent: TreeIntent) {
+        match intent {
+            TreeIntent::ToggleExpand { row_index } => {
+                // Bound-check before `key_at`: the trait docstring at
+                // `ordered_selection/mod.rs:77-78` mandates panic on
+                // out-of-bounds. A stale row_index — caller computed
+                // it before another intent shrank the sorted set —
+                // becomes a silent no-op rather than a panic.
+                if row_index < self.hts.len() {
+                    let node_id = self.hts.key_at(row_index);
+                    self.hts.toggle_by_id(node_id);
+                }
+            }
+        }
+    }
 
     /// Activation behavior on the focused row. SPEC-HAL-260A §10.5 +
     /// Step 1 §7.4: column-kind-aware dispatch.
@@ -484,15 +504,27 @@ impl PropertyEditorCore {
         let column_kind = self.column_kinds.get(&column_id).copied();
         match column_kind {
             Some(ColumnKind::NonData) => {
-                let topo = self.hts.topology();
-                let has_children = topo
-                    .index_for_id(row_id)
-                    .map(|idx| topo.has_children(idx))
+                // Resolve the visible row index for the focused row
+                // (HTS-sorted enumeration). Used both for the
+                // has_children check and as the `apply_tree_intent`
+                // argument. Borrow of `topology()` is scoped — released
+                // before the `&mut self` call to `apply_tree_intent`.
+                let row_index_opt = self.hts.index_of(row_id);
+                let has_children = row_index_opt
+                    .map(|idx| self.hts.topology().has_children(idx))
                     .unwrap_or(false);
                 if !has_children {
                     return;
                 }
-                self.hts.toggle_by_id(row_id);
+                if let Some(row_index) = row_index_opt {
+                    // Already inside a gated `dispatch_intent`
+                    // (Activate). The internal call to
+                    // `apply_tree_intent` is a sub-step of that gated
+                    // intent, not a new emission — matches the
+                    // `apply_edit_intent` pattern used elsewhere in
+                    // this method.
+                    self.apply_tree_intent(TreeIntent::ToggleExpand { row_index });
+                }
             }
             Some(ColumnKind::Data) => {
                 let cell = {
