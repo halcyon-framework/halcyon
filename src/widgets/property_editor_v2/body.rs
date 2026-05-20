@@ -641,6 +641,28 @@ impl Widget for PropertyEditorBody {
                     session.editor_node_id = Some(child);
                     session.child_widget_id = widget_id;
                 }
+
+                // SPEC-HAL-328 §3.1 deferred-focus mechanism. The editor
+                // was mounted this layout pass; request framework focus +
+                // capture for it post-layout so KeyboardAuthorityMode
+                // transitions Navigation → Capture immediately on edit-mode
+                // entry. Without this, the editor mounts visually but
+                // framework keyboard mode stays in Navigation — keys leak
+                // to PE Outer's row navigation regardless of which gesture
+                // (DoubleClick / 'i' / Enter on the row) triggered the edit.
+                //
+                // Same mechanism PE Outer uses via LayoutContext::defer_focus_to_self
+                // (widget/mod.rs:122-132); for the editor child, Body sets
+                // the field directly because `current_node` is Body's own
+                // node, not the editor's.
+                //
+                // The framework's post-layout handler (app.rs `deferred_focus`
+                // consumer) calls request_focus_for_widget then
+                // enter_capture_for_widget (the latter conditional on
+                // editor's `capture_eligible()`). All PE v2 editor types
+                // (TextField, ColorPickerField, KeybindEditor, ComboBox)
+                // return `true` for capture_eligible.
+                cx.tree.deferred_focus = Some(child);
             }
         }
 
