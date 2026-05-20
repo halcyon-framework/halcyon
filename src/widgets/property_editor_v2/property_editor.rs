@@ -308,8 +308,17 @@ impl PropertyEditor {
 
     /// Append a value column to PE.
     ///
-    /// Appends a `ColumnKind::Data` column with PE-default geometry
-    /// (preferred 200px, min 80px, flex 1.0). Forwards to the substrate
+    /// Appends a `ColumnKind::Data` column. The **first** value column
+    /// registered gets PE-default elastic geometry (preferred 200px, min
+    /// 80px, flex 1.0); **subsequent** value columns get fixed geometry
+    /// (preferred 200px, min 80px). This honors SPEC-HAL-180
+    /// INV-COL-ELASTIC-1 (at most one elastic column per layout, scoped
+    /// to scrollable). The first-elastic convention matches Unity
+    /// Inspector / VS Properties / typical desktop property panels: the
+    /// primary value column fills remaining horizontal space, auxiliary
+    /// value columns are fixed-width.
+    ///
+    /// Forwards to the substrate
     /// `HierarchicalTabularSubstrate::add_column` mutator (SPEC-HAL-165
     /// INV-1 / INV-3) which owns the column model. Updates PE-side
     /// per-column metadata (`column_kinds`, `column_titles`,
@@ -328,7 +337,18 @@ impl PropertyEditor {
     /// `add_value_column(&mut self, title: impl Into<String>) -> ColumnId`.
     pub fn add_value_column(&mut self, title: impl Into<String>) -> ColumnId {
         let mut core = self.core.borrow_mut();
-        let column = Column::new(200.0).with_min_width(80.0).with_flex(1.0);
+
+        // SPEC-HAL-180 INV-COL-ELASTIC-1: at most one elastic column per
+        // layout. The first value column registered becomes the elastic
+        // one (matches the conventional PE shape: primary value column
+        // fills remaining horizontal space, auxiliary value columns are
+        // fixed-width). Subsequent value columns get fixed geometry.
+        let is_first_value_column = core.value_column_ids.is_empty();
+        let mut column = Column::new(200.0).with_min_width(80.0);
+        if is_first_value_column {
+            column = column.with_flex(1.0);
+        }
+
         let column_id = core.hts.add_column(column);
         core.column_kinds.insert(column_id, ColumnKind::Data);
         core.column_titles.insert(column_id, title.into());
