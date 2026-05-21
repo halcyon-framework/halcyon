@@ -206,6 +206,23 @@ impl PropertyEditorBody {
             .horizontal_scroll_link
             .as_ref()
             .map_or(0.0, |l| l.get());
+        let tree_col_id = core.tree_column_id;
+        // SPEC-HAL-260A §10.2 / INV-CELL-2: section rows are solid
+        // bands. Their navigable cell set is `[tree_col_id]` only;
+        // Data-column geometric hits must NOT produce a `(node_id,
+        // col_id)` pair, otherwise the Move handler would populate
+        // `hovered_cell` and paint a cell-shaped hover rect on the
+        // band, PointerDown would dispatch `ColumnIntent::To { Data }`
+        // (an INV-CELL-2 violation reaching the funnel), and
+        // DoubleClick would attempt editor mount. Gating at this single
+        // read seam makes every downstream consumer inherit inertness
+        // by construction. Tree-column hits on section rows still
+        // return `Some(node_id, tree_col_id)` so disclosure / label
+        // click routing is preserved.
+        let is_section = core
+            .property_nodes
+            .get(&node_id)
+            .map_or(false, |n| n.is_section);
         // SPEC-HAL-168 INVARIANT-6: event-path code must read column
         // geometry via the non-panicking gate. `set_column_width` (called
         // from PE's column-resize Move handler) invalidates geometry and
@@ -222,6 +239,9 @@ impl PropertyEditorBody {
             .iter()
             .find(|s| geometry_x >= s.x && geometry_x < s.x + s.width)
             .map(|s| s.column_id)?;
+        if is_section && Some(col_id) != tree_col_id {
+            return None;
+        }
         Some((node_id, col_id))
     }
 
@@ -861,7 +881,7 @@ impl Widget for PropertyEditorBody {
             let text_padding = theme.list_geom.padding_x;
 
             for (i, vr) in self.visible_rows.iter().enumerate() {
-                let (_is_section, is_selected, _is_focused) = row_meta[i];
+                let (is_section, is_selected, _is_focused) = row_meta[i];
                 let row_y = row_y_abs(i);
                 let text_color = if is_selected {
                     list_colors.text_selected
@@ -869,7 +889,21 @@ impl Widget for PropertyEditorBody {
                     list_colors.text
                 };
 
-                let cell_rect = RectF::new(tree_col_x, row_y, cell_clip_w, row_height);
+                // SPEC-HAL-260A §14.3: section rows are solid bands.
+                // The label clip spans the full row band so long
+                // section names extend across the strip rather than
+                // truncating at the tree-column boundary — a
+                // truncation edge would visually expose the column
+                // structure the band exists to dissolve. Data rows
+                // continue to clip to the tree-column edge per
+                // INV-CLIP-EDGE-ON-SEPARATOR (above).
+                let label_clip_w = if is_section {
+                    (row_bg_width - (tree_col_x - base_x)).max(0.0)
+                } else {
+                    cell_clip_w
+                };
+
+                let cell_rect = RectF::new(tree_col_x, row_y, label_clip_w, row_height);
                 cx.scene.begin_clip(cell_rect, None);
 
                 let indent = vr.depth as f32 * TREE_INDENT_STEP;
@@ -878,7 +912,7 @@ impl Widget for PropertyEditorBody {
                 // sits inside [tree_col_x + indent, tree_col_x + indent +
                 // TREE_CONTROL_WIDTH] — B4 positions it there.
                 let text_x = tree_col_x + indent + TREE_CONTROL_WIDTH + text_padding;
-                let max_w = cell_clip_w - indent - TREE_CONTROL_WIDTH - text_padding;
+                let max_w = label_clip_w - indent - TREE_CONTROL_WIDTH - text_padding;
                 if max_w > 0.0 && !vr.label.is_empty() {
                     let run = cx.text_engine.shape(&vr.label, font_size);
                     // SPEC-HAL-092 §8A: control text uses ascent+descent
