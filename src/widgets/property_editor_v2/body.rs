@@ -1084,9 +1084,49 @@ impl Widget for PropertyEditorBody {
         // horizontal scroll offset. Y derived as rect.y + scroll_y so
         // separators always span the visible viewport regardless of
         // scroll position (TreeView / old PE pattern).
+        //
+        // SPEC §10.2: section rows are full-width strip headers with no
+        // per-column content. The separator MUST skip their Y bands so
+        // the strips read as continuous gray bands, not carved-up rows.
+        // The layer-lifting alternative (paint section bg above
+        // separators) is forbidden because DisclosureToggle paints at
+        // LAYER_CONTENT and would be hidden by any section bg painted
+        // higher than the separators. Geometry fix only.
         // --------------------------------------------------------------------
         {
             let inter_column_slots = &sep_slots[..sep_slots.len().saturating_sub(1)];
+
+            // Build the Y segments to paint for each separator. Start
+            // with the full viewport Y range, subtract section row Y
+            // bands. visible_rows is in render order (top→bottom), so
+            // section bands appear in Y-ascending order without sorting.
+            let sep_y_start = rect.y + scroll_y;
+            let sep_y_end = sep_y_start + rect.height;
+            let mut sep_segments: Vec<(f32, f32)> = Vec::new();
+            {
+                let mut cursor = sep_y_start;
+                for (i, _vr) in self.visible_rows.iter().enumerate() {
+                    if !row_meta[i].0 {
+                        continue; // not a section row
+                    }
+                    let band_start = row_y_abs(i);
+                    let band_end = band_start + row_height;
+                    if band_end <= cursor {
+                        continue; // section entirely above cursor (shouldn't
+                        // happen given visible_rows order, but
+                        // skip defensively)
+                    }
+                    if band_start > cursor {
+                        sep_segments.push((cursor, band_start));
+                    }
+                    if band_end > cursor {
+                        cursor = band_end;
+                    }
+                }
+                if cursor < sep_y_end {
+                    sep_segments.push((cursor, sep_y_end));
+                }
+            }
 
             for slot in inter_column_slots {
                 let is_active = active_sep == Some(slot.column_id);
@@ -1095,12 +1135,14 @@ impl Widget for PropertyEditorBody {
                     continue;
                 }
                 let sep_x = snap_to_physical(base_x + slot.x + slot.width - 1.0, sf);
-                cx.scene.push_rect(
-                    RectF::new(sep_x, rect.y + scroll_y, 1.0, rect.height),
-                    theme.colors.borders.subtle,
-                    LAYER_CONTENT + 1,
-                    None,
-                );
+                for (seg_y, seg_end) in &sep_segments {
+                    cx.scene.push_rect(
+                        RectF::new(sep_x, *seg_y, 1.0, seg_end - seg_y),
+                        theme.colors.borders.subtle,
+                        LAYER_CONTENT + 1,
+                        None,
+                    );
+                }
             }
 
             for slot in inter_column_slots {
@@ -1115,12 +1157,14 @@ impl Widget for PropertyEditorBody {
                 } else {
                     (2.0, theme.colors.borders.default)
                 };
-                cx.scene.push_rect(
-                    RectF::new(sep_x, rect.y + scroll_y, sep_w, rect.height),
-                    sep_color,
-                    LAYER_CONTENT + 2,
-                    None,
-                );
+                for (seg_y, seg_end) in &sep_segments {
+                    cx.scene.push_rect(
+                        RectF::new(sep_x, *seg_y, sep_w, seg_end - seg_y),
+                        sep_color,
+                        LAYER_CONTENT + 2,
+                        None,
+                    );
+                }
             }
         }
     }
