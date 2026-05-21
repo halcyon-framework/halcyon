@@ -290,13 +290,63 @@ pub struct PropertyNode {
     pub node_id: u64,
     pub label: String,
     pub parent_id: Option<u64>,
-    pub is_section: bool,
+    pub kind: PropertyNodeKind,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum PropertyNodeKind {
+    /// A property row. Cells exist at every Data column; `cell()`
+    /// returns `Some` per column when the consumer populates. Eligible
+    /// for cell focus, selection, and edit. Renders per-column content
+    /// in PE Body's data-cell paint pass.
+    Data,
+    /// A top-level grouping band. No cells: `cell()` returns `None` at
+    /// every column. Not selectable. Not edit-eligible. Renders as a
+    /// prominent full-width header strip (`list_colors.header_background`).
+    /// May host a disclosure toggle on the tree column when it has
+    /// children. Structurally: a Section's `parent_id` resolves through
+    /// the topology without crossing another Section or a SubSection
+    /// (i.e. Sections are top-level groupings within their subtree —
+    /// see INV-ARCHETYPE-HIERARCHY, §5.5.1).
+    Section,
+    /// A nested grouping band within a Section. No cells. Not selectable.
+    /// Not edit-eligible. Renders as a subdued full-width strip
+    /// (`list_colors.subheader_background`) — visually distinct from a
+    /// Section. May host a disclosure toggle when it has children.
+    /// Structurally: a SubSection's `parent_id` must resolve to a
+    /// Section ancestor. SubSection at root, SubSection nested under a
+    /// Data row, and SubSection nested under another SubSection are
+    /// all forbidden — see INV-ARCHETYPE-HIERARCHY, §5.5.1.
+    SubSection,
 }
 ```
 
-The PE-specific row data type — tree-structural metadata only. One node per row. Holds identity, parent linkage, the display label, and the section flag. Cell values are not carried by `PropertyNode`; they come from the `CellSource` via `cell(row_id, column_id)`.
+The PE-specific row data type — tree-structural metadata only. One node per row. Holds identity, parent linkage, the display label, and the row archetype.
 
-`node_id` is stable, maps 1:1 to HTS `NodeMeta.node_id`. `parent_id` is `None` for root-level nodes. `is_section` flags rows that carry no cell values (see §5.2); for such rows, `cell()` returns `None` at every column.
+Cell values are not carried by `PropertyNode`; they come from the `CellSource` via `cell(row_id, column_id)`.
+
+`node_id` is stable, maps 1:1 to HTS `NodeMeta.node_id`. `parent_id` is `None` for root-level nodes. `kind` discriminates the three row archetypes — Data, Section, SubSection — and governs paint, hit-test, focus, navigation, selection, and edit behavior per §5.5.1.
+
+### 5.5.1 Row archetypes (Data, Section, SubSection)
+
+The three `PropertyNodeKind` variants are first-class structural archetypes — not "a Data row plus a flag." Each archetype has distinct semantics across every PE consumer:
+
+| Concern | Data | Section | SubSection |
+|---|---|---|---|
+| `CellSource::cell()` returns | `Some` per Data column when populated | `None` at every column | `None` at every column |
+| Cell focus eligible | yes | no | no |
+| Band focus eligible | no | yes | yes |
+| Row selectable | yes | no | no |
+| Edit-eligible | yes (per `Cell.editable`) | no | no |
+| Disclosure toggle | yes if `has_children` | yes if `has_children` | yes if `has_children` |
+| Paint primitive | per-column cells | single full-width band | single full-width band |
+| Band theme token | n/a | `list_colors.header_background` | `list_colors.subheader_background` |
+| Allowed `parent_id` topology | any | root or any Data/Section/SubSection (with no Section/SubSection between this node and root via the parent chain) | must resolve to a Section ancestor; no other Section/SubSection between this node and that ancestor |
+| Hit-test result on cell-column hit | `Cell { row_id, col_id }` | `Band { row_id }` (cell coordinates suppressed) | `Band { row_id }` (cell coordinates suppressed) |
+
+**INV-ARCHETYPE-HIERARCHY.** The consumer's `nodes()` topology must satisfy: SubSection's `parent_id` resolves to a Section ancestor; no SubSection at root; no SubSection under a Data row; no SubSection nested under another SubSection. PE debug-asserts these invariants during `build_node_metas`. Release builds render whatever topology the consumer supplies — PE does not silently restructure data per §3 Data-Layer Sovereignty.
+
+**Section vs SubSection in code paths:** the two band archetypes are distinguished only at paint (theme token) and at the structural invariant check above. All other PE consumers (hit-test, focus, navigation, selection, edit, intent funnel) treat Section and SubSection identically — both produce `Band` focus, both suppress cell coordinates, both are non-selectable and non-editable. The distinction lives in the data model and the paint pass; it does not propagate into the navigation or edit state machines.
 
 ## 5.6 PropertyDataSource trait
 
@@ -337,8 +387,12 @@ pub enum ColumnKind {
     /// Holds property values; subject to per-cell editability.
     Data,
     /// Structural / informational (tree label, future Indicator or Action
-    /// columns). Not editable. May render disclosure toggles. May be a
-    /// cursor target on Section rows.
+    /// columns). Not editable. May render disclosure toggles. On Data
+    /// rows, NonData columns are valid cursor targets per
+    /// `navigable_columns_for_row` (§10.2). On Section / SubSection
+    /// rows, no column is a cursor target — the cursor on band-archetype
+    /// rows is `PeFocus::Band { row_id }`, a row-level value with no
+    /// column component (§10.1).
     NonData,
 }
 ```
@@ -521,6 +575,24 @@ The two pools' key layouts do not collide. Column index is capped at 32767 (well
 ## 8.1 PropertyEditorCore
 
 ```rust
+/// PE cursor. Owned by `PropertyEditorCore::focus`. Mutations are
+/// funnelled through `Core::set_focus_row` (row-axis transitions) and
+/// `apply_column_intent` (column-axis transitions) so the well-formedness
+/// invariants (INV-CELL-FOCUS-WELLFORMED, INV-BAND-FOCUS-WELLFORMED — §9.1)
+/// hold at the constructor boundary.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum PeFocus {
+    /// No cursor. Initial state, or after scope-pop.
+    None,
+    /// Cell-mode focus on a Data row at a specific column.
+    /// Construction precondition: row's `kind == Data` AND
+    /// `col_id ∈ navigable_columns_for_row(row_id)`.
+    Cell { row_id: u64, col_id: ColumnId },
+    /// Band-mode focus on a Section or SubSection row.
+    /// Construction precondition: row's `kind == Section | SubSection`.
+    Band { row_id: u64 },
+}
+
 pub(crate) struct PropertyEditorCore {
     // --- Topology + geometry (HTS owns row + column axes) ---
     pub(crate) hts: HierarchicalTabularSubstrate,
@@ -539,8 +611,18 @@ pub(crate) struct PropertyEditorCore {
     // --- Row-axis selection / focus (reducer-managed) ---
     pub(crate) selection: OrderedSelectionState<u64>,
 
-    // --- Column-axis focus (PE-local) ---
-    pub(crate) focused_column: Option<ColumnId>,
+    // --- Cell-mode focus (PE-local; §10.1) ---
+    /// The PE cursor. Encodes (None | Cell on Data row | Band on
+    /// Section/SubSection row). INV-CELL-FOCUS-WELLFORMED + INV-BAND-FOCUS-WELLFORMED
+    /// (§9.1) hold by construction — mutations go through
+    /// `Core::set_focus_row` and `apply_column_intent`, which read the
+    /// target row's `PropertyNodeKind` and build the variant accordingly.
+    pub(crate) focus: PeFocus,
+    /// Column-preservation cache for the §10.3 transition rules. Carries
+    /// the most-recently-focused Data column across band-archetype rows
+    /// and across `None` interludes, so re-entering a Data row from a
+    /// band restores the prior column when it is still navigable on the
+    /// new row.
     pub(crate) last_data_column: Option<ColumnId>,
 
     // --- Edit state (single-edit invariant) ---
@@ -580,7 +662,7 @@ pub(crate) struct EditSession {
 }
 ```
 
-**22 fields.** Reducer-managed concerns (row-axis selection, focus) and HTS-managed concerns (expansion, geometry) are not duplicated.
+**22 fields.** Reducer-managed concerns (row-axis selection — `focus_key` lives in `selection`) and HTS-managed concerns (expansion, geometry) are not duplicated. PE's cell-mode cursor (`focus: PeFocus`) is PE-local; the reducer owns row-axis focus and PE projects it into the variant via `set_focus_row`.
 
 ## 8.2 Ownership table
 
@@ -591,7 +673,7 @@ pub(crate) struct EditSession {
 | `data_source` | Outer (`set_data_source`) | Outer, Body |
 | `property_nodes`, `data_revision` | Outer (`rebuild_hts_data` after `revision()` change) | Outer, Body |
 | `selection` | Outer + Body (via reducer, through `dispatch_intent`) | Outer, Body, Footer |
-| `focused_column`, `last_data_column` | Outer (keyboard) + Body (pointer), through `dispatch_intent` | Outer, Body (paint) |
+| `focus`, `last_data_column` | Outer (keyboard) + Body (pointer), through `dispatch_intent` → `Core::set_focus_row` + `apply_column_intent` | Outer, Body (paint) |
 | `edit_session` | Body (mount on intent) + edit callback (clear) | Outer (guards), Body |
 | `selection_drag_*` | Body | Body |
 | `hovered_separator`, `active_resize_separator` | Outer | All (paint) |
@@ -620,9 +702,9 @@ This satisfies SPEC-HAL-002 §3.1 (no direct references between UI elements) and
 
 **INV-PE-SINGLE-EDIT.** At most one edit session is active. `core.edit_session` is `Some` for exactly one cell at a time. Attempting to begin an edit while another is active is a programming error: PE must commit / cancel the active session first.
 
-**INV-CELL-1.** `focused_column` without `focus_key` is normalized to `(None, None)` at every layout entry. Cursor state `(None, Some(col))` is invalid and cleared eagerly.
+**INV-CELL-FOCUS-WELLFORMED.** When `core.focus == PeFocus::Cell { row_id, col_id }`, the row at `row_id` has `PropertyNodeKind::Data` AND `col_id ∈ navigable_columns_for_row(row_id)`. This holds at the constructor boundary — `Core::set_focus_row` produces `Cell` only when the row's kind is `Data`; `apply_column_intent` (which mutates `col_id`) rejects targets outside the row's navigable set. INV-CELL-FOCUS-WELLFORMED replaces the prior INV-CELL-1 and INV-CELL-2.
 
-**INV-CELL-2.** After any row-axis focus change, `focused_column` is a member of `navigable_columns_for_row(new_row)`. The `last_data_column` cache (§10.3) restores prior column when a Data row regains the cursor; otherwise the cursor clamps to the row's first navigable column.
+**INV-BAND-FOCUS-WELLFORMED.** When `core.focus == PeFocus::Band { row_id }`, the row at `row_id` has `PropertyNodeKind::Section` or `PropertyNodeKind::SubSection`. Holds at the constructor boundary — `Core::set_focus_row` produces `Band` only when the row's kind is `Section` or `SubSection`.
 
 **INV-PE-INTENT-FUNNEL.** All mutations of `selection`, `focused_column`, `edit_session`, `hts` (tree state), and `validation_error` route through `PropertyEditorCore::dispatch_intent` (§12). No event handler may mutate these fields directly. The permission gate (§13) lives inside `dispatch_intent`.
 
@@ -634,7 +716,13 @@ This satisfies SPEC-HAL-002 §3.1 (no direct references between UI elements) and
 
 **INV-PE-TREE-DEFERRED.** Editor `on_exit` callbacks do not directly remove editor child widgets from the widget tree. Tree-structural changes for editor mount / unmount happen during Body's layout pass (§14). The callback mutates `core.edit_session`; the next layout pass observes the change and applies the structural mutation. (Reaffirms SPEC-HAL-002 §3.7; see §17.)
 
-**INV-PE-CELL-FOCUS-ONLY.** PE Body paints exactly one focus indicator for the cursor: a cell-sized rectangle at the `(focus_key, focused_column)` cell, on `LAYER_FOCUS`, with both X edges snapped to physical pixel boundaries. No row-spanning focus border is painted. The indicator is emitted as a discrete paint pass (§14.3 pass 8) independent of per-cell content iteration so the tree column receives the same indicator as data columns.
+**INV-PE-CELL-FOCUS-ONLY.** PE Body paints exactly one focus indicator per cursor state:
+
+- `PeFocus::Cell { row_id, col_id }`: a cell-sized rectangle at the resolved cell, on `LAYER_FOCUS`, with both X edges snapped to physical pixel boundaries. No row-spanning border. Tree-column cells receive the same indicator as Data-column cells.
+- `PeFocus::Band { row_id }`: PE paints no extra focus rectangle. The band's distinct background (§14.3 band paint pass) carries the focused state visually. The disclosure toggle child widget, when focused via Tab into capture, paints its own framework focus ring per SPEC-HAL-328; that is the band-focus affordance.
+- `PeFocus::None`: no focus indicator.
+
+The indicator is emitted as a discrete paint pass (§14.3 pass 8) independent of per-cell content iteration.
 
 ## 9.2 Forbidden behaviors
 
@@ -658,58 +746,142 @@ This satisfies SPEC-HAL-002 §3.1 (no direct references between UI elements) and
 
 # 10. Cell-Mode Navigation
 
-## 10.1 Cursor addressing
+## 10.1 The PeFocus cursor
 
-The cursor is a pair `(row_key, column_id)`:
-
-- `row_key` = `core.selection.focus_key: Option<u64>` (reducer-managed).
-- `column_id` = `core.focused_column: Option<ColumnId>` (PE-local).
-
-Valid states:
-
-| `focus_key` | `focused_column` | Meaning |
-|---|---|---|
-| `None` | `None` | No cursor. Initial state, or after scope-pop. |
-| `Some(rk)` | `None` | Row-only focus. Transient; promoted to a cell on next layout if columns exist. |
-| `Some(rk)` | `Some(cc)` | Cell focus. Normal operating state. |
-| `None` | `Some(cc)` | Invalid. INV-CELL-1 cleans this at layout entry. |
-
-## 10.2 Column navigation operations
+The PE cursor is a single `PeFocus` value, owned by `PropertyEditorCore.focus` (§8.1). The variant encodes both the row-axis projection of `selection.focus_key` and the column-axis position in one closed type:
 
 ```rust
-fn focus_column_next(&mut self) -> bool;
-fn focus_column_previous(&mut self) -> bool;
-fn focus_column_first(&mut self) -> bool;
-fn focus_column_last(&mut self) -> bool;
-fn focus_column_to(&mut self, column_id: ColumnId) -> bool;
+pub enum PeFocus {
+    None,                                    // no cursor
+    Cell { row_id: u64, col_id: ColumnId },  // cell-mode focus on a Data row
+    Band { row_id: u64 },                    // band-mode focus on a Section / SubSection row
+}
 ```
 
-All operations consult `navigable_columns_for_row(focus_key)`:
+Per INV-CELL-FOCUS-WELLFORMED + INV-BAND-FOCUS-WELLFORMED (§9.1), the variant carries its own constructor preconditions: `Cell` is only constructible on Data rows with a navigable column; `Band` is only constructible on Section / SubSection rows. The constructor seam is `Core::set_focus_row` for row-axis transitions and `Core::apply_column_intent` for column-axis transitions. Direct construction of `core.focus = PeFocus::Cell { ... }` outside these seams is a funnel bypass and forbidden by INV-PE-INTENT-FUNNEL (§9.1).
+
+The reducer-managed `selection.focus_key: Option<u64>` remains the canonical row-axis focus identity. After the reducer mutates it, PE projects the new `focus_key` into `core.focus` via `set_focus_row`:
 
 ```rust
-fn navigable_columns_for_row(&self, row_id: u64) -> &[ColumnId] {
-    if self.is_section_row(row_id) {
-        // Section rows: only the first NonData column (the tree column).
-        std::slice::from_ref(&self.tree_column_id)
-    } else {
-        // Data rows: tree column + all value columns, in display order.
-        &self.all_columns_in_order
+impl PropertyEditorCore {
+    /// Project `focus_key` onto `core.focus`. Reads the target row's
+    /// archetype and produces the matching `PeFocus` variant. The single
+    /// constructor seam for row-axis focus mutation. Idempotent and
+    /// total — handles `None`, missing rows, archetype lookup, column
+    /// resolution, and the §10.2 column-preservation rules in one place.
+    fn set_focus_row(&mut self, new_focus_key: Option<u64>) {
+        let prior = self.focus;
+        self.focus = match new_focus_key {
+            None => PeFocus::None,
+            Some(row_id) => match self.property_node_kind(row_id) {
+                None => PeFocus::None, // unknown row — treat as no focus
+                Some(PropertyNodeKind::Section) | Some(PropertyNodeKind::SubSection) => {
+                    // Cache out the prior Data column before transitioning
+                    // into a band (§10.2's column-preservation rule).
+                    if let PeFocus::Cell { col_id, .. } = prior {
+                        if self.is_data_column(col_id) {
+                            self.last_data_column = Some(col_id);
+                        }
+                    }
+                    PeFocus::Band { row_id }
+                }
+                Some(PropertyNodeKind::Data) => {
+                    let col_id = self.resolve_cell_focus_column(row_id, prior);
+                    match col_id {
+                        Some(c) => PeFocus::Cell { row_id, col_id: c },
+                        None => PeFocus::None, // no navigable column — should not happen with non-empty column set
+                    }
+                }
+            },
+        };
+    }
+
+    /// Resolve which column to use when entering a Data row.
+    /// Resolution order, first match wins:
+    ///   1. Prior `Cell.col_id` if still navigable on the new row.
+    ///   2. `last_data_column` if navigable on the new row.
+    ///   3. First Data column (`value_column_ids.first()`).
+    ///   4. Tree column (`tree_column_id`).
+    fn resolve_cell_focus_column(&self, row_id: u64, prior: PeFocus) -> Option<ColumnId> {
+        let navigable = self.navigable_columns_for_row(row_id);
+        if let PeFocus::Cell { col_id, .. } = prior {
+            if navigable.contains(&col_id) {
+                return Some(col_id);
+            }
+        }
+        if let Some(cc) = self.last_data_column {
+            if navigable.contains(&cc) {
+                return Some(cc);
+            }
+        }
+        self.value_column_ids.first().copied()
+            .or(self.tree_column_id)
     }
 }
 ```
 
-Wrap behavior follows `policy.wrap_column_axis`. Default: `NoWrap`.
+The 22-field `PropertyEditorCore` (§8.1) holds `focus: PeFocus` and `last_data_column: Option<ColumnId>`. The split-state design of the prior SPEC (`focus_key` + `focused_column`) is retired; the focus is one field, the column-preservation cache is the second.
 
-## 10.3 Column preservation across row-kind transitions
+## 10.2 Column navigation operations and the navigable set
 
-When the cursor crosses between Data rows and Section rows on row-axis navigation:
+`navigable_columns_for_row` returns the set of valid column targets for cell-mode focus on a row. Section and SubSection rows have an empty navigable set — they do not host cell focus:
 
-- **Data row → Section row.** Cache current `focused_column` in `last_data_column`. Set `focused_column = tree_column_id`.
-- **Section row → Data row** with `last_data_column = Some(cc)` AND `cc` is in the new row's navigable set: set `focused_column = cc`.
-- **Section row → Data row** with `last_data_column = Some(cc)` AND `cc` is NOT in the new row's navigable set: clamp to first Data column.
-- **Section row → Data row** with `last_data_column = None`: set `focused_column` to first Data column (skip the name / tree column — intuitive default for entering data table region).
+```rust
+fn navigable_columns_for_row(&self, row_id: u64) -> &[ColumnId] {
+    match self.property_node_kind(row_id) {
+        Some(PropertyNodeKind::Data) => &self.all_columns_in_order,
+        Some(PropertyNodeKind::Section) | Some(PropertyNodeKind::SubSection) => &[],
+        None => &[],
+    }
+}
+```
 
-`ensure_focus_visible` is extended to enforce INV-CELL-2 after expand / collapse-induced re-anchor.
+Column-axis intents (`ColumnIntent::To { column_id }`) dispatched through `apply_column_intent` mutate `core.focus`'s column position. The operation is meaningful only when `core.focus == PeFocus::Cell { .. }`; on `Band` and `None`, it is a silent no-op:
+
+```rust
+fn apply_column_intent(&mut self, intent: ColumnIntent) {
+    match intent {
+        ColumnIntent::To { column_id } => {
+            let PeFocus::Cell { row_id, .. } = self.focus else {
+                return; // Band / None — no column to set.
+            };
+            if !self.navigable_columns_for_row(row_id).contains(&column_id) {
+                return; // INV-CELL-FOCUS-WELLFORMED guard.
+            }
+            self.focus = PeFocus::Cell { row_id, col_id: column_id };
+            if self.is_data_column(column_id) {
+                self.last_data_column = Some(column_id);
+            }
+        }
+    }
+}
+```
+
+Wrap behavior follows `policy.wrap_column_axis`. Default: `NoWrap`. Wrap behavior is moot on `Band` (no movement possible) and `None` (no current column).
+
+Operation emitters (Left / Right arrow, Tab) consult `navigable_columns_for_row(focus_key)` and emit `ColumnIntent::To` with a navigable target. The empty navigable set on band-archetype rows produces "no target" → no intent emitted → keypress consumed without movement (Left/Right) or routed to row-axis behavior (Tab).
+
+## 10.3 Cross-archetype row transitions
+
+Row-axis navigation (`OrderedSelectionAction::FocusPrevious | FocusNext | FocusFirst | FocusLast | FocusPage | MoveFocus*`) mutates `selection.focus_key` via the reducer. The funnel then projects the new `focus_key` into `core.focus` via `set_focus_row` (§10.1).
+
+The transition matrix:
+
+| Prior `focus` | New row's `kind` | Resulting `focus` |
+|---|---|---|
+| `Cell { col }` | `Data` | `Cell { row: new, col: col if navigable on new, else last_data_column if navigable, else first Data col }` |
+| `Cell { col }` | `Section` / `SubSection` | `Band { row: new }`; cache `last_data_column = col` if col is Data |
+| `Cell { col }` | (row absent) | `None`; cache `last_data_column = col` if col is Data |
+| `Band` | `Data` | `Cell { row: new, col: last_data_column if navigable, else first Data col }` |
+| `Band` | `Section` / `SubSection` | `Band { row: new }` |
+| `Band` | (row absent) | `None` |
+| `None` | `Data` | `Cell { row: new, col: first Data col }` |
+| `None` | `Section` / `SubSection` | `Band { row: new }` |
+| `None` | (row absent) | `None` |
+
+The four cases of the prior §10.3 (Data → Section; Section → Data with cache hit; Section → Data with cache miss; Section → Data with no cache) are encoded as rows of this matrix. The funnel computes the transition in `set_focus_row`'s one place; consumers do not implement the rules per-call-site.
+
+`ensure_focus_visible` calls `set_focus_row(self.selection.focus_key)` after expand / collapse-induced re-anchor — the projection is re-run against the (possibly different) new row, and INV-CELL-FOCUS-WELLFORMED + INV-BAND-FOCUS-WELLFORMED hold by construction.
 
 ## 10.4 Tab cell traversal
 
@@ -738,8 +910,8 @@ In Navigation mode, with PE focused:
 | k / ArrowUp | Row focus up |
 | Tab | Cell next (§10.4) |
 | Shift+Tab | Cell previous |
-| i / Enter | If cell editable: begin edit (mount editor + capture). If cell is `Bool`: toggle (always-mounted Checkbox activate). If row is Section / tree column: toggle expansion. |
-| Space | Toggle row selection (`OrderedSelectionAction::ToggleFocused`) |
+| i / Enter | On `PeFocus::Cell { row, col }`: if cell is editable and non-Bool — begin edit (mount editor + capture); if cell is Bool — toggle (always-mounted Checkbox activate). On `PeFocus::Band { row }`: if row has children — toggle expansion; otherwise no-op. On `PeFocus::None`: no-op. |
+| Space | On `PeFocus::Cell` — toggle row selection (`OrderedSelectionAction::ToggleFocused`). On `PeFocus::Band` — no-op (Section / SubSection are not selectable per §5.5.1). On `PeFocus::None` — no-op. |
 | Escape | Framework: release capture if in capture; otherwise pop scope or no-op. PE never overrides. (SPEC-HAL-328 §3.2; FORBID-KBD-ESCAPE-SEMANTICS.) |
 
 ---
@@ -758,7 +930,6 @@ pub struct PropertyEditorPolicy {
     pub hover: HoverAction,
     pub blur_disposition: EditDisposition,
     pub click_elsewhere_disposition: EditDisposition,
-    pub section_row_cursor_column: SectionCursorColumn,
     pub header_click: HeaderClickAction,
     pub empty_area_click: EmptyAreaClickAction,
 }
@@ -770,10 +941,11 @@ pub struct PropertyEditorPolicy {
 #[derive(Copy, Clone, Debug)] pub enum PointerDownAction { MoveCursor, MoveCursorAndBeginEdit }
 #[derive(Copy, Clone, Debug)] pub enum HoverAction { None, Highlight }
 #[derive(Copy, Clone, Debug)] pub enum EditDisposition { Commit, Cancel }
-#[derive(Copy, Clone, Debug)] pub enum SectionCursorColumn { FirstNonData, FirstColumn }
 #[derive(Copy, Clone, Debug)] pub enum HeaderClickAction { None, Sort }
 #[derive(Copy, Clone, Debug)] pub enum EmptyAreaClickAction { FocusEditor, NoOp }
 ```
+
+Rationale: `SectionCursorColumn` and `section_row_cursor_column` selected which column hosted the cursor on a section row. The archetype model retires this — Section / SubSection rows host `PeFocus::Band { row_id }` with no column component. The policy field has no semantic target.
 
 ## 11.1 Defaults
 
@@ -789,7 +961,6 @@ pointer_down_on_cell       = MoveCursor
 hover                      = Highlight
 blur_disposition           = Commit
 click_elsewhere_disposition= Commit
-section_row_cursor_column  = FirstNonData
 header_click               = None
 empty_area_click           = FocusEditor
 ```
@@ -939,7 +1110,7 @@ Per-frame caching of permission outcomes is deferred to the access policy port. 
 2. `(visible, total) = core.hts.visible_rows_with_total()`.
 3. Compute `first_sorted`, `content_height`.
 4. Reconcile `disclosure_toggles` pool.
-5. Reconcile `always_mounted_editors` pool (Bool cells in visible Data rows where `permission_check(Edit)` permits).
+5. Reconcile `always_mounted_editors` pool (Bool cells in visible rows where `kind == Data` AND `cell(row, col)` returns `Some(Cell { value: Bool(_), editable: true, .. })` AND `permission_check(Edit)` permits). Section / SubSection rows skip this pass — their cell archetype is `None` (§5.5.1).
 6. **Edit session reconciliation:**
     - If `edit_session.is_some()` AND `editor_node_id.is_none()`: create editor via `create_edit_widget`; add as child to Body; store `editor_node_id`; layout_child + set_child_rect inside the cell; `cx.request_keyboard_capture(editor_widget_id)`.
     - If `edit_session.is_some()` AND `editor_node_id.is_some()`: keep existing editor; layout_child + set_child_rect (cell rect may have moved).
@@ -949,16 +1120,26 @@ Per-frame caching of permission outcomes is deferred to the access policy port. 
 
 ## 14.3 PE Body paint (Z-order, lowest to highest)
 
-1. `LAYER_CONTENT − 2`: row background.
-2. `LAYER_CONTENT − 2`: per-row selection background.
-3. `LAYER_CONTENT − 1`: tree guide lines (clipped to tree column).
-4. `LAYER_CONTENT`: per-cell content — tree column rendering, Data column value display, validation error text (if any) on the editing cell.
-5. `LAYER_CONTENT`: hovered cell highlight (subtle background tint).
-6. `LAYER_CONTENT + 1`: column separators (subtle pass).
-7. `LAYER_CONTENT + 2`: column separators (hovered / active pass).
-8. `LAYER_FOCUS`: per-cell focus border (only at the `(focus_key, focused_column)` cell — INV-PE-CELL-FOCUS-ONLY, §9.1). Paints above column separators so the border is a clean unbroken rectangle. Both X edges snapped to physical pixel per INV-PAINT-LAYERS-FOCUS (`src/core/scene/mod.rs:432`).
+Body's paint loop forks at the row level on `PropertyNodeKind`. Section / SubSection rows execute the band paint path; Data rows execute the per-column paint path. The two paths share no per-column primitive — band rows never enter the column slot iteration.
 
-Editor child widget paints at the framework's child paint pass within its set child rect. Body suppresses its own per-cell content paint for the cell occupied by the active editor and for Bool cells (the always-mounted Checkbox occupies that paint space).
+1. `LAYER_CONTENT − 2`: default row background (full content width × full content height; underlies all per-row primitives).
+2. `LAYER_CONTENT − 2`: per-row band / selection background, branched on `PropertyNodeKind`:
+   - `Data` + selected: `list_colors.row_selected` (focused) or `row_selected_inactive` (unfocused).
+   - `Section`: `list_colors.header_background`, full row width.
+   - `SubSection`: `list_colors.subheader_background`, full row width.
+   - `Data` + not selected: no extra background (pass 1's row_background carries).
+3. `LAYER_CONTENT − 1`: tree guide lines on Data rows (clipped to tree column). Section / SubSection rows skip guide lines.
+4. `LAYER_CONTENT`: tree-column label + disclosure-toggle area. Painted on all row kinds. For Data rows, label clip is bounded by the tree column right edge. For Section / SubSection rows, label clip spans the full band width (no truncation against the column separator that does not visually exist on the band).
+5. `LAYER_CONTENT`: per-cell data content — Data column value display, validation error text (if any) on the editing cell. **Data rows only.** Section / SubSection rows skip this pass.
+6. `LAYER_CONTENT`: hovered cell highlight (subtle background tint). **Data rows only.** Section / SubSection rows do not host cell hover state (§5.5.1).
+7. `LAYER_CONTENT + 1`: column separators (subtle pass). Y-segmented to skip Section / SubSection row bands — the bands read as continuous strips, not carved-up rows.
+8. `LAYER_CONTENT + 2`: column separators (hovered / active pass). Same Y-segmentation as pass 7.
+9. `LAYER_FOCUS`: focus indicator, branched on `core.focus` (§8.1, §10.1, INV-PE-CELL-FOCUS-ONLY §9.1):
+   - `PeFocus::Cell { row, col }`: per-cell focus border at the resolved cell rect. Both X edges snapped to physical pixel.
+   - `PeFocus::Band { row }`: no extra indicator at this pass (band background + disclosure toggle's framework focus ring serve as the focused-band affordance per §9.1).
+   - `PeFocus::None`: nothing painted.
+
+Editor child widget paints at the framework's child paint pass within its set child rect. Body suppresses its own per-cell content paint (pass 5) for the cell occupied by the active editor and for Bool cells (the always-mounted Checkbox occupies that paint space). Section / SubSection rows have no editor child mount path (passes 5/6 are not entered for them).
 
 ---
 
@@ -1010,7 +1191,7 @@ This SPEC governs only the PropertyEditor rewrite. The following are out of scop
 - **Framework focus / capture / keyboard machinery** (SPECs 038, 089, 126, 140, 176, 184, 235, 326, 328). PE complies; PE does not modify.
 - **Access policy / permissions (full port).** Deferred. This SPEC mandates the foundational seam (§13) and the default-permit behavior; the port introduces caching, batching, action enum extensions, and richer query shapes.
 - **Filter / sort / search.** Data-layer concerns per §3 / FORBID-PE-FILTER-IN-VIEW. UI affordances, if introduced later, route through data-layer queries and intents. New `PropertyDataSource` query methods (`sort_state`, `filter_state`, etc.) land with their corresponding features.
-- **Dynamic grouping / aggregation.** Deferred. Static grouping via `PropertyNode.is_section` (§5.5) is already supported.
+- **Dynamic grouping / aggregation.** Deferred. Static grouping via `PropertyNode.kind` (§5.5 — `Section` and `SubSection` archetypes) is supported.
 - **Pagination.** N/A. HTS virtualization renders arbitrarily large datasets without pagination.
 - **File / Resource cell archetype.** Deferred. The general "resource" abstraction (covering file, link, etc.) is a future SPEC.
 - **Date / Duration / URL / Email / Range / Tags / other future `PropertyValue` variants.** Deferred.
