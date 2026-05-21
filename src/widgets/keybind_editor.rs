@@ -91,12 +91,25 @@ pub struct KeybindEditor {
     capture_prompt: String,
     conflict_check: Option<Box<dyn Fn(Shortcut) -> Option<ConflictInfo>>>,
     on_change: Option<Box<dyn Fn(Option<Shortcut>)>>,
+    /// Fires when a capture session ends without a commit having fired
+    /// in that session (Escape / Tab / blur during capture). NOT a
+    /// commit — INV-KBE-EXPLICIT-COMMIT preserved. The host receives a
+    /// session-end signal; the widget's `value` is unchanged on this
+    /// path. Fires at most once per `enter_capture_core` →
+    /// `leave_capture_core` cycle.
+    on_cancel: Option<Box<dyn Fn()>>,
 
     // Capture-internal state.
     in_capture: bool,
     modifier_tracker: ModifierTracker,
     /// Last conflict info computed at commit, displayed in idle until value changes.
     last_conflict: Option<ConflictInfo>,
+    /// Tracks whether `on_change` fired during the current capture
+    /// session. Reset to `false` by `enter_capture_core`; set to `true`
+    /// by `process_key`'s commit and clear branches before firing
+    /// `on_change`. Read by `leave_capture_core` to decide whether to
+    /// fire `on_cancel` on the in_capture true→false transition.
+    committed_in_session: bool,
 
     // Layout-computed bounds for hit-testing.
     layout_bounds: Size,
@@ -116,9 +129,11 @@ impl KeybindEditor {
             capture_prompt: "Press shortcut…".into(),
             conflict_check: None,
             on_change: None,
+            on_cancel: None,
             in_capture: false,
             modifier_tracker: ModifierTracker::default(),
             last_conflict: None,
+            committed_in_session: false,
             layout_bounds: Size::zero(),
             cached_content_width: 0.0,
             focus_t: Cell::new(0.0),
@@ -154,6 +169,16 @@ impl KeybindEditor {
         self
     }
 
+    /// Set the cancel callback. Fired when a capture session ends
+    /// without a commit having fired (framework Escape / Tab / blur
+    /// during capture). NOT a commit — `value` is unchanged on this
+    /// path. The host typically routes this to its cancel disposition
+    /// (PropertyEditor routes to `EditExitReason::Cancel`).
+    pub fn on_cancel(mut self, callback: impl Fn() + 'static) -> Self {
+        self.on_cancel = Some(Box::new(callback));
+        self
+    }
+
     pub fn value(&self) -> Option<Shortcut> {
         self.value
     }
@@ -182,6 +207,7 @@ impl KeybindEditor {
     fn enter_capture_core(&mut self) {
         self.in_capture = true;
         self.modifier_tracker = ModifierTracker::default();
+        self.committed_in_session = false;
     }
 
     /// SPEC-HAL-329 §5.3 / INV-KBE-NO-OVERRIDE-ESCAPE: the framework
@@ -189,8 +215,21 @@ impl KeybindEditor {
     /// commit occurred on this path; `value` is unchanged. Reset the
     /// capture-internal state.
     fn leave_capture_core(&mut self) {
+        let was_in_capture = self.in_capture;
         self.in_capture = false;
         self.modifier_tracker = ModifierTracker::default();
+        // Fire on_cancel exactly when a capture session ends without a
+        // commit having fired in that session. Guards:
+        //  - was_in_capture: only fire on the true→false transition.
+        //    Idempotent calls (already-false leave) are no-ops.
+        //  - !committed_in_session: a commit (process_key's commit or
+        //    clear branch) already notified the host via on_change.
+        //    on_cancel and on_change are mutually exclusive per session.
+        if was_in_capture && !self.committed_in_session {
+            if let Some(cb) = &self.on_cancel {
+                cb();
+            }
+        }
     }
 
     /// The one-shot key state machine. `mode` is `cx.keyboard_mode`.
@@ -237,6 +276,13 @@ impl KeybindEditor {
                 }
                 self.value = None;
                 self.last_conflict = None;
+                // Mark commit-in-session BEFORE firing on_change so that
+                // the eventual leave_capture_core (driven by framework
+                // release via cx.release_keyboard_capture in the handle_key
+                // adapter) sees committed_in_session=true and suppresses
+                // on_cancel. on_change and on_cancel are mutually
+                // exclusive per session.
+                self.committed_in_session = true;
                 if let Some(cb) = &self.on_change {
                     cb(None);
                 }
@@ -274,6 +320,13 @@ impl KeybindEditor {
         // Optional conflict check. Display-only. FORBID-KBE-REGISTRY-ACCESS:
         // the callback may inspect the registry; the widget itself does not.
         self.last_conflict = self.conflict_check.as_ref().and_then(|f| f(shortcut));
+
+        // Mark commit-in-session BEFORE firing on_change so that the
+        // eventual leave_capture_core (driven by framework release via
+        // cx.release_keyboard_capture in the handle_key adapter) sees
+        // committed_in_session=true and suppresses on_cancel. on_change
+        // and on_cancel are mutually exclusive per session.
+        self.committed_in_session = true;
 
         // Fire on_change. INV-KBE-ONE-SHOT.
         if let Some(cb) = &self.on_change {
@@ -874,5 +927,72 @@ mod tests {
         assert_eq!(e.value(), None);
         assert_eq!(log.borrow().len(), 0);
         assert!(e.in_capture);
+    }
+
+    #[test]
+    fn on_cancel_fires_on_capture_leave_without_commit() {
+        // Escape path: framework released capture without a commit. The
+        // widget's leave_capture_core must fire on_cancel.
+        let count = Rc::new(RefCell::new(0u32));
+        let count_clone = count.clone();
+        let mut editor = KeybindEditor::new().on_cancel(move || {
+            *count_clone.borrow_mut() += 1;
+        });
+        editor.enter_capture_core();
+        editor.leave_capture_core();
+        assert_eq!(*count.borrow(), 1);
+    }
+
+    #[test]
+    fn on_cancel_does_not_fire_after_key_commit() {
+        // Commit path: process_key set committed_in_session=true before
+        // firing on_change. Subsequent leave_capture_core must suppress
+        // on_cancel. on_change and on_cancel are mutually exclusive
+        // per session.
+        let count = Rc::new(RefCell::new(0u32));
+        let count_clone = count.clone();
+        let mut editor = KeybindEditor::new().on_cancel(move || {
+            *count_clone.borrow_mut() += 1;
+        });
+        editor.enter_capture_core();
+        let _outcome = editor.process_key(CAP, &kd(KeyCode::Character('a')));
+        editor.leave_capture_core();
+        assert_eq!(*count.borrow(), 0);
+    }
+
+    #[test]
+    fn on_cancel_does_not_fire_after_backspace_clear() {
+        // Backspace-clear path also sets committed_in_session=true. The
+        // host received on_change(None); on_cancel must not also fire.
+        let count = Rc::new(RefCell::new(0u32));
+        let count_clone = count.clone();
+        let mut editor = KeybindEditor::new()
+            .with_value(Some(sc(KeyCode::Character('q'), true, false, false, false)))
+            .on_cancel(move || {
+                *count_clone.borrow_mut() += 1;
+            });
+        editor.enter_capture_core();
+        let _outcome = editor.process_key(CAP, &kd(KeyCode::Backspace));
+        editor.leave_capture_core();
+        assert_eq!(*count.borrow(), 0);
+    }
+
+    #[test]
+    fn on_cancel_does_not_fire_without_prior_enter() {
+        // Idempotent guard: leave_capture_core called when in_capture is
+        // already false (no prior enter, or already left) is a no-op.
+        let count = Rc::new(RefCell::new(0u32));
+        let count_clone = count.clone();
+        let mut editor = KeybindEditor::new().on_cancel(move || {
+            *count_clone.borrow_mut() += 1;
+        });
+        editor.leave_capture_core();
+        assert_eq!(*count.borrow(), 0);
+        // Second leave after a complete enter→leave cycle also no-ops.
+        editor.enter_capture_core();
+        editor.leave_capture_core();
+        assert_eq!(*count.borrow(), 1);
+        editor.leave_capture_core();
+        assert_eq!(*count.borrow(), 1);
     }
 }

@@ -21,14 +21,18 @@
 // | ColorPickerField   | Cancel / outside / Escape     | Cancel         |
 // | KeybindEditor      | one-shot key capture          | Commit         |
 // | KeybindEditor      | Backspace-clear (no mods)     | Cancel **      |
-// | KeybindEditor      | Escape (framework path)       | (PE Body) ***  |
+// | KeybindEditor      | Escape / Tab / blur (no commit) | Cancel        |
 //
 //   *  PE Body intercepts Tab at parent level before forwarding events to
 //      the editor child. TextField has no on_tab hook.
 //   ** PropertyValue::KeyBinding(Shortcut) has no empty variant, so the
 //      widget's clear-intent (on_change(None)) routes through Cancel.
-// ***  KeybindEditor does not fire on_change on Escape; PE Body observes
-//      capture-leave on the editor child and emits Cancel externally.
+// ***  Framework-initiated capture release without a key-commit
+//      (Escape / Tab / blur during capture) fires KeybindEditor's
+//      on_cancel callback (added per TASK-KBE-ON-CANCEL). PE wires
+//      on_cancel to EditExitReason::Cancel. on_change and on_cancel
+//      are mutually exclusive per session per the widget's
+//      committed_in_session guard.
 
 use std::rc::Rc;
 
@@ -265,12 +269,22 @@ fn make_keybind_editor(
     // becomes KeyBinding(new_value) verbatim. The data source decides
     // what to do — the demo's commit_cell handles steal-from-previous-
     // owner and registry updates.
+    //
+    // on_cancel routes framework-initiated capture release without a
+    // commit (Escape / Tab / blur during capture) to EditExitReason::Cancel.
+    // on_change and on_cancel are mutually exclusive per session per
+    // the widget's committed_in_session guard.
+    let on_exit_commit = on_exit.clone();
+    let on_exit_cancel = on_exit;
     KeybindEditor::new()
         .with_value(initial)
         .on_change(move |new_value: Option<Shortcut>| {
-            on_exit(
+            on_exit_commit(
                 EditExitReason::Commit,
                 Some(PropertyValue::KeyBinding(new_value)),
             );
+        })
+        .on_cancel(move || {
+            on_exit_cancel(EditExitReason::Cancel, None);
         })
 }
