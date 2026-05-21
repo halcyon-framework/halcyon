@@ -214,7 +214,13 @@ impl KeybindEditor {
     /// released capture (Escape / Tab / blur / host forced-unmount). No
     /// commit occurred on this path; `value` is unchanged. Reset the
     /// capture-internal state.
-    fn leave_capture_core(&mut self) {
+    /// Returns `true` iff `in_capture` transitioned true→false on this
+    /// call (a real capture-leave). Callers with `cx` access
+    /// (`on_capture_leave`, `on_blur`) invalidate layout on `true` so
+    /// the host's reconciliation pass runs on the next frame. Without
+    /// this, the editor child stays mounted in the host's tree until
+    /// some unrelated event marks layout dirty — SPEC-HAL-026.
+    fn leave_capture_core(&mut self) -> bool {
         let was_in_capture = self.in_capture;
         self.in_capture = false;
         self.modifier_tracker = ModifierTracker::default();
@@ -230,6 +236,7 @@ impl KeybindEditor {
                 cb();
             }
         }
+        was_in_capture
     }
 
     /// The one-shot key state machine. `mode` is `cx.keyboard_mode`.
@@ -592,7 +599,14 @@ impl Widget for KeybindEditor {
         // mid-capture (programmatic focus shift), reset capture state — the
         // framework releases capture as part of the focus transition; the
         // widget must not retain a stale in_capture.
-        self.leave_capture_core();
+        //
+        // SPEC-HAL-026: invalidate layout on the true→false transition
+        // for the same reason as on_capture_leave — the host's edit
+        // session may have been cleared via on_cancel, and Body's
+        // reconciliation pass must run.
+        if self.leave_capture_core() {
+            cx.invalidate_layout();
+        }
         let anim = Animation {
             from: self.focus_t.get(),
             to: 0.0,
@@ -625,11 +639,22 @@ impl Widget for KeybindEditor {
         self.enter_capture_core();
     }
 
-    fn on_capture_leave(&mut self, _cx: &mut EventContext) {
+    fn on_capture_leave(&mut self, cx: &mut EventContext) {
         // SPEC-HAL-329 §5.3 / INV-KBE-NO-OVERRIDE-ESCAPE: framework
         // released capture (Escape / Tab / forced). No commit on this path;
         // value unchanged. Reset capture-internal state.
-        self.leave_capture_core();
+        //
+        // SPEC-HAL-026: invalidate layout on the true→false transition
+        // so the host's reconciliation pass runs on the next frame.
+        // The framework sets request_continuous_frames_after_mode_transition
+        // (app.rs:2566) after Escape, which schedules paint but NOT
+        // layout. Without the dirty mark, PE Body's edit_session
+        // unmount (body.rs step 6a) waits for an unrelated dirty
+        // event — pointer move, hover, focus change — leaving the
+        // editor child visually mounted in the meantime.
+        if self.leave_capture_core() {
+            cx.invalidate_layout();
+        }
     }
 
     fn debug_type_name(&self) -> &'static str {
@@ -939,7 +964,11 @@ mod tests {
             *count_clone.borrow_mut() += 1;
         });
         editor.enter_capture_core();
-        editor.leave_capture_core();
+        let did_transition = editor.leave_capture_core();
+        assert!(
+            did_transition,
+            "leave_capture_core must report transition true"
+        );
         assert_eq!(*count.borrow(), 1);
     }
 
@@ -956,7 +985,11 @@ mod tests {
         });
         editor.enter_capture_core();
         let _outcome = editor.process_key(CAP, &kd(KeyCode::Character('a')));
-        editor.leave_capture_core();
+        let did_transition = editor.leave_capture_core();
+        assert!(
+            did_transition,
+            "leave_capture_core must report transition true after commit"
+        );
         assert_eq!(*count.borrow(), 0);
     }
 
@@ -973,7 +1006,11 @@ mod tests {
             });
         editor.enter_capture_core();
         let _outcome = editor.process_key(CAP, &kd(KeyCode::Backspace));
-        editor.leave_capture_core();
+        let did_transition = editor.leave_capture_core();
+        assert!(
+            did_transition,
+            "leave_capture_core must report transition true after clear"
+        );
         assert_eq!(*count.borrow(), 0);
     }
 
@@ -986,13 +1023,38 @@ mod tests {
         let mut editor = KeybindEditor::new().on_cancel(move || {
             *count_clone.borrow_mut() += 1;
         });
-        editor.leave_capture_core();
+        // No prior enter — in_capture is false. No transition.
+        assert!(
+            !editor.leave_capture_core(),
+            "no prior enter: no transition"
+        );
         assert_eq!(*count.borrow(), 0);
-        // Second leave after a complete enter→leave cycle also no-ops.
+        // Real transition: enter then leave.
         editor.enter_capture_core();
-        editor.leave_capture_core();
+        assert!(
+            editor.leave_capture_core(),
+            "real enter→leave is a transitio
+        n");
         assert_eq!(*count.borrow(), 1);
-        editor.leave_capture_core();
+        // Second leave after already-left: no transition.
+        assert!(!editor.leave_capture_core(), "already-left: no transition");
         assert_eq!(*count.borrow(), 1);
+    }
+
+    #[test]
+    fn leave_capture_core_reports_transition_after_commit() {
+        // After a key commit, committed_in_session=true and on_cancel
+        // is suppressed — but the transition still happened and must
+        // be reported as true so the host can invalidate layout.
+        let count_cancel = Rc::new(RefCell::new(0u32));
+        let count_cancel_clone = count_cancel.clone();
+        let mut editor = KeybindEditor::new().on_cancel(move || {
+            *count_cancel_clone.borrow_mut() += 1;
+        });
+        editor.enter_capture_core();
+        let _outcome = editor.process_key(CAP, &kd(KeyCode::Character('a')));
+        let did_transition = editor.leave_capture_core();
+        assert!(did_transition);
+        assert_eq!(*count_cancel.borrow(), 0);
     }
 }
