@@ -16,8 +16,6 @@
 //     PermissionAction / PermissionResult.
 
 use crate::engines::cell_source::CellSource;
-use crate::model::tabular::column::ColumnId;
-use crate::runtime::actions::Shortcut;
 
 // ----------------------------------------------------------------------------
 // §5.2 PropertyNode
@@ -60,29 +58,6 @@ pub trait PropertyDataSource: CellSource {
     /// behavior for callers that have not opted into the access policy).
     fn permission_check(&self, _query: PermissionQuery) -> PermissionResult {
         PermissionResult::Permit
-    }
-
-    /// SPEC-HAL-329 §6.4 (display) + SPEC-HAL-260A §11 (commit gate):
-    /// Probe the data source for an existing binding equal to `shortcut`,
-    /// excluding the `exclude` cell (the one being edited). Returns a
-    /// human-readable conflict message, or `None` when no conflict.
-    ///
-    /// PE Body uses this two ways:
-    ///   - At editor-mount time: wires `KeybindEditor::with_conflict_check`
-    ///     so the user SEES the conflict displayed below the value
-    ///     (the widget itself does not touch any registry —
-    ///     INV-KBE-NO-REGISTRY; the closure does the lookup).
-    ///   - Consumers' `commit_cell` may call this to reject the commit
-    ///     (return `false`) when the candidate would create a duplicate.
-    ///
-    /// Default: `None` — no conflicts ever. Consumers that manage a
-    /// binding registry (SPEC-HAL-020C) override this to consult it.
-    fn keybinding_conflict(
-        &self,
-        _shortcut: Shortcut,
-        _exclude: (u64, ColumnId),
-    ) -> Option<String> {
-        None
     }
 }
 

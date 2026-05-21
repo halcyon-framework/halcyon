@@ -39,7 +39,7 @@ use crate::model::selection_resolver::{CommittedValue, OptionId, ResolverHandle}
 use crate::runtime::actions::Shortcut;
 use crate::widgets::color_picker_field::ColorPickerField;
 use crate::widgets::combo_box::ComboBox;
-use crate::widgets::keybind_editor::{ConflictInfo, KeybindEditor};
+use crate::widgets::keybind_editor::KeybindEditor;
 use crate::widgets::tabular_view::column::ColumnId;
 use crate::widgets::text_field::TextField;
 
@@ -57,11 +57,6 @@ pub(crate) fn create_edit_widget(
     value: &PropertyValue,
     cell_key: (u64, ColumnId),
     on_exit: Box<dyn Fn(EditExitReason, Option<PropertyValue>)>,
-    // SPEC-HAL-329 §6.4 / SPEC-HAL-260A §5.3: conflict probe forwarded
-    // into KeybindEditor only. Other editor variants ignore this
-    // parameter. Body builds the closure from the data source's
-    // `keybinding_conflict` trait method.
-    conflict_check: Box<dyn Fn(Shortcut) -> Option<String>>,
 ) -> Box<dyn Widget> {
     // Convert the Box<dyn Fn> into an Rc so individual make_* constructors
     // can clone the handle for each callback closure they wire.
@@ -77,9 +72,11 @@ pub(crate) fn create_edit_widget(
             on_exit,
         )),
         PropertyValue::Color(c) => Box::new(make_color_picker_field(*c, cell_key, on_exit)),
-        PropertyValue::KeyBinding(s) => {
-            Box::new(make_keybind_editor(*s, cell_key, on_exit, conflict_check))
-        }
+        // KeyBinding carries Option<Shortcut> — None = unbound. The editor
+        // mounts with that value and the user can either capture a new
+        // shortcut (commits Some) or press Backspace to clear (commits
+        // None — see make_keybind_editor's on_change routing).
+        PropertyValue::KeyBinding(s) => Box::new(make_keybind_editor(*s, cell_key, on_exit)),
         PropertyValue::Bool(_) => panic!("Bool is always-mounted; not editor-produced"),
         PropertyValue::ReadOnly(_) => panic!("ReadOnly is non-editable"),
     }
@@ -258,24 +255,22 @@ fn make_color_picker_field(
 /// PE Body detects capture-leave on this widget and emits Cancel
 /// externally (Phase B concern).
 fn make_keybind_editor(
-    initial: Shortcut,
+    initial: Option<Shortcut>,
     _cell_key: (u64, ColumnId),
     on_exit: Rc<dyn Fn(EditExitReason, Option<PropertyValue>)>,
-    conflict_check: Box<dyn Fn(Shortcut) -> Option<String>>,
 ) -> KeybindEditor {
-    // SPEC-HAL-329 §6.4: convert the data-source-provided Option<String>
-    // into KeybindEditor's ConflictInfo. The widget displays the message
-    // below the captured value at idle (post-commit). Widget does NOT
-    // block the commit — duplicate REJECTION is enforced by the data
-    // source's commit_cell returning false; PE's apply_edit_intent
-    // handles rejection via validation_error per SPEC-HAL-260A §11.
+    // JC directive 2026-05-21 (steal-binding): both Some and None branches
+    // route to Commit. Some = new shortcut captured; None = Backspace
+    // cleared the binding (INV-KBE-BACKSPACE-CLEARS). The cell's value
+    // becomes KeyBinding(new_value) verbatim. The data source decides
+    // what to do — the demo's commit_cell handles steal-from-previous-
+    // owner and registry updates.
     KeybindEditor::new()
-        .with_value(Some(initial))
-        .with_conflict_check(move |s: Shortcut| {
-            conflict_check(s).map(|message| ConflictInfo { message })
-        })
-        .on_change(move |new_value: Option<Shortcut>| match new_value {
-            Some(s) => on_exit(EditExitReason::Commit, Some(PropertyValue::KeyBinding(s))),
-            None => on_exit(EditExitReason::Cancel, None),
+        .with_value(initial)
+        .on_change(move |new_value: Option<Shortcut>| {
+            on_exit(
+                EditExitReason::Commit,
+                Some(PropertyValue::KeyBinding(new_value)),
+            );
         })
 }

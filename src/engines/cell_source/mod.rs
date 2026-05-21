@@ -63,8 +63,14 @@ pub enum PropertyValue {
     Color(Color),
     /// Key binding. Mounts KeybindEditor (SPEC-HAL-329). Carries the
     /// canonical Shortcut from src/runtime/actions.rs (SPEC-HAL-020A),
-    /// not a free-form string. Display uses `Shortcut::to_display_string()`.
-    KeyBinding(Shortcut),
+    /// not a free-form string. Display uses `Shortcut::to_display_string()`
+    /// for `Some` and an empty string for `None` (unbound).
+    ///
+    /// `Option<Shortcut>` enables the steal-binding UX (JC directive
+    /// 2026-05-21): when a shortcut is taken from one cell and assigned
+    /// to another, the source cell transitions to `KeyBinding(None)` so
+    /// the display honestly reflects "no binding."
+    KeyBinding(Option<Shortcut>),
     /// Read-only wrapper. Renders the inner value's display_text() but is
     /// non-editable. Boxed to keep the enum size bounded.
     ReadOnly(Box<PropertyValue>),
@@ -99,7 +105,10 @@ impl PropertyValue {
                     (b * 255.0).round().clamp(0.0, 255.0) as u8,
                 )
             }
-            PropertyValue::KeyBinding(s) => s.to_display_string(),
+            PropertyValue::KeyBinding(opt) => match opt {
+                Some(s) => s.to_display_string(),
+                None => String::new(),
+            },
             PropertyValue::ReadOnly(inner) => inner.display_text(),
         }
     }
