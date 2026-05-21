@@ -43,7 +43,10 @@ use halcyon::core::paint::Color;
 use halcyon::core::widget::Widget;
 use halcyon::model::tabular::column::ColumnId;
 use halcyon::prelude::*;
-use halcyon::runtime::actions::Shortcut;
+use halcyon::runtime::actions::{ActionId, Shortcut};
+use halcyon::runtime::binding_registry::{
+    Binding, BindingLayer, BindingPriority, BindingRegistry, InputPattern,
+};
 use halcyon::widgets::flex::Flex;
 use halcyon::widgets::label::Label;
 use halcyon::widgets::property_editor_v2::{
@@ -53,6 +56,41 @@ use halcyon::widgets::scroll_area::ScrollArea;
 
 const WINDOW_WIDTH: f32 = 720.0;
 const WINDOW_HEIGHT: f32 = 720.0;
+
+// =============================================================================
+// SPEC-HAL-020C: KeyBinding rows backed by BindingRegistry.
+// =============================================================================
+//
+// Each KeyBinding row in this demo represents an action. Bindings register
+// into BindingRegistry at the User layer with Normal priority, tagged with
+// the row's static tag so updates can remove + re-add the single binding
+// without disturbing other layers.
+//
+// ActionId range 1000+ is reserved for app-level actions per
+// `runtime/actions.rs:31`.
+
+struct ActionRow {
+    label: &'static str,
+    action_id: ActionId,
+    tag: &'static str,
+}
+
+const ACTION_ROWS: &[ActionRow] = &[
+    ActionRow {
+        label: "Save",
+        action_id: ActionId(1000),
+        tag: "demo_pe_action_save",
+    },
+    ActionRow {
+        label: "Quit",
+        action_id: ActionId(1001),
+        tag: "demo_pe_action_quit",
+    },
+];
+
+fn action_row_by_label(label: &str) -> Option<&'static ActionRow> {
+    ACTION_ROWS.iter().find(|a| a.label == label)
+}
 
 // =============================================================================
 // Synthetic in-memory PropertyDataSource.
@@ -71,6 +109,13 @@ struct DemoSource {
     value_col_id: ColumnId,
     /// ColumnId for the secondary Type column.
     type_col_id: ColumnId,
+    /// SPEC-HAL-020C: source of truth for binding state. KeyBinding cells
+    /// are a VIEW; this is the MODEL. Conflict detection consults this
+    /// registry; updates write through it (remove_by_tag + add per row).
+    registry: Rc<RefCell<BindingRegistry>>,
+    /// row_id → (action_id, tag) for KeyBinding rows. Populated alongside
+    /// the cell when the row is added via `add_keybind_property`.
+    row_action: HashMap<u64, (ActionId, &'static str)>,
 }
 
 impl DemoSource {
@@ -82,6 +127,8 @@ impl DemoSource {
             next_id: 1,
             value_col_id,
             type_col_id,
+            registry: Rc::new(RefCell::new(BindingRegistry::new())),
+            row_action: HashMap::new(),
         };
         s.populate();
         s
@@ -126,6 +173,33 @@ impl DemoSource {
             Cell::read_only(PropertyValue::String(type_label.into())),
         );
         id
+    }
+
+    /// SPEC-HAL-020C: add a KeyBinding row AND register its initial binding
+    /// in the BindingRegistry. The row's static tag identifies its single
+    /// entry in the registry so future updates can remove + re-add cleanly.
+    fn add_keybind_property(
+        &mut self,
+        action: &'static ActionRow,
+        parent_id: Option<u64>,
+        shortcut: Shortcut,
+    ) -> u64 {
+        let row_id = self.add_property(
+            action.label,
+            parent_id,
+            PropertyValue::KeyBinding(shortcut),
+            "KeyBinding",
+        );
+        self.row_action
+            .insert(row_id, (action.action_id, action.tag));
+        self.registry.borrow_mut().add(Binding {
+            pattern: InputPattern::from(&shortcut),
+            action_id: action.action_id,
+            layer: BindingLayer::User,
+            priority: BindingPriority::Normal,
+            tag: Some(action.tag),
+        });
+        row_id
     }
 
     fn populate(&mut self) {
@@ -175,30 +249,22 @@ impl DemoSource {
         );
 
         // ---- Section: Bindings -----------------------------------------------
+        // SPEC-HAL-020C: each binding row registers into BindingRegistry
+        // via add_keybind_property. Conflict detection consults the
+        // registry — not the cell map — at commit time and conflict_check
+        // time.
         let bindings = self.add_section("Bindings");
-        self.add_property(
-            "Save",
+        let save_action = action_row_by_label("Save").expect("ACTION_ROWS missing Save");
+        let quit_action = action_row_by_label("Quit").expect("ACTION_ROWS missing Quit");
+        self.add_keybind_property(
+            save_action,
             Some(bindings),
-            PropertyValue::KeyBinding(Shortcut::new(
-                KeyCode::Character('s'),
-                true,
-                false,
-                false,
-                false,
-            )),
-            "KeyBinding",
+            Shortcut::new(KeyCode::Character('s'), true, false, false, false),
         );
-        self.add_property(
-            "Quit",
+        self.add_keybind_property(
+            quit_action,
             Some(bindings),
-            PropertyValue::KeyBinding(Shortcut::new(
-                KeyCode::Character('q'),
-                true,
-                false,
-                false,
-                false,
-            )),
-            "KeyBinding",
+            Shortcut::new(KeyCode::Character('q'), true, false, false, false),
         );
 
         // ---- Section: Layout (3-level hierarchy: Section → Parent → Children)
@@ -241,6 +307,41 @@ impl CellSource for DemoSource {
             column_id,
             new_value.display_text(),
         );
+
+        // SPEC-HAL-020C: KeyBinding cells write through the binding
+        // registry. Reject duplicates first (consult the same probe PE
+        // wires into KeybindEditor's conflict_check), then update the
+        // registry (remove old, add new) and the cell. Other variants
+        // skip this block.
+        if let PropertyValue::KeyBinding(shortcut) = &new_value {
+            if self
+                .keybinding_conflict(*shortcut, (row_id, column_id))
+                .is_some()
+            {
+                eprintln!(
+                    "[DemoSource] commit_cell REJECTED — keybinding conflict for {}",
+                    shortcut.to_display_string()
+                );
+                return false;
+            }
+            let Some(&(action_id, tag)) = self.row_action.get(&row_id) else {
+                eprintln!(
+                    "[DemoSource] commit_cell REJECTED — KeyBinding row {} has no action mapping",
+                    row_id
+                );
+                return false;
+            };
+            let mut registry = self.registry.borrow_mut();
+            registry.remove_by_tag(tag);
+            registry.add(Binding {
+                pattern: InputPattern::from(shortcut),
+                action_id,
+                layer: BindingLayer::User,
+                priority: BindingPriority::Normal,
+                tag: Some(tag),
+            });
+        }
+
         let editable = new_value.is_editable();
         self.cells
             .insert((row_id, column_id), Cell::new(new_value, editable));
@@ -264,6 +365,35 @@ impl PropertyDataSource for DemoSource {
                 is_section: n.is_section,
             })
             .collect()
+    }
+
+    fn keybinding_conflict(&self, shortcut: Shortcut, exclude: (u64, ColumnId)) -> Option<String> {
+        // SPEC-HAL-020C: consult the binding registry — the framework's
+        // source of truth — not the demo's local cell map. lookup() takes
+        // &mut self on BindingRegistry (lazy resolve), accessed here via
+        // RefCell::borrow_mut from a &self method.
+        let pattern = InputPattern::from(&shortcut);
+        let action_id = self.registry.borrow_mut().lookup(&pattern)?;
+
+        // No-op rebinding: registered action matches THIS row's action.
+        if let Some(&(self_action_id, _tag)) = self.row_action.get(&exclude.0) {
+            if action_id == self_action_id {
+                return None;
+            }
+        }
+
+        // Different action → conflict. Resolve action_id → row_id via
+        // row_action, then row_id → label via nodes, for a human-readable
+        // message.
+        let conflicting_row = self
+            .row_action
+            .iter()
+            .find_map(|(rid, (aid, _tag))| (*aid == action_id).then_some(*rid));
+        let label = conflicting_row
+            .and_then(|rid| self.nodes.iter().find(|n| n.node_id == rid))
+            .map(|n| n.label.as_str())
+            .unwrap_or("another action");
+        Some(format!("Already bound to '{}'", label))
     }
 }
 

@@ -47,6 +47,7 @@ use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, Wid
 use crate::core::widget_tree::{NodeId, WidgetKey};
 use crate::engines::cell_source::PropertyValue;
 use crate::engines::hierarchical::VisibleRow;
+use crate::runtime::actions::Shortcut;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::checkbox::Checkbox;
 use crate::widgets::disclosure_toggle::DisclosureToggle;
@@ -640,7 +641,28 @@ impl Widget for PropertyEditorBody {
                         }
                     });
 
-                let widget = create_edit_widget(&initial_value, (row_id, column_id), on_exit);
+                // SPEC-HAL-329 §6.4: build the conflict-probe closure for
+                // KeybindEditor. Captures an Rc of core so the closure can
+                // borrow the data source at widget-fire-time (during the
+                // editor's process_key) without entangling Body's borrows.
+                // Non-KeyBinding editors receive the closure but never
+                // invoke it.
+                let core_for_conflict = self.core.clone();
+                let exclude = (row_id, column_id);
+                let conflict_check: Box<dyn Fn(Shortcut) -> Option<String>> =
+                    Box::new(move |s: Shortcut| {
+                        core_for_conflict
+                            .borrow()
+                            .data_source
+                            .as_ref()
+                            .and_then(|ds| ds.borrow().keybinding_conflict(s, exclude))
+                    });
+                let widget = create_edit_widget(
+                    &initial_value,
+                    (row_id, column_id),
+                    on_exit,
+                    conflict_check,
+                );
 
                 // SPEC §7.3 cell_widget_key (same encoding as B5 — tag
                 // bit 0 = 1, node_id high bits, column_index mid bits).
