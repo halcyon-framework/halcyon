@@ -27,6 +27,7 @@ use crate::core::ordered_selection::{
 };
 use crate::core::scene::LAYER_CONTENT;
 use crate::core::scroll_container::HorizontalScrollLink;
+use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::engines::hierarchical::{HierarchicalTabularSubstrate, NodeMeta};
 use crate::model::tabular::column::{Column, ColumnModel, ColumnScrollDomain};
@@ -638,7 +639,18 @@ impl Widget for PropertyEditor {
 
             if let Some(title) = title {
                 let run = cx.text_engine.shape(title, font_size);
-                let text_y = rect.y + (header_h - run.height) / 2.0;
+                // SPEC-HAL-092 §8A: canonical baseline placement. Header
+                // height differs from row height but the rule is the same
+                // — use ascent+descent, not run.height.
+                let metrics = cx.text_engine.font_metrics(font_size);
+                let baseline_y = rect.y
+                    + compute_control_text_baseline_y(
+                        header_h,
+                        metrics.ascent,
+                        metrics.descent,
+                        theme.typography.baseline_offset,
+                    );
+                let text_y = baseline_y - metrics.ascent;
                 let text_x = visual_x + text_padding;
                 cx.text_engine
                     .draw(&run, text_x, text_y, header_text_color, cx.scene);

@@ -42,6 +42,7 @@ use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::ordered_selection::{OrderedIndex, OrderedSelectionAction};
 use crate::core::scene::LAYER_CONTENT;
+use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, WidgetKey};
 use crate::engines::cell_source::PropertyValue;
@@ -874,7 +875,18 @@ impl Widget for PropertyEditorBody {
                 let max_w = cell_clip_w - indent - TREE_CONTROL_WIDTH - text_padding;
                 if max_w > 0.0 && !vr.label.is_empty() {
                     let run = cx.text_engine.shape(&vr.label, font_size);
-                    let text_y = row_y + (row_height - run.height) / 2.0;
+                    // SPEC-HAL-092 §8A: control text uses ascent+descent
+                    // baseline, not run.height centering. Aligns with the
+                    // editor children that mount into the same row rect.
+                    let metrics = cx.text_engine.font_metrics(font_size);
+                    let baseline_y = row_y
+                        + compute_control_text_baseline_y(
+                            row_height,
+                            metrics.ascent,
+                            metrics.descent,
+                            theme.typography.baseline_offset,
+                        );
+                    let text_y = baseline_y - metrics.ascent;
                     cx.text_engine
                         .draw(&run, text_x, text_y, text_color, cx.scene);
                 }
@@ -1018,7 +1030,19 @@ impl Widget for PropertyEditorBody {
                                     list_colors.text
                                 };
                                 let run = cx.text_engine.shape(&display, font_size);
-                                let text_y = row_y + (row_height - run.height) / 2.0;
+                                // SPEC-HAL-092 §8A: canonical baseline
+                                // placement — matches editor child Y when
+                                // the same cell transitions between
+                                // display and edit state.
+                                let metrics = cx.text_engine.font_metrics(font_size);
+                                let baseline_y = row_y
+                                    + compute_control_text_baseline_y(
+                                        row_height,
+                                        metrics.ascent,
+                                        metrics.descent,
+                                        theme.typography.baseline_offset,
+                                    );
+                                let text_y = baseline_y - metrics.ascent;
                                 let text_x = cell_x + text_padding + swatch_offset;
                                 cx.text_engine
                                     .draw(&run, text_x, text_y, value_color, cx.scene);
