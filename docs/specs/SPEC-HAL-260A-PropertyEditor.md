@@ -425,8 +425,8 @@ pub(crate) fn create_edit_widget(
 ) -> Box<dyn Widget> {
     match value {
         PropertyValue::String(s)         => Box::new(make_text_field(s, cell_key, on_exit)),
-        PropertyValue::Integer(n)        => Box::new(make_spinbox_int(*n, cell_key, on_exit)),
-        PropertyValue::Float(f)          => Box::new(make_spinbox_float(*f, cell_key, on_exit)),
+        PropertyValue::Integer(n)        => Box::new(make_integer_field(*n, cell_key, on_exit)),
+        PropertyValue::Float(f)          => Box::new(make_float_field(*f, cell_key, on_exit)),
         PropertyValue::Choice { selected, options } =>
             Box::new(make_combo_box(*selected, options.clone(), cell_key, on_exit)),
         PropertyValue::Color(c)          => Box::new(make_color_picker_field(*c, cell_key, on_exit)),
@@ -444,7 +444,6 @@ Each `make_*` constructor wires the editor's `on_change` / `on_commit` / `on_can
 | TextField (HAL-013, 014) | Enter | `Commit` |
 | TextField | Escape (framework path) | `Cancel` (via `on_capture_leave` handler) |
 | TextField | Tab / Shift+Tab | `CommitAndAdvance { Next | Previous }` |
-| SpinBox (HAL-212) | Enter | `Commit` |
 | ComboBox (HAL-201–206) | option selection | `Commit` |
 | ColorPickerField (HAL-272) | color selection | `Commit` |
 | KeybindEditor (HAL-329) | one-shot key capture | `Commit` |
@@ -1006,7 +1005,7 @@ This SPEC governs only the PropertyEditor rewrite. The following are out of scop
 - **TabularSubstrate (SEALED BASE, SPECs 164–178).** Not touched.
 - **ListView, TreeView.** PE mirrors TreeView's composition patterns; TreeView itself is unchanged.
 - **HierarchicalTabularSubstrate, hierarchical engines.** Consumed only; not modified.
-- **Inline editor widgets** (`TextField`, `SpinBox`, `Checkbox`, `ComboBox`, `ColorPickerField`). Consumed only; not modified.
+- **Inline editor widgets** (`TextField`, `Checkbox`, `ComboBox`, `ColorPickerField`). Consumed only; not modified.
 - **`KeybindEditor`** lives at `src/widgets/keybind_editor.rs` per SPEC-HAL-329, not inside the PropertyEditor module.
 - **Framework focus / capture / keyboard machinery** (SPECs 038, 089, 126, 140, 176, 184, 235, 326, 328). PE complies; PE does not modify.
 - **Access policy / permissions (full port).** Deferred. This SPEC mandates the foundational seam (§13) and the default-permit behavior; the port introduces caching, batching, action enum extensions, and richer query shapes.
@@ -1059,7 +1058,7 @@ HTS is the sole topology authority for PE's row and column axes. PE consumes HTS
 
 ## 17.6 SPEC-HAL-328 — Keyboard Authority, Focus, and Capture
 
-PE complies with the keyboard authority model. PE's editors are Category C (SpinBox), D (TextField), E (ComboBox / ColorPickerField), and K (KeybindEditor, SPEC-HAL-329). PE Outer is a focus-scope container during cell-mode operation (Tab is trapped per INV-PE-TAB-PE-DRIVEN, §10.4); Escape is owned unconditionally by the framework per SPEC-HAL-328 §3.2 and FORBID-KBD-ESCAPE-SEMANTICS.
+PE complies with the keyboard authority model. PE's editors are Category D (TextField), E (ComboBox / ColorPickerField), and K (KeybindEditor, SPEC-HAL-329). PE Outer is a focus-scope container during cell-mode operation (Tab is trapped per INV-PE-TAB-PE-DRIVEN, §10.4); Escape is owned unconditionally by the framework per SPEC-HAL-328 §3.2 and FORBID-KBD-ESCAPE-SEMANTICS.
 
 ---
 

@@ -47,9 +47,11 @@ use crate::runtime::actions::Shortcut;
 pub enum PropertyValue {
     /// Free-form text. Mounts TextField (SPEC-HAL-013, 014).
     String(String),
-    /// Integer value. Mounts SpinBox (SPEC-HAL-212).
+    /// Integer value. Mounts TextField (SPEC-HAL-013, 014) with integer
+    /// input filter.
     Integer(i64),
-    /// Floating point value. Mounts SpinBox (SPEC-HAL-212).
+    /// Floating point value. Mounts TextField (SPEC-HAL-013, 014) with
+    /// numeric input filter.
     Float(f64),
     /// Boolean toggle. Always-mounted Checkbox in PE (§6.2); other widgets
     /// may render their own affordance.

@@ -67,8 +67,8 @@ pub(crate) fn create_edit_widget(
     let on_exit: Rc<dyn Fn(EditExitReason, Option<PropertyValue>)> = Rc::from(on_exit);
     match value {
         PropertyValue::String(s) => Box::new(make_text_field(s, cell_key, on_exit)),
-        PropertyValue::Integer(n) => Box::new(make_spinbox_int(*n, cell_key, on_exit)),
-        PropertyValue::Float(f) => Box::new(make_spinbox_float(*f, cell_key, on_exit)),
+        PropertyValue::Integer(n) => Box::new(make_integer_field(*n, cell_key, on_exit)),
+        PropertyValue::Float(f) => Box::new(make_float_field(*f, cell_key, on_exit)),
         PropertyValue::Choice { selected, options } => Box::new(make_combo_box(
             *selected,
             options.clone(),
@@ -116,13 +116,11 @@ fn make_text_field(
     tf
 }
 
-/// Integer editor for `PropertyValue::Integer(i64)`. SPEC §6.3 names this
-/// `make_spinbox_int` for symmetry with the float variant; the
-/// implementation is a TextField with an integer input filter — PE v2 has
-/// no integer SpinBox editor (JC directive 2026-05-20). Wires Enter →
-/// Commit (parsing the typed text as `i64`); on parse failure of typed
-/// Enter, routes Cancel. Escape → Cancel.
-fn make_spinbox_int(
+/// Integer editor for `PropertyValue::Integer(i64)`. TextField with an
+/// integer input filter per SPEC-HAL-260A §6.3. Wires Enter → Commit
+/// (parsing the typed text as `i64`); on parse failure of typed Enter,
+/// routes Cancel. Escape → Cancel.
+fn make_integer_field(
     initial: i64,
     _cell_key: (u64, ColumnId),
     on_exit: Rc<dyn Fn(EditExitReason, Option<PropertyValue>)>,
@@ -142,12 +140,11 @@ fn make_spinbox_int(
     tf
 }
 
-/// Float editor for `PropertyValue::Float(f64)`. SPEC §6.3 line 347 names
-/// this `make_spinbox_float` for symmetry with the int variant; the
-/// implementation is a TextField with a numeric input filter — there is
-/// no FloatSpinBox widget. Wires Enter→Commit (parsing the typed text as
-/// `f64`); on parse failure of typed Enter, routes Cancel. Escape→Cancel.
-fn make_spinbox_float(
+/// Float editor for `PropertyValue::Float(f64)`. TextField with a
+/// numeric input filter per SPEC-HAL-260A §6.3. Wires Enter → Commit
+/// (parsing the typed text as `f64`); on parse failure of typed Enter,
+/// routes Cancel. Escape → Cancel.
+fn make_float_field(
     initial: f64,
     _cell_key: (u64, ColumnId),
     on_exit: Rc<dyn Fn(EditExitReason, Option<PropertyValue>)>,
