@@ -1797,7 +1797,7 @@ impl Widget for TextField {
         self.reset_caret_blink_on_activity(_cx);
     }
 
-    fn on_capture_leave(&mut self, _cx: &mut EventContext) {
+    fn on_capture_leave(&mut self, cx: &mut EventContext) {
         // SPEC-HAL-328 §3.2: capture release is the framework's domain.
         // This is the notification — the widget reacts to capture loss
         // without consulting Escape itself (framework already intercepted).
@@ -1818,6 +1818,18 @@ impl Widget for TextField {
             }
         }
         self.commit_pending = false;
+        // SPEC-HAL-026: invalidate layout so the host's reconciliation
+        // pass runs on the next frame. PE Body's edit_session unmount
+        // (body.rs step 6a) is the canonical consumer — without this
+        // dirty mark, the editor child stays in the tree (and visually
+        // mounted in edit mode) until an unrelated event triggers
+        // layout. The framework's request_continuous_frames_after_mode_
+        // transition (app.rs:2566) schedules paint, not layout.
+        //
+        // Unconditional: on_capture_leave is only invoked on a real
+        // capture release. Standalone TextField hosts pay one no-op
+        // layout pass per release, which is acceptable.
+        cx.invalidate_layout();
         // Keep focused — capture release doesn't blur.
     }
 
