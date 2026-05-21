@@ -1094,10 +1094,11 @@ impl Widget for PropertyEditorBody {
             // bands. visible_rows is in render order (top→bottom), so
             // section bands appear in Y-ascending order without sorting.
             //
-            // The bands are also published to core for PE's
-            // `hit_test_separator` so the column-resize hover/drag agrees
-            // with paint geometry (no interaction surface where there are
-            // no separator pixels).
+            // No core publication. PE Outer's `hit_test_separator`
+            // calls `core.is_section_at_body_y` which derives the same
+            // predicate on demand from `hts` + `is_section_row`. Paint
+            // and hit-test share the predicate primitives, not a
+            // stored intermediate.
             let sep_y_start = rect.y + scroll_y;
             let sep_y_end = sep_y_start + rect.height;
 
@@ -1111,10 +1112,6 @@ impl Widget for PropertyEditorBody {
                     (y, y + row_height)
                 })
                 .collect();
-
-            // Publish to core for the hit-test (see hit_test_separator in
-            // property_editor.rs). Bands are in body-content-space Y.
-            self.core.borrow_mut().visible_section_y_bands = section_bands.clone();
 
             let mut sep_segments: Vec<(f32, f32)> = Vec::new();
             {

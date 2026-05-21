@@ -245,7 +245,6 @@ impl PropertyEditor {
 
                 // --- Validation feedback ---
                 validation_error: None,
-                visible_section_y_bands: Vec::new(),
             })),
             header_height: DEFAULT_HEADER_HEIGHT,
             body_height: 0.0,
@@ -406,18 +405,18 @@ impl PropertyEditor {
     fn hit_test_separator(&self, local_x: f32, local_y: f32) -> Option<ColumnId> {
         let core = self.core.borrow();
 
-        // SPEC §10.2 / §14.3 symmetry: paint skips separator pixels over
-        // section row Y bands; hit-test must agree. Header strip
-        // (local_y < header_height) is always allowed — sections live in
-        // the body only. Body publishes the bands during paint into
-        // `core.visible_section_y_bands` (body-content-space Y).
+        // SPEC §10.2 / §14.3 symmetry: hit-test skips separators over
+        // section rows so column-resize agrees with paint geometry.
+        // Header strip (local_y < header_height) is always allowed —
+        // sections live in the body only. The predicate derives on
+        // demand from `hts` + `is_section_row` via
+        // `core.is_section_at_body_y`; no stored intermediate, no
+        // paint/hit-test synchronization to drift.
         if local_y >= self.header_height {
             let scroll_y = core.hts.scroll_offset();
             let body_content_y = local_y - self.header_height + scroll_y;
-            for &(band_start, band_end) in &core.visible_section_y_bands {
-                if body_content_y >= band_start && body_content_y < band_end {
-                    return None;
-                }
+            if core.is_section_at_body_y(body_content_y) {
+                return None;
             }
         }
 

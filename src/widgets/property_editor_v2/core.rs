@@ -209,17 +209,6 @@ pub(crate) struct PropertyEditorCore {
 
     // --- Validation feedback (display cache only; §3.5 FORBID-DLS-1) ---
     pub(crate) validation_error: Option<String>,
-
-    // --- Section row Y bands for hit-test (body-content-space Y) ---
-    // Published by Body's paint each frame; consumed by PE's
-    // `hit_test_separator` to suppress column-resize hover/drag when the
-    // pointer is over a section row. Empty when no visible section rows.
-    // Y coordinate space matches `body.rs row_y_abs()` — content-space,
-    // pre-scroll-transform. Conversion from PE-local Y:
-    //   body_content_y = local_y - header_height + core.hts.scroll_offset()
-    // SPEC §10.2 + §14.3: paint geometry already skips these bands; the
-    // hit-test must agree.
-    pub(crate) visible_section_y_bands: Vec<(f32, f32)>,
 }
 
 // ----------------------------------------------------------------------------
@@ -345,6 +334,32 @@ impl PropertyEditorCore {
         self.property_nodes
             .get(&row_id)
             .map_or(false, |n| n.is_section)
+    }
+
+    /// SPEC-HAL-260A §10.2 / §14.3: predicate used by PE Outer's
+    /// `hit_test_separator` to suppress column-resize hits when the
+    /// pointer is over a section row. Replaces the prior
+    /// `visible_section_y_bands` paint-published cache — the predicate
+    /// derives on demand from `hts` + `is_section_row`, so paint and
+    /// hit-test cannot disagree by construction.
+    ///
+    /// `body_content_y` is the pointer Y in body-content space:
+    ///   body_content_y = local_y - header_height + hts.scroll_offset()
+    /// where `local_y` is PE-Outer-local and `header_height` is the
+    /// outer's header strip. Returns `false` when `row_height` is zero,
+    /// the body Y is negative (pointer in header strip), or the
+    /// computed row index falls outside the sorted enumeration.
+    pub(crate) fn is_section_at_body_y(&self, body_content_y: f32) -> bool {
+        let row_height = self.hts.row_height();
+        if row_height <= 0.0 || body_content_y < 0.0 {
+            return false;
+        }
+        let row_index = (body_content_y / row_height) as usize;
+        if row_index >= self.hts.len() {
+            return false;
+        }
+        let node_id = self.hts.key_at(row_index);
+        self.is_section_row(node_id)
     }
 
     /// SPEC-HAL-260A §10.2: ordered list of columns navigable by the
