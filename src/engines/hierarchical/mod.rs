@@ -195,6 +195,27 @@ impl HierarchicalTabularSubstrate {
         }
     }
 
+    /// Apply a user-initiated column resize via the model authority.
+    ///
+    /// Wraps `ColumnModel::commit_user_resize` with HTS-side invalidation:
+    /// invalidates cached geometry and bumps the revision counter so dependent
+    /// observers (PE / TreeView body) re-resolve on the next layout pass.
+    ///
+    /// SPEC-HAL-260A §0 (Data-Layer Sovereignty): column geometry is View
+    /// domain owned by HTS. Widgets route user-resize gestures through this
+    /// method — they do not reach into the column model.
+    ///
+    /// SPEC-HAL-165 INV-1: column-geometry mutation belongs to the substrate.
+    /// The contract (clamp, clear elastic, set preferred_width) is enforced
+    /// by `ColumnModel::commit_user_resize`; HTS adds only the invalidation
+    /// glue.
+    pub fn commit_user_resize(&mut self, id: ColumnId, proposed_width: f32) {
+        if self.column_model.commit_user_resize(id, proposed_width) {
+            self.geometry.invalidate();
+            self.revision_counter += 1;
+        }
+    }
+
     /// Append a column to the column model.
     ///
     /// Mirrors `set_columns` (full replacement) and `set_column_width`

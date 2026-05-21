@@ -285,6 +285,50 @@ impl ColumnModel {
         false
     }
 
+    /// Apply a user-initiated column resize.
+    ///
+    /// SPEC-HAL-165 INVARIANT-1: ColumnModel is the column-geometry authority;
+    /// the semantic of "user drag committed a width" lives here.
+    /// SPEC-HAL-169 INVARIANT-5: model applies clamping; interaction code emits
+    /// `proposed_width` only.
+    ///
+    /// Contract:
+    /// - If the column is missing or `!resizable`: return `false`, no mutation.
+    /// - Clamp `proposed_width` to `[max(col.min_width, MIN_COL_WIDTH), col.max_width]`.
+    /// - INV-RESIZE-CLEARS-ELASTIC: if `col.flex.is_some()`, clear it. Manual
+    ///   resize is an explicit user action that overrides elastic behavior;
+    ///   without this, dragging the flex column has no visual effect because
+    ///   `ColumnGeometryEngine::resolve` uses `flex_width = (flex/total_flex) * remaining_space`
+    ///   and ignores `preferred_width` on flex columns.
+    /// - Set `preferred_width` to the clamped value.
+    /// - Bump `version` once for the combined mutation.
+    ///
+    /// Returns `true` if the model was mutated.
+    pub fn commit_user_resize(&mut self, id: ColumnId, proposed_width: f32) -> bool {
+        let Some(col) = self.columns.iter_mut().find(|c| c.id == id) else {
+            return false;
+        };
+        if !col.resizable {
+            return false;
+        }
+        let floor = col.min_width.max(MIN_COL_WIDTH);
+        let new_width = proposed_width.max(floor).min(col.max_width);
+
+        let mut changed = false;
+        if col.flex.is_some() {
+            col.flex = None;
+            changed = true;
+        }
+        if col.preferred_width != new_width {
+            col.preferred_width = new_width;
+            changed = true;
+        }
+        if changed {
+            self.version += 1;
+        }
+        changed
+    }
+
     /// Set scroll domain for a column.
     ///
     /// Returns true if the domain was changed, false if column not found or already set.

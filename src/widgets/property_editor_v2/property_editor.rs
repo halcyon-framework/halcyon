@@ -458,15 +458,21 @@ impl PropertyEditor {
             .map(|s| s.width)
     }
 
-    /// Apply a new column width via HTS. HTS internally clamps to the
-    /// column's `min_width` per the `Column` model (PE's defaults:
-    /// Name 100px, Value 80px — `new()` lines 139–140). Mirrors
-    /// `TreeView::apply_column_width` (tree_view.rs:417–422).
+    /// Apply a user-initiated column resize via HTS.
+    ///
+    /// Routes through `HierarchicalTabularSubstrate::commit_user_resize`, the
+    /// substrate authority for user-initiated resize gestures. The substrate
+    /// applies SPEC-HAL-165 / SPEC-HAL-169 INVARIANT-5 (clamp, INV-RESIZE-
+    /// CLEARS-ELASTIC, set preferred_width); PE proposes the width only.
+    ///
+    /// `set_column_width` (the raw programmatic setter) is NOT called here —
+    /// that path is for programmatic configuration that must not override
+    /// elastic behavior.
     fn apply_column_width(&mut self, column_id: ColumnId, width: f32) {
         self.core
             .borrow_mut()
             .hts
-            .set_column_width(column_id, width);
+            .commit_user_resize(column_id, width);
     }
 
     /// Commit current resize state: width sticks, all transient

@@ -1797,29 +1797,18 @@ impl TabularSubstrate {
             } => {
                 self.column_guard.assert_mutation_allowed();
 
-                // Per-column resizable guard.
-                let Some(col) = self.column_model.get(*column_id) else {
-                    return;
-                };
-                if !col.resizable {
-                    return;
+                // SPEC-HAL-165 INV-1: column-geometry contract (per-column
+                // resizable gate, clamp with min/max + MIN_COL_WIDTH floor,
+                // INV-RESIZE-CLEARS-ELASTIC, set preferred_width) lives on
+                // ColumnModel. handle_resize_intent is the substrate-level
+                // entry point that adds the interaction-model guard and
+                // tracks invalidation; the model performs the mutation.
+                if self
+                    .column_model
+                    .commit_user_resize(*column_id, *proposed_width)
+                {
+                    self.engine_invalidation.geometry_dirty = true;
                 }
-
-                // Push-right model: only change the resized column's width.
-                // Subsequent columns shift right via geometry re-resolution;
-                // ScrollArea handles any overflow via horizontal scrolling.
-                let floor = col.min_width.max(column::MIN_COL_WIDTH);
-                let new_width = proposed_width.max(floor).min(col.max_width);
-                // INV-RESIZE-CLEARS-ELASTIC: Manual resize is an explicit
-                // user action that overrides elastic behavior. Clear flex
-                // so geometry engine uses preferred_width instead of flex
-                // distribution. Without this, resizing an elastic column
-                // has no visual effect.
-                if col.flex.is_some() {
-                    self.column_model.set_flex(*column_id, None);
-                }
-                self.column_model.set_preferred_width(*column_id, new_width);
-                self.engine_invalidation.geometry_dirty = true;
             }
             _ => {
                 // Begin/Update/Cancel: no mutation

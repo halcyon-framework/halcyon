@@ -413,12 +413,17 @@ impl TreeView {
             .map(|s| s.width)
     }
 
-    /// Apply column width change via HTS.
+    /// Apply a user-initiated column resize via HTS.
+    ///
+    /// Routes through `HierarchicalTabularSubstrate::commit_user_resize`, the
+    /// substrate authority for user-initiated resize gestures. The substrate
+    /// applies SPEC-HAL-165 / SPEC-HAL-169 INVARIANT-5 (clamp, INV-RESIZE-
+    /// CLEARS-ELASTIC, set preferred_width); TreeView proposes the width only.
     fn apply_column_width(&mut self, column_id: ColumnId, width: f32) {
         self.core
             .borrow_mut()
             .hts
-            .set_column_width(column_id, width);
+            .commit_user_resize(column_id, width);
     }
 
     /// Finalize resize: clear all resize state (commit path — width stays).
