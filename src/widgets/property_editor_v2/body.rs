@@ -206,7 +206,15 @@ impl PropertyEditorBody {
             .horizontal_scroll_link
             .as_ref()
             .map_or(0.0, |l| l.get());
-        let slots: Vec<_> = core.hts.column_layout().body_slots().collect();
+        // SPEC-HAL-168 INVARIANT-6: event-path code must read column
+        // geometry via the non-panicking gate. `set_column_width` (called
+        // from PE's column-resize Move handler) invalidates geometry and
+        // schedules a re-layout; Move events arriving before that layout
+        // pass see `resolved == false`. Returning None matches the
+        // "no-hit" outcome already produced when the X lands in any
+        // non-column gap — the next event after re-resolve computes
+        // against fresh geometry.
+        let slots: Vec<_> = core.hts.try_column_layout()?.body_slots().collect();
         drop(core);
 
         let geometry_x = local_x + scroll_x;
@@ -230,7 +238,15 @@ impl PropertyEditorBody {
             .horizontal_scroll_link
             .as_ref()
             .map_or(0.0, |l| l.get());
-        let slots: Vec<_> = core.hts.column_layout().body_slots().collect();
+        // SPEC-HAL-168 INVARIANT-6: event-path read gate. Geometry can be
+        // invalidated mid-drag by `set_column_width` and not yet re-
+        // resolved. Returning false matches the "no separator under
+        // pointer" outcome — the click bubbles to outer/header for
+        // resize-arming as it would for any non-separator X.
+        let slots: Vec<_> = match core.hts.try_column_layout() {
+            Some(view) => view.body_slots().collect(),
+            None => return false,
+        };
         drop(core);
 
         if slots.len() <= 1 {
@@ -1100,27 +1116,43 @@ impl Widget for PropertyEditorBody {
             // with the full viewport Y range, subtract section row Y
             // bands. visible_rows is in render order (top→bottom), so
             // section bands appear in Y-ascending order without sorting.
+            //
+            // The bands are also published to core for PE's
+            // `hit_test_separator` so the column-resize hover/drag agrees
+            // with paint geometry (no interaction surface where there are
+            // no separator pixels).
             let sep_y_start = rect.y + scroll_y;
             let sep_y_end = sep_y_start + rect.height;
+
+            let section_bands: Vec<(f32, f32)> = self
+                .visible_rows
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| row_meta[*i].0)
+                .map(|(i, _)| {
+                    let y = row_y_abs(i);
+                    (y, y + row_height)
+                })
+                .collect();
+
+            // Publish to core for the hit-test (see hit_test_separator in
+            // property_editor.rs). Bands are in body-content-space Y.
+            self.core.borrow_mut().visible_section_y_bands = section_bands.clone();
+
             let mut sep_segments: Vec<(f32, f32)> = Vec::new();
             {
                 let mut cursor = sep_y_start;
-                for (i, _vr) in self.visible_rows.iter().enumerate() {
-                    if !row_meta[i].0 {
-                        continue; // not a section row
-                    }
-                    let band_start = row_y_abs(i);
-                    let band_end = band_start + row_height;
-                    if band_end <= cursor {
+                for (band_start, band_end) in &section_bands {
+                    if *band_end <= cursor {
                         continue; // section entirely above cursor (shouldn't
                         // happen given visible_rows order, but
                         // skip defensively)
                     }
-                    if band_start > cursor {
-                        sep_segments.push((cursor, band_start));
+                    if *band_start > cursor {
+                        sep_segments.push((cursor, *band_start));
                     }
-                    if band_end > cursor {
-                        cursor = band_end;
+                    if *band_end > cursor {
+                        cursor = *band_end;
                     }
                 }
                 if cursor < sep_y_end {

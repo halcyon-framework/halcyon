@@ -209,6 +209,17 @@ pub(crate) struct PropertyEditorCore {
 
     // --- Validation feedback (display cache only; §3.5 FORBID-DLS-1) ---
     pub(crate) validation_error: Option<String>,
+
+    // --- Section row Y bands for hit-test (body-content-space Y) ---
+    // Published by Body's paint each frame; consumed by PE's
+    // `hit_test_separator` to suppress column-resize hover/drag when the
+    // pointer is over a section row. Empty when no visible section rows.
+    // Y coordinate space matches `body.rs row_y_abs()` — content-space,
+    // pre-scroll-transform. Conversion from PE-local Y:
+    //   body_content_y = local_y - header_height + core.hts.scroll_offset()
+    // SPEC §10.2 + §14.3: paint geometry already skips these bands; the
+    // hit-test must agree.
+    pub(crate) visible_section_y_bands: Vec<(f32, f32)>,
 }
 
 // ----------------------------------------------------------------------------

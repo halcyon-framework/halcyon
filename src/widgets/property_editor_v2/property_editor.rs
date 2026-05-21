@@ -245,6 +245,7 @@ impl PropertyEditor {
 
                 // --- Validation feedback ---
                 validation_error: None,
+                visible_section_y_bands: Vec::new(),
             })),
             header_height: DEFAULT_HEADER_HEIGHT,
             body_height: 0.0,
@@ -402,8 +403,24 @@ impl PropertyEditor {
     /// Scrollable-domain slots are tested in content-local space
     /// (`local_x + scroll_x`) to keep hit-bands aligned with their
     /// painted positions after horizontal scroll.
-    fn hit_test_separator(&self, local_x: f32) -> Option<ColumnId> {
+    fn hit_test_separator(&self, local_x: f32, local_y: f32) -> Option<ColumnId> {
         let core = self.core.borrow();
+
+        // SPEC §10.2 / §14.3 symmetry: paint skips separator pixels over
+        // section row Y bands; hit-test must agree. Header strip
+        // (local_y < header_height) is always allowed — sections live in
+        // the body only. Body publishes the bands during paint into
+        // `core.visible_section_y_bands` (body-content-space Y).
+        if local_y >= self.header_height {
+            let scroll_y = core.hts.scroll_offset();
+            let body_content_y = local_y - self.header_height + scroll_y;
+            for &(band_start, band_end) in &core.visible_section_y_bands {
+                if body_content_y >= band_start && body_content_y < band_end {
+                    return None;
+                }
+            }
+        }
+
         let scroll_x = core
             .horizontal_scroll_link
             .as_ref()
@@ -733,7 +750,8 @@ impl Widget for PropertyEditor {
                             return false;
                         };
                         let local_x = pe.global_pos.0 - rect.x;
-                        let hit_sep = self.hit_test_separator(local_x);
+                        let local_y = pe.global_pos.1 - rect.y;
+                        let hit_sep = self.hit_test_separator(local_x, local_y);
                         self.core.borrow_mut().hovered_separator = hit_sep;
                         if hit_sep.is_some() {
                             cx.request_cursor(CursorIcon::ColResize);
@@ -805,7 +823,8 @@ impl Widget for PropertyEditor {
                         return false;
                     };
                     let local_x = pe.global_pos.0 - rect.x;
-                    let Some(column_id) = self.hit_test_separator(local_x) else {
+                    let local_y = pe.global_pos.1 - rect.y;
+                    let Some(column_id) = self.hit_test_separator(local_x, local_y) else {
                         return false;
                     };
                     let initial_width = self.get_column_width(column_id).unwrap_or(100.0);
