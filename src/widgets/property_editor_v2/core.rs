@@ -235,7 +235,20 @@ impl PropertyEditorCore {
 
         match intent {
             PEIntent::Selection(action) => {
+                // SPEC-HAL-260A §10.3: row-axis transitions may cross
+                // between Data and Section rows. After the reducer
+                // mutates `focus_key`, reproject `focused_column` per
+                // §10.3 so INV-CELL-2 (§9.1) holds on the new row.
+                // Snapshot `prev_focus` BEFORE the reducer runs; compare
+                // after to skip reprojection when the action mutated
+                // selection without moving focus (e.g. ToggleFocused on
+                // an already-focused row, ExtendNext that only grows
+                // the range, reducer-rejected actions).
+                let prev_focus = self.selection.focus_key;
                 let _ = reduce_ordered_selection(&mut self.selection, action, &self.hts);
+                if self.selection.focus_key != prev_focus {
+                    self.preserve_column_across_row_transition(prev_focus);
+                }
             }
             PEIntent::Column(c) => self.apply_column_intent(c),
             PEIntent::Edit(e) => self.apply_edit_intent(e),
@@ -406,10 +419,84 @@ impl PropertyEditorCore {
     fn apply_column_intent(&mut self, intent: ColumnIntent) {
         match intent {
             ColumnIntent::To { column_id } => {
+                // SPEC-HAL-260A §9.1 INV-CELL-2 + §10.2: when a row is
+                // focused, `focused_column` must lie in
+                // `navigable_columns_for_row(focus_key)`. The emitter
+                // contract is described in §10.2 ("all operations
+                // consult navigable_columns_for_row"), but the final
+                // invariant enforcer is here at the funnel — emitters
+                // that walk raw slot order (Left/Right arrow's
+                // `next_column` at property_editor.rs:128-144) may
+                // propose a non-navigable column on section rows.
+                // Reject silently. The no-focus state passes through
+                // unchanged; INV-CELL-1 cleans the resulting
+                // `(None, Some(cc))` row-only-focus state at layout
+                // entry per §10.1.
+                if let Some(focus_key) = self.selection.focus_key {
+                    let navigable = self.navigable_columns_for_row(focus_key);
+                    if !navigable.contains(&column_id) {
+                        return;
+                    }
+                }
                 self.focused_column = Some(column_id);
                 if self.column_kinds.get(&column_id) == Some(&ColumnKind::Data) {
                     self.last_data_column = Some(column_id);
                 }
+            }
+        }
+    }
+
+    /// SPEC-HAL-260A §10.3: column preservation across row-kind
+    /// transitions. Invoked from `dispatch_intent` after a
+    /// `PEIntent::Selection` mutation changes `selection.focus_key`.
+    /// Enforces INV-CELL-2 (§9.1) by reprojecting `focused_column` into
+    /// the new row's navigable set.
+    ///
+    /// Four cases per §10.3:
+    /// - Data → Section / Section → Section: cache the current Data
+    ///   column into `last_data_column`, then clamp
+    ///   `focused_column = tree_column_id`. Section → Section in
+    ///   practice is rare (caller guard `focus_key != prev_focus` gates
+    ///   the whole helper); the branch keeps the cases uniform.
+    /// - Section → Data with `last_data_column = Some(cc)` AND `cc` is
+    ///   in the new row's navigable set: restore
+    ///   `focused_column = Some(cc)`.
+    /// - Section → Data with `last_data_column` absent or not navigable
+    ///   on the new row: clamp to the first Data column
+    ///   (`value_column_ids.first()`).
+    /// - Data → Data: no-op; both rows share the same navigable set
+    ///   (`navigable_columns_for_row` returns `all_columns_in_order` for
+    ///   any Data row per §10.2), so `focused_column` is already valid.
+    fn preserve_column_across_row_transition(&mut self, prev_focus: Option<u64>) {
+        let Some(new_id) = self.selection.focus_key else {
+            return;
+        };
+        let prev_was_section = prev_focus.map_or(false, |id| self.is_section_row(id));
+        let new_is_section = self.is_section_row(new_id);
+        match (prev_was_section, new_is_section) {
+            (_, true) => {
+                // Anything → Section. Cache current Data column, clamp
+                // to tree column.
+                if let Some(col) = self.focused_column {
+                    if self.column_kinds.get(&col) == Some(&ColumnKind::Data) {
+                        self.last_data_column = Some(col);
+                    }
+                }
+                self.focused_column = self.tree_column_id;
+            }
+            (true, false) => {
+                // Section → Data. Restore from last_data_column when
+                // it remains in the new row's navigable set; otherwise
+                // clamp to first Data column.
+                let navigable = self.navigable_columns_for_row(new_id);
+                self.focused_column = match self.last_data_column {
+                    Some(cc) if navigable.contains(&cc) => Some(cc),
+                    _ => self.value_column_ids.first().copied(),
+                };
+            }
+            (false, false) => {
+                // Data → Data. Same navigable set; focused_column
+                // already valid.
             }
         }
     }
