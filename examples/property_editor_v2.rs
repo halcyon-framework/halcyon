@@ -175,6 +175,31 @@ impl DemoSource {
         id
     }
 
+    /// Add a parent grouping row: a node with children but no own value.
+    ///
+    /// Per SPEC-HAL-260A §3 (Data-Layer Sovereignty), the data layer
+    /// decides which cells exist. A parent grouping is signaled by the
+    /// absence of cells for that row — `CellSource::cell()` returns
+    /// `None` for every column, and PE Body paints empty cells per
+    /// §14.3 (body.rs:1006-1069 cell-presence gate).
+    ///
+    /// Models the Unity Inspector / VS Properties pattern: a parent row
+    /// under a Section, holding child rows, with no own editable value.
+    /// Distinct from `Section` (no group-header background; uses the
+    /// normal row background).
+    fn add_parent_grouping(&mut self, label: &str, parent_id: Option<u64>) -> u64 {
+        let id = self.alloc_id();
+        self.nodes.push(PropertyNode {
+            node_id: id,
+            label: label.into(),
+            parent_id,
+            is_section: false,
+        });
+        // No cells inserted — `cell()` returns `None` for every column,
+        // Body paints the row's Value and Type cells empty.
+        id
+    }
+
     /// SPEC-HAL-020C: add a KeyBinding row AND register its initial binding
     /// in the BindingRegistry. The row's static tag identifies its single
     /// entry in the registry so future updates can remove + re-add cleanly.
@@ -271,13 +296,11 @@ impl DemoSource {
         );
 
         // ---- Section: Layout (3-level hierarchy: Section → Parent → Children)
+        // Margins is a parent grouping — children Left/Right carry the real
+        // values; Margins itself has no own value (no cells inserted), per
+        // SPEC-HAL-260A §3 Data-Layer Sovereignty.
         let layout = self.add_section("Layout");
-        let margins = self.add_property(
-            "Margins",
-            Some(layout),
-            PropertyValue::ReadOnly(Box::new(PropertyValue::String("(expand to edit)".into()))),
-            "ReadOnly",
-        );
+        let margins = self.add_parent_grouping("Margins", Some(layout));
         self.add_property("Left", Some(margins), PropertyValue::Integer(8), "Integer");
         self.add_property("Right", Some(margins), PropertyValue::Integer(8), "Integer");
 
