@@ -635,6 +635,8 @@ This satisfies SPEC-HAL-002 §3.1 (no direct references between UI elements) and
 
 **INV-PE-TREE-DEFERRED.** Editor `on_exit` callbacks do not directly remove editor child widgets from the widget tree. Tree-structural changes for editor mount / unmount happen during Body's layout pass (§14). The callback mutates `core.edit_session`; the next layout pass observes the change and applies the structural mutation. (Reaffirms SPEC-HAL-002 §3.7; see §17.)
 
+**INV-PE-CELL-FOCUS-ONLY.** PE Body paints exactly one focus indicator for the cursor: a cell-sized rectangle at the `(focus_key, focused_column)` cell, on `LAYER_FOCUS`, with both X edges snapped to physical pixel boundaries. No row-spanning focus border is painted. The indicator is emitted as a discrete paint pass (§14.3 pass 8) independent of per-cell content iteration so the tree column receives the same indicator as data columns.
+
 ## 9.2 Forbidden behaviors
 
 **FORBID-DLS-1.** No PE field or method may modify, transform, filter, sort, group, or otherwise project the data-domain state away from what the data source returns — `nodes()` for topology, `cell()` for cell values. (§3.5)
@@ -950,13 +952,12 @@ Per-frame caching of permission outcomes is deferred to the access policy port. 
 
 1. `LAYER_CONTENT − 2`: row background.
 2. `LAYER_CONTENT − 2`: per-row selection background.
-3. `LAYER_CONTENT`: per-row focus border (selected / focused rows).
-4. `LAYER_CONTENT`: per-cell focus border (only at the `(focus_key, focused_column)` cell).
-5. `LAYER_CONTENT − 1`: tree guide lines (clipped to tree column).
-6. `LAYER_CONTENT`: per-cell content — tree column rendering, Data column value display, validation error text (if any) on the editing cell.
-7. `LAYER_CONTENT`: hovered cell highlight (subtle background tint).
-8. `LAYER_CONTENT + 1`: column separators (subtle pass).
-9. `LAYER_CONTENT + 2`: column separators (hovered / active pass).
+3. `LAYER_CONTENT − 1`: tree guide lines (clipped to tree column).
+4. `LAYER_CONTENT`: per-cell content — tree column rendering, Data column value display, validation error text (if any) on the editing cell.
+5. `LAYER_CONTENT`: hovered cell highlight (subtle background tint).
+6. `LAYER_CONTENT + 1`: column separators (subtle pass).
+7. `LAYER_CONTENT + 2`: column separators (hovered / active pass).
+8. `LAYER_FOCUS`: per-cell focus border (only at the `(focus_key, focused_column)` cell — INV-PE-CELL-FOCUS-ONLY, §9.1). Paints above column separators so the border is a clean unbroken rectangle. Both X edges snapped to physical pixel per INV-PAINT-LAYERS-FOCUS (`src/core/scene/mod.rs:432`).
 
 Editor child widget paints at the framework's child paint pass within its set child rect. Body suppresses its own per-cell content paint for the cell occupied by the active editor and for Bool cells (the always-mounted Checkbox occupies that paint space).
 

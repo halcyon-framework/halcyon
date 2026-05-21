@@ -41,7 +41,7 @@ use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::ordered_selection::{OrderedIndex, OrderedSelectionAction};
-use crate::core::scene::LAYER_CONTENT;
+use crate::core::scene::{LAYER_CONTENT, LAYER_FOCUS};
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, WidgetKey};
@@ -815,11 +815,11 @@ impl Widget for PropertyEditorBody {
         // wins over selection (sections are non-selectable per SPEC §10.2
         // — the strip background is the dominant visual). Otherwise,
         // selected rows get the active / inactive selection color.
-        // SPEC §14.3 pass 3: row focus border at LAYER_CONTENT (above the
-        // background passes, so it sits on top of any selection / section
-        // fill). Painted only when the row is the selection focus key.
+        // No row-spanning focus border is painted (INV-PE-CELL-FOCUS-ONLY,
+        // §9.1). Focus is indicated by the per-cell border at the bottom
+        // of paint (§14.3 pass 8, LAYER_FOCUS).
         for (i, _vr) in self.visible_rows.iter().enumerate() {
-            let (is_section, is_selected, is_focused) = row_meta[i];
+            let (is_section, is_selected, _is_focused) = row_meta[i];
             let row_y = row_y_abs(i);
             let row_rect = RectF::new(base_x, row_y, row_bg_width, row_height);
 
@@ -839,16 +839,6 @@ impl Widget for PropertyEditorBody {
                 cx.scene
                     .push_rect(row_rect, sel_color, LAYER_CONTENT - 2, None);
             }
-
-            if is_focused {
-                cx.scene.push_border_rect(
-                    row_rect,
-                    theme.colors.borders.focus,
-                    1.0,
-                    LAYER_CONTENT,
-                    None,
-                );
-            }
         }
 
         // SPEC §14.3 pass 6 (tree-column portion): per-row label rendering
@@ -860,7 +850,7 @@ impl Widget for PropertyEditorBody {
         // Data-column content (cell values + validation error overlay) is
         // B3b.
         if let Some(ts) = tree_slot {
-            let tree_col_x = base_x + ts.x;
+            let tree_col_x = snap_to_physical(base_x + ts.x, sf);
             // INV-CLIP-EDGE-ON-SEPARATOR: right edge derived from the same
             // canonical separator X used by the separator paint pass
             // (base_x + slot.x + slot.width - 1.0). Cell clip stops one
@@ -966,7 +956,7 @@ impl Widget for PropertyEditorBody {
                     continue;
                 }
 
-                let cell_x = base_x + slot.x;
+                let cell_x = snap_to_physical(base_x + slot.x, sf);
                 let col_sep_x = snap_to_physical(cell_x + slot.width - 1.0, sf);
                 let cell_clip_w = (col_sep_x - cell_x).max(0.0);
                 let cell_rect = RectF::new(cell_x, row_y, cell_clip_w, row_height);
@@ -1067,19 +1057,6 @@ impl Widget for PropertyEditorBody {
                             cx.scene.end_clip();
                         }
                     }
-                }
-
-                // SPEC §14.3 pass 4: per-cell focus border at the
-                // (focus_key, focused_column) cell. Painted after content
-                // so the border sits on top within LAYER_CONTENT.
-                if focus_key == Some(row_id) && focused_column == Some(slot.column_id) {
-                    cx.scene.push_border_rect(
-                        cell_rect,
-                        theme.colors.borders.focus,
-                        1.0,
-                        LAYER_CONTENT,
-                        None,
-                    );
                 }
             }
         }
@@ -1194,6 +1171,31 @@ impl Widget for PropertyEditorBody {
                         RectF::new(sep_x, *seg_y, sep_w, seg_end - seg_y),
                         sep_color,
                         LAYER_CONTENT + 2,
+                        None,
+                    );
+                }
+            }
+        }
+
+        // SPEC §14.3 pass 8: per-cell focus border at LAYER_FOCUS.
+        // INV-PE-CELL-FOCUS-ONLY (§9.1): exactly one focus indicator;
+        // covers any column (tree column included) so the row-spanning
+        // border is unnecessary. Painted above column separators so the
+        // rectangle is unbroken. Both X edges snapped to physical pixel
+        // for clean alignment with the adjacent column separators.
+        if let (Some(rk), Some(cc)) = (focus_key, focused_column) {
+            if let Some(slot) = sep_slots.iter().find(|s| s.column_id == cc) {
+                if let Some(vi) = self.visible_rows.iter().position(|vr| vr.node_id == rk) {
+                    let row_y = row_y_abs(vi);
+                    let cell_x = snap_to_physical(base_x + slot.x, sf);
+                    let col_sep_x = snap_to_physical(base_x + slot.x + slot.width - 1.0, sf);
+                    let cell_w = (col_sep_x - cell_x).max(0.0);
+                    let cell_rect = RectF::new(cell_x, row_y, cell_w, row_height);
+                    cx.scene.push_border_rect(
+                        cell_rect,
+                        theme.colors.borders.focus,
+                        1.0,
+                        LAYER_FOCUS,
                         None,
                     );
                 }
