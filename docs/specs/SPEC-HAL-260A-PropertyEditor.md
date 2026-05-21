@@ -210,7 +210,7 @@ pub enum PropertyValue {
     Bool(bool),
     Choice { selected: usize, options: Vec<String> },
     Color(Color),
-    KeyBinding(Shortcut),         // see §6.4 — Shortcut from SPEC-HAL-020A
+    KeyBinding(Option<Shortcut>), // see §6.4 — Shortcut from SPEC-HAL-020A
     ReadOnly(Box<PropertyValue>),
 }
 
@@ -220,7 +220,7 @@ impl PropertyValue {
 }
 ```
 
-`PropertyValue::KeyBinding` carries the canonical `Shortcut` type from the Action System (SPEC-HAL-020A, `src/runtime/actions.rs`), not a free-form string. PE displays bindings using `Shortcut::to_display_string()` — the existing canonical format already used by command palette and serialization.
+`PropertyValue::KeyBinding` carries an `Option<Shortcut>` where `Shortcut` is the canonical type from the Action System (SPEC-HAL-020A, `src/runtime/actions.rs`), not a free-form string. The `Option` enables the steal-binding UX (JC directive 2026-05-21): when a shortcut is reassigned from one cell to another, the source cell transitions to `KeyBinding(None)` so the display honestly reflects "no binding." PE displays bindings using `Shortcut::to_display_string()` for `Some(_)` and an empty string for `None`.
 
 `is_editable()` returns `false` only for the `ReadOnly` variant; all other variants are variant-level editable. Per-cell editability is the `Cell.editable` flag (§5.3) layered on top of this; consumer-side gating layers again via `permission_check` (§13).
 
@@ -453,7 +453,7 @@ Each `make_*` constructor wires the editor's `on_change` / `on_commit` / `on_can
 
 ## 6.4 KeybindEditor integration (SPEC-HAL-329)
 
-For `PropertyValue::KeyBinding(Shortcut)` cells, the editor is a `KeybindEditor` widget per SPEC-HAL-329. The widget captures a single keystroke via the one-shot capture model (SPEC-HAL-329 §3): first non-modifier Key Down in capture mode builds a `Shortcut`, fires the editor's `on_change`, and releases capture programmatically. Escape via framework path releases capture without committing.
+For `PropertyValue::KeyBinding(Option<Shortcut>)` cells, the editor is a `KeybindEditor` widget per SPEC-HAL-329. The widget captures a single keystroke via the one-shot capture model (SPEC-HAL-329 §3): first non-modifier Key Down in capture mode builds a `Shortcut`, fires the editor's `on_change`, and releases capture programmatically. Escape via framework path releases capture without committing.
 
 PE does not register the captured `Shortcut` with the `BindingRegistry` itself. The captured value flows through `commit_cell(row_id, col_index, PropertyValue::KeyBinding(shortcut))`. The consumer (the application owning the keybind data) is responsible for any subsequent registration with `BindingRegistry` at its chosen layer and priority. PE remains stateless re: data-layer state (§3, §3.5).
 
