@@ -834,20 +834,27 @@ impl Widget for PropertyEditorBody {
             .find(|s| Some(s.column_id) == tree_col_id)
             .copied();
 
-        // SPEC §14.3 pass 2: per-row backgrounds. Archetype dispatches:
+        // SPEC-HAL-260A §14.3 pass 2: per-row archetype paint. The only
+        // structural row-level fork in the paint pipeline
+        // (INV-CELL-PAINT-UNIFORM, §9.1). Bands paint their full content
+        // here — background, overlays, AND label — and skip pass 4
+        // (the per-cell loop, Data rows only). Data rows paint only the
+        // selection background here; their tree-cell label and Data-cell
+        // content live in pass 4.
         //
-        //  - Section    → `header_background` (prominent band).
-        //  - SubSection → `subheader_background` (subordinate band).
+        //  - Section    → `header_background` (prominent band) +
+        //                 band label (full-band-width clip).
+        //  - SubSection → `subheader_background` (subordinate band) +
+        //                 band label (full-band-width clip).
         //  - Data       → `row_selected[_inactive]` when selected;
         //                 otherwise no paint (default row_background
         //                 from pass 1 shows through).
         //
-        // Band states layered on top of the base band color at the same
-        // Z (LAYER_CONTENT - 2), insertion order:
+        // Band overlays layered on top of the base band color at the
+        // same Z (LAYER_CONTENT - 2), insertion order:
         //
         //  - `band_hover_overlay` when the pointer hovers the band
-        //    (hovered_cell.row matches — partial coverage in T5,
-        //    extends to whole-band in T6).
+        //    (whole-band hover keyed by `core.hovered_row`, T6).
         //  - `band_focused_overlay` when PE focus is on this band
         //    (`PeFocus::Band` row matches `selection.focus_key`) AND
         //    PE Outer has focus. Distinct from data-row selection
@@ -855,9 +862,9 @@ impl Widget for PropertyEditorBody {
         //    feedback design (§5.5.1).
         //
         // INV-PE-CELL-FOCUS-ONLY (§9.1): no row-spanning cell focus
-        // border. Cell focus is the per-cell border in pass 8 (LAYER_FOCUS);
-        // bands have no per-cell focus — their `focused_overlay` IS the
-        // active-state indicator.
+        // border. Cell focus is the per-cell border in pass 4c
+        // (LAYER_FOCUS); bands have no per-cell focus — their
+        // `focused_overlay` IS the active-state indicator.
         let hovered_row: Option<u64> = hovered_band_row;
         for (i, vr) in self.visible_rows.iter().enumerate() {
             let (kind, is_selected, is_focused_row) = row_meta[i];
@@ -926,92 +933,53 @@ impl Widget for PropertyEditorBody {
                     }
                 }
             }
-        }
 
-        // SPEC §14.3 pass 6 (tree-column portion): per-row label rendering
-        // inside the tree column slot. Disclosure indicator is painted by
-        // the `DisclosureToggle` child widget (B4); Body reserves
-        // `TREE_CONTROL_WIDTH` for it but does not render the indicator.
-        // Section rows get the same label render — their distinct
-        // background (painted above) carries the visual distinction.
-        // Data-column content (cell values + validation error overlay) is
-        // B3b.
-        if let Some(ts) = tree_slot {
-            let tree_col_x = snap_to_physical(base_x + ts.x, sf);
-            // INV-CLIP-EDGE-ON-SEPARATOR: right edge derived from the same
-            // canonical separator X used by the separator paint pass
-            // (base_x + slot.x + slot.width - 1.0). Cell clip stops one
-            // physical pixel short of the right edge so the column
-            // separator is visible.
-            let col_sep_x = snap_to_physical(tree_col_x + ts.width - 1.0, sf);
-            let cell_clip_w = (col_sep_x - tree_col_x).max(0.0);
-            let text_padding = theme.list_geom.padding_x;
-
-            for (i, vr) in self.visible_rows.iter().enumerate() {
-                let (kind, is_selected, _is_focused) = row_meta[i];
-                let is_section = matches!(
-                    kind,
-                    PropertyNodeKind::Section | PropertyNodeKind::SubSection
-                );
-                let row_y = row_y_abs(i);
-                let text_color = if is_selected {
-                    list_colors.text_selected
-                } else {
-                    list_colors.text
-                };
-
-                // SPEC-HAL-260A §14.3: section rows are solid bands.
-                // The label clip spans the full row band so long
-                // section names extend across the strip rather than
-                // truncating at the tree-column boundary — a
-                // truncation edge would visually expose the column
-                // structure the band exists to dissolve. Data rows
-                // continue to clip to the tree-column edge per
-                // INV-CLIP-EDGE-ON-SEPARATOR (above).
-                let label_clip_w = if is_section {
-                    (row_bg_width - (tree_col_x - base_x)).max(0.0)
-                } else {
-                    cell_clip_w
-                };
-
-                let cell_rect = RectF::new(tree_col_x, row_y, label_clip_w, row_height);
-                cx.scene.begin_clip(cell_rect, None);
-
-                let indent = vr.depth as f32 * TREE_INDENT_STEP;
-                // Label starts after the depth indent plus the reserved
-                // disclosure zone plus text padding. Disclosure widget
-                // sits inside [tree_col_x + indent, tree_col_x + indent +
-                // TREE_CONTROL_WIDTH] — B4 positions it there.
-                let text_x = tree_col_x + indent + TREE_CONTROL_WIDTH + text_padding;
-                let max_w = label_clip_w - indent - TREE_CONTROL_WIDTH - text_padding;
-                if max_w > 0.0 && !vr.label.is_empty() {
-                    let run = cx.text_engine.shape(&vr.label, font_size);
-                    // SPEC-HAL-092 §8A: control text uses ascent+descent
-                    // baseline, not run.height centering. Aligns with the
-                    // editor children that mount into the same row rect.
-                    let metrics = cx.text_engine.font_metrics(font_size);
-                    let baseline_y = row_y
-                        + compute_control_text_baseline_y(
-                            row_height,
-                            metrics.ascent,
-                            metrics.descent,
-                            theme.typography.baseline_offset,
-                        );
-                    let text_y = baseline_y - metrics.ascent;
-                    cx.text_engine
-                        .draw(&run, text_x, text_y, text_color, cx.scene);
+            // SPEC-HAL-260A §14.3 pass 2: band label. Folded into the
+            // same iteration as background + overlays so Section /
+            // SubSection rows are fully painted in pass 2 and skip
+            // pass 4 entirely. Full-band-width clip — the band reads
+            // as a continuous strip with no truncation at the
+            // tree-column edge. Bands are not selectable per §5.5.1,
+            // so the label color is always `list_colors.text`.
+            if matches!(
+                kind,
+                PropertyNodeKind::Section | PropertyNodeKind::SubSection
+            ) {
+                if let Some(ts) = tree_slot {
+                    let tree_col_x = snap_to_physical(base_x + ts.x, sf);
+                    let label_clip_w = (row_bg_width - (tree_col_x - base_x)).max(0.0);
+                    let label_rect = RectF::new(tree_col_x, row_y, label_clip_w, row_height);
+                    cx.scene.begin_clip(label_rect, None);
+                    let indent = vr.depth as f32 * TREE_INDENT_STEP;
+                    let text_x =
+                        tree_col_x + indent + TREE_CONTROL_WIDTH + theme.list_geom.padding_x;
+                    let max_w =
+                        label_clip_w - indent - TREE_CONTROL_WIDTH - theme.list_geom.padding_x;
+                    if max_w > 0.0 && !vr.label.is_empty() {
+                        let run = cx.text_engine.shape(&vr.label, font_size);
+                        let metrics = cx.text_engine.font_metrics(font_size);
+                        let baseline_y = row_y
+                            + compute_control_text_baseline_y(
+                                row_height,
+                                metrics.ascent,
+                                metrics.descent,
+                                theme.typography.baseline_offset,
+                            );
+                        let text_y = baseline_y - metrics.ascent;
+                        cx.text_engine
+                            .draw(&run, text_x, text_y, list_colors.text, cx.scene);
+                    }
+                    cx.scene.end_clip();
                 }
-
-                cx.scene.end_clip();
             }
         }
 
         // ====================================================================
-        // B3b passes — data cells (pass 6 data) + cell focus (pass 4) +
-        // hover (pass 7) + column separators (passes 8 + 9).
+        // SPEC-HAL-260A §14.3 pass 4: unified per-cell loop (Data rows
+        // only). Passes 5 + 6: column separators (subtle / hovered+active).
         //
-        // Second borrow scoped to B3b reads. `data_source` is cloned (Rc
-        // clone — cheap) so per-cell `cell()` lookups happen without
+        // Second borrow scoped to pass-4 reads. `data_source` is cloned
+        // (Rc clone — cheap) so per-cell `cell()` lookups happen without
         // holding the core borrow.
         // ====================================================================
         let core = self.core.borrow();
@@ -1030,153 +998,228 @@ impl Widget for PropertyEditorBody {
         let sep_slots: Vec<_> = core.hts.column_layout().header_slots().collect();
         drop(core);
 
-        // SPEC-HAL-260A §14.3: data column text inset MUST match the inset
-        // used by editor widgets that mount into the same cell rect
-        // (TextField, ComboBox's embedded TextField, KeybindEditor). The
-        // editor side uses `theme.geometry.text_field.padding_x`; aligning
-        // Body's inline drawing to the same value eliminates the visible
-        // horizontal jump between display and edit states. Compact density:
-        // 3.0 (text_field) vs 6.0 (list_geom). Tree-column padding (line
-        // ~854) stays at list_geom.padding_x — no editor mounts there.
-        let text_padding = theme.geometry.text_field.padding_x;
+        // SPEC-HAL-260A §14.3: cell text insets per cell-kind.
+        //
+        //  - Data-kind cells use `theme.geometry.text_field.padding_x` to
+        //    match editor children mounted in the same cell rect
+        //    (TextField, ComboBox embedded TextField, KeybindEditor).
+        //    Aligning inline drawing to the editor-side inset eliminates
+        //    the horizontal jump between display and edit states.
+        //    Compact density: 3.0 (text_field).
+        //  - Tree-kind cells use `theme.list_geom.padding_x` (6.0). No
+        //    editor mounts in the tree column. The pass-2 band-label
+        //    paint uses the same value for consistency.
+        let data_text_padding = theme.geometry.text_field.padding_x;
+        let tree_text_padding = theme.list_geom.padding_x;
 
         // --------------------------------------------------------------------
-        // Data column content + cell focus border + hover highlight.
+        // SPEC-HAL-260A §14.3 pass 4: unified per-cell loop (Data rows
+        // only). Section / SubSection content is fully painted in pass 2.
         //
-        // Iterates visible rows × column slots. Filters: tree column
-        // skipped (rendered in B3a); NonData columns skipped (no values).
-        // Per-cell suppression: active editor cell (editor child paints
-        // itself); Bool cell (always-mounted Checkbox paints itself).
+        // INV-CELL-PAINT-UNIFORM (§9.1) + FORBID-PE-COLUMN-ID-CARVE-OUT
+        // (§9.2): iterates every column slot uniformly — no `continue`
+        // on a specific ColumnId at this seam — and dispatches cell
+        // content by the column's registered `ColumnKind` inside the
+        // loop body. Hover (4a), kind-dispatched content (4b), and cell
+        // focus border (4c) all live in the same iteration.
+        //
+        // Tree-kind sub-dispatch: today's `ColumnKind::NonData` has one
+        // registered member (the tree column, identified by id-equality
+        // INSIDE the kind branch — intra-kind disambiguation, not a
+        // structural seam). Future NonData kinds (Indicator, Action, …)
+        // dispatch alongside without restructuring the outer match.
         // --------------------------------------------------------------------
-        for (i, _vr) in self.visible_rows.iter().enumerate() {
+        for (i, vr) in self.visible_rows.iter().enumerate() {
             let (kind, is_selected, _is_focused) = row_meta[i];
-            let is_section = matches!(
-                kind,
-                PropertyNodeKind::Section | PropertyNodeKind::SubSection
-            );
+            // Pass 4 is Data only — bands paint their full content in pass 2.
+            if !matches!(kind, PropertyNodeKind::Data) {
+                continue;
+            }
             let row_y = row_y_abs(i);
-            let row_id = self.visible_rows[i].node_id;
+            let row_id = vr.node_id;
 
             for slot in &slots {
-                if Some(slot.column_id) == tree_col_id {
-                    continue;
-                }
-                if column_kinds.get(&slot.column_id) != Some(&ColumnKind::Data) {
-                    continue;
-                }
-
                 let cell_x = snap_to_physical(base_x + slot.x, sf);
                 let col_sep_x = snap_to_physical(cell_x + slot.width - 1.0, sf);
                 let cell_clip_w = (col_sep_x - cell_x).max(0.0);
                 let cell_rect = RectF::new(cell_x, row_y, cell_clip_w, row_height);
 
-                // SPEC §14.3 pass 7: hover highlight. Painted before
-                // content so subsequent text sits on top within the same
-                // layer (insertion order).
+                // 4a — hover overlay. Uniform across every cell-kind of
+                // every Data row. The tree-cell hover gap (carve-out
+                // before this refactor) closes here as a natural
+                // consequence of the unified loop: pointer over the
+                // tree-col cell sets `core.hovered_cell` to the tree
+                // (row, col_id) pair, and this branch paints the overlay.
                 if hovered_cell == Some((row_id, slot.column_id)) {
                     cx.scene
                         .push_rect(cell_rect, list_colors.row_hover, LAYER_CONTENT, None);
                 }
 
-                // Section rows have no cell values — skip content
-                // entirely. Cell focus border still applies below.
-                if !is_section {
-                    let cell_opt = data_source
-                        .as_ref()
-                        .and_then(|ds| ds.borrow().cell(row_id, slot.column_id));
-
-                    // Tree truth: skip inline drawing for the cell whose
-                    // editor child is currently mounted, regardless of
-                    // whether `edit_session` has already cleared in core.
-                    // During the gap between a commit/cancel event and the
-                    // next layout pass that unmounts the editor child
-                    // (INV-PE-TREE-DEFERRED), `edit_session_cell` reads
-                    // `None` but `current_edit_cell` still names the cell —
-                    // and `paint_node` will still recurse into the
-                    // mounted editor child. Painting inline here would
-                    // double-render the cell. See `current_edit_cell` doc.
-                    let is_edit_cell = edit_session_cell == Some((row_id, slot.column_id))
-                        || self.current_edit_cell == Some((row_id, slot.column_id));
-                    let is_bool_cell = matches!(
-                        cell_opt.as_ref().map(|c| &c.value),
-                        Some(PropertyValue::Bool(_))
-                    );
-
-                    if !is_edit_cell && !is_bool_cell {
-                        if let Some(cell) = cell_opt.as_ref() {
-                            cx.scene.begin_clip(cell_rect, None);
-
-                            // Color swatch for Color values: small square
-                            // at cell start, text offset right by
-                            // swatch_size + gap.
-                            let mut swatch_offset = 0.0_f32;
-                            if let PropertyValue::Color(c) = &cell.value {
-                                let swatch_size = row_height - 6.0;
-                                let swatch_x = cell_x + text_padding;
-                                let swatch_y = row_y + (row_height - swatch_size) / 2.0;
-                                cx.scene.push_rect(
-                                    RectF::new(swatch_x, swatch_y, swatch_size, swatch_size),
-                                    *c,
-                                    LAYER_CONTENT,
-                                    None,
+                // 4b — cell content, dispatched on the column's
+                // registered `ColumnKind`. The kind-dispatch seam.
+                match column_kinds.get(&slot.column_id).copied() {
+                    Some(ColumnKind::NonData) if Some(slot.column_id) == tree_col_id => {
+                        // Tree-kind cell: depth indent + reserved
+                        // TREE_CONTROL_WIDTH for the disclosure-toggle
+                        // child widget + label clipped to the cell rect.
+                        // The disclosure widget paints itself at the
+                        // same X band; Body reserves the width here but
+                        // does not render the indicator.
+                        //
+                        // SPEC-HAL-092 §8A: control text uses
+                        // ascent+descent baseline so the label aligns
+                        // vertically with editor children mounted in
+                        // adjacent Data cells.
+                        cx.scene.begin_clip(cell_rect, None);
+                        let text_color = if is_selected {
+                            list_colors.text_selected
+                        } else {
+                            list_colors.text
+                        };
+                        let indent = vr.depth as f32 * TREE_INDENT_STEP;
+                        let text_x = cell_x + indent + TREE_CONTROL_WIDTH + tree_text_padding;
+                        let max_w = cell_clip_w - indent - TREE_CONTROL_WIDTH - tree_text_padding;
+                        if max_w > 0.0 && !vr.label.is_empty() {
+                            let run = cx.text_engine.shape(&vr.label, font_size);
+                            let metrics = cx.text_engine.font_metrics(font_size);
+                            let baseline_y = row_y
+                                + compute_control_text_baseline_y(
+                                    row_height,
+                                    metrics.ascent,
+                                    metrics.descent,
+                                    theme.typography.baseline_offset,
                                 );
-                                cx.scene.push_border_rect(
-                                    RectF::new(swatch_x, swatch_y, swatch_size, swatch_size),
-                                    theme.colors.borders.subtle,
-                                    1.0,
-                                    LAYER_CONTENT + 1,
-                                    None,
-                                );
-                                swatch_offset = swatch_size + 4.0;
-                            }
+                            let text_y = baseline_y - metrics.ascent;
+                            cx.text_engine
+                                .draw(&run, text_x, text_y, text_color, cx.scene);
+                        }
+                        cx.scene.end_clip();
+                    }
+                    Some(ColumnKind::Data) => {
+                        // Data-kind cell: optional color swatch + value
+                        // display text + validation-error decoration on
+                        // the editing cell. Suppressed when an editor
+                        // child or the always-mounted Bool Checkbox owns
+                        // the paint space.
+                        //
+                        // INV-PE-TREE-DEFERRED gap: between a
+                        // commit/cancel event and the next layout pass
+                        // that unmounts the editor child,
+                        // `edit_session_cell` reads `None` but
+                        // `current_edit_cell` still names the cell —
+                        // and `paint_node` will still recurse into the
+                        // mounted editor child. The `is_edit_cell`
+                        // predicate OR's the two so inline drawing is
+                        // suppressed for the entire gap.
+                        let cell_opt = data_source
+                            .as_ref()
+                            .and_then(|ds| ds.borrow().cell(row_id, slot.column_id));
 
-                            let display = cell.value.display_text();
-                            if !display.is_empty() {
-                                // Readonly visual = Cell.editable is false
-                                // OR value variant is ReadOnly. Either
-                                // signal dims the text.
-                                let is_readonly = !cell.editable
-                                    || matches!(cell.value, PropertyValue::ReadOnly(_));
-                                let value_color = if is_readonly {
-                                    theme.colors.typography.secondary
-                                } else if is_selected {
-                                    list_colors.text_selected
-                                } else {
-                                    list_colors.text
-                                };
-                                let run = cx.text_engine.shape(&display, font_size);
-                                // SPEC-HAL-092 §8A: canonical baseline
-                                // placement — matches editor child Y when
-                                // the same cell transitions between
-                                // display and edit state.
-                                let metrics = cx.text_engine.font_metrics(font_size);
-                                let baseline_y = row_y
-                                    + compute_control_text_baseline_y(
-                                        row_height,
-                                        metrics.ascent,
-                                        metrics.descent,
-                                        theme.typography.baseline_offset,
+                        let is_edit_cell = edit_session_cell == Some((row_id, slot.column_id))
+                            || self.current_edit_cell == Some((row_id, slot.column_id));
+                        let is_bool_cell = matches!(
+                            cell_opt.as_ref().map(|c| &c.value),
+                            Some(PropertyValue::Bool(_))
+                        );
+
+                        if !is_edit_cell && !is_bool_cell {
+                            if let Some(cell) = cell_opt.as_ref() {
+                                cx.scene.begin_clip(cell_rect, None);
+
+                                // Color swatch: small square at cell start,
+                                // text offset right by swatch_size + gap.
+                                let mut swatch_offset = 0.0_f32;
+                                if let PropertyValue::Color(c) = &cell.value {
+                                    let swatch_size = row_height - 6.0;
+                                    let swatch_x = cell_x + data_text_padding;
+                                    let swatch_y = row_y + (row_height - swatch_size) / 2.0;
+                                    cx.scene.push_rect(
+                                        RectF::new(swatch_x, swatch_y, swatch_size, swatch_size),
+                                        *c,
+                                        LAYER_CONTENT,
+                                        None,
                                     );
-                                let text_y = baseline_y - metrics.ascent;
-                                let text_x = cell_x + text_padding + swatch_offset;
-                                cx.text_engine
-                                    .draw(&run, text_x, text_y, value_color, cx.scene);
-                            }
+                                    cx.scene.push_border_rect(
+                                        RectF::new(swatch_x, swatch_y, swatch_size, swatch_size),
+                                        theme.colors.borders.subtle,
+                                        1.0,
+                                        LAYER_CONTENT + 1,
+                                        None,
+                                    );
+                                    swatch_offset = swatch_size + 4.0;
+                                }
 
-                            cx.scene.end_clip();
+                                let display = cell.value.display_text();
+                                if !display.is_empty() {
+                                    let is_readonly = !cell.editable
+                                        || matches!(cell.value, PropertyValue::ReadOnly(_));
+                                    let value_color = if is_readonly {
+                                        theme.colors.typography.secondary
+                                    } else if is_selected {
+                                        list_colors.text_selected
+                                    } else {
+                                        list_colors.text
+                                    };
+                                    let run = cx.text_engine.shape(&display, font_size);
+                                    let metrics = cx.text_engine.font_metrics(font_size);
+                                    let baseline_y = row_y
+                                        + compute_control_text_baseline_y(
+                                            row_height,
+                                            metrics.ascent,
+                                            metrics.descent,
+                                            theme.typography.baseline_offset,
+                                        );
+                                    let text_y = baseline_y - metrics.ascent;
+                                    let text_x = cell_x + data_text_padding + swatch_offset;
+                                    cx.text_engine.draw(
+                                        &run,
+                                        text_x,
+                                        text_y,
+                                        value_color,
+                                        cx.scene,
+                                    );
+                                }
+
+                                cx.scene.end_clip();
+                            }
                         }
                     }
+                    Some(ColumnKind::NonData) | None => {
+                        // Future NonData kinds (Indicator, Action, …)
+                        // dispatch here when introduced. `None`: an
+                        // unregistered column id — skipped silently.
+                    }
+                }
+
+                // 4c — cell focus border at LAYER_FOCUS.
+                // INV-PE-CELL-FOCUS-ONLY (§9.1): a single cell-sized
+                // rectangle at the focused cell, both X edges already
+                // snapped to physical pixel (cell_x, col_sep_x).
+                // Tree-kind cells receive the same indicator as
+                // Data-kind cells — the indicator is kind-agnostic.
+                // Painted at LAYER_FOCUS which renders above the
+                // column-separator passes (LAYER_CONTENT + 1 / + 2)
+                // emitted later in this paint pass, so the rectangle
+                // is unbroken regardless of paint order.
+                if Some(slot.column_id) == focused_column && Some(row_id) == focus_key {
+                    cx.scene.push_border_rect(
+                        cell_rect,
+                        theme.colors.borders.focus,
+                        1.0,
+                        LAYER_FOCUS,
+                        None,
+                    );
                 }
             }
         }
 
         // --------------------------------------------------------------------
-        // Column separators — SPEC §14.3 passes 8 + 9.
+        // Column separators — SPEC-HAL-260A §14.3 passes 5 + 6.
         //
         // Two passes, both iterate inter-column slots (skip last — no
-        // separator after the rightmost column). Pass 8 paints subtle 1px
+        // separator after the rightmost column). Pass 5 paints subtle 1px
         // separators at LAYER_CONTENT + 1 for non-hovered, non-active
-        // columns. Pass 9 paints 2px focus / default separators at
+        // columns. Pass 6 paints 2px focus / default separators at
         // LAYER_CONTENT + 2 for the active or hovered column.
         //
         // SPEC-PM-007: passes strictly above backgrounds to avoid
@@ -1282,31 +1325,6 @@ impl Widget for PropertyEditorBody {
                         RectF::new(sep_x, *seg_y, sep_w, seg_end - seg_y),
                         sep_color,
                         LAYER_CONTENT + 2,
-                        None,
-                    );
-                }
-            }
-        }
-
-        // SPEC §14.3 pass 8: per-cell focus border at LAYER_FOCUS.
-        // INV-PE-CELL-FOCUS-ONLY (§9.1): exactly one focus indicator;
-        // covers any column (tree column included) so the row-spanning
-        // border is unnecessary. Painted above column separators so the
-        // rectangle is unbroken. Both X edges snapped to physical pixel
-        // for clean alignment with the adjacent column separators.
-        if let (Some(rk), Some(cc)) = (focus_key, focused_column) {
-            if let Some(slot) = sep_slots.iter().find(|s| s.column_id == cc) {
-                if let Some(vi) = self.visible_rows.iter().position(|vr| vr.node_id == rk) {
-                    let row_y = row_y_abs(vi);
-                    let cell_x = snap_to_physical(base_x + slot.x, sf);
-                    let col_sep_x = snap_to_physical(base_x + slot.x + slot.width - 1.0, sf);
-                    let cell_w = (col_sep_x - cell_x).max(0.0);
-                    let cell_rect = RectF::new(cell_x, row_y, cell_w, row_height);
-                    cx.scene.push_border_rect(
-                        cell_rect,
-                        theme.colors.borders.focus,
-                        1.0,
-                        LAYER_FOCUS,
                         None,
                     );
                 }
