@@ -1332,7 +1332,18 @@ impl Widget for PropertyEditor {
 
         // Map row-axis keys to OrderedSelectionAction. Modifier
         // semantics:
-        //   plain     → Focus*       (move focus, replace selection)
+        //   plain     → Focus*       (move focus). A follow-up
+        //                            `Select { key: new_focus }` runs
+        //                            after the dispatch when the new
+        //                            focus row is a Data row —
+        //                            select-follows-focus, mirrors the
+        //                            mouse-click pathway in body.rs
+        //                            (plain PointerDown → Select).
+        //                            Bands are non-selectable per
+        //                            §10.2, so the follow-up is
+        //                            suppressed for band rows; their
+        //                            `band_focused_overlay` carries
+        //                            the active-state signal.
         //   Shift     → Extend*      (extend selection from anchor)
         //   Ctrl/Meta → MoveFocus*   (move focus only, keep selection)
         let action: OrderedSelectionAction<u64> = match key.key_code {
@@ -1376,8 +1387,40 @@ impl Widget for PropertyEditor {
         // Route through the intent funnel (INV-PE-INTENT-FUNNEL — the
         // permission gate runs first). After dispatch, request scroll
         // reveal for the new focused row before invalidating layout.
+        //
+        // SPEC-HAL-260A select-follows-focus (mouse parity): when the
+        // primary action is a plain Focus* movement, dispatch a
+        // follow-up `Select { key: new_focus }` so the new focus row
+        // becomes the sole entry in `selected_keys`. This mirrors the
+        // mouse PointerDown plain branch in body.rs which dispatches
+        // `Select { key: node_id }` unconditionally (no archetype
+        // check). The follow-up applies on bands too — §10.2's
+        // "bands are non-selectable" governs the VISUAL treatment
+        // (pass 2's band arms don't consult `is_selected`), not
+        // `selected_keys` membership. Without this, stepping from a
+        // Data row onto a band would leave the previously-selected
+        // Data row in `selected_keys` and visually selected behind
+        // the band focus — selection would lag focus by one step.
+        // `was_plain_focus` is captured BEFORE the move so the
+        // predicate survives the dispatch.
+        let was_plain_focus = matches!(
+            action,
+            OrderedSelectionAction::FocusPrevious
+                | OrderedSelectionAction::FocusNext
+                | OrderedSelectionAction::FocusFirst
+                | OrderedSelectionAction::FocusLast
+                | OrderedSelectionAction::FocusPage { .. }
+        );
+
         let mut core = self.core.borrow_mut();
         core.dispatch_intent(PEIntent::Selection(action));
+        if was_plain_focus {
+            if let Some(new_focus) = core.selection.focus_key {
+                core.dispatch_intent(PEIntent::Selection(OrderedSelectionAction::Select {
+                    key: new_focus,
+                }));
+            }
+        }
         request_scroll_to_focus(&mut core);
         drop(core);
         cx.invalidate_layout();
