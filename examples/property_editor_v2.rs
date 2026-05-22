@@ -1,25 +1,56 @@
 // =============================================================================
-// SPEC-HAL-260A: PropertyEditor v2 — Multi-Column Showcase Demo (Step 4 §I3)
+// SPEC-HAL-260A: PropertyEditor v2 — Multi-Column Editing Proof Demo
 // =============================================================================
 //
-// Exercises every `PropertyValue` archetype across three columns:
+// Exercises every `PropertyValue` archetype across FOUR columns. Three are
+// editable Data columns — this is the proof that PE supports multi-column
+// data value editing across heterogeneous PropertyValue types dispatched
+// through the unified per-cell loop (SPEC-HAL-260A §14.3 pass 4) with no
+// column-specific structural carve-out (INV-CELL-PAINT-UNIFORM §9.1,
+// FORBID-PE-COLUMN-ID-CARVE-OUT §9.2).
 //
-//   Property (tree column, NonData)
-//   Value    (Data — primary archetype values)
-//   Type     (Data — per-row archetype-name labels, rendered read-only)
+//   Property (NonData, tree column)
+//   Value    (Data — primary value per row; type varies)
+//   Default  (Data — initial value per row; same PropertyValue type as Value)
+//   Notes    (Data — free-form String annotation per row)
 //
-// Archetypes exercised:
+// Per-row column types:
+//   Application Name → Value=String,  Default=String,  Notes=String
+//   Auto-save        → Value=Bool,    Default=Bool,    Notes=String
+//   Save Interval    → Value=Integer, Default=Integer, Notes=String
+//   Theme            → Value=Choice,  Default=Choice,  Notes=String
+//   Accent Color     → Value=Color,   Default=Color,   Notes=String
+//   Opacity          → Value=Float,   Default=Float,   Notes=String
+//   Bindings/{Save,Quit}
+//                    → Value=KeyBinding, Default=KeyBinding, Notes=String
+//   Margins/{Left,Right}
+//                    → Value=Integer, Default=Integer, Notes=String
+//   About/{Version,Build}
+//                    → All three cells wrapped in PropertyValue::ReadOnly
+//
+// ReadOnly signaling (replaces the prior "Type" label column).
+//   Per-cell dimming via `is_readonly = !cell.editable
+//   || matches!(cell.value, PropertyValue::ReadOnly(_))` paints the cell
+//   text in `theme.colors.typography.secondary` (body.rs §14.3 pass 4b).
+//   Each ReadOnly cell shows dimmed text without any auxiliary label
+//   column. The About section demonstrates row-level ReadOnly: every
+//   cell across Value / Default / Notes uses `PropertyValue::ReadOnly(...)`,
+//   so the entire row reads as dimmed.
+//
+// Archetype → editor binding (per SPEC-HAL-260A §6.2):
 //   - String       → TextField (SPEC-HAL-013 / 014)
 //   - Integer      → SpinBox (SPEC-HAL-212)
 //   - Float        → SpinBox (SPEC-HAL-212)
-//   - Bool         → always-mounted Checkbox (SPEC-HAL-260A §6.2)
+//   - Bool         → always-mounted Checkbox (§6.2; keyed by
+//                    (row_id, column_id) so a Bool cell on Value AND a
+//                    Bool cell on Default each mount their own Checkbox)
 //   - Choice       → ComboBox (SPEC-HAL-201–206)
 //   - Color        → ColorPickerField (SPEC-HAL-272)
 //   - KeyBinding   → KeybindEditor (SPEC-HAL-329)
-//   - ReadOnly     → display-only (used explicitly in About section)
-//   - Section      → heading row (SPEC-HAL-260A §6.1, §14.3)
+//   - ReadOnly     → display-only (dimmed text)
+//   - Section      → heading row (§6.1, §14.3)
 //
-// Tree hierarchy: Section → Parent (`Margins`) → Children (`Left`, `Right`).
+// Tree hierarchy: Section → SubSection (`Margins`) → Children (`Left`, `Right`).
 //
 // Data flow (SPEC-HAL-260A §3 Data-Layer Sovereignty):
 //   - `DemoSource` owns the entire data domain (nodes + cells + revision).
@@ -106,10 +137,16 @@ struct DemoSource {
     revision: u64,
     /// Next available node identifier.
     next_id: u64,
-    /// ColumnId for the primary Value column.
+    /// ColumnId for the primary Value column (Data, editable; PropertyValue
+    /// type varies per row).
     value_col_id: ColumnId,
-    /// ColumnId for the secondary Type column.
-    type_col_id: ColumnId,
+    /// ColumnId for the Default column (Data, editable; same PropertyValue
+    /// type as Value on a given row).
+    default_col_id: ColumnId,
+    /// ColumnId for the Notes column (Data, editable; always PropertyValue::String
+    /// on editable rows, wrapped in ReadOnly on rows where the primary
+    /// Value is itself ReadOnly).
+    notes_col_id: ColumnId,
     /// SPEC-HAL-020C: source of truth for binding state. KeyBinding cells
     /// are a VIEW; this is the MODEL. Conflict detection consults this
     /// registry; updates write through it (remove_by_tag + add per row).
@@ -120,14 +157,15 @@ struct DemoSource {
 }
 
 impl DemoSource {
-    fn new(value_col_id: ColumnId, type_col_id: ColumnId) -> Self {
+    fn new(value_col_id: ColumnId, default_col_id: ColumnId, notes_col_id: ColumnId) -> Self {
         let mut s = Self {
             nodes: Vec::new(),
             cells: HashMap::new(),
             revision: 1,
             next_id: 1,
             value_col_id,
-            type_col_id,
+            default_col_id,
+            notes_col_id,
             registry: Rc::new(RefCell::new(BindingRegistry::new())),
             row_action: HashMap::new(),
         };
@@ -157,10 +195,24 @@ impl DemoSource {
         label: &str,
         parent_id: Option<u64>,
         value: PropertyValue,
-        type_label: &str,
+        default_value: PropertyValue,
+        notes: &str,
     ) -> u64 {
         let id = self.alloc_id();
-        let editable = value.is_editable();
+        let value_editable = value.is_editable();
+        let default_editable = default_value.is_editable();
+        // Notes inherits row-level read-only from the primary Value:
+        // when Value is wrapped in PropertyValue::ReadOnly, the row is
+        // logically immutable and the Notes cell mirrors that. Otherwise
+        // Notes is a free-form editable String. This produces the desired
+        // dimmed-across-the-row visual on About/Version and About/Build
+        // without any auxiliary type label column.
+        let notes_value = if value_editable {
+            PropertyValue::String(notes.into())
+        } else {
+            PropertyValue::ReadOnly(Box::new(PropertyValue::String(notes.into())))
+        };
+        let notes_editable = notes_value.is_editable();
         self.nodes.push(PropertyNode {
             node_id: id,
             label: label.into(),
@@ -168,10 +220,14 @@ impl DemoSource {
             kind: PropertyNodeKind::Data,
         });
         self.cells
-            .insert((id, self.value_col_id), Cell::new(value, editable));
+            .insert((id, self.value_col_id), Cell::new(value, value_editable));
         self.cells.insert(
-            (id, self.type_col_id),
-            Cell::read_only(PropertyValue::String(type_label.into())),
+            (id, self.default_col_id),
+            Cell::new(default_value, default_editable),
+        );
+        self.cells.insert(
+            (id, self.notes_col_id),
+            Cell::new(notes_value, notes_editable),
         );
         id
     }
@@ -212,6 +268,8 @@ impl DemoSource {
         action: &'static ActionRow,
         parent_id: Option<u64>,
         shortcut: Shortcut,
+        default_shortcut: Shortcut,
+        notes: &str,
     ) -> u64 {
         // Initial values are always bound — KeyBinding(Some(shortcut)).
         // The unbound variant arises only via the steal flow in
@@ -220,7 +278,8 @@ impl DemoSource {
             action.label,
             parent_id,
             PropertyValue::KeyBinding(Some(shortcut)),
-            "KeyBinding",
+            PropertyValue::KeyBinding(Some(default_shortcut)),
+            notes,
         );
         self.row_action
             .insert(row_id, (action.action_id, action.tag));
@@ -241,19 +300,22 @@ impl DemoSource {
             "Application Name",
             Some(general),
             PropertyValue::String("Halcyon".into()),
-            "String",
+            PropertyValue::String("MyApp".into()),
+            "Display name shown in window title bar",
         );
         self.add_property(
             "Auto-save",
             Some(general),
             PropertyValue::Bool(true),
-            "Bool",
+            PropertyValue::Bool(false),
+            "Enable periodic background backups",
         );
         self.add_property(
             "Save Interval (s)",
             Some(general),
             PropertyValue::Integer(300),
-            "Integer",
+            PropertyValue::Integer(60),
+            "Auto-save period in seconds",
         );
 
         // ---- Section: Appearance ---------------------------------------------
@@ -265,19 +327,25 @@ impl DemoSource {
                 selected: 1,
                 options: vec!["Light".into(), "Dark".into(), "System".into()],
             },
-            "Choice",
+            PropertyValue::Choice {
+                selected: 2,
+                options: vec!["Light".into(), "Dark".into(), "System".into()],
+            },
+            "UI color scheme preference",
         );
         self.add_property(
             "Accent Color",
             Some(appearance),
             PropertyValue::Color(Color::from_hex(0x4A90E2)),
-            "Color",
+            PropertyValue::Color(Color::from_hex(0x808080)),
+            "Primary UI accent color",
         );
         self.add_property(
             "Opacity",
             Some(appearance),
             PropertyValue::Float(0.95),
-            "Float",
+            PropertyValue::Float(1.0),
+            "Window translucency (0.0 transparent — 1.0 opaque)",
         );
 
         // ---- Section: Bindings -----------------------------------------------
@@ -292,35 +360,60 @@ impl DemoSource {
             save_action,
             Some(bindings),
             Shortcut::new(KeyCode::Character('s'), true, false, false, false),
+            Shortcut::new(KeyCode::Character('s'), true, false, false, false),
+            "Save current document",
         );
         self.add_keybind_property(
             quit_action,
             Some(bindings),
             Shortcut::new(KeyCode::Character('q'), true, false, false, false),
+            Shortcut::new(KeyCode::Character('q'), true, false, false, false),
+            "Exit the application",
         );
 
-        // ---- Section: Layout (3-level hierarchy: Section → Parent → Children)
-        // Margins is a parent grouping — children Left/Right carry the real
-        // values; Margins itself has no own value (no cells inserted), per
-        // SPEC-HAL-260A §3 Data-Layer Sovereignty.
+        // ---- Section: Layout (3-level hierarchy: Section → SubSection → Children)
+        // Margins is a SubSection grouping — children Left/Right carry the
+        // real values; Margins itself has no own cells (band archetype)
+        // per SPEC-HAL-260A §3 Data-Layer Sovereignty.
         let layout = self.add_section("Layout");
         let margins = self.add_subsection("Margins", Some(layout));
-        self.add_property("Left", Some(margins), PropertyValue::Integer(8), "Integer");
-        self.add_property("Right", Some(margins), PropertyValue::Integer(8), "Integer");
+        self.add_property(
+            "Left",
+            Some(margins),
+            PropertyValue::Integer(8),
+            PropertyValue::Integer(0),
+            "Pixel offset from left edge",
+        );
+        self.add_property(
+            "Right",
+            Some(margins),
+            PropertyValue::Integer(8),
+            PropertyValue::Integer(0),
+            "Pixel offset from right edge",
+        );
 
-        // ---- Section: About (explicit ReadOnly archetype) --------------------
+        // ---- Section: About (row-level ReadOnly across all Data columns) -----
+        // Every cell on these rows is wrapped in `PropertyValue::ReadOnly`.
+        // The dimmed-text treatment (`is_readonly = !cell.editable
+        // || matches!(cell.value, PropertyValue::ReadOnly(_))` →
+        // `theme.colors.typography.secondary`) signals row-level read-only
+        // across the entire row — no auxiliary type label column required.
+        // `add_property` automatically wraps the Notes cell in ReadOnly
+        // when the primary Value is ReadOnly (see fn body).
         let about = self.add_section("About");
         self.add_property(
             "Version",
             Some(about),
             PropertyValue::ReadOnly(Box::new(PropertyValue::String("1.0.0".into()))),
-            "ReadOnly",
+            PropertyValue::ReadOnly(Box::new(PropertyValue::String("1.0.0".into()))),
+            "Auto-set at build time",
         );
         self.add_property(
             "Build",
             Some(about),
             PropertyValue::ReadOnly(Box::new(PropertyValue::Integer(12345))),
-            "ReadOnly",
+            PropertyValue::ReadOnly(Box::new(PropertyValue::Integer(0))),
+            "Auto-set at build time",
         );
     }
 }
@@ -484,15 +577,26 @@ impl Screen for PEv2DemoScreen {
         self.built = true;
 
         // Construct PE empty and configure columns via the SPEC §7.2 builders.
+        // Three editable Data columns (Value / Default / Notes) prove
+        // multi-column data value editing across heterogeneous
+        // PropertyValue types. Per SPEC-HAL-180 INV-COL-ELASTIC-1 the
+        // first value column (Value) becomes elastic (flex 1.0);
+        // subsequent value columns (Default, Notes) take fixed 200px
+        // width from `add_value_column`.
         let mut editor = PropertyEditor::new();
         editor.add_name_column("Property");
         let value_col_id = editor.add_value_column("Value");
-        let type_col_id = editor.add_value_column("Type");
+        let default_col_id = editor.add_value_column("Default");
+        let notes_col_id = editor.add_value_column("Notes");
 
         // Build the synthetic data source with the allocated column IDs,
         // then register it with PE. PE's `set_data_source` performs the
         // initial-load `rebuild_hts_data` pipeline.
-        let source = Rc::new(RefCell::new(DemoSource::new(value_col_id, type_col_id)));
+        let source = Rc::new(RefCell::new(DemoSource::new(
+            value_col_id,
+            default_col_id,
+            notes_col_id,
+        )));
         editor.set_data_source(source);
 
         // Extract the body widget before moving the editor into the tree.
@@ -563,7 +667,7 @@ fn main() {
         .init();
 
     println!("=== PropertyEditor v2 Demo (SPEC-HAL-260A) ===");
-    println!("Columns: Property (tree) | Value | Type");
+    println!("Columns: Property (tree) | Value | Default | Notes");
     println!();
     println!("Archetypes demonstrated:");
     println!("  String, Integer, Float, Bool, Choice, Color,");
