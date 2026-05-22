@@ -949,7 +949,7 @@ impl Widget for PropertyEditorBody {
         // ====================================================================
         let core = self.core.borrow();
         let column_kinds: HashMap<ColumnId, ColumnKind> = core.column_kinds.clone();
-        let focused_column = core.focused_column;
+        let focused_column = core.focus.col_id();
         let focus_key = core.selection.focused_key();
         let edit_session_cell = core
             .edit_session

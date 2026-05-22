@@ -58,6 +58,52 @@ pub struct EditSession {
 }
 
 // ----------------------------------------------------------------------------
+// §8.1 / §10.1 PeFocus — variant-typed cell-mode cursor
+// ----------------------------------------------------------------------------
+
+/// SPEC-HAL-260A §10.1. The PE cursor is a single variant value encoding
+/// both the row-axis projection of `selection.focus_key` and the
+/// column-axis position in one closed type:
+///
+/// - `None`: no cursor.
+/// - `Cell { row_id, col_id }`: cell-mode focus on a Data row. INV-CELL-FOCUS-WELLFORMED
+///   guarantees `col_id ∈ navigable_columns_for_row(row_id)`.
+/// - `Band { row_id }`: band-mode focus on a Section / SubSection row.
+///   INV-BAND-FOCUS-WELLFORMED guarantees `is_section_row(row_id)`.
+///
+/// Constructor seams: `PropertyEditorCore::set_focus_row` for row-axis
+/// transitions; `PropertyEditorCore::apply_column_intent` for column-axis
+/// transitions. Direct construction of `core.focus = PeFocus::Cell { .. }`
+/// outside these seams is a funnel bypass and forbidden by
+/// INV-PE-INTENT-FUNNEL (§9.1).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum PeFocus {
+    None,
+    Cell { row_id: u64, col_id: ColumnId },
+    Band { row_id: u64 },
+}
+
+impl PeFocus {
+    /// Column position when focused on a cell. `None` for `Band` and
+    /// `PeFocus::None`. Bridge for callers that historically read
+    /// `Option<ColumnId>` from the retired `focused_column` field.
+    pub(crate) fn col_id(&self) -> Option<ColumnId> {
+        match self {
+            PeFocus::Cell { col_id, .. } => Some(*col_id),
+            PeFocus::Band { .. } | PeFocus::None => None,
+        }
+    }
+
+    /// Row identity when focused. `None` only on `PeFocus::None`.
+    pub(crate) fn row_id(&self) -> Option<u64> {
+        match self {
+            PeFocus::Cell { row_id, .. } | PeFocus::Band { row_id } => Some(*row_id),
+            PeFocus::None => None,
+        }
+    }
+}
+
+// ----------------------------------------------------------------------------
 // §12.1 PEIntent + sub-intents
 // ----------------------------------------------------------------------------
 
@@ -178,8 +224,12 @@ pub(crate) struct PropertyEditorCore {
     // --- Row-axis selection / focus (reducer-managed) ---
     pub(crate) selection: OrderedSelectionState<u64>,
 
-    // --- Column-axis focus (PE-local) ---
-    pub(crate) focused_column: Option<ColumnId>,
+    // --- Cell-mode cursor (SPEC §8.1, §10.1) ---
+    pub(crate) focus: PeFocus,
+    /// Column-preservation cache (SPEC §10.2). Tracks the most recently
+    /// focused Data column. Consulted by `set_focus_row` when entering a
+    /// Data row whose prior `Cell.col_id` is not navigable on the new row,
+    /// and by `apply_column_intent` on every Data-column transition.
     pub(crate) last_data_column: Option<ColumnId>,
 
     // --- Edit state (single-edit invariant) ---
@@ -236,18 +286,25 @@ impl PropertyEditorCore {
         match intent {
             PEIntent::Selection(action) => {
                 // SPEC-HAL-260A §10.3: row-axis transitions may cross
-                // between Data and Section rows. After the reducer
-                // mutates `focus_key`, reproject `focused_column` per
-                // §10.3 so INV-CELL-2 (§9.1) holds on the new row.
-                // Snapshot `prev_focus` BEFORE the reducer runs; compare
-                // after to skip reprojection when the action mutated
-                // selection without moving focus (e.g. ToggleFocused on
-                // an already-focused row, ExtendNext that only grows
-                // the range, reducer-rejected actions).
-                let prev_focus = self.selection.focus_key;
+                // archetype boundaries (Data ↔ Section ↔ SubSection).
+                // After the reducer mutates `focus_key`, project the new
+                // focus_key through `set_focus_row` — the single
+                // constructor seam for row-axis focus mutation. It reads
+                // the new row's archetype and produces the matching
+                // PeFocus variant, applying §10.2's column-preservation
+                // rules in the Data branch.
+                //
+                // Snapshot `prev_focus_key` BEFORE the reducer; skip
+                // reprojection when the action mutated selection without
+                // moving focus (ToggleFocused on already-focused row,
+                // ExtendNext that only grows the range, reducer-rejected
+                // actions). set_focus_row is idempotent, but avoiding the
+                // call also avoids touching last_data_column on no-op
+                // transitions.
+                let prev_focus_key = self.selection.focus_key;
                 let _ = reduce_ordered_selection(&mut self.selection, action, &self.hts);
-                if self.selection.focus_key != prev_focus {
-                    self.preserve_column_across_row_transition(prev_focus);
+                if self.selection.focus_key != prev_focus_key {
+                    self.set_focus_row(self.selection.focus_key);
                 }
             }
             PEIntent::Column(c) => self.apply_column_intent(c),
@@ -356,6 +413,22 @@ impl PropertyEditorCore {
         })
     }
 
+    /// SPEC-HAL-260A §5.5: look up the archetype of a row by id. Returns
+    /// `None` for unknown row ids (data not yet loaded, stale id from a
+    /// prior revision). Used by `set_focus_row` to branch on the new
+    /// row's archetype.
+    pub(crate) fn property_node_kind(&self, row_id: u64) -> Option<PropertyNodeKind> {
+        self.property_nodes.get(&row_id).map(|n| n.kind)
+    }
+
+    /// SPEC-HAL-260A §10.2: predicate `true` when the column is a Data
+    /// column (carries property values). Used by `set_focus_row` and
+    /// `apply_column_intent` to decide whether to update the
+    /// `last_data_column` cache on a column transition.
+    pub(crate) fn is_data_column(&self, column_id: ColumnId) -> bool {
+        self.column_kinds.get(&column_id) == Some(&ColumnKind::Data)
+    }
+
     /// SPEC-HAL-260A §10.2 / §14.3: predicate used by PE Outer's
     /// `hit_test_separator` to suppress column-resize hits when the
     /// pointer is over a section row. Replaces the prior
@@ -398,19 +471,25 @@ impl PropertyEditorCore {
     /// cached `all_columns_in_order` field; that cache is a future
     /// optimization, not part of this task.
     pub(crate) fn navigable_columns_for_row(&self, row_id: u64) -> Vec<ColumnId> {
+        // SPEC-HAL-260A §10.2: band-archetype rows (Section / SubSection)
+        // have an EMPTY navigable set — they do not host cell focus. The
+        // band is hit-tested and focused as a whole-row unit via
+        // `PeFocus::Band` (§10.1); per-column cell-mode operations do not
+        // apply on it. Tab navigation (property_editor.rs:1005) treats
+        // empty nav_cols as "no movement"; Left/Right arrow emitters
+        // (next_column at property_editor.rs:128) consult this list and
+        // produce `None` on band rows, so no column intent is emitted.
+        //
+        // Data rows return every registered column in HTS display order
+        // (pinned-left → scrollable → pinned-right).
+        if self.is_section_row(row_id) {
+            return Vec::new();
+        }
         // Bind the GeometryView to a local; otherwise the temporary
         // returned by `column_layout()` drops at end-of-expression while
         // `header_slots()`'s iterator still borrows it (E0716).
         let layout = self.hts.column_layout();
-        if self.is_section_row(row_id) {
-            layout
-                .header_slots()
-                .filter(|s| Some(s.column_id) == self.tree_column_id)
-                .map(|s| s.column_id)
-                .collect()
-        } else {
-            layout.header_slots().map(|s| s.column_id).collect()
-        }
+        layout.header_slots().map(|s| s.column_id).collect()
     }
 
     /// Apply a column-axis intent. SPEC-HAL-260A §10.2 / §10.3:
@@ -426,86 +505,101 @@ impl PropertyEditorCore {
     fn apply_column_intent(&mut self, intent: ColumnIntent) {
         match intent {
             ColumnIntent::To { column_id } => {
-                // SPEC-HAL-260A §9.1 INV-CELL-2 + §10.2: when a row is
-                // focused, `focused_column` must lie in
-                // `navigable_columns_for_row(focus_key)`. The emitter
-                // contract is described in §10.2 ("all operations
-                // consult navigable_columns_for_row"), but the final
-                // invariant enforcer is here at the funnel — emitters
-                // that walk raw slot order (Left/Right arrow's
-                // `next_column` at property_editor.rs:128-144) may
-                // propose a non-navigable column on section rows.
-                // Reject silently. The no-focus state passes through
-                // unchanged; INV-CELL-1 cleans the resulting
-                // `(None, Some(cc))` row-only-focus state at layout
-                // entry per §10.1.
-                if let Some(focus_key) = self.selection.focus_key {
-                    let navigable = self.navigable_columns_for_row(focus_key);
-                    if !navigable.contains(&column_id) {
-                        return;
-                    }
+                // SPEC-HAL-260A §10.2. Column intents only act on cell
+                // focus. On `PeFocus::Band` and `PeFocus::None` there is
+                // no column to set — silent no-op. INV-CELL-FOCUS-WELLFORMED
+                // guard rejects non-navigable targets (emitters may walk
+                // raw slot order and propose columns outside the row's
+                // navigable set; the funnel is the final enforcer).
+                let PeFocus::Cell { row_id, .. } = self.focus else {
+                    return;
+                };
+                if !self.navigable_columns_for_row(row_id).contains(&column_id) {
+                    return;
                 }
-                self.focused_column = Some(column_id);
-                if self.column_kinds.get(&column_id) == Some(&ColumnKind::Data) {
+                self.focus = PeFocus::Cell {
+                    row_id,
+                    col_id: column_id,
+                };
+                if self.is_data_column(column_id) {
                     self.last_data_column = Some(column_id);
                 }
             }
         }
     }
 
-    /// SPEC-HAL-260A §10.3: column preservation across row-kind
-    /// transitions. Invoked from `dispatch_intent` after a
-    /// `PEIntent::Selection` mutation changes `selection.focus_key`.
-    /// Enforces INV-CELL-2 (§9.1) by reprojecting `focused_column` into
-    /// the new row's navigable set.
+    /// SPEC-HAL-260A §10.1: project a `focus_key` onto `core.focus`. The
+    /// single constructor seam for row-axis focus mutation. Reads the
+    /// target row's archetype and produces the matching `PeFocus`
+    /// variant. Idempotent and total — handles `None`, unknown rows,
+    /// archetype lookup, column resolution, and §10.2's
+    /// column-preservation rules in one place.
     ///
-    /// Four cases per §10.3:
-    /// - Data → Section / Section → Section: cache the current Data
-    ///   column into `last_data_column`, then clamp
-    ///   `focused_column = tree_column_id`. Section → Section in
-    ///   practice is rare (caller guard `focus_key != prev_focus` gates
-    ///   the whole helper); the branch keeps the cases uniform.
-    /// - Section → Data with `last_data_column = Some(cc)` AND `cc` is
-    ///   in the new row's navigable set: restore
-    ///   `focused_column = Some(cc)`.
-    /// - Section → Data with `last_data_column` absent or not navigable
-    ///   on the new row: clamp to the first Data column
-    ///   (`value_column_ids.first()`).
-    /// - Data → Data: no-op; both rows share the same navigable set
-    ///   (`navigable_columns_for_row` returns `all_columns_in_order` for
-    ///   any Data row per §10.2), so `focused_column` is already valid.
-    fn preserve_column_across_row_transition(&mut self, prev_focus: Option<u64>) {
-        let Some(new_id) = self.selection.focus_key else {
-            return;
-        };
-        let prev_was_section = prev_focus.map_or(false, |id| self.is_section_row(id));
-        let new_is_section = self.is_section_row(new_id);
-        match (prev_was_section, new_is_section) {
-            (_, true) => {
-                // Anything → Section. Cache current Data column, clamp
-                // to tree column.
-                if let Some(col) = self.focused_column {
-                    if self.column_kinds.get(&col) == Some(&ColumnKind::Data) {
-                        self.last_data_column = Some(col);
+    /// - `None` input → `PeFocus::None`.
+    /// - Unknown row → `PeFocus::None`.
+    /// - Section / SubSection → `PeFocus::Band { row_id }`. Before
+    ///   transitioning, caches the prior `Cell.col_id` into
+    ///   `last_data_column` when that column is a Data column.
+    /// - Data → `PeFocus::Cell { row_id, col_id }` with `col_id`
+    ///   resolved by `resolve_cell_focus_column`.
+    ///
+    /// Called from `dispatch_intent`'s Selection branch after the
+    /// reducer mutates `selection.focus_key`; called from
+    /// programmatic row-focus mutators when those land. Direct mutation
+    /// of `self.focus` outside this seam and `apply_column_intent` is
+    /// a funnel bypass (INV-PE-INTENT-FUNNEL).
+    fn set_focus_row(&mut self, new_focus_key: Option<u64>) {
+        let prior = self.focus;
+        self.focus = match new_focus_key {
+            None => PeFocus::None,
+            Some(row_id) => match self.property_node_kind(row_id) {
+                None => PeFocus::None,
+                Some(PropertyNodeKind::Section) | Some(PropertyNodeKind::SubSection) => {
+                    // Cache out the prior Data column before transitioning
+                    // into a band (§10.2's column-preservation rule).
+                    if let PeFocus::Cell { col_id, .. } = prior {
+                        if self.is_data_column(col_id) {
+                            self.last_data_column = Some(col_id);
+                        }
+                    }
+                    PeFocus::Band { row_id }
+                }
+                Some(PropertyNodeKind::Data) => {
+                    match self.resolve_cell_focus_column(row_id, prior) {
+                        Some(col_id) => PeFocus::Cell { row_id, col_id },
+                        None => PeFocus::None,
                     }
                 }
-                self.focused_column = self.tree_column_id;
-            }
-            (true, false) => {
-                // Section → Data. Restore from last_data_column when
-                // it remains in the new row's navigable set; otherwise
-                // clamp to first Data column.
-                let navigable = self.navigable_columns_for_row(new_id);
-                self.focused_column = match self.last_data_column {
-                    Some(cc) if navigable.contains(&cc) => Some(cc),
-                    _ => self.value_column_ids.first().copied(),
-                };
-            }
-            (false, false) => {
-                // Data → Data. Same navigable set; focused_column
-                // already valid.
+            },
+        };
+    }
+
+    /// SPEC-HAL-260A §10.2: choose the column to use when entering a
+    /// Data row. Resolution order, first match wins:
+    ///   1. Prior `Cell.col_id` if still navigable on the new row.
+    ///   2. `last_data_column` if navigable on the new row.
+    ///   3. First Data column (`value_column_ids.first()`).
+    ///   4. Tree column (`tree_column_id`).
+    /// Returns `None` only when the column set is entirely empty (no
+    /// data columns and no tree column). In that case `set_focus_row`
+    /// collapses to `PeFocus::None` — INV-CELL-FOCUS-WELLFORMED holds
+    /// vacuously.
+    fn resolve_cell_focus_column(&self, row_id: u64, prior: PeFocus) -> Option<ColumnId> {
+        let navigable = self.navigable_columns_for_row(row_id);
+        if let PeFocus::Cell { col_id, .. } = prior {
+            if navigable.contains(&col_id) {
+                return Some(col_id);
             }
         }
+        if let Some(cc) = self.last_data_column {
+            if navigable.contains(&cc) {
+                return Some(cc);
+            }
+        }
+        self.value_column_ids
+            .first()
+            .copied()
+            .or(self.tree_column_id)
     }
 
     /// Apply an edit-cycle intent. B5 fills the Commit case (drives the
@@ -631,7 +725,7 @@ impl PropertyEditorCore {
     /// with the row-level shape of `PEIntent::Activate` (no
     /// `column_index` in the gate query — SPEC §13.2).
     fn activate_row(&mut self, row_id: u64) {
-        let Some(column_id) = self.focused_column else {
+        let Some(column_id) = self.focus.col_id() else {
             return;
         };
 

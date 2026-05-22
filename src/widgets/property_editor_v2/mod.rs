@@ -30,7 +30,9 @@ pub mod types;
 pub use crate::engines::cell_source::{Cell, CellSource, PropertyValue, RowArchetype};
 
 pub use body::PropertyEditorBody;
-pub use core::{ColumnIntent, DataLayerIntent, EditIntent, EditSession, PEIntent, TreeIntent};
+pub use core::{
+    ColumnIntent, DataLayerIntent, EditIntent, EditSession, PEIntent, PeFocus, TreeIntent,
+};
 pub use footer::PropertyEditorFooter;
 pub use policy::{
     EditDisposition, EditTrigger, EmptyAreaClickAction, HeaderClickAction, HoverAction,
