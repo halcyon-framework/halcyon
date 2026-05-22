@@ -1403,6 +1403,28 @@ impl Widget for PropertyEditor {
         true
     }
 
+    /// SPEC-HAL-260A §14.3 paint pass 2: `band_focused_overlay` and the
+    /// data-row active selection color (`row_selected` vs
+    /// `row_selected_inactive`) both gate on `core.focused`. This
+    /// override mirrors `TreeView::on_focus` at `tree_view.rs:1211-1214`
+    /// — the single seam through which the framework's focus state
+    /// reaches the paint gate. Without it, `core.focused` stays at its
+    /// init value (`false`) and band-focus / active-selection
+    /// affordances never paint, regardless of `selection.focus_key`.
+    fn on_focus(&mut self, cx: &mut EventContext) {
+        self.core.borrow_mut().focused = true;
+        cx.invalidate_layout();
+    }
+
+    /// SPEC-HAL-260A §14.3: the symmetric blur seam. Mirrors
+    /// `TreeView::on_blur` at `tree_view.rs:1216-1228` (minus the
+    /// resize-state cleanup, which is a separate INV-RESIZE-CLEAN-EXIT
+    /// concern not yet wired on PE — tracked separately).
+    fn on_blur(&mut self, cx: &mut EventContext) {
+        self.core.borrow_mut().focused = false;
+        cx.invalidate_layout();
+    }
+
     fn debug_type_name(&self) -> &'static str {
         "PropertyEditor"
     }
