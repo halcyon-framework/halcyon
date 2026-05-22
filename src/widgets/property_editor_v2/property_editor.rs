@@ -895,6 +895,174 @@ impl Widget for PropertyEditor {
             return false;
         }
 
+        // SPEC-HAL-260A §5.5.1 / §10.5: band keyboard expand/collapse.
+        // Mirrors the TreeView convention at tree_view.rs:567-702.
+        // Active ONLY when focus is on a Section / SubSection row —
+        // for Data rows the `if let Some(focus_id) = band_focus` block
+        // does not match and control falls through to the column-nav
+        // handler immediately below.
+        //
+        //   Right / `l`              → expand collapsed band, OR
+        //                              descend to first child if
+        //                              already expanded.
+        //   Left  / `h`              → collapse expanded band, OR
+        //                              ascend to parent if already
+        //                              collapsed (no-op at depth 0).
+        //   Ctrl/Cmd + Right / `l`   → expand_subtree_by_id (recursive
+        //                              expand of all descendants).
+        //   Ctrl/Cmd + Left  / `h`   → collapse_subtree_by_id
+        //                              (recursive collapse).
+        //
+        // Shift modifier on the descend / ascend cases switches
+        // FocusTo → ExtendTo for selection-range extension, matching
+        // TreeView. Topology mutations call hts methods directly (Tree
+        // bypass of the intent funnel — pre-existing pattern, META
+        // cleanup tracked separately and matches B4 disclosure and
+        // T6 DoubleClick band-activation paths). Focus mutations
+        // route through `dispatch_intent(PEIntent::Selection(..))`
+        // per INV-PE-INTENT-FUNNEL.
+        let band_focus = {
+            let core = self.core.borrow();
+            core.selection.focus_key.filter(|&k| core.is_section_row(k))
+        };
+        if let Some(focus_id) = band_focus {
+            let recursive = key.modifiers.ctrl || key.modifiers.meta;
+            let is_expand_key = matches!(key.key_code, KeyCode::Right | KeyCode::Character('l'));
+            let is_collapse_key = matches!(key.key_code, KeyCode::Left | KeyCode::Character('h'));
+
+            if is_expand_key && recursive {
+                let changed = {
+                    let mut core = self.core.borrow_mut();
+                    core.hts.expand_subtree_by_id(focus_id)
+                };
+                if changed {
+                    let mut core = self.core.borrow_mut();
+                    request_scroll_to_focus(&mut core);
+                    drop(core);
+                    cx.invalidate_layout();
+                    return true;
+                }
+                return false;
+            }
+
+            if is_collapse_key && recursive {
+                let changed = {
+                    let mut core = self.core.borrow_mut();
+                    core.hts.collapse_subtree_by_id(focus_id)
+                };
+                if changed {
+                    let mut core = self.core.borrow_mut();
+                    request_scroll_to_focus(&mut core);
+                    drop(core);
+                    cx.invalidate_layout();
+                    return true;
+                }
+                return false;
+            }
+
+            if is_expand_key {
+                // Snapshot the band's topology state under a single
+                // mut borrow (HTS::visible_rows takes &mut self —
+                // orchestrates Topology → Virtualization phases); act
+                // after the borrow releases so the subsequent
+                // borrow_mut for `expand_by_id` / `dispatch_intent`
+                // is safe. Matches TreeView's pattern at
+                // tree_view.rs:592-595.
+                let snap = {
+                    let mut core = self.core.borrow_mut();
+                    let visible = core.hts.visible_rows();
+                    visible
+                        .iter()
+                        .position(|vr| vr.node_id == focus_id)
+                        .map(|vi| {
+                            let vr = &visible[vi];
+                            let child_id =
+                                if vr.has_children && vr.expanded && vi + 1 < visible.len() {
+                                    Some(visible[vi + 1].node_id)
+                                } else {
+                                    None
+                                };
+                            (vr.has_children, vr.expanded, child_id)
+                        })
+                };
+                if let Some((has_children, expanded, child_id)) = snap {
+                    if has_children && !expanded {
+                        {
+                            let mut core = self.core.borrow_mut();
+                            core.hts.expand_by_id(focus_id);
+                            request_scroll_to_focus(&mut core);
+                        }
+                        cx.invalidate_layout();
+                        return true;
+                    } else if let Some(child) = child_id {
+                        let action = if key.modifiers.shift {
+                            OrderedSelectionAction::ExtendTo { key: child }
+                        } else {
+                            OrderedSelectionAction::FocusTo { key: child }
+                        };
+                        let mut core = self.core.borrow_mut();
+                        core.dispatch_intent(PEIntent::Selection(action));
+                        request_scroll_to_focus(&mut core);
+                        drop(core);
+                        cx.invalidate_layout();
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            if is_collapse_key {
+                // HTS::visible_rows takes &mut self — see expand-path
+                // snap closure above for the rationale.
+                let snap = {
+                    let mut core = self.core.borrow_mut();
+                    let visible = core.hts.visible_rows();
+                    visible
+                        .iter()
+                        .position(|vr| vr.node_id == focus_id)
+                        .map(|vi| {
+                            let vr = &visible[vi];
+                            let parent_id = if vr.depth > 0 {
+                                let target_depth = vr.depth - 1;
+                                (0..vi)
+                                    .rev()
+                                    .find(|&j| visible[j].depth == target_depth)
+                                    .map(|j| visible[j].node_id)
+                            } else {
+                                None
+                            };
+                            (vr.expanded, parent_id)
+                        })
+                };
+                if let Some((expanded, parent_id)) = snap {
+                    if expanded {
+                        {
+                            let mut core = self.core.borrow_mut();
+                            core.hts.collapse_by_id(focus_id);
+                            request_scroll_to_focus(&mut core);
+                        }
+                        cx.invalidate_layout();
+                        return true;
+                    } else if let Some(parent) = parent_id {
+                        let action = if key.modifiers.shift {
+                            OrderedSelectionAction::ExtendTo { key: parent }
+                        } else {
+                            OrderedSelectionAction::FocusTo { key: parent }
+                        };
+                        let mut core = self.core.borrow_mut();
+                        core.dispatch_intent(PEIntent::Selection(action));
+                        request_scroll_to_focus(&mut core);
+                        drop(core);
+                        cx.invalidate_layout();
+                        return true;
+                    }
+                }
+                return false;
+            }
+            // Not a tree-nav key on a band — fall through to other
+            // handlers below.
+        }
+
         // O3b: column-axis nav (Left / Right). Walks slot order; no
         // wrap. Independent from the row-axis match below — Left /
         // Right do not consume page_size or share OrderedSelection
