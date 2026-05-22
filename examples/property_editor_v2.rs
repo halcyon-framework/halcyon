@@ -28,6 +28,18 @@
 //   About/{Version,Build}
 //                    → All three cells wrapped in PropertyValue::ReadOnly
 //
+// Cell-level type independence (Mixed Types section). Rows where Value
+// and Default columns deliberately carry DIFFERENT PropertyValue variants:
+//   Mixed Types/Integer-Bool   → Value=Integer,Default=Bool,     Notes=String
+//   Mixed Types/Color-Float    → Value=Color,  Default=Float,    Notes=String
+//   Mixed Types/Choice-String  → Value=Choice, Default=String,   Notes=String
+//   Mixed Types/Bool-KeyBind   → Value=Bool,   Default=KeyBinding,Notes=String
+// These rows have no real-world semantic meaning — they exist to prove
+// PE dispatches each cell's editor from its own
+// (row_id, column_id) → PropertyValue lookup, with no row-level or
+// column-level type constraint. Each row mounts a different pair of
+// editor widgets on the Value and Default cells side-by-side.
+//
 // ReadOnly signaling (replaces the prior "Type" label column).
 //   Per-cell dimming via `is_readonly = !cell.editable
 //   || matches!(cell.value, PropertyValue::ReadOnly(_))` paints the cell
@@ -390,6 +402,53 @@ impl DemoSource {
             PropertyValue::Integer(8),
             PropertyValue::Integer(0),
             "Pixel offset from right edge",
+        );
+
+        // ---- Section: Mixed Types (per-cell type independence proof) ---------
+        // Rows here deliberately carry DIFFERENT PropertyValue variants in
+        // Value vs Default columns. They have no real-world semantic
+        // meaning — they exist to prove that PE dispatches each cell's
+        // editor from its own (row_id, column_id) → PropertyValue lookup,
+        // with no row-level or column-level type constraint. Each row
+        // mounts a different pair of editor widgets on the Value and
+        // Default cells side-by-side.
+        let mixed = self.add_section("Mixed Types");
+        self.add_property(
+            "Integer / Bool",
+            Some(mixed),
+            PropertyValue::Integer(42),
+            PropertyValue::Bool(true),
+            "Value=SpinBox, Default=Checkbox",
+        );
+        self.add_property(
+            "Color / Float",
+            Some(mixed),
+            PropertyValue::Color(Color::from_hex(0xFF6B6B)),
+            PropertyValue::Float(0.7),
+            "Value=ColorPickerField, Default=SpinBox",
+        );
+        self.add_property(
+            "Choice / String",
+            Some(mixed),
+            PropertyValue::Choice {
+                selected: 0,
+                options: vec!["Manual".into(), "Auto".into(), "Disabled".into()],
+            },
+            PropertyValue::String("custom".into()),
+            "Value=ComboBox, Default=TextField",
+        );
+        self.add_property(
+            "Bool / KeyBinding",
+            Some(mixed),
+            PropertyValue::Bool(false),
+            PropertyValue::KeyBinding(Some(Shortcut::new(
+                KeyCode::Character('f'),
+                true,
+                false,
+                false,
+                false,
+            ))),
+            "Value=Checkbox, Default=KeybindEditor",
         );
 
         // ---- Section: About (row-level ReadOnly across all Data columns) -----
