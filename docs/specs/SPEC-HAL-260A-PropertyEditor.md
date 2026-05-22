@@ -108,7 +108,7 @@ PropertyEditor operates under a strict separation between two state domains. The
 
 - Expansion state (delegated to HTS).
 - Row-axis focus and selection (delegated to the `OrderedSelectionState` reducer).
-- Column-axis cursor (`focused_column`).
+- Cell-mode cursor (`focus: PeFocus`, §10.1).
 - Column widths (delegated to HTS).
 - Column display order.
 - Active edit session.
@@ -171,10 +171,10 @@ PropertyEditor lives at `src/widgets/property_editor/`. Files:
 | File | Role |
 |---|---|
 | `mod.rs` | Module banner with SPEC citations; public re-exports. |
-| `types.rs` | `PropertyValue`, `PropertyNode`, `PropertyDataSource`, `ColumnKind`, `EditExitReason`, `AdvanceDirection`, `PermissionQuery`, `PermissionResult`, `PermissionAction`. |
+| `types.rs` | `PropertyValue`, `PropertyNode`, `PropertyNodeKind`, `PropertyDataSource`, `ColumnKind`, `EditExitReason`, `AdvanceDirection`, `PermissionQuery`, `PermissionResult`, `PermissionAction`. |
 | `property_editor.rs` | `PropertyEditor` composite outer widget. Keyboard handling. Column resize. |
 | `body.rs` | `PropertyEditorBody` content widget. Layout, paint, pointer events, child widget reconciliation. |
-| `core.rs` | `PropertyEditorCore` struct, `EditSession`, helper functions (`request_scroll_to_focus`, `ensure_focus_visible`, `dispatch_intent`). |
+| `core.rs` | `PropertyEditorCore` struct, `EditSession`, `PeFocus` enum (§8.1, §10.1), helper functions (`request_scroll_to_focus`, `ensure_focus_visible`, `dispatch_intent`, `set_focus_row`). |
 | `policy.rs` | `PropertyEditorPolicy` and sub-enums. |
 | `editor_registry.rs` | `create_edit_widget` factory; per-variant editor mounting. |
 | `footer.rs` | `PropertyEditorFooter`. Optional, parallels `tree_view/footer.rs`. |
@@ -224,7 +224,7 @@ impl PropertyValue {
 
 `is_editable()` returns `false` only for the `ReadOnly` variant; all other variants are variant-level editable. Per-cell editability is the `Cell.editable` flag (§5.3) layered on top of this; consumer-side gating layers again via `permission_check` (§13).
 
-**`Section` is not a `PropertyValue` variant.** A section row carries no value at any column; it is a structural property of the row, expressed via `PropertyNode.is_section` (§5.5). When a cell-addressed widget queries `CellSource::cell(row_id, column_id)` for a column on a section row, the source returns `None`. PE Body paints section rows with a distinct background per §14.3.
+**Band rows are not a `PropertyValue` variant.** Section and SubSection rows carry no values at any column; they are structural row archetypes per `PropertyNode.kind` (§5.5 — `PropertyNodeKind::Section`, `PropertyNodeKind::SubSection`). When a cell-addressed widget queries `CellSource::cell(row_id, column_id)` for a column on a band row, the source returns `None`. PE Body paints band rows with distinct backgrounds per archetype (§14.3 pass 2 — `header_background` for Section, `subheader_background` for SubSection).
 
 ## 5.3 Cell
 
@@ -706,7 +706,7 @@ This satisfies SPEC-HAL-002 §3.1 (no direct references between UI elements) and
 
 **INV-BAND-FOCUS-WELLFORMED.** When `core.focus == PeFocus::Band { row_id }`, the row at `row_id` has `PropertyNodeKind::Section` or `PropertyNodeKind::SubSection`. Holds at the constructor boundary — `Core::set_focus_row` produces `Band` only when the row's kind is `Section` or `SubSection`.
 
-**INV-PE-INTENT-FUNNEL.** All mutations of `selection`, `focused_column`, `edit_session`, `hts` (tree state), and `validation_error` route through `PropertyEditorCore::dispatch_intent` (§12). No event handler may mutate these fields directly. The permission gate (§13) lives inside `dispatch_intent`.
+**INV-PE-INTENT-FUNNEL.** All mutations of `selection`, `focus`, `edit_session`, `hts` (tree state), and `validation_error` route through `PropertyEditorCore::dispatch_intent` (§12). No event handler may mutate these fields directly. The permission gate (§13) lives inside `dispatch_intent`.
 
 **INV-PE-COMMIT-EXPLICIT.** Every commit originates from an explicit user command — pointer activation, keyboard activation, programmatic command routed through Context, or PE blur in the policy `blur_disposition = Commit` configuration where the blur itself was caused by user action. PE never infers a commit from OS-deactivation signals or other advisory inputs. (Reaffirms SPEC-HAL-002 §4.11; see §17.)
 
@@ -722,7 +722,7 @@ This satisfies SPEC-HAL-002 §3.1 (no direct references between UI elements) and
 - `PeFocus::Band { row_id }`: PE paints no extra focus rectangle. The band's distinct background (§14.3 band paint pass) carries the focused state visually. The disclosure toggle child widget, when focused via Tab into capture, paints its own framework focus ring per SPEC-HAL-328; that is the band-focus affordance.
 - `PeFocus::None`: no focus indicator.
 
-The indicator is emitted as a discrete paint pass (§14.3 pass 8) independent of per-cell content iteration.
+The indicator is emitted as a discrete paint pass (§14.3 pass 9) independent of per-cell content iteration.
 
 ## 9.2 Forbidden behaviors
 
@@ -730,7 +730,7 @@ The indicator is emitted as a discrete paint pass (§14.3 pass 8) independent of
 
 **FORBID-PE-MULTI-EDIT.** Mounting a second editor while an `edit_session` is active is forbidden. Begin-edit operations that target a different cell first commit (or cancel, per policy) the active session.
 
-**FORBID-PE-BYPASS-FUNNEL.** Direct mutation of `selection`, `focused_column`, `edit_session`, `hts` topology / expansion, or `validation_error` from event handlers or from outside `dispatch_intent` is forbidden. All mutations route through the funnel.
+**FORBID-PE-BYPASS-FUNNEL.** Direct mutation of `selection`, `focus`, `edit_session`, `hts` topology / expansion, or `validation_error` from event handlers or from outside `dispatch_intent` is forbidden. All mutations route through the funnel.
 
 **FORBID-PE-PERMISSION-BYPASS.** Every state-changing event handler must construct a `PermissionQuery` and pass it through `dispatch_intent`. The `permission_check` default (`Permit`) is the no-op path; consumer-provided implementations gate access.
 
@@ -820,7 +820,7 @@ impl PropertyEditorCore {
 }
 ```
 
-The 22-field `PropertyEditorCore` (§8.1) holds `focus: PeFocus` and `last_data_column: Option<ColumnId>`. The split-state design of the prior SPEC (`focus_key` + `focused_column`) is retired; the focus is one field, the column-preservation cache is the second.
+The 22-field `PropertyEditorCore` (§8.1) holds `focus: PeFocus` and `last_data_column: Option<ColumnId>`. The prior SPEC split cell-mode focus across two separate Core fields; the archetype model unifies the row-axis projection and the column-axis position into the single `PeFocus` variant, with `last_data_column` retained as the column-preservation cache.
 
 ## 10.2 Column navigation operations and the navigable set
 
@@ -997,7 +997,7 @@ pub enum DataLayerIntent {
 }
 ```
 
-Every event handler that would mutate `selection`, `focused_column`, `edit_session`, `hts` topology, or `validation_error` constructs a `PEIntent` and calls `core.dispatch_intent(intent) -> bool`.
+Every event handler that would mutate `selection`, `focus`, `edit_session`, `hts` topology, or `validation_error` constructs a `PEIntent` and calls `core.dispatch_intent(intent) -> bool`.
 
 ## 12.2 `dispatch_intent`
 
