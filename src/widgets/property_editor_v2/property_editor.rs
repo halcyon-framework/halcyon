@@ -231,8 +231,9 @@ impl PropertyEditor {
                 hovered_separator: None,
                 active_resize_separator: None,
 
-                // --- Hover (cell-level) ---
+                // --- Hover (paint affordance) ---
                 hovered_cell: None,
+                hovered_row: None,
 
                 // --- Body ↔ outer signaling ---
                 body_widget_id: None,

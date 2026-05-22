@@ -244,8 +244,18 @@ pub(crate) struct PropertyEditorCore {
     pub(crate) hovered_separator: Option<ColumnId>,
     pub(crate) active_resize_separator: Option<ColumnId>,
 
-    // --- Hover (cell-level, paint affordance) ---
+    // --- Hover (paint affordance) ---
+    /// Per-cell hover signal for Data rows. Set by PointerMove when the
+    /// pointer is over a Data-row cell; cleared when the pointer leaves
+    /// (on_hover_leave) or moves to a band row.
     pub(crate) hovered_cell: Option<(u64, ColumnId)>,
+    /// Whole-row hover signal for band rows (Section / SubSection). Set
+    /// by PointerMove when the pointer is over a band row anywhere
+    /// across its width; cleared when the pointer leaves or moves to a
+    /// Data row. Mutually exclusive with `hovered_cell` — the
+    /// PointerMove seam guarantees at most one of the two is `Some`
+    /// at a time.
+    pub(crate) hovered_row: Option<u64>,
 
     // --- Body ↔ outer signaling ---
     pub(crate) body_widget_id: Option<TreeWidgetId>,

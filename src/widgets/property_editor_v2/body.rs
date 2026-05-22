@@ -203,29 +203,21 @@ impl PropertyEditorBody {
         let node_id = self.visible_rows.get(vi)?.node_id;
 
         let core = self.core.borrow();
+        // SPEC-HAL-260A §5.5.1 / §10.5: band rows (Section / SubSection)
+        // are hit-tested as whole-row units, not as collections of
+        // cells. `hit_test_cell` returns `None` for any pointer over a
+        // band row — disclosure click routing, hover signal, focus, and
+        // activation flow through `hit_test_row` + `is_section_row` at
+        // the call sites (PointerMove, PointerDown, DoubleClick). The
+        // disclosure-toggle child widget handles its own pointer events
+        // via the widget-tree hit-test, unaffected by this branch.
+        if core.is_section_row(node_id) {
+            return None;
+        }
         let scroll_x = core
             .horizontal_scroll_link
             .as_ref()
             .map_or(0.0, |l| l.get());
-        let tree_col_id = core.tree_column_id;
-        // SPEC-HAL-260A §10.2 / INV-CELL-2: section rows are solid
-        // bands. Their navigable cell set is `[tree_col_id]` only;
-        // Data-column geometric hits must NOT produce a `(node_id,
-        // col_id)` pair, otherwise the Move handler would populate
-        // `hovered_cell` and paint a cell-shaped hover rect on the
-        // band, PointerDown would dispatch `ColumnIntent::To { Data }`
-        // (an INV-CELL-2 violation reaching the funnel), and
-        // DoubleClick would attempt editor mount. Gating at this single
-        // read seam makes every downstream consumer inherit inertness
-        // by construction. Tree-column hits on section rows still
-        // return `Some(node_id, tree_col_id)` so disclosure / label
-        // click routing is preserved.
-        let is_section = core.property_nodes.get(&node_id).map_or(false, |n| {
-            matches!(
-                n.kind,
-                PropertyNodeKind::Section | PropertyNodeKind::SubSection
-            )
-        });
         // SPEC-HAL-168 INVARIANT-6: event-path code must read column
         // geometry via the non-panicking gate. `set_column_width` (called
         // from PE's column-resize Move handler) invalidates geometry and
@@ -242,9 +234,6 @@ impl PropertyEditorBody {
             .iter()
             .find(|s| geometry_x >= s.x && geometry_x < s.x + s.width)
             .map(|s| s.column_id)?;
-        if is_section && Some(col_id) != tree_col_id {
-            return None;
-        }
         Some((node_id, col_id))
     }
 
@@ -823,10 +812,13 @@ impl Widget for PropertyEditorBody {
                 (kind, is_selected, is_focused)
             })
             .collect();
-        // Snapshot `hovered_cell` here (rather than only in the B3b
+        // Snapshot `hovered_row` here (rather than only in the B3b
         // second-borrow block below) so pass 2 can paint
-        // `band_hover_overlay` on the matching band row.
-        let hovered_cell_for_bands = core.hovered_cell;
+        // `band_hover_overlay` on the matching band row. T6 introduced
+        // `hovered_row` as the whole-band hover signal, distinct from
+        // per-cell `hovered_cell` (the latter snapshots in the B3b
+        // block below for Data-row cell hover paint).
+        let hovered_band_row = core.hovered_row;
         drop(core);
 
         let base_x = rect.x;
@@ -866,7 +858,7 @@ impl Widget for PropertyEditorBody {
         // border. Cell focus is the per-cell border in pass 8 (LAYER_FOCUS);
         // bands have no per-cell focus — their `focused_overlay` IS the
         // active-state indicator.
-        let hovered_row: Option<u64> = hovered_cell_for_bands.map(|(r, _)| r);
+        let hovered_row: Option<u64> = hovered_band_row;
         for (i, vr) in self.visible_rows.iter().enumerate() {
             let (kind, is_selected, is_focused_row) = row_meta[i];
             let row_y = row_y_abs(i);
@@ -1491,16 +1483,42 @@ impl Widget for PropertyEditorBody {
                         }
                         true
                     } else {
-                        // B7a hover routing — unchanged behavior.
+                        // B7a hover routing. Resolves the pointer to at
+                        // most one signal — `hovered_cell` for Data-row
+                        // cell hits, `hovered_row` for whole-band hits
+                        // on Section / SubSection rows. Mutually
+                        // exclusive: each PointerMove sets one and
+                        // clears the other, so paint never sees both
+                        // signals active.
                         let Some(rect) = cx.widget_global_rect() else {
                             return false;
                         };
                         let local_x = pe.global_pos.0 - rect.x;
                         let local_y = pe.global_pos.1 - rect.y;
-                        let new_hovered = self.hit_test_cell(local_x, local_y);
+
+                        let (new_hovered_cell, new_hovered_row) = {
+                            let cell_hit = self.hit_test_cell(local_x, local_y);
+                            if cell_hit.is_some() {
+                                (cell_hit, None)
+                            } else if let Some(vi) = self.hit_test_row(local_y) {
+                                let node_id = self.visible_rows[vi].node_id;
+                                let is_band = self.core.borrow().is_section_row(node_id);
+                                if is_band {
+                                    (None, Some(node_id))
+                                } else {
+                                    (None, None)
+                                }
+                            } else {
+                                (None, None)
+                            }
+                        };
+
                         let mut core = self.core.borrow_mut();
-                        if core.hovered_cell != new_hovered {
-                            core.hovered_cell = new_hovered;
+                        if core.hovered_cell != new_hovered_cell
+                            || core.hovered_row != new_hovered_row
+                        {
+                            core.hovered_cell = new_hovered_cell;
+                            core.hovered_row = new_hovered_row;
                             drop(core);
                             cx.invalidate_layout();
                         }
@@ -1540,14 +1558,18 @@ impl Widget for PropertyEditorBody {
                     true
                 }
                 PointerEventKind::DoubleClick => {
-                    // SPEC §10.5: activation behavior on the hit cell.
-                    // - NonData column (tree column) + row has children
-                    //   → toggle expand. Direct `hts.toggle_by_id` call,
-                    //   matching B4's disclosure pattern (Tree topology
-                    //   bypass of the intent funnel — pre-existing; META
-                    //   cleanup tracked separately).
-                    // - Data column + cell editable + value not Bool /
-                    //   ReadOnly → emit EditIntent::Begin through the
+                    // SPEC §10.5: activation behavior. Forks on row
+                    // archetype:
+                    // - Band (Section / SubSection) + row has children
+                    //   → ToggleExpand via the intent funnel. The
+                    //   pointer's X position within the band is
+                    //   irrelevant — bands activate as whole-row units.
+                    // - Data + NonData column (tree column) + row has
+                    //   children → ToggleExpand. Matches the band
+                    //   behavior but localized to the tree-column area
+                    //   on Data rows.
+                    // - Data + Data column + cell editable + value not
+                    //   Bool / ReadOnly → EditIntent::Begin through the
                     //   funnel. Permission gate runs; on accept,
                     //   apply_edit_intent::Begin sets edit_session and
                     //   B6's reconciliation mounts the editor next pass.
@@ -1565,6 +1587,36 @@ impl Widget for PropertyEditorBody {
                         return false;
                     }
                     let local_y = pe.global_pos.1 - rect.y;
+
+                    // Resolve the row first. Bands activate as whole
+                    // units (no column-level resolution needed); Data
+                    // rows fall through to the cell-resolution path
+                    // below.
+                    let vi = match self.hit_test_row(local_y) {
+                        Some(vi) => vi,
+                        None => return false,
+                    };
+                    let node_id_row = self.visible_rows[vi].node_id;
+                    let has_children_row = self.visible_rows[vi].has_children;
+                    let is_band = self.core.borrow().is_section_row(node_id_row);
+
+                    if is_band {
+                        if !has_children_row {
+                            return false;
+                        }
+                        let row_index_opt = self.core.borrow().hts.index_of(node_id_row);
+                        if let Some(row_index) = row_index_opt {
+                            self.core.borrow_mut().dispatch_intent(PEIntent::Tree(
+                                TreeIntent::ToggleExpand { row_index },
+                            ));
+                        }
+                        cx.invalidate_layout();
+                        return true;
+                    }
+
+                    // Data row: resolve to a specific cell for the
+                    // tree-column-expand vs data-column-edit branch
+                    // below.
                     let (node_id, col_id) = match self.hit_test_cell(local_x, local_y) {
                         Some(pair) => pair,
                         None => return false,
@@ -1676,14 +1728,17 @@ impl Widget for PropertyEditorBody {
     }
 
     /// SPEC-HAL-038 Stage 7: pointer left this widget's bounds (moved to
-    /// a different widget or out of the window). Clear the cell-hover
-    /// state so the cell-hover background stops painting. NOT called
-    /// when the pointer leaves via PointerDown on this widget (capture
-    /// takes over) — that case is handled in B7b.
+    /// a different widget or out of the window). Clears both the
+    /// per-cell hover signal (`hovered_cell`, Data-row cells) and the
+    /// whole-row band hover signal (`hovered_row`, Section / SubSection
+    /// rows) so all hover-state paint stops. NOT called when the pointer
+    /// leaves via PointerDown on this widget (capture takes over) —
+    /// that case is handled in B7b.
     fn on_hover_leave(&mut self, cx: &mut EventContext) {
         let mut core = self.core.borrow_mut();
-        if core.hovered_cell.is_some() {
+        if core.hovered_cell.is_some() || core.hovered_row.is_some() {
             core.hovered_cell = None;
+            core.hovered_row = None;
             drop(core);
             cx.invalidate_layout();
         }
