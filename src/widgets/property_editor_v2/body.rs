@@ -931,6 +931,24 @@ impl Widget for PropertyEditorBody {
                         cx.scene
                             .push_rect(row_rect, sel_color, LAYER_CONTENT - 2, None);
                     }
+                    // Data-row focus overlay — whole-row signal for
+                    // keyboard-navigation orientation. Painted only when
+                    // the row holds PE focus AND PE Outer has focus
+                    // (matches `band_focused_overlay` gating). Layered
+                    // after the selection bg at the same Z so the
+                    // overlay modulates both selected and unselected
+                    // focused rows in insertion order. Pairs with the
+                    // per-cell focus border at pass 4c — the overlay
+                    // is the row-axis signal, the cell border is the
+                    // column-axis signal.
+                    if is_focused_row && focused {
+                        cx.scene.push_rect(
+                            row_rect,
+                            list_colors.row_focused_overlay,
+                            LAYER_CONTENT - 2,
+                            None,
+                        );
+                    }
                 }
             }
 
@@ -1055,6 +1073,36 @@ impl Widget for PropertyEditorBody {
                         .push_rect(cell_rect, list_colors.row_hover, LAYER_CONTENT, None);
                 }
 
+                // Per-slot editor / Bool predicates. Hoisted from 4b's
+                // Data-kind arm so 4c (cell focus border) can read
+                // them for INV-PE-CELL-FOCUS-ONLY (§9.1) suppression:
+                // when an editor child or the always-mounted Bool
+                // Checkbox owns the cell, the child paints its own
+                // focus ring (per SPEC-HAL-328 §12.3) and PE emits no
+                // per-cell border to avoid stacking two indicators on
+                // the same cell. `data_source.cell()` returns `None`
+                // for non-Data columns, so both predicates are `false`
+                // for the tree-kind slot — its focus border continues
+                // to paint normally.
+                //
+                // INV-PE-TREE-DEFERRED gap: between a commit/cancel
+                // event and the next layout pass that unmounts the
+                // editor child, `edit_session_cell` reads `None` but
+                // `current_edit_cell` still names the cell — and
+                // `paint_node` will still recurse into the mounted
+                // editor child. `is_edit_cell` OR's the two so both
+                // inline content (4b's Data arm) AND the cell focus
+                // border (4c) are suppressed for the entire gap.
+                let cell_opt = data_source
+                    .as_ref()
+                    .and_then(|ds| ds.borrow().cell(row_id, slot.column_id));
+                let is_edit_cell = edit_session_cell == Some((row_id, slot.column_id))
+                    || self.current_edit_cell == Some((row_id, slot.column_id));
+                let is_bool_cell = matches!(
+                    cell_opt.as_ref().map(|c| &c.value),
+                    Some(PropertyValue::Bool(_))
+                );
+
                 // 4b — cell content, dispatched on the column's
                 // registered `ColumnKind`. The kind-dispatch seam.
                 match column_kinds.get(&slot.column_id).copied() {
@@ -1098,30 +1146,13 @@ impl Widget for PropertyEditorBody {
                     Some(ColumnKind::Data) => {
                         // Data-kind cell: optional color swatch + value
                         // display text + validation-error decoration on
-                        // the editing cell. Suppressed when an editor
-                        // child or the always-mounted Bool Checkbox owns
-                        // the paint space.
-                        //
-                        // INV-PE-TREE-DEFERRED gap: between a
-                        // commit/cancel event and the next layout pass
-                        // that unmounts the editor child,
-                        // `edit_session_cell` reads `None` but
-                        // `current_edit_cell` still names the cell —
-                        // and `paint_node` will still recurse into the
-                        // mounted editor child. The `is_edit_cell`
-                        // predicate OR's the two so inline drawing is
-                        // suppressed for the entire gap.
-                        let cell_opt = data_source
-                            .as_ref()
-                            .and_then(|ds| ds.borrow().cell(row_id, slot.column_id));
-
-                        let is_edit_cell = edit_session_cell == Some((row_id, slot.column_id))
-                            || self.current_edit_cell == Some((row_id, slot.column_id));
-                        let is_bool_cell = matches!(
-                            cell_opt.as_ref().map(|c| &c.value),
-                            Some(PropertyValue::Bool(_))
-                        );
-
+                        // the editing cell. Inline paint is suppressed
+                        // when the cell hosts an editor child or the
+                        // always-mounted Bool Checkbox — the hoisted
+                        // `is_edit_cell` / `is_bool_cell` predicates
+                        // (see the per-slot preamble above the 4b
+                        // match) gate both content here and the cell
+                        // focus border at 4c.
                         if !is_edit_cell && !is_bool_cell {
                             if let Some(cell) = cell_opt.as_ref() {
                                 cx.scene.begin_clip(cell_rect, None);
@@ -1192,16 +1223,27 @@ impl Widget for PropertyEditorBody {
                 }
 
                 // 4c — cell focus border at LAYER_FOCUS.
-                // INV-PE-CELL-FOCUS-ONLY (§9.1): a single cell-sized
-                // rectangle at the focused cell, both X edges already
-                // snapped to physical pixel (cell_x, col_sep_x).
-                // Tree-kind cells receive the same indicator as
-                // Data-kind cells — the indicator is kind-agnostic.
-                // Painted at LAYER_FOCUS which renders above the
-                // column-separator passes (LAYER_CONTENT + 1 / + 2)
-                // emitted later in this paint pass, so the rectangle
-                // is unbroken regardless of paint order.
-                if Some(slot.column_id) == focused_column && Some(row_id) == focus_key {
+                // INV-PE-CELL-FOCUS-ONLY (§9.1): exactly one focus
+                // indicator per cursor state. When the cell hosts an
+                // editor child (`is_edit_cell`) or the always-mounted
+                // Bool Checkbox (`is_bool_cell`), the child paints
+                // its own focus ring per SPEC-HAL-328 §12.3 — PE
+                // emits no per-cell border to avoid stacking two
+                // indicators on the same cell. Otherwise: a single
+                // cell-sized rectangle at the focused cell, both X
+                // edges already snapped to physical pixel
+                // (cell_x, col_sep_x). Tree-kind cells receive the
+                // same indicator as Data-kind cells — the indicator
+                // is kind-agnostic. Painted at LAYER_FOCUS which
+                // renders above the column-separator passes
+                // (LAYER_CONTENT + 1 / + 2) emitted later in this
+                // paint pass, so the rectangle is unbroken regardless
+                // of paint order.
+                if Some(slot.column_id) == focused_column
+                    && Some(row_id) == focus_key
+                    && !is_edit_cell
+                    && !is_bool_cell
+                {
                     cx.scene.push_border_rect(
                         cell_rect,
                         theme.colors.borders.focus,

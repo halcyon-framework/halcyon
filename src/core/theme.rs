@@ -976,6 +976,15 @@ pub struct ListColors {
     /// active state reads as "cursor on band" without conflating with
     /// row selection (bands are non-selectable per §10.2).
     pub band_focused_overlay: Color,
+    /// Translucent overlay painted on top of `row_background`,
+    /// `row_background_alt`, or `row_selected[_inactive]` when a Data
+    /// row holds PE focus (`PeFocus::Cell` targets this row AND PE
+    /// Outer has focus). Monochrome modulation matching the band
+    /// pattern — gentler than `band_focused_overlay` because Data
+    /// rows already carry the per-cell focus border at LAYER_FOCUS as
+    /// the precise focus signal; this overlay is the supplementary
+    /// row-axis affordance for keyboard-navigation orientation.
+    pub row_focused_overlay: Color,
     /// Default row background (alternates with row_background_alt for zebra)
     pub row_background: Color,
     /// Alternate row background for zebra striping (odd rows)
@@ -1117,6 +1126,7 @@ impl ColorSpec {
             subheader_background: Color::from_hex(0x212126), // Subdued band, lighter than header, distinct from row_hover (0x232328)
             band_hover_overlay: Color::from_hex(0xFFFFFF).with_alpha(0.06), // Lighten on hover (dark theme — overlay over dark band base)
             band_focused_overlay: Color::from_hex(0xFFFFFF).with_alpha(0.12), // More pronounced lighten when band holds focus
+            row_focused_overlay: Color::from_hex(0xFFFFFF).with_alpha(0.08), // Data-row focus overlay — gentler than band; supplements per-cell focus border
             row_background: Color::from_hex(0x19191C), // Same as surfaces.content
             row_background_alt: Color::from_hex(0x151518), // Zebra — slightly darker
             row_hover: Color::from_hex(0x232328),
@@ -1226,6 +1236,7 @@ impl ColorSpec {
             subheader_background: Color::from_hex(0xE6E8EC), // Subdued band, lighter than header, distinct from row_hover (0xEBEDEF)
             band_hover_overlay: Color::from_hex(0x000000).with_alpha(0.06), // Darken on hover (light theme — overlay over light band base)
             band_focused_overlay: Color::from_hex(0x000000).with_alpha(0.12), // More pronounced darken when band holds focus
+            row_focused_overlay: Color::from_hex(0x000000).with_alpha(0.08), // Data-row focus overlay — gentler than band; supplements per-cell focus border
             row_background: Color::from_hex(0xF5F6F7), // Same as surfaces.content
             row_background_alt: Color::from_hex(0xECEEF0), // Zebra stripe (slightly darker)
             row_hover: Color::from_hex(0xEBEDEF),      // Subtle darken on hover
