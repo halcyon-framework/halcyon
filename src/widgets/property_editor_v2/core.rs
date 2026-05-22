@@ -36,7 +36,7 @@ use crate::widgets::tabular_view::column::ColumnId;
 use super::policy::PropertyEditorPolicy;
 use super::types::{
     AdvanceDirection, ColumnKind, PermissionAction, PermissionQuery, PermissionResult,
-    PropertyDataSource, PropertyNode,
+    PropertyDataSource, PropertyNode, PropertyNodeKind,
 };
 
 // ----------------------------------------------------------------------------
@@ -337,16 +337,23 @@ impl PropertyEditorCore {
         }
     }
 
-    /// SPEC-HAL-260A §5.2: row carries the Section flag.
+    /// SPEC-HAL-260A §5.5.1: predicate `true` when the row is a band
+    /// archetype (Section or SubSection). Used by paint, hit-test,
+    /// navigation, and selection gates that need to distinguish bands
+    /// from Data rows before T5/T6/T7 fork their paths fully on the
+    /// archetype.
     ///
     /// Returns `false` for unknown row ids (data not yet loaded, stale
     /// id from a prior revision). Treated as a Data row in that case;
     /// callers using `navigable_columns_for_row` will see the full
     /// column list, which is the safe default.
     pub(crate) fn is_section_row(&self, row_id: u64) -> bool {
-        self.property_nodes
-            .get(&row_id)
-            .map_or(false, |n| n.is_section)
+        self.property_nodes.get(&row_id).map_or(false, |n| {
+            matches!(
+                n.kind,
+                PropertyNodeKind::Section | PropertyNodeKind::SubSection
+            )
+        })
     }
 
     /// SPEC-HAL-260A §10.2 / §14.3: predicate used by PE Outer's
@@ -762,6 +769,39 @@ fn build_node_metas(props: &[PropertyNode]) -> Vec<NodeMeta> {
         .enumerate()
         .map(|(i, p)| (p.node_id, i))
         .collect();
+
+    // SPEC-HAL-260A §5.5.1 INV-ARCHETYPE-HIERARCHY: every SubSection's
+    // parent_id must resolve to a Section node. The combined invariant
+    // (no SubSection at root, no SubSection under Data, no SubSection
+    // nested under another SubSection) reduces to: SubSection's parent
+    // exists, resolves, and has `kind == Section`. Debug-only — release
+    // builds render whatever topology the consumer supplies, per §3
+    // Data-Layer Sovereignty (PE does not silently restructure data).
+    #[cfg(debug_assertions)]
+    for prop in props {
+        if prop.kind == PropertyNodeKind::SubSection {
+            let parent_id = prop.parent_id.unwrap_or_else(|| {
+                panic!(
+                    "INV-ARCHETYPE-HIERARCHY: SubSection node {} has no parent (would be at root)",
+                    prop.node_id
+                )
+            });
+            let parent_index = id_to_index.get(&parent_id).copied().unwrap_or_else(|| {
+                panic!(
+                    "INV-ARCHETYPE-HIERARCHY: SubSection node {} parent_id {} does not resolve in the nodes() vector",
+                    prop.node_id, parent_id
+                )
+            });
+            assert_eq!(
+                props[parent_index].kind,
+                PropertyNodeKind::Section,
+                "INV-ARCHETYPE-HIERARCHY: SubSection node {} parent (node {}) has kind {:?}, expected Section",
+                prop.node_id,
+                parent_id,
+                props[parent_index].kind,
+            );
+        }
+    }
 
     let mut metas: Vec<NodeMeta> = Vec::with_capacity(props.len());
     for prop in props {

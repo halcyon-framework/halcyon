@@ -50,7 +50,8 @@ use halcyon::runtime::binding_registry::{
 use halcyon::widgets::flex::Flex;
 use halcyon::widgets::label::Label;
 use halcyon::widgets::property_editor_v2::{
-    Cell, CellSource, PropertyDataSource, PropertyEditor, PropertyNode, PropertyValue,
+    Cell, CellSource, PropertyDataSource, PropertyEditor, PropertyNode, PropertyNodeKind,
+    PropertyValue, RowArchetype,
 };
 use halcyon::widgets::scroll_area::ScrollArea;
 
@@ -146,7 +147,7 @@ impl DemoSource {
             node_id: id,
             label: label.into(),
             parent_id: None,
-            is_section: true,
+            kind: PropertyNodeKind::Section,
         });
         id
     }
@@ -164,7 +165,7 @@ impl DemoSource {
             node_id: id,
             label: label.into(),
             parent_id,
-            is_section: false,
+            kind: PropertyNodeKind::Data,
         });
         self.cells
             .insert((id, self.value_col_id), Cell::new(value, editable));
@@ -175,28 +176,31 @@ impl DemoSource {
         id
     }
 
-    /// Add a parent grouping row: a node with children but no own value.
+    /// Add a SubSection row: a nested grouping band under a Section.
     ///
-    /// Per SPEC-HAL-260A §3 (Data-Layer Sovereignty), the data layer
-    /// decides which cells exist. A parent grouping is signaled by the
-    /// absence of cells for that row — `CellSource::cell()` returns
-    /// `None` for every column, and PE Body paints empty cells per
-    /// §14.3 (body.rs:1006-1069 cell-presence gate).
+    /// Per SPEC-HAL-260A §5.5.1, SubSection is one of the three row
+    /// archetypes (Data / Section / SubSection). SubSection rows host no
+    /// cells — `CellSource::cell()` returns `None` for every column — and
+    /// project to `RowArchetype::Band` at the trait boundary via this
+    /// source's `row_archetype` override. Distinct from `Section` by
+    /// paint: SubSection uses `list_colors.subheader_background` (more
+    /// subdued than Section's `header_background`).
     ///
-    /// Models the Unity Inspector / VS Properties pattern: a parent row
-    /// under a Section, holding child rows, with no own editable value.
-    /// Distinct from `Section` (no group-header background; uses the
-    /// normal row background).
-    fn add_parent_grouping(&mut self, label: &str, parent_id: Option<u64>) -> u64 {
+    /// Models the Unity Inspector / VS Properties nested-section pattern.
+    /// Structural invariant (INV-ARCHETYPE-HIERARCHY, asserted in
+    /// `core::build_node_metas`): `parent_id` must resolve to a Section
+    /// node.
+    fn add_subsection(&mut self, label: &str, parent_id: Option<u64>) -> u64 {
         let id = self.alloc_id();
         self.nodes.push(PropertyNode {
             node_id: id,
             label: label.into(),
             parent_id,
-            is_section: false,
+            kind: PropertyNodeKind::SubSection,
         });
-        // No cells inserted — `cell()` returns `None` for every column,
-        // Body paints the row's Value and Type cells empty.
+        // No cells inserted — `cell()` returns `None` for every column.
+        // PE projects this row to `RowArchetype::Band` per the
+        // `CellSource::row_archetype` impl below.
         id
     }
 
@@ -300,7 +304,7 @@ impl DemoSource {
         // values; Margins itself has no own value (no cells inserted), per
         // SPEC-HAL-260A §3 Data-Layer Sovereignty.
         let layout = self.add_section("Layout");
-        let margins = self.add_parent_grouping("Margins", Some(layout));
+        let margins = self.add_subsection("Margins", Some(layout));
         self.add_property("Left", Some(margins), PropertyValue::Integer(8), "Integer");
         self.add_property("Right", Some(margins), PropertyValue::Integer(8), "Integer");
 
@@ -324,6 +328,21 @@ impl DemoSource {
 impl CellSource for DemoSource {
     fn cell(&self, row_id: u64, column_id: ColumnId) -> Option<Cell> {
         self.cells.get(&(row_id, column_id)).cloned()
+    }
+
+    /// SPEC-HAL-260A §5.5.1 — project PE's three-variant
+    /// `PropertyNodeKind` (Data / Section / SubSection) to the core
+    /// binary `RowArchetype` (Data / Band). Section and SubSection both
+    /// project to Band; Data projects to Data. Unknown row ids project
+    /// to Data per the `CellSource::row_archetype` default.
+    fn row_archetype(&self, row_id: u64) -> RowArchetype {
+        self.nodes
+            .iter()
+            .find(|n| n.node_id == row_id)
+            .map_or(RowArchetype::Data, |n| match n.kind {
+                PropertyNodeKind::Data => RowArchetype::Data,
+                PropertyNodeKind::Section | PropertyNodeKind::SubSection => RowArchetype::Band,
+            })
     }
 
     fn commit_cell(&mut self, row_id: u64, column_id: ColumnId, new_value: PropertyValue) -> bool {
@@ -427,7 +446,7 @@ impl PropertyDataSource for DemoSource {
                 node_id: n.node_id,
                 label: n.label.clone(),
                 parent_id: n.parent_id,
-                is_section: n.is_section,
+                kind: n.kind,
             })
             .collect()
     }

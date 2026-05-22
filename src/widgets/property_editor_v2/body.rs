@@ -56,6 +56,7 @@ use super::core::{ColumnIntent, EditIntent, PEIntent, PropertyEditorCore, TreeIn
 use super::editor_registry::create_edit_widget;
 use super::types::{
     ColumnKind, EditExitReason, PermissionAction, PermissionQuery, PermissionResult,
+    PropertyNodeKind,
 };
 
 /// SPEC-HAL-260A §14.3: tree indentation per depth level (pixels).
@@ -219,10 +220,12 @@ impl PropertyEditorBody {
         // by construction. Tree-column hits on section rows still
         // return `Some(node_id, tree_col_id)` so disclosure / label
         // click routing is preserved.
-        let is_section = core
-            .property_nodes
-            .get(&node_id)
-            .map_or(false, |n| n.is_section);
+        let is_section = core.property_nodes.get(&node_id).map_or(false, |n| {
+            matches!(
+                n.kind,
+                PropertyNodeKind::Section | PropertyNodeKind::SubSection
+            )
+        });
         // SPEC-HAL-168 INVARIANT-6: event-path code must read column
         // geometry via the non-panicking gate. `set_column_width` (called
         // from PE's column-resize Move handler) invalidates geometry and
@@ -806,11 +809,12 @@ impl Widget for PropertyEditorBody {
             .visible_rows
             .iter()
             .map(|vr| {
-                let is_section = core
-                    .property_nodes
-                    .get(&vr.node_id)
-                    .map(|n| n.is_section)
-                    .unwrap_or(false);
+                let is_section = core.property_nodes.get(&vr.node_id).map_or(false, |n| {
+                    matches!(
+                        n.kind,
+                        PropertyNodeKind::Section | PropertyNodeKind::SubSection
+                    )
+                });
                 let is_selected = core.selection.is_selected(vr.node_id);
                 let is_focused = core.selection.is_focused(vr.node_id);
                 (is_section, is_selected, is_focused)

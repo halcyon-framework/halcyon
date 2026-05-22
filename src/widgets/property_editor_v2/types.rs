@@ -18,14 +18,37 @@
 use crate::engines::cell_source::CellSource;
 
 // ----------------------------------------------------------------------------
-// §5.2 PropertyNode
+// §5.2 PropertyNode + §5.5.1 PropertyNodeKind
 // ----------------------------------------------------------------------------
+
+/// PE-specific row archetype (SPEC-HAL-260A §5.5.1). Finer-grained than
+/// the core binary `RowArchetype { Data, Band }` — PE distinguishes two
+/// visual band levels (Section and SubSection) that paint with distinct
+/// backgrounds. PE's `PropertyDataSource` impl projects this to the core
+/// `RowArchetype` at the trait boundary: `Section` and `SubSection` both
+/// map to `RowArchetype::Band`; `Data` maps to `RowArchetype::Data`.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum PropertyNodeKind {
+    /// A property row hosting cells. `CellSource::cell()` returns `Some`
+    /// per Data column when the consumer populates. Cell-mode focus,
+    /// selection, and edit apply.
+    Data,
+    /// A top-level grouping band. No cells. Paints with
+    /// `list_colors.header_background`. May host a disclosure toggle.
+    Section,
+    /// A nested grouping band within a Section. No cells. Paints with
+    /// `list_colors.subheader_background`. INV-ARCHETYPE-HIERARCHY
+    /// (§5.5.1): `parent_id` must resolve to a `Section` node — no
+    /// SubSection at root, no SubSection under a Data row, no SubSection
+    /// nested under another SubSection.
+    SubSection,
+}
 
 /// A single property row in the PropertyEditor tree.
 ///
-/// Tree-structural metadata ONLY — identity, label, parent linkage, section
-/// flag. Cell values are NOT carried by PropertyNode; they come from the
-/// `CellSource` via `cell(row_id, column_id)` (see
+/// Tree-structural metadata ONLY — identity, label, parent linkage, row
+/// archetype. Cell values are NOT carried by PropertyNode; they come from
+/// the `CellSource` via `cell(row_id, column_id)` (see
 /// `src/engines/cell_source/mod.rs`).
 pub struct PropertyNode {
     /// Stable identifier. Maps 1:1 to HTS NodeMeta.node_id.
@@ -34,10 +57,11 @@ pub struct PropertyNode {
     pub label: String,
     /// Parent node_id (None for root-level properties).
     pub parent_id: Option<u64>,
-    /// Section header flag. Section rows have no editable cells; PE Body
-    /// paints them with a distinct background per §14.3. Cells for section
-    /// rows return `None` from `CellSource::cell()`.
-    pub is_section: bool,
+    /// Row archetype (SPEC-HAL-260A §5.5.1). Governs paint, hit-test,
+    /// focus, navigation, selection, and edit behavior. PE's
+    /// `PropertyDataSource` impl projects this to the core `RowArchetype`
+    /// (`{Data, Band}`) at the `CellSource::row_archetype` trait boundary.
+    pub kind: PropertyNodeKind,
 }
 
 // ----------------------------------------------------------------------------
