@@ -951,8 +951,16 @@ pub struct ControlColors {
 /// by luminance/value contrast only — no accent hues, no brand colors.
 #[derive(Debug, Clone, Copy)]
 pub struct ListColors {
-    /// Header and footer background (distinct from content rows)
+    /// Header and footer background (distinct from content rows). Used for
+    /// the top-level Section row archetype in PropertyEditor v2 per
+    /// SPEC-HAL-260A §14.3 pass 2.
     pub header_background: Color,
+    /// Sub-header background (subdued band, distinct from header). Used
+    /// for the nested SubSection row archetype in PropertyEditor v2 per
+    /// SPEC-HAL-260A §5.5.1 + §14.3 pass 2. Visually subordinate to
+    /// `header_background` but still clearly a band — sits between
+    /// Section prominence and row content.
+    pub subheader_background: Color,
     /// Default row background (alternates with row_background_alt for zebra)
     pub row_background: Color,
     /// Alternate row background for zebra striping (odd rows)
@@ -1091,8 +1099,9 @@ impl ColorSpec {
         };
         let list = ListColors {
             header_background: Color::from_hex(0x1E1E22),
-            row_background: Color::from_hex(0x19191C), // Same as surfaces.content
-            row_background_alt: Color::from_hex(0x151518), // Zebra — slightly darker
+            subheader_background: Color::from_hex(0x212126), // Subdued band, lighter than header, distinct from row_hover (0x232328)
+            row_background: Color::from_hex(0x19191C),       // Same as surfaces.content
+            row_background_alt: Color::from_hex(0x151518),   // Zebra — slightly darker
             row_hover: Color::from_hex(0x232328),
             row_selected: Color::from_hex(0x1C3454), // Blue-tinted selection
             row_selected_inactive: Color::from_hex(0x182840),
@@ -1197,13 +1206,14 @@ impl ColorSpec {
         // List colors: blue-tinted selection for clear distinction from zebra stripes
         let list = ListColors {
             header_background: Color::from_hex(0xDFE1E5), // Distinct from content rows
-            row_background: Color::from_hex(0xF5F6F7),    // Same as surfaces.content
-            row_background_alt: Color::from_hex(0xECEEF0), // Zebra stripe (slightly darker)
-            row_hover: Color::from_hex(0xEBEDEF),         // Subtle darken on hover
-            row_selected: Color::from_hex(0xCCE4F7),      // Light blue selection (clearly distinct)
+            subheader_background: Color::from_hex(0xE6E8EC), // Subdued band, lighter than header, distinct from row_hover (0xEBEDEF)
+            row_background: Color::from_hex(0xF5F6F7),       // Same as surfaces.content
+            row_background_alt: Color::from_hex(0xECEEF0),   // Zebra stripe (slightly darker)
+            row_hover: Color::from_hex(0xEBEDEF),            // Subtle darken on hover
+            row_selected: Color::from_hex(0xCCE4F7), // Light blue selection (clearly distinct)
             row_selected_inactive: Color::from_hex(0xDCE8F0), // Subdued blue when unfocused
-            text: Color::from_hex(0x1C1E22),              // Same as typography.primary
-            text_selected: Color::from_hex(0x1C1E22),     // Dark text on light blue selection
+            text: Color::from_hex(0x1C1E22),         // Same as typography.primary
+            text_selected: Color::from_hex(0x1C1E22), // Dark text on light blue selection
             selection_indicator: Color::from_hex(0x2680C2), // Blue indicator stripe
             pinned_tint: Color::from_hex(0x8090A8).with_alpha(0.26), // Cool steel-gray tint for pinned columns
         };
