@@ -189,10 +189,11 @@ The migration path (§15) builds the new module beside the old (`property_editor
 
 PropertyEditor's data model is layered. The `CellSource` trait (in `src/engines/cell_source/`) is a universal cell-access primitive shared by every cell-addressed widget. PropertyEditor consumes it today; future tabular widgets — flat data grids, spreadsheets — consume it when they land. `PropertyDataSource` extends `CellSource` with PE-specific concerns: tree topology (`nodes()`) and the permission gate (§13).
 
-The hierarchy separates STRUCTURE from CONTENT:
+The hierarchy separates STRUCTURE from CONTENT — plus a third universal axis, ROW ARCHETYPE:
 
 - **STRUCTURE** is widget-specific. PE uses tree topology (`PropertyNode` with parent linkage). A flat grid would use ordered row enumeration. A spreadsheet would use sparse infinite addressing. Each widget's structural trait sits on top of `CellSource`.
 - **CONTENT** is universal. Every cell-addressed widget addresses cells by `(row_id, column_id: ColumnId)` and reads / writes `Cell { value, editable }`. That surface lives in `CellSource`.
+- **ROW ARCHETYPE** is universal. `CellSource::row_archetype(row_id) -> RowArchetype` reports each row's archetype — `RowArchetype::Data` for cell-bearing rows, `RowArchetype::Band` for structural grouping rows that host no cells. Bands are hit-tested, focused, and selected as whole-row units; per-column cell-mode operations do not apply on them. Default impl returns `Data` so existing `CellSource` impls stay correct without code change. Widgets that introduce band-archetype rows override the method; their `cell()` impl returns `None` at every column for Band rows. Per-widget richer archetype enums (PE's `PropertyNodeKind { Data, Section, SubSection }`, future widgets' own) project to this core binary at the trait boundary — the visual distinction between Section and SubSection in PE (see §5.5.1) is a PE-paint concern; the core archetype concept binds every cell-addressed widget that has band rows to a uniform structural primitive.
 
 The addressing model at the data-source boundary is `ColumnId`. This is the stable column identity used throughout PE internally — see §6.1 editor pool keying, §6.3 mount factory, §8.1 PropertyEditorCore column fields, §10.1 cursor addressing. The data-source trait boundary matches.
 

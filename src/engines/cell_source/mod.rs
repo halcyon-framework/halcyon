@@ -12,7 +12,10 @@
 //   - Column = schema. Declared at widget setup. Carries ColumnKind, title,
 //     default editability. Lives in the consumer widget's core state.
 //   - Row = identity + structure. Widget-specific (e.g., PropertyNode for PE
-//     carries tree topology, is_section flag, parent linkage).
+//     carries tree topology, `kind: PropertyNodeKind`, parent linkage — see
+//     SPEC-HAL-260A §5.5). Archetype (Data vs Band) is universal and lives
+//     on `CellSource::row_archetype` so any cell-addressed widget can
+//     distinguish cell-bearing rows from grouping bands.
 //   - Cell = value + per-cell state. UNIVERSAL — defined here.
 //     `Cell { value, editable }`. Per-cell editable lets a derived /
 //     calculated cell be read-only even when its column says "Data, editable".
@@ -41,8 +44,13 @@ use crate::runtime::actions::Shortcut;
 /// `Cell<V>` — explicitly deferred (no consumer yet; generics cascade into
 /// every cell handler, editor, paint path).
 ///
-/// Section is NOT a value variant. Section is a row-structural property
-/// carried by `PropertyNode.is_section` (PE-specific).
+/// Band-archetype rows (Section / SubSection in PE) are NOT a value variant.
+/// They are a row-structural concern: `CellSource::row_archetype(row_id)`
+/// returns `RowArchetype::Band`, and `cell()` returns `None` at every
+/// column. PE's finer-grained classification (`PropertyNodeKind { Data,
+/// Section, SubSection }`) lives in `PropertyNode.kind` and projects to
+/// the core `RowArchetype` at the `PropertyDataSource` trait boundary —
+/// see SPEC-HAL-260A §5.5.
 #[derive(Debug, Clone)]
 pub enum PropertyValue {
     /// Free-form text. Mounts TextField (SPEC-HAL-013, 014).
@@ -131,9 +139,10 @@ impl PropertyValue {
 /// A single addressable cell in a row-keyed tabular widget.
 ///
 /// Returned by `CellSource::cell(row_id, column_id)`. `None` from `cell()`
-/// signals "no cell exists at this address" — for example, a section /
-/// header row that has no value for any column, or a sparse spreadsheet
-/// cell that hasn't been written.
+/// signals "no cell exists at this address" — for example, a
+/// band-archetype row (`row_archetype` returns `RowArchetype::Band`) that
+/// has no value for any column, or a sparse spreadsheet cell that hasn't
+/// been written.
 #[derive(Debug, Clone)]
 pub struct Cell {
     /// Cell value.
@@ -161,6 +170,35 @@ impl Cell {
 }
 
 // ----------------------------------------------------------------------------
+// RowArchetype — universal row-kind classification.
+// ----------------------------------------------------------------------------
+
+/// Row archetype. The structural distinction between rows that host cells
+/// (`Data`) and rows that don't (`Band`). Universal across cell-addressed
+/// widgets — any widget consuming a `CellSource` branches paint, hit-test,
+/// focus, and navigation on archetype.
+///
+/// Two variants at the core. Widgets that need finer-grained archetype
+/// distinctions for their own paint or UX (e.g., PropertyEditor's
+/// `PropertyNodeKind { Data, Section, SubSection }`) project their richer
+/// variants to this binary core enum at the trait boundary in their
+/// `CellSource::row_archetype` impl.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum RowArchetype {
+    /// The row hosts cells at its data columns. `CellSource::cell()`
+    /// returns `Some` per Data column when the consumer populates.
+    /// Cell-mode focus, selection, and edit apply on Data rows.
+    Data,
+    /// The row is a structural grouping band. `CellSource::cell()`
+    /// returns `None` at every column. Cell-mode operations
+    /// (per-column focus, selection, edit) do not apply; the row is
+    /// hit-tested and focused as a whole. Bands typically host a
+    /// disclosure toggle when they have children; widgets paint them
+    /// with a distinct full-width background.
+    Band,
+}
+
+// ----------------------------------------------------------------------------
 // CellSource trait — the universal cell-access seam.
 // ----------------------------------------------------------------------------
 
@@ -177,6 +215,19 @@ pub trait CellSource {
     /// Read the cell at (row_id, column_id). Returns `None` when no cell
     /// exists at this address.
     fn cell(&self, row_id: u64, column_id: ColumnId) -> Option<Cell>;
+
+    /// Row archetype for the given `row_id`. Default returns
+    /// `RowArchetype::Data` so existing `CellSource` impls preserve
+    /// today's behavior (every row hosts cells). Widgets that
+    /// introduce band-archetype rows override this method; their
+    /// `cell()` impl returns `None` at every column for Band rows.
+    ///
+    /// This is the seam by which downstream consumers (paint, hit-test,
+    /// focus, navigation in any cell-addressed widget) know whether a
+    /// row hosts cells without per-column probing.
+    fn row_archetype(&self, _row_id: u64) -> RowArchetype {
+        RowArchetype::Data
+    }
 
     /// Commit a new value to the cell at (row_id, column_id). Returns
     /// `true` to accept, `false` to reject. On rejection, the consumer
