@@ -961,6 +961,21 @@ pub struct ListColors {
     /// `header_background` but still clearly a band — sits between
     /// Section prominence and row content.
     pub subheader_background: Color,
+    /// Translucent overlay painted on top of `header_background` /
+    /// `subheader_background` when the pointer hovers a band row.
+    /// Monochrome modulation (lighten in dark themes, darken in light),
+    /// distinct from the data-row `row_hover` which uses cell-level
+    /// solid replacement. Shared between Section and SubSection
+    /// archetypes (the difference is the base color underneath).
+    pub band_hover_overlay: Color,
+    /// Translucent overlay painted on top of `header_background` /
+    /// `subheader_background` when the band row holds PE focus
+    /// (`PeFocus::Band` targets this row AND PE Outer has focus). More
+    /// pronounced than `band_hover_overlay`. Distinct from data-row
+    /// `row_selected` (blue) — bands use monochrome modulation so their
+    /// active state reads as "cursor on band" without conflating with
+    /// row selection (bands are non-selectable per §10.2).
+    pub band_focused_overlay: Color,
     /// Default row background (alternates with row_background_alt for zebra)
     pub row_background: Color,
     /// Alternate row background for zebra striping (odd rows)
@@ -1100,8 +1115,10 @@ impl ColorSpec {
         let list = ListColors {
             header_background: Color::from_hex(0x1E1E22),
             subheader_background: Color::from_hex(0x212126), // Subdued band, lighter than header, distinct from row_hover (0x232328)
-            row_background: Color::from_hex(0x19191C),       // Same as surfaces.content
-            row_background_alt: Color::from_hex(0x151518),   // Zebra — slightly darker
+            band_hover_overlay: Color::from_hex(0xFFFFFF).with_alpha(0.06), // Lighten on hover (dark theme — overlay over dark band base)
+            band_focused_overlay: Color::from_hex(0xFFFFFF).with_alpha(0.12), // More pronounced lighten when band holds focus
+            row_background: Color::from_hex(0x19191C), // Same as surfaces.content
+            row_background_alt: Color::from_hex(0x151518), // Zebra — slightly darker
             row_hover: Color::from_hex(0x232328),
             row_selected: Color::from_hex(0x1C3454), // Blue-tinted selection
             row_selected_inactive: Color::from_hex(0x182840),
@@ -1207,13 +1224,15 @@ impl ColorSpec {
         let list = ListColors {
             header_background: Color::from_hex(0xDFE1E5), // Distinct from content rows
             subheader_background: Color::from_hex(0xE6E8EC), // Subdued band, lighter than header, distinct from row_hover (0xEBEDEF)
-            row_background: Color::from_hex(0xF5F6F7),       // Same as surfaces.content
-            row_background_alt: Color::from_hex(0xECEEF0),   // Zebra stripe (slightly darker)
-            row_hover: Color::from_hex(0xEBEDEF),            // Subtle darken on hover
-            row_selected: Color::from_hex(0xCCE4F7), // Light blue selection (clearly distinct)
+            band_hover_overlay: Color::from_hex(0x000000).with_alpha(0.06), // Darken on hover (light theme — overlay over light band base)
+            band_focused_overlay: Color::from_hex(0x000000).with_alpha(0.12), // More pronounced darken when band holds focus
+            row_background: Color::from_hex(0xF5F6F7), // Same as surfaces.content
+            row_background_alt: Color::from_hex(0xECEEF0), // Zebra stripe (slightly darker)
+            row_hover: Color::from_hex(0xEBEDEF),      // Subtle darken on hover
+            row_selected: Color::from_hex(0xCCE4F7),   // Light blue selection (clearly distinct)
             row_selected_inactive: Color::from_hex(0xDCE8F0), // Subdued blue when unfocused
-            text: Color::from_hex(0x1C1E22),         // Same as typography.primary
-            text_selected: Color::from_hex(0x1C1E22), // Dark text on light blue selection
+            text: Color::from_hex(0x1C1E22),           // Same as typography.primary
+            text_selected: Color::from_hex(0x1C1E22),  // Dark text on light blue selection
             selection_indicator: Color::from_hex(0x2680C2), // Blue indicator stripe
             pinned_tint: Color::from_hex(0x8090A8).with_alpha(0.26), // Cool steel-gray tint for pinned columns
         };

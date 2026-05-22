@@ -805,21 +805,28 @@ impl Widget for PropertyEditorBody {
         let tree_col_id = core.tree_column_id;
         let slots: Vec<_> = core.hts.column_layout().body_slots().collect();
         let focused = core.focused;
-        let row_meta: Vec<(bool, bool, bool)> = self
+        let row_meta: Vec<(PropertyNodeKind, bool, bool)> = self
             .visible_rows
             .iter()
             .map(|vr| {
-                let is_section = core.property_nodes.get(&vr.node_id).map_or(false, |n| {
-                    matches!(
-                        n.kind,
-                        PropertyNodeKind::Section | PropertyNodeKind::SubSection
-                    )
-                });
+                // Archetype is canonical here — paint sites derive both
+                // the "is this a band?" predicate and the "which band
+                // color?" choice from `kind`. Default to Data when the
+                // row is absent from property_nodes (data not yet
+                // loaded or stale id).
+                let kind = core
+                    .property_nodes
+                    .get(&vr.node_id)
+                    .map_or(PropertyNodeKind::Data, |n| n.kind);
                 let is_selected = core.selection.is_selected(vr.node_id);
                 let is_focused = core.selection.is_focused(vr.node_id);
-                (is_section, is_selected, is_focused)
+                (kind, is_selected, is_focused)
             })
             .collect();
+        // Snapshot `hovered_cell` here (rather than only in the B3b
+        // second-borrow block below) so pass 2 can paint
+        // `band_hover_overlay` on the matching band row.
+        let hovered_cell_for_bands = core.hovered_cell;
         drop(core);
 
         let base_x = rect.x;
@@ -835,33 +842,97 @@ impl Widget for PropertyEditorBody {
             .find(|s| Some(s.column_id) == tree_col_id)
             .copied();
 
-        // SPEC §14.3 pass 2: per-row backgrounds. Section header strip
-        // wins over selection (sections are non-selectable per SPEC §10.2
-        // — the strip background is the dominant visual). Otherwise,
-        // selected rows get the active / inactive selection color.
-        // No row-spanning focus border is painted (INV-PE-CELL-FOCUS-ONLY,
-        // §9.1). Focus is indicated by the per-cell border at the bottom
-        // of paint (§14.3 pass 8, LAYER_FOCUS).
-        for (i, _vr) in self.visible_rows.iter().enumerate() {
-            let (is_section, is_selected, _is_focused) = row_meta[i];
+        // SPEC §14.3 pass 2: per-row backgrounds. Archetype dispatches:
+        //
+        //  - Section    → `header_background` (prominent band).
+        //  - SubSection → `subheader_background` (subordinate band).
+        //  - Data       → `row_selected[_inactive]` when selected;
+        //                 otherwise no paint (default row_background
+        //                 from pass 1 shows through).
+        //
+        // Band states layered on top of the base band color at the same
+        // Z (LAYER_CONTENT - 2), insertion order:
+        //
+        //  - `band_hover_overlay` when the pointer hovers the band
+        //    (hovered_cell.row matches — partial coverage in T5,
+        //    extends to whole-band in T6).
+        //  - `band_focused_overlay` when PE focus is on this band
+        //    (`PeFocus::Band` row matches `selection.focus_key`) AND
+        //    PE Outer has focus. Distinct from data-row selection
+        //    blue: bands use monochrome modulation per the band-paint
+        //    feedback design (§5.5.1).
+        //
+        // INV-PE-CELL-FOCUS-ONLY (§9.1): no row-spanning cell focus
+        // border. Cell focus is the per-cell border in pass 8 (LAYER_FOCUS);
+        // bands have no per-cell focus — their `focused_overlay` IS the
+        // active-state indicator.
+        let hovered_row: Option<u64> = hovered_cell_for_bands.map(|(r, _)| r);
+        for (i, vr) in self.visible_rows.iter().enumerate() {
+            let (kind, is_selected, is_focused_row) = row_meta[i];
             let row_y = row_y_abs(i);
             let row_rect = RectF::new(base_x, row_y, row_bg_width, row_height);
+            let row_id = vr.node_id;
 
-            if is_section {
-                cx.scene.push_rect(
-                    row_rect,
-                    list_colors.header_background,
-                    LAYER_CONTENT - 2,
-                    None,
-                );
-            } else if is_selected {
-                let sel_color = if focused {
-                    list_colors.row_selected
-                } else {
-                    list_colors.row_selected_inactive
-                };
-                cx.scene
-                    .push_rect(row_rect, sel_color, LAYER_CONTENT - 2, None);
+            match kind {
+                PropertyNodeKind::Section => {
+                    cx.scene.push_rect(
+                        row_rect,
+                        list_colors.header_background,
+                        LAYER_CONTENT - 2,
+                        None,
+                    );
+                    if hovered_row == Some(row_id) {
+                        cx.scene.push_rect(
+                            row_rect,
+                            list_colors.band_hover_overlay,
+                            LAYER_CONTENT - 2,
+                            None,
+                        );
+                    }
+                    if is_focused_row && focused {
+                        cx.scene.push_rect(
+                            row_rect,
+                            list_colors.band_focused_overlay,
+                            LAYER_CONTENT - 2,
+                            None,
+                        );
+                    }
+                }
+                PropertyNodeKind::SubSection => {
+                    cx.scene.push_rect(
+                        row_rect,
+                        list_colors.subheader_background,
+                        LAYER_CONTENT - 2,
+                        None,
+                    );
+                    if hovered_row == Some(row_id) {
+                        cx.scene.push_rect(
+                            row_rect,
+                            list_colors.band_hover_overlay,
+                            LAYER_CONTENT - 2,
+                            None,
+                        );
+                    }
+                    if is_focused_row && focused {
+                        cx.scene.push_rect(
+                            row_rect,
+                            list_colors.band_focused_overlay,
+                            LAYER_CONTENT - 2,
+                            None,
+                        );
+                    }
+                }
+                PropertyNodeKind::Data => {
+                    if is_selected {
+                        let sel_color = if focused {
+                            list_colors.row_selected
+                        } else {
+                            list_colors.row_selected_inactive
+                        };
+                        cx.scene
+                            .push_rect(row_rect, sel_color, LAYER_CONTENT - 2, None);
+                    }
+                }
             }
         }
 
@@ -885,7 +956,11 @@ impl Widget for PropertyEditorBody {
             let text_padding = theme.list_geom.padding_x;
 
             for (i, vr) in self.visible_rows.iter().enumerate() {
-                let (is_section, is_selected, _is_focused) = row_meta[i];
+                let (kind, is_selected, _is_focused) = row_meta[i];
+                let is_section = matches!(
+                    kind,
+                    PropertyNodeKind::Section | PropertyNodeKind::SubSection
+                );
                 let row_y = row_y_abs(i);
                 let text_color = if is_selected {
                     list_colors.text_selected
@@ -982,7 +1057,11 @@ impl Widget for PropertyEditorBody {
         // itself); Bool cell (always-mounted Checkbox paints itself).
         // --------------------------------------------------------------------
         for (i, _vr) in self.visible_rows.iter().enumerate() {
-            let (is_section, is_selected, _is_focused) = row_meta[i];
+            let (kind, is_selected, _is_focused) = row_meta[i];
+            let is_section = matches!(
+                kind,
+                PropertyNodeKind::Section | PropertyNodeKind::SubSection
+            );
             let row_y = row_y_abs(i);
             let row_id = self.visible_rows[i].node_id;
 
@@ -1144,7 +1223,12 @@ impl Widget for PropertyEditorBody {
                 .visible_rows
                 .iter()
                 .enumerate()
-                .filter(|(i, _)| row_meta[*i].0)
+                .filter(|(i, _)| {
+                    matches!(
+                        row_meta[*i].0,
+                        PropertyNodeKind::Section | PropertyNodeKind::SubSection
+                    )
+                })
                 .map(|(i, _)| {
                     let y = row_y_abs(i);
                     (y, y + row_height)
