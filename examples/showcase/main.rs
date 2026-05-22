@@ -1,0 +1,836 @@
+// Halcyon — Showcase App
+// Single-screen demo with tabbed navigation, breadcrumbs, and status bar.
+// Content for each section is added in subsequent tasks.
+
+use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
+use halcyon::core::event::FusedInputEvent;
+use halcyon::core::layout::FlexParams;
+use halcyon::core::paint::Color;
+use halcyon::core::scroll_container::HorizontalScrollLink;
+use halcyon::core::widget::Widget;
+use halcyon::core::widget_tree::NodeId;
+use halcyon::model::breadcrumbs::{BreadcrumbsSink, breadcrumbs_sink};
+use halcyon::model::tab_bar::{TabBarSink, tab_bar_sink};
+use halcyon::prelude::*;
+use halcyon::widgets::breadcrumbs::{Breadcrumbs, CrumbId};
+use halcyon::widgets::divider::Divider;
+use halcyon::widgets::flow_grid::FlowGrid;
+use halcyon::widgets::gauge::{
+    Gauge, GaugeConfig, GaugeFillStyle, GaugeMode, GaugeTickMarks, GaugeZone,
+};
+use halcyon::widgets::groupbox::GroupBox;
+use halcyon::widgets::linear_gauge::{
+    LinearGauge, LinearGaugeConfig, LinearGaugeOrientation, paint_linear_gauge,
+};
+use halcyon::widgets::list_view::{CellPainter, DefaultCellPainter, ListView};
+use halcyon::widgets::panel::Panel;
+use halcyon::widgets::progress_bar::ProgressBar;
+use halcyon::widgets::scroll_area::ScrollArea;
+use halcyon::widgets::sparkline::{Sparkline, SparklineConfig};
+use halcyon::widgets::tab_bar::{TabBar, TabId};
+use halcyon::widgets::tabular_view::Column;
+use halcyon::widgets::tabular_view::column::ColumnId;
+use halcyon::widgets::tabular_view::data_adapter::{
+    CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode,
+    ValueState,
+};
+use halcyon::widgets::tabular_view::row::RowId;
+use std::cell::Cell;
+use std::collections::VecDeque;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+mod tab_controls;
+mod tab_indicators;
+mod tab_tables;
+
+// ─── Section enum ────────────────────────────────────────
+//
+// Seven honest widget categories. Each variant maps to one tab.
+// Tab order = enum declaration order (tab_id derives from discriminant).
+// Per-tab content is built by a dedicated `build_<section>` method;
+// tabs without a dedicated method fall through to the placeholder
+// Label in `build()`.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Section {
+    Indicators,
+    Controls,
+    Text,
+    Tables,
+    LiveData,
+    Plot,
+    Overlays,
+}
+
+impl Section {
+    fn label(self) -> &'static str {
+        match self {
+            Section::Indicators => "Indicators",
+            Section::Controls => "Controls",
+            Section::Text => "Text",
+            Section::Tables => "Tables",
+            Section::LiveData => "Live Data",
+            Section::Plot => "Plot",
+            Section::Overlays => "Overlays",
+        }
+    }
+
+    fn tab_id(self) -> TabId {
+        TabId(self as u32 + 1)
+    }
+
+    fn from_tab_id(id: TabId) -> Option<Self> {
+        match id.0 {
+            1 => Some(Section::Indicators),
+            2 => Some(Section::Controls),
+            3 => Some(Section::Text),
+            4 => Some(Section::Tables),
+            5 => Some(Section::LiveData),
+            6 => Some(Section::Plot),
+            7 => Some(Section::Overlays),
+            _ => None,
+        }
+    }
+
+    fn all() -> &'static [Section] {
+        &[
+            Section::Indicators,
+            Section::Controls,
+            Section::Text,
+            Section::Tables,
+            Section::LiveData,
+            Section::Plot,
+            Section::Overlays,
+        ]
+    }
+}
+
+// ─── Random target generator ─────────────────────────────
+
+struct JumpGenerator {
+    value: f64,
+    min: f64,
+    max: f64,
+    seed: u64,
+    interval: Duration,
+    last_jump: Instant,
+}
+
+impl JumpGenerator {
+    fn new(initial: f64, min: f64, max: f64, seed: u64, interval_ms: u64) -> Self {
+        Self {
+            value: initial,
+            min,
+            max,
+            seed,
+            interval: Duration::from_millis(interval_ms),
+            last_jump: Instant::now(),
+        }
+    }
+
+    fn poll(&mut self) -> Option<f64> {
+        let now = Instant::now();
+        if now.duration_since(self.last_jump) >= self.interval {
+            self.last_jump = now;
+            self.seed = self
+                .seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let rand_norm = ((self.seed >> 32) as f64) / (u32::MAX as f64);
+            self.value = self.min + rand_norm * (self.max - self.min);
+            Some(self.value)
+        } else {
+            None
+        }
+    }
+}
+
+// ─── Spring-damper ───────────────────────────────────────
+
+struct SpringDamper {
+    position: f64,
+    velocity: f64,
+    target: f64,
+}
+
+impl SpringDamper {
+    fn new(initial: f64) -> Self {
+        Self {
+            position: initial,
+            velocity: 0.0,
+            target: initial,
+        }
+    }
+
+    fn set_target(&mut self, target: f64) {
+        self.target = target;
+    }
+
+    fn step(&mut self, dt: f64) -> f64 {
+        let diff = self.target - self.position;
+        if diff.abs() < 0.01 && self.velocity.abs() < 0.01 {
+            self.position = self.target;
+            self.velocity = 0.0;
+            return self.position;
+        }
+
+        // Substep for numerical stability at low frame rates.
+        // Explicit Euler diverges with stiffness=400 when dt > ~0.01.
+        let max_sub_dt = 0.004;
+        let substeps = ((dt / max_sub_dt).ceil() as usize).max(1);
+        let sub_dt = dt / substeps as f64;
+
+        let stiffness = 400.0;
+        let damping = 40.0;
+
+        for _ in 0..substeps {
+            let diff = self.target - self.position;
+            let force = diff * stiffness - self.velocity * damping;
+            self.velocity += force * sub_dt;
+            self.position += self.velocity * sub_dt;
+        }
+        self.position
+    }
+}
+
+// ─── Metric ──────────────────────────────────────────────
+
+struct Metric {
+    jump: JumpGenerator,
+    spring: SpringDamper,
+    value: f64,
+    history: Option<VecDeque<f64>>,
+}
+
+impl Metric {
+    fn new(
+        initial: f64,
+        min: f64,
+        max: f64,
+        seed: u64,
+        interval_ms: u64,
+        keep_history: bool,
+    ) -> Self {
+        Self {
+            jump: JumpGenerator::new(initial, min, max, seed, interval_ms),
+            spring: SpringDamper::new(initial),
+            value: initial,
+            history: if keep_history {
+                Some(VecDeque::with_capacity(360))
+            } else {
+                None
+            },
+        }
+    }
+
+    fn tick(&mut self, dt: f64) {
+        if let Some(new_val) = self.jump.poll() {
+            self.spring.set_target(new_val);
+        }
+        self.value = self.spring.step(dt);
+        if let Some(ref mut hist) = self.history {
+            hist.push_back(self.value);
+            if hist.len() > 360 {
+                hist.pop_front();
+            }
+        }
+    }
+
+    fn push(&mut self, val: f64) {
+        self.value = val;
+        if let Some(ref mut hist) = self.history {
+            hist.push_back(val);
+            if hist.len() > 360 {
+                hist.pop_front();
+            }
+        }
+    }
+}
+
+// ─── Log / Alert entries ─────────────────────────────────
+
+struct LogEntry {
+    timestamp: String,
+    level: LogLevel,
+    message: String,
+}
+
+#[derive(Clone, Copy)]
+enum LogLevel {
+    Info,
+    Warning,
+    Error,
+}
+
+impl LogLevel {
+    fn tag(self) -> &'static str {
+        match self {
+            LogLevel::Info => "INFO",
+            LogLevel::Warning => "WARN",
+            LogLevel::Error => "ERROR",
+        }
+    }
+}
+
+struct AlertEntry {
+    message: String,
+    level: LogLevel,
+}
+
+// ─── DataEngine ──────────────────────────────────────────
+
+const LOG_MESSAGES: &[(&str, LogLevel)] = &[
+    ("Connection accepted from 10.0.3.42:8080", LogLevel::Info),
+    ("Worker thread pool resized to 8", LogLevel::Info),
+    ("Health check passed: all services nominal", LogLevel::Info),
+    ("Cache hit ratio dropped below 80%", LogLevel::Warning),
+    ("Disk usage on /var/log exceeds 85%", LogLevel::Warning),
+    ("Request latency spike: p99 > 500ms", LogLevel::Warning),
+    (
+        "Failed to reach upstream service: timeout after 30s",
+        LogLevel::Error,
+    ),
+    (
+        "Out of memory on worker-03: OOM killer invoked",
+        LogLevel::Error,
+    ),
+    ("TLS certificate expires in 7 days", LogLevel::Warning),
+    ("Backup completed: 2.3 GB compressed", LogLevel::Info),
+    (
+        "Slow query detected: 4.2s on SELECT inventory",
+        LogLevel::Warning,
+    ),
+    ("Authentication failure from 192.168.1.99", LogLevel::Error),
+    ("Scheduled maintenance window begins in 2h", LogLevel::Info),
+    (
+        "Replica lag exceeds threshold: 12s behind primary",
+        LogLevel::Error,
+    ),
+    (
+        "Config reload successful: 3 services updated",
+        LogLevel::Info,
+    ),
+    (
+        "Rate limit triggered: 429 responses to client batch-07",
+        LogLevel::Warning,
+    ),
+];
+
+const ALERT_MESSAGES: &[(&str, LogLevel)] = &[
+    ("CPU usage critical: 95%", LogLevel::Error),
+    ("Memory pressure high: swapping detected", LogLevel::Warning),
+    ("Node node-03 unreachable", LogLevel::Error),
+    ("Disk IOPS saturated", LogLevel::Warning),
+    ("Service mesh route flap detected", LogLevel::Warning),
+    (
+        "Automated failover triggered for db-primary",
+        LogLevel::Error,
+    ),
+];
+
+struct DataEngine {
+    // Fake demo metrics for radial gauges
+    alpha: Metric,
+    beta: Metric,
+    gamma: Metric,
+    delta: Metric,
+    omega: Metric,
+
+    // Fake sparkline-only metrics
+    spark_a: Metric,
+    spark_b: Metric,
+
+    // Log generator
+    logs: VecDeque<LogEntry>,
+    log_seed: u64,
+    log_interval: Duration,
+    last_log: Instant,
+
+    // Alert generator
+    pending_alerts: Vec<AlertEntry>,
+    alert_seed: u64,
+    alert_interval: Duration,
+    last_alert: Instant,
+
+    // Uptime tracking
+    start_time: Instant,
+
+    // Timing
+    last_frame: Instant,
+}
+
+impl DataEngine {
+    fn new() -> Self {
+        let now = Instant::now();
+
+        Self {
+            alpha: Metric::new(45.0, 0.0, 100.0, 0xDEAD_BEEF, 37, true),
+            beta: Metric::new(60.0, 0.0, 100.0, 0xCAFE_BABE, 62, true),
+            gamma: Metric::new(30.0, 0.0, 100.0, 0x1337_C0DE, 100, true),
+            delta: Metric::new(15.0, 0.0, 100.0, 0xBAAD_F00D, 80, true),
+            omega: Metric::new(0.0, -100.0, 100.0, 0xFACE_CAFE, 120, true),
+            spark_a: Metric::new(500.0, 0.0, 1000.0, 0xB001_0001, 33, true),
+            spark_b: Metric::new(200.0, 0.0, 500.0, 0xB001_0002, 55, true),
+            logs: VecDeque::with_capacity(500),
+            log_seed: 0xF00D_FACE,
+            log_interval: Duration::from_millis(300),
+            last_log: now,
+            pending_alerts: Vec::new(),
+            alert_seed: 0xDECA_FBAD,
+            alert_interval: Duration::from_secs(3),
+            last_alert: now,
+            start_time: now,
+            last_frame: now,
+        }
+    }
+
+    fn tick(&mut self) {
+        let now = Instant::now();
+
+        // ALL metrics use fake SpringDamper data
+        let dt = now.duration_since(self.last_frame).as_secs_f64().min(0.1);
+        self.last_frame = now;
+        self.alpha.tick(dt);
+        self.beta.tick(dt);
+        self.gamma.tick(dt);
+        self.delta.tick(dt);
+        self.omega.tick(dt);
+        self.spark_a.tick(dt);
+        self.spark_b.tick(dt);
+
+        // Generate log lines (on their own timers)
+        if now.duration_since(self.last_log) >= self.log_interval {
+            self.last_log = now;
+            self.log_seed = self
+                .log_seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let entry = self.generate_log();
+            self.logs.push_back(entry);
+            if self.logs.len() > 500 {
+                self.logs.pop_front();
+            }
+            // Randomize next interval (200-800ms)
+            let rand_norm = ((self.log_seed >> 33) as f64) / (u32::MAX as f64);
+            self.log_interval = Duration::from_millis(200 + (rand_norm * 600.0) as u64);
+        }
+
+        // Generate alerts
+        if now.duration_since(self.last_alert) >= self.alert_interval {
+            self.last_alert = now;
+            self.alert_seed = self
+                .alert_seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let alert = self.generate_alert();
+            self.pending_alerts.push(alert);
+            // Randomize next interval (2-6s)
+            let rand_norm = ((self.alert_seed >> 33) as f64) / (u32::MAX as f64);
+            self.alert_interval = Duration::from_secs(2 + (rand_norm * 4.0) as u64);
+        }
+    }
+
+    fn take_alerts(&mut self) -> Vec<AlertEntry> {
+        std::mem::take(&mut self.pending_alerts)
+    }
+
+    fn uptime(&self) -> Duration {
+        self.start_time.elapsed()
+    }
+
+    fn generate_log(&self) -> LogEntry {
+        let idx = ((self.log_seed >> 40) as usize) % LOG_MESSAGES.len();
+        let (msg, level) = LOG_MESSAGES[idx];
+        let uptime = self.start_time.elapsed();
+        let secs = uptime.as_secs();
+        LogEntry {
+            timestamp: format!(
+                "{:02}:{:02}:{:02}",
+                secs / 3600,
+                (secs % 3600) / 60,
+                secs % 60
+            ),
+            level,
+            message: msg.to_string(),
+        }
+    }
+
+    fn generate_alert(&self) -> AlertEntry {
+        let idx = ((self.alert_seed >> 40) as usize) % ALERT_MESSAGES.len();
+        let (msg, level) = ALERT_MESSAGES[idx];
+        AlertEntry {
+            message: msg.to_string(),
+            level,
+        }
+    }
+}
+
+// ─── Screen ──────────────────────────────────────────────
+
+struct ShowcaseScreen {
+    placeholder: Label,
+    current_section: Section,
+    tab_sink: TabBarSink,
+    breadcrumb_sink: BreadcrumbsSink,
+    engine: DataEngine,
+    frame_count: u64,
+    last_fps_update: Instant,
+    fps: f64,
+    needs_rebuild: bool,
+    // Pre-allocated formatter closures (avoid per-frame Arc allocation)
+    fmt_pct: Arc<dyn Fn(f64) -> String>,
+    fmt_pct1: Arc<dyn Fn(f64) -> String>,
+    fmt_val: Arc<dyn Fn(f64) -> String>,
+    fmt_ms: Arc<dyn Fn(f64) -> String>,
+    fmt_int: Arc<dyn Fn(f64) -> String>,
+    // Retained widget NodeIds for data updates (avoid rebuild)
+    gauge_ids: Vec<NodeId>,
+    core_ids: Vec<NodeId>,
+    sparkline_ids: Vec<NodeId>,
+    spark_value_label_ids: Vec<NodeId>,
+    progress_ids: Vec<NodeId>,
+    fps_label_id: Option<NodeId>,
+    uptime_label_id: Option<NodeId>,
+}
+
+impl ShowcaseScreen {
+    fn new() -> Self {
+        Self {
+            placeholder: Label::new(""),
+            current_section: Section::Indicators,
+            tab_sink: tab_bar_sink(),
+            breadcrumb_sink: breadcrumbs_sink(),
+            engine: DataEngine::new(),
+            frame_count: 0,
+            last_fps_update: Instant::now(),
+            fps: 0.0,
+            needs_rebuild: true,
+            fmt_pct: Arc::new(|v: f64| format!("{:.1}%", v)),
+            fmt_pct1: Arc::new(|v: f64| format!("{:.0}%", v)),
+            fmt_val: Arc::new(|v: f64| format!("{:.1}", v)),
+            fmt_ms: Arc::new(|v: f64| format!("{:.0}ms", v)),
+            fmt_int: Arc::new(|v: f64| format!("{:.0}", v)),
+            gauge_ids: Vec::new(),
+            core_ids: Vec::new(),
+            sparkline_ids: Vec::new(),
+            spark_value_label_ids: Vec::new(),
+            progress_ids: Vec::new(),
+            fps_label_id: None,
+            uptime_label_id: None,
+        }
+    }
+}
+
+impl ShowcaseScreen {
+    fn update_values(&self, tree: &mut halcyon::core::widget_tree::WidgetTree) {
+        use halcyon::core::widget_tree::WidgetDirty;
+        use halcyon::widgets::gauge::Gauge;
+        use halcyon::widgets::linear_gauge::LinearGauge;
+        use halcyon::widgets::sparkline::Sparkline;
+
+        // Update main gauges
+        let gauge_metrics = [
+            &self.engine.alpha,
+            &self.engine.beta,
+            &self.engine.gamma,
+            &self.engine.delta,
+            &self.engine.omega,
+        ];
+        for (&node_id, metric) in self.gauge_ids.iter().zip(gauge_metrics.iter()) {
+            if let Some(node) = tree.node_mut(node_id) {
+                if let Some(gauge) = node.widget.as_any_mut().downcast_mut::<Gauge>() {
+                    gauge.set_value(metric.value);
+                }
+                node.dirty_flags = WidgetDirty::PaintOnly;
+            }
+        }
+
+        // Update core gauges
+        let core_bar_metrics = [
+            &self.engine.alpha,
+            &self.engine.beta,
+            &self.engine.gamma,
+            &self.engine.delta,
+            &self.engine.omega,
+            &self.engine.spark_a,
+            &self.engine.spark_b,
+        ];
+        for (&node_id, metric) in self.core_ids.iter().zip(core_bar_metrics.iter()) {
+            if let Some(node) = tree.node_mut(node_id) {
+                if let Some(lg) = node.widget.as_any_mut().downcast_mut::<LinearGauge>() {
+                    lg.set_value(metric.value);
+                }
+                node.dirty_flags = WidgetDirty::PaintOnly;
+            }
+        }
+
+        // Update sparklines
+        let spark_metrics: Vec<&Metric> = vec![
+            &self.engine.alpha,
+            &self.engine.beta,
+            &self.engine.gamma,
+            &self.engine.delta,
+            &self.engine.omega,
+            &self.engine.spark_a,
+            &self.engine.spark_b,
+        ];
+        for (&node_id, metric) in self.sparkline_ids.iter().zip(spark_metrics.iter()) {
+            if let Some(node) = tree.node_mut(node_id) {
+                if let Some(spark) = node.widget.as_any_mut().downcast_mut::<Sparkline>() {
+                    if let Some(hist) = &metric.history {
+                        spark.set_data(hist.iter().copied().collect());
+                    }
+                }
+                node.dirty_flags = WidgetDirty::PaintOnly;
+            }
+        }
+
+        // Update sparkline value labels
+        let spark_label_metrics: Vec<&Metric> = vec![
+            &self.engine.alpha,
+            &self.engine.beta,
+            &self.engine.gamma,
+            &self.engine.delta,
+            &self.engine.omega,
+            &self.engine.spark_a,
+            &self.engine.spark_b,
+        ];
+        for (&node_id, metric) in self
+            .spark_value_label_ids
+            .iter()
+            .zip(spark_label_metrics.iter())
+        {
+            if let Some(node) = tree.node_mut(node_id) {
+                if let Some(label) = node.widget.as_any_mut().downcast_mut::<Label>() {
+                    label.set_text(format!("{:.1}", metric.value));
+                }
+                node.dirty_flags = WidgetDirty::PaintOnly;
+            }
+        }
+
+        // Update progress bars
+        let pb_values = [
+            (self.engine.beta.value / 100.0) as f32,
+            (self.engine.omega.value / 100.0) as f32,
+        ];
+        for (&node_id, &val) in self.progress_ids.iter().zip(pb_values.iter()) {
+            if let Some(node) = tree.node_mut(node_id) {
+                if let Some(pb) = node
+                    .widget
+                    .as_any_mut()
+                    .downcast_mut::<halcyon::widgets::progress_bar::ProgressBar>()
+                {
+                    pb.set_value(val);
+                }
+                node.dirty_flags = WidgetDirty::PaintOnly;
+            }
+        }
+
+        // Update FPS label
+        if let Some(node_id) = self.fps_label_id {
+            if let Some(node) = tree.node_mut(node_id) {
+                if let Some(label) = node.widget.as_any_mut().downcast_mut::<Label>() {
+                    label.set_text(format!("{:.0} fps", self.fps));
+                }
+                node.dirty_flags = WidgetDirty::PaintOnly;
+            }
+        }
+
+        // Update uptime label
+        if let Some(node_id) = self.uptime_label_id {
+            let uptime = self.engine.uptime();
+            if let Some(node) = tree.node_mut(node_id) {
+                if let Some(label) = node.widget.as_any_mut().downcast_mut::<Label>() {
+                    label.set_text(format!(
+                        "uptime: {:02}:{:02}:{:02}",
+                        uptime.as_secs() / 3600,
+                        (uptime.as_secs() % 3600) / 60,
+                        uptime.as_secs() % 60,
+                    ));
+                }
+                node.dirty_flags = WidgetDirty::PaintOnly;
+            }
+        }
+    }
+}
+
+impl Screen for ShowcaseScreen {
+    fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+        // Clear retained IDs — tree is being rebuilt
+        self.gauge_ids.clear();
+        self.core_ids.clear();
+        self.sparkline_ids.clear();
+        self.spark_value_label_ids.clear();
+        self.progress_ids.clear();
+        self.fps_label_id = None;
+        self.uptime_label_id = None;
+
+        // BG prepass: Panel as root (bare Flex causes INV-BG-PREPASS crash)
+        let panel_node = cx.mount_child(Box::new(Label::new("")));
+        let outer = cx.tree.add_child(
+            panel_node,
+            Box::new(Flex::column().with_background(cx.app.theme.colors.surfaces.base0)),
+            None,
+            0,
+        );
+        halcyon::replace_widget!(cx.tree, panel_node, Panel::new(outer).with_padding(0.0));
+
+        // slot 0: top padding
+        cx.tree
+            .add_child(outer, Box::new(FixedSpacer::vertical(4.0)), None, 0);
+
+        // slot 1: breadcrumbs
+        let mut breadcrumbs = Breadcrumbs::new(self.breadcrumb_sink.clone());
+        breadcrumbs.set_crumbs(&[
+            (CrumbId(0), "Halcyon Showcase", true),
+            (
+                CrumbId(self.current_section as u32 + 1),
+                self.current_section.label(),
+                true,
+            ),
+        ]);
+        breadcrumbs.set_current_crumb(Some(CrumbId(self.current_section as u32 + 1)));
+        cx.tree.add_child(outer, Box::new(breadcrumbs), None, 1);
+
+        // slot 2: spacer
+        cx.tree
+            .add_child(outer, Box::new(FixedSpacer::vertical(2.0)), None, 2);
+
+        // slot 3: tab bar
+        let mut tab_bar = TabBar::new(self.tab_sink.clone());
+        let tabs: Vec<(TabId, &str, bool)> = Section::all()
+            .iter()
+            .map(|s| (s.tab_id(), s.label(), true))
+            .collect();
+        tab_bar.set_tabs(&tabs);
+        tab_bar.set_active_tab(Some(self.current_section.tab_id()));
+        cx.tree.add_child(outer, Box::new(tab_bar), None, 3);
+
+        // slot 4: divider
+        cx.tree
+            .add_child(outer, Box::new(Divider::horizontal()), None, 4);
+
+        // slot 5: spacer
+        cx.tree
+            .add_child(outer, Box::new(FixedSpacer::vertical(4.0)), None, 5);
+
+        // slot 6: content area — always fills available space
+        let content_node = cx.tree.add_child(outer, Box::new(Flex::column()), None, 6);
+        cx.tree.set_flex(content_node, FlexParams::flexible(1.0));
+
+        match self.current_section {
+            Section::Indicators => self.build_indicators(cx, content_node),
+            Section::Controls => self.build_controls(cx, content_node),
+            Section::Tables => self.build_tables(cx, content_node),
+            _ => {
+                let content_text = format!(
+                    "{} \u{2014} CPU: {:.1}%  MEM: {:.1}%",
+                    self.current_section.label(),
+                    self.engine.alpha.value,
+                    self.engine.beta.value,
+                );
+                cx.tree
+                    .add_child(content_node, Box::new(Label::new(&content_text)), None, 0);
+            }
+        }
+
+        // slot 7: divider
+        cx.tree
+            .add_child(outer, Box::new(Divider::horizontal()), None, 7);
+
+        // slot 8: status bar row
+        let uptime = self.engine.uptime();
+        let uptime_str = format!(
+            "uptime: {:02}:{:02}:{:02}",
+            uptime.as_secs() / 3600,
+            (uptime.as_secs() % 3600) / 60,
+            uptime.as_secs() % 60,
+        );
+        let fps_str = format!("{:.0} fps", self.fps);
+
+        let status_row =
+            cx.tree
+                .add_child(outer, Box::new(Flex::row().with_spacing(16.0)), None, 8);
+        let status_spacer = cx
+            .tree
+            .add_child(status_row, Box::new(FlexSpacer::new()), None, 0);
+        cx.tree.set_flex(status_spacer, FlexParams::flexible(1.0));
+        let fps_id = cx
+            .tree
+            .add_child(status_row, Box::new(Label::new(&fps_str)), None, 1);
+        self.fps_label_id = Some(fps_id);
+        cx.tree
+            .add_child(status_row, Box::new(Label::new("\u{2502}")), None, 2);
+        let uptime_id = cx
+            .tree
+            .add_child(status_row, Box::new(Label::new(&uptime_str)), None, 3);
+        self.uptime_label_id = Some(uptime_id);
+        cx.tree
+            .add_child(status_row, Box::new(Label::new("\u{2502}")), None, 4);
+        cx.tree
+            .add_child(status_row, Box::new(Label::new("GPU: active")), None, 5);
+
+        // slot 9: bottom padding
+        cx.tree
+            .add_child(outer, Box::new(FixedSpacer::vertical(4.0)), None, 9);
+
+        &mut self.placeholder
+    }
+
+    fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
+        // Demo Law: never consume input, never consume Escape
+        false
+    }
+
+    fn flush_pending_actions(&mut self, _cx: &mut ScreenContext<'_>) {
+        // Poll selection sinks once per frame, after all events have routed.
+        // Doing this in handle_input (per-event, before dispatch) misses
+        // single-event activations like `i` (TextInput only, no follow-up
+        // KeyUp) that set the sink during dispatch_engine_action.
+        if let Some(id) = self.tab_sink.take() {
+            if let Some(section) = Section::from_tab_id(id) {
+                self.current_section = section;
+                self.needs_rebuild = true;
+            }
+        }
+
+        // Poll breadcrumb sink — clicking "Halcyon Ops" goes to Dashboard
+        if let Some(crumb_id) = self.breadcrumb_sink.take() {
+            if crumb_id == CrumbId(0) {
+                self.current_section = Section::Indicators;
+                self.needs_rebuild = true;
+            }
+        }
+    }
+
+    fn take_rebuild_flag(&mut self) -> bool {
+        std::mem::replace(&mut self.needs_rebuild, false)
+    }
+
+    fn update(&mut self, tree: &mut halcyon::core::widget_tree::WidgetTree) {
+        self.engine.tick();
+        if !self.gauge_ids.is_empty() {
+            self.update_values(tree);
+        }
+
+        self.frame_count += 1;
+        let now = Instant::now();
+        let elapsed = now.duration_since(self.last_fps_update).as_secs_f64();
+        if elapsed >= 0.5 {
+            self.fps = self.frame_count as f64 / elapsed;
+            self.frame_count = 0;
+            self.last_fps_update = now;
+        }
+    }
+
+    fn mark_rebuild(&mut self) {}
+
+    fn on_enter(&mut self, _cx: &mut ScreenContext<'_>) {}
+}
+
+fn main() {
+    let app = App::new(AppConfig::new("Halcyon \u{2014} Showcase").with_size(780.0, 900.0));
+    app.run(ShowcaseScreen::new());
+}
