@@ -723,7 +723,9 @@ This satisfies SPEC-HAL-002 §3.1 (no direct references between UI elements) and
 - `PeFocus::Band { row_id }`: PE paints no extra focus rectangle. The band's distinct background (§14.3 band paint pass) carries the focused state visually. The disclosure toggle child widget, when focused via Tab into capture, paints its own framework focus ring per SPEC-HAL-328; that is the band-focus affordance.
 - `PeFocus::None`: no focus indicator.
 
-The indicator is emitted as a discrete paint pass (§14.3 pass 9) independent of per-cell content iteration.
+The indicator is emitted as step 4c of the unified per-cell loop (§14.3 pass 4), in the same iteration that emits hover overlay (4a) and cell content (4b).
+
+**INV-CELL-PAINT-UNIFORM.** PE Body's paint pipeline contains exactly one per-cell iteration loop for `RowArchetype::Data` rows. That loop iterates every column slot uniformly and dispatches cell content by the column's registered cell kind inside the loop body. Hover, focus, and selection affordances apply across every cell of every kind through the same structural primitive. No paint pass at the outer structural level may branch on a specific `ColumnId` value. Cell-kind dispatch — `ColumnKind`, or the richer kind metadata that replaces it when introduced — is the only legal column-discrimination mechanism, applied inside the per-cell loop body. The row-archetype fork at the row level (Band vs Data) is the only structural fork in the paint pipeline.
 
 ## 9.2 Forbidden behaviors
 
@@ -742,6 +744,8 @@ The indicator is emitted as a discrete paint pass (§14.3 pass 9) independent of
 **FORBID-PE-CALLBACK-TREE-MUTATION.** Editor `on_exit` callbacks must not call into the widget tree's structural mutation API (`tree.remove_node`, `tree.add_child`, etc.) on PE's editor children. Such mutations are performed during Body's layout pass.
 
 **FORBID-PE-FILTER-IN-VIEW.** PropertyEditor does not implement a filter UI, a sort UI, a search UI, or a dynamic-grouping UI. These features, when introduced, route through `PropertyDataSource` query methods and intents emitted to the consumer. (§3, §16.)
+
+**FORBID-PE-COLUMN-ID-CARVE-OUT.** No PE paint pass, hit-test function, or interaction handler may branch on a specific `ColumnId` value at the outer structural level. The tree-kind cell is identified by the column's registered `ColumnKind` (or richer kind metadata when introduced), never by literal `column_id == tree_column_id` comparison at structural seams. Kind dispatch is the only legal column-discrimination mechanism. Enforced by INV-CELL-PAINT-UNIFORM (§9.1).
 
 ---
 
@@ -1121,26 +1125,31 @@ Per-frame caching of permission outcomes is deferred to the access policy port. 
 
 ## 14.3 PE Body paint (Z-order, lowest to highest)
 
-Body's paint loop forks at the row level on `PropertyNodeKind`. Section / SubSection rows execute the band paint path; Data rows execute the per-column paint path. The two paths share no per-column primitive — band rows never enter the column slot iteration.
+Body's paint pipeline contains exactly one structural row-level fork: `RowArchetype` (derived from `PropertyNodeKind`). Band rows (Section / SubSection) execute the whole-row band-paint path in pass 2 and skip passes 3 and 4. Data rows execute the selection background in pass 2 and the unified per-cell loop in pass 4. No paint pass at the outer structural level branches on a specific `ColumnId` value. Cell-content dispatch by column kind happens inside pass 4's loop body — the kind-dispatch seam — per INV-CELL-PAINT-UNIFORM (§9.1) and FORBID-PE-COLUMN-ID-CARVE-OUT (§9.2).
 
 1. `LAYER_CONTENT − 2`: default row background (full content width × full content height; underlies all per-row primitives).
-2. `LAYER_CONTENT − 2`: per-row band / selection background, branched on `PropertyNodeKind`:
-   - `Data` + selected: `list_colors.row_selected` (focused) or `row_selected_inactive` (unfocused).
-   - `Section`: `list_colors.header_background`, full row width.
-   - `SubSection`: `list_colors.subheader_background`, full row width.
-   - `Data` + not selected: no extra background (pass 1's row_background carries).
-3. `LAYER_CONTENT − 1`: tree guide lines on Data rows (clipped to tree column). Section / SubSection rows skip guide lines.
-4. `LAYER_CONTENT`: tree-column label + disclosure-toggle area. Painted on all row kinds. For Data rows, label clip is bounded by the tree column right edge. For Section / SubSection rows, label clip spans the full band width (no truncation against the column separator that does not visually exist on the band).
-5. `LAYER_CONTENT`: per-cell data content — Data column value display, validation error text (if any) on the editing cell. **Data rows only.** Section / SubSection rows skip this pass.
-6. `LAYER_CONTENT`: hovered cell highlight (subtle background tint). **Data rows only.** Section / SubSection rows do not host cell hover state (§5.5.1).
-7. `LAYER_CONTENT + 1`: column separators (subtle pass). Y-segmented to skip Section / SubSection row bands — the bands read as continuous strips, not carved-up rows.
-8. `LAYER_CONTENT + 2`: column separators (hovered / active pass). Same Y-segmentation as pass 7.
-9. `LAYER_FOCUS`: focus indicator, branched on `core.focus` (§8.1, §10.1, INV-PE-CELL-FOCUS-ONLY §9.1):
-   - `PeFocus::Cell { row, col }`: per-cell focus border at the resolved cell rect. Both X edges snapped to physical pixel.
-   - `PeFocus::Band { row }`: no extra indicator at this pass (band background + disclosure toggle's framework focus ring serve as the focused-band affordance per §9.1).
-   - `PeFocus::None`: nothing painted.
 
-Editor child widget paints at the framework's child paint pass within its set child rect. Body suppresses its own per-cell content paint (pass 5) for the cell occupied by the active editor and for Bool cells (the always-mounted Checkbox occupies that paint space). Section / SubSection rows have no editor child mount path (passes 5/6 are not entered for them).
+2. `LAYER_CONTENT − 2`: per-row archetype paint, branched on `RowArchetype` (the only structural row-level fork):
+   - **Data + selected**: `list_colors.row_selected` (focused) or `row_selected_inactive` (unfocused), full row width.
+   - **Data + not selected**: no extra background (pass 1's row_background carries).
+   - **Section**: `list_colors.header_background`, full band width; band label painted with full-band-width clip (no truncation at the tree-column right edge — the band reads as a continuous strip); if the row is band-hovered (`core.hovered_row == Some(row_id)`): `theme.band_hover_overlay`; if `core.focus == PeFocus::Band { row_id }` AND `core.focused`: `theme.band_focused_overlay`.
+   - **SubSection**: `list_colors.subheader_background`, full band width; band label painted with full-band-width clip; overlays as for Section.
+
+3. `LAYER_CONTENT − 1`: tree guide lines (**Data rows only** — clipped to tree column).
+
+4. `LAYER_CONTENT`: **unified per-cell loop (Data rows only).** For each visible Data row, for each column slot in the row's column order — with no `continue` on any specific `ColumnId`:
+   - **4a (hover overlay).** If `core.hovered_cell == Some((row_id, slot.column_id))`: push `list_colors.row_hover` rect at the cell rect on `LAYER_CONTENT`. Applies uniformly across every cell-kind of every Data row.
+   - **4b (cell content, dispatched on the column's registered `ColumnKind`).** The kind-dispatch seam — the only legal column-discrimination mechanism in pass 4. Per `#[non_exhaustive] ColumnKind`:
+     - **Tree-kind cell** (the column whose id equals `tree_column_id`, identified by its registered kind metadata — not by a literal `column_id == tree_column_id` comparison at structural level): reserve `TREE_CONTROL_WIDTH` for the disclosure-toggle child widget; apply depth indent; paint the tree label clipped to the cell rect.
+     - **`ColumnKind::Data` cell**: paint the value display per `PropertyValue` variant; paint validation-error decoration on the editing cell. Paint is suppressed for the cell hosting the active editor (the editor child widget paints its own content within its set child rect) and for Bool cells (the always-mounted Checkbox child occupies that paint space).
+     - **Future kinds**: per the `#[non_exhaustive] ColumnKind` model, additional variants dispatch here when introduced. No consumers ship in this SPEC's scope.
+   - **4c (cell focus border).** If `core.focus == PeFocus::Cell { row_id, col_id }` matches this cell: push a cell-sized focus rectangle at `LAYER_FOCUS`, with both X edges snapped to physical pixel boundaries. No row-spanning border. Tree-kind cells receive the same indicator as `ColumnKind::Data` cells.
+
+5. `LAYER_CONTENT + 1`: column separators (subtle pass). Y-segmented to skip Section / SubSection bands — the bands read as continuous strips, not carved-up rows.
+
+6. `LAYER_CONTENT + 2`: column separators (hovered / active pass). Same Y-segmentation as pass 5.
+
+Editor child widget paints at the framework's child paint pass within its set child rect; pass 4b emits no content paint for the cell occupied by the active editor and for Bool cells (the always-mounted Checkbox child paints that cell). Section / SubSection rows do not enter pass 3 or pass 4 — the row-archetype fork at pass 2 routes their entire content (background, label, hover overlay, focused overlay) through the band-paint primitive.
 
 ---
 
