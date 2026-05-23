@@ -1,7 +1,21 @@
 // Showcase — Layout tab content.
-// Demonstrates layout primitives: Flex (column/row/weighted/wrap),
-// SplitPane (resizable two-pane), ScrollArea (overflow scrolling),
-// FlowGrid (responsive wrap), and GroupBox (nested containers).
+// One integrated composition demonstrating Flex (row/column),
+// SplitPane (horizontal + vertical, nested), ScrollArea, FlowGrid,
+// GroupBox (nested), Panel::card, and how layout primitives compose
+// into a real-world UI assembly. Structural labels only — no
+// domain framing.
+//
+// Structure:
+//   Flex::column (fills tab content area)
+//   ├── Toolbar         — Flex::row, natural height
+//   ├── Main area       — SplitPane horizontal, flex:1
+//   │   ├── Navigator   — SplitPane vertical
+//   │   │   ├── Tree    — ScrollArea ▸ nested GroupBoxes
+//   │   │   └── List    — ScrollArea ▸ Labels
+//   │   └── Right side  — SplitPane horizontal
+//   │       ├── Workspace — Flex::column with sub-toolbar + ScrollArea ▸ FlowGrid of Panel::card tiles
+//   │       └── Inspector — ScrollArea ▸ stacked GroupBoxes of property rows
+//   └── Status bar      — Flex::row, natural height
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;
@@ -47,352 +61,459 @@ use super::*;
 
 impl ShowcaseScreen {
     pub(super) fn build_layout(&self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
-        let scroll = cx
+        // Outer column fills the tab content area. No outer ScrollArea —
+        // Layout tab is fixed-layout so SplitPane children get a real
+        // bounded height from above.
+        let outer = cx
             .tree
-            .add_child(parent, Box::new(ScrollArea::new(NodeId(0))), None, 0);
-        cx.tree.set_flex(scroll, FlexParams::flexible(1.0));
+            .add_child(parent, Box::new(Flex::column().with_spacing(0.0)), None, 0);
+        cx.tree.set_flex(outer, FlexParams::flexible(1.0));
 
-        let col = cx
-            .tree
-            .add_child(scroll, Box::new(Flex::column().with_spacing(8.0)), None, 0);
-        halcyon::replace_widget!(cx.tree, scroll, ScrollArea::new(col));
-
-        // ─── GroupBox: Flex ───
-        let flex_box = cx
-            .tree
-            .add_child(col, Box::new(GroupBox::new(NodeId(0), "Flex")), None, 0);
-        let flex_col = cx.tree.add_child(
-            flex_box,
-            Box::new(Flex::column().with_spacing(12.0)),
-            None,
-            0,
-        );
-        halcyon::replace_widget!(
-            cx.tree,
-            flex_box,
-            GroupBox::new(flex_col, "Flex").with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
-        );
-
-        // Flex::row — equal natural sizes
-        cx.tree.add_child(
-            flex_col,
-            Box::new(Label::new("Flex::row").with_size(11.0)),
-            None,
-            0,
-        );
-        let row_equal =
-            cx.tree
-                .add_child(flex_col, Box::new(Flex::row().with_spacing(8.0)), None, 1);
-        for (i, &label) in ["Item A", "Item B", "Item C"].iter().enumerate() {
-            let p = cx
-                .tree
-                .add_child(row_equal, Box::new(Panel::new(NodeId(0))), None, i as i16);
-            let inner = cx.tree.add_child(p, Box::new(Label::new(label)), None, 0);
-            halcyon::replace_widget!(
-                cx.tree,
-                p,
-                Panel::new(inner)
-                    .with_padding(8.0)
-                    .with_background(Color::from_srgb(0.25, 0.45, 0.75, 0.18))
-            );
-        }
-
-        // Flex::row — weighted (1 : 2 : 1)
-        cx.tree.add_child(
-            flex_col,
-            Box::new(Label::new("Flex::row weighted (1 : 2 : 1)").with_size(11.0)),
-            None,
-            2,
-        );
-        let row_weighted =
-            cx.tree
-                .add_child(flex_col, Box::new(Flex::row().with_spacing(8.0)), None, 3);
-        let weighted_items: &[(&str, f32)] = &[("grow 1", 1.0), ("grow 2", 2.0), ("grow 1", 1.0)];
-        for (i, &(label, weight)) in weighted_items.iter().enumerate() {
-            let p = cx.tree.add_child(
-                row_weighted,
-                Box::new(Panel::new(NodeId(0))),
-                None,
-                i as i16,
-            );
-            let inner = cx.tree.add_child(p, Box::new(Label::new(label)), None, 0);
-            halcyon::replace_widget!(
-                cx.tree,
-                p,
-                Panel::new(inner)
-                    .with_padding(8.0)
-                    .with_background(Color::from_srgb(0.25, 0.45, 0.75, 0.18))
-            );
-            cx.tree.set_flex(p, FlexParams::flexible(weight));
-        }
-
-        // Flex::row — wrap (eight tiles wrap to multiple rows when narrow)
-        cx.tree.add_child(
-            flex_col,
-            Box::new(Label::new("Flex::row with wrap").with_size(11.0)),
-            None,
-            4,
-        );
-        let row_wrap = cx.tree.add_child(
-            flex_col,
-            Box::new(Flex::row().with_spacing(8.0).with_wrap()),
-            None,
-            5,
-        );
-        for i in 0..8 {
-            let p = cx
-                .tree
-                .add_child(row_wrap, Box::new(Panel::new(NodeId(0))), None, i as i16);
-            let inner =
-                cx.tree
-                    .add_child(p, Box::new(Label::new(&format!("Tile {}", i + 1))), None, 0);
-            halcyon::replace_widget!(
-                cx.tree,
-                p,
-                Panel::new(inner)
-                    .with_padding(8.0)
-                    .with_background(Color::from_srgb(0.25, 0.45, 0.75, 0.18))
-            );
-        }
-
-        // ─── GroupBox: SplitPane ───
-        let sp_box = cx.tree.add_child(
-            col,
-            Box::new(GroupBox::new(NodeId(0), "SplitPane")),
-            None,
-            1,
-        );
-        let sp_col = cx
-            .tree
-            .add_child(sp_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
-        halcyon::replace_widget!(
-            cx.tree,
-            sp_box,
-            GroupBox::new(sp_col, "SplitPane")
-                .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
-        );
-
-        cx.tree.add_child(
-            sp_col,
+        // ═══════════════════════════════════════════════════════════
+        // TOOLBAR (slot 0) — natural height, Flex::row
+        // ═══════════════════════════════════════════════════════════
+        let toolbar = cx.tree.add_child(
+            outer,
             Box::new(
-                Label::new("Drag the handle to resize. Tab to focus, arrow keys to adjust.")
-                    .with_size(11.0),
+                Flex::row()
+                    .with_spacing(8.0)
+                    .with_padding(EdgeInsets::all(8.0)),
             ),
             None,
             0,
         );
 
-        // SplitPane needs explicit height inside a content-sized column;
-        // basis on FlexParams sets the preferred height of this child.
-        let split = cx.tree.add_child(
-            sp_col,
+        for (i, label) in ["Action", "Edit", "View", "Tools"].iter().enumerate() {
+            let b = cx.tree.add_child(
+                toolbar,
+                Box::new(Button::new(NodeId(0)).with_padding(6.0)),
+                None,
+                i as i16,
+            );
+            let lbl = cx.tree.add_child(b, Box::new(Label::new(*label)), None, 0);
+            halcyon::replace_widget!(
+                cx.tree,
+                b,
+                Button::new(lbl).with_padding(6.0).on_click(|| {})
+            );
+        }
+
+        // Flex spacer pushes the right-side content
+        let tb_spacer = cx
+            .tree
+            .add_child(toolbar, Box::new(FlexSpacer::new()), None, 4);
+        cx.tree.set_flex(tb_spacer, FlexParams::flexible(1.0));
+
+        let tb_seg = halcyon::widgets::segmented_control::SegmentedControl::new(
+            vec![
+                halcyon::widgets::segmented_control::Segment::new("View 1"),
+                halcyon::widgets::segmented_control::Segment::new("View 2"),
+                halcyon::widgets::segmented_control::Segment::new("View 3"),
+            ],
+            0,
+        );
+        cx.tree.add_child(toolbar, Box::new(tb_seg), None, 5);
+
+        cx.tree.add_child(
+            toolbar,
+            Box::new(Label::new("Default Profile").with_size(11.0)),
+            None,
+            6,
+        );
+
+        // Divider below toolbar
+        cx.tree
+            .add_child(outer, Box::new(Divider::horizontal()), None, 1);
+
+        // ═══════════════════════════════════════════════════════════
+        // MAIN AREA (slot 2) — SplitPane horizontal, flex:1
+        // Outer split: Navigator | (Workspace | Inspector)
+        // ═══════════════════════════════════════════════════════════
+        let main_split = cx.tree.add_child(
+            outer,
             Box::new(
                 SplitPane::horizontal(NodeId(0), NodeId(0))
-                    .initial_ratio(0.5)
+                    .initial_ratio(0.22)
+                    .leading_min(160.0)
+                    .trailing_min(360.0),
+            ),
+            None,
+            2,
+        );
+        cx.tree.set_flex(main_split, FlexParams::flexible(1.0));
+
+        // ── LEFT: Navigator (SplitPane vertical) ──────────────────
+        let nav_split = cx.tree.add_child(
+            main_split,
+            Box::new(
+                SplitPane::vertical(NodeId(0), NodeId(0))
+                    .initial_ratio(0.55)
                     .leading_min(80.0)
                     .trailing_min(80.0),
             ),
             None,
-            1,
-        );
-        cx.tree.set_flex(split, FlexParams::new(0.0, 0.0, 200.0));
-
-        let left = cx
-            .tree
-            .add_child(split, Box::new(Panel::new(NodeId(0))), None, 0);
-        let left_inner = cx
-            .tree
-            .add_child(left, Box::new(Label::new("Leading")), None, 0);
-        halcyon::replace_widget!(
-            cx.tree,
-            left,
-            Panel::new(left_inner)
-                .with_padding(12.0)
-                .with_background(Color::from_srgb(0.30, 0.55, 0.75, 0.20))
+            0,
         );
 
-        let right = cx
-            .tree
-            .add_child(split, Box::new(Panel::new(NodeId(0))), None, 1);
-        let right_inner = cx
-            .tree
-            .add_child(right, Box::new(Label::new("Trailing")), None, 0);
-        halcyon::replace_widget!(
-            cx.tree,
-            right,
-            Panel::new(right_inner)
-                .with_padding(12.0)
-                .with_background(Color::from_srgb(0.75, 0.55, 0.30, 0.20))
-        );
-
-        halcyon::replace_widget!(
-            cx.tree,
-            split,
-            SplitPane::horizontal(left, right)
-                .initial_ratio(0.5)
-                .leading_min(80.0)
-                .trailing_min(80.0)
-        );
-
-        // ─── GroupBox: ScrollArea ───
-        let sa_box = cx.tree.add_child(
-            col,
-            Box::new(GroupBox::new(NodeId(0), "ScrollArea")),
-            None,
-            2,
-        );
-        let sa_col = cx
-            .tree
-            .add_child(sa_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
-        halcyon::replace_widget!(
-            cx.tree,
-            sa_box,
-            GroupBox::new(sa_col, "ScrollArea")
-                .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
-        );
-
-        cx.tree.add_child(
-            sa_col,
+        // Navigator top — ScrollArea ▸ nested GroupBoxes (tree-shaped)
+        let nav_top_scroll =
+            cx.tree
+                .add_child(nav_split, Box::new(ScrollArea::new(NodeId(0))), None, 0);
+        let nav_top_col = cx.tree.add_child(
+            nav_top_scroll,
             Box::new(
-                Label::new("Scrollable region with 30 items. Wheel inside the box to scroll.")
-                    .with_size(11.0),
+                Flex::column()
+                    .with_spacing(6.0)
+                    .with_padding(EdgeInsets::all(8.0)),
             ),
             None,
             0,
         );
+        halcyon::replace_widget!(cx.tree, nav_top_scroll, ScrollArea::new(nav_top_col));
 
-        // Fixed-height scroll container so it doesn't expand to fit all 30 items.
-        let inner_scroll = cx
-            .tree
-            .add_child(sa_col, Box::new(ScrollArea::new(NodeId(0))), None, 1);
-        cx.tree
-            .set_flex(inner_scroll, FlexParams::new(0.0, 0.0, 180.0));
-
-        let inner_scroll_col = cx.tree.add_child(
-            inner_scroll,
-            Box::new(Flex::column().with_spacing(4.0)),
+        // Group A — three items, one with two sub-items
+        let group_a_box = cx.tree.add_child(
+            nav_top_col,
+            Box::new(GroupBox::new(NodeId(0), "Group A")),
             None,
             0,
         );
-        for i in 0..30 {
+        let group_a_col = cx.tree.add_child(
+            group_a_box,
+            Box::new(Flex::column().with_spacing(2.0)),
+            None,
+            0,
+        );
+        halcyon::replace_widget!(cx.tree, group_a_box, GroupBox::new(group_a_col, "Group A"));
+        for (i, label) in ["Item 1", "Item 2", "Item 3"].iter().enumerate() {
+            cx.tree
+                .add_child(group_a_col, Box::new(Label::new(*label)), None, i as i16);
+        }
+        // Sub-items under Item 2 (indented via Flex::row with FixedSpacer)
+        for (i, sub) in ["Sub 2.a", "Sub 2.b"].iter().enumerate() {
+            let row = cx
+                .tree
+                .add_child(group_a_col, Box::new(Flex::row()), None, (3 + i) as i16);
+            cx.tree
+                .add_child(row, Box::new(FixedSpacer::horizontal(14.0)), None, 0);
+            cx.tree
+                .add_child(row, Box::new(Label::new(*sub).with_size(11.0)), None, 1);
+        }
+
+        // Group B — three items
+        let group_b_box = cx.tree.add_child(
+            nav_top_col,
+            Box::new(GroupBox::new(NodeId(0), "Group B")),
+            None,
+            1,
+        );
+        let group_b_col = cx.tree.add_child(
+            group_b_box,
+            Box::new(Flex::column().with_spacing(2.0)),
+            None,
+            0,
+        );
+        halcyon::replace_widget!(cx.tree, group_b_box, GroupBox::new(group_b_col, "Group B"));
+        for (i, label) in ["Item 4", "Item 5", "Item 6"].iter().enumerate() {
+            cx.tree
+                .add_child(group_b_col, Box::new(Label::new(*label)), None, i as i16);
+        }
+
+        // Navigator bottom — ScrollArea ▸ flat list of Labels
+        let nav_bot_scroll =
+            cx.tree
+                .add_child(nav_split, Box::new(ScrollArea::new(NodeId(0))), None, 1);
+        let nav_bot_col = cx.tree.add_child(
+            nav_bot_scroll,
+            Box::new(
+                Flex::column()
+                    .with_spacing(4.0)
+                    .with_padding(EdgeInsets::all(8.0)),
+            ),
+            None,
+            0,
+        );
+        halcyon::replace_widget!(cx.tree, nav_bot_scroll, ScrollArea::new(nav_bot_col));
+        for i in 0..10 {
             cx.tree.add_child(
-                inner_scroll_col,
-                Box::new(Label::new(&format!("Scrolling item {:02}", i + 1))),
+                nav_bot_col,
+                Box::new(Label::new(&format!("List Item {}", i + 1))),
                 None,
                 i as i16,
             );
         }
-        halcyon::replace_widget!(cx.tree, inner_scroll, ScrollArea::new(inner_scroll_col));
 
-        // ─── GroupBox: FlowGrid ───
-        let fg_box =
-            cx.tree
-                .add_child(col, Box::new(GroupBox::new(NodeId(0), "FlowGrid")), None, 3);
-        let fg_col = cx
-            .tree
-            .add_child(fg_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
+        // Close the vertical Navigator split now that both panes exist
         halcyon::replace_widget!(
             cx.tree,
-            fg_box,
-            GroupBox::new(fg_col, "FlowGrid")
-                .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
+            nav_split,
+            SplitPane::vertical(nav_top_scroll, nav_bot_scroll)
+                .initial_ratio(0.55)
+                .leading_min(80.0)
+                .trailing_min(80.0)
         );
 
-        cx.tree.add_child(
-            fg_col,
+        // ── RIGHT: nested SplitPane (Workspace | Inspector) ───────
+        let right_split = cx.tree.add_child(
+            main_split,
             Box::new(
-                Label::new(
-                    "Responsive grid: tiles grow to fill width, wrap to next row when narrow.",
-                )
-                .with_size(11.0),
+                SplitPane::horizontal(NodeId(0), NodeId(0))
+                    .initial_ratio(0.70)
+                    .leading_min(240.0)
+                    .trailing_min(180.0),
             ),
-            None,
-            0,
-        );
-
-        let grid = FlowGrid::new(140.0).with_spacing(8.0);
-        let item_flex = grid.item_flex_params();
-        let grid_id = cx.tree.add_child(fg_col, Box::new(grid), None, 1);
-        for i in 0..8 {
-            let p = cx
-                .tree
-                .add_child(grid_id, Box::new(Panel::new(NodeId(0))), None, i as i16);
-            let inner =
-                cx.tree
-                    .add_child(p, Box::new(Label::new(&format!("Card {}", i + 1))), None, 0);
-            halcyon::replace_widget!(
-                cx.tree,
-                p,
-                Panel::new(inner)
-                    .with_padding(12.0)
-                    .with_background(Color::from_srgb(0.25, 0.65, 0.45, 0.20))
-            );
-            cx.tree.set_flex(p, item_flex);
-        }
-
-        // ─── GroupBox: GroupBox (nested) ───
-        let nb_box = cx.tree.add_child(
-            col,
-            Box::new(GroupBox::new(NodeId(0), "GroupBox (nested)")),
-            None,
-            4,
-        );
-        let nb_col = cx
-            .tree
-            .add_child(nb_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
-        halcyon::replace_widget!(
-            cx.tree,
-            nb_box,
-            GroupBox::new(nb_col, "GroupBox (nested)")
-                .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
-        );
-
-        cx.tree.add_child(
-            nb_col,
-            Box::new(
-                Label::new("GroupBoxes can be nested. Two siblings in a row below.")
-                    .with_size(11.0),
-            ),
-            None,
-            0,
-        );
-
-        let nested_row =
-            cx.tree
-                .add_child(nb_col, Box::new(Flex::row().with_spacing(8.0)), None, 1);
-
-        // Nested A
-        let a_box = cx.tree.add_child(
-            nested_row,
-            Box::new(GroupBox::new(NodeId(0), "Nested A")),
-            None,
-            0,
-        );
-        let a_col = cx
-            .tree
-            .add_child(a_box, Box::new(Flex::column().with_spacing(4.0)), None, 0);
-        halcyon::replace_widget!(cx.tree, a_box, GroupBox::new(a_col, "Nested A"));
-        cx.tree
-            .add_child(a_col, Box::new(Label::new("Inside A")), None, 0);
-        cx.tree.set_flex(a_box, FlexParams::flexible(1.0));
-
-        // Nested B
-        let b_box = cx.tree.add_child(
-            nested_row,
-            Box::new(GroupBox::new(NodeId(0), "Nested B")),
             None,
             1,
         );
-        let b_col = cx
-            .tree
-            .add_child(b_box, Box::new(Flex::column().with_spacing(4.0)), None, 0);
-        halcyon::replace_widget!(cx.tree, b_box, GroupBox::new(b_col, "Nested B"));
-        cx.tree
-            .add_child(b_col, Box::new(Label::new("Inside B")), None, 0);
-        cx.tree.set_flex(b_box, FlexParams::flexible(1.0));
 
-        // Bottom padding
+        // ── CENTER: Workspace ─────────────────────────────────────
+        let ws_col = cx.tree.add_child(
+            right_split,
+            Box::new(Flex::column().with_spacing(0.0)),
+            None,
+            0,
+        );
+
+        // Workspace sub-toolbar
+        let ws_subtoolbar = cx.tree.add_child(
+            ws_col,
+            Box::new(
+                Flex::row()
+                    .with_spacing(8.0)
+                    .with_padding(EdgeInsets::all(8.0)),
+            ),
+            None,
+            0,
+        );
+        for (i, label) in ["Apply", "Reset"].iter().enumerate() {
+            let b = cx.tree.add_child(
+                ws_subtoolbar,
+                Box::new(Button::new(NodeId(0)).with_padding(6.0)),
+                None,
+                i as i16,
+            );
+            let lbl = cx.tree.add_child(b, Box::new(Label::new(*label)), None, 0);
+            halcyon::replace_widget!(
+                cx.tree,
+                b,
+                Button::new(lbl).with_padding(6.0).on_click(|| {})
+            );
+        }
+        let ws_seg = halcyon::widgets::segmented_control::SegmentedControl::new(
+            vec![
+                halcyon::widgets::segmented_control::Segment::new("Overview"),
+                halcyon::widgets::segmented_control::Segment::new("Details"),
+                halcyon::widgets::segmented_control::Segment::new("History"),
+            ],
+            0,
+        );
+        cx.tree.add_child(ws_subtoolbar, Box::new(ws_seg), None, 2);
+        let ws_spacer = cx
+            .tree
+            .add_child(ws_subtoolbar, Box::new(FlexSpacer::new()), None, 3);
+        cx.tree.set_flex(ws_spacer, FlexParams::flexible(1.0));
+        cx.tree.add_child(
+            ws_subtoolbar,
+            Box::new(Label::new("12 items").with_size(11.0)),
+            None,
+            4,
+        );
+
         cx.tree
-            .add_child(col, Box::new(FixedSpacer::vertical(8.0)), None, 5);
+            .add_child(ws_col, Box::new(Divider::horizontal()), None, 1);
+
+        // Workspace scrollable area with FlowGrid of cards
+        let ws_scroll = cx
+            .tree
+            .add_child(ws_col, Box::new(ScrollArea::new(NodeId(0))), None, 2);
+        cx.tree.set_flex(ws_scroll, FlexParams::flexible(1.0));
+
+        let ws_scroll_col = cx.tree.add_child(
+            ws_scroll,
+            Box::new(
+                Flex::column()
+                    .with_spacing(8.0)
+                    .with_padding(EdgeInsets::all(8.0)),
+            ),
+            None,
+            0,
+        );
+        halcyon::replace_widget!(cx.tree, ws_scroll, ScrollArea::new(ws_scroll_col));
+
+        let grid = FlowGrid::new(180.0).with_spacing(8.0);
+        let card_flex = grid.item_flex_params();
+        let grid_id = cx.tree.add_child(ws_scroll_col, Box::new(grid), None, 0);
+
+        // Nine cards, each a Panel::card (title + two content Labels)
+        for i in 0..9 {
+            let card = cx
+                .tree
+                .add_child(grid_id, Box::new(Panel::new(NodeId(0))), None, i as i16);
+            let card_col =
+                cx.tree
+                    .add_child(card, Box::new(Flex::column().with_spacing(4.0)), None, 0);
+            cx.tree.add_child(
+                card_col,
+                Box::new(Label::new(&format!("Detail {}", i + 1))),
+                None,
+                0,
+            );
+            cx.tree.add_child(
+                card_col,
+                Box::new(Label::new("Status: nominal").with_size(11.0)),
+                None,
+                1,
+            );
+            halcyon::replace_widget!(
+                cx.tree,
+                card,
+                Panel::card(card_col, &format!("Card {}", i + 1))
+            );
+            cx.tree.set_flex(card, card_flex);
+        }
+
+        // ── RIGHT: Inspector ──────────────────────────────────────
+        let insp_scroll =
+            cx.tree
+                .add_child(right_split, Box::new(ScrollArea::new(NodeId(0))), None, 1);
+        let insp_col = cx.tree.add_child(
+            insp_scroll,
+            Box::new(
+                Flex::column()
+                    .with_spacing(8.0)
+                    .with_padding(EdgeInsets::all(8.0)),
+            ),
+            None,
+            0,
+        );
+        halcyon::replace_widget!(cx.tree, insp_scroll, ScrollArea::new(insp_col));
+
+        // Three inspector GroupBoxes, each with several property rows.
+        // Each property row is a Flex::row with a name Label (left) and
+        // a value Label (right, right-aligned via FlexSpacer).
+        let inspector_sections: &[(&str, &[(&str, &str)])] = &[
+            (
+                "Properties",
+                &[("Name", "Document"), ("Size", "24 px"), ("Format", "RGBA")],
+            ),
+            (
+                "Appearance",
+                &[("Theme", "Dark"), ("Tint", "Blue"), ("Opacity", "0.95")],
+            ),
+            (
+                "Behavior",
+                &[("Editable", "On"), ("Visible", "On"), ("Locked", "Off")],
+            ),
+        ];
+
+        for (section_idx, (title, rows)) in inspector_sections.iter().enumerate() {
+            let sec_box = cx.tree.add_child(
+                insp_col,
+                Box::new(GroupBox::new(NodeId(0), *title)),
+                None,
+                section_idx as i16,
+            );
+            let sec_col =
+                cx.tree
+                    .add_child(sec_box, Box::new(Flex::column().with_spacing(2.0)), None, 0);
+            halcyon::replace_widget!(
+                cx.tree,
+                sec_box,
+                GroupBox::new(sec_col, *title)
+                    .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
+            );
+
+            for (row_idx, (name, value)) in rows.iter().enumerate() {
+                let row = cx.tree.add_child(
+                    sec_col,
+                    Box::new(Flex::row().with_spacing(8.0)),
+                    None,
+                    row_idx as i16,
+                );
+                cx.tree
+                    .add_child(row, Box::new(Label::new(*name).with_size(11.0)), None, 0);
+                let row_spacer = cx.tree.add_child(row, Box::new(FlexSpacer::new()), None, 1);
+                cx.tree.set_flex(row_spacer, FlexParams::flexible(1.0));
+                cx.tree
+                    .add_child(row, Box::new(Label::new(*value).with_size(11.0)), None, 2);
+            }
+        }
+
+        // Close the right horizontal split (Workspace | Inspector)
+        halcyon::replace_widget!(
+            cx.tree,
+            right_split,
+            SplitPane::horizontal(ws_col, insp_scroll)
+                .initial_ratio(0.70)
+                .leading_min(240.0)
+                .trailing_min(180.0)
+        );
+
+        // Close the outer main split (Navigator | right_split)
+        halcyon::replace_widget!(
+            cx.tree,
+            main_split,
+            SplitPane::horizontal(nav_split, right_split)
+                .initial_ratio(0.22)
+                .leading_min(160.0)
+                .trailing_min(360.0)
+        );
+
+        // ═══════════════════════════════════════════════════════════
+        // Divider above status bar + STATUS BAR (slot 3-4)
+        // ═══════════════════════════════════════════════════════════
+        cx.tree
+            .add_child(outer, Box::new(Divider::horizontal()), None, 3);
+
+        let status_bar = cx.tree.add_child(
+            outer,
+            Box::new(
+                Flex::row()
+                    .with_spacing(12.0)
+                    .with_padding(EdgeInsets::all(6.0)),
+            ),
+            None,
+            4,
+        );
+        cx.tree.add_child(
+            status_bar,
+            Box::new(Label::new("Ready").with_size(11.0)),
+            None,
+            0,
+        );
+        let sb_spacer = cx
+            .tree
+            .add_child(status_bar, Box::new(FlexSpacer::new()), None, 1);
+        cx.tree.set_flex(sb_spacer, FlexParams::flexible(1.0));
+        cx.tree.add_child(
+            status_bar,
+            Box::new(Label::new("Items: 12").with_size(11.0)),
+            None,
+            2,
+        );
+        cx.tree.add_child(
+            status_bar,
+            Box::new(Label::new("\u{2502}").with_size(11.0)),
+            None,
+            3,
+        );
+        cx.tree.add_child(
+            status_bar,
+            Box::new(Label::new("Mode: A").with_size(11.0)),
+            None,
+            4,
+        );
+        cx.tree.add_child(
+            status_bar,
+            Box::new(Label::new("\u{2502}").with_size(11.0)),
+            None,
+            5,
+        );
+        cx.tree.add_child(
+            status_bar,
+            Box::new(Label::new("v1.0").with_size(11.0)),
+            None,
+            6,
+        );
     }
 }
