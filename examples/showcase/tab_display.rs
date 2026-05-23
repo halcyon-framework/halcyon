@@ -43,7 +43,7 @@ use std::time::{Duration, Instant};
 use super::*;
 
 impl ShowcaseScreen {
-    pub(super) fn build_indicators(&mut self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
+    pub(super) fn build_display(&mut self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
         self.gauge_ids.clear();
         self.core_ids.clear();
         self.sparkline_ids.clear();

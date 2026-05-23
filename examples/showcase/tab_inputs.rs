@@ -43,7 +43,7 @@ use std::time::{Duration, Instant};
 use super::*;
 
 impl ShowcaseScreen {
-    pub(super) fn build_controls(&self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
+    pub(super) fn build_inputs(&self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
         let scroll = cx
             .tree
             .add_child(parent, Box::new(ScrollArea::new(NodeId(0))), None, 0);

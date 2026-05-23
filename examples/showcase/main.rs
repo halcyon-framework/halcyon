@@ -41,9 +41,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-mod tab_controls;
-mod tab_indicators;
-mod tab_tables;
+mod tab_data;
+mod tab_display;
+mod tab_inputs;
 
 // ─── Section enum ────────────────────────────────────────
 //
@@ -55,10 +55,10 @@ mod tab_tables;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Section {
-    Indicators,
-    Controls,
-    Text,
-    Tables,
+    Display,
+    Inputs,
+    TextForms,
+    Data,
     LiveData,
     Plot,
     Overlays,
@@ -67,10 +67,10 @@ enum Section {
 impl Section {
     fn label(self) -> &'static str {
         match self {
-            Section::Indicators => "Indicators",
-            Section::Controls => "Controls",
-            Section::Text => "Text",
-            Section::Tables => "Tables",
+            Section::Display => "Display",
+            Section::Inputs => "Inputs",
+            Section::TextForms => "Text & Forms",
+            Section::Data => "Data",
             Section::LiveData => "Live Data",
             Section::Plot => "Plot",
             Section::Overlays => "Overlays",
@@ -83,10 +83,10 @@ impl Section {
 
     fn from_tab_id(id: TabId) -> Option<Self> {
         match id.0 {
-            1 => Some(Section::Indicators),
-            2 => Some(Section::Controls),
-            3 => Some(Section::Text),
-            4 => Some(Section::Tables),
+            1 => Some(Section::Display),
+            2 => Some(Section::Inputs),
+            3 => Some(Section::TextForms),
+            4 => Some(Section::Data),
             5 => Some(Section::LiveData),
             6 => Some(Section::Plot),
             7 => Some(Section::Overlays),
@@ -96,10 +96,10 @@ impl Section {
 
     fn all() -> &'static [Section] {
         &[
-            Section::Indicators,
-            Section::Controls,
-            Section::Text,
-            Section::Tables,
+            Section::Display,
+            Section::Inputs,
+            Section::TextForms,
+            Section::Data,
             Section::LiveData,
             Section::Plot,
             Section::Overlays,
@@ -499,7 +499,7 @@ impl ShowcaseScreen {
     fn new() -> Self {
         Self {
             placeholder: Label::new(""),
-            current_section: Section::Indicators,
+            current_section: Section::Display,
             tab_sink: tab_bar_sink(),
             breadcrumb_sink: breadcrumbs_sink(),
             engine: DataEngine::new(),
@@ -721,9 +721,9 @@ impl Screen for ShowcaseScreen {
         cx.tree.set_flex(content_node, FlexParams::flexible(1.0));
 
         match self.current_section {
-            Section::Indicators => self.build_indicators(cx, content_node),
-            Section::Controls => self.build_controls(cx, content_node),
-            Section::Tables => self.build_tables(cx, content_node),
+            Section::Display => self.build_display(cx, content_node),
+            Section::Inputs => self.build_inputs(cx, content_node),
+            Section::Data => self.build_data(cx, content_node),
             _ => {
                 let content_text = format!(
                     "{} \u{2014} CPU: {:.1}%  MEM: {:.1}%",
@@ -799,7 +799,7 @@ impl Screen for ShowcaseScreen {
         // Poll breadcrumb sink — clicking "Halcyon Ops" goes to Dashboard
         if let Some(crumb_id) = self.breadcrumb_sink.take() {
             if crumb_id == CrumbId(0) {
-                self.current_section = Section::Indicators;
+                self.current_section = Section::Display;
                 self.needs_rebuild = true;
             }
         }

@@ -284,7 +284,7 @@ impl CellPainter for ProcessesCellPainter {
 }
 
 impl ShowcaseScreen {
-    pub(super) fn build_tables(&self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
+    pub(super) fn build_data(&self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
         // SPEC-HAL-187/188 ListView consumer (TabularSubstrate projection).
         // Column geometry is owned by the substrate (INV-164-2): one
         // resolved width per column, shared by header / body / footer.
