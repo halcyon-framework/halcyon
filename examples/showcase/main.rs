@@ -47,7 +47,7 @@ mod tab_inputs;
 
 // ─── Section enum ────────────────────────────────────────
 //
-// Seven honest widget categories. Each variant maps to one tab.
+// Ten honest widget categories. Each variant maps to one tab.
 // Tab order = enum declaration order (tab_id derives from discriminant).
 // Per-tab content is built by a dedicated `build_<section>` method;
 // tabs without a dedicated method fall through to the placeholder
@@ -55,25 +55,31 @@ mod tab_inputs;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Section {
-    Display,
     Inputs,
     TextForms,
+    Display,
+    Layout,
     Data,
-    LiveData,
     Plot,
+    PropertyEditor,
+    Navigator,
     Overlays,
+    LiveData,
 }
 
 impl Section {
     fn label(self) -> &'static str {
         match self {
-            Section::Display => "Display",
             Section::Inputs => "Inputs",
             Section::TextForms => "Text & Forms",
+            Section::Display => "Display",
+            Section::Layout => "Layout",
             Section::Data => "Data",
-            Section::LiveData => "Live Data",
             Section::Plot => "Plot",
+            Section::PropertyEditor => "Property Editor",
+            Section::Navigator => "Navigator",
             Section::Overlays => "Overlays",
+            Section::LiveData => "Live Data",
         }
     }
 
@@ -83,26 +89,32 @@ impl Section {
 
     fn from_tab_id(id: TabId) -> Option<Self> {
         match id.0 {
-            1 => Some(Section::Display),
-            2 => Some(Section::Inputs),
-            3 => Some(Section::TextForms),
-            4 => Some(Section::Data),
-            5 => Some(Section::LiveData),
+            1 => Some(Section::Inputs),
+            2 => Some(Section::TextForms),
+            3 => Some(Section::Display),
+            4 => Some(Section::Layout),
+            5 => Some(Section::Data),
             6 => Some(Section::Plot),
-            7 => Some(Section::Overlays),
+            7 => Some(Section::PropertyEditor),
+            8 => Some(Section::Navigator),
+            9 => Some(Section::Overlays),
+            10 => Some(Section::LiveData),
             _ => None,
         }
     }
 
     fn all() -> &'static [Section] {
         &[
-            Section::Display,
             Section::Inputs,
             Section::TextForms,
+            Section::Display,
+            Section::Layout,
             Section::Data,
-            Section::LiveData,
             Section::Plot,
+            Section::PropertyEditor,
+            Section::Navigator,
             Section::Overlays,
+            Section::LiveData,
         ]
     }
 }
