@@ -521,28 +521,20 @@ impl ShowcaseScreen {
         cx.tree.set_flex(ws_spacer_bot, FlexParams::flexible(1.0));
 
         // ── RIGHT: Inspector ──────────────────────────────────────
-        let insp_scroll =
-            cx.tree
-                .add_child(right_split, Box::new(ScrollArea::new(NodeId(0))), None, 1);
-        let insp_col = cx.tree.add_child(
-            insp_scroll,
-            Box::new(
-                Flex::column()
-                    .with_spacing(8.0)
-                    .with_padding(EdgeInsets::all(8.0)),
-            ),
-            None,
-            0,
-        );
-        halcyon::replace_widget!(cx.tree, insp_scroll, ScrollArea::new(insp_col));
-
         // Inspector is a real PropertyEditor v2 (SPEC-HAL-260A). Three
         // Section rows (Properties / Appearance / Behavior) with three
-        // editable String rows each. Mount pattern mirrors
-        // examples/property_editor_v2.rs:631-691:
-        //   editor → ScrollArea → body, with sa.wire_content(body_id).
-        // No Panel-wrap (would break the SPEC-HAL-154 seal path on PE's
-        // children-routing layout, as B1E established for TreeView).
+        // editable String rows each. PE is mounted directly under
+        // right_split (matching TreeView's mount under nav_split at line
+        // 375 of this file). The canonical PE mount per
+        // examples/property_editor_v2.rs:669-685 is
+        //   PropertyEditor → ScrollArea → body
+        // with PE as the direct child of a parent that supplies a
+        // bounded max_height. SplitPane supplies that bounded constraint
+        // by slot. Wrapping PE in an outer ScrollArea (B1F's prior
+        // shape) gave PE an unbounded max_height; PE::layout then
+        // computed body_h against ∞ and the body never received a
+        // paintable allocation — Inspector painted only the column
+        // header strip, body was empty.
         let mut editor = PropertyEditor::new();
         editor.add_name_column("Property");
         let value_col_id = editor.add_value_column("Value");
@@ -552,8 +544,7 @@ impl ShowcaseScreen {
 
         let pe_body = editor.create_body_widget();
 
-        let pe_id = cx.tree.add_child(insp_col, Box::new(editor), None, 0);
-        cx.tree.set_flex(pe_id, FlexParams::flexible(1.0));
+        let pe_id = cx.tree.add_child(right_split, Box::new(editor), None, 1);
 
         let pe_scroll = ScrollArea::new_unwired();
         let pe_scroll_id = cx.tree.add_child(pe_id, Box::new(pe_scroll), None, 0);
@@ -570,7 +561,7 @@ impl ShowcaseScreen {
         halcyon::replace_widget!(
             cx.tree,
             right_split,
-            SplitPane::horizontal(ws_col, insp_scroll)
+            SplitPane::horizontal(ws_col, pe_id)
                 .initial_ratio(0.70)
                 .leading_min(240.0)
                 .trailing_min(200.0)
