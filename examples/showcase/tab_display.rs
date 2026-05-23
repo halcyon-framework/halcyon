@@ -360,6 +360,12 @@ impl ShowcaseScreen {
         cx.tree.set_flex(pb2_id, FlexParams::flexible(1.0));
         self.progress_ids.push(pb2_id);
 
+        // BusyIndicator — completes locked Display spec
+        // (label / progress / busy / gauge / linear gauge / sparkline).
+        let bi =
+            halcyon::widgets::busy_indicator::BusyIndicator::new().with_label("Indexing files...");
+        cx.tree.add_child(status_row, Box::new(bi), None, 2);
+
         // Bottom padding
         cx.tree
             .add_child(dashboard_col, Box::new(FixedSpacer::vertical(4.0)), None, 3);
