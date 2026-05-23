@@ -44,6 +44,7 @@ use std::time::{Duration, Instant};
 mod tab_data;
 mod tab_display;
 mod tab_inputs;
+mod tab_text_forms;
 
 // ─── Section enum ────────────────────────────────────────
 //
@@ -736,6 +737,7 @@ impl Screen for ShowcaseScreen {
             Section::Display => self.build_display(cx, content_node),
             Section::Inputs => self.build_inputs(cx, content_node),
             Section::Data => self.build_data(cx, content_node),
+            Section::TextForms => self.build_text_forms(cx, content_node),
             _ => {
                 let content_text = format!(
                     "{} \u{2014} CPU: {:.1}%  MEM: {:.1}%",
