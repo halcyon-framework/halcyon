@@ -1960,35 +1960,6 @@ fn layout_node(
     let result = widget.layout(&mut cx, constraints, &children);
     let size = result.size;
 
-    // SPEC-HAL-026 §8 conformance: defensive dirty-child sweep.
-    //
-    // §8 mandates that every child of a node entering layout be visited:
-    //     for child in node.children: layout_node(child)
-    //
-    // Current widgets drive descent via cx.layout_child inside widget.layout,
-    // which is correct for in-pool children but lets virtualized widgets skip
-    // off-pool children. Skipped children retain dirty_layout = true across
-    // frames; mark_layout_dirty Rule 4 then early-exits at the sticky start
-    // node and walk-up never reaches root. The Phase-3 safety net forces
-    // root dirty but cannot rescue a clean-intermediate descent path.
-    //
-    // The engine takes authority over dirty-bit clearing: after widget.layout
-    // returns, sweep `children`; for any still-dirty child, lay it out with
-    // its cached constraints (or zero if first-time). The child's
-    // dirty_layout clears via the normal cx.layout_child flow. Widgets keep
-    // control over visible descent ordering for paint performance.
-    for &child_id in &children {
-        let still_dirty = cx.tree.node(child_id).map_or(false, |c| c.dirty_layout);
-        if still_dirty {
-            let cached_c = cx
-                .tree
-                .node(child_id)
-                .and_then(|n| n.last_constraints)
-                .unwrap_or_else(|| Constraints::tight(Size::zero()));
-            cx.layout_child(child_id, cached_c);
-        }
-    }
-
     // Update rect with new size (relative to parent)
     let new_rect = RectF::new(rect.x, rect.y, size.width, size.height);
 

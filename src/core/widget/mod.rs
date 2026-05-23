@@ -234,28 +234,6 @@ impl<'a> LayoutContext<'a> {
         let result = widget.layout(self, constraints, &children);
         let size = result.size;
 
-        // SPEC-HAL-026 §8 conformance: defensive dirty-child sweep.
-        // See `layout_node` in src/core/app.rs for the full rationale.
-        // The engine enforces "every dirty child gets visited exactly once
-        // per frame" by sweeping `children` after widget.layout. Virtualized
-        // widgets that skip off-pool children no longer accumulate sticky
-        // dirty bits; mark_layout_dirty Rule 4 walk-up then works correctly
-        // because the start node is no longer perpetually dirty.
-        for &grandchild_id in &children {
-            let still_dirty = self
-                .tree
-                .node(grandchild_id)
-                .map_or(false, |c| c.dirty_layout);
-            if still_dirty {
-                let cached_c = self
-                    .tree
-                    .node(grandchild_id)
-                    .and_then(|n| n.last_constraints)
-                    .unwrap_or_else(|| Constraints::tight(Size::zero()));
-                self.layout_child(grandchild_id, cached_c);
-            }
-        }
-
         // SPEC-HAL-190: Restore previous current node.
         self.current_node = prev_node;
 
