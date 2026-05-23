@@ -225,11 +225,19 @@ impl SplitPane {
             }
             PointerEventKind::Move if self.drag_state.is_some() => {
                 let drag = self.drag_state.as_ref().unwrap();
+                let ratio_before = self.split_ratio;
+                // Capture before set_ratio's &mut self borrow so the eprintln
+                // below does not hold `drag` across the mutation.
+                let avail = drag.available;
                 if drag.available > 0.0 {
                     let delta = pos - drag.start_pos;
                     let proposed = drag.start_ratio + delta / drag.available;
                     self.set_ratio(proposed);
                 }
+                eprintln!(
+                    "[SP-DRAG] move pos={:.2} avail={:.2} ratio: {:.4} -> {:.4} | calling invalidate_layout",
+                    pos, avail, ratio_before, self.split_ratio,
+                );
                 cx.request_cursor(self.resize_cursor());
                 cx.invalidate_layout();
                 true
@@ -350,6 +358,14 @@ impl Widget for SplitPane {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
+        eprintln!(
+            "[SP-LAYOUT] entered: ratio={:.4} constraints=(w {:.1}..{:.1}, h {:.1}..{:.1})",
+            self.split_ratio,
+            constraints.min_width,
+            constraints.max_width,
+            constraints.min_height,
+            constraints.max_height,
+        );
         // Resolve total along split axis
         let total = match self.orientation {
             Axis::Horizontal => {
