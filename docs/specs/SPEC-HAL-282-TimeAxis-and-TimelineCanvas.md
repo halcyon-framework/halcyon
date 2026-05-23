@@ -60,6 +60,7 @@ pub struct TimeAxis {
     working_time: WorkingTimeConfig,
 }
 
+// Potentially scaling down to minutes, seconds, milliseconds and even microseconds
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TimeScale {
     Hours,    // 1 hour per N pixels
