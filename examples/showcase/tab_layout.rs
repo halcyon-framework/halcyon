@@ -1,19 +1,19 @@
 // Showcase — Layout tab content.
 // One integrated composition demonstrating Flex (row/column),
-// SplitPane (horizontal + vertical, nested), ScrollArea, FlowGrid,
-// GroupBox, Panel::card, and how layout primitives compose around
-// real data widgets (TreeView, List) into an application-shaped UI.
+// SplitPane (horizontal + vertical, nested), ScrollArea, and how layout
+// primitives compose around real data widgets (TreeView, List,
+// PropertyEditor v2) into an application-shaped UI.
 //
 // Structure:
 //   Flex::column (fills tab content area)
 //   ├── Toolbar         — Flex::row, natural height
 //   ├── Main area       — SplitPane horizontal, flex:1
 //   │   ├── Navigator   — SplitPane vertical
-//   │   │   ├── Top     — TreeView (real, ~10-node hierarchy)
-//   │   │   └── Bottom  — List (real, 30 items, auto-labeled)
+//   │   │   ├── Top     — TreeView (real, 10-node hierarchy)
+//   │   │   └── Bottom  — List (real, 30 items)
 //   │   └── Right side  — SplitPane horizontal
-//   │       ├── Workspace — Flex::column with sub-toolbar + ScrollArea ▸ FlowGrid of 4 Panel::card tiles
-//   │       └── Inspector — ScrollArea ▸ stacked GroupBoxes of property rows
+//   │       ├── Workspace — Flex::column with sub-toolbar + empty-state placeholder
+//   │       └── Inspector — PropertyEditor v2 (3 sections × 3 editable String rows)
 //   └── Status bar      — Flex::row, natural height
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
@@ -42,6 +42,10 @@ use halcyon::widgets::list::List;
 use halcyon::widgets::list_view::{CellPainter, DefaultCellPainter, ListView};
 use halcyon::widgets::panel::Panel;
 use halcyon::widgets::progress_bar::ProgressBar;
+use halcyon::widgets::property_editor_v2::{
+    Cell as PeCell, CellSource, PropertyDataSource, PropertyEditor, PropertyNode, PropertyNodeKind,
+    PropertyValue, RowArchetype,
+};
 use halcyon::widgets::scroll_area::ScrollArea;
 use halcyon::widgets::sparkline::{Sparkline, SparklineConfig};
 use halcyon::widgets::split_pane::SplitPane;
@@ -54,8 +58,8 @@ use halcyon::widgets::tabular_view::data_adapter::{
 };
 use halcyon::widgets::tabular_view::row::RowId;
 use halcyon::widgets::tree_view::TreeView;
-use std::cell::Cell;
-use std::collections::VecDeque;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -139,6 +143,126 @@ fn build_navigator_tree() -> Vec<NodeMeta> {
             label: "Leaf 4".to_string(),
         },
     ]
+}
+
+/// In-memory PropertyDataSource backing the Layout-tab Inspector.
+///
+/// Three Section rows (Properties / Appearance / Behavior), three Data rows
+/// per section. All values are `PropertyValue::String` so each editable
+/// cell dispatches to a real TextField on activation (PE v2 archetype →
+/// editor binding per SPEC-HAL-260A §6.2). Edits commit through
+/// `commit_cell`, which inserts the new value and bumps `revision` so the
+/// next paint reads it back.
+struct InspectorSource {
+    nodes: Vec<PropertyNode>,
+    cells: HashMap<(u64, ColumnId), PeCell>,
+    value_col_id: ColumnId,
+    revision: u64,
+    next_id: u64,
+}
+
+impl InspectorSource {
+    fn new(value_col_id: ColumnId) -> Self {
+        let mut s = Self {
+            nodes: Vec::new(),
+            cells: HashMap::new(),
+            value_col_id,
+            revision: 1,
+            next_id: 1,
+        };
+        s.populate();
+        s
+    }
+
+    fn alloc_id(&mut self) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
+    }
+
+    fn add_section(&mut self, label: &str) -> u64 {
+        let id = self.alloc_id();
+        self.nodes.push(PropertyNode {
+            node_id: id,
+            label: label.into(),
+            parent_id: None,
+            kind: PropertyNodeKind::Section,
+        });
+        id
+    }
+
+    fn add_string_row(&mut self, label: &str, parent_id: u64, value: &str) {
+        let id = self.alloc_id();
+        self.nodes.push(PropertyNode {
+            node_id: id,
+            label: label.into(),
+            parent_id: Some(parent_id),
+            kind: PropertyNodeKind::Data,
+        });
+        let pv = PropertyValue::String(value.into());
+        let editable = pv.is_editable();
+        self.cells
+            .insert((id, self.value_col_id), PeCell::new(pv, editable));
+    }
+
+    fn populate(&mut self) {
+        let properties = self.add_section("Properties");
+        self.add_string_row("Name", properties, "Document");
+        self.add_string_row("Size", properties, "24 px");
+        self.add_string_row("Format", properties, "RGBA");
+
+        let appearance = self.add_section("Appearance");
+        self.add_string_row("Theme", appearance, "Dark");
+        self.add_string_row("Tint", appearance, "Blue");
+        self.add_string_row("Opacity", appearance, "0.95");
+
+        let behavior = self.add_section("Behavior");
+        self.add_string_row("Editable", behavior, "On");
+        self.add_string_row("Visible", behavior, "On");
+        self.add_string_row("Locked", behavior, "Off");
+    }
+}
+
+impl CellSource for InspectorSource {
+    fn cell(&self, row_id: u64, column_id: ColumnId) -> Option<PeCell> {
+        self.cells.get(&(row_id, column_id)).cloned()
+    }
+
+    fn row_archetype(&self, row_id: u64) -> RowArchetype {
+        self.nodes
+            .iter()
+            .find(|n| n.node_id == row_id)
+            .map_or(RowArchetype::Data, |n| match n.kind {
+                PropertyNodeKind::Data => RowArchetype::Data,
+                PropertyNodeKind::Section | PropertyNodeKind::SubSection => RowArchetype::Band,
+            })
+    }
+
+    fn commit_cell(&mut self, row_id: u64, column_id: ColumnId, new_value: PropertyValue) -> bool {
+        let editable = new_value.is_editable();
+        self.cells
+            .insert((row_id, column_id), PeCell::new(new_value, editable));
+        self.revision += 1;
+        true
+    }
+
+    fn revision(&self) -> u64 {
+        self.revision
+    }
+}
+
+impl PropertyDataSource for InspectorSource {
+    fn nodes(&self) -> Vec<PropertyNode> {
+        self.nodes
+            .iter()
+            .map(|n| PropertyNode {
+                node_id: n.node_id,
+                label: n.label.clone(),
+                parent_id: n.parent_id,
+                kind: n.kind,
+            })
+            .collect()
+    }
 }
 
 impl ShowcaseScreen {
@@ -412,54 +536,33 @@ impl ShowcaseScreen {
         );
         halcyon::replace_widget!(cx.tree, insp_scroll, ScrollArea::new(insp_col));
 
-        // Three inspector GroupBoxes, each with property rows (Flex::row +
-        // FlexSpacer for right-alignment). These are honest layout demos —
-        // a Label-Spacer-Label row arrangement, not a fake widget.
-        let inspector_sections: &[(&str, &[(&str, &str)])] = &[
-            (
-                "Properties",
-                &[("Name", "Document"), ("Size", "24 px"), ("Format", "RGBA")],
-            ),
-            (
-                "Appearance",
-                &[("Theme", "Dark"), ("Tint", "Blue"), ("Opacity", "0.95")],
-            ),
-            (
-                "Behavior",
-                &[("Editable", "On"), ("Visible", "On"), ("Locked", "Off")],
-            ),
-        ];
+        // Inspector is a real PropertyEditor v2 (SPEC-HAL-260A). Three
+        // Section rows (Properties / Appearance / Behavior) with three
+        // editable String rows each. Mount pattern mirrors
+        // examples/property_editor_v2.rs:631-691:
+        //   editor → ScrollArea → body, with sa.wire_content(body_id).
+        // No Panel-wrap (would break the SPEC-HAL-154 seal path on PE's
+        // children-routing layout, as B1E established for TreeView).
+        let mut editor = PropertyEditor::new();
+        editor.add_name_column("Property");
+        let value_col_id = editor.add_value_column("Value");
 
-        for (section_idx, &(title, rows)) in inspector_sections.iter().enumerate() {
-            let sec_box = cx.tree.add_child(
-                insp_col,
-                Box::new(GroupBox::new(NodeId(0), title)),
-                None,
-                section_idx as i16,
-            );
-            let sec_col =
-                cx.tree
-                    .add_child(sec_box, Box::new(Flex::column().with_spacing(2.0)), None, 0);
-            halcyon::replace_widget!(
-                cx.tree,
-                sec_box,
-                GroupBox::new(sec_col, title)
-                    .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
-            );
+        let source = Rc::new(RefCell::new(InspectorSource::new(value_col_id)));
+        editor.set_data_source(source);
 
-            for (row_idx, &(name, value)) in rows.iter().enumerate() {
-                let row = cx.tree.add_child(
-                    sec_col,
-                    Box::new(Flex::row().with_spacing(8.0)),
-                    None,
-                    row_idx as i16,
-                );
-                cx.tree
-                    .add_child(row, Box::new(Label::new(name).with_size(11.0)), None, 0);
-                let row_spacer = cx.tree.add_child(row, Box::new(FlexSpacer::new()), None, 1);
-                cx.tree.set_flex(row_spacer, FlexParams::flexible(1.0));
-                cx.tree
-                    .add_child(row, Box::new(Label::new(value).with_size(11.0)), None, 2);
+        let pe_body = editor.create_body_widget();
+
+        let pe_id = cx.tree.add_child(insp_col, Box::new(editor), None, 0);
+        cx.tree.set_flex(pe_id, FlexParams::flexible(1.0));
+
+        let pe_scroll = ScrollArea::new_unwired();
+        let pe_scroll_id = cx.tree.add_child(pe_id, Box::new(pe_scroll), None, 0);
+
+        let pe_body_id = cx.tree.add_child(pe_scroll_id, Box::new(pe_body), None, 0);
+
+        if let Some(node) = cx.tree.node_mut(pe_scroll_id) {
+            if let Some(sa) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
+                sa.wire_content(pe_body_id);
             }
         }
 
