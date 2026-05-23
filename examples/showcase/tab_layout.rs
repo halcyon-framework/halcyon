@@ -244,7 +244,15 @@ impl ShowcaseScreen {
         let tree_body = tree_view.create_body_widget();
         let tree_footer = tree_view.create_footer_widget();
 
-        let tv_id = cx.tree.add_child(nav_split, Box::new(tree_view), None, 0);
+        // Wrap the entire TreeView (with its internal scroll + body + footer) in
+        // a Panel that paints surfaces.content as background. Without this seal,
+        // the window's base0 colour bleeds through the scrollbar gutter and the
+        // viewport area when the visible row stack does not fill the pane.
+        let tree_panel = cx
+            .tree
+            .add_child(nav_split, Box::new(Panel::new(NodeId(0))), None, 0);
+
+        let tv_id = cx.tree.add_child(tree_panel, Box::new(tree_view), None, 0);
 
         let tv_scroll = ScrollArea::new_unwired()
             .enable_horizontal_scrollbar(true)
@@ -263,6 +271,12 @@ impl ShowcaseScreen {
 
         cx.tree.add_child(tv_id, Box::new(tree_footer), None, 1);
 
+        halcyon::replace_widget!(
+            cx.tree,
+            tree_panel,
+            Panel::new(tv_id).with_background(Color::from_srgb(0.96, 0.96, 0.96, 1.0))
+        );
+
         // Navigator bottom — real List with 30 auto-labeled items.
         // List paints "Item N" rows internally (SPEC-HAL-094); no custom
         // label hook without ListView+DataSource machinery, which is
@@ -270,8 +284,14 @@ impl ShowcaseScreen {
         let mut list = List::new(SelectionMode::Multi);
         list.set_item_count(30);
 
+        let list_panel = cx
+            .tree
+            .add_child(nav_split, Box::new(Panel::new(NodeId(0))), None, 1);
+
         let list_scroll = ScrollArea::new_unwired().with_content_size(180.0, 30.0 * 24.0);
-        let list_scroll_id = cx.tree.add_child(nav_split, Box::new(list_scroll), None, 1);
+        let list_scroll_id = cx
+            .tree
+            .add_child(list_panel, Box::new(list_scroll), None, 0);
 
         let list_id = cx.tree.add_child(list_scroll_id, Box::new(list), None, 0);
 
@@ -281,11 +301,17 @@ impl ShowcaseScreen {
             }
         }
 
+        halcyon::replace_widget!(
+            cx.tree,
+            list_panel,
+            Panel::new(list_scroll_id).with_background(Color::from_srgb(0.96, 0.96, 0.96, 1.0))
+        );
+
         // Close the vertical Navigator split now that both panes exist.
         halcyon::replace_widget!(
             cx.tree,
             nav_split,
-            SplitPane::vertical(tv_id, list_scroll_id)
+            SplitPane::vertical(tree_panel, list_panel)
                 .initial_ratio(0.55)
                 .leading_min(80.0)
                 .trailing_min(80.0)
@@ -369,38 +395,26 @@ impl ShowcaseScreen {
         );
         halcyon::replace_widget!(cx.tree, ws_scroll, ScrollArea::new(ws_scroll_col));
 
-        let grid = FlowGrid::new(220.0).with_spacing(8.0);
-        let card_flex = grid.item_flex_params();
-        let grid_id = cx.tree.add_child(ws_scroll_col, Box::new(grid), None, 0);
+        // Empty workspace placeholder. A professional tool shows an empty work
+        // surface when nothing is open — not decorative card tiles. Substantive
+        // Workspace content (real Plot / TabularView / TextArea) is a separate
+        // task; this is the honest empty state.
+        let ws_spacer_top = cx
+            .tree
+            .add_child(ws_scroll_col, Box::new(FlexSpacer::new()), None, 0);
+        cx.tree.set_flex(ws_spacer_top, FlexParams::flexible(1.0));
 
-        // Four cards (reduced from nine in B1B). Cards demonstrate elevated
-        // surface within FlowGrid wrapping behavior; more become filler.
-        for i in 0..4 {
-            let card = cx
-                .tree
-                .add_child(grid_id, Box::new(Panel::new(NodeId(0))), None, i as i16);
-            let card_col =
-                cx.tree
-                    .add_child(card, Box::new(Flex::column().with_spacing(4.0)), None, 0);
-            cx.tree.add_child(
-                card_col,
-                Box::new(Label::new(&format!("Detail {}", i + 1))),
-                None,
-                0,
-            );
-            cx.tree.add_child(
-                card_col,
-                Box::new(Label::new("Status: nominal").with_size(11.0)),
-                None,
-                1,
-            );
-            halcyon::replace_widget!(
-                cx.tree,
-                card,
-                Panel::card(card_col, &format!("Card {}", i + 1))
-            );
-            cx.tree.set_flex(card, card_flex);
-        }
+        cx.tree.add_child(
+            ws_scroll_col,
+            Box::new(Label::new("Empty workspace").with_size(11.0)),
+            None,
+            1,
+        );
+
+        let ws_spacer_bot = cx
+            .tree
+            .add_child(ws_scroll_col, Box::new(FlexSpacer::new()), None, 2);
+        cx.tree.set_flex(ws_spacer_bot, FlexParams::flexible(1.0));
 
         // ── RIGHT: Inspector ──────────────────────────────────────
         let insp_scroll =
