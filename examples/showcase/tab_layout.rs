@@ -244,15 +244,11 @@ impl ShowcaseScreen {
         let tree_body = tree_view.create_body_widget();
         let tree_footer = tree_view.create_footer_widget();
 
-        // Wrap the entire TreeView (with its internal scroll + body + footer) in
-        // a Panel that paints surfaces.content as background. Without this seal,
-        // the window's base0 colour bleeds through the scrollbar gutter and the
-        // viewport area when the visible row stack does not fill the pane.
-        let tree_panel = cx
-            .tree
-            .add_child(nav_split, Box::new(Panel::new(NodeId(0))), None, 0);
-
-        let tv_id = cx.tree.add_child(tree_panel, Box::new(tree_view), None, 0);
+        // TreeView mounted directly under nav_split. SplitPane.layout routes
+        // child layout via cx.layout_child(children[0]) which invokes the
+        // dispatcher that seals ScrollArea's DeferredWiring (SPEC-HAL-154).
+        // Wrapping TreeView in a single-child Panel (B1D) broke that call path.
+        let tv_id = cx.tree.add_child(nav_split, Box::new(tree_view), None, 0);
 
         let tv_scroll = ScrollArea::new_unwired()
             .enable_horizontal_scrollbar(true)
@@ -271,12 +267,6 @@ impl ShowcaseScreen {
 
         cx.tree.add_child(tv_id, Box::new(tree_footer), None, 1);
 
-        halcyon::replace_widget!(
-            cx.tree,
-            tree_panel,
-            Panel::new(tv_id).with_background(Color::from_srgb(0.96, 0.96, 0.96, 1.0))
-        );
-
         // Navigator bottom — real List with 30 auto-labeled items.
         // List paints "Item N" rows internally (SPEC-HAL-094); no custom
         // label hook without ListView+DataSource machinery, which is
@@ -284,14 +274,10 @@ impl ShowcaseScreen {
         let mut list = List::new(SelectionMode::Multi);
         list.set_item_count(30);
 
-        let list_panel = cx
-            .tree
-            .add_child(nav_split, Box::new(Panel::new(NodeId(0))), None, 1);
-
+        // List + ScrollArea mounted directly under nav_split (same reasoning
+        // as TreeView above — Panel-wrap broke the SPEC-HAL-154 seal path).
         let list_scroll = ScrollArea::new_unwired().with_content_size(180.0, 30.0 * 24.0);
-        let list_scroll_id = cx
-            .tree
-            .add_child(list_panel, Box::new(list_scroll), None, 0);
+        let list_scroll_id = cx.tree.add_child(nav_split, Box::new(list_scroll), None, 1);
 
         let list_id = cx.tree.add_child(list_scroll_id, Box::new(list), None, 0);
 
@@ -301,17 +287,11 @@ impl ShowcaseScreen {
             }
         }
 
-        halcyon::replace_widget!(
-            cx.tree,
-            list_panel,
-            Panel::new(list_scroll_id).with_background(Color::from_srgb(0.96, 0.96, 0.96, 1.0))
-        );
-
         // Close the vertical Navigator split now that both panes exist.
         halcyon::replace_widget!(
             cx.tree,
             nav_split,
-            SplitPane::vertical(tree_panel, list_panel)
+            SplitPane::vertical(tv_id, list_scroll_id)
                 .initial_ratio(0.55)
                 .leading_min(80.0)
                 .trailing_min(80.0)
