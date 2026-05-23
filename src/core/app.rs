@@ -1853,6 +1853,25 @@ pub fn layout_tree(
     #[cfg(debug_assertions)]
     increment_layout_epoch();
 
+    // SPEC-HAL-026 Phase 3 safety net (restored from commit 9c77852,
+    // 2025-11-25). Force root dirty every frame. Originally labeled
+    // "temporary" in commit 9c77852's message, contingent on a Phase-4
+    // implementation of SPEC-HAL-026 §8 (layout_node iterates all
+    // node.children directly). That Phase 4 work is incomplete: current
+    // virtualized widgets (TreeViewBody, PropertyEditorBody, virtualized
+    // list/scroll bodies) iterate their active visible pool, not the full
+    // tree-children slice. Off-pool tree-children therefore retain
+    // dirty_layout=true indefinitely, and SPEC-HAL-026 §7 Rule 4's
+    // already-dirty early-exit in mark_layout_dirty then prevents subsequent
+    // invalidation walks from reaching root. The safety net masks this gap
+    // by ensuring root.dirty_layout = true every frame, so layout_node(root)
+    // never short-circuits and the full descent clears all dirty flags on
+    // visited nodes. This restores the working invariant Halcyon ran on
+    // from 2025-11-25 through the (unidentified) commit that removed this
+    // line. Removal of this safety net requires §8 to be implemented
+    // correctly first.
+    tree.mark_layout_dirty(root);
+
     let size = layout_node(tree, root, constraints, theme, text_engine, signals);
 
     // SPEC-HAL-024 Stage 2: absolute_xy (layout-only, no scroll)
