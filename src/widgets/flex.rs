@@ -478,6 +478,43 @@ impl Flex {
         if main_max_space.is_finite() {
             for it in &items {
                 if let Some(rect) = cx.tree.get_rect(it.node) {
+                    // PERF: Skip Pass-3 when the rect already matches Pass-1's
+                    // measured size. Pass-3 exists to propagate the final tight
+                    // allocation to descendants; when nothing about the size
+                    // changed between Pass-1 measure and final assignment, the
+                    // child's internal layout from Pass-1 is already correct
+                    // for these dimensions, and Pass-3 is a no-op.
+                    //
+                    // Skip requires ALL of:
+                    //  - basis did not materially override measured_main,
+                    //  - grow/shrink did not materially change final_main,
+                    //  - align_items did not stretch the cross-axis,
+                    //  - the child does NOT declare needs_viewport_constraint
+                    //    (ScrollArea, SplitPane, virtualizing widgets branch
+                    //    on constraint tightness internally — virtualization
+                    //    realization, viewport-bounded behavior — and must
+                    //    always receive the tight Pass-3 constraint).
+                    //
+                    // Tolerance 0.5 matches the intermediate Pass-2 skip at
+                    // line ~344: sub-pixel deltas are noise, not real changes.
+                    //
+                    // Measured baseline before this skip: 288 relayout_child
+                    // calls per drag tick (capture frames 739-746).
+                    let allocated_cross = match self.axis {
+                        Axis::Horizontal => rect.height,
+                        Axis::Vertical => rect.width,
+                    };
+                    let basis_neutral = (it.base_main - it.measured_main).abs() < 0.5;
+                    let main_unchanged = (it.final_main - it.measured_main).abs() < 0.5;
+                    let cross_unchanged = (allocated_cross - it.cross).abs() < 0.5;
+                    let needs_viewport = cx
+                        .tree
+                        .node(it.node)
+                        .map(|n| n.widget.needs_viewport_constraint())
+                        .unwrap_or(false);
+                    if basis_neutral && main_unchanged && cross_unchanged && !needs_viewport {
+                        continue;
+                    }
                     let constraints =
                         Constraints::new(rect.width, rect.width, rect.height, rect.height);
                     cx.relayout_child_with_constraints(it.node, constraints);
