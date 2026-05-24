@@ -1121,27 +1121,35 @@ impl ColorSpec {
             border_hover: Color::from_hex(0x5C5C64),
             text: Color::from_hex(0xDCDCDE), // Same as typography.primary
         };
-        // List colors. SPEC-HAL-332 Principle 4 + SPEC-HAL-332A §4.2:
-        // band-to-row and zebra contrast must be perceptible in the
-        // compressed dark range (theme stack occupies ~lum 10-42).
-        // Previous values gave only 5-level Section band contrast and
-        // 3-level zebra — invisible. AUDIT-HAL-332-DARK-THEME falsely
-        // declared 5 levels readable; corrected here.
-        // Direction preserved: bands BRIGHTER than rows (lifted
-        // hierarchy — dark-theme convention). Header more prominent
-        // than subheader (header = primary band, subheader = gentler
-        // variant).
+        // List colors. SPEC-HAL-332 Principles 2-4 + SPEC-HAL-332A §4:
+        // refined dark-theme palette addressing five defects observed
+        // across framework demos (PE v2, List, TreeView, ListView):
+        // (1) `row_selected` is accent-blended over `row_background`
+        //     (~25% accent), eliminating the navy-slab read of the
+        //     prior 0x1C3454. Cleaner blue chroma (B>>R, balanced G),
+        //     not the Win2000 teal-navy.
+        // (2) Band backgrounds carry a cool cast (B > G > R) to
+        //     eliminate the warm-brown read of equal-channel grays.
+        //     Pro dark themes (Resolve, Houdini, IDA) lean cool.
+        // (3) Zebra at 9-level differential — perceptible without
+        //     dominating; previous 6-level was borderline.
+        // (4) Subheader band 10 levels above rows, 6 below header —
+        //     SubSection reads as a distinct gentler band.
+        // (5) Section band 16 levels above rows with cool cast —
+        //     clearly distinct band, no longer reads warm.
+        // Direction preserved: bands BRIGHTER than rows; header more
+        // prominent than subheader; selection cleanly accent-tinted.
         let list = ListColors {
-            header_background: Color::from_hex(0x26262C), // PE Section band (~40 lum). 14 levels above rows — clearly distinct.
-            subheader_background: Color::from_hex(0x1F1F23), // PE SubSection band (~32 lum). 6 levels above rows — gentler band variant. 8 levels below header.
+            header_background: Color::from_hex(0x282A30), // PE Section band (~42 lum, cool cast). 16 levels above rows.
+            subheader_background: Color::from_hex(0x222428), // PE SubSection band (~36 lum, cool cast). 10 levels above rows, 6 below header.
             band_hover_overlay: Color::from_hex(0xFFFFFF).with_alpha(0.06), // Lighten on hover (dark theme — overlay over dark band base)
             band_focused_overlay: Color::from_hex(0xFFFFFF).with_alpha(0.12), // More pronounced lighten when band holds focus
             row_focused_overlay: Color::from_hex(0xFFFFFF).with_alpha(0.08), // Data-row focus overlay — gentler than band; supplements per-cell focus border
             row_background: Color::from_hex(0x19191C), // Data row (~26 lum). Same as surfaces.content.
-            row_background_alt: Color::from_hex(0x131316), // Zebra stripe (~20 lum). 6 levels below row — perceptible zebra (was 3 levels, invisible).
+            row_background_alt: Color::from_hex(0x111114), // Zebra stripe (~17 lum). 9 levels below row — clearly perceptible.
             row_hover: Color::from_hex(0x232328),
-            row_selected: Color::from_hex(0x1C3454), // Blue-tinted selection
-            row_selected_inactive: Color::from_hex(0x182840),
+            row_selected: Color::from_hex(0x253547), // Selection (~52 lum). ~25% accent over row_background — cleaner blue, less teal-navy slab. Refined pro-tool selection.
+            row_selected_inactive: Color::from_hex(0x182840), // Unfocused selection — subdued, established semantic preserved.
             text: Color::from_hex(0xDCDCDE),
             text_selected: Color::from_hex(0xFFFFFF),
             selection_indicator: Color::from_hex(0x4888C8),
