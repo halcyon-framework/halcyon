@@ -234,6 +234,35 @@ impl<'a> LayoutContext<'a> {
         let result = widget.layout(self, constraints, &children);
         let size = result.size;
 
+        // SPEC-HAL-026 §8 DIAGNOSE: identify nodes that leave children dirty.
+        // Fires sparsely — only when widget.layout returned without clearing
+        // every child's dirty_layout. Each line indicates a candidate §8
+        // violation site. Remove after diagnosis; do not ship with this in place.
+        #[cfg(debug_assertions)]
+        {
+            let mut leftover: Vec<crate::core::widget_tree::NodeId> = Vec::new();
+            for &grandchild_id in &children {
+                if self
+                    .tree
+                    .node(grandchild_id)
+                    .map_or(false, |c| c.dirty_layout)
+                {
+                    leftover.push(grandchild_id);
+                }
+            }
+            if !leftover.is_empty() {
+                let type_name = self
+                    .tree
+                    .node(child_id)
+                    .map(|n| n.widget.debug_type_name())
+                    .unwrap_or("<missing>");
+                eprintln!(
+                    "[LC-LEFTOVER] parent={:?} type={} leftover_dirty={:?}",
+                    child_id, type_name, leftover
+                );
+            }
+        }
+
         // SPEC-HAL-190: Restore previous current node.
         self.current_node = prev_node;
 

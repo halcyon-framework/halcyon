@@ -1960,6 +1960,31 @@ fn layout_node(
     let result = widget.layout(&mut cx, constraints, &children);
     let size = result.size;
 
+    // SPEC-HAL-026 §8 DIAGNOSE: identify nodes that leave children dirty.
+    // Fires sparsely — only when widget.layout returned without clearing
+    // every child's dirty_layout. Each line indicates a candidate §8
+    // violation site. Remove after diagnosis; do not ship with this in place.
+    #[cfg(debug_assertions)]
+    {
+        let mut leftover: Vec<NodeId> = Vec::new();
+        for &child_id in &children {
+            if cx.tree.node(child_id).map_or(false, |c| c.dirty_layout) {
+                leftover.push(child_id);
+            }
+        }
+        if !leftover.is_empty() {
+            let type_name = cx
+                .tree
+                .node(node_id)
+                .map(|n| n.widget.debug_type_name())
+                .unwrap_or("<missing>");
+            eprintln!(
+                "[LN-LEFTOVER] parent={:?} type={} leftover_dirty={:?}",
+                node_id, type_name, leftover
+            );
+        }
+    }
+
     // Update rect with new size (relative to parent)
     let new_rect = RectF::new(rect.x, rect.y, size.width, size.height);
 
