@@ -220,6 +220,25 @@ mod resize_profiler {
         pub render_time_us: u64,
         /// Pipeline stage: queue.submit + present
         pub submit_time_us: u64,
+        // DIAG-ROUTE-C: paint and post-layout split out from build_scene_time_us
+        // (which previously conflated layout + paint). Per-second accumulators.
+        pub paint_time_us: u64,
+        pub post_layout_time_us: u64,
+        // DIAG-ROUTE-C: monotonic frame counter for the per-frame log line.
+        pub frame_number: u64,
+        // DIAG-ROUTE-C: per-frame accumulators, reset each frame in report_per_frame().
+        pub frame_build_scene_time_us: u64,
+        pub frame_layout_time_us: u64,
+        pub frame_paint_time_us: u64,
+        pub frame_post_layout_time_us: u64,
+        pub frame_draw_plan_time_us: u64,
+        pub frame_compile_time_us: u64,
+        pub frame_render_time_us: u64,
+        pub frame_submit_time_us: u64,
+        pub frame_layout_passes: u32,
+        pub frame_layout_child_calls: u32,
+        pub frame_relayout_child_calls: u32,
+        pub frame_invalidation_count: u32,
         last_report: Option<Instant>,
     }
 
@@ -239,7 +258,7 @@ mod resize_profiler {
                     // Pipeline timing breakdown (per-second totals in ms)
                     eprintln!(
                         "[HAL_PROFILE_RESIZE] fps={:.0} | build_scene={:.1}ms draw_plan={:.1}ms compile={:.1}ms render={:.1}ms submit={:.1}ms | \
-                         layout={:.1}ms text={:.1}ms | resize_ev={} layout_pass={}",
+                         layout={:.1}ms paint={:.1}ms post_layout={:.1}ms text={:.1}ms | resize_ev={} layout_pass={}",
                         fps,
                         self.build_scene_time_us as f32 / 1000.0,
                         self.draw_plan_time_us as f32 / 1000.0,
@@ -247,6 +266,9 @@ mod resize_profiler {
                         self.render_time_us as f32 / 1000.0,
                         self.submit_time_us as f32 / 1000.0,
                         self.layout_time_us as f32 / 1000.0,
+                        // DIAG-ROUTE-C: paint + post-layout now reported per-second too.
+                        self.paint_time_us as f32 / 1000.0,
+                        self.post_layout_time_us as f32 / 1000.0,
                         self.text_time_us as f32 / 1000.0,
                         self.resize_events,
                         self.layout_passes,
@@ -269,11 +291,49 @@ mod resize_profiler {
                     self.compile_time_us = 0;
                     self.render_time_us = 0;
                     self.submit_time_us = 0;
+                    // DIAG-ROUTE-C: reset per-second paint/post-layout accumulators.
+                    self.paint_time_us = 0;
+                    self.post_layout_time_us = 0;
                     self.last_report = Some(now);
                     return true;
                 }
             }
             false
+        }
+
+        // DIAG-ROUTE-C: emit one line per frame, then reset the per-frame
+        // accumulators. Independent of the per-second report above; gated by
+        // HAL_PROFILE_RESIZE_PERFRAME at the call site (inc_frame).
+        pub fn report_per_frame(&mut self) {
+            eprintln!(
+                "[HAL_PROFILE_RESIZE_PERFRAME] frame={} build_scene={}us layout={}us paint={}us post_layout={}us draw_plan={}us compile={}us render={}us submit={}us | layout_passes={} layout_child={} relayout_child={} invalidations={}",
+                self.frame_number,
+                self.frame_build_scene_time_us,
+                self.frame_layout_time_us,
+                self.frame_paint_time_us,
+                self.frame_post_layout_time_us,
+                self.frame_draw_plan_time_us,
+                self.frame_compile_time_us,
+                self.frame_render_time_us,
+                self.frame_submit_time_us,
+                self.frame_layout_passes,
+                self.frame_layout_child_calls,
+                self.frame_relayout_child_calls,
+                self.frame_invalidation_count,
+            );
+            self.frame_number += 1;
+            self.frame_build_scene_time_us = 0;
+            self.frame_layout_time_us = 0;
+            self.frame_paint_time_us = 0;
+            self.frame_post_layout_time_us = 0;
+            self.frame_draw_plan_time_us = 0;
+            self.frame_compile_time_us = 0;
+            self.frame_render_time_us = 0;
+            self.frame_submit_time_us = 0;
+            self.frame_layout_passes = 0;
+            self.frame_layout_child_calls = 0;
+            self.frame_relayout_child_calls = 0;
+            self.frame_invalidation_count = 0;
         }
     }
 
@@ -284,6 +344,13 @@ mod resize_profiler {
     pub fn is_enabled() -> bool {
         static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         *ENABLED.get_or_init(|| std::env::var_os("HAL_PROFILE_RESIZE").is_some())
+    }
+
+    // DIAG-ROUTE-C: separate gate for the per-frame log (noisier than the
+    // per-second one, so it is controllable independently).
+    pub fn is_perframe_enabled() -> bool {
+        static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ENABLED.get_or_init(|| std::env::var_os("HAL_PROFILE_RESIZE_PERFRAME").is_some())
     }
 
     pub fn inc_resize_event() {
@@ -300,7 +367,11 @@ mod resize_profiler {
 
     pub fn inc_layout_pass() {
         if is_enabled() {
-            COUNTERS.with(|c| c.borrow_mut().layout_passes += 1);
+            COUNTERS.with(|c| {
+                let mut c = c.borrow_mut();
+                c.layout_passes += 1;
+                c.frame_layout_passes += 1; // DIAG-ROUTE-C
+            });
         }
     }
 
@@ -312,13 +383,21 @@ mod resize_profiler {
 
     pub fn inc_layout_child_call() {
         if is_enabled() {
-            COUNTERS.with(|c| c.borrow_mut().layout_child_calls += 1);
+            COUNTERS.with(|c| {
+                let mut c = c.borrow_mut();
+                c.layout_child_calls += 1;
+                c.frame_layout_child_calls += 1; // DIAG-ROUTE-C
+            });
         }
     }
 
     pub fn inc_relayout_child_call() {
         if is_enabled() {
-            COUNTERS.with(|c| c.borrow_mut().relayout_child_calls += 1);
+            COUNTERS.with(|c| {
+                let mut c = c.borrow_mut();
+                c.relayout_child_calls += 1;
+                c.frame_relayout_child_calls += 1; // DIAG-ROUTE-C
+            });
         }
     }
 
@@ -330,7 +409,11 @@ mod resize_profiler {
 
     pub fn add_layout_time_us(us: u64) {
         if is_enabled() {
-            COUNTERS.with(|c| c.borrow_mut().layout_time_us += us);
+            COUNTERS.with(|c| {
+                let mut c = c.borrow_mut();
+                c.layout_time_us += us;
+                c.frame_layout_time_us += us; // DIAG-ROUTE-C
+            });
         }
     }
 
@@ -342,31 +425,74 @@ mod resize_profiler {
 
     pub fn add_build_scene_time_us(us: u64) {
         if is_enabled() {
-            COUNTERS.with(|c| c.borrow_mut().build_scene_time_us += us);
+            COUNTERS.with(|c| {
+                let mut c = c.borrow_mut();
+                c.build_scene_time_us += us;
+                c.frame_build_scene_time_us += us; // DIAG-ROUTE-C
+            });
+        }
+    }
+
+    // DIAG-ROUTE-C: paint-phase timing (per-second + per-frame). build_scene_time
+    // previously conflated layout + paint; this isolates paint.
+    pub fn add_paint_time_us(us: u64) {
+        if is_enabled() {
+            COUNTERS.with(|c| {
+                let mut c = c.borrow_mut();
+                c.paint_time_us += us;
+                c.frame_paint_time_us += us;
+            });
+        }
+    }
+
+    // DIAG-ROUTE-C: post-layout phase timing (per-second + per-frame).
+    pub fn add_post_layout_time_us(us: u64) {
+        if is_enabled() {
+            COUNTERS.with(|c| {
+                let mut c = c.borrow_mut();
+                c.post_layout_time_us += us;
+                c.frame_post_layout_time_us += us;
+            });
         }
     }
 
     pub fn add_draw_plan_time_us(us: u64) {
         if is_enabled() {
-            COUNTERS.with(|c| c.borrow_mut().draw_plan_time_us += us);
+            COUNTERS.with(|c| {
+                let mut c = c.borrow_mut();
+                c.draw_plan_time_us += us;
+                c.frame_draw_plan_time_us += us; // DIAG-ROUTE-C
+            });
         }
     }
 
     pub fn add_compile_time_us(us: u64) {
         if is_enabled() {
-            COUNTERS.with(|c| c.borrow_mut().compile_time_us += us);
+            COUNTERS.with(|c| {
+                let mut c = c.borrow_mut();
+                c.compile_time_us += us;
+                c.frame_compile_time_us += us; // DIAG-ROUTE-C
+            });
         }
     }
 
     pub fn add_render_time_us(us: u64) {
         if is_enabled() {
-            COUNTERS.with(|c| c.borrow_mut().render_time_us += us);
+            COUNTERS.with(|c| {
+                let mut c = c.borrow_mut();
+                c.render_time_us += us;
+                c.frame_render_time_us += us; // DIAG-ROUTE-C
+            });
         }
     }
 
     pub fn add_submit_time_us(us: u64) {
         if is_enabled() {
-            COUNTERS.with(|c| c.borrow_mut().submit_time_us += us);
+            COUNTERS.with(|c| {
+                let mut c = c.borrow_mut();
+                c.submit_time_us += us;
+                c.frame_submit_time_us += us; // DIAG-ROUTE-C
+            });
         }
     }
 
@@ -375,6 +501,11 @@ mod resize_profiler {
             COUNTERS.with(|c| {
                 let mut counters = c.borrow_mut();
                 counters.frames += 1;
+                // DIAG-ROUTE-C: emit the per-frame line before per-second
+                // aggregation; resets the per-frame accumulators.
+                if is_perframe_enabled() {
+                    counters.report_per_frame();
+                }
                 counters.maybe_report();
             });
         }
@@ -386,6 +517,7 @@ mod resize_profiler {
             COUNTERS.with(|c| {
                 let mut counters = c.borrow_mut();
                 counters.invalidation_count += 1;
+                counters.frame_invalidation_count += 1; // DIAG-ROUTE-C
                 if during_layout {
                     counters.invalidation_during_layout += 1;
                 }
@@ -1456,6 +1588,9 @@ pub fn build_scene(
     // All rect mutations must happen within this scope.
     let _layout_authority = LayoutAuthorityGuard::enter();
 
+    // DIAG-ROUTE-C: reset per-frame per-widget layout-call counts at frame start.
+    crate::core::diag_route_c::reset_frame();
+
     // 1. Layout (with profiling)
     let layout_start = std::time::Instant::now();
     layout_tree(widget_tree, root, constraints, theme, text_engine, signals);
@@ -1465,6 +1600,8 @@ pub fn build_scene(
     dump_layout_snapshot(widget_tree, root);
     assert_containment(widget_tree, root);
 
+    // DIAG-ROUTE-C: time the post-layout phase group as a unit.
+    let post_layout_start = std::time::Instant::now();
     // 2. Post-layout input projection population (SPEC-HAL-131C)
     post_layout_populate_input_projections(widget_tree);
 
@@ -1478,6 +1615,8 @@ pub fn build_scene(
 
     // 5. Post-layout scroll→List sync (SPEC-HAL-134)
     post_layout_sync_scroll_to_lists(widget_tree);
+    // DIAG-ROUTE-C: record post-layout phase time (per-second + per-frame).
+    resize_profiler::add_post_layout_time_us(post_layout_start.elapsed().as_micros() as u64);
 
     // SPEC-HAL-141: Exit layout authority scope before transition/paint.
     // Only layout phase may mutate rects via set_rect.
@@ -1584,6 +1723,8 @@ pub fn build_scene(
     // SPEC-HAL-145: Paint uses pre-computed interpolated rects, no rect authority active.
     // SPEC-HAL-146: Paint phase authority permits visual state mutations (animation reads, caret blink).
     // INV-PAINT-NO-RECT-MUTATE: Paint phase may not mutate rects under any authority.
+    // DIAG-ROUTE-C: time the paint phase separately from layout/post-layout.
+    let paint_start = std::time::Instant::now();
     let (scene, overlay_hit_regions) = {
         let _paint_authority = PaintAuthorityGuard::enter();
         paint_tree(
@@ -1603,6 +1744,8 @@ pub fn build_scene(
             keyboard_mode,
         )
     };
+    // DIAG-ROUTE-C: record paint phase time (per-second + per-frame).
+    resize_profiler::add_paint_time_us(paint_start.elapsed().as_micros() as u64);
 
     // SPEC-HAL-086 Stage 8: Set overlay hit regions from paint-collected data
     widget_tree.set_overlay_hit_regions(overlay_hit_regions);
@@ -1610,6 +1753,9 @@ pub fn build_scene(
     // SPEC-HAL-087 Stage 2: Verify tree consistency after scene build
     #[cfg(debug_assertions)]
     widget_tree.verify_all_nodes_consistent();
+
+    // DIAG-ROUTE-C: dump this frame's per-widget layout()-call counts.
+    crate::core::diag_route_c::dump_frame();
 
     scene
 }
@@ -1979,6 +2125,7 @@ fn layout_node(
     // Root widget sealing happens when it's laid out as a child of the window.
 
     // SPEC-HAL-086 Stage 2: Call layout with children slice, extract size from LayoutResult
+    crate::core::diag_route_c::record(widget.debug_type_name()); // DIAG-ROUTE-C
     let result = widget.layout(&mut cx, constraints, &children);
     let size = result.size;
 

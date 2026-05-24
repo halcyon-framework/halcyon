@@ -231,6 +231,7 @@ impl<'a> LayoutContext<'a> {
         self.current_node = Some(child_id);
 
         // SPEC-HAL-086 Stage 2: Call layout on child, returns LayoutResult
+        crate::core::diag_route_c::record(widget.debug_type_name()); // DIAG-ROUTE-C
         let result = widget.layout(self, constraints, &children);
         let size = result.size;
 
@@ -359,6 +360,7 @@ impl<'a> LayoutContext<'a> {
         self.current_node = Some(child_id);
 
         // Call layout on child, returns full LayoutResult
+        crate::core::diag_route_c::record(widget.debug_type_name()); // DIAG-ROUTE-C
         let result = widget.layout(self, constraints, &children);
 
         // SPEC-HAL-190: Restore previous current node.
@@ -432,6 +434,7 @@ impl<'a> LayoutContext<'a> {
 
         // Re-layout with tight constraints
         let constraints = Constraints::tight(size);
+        crate::core::diag_route_c::record(widget.debug_type_name()); // DIAG-ROUTE-C
         let result = widget.layout(self, constraints, &children);
 
         // SPEC-HAL-190: Restore previous current node.
@@ -497,6 +500,7 @@ impl<'a> LayoutContext<'a> {
         self.current_node = Some(child_id);
 
         // SPEC-HAL-086 Stage 2: Re-layout with provided constraints, extract size
+        crate::core::diag_route_c::record(widget.debug_type_name()); // DIAG-ROUTE-C
         let result = widget.layout(self, constraints, &children);
         let size = result.size;
 
