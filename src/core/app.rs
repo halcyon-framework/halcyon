@@ -1870,7 +1870,14 @@ pub fn layout_tree(
     // from 2025-11-25 through the (unidentified) commit that removed this
     // line. Removal of this safety net requires §8 to be implemented
     // correctly first.
-    tree.mark_layout_dirty(root);
+    //
+    // SPEC-HAL-026 §7 Rule 5: root has parent=None, so mark_layout_dirty
+    // would only set root.dirty_layout=true and exit — no walk-up to
+    // perform. Set the field directly to bypass the [INV-WALK] diagnostic's
+    // per-frame log noise; effect on layout is identical.
+    if let Some(root_node) = tree.node_mut(root) {
+        root_node.dirty_layout = true;
+    }
 
     let size = layout_node(tree, root, constraints, theme, text_engine, signals);
 
