@@ -1171,14 +1171,20 @@ impl ColorSpec {
     /// Light theme color spec — Halcyon Light (SPEC-HAL-096 Section 10)
     pub fn light() -> Self {
         // Build hierarchical structures with SPEC-096 exact values
+        // SPEC-HAL-332 + SPEC-HAL-332A: surface stack must satisfy
+        // refined Principle 2 — no pure saturation, compressed dynamic
+        // range, consistent direction. Light theme: data lighter than
+        // chrome (matches dark theme's semantic direction). All values
+        // in [210, 245] — 10-level margin from white saturation (255)
+        // and 210-level margin from black saturation (0).
         let surfaces = SurfaceColors {
-            chrome: Color::from_hex(0xD4D7DC),  // Title bar, window frame
-            base0: Color::from_hex(0xECECEC),   // SPEC-096 v3: warm gray base (NOT white)
-            content: Color::from_hex(0xFFFFFF), // SPEC-096 v3: white for inputs/content
-            level1: Color::from_hex(0xE4E5E8),  // Sidebars, panels
-            level2: Color::from_hex(0xD8DAE0),  // Hover states, selected rows
-            level3: Color::from_hex(0xF0F1F3),  // Dropdowns, popovers, tooltips
-            card: Color::from_hex(0xF7F8FA),    // Elevated card — 11 levels above base0 (0xECECEC)
+            chrome: Color::from_hex(0xD4D7DC), // Title bar, window frame (~213)
+            base0: Color::from_hex(0xECECEC),  // Main canvas (~236)
+            content: Color::from_hex(0xF4F5F7), // Text fields, table cells, data surfaces (~245). NOT pure white per SPEC-HAL-332A §4.1.
+            level1: Color::from_hex(0xE4E5E8),  // Sidebars, panels (~229)
+            level2: Color::from_hex(0xD8DAE0),  // Hover states, selected rows (~218)
+            level3: Color::from_hex(0xF0F1F3),  // Dropdowns, popovers, tooltips (~241)
+            card: Color::from_hex(0xF4F5F7), // Elevated card surface (~245). Matches `content` in light theme — the dark-theme card-above-content elevation is not expressible without violating SPEC-HAL-332A §4.1 saturation margin; card semantic in light theme is communicated via border or position, not brightness.
         };
         let typography = TextColors {
             primary: Color::from_hex(0x1C1E22),   // Body text, data, labels
@@ -1230,20 +1236,26 @@ impl ColorSpec {
             border_hover: Color::from_hex(0xBCC0C6), // Keep existing hover border
             text: Color::from_hex(0x1C1E22), // High-contrast dark (same as typography.primary)
         };
-        // List colors: blue-tinted selection for clear distinction from zebra stripes
+        // List colors. SPEC-HAL-332 + SPEC-HAL-332A: band-to-row
+        // contrast must satisfy charter Principle 4 (hierarchy readable
+        // without squinting). Light-theme convention: bands DARKER than
+        // rows (weighted/sunken pattern — Bloomberg / spreadsheet
+        // tradition). Band-to-row differential: 35 luminance levels for
+        // Section (header), 24 for SubSection (subheader). Previous
+        // values gave only 19 levels for Section, below readability.
         let list = ListColors {
-            header_background: Color::from_hex(0xDFE1E5), // Distinct from content rows
-            subheader_background: Color::from_hex(0xE6E8EC), // Subdued band, lighter than header, distinct from row_hover (0xEBEDEF)
+            header_background: Color::from_hex(0xCED1D6), // PE Section band (~210). 35 levels darker than rows — clearly distinct band.
+            subheader_background: Color::from_hex(0xDADCE1), // PE SubSection band (~221). Gentler band variant; 24 levels darker than rows.
             band_hover_overlay: Color::from_hex(0x000000).with_alpha(0.06), // Darken on hover (light theme — overlay over light band base)
             band_focused_overlay: Color::from_hex(0x000000).with_alpha(0.12), // More pronounced darken when band holds focus
             row_focused_overlay: Color::from_hex(0x000000).with_alpha(0.08), // Data-row focus overlay — gentler than band; supplements per-cell focus border
-            row_background: Color::from_hex(0xF5F6F7), // Same as surfaces.content
-            row_background_alt: Color::from_hex(0xECEEF0), // Zebra stripe (slightly darker)
-            row_hover: Color::from_hex(0xEBEDEF),      // Subtle darken on hover
-            row_selected: Color::from_hex(0xCCE4F7),   // Light blue selection (clearly distinct)
+            row_background: Color::from_hex(0xF4F5F7), // Data row (~245). Matches surfaces.content per SPEC-HAL-096 intent.
+            row_background_alt: Color::from_hex(0xECEDEF), // Zebra stripe — slightly darker (~237)
+            row_hover: Color::from_hex(0xE6E8EB), // Hover row (~232). 13 levels darker than row_background — perceptible without dominating.
+            row_selected: Color::from_hex(0xCCE4F7), // Light blue selection (clearly distinct)
             row_selected_inactive: Color::from_hex(0xDCE8F0), // Subdued blue when unfocused
-            text: Color::from_hex(0x1C1E22),           // Same as typography.primary
-            text_selected: Color::from_hex(0x1C1E22),  // Dark text on light blue selection
+            text: Color::from_hex(0x1C1E22),      // Same as typography.primary
+            text_selected: Color::from_hex(0x1C1E22), // Dark text on light blue selection
             selection_indicator: Color::from_hex(0x2680C2), // Blue indicator stripe
             pinned_tint: Color::from_hex(0x8090A8).with_alpha(0.26), // Cool steel-gray tint for pinned columns
         };
@@ -1871,6 +1883,9 @@ impl Theme {
 
 impl Default for Theme {
     fn default() -> Self {
-        Self::light()
+        // SPEC-HAL-332 Principle 1: Dark First. The framework default
+        // theme is dark; light theme is a service mode. See SPEC-HAL-332
+        // §4 Principle 1 for full rationale.
+        Self::dark()
     }
 }
