@@ -63,86 +63,143 @@ use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use super::*;
 
-/// Build the small mock hierarchy used by the Navigator TreeView.
+/// Build the Navigator TreeView hierarchy by walking the actual Halcyon
+/// repository on disk. Root is the workspace baked in at compile time via
+/// `CARGO_MANIFEST_DIR`. No hardcoded paths — what's on disk is what
+/// shows. Build/system directories (target, .git, .idea, .claude, etc.)
+/// are skipped; everything else is included.
 ///
-/// Nodes are ordered such that parents precede children; `parent_index`
-/// points at the parent's position in the returned Vec.
+/// Snapshot read at startup. A future Live `FilesystemDataSource` with
+/// real invalidation events would replace this with a streaming source;
+/// for the showcase demo, snapshot suffices.
 fn build_navigator_tree() -> Vec<NodeMeta> {
-    vec![
-        NodeMeta {
-            node_id: 0,
-            parent_index: None,
-            depth: 0,
-            has_children: true,
-            label: "Root".to_string(),
-        },
-        NodeMeta {
-            node_id: 1,
-            parent_index: Some(0),
-            depth: 1,
-            has_children: true,
-            label: "Branch A".to_string(),
-        },
-        NodeMeta {
-            node_id: 2,
-            parent_index: Some(1),
-            depth: 2,
-            has_children: false,
-            label: "Leaf 1".to_string(),
-        },
-        NodeMeta {
-            node_id: 3,
-            parent_index: Some(1),
-            depth: 2,
-            has_children: false,
-            label: "Leaf 2".to_string(),
-        },
-        NodeMeta {
-            node_id: 4,
-            parent_index: Some(1),
-            depth: 2,
-            has_children: true,
-            label: "Sub-branch".to_string(),
-        },
-        NodeMeta {
-            node_id: 5,
-            parent_index: Some(4),
-            depth: 3,
-            has_children: false,
-            label: "Leaf A".to_string(),
-        },
-        NodeMeta {
-            node_id: 6,
-            parent_index: Some(4),
-            depth: 3,
-            has_children: false,
-            label: "Leaf B".to_string(),
-        },
-        NodeMeta {
-            node_id: 7,
-            parent_index: Some(0),
-            depth: 1,
-            has_children: true,
-            label: "Branch B".to_string(),
-        },
-        NodeMeta {
-            node_id: 8,
-            parent_index: Some(7),
-            depth: 2,
-            has_children: false,
-            label: "Leaf 3".to_string(),
-        },
-        NodeMeta {
-            node_id: 9,
-            parent_index: Some(7),
-            depth: 2,
-            has_children: false,
-            label: "Leaf 4".to_string(),
-        },
-    ]
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    scan_repository(&root)
+}
+
+/// True if a directory entry should be excluded from the walk.
+/// Build artifacts, VCS metadata, IDE folders, system noise.
+fn should_skip_entry(name: &str) -> bool {
+    matches!(
+        name,
+        "target"
+            | ".git"
+            | ".idea"
+            | ".claude"
+            | ".vscode"
+            | "NVIDIA Corporation"
+            | "node_modules"
+            | ".DS_Store"
+    )
+}
+
+/// Walk `root` recursively and produce a pre-order `Vec<NodeMeta>`.
+/// Directories are listed before files at every level (alphabetical,
+/// case-insensitive within each group). `has_children` is resolved in a
+/// final sweep.
+fn scan_repository(root: &Path) -> Vec<NodeMeta> {
+    let mut nodes: Vec<NodeMeta> = Vec::new();
+
+    // Root node — label is the directory's own name (e.g. "halcyon").
+    let root_label = root
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("workspace")
+        .to_string();
+    nodes.push(NodeMeta {
+        node_id: 0,
+        parent_index: None,
+        depth: 0,
+        has_children: false, // resolved below
+        label: root_label,
+    });
+
+    walk_dir(root, &mut nodes, 0, 1);
+
+    // Final sweep — set `has_children` for every node that appears as a
+    // parent in the produced tree.
+    let mut has_child = vec![false; nodes.len()];
+    for node in &nodes {
+        if let Some(parent) = node.parent_index {
+            if parent < has_child.len() {
+                has_child[parent] = true;
+            }
+        }
+    }
+    for (i, node) in nodes.iter_mut().enumerate() {
+        node.has_children = has_child[i];
+    }
+
+    nodes
+}
+
+/// Recursive helper for `scan_repository`.
+/// Reads `dir`, sorts dirs-first then files, appends each entry to
+/// `nodes` with the given `depth` and `parent_idx`, recurses into
+/// subdirectories. Errors from `read_dir` are treated as "no children"
+/// for the affected subdirectory — no panic, no abort.
+fn walk_dir(dir: &Path, nodes: &mut Vec<NodeMeta>, parent_idx: usize, depth: u32) {
+    let entries = match fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut files: Vec<PathBuf> = Vec::new();
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = match path.file_name().and_then(|n| n.to_str()) {
+            Some(n) => n,
+            None => continue,
+        };
+        if should_skip_entry(name) {
+            continue;
+        }
+        let is_dir = entry
+            .file_type()
+            .map(|t| t.is_dir())
+            .unwrap_or_else(|_| path.is_dir());
+        if is_dir {
+            dirs.push(path);
+        } else {
+            files.push(path);
+        }
+    }
+
+    // Alphabetical, case-insensitive, within each group.
+    let key = |p: &PathBuf| {
+        p.file_name()
+            .and_then(|n| n.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default()
+    };
+    dirs.sort_by_key(key);
+    files.sort_by_key(key);
+
+    for path in dirs.into_iter().chain(files.into_iter()) {
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("?")
+            .to_string();
+        let this_idx = nodes.len();
+        nodes.push(NodeMeta {
+            node_id: this_idx as u64,
+            parent_index: Some(parent_idx),
+            depth,
+            has_children: false, // resolved by scan_repository's final sweep
+            label: name,
+        });
+        if path.is_dir() {
+            walk_dir(&path, nodes, this_idx, depth + 1);
+        }
+    }
 }
 
 /// In-memory PropertyDataSource backing the Layout-tab Inspector.
