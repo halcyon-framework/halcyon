@@ -159,28 +159,23 @@ impl Widget for GroupBox {
         // 5. Layout content
         // SPEC-HAL-086 Stage 2: Extract size and content_size from LayoutResult
         let (child_size, child_content_size) = if let Some(content_id) = self.content {
-            if let Some((mut content_widget, content_children, _)) = cx.tree.take_widget(content_id)
-            {
-                let result = content_widget.layout(cx, inner_constraints, &content_children);
-                let size = result.size;
-                let content_size = result.content_size;
+            // SPEC-HAL-026 §8: descend via cx.layout_child_full. The full
+            // variant returns LayoutResult so content_size propagates to
+            // ScrollArea for scroll-extent calculation. Engine handles
+            // dirty-bit clear, pre_layout, deferred_wiring, current_node,
+            // cached_size, last_constraints, layout_epoch. Missing-content
+            // structural corruption surfaces as the engine's INV-ZERO-2
+            // panic (replaces the prior silent Size::zero return, which
+            // violated SPEC-HAL-158 INV-ZERO-2).
+            let result = cx.layout_child_full(content_id, inner_constraints);
+            let size = result.size;
+            let content_size = result.content_size;
 
-                // FIX #4: Position content with FULL available width, not content's natural width
-                let content_rect =
-                    RectF::new(padding.left, content_y, content_max_width, size.height);
-                cx.tree
-                    .restore_widget(content_id, content_widget, content_rect);
+            // FIX #4: Position content with FULL available width, not content's natural width
+            let content_rect = RectF::new(padding.left, content_y, content_max_width, size.height);
+            cx.set_child_rect(content_id, content_rect);
 
-                // DEBUG: Stamp layout epoch (GroupBox bypasses layout_child, must stamp manually)
-                #[cfg(debug_assertions)]
-                if let Some(node) = cx.tree.node_mut(content_id) {
-                    node.layout_epoch = crate::core::app::current_layout_epoch();
-                }
-
-                (size, content_size)
-            } else {
-                (Size::zero(), Size::zero())
-            }
+            (size, content_size)
         } else if !children.is_empty() {
             // SPEC-HAL-319: Standalone GroupBox composed at runtime — no
             // single content child. Stack the live tree's children

@@ -128,46 +128,21 @@ impl Widget for Panel {
         child_constraints.max_height = (child_constraints.max_height - title_height).max(0.0);
         child_constraints.min_height = (child_constraints.min_height - title_height).max(0.0);
 
-        // Layout child
-        let child_size =
-            if let Some((mut child_widget, child_children, _)) = cx.tree.take_widget(self.child) {
-                // SPEC-HAL-086 Stage 2: Extract size from LayoutResult
-                let result = child_widget.layout(cx, child_constraints, &child_children);
-                let size = result.size;
+        // SPEC-HAL-026 §8: descend via cx.layout_child. Engine handles
+        // dirty-bit clear, pre_layout, deferred_wiring, current_node,
+        // cached_size, last_constraints, layout_epoch. Missing-child
+        // structural corruption surfaces as the engine's INV-ZERO-2 panic.
+        let child_size = cx.layout_child(self.child, child_constraints);
 
-                // SPEC-HAL-010: Compute box model and position child
-                let box_model = compute_box_model(size, self.margin, border, padding);
-                let new_rect = RectF::new(
-                    box_model.content_offset.0,
-                    box_model.content_offset.1 + title_height,
-                    size.width,
-                    size.height,
-                );
-                cx.tree.restore_widget(self.child, child_widget, new_rect);
-
-                // DEBUG: Stamp layout epoch (Panel bypasses layout_child, must stamp manually)
-                #[cfg(debug_assertions)]
-                if let Some(node) = cx.tree.node_mut(self.child) {
-                    node.layout_epoch = crate::core::app::current_layout_epoch();
-                }
-
-                size
-            } else {
-                // SPEC-HAL-158 INV-ZERO-2: Illegal zero-size return (ERROR classification)
-                // Panel requires a child; missing child is a layout error.
-                // RELEASE-GRADE: This is a structural corruption - panic in ALL builds.
-                panic!(
-                    "\n\
-                    ╔══════════════════════════════════════════════════════════════════════╗\n\
-                    ║  SPEC-HAL-158 INV-ZERO-2 VIOLATION: Panel layout corruption          ║\n\
-                    ╠══════════════════════════════════════════════════════════════════════╣\n\
-                    ║  Panel failed to take child widget for NodeId {:?}\n\
-                    ║  \n\
-                    ║  Panel requires a child widget. Missing child means corrupted tree. ║\n\
-                    ╚══════════════════════════════════════════════════════════════════════╝",
-                    self.child
-                );
-            };
+        // SPEC-HAL-010: Compute box model and position child
+        let box_model = compute_box_model(child_size, self.margin, border, padding);
+        let new_rect = RectF::new(
+            box_model.content_offset.0,
+            box_model.content_offset.1 + title_height,
+            child_size.width,
+            child_size.height,
+        );
+        cx.set_child_rect(self.child, new_rect);
 
         // SPEC-HAL-010: Final size from box model
         // SPEC-HAL-086 Stage 2: Return LayoutResult (no overflow)

@@ -178,47 +178,29 @@ impl Widget for Button {
             shrink_constraints(constraints, Margins::zero(), Borders::none(), padding);
 
         let child_size = if let Some(child_id) = self.child {
-            if let Some((mut child_widget, child_children, _)) = cx.tree.take_widget(child_id) {
-                // SPEC-HAL-086 Stage 2: Extract size from LayoutResult
-                let result = child_widget.layout(cx, child_constraints, &child_children);
-                let size = result.size;
+            // SPEC-HAL-026 §8: descend via cx.layout_child. Engine handles
+            // dirty-bit clear, pre_layout, deferred_wiring, current_node,
+            // cached_size, last_constraints, layout_epoch. Missing-child
+            // structural corruption surfaces as the engine's INV-ZERO-2 panic.
+            let size = cx.layout_child(child_id, child_constraints);
 
-                // Disable child Label painting - Button handles text rendering with centering
-                child_widget.set_paint_disabled(true);
-
-                // SPEC-HAL-010: Compute box model and position child
-                let box_model = compute_box_model(size, Margins::zero(), Borders::none(), padding);
-                let new_rect = RectF::new(
-                    box_model.content_offset.0,
-                    box_model.content_offset.1,
-                    size.width,
-                    size.height,
-                );
-                cx.tree.restore_widget(child_id, child_widget, new_rect);
-
-                // DEBUG: Stamp layout epoch (Button bypasses layout_child, must stamp manually)
-                #[cfg(debug_assertions)]
-                if let Some(node) = cx.tree.node_mut(child_id) {
-                    node.layout_epoch = crate::core::app::current_layout_epoch();
-                }
-
-                size
-            } else {
-                // SPEC-HAL-158 INV-ZERO-2: Illegal zero-size return (ERROR classification)
-                // Button requires a child; missing child is a layout error.
-                // RELEASE-GRADE: This is a structural corruption - panic in ALL builds.
-                panic!(
-                    "\n\
-                    ╔══════════════════════════════════════════════════════════════════════╗\n\
-                    ║  SPEC-HAL-158 INV-ZERO-2 VIOLATION: Button layout corruption         ║\n\
-                    ╠══════════════════════════════════════════════════════════════════════╣\n\
-                    ║  Button failed to take child widget for NodeId {:?}\n\
-                    ║  \n\
-                    ║  Button requires a child widget. Missing child means corrupted tree.║\n\
-                    ╚══════════════════════════════════════════════════════════════════════╝",
-                    child_id
-                );
+            // Disable child Label painting — Button handles text rendering
+            // with centering. Mutates the restored widget through the tree.
+            if let Some(node) = cx.tree.node_mut(child_id) {
+                node.widget.set_paint_disabled(true);
             }
+
+            // SPEC-HAL-010: Compute box model and position child
+            let box_model = compute_box_model(size, Margins::zero(), Borders::none(), padding);
+            let new_rect = RectF::new(
+                box_model.content_offset.0,
+                box_model.content_offset.1,
+                size.width,
+                size.height,
+            );
+            cx.set_child_rect(child_id, new_rect);
+
+            size
         } else {
             // SPEC-HAL-319: Standalone button (no child) — size from stored text.
             let font_size = cx.theme.typography.font_size;
