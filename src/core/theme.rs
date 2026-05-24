@@ -1121,14 +1121,24 @@ impl ColorSpec {
             border_hover: Color::from_hex(0x5C5C64),
             text: Color::from_hex(0xDCDCDE), // Same as typography.primary
         };
+        // List colors. SPEC-HAL-332 Principle 4 + SPEC-HAL-332A §4.2:
+        // band-to-row and zebra contrast must be perceptible in the
+        // compressed dark range (theme stack occupies ~lum 10-42).
+        // Previous values gave only 5-level Section band contrast and
+        // 3-level zebra — invisible. AUDIT-HAL-332-DARK-THEME falsely
+        // declared 5 levels readable; corrected here.
+        // Direction preserved: bands BRIGHTER than rows (lifted
+        // hierarchy — dark-theme convention). Header more prominent
+        // than subheader (header = primary band, subheader = gentler
+        // variant).
         let list = ListColors {
-            header_background: Color::from_hex(0x1E1E22),
-            subheader_background: Color::from_hex(0x212126), // Subdued band, lighter than header, distinct from row_hover (0x232328)
+            header_background: Color::from_hex(0x26262C), // PE Section band (~40 lum). 14 levels above rows — clearly distinct.
+            subheader_background: Color::from_hex(0x1F1F23), // PE SubSection band (~32 lum). 6 levels above rows — gentler band variant. 8 levels below header.
             band_hover_overlay: Color::from_hex(0xFFFFFF).with_alpha(0.06), // Lighten on hover (dark theme — overlay over dark band base)
             band_focused_overlay: Color::from_hex(0xFFFFFF).with_alpha(0.12), // More pronounced lighten when band holds focus
             row_focused_overlay: Color::from_hex(0xFFFFFF).with_alpha(0.08), // Data-row focus overlay — gentler than band; supplements per-cell focus border
-            row_background: Color::from_hex(0x19191C), // Same as surfaces.content
-            row_background_alt: Color::from_hex(0x151518), // Zebra — slightly darker
+            row_background: Color::from_hex(0x19191C), // Data row (~26 lum). Same as surfaces.content.
+            row_background_alt: Color::from_hex(0x131316), // Zebra stripe (~20 lum). 6 levels below row — perceptible zebra (was 3 levels, invisible).
             row_hover: Color::from_hex(0x232328),
             row_selected: Color::from_hex(0x1C3454), // Blue-tinted selection
             row_selected_inactive: Color::from_hex(0x182840),
