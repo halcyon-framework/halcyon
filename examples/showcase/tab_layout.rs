@@ -79,7 +79,15 @@ use super::*;
 /// for the showcase demo, snapshot suffices.
 fn build_navigator_tree() -> Vec<NodeMeta> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    scan_repository(&root)
+    let nodes = scan_repository(&root);
+    eprintln!(
+        "[NAV-DIAG] scanned root={} nodes={} dirs={} files={}",
+        root.display(),
+        nodes.len(),
+        nodes.iter().filter(|n| n.has_children).count(),
+        nodes.iter().filter(|n| !n.has_children).count(),
+    );
+    nodes
 }
 
 /// True if a directory entry should be excluded from the walk.
@@ -437,7 +445,7 @@ impl ShowcaseScreen {
         tree_view.set_tree_data(build_navigator_tree());
 
         let mut col_model = ColumnModel::new();
-        let tree_col = Column::new(180.0);
+        let tree_col = Column::new(180.0).with_flex(1.0).with_min_width(180.0);
         let tree_col_id = tree_col.id;
         col_model.push(tree_col);
         tree_view.set_columns(col_model);
