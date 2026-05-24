@@ -465,11 +465,23 @@ impl Flex {
         // This ensures children know their assigned size (critical for ScrollArea viewport).
         // For Vertical (column): width tight (cross), height tight (main)
         // For Horizontal (row): width tight (main), height tight (cross)
-        for it in &items {
-            if let Some(rect) = cx.tree.get_rect(it.node) {
-                let constraints =
-                    Constraints::new(rect.width, rect.width, rect.height, rect.height);
-                cx.relayout_child_with_constraints(it.node, constraints);
+        //
+        // SPEC-PM-005 §7 EXTENSION: skip pass-2 when Flex is in unbounded-
+        // measurement mode (parent supplied INF on the main axis). In that
+        // mode, grow distribution was already skipped (see line ~275:
+        // `free.is_finite()` guard), so rects carry sentinel `base_main`
+        // values — including 0 for fill widgets that have no intrinsic
+        // main-axis size. Tight relayout against those rects propagates
+        // `Constraints::tight(W, 0)` through the subtree and corrupts every
+        // descendant rect. Pass-2 runs normally when the parent eventually
+        // supplies bounded constraints; that is the layout that matters.
+        if main_max_space.is_finite() {
+            for it in &items {
+                if let Some(rect) = cx.tree.get_rect(it.node) {
+                    let constraints =
+                        Constraints::new(rect.width, rect.width, rect.height, rect.height);
+                    cx.relayout_child_with_constraints(it.node, constraints);
+                }
             }
         }
 
