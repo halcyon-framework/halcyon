@@ -199,12 +199,38 @@ impl Flex {
             // measurements. Bounded measurement for grow>0 children causes
             // false overflow → shrink crushes grow=0 siblings.
             // See: Port/Timeout/Protocol row bug (2026-05-10).
+            //
+            // SPEC-PM-005 §7 EXCEPTION: fill-style widgets that declare
+            // `needs_viewport_constraint = true` (SplitPane, ScrollArea,
+            // virtualizing widgets) have no intrinsic main-axis size.
+            // Measuring them unbounded returns 0 (their `min_*` fallback),
+            // which then propagates as `Constraints::tight(W, 0)` from the
+            // pass-2 relayout below and corrupts every descendant rect.
+            // For these children only, bound the main axis at measurement.
+            // INV-FLEX-MEASURE-UNBOUNDED continues to apply unchanged to
+            // every grow-distributable widget (Label, Button, nested Flex,
+            // etc.) where unbounded measurement yields natural sizes.
+            let needs_bounded_main = cx
+                .tree
+                .node(child_id)
+                .map(|n| n.widget.needs_viewport_constraint())
+                .unwrap_or(false);
             let child_constraints = match self.axis {
                 Axis::Horizontal => {
-                    Constraints::new(0.0, f32::INFINITY, 0.0, content_constraints.max_height)
+                    let main_max = if needs_bounded_main {
+                        content_constraints.max_width
+                    } else {
+                        f32::INFINITY
+                    };
+                    Constraints::new(0.0, main_max, 0.0, content_constraints.max_height)
                 }
                 Axis::Vertical => {
-                    Constraints::new(0.0, content_constraints.max_width, 0.0, f32::INFINITY)
+                    let main_max = if needs_bounded_main {
+                        content_constraints.max_height
+                    } else {
+                        f32::INFINITY
+                    };
+                    Constraints::new(0.0, content_constraints.max_width, 0.0, main_max)
                 }
             };
 

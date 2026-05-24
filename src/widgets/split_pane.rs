@@ -563,6 +563,19 @@ impl Widget for SplitPane {
         ))
     }
 
+    /// SPEC-PM-005 §7 / SPEC-HAL-267: SplitPane has no intrinsic main-axis
+    /// size — it partitions whatever main-axis space its parent supplies.
+    /// When measured with an unbounded main axis (e.g., by Flex's measure
+    /// pass per INV-FLEX-MEASURE-UNBOUNDED), `layout()` falls back to
+    /// `constraints.min_*` (= 0), which propagates as `rect.{main} = 0` and
+    /// forces Flex's tight relayout to issue `Constraints::tight(W, 0)` to
+    /// every descendant. Declaring `needs_viewport_constraint = true`
+    /// instructs Flex to bound the main axis at measurement so SplitPane
+    /// reports a valid size and no broken-zero geometry cascades downstream.
+    fn needs_viewport_constraint(&self) -> bool {
+        true
+    }
+
     fn focusable(&self) -> bool {
         // false: prevents ancestor-walk focus when clicking panel content.
         // Focus obtained explicitly via cx.request_focus() on handle click.
