@@ -1134,6 +1134,20 @@ impl PointerCaptureManager {
             .unwrap_or(false)
     }
 
+    /// SPEC-HAL-145 / SPEC-HAL-078A: Whether any pointer is currently captured
+    /// in this domain.
+    ///
+    /// Used by the frame pipeline to suppress layout-transition binding while
+    /// the user is direct-manipulating (drag, drag-scroll, drag-select, etc.).
+    /// During direct manipulation, layout transitions would introduce a
+    /// 300ms-eased lag between input and visual response — the wrong contract.
+    /// Layout transitions exist for non-user-driven layout changes only.
+    ///
+    /// Allocation-free (unlike `active_pointers()` which returns a `Vec`).
+    pub fn is_any_captured(&self) -> bool {
+        !self.captures.is_empty()
+    }
+
     /// Release all captures held by a specific widget.
     ///
     /// INV-PC3: Widget destruction releases captures.

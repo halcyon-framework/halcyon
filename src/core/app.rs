@@ -1390,6 +1390,11 @@ pub fn build_scene(
     scale_factor: f32,
     signals: Option<&mut SignalStore>,
     active_drag: Option<&crate::core::drag_drop::DragSession>,
+    // SPEC-HAL-145 / SPEC-HAL-078A: When true, layout-transition candidate
+    // binding is suppressed for this frame (direct manipulation in progress).
+    // Caller passes `pointer_capture_manager.is_any_captured()` from the
+    // active interaction domain.
+    any_pointer_captured: bool,
     tooltip_triggers: &mut Vec<crate::model::tooltip::TooltipTrigger>,
     tooltip_render: Option<&TooltipRenderState>,
     focused_widget: Option<TreeWidgetId>,
@@ -1492,8 +1497,17 @@ pub fn build_scene(
     // post-layout geometry. This fixes the stale `to_rect` bug.
     //
     // Frame order: Layout → Collect → Bind → Interpolate → Paint
+    //
+    // SPEC-HAL-145 / SPEC-HAL-078A DIRECT-MANIPULATION GATE: When any pointer
+    // is captured, the user is direct-manipulating (SplitPane drag, scrollbar
+    // drag, slider drag, text selection drag, etc.). Layout transitions exist
+    // to smooth NON-user-driven layout changes (window resize, theme switch,
+    // screen transition, panel toggle). Binding transitions during direct
+    // manipulation introduces a 300ms-eased lag between input and visual
+    // response. Skip the entire binding block; in-flight transitions from
+    // earlier frames continue under their existing handles.
     // =========================================================================
-    {
+    if !any_pointer_captured {
         // FIX 2: Compute conflict flags for CONFLICT-1 enforcement
         // This determines which widgets are inside scroll containers, virtualized, etc.
         let mut conflict_flags = std::collections::HashMap::new();
@@ -1650,10 +1664,11 @@ pub fn run_single_frame(
             0.016, // Default dt for single-frame render
             &mut transition_layer,
             &mut active_layout_transitions,
-            None, // No focus reveal in single-frame render
-            1.0,  // Default DPR for single-frame render
-            None, // No signals in single-frame render
-            None, // No active drag in single-frame render
+            None,  // No focus reveal in single-frame render
+            1.0,   // Default DPR for single-frame render
+            None,  // No signals in single-frame render
+            None,  // No active drag in single-frame render
+            false, // No active pointer capture in single-frame render
             &mut tooltip_triggers,
             None, // No tooltip in single-frame render
             None, // No focused widget in single-frame render
@@ -3213,6 +3228,10 @@ pub fn run_ui_loop<F>(
             scale_factor,
             Some(&mut app_root.context.signals),
             active_drag,
+            interaction_domains
+                .primary_state()
+                .pointer_capture_manager
+                .is_any_captured(),
             &mut tooltip_triggers,
             tooltip_render.as_ref(),
             focused_widget,
@@ -8417,6 +8436,10 @@ impl App {
                                     scale_factor,
                                     Some(&mut app_root.context.signals),
                                     active_drag,
+                                    interaction_domains
+                                        .primary_state()
+                                        .pointer_capture_manager
+                                        .is_any_captured(),
                                     &mut tooltip_triggers,
                                     tooltip_render.as_ref(),
                                     focused_widget,
