@@ -148,11 +148,12 @@ fn build_navigator_tree() -> Vec<NodeMeta> {
 /// In-memory PropertyDataSource backing the Layout-tab Inspector.
 ///
 /// Three Section rows (Properties / Appearance / Behavior), three Data rows
-/// per section. All values are `PropertyValue::String` so each editable
-/// cell dispatches to a real TextField on activation (PE v2 archetype →
-/// editor binding per SPEC-HAL-260A §6.2). Edits commit through
-/// `commit_cell`, which inserts the new value and bumps `revision` so the
-/// next paint reads it back.
+/// per section. Each row carries a typed `PropertyValue` matching its
+/// semantic kind — String, Integer, Float, Bool, Choice, Color — so PE v2
+/// mounts the correct editor per cell (SPEC-HAL-260A §6.2). Mirrors the
+/// pattern in `examples/property_editor_v2.rs` adapted to a single Value
+/// column. Edits commit through `commit_cell`, which inserts the new
+/// value and bumps `revision` so the next paint reads it back.
 struct InspectorSource {
     nodes: Vec<PropertyNode>,
     cells: HashMap<(u64, ColumnId), PeCell>,
@@ -191,7 +192,13 @@ impl InspectorSource {
         id
     }
 
-    fn add_string_row(&mut self, label: &str, parent_id: u64, value: &str) {
+    /// Add a Data row carrying a typed `PropertyValue`. PE v2 dispatches
+    /// to the correct editor per variant (SPEC-HAL-260A §6.2): String →
+    /// TextField, Integer/Float → SpinBox, Bool → always-mounted Checkbox,
+    /// Choice → ComboBox, Color → ColorPickerField. Mirrors the pattern
+    /// in `examples/property_editor_v2.rs` `DemoSource::add_property`,
+    /// adapted to the showcase's single Value column.
+    fn add_property(&mut self, label: &str, parent_id: u64, value: PropertyValue) {
         let id = self.alloc_id();
         self.nodes.push(PropertyNode {
             node_id: id,
@@ -199,27 +206,44 @@ impl InspectorSource {
             parent_id: Some(parent_id),
             kind: PropertyNodeKind::Data,
         });
-        let pv = PropertyValue::String(value.into());
-        let editable = pv.is_editable();
+        let editable = value.is_editable();
         self.cells
-            .insert((id, self.value_col_id), PeCell::new(pv, editable));
+            .insert((id, self.value_col_id), PeCell::new(value, editable));
     }
 
     fn populate(&mut self) {
         let properties = self.add_section("Properties");
-        self.add_string_row("Name", properties, "Document");
-        self.add_string_row("Size", properties, "24 px");
-        self.add_string_row("Format", properties, "RGBA");
+        self.add_property("Name", properties, PropertyValue::String("Document".into()));
+        self.add_property("Size", properties, PropertyValue::Integer(24));
+        self.add_property(
+            "Format",
+            properties,
+            PropertyValue::Choice {
+                selected: 1,
+                options: vec!["RGB".into(), "RGBA".into(), "HSL".into(), "CMYK".into()],
+            },
+        );
 
         let appearance = self.add_section("Appearance");
-        self.add_string_row("Theme", appearance, "Dark");
-        self.add_string_row("Tint", appearance, "Blue");
-        self.add_string_row("Opacity", appearance, "0.95");
+        self.add_property(
+            "Theme",
+            appearance,
+            PropertyValue::Choice {
+                selected: 1,
+                options: vec!["Light".into(), "Dark".into(), "System".into()],
+            },
+        );
+        self.add_property(
+            "Tint",
+            appearance,
+            PropertyValue::Color(Color::from_hex(0x4888C8)),
+        );
+        self.add_property("Opacity", appearance, PropertyValue::Float(0.95));
 
         let behavior = self.add_section("Behavior");
-        self.add_string_row("Editable", behavior, "On");
-        self.add_string_row("Visible", behavior, "On");
-        self.add_string_row("Locked", behavior, "Off");
+        self.add_property("Editable", behavior, PropertyValue::Bool(true));
+        self.add_property("Visible", behavior, PropertyValue::Bool(true));
+        self.add_property("Locked", behavior, PropertyValue::Bool(false));
     }
 }
 
