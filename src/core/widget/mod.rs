@@ -235,30 +235,48 @@ impl<'a> LayoutContext<'a> {
         let size = result.size;
 
         // SPEC-HAL-026 §8 DIAGNOSE: identify nodes that leave children dirty.
-        // Fires sparsely — only when widget.layout returned without clearing
-        // every child's dirty_layout. Each line indicates a candidate §8
-        // violation site. Remove after diagnosis; do not ship with this in place.
+        // Dedupes by (parent_node, leftover_child) — each unique pair logs
+        // once for the process lifetime. Parent type comes from the local
+        // `widget` variable (real widget, taken from tree); child types come
+        // from the tree (children have not been take_widget'd at this point).
         #[cfg(debug_assertions)]
         {
-            let mut leftover: Vec<crate::core::widget_tree::NodeId> = Vec::new();
-            for &grandchild_id in &children {
-                if self
-                    .tree
-                    .node(grandchild_id)
-                    .map_or(false, |c| c.dirty_layout)
-                {
-                    leftover.push(grandchild_id);
+            use std::collections::HashSet;
+            use std::sync::{Mutex, OnceLock};
+            type Pair = (
+                crate::core::widget_tree::NodeId,
+                crate::core::widget_tree::NodeId,
+            );
+            static REPORTED: OnceLock<Mutex<HashSet<Pair>>> = OnceLock::new();
+            let reported = REPORTED.get_or_init(|| Mutex::new(HashSet::new()));
+
+            let mut new_leftover: Vec<(crate::core::widget_tree::NodeId, &'static str)> =
+                Vec::new();
+            {
+                let mut set = reported.lock().expect("REPORTED mutex poisoned");
+                for &grandchild_id in &children {
+                    if self
+                        .tree
+                        .node(grandchild_id)
+                        .map_or(false, |c| c.dirty_layout)
+                    {
+                        if set.insert((child_id, grandchild_id)) {
+                            let child_type = self
+                                .tree
+                                .node(grandchild_id)
+                                .map(|n| n.widget.debug_type_name())
+                                .unwrap_or("<missing>");
+                            new_leftover.push((grandchild_id, child_type));
+                        }
+                    }
                 }
             }
-            if !leftover.is_empty() {
-                let type_name = self
-                    .tree
-                    .node(child_id)
-                    .map(|n| n.widget.debug_type_name())
-                    .unwrap_or("<missing>");
+
+            if !new_leftover.is_empty() {
+                let parent_type = widget.debug_type_name();
                 eprintln!(
-                    "[LC-LEFTOVER] parent={:?} type={} leftover_dirty={:?}",
-                    child_id, type_name, leftover
+                    "[LC-LEFTOVER] parent={:?} parent_type={} leftover={:?}",
+                    child_id, parent_type, new_leftover
                 );
             }
         }

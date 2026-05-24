@@ -1968,26 +1968,40 @@ fn layout_node(
     let size = result.size;
 
     // SPEC-HAL-026 §8 DIAGNOSE: identify nodes that leave children dirty.
-    // Fires sparsely — only when widget.layout returned without clearing
-    // every child's dirty_layout. Each line indicates a candidate §8
-    // violation site. Remove after diagnosis; do not ship with this in place.
+    // Dedupes by (parent_node, leftover_child) — each unique pair logs
+    // once for the process lifetime. Parent type comes from the local
+    // `widget` variable (real widget, taken from tree); child types come
+    // from the tree (children have not been take_widget'd at this point).
+    // Remove after diagnosis; do not ship in place.
     #[cfg(debug_assertions)]
     {
-        let mut leftover: Vec<NodeId> = Vec::new();
-        for &child_id in &children {
-            if cx.tree.node(child_id).map_or(false, |c| c.dirty_layout) {
-                leftover.push(child_id);
+        use std::collections::HashSet;
+        use std::sync::{Mutex, OnceLock};
+        static REPORTED: OnceLock<Mutex<HashSet<(NodeId, NodeId)>>> = OnceLock::new();
+        let reported = REPORTED.get_or_init(|| Mutex::new(HashSet::new()));
+
+        let mut new_leftover: Vec<(NodeId, &'static str)> = Vec::new();
+        {
+            let mut set = reported.lock().expect("REPORTED mutex poisoned");
+            for &child_id in &children {
+                if cx.tree.node(child_id).map_or(false, |c| c.dirty_layout) {
+                    if set.insert((node_id, child_id)) {
+                        let child_type = cx
+                            .tree
+                            .node(child_id)
+                            .map(|n| n.widget.debug_type_name())
+                            .unwrap_or("<missing>");
+                        new_leftover.push((child_id, child_type));
+                    }
+                }
             }
         }
-        if !leftover.is_empty() {
-            let type_name = cx
-                .tree
-                .node(node_id)
-                .map(|n| n.widget.debug_type_name())
-                .unwrap_or("<missing>");
+
+        if !new_leftover.is_empty() {
+            let parent_type = widget.debug_type_name();
             eprintln!(
-                "[LN-LEFTOVER] parent={:?} type={} leftover_dirty={:?}",
-                node_id, type_name, leftover
+                "[LN-LEFTOVER] parent={:?} parent_type={} leftover={:?}",
+                node_id, parent_type, new_leftover
             );
         }
     }
