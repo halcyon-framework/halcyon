@@ -359,6 +359,51 @@ impl PropertyEditor {
         column_id
     }
 
+    /// Override the default elastic-column convention, marking
+    /// `column_id` as the layout's elastic column.
+    ///
+    /// `add_value_column` registers the first value column with
+    /// `flex = 1.0` and subsequent columns with no flex, per
+    /// SPEC-HAL-260A §7.2's default convention (primary value
+    /// column absorbs remaining width). For compositions where a
+    /// non-primary column should absorb the leftover instead — e.g.
+    /// a wide free-text Notes column following narrow Value /
+    /// Default columns — call this method after registration with
+    /// the desired column's ID.
+    ///
+    /// SPEC-HAL-180 INV-COL-ELASTIC-1 (at most one elastic column
+    /// per layout) is preserved: this method clears flex on every
+    /// PE-registered column (name column + every value column),
+    /// then sets `flex = 1.0` on the target. The end state has
+    /// exactly one elastic column — the target.
+    ///
+    /// `column_id` must be a column previously registered via
+    /// `add_name_column` or `add_value_column`. Returns `true` on
+    /// success, `false` if the ID is not registered to this PE.
+    pub fn set_column_elastic(&mut self, column_id: ColumnId) -> bool {
+        let mut core = self.core.borrow_mut();
+
+        let known = core.name_column_id == Some(column_id)
+            || core.value_column_ids.iter().any(|&id| id == column_id);
+        if !known {
+            return false;
+        }
+
+        // Collect every registered column ID, then clear flex on each.
+        // Vec to avoid aliasing the borrow on `core` across `hts.set_column_flex`.
+        let all_ids: Vec<ColumnId> = core
+            .name_column_id
+            .into_iter()
+            .chain(core.value_column_ids.iter().copied())
+            .collect();
+        for id in &all_ids {
+            core.hts.set_column_flex(*id, None);
+        }
+        core.hts.set_column_flex(column_id, Some(1.0));
+
+        true
+    }
+
     /// Register a `PropertyDataSource` and rebuild the HTS topology
     /// from it.
     ///

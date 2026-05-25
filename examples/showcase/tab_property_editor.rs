@@ -1049,13 +1049,19 @@ impl ShowcaseScreen {
     /// matches the cold-start behavior of the standalone demo.
     pub(super) fn build_property_editor(&self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
         // Construct PE empty and configure columns via SPEC-HAL-260A §7.2
-        // builders. First value column becomes elastic per SPEC-HAL-180
-        // INV-COL-ELASTIC-1; subsequent value columns are fixed 200px.
+        // builders. The Notes column carries free-text descriptions
+        // significantly wider than the 200px default; override the
+        // first-value-column-elastic convention so Notes absorbs the
+        // leftover width and Value / Default stay at the fixed 200px
+        // default. SPEC-HAL-180 INV-COL-ELASTIC-1 is preserved by
+        // `set_column_elastic`, which clears flex on every other
+        // registered column before setting the target.
         let mut editor = PropertyEditor::new();
         editor.add_name_column("Property");
         let value_col_id = editor.add_value_column("Value");
         let default_col_id = editor.add_value_column("Default");
         let notes_col_id = editor.add_value_column("Notes");
+        editor.set_column_elastic(notes_col_id);
 
         let source = Rc::new(RefCell::new(DemoSource::new(
             value_col_id,

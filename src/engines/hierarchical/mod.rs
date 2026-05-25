@@ -195,6 +195,34 @@ impl HierarchicalTabularSubstrate {
         }
     }
 
+    /// Set or clear a column's flex weight.
+    ///
+    /// `flex = Some(weight)` marks the column as elastic with the given
+    /// flex weight; the resolved layout distributes remaining width to
+    /// flex columns proportionally. `flex = None` clears elasticity —
+    /// the column reverts to its `preferred_width`.
+    ///
+    /// SPEC-HAL-180 INV-COL-ELASTIC-1 (at most one elastic column per
+    /// layout) is NOT enforced here — this method sets a single
+    /// column's flex weight in isolation. Callers that need the
+    /// invariant (e.g. `PropertyEditor::set_column_elastic`) clear
+    /// flex on every other registered column before setting the
+    /// target.
+    ///
+    /// SPEC-HAL-165 INV-1: column-geometry mutation belongs to the
+    /// substrate. Widgets route flex changes through this method —
+    /// they do not reach into the column model directly.
+    ///
+    /// Invalidates cached geometry and bumps the revision counter so
+    /// observers (PE / TreeView body) re-resolve on the next layout
+    /// pass.
+    pub fn set_column_flex(&mut self, id: ColumnId, flex: Option<f32>) {
+        if self.column_model.set_flex(id, flex) {
+            self.geometry.invalidate();
+            self.revision_counter += 1;
+        }
+    }
+
     /// Apply a user-initiated column resize via the model authority.
     ///
     /// Wraps `ColumnModel::commit_user_resize` with HTS-side invalidation:
