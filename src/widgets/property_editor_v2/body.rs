@@ -1787,6 +1787,32 @@ impl Widget for PropertyEditorBody {
         }
     }
 
+    /// SPEC-PM-002 §10 contract: sync ScrollArea's scroll position into
+    /// HTS so `core.hts.scroll_offset()` reflects the live viewport
+    /// state during hit-test and visible-row enumeration.
+    ///
+    /// Dispatched by `app.rs` pre_layout_sync_scroll_to_lists /
+    /// post_layout_sync_scroll_to_lists. The ScrollArea ancestor is
+    /// detected as a scroll anchor automatically (widget_tree.rs
+    /// scroll_anchor registration); PropertyEditorBody receives
+    /// sync_scroll as a ScrollArea descendant. Without this override
+    /// the Widget-trait default no-ops, HTS.scroll_y stays at 0, and
+    /// `hit_test_row` treats viewport-local Y as content-Y — clicks
+    /// after scroll resolve to rows above the actual pointer position.
+    ///
+    /// Returns true if the offset changed (caller marks layout dirty).
+    /// Mirror of `TreeViewBody::sync_scroll` at
+    /// `src/widgets/tree_view/body.rs:910-918`.
+    fn sync_scroll(&mut self, scroll_y: f32) -> bool {
+        let mut core = self.core.borrow_mut();
+        let prev = core.hts.scroll_offset();
+        if (scroll_y - prev).abs() < 0.01 {
+            return false;
+        }
+        core.hts.scroll_to(scroll_y);
+        true
+    }
+
     /// SPEC-HAL-038 Stage 7: pointer left this widget's bounds (moved to
     /// a different widget or out of the window). Clears both the
     /// per-cell hover signal (`hovered_cell`, Data-row cells) and the
