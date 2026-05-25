@@ -45,6 +45,7 @@ mod tab_data;
 mod tab_display;
 mod tab_inputs;
 mod tab_layout;
+mod tab_property_editor;
 mod tab_text_forms;
 
 // ─── Section enum ────────────────────────────────────────
@@ -740,6 +741,7 @@ impl Screen for ShowcaseScreen {
             Section::Data => self.build_data(cx, content_node),
             Section::TextForms => self.build_text_forms(cx, content_node),
             Section::Layout => self.build_layout(cx, content_node),
+            Section::PropertyEditor => self.build_property_editor(cx, content_node),
             _ => {
                 let content_text = format!(
                     "{} \u{2014} CPU: {:.1}%  MEM: {:.1}%",
