@@ -223,13 +223,6 @@ fn load_macos_system_ui_font() -> Option<SystemFontDescriptor> {
         data: Arc::new(data),
     };
 
-    #[cfg(debug_assertions)]
-    eprintln!(
-        "[HALCYON SYSTEMUI] macOS font loaded: family={} bytes={}",
-        descriptor.family_name,
-        descriptor.data.len()
-    );
-
     Some(descriptor)
 }
 

@@ -7,7 +7,6 @@ pub mod animation;
 pub mod app;
 pub mod authority;
 pub mod deferred_wiring;
-pub mod diag_route_c; // DIAG-ROUTE-C: temporary investigation instrumentation
 pub mod drag_drop;
 pub mod editing;
 pub mod editing_history;

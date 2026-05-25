@@ -254,7 +254,7 @@ impl FontManagerTextEngine {
         // Compute font_id using generic compute_font_id (SPEC-HAL-103 Stage 2)
         let font_id = compute_font_id(&identity, &font_data);
 
-        let engine = Self {
+        Self {
             shaper,
             font_data,
             units_per_em,
@@ -262,15 +262,7 @@ impl FontManagerTextEngine {
             identity,
             shape_cache: HashMap::new(),
             scale: 1.0,
-        };
-
-        #[cfg(debug_assertions)]
-        eprintln!(
-            "[HALCYON FONT BOOTSTRAP] family={} ps={:?}",
-            engine.identity.family_name, engine.identity.postscript_name
-        );
-
-        engine
+        }
     }
 
     /// Create a new FontManagerTextEngine, trying OS SystemUI font first.
@@ -303,7 +295,7 @@ impl FontManagerTextEngine {
 
             let font_id = compute_font_id(&identity, &font_data);
 
-            let engine = Self {
+            return Self {
                 shaper,
                 font_data,
                 units_per_em,
@@ -312,14 +304,6 @@ impl FontManagerTextEngine {
                 shape_cache: HashMap::new(),
                 scale: 1.0,
             };
-
-            #[cfg(debug_assertions)]
-            eprintln!(
-                "[HALCYON FONT BOOTSTRAP] family={} ps={:?}",
-                engine.identity.family_name, engine.identity.postscript_name
-            );
-
-            return engine;
         }
 
         // 2. Fallback — legacy Inter
