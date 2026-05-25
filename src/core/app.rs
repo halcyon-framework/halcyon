@@ -2034,8 +2034,7 @@ pub fn layout_tree(
     //
     // SPEC-HAL-026 §7 Rule 5: root has parent=None, so mark_layout_dirty
     // would only set root.dirty_layout=true and exit — no walk-up to
-    // perform. Set the field directly to bypass the [INV-WALK] diagnostic's
-    // per-frame log noise; effect on layout is identical.
+    // perform. Set the field directly; effect on layout is identical.
     if let Some(root_node) = tree.node_mut(root) {
         root_node.dirty_layout = true;
     }

@@ -1157,26 +1157,12 @@ impl WidgetTree {
 
         // Get the node and mark it dirty, capturing parent for propagation
         let parent_id = match self.nodes.get_mut(node_id.0).and_then(|n| n.as_mut()) {
-            None => {
-                eprintln!(
-                    "[INV-WALK] start node={:?} NOT FOUND in tree.nodes — silent no-op",
-                    node_id,
-                );
-                return;
-            }
+            None => return,
             Some(node) => {
                 if node.dirty_layout {
-                    eprintln!(
-                        "[INV-WALK] start node={:?} ALREADY DIRTY — early exit, no walk-up",
-                        node_id,
-                    );
                     return;
                 }
                 node.dirty_layout = true;
-                eprintln!(
-                    "[INV-WALK] start node={:?} dirty=false→true, parent={:?}",
-                    node_id, node.parent,
-                );
                 node.parent
             }
         };
@@ -1189,32 +1175,17 @@ impl WidgetTree {
                 .get_mut(parent_node_id.0)
                 .and_then(|n| n.as_mut())
             {
-                None => {
-                    eprintln!(
-                        "[INV-WALK]   parent={:?} NOT FOUND — walk-up aborted",
-                        parent_node_id,
-                    );
-                    break;
-                }
+                None => break,
                 Some(parent) => {
                     if parent.dirty_layout {
-                        eprintln!(
-                            "[INV-WALK]   parent={:?} ALREADY DIRTY — walk-up stops here",
-                            parent_node_id,
-                        );
                         break;
                     }
                     parent.dirty_layout = true;
-                    eprintln!(
-                        "[INV-WALK]   parent={:?} dirty=false→true, next_parent={:?}",
-                        parent_node_id, parent.parent,
-                    );
                     parent.parent
                 }
             };
             current = next_parent;
         }
-        eprintln!("[INV-WALK] done");
     }
 
     /// Mark a node and all descendants as needing layout (downward only)
