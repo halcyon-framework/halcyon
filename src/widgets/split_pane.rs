@@ -621,20 +621,35 @@ impl Widget for SplitPane {
         ))
     }
 
-    /// SPEC-PM-005 §7 / SPEC-HAL-267: SplitPane has no intrinsic main-axis
-    /// size — it partitions whatever main-axis space its parent supplies.
+    /// SPEC-PM-005 §7 / SPEC-HAL-267: returns `false`.
     ///
-    /// SplitPane operates correctly under unbounded main-axis constraints
-    /// (INV-SPLITPANE-UNBOUNDED-MAIN, see `layout()`): the unbounded
-    /// constraint is propagated to children unchanged and SplitPane
-    /// reports `leading_min + HANDLE_GUTTER + trailing_min` as its
-    /// preferred main extent. Declaring `needs_viewport_constraint = true`
-    /// lets parents that honor it (e.g. Flex) bound SplitPane at
-    /// measurement when possible — the optimal path — but SplitPane no
-    /// longer depends on this contract to avoid producing garbage child
-    /// constraints.
+    /// SplitPane partitions whatever main-axis space its parent supplies
+    /// and has no intrinsic main-axis size. Per SPEC-HAL-267, SplitPane's
+    /// unbounded-main path returns `leading_min + HANDLE_GUTTER +
+    /// trailing_min` as its preferred main extent — a proper MIN-viable
+    /// measurement.
+    ///
+    /// Returning `true` here would trigger the SPEC-PM-005 §7 exception
+    /// in `Flex::layout_no_wrap` (flex.rs:213-235), which forces a
+    /// bounded pass-1 measurement. SplitPane's bounded path returns
+    /// `Size(total, cross)`, claiming the entire parent allocation as
+    /// its preferred main. When SplitPane is a flex child of a Flex with
+    /// any non-flex siblings, the sum `splitpane_base + non_flex_bases`
+    /// exceeds `main_max_space`, driving Flex into the overflow path
+    /// (flex.rs:307-319) which shrinks every child including SplitPane
+    /// at default `shrink = 1.0`. Pass-2 re-layout then calls
+    /// `SplitPane::layout` a second time with the shrunk tight
+    /// constraint, propagating two different `cross_max` values down
+    /// through any nested layout (e.g. another SplitPane) and producing
+    /// alternating viewport heights at the leaves.
+    ///
+    /// Returning `false` makes Flex measure SplitPane unbounded.
+    /// SplitPane reports MIN-viable. `total_base + non_flex_bases <
+    /// main_max_space`. Flex's grow path allocates the correct leftover.
+    /// Pass-2 re-layout calls SplitPane once with the correct tight
+    /// allocation. Single coherent layout per parent invocation.
     fn needs_viewport_constraint(&self) -> bool {
-        true
+        false
     }
 
     fn focusable(&self) -> bool {
