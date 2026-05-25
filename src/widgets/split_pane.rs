@@ -366,6 +366,24 @@ impl Widget for SplitPane {
             constraints.min_height,
             constraints.max_height,
         );
+        // [SP-DIAG] vertical-orientation only. Captures the constraints the
+        // SplitPane receives vs the heights it allocates to its children.
+        if matches!(self.orientation, Axis::Vertical) {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static SP_LAYOUT_CALL: AtomicU64 = AtomicU64::new(0);
+            let n = SP_LAYOUT_CALL.fetch_add(1, Ordering::Relaxed);
+            if n % 30 == 0 {
+                eprintln!(
+                    "[SP-DIAG] vert layout#{} avail_h={:.1} avail_w={:.1} ratio={:.2} lead_min={:.1} trail_min={:.1}",
+                    n,
+                    constraints.max_height,
+                    constraints.max_width,
+                    self.initial_ratio,
+                    self.leading_min,
+                    self.trailing_min,
+                );
+            }
+        }
         // Resolve total along split axis
         let total = match self.orientation {
             Axis::Horizontal => {
@@ -400,6 +418,18 @@ impl Widget for SplitPane {
             (available - self.trailing_min).max(self.leading_min),
         );
         let trailing_size = available - leading_size;
+
+        if matches!(self.orientation, Axis::Vertical) {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static SP_ALLOC_CALL: AtomicU64 = AtomicU64::new(0);
+            let n = SP_ALLOC_CALL.fetch_add(1, Ordering::Relaxed);
+            if n % 30 == 0 {
+                eprintln!(
+                    "[SP-DIAG] vert alloc#{} lead_h={:.1} trail_h={:.1}",
+                    n, leading_size, trailing_size,
+                );
+            }
+        }
 
         // Build child constraints
         let (leading_c, trailing_c) = match self.orientation {
