@@ -72,6 +72,26 @@ const ACTION_ROWS: &[ActionRow] = &[
         action_id: ActionId(1001),
         tag: "demo_pe_action_quit",
     },
+    ActionRow {
+        label: "Open",
+        action_id: ActionId(1002),
+        tag: "demo_pe_action_open",
+    },
+    ActionRow {
+        label: "Find",
+        action_id: ActionId(1003),
+        tag: "demo_pe_action_find",
+    },
+    ActionRow {
+        label: "Replace",
+        action_id: ActionId(1004),
+        tag: "demo_pe_action_replace",
+    },
+    ActionRow {
+        label: "Refresh",
+        action_id: ActionId(1005),
+        tag: "demo_pe_action_refresh",
+    },
 ];
 
 fn action_row_by_label(label: &str) -> Option<&'static ActionRow> {
@@ -324,6 +344,38 @@ impl DemoSource {
             Shortcut::new(KeyCode::Character('q'), true, false, false, false),
             "Exit the application",
         );
+        let open_action = action_row_by_label("Open").expect("ACTION_ROWS missing Open");
+        let find_action = action_row_by_label("Find").expect("ACTION_ROWS missing Find");
+        let replace_action = action_row_by_label("Replace").expect("ACTION_ROWS missing Replace");
+        let refresh_action = action_row_by_label("Refresh").expect("ACTION_ROWS missing Refresh");
+        self.add_keybind_property(
+            open_action,
+            Some(bindings),
+            Shortcut::new(KeyCode::Character('o'), true, false, false, false),
+            Shortcut::new(KeyCode::Character('o'), true, false, false, false),
+            "Open a document",
+        );
+        self.add_keybind_property(
+            find_action,
+            Some(bindings),
+            Shortcut::new(KeyCode::Character('f'), true, false, false, false),
+            Shortcut::new(KeyCode::Character('f'), true, false, false, false),
+            "Find in current document",
+        );
+        self.add_keybind_property(
+            replace_action,
+            Some(bindings),
+            Shortcut::new(KeyCode::Character('h'), true, true, false, false),
+            Shortcut::new(KeyCode::Character('h'), true, true, false, false),
+            "Find and replace",
+        );
+        self.add_keybind_property(
+            refresh_action,
+            Some(bindings),
+            Shortcut::new(KeyCode::Character('r'), true, false, false, false),
+            Shortcut::new(KeyCode::Character('r'), true, false, false, false),
+            "Refresh the current view",
+        );
 
         // ---- Section: Layout (3-level hierarchy: Section → SubSection → Children)
         // Margins is a SubSection grouping — children Left/Right carry the
@@ -391,6 +443,442 @@ impl DemoSource {
                 false,
             ))),
             "Value=Checkbox, Default=KeybindEditor",
+        );
+
+        // ---- Section: Network ------------------------------------------------
+        let network = self.add_section("Network");
+        self.add_property(
+            "Server URL",
+            Some(network),
+            PropertyValue::String("https://api.example.com".into()),
+            PropertyValue::String("https://localhost:8080".into()),
+            "Base URL for the remote endpoint",
+        );
+        self.add_property(
+            "Port",
+            Some(network),
+            PropertyValue::Integer(443),
+            PropertyValue::Integer(80),
+            "TCP port for outbound connections",
+        );
+        self.add_property(
+            "Timeout (s)",
+            Some(network),
+            PropertyValue::Integer(30),
+            PropertyValue::Integer(10),
+            "Request timeout in seconds",
+        );
+        self.add_property(
+            "Use TLS",
+            Some(network),
+            PropertyValue::Bool(true),
+            PropertyValue::Bool(true),
+            "Encrypt outbound traffic",
+        );
+        self.add_property(
+            "Verify Certificate",
+            Some(network),
+            PropertyValue::Bool(true),
+            PropertyValue::Bool(true),
+            "Reject connections with invalid certificates",
+        );
+        self.add_property(
+            "Connection Mode",
+            Some(network),
+            PropertyValue::Choice {
+                selected: 0,
+                options: vec!["Direct".into(), "Proxy".into(), "Tunnel".into()],
+            },
+            PropertyValue::Choice {
+                selected: 0,
+                options: vec!["Direct".into(), "Proxy".into(), "Tunnel".into()],
+            },
+            "How outbound traffic reaches the server",
+        );
+
+        let proxy = self.add_subsection("Proxy", Some(network));
+        self.add_property(
+            "Host",
+            Some(proxy),
+            PropertyValue::String("proxy.internal".into()),
+            PropertyValue::String("".into()),
+            "Proxy server hostname",
+        );
+        self.add_property(
+            "Port",
+            Some(proxy),
+            PropertyValue::Integer(8888),
+            PropertyValue::Integer(8080),
+            "Proxy server port",
+        );
+        self.add_property(
+            "Authentication",
+            Some(proxy),
+            PropertyValue::Bool(false),
+            PropertyValue::Bool(false),
+            "Require proxy credentials",
+        );
+
+        // ---- Section: Performance --------------------------------------------
+        let performance = self.add_section("Performance");
+        self.add_property(
+            "Worker Threads",
+            Some(performance),
+            PropertyValue::Integer(8),
+            PropertyValue::Integer(4),
+            "Pool size for background work",
+        );
+        self.add_property(
+            "Max Memory (MB)",
+            Some(performance),
+            PropertyValue::Integer(4096),
+            PropertyValue::Integer(2048),
+            "Soft cap on process working set",
+        );
+        self.add_property(
+            "Cache Size (MB)",
+            Some(performance),
+            PropertyValue::Integer(512),
+            PropertyValue::Integer(128),
+            "Disk-backed cache budget",
+        );
+        self.add_property(
+            "Enable JIT",
+            Some(performance),
+            PropertyValue::Bool(true),
+            PropertyValue::Bool(true),
+            "Use just-in-time compilation paths",
+        );
+        self.add_property(
+            "GC Strategy",
+            Some(performance),
+            PropertyValue::Choice {
+                selected: 1,
+                options: vec![
+                    "Conservative".into(),
+                    "Generational".into(),
+                    "Incremental".into(),
+                ],
+            },
+            PropertyValue::Choice {
+                selected: 1,
+                options: vec![
+                    "Conservative".into(),
+                    "Generational".into(),
+                    "Incremental".into(),
+                ],
+            },
+            "Garbage collector mode",
+        );
+
+        let threading = self.add_subsection("Threading", Some(performance));
+        self.add_property(
+            "I/O Threads",
+            Some(threading),
+            PropertyValue::Integer(2),
+            PropertyValue::Integer(1),
+            "Threads dedicated to blocking I/O",
+        );
+        self.add_property(
+            "Compute Threads",
+            Some(threading),
+            PropertyValue::Integer(6),
+            PropertyValue::Integer(2),
+            "Threads dedicated to compute work",
+        );
+        self.add_property(
+            "Priority",
+            Some(threading),
+            PropertyValue::Choice {
+                selected: 1,
+                options: vec!["Low".into(), "Normal".into(), "High".into()],
+            },
+            PropertyValue::Choice {
+                selected: 1,
+                options: vec!["Low".into(), "Normal".into(), "High".into()],
+            },
+            "OS scheduling priority for worker threads",
+        );
+
+        // ---- Section: Editor -------------------------------------------------
+        let editor = self.add_section("Editor");
+        self.add_property(
+            "Font Family",
+            Some(editor),
+            PropertyValue::String("JetBrains Mono".into()),
+            PropertyValue::String("Monospace".into()),
+            "Editor monospace font",
+        );
+        self.add_property(
+            "Font Size",
+            Some(editor),
+            PropertyValue::Integer(14),
+            PropertyValue::Integer(13),
+            "Editor font size in points",
+        );
+        self.add_property(
+            "Line Height",
+            Some(editor),
+            PropertyValue::Float(1.4),
+            PropertyValue::Float(1.2),
+            "Multiplier applied to font size for line height",
+        );
+        self.add_property(
+            "Show Line Numbers",
+            Some(editor),
+            PropertyValue::Bool(true),
+            PropertyValue::Bool(true),
+            "Display gutter line numbers",
+        );
+        self.add_property(
+            "Word Wrap",
+            Some(editor),
+            PropertyValue::Bool(false),
+            PropertyValue::Bool(false),
+            "Wrap long lines at viewport edge",
+        );
+        self.add_property(
+            "Highlight Current Line",
+            Some(editor),
+            PropertyValue::Bool(true),
+            PropertyValue::Bool(true),
+            "Tint the row containing the cursor",
+        );
+        self.add_property(
+            "Cursor Style",
+            Some(editor),
+            PropertyValue::Choice {
+                selected: 2,
+                options: vec!["Block".into(), "Underline".into(), "Line".into()],
+            },
+            PropertyValue::Choice {
+                selected: 2,
+                options: vec!["Block".into(), "Underline".into(), "Line".into()],
+            },
+            "Shape of the text cursor",
+        );
+        self.add_property(
+            "Cursor Blink",
+            Some(editor),
+            PropertyValue::Bool(true),
+            PropertyValue::Bool(true),
+            "Animate the cursor opacity",
+        );
+
+        let indentation = self.add_subsection("Indentation", Some(editor));
+        self.add_property(
+            "Tab Width",
+            Some(indentation),
+            PropertyValue::Integer(4),
+            PropertyValue::Integer(4),
+            "Visual width of a hard tab",
+        );
+        self.add_property(
+            "Insert Spaces",
+            Some(indentation),
+            PropertyValue::Bool(true),
+            PropertyValue::Bool(true),
+            "Use spaces when Tab is pressed",
+        );
+        self.add_property(
+            "Auto Indent",
+            Some(indentation),
+            PropertyValue::Bool(true),
+            PropertyValue::Bool(true),
+            "Continue indentation on new lines",
+        );
+
+        // ---- Section: Privacy ------------------------------------------------
+        let privacy = self.add_section("Privacy");
+        self.add_property(
+            "Telemetry",
+            Some(privacy),
+            PropertyValue::Bool(false),
+            PropertyValue::Bool(true),
+            "Report usage metrics to vendor",
+        );
+        self.add_property(
+            "Crash Reports",
+            Some(privacy),
+            PropertyValue::Bool(true),
+            PropertyValue::Bool(true),
+            "Upload crash dumps automatically",
+        );
+        self.add_property(
+            "Usage Statistics",
+            Some(privacy),
+            PropertyValue::Bool(false),
+            PropertyValue::Bool(false),
+            "Collect anonymized feature-usage counts",
+        );
+        self.add_property(
+            "Share Anonymous Data",
+            Some(privacy),
+            PropertyValue::Bool(false),
+            PropertyValue::Bool(false),
+            "Permit aggregated metrics in public reports",
+        );
+
+        // ---- Section: Notifications ------------------------------------------
+        let notifications = self.add_section("Notifications");
+        self.add_property(
+            "Desktop Notifications",
+            Some(notifications),
+            PropertyValue::Bool(true),
+            PropertyValue::Bool(true),
+            "Show OS-level toast notifications",
+        );
+        self.add_property(
+            "Sound",
+            Some(notifications),
+            PropertyValue::Bool(false),
+            PropertyValue::Bool(true),
+            "Play a sound on notification arrival",
+        );
+        self.add_property(
+            "Level",
+            Some(notifications),
+            PropertyValue::Choice {
+                selected: 0,
+                options: vec!["All".into(), "Errors Only".into(), "None".into()],
+            },
+            PropertyValue::Choice {
+                selected: 0,
+                options: vec!["All".into(), "Errors Only".into(), "None".into()],
+            },
+            "Which notification severities to display",
+        );
+        self.add_property(
+            "Frequency Limit (s)",
+            Some(notifications),
+            PropertyValue::Integer(5),
+            PropertyValue::Integer(0),
+            "Minimum interval between consecutive notifications",
+        );
+
+        // ---- Section: Display ------------------------------------------------
+        let display = self.add_section("Display");
+        self.add_property(
+            "Resolution",
+            Some(display),
+            PropertyValue::Choice {
+                selected: 1,
+                options: vec![
+                    "1920×1080".into(),
+                    "2560×1440".into(),
+                    "3840×2160".into(),
+                    "Custom".into(),
+                ],
+            },
+            PropertyValue::Choice {
+                selected: 0,
+                options: vec![
+                    "1920×1080".into(),
+                    "2560×1440".into(),
+                    "3840×2160".into(),
+                    "Custom".into(),
+                ],
+            },
+            "Render target resolution",
+        );
+        self.add_property(
+            "Fullscreen",
+            Some(display),
+            PropertyValue::Bool(false),
+            PropertyValue::Bool(false),
+            "Run in exclusive fullscreen mode",
+        );
+        self.add_property(
+            "VSync",
+            Some(display),
+            PropertyValue::Bool(true),
+            PropertyValue::Bool(true),
+            "Synchronize buffer swap to refresh rate",
+        );
+        self.add_property(
+            "Refresh Rate (Hz)",
+            Some(display),
+            PropertyValue::Integer(120),
+            PropertyValue::Integer(60),
+            "Target frames per second",
+        );
+
+        let color_mgmt = self.add_subsection("Color Management", Some(display));
+        self.add_property(
+            "Profile",
+            Some(color_mgmt),
+            PropertyValue::Choice {
+                selected: 0,
+                options: vec!["sRGB".into(), "Display P3".into(), "Adobe RGB".into()],
+            },
+            PropertyValue::Choice {
+                selected: 0,
+                options: vec!["sRGB".into(), "Display P3".into(), "Adobe RGB".into()],
+            },
+            "ICC color profile applied to output",
+        );
+        self.add_property(
+            "Gamma",
+            Some(color_mgmt),
+            PropertyValue::Float(2.2),
+            PropertyValue::Float(2.2),
+            "Output gamma curve exponent",
+        );
+        self.add_property(
+            "HDR Enabled",
+            Some(color_mgmt),
+            PropertyValue::Bool(false),
+            PropertyValue::Bool(false),
+            "Enable high dynamic range output",
+        );
+
+        // ---- Section: Advanced -----------------------------------------------
+        let advanced = self.add_section("Advanced");
+        self.add_property(
+            "Experimental Features",
+            Some(advanced),
+            PropertyValue::Bool(false),
+            PropertyValue::Bool(false),
+            "Expose in-development features",
+        );
+        self.add_property(
+            "Beta Channel",
+            Some(advanced),
+            PropertyValue::Bool(false),
+            PropertyValue::Bool(false),
+            "Receive pre-release updates",
+        );
+        self.add_property(
+            "Developer Mode",
+            Some(advanced),
+            PropertyValue::Bool(false),
+            PropertyValue::Bool(false),
+            "Enable internal diagnostic surfaces",
+        );
+        self.add_property(
+            "Log Level",
+            Some(advanced),
+            PropertyValue::Choice {
+                selected: 2,
+                options: vec![
+                    "Error".into(),
+                    "Warn".into(),
+                    "Info".into(),
+                    "Debug".into(),
+                    "Trace".into(),
+                ],
+            },
+            PropertyValue::Choice {
+                selected: 1,
+                options: vec![
+                    "Error".into(),
+                    "Warn".into(),
+                    "Info".into(),
+                    "Debug".into(),
+                    "Trace".into(),
+                ],
+            },
+            "Minimum severity recorded to the log file",
         );
 
         // ---- Section: About (row-level ReadOnly across all Data columns) -----
