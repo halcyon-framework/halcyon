@@ -21,7 +21,7 @@ pub struct Panel {
     pub border: Borders,
     pub radius: CornerRadius,
     /// Background color. None = `surfaces.card` for Card mode (title is
-    /// Some), `surfaces.base0` for plain Panel.
+    /// Some), `surfaces.content` for plain Panel.
     pub background: Option<Color>,
     /// Optional title rendered as painted chrome at the top of the content
     /// area, with a 1px separator below. Purely visual — not a child widget.
@@ -167,18 +167,19 @@ impl Widget for Panel {
             rect.height - self.margin.vertical(),
         );
 
-        // Card-style elevated background when title is present; otherwise the
-        // page-surface default (`surfaces.base0` — the same color the scene
-        // clear uses, so a Panel-as-root produces the wireframe-style page
-        // wash by default). Card uses `surfaces.card` — a dedicated elevation
-        // token, slightly lighter than base0, calibrated per theme.
+        // Plain Panel defaults to `surfaces.content` — the canonical
+        // application-surface token that matches `list.row_background` in
+        // both dark and light themes. This makes Panel-as-root produce a
+        // surface seamless with embedded data widgets (PE body, List
+        // body, TreeView body), satisfying SPEC-HAL-332A §4.3 (consistent
+        // surface direction). Card mode uses `surfaces.card` — a dedicated
+        // elevation token, slightly lighter than content, calibrated per
+        // theme.
         let bg_color = self.background.unwrap_or_else(|| {
             if self.title.is_some() {
-                // Elevated surface: calibrated per-theme token, slightly lighter
-                // than base0 canvas. Not white, not darker — subtle lift.
                 cx.theme.colors.surfaces.card
             } else {
-                cx.theme.colors.surfaces.base0
+                cx.theme.colors.surfaces.content
             }
         });
 
