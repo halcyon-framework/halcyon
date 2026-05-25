@@ -79,15 +79,7 @@ use super::*;
 /// for the showcase demo, snapshot suffices.
 fn build_navigator_tree() -> Vec<NodeMeta> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let nodes = scan_repository(&root);
-    eprintln!(
-        "[NAV-DIAG] scanned root={} nodes={} dirs={} files={}",
-        root.display(),
-        nodes.len(),
-        nodes.iter().filter(|n| n.has_children).count(),
-        nodes.iter().filter(|n| !n.has_children).count(),
-    );
-    nodes
+    scan_repository(&root)
 }
 
 /// True if a directory entry should be excluded from the walk.

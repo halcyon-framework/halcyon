@@ -249,28 +249,6 @@ impl Widget for TreeViewBody {
         let content_width = core.hts.column_layout().total_width();
         drop(core);
 
-        // [NAV-DIAG] layout-call instrumentation. Prints every 30th call only
-        // to avoid log flood. Captures viewport, content extents, scroll, and
-        // visible/total row counts — the data needed to diagnose scroll
-        // bounding and per-frame cost vs total_count.
-        {
-            use std::sync::atomic::{AtomicU64, Ordering};
-            static LAYOUT_CALL: AtomicU64 = AtomicU64::new(0);
-            let n = LAYOUT_CALL.fetch_add(1, Ordering::Relaxed);
-            if n % 30 == 0 {
-                eprintln!(
-                    "[NAV-DIAG] layout#{} avail_h={:.1} content_h={:.1} scroll_y={:.1} visible={} total={} row_h={:.1}",
-                    n,
-                    available_height,
-                    total_count as f32 * row_height,
-                    scroll_offset,
-                    visible.len(),
-                    total_count,
-                    row_height,
-                );
-            }
-        }
-
         self.visible_rows = visible;
         self.first_sorted = if row_height > 0.0 {
             (scroll_offset / row_height).floor() as usize
@@ -407,22 +385,6 @@ impl Widget for TreeViewBody {
         rect: RectF,
         _children: &[crate::core::widget_tree::NodeId],
     ) {
-        // [NAV-DIAG] paint-call instrumentation. Prints every 30th call only.
-        {
-            use std::sync::atomic::{AtomicU64, Ordering};
-            static PAINT_CALL: AtomicU64 = AtomicU64::new(0);
-            let n = PAINT_CALL.fetch_add(1, Ordering::Relaxed);
-            if n % 30 == 0 {
-                eprintln!(
-                    "[NAV-DIAG] paint#{} visible_rows={} content_h={:.1} rect=({:.0},{:.0} {:.0}x{:.0})",
-                    n,
-                    self.visible_rows.len(),
-                    self.content_height,
-                    rect.x, rect.y, rect.width, rect.height,
-                );
-            }
-        }
-
         let theme = cx.theme;
         let font_size = theme.typography.font_size;
 
@@ -962,25 +924,12 @@ impl Widget for TreeViewBody {
     ///
     /// Returns true if offset changed (caller marks layout dirty).
     fn sync_scroll(&mut self, scroll_y: f32) -> bool {
-        // [NAV-DIAG] sync_scroll instrumentation — capture every scroll write
-        // and the substrate's perspective on what scroll position was applied.
-        let prev_scroll = self.core.borrow().hts.scroll_offset();
-        eprintln!(
-            "[NAV-DIAG] sync_scroll prev={:.1} incoming=<see next line> content_h={:.1}",
-            prev_scroll,
-            self.content_height,
-        );
         let mut core = self.core.borrow_mut();
         let prev = core.hts.scroll_offset();
         if (scroll_y - prev).abs() < 0.01 {
             return false;
         }
         core.hts.scroll_to(scroll_y);
-        drop(core);
-        eprintln!(
-            "[NAV-DIAG] sync_scroll post={:.1}",
-            self.core.borrow().hts.scroll_offset(),
-        );
         true
     }
 
