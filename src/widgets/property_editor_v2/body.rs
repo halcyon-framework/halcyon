@@ -777,7 +777,7 @@ impl Widget for PropertyEditorBody {
                 self.content_height.max(rect.height),
             ),
             theme.colors.list.row_background,
-            LAYER_CONTENT - 2,
+            LAYER_CONTENT - 1,
             None,
         );
 
@@ -851,7 +851,7 @@ impl Widget for PropertyEditorBody {
         //                 from pass 1 shows through).
         //
         // Band overlays layered on top of the base band color at the
-        // same Z (LAYER_CONTENT - 2), insertion order:
+        // same Z (LAYER_CONTENT - 1), insertion order:
         //
         //  - `band_hover_overlay` when the pointer hovers the band
         //    (whole-band hover keyed by `core.hovered_row`, T6).
@@ -877,14 +877,14 @@ impl Widget for PropertyEditorBody {
                     cx.scene.push_rect(
                         row_rect,
                         list_colors.header_background,
-                        LAYER_CONTENT - 2,
+                        LAYER_CONTENT - 1,
                         None,
                     );
                     if hovered_row == Some(row_id) {
                         cx.scene.push_rect(
                             row_rect,
                             list_colors.band_hover_overlay,
-                            LAYER_CONTENT - 2,
+                            LAYER_CONTENT - 1,
                             None,
                         );
                     }
@@ -892,7 +892,7 @@ impl Widget for PropertyEditorBody {
                         cx.scene.push_rect(
                             row_rect,
                             list_colors.band_focused_overlay,
-                            LAYER_CONTENT - 2,
+                            LAYER_CONTENT - 1,
                             None,
                         );
                     }
@@ -901,14 +901,14 @@ impl Widget for PropertyEditorBody {
                     cx.scene.push_rect(
                         row_rect,
                         list_colors.subheader_background,
-                        LAYER_CONTENT - 2,
+                        LAYER_CONTENT - 1,
                         None,
                     );
                     if hovered_row == Some(row_id) {
                         cx.scene.push_rect(
                             row_rect,
                             list_colors.band_hover_overlay,
-                            LAYER_CONTENT - 2,
+                            LAYER_CONTENT - 1,
                             None,
                         );
                     }
@@ -916,7 +916,7 @@ impl Widget for PropertyEditorBody {
                         cx.scene.push_rect(
                             row_rect,
                             list_colors.band_focused_overlay,
-                            LAYER_CONTENT - 2,
+                            LAYER_CONTENT - 1,
                             None,
                         );
                     }
@@ -929,7 +929,7 @@ impl Widget for PropertyEditorBody {
                             list_colors.row_selected_inactive
                         };
                         cx.scene
-                            .push_rect(row_rect, sel_color, LAYER_CONTENT - 2, None);
+                            .push_rect(row_rect, sel_color, LAYER_CONTENT - 1, None);
                     }
                     // Data-row focus overlay — whole-row signal for
                     // keyboard-navigation orientation. Painted only when
@@ -945,7 +945,7 @@ impl Widget for PropertyEditorBody {
                         cx.scene.push_rect(
                             row_rect,
                             list_colors.row_focused_overlay,
-                            LAYER_CONTENT - 2,
+                            LAYER_CONTENT - 1,
                             None,
                         );
                     }
