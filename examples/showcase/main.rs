@@ -690,7 +690,13 @@ impl Screen for ShowcaseScreen {
             None,
             0,
         );
-        halcyon::replace_widget!(cx.tree, panel_node, Panel::new(outer).with_padding(0.0));
+        halcyon::replace_widget!(
+            cx.tree,
+            panel_node,
+            Panel::new(outer)
+                .with_padding(0.0)
+                .with_background(cx.app.theme.colors.surfaces.content)
+        );
 
         // slot 0: top padding
         cx.tree
