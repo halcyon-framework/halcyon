@@ -358,23 +358,97 @@ impl Widget for SplitPane {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        // Resolve total along split axis
-        let total = match self.orientation {
-            Axis::Horizontal => {
-                if constraints.max_width.is_finite() {
-                    constraints.max_width
-                } else {
-                    constraints.min_width
-                }
-            }
-            Axis::Vertical => {
-                if constraints.max_height.is_finite() {
-                    constraints.max_height
-                } else {
-                    constraints.min_height
-                }
-            }
+        // INV-SPLITPANE-UNBOUNDED-MAIN: SplitPane cannot perform a ratio split
+        // when the main axis is unbounded (inf × ratio has no allocation
+        // semantics). The prior fall-through to `constraints.min_*` produced
+        // total=0, which forced leading_size to clamp to leading_min and
+        // trailing_size to (0 - leading_min) < 0. Those values were then
+        // passed verbatim into cx.layout_child(), silently corrupting
+        // descendant state every measurement pass.
+        //
+        // Correct behavior under unbounded main axis: propagate the unbounded
+        // main-axis constraint to children unchanged (cross axis stays as
+        // received), and report preferred main = leading_min + HANDLE_GUTTER
+        // + trailing_min. The parent will re-layout with bounded constraints
+        // in the next pass and the ratio split runs correctly there.
+        //
+        // Matches Flex's INV-FLEX-MEASURE-UNBOUNDED pattern: children always
+        // receive a real constraint, never arithmetic-derived garbage.
+        let main_unbounded = match self.orientation {
+            Axis::Horizontal => !constraints.max_width.is_finite(),
+            Axis::Vertical => !constraints.max_height.is_finite(),
         };
+
+        if main_unbounded {
+            let cross_min = match self.orientation {
+                Axis::Horizontal => constraints.min_height,
+                Axis::Vertical => constraints.min_width,
+            };
+            let cross_max = match self.orientation {
+                Axis::Horizontal => constraints.max_height,
+                Axis::Vertical => constraints.max_width,
+            };
+
+            // Propagate unbounded main axis to both children. Cross stays as
+            // received from the parent. No ratio-derived values touch the
+            // child constraints; pure pass-through.
+            let child_c = match self.orientation {
+                Axis::Horizontal => {
+                    Constraints::new(0.0, f32::INFINITY, cross_min, cross_max)
+                }
+                Axis::Vertical => {
+                    Constraints::new(cross_min, cross_max, 0.0, f32::INFINITY)
+                }
+            };
+
+            let leading_result = cx.layout_child(self.leading, child_c);
+            cx.set_child_rect(
+                self.leading,
+                RectF::new(0.0, 0.0, leading_result.width, leading_result.height),
+            );
+            let trailing_result = cx.layout_child(self.trailing, child_c);
+            cx.set_child_rect(
+                self.trailing,
+                RectF::new(0.0, 0.0, trailing_result.width, trailing_result.height),
+            );
+
+            // Preferred main = minimum viable total split.
+            let preferred_main = self.leading_min + HANDLE_GUTTER + self.trailing_min;
+
+            // Cross extent: if the parent bounded cross, use that; otherwise
+            // synthesize from children's reported cross sizes (mirrors the
+            // bounded path's cross-axis logic below).
+            let cross = if cross_max.is_finite() {
+                cross_max
+            } else {
+                let lead_cross = match self.orientation {
+                    Axis::Horizontal => leading_result.height,
+                    Axis::Vertical => leading_result.width,
+                };
+                let trail_cross = match self.orientation {
+                    Axis::Horizontal => trailing_result.height,
+                    Axis::Vertical => trailing_result.width,
+                };
+                lead_cross.max(trail_cross).max(cross_min)
+            };
+            let size = match self.orientation {
+                Axis::Horizontal => Size::new(preferred_main, cross),
+                Axis::Vertical => Size::new(cross, preferred_main),
+            };
+            self.layout_bounds = size;
+            return LayoutResult::fit(constraints.constrain(size));
+        }
+
+        // Bounded main axis: ratio split. The unbounded case has returned
+        // above, so `max_{width,height}` on the main axis is guaranteed finite.
+        let total = match self.orientation {
+            Axis::Horizontal => constraints.max_width,
+            Axis::Vertical => constraints.max_height,
+        };
+        debug_assert!(
+            total.is_finite(),
+            "INV-SPLITPANE-UNBOUNDED-MAIN: bounded path entered with non-finite total"
+        );
 
         let cross_max = match self.orientation {
             Axis::Horizontal => constraints.max_height,
@@ -557,13 +631,16 @@ impl Widget for SplitPane {
 
     /// SPEC-PM-005 §7 / SPEC-HAL-267: SplitPane has no intrinsic main-axis
     /// size — it partitions whatever main-axis space its parent supplies.
-    /// When measured with an unbounded main axis (e.g., by Flex's measure
-    /// pass per INV-FLEX-MEASURE-UNBOUNDED), `layout()` falls back to
-    /// `constraints.min_*` (= 0), which propagates as `rect.{main} = 0` and
-    /// forces Flex's tight relayout to issue `Constraints::tight(W, 0)` to
-    /// every descendant. Declaring `needs_viewport_constraint = true`
-    /// instructs Flex to bound the main axis at measurement so SplitPane
-    /// reports a valid size and no broken-zero geometry cascades downstream.
+    ///
+    /// SplitPane operates correctly under unbounded main-axis constraints
+    /// (INV-SPLITPANE-UNBOUNDED-MAIN, see `layout()`): the unbounded
+    /// constraint is propagated to children unchanged and SplitPane
+    /// reports `leading_min + HANDLE_GUTTER + trailing_min` as its
+    /// preferred main extent. Declaring `needs_viewport_constraint = true`
+    /// lets parents that honor it (e.g. Flex) bound SplitPane at
+    /// measurement when possible — the optimal path — but SplitPane no
+    /// longer depends on this contract to avoid producing garbage child
+    /// constraints.
     fn needs_viewport_constraint(&self) -> bool {
         true
     }
