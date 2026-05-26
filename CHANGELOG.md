@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.21.3-alpha] — 2026-05-26
+
+### Fixed
+- **ListView INV-LIST-VIEWPORT-1 — `ListView::layout` guards the substrate-viewport write against non-finite measurement** (`src/widgets/list_view/list_view.rs`) — completes the invariant defense begun on the ScrollArea side in 0.21.2-alpha. `ListView` declares `needs_viewport_constraint() = true`, so a parent's unbounded measurement pass (the typical Flex measure of a flexible child) arrives with `available_height = INFINITY`. The `body_height` arithmetic below then yields `INFINITY`, and writing that into `substrate.body_viewport` corrupts every downstream `visible_rows()` projection — paint, hit-test, and child layouts all walk the entire dataset, O(N) per frame. `layout` now returns early on `!available_height.is_finite()` with a `content_size` height of `0.0`, skipping the substrate update and child layouts; the subsequent tight/allocation pass arrives with finite constraints and lays out normally. Where 0.21.2-alpha stops `INFINITY` at the constraint-propagation boundary (ScrollArea → virtualized child), this stops it at the substrate-write boundary (ListView → its own substrate), so a virtualized `ListView` measured directly is protected as well.
+
 ## [0.21.2-alpha] — 2026-05-26
 
 ### Fixed

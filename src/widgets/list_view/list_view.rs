@@ -1316,6 +1316,24 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         self.font_size = cx.theme.typography.font_size;
         self.text_padding = cx.theme.list_geom.padding_x;
 
+        // INV-LIST-VIEWPORT-1: A self-virtualizing widget (we declare
+        // needs_viewport_constraint = true at line 1299) MUST NOT operate with
+        // an unbounded viewport. When our parent measures us with unbounded
+        // constraints (typical Flex measurement pass for a flexible child),
+        // the body_height arithmetic below would yield INFINITY, and writing
+        // INFINITY into substrate.body_viewport corrupts every downstream
+        // visible_rows() projection — paint, hit-test, and child layouts all
+        // walk the entire dataset, O(N) per frame.
+        //
+        // Skip the substrate update and child layouts; the tight/allocation
+        // pass will arrive with finite constraints and lay everything out
+        // normally then. Mirrors the defense at ScrollArea::layout for the
+        // same invariant, applied here at the substrate-write boundary.
+        if !available_height.is_finite() {
+            let size = Size::new(available_width, available_height);
+            return LayoutResult::new(size, Size::new(available_width, 0.0));
+        }
+
         // Body height: remaining space after header and footer.
         let body_height = (available_height - self.header_height - self.footer_height).max(0.0);
         self.body_rect = RectF::new(0.0, self.header_height, available_width, body_height);
