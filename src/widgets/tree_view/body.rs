@@ -236,6 +236,7 @@ impl Widget for TreeViewBody {
         constraints: Constraints,
         _children: &[crate::core::widget_tree::NodeId],
     ) -> LayoutResult {
+        let __diag_t_layout = std::time::Instant::now();
         let available_width = constraints.max_width;
         let available_height = constraints.max_height;
 
@@ -396,7 +397,17 @@ impl Widget for TreeViewBody {
         // ScrollArea uses content_size for scroll domain (scrollbar sizing, max_scroll).
         let size = Size::new(available_width, available_height);
         let content_size = Size::new(content_width, content_height);
-        LayoutResult::new(size, content_size)
+        let __diag_result = LayoutResult::new(size, content_size);
+        let __diag_dt = __diag_t_layout.elapsed();
+        if __diag_dt.as_millis() > 5 {
+            eprintln!(
+                "[DIAG] TreeViewBody::layout: {}ms  visible_rows={}  content_height={:.0}",
+                __diag_dt.as_millis(),
+                self.visible_rows.len(),
+                self.content_height
+            );
+        }
+        __diag_result
     }
 
     fn paint(
@@ -405,6 +416,7 @@ impl Widget for TreeViewBody {
         rect: RectF,
         _children: &[crate::core::widget_tree::NodeId],
     ) {
+        let __diag_t_paint = std::time::Instant::now();
         let theme = cx.theme;
         let font_size = theme.typography.font_size;
 
@@ -715,6 +727,15 @@ impl Widget for TreeViewBody {
                 "INV-TV-3 violation: paint metadata queries ({}) exceed 4 * visible_rows ({})",
                 count,
                 n * 4
+            );
+        }
+
+        let __diag_dt = __diag_t_paint.elapsed();
+        if __diag_dt.as_millis() > 5 {
+            eprintln!(
+                "[DIAG] TreeViewBody::paint: {}ms  visible_rows={}",
+                __diag_dt.as_millis(),
+                self.visible_rows.len()
             );
         }
     }

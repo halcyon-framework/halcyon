@@ -28,7 +28,7 @@ const WINDOW_WIDTH: f32 = 800.0;
 const WINDOW_HEIGHT: f32 = 600.0;
 
 /// Total number of nodes to generate.
-const NODE_COUNT: usize = 5000;
+const NODE_COUNT: usize = 100_000;
 
 /// Maximum tree depth.
 const MAX_DEPTH: u32 = 6;
