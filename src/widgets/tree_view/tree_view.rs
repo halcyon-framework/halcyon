@@ -30,6 +30,7 @@ use crate::core::ordered_selection::{
 use crate::core::paint::LAYER_CONTENT;
 use crate::core::scroll_container::HorizontalScrollLink;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
+use crate::engines::cell_source::CellSource;
 use crate::engines::hierarchical::{HierarchicalTabularSubstrate, NodeMeta, VisibleRow};
 use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy};
 use crate::utils::id::WidgetInternalId;
@@ -197,6 +198,7 @@ impl TreeView {
                 requested_scroll_y: None,
                 scale_factor: 1.0,
                 row_widget_factory: None,
+                cell_source: None,
             })),
             header_height: 24.0,
             footer_height: 0.0,
@@ -338,6 +340,18 @@ impl TreeView {
     /// INV-313-FACTORY-FN-1: Factory must be Fn (not FnMut).
     pub fn set_row_widget_factory(&mut self, f: impl Fn(RowId) -> Box<dyn Widget> + 'static) {
         self.core.borrow_mut().row_widget_factory = Some(Box::new(f));
+    }
+
+    /// Set the cell source for non-tree column content.
+    ///
+    /// Cells are resolved at the end of `TreeViewBody::layout` (SPEC-PM-016-R1)
+    /// and read at paint; the source's `cell()` is invoked once per visible
+    /// non-tree cell per layout pass.
+    ///
+    /// SPEC-HAL-188 (CellReader contract). Pass `None` to clear (data columns
+    /// paint empty).
+    pub fn set_cell_source(&mut self, source: Option<Rc<RefCell<dyn CellSource>>>) {
+        self.core.borrow_mut().cell_source = source;
     }
 
     // =========================================================================
