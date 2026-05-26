@@ -671,7 +671,7 @@ impl Screen for PEv2DemoScreen {
         let editor_id = cx.tree.add_child(root, Box::new(editor), None, 0);
         cx.tree.set_flex(editor_id, FlexParams::flexible(1.0));
 
-        let scroll_area = ScrollArea::new_unwired();
+        let scroll_area = ScrollArea::new_unwired().enable_horizontal_scrollbar(true);
         let scroll_area_id = cx.tree.add_child(editor_id, Box::new(scroll_area), None, 0);
 
         let body_id = cx
