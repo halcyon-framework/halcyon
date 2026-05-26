@@ -13,7 +13,7 @@ use halcyon::widgets::list::List;
 use halcyon::widgets::scroll_area::ScrollArea;
 
 /// Number of items in the list.
-const ITEM_COUNT: usize = 100;
+const ITEM_COUNT: usize = 1000000;
 // SPEC-HAL-094/096C: Row height is now theme-token-driven.
 // Do NOT hardcode row height — List reads from cx.theme.list_geom.row_height.
 // Compact density = 24px, Regular = 28px, Comfortable = 32px.

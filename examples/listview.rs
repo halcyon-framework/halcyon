@@ -50,7 +50,7 @@ use halcyon::widgets::tabular_view::{Column, ColumnScrollDomain};
 // =============================================================================
 
 /// Number of rows in the demo (proves virtualization at scale).
-const ROW_COUNT: usize = 10_000;
+const ROW_COUNT: usize = 1000_000;
 
 /// Row height (matches ListView default, theme.list_geom.row_height for Compact).
 const ROW_HEIGHT: f32 = 24.0;
