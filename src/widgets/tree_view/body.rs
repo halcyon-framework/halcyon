@@ -259,6 +259,26 @@ impl Widget for TreeViewBody {
         let content_height = total_count as f32 * row_height;
         self.content_height = content_height;
 
+        // [TV-CLIP-DIAG] Temporary instrumentation. Removed after diagnosis.
+        eprintln!(
+            "[TV-CLIP-DIAG] avail_h={:.2} viewport_h_after_set={:.2} total={} \
+             row_h={:.2} content_h={:.2} scroll_y={:.2} first_sorted={} \
+             visible_rows.len={} last_visible_idx={} last_row_bottom_y={:.2} \
+             unpainted_below_last_row={:.2}",
+            available_height,
+            self.viewport_height,
+            total_count,
+            row_height,
+            content_height,
+            scroll_offset,
+            self.first_sorted,
+            self.visible_rows.len(),
+            self.first_sorted + self.visible_rows.len(),
+            (self.first_sorted + self.visible_rows.len()) as f32 * row_height,
+            (scroll_offset + available_height)
+                - ((self.first_sorted + self.visible_rows.len()) as f32 * row_height),
+        );
+
         // --- Child widget reconciliation (INV-UI-IDENTITY-STABLE) ---
         let self_node_id = cx
             .current_node()
