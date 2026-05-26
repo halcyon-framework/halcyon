@@ -223,6 +223,22 @@ impl HierarchicalTabularSubstrate {
         }
     }
 
+    /// Set or clear the content-derived width floor for an elastic column.
+    ///
+    /// Forwards to `ColumnModel::set_content_width`. Invalidates cached
+    /// geometry and bumps the revision counter so observers re-resolve
+    /// on the next layout pass — mirrors `set_column_flex` exactly.
+    ///
+    /// SPEC-HAL-165 INV-1: column-geometry mutation belongs to the
+    /// substrate. Widgets that derive content widths from their data
+    /// source (e.g. PropertyEditor) route through this method.
+    pub fn set_column_content_width(&mut self, id: ColumnId, width: Option<f32>) {
+        if self.column_model.set_content_width(id, width) {
+            self.geometry.invalidate();
+            self.revision_counter += 1;
+        }
+    }
+
     /// Apply a user-initiated column resize via the model authority.
     ///
     /// Wraps `ColumnModel::commit_user_resize` with HTS-side invalidation:
@@ -643,6 +659,14 @@ impl HierarchicalTabularSubstrate {
     /// Access geometry engine (immutable).
     pub(crate) fn geometry(&self) -> &ColumnGeometryEngine {
         &self.geometry
+    }
+
+    /// Read-only access to the underlying column model. Consumers iterate
+    /// column properties (flex, content_width, IDs) for measurement and
+    /// introspection. All mutation continues to flow through HTS
+    /// mutators (SPEC-HAL-165 INV-1).
+    pub fn column_model(&self) -> &ColumnModel {
+        &self.column_model
     }
 }
 

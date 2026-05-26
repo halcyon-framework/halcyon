@@ -473,8 +473,18 @@ impl ColumnGeometryEngine {
         for col in &scrollable {
             let logical_width = if let Some(flex) = col.flex {
                 if total_flex > 0.0 {
-                    let flex_width = (flex / total_flex) * remaining_space;
-                    flex_width.clamp(col.min_width, col.max_width)
+                    let flex_share = (flex / total_flex) * remaining_space;
+                    // Content-aware elastic (SPEC-HAL-180): when the
+                    // column declares a content_width floor, the
+                    // resolved elastic width is the maximum of its
+                    // per-flex share and the content floor, then
+                    // clamped by min/max. When content_width is None
+                    // (default), this reduces exactly to the
+                    // pre-existing math: `flex_share.clamp(min, max)`.
+                    let content_floor = col.content_width.unwrap_or(0.0);
+                    flex_share
+                        .max(content_floor)
+                        .clamp(col.min_width, col.max_width)
                 } else {
                     col.preferred_width.clamp(col.min_width, col.max_width)
                 }

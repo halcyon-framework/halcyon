@@ -247,6 +247,8 @@ impl PropertyEditor {
 
                 // --- Validation feedback ---
                 validation_error: None,
+                content_width_cache_revision: u64::MAX,
+                content_width_cache_scale: f32::NAN,
             })),
             header_height: DEFAULT_HEADER_HEIGHT,
             body_height: 0.0,
@@ -432,6 +434,118 @@ impl PropertyEditor {
         core.rebuild_hts_data();
     }
 
+    /// Measure max content width per elastic column by shaping every
+    /// cell's display_text at PE's font/scale, then write results to
+    /// `hts.set_column_content_width`.
+    ///
+    /// Called from `layout()` before `hts.resolve_geometry` when the
+    /// content-width cache is stale (data source revision changed OR
+    /// scale factor changed).
+    ///
+    /// Visual-domain measurement (font, padding, swatch geometry) lives
+    /// here in PE, not in the data source — Constitution Pillar D
+    /// (data sources are pure data).
+    fn measure_elastic_content_widths(&mut self, cx: &mut LayoutContext<'_>) {
+        let font_size = cx.theme.typography.font_size;
+        let data_text_padding = cx.theme.geometry.text_field.padding_x;
+
+        // Snapshot under one borrow: elastic column IDs from the model,
+        // data source handle, current data revision, current scale.
+        let (elastic_columns, data_source, data_revision, scale_factor, row_height) = {
+            let core = self.core.borrow();
+            let elastic_columns: Vec<ColumnId> = core
+                .hts
+                .column_model()
+                .columns()
+                .iter()
+                .filter(|c| c.flex.is_some() && c.visible)
+                .map(|c| c.id)
+                .collect();
+            let data_source = core.data_source.clone();
+            let data_revision = data_source
+                .as_ref()
+                .map(|ds| ds.borrow().revision())
+                .unwrap_or(0);
+            let scale_factor = core.scale_factor;
+            let row_height = core.hts.row_height();
+            (
+                elastic_columns,
+                data_source,
+                data_revision,
+                scale_factor,
+                row_height,
+            )
+        };
+
+        if elastic_columns.is_empty() {
+            // No elastic columns — clear cache markers so a future
+            // elastic-column registration triggers measurement on the
+            // first frame after registration.
+            let mut core = self.core.borrow_mut();
+            core.content_width_cache_revision = u64::MAX;
+            core.content_width_cache_scale = f32::NAN;
+            return;
+        }
+
+        let Some(ds_rc) = data_source else {
+            // No data source — nothing to measure. Clear elastic
+            // content widths (revert to flex_share behavior).
+            let mut core = self.core.borrow_mut();
+            for col_id in &elastic_columns {
+                core.hts.set_column_content_width(*col_id, None);
+            }
+            return;
+        };
+
+        // Iterate nodes once, accumulate max per elastic column.
+        let nodes = ds_rc.borrow().nodes();
+        let swatch_overhead = (row_height - 6.0).max(0.0) + 4.0; // Color-cell swatch + gap (matches body.rs:1164,1180)
+
+        let mut max_per_column: std::collections::HashMap<ColumnId, f32> =
+            elastic_columns.iter().map(|id| (*id, 0.0_f32)).collect();
+
+        for node in &nodes {
+            for col_id in &elastic_columns {
+                let cell_opt = ds_rc.borrow().cell(node.node_id, *col_id);
+                if let Some(cell) = cell_opt {
+                    let display = cell.value.display_text();
+                    if display.is_empty() {
+                        continue;
+                    }
+                    let run = cx.text_engine.shape(&display, font_size);
+                    let text_overhead = 2.0 * data_text_padding;
+                    let cell_swatch = if matches!(
+                        cell.value,
+                        crate::widgets::property_editor_v2::PropertyValue::Color(_)
+                    ) {
+                        swatch_overhead
+                    } else {
+                        0.0
+                    };
+                    let total = run.width + text_overhead + cell_swatch;
+                    if let Some(slot) = max_per_column.get_mut(col_id) {
+                        if total > *slot {
+                            *slot = total;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Write measurements + update cache markers under one borrow.
+        let mut core = self.core.borrow_mut();
+        for (col_id, max_width) in &max_per_column {
+            let value = if *max_width > 0.0 {
+                Some(*max_width)
+            } else {
+                None
+            };
+            core.hts.set_column_content_width(*col_id, value);
+        }
+        core.content_width_cache_revision = data_revision;
+        core.content_width_cache_scale = scale_factor;
+    }
+
     // =========================================================================
     // O4: column resize internals (SPEC-HAL-260A §8.2 / §11.2)
     // =========================================================================
@@ -589,6 +703,24 @@ impl Widget for PropertyEditor {
         // Resolve column geometry once at composite level — before any
         // child layout. Body is a pure consumer of resolved geometry
         // (mirrors TreeView at tree_view.rs:805).
+        // Content-width measurement (SPEC-HAL-180 content-aware elastic).
+        // Measure BEFORE resolve_geometry so the resolver sees up-to-date
+        // content_width floors on every elastic column. Cache-gated:
+        // measurement only runs when data revision or scale changed.
+        let needs_measurement = {
+            let core = self.core.borrow();
+            let current_rev = core
+                .data_source
+                .as_ref()
+                .map(|ds| ds.borrow().revision())
+                .unwrap_or(0);
+            current_rev != core.content_width_cache_revision
+                || core.scale_factor != core.content_width_cache_scale
+        };
+        if needs_measurement {
+            self.measure_elastic_content_widths(cx);
+        }
+
         let sf = self.core.borrow().scale_factor;
         self.core.borrow_mut().hts.resolve_geometry(w, sf);
 

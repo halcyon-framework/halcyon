@@ -77,6 +77,24 @@ pub struct Column {
     pub preferred_width: f32,
     /// Optional flex weight for distributing remaining space.
     pub flex: Option<f32>,
+    /// Optional content-derived width floor for elastic columns.
+    ///
+    /// When set on a column that also has `flex.is_some()`, the resolver
+    /// uses this as the minimum elastic width: the resolved elastic width
+    /// becomes `max(flex_share, content_width)`, then clamped by
+    /// `min_width` / `max_width`. When the content floor exceeds the
+    /// per-flex share of remaining space, the column claims its content
+    /// width and the table's `total_width` exceeds the available
+    /// viewport, producing horizontal overflow that consumers (ScrollArea)
+    /// expose as horizontal scroll.
+    ///
+    /// Has no effect on non-elastic columns. `None` (the default)
+    /// preserves the pre-existing elastic math exactly.
+    ///
+    /// Populated by the consuming widget after measuring cell content
+    /// against its own font / scale (visual-domain knowledge that does
+    /// NOT belong to data sources — Constitution Pillar D).
+    pub content_width: Option<f32>,
     /// Whether this column is visible.
     pub visible: bool,
     /// Scroll domain (Scrollable or PinnedLeft).
@@ -100,6 +118,7 @@ impl Column {
             max_width: f32::INFINITY,
             preferred_width,
             flex: None,
+            content_width: None,
             visible: true,
             scroll_domain: ColumnScrollDomain::default(),
             resizable: true,
@@ -115,6 +134,7 @@ impl Column {
             max_width: f32::INFINITY,
             preferred_width,
             flex: None,
+            content_width: None,
             visible: true,
             scroll_domain: ColumnScrollDomain::default(),
             resizable: true,
@@ -131,6 +151,13 @@ impl Column {
     /// Set maximum width constraint.
     pub fn with_max_width(mut self, max_width: f32) -> Self {
         self.max_width = max_width;
+        self
+    }
+
+    /// Set a content-derived width floor for the elastic column.
+    /// See `Column::content_width` for semantics.
+    pub fn with_content_width(mut self, content_width: f32) -> Self {
+        self.content_width = Some(content_width);
         self
     }
 
@@ -281,6 +308,26 @@ impl ColumnModel {
             col.preferred_width = width;
             self.version += 1;
             return true;
+        }
+        false
+    }
+
+    /// Set the content-derived width floor for a column.
+    ///
+    /// Mirrors `set_preferred_width` in shape: find by ID, mutate, bump
+    /// `version`, return whether the column existed and the value
+    /// changed. `width = None` clears the floor.
+    ///
+    /// SPEC-HAL-165: Structural mutation, increments version. Geometry
+    /// resolver re-resolves on next pass because `model.version()`
+    /// changed.
+    pub fn set_content_width(&mut self, id: ColumnId, width: Option<f32>) -> bool {
+        if let Some(col) = self.columns.iter_mut().find(|c| c.id == id) {
+            if col.content_width != width {
+                col.content_width = width;
+                self.version += 1;
+                return true;
+            }
         }
         false
     }
