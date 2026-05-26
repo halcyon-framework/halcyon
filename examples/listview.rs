@@ -25,6 +25,7 @@
 // =============================================================================
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use halcyon::core::event::FusedInputEvent;
@@ -96,6 +97,12 @@ struct DemoColumns {
 pub struct DemoDataSource {
     /// RowId sequence (stable for demo lifetime).
     rows: Vec<RowId>,
+    /// O(1) RowId → row-position lookup. Built once at construction.
+    /// Required so `read_cell` honors the implicit performance contract on
+    /// `CellReader::read_cell` (SPEC-HAL-188 §6 + §13: the framework
+    /// re-queries every visible cell per frame; an O(N) lookup here gives
+    /// O(visible × columns × N) per paint, which freezes at ROW_COUNT ≥ 100k).
+    index_by_id: HashMap<RowId, usize>,
     /// Column mapping (set by demo after ListView configuration).
     columns: DemoColumns,
     /// Pending invalidation events (empty for static demo).
@@ -106,8 +113,11 @@ impl DemoDataSource {
     /// Create a new demo data source with ROW_COUNT rows.
     pub fn new() -> Self {
         let rows: Vec<RowId> = (0..ROW_COUNT).map(|_| RowId::new()).collect();
+        let index_by_id: HashMap<RowId, usize> =
+            rows.iter().enumerate().map(|(i, r)| (*r, i)).collect();
         Self {
             rows,
+            index_by_id,
             columns: DemoColumns::default(),
             pending_events: Vec::new(),
         }
@@ -129,9 +139,9 @@ impl DemoDataSource {
         self.columns.category = Some(category);
     }
 
-    /// Get row index by RowId.
+    /// Get row index by RowId. O(1) HashMap lookup.
     fn row_index(&self, row_id: RowId) -> Option<usize> {
-        self.rows.iter().position(|&r| r == row_id)
+        self.index_by_id.get(&row_id).copied()
     }
 }
 
