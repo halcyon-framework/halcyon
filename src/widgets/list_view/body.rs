@@ -262,6 +262,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
+        let __diag_t_layout = std::time::Instant::now();
         let available_width = constraints.max_width;
 
         // SPEC-HAL-312A: Sync DataSource invalidation events into substrate RowModel.
@@ -444,10 +445,22 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         let total_width = core.substrate.content_width();
         let size = Size::new(available_width, content_height);
         let content_size = Size::new(total_width, content_height);
-        LayoutResult::new(size, content_size)
+        let __diag_result = LayoutResult::new(size, content_size);
+        let __diag_dt = __diag_t_layout.elapsed();
+        if __diag_dt.as_millis() > 5 {
+            let __diag_realized = core.substrate.body().realized_rows().len();
+            eprintln!(
+                "[DIAG] ListViewBody::layout: {}ms  realized_rows={}  content_height={:.0}",
+                __diag_dt.as_millis(),
+                __diag_realized,
+                content_height
+            );
+        }
+        __diag_result
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        let __diag_t_paint = std::time::Instant::now();
         let core = self.core.borrow();
 
         let list_colors = &cx.theme.colors.list;
@@ -550,6 +563,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         // at rect.x + pinned_width.
         // =====================================================================
         {
+            let __diag_t_pass2 = std::time::Instant::now();
             let scrollable_clip_x = base_x + pinned_width + scroll_x;
             let scrollable_clip_w = (rect.x + rect.width - base_x - pinned_width).max(0.0);
             let scrollable_clip =
@@ -616,6 +630,13 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             }
 
             cx.scene.end_clip(); // End scrollable clip
+            let __diag_dt = __diag_t_pass2.elapsed();
+            if __diag_dt.as_millis() > 1 {
+                eprintln!(
+                    "[DIAG] ListViewBody::paint Pass 2: {}ms",
+                    __diag_dt.as_millis()
+                );
+            }
         }
 
         // =====================================================================
@@ -978,6 +999,16 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     None,
                 );
             }
+        }
+
+        let __diag_dt = __diag_t_paint.elapsed();
+        if __diag_dt.as_millis() > 5 {
+            let __diag_realized = core.substrate.body().realized_rows().len();
+            eprintln!(
+                "[DIAG] ListViewBody::paint: {}ms  realized_rows={}",
+                __diag_dt.as_millis(),
+                __diag_realized
+            );
         }
     }
 
