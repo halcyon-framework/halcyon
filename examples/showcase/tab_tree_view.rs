@@ -15,8 +15,13 @@
 //          +- TreeViewFooter
 //
 // TreeViewBody paints cell content for the tree column only — non-tree
-// columns render as empty space (src/widgets/tree_view/body.rs:617). The
-// tab therefore uses one tree column. Do not add data columns.
+// columns render as empty cells (src/widgets/tree_view/body.rs:648-650).
+// This tab registers data columns anyway, mirroring examples/treeview.rs's
+// stress demo (SPEC-HAL-259), so the showcase demonstrates the full
+// TreeView column-structure surface: header titles, column separators,
+// column-resize affordances, and horizontal scrolling with header-body
+// scroll-link tracking. Visible data-cell content is out of scope for
+// TreeView at this time (would require framework work in TreeViewBody).
 
 use super::ShowcaseScreen;
 use halcyon::core::app::ScreenFrameContext;
@@ -53,12 +58,8 @@ const RACKS_PER_DC: usize = 25;
 const HOSTS_PER_RACK: usize = 20;
 const INSTANCES_PER_HOST: usize = 9;
 
-const REGION_NAMES: [&str; REGION_COUNT] = [
-    "us-east-1",
-    "us-west-2",
-    "eu-west-1",
-    "ap-southeast-2",
-];
+const REGION_NAMES: [&str; REGION_COUNT] =
+    ["us-east-1", "us-west-2", "eu-west-1", "ap-southeast-2"];
 
 const SERVICE_NAMES: [&str; INSTANCES_PER_HOST] = [
     "api-gateway",
@@ -175,15 +176,33 @@ impl ShowcaseScreen {
         let nodes = build_dc_topology();
         tree_view.set_tree_data(nodes);
 
-        // Single tree column. TreeViewBody renders cell content for the
-        // tree column only (src/widgets/tree_view/body.rs:617).
+        // Tree column (400px) plus three data columns (300px each). Total
+        // content width 1300px deliberately exceeds the showcase's tab
+        // content area on typical windows, exercising the horizontal
+        // scrollbar and the header↔body scroll link wired below. Data-
+        // cell content is empty per the file-header note; the columns
+        // exist to demonstrate header rendering, column separators, and
+        // scroll behaviour. Column titles fit the datacenter fleet
+        // topology that build_dc_topology produces.
         let mut col_model = ColumnModel::new();
         let tree_col = Column::new(400.0);
+        let type_col = Column::new(300.0);
+        let status_col = Column::new(300.0);
+        let last_seen_col = Column::new(300.0);
         let tree_col_id = tree_col.id;
+        let type_col_id = type_col.id;
+        let status_col_id = status_col.id;
+        let last_seen_col_id = last_seen_col.id;
         col_model.push(tree_col);
+        col_model.push(type_col);
+        col_model.push(status_col);
+        col_model.push(last_seen_col);
         tree_view.set_columns(col_model);
         tree_view.set_tree_column(tree_col_id);
         tree_view.set_column_title(tree_col_id, "Name");
+        tree_view.set_column_title(type_col_id, "Type");
+        tree_view.set_column_title(status_col_id, "Status");
+        tree_view.set_column_title(last_seen_col_id, "Last Seen");
 
         tree_view.set_footer_height(24.0);
 
@@ -205,11 +224,14 @@ impl ShowcaseScreen {
         let scroll_area = ScrollArea::new_unwired()
             .enable_horizontal_scrollbar(true)
             .with_horizontal_scroll_link(hscroll_link);
-        let scroll_area_id =
-            cx.tree.add_child(tree_view_id, Box::new(scroll_area), None, 0);
+        let scroll_area_id = cx
+            .tree
+            .add_child(tree_view_id, Box::new(scroll_area), None, 0);
 
         // TreeViewBody is the content of the ScrollArea.
-        let body_id = cx.tree.add_child(scroll_area_id, Box::new(body_widget), None, 0);
+        let body_id = cx
+            .tree
+            .add_child(scroll_area_id, Box::new(body_widget), None, 0);
 
         // Wire ScrollArea to its content.
         if let Some(node) = cx.tree.node_mut(scroll_area_id) {
