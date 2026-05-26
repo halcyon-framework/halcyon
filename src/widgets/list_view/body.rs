@@ -29,7 +29,7 @@ use crate::core::widget_tree::NodeId;
 use crate::model::tabular::row_expansion::ExpandedHeightPolicy;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::tabular_view::column::ColumnScrollDomain;
-use crate::widgets::tabular_view::data_adapter::DataSource;
+use crate::widgets::tabular_view::data_adapter::{DataSource, ValueState};
 use crate::widgets::tabular_view::expandable_row_host::ExpandableRowHost;
 use crate::widgets::tabular_view::intent_policy::{IntentContext, IntentInput};
 use crate::widgets::tabular_view::intents::{ActivationIntent, SelectionIntent, TabularIntent};
@@ -365,6 +365,21 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             core.substrate.resolve_layout_geometry(available_width, sf);
         }
 
+        // SPEC-HAL-167: Resolve cell values for realized cells.
+        // Reads the data adapter once per realized (row, column), caching into
+        // the substrate body. Pass 2 and Pass 3 of paint then read from cache
+        // instead of calling adapter.read_cell per cell per frame. Aligns
+        // ListView with TreeView's "values at layout, not paint" model.
+        {
+            let mut core = self.core.borrow_mut();
+            let core: &mut ListViewCore<S> = &mut *core;
+            let substrate = &mut core.substrate;
+            let adapter = &core.adapter;
+            substrate
+                .body_mut()
+                .populate_cell_values(|row, col| adapter.read_cell(row, col));
+        }
+
         // SPEC-HAL-313 §3.4: Lay out mounted expansion children.
         // INV-PAINT-REQUIRES-LAYOUT-EPOCH: Every mounted child MUST be laid out
         // because paint_node iterates ALL tree children and asserts layout_epoch.
@@ -611,8 +626,11 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                         None
                     };
                     let cell_value = core
-                        .adapter
-                        .read_cell(row_projection.row_id, slot.column_id);
+                        .substrate
+                        .body()
+                        .cell_value(row_projection.row_id, slot.column_id)
+                        .cloned()
+                        .unwrap_or(ValueState::Missing);
                     let cell_rect = RectF::new(cell_x, row_y, slot.width, cell_h);
                     cx.scene.begin_clip(text_clip.unwrap_or(cell_rect), None);
                     core.cell_painter.paint_cell(
@@ -695,8 +713,11 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     None
                 };
                 let cell_value = core
-                    .adapter
-                    .read_cell(row_projection.row_id, slot.column_id);
+                    .substrate
+                    .body()
+                    .cell_value(row_projection.row_id, slot.column_id)
+                    .cloned()
+                    .unwrap_or(ValueState::Missing);
                 let cell_rect = RectF::new(cell_x, row_y, slot.width, cell_h);
                 cx.scene.begin_clip(text_clip.unwrap_or(cell_rect), None);
                 core.cell_painter.paint_cell(

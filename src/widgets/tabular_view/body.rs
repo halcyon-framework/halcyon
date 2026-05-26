@@ -27,8 +27,11 @@
 // This must be locked in before any tree projection implementation.
 // =============================================================================
 
+use std::collections::HashMap;
+
 use super::cell_content::{CellContentProjection, project_from_cell};
 use super::column::ColumnId;
+use super::data_adapter::{CellValue, ValueState};
 use super::geometry::GeometryView;
 use super::intents::{EditIntent, EditPayload, FocusIntent, NavigationDirection, TabularIntent};
 use super::row::{CellId, CellProjection, RowId, RowModel, RowProjection};
@@ -62,6 +65,11 @@ pub struct BodyDomain {
     realized_cells: Vec<CellProjection>,
     /// SPEC-HAL-173: Content projections — 1:1 with realized_cells, same ordering.
     content_projections: Vec<CellContentProjection>,
+    /// SPEC-HAL-167: Cached cell values for realized cells, populated at layout
+    /// via `populate_cell_values`, read at paint via `cell_value`. Cleared by
+    /// `realize_with_range` at the start of every realization. Aligns ListView
+    /// with TreeView's "values resolved at layout, not paint" pattern.
+    realized_cell_values: HashMap<(RowId, ColumnId), ValueState<CellValue>>,
     /// Viewport rect (relative to TabularSubstrate origin).
     viewport: RectF,
     /// Vertical scroll offset (received from ScrollArea, not owned).
@@ -81,6 +89,7 @@ impl BodyDomain {
             realized_rows: Vec::new(),
             realized_cells: Vec::new(),
             content_projections: Vec::new(),
+            realized_cell_values: HashMap::new(),
             viewport: RectF::zero(),
             scroll_y: 0.0,
             scroll_x: 0.0,
@@ -95,6 +104,7 @@ impl BodyDomain {
             realized_rows: Vec::new(),
             realized_cells: Vec::new(),
             content_projections: Vec::new(),
+            realized_cell_values: HashMap::new(),
             viewport: RectF::zero(),
             scroll_y: 0.0,
             scroll_x: 0.0,
@@ -185,6 +195,7 @@ impl BodyDomain {
         self.realized_rows.clear();
         self.realized_cells.clear();
         self.content_projections.clear();
+        self.realized_cell_values.clear();
 
         if self.row_model.is_empty() || geometry.is_empty() || sorted_indices.is_empty() {
             return;
@@ -227,6 +238,38 @@ impl BodyDomain {
 
         self.content_projections
             .extend(self.realized_cells.iter().map(project_from_cell));
+    }
+
+    /// SPEC-HAL-167: Resolve cell values for every realized cell.
+    ///
+    /// Called once per layout, after `realize_with_range`. The closure is
+    /// invoked once per `(row_id, column_id)` pair in `realized_cells` —
+    /// O(realized_cells), independent of total row count. Subsequent paints
+    /// read from the cache via `cell_value` instead of calling the data
+    /// source per cell.
+    ///
+    /// Aligns ListView with TreeView's "values at layout" model
+    /// (TreeView stores labels in `VisibleRow.label` at layout-time).
+    pub fn populate_cell_values<F>(&mut self, mut resolve: F)
+    where
+        F: FnMut(RowId, ColumnId) -> ValueState<CellValue>,
+    {
+        for cell in &self.realized_cells {
+            let value = resolve(cell.row_id(), cell.column_id());
+            self.realized_cell_values
+                .insert((cell.row_id(), cell.column_id()), value);
+        }
+    }
+
+    /// SPEC-HAL-167: Read a cached cell value resolved during the most recent
+    /// `populate_cell_values` call. Returns `None` if the cell is not realized
+    /// or `populate_cell_values` was not invoked this frame.
+    pub fn cell_value(
+        &self,
+        row_id: RowId,
+        column_id: ColumnId,
+    ) -> Option<&ValueState<CellValue>> {
+        self.realized_cell_values.get(&(row_id, column_id))
     }
 
     /// Update cached visible range from a pre-computed value.
