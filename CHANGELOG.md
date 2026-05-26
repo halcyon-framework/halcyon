@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.21.2-alpha] — 2026-05-26
+
+### Fixed
+- **ScrollArea INV-LIST-VIEWPORT-1 — virtualized children no longer receive `INFINITY` height during unbounded measurement** (`src/widgets/scroll_area.rs`, SPEC-HAL-086 §8 / SPEC-PM-005 / SPEC-HAL-131) — when a content child declares `needs_viewport_constraint() = true` (TreeViewBody, ListViewBody, ConsoleBody, List, ListView) and ScrollArea's own incoming `max_height` is non-finite — the typical Flex measurement pass for a flexible child — `max_h` now resolves to `0.0` instead of passing `INFINITY` downward. Previously the child saw `available_height = INFINITY`, virtualization computed every row as visible (`compute_fixed_height` returned `last = sorted_count`), and the body materialized all rows in a single layout pass (10k+ disclosure widgets at `NODE_COUNT=100k`, ~2.5 s per measurement pass — the source of the periodic scroll freeze). With the degenerate `0.0` viewport, virtualization returns zero visible rows, the body performs no per-row work, and `content_size` (`total_count × row_height`) stays accurate for the scroll domain; the subsequent tight/final pass arrives with proper constraints and lays out normally. Measured on `examples/treeview.rs` at 100k nodes: per-pass layout dropped from 2510 ms / 2070 ms to a single 9 ms startup sort, with no layout pass exceeding 5 ms during scroll and the body never materializing more than 42 rows. Width handling (SPEC-HAL-086 Stage 8) and the existing non-virtualizing `INFINITY` path are unchanged.
+
 ## [0.21.1-alpha] — 2026-05-18
 
 ### Added

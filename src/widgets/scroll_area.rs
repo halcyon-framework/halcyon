@@ -1247,6 +1247,19 @@ impl Widget for ScrollArea {
         let needs_bounded = cx.tree.needs_viewport_constraint(content);
         let max_h = if self.enable_scrollbar_v && !needs_bounded {
             f32::INFINITY
+        } else if needs_bounded && !content_viewport_size.height.is_finite() {
+            // INV-LIST-VIEWPORT-1: A child that declared needs_viewport_constraint = true
+            // MUST NOT receive INFINITY as max_height. When our own incoming constraints
+            // are unbounded (parent is measuring us — typical Flex measurement pass for a
+            // flexible child), there is no viewport to give. Passing 0.0 yields a
+            // degenerate viewport: virtualization returns zero visible rows, the body
+            // performs no per-row materialization, and content_size is still computed
+            // from total_count × row_height. The subsequent tight/final pass arrives
+            // with proper constraints and the child lays out normally.
+            //
+            // Without this branch, virtualization is bypassed: at NODE_COUNT=100k the
+            // body would materialize 10k+ disclosure widgets per measurement pass.
+            0.0
         } else {
             content_viewport_size.height
         };
