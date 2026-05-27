@@ -33,10 +33,9 @@ use crate::core::ordered_selection::{
     OrderedSelectionAction, OrderedSelectionState, reduce_ordered_selection,
 };
 use crate::core::paint::LAYER_CONTENT;
-use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::WidgetKey;
-use crate::engines::cell_source::{Cell, CellSource, PropertyValue, Severity};
+use crate::engines::cell_source::CellSource;
 use crate::engines::hierarchical::{HierarchicalTabularSubstrate, VisibleRow};
 use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy};
 use crate::widgets::tabular_view::expandable_row_host::ExpandableRowHost;
@@ -160,15 +159,6 @@ pub struct TreeViewBody {
     /// Cached tree-column clip rect (widget-local) for framework child clipping via clip_bounds().
     /// Constrains all DisclosureToggle children to the tree column boundary.
     tree_col_clip: Option<RectF>,
-    /// Realized cell content for visible non-tree cells, populated at the
-    /// end of every layout pass and read by paint.
-    ///
-    /// Keyed by stable `(node_id, column_id)` — virtualization shifts the
-    /// visible window but identity is invariant (SPEC-PM-016-R3).
-    /// Cleared at the start of every layout pass (SPEC-PM-016-R4).
-    /// Paint reads this cache and never re-queries the source
-    /// (SPEC-PM-016-R1 / R2).
-    realized_cell_values: HashMap<(u64, ColumnId), Option<Cell>>,
     /// Debug-only: paint metadata query counter (INV-TV-3 enforcement).
     #[cfg(debug_assertions)]
     paint_query_count: std::cell::Cell<usize>,
@@ -188,7 +178,6 @@ impl TreeViewBody {
             content_height: 0.0,
             disclosure_nodes: HashMap::new(),
             tree_col_clip: None,
-            realized_cell_values: HashMap::new(),
             #[cfg(debug_assertions)]
             paint_query_count: std::cell::Cell::new(0),
             host: ExpandableRowHost::new(),
@@ -260,9 +249,6 @@ impl Widget for TreeViewBody {
         let __diag_t_layout = std::time::Instant::now();
         let available_width = constraints.max_width;
         let available_height = constraints.max_height;
-
-        // SPEC-PM-016-R4: clear realized cell content for the new visible window.
-        self.realized_cell_values.clear();
 
         let mut core = self.core.borrow_mut();
         core.hts.set_viewport_height(available_height);
@@ -415,34 +401,6 @@ impl Widget for TreeViewBody {
                 cx.tree.remove_node(child_node);
             }
             self.tree_col_clip = None;
-        }
-
-        // SPEC-PM-016-R1: realize per-cell content alongside per-cell
-        // geometry. Layout owns content resolution; paint reads only the
-        // cache. Iteration is bounded by visible_rows × non-tree columns.
-        // SPEC-PM-016-R5: `cell_source.cell()` MUST be O(1) per call;
-        // consumer caches internally if its raw lookup is not.
-        let non_tree_col_ids: Vec<ColumnId> = {
-            let core = self.core.borrow();
-            let tree_col_id = core.tree_column_id;
-            core.hts
-                .column_layout()
-                .body_slots()
-                .map(|s| s.column_id)
-                .filter(|cid| Some(*cid) != tree_col_id)
-                .collect()
-        };
-        let cell_source_rc: Option<Rc<RefCell<dyn CellSource>>> =
-            self.core.borrow().cell_source.clone();
-        if let Some(source_rc) = cell_source_rc {
-            let source = source_rc.borrow();
-            for vr in &self.visible_rows {
-                for col_id in &non_tree_col_ids {
-                    let cell_opt = source.cell(vr.node_id, *col_id);
-                    self.realized_cell_values
-                        .insert((vr.node_id, *col_id), cell_opt);
-                }
-            }
         }
 
         // Layout contract: size = viewport-constrained, content_size = total extent.
@@ -620,8 +578,6 @@ impl Widget for TreeViewBody {
         }
 
         // --- Per-cell content (text labels only; disclosure toggles are child widgets) ---
-        let text_padding = theme.list_geom.padding_x;
-
         for (i, vr) in self.visible_rows.iter().enumerate() {
             let row_y = row_y_abs(i);
             let indent = vr.depth as f32 * TREE_INDENT_STEP;
@@ -698,143 +654,7 @@ impl Widget for TreeViewBody {
                             .draw(&run, text_x, text_y, text_color, cx.scene);
                     }
                 } else {
-                    // --- Non-tree column: render cell from realized cache ---
-                    //
-                    // SPEC-PM-016-R1 / R2: paint reads only the cache; no
-                    // per-paint source query. Cache key is stable
-                    // `(node_id, column_id)` — virtualization-invariant
-                    // (SPEC-PM-016-R3).
-                    let cell_opt = self
-                        .realized_cell_values
-                        .get(&(vr.node_id, slot.column_id))
-                        .and_then(|c| c.as_ref());
-                    if let Some(cell) = cell_opt {
-                        let is_readonly =
-                            !cell.editable || matches!(cell.value, PropertyValue::ReadOnly(_));
-                        let value_color = if is_readonly {
-                            theme.colors.typography.secondary
-                        } else if is_selected {
-                            list_colors.text_selected
-                        } else {
-                            list_colors.text
-                        };
-
-                        let cell_inner_x = cell_x + text_padding;
-                        let mut content_x = cell_inner_x;
-                        let mut render_text = true;
-
-                        match &cell.value {
-                            PropertyValue::Color(c) => {
-                                // Color swatch + hex display_text. Mirrors
-                                // PE v2 data-cell pattern
-                                // (property_editor_v2/body.rs:1163-1180).
-                                let swatch_size = (row_height - 6.0).max(0.0);
-                                let swatch_y = row_y + (row_height - swatch_size) / 2.0;
-                                cx.scene.push_rect(
-                                    RectF::new(cell_inner_x, swatch_y, swatch_size, swatch_size),
-                                    *c,
-                                    LAYER_CONTENT,
-                                    None,
-                                );
-                                cx.scene.push_border_rect(
-                                    RectF::new(cell_inner_x, swatch_y, swatch_size, swatch_size),
-                                    theme.colors.borders.subtle,
-                                    1.0,
-                                    LAYER_CONTENT + 1,
-                                    None,
-                                );
-                                content_x = cell_inner_x + swatch_size + 4.0;
-                            }
-                            PropertyValue::Bool(b) => {
-                                // Bool: rect outline + check icon if true.
-                                // Direct paint — no child Checkbox widget at
-                                // this stage.
-                                let box_size = (row_height - 8.0).max(0.0);
-                                let box_x = cell_inner_x;
-                                let box_y = row_y + (row_height - box_size) / 2.0;
-                                cx.scene.push_border_rect(
-                                    RectF::new(box_x, box_y, box_size, box_size),
-                                    theme.colors.borders.default,
-                                    1.0,
-                                    LAYER_CONTENT,
-                                    None,
-                                );
-                                if *b {
-                                    if let Some(def) = cx.icon_registry.get(IconId::CHECK) {
-                                        cx.scene.push_icon(
-                                            def,
-                                            box_x,
-                                            box_y,
-                                            box_size,
-                                            value_color,
-                                            LAYER_CONTENT + 1,
-                                        );
-                                    }
-                                }
-                                render_text = false;
-                            }
-                            PropertyValue::Badge(label, severity) => {
-                                // Severity-colored text. SPEC-HAL-332 §3.
-                                // Neutral falls back to the surrounding
-                                // value_color (preserves read-only /
-                                // selected color rules); the four
-                                // semantic roles override with their
-                                // theme tokens regardless of selection,
-                                // so functional state always reads.
-                                let badge_color = match severity {
-                                    Severity::Neutral => value_color,
-                                    Severity::Success => theme.colors.semantic.success,
-                                    Severity::Warning => theme.colors.semantic.warning,
-                                    Severity::Error => theme.colors.semantic.error,
-                                    Severity::Info => theme.colors.semantic.info,
-                                };
-                                let run = cx.text_engine.shape(label, font_size);
-                                let metrics = cx.text_engine.font_metrics(font_size);
-                                let baseline_y = row_y
-                                    + compute_control_text_baseline_y(
-                                        row_height,
-                                        metrics.ascent,
-                                        metrics.descent,
-                                        theme.typography.baseline_offset,
-                                    );
-                                let text_y = baseline_y - metrics.ascent;
-                                cx.text_engine.draw(
-                                    &run,
-                                    cell_inner_x,
-                                    text_y,
-                                    badge_color,
-                                    cx.scene,
-                                );
-                                render_text = false;
-                            }
-                            PropertyValue::String(_)
-                            | PropertyValue::Integer(_)
-                            | PropertyValue::Float(_)
-                            | PropertyValue::Choice { .. }
-                            | PropertyValue::KeyBinding(_)
-                            | PropertyValue::ReadOnly(_) => {
-                                // Fall through to display_text rendering below.
-                            }
-                        }
-
-                        if render_text {
-                            let display = cell.value.display_text();
-                            if !display.is_empty() {
-                                let run = cx.text_engine.shape(&display, font_size);
-                                let metrics = cx.text_engine.font_metrics(font_size);
-                                let baseline_y = row_y
-                                    + compute_control_text_baseline_y(
-                                        row_height,
-                                        metrics.ascent,
-                                        metrics.descent,
-                                        theme.typography.baseline_offset,
-                                    );
-                                let text_y = baseline_y - metrics.ascent;
-                                cx.text_engine
-                                    .draw(&run, content_x, text_y, value_color, cx.scene);
-                            }
-                        }
-                    }
+                    // --- Non-tree column: data columns empty ---
                 }
 
                 cx.scene.end_clip();
