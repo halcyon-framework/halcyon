@@ -40,16 +40,21 @@
 //              cell-source registration.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::core::icon::IconId;
-use crate::core::math::RectF;
+use crate::core::layout::Constraints;
+use crate::core::math::{RectF, Size};
 use crate::core::paint::LAYER_CONTENT;
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{LayoutContext, PaintContext};
-use crate::engines::cell_source::{Cell, CellSource, PropertyValue, Severity};
+use crate::core::widget_tree::{NodeId, WidgetKey};
+use crate::engines::cell_source::{
+    Cell, CellSource, PermissionAction, PermissionQuery, PermissionResult, PropertyValue, Severity,
+};
 use crate::engines::hierarchical::{HierarchicalTabularSubstrate, VisibleRow};
+use crate::widgets::checkbox::Checkbox;
 use crate::widgets::tabular_view::column::ColumnId;
 
 /// CellMechanicsSubstrate — composes HTS, adds cell-mechanics state.
@@ -84,6 +89,16 @@ pub struct CellMechanicsSubstrate {
     /// reads only this map and never re-queries the cell source
     /// (SPEC-PM-016-R1 / R2).
     realized_cell_values: HashMap<(u64, ColumnId), Option<Cell>>,
+
+    /// Always-mounted Bool editor (Checkbox) NodeIds keyed by
+    /// `(node_id, column_id)`. Mounted when the cell is `Bool` AND visible
+    /// AND `cell.editable` AND `permission_check(Edit) == Permit`;
+    /// unmounted otherwise. Reconciled every layout pass by
+    /// `reconcile_always_mounted_editors`.
+    ///
+    /// SPEC-HAL-260A §6.2 (Bool cells get an always-mounted Checkbox).
+    /// SPEC-HAL-260A §7.3 (cell_widget_key bit-packing for child identity).
+    always_mounted_editors: HashMap<(u64, ColumnId), NodeId>,
 }
 
 impl CellMechanicsSubstrate {
@@ -96,6 +111,7 @@ impl CellMechanicsSubstrate {
             content_width_cache_revision: u64::MAX,
             content_width_cache_scale: f32::NAN,
             realized_cell_values: HashMap::new(),
+            always_mounted_editors: HashMap::new(),
         }
     }
 
@@ -458,6 +474,164 @@ impl CellMechanicsSubstrate {
         }
 
         cx.scene.end_clip();
+    }
+
+    /// Reconcile always-mounted Bool editor children (Checkboxes) for
+    /// every editable, permitted Bool cell in the current visible window.
+    ///
+    /// Eligibility: a `(node_id, column_id)` cell qualifies iff
+    /// `realized_cell_value(node_id, column_id)` is `Some(cell)` AND
+    /// `cell.value` is `PropertyValue::Bool` AND `cell.editable` AND
+    /// `cell_source.permission_check(query) == Permit` where `query.action
+    /// = PermissionAction::Edit`. Non-eligible mounts are unmounted.
+    ///
+    /// The toggle callback is built per cell: when the user toggles a
+    /// mounted Checkbox, the closure calls `on_bool_toggle(node_id,
+    /// column_id, new_value)`. Consumers route this through whatever
+    /// commit machinery they own (PE: `dispatch_intent`; future direct-
+    /// commit consumers: `cell_source.commit_cell`).
+    ///
+    /// SPEC-HAL-260A §6.2. SPEC-HAL-260A §7.3 (cell_widget_key encoding).
+    /// Reconcile is layout-phase; child-widget mounts happen via `cx.tree`.
+    pub fn reconcile_always_mounted_editors<F>(
+        &mut self,
+        cx: &mut LayoutContext<'_>,
+        self_node_id: NodeId,
+        visible_rows: &[VisibleRow],
+        on_bool_toggle: F,
+    ) where
+        F: Fn(u64, ColumnId, bool) + Clone + 'static,
+    {
+        let row_height = self.hts.row_height();
+        let scroll_offset = self.hts.scroll_offset();
+        let first_sorted = if row_height > 0.0 {
+            (scroll_offset / row_height).floor() as usize
+        } else {
+            0
+        };
+
+        // Body slot order is the canonical "column display order"
+        // CMS exposes. Per-cell `column_index` reported to
+        // `permission_check` matches body-slot ordinal — consumers that
+        // override the permission gate consume column_index in this
+        // sense.
+        let body_slot_ids: Vec<ColumnId> = self
+            .hts
+            .column_layout()
+            .body_slots()
+            .map(|s| s.column_id)
+            .collect();
+
+        // Eligibility list: (visible_row_index, node_id, column_id,
+        // body_slot_index, current_bool).
+        let mut eligible: Vec<(usize, u64, ColumnId, usize, bool)> = Vec::new();
+        if let Some(source_rc) = self.cell_source.clone() {
+            let source = source_rc.borrow();
+            for (vi, vr) in visible_rows.iter().enumerate() {
+                for (slot_idx, col_id) in body_slot_ids.iter().enumerate() {
+                    let cell = match self
+                        .realized_cell_values
+                        .get(&(vr.node_id, *col_id))
+                        .and_then(|opt| opt.as_ref())
+                    {
+                        Some(c) => c,
+                        None => continue,
+                    };
+                    let current_bool = match cell.value {
+                        PropertyValue::Bool(b) => b,
+                        _ => continue,
+                    };
+                    if !cell.editable {
+                        continue;
+                    }
+                    let perm = source.permission_check(PermissionQuery {
+                        row_id: vr.node_id,
+                        column_index: Some(slot_idx),
+                        action: PermissionAction::Edit,
+                    });
+                    if matches!(perm, PermissionResult::Deny) {
+                        continue;
+                    }
+                    eligible.push((vi, vr.node_id, *col_id, slot_idx, current_bool));
+                }
+            }
+        }
+
+        let eligible_keys: HashSet<(u64, ColumnId)> =
+            eligible.iter().map(|(_, n, c, _, _)| (*n, *c)).collect();
+
+        // Stale removal: cells in the pool that are no longer eligible.
+        let stale: Vec<(u64, ColumnId)> = self
+            .always_mounted_editors
+            .keys()
+            .filter(|key| !eligible_keys.contains(key))
+            .copied()
+            .collect();
+        for key in stale {
+            if let Some(child_node) = self.always_mounted_editors.remove(&key) {
+                cx.tree.remove_node(child_node);
+            }
+        }
+
+        // Mount / sync each eligible cell.
+        let checkbox_size = cx.theme.geometry.checkbox.size;
+        let cell_text_padding = cx.theme.list_geom.padding_x;
+        let checkbox_constraints = Constraints::tight(Size::new(checkbox_size, row_height));
+
+        // Body-slot rect lookup (re-borrow column_layout in a fresh scope
+        // since the earlier borrow released).
+        let slot_geom: HashMap<ColumnId, (f32, f32)> = self
+            .hts
+            .column_layout()
+            .body_slots()
+            .map(|s| (s.column_id, (s.x, s.width)))
+            .collect();
+
+        for (vi, node_id, col_id, slot_idx, current_bool) in eligible {
+            let key_pair = (node_id, col_id);
+            let child_node = if let Some(&existing) = self.always_mounted_editors.get(&key_pair) {
+                // Sync state from the cell value. `set_checked` does NOT
+                // fire `on_toggle_changed` (CHECKBOX-EXT) — avoids the
+                // commit re-entrancy loop on revision-driven mirror.
+                if let Some(n) = cx.tree.node_mut(existing) {
+                    if let Some(cb) = n.widget.as_any_mut().downcast_mut::<Checkbox>() {
+                        if cb.is_checked() != current_bool {
+                            cb.set_checked(current_bool);
+                        }
+                    }
+                }
+                existing
+            } else {
+                let toggle_handler = on_bool_toggle.clone();
+                let captured_col_id = col_id;
+                let cb = Checkbox::checked(current_bool).on_toggle_changed(move |new_val| {
+                    toggle_handler(node_id, captured_col_id, new_val);
+                });
+                // SPEC §7.3 cell_widget_key: tag bit 0 = 1; node_id high
+                // 48 bits in bits 16-63; column_index (body-slot ordinal)
+                // 15 bits in bits 1-15. Disjoint from disclosure
+                // (`node_id << 1`, tag bit 0 = 0).
+                let key_u64 = ((node_id & 0x0000_FFFF_FFFF_FFFF) << 16)
+                    | ((slot_idx as u64 & 0x7FFF) << 1)
+                    | 1;
+                let key = Some(WidgetKey::U64(key_u64));
+                let child = cx.tree.add_child(self_node_id, Box::new(cb), key, 0);
+                self.always_mounted_editors.insert(key_pair, child);
+                child
+            };
+
+            cx.layout_child(child_node, checkbox_constraints);
+
+            if let Some((slot_x, _slot_width)) = slot_geom.get(&col_id) {
+                let cb_x = slot_x + cell_text_padding;
+                let cy_offset = (row_height - checkbox_size) / 2.0;
+                let by = (first_sorted + vi) as f32 * row_height + cy_offset;
+                cx.set_child_rect(
+                    child_node,
+                    RectF::new(cb_x, by, checkbox_size, checkbox_size),
+                );
+            }
+        }
     }
 }
 
