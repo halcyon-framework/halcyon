@@ -1,7 +1,7 @@
 // Showcase — Tree View tab content.
 //
 // Standalone showcase of TreeView at scale. Loads a synthetic ~100,000-node
-// datacenter fleet hierarchy into a single tree-column TreeView, exercising
+// datacenter fleet hierarchy into a single TreeView, exercising
 // HierarchicalTabularSubstrate's virtualization at 20x the stress baseline
 // established by examples/treeview.rs (5,000 nodes).
 //
@@ -14,23 +14,27 @@
 //          |    +- TreeViewBody
 //          +- TreeViewFooter
 //
-// TreeViewBody paints cell content for the tree column only — non-tree
-// columns render as empty cells (src/widgets/tree_view/body.rs:648-650).
-// This tab registers data columns anyway, mirroring examples/treeview.rs's
-// stress demo (SPEC-HAL-259), so the showcase demonstrates the full
-// TreeView column-structure surface: header titles, column separators,
-// column-resize affordances, and horizontal scrolling with header-body
-// scroll-link tracking. Visible data-cell content is out of scope for
-// TreeView at this time (would require framework work in TreeViewBody).
+// The tree column carries the node name; four data columns (Type, Status,
+// Detail, Last Seen) carry per-depth content sourced from
+// `DatacenterCellSource` — a `CellSource` implementation defined below
+// that derives cell values deterministically from `node_id` and depth.
+// SPEC-HAL-188 (Data Source & Mutation Contracts). SPEC-PM-016-R5
+// (`cell()` is O(1) per call). Content is fully deterministic so the
+// showcase is reproducible across runs.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
 
 use super::ShowcaseScreen;
 use halcyon::core::app::ScreenFrameContext;
 use halcyon::core::layout::FlexParams;
 use halcyon::core::widget_tree::NodeId;
+use halcyon::engines::cell_source::{Cell, CellSource, PropertyValue};
 use halcyon::engines::hierarchical::NodeMeta;
 use halcyon::prelude::*;
 use halcyon::widgets::scroll_area::ScrollArea;
-use halcyon::widgets::tabular_view::column::{Column, ColumnModel};
+use halcyon::widgets::tabular_view::column::{Column, ColumnId, ColumnModel};
 use halcyon::widgets::tree_view::TreeView;
 
 // =============================================================================
@@ -164,6 +168,197 @@ fn build_dc_topology() -> Vec<NodeMeta> {
     nodes
 }
 
+// =============================================================================
+// DatacenterCellSource — per-depth cell content for non-tree columns.
+// =============================================================================
+//
+// SPEC-HAL-188 (Data Source & Mutation Contracts). Implements `CellSource`
+// against the datacenter topology produced by `build_dc_topology`. Cell
+// content is computed on demand from `node_id` and the node's cached
+// `depth`; SPEC-PM-016-R5 — every `cell()` invocation is O(1) (hashmap
+// lookup + match + `format!`).
+//
+// Read-only source. `commit_cell` returns `false` unconditionally; the
+// showcase carries no edit surface for these cells.
+//
+// Variety is keyed off `node_id`:
+//   - L4 Host status distributes 80% Online / 10% Degraded / 6% Offline /
+//     4% Maintenance via `node_id % 100`.
+//   - L4 Host class cycles through four canonical instance types via
+//     `node_id % 4`.
+//   - L5 Service status distributes the same enum, offset by `+7` to
+//     decorrelate from parent host status.
+//   - L5 Service version cycles through five tags via `node_id % 5`.
+//   - L4/L5 Last Seen cycles through four recency labels via `node_id % 4`.
+//
+// Topology variety (non-uniform region sizes, maintenance racks, varied
+// instances-per-host) is explicitly deferred to a future task; here the
+// topology stays uniform and variety lives in cell content.
+
+struct DatacenterCellSource {
+    type_col_id: ColumnId,
+    status_col_id: ColumnId,
+    detail_col_id: ColumnId,
+    last_seen_col_id: ColumnId,
+    /// `node_id` → `depth`. Built once at construction; constant for the
+    /// life of the source.
+    node_depths: HashMap<u64, u32>,
+}
+
+impl DatacenterCellSource {
+    fn new(
+        type_col_id: ColumnId,
+        status_col_id: ColumnId,
+        detail_col_id: ColumnId,
+        last_seen_col_id: ColumnId,
+        topology: &[NodeMeta],
+    ) -> Self {
+        let node_depths = topology.iter().map(|n| (n.node_id, n.depth)).collect();
+        Self {
+            type_col_id,
+            status_col_id,
+            detail_col_id,
+            last_seen_col_id,
+            node_depths,
+        }
+    }
+}
+
+impl CellSource for DatacenterCellSource {
+    fn cell(&self, row_id: u64, column_id: ColumnId) -> Option<Cell> {
+        let depth = *self.node_depths.get(&row_id)?;
+        let text = if column_id == self.type_col_id {
+            type_string(depth).to_string()
+        } else if column_id == self.status_col_id {
+            status_string(depth, row_id)
+        } else if column_id == self.detail_col_id {
+            detail_string(depth, row_id)
+        } else if column_id == self.last_seen_col_id {
+            last_seen_string(depth, row_id)
+        } else {
+            return None;
+        };
+        Some(Cell::read_only(PropertyValue::String(text)))
+    }
+
+    fn commit_cell(
+        &mut self,
+        _row_id: u64,
+        _column_id: ColumnId,
+        _new_value: PropertyValue,
+    ) -> bool {
+        false
+    }
+
+    fn revision(&self) -> u64 {
+        // Static data; revision is constant for the lifetime of the source.
+        0
+    }
+}
+
+fn type_string(depth: u32) -> &'static str {
+    match depth {
+        0 => "Fleet",
+        1 => "Region",
+        2 => "Datacenter",
+        3 => "Rack",
+        4 => "Host",
+        5 => "Service",
+        _ => "—",
+    }
+}
+
+fn status_string(depth: u32, node_id: u64) -> String {
+    match depth {
+        0 => "—".to_string(),
+        1 | 2 | 3 => "Mixed".to_string(),
+        4 => host_status(node_id).to_string(),
+        5 => host_status(node_id.wrapping_add(7)).to_string(),
+        _ => "—".to_string(),
+    }
+}
+
+fn host_status(node_id: u64) -> &'static str {
+    match node_id % 100 {
+        0..=79 => "ONLINE",
+        80..=89 => "DEGRADED",
+        90..=95 => "OFFLINE",
+        _ => "MAINTENANCE",
+    }
+}
+
+fn detail_string(depth: u32, node_id: u64) -> String {
+    match depth {
+        0 => format!(
+            "{} nodes across {} regions",
+            EXPECTED_NODE_COUNT, REGION_COUNT
+        ),
+        1 => format!(
+            "{} datacenters, {} hosts",
+            DCS_PER_REGION,
+            DCS_PER_REGION * RACKS_PER_DC * HOSTS_PER_RACK
+        ),
+        2 => format!(
+            "{} racks, {} hosts",
+            RACKS_PER_DC,
+            RACKS_PER_DC * HOSTS_PER_RACK
+        ),
+        3 => format!("{} hosts", HOSTS_PER_RACK),
+        4 => format!(
+            "{}, {} services",
+            host_class(node_id),
+            INSTANCES_PER_HOST
+        ),
+        5 => format!(
+            "{}, {} req/s",
+            service_version(node_id),
+            service_rps(node_id)
+        ),
+        _ => String::new(),
+    }
+}
+
+fn host_class(node_id: u64) -> &'static str {
+    match node_id % 4 {
+        0 => "c5.xlarge",
+        1 => "m5.2xlarge",
+        2 => "r5.4xlarge",
+        _ => "i3.large",
+    }
+}
+
+fn service_version(node_id: u64) -> &'static str {
+    match node_id % 5 {
+        0 => "v2.3.1",
+        1 => "v2.3.2",
+        2 => "v2.2.8",
+        3 => "v2.4.0",
+        _ => "v2.3.0",
+    }
+}
+
+fn service_rps(node_id: u64) -> String {
+    let n = (node_id.wrapping_mul(13) % 2400) + 100;
+    if n >= 1000 {
+        format!("{}.{}k", n / 1000, (n % 1000) / 100)
+    } else {
+        format!("{}", n)
+    }
+}
+
+fn last_seen_string(depth: u32, node_id: u64) -> String {
+    match depth {
+        0..=3 => "now".to_string(),
+        4 | 5 => match node_id % 4 {
+            0 => "now".to_string(),
+            1 => "5s ago".to_string(),
+            2 => "30s ago".to_string(),
+            _ => "2m ago".to_string(),
+        },
+        _ => String::new(),
+    }
+}
+
 impl ShowcaseScreen {
     /// Build the Tree View tab content.
     ///
@@ -174,35 +369,51 @@ impl ShowcaseScreen {
         let mut tree_view = TreeView::new();
 
         let nodes = build_dc_topology();
-        tree_view.set_tree_data(nodes);
 
-        // Tree column (400px) plus three data columns (300px each). Total
-        // content width 1300px deliberately exceeds the showcase's tab
-        // content area on typical windows, exercising the horizontal
-        // scrollbar and the header↔body scroll link wired below. Data-
-        // cell content is empty per the file-header note; the columns
-        // exist to demonstrate header rendering, column separators, and
-        // scroll behaviour. Column titles fit the datacenter fleet
-        // topology that build_dc_topology produces.
+        // Five columns: tree column (Name) plus four data columns (Type,
+        // Status, Detail, Last Seen). Detail is the widest because L0/L1
+        // descriptions are verbose; Status and Last Seen are narrow.
+        // Total content width 980px exceeds typical showcase tab content
+        // area on a default-sized window, exercising the horizontal
+        // scrollbar and the header↔body scroll link wired below.
         let mut col_model = ColumnModel::new();
-        let tree_col = Column::new(400.0);
-        let type_col = Column::new(300.0);
-        let status_col = Column::new(300.0);
-        let last_seen_col = Column::new(300.0);
+        let tree_col = Column::new(320.0);
+        let type_col = Column::new(120.0);
+        let status_col = Column::new(120.0);
+        let detail_col = Column::new(300.0);
+        let last_seen_col = Column::new(120.0);
         let tree_col_id = tree_col.id;
         let type_col_id = type_col.id;
         let status_col_id = status_col.id;
+        let detail_col_id = detail_col.id;
         let last_seen_col_id = last_seen_col.id;
         col_model.push(tree_col);
         col_model.push(type_col);
         col_model.push(status_col);
+        col_model.push(detail_col);
         col_model.push(last_seen_col);
         tree_view.set_columns(col_model);
         tree_view.set_tree_column(tree_col_id);
         tree_view.set_column_title(tree_col_id, "Name");
         tree_view.set_column_title(type_col_id, "Type");
         tree_view.set_column_title(status_col_id, "Status");
+        tree_view.set_column_title(detail_col_id, "Detail");
         tree_view.set_column_title(last_seen_col_id, "Last Seen");
+
+        // Wire the cell source BEFORE moving `nodes` into `set_tree_data`.
+        // Source reads `depth` from a borrowed `&nodes` slice and caches
+        // a `HashMap<u64, u32>` internally — the topology itself moves
+        // into the substrate.
+        let cell_source = Rc::new(RefCell::new(DatacenterCellSource::new(
+            type_col_id,
+            status_col_id,
+            detail_col_id,
+            last_seen_col_id,
+            &nodes,
+        )));
+        tree_view.set_cell_source(Some(cell_source));
+
+        tree_view.set_tree_data(nodes);
 
         tree_view.set_footer_height(24.0);
 
