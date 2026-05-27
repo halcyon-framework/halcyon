@@ -36,7 +36,7 @@ use crate::core::paint::LAYER_CONTENT;
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::WidgetKey;
-use crate::engines::cell_source::{Cell, CellSource, PropertyValue};
+use crate::engines::cell_source::{Cell, CellSource, PropertyValue, Severity};
 use crate::engines::hierarchical::{HierarchicalTabularSubstrate, VisibleRow};
 use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy};
 use crate::widgets::tabular_view::expandable_row_host::ExpandableRowHost;
@@ -771,6 +771,40 @@ impl Widget for TreeViewBody {
                                         );
                                     }
                                 }
+                                render_text = false;
+                            }
+                            PropertyValue::Badge(label, severity) => {
+                                // Severity-colored text. SPEC-HAL-332 §3.
+                                // Neutral falls back to the surrounding
+                                // value_color (preserves read-only /
+                                // selected color rules); the four
+                                // semantic roles override with their
+                                // theme tokens regardless of selection,
+                                // so functional state always reads.
+                                let badge_color = match severity {
+                                    Severity::Neutral => value_color,
+                                    Severity::Success => theme.colors.semantic.success,
+                                    Severity::Warning => theme.colors.semantic.warning,
+                                    Severity::Error => theme.colors.semantic.error,
+                                    Severity::Info => theme.colors.semantic.info,
+                                };
+                                let run = cx.text_engine.shape(label, font_size);
+                                let metrics = cx.text_engine.font_metrics(font_size);
+                                let baseline_y = row_y
+                                    + compute_control_text_baseline_y(
+                                        row_height,
+                                        metrics.ascent,
+                                        metrics.descent,
+                                        theme.typography.baseline_offset,
+                                    );
+                                let text_y = baseline_y - metrics.ascent;
+                                cx.text_engine.draw(
+                                    &run,
+                                    cell_inner_x,
+                                    text_y,
+                                    badge_color,
+                                    cx.scene,
+                                );
                                 render_text = false;
                             }
                             PropertyValue::String(_)

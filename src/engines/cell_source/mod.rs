@@ -33,6 +33,33 @@ use crate::model::tabular::column::ColumnId;
 use crate::runtime::actions::Shortcut;
 
 // ----------------------------------------------------------------------------
+// Severity — semantic role for `PropertyValue::Badge`.
+// ----------------------------------------------------------------------------
+
+/// Functional semantic role for labeled status indicators.
+///
+/// Maps to theme tokens at render time:
+///   - `Neutral` → no semantic color (renderer uses the default text color
+///     for the surrounding context — secondary for read-only cells, primary
+///     otherwise).
+///   - `Success` → `theme.colors.semantic.success`
+///   - `Warning` → `theme.colors.semantic.warning`
+///   - `Error` → `theme.colors.semantic.error`
+///   - `Info` → `theme.colors.semantic.info`
+///
+/// SPEC-HAL-332 §3: success / warning / error are FUNCTIONAL roles (not
+/// decorative). `Neutral` is the no-op default; `Info` is the informational
+/// (non-actionable) signal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Severity {
+    Neutral,
+    Success,
+    Warning,
+    Error,
+    Info,
+}
+
+// ----------------------------------------------------------------------------
 // PropertyValue — the typed value carried by a Cell.
 // ----------------------------------------------------------------------------
 
@@ -81,6 +108,17 @@ pub enum PropertyValue {
     /// to another, the source cell transitions to `KeyBinding(None)` so
     /// the display honestly reflects "no binding."
     KeyBinding(Option<Shortcut>),
+    /// Semantic-colored short label. Renders the contained text in the
+    /// theme color corresponding to its severity. Non-editable — no editor
+    /// is mounted for Badge cells regardless of `Cell.editable`.
+    ///
+    /// Use for status indicators, log levels, priority tags, build states —
+    /// any short label whose color carries functional meaning.
+    /// SPEC-HAL-332 §3 (semantic palette is functional). SPEC-HAL-332 §6
+    /// (badges/pills/tags family). Current renderer in TreeView draws Badge
+    /// as colored text; pill-background rendering is a future renderer
+    /// upgrade that does not require a variant change.
+    Badge(String, Severity),
     /// Read-only wrapper. Renders the inner value's display_text() but is
     /// non-editable. Boxed to keep the enum size bounded.
     ReadOnly(Box<PropertyValue>),
@@ -120,6 +158,7 @@ impl PropertyValue {
                 None => String::new(),
             },
             PropertyValue::ReadOnly(inner) => inner.display_text(),
+            PropertyValue::Badge(label, _) => label.clone(),
         }
     }
 
@@ -128,7 +167,10 @@ impl PropertyValue {
     /// `Cell.editable` flag, and consumer permission gating layers on top
     /// of that (e.g., PE's §13 permission_check).
     pub fn is_editable(&self) -> bool {
-        !matches!(self, PropertyValue::ReadOnly(_))
+        !matches!(
+            self,
+            PropertyValue::ReadOnly(_) | PropertyValue::Badge(_, _)
+        )
     }
 }
 

@@ -83,6 +83,7 @@ pub(crate) fn create_edit_widget(
         PropertyValue::KeyBinding(s) => Box::new(make_keybind_editor(*s, cell_key, on_exit)),
         PropertyValue::Bool(_) => panic!("Bool is always-mounted; not editor-produced"),
         PropertyValue::ReadOnly(_) => panic!("ReadOnly is non-editable"),
+        PropertyValue::Badge(_, _) => panic!("Badge is non-editable"),
     }
 }
 
