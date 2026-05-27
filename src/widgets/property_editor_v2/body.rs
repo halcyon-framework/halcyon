@@ -54,6 +54,7 @@ use crate::widgets::tabular_view::column::ColumnId;
 
 use super::core::{ColumnIntent, EditIntent, PEIntent, PropertyEditorCore, TreeIntent};
 use super::editor_registry::create_edit_widget;
+use crate::engines::cell_source::Cell;
 use crate::engines::cell_source::{PermissionAction, PermissionQuery, PermissionResult};
 
 use super::types::{ColumnKind, EditExitReason, PropertyNodeKind};
@@ -315,6 +316,16 @@ impl Widget for PropertyEditorBody {
         } else {
             0
         };
+
+        // SPEC-PM-016-R1: realize per-cell content for the current visible
+        // window. Layout owns realization; paint reads only the CMS cache.
+        // Pre-PM-016 PE paint called `cell()` per visible cell per paint
+        // pass (body.rs pre-this-task line ~1096); the cache eliminates
+        // that source traffic on the paint path.
+        self.core
+            .borrow_mut()
+            .cms
+            .realize_cell_values(&self.visible_rows);
 
         // SPEC §14.2 step 4: disclosure-toggle child reconciliation.
         // Mirrors TreeViewBody's pattern (tree_view/body.rs:268-369).
@@ -1000,6 +1011,10 @@ impl Widget for PropertyEditorBody {
         // (Rc clone — cheap) so per-cell `cell()` lookups happen without
         // holding the core borrow.
         // ====================================================================
+        // Hold `core` across the per-cell loop: paint reads cell content
+        // from `core.cms.realized_cell_values` and that borrow must remain
+        // live for the duration of the read loop. Paint is `&self`, so
+        // no mutable re-borrow exists in this scope.
         let core = self.core.borrow();
         let column_kinds: HashMap<ColumnId, ColumnKind> = core.column_kinds.clone();
         let focused_column = core.focus.col_id();
@@ -1012,9 +1027,7 @@ impl Widget for PropertyEditorBody {
         let hovered_sep = core.hovered_separator;
         let active_sep = core.active_resize_separator;
         let scroll_y = core.cms.hts().scroll_offset();
-        let data_source = core.data_source.clone();
         let sep_slots: Vec<_> = core.cms.hts().column_layout().header_slots().collect();
-        drop(core);
 
         // SPEC-HAL-260A §14.3: cell text insets per cell-kind.
         //
@@ -1093,15 +1106,15 @@ impl Widget for PropertyEditorBody {
                 // editor child. `is_edit_cell` OR's the two so both
                 // inline content (4b's Data arm) AND the cell focus
                 // border (4c) are suppressed for the entire gap.
-                let cell_opt = data_source
-                    .as_ref()
-                    .and_then(|ds| ds.borrow().cell(row_id, slot.column_id));
+                //
+                // SPEC-PM-016-R1/R2: cell content read from the CMS
+                // realized-cell cache populated by layout; never
+                // re-queried from the source during paint.
+                let cell_opt: Option<&Cell> = core.cms.realized_cell_value(row_id, slot.column_id);
                 let is_edit_cell = edit_session_cell == Some((row_id, slot.column_id))
                     || self.current_edit_cell == Some((row_id, slot.column_id));
-                let is_bool_cell = matches!(
-                    cell_opt.as_ref().map(|c| &c.value),
-                    Some(PropertyValue::Bool(_))
-                );
+                let is_bool_cell =
+                    matches!(cell_opt.map(|c| &c.value), Some(PropertyValue::Bool(_)));
 
                 // 4b — cell content, dispatched on the column's
                 // registered `ColumnKind`. The kind-dispatch seam.
@@ -1154,7 +1167,7 @@ impl Widget for PropertyEditorBody {
                         // match) gate both content here and the cell
                         // focus border at 4c.
                         if !is_edit_cell && !is_bool_cell {
-                            if let Some(cell) = cell_opt.as_ref() {
+                            if let Some(cell) = cell_opt {
                                 cx.scene.begin_clip(cell_rect, None);
 
                                 // Color swatch: small square at cell start,

@@ -37,11 +37,12 @@
 //              cell-source registration.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::core::widget::LayoutContext;
-use crate::engines::cell_source::{CellSource, PropertyValue};
-use crate::engines::hierarchical::HierarchicalTabularSubstrate;
+use crate::engines::cell_source::{Cell, CellSource, PropertyValue};
+use crate::engines::hierarchical::{HierarchicalTabularSubstrate, VisibleRow};
 use crate::widgets::tabular_view::column::ColumnId;
 
 /// CellMechanicsSubstrate — composes HTS, adds cell-mechanics state.
@@ -64,6 +65,18 @@ pub struct CellMechanicsSubstrate {
     /// `prepare_layout` after cell-source registration. NaN compared by `!=`
     /// is always true, which is the intended behavior.
     content_width_cache_scale: f32,
+
+    /// Per-layout realized cell content for the current visible window.
+    ///
+    /// Populated by `realize_cell_values()` at layout time; read by
+    /// `realized_cell_value()` at paint time. Cleared at the start of every
+    /// `realize_cell_values` call (SPEC-PM-016-R4).
+    ///
+    /// Keyed by stable `(node_id, column_id)` — virtualization shifts the
+    /// visible window but identity is invariant (SPEC-PM-016-R3). Paint
+    /// reads only this map and never re-queries the cell source
+    /// (SPEC-PM-016-R1 / R2).
+    realized_cell_values: HashMap<(u64, ColumnId), Option<Cell>>,
 }
 
 impl CellMechanicsSubstrate {
@@ -75,6 +88,7 @@ impl CellMechanicsSubstrate {
             cell_source: None,
             content_width_cache_revision: u64::MAX,
             content_width_cache_scale: f32::NAN,
+            realized_cell_values: HashMap::new(),
         }
     }
 
@@ -230,6 +244,57 @@ impl CellMechanicsSubstrate {
         }
         self.content_width_cache_revision = current_revision;
         self.content_width_cache_scale = scale_factor;
+    }
+
+    /// Realize per-cell content for the current visible window.
+    ///
+    /// Iterates `visible_rows × body_slots()` and stores each cell's
+    /// `Option<Cell>` keyed by `(node_id, column_id)`. Paint reads via
+    /// `realized_cell_value()` and never re-queries the source.
+    ///
+    /// SPEC-PM-016-R1: realization produces geometry AND content.
+    /// SPEC-PM-016-R3: keyed by stable `(node_id, column_id)`.
+    /// SPEC-PM-016-R4: cache cleared at the start of the call.
+    /// SPEC-PM-016-R5: `cell_source.cell()` is O(1) per call (consumer
+    ///                 responsibility).
+    ///
+    /// Iterates every column slot — including tree-kind / NonData columns.
+    /// `CellSource::cell()` returns `None` for non-data columns by contract,
+    /// so the cache holds `None` entries for those; consumers reading
+    /// cell values for tree columns get `None` and fall back to their own
+    /// non-cell content (e.g. `VisibleRow.label`).
+    pub fn realize_cell_values(&mut self, visible_rows: &[VisibleRow]) {
+        self.realized_cell_values.clear();
+
+        let Some(source_rc) = self.cell_source.clone() else {
+            return;
+        };
+
+        let column_ids: Vec<ColumnId> = self
+            .hts
+            .column_layout()
+            .body_slots()
+            .map(|s| s.column_id)
+            .collect();
+
+        let source = source_rc.borrow();
+        for vr in visible_rows {
+            for col_id in &column_ids {
+                let cell_opt = source.cell(vr.node_id, *col_id);
+                self.realized_cell_values
+                    .insert((vr.node_id, *col_id), cell_opt);
+            }
+        }
+    }
+
+    /// Read a realized cell for paint-time consumption. Returns `None` if
+    /// the cell is outside the current visible window OR the source
+    /// returned `None` at realization time (e.g. tree-kind / NonData
+    /// columns). Paint MUST NOT call the cell source directly.
+    pub fn realized_cell_value(&self, node_id: u64, column_id: ColumnId) -> Option<&Cell> {
+        self.realized_cell_values
+            .get(&(node_id, column_id))
+            .and_then(|opt| opt.as_ref())
     }
 }
 
