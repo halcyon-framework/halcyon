@@ -27,7 +27,7 @@ use crate::core::ordered_selection::{
     OrderedIndex, OrderedSelectionAction, OrderedSelectionState, reduce_ordered_selection,
 };
 use crate::core::scroll_container::HorizontalScrollLink;
-use crate::engines::cell_mechanics::{CellMechanicsSubstrate, EditSession};
+use crate::engines::cell_mechanics::{CellMechanicsSubstrate, EditSession, PeFocus};
 use crate::engines::cell_source::PropertyValue;
 use crate::engines::hierarchical::NodeMeta;
 use crate::utils::id::TreeWidgetId;
@@ -39,52 +39,6 @@ use crate::engines::cell_source::{PermissionAction, PermissionQuery, PermissionR
 use super::types::{
     AdvanceDirection, ColumnKind, PropertyDataSource, PropertyNode, PropertyNodeKind,
 };
-
-// ----------------------------------------------------------------------------
-// §8.1 / §10.1 PeFocus — variant-typed cell-mode cursor
-// ----------------------------------------------------------------------------
-
-/// SPEC-HAL-260A §10.1. The PE cursor is a single variant value encoding
-/// both the row-axis projection of `selection.focus_key` and the
-/// column-axis position in one closed type:
-///
-/// - `None`: no cursor.
-/// - `Cell { row_id, col_id }`: cell-mode focus on a Data row. INV-CELL-FOCUS-WELLFORMED
-///   guarantees `col_id ∈ navigable_columns_for_row(row_id)`.
-/// - `Band { row_id }`: band-mode focus on a Section / SubSection row.
-///   INV-BAND-FOCUS-WELLFORMED guarantees `is_section_row(row_id)`.
-///
-/// Constructor seams: `PropertyEditorCore::set_focus_row` for row-axis
-/// transitions; `PropertyEditorCore::apply_column_intent` for column-axis
-/// transitions. Direct construction of `core.focus = PeFocus::Cell { .. }`
-/// outside these seams is a funnel bypass and forbidden by
-/// INV-PE-INTENT-FUNNEL (§9.1).
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum PeFocus {
-    None,
-    Cell { row_id: u64, col_id: ColumnId },
-    Band { row_id: u64 },
-}
-
-impl PeFocus {
-    /// Column position when focused on a cell. `None` for `Band` and
-    /// `PeFocus::None`. Bridge for callers that historically read
-    /// `Option<ColumnId>` from the retired `focused_column` field.
-    pub(crate) fn col_id(&self) -> Option<ColumnId> {
-        match self {
-            PeFocus::Cell { col_id, .. } => Some(*col_id),
-            PeFocus::Band { .. } | PeFocus::None => None,
-        }
-    }
-
-    /// Row identity when focused. `None` only on `PeFocus::None`.
-    pub(crate) fn row_id(&self) -> Option<u64> {
-        match self {
-            PeFocus::Cell { row_id, .. } | PeFocus::Band { row_id } => Some(*row_id),
-            PeFocus::None => None,
-        }
-    }
-}
 
 // ----------------------------------------------------------------------------
 // §12.1 PEIntent + sub-intents
@@ -206,14 +160,6 @@ pub(crate) struct PropertyEditorCore {
 
     // --- Row-axis selection / focus (reducer-managed) ---
     pub(crate) selection: OrderedSelectionState<u64>,
-
-    // --- Cell-mode cursor (SPEC §8.1, §10.1) ---
-    pub(crate) focus: PeFocus,
-    /// Column-preservation cache (SPEC §10.2). Tracks the most recently
-    /// focused Data column. Consulted by `set_focus_row` when entering a
-    /// Data row whose prior `Cell.col_id` is not navigable on the new row,
-    /// and by `apply_column_intent` on every Data-column transition.
-    pub(crate) last_data_column: Option<ColumnId>,
 
     // --- Drag selection (TreeView pattern) ---
     pub(crate) selection_drag_anchor: Option<u64>,
@@ -501,18 +447,18 @@ impl PropertyEditorCore {
                 // guard rejects non-navigable targets (emitters may walk
                 // raw slot order and propose columns outside the row's
                 // navigable set; the funnel is the final enforcer).
-                let PeFocus::Cell { row_id, .. } = self.focus else {
+                let PeFocus::Cell { row_id, .. } = self.cms.focus() else {
                     return;
                 };
                 if !self.navigable_columns_for_row(row_id).contains(&column_id) {
                     return;
                 }
-                self.focus = PeFocus::Cell {
+                self.cms.set_focus(PeFocus::Cell {
                     row_id,
                     col_id: column_id,
-                };
+                });
                 if self.is_data_column(column_id) {
-                    self.last_data_column = Some(column_id);
+                    self.cms.set_last_data_column(Some(column_id));
                 }
             }
         }
@@ -539,8 +485,8 @@ impl PropertyEditorCore {
     /// of `self.focus` outside this seam and `apply_column_intent` is
     /// a funnel bypass (INV-PE-INTENT-FUNNEL).
     fn set_focus_row(&mut self, new_focus_key: Option<u64>) {
-        let prior = self.focus;
-        self.focus = match new_focus_key {
+        let prior = self.cms.focus();
+        let next = match new_focus_key {
             None => PeFocus::None,
             Some(row_id) => match self.property_node_kind(row_id) {
                 None => PeFocus::None,
@@ -549,7 +495,7 @@ impl PropertyEditorCore {
                     // into a band (§10.2's column-preservation rule).
                     if let PeFocus::Cell { col_id, .. } = prior {
                         if self.is_data_column(col_id) {
-                            self.last_data_column = Some(col_id);
+                            self.cms.set_last_data_column(Some(col_id));
                         }
                     }
                     PeFocus::Band { row_id }
@@ -562,6 +508,7 @@ impl PropertyEditorCore {
                 }
             },
         };
+        self.cms.set_focus(next);
     }
 
     /// SPEC-HAL-260A §10.2: choose the column to use when entering a
@@ -581,7 +528,7 @@ impl PropertyEditorCore {
                 return Some(col_id);
             }
         }
-        if let Some(cc) = self.last_data_column {
+        if let Some(cc) = self.cms.last_data_column() {
             if navigable.contains(&cc) {
                 return Some(cc);
             }
@@ -710,7 +657,7 @@ impl PropertyEditorCore {
     /// with the row-level shape of `PEIntent::Activate` (no
     /// `column_index` in the gate query — SPEC §13.2).
     fn activate_row(&mut self, row_id: u64) {
-        let Some(column_id) = self.focus.col_id() else {
+        let Some(column_id) = self.cms.focus().col_id() else {
             return;
         };
 

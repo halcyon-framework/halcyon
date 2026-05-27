@@ -58,6 +58,48 @@ use crate::utils::id::TreeWidgetId;
 use crate::widgets::checkbox::Checkbox;
 use crate::widgets::tabular_view::column::ColumnId;
 
+/// SPEC-HAL-260A §10.1: the cell-mode cursor. A single variant value
+/// encoding both the row-axis projection of selection focus and the
+/// column-axis position in one closed type.
+///
+/// - `None`: no cursor.
+/// - `Cell { row_id, col_id }`: cell-mode focus on a data row.
+///   INV-CELL-FOCUS-WELLFORMED guarantees `col_id` is navigable on the
+///   row (consumer-enforced).
+/// - `Band { row_id }`: row-level focus (no column). Used by consumers
+///   that have whole-row focus targets (e.g. PE's Section / SubSection
+///   bands). Consumers without band rows leave this variant unused.
+///
+/// Constructor seams live in the consumer (e.g. PE's `set_focus_row` and
+/// `apply_column_intent`). Direct mutation of `cms.focus` outside the
+/// consumer's funnel is a funnel bypass and forbidden by the consumer's
+/// invariants (PE: INV-PE-INTENT-FUNNEL).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum PeFocus {
+    None,
+    Cell { row_id: u64, col_id: ColumnId },
+    Band { row_id: u64 },
+}
+
+impl PeFocus {
+    /// Column position when focused on a cell. `None` for `Band` and
+    /// `PeFocus::None`.
+    pub(crate) fn col_id(&self) -> Option<ColumnId> {
+        match self {
+            PeFocus::Cell { col_id, .. } => Some(*col_id),
+            PeFocus::Band { .. } | PeFocus::None => None,
+        }
+    }
+
+    /// Row identity when focused. `None` only on `PeFocus::None`.
+    pub(crate) fn row_id(&self) -> Option<u64> {
+        match self {
+            PeFocus::Cell { row_id, .. } | PeFocus::Band { row_id } => Some(*row_id),
+            PeFocus::None => None,
+        }
+    }
+}
+
 /// Active edit session — one cell currently being edited via a
 /// mount-on-demand editor child. INV-PE-SINGLE-EDIT: at most one session
 /// is active across CMS state at any time.
@@ -144,6 +186,19 @@ pub struct CellMechanicsSubstrate {
     /// names the cell. `is_edit_cell` reads BOTH so consumers correctly
     /// suppress inline rendering across that gap.
     current_edit_cell: Option<(u64, ColumnId)>,
+
+    /// Cell-mode cursor (SPEC-HAL-260A §8.1 / §10.1). The consumer's
+    /// intent funnel reads via `focus()` and writes via `set_focus()`.
+    /// Direct construction outside the funnel is a bypass and forbidden
+    /// by the consumer's invariants (PE: INV-PE-INTENT-FUNNEL).
+    focus: PeFocus,
+
+    /// Column-preservation cache (SPEC-HAL-260A §10.2). Tracks the most
+    /// recently focused data column. Consulted by the consumer's row-
+    /// focus resolution when entering a row whose prior column is not
+    /// navigable on the new row; written on every data-column
+    /// transition.
+    last_data_column: Option<ColumnId>,
 }
 
 impl CellMechanicsSubstrate {
@@ -160,6 +215,8 @@ impl CellMechanicsSubstrate {
             edit_session: None,
             current_edit_node: None,
             current_edit_cell: None,
+            focus: PeFocus::None,
+            last_data_column: None,
         }
     }
 
@@ -707,6 +764,28 @@ impl CellMechanicsSubstrate {
     pub fn is_edit_cell(&self, row_id: u64, column_id: ColumnId) -> bool {
         self.edit_session.as_ref().map(|s| (s.row_id, s.column_id)) == Some((row_id, column_id))
             || self.current_edit_cell == Some((row_id, column_id))
+    }
+
+    /// Read the cell-mode cursor (Copy, so by-value).
+    pub fn focus(&self) -> PeFocus {
+        self.focus
+    }
+
+    /// Write the cell-mode cursor. The consumer's intent funnel is the
+    /// only authorized caller (PE: `set_focus_row`, `apply_column_intent`).
+    pub fn set_focus(&mut self, focus: PeFocus) {
+        self.focus = focus;
+    }
+
+    /// Read the column-preservation cache (SPEC-HAL-260A §10.2).
+    pub fn last_data_column(&self) -> Option<ColumnId> {
+        self.last_data_column
+    }
+
+    /// Write the column-preservation cache. The consumer's intent funnel
+    /// is the only authorized caller.
+    pub fn set_last_data_column(&mut self, col: Option<ColumnId>) {
+        self.last_data_column = col;
     }
 
     /// Reconcile the active edit-session editor child (mount-on-demand).

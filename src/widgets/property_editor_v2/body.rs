@@ -752,7 +752,7 @@ impl Widget for PropertyEditorBody {
         // no mutable re-borrow exists in this scope.
         let core = self.core.borrow();
         let column_kinds: HashMap<ColumnId, ColumnKind> = core.column_kinds.clone();
-        let focused_column = core.focus.col_id();
+        let focused_column = core.cms.focus().col_id();
         let focus_key = core.selection.focused_key();
         let edit_session_cell = core.cms.edit_session().map(|es| (es.row_id, es.column_id));
         let cms_current_edit_cell = core.cms.current_edit_cell();

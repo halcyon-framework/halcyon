@@ -36,7 +36,7 @@ use crate::utils::id::WidgetInternalId;
 use crate::widgets::tabular_view::column::ColumnId;
 
 use super::body::PropertyEditorBody;
-use super::core::{ColumnIntent, PEIntent, PeFocus, PropertyEditorCore};
+use super::core::{ColumnIntent, PEIntent, PropertyEditorCore};
 use super::footer::PropertyEditorFooter;
 use super::policy::{PropertyEditorPolicy, TabBoundary, TabRowEnd};
 use super::types::{ColumnKind, PropertyDataSource};
@@ -132,7 +132,8 @@ fn next_column(core: &PropertyEditorCore, direction: i32) -> Option<ColumnId> {
         return None;
     }
     let current_idx = core
-        .focus
+        .cms
+        .focus()
         .col_id()
         .and_then(|c| slots.iter().position(|s| s.column_id == c));
     let target_idx = match (current_idx, direction) {
@@ -215,10 +216,6 @@ impl PropertyEditor {
 
                 // --- Row-axis selection / focus ---
                 selection: OrderedSelectionState::new(SelectionMode::Multi),
-
-                // --- Cell-mode cursor ---
-                focus: PeFocus::None,
-                last_data_column: None,
 
                 // --- Drag selection ---
                 selection_drag_anchor: None,
@@ -1201,7 +1198,7 @@ impl Widget for PropertyEditor {
             let (focus_key, current_col, nav_cols, cur_row_idx, total_rows, p_row_end, p_last_cell) = {
                 let core = self.core.borrow();
                 let focus_key = core.selection.focus_key;
-                let current_col = core.focus.col_id();
+                let current_col = core.cms.focus().col_id();
                 let nav_cols = focus_key
                     .map(|rk| core.navigable_columns_for_row(rk))
                     .unwrap_or_default();
