@@ -167,8 +167,8 @@ impl PropertyEditorBody {
     /// `self.visible_rows`. Mirror of `TreeViewBody::hit_test_row`.
     fn hit_test_row(&self, local_y: f32) -> Option<usize> {
         let core = self.core.borrow();
-        let row_height = core.hts.row_height();
-        let scroll_offset = core.hts.scroll_offset();
+        let row_height = core.cms.hts().row_height();
+        let scroll_offset = core.cms.hts().scroll_offset();
         drop(core);
 
         if row_height <= 0.0 || local_y < 0.0 || local_y >= self.viewport_height {
@@ -225,7 +225,7 @@ impl PropertyEditorBody {
         // "no-hit" outcome already produced when the X lands in any
         // non-column gap — the next event after re-resolve computes
         // against fresh geometry.
-        let slots: Vec<_> = core.hts.try_column_layout()?.body_slots().collect();
+        let slots: Vec<_> = core.cms.hts().try_column_layout()?.body_slots().collect();
         drop(core);
 
         let geometry_x = local_x + scroll_x;
@@ -254,7 +254,7 @@ impl PropertyEditorBody {
         // resolved. Returning false matches the "no separator under
         // pointer" outcome — the click bubbles to outer/header for
         // resize-arming as it would for any non-separator X.
-        let slots: Vec<_> = match core.hts.try_column_layout() {
+        let slots: Vec<_> = match core.cms.hts().try_column_layout() {
             Some(view) => view.body_slots().collect(),
             None => return false,
         };
@@ -290,14 +290,15 @@ impl Widget for PropertyEditorBody {
         // `tree_view.rs:805`). `column_layout()` and `total_width()` would
         // panic in debug otherwise (assert_resolved_for_epoch).
         let mut core = self.core.borrow_mut();
-        core.hts.set_viewport_height(available_height);
-        let (visible, total_count) = core.hts.visible_rows_with_total();
-        let row_height = core.hts.row_height();
-        let scroll_offset = core.hts.scroll_offset();
-        let content_width = core.hts.column_layout().total_width();
+        core.cms.hts_mut().set_viewport_height(available_height);
+        let (visible, total_count) = core.cms.hts_mut().visible_rows_with_total();
+        let row_height = core.cms.hts().row_height();
+        let scroll_offset = core.cms.hts().scroll_offset();
+        let content_width = core.cms.hts().column_layout().total_width();
         let tree_col_id = core.tree_column_id;
         let tree_slot_geom = core
-            .hts
+            .cms
+            .hts()
             .column_layout()
             .body_slots()
             .find(|s| Some(s.column_id) == tree_col_id)
@@ -318,7 +319,7 @@ impl Widget for PropertyEditorBody {
         // SPEC §14.2 step 4: disclosure-toggle child reconciliation.
         // Mirrors TreeViewBody's pattern (tree_view/body.rs:268-369).
         // HTS is sole topology authority (SPEC-HAL-259); toggle widgets
-        // request expansion via `core.hts.toggle_by_id(node_id)` and PE
+        // request expansion via `core.cms.hts_mut().toggle_by_id(node_id)` and PE
         // re-reads the projection on the next layout pass.
         //
         // PE preset `TreeChromeConfig.disclosure_click_enabled` is false
@@ -393,7 +394,7 @@ impl Widget for PropertyEditorBody {
                     // between mount and click, shifting the index.
                     let core_rc = self.core.clone();
                     let dt = DisclosureToggle::new(vr.expanded).on_toggle(move || {
-                        let row_index_opt = core_rc.borrow().hts.index_of(node_id);
+                        let row_index_opt = core_rc.borrow().cms.hts().index_of(node_id);
                         if let Some(row_index) = row_index_opt {
                             core_rc.borrow_mut().dispatch_intent(PEIntent::Tree(
                                 TreeIntent::ToggleExpand { row_index },
@@ -457,7 +458,7 @@ impl Widget for PropertyEditorBody {
         let data_source = core_b5.data_source.clone();
         let value_col_ids: Vec<ColumnId> = core_b5.value_column_ids.clone();
         let column_kinds_b5: HashMap<ColumnId, ColumnKind> = core_b5.column_kinds.clone();
-        let body_slots_b5: Vec<_> = core_b5.hts.column_layout().body_slots().collect();
+        let body_slots_b5: Vec<_> = core_b5.cms.hts().column_layout().body_slots().collect();
         drop(core_b5);
 
         // Eligibility list: tuple shape
@@ -598,7 +599,7 @@ impl Widget for PropertyEditorBody {
 
         let core_b6 = self.core.borrow();
         let value_col_ids_b6: Vec<ColumnId> = core_b6.value_column_ids.clone();
-        let body_slots_b6: Vec<_> = core_b6.hts.column_layout().body_slots().collect();
+        let body_slots_b6: Vec<_> = core_b6.cms.hts().column_layout().body_slots().collect();
         let session_snapshot: Option<(u64, ColumnId)> = core_b6
             .edit_session
             .as_ref()
@@ -761,7 +762,7 @@ impl Widget for PropertyEditorBody {
         // scrollable extent (not just the viewport). Resolved before the
         // early-empty return so the default background paints even when
         // there are no visible rows.
-        let content_width = self.core.borrow().hts.column_layout().total_width();
+        let content_width = self.core.borrow().cms.hts().column_layout().total_width();
         let row_bg_width = content_width.max(rect.width);
 
         // SPEC §14.3 pass 1: default row background at LAYER_CONTENT − 2.
@@ -789,9 +790,9 @@ impl Widget for PropertyEditorBody {
         // are precomputed under the borrow so paint loops below don't
         // re-enter the RefCell.
         let core = self.core.borrow();
-        let row_height = core.hts.row_height();
+        let row_height = core.cms.hts().row_height();
         let tree_col_id = core.tree_column_id;
-        let slots: Vec<_> = core.hts.column_layout().body_slots().collect();
+        let slots: Vec<_> = core.cms.hts().column_layout().body_slots().collect();
         let focused = core.focused;
         let row_meta: Vec<(PropertyNodeKind, bool, bool)> = self
             .visible_rows
@@ -1010,9 +1011,9 @@ impl Widget for PropertyEditorBody {
         let hovered_cell = core.hovered_cell;
         let hovered_sep = core.hovered_separator;
         let active_sep = core.active_resize_separator;
-        let scroll_y = core.hts.scroll_offset();
+        let scroll_y = core.cms.hts().scroll_offset();
         let data_source = core.data_source.clone();
-        let sep_slots: Vec<_> = core.hts.column_layout().header_slots().collect();
+        let sep_slots: Vec<_> = core.cms.hts().column_layout().header_slots().collect();
         drop(core);
 
         // SPEC-HAL-260A §14.3: cell text insets per cell-kind.
@@ -1663,7 +1664,7 @@ impl Widget for PropertyEditorBody {
                         if !has_children_row {
                             return false;
                         }
-                        let row_index_opt = self.core.borrow().hts.index_of(node_id_row);
+                        let row_index_opt = self.core.borrow().cms.hts().index_of(node_id_row);
                         if let Some(row_index) = row_index_opt {
                             self.core.borrow_mut().dispatch_intent(PEIntent::Tree(
                                 TreeIntent::ToggleExpand { row_index },
@@ -1732,7 +1733,7 @@ impl Widget for PropertyEditorBody {
                             // node_id → row_index dynamically; if the
                             // row is no longer in the sorted set (stale
                             // hit-test result) the dispatch is skipped.
-                            let row_index_opt = self.core.borrow().hts.index_of(node_id);
+                            let row_index_opt = self.core.borrow().cms.hts().index_of(node_id);
                             if let Some(row_index) = row_index_opt {
                                 self.core.borrow_mut().dispatch_intent(PEIntent::Tree(
                                     TreeIntent::ToggleExpand { row_index },
@@ -1787,7 +1788,7 @@ impl Widget for PropertyEditorBody {
     }
 
     /// SPEC-PM-002 §10 contract: sync ScrollArea's scroll position into
-    /// HTS so `core.hts.scroll_offset()` reflects the live viewport
+    /// HTS so `core.cms.hts().scroll_offset()` reflects the live viewport
     /// state during hit-test and visible-row enumeration.
     ///
     /// Dispatched by `app.rs` pre_layout_sync_scroll_to_lists /
@@ -1804,11 +1805,11 @@ impl Widget for PropertyEditorBody {
     /// `src/widgets/tree_view/body.rs:910-918`.
     fn sync_scroll(&mut self, scroll_y: f32) -> bool {
         let mut core = self.core.borrow_mut();
-        let prev = core.hts.scroll_offset();
+        let prev = core.cms.hts().scroll_offset();
         if (scroll_y - prev).abs() < 0.01 {
             return false;
         }
-        core.hts.scroll_to(scroll_y);
+        core.cms.hts_mut().scroll_to(scroll_y);
         true
     }
 

@@ -29,7 +29,7 @@ use crate::core::scene::LAYER_CONTENT;
 use crate::core::scroll_container::HorizontalScrollLink;
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::engines::hierarchical::{HierarchicalTabularSubstrate, NodeMeta};
+use crate::engines::cell_mechanics::CellMechanicsSubstrate;
 use crate::model::tabular::column::{Column, ColumnModel, ColumnScrollDomain};
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::tabular_view::column::ColumnId;
@@ -96,17 +96,17 @@ fn request_scroll_to_focus(core: &mut PropertyEditorCore) {
     let Some(focus_id) = core.selection.focus_key else {
         return;
     };
-    let rh = core.hts.row_height();
+    let rh = core.cms.hts().row_height();
     if rh <= 0.0 {
         return;
     }
-    let Some(sorted_index) = core.hts.index_of(focus_id) else {
+    let Some(sorted_index) = core.cms.hts().index_of(focus_id) else {
         return;
     };
     let row_top = sorted_index as f32 * rh;
     let row_bottom = row_top + rh;
-    let scroll_y = core.hts.scroll_offset();
-    let viewport_h = core.hts.viewport_height();
+    let scroll_y = core.cms.hts().scroll_offset();
+    let viewport_h = core.cms.hts().viewport_height();
 
     if row_top < scroll_y {
         core.requested_scroll_y = Some(row_top);
@@ -126,7 +126,7 @@ fn request_scroll_to_focus(core: &mut PropertyEditorCore) {
 /// visual order from HTS column layout (pinned-left, then
 /// scrollable, then pinned-right).
 fn next_column(core: &PropertyEditorCore, direction: i32) -> Option<ColumnId> {
-    let slots: Vec<_> = core.hts.column_layout().header_slots().collect();
+    let slots: Vec<_> = core.cms.hts().column_layout().header_slots().collect();
     if slots.is_empty() {
         return None;
     }
@@ -192,14 +192,14 @@ impl PropertyEditor {
     /// slot when `name_column_id` is `None` (consumer hasn't called
     /// `add_name_column` yet); no panic.
     pub fn new() -> Self {
-        let mut hts = HierarchicalTabularSubstrate::new();
-        hts.set_row_height(DEFAULT_ROW_HEIGHT);
+        let mut cms = CellMechanicsSubstrate::new();
+        cms.hts_mut().set_row_height(DEFAULT_ROW_HEIGHT);
 
         Self {
             id: WidgetInternalId::new(),
             core: Rc::new(RefCell::new(PropertyEditorCore {
                 // --- Topology + geometry ---
-                hts,
+                cms,
                 column_kinds: HashMap::new(),
                 name_column_id: None,
                 tree_column_id: None,
@@ -303,7 +303,7 @@ impl PropertyEditor {
             "add_name_column called more than once (SPEC-HAL-260A §7.2)"
         );
         let column = Column::new(200.0).with_min_width(100.0);
-        let column_id = core.hts.add_column(column);
+        let column_id = core.cms.hts_mut().add_column(column);
         core.column_kinds.insert(column_id, ColumnKind::NonData);
         core.column_titles.insert(column_id, title.into());
         core.name_column_id = Some(column_id);
@@ -354,7 +354,7 @@ impl PropertyEditor {
             column = column.with_flex(1.0);
         }
 
-        let column_id = core.hts.add_column(column);
+        let column_id = core.cms.hts_mut().add_column(column);
         core.column_kinds.insert(column_id, ColumnKind::Data);
         core.column_titles.insert(column_id, title.into());
         core.value_column_ids.push(column_id);
@@ -399,9 +399,9 @@ impl PropertyEditor {
             .chain(core.value_column_ids.iter().copied())
             .collect();
         for id in &all_ids {
-            core.hts.set_column_flex(*id, None);
+            core.cms.hts_mut().set_column_flex(*id, None);
         }
-        core.hts.set_column_flex(column_id, Some(1.0));
+        core.cms.hts_mut().set_column_flex(column_id, Some(1.0));
 
         true
     }
@@ -454,7 +454,8 @@ impl PropertyEditor {
         let (elastic_columns, data_source, data_revision, scale_factor, row_height) = {
             let core = self.core.borrow();
             let elastic_columns: Vec<ColumnId> = core
-                .hts
+                .cms
+                .hts()
                 .column_model()
                 .columns()
                 .iter()
@@ -467,7 +468,7 @@ impl PropertyEditor {
                 .map(|ds| ds.borrow().revision())
                 .unwrap_or(0);
             let scale_factor = core.scale_factor;
-            let row_height = core.hts.row_height();
+            let row_height = core.cms.hts().row_height();
             (
                 elastic_columns,
                 data_source,
@@ -492,7 +493,7 @@ impl PropertyEditor {
             // content widths (revert to flex_share behavior).
             let mut core = self.core.borrow_mut();
             for col_id in &elastic_columns {
-                core.hts.set_column_content_width(*col_id, None);
+                core.cms.hts_mut().set_column_content_width(*col_id, None);
             }
             return;
         };
@@ -540,7 +541,7 @@ impl PropertyEditor {
             } else {
                 None
             };
-            core.hts.set_column_content_width(*col_id, value);
+            core.cms.hts_mut().set_column_content_width(*col_id, value);
         }
         core.content_width_cache_revision = data_revision;
         core.content_width_cache_scale = scale_factor;
@@ -574,7 +575,7 @@ impl PropertyEditor {
         // `core.is_section_at_body_y`; no stored intermediate, no
         // paint/hit-test synchronization to drift.
         if local_y >= self.header_height {
-            let scroll_y = core.hts.scroll_offset();
+            let scroll_y = core.cms.hts().scroll_offset();
             let body_content_y = local_y - self.header_height + scroll_y;
             if core.is_section_at_body_y(body_content_y) {
                 return None;
@@ -585,7 +586,7 @@ impl PropertyEditor {
             .horizontal_scroll_link
             .as_ref()
             .map_or(0.0, |l| l.get());
-        let slots: Vec<_> = core.hts.try_column_layout()?.header_slots().collect();
+        let slots: Vec<_> = core.cms.hts().try_column_layout()?.header_slots().collect();
         drop(core);
 
         if slots.is_empty() {
@@ -612,7 +613,8 @@ impl PropertyEditor {
     /// `TreeView::get_column_width` (tree_view.rs:408–414).
     fn get_column_width(&self, column_id: ColumnId) -> Option<f32> {
         let core = self.core.borrow();
-        core.hts
+        core.cms
+            .hts()
             .try_column_layout()?
             .get(column_id)
             .map(|s| s.width)
@@ -631,7 +633,8 @@ impl PropertyEditor {
     fn apply_column_width(&mut self, column_id: ColumnId, width: f32) {
         self.core
             .borrow_mut()
-            .hts
+            .cms
+            .hts_mut()
             .commit_user_resize(column_id, width);
     }
 
@@ -722,7 +725,7 @@ impl Widget for PropertyEditor {
         }
 
         let sf = self.core.borrow().scale_factor;
-        self.core.borrow_mut().hts.resolve_geometry(w, sf);
+        self.core.borrow_mut().cms.hts_mut().resolve_geometry(w, sf);
 
         // Child 0 — body (typically a consumer-wrapped ScrollArea + Body).
         // Header is painted by PE Outer at the top strip.
@@ -781,7 +784,7 @@ impl Widget for PropertyEditor {
         // Collect slots, titles, scroll_x, and separator state in a
         // single core borrow.
         let core = self.core.borrow();
-        let slots: Vec<_> = core.hts.column_layout().header_slots().collect();
+        let slots: Vec<_> = core.cms.hts().column_layout().header_slots().collect();
         let titles: Vec<_> = slots
             .iter()
             .map(|s| core.column_titles.get(&s.column_id).cloned())
@@ -1110,7 +1113,7 @@ impl Widget for PropertyEditor {
             if is_expand_key && recursive {
                 let changed = {
                     let mut core = self.core.borrow_mut();
-                    core.hts.expand_subtree_by_id(focus_id)
+                    core.cms.hts_mut().expand_subtree_by_id(focus_id)
                 };
                 if changed {
                     let mut core = self.core.borrow_mut();
@@ -1125,7 +1128,7 @@ impl Widget for PropertyEditor {
             if is_collapse_key && recursive {
                 let changed = {
                     let mut core = self.core.borrow_mut();
-                    core.hts.collapse_subtree_by_id(focus_id)
+                    core.cms.hts_mut().collapse_subtree_by_id(focus_id)
                 };
                 if changed {
                     let mut core = self.core.borrow_mut();
@@ -1147,7 +1150,7 @@ impl Widget for PropertyEditor {
                 // tree_view.rs:592-595.
                 let snap = {
                     let mut core = self.core.borrow_mut();
-                    let visible = core.hts.visible_rows();
+                    let visible = core.cms.hts_mut().visible_rows();
                     visible
                         .iter()
                         .position(|vr| vr.node_id == focus_id)
@@ -1166,7 +1169,7 @@ impl Widget for PropertyEditor {
                     if has_children && !expanded {
                         {
                             let mut core = self.core.borrow_mut();
-                            core.hts.expand_by_id(focus_id);
+                            core.cms.hts_mut().expand_by_id(focus_id);
                             request_scroll_to_focus(&mut core);
                         }
                         cx.invalidate_layout();
@@ -1193,7 +1196,7 @@ impl Widget for PropertyEditor {
                 // snap closure above for the rationale.
                 let snap = {
                     let mut core = self.core.borrow_mut();
-                    let visible = core.hts.visible_rows();
+                    let visible = core.cms.hts_mut().visible_rows();
                     visible
                         .iter()
                         .position(|vr| vr.node_id == focus_id)
@@ -1215,7 +1218,7 @@ impl Widget for PropertyEditor {
                     if expanded {
                         {
                             let mut core = self.core.borrow_mut();
-                            core.hts.collapse_by_id(focus_id);
+                            core.cms.hts_mut().collapse_by_id(focus_id);
                             request_scroll_to_focus(&mut core);
                         }
                         cx.invalidate_layout();
@@ -1329,8 +1332,8 @@ impl Widget for PropertyEditor {
                 let nav_cols = focus_key
                     .map(|rk| core.navigable_columns_for_row(rk))
                     .unwrap_or_default();
-                let total_rows = core.hts.len();
-                let cur_row_idx = focus_key.and_then(|k| core.hts.index_of(k));
+                let total_rows = core.cms.hts().len();
+                let cur_row_idx = focus_key.and_then(|k| core.cms.hts().index_of(k));
                 let p_row_end = core.policy.tab_at_row_end;
                 let p_last_cell = core.policy.tab_at_last_cell;
                 (
@@ -1467,7 +1470,7 @@ impl Widget for PropertyEditor {
                     // (HTS impl at hierarchical/mod.rs:579-582). With
                     // the `total_rows == 0` guard above, the call is
                     // panic-safe.
-                    let target_row = self.core.borrow().hts.key_at(target_row_idx);
+                    let target_row = self.core.borrow().cms.hts().key_at(target_row_idx);
                     let new_col = {
                         let core = self.core.borrow();
                         let nc = core.navigable_columns_for_row(target_row);
@@ -1499,7 +1502,7 @@ impl Widget for PropertyEditor {
         // case during programmatic event injection).
         let page_size = {
             let core = self.core.borrow();
-            let rh = core.hts.row_height();
+            let rh = core.cms.hts().row_height();
             if rh > 0.0 && self.body_height > 0.0 {
                 (self.body_height / rh).floor().max(1.0) as isize
             } else {

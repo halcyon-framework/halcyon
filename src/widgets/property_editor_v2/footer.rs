@@ -98,7 +98,7 @@ impl Widget for PropertyEditorFooter {
 
         // Single short borrow gathers everything paint needs.
         let core = self.core.borrow();
-        let slots: Vec<_> = core.hts.column_layout().header_slots().collect();
+        let slots: Vec<_> = core.cms.hts().column_layout().header_slots().collect();
         let scroll_x = core
             .horizontal_scroll_link
             .as_ref()

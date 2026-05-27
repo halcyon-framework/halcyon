@@ -28,8 +28,9 @@ use crate::core::ordered_selection::{
 };
 use crate::core::scroll_container::HorizontalScrollLink;
 use crate::core::widget_tree::NodeId;
+use crate::engines::cell_mechanics::CellMechanicsSubstrate;
 use crate::engines::cell_source::PropertyValue;
-use crate::engines::hierarchical::{HierarchicalTabularSubstrate, NodeMeta};
+use crate::engines::hierarchical::NodeMeta;
 use crate::utils::id::TreeWidgetId;
 use crate::widgets::tabular_view::column::ColumnId;
 
@@ -208,8 +209,8 @@ pub enum DataLayerIntent {}
 /// through `Rc<RefCell<PropertyEditorCore>>` (§8.3). Field ownership is
 /// declared in §8.2.
 pub(crate) struct PropertyEditorCore {
-    // --- Topology + geometry (HTS owns row + column axes) ---
-    pub(crate) hts: HierarchicalTabularSubstrate,
+    // --- Topology + geometry (HTS owned by CMS) ---
+    pub(crate) cms: CellMechanicsSubstrate,
     pub(crate) column_kinds: HashMap<ColumnId, ColumnKind>,
     pub(crate) name_column_id: Option<ColumnId>,
     pub(crate) tree_column_id: Option<ColumnId>,
@@ -328,7 +329,7 @@ impl PropertyEditorCore {
                 // call also avoids touching last_data_column on no-op
                 // transitions.
                 let prev_focus_key = self.selection.focus_key;
-                let _ = reduce_ordered_selection(&mut self.selection, action, &self.hts);
+                let _ = reduce_ordered_selection(&mut self.selection, action, self.cms.hts());
                 if self.selection.focus_key != prev_focus_key {
                     self.set_focus_row(self.selection.focus_key);
                 }
@@ -413,8 +414,8 @@ impl PropertyEditorCore {
     /// policy; the matched `apply_tree_intent` call additionally
     /// bound-checks and silently no-ops on the same stale index.
     fn node_id_for_index(&self, row_index: usize) -> u64 {
-        if row_index < self.hts.len() {
-            self.hts.key_at(row_index)
+        if row_index < self.cms.hts().len() {
+            self.cms.hts().key_at(row_index)
         } else {
             0
         }
@@ -469,15 +470,15 @@ impl PropertyEditorCore {
     /// the body Y is negative (pointer in header strip), or the
     /// computed row index falls outside the sorted enumeration.
     pub(crate) fn is_section_at_body_y(&self, body_content_y: f32) -> bool {
-        let row_height = self.hts.row_height();
+        let row_height = self.cms.hts().row_height();
         if row_height <= 0.0 || body_content_y < 0.0 {
             return false;
         }
         let row_index = (body_content_y / row_height) as usize;
-        if row_index >= self.hts.len() {
+        if row_index >= self.cms.hts().len() {
             return false;
         }
-        let node_id = self.hts.key_at(row_index);
+        let node_id = self.cms.hts().key_at(row_index);
         self.is_section_row(node_id)
     }
 
@@ -514,7 +515,7 @@ impl PropertyEditorCore {
         // Bind the GeometryView to a local; otherwise the temporary
         // returned by `column_layout()` drops at end-of-expression while
         // `header_slots()`'s iterator still borrows it (E0716).
-        let layout = self.hts.column_layout();
+        let layout = self.cms.hts().column_layout();
         layout.header_slots().map(|s| s.column_id).collect()
     }
 
@@ -718,9 +719,9 @@ impl PropertyEditorCore {
                 // out-of-bounds. A stale row_index — caller computed
                 // it before another intent shrank the sorted set —
                 // becomes a silent no-op rather than a panic.
-                if row_index < self.hts.len() {
-                    let node_id = self.hts.key_at(row_index);
-                    self.hts.toggle_by_id(node_id);
+                if row_index < self.cms.hts().len() {
+                    let node_id = self.cms.hts().key_at(row_index);
+                    self.cms.hts_mut().toggle_by_id(node_id);
                 }
             }
         }
@@ -763,9 +764,9 @@ impl PropertyEditorCore {
                 // has_children check and as the `apply_tree_intent`
                 // argument. Borrow of `topology()` is scoped — released
                 // before the `&mut self` call to `apply_tree_intent`.
-                let row_index_opt = self.hts.index_of(row_id);
+                let row_index_opt = self.cms.hts().index_of(row_id);
                 let has_children = row_index_opt
-                    .map(|idx| self.hts.topology().has_children(idx))
+                    .map(|idx| self.cms.hts().topology().has_children(idx))
                     .unwrap_or(false);
                 if !has_children {
                     return;
@@ -851,7 +852,7 @@ impl PropertyEditorCore {
         };
 
         let node_metas = build_node_metas(&nodes);
-        self.hts.set_tree_data(node_metas);
+        self.cms.hts_mut().set_tree_data(node_metas);
 
         self.property_nodes.clear();
         self.property_nodes.reserve(nodes.len());
