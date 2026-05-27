@@ -1040,7 +1040,6 @@ impl Widget for PropertyEditorBody {
         //  - Tree-kind cells use `theme.list_geom.padding_x` (6.0). No
         //    editor mounts in the tree column. The pass-2 band-label
         //    paint uses the same value for consistency.
-        let data_text_padding = theme.geometry.text_field.padding_x;
         let tree_text_padding = theme.list_geom.padding_x;
 
         // --------------------------------------------------------------------
@@ -1157,74 +1156,15 @@ impl Widget for PropertyEditorBody {
                         cx.scene.end_clip();
                     }
                     Some(ColumnKind::Data) => {
-                        // Data-kind cell: optional color swatch + value
-                        // display text + validation-error decoration on
-                        // the editing cell. Inline paint is suppressed
-                        // when the cell hosts an editor child or the
-                        // always-mounted Bool Checkbox — the hoisted
-                        // `is_edit_cell` / `is_bool_cell` predicates
-                        // (see the per-slot preamble above the 4b
-                        // match) gate both content here and the cell
-                        // focus border at 4c.
+                        // Data-kind cell: per-variant paint dispatched by
+                        // CMS. Inline paint is suppressed when the cell
+                        // hosts an editor child or the always-mounted
+                        // Bool Checkbox — `is_edit_cell` / `is_bool_cell`
+                        // gate both this call and the cell focus border
+                        // at 4c (INV-PE-CELL-FOCUS-ONLY §9.1).
                         if !is_edit_cell && !is_bool_cell {
                             if let Some(cell) = cell_opt {
-                                cx.scene.begin_clip(cell_rect, None);
-
-                                // Color swatch: small square at cell start,
-                                // text offset right by swatch_size + gap.
-                                let mut swatch_offset = 0.0_f32;
-                                if let PropertyValue::Color(c) = &cell.value {
-                                    let swatch_size = row_height - 6.0;
-                                    let swatch_x = cell_x + data_text_padding;
-                                    let swatch_y = row_y + (row_height - swatch_size) / 2.0;
-                                    cx.scene.push_rect(
-                                        RectF::new(swatch_x, swatch_y, swatch_size, swatch_size),
-                                        *c,
-                                        LAYER_CONTENT,
-                                        None,
-                                    );
-                                    cx.scene.push_border_rect(
-                                        RectF::new(swatch_x, swatch_y, swatch_size, swatch_size),
-                                        theme.colors.borders.subtle,
-                                        1.0,
-                                        LAYER_CONTENT + 1,
-                                        None,
-                                    );
-                                    swatch_offset = swatch_size + 4.0;
-                                }
-
-                                let display = cell.value.display_text();
-                                if !display.is_empty() {
-                                    let is_readonly = !cell.editable
-                                        || matches!(cell.value, PropertyValue::ReadOnly(_));
-                                    let value_color = if is_readonly {
-                                        theme.colors.typography.secondary
-                                    } else if is_selected {
-                                        list_colors.text_selected
-                                    } else {
-                                        list_colors.text
-                                    };
-                                    let run = cx.text_engine.shape(&display, font_size);
-                                    let metrics = cx.text_engine.font_metrics(font_size);
-                                    let baseline_y = row_y
-                                        + compute_control_text_baseline_y(
-                                            row_height,
-                                            metrics.ascent,
-                                            metrics.descent,
-                                            theme.typography.baseline_offset,
-                                        );
-                                    let text_y = baseline_y - metrics.ascent;
-                                    let text_x = cell_x + data_text_padding + swatch_offset;
-                                    cx.text_engine.draw(
-                                        &run,
-                                        text_x,
-                                        text_y,
-                                        value_color,
-                                        cx.scene,
-                                    );
-                                }
-
-                                cx.scene.end_clip();
+                                core.cms.paint_one_cell(cx, cell, cell_rect, is_selected);
                             }
                         }
                     }

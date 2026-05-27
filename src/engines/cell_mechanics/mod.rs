@@ -22,15 +22,18 @@
 // with the third consumer.
 //
 // Tier note: CMS accepts a `LayoutContext` in measurement / realization
-// methods (text shaping, child mounting in future steps). Layout-time access
-// is engine-acceptable; paint-time access is not, and the eventual paint
-// dispatch will route through `PaintContext` only at the paint phase, not
-// during state mutation.
+// methods (text shaping during measurement, realized-cell population) and
+// a `PaintContext` in paint-dispatch methods (per-variant cell rendering).
+// CMS does not define new paint primitives — it dispatches through
+// existing scene + text-engine APIs. Layout state mutation is layout-time
+// only; paint methods are `&self` read-only.
 //
 // INV-CMS-001: HTS is owned. No alias, no shared reference. All HTS access
 //              from CMS consumers routes through `hts()` / `hts_mut()`.
-// INV-CMS-002: No paint primitives, no UI events, no gesture handling.
-//              Those belong to consumer widget bodies.
+// INV-CMS-002: No NEW paint primitives, no UI events, no gesture handling.
+//              CMS dispatches through existing `PaintContext` APIs;
+//              event handling and gesture interpretation belong to
+//              consumer widget bodies.
 // INV-CMS-003: Content-width cache invalidates on cell-source revision
 //              change or scale_factor change. Sentinel initial values
 //              (`u64::MAX` / `f32::NAN`) force first-pass measurement after
@@ -40,8 +43,12 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::core::widget::LayoutContext;
-use crate::engines::cell_source::{Cell, CellSource, PropertyValue};
+use crate::core::icon::IconId;
+use crate::core::math::RectF;
+use crate::core::paint::LAYER_CONTENT;
+use crate::core::text_engine::compute_control_text_baseline_y;
+use crate::core::widget::{LayoutContext, PaintContext};
+use crate::engines::cell_source::{Cell, CellSource, PropertyValue, Severity};
 use crate::engines::hierarchical::{HierarchicalTabularSubstrate, VisibleRow};
 use crate::widgets::tabular_view::column::ColumnId;
 
@@ -295,6 +302,162 @@ impl CellMechanicsSubstrate {
         self.realized_cell_values
             .get(&(node_id, column_id))
             .and_then(|opt| opt.as_ref())
+    }
+
+    /// Render one data cell's content inside its rect. Per-variant
+    /// dispatch on `cell.value`:
+    ///
+    ///   - `Color(c)`: small swatch + `display_text` (hex string).
+    ///   - `Bool(b)`: rect outline + check icon when `true`. NO text —
+    ///     consumers that mount a Checkbox child for Bool cells gate
+    ///     this call upstream and never reach this arm.
+    ///   - `Badge(label, severity)`: severity-colored text. No swatch,
+    ///     no pill background at this stage; the variant signature
+    ///     supports a future pill-background renderer upgrade without
+    ///     a signature change.
+    ///   - `String / Integer / Float / Choice / KeyBinding / ReadOnly`:
+    ///     `display_text` rendered with the cell's value color.
+    ///
+    /// Color resolution (universal):
+    ///   - `cell.editable == false` OR `PropertyValue::ReadOnly(_)`:
+    ///     `theme.colors.typography.secondary`.
+    ///   - `is_selected == true` (and not read-only):
+    ///     `theme.colors.list.text_selected`.
+    ///   - Otherwise: `theme.colors.list.text`.
+    ///
+    /// `Badge` severity overrides the universal color for the four
+    /// semantic roles (Success / Warning / Error / Info); `Severity::Neutral`
+    /// falls back to the universal color.
+    ///
+    /// `cell_rect` is the full cell rectangle in widget-local coordinates.
+    /// Padding inset uses `theme.geometry.text_field.padding_x` so data
+    /// cells align horizontally with editor children (TextField / ComboBox
+    /// inner / etc.) — consumers SHOULD register data columns with this
+    /// inset assumption.
+    pub fn paint_one_cell(
+        &self,
+        cx: &mut PaintContext<'_>,
+        cell: &Cell,
+        cell_rect: RectF,
+        is_selected: bool,
+    ) {
+        let theme = cx.theme;
+        let font_size = theme.typography.font_size;
+        let data_text_padding = theme.geometry.text_field.padding_x;
+        let row_height = cell_rect.height;
+        let cell_x = cell_rect.x;
+        let row_y = cell_rect.y;
+
+        let is_readonly = !cell.editable || matches!(cell.value, PropertyValue::ReadOnly(_));
+        let value_color = if is_readonly {
+            theme.colors.typography.secondary
+        } else if is_selected {
+            theme.colors.list.text_selected
+        } else {
+            theme.colors.list.text
+        };
+
+        cx.scene.begin_clip(cell_rect, None);
+
+        let cell_inner_x = cell_x + data_text_padding;
+        let mut content_x = cell_inner_x;
+        let mut render_text = true;
+
+        match &cell.value {
+            PropertyValue::Color(c) => {
+                let swatch_size = (row_height - 6.0).max(0.0);
+                let swatch_y = row_y + (row_height - swatch_size) / 2.0;
+                cx.scene.push_rect(
+                    RectF::new(cell_inner_x, swatch_y, swatch_size, swatch_size),
+                    *c,
+                    LAYER_CONTENT,
+                    None,
+                );
+                cx.scene.push_border_rect(
+                    RectF::new(cell_inner_x, swatch_y, swatch_size, swatch_size),
+                    theme.colors.borders.subtle,
+                    1.0,
+                    LAYER_CONTENT + 1,
+                    None,
+                );
+                content_x = cell_inner_x + swatch_size + 4.0;
+            }
+            PropertyValue::Bool(b) => {
+                let box_size = (row_height - 8.0).max(0.0);
+                let box_x = cell_inner_x;
+                let box_y = row_y + (row_height - box_size) / 2.0;
+                cx.scene.push_border_rect(
+                    RectF::new(box_x, box_y, box_size, box_size),
+                    theme.colors.borders.default,
+                    1.0,
+                    LAYER_CONTENT,
+                    None,
+                );
+                if *b {
+                    if let Some(def) = cx.icon_registry.get(IconId::CHECK) {
+                        cx.scene.push_icon(
+                            def,
+                            box_x,
+                            box_y,
+                            box_size,
+                            value_color,
+                            LAYER_CONTENT + 1,
+                        );
+                    }
+                }
+                render_text = false;
+            }
+            PropertyValue::Badge(label, severity) => {
+                let badge_color = match severity {
+                    Severity::Neutral => value_color,
+                    Severity::Success => theme.colors.semantic.success,
+                    Severity::Warning => theme.colors.semantic.warning,
+                    Severity::Error => theme.colors.semantic.error,
+                    Severity::Info => theme.colors.semantic.info,
+                };
+                let run = cx.text_engine.shape(label, font_size);
+                let metrics = cx.text_engine.font_metrics(font_size);
+                let baseline_y = row_y
+                    + compute_control_text_baseline_y(
+                        row_height,
+                        metrics.ascent,
+                        metrics.descent,
+                        theme.typography.baseline_offset,
+                    );
+                let text_y = baseline_y - metrics.ascent;
+                cx.text_engine
+                    .draw(&run, cell_inner_x, text_y, badge_color, cx.scene);
+                render_text = false;
+            }
+            PropertyValue::String(_)
+            | PropertyValue::Integer(_)
+            | PropertyValue::Float(_)
+            | PropertyValue::Choice { .. }
+            | PropertyValue::KeyBinding(_)
+            | PropertyValue::ReadOnly(_) => {
+                // Fall through to display_text rendering below.
+            }
+        }
+
+        if render_text {
+            let display = cell.value.display_text();
+            if !display.is_empty() {
+                let run = cx.text_engine.shape(&display, font_size);
+                let metrics = cx.text_engine.font_metrics(font_size);
+                let baseline_y = row_y
+                    + compute_control_text_baseline_y(
+                        row_height,
+                        metrics.ascent,
+                        metrics.descent,
+                        theme.typography.baseline_offset,
+                    );
+                let text_y = baseline_y - metrics.ascent;
+                cx.text_engine
+                    .draw(&run, content_x, text_y, value_color, cx.scene);
+            }
+        }
+
+        cx.scene.end_clip();
     }
 }
 
