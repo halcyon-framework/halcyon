@@ -34,9 +34,10 @@ use crate::utils::id::TreeWidgetId;
 use crate::widgets::tabular_view::column::ColumnId;
 
 use super::policy::PropertyEditorPolicy;
+use crate::engines::cell_source::{PermissionAction, PermissionQuery, PermissionResult};
+
 use super::types::{
-    AdvanceDirection, ColumnKind, PermissionAction, PermissionQuery, PermissionResult,
-    PropertyDataSource, PropertyNode, PropertyNodeKind,
+    AdvanceDirection, ColumnKind, PropertyDataSource, PropertyNode, PropertyNodeKind,
 };
 
 // ----------------------------------------------------------------------------

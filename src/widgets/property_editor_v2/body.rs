@@ -54,10 +54,9 @@ use crate::widgets::tabular_view::column::ColumnId;
 
 use super::core::{ColumnIntent, EditIntent, PEIntent, PropertyEditorCore, TreeIntent};
 use super::editor_registry::create_edit_widget;
-use super::types::{
-    ColumnKind, EditExitReason, PermissionAction, PermissionQuery, PermissionResult,
-    PropertyNodeKind,
-};
+use crate::engines::cell_source::{PermissionAction, PermissionQuery, PermissionResult};
+
+use super::types::{ColumnKind, EditExitReason, PropertyNodeKind};
 
 /// SPEC-HAL-260A §14.3: tree indentation per depth level (pixels).
 /// Matches the established PE visual cadence carried over from SPEC-HAL-260.

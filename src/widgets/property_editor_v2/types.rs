@@ -2,18 +2,18 @@
 // SPEC-HAL-260A §5: PropertyEditor Data Model
 // =============================================================================
 //
-// PropertyValue and Cell + the CellSource trait live in
+// PropertyValue, Cell, the CellSource trait, and the permission gate
+// types (PermissionQuery / PermissionAction / PermissionResult) live in
 // `src/engines/cell_source/mod.rs` — universal cell-access foundation
-// shared with future tabular widgets (flat data grids, spreadsheets).
+// shared across cell-bearing widgets (PropertyEditor, TreeView, future
+// flat data grids, future spreadsheets).
 //
 // This file holds the PE-specific types:
 //   - PropertyNode: tree-structural row metadata (node_id, label, parent
 //     linkage, section flag). NO value — values come from the CellSource
 //     via cell(row_id, column_id).
-//   - PropertyDataSource: extends CellSource with tree topology (nodes())
-//     and the §13 permission gate.
-//   - ColumnKind, EditExitReason, AdvanceDirection, PermissionQuery /
-//     PermissionAction / PermissionResult.
+//   - PropertyDataSource: extends CellSource with tree topology (nodes()).
+//   - ColumnKind, EditExitReason, AdvanceDirection.
 
 use crate::engines::cell_source::CellSource;
 
@@ -71,18 +71,12 @@ pub struct PropertyNode {
 /// Data source for PropertyEditor.
 ///
 /// Extends `CellSource` (universal cell access — `cell()`, `commit_cell()`,
-/// `validate()`, `revision()`) with PE-specific concerns: tree topology
-/// (`nodes()`) and the §13 permission gate.
+/// `validate()`, `revision()`, `permission_check()`) with PE-specific
+/// tree topology (`nodes()`).
 pub trait PropertyDataSource: CellSource {
     /// Return the full property tree (rows as PropertyNode topology). Cell
     /// values come separately via `CellSource::cell()`.
     fn nodes(&self) -> Vec<PropertyNode>;
-
-    /// Per-cell permission gate. Default: always permit (preserves today's
-    /// behavior for callers that have not opted into the access policy).
-    fn permission_check(&self, _query: PermissionQuery) -> PermissionResult {
-        PermissionResult::Permit
-    }
 }
 
 // ----------------------------------------------------------------------------
@@ -129,44 +123,4 @@ pub enum EditExitReason {
 pub enum AdvanceDirection {
     Next,
     Previous,
-}
-
-// ----------------------------------------------------------------------------
-// §5.6 Permission types
-// ----------------------------------------------------------------------------
-
-/// Query passed to `PropertyDataSource::permission_check`.
-pub struct PermissionQuery {
-    pub row_id: u64,
-    /// `None` when the action is row-wide (Focus, Select, Tree). `Some(idx)`
-    /// when the action is cell-specific (Edit, Activate).
-    pub column_index: Option<usize>,
-    pub action: PermissionAction,
-}
-
-/// Action being checked. `#[non_exhaustive]` per SPEC-HAL-260A §5.6: the
-/// access policy port (deferred per §16) extends this enum without breaking
-/// callers.
-#[non_exhaustive]
-#[derive(Copy, Clone, Debug)]
-pub enum PermissionAction {
-    /// Move focus to the cell / row.
-    Focus,
-    /// Select the row.
-    Select,
-    /// Begin an edit session.
-    Edit,
-    /// Activate (e.g., toggle Bool, expand Section).
-    Activate,
-    /// Extend selection via drag.
-    DragExtend,
-    /// Tree-structural action (expand / collapse).
-    Tree,
-}
-
-/// Permission gate result.
-#[derive(Copy, Clone, Debug)]
-pub enum PermissionResult {
-    Permit,
-    Deny,
 }

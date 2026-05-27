@@ -241,6 +241,48 @@ pub enum RowArchetype {
 }
 
 // ----------------------------------------------------------------------------
+// Permission gate types — query / action / result.
+// ----------------------------------------------------------------------------
+
+/// Query passed to `CellSource::permission_check`. Identifies the cell or
+/// row being acted on and the action being attempted.
+pub struct PermissionQuery {
+    pub row_id: u64,
+    /// `None` when the action is row-wide (Focus, Select, Tree).
+    /// `Some(idx)` when the action is cell-specific (Edit, Activate),
+    /// where `idx` is the column's index in the consumer widget's
+    /// registered display order.
+    pub column_index: Option<usize>,
+    pub action: PermissionAction,
+}
+
+/// Action being checked. `#[non_exhaustive]` so the action set can widen
+/// over time without breaking trait implementors.
+#[non_exhaustive]
+#[derive(Copy, Clone, Debug)]
+pub enum PermissionAction {
+    /// Move focus to the cell / row.
+    Focus,
+    /// Select the row.
+    Select,
+    /// Begin an edit session.
+    Edit,
+    /// Activate (e.g., toggle Bool, expand Section).
+    Activate,
+    /// Extend selection via drag.
+    DragExtend,
+    /// Tree-structural action (expand / collapse).
+    Tree,
+}
+
+/// Permission gate result.
+#[derive(Copy, Clone, Debug)]
+pub enum PermissionResult {
+    Permit,
+    Deny,
+}
+
+// ----------------------------------------------------------------------------
 // CellSource trait — the universal cell-access seam.
 // ----------------------------------------------------------------------------
 
@@ -291,4 +333,18 @@ pub trait CellSource {
     /// Monotonic revision counter. Consumer widgets re-read cells when
     /// revision changes.
     fn revision(&self) -> u64;
+
+    /// Per-cell access policy gate. Default: always permit (preserves
+    /// behavior for consumers that have not opted into a non-trivial
+    /// access policy).
+    ///
+    /// Cell-bearing widgets that surface interactive operations
+    /// (selection, edit, activation, drag-extend, tree expansion) route
+    /// those operations through `permission_check` before applying them.
+    /// A consumer-provided source returns `PermissionResult::Deny` to
+    /// reject; the widget treats `Deny` as a silent no-op (no error,
+    /// no validation feedback — the action simply does not occur).
+    fn permission_check(&self, _query: PermissionQuery) -> PermissionResult {
+        PermissionResult::Permit
+    }
 }
