@@ -108,30 +108,6 @@ pub struct PropertyEditorBody {
     /// Mounted when the row has children AND is visible; unmounted otherwise.
     /// Identical pattern to TreeViewBody. Reconciled in B4.
     disclosure_toggles: HashMap<u64, NodeId>,
-
-    // ------------------------------------------------------------------------
-    // Active edit-session tracking (SPEC §6.3, §6.5, §14.2 step 6).
-    // ------------------------------------------------------------------------
-    /// NodeId of the currently-mounted edit-session editor child, if any.
-    /// Used by B6 to remove the editor from the tree when
-    /// `core.edit_session` clears (INV-PE-TREE-DEFERRED — tree-structural
-    /// mutations happen in layout, not in event handlers).
-    current_edit_node: Option<NodeId>,
-    /// `(row_id, column_id)` of the cell whose editor is mounted as
-    /// `current_edit_node`. Tracks tree truth, not state truth — set in
-    /// the same layout step that calls `add_child` for the editor, cleared
-    /// in the same step that calls `remove_node`. Paired with
-    /// `current_edit_node`: both are `Some` together or `None` together,
-    /// never one without the other.
-    ///
-    /// Read by paint to decide `is_edit_cell` during the gap between a
-    /// commit/cancel event (which clears `core.edit_session` synchronously)
-    /// and the layout pass that removes the editor child from the tree
-    /// (INV-PE-TREE-DEFERRED). During that gap, `edit_session_cell` is
-    /// `None` but the editor child is still mounted; Body MUST skip inline
-    /// cell-value drawing for the cell or both renderings paint at the
-    /// same rect.
-    current_edit_cell: Option<(u64, ColumnId)>,
 }
 
 impl PropertyEditorBody {
@@ -147,8 +123,6 @@ impl PropertyEditorBody {
             content_height: 0.0,
             tree_col_clip: None,
             disclosure_toggles: HashMap::new(),
-            current_edit_node: None,
-            current_edit_cell: None,
         }
     }
 
@@ -466,161 +440,48 @@ impl Widget for PropertyEditorBody {
             },
         );
 
-        // SPEC §14.2 step 6: edit-session editor reconciliation. SPEC §6.3:
-        // the edit-session editor is mount-on-demand; one editor active
-        // at a time (INV-PE-SINGLE-EDIT). Body observes `core.edit_session`
-        // and transitions its `current_edit_node` accordingly.
-        //
-        // State machine:
-        //   edit_session None  + current_edit_node None  → no-op.
-        //   edit_session None  + current_edit_node Some → unmount.
-        //   edit_session Some + current_edit_node None  → mount.
-        //   edit_session Some + current_edit_node Some → reposition only.
-        //
-        // Change-cell ("session X ends, session Y begins") spans TWO
-        // layout passes — INV-PE-SINGLE-EDIT forces the caller (B7 / O3)
-        // to clear the old session before issuing Begin for the new
-        // cell.
-
-        let core_b6 = self.core.borrow();
-        let value_col_ids_b6: Vec<ColumnId> = core_b6.value_column_ids.clone();
-        let body_slots_b6: Vec<_> = core_b6.cms.hts().column_layout().body_slots().collect();
-        let session_snapshot: Option<(u64, ColumnId)> = core_b6
-            .edit_session
-            .as_ref()
-            .map(|s| (s.row_id, s.column_id));
-        drop(core_b6);
-
-        // Step 6a: mount / unmount transition.
-        if session_snapshot.is_none() {
-            if let Some(node) = self.current_edit_node.take() {
-                cx.tree.remove_node(node);
-                // Paired with current_edit_node — clear in the same layout
-                // step that removes the editor child. Body's paint reads
-                // this field to decide `is_edit_cell` (tree truth, not
-                // state truth) — see the field doc comment.
-                self.current_edit_cell = None;
-            }
-        } else if self.current_edit_node.is_none() {
-            let (row_id, column_id) = session_snapshot.unwrap();
-
-            // Read initial cell value via a short borrow. PropertyValue
-            // is cloneable; we clone out so the data source borrow ends
-            // before mounting (which uses self.core for the closure).
-            let initial_value: Option<PropertyValue> = self
-                .core
-                .borrow()
-                .data_source
-                .as_ref()
-                .and_then(|ds| ds.borrow().cell(row_id, column_id).map(|c| c.value));
-
-            if let Some(initial_value) = initial_value {
-                let core_rc = self.core.clone();
-                let captured_row_id = row_id;
-                let captured_col_id = column_id;
+        // SPEC §14.2 step 6: edit-session editor reconciliation. CMS
+        // owns the mount-on-demand state machine; PE supplies the per-
+        // variant editor factory (`editor_registry::create_edit_widget`)
+        // and the on_exit routing that funnels through `dispatch_intent`
+        // (INV-PE-INTENT-FUNNEL).
+        let core_rc = self.core.clone();
+        self.core.borrow_mut().cms.reconcile_edit_session(
+            cx,
+            self_node_id,
+            &self.visible_rows,
+            move |row_id, column_id, initial_value| {
+                let core_for_callback = core_rc.clone();
                 let on_exit: Box<dyn Fn(EditExitReason, Option<PropertyValue>)> =
                     Box::new(move |reason, value| {
-                        // Route the editor's exit signal through the
-                        // intent funnel — INV-PE-INTENT-FUNNEL.
                         let intent = match (reason, value) {
                             (EditExitReason::Commit, Some(v)) => {
                                 Some(PEIntent::Edit(EditIntent::Commit {
-                                    row_id: captured_row_id,
-                                    column_id: captured_col_id,
+                                    row_id,
+                                    column_id,
                                     new_value: v,
                                 }))
                             }
                             (EditExitReason::Cancel | EditExitReason::ForcedCancel, _) => {
-                                Some(PEIntent::Edit(EditIntent::Cancel {
-                                    row_id: captured_row_id,
-                                    column_id: captured_col_id,
-                                }))
+                                Some(PEIntent::Edit(EditIntent::Cancel { row_id, column_id }))
                             }
                             (EditExitReason::CommitAndAdvance { direction }, Some(v)) => {
                                 Some(PEIntent::Edit(EditIntent::CommitAndAdvance {
-                                    row_id: captured_row_id,
-                                    column_id: captured_col_id,
+                                    row_id,
+                                    column_id,
                                     new_value: v,
                                     direction,
                                 }))
                             }
-                            // (Commit, None) and (CommitAndAdvance, None):
-                            // editor signaled commit with no value → drop.
                             _ => None,
                         };
                         if let Some(intent) = intent {
-                            core_rc.borrow_mut().dispatch_intent(intent);
+                            core_for_callback.borrow_mut().dispatch_intent(intent);
                         }
                     });
-
-                let widget = create_edit_widget(&initial_value, (row_id, column_id), on_exit);
-
-                // SPEC §7.3 cell_widget_key (same encoding as B5 — tag
-                // bit 0 = 1, node_id high bits, column_index mid bits).
-                let col_idx = value_col_ids_b6
-                    .iter()
-                    .position(|&id| id == column_id)
-                    .unwrap_or(0);
-                let key_u64 =
-                    ((row_id & 0x0000_FFFF_FFFF_FFFF) << 16) | ((col_idx as u64 & 0x7FFF) << 1) | 1;
-                let key = Some(WidgetKey::U64(key_u64));
-                let child = cx.tree.add_child(self_node_id, widget, key, 0);
-                self.current_edit_node = Some(child);
-                self.current_edit_cell = Some((row_id, column_id));
-
-                // Populate the session's editor identity fields. SPEC
-                // §8.1: `editor_node_id` is read by Body's next-pass
-                // reconciliation; `child_widget_id` is read by Phase O /
-                // B7 for keyboard event routing into the editor.
-                let widget_id = cx.tree.widget_id_for_node(child);
-                if let Some(session) = self.core.borrow_mut().edit_session.as_mut() {
-                    session.editor_node_id = Some(child);
-                    session.child_widget_id = widget_id;
-                }
-
-                // SPEC-HAL-328 §3.1 deferred-focus mechanism. The editor
-                // was mounted this layout pass; request framework focus +
-                // capture for it post-layout so KeyboardAuthorityMode
-                // transitions Navigation → Capture immediately on edit-mode
-                // entry. Without this, the editor mounts visually but
-                // framework keyboard mode stays in Navigation — keys leak
-                // to PE Outer's row navigation regardless of which gesture
-                // (DoubleClick / 'i' / Enter on the row) triggered the edit.
-                //
-                // Same mechanism PE Outer uses via LayoutContext::defer_focus_to_self
-                // (widget/mod.rs:122-132); for the editor child, Body sets
-                // the field directly because `current_node` is Body's own
-                // node, not the editor's.
-                //
-                // The framework's post-layout handler (app.rs `deferred_focus`
-                // consumer) calls request_focus_for_widget then
-                // enter_capture_for_widget (the latter conditional on
-                // editor's `capture_eligible()`). All PE v2 editor types
-                // (TextField, ColorPickerField, KeybindEditor, ComboBox)
-                // return `true` for capture_eligible.
-                cx.tree.deferred_focus = Some(child);
-            }
-        }
-
-        // Step 6b: position the active editor (whether just-mounted or
-        // persisted from previous pass). Editor occupies the full cell
-        // rect — slot.width × row_height at (slot.x, row top). If the
-        // row scrolled out of view (no entry in visible_rows), the
-        // editor stays in the tree but isn't laid out this pass; when
-        // the row scrolls back in, it gets repositioned. Active session
-        // is NOT cancelled by scroll (SPEC §11.2).
-        if let Some(editor_node) = self.current_edit_node {
-            if let Some((row_id, column_id)) = session_snapshot {
-                let vi = self.visible_rows.iter().position(|vr| vr.node_id == row_id);
-                let slot = body_slots_b6.iter().find(|s| s.column_id == column_id);
-                if let (Some(vi), Some(slot)) = (vi, slot) {
-                    let editor_constraints = Constraints::tight(Size::new(slot.width, row_height));
-                    cx.layout_child(editor_node, editor_constraints);
-                    let by = (self.first_sorted + vi) as f32 * row_height;
-                    cx.set_child_rect(editor_node, RectF::new(slot.x, by, slot.width, row_height));
-                }
-            }
-        }
+                create_edit_widget(initial_value, (row_id, column_id), on_exit)
+            },
+        );
 
         // SPEC §14.2 step 7: tree_col_clip in widget-local coordinates.
         // Height = content_height (not viewport) because the clip lives
@@ -893,10 +754,8 @@ impl Widget for PropertyEditorBody {
         let column_kinds: HashMap<ColumnId, ColumnKind> = core.column_kinds.clone();
         let focused_column = core.focus.col_id();
         let focus_key = core.selection.focused_key();
-        let edit_session_cell = core
-            .edit_session
-            .as_ref()
-            .map(|es| (es.row_id, es.column_id));
+        let edit_session_cell = core.cms.edit_session().map(|es| (es.row_id, es.column_id));
+        let cms_current_edit_cell = core.cms.current_edit_cell();
         let hovered_cell = core.hovered_cell;
         let hovered_sep = core.hovered_separator;
         let active_sep = core.active_resize_separator;
@@ -985,7 +844,7 @@ impl Widget for PropertyEditorBody {
                 // re-queried from the source during paint.
                 let cell_opt: Option<&Cell> = core.cms.realized_cell_value(row_id, slot.column_id);
                 let is_edit_cell = edit_session_cell == Some((row_id, slot.column_id))
-                    || self.current_edit_cell == Some((row_id, slot.column_id));
+                    || cms_current_edit_cell == Some((row_id, slot.column_id));
                 let is_bool_cell =
                     matches!(cell_opt.map(|c| &c.value), Some(PropertyValue::Bool(_)));
 
@@ -1250,8 +1109,8 @@ impl Widget for PropertyEditorBody {
                     let edit_session_snapshot = self
                         .core
                         .borrow()
-                        .edit_session
-                        .as_ref()
+                        .cms
+                        .edit_session()
                         .map(|s| (s.row_id, s.column_id));
                     if let Some((sess_row, sess_col)) = edit_session_snapshot {
                         let same_cell = cell_hit
@@ -1526,8 +1385,8 @@ impl Widget for PropertyEditorBody {
                     let edit_session_snapshot = self
                         .core
                         .borrow()
-                        .edit_session
-                        .as_ref()
+                        .cms
+                        .edit_session()
                         .map(|s| (s.row_id, s.column_id));
                     if let Some((sess_row, sess_col)) = edit_session_snapshot {
                         if sess_row == node_id && sess_col == col_id {

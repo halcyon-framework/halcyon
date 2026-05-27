@@ -220,9 +220,6 @@ impl PropertyEditor {
                 focus: PeFocus::None,
                 last_data_column: None,
 
-                // --- Edit state ---
-                edit_session: None,
-
                 // --- Drag selection ---
                 selection_drag_anchor: None,
                 selection_drag_active: false,

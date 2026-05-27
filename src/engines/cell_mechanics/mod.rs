@@ -48,14 +48,35 @@ use crate::core::layout::Constraints;
 use crate::core::math::{RectF, Size};
 use crate::core::paint::LAYER_CONTENT;
 use crate::core::text_engine::compute_control_text_baseline_y;
-use crate::core::widget::{LayoutContext, PaintContext};
+use crate::core::widget::{LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::{NodeId, WidgetKey};
 use crate::engines::cell_source::{
     Cell, CellSource, PermissionAction, PermissionQuery, PermissionResult, PropertyValue, Severity,
 };
 use crate::engines::hierarchical::{HierarchicalTabularSubstrate, VisibleRow};
+use crate::utils::id::TreeWidgetId;
 use crate::widgets::checkbox::Checkbox;
 use crate::widgets::tabular_view::column::ColumnId;
+
+/// Active edit session — one cell currently being edited via a
+/// mount-on-demand editor child. INV-PE-SINGLE-EDIT: at most one session
+/// is active across CMS state at any time.
+///
+/// `child_widget_id` and `editor_node_id` are populated by
+/// `reconcile_edit_session` immediately after `cx.tree.add_child` returns.
+/// Both are `None` while the session is in the request-pending state
+/// (between an `EditIntent::Begin` and the next layout pass that mounts
+/// the editor).
+pub struct EditSession {
+    pub row_id: u64,
+    pub column_id: ColumnId,
+    /// Editor's widget id, set after the editor is mounted.
+    pub child_widget_id: Option<TreeWidgetId>,
+    /// Editor's tree node id, set after the editor is mounted. Used by
+    /// `reconcile_edit_session` to find and remove the editor child when
+    /// the session ends (INV-PE-TREE-DEFERRED).
+    pub editor_node_id: Option<NodeId>,
+}
 
 /// CellMechanicsSubstrate — composes HTS, adds cell-mechanics state.
 pub struct CellMechanicsSubstrate {
@@ -99,6 +120,30 @@ pub struct CellMechanicsSubstrate {
     /// SPEC-HAL-260A §6.2 (Bool cells get an always-mounted Checkbox).
     /// SPEC-HAL-260A §7.3 (cell_widget_key bit-packing for child identity).
     always_mounted_editors: HashMap<(u64, ColumnId), NodeId>,
+
+    /// Active edit-session state (SPEC-HAL-260A §8.1). State truth: this
+    /// field is set/cleared by the consumer's intent funnel and read by
+    /// the substrate's `reconcile_edit_session` to drive the mount /
+    /// unmount transition. `Some` while a session is active;
+    /// `child_widget_id` and `editor_node_id` populate during the layout
+    /// pass that mounts the editor.
+    edit_session: Option<EditSession>,
+
+    /// Tree truth: NodeId of the currently-mounted editor child, if any.
+    /// Paired with `current_edit_cell` — both are `Some` together or
+    /// `None` together. Used by `reconcile_edit_session` to drive the
+    /// state machine. Read by `is_edit_cell` for paint-time suppression
+    /// of inline cell content on the cell that hosts the editor.
+    current_edit_node: Option<NodeId>,
+
+    /// Tree truth: `(row_id, column_id)` of the cell whose editor is
+    /// mounted as `current_edit_node`. INV-PE-TREE-DEFERRED — during the
+    /// gap between a commit/cancel event (which clears `edit_session`
+    /// synchronously) and the next layout pass that removes the editor
+    /// child, `edit_session` is `None` but `current_edit_cell` still
+    /// names the cell. `is_edit_cell` reads BOTH so consumers correctly
+    /// suppress inline rendering across that gap.
+    current_edit_cell: Option<(u64, ColumnId)>,
 }
 
 impl CellMechanicsSubstrate {
@@ -112,6 +157,9 @@ impl CellMechanicsSubstrate {
             content_width_cache_scale: f32::NAN,
             realized_cell_values: HashMap::new(),
             always_mounted_editors: HashMap::new(),
+            edit_session: None,
+            current_edit_node: None,
+            current_edit_cell: None,
         }
     }
 
@@ -630,6 +678,165 @@ impl CellMechanicsSubstrate {
                     child_node,
                     RectF::new(cb_x, by, checkbox_size, checkbox_size),
                 );
+            }
+        }
+    }
+
+    /// Read-only access to the active edit session, if any.
+    pub fn edit_session(&self) -> Option<&EditSession> {
+        self.edit_session.as_ref()
+    }
+
+    /// Set or clear the active edit session. The consumer's intent funnel
+    /// calls this from `apply_edit_intent` arms — Begin sets `Some(...)`;
+    /// Cancel / accepted-Commit clear with `None`. The reconcile pass on
+    /// the next layout transitions the editor child mount accordingly.
+    pub fn set_edit_session(&mut self, session: Option<EditSession>) {
+        self.edit_session = session;
+    }
+
+    /// Tree truth: cell whose editor is currently mounted, if any.
+    pub fn current_edit_cell(&self) -> Option<(u64, ColumnId)> {
+        self.current_edit_cell
+    }
+
+    /// Convenience predicate for paint-time suppression: returns `true`
+    /// when the cell is the active edit cell (state truth) OR the
+    /// currently-mounted-editor cell (tree truth across the
+    /// INV-PE-TREE-DEFERRED gap).
+    pub fn is_edit_cell(&self, row_id: u64, column_id: ColumnId) -> bool {
+        self.edit_session.as_ref().map(|s| (s.row_id, s.column_id)) == Some((row_id, column_id))
+            || self.current_edit_cell == Some((row_id, column_id))
+    }
+
+    /// Reconcile the active edit-session editor child (mount-on-demand).
+    ///
+    /// State machine (SPEC-HAL-260A §14.2 step 6):
+    ///   - `edit_session` None  + `current_edit_node` None  → no-op.
+    ///   - `edit_session` None  + `current_edit_node` Some → unmount.
+    ///   - `edit_session` Some + `current_edit_node` None  → mount via
+    ///                                                       `create_editor`.
+    ///   - `edit_session` Some + `current_edit_node` Some → reposition only.
+    ///
+    /// Mount uses the consumer-supplied `create_editor` factory closure to
+    /// construct the editor widget for the cell's `PropertyValue`. The
+    /// closure is called at most once per reconcile (only on the
+    /// None → Some transition).
+    ///
+    /// CMS does not know about specific editor widget types (TextField,
+    /// ComboBox, ColorPickerField, KeybindEditor, etc.) — those are
+    /// widget-tier concerns. The consumer's factory wires whatever
+    /// commit / cancel routing it owns (PE: through `dispatch_intent`).
+    ///
+    /// SPEC §7.3 cell_widget_key encoding matches
+    /// `reconcile_always_mounted_editors`: tag bit 0 = 1, node_id high
+    /// 48 bits, column_index (body-slot ordinal) 15 bits.
+    ///
+    /// SPEC-HAL-328 §3.1 deferred-focus mechanism: on mount, the editor's
+    /// node id is written to `cx.tree.deferred_focus` so the framework
+    /// post-layout handler requests focus + capture for the editor —
+    /// KeyboardAuthorityMode transitions Navigation → Capture immediately.
+    pub fn reconcile_edit_session<F>(
+        &mut self,
+        cx: &mut LayoutContext<'_>,
+        self_node_id: NodeId,
+        visible_rows: &[VisibleRow],
+        create_editor: F,
+    ) where
+        F: FnOnce(u64, ColumnId, &PropertyValue) -> Box<dyn Widget>,
+    {
+        let session_snapshot: Option<(u64, ColumnId)> =
+            self.edit_session.as_ref().map(|s| (s.row_id, s.column_id));
+
+        let row_height = self.hts.row_height();
+        let scroll_offset = self.hts.scroll_offset();
+        let first_sorted = if row_height > 0.0 {
+            (scroll_offset / row_height).floor() as usize
+        } else {
+            0
+        };
+
+        let body_slot_ids: Vec<ColumnId> = self
+            .hts
+            .column_layout()
+            .body_slots()
+            .map(|s| s.column_id)
+            .collect();
+
+        // Step 6a: mount / unmount transition.
+        if session_snapshot.is_none() {
+            if let Some(node) = self.current_edit_node.take() {
+                cx.tree.remove_node(node);
+                self.current_edit_cell = None;
+            }
+        } else if self.current_edit_node.is_none() {
+            let (row_id, column_id) = session_snapshot.unwrap();
+
+            // Read initial value from the realized-cell cache (CMS-3);
+            // CellSource is never queried at this phase.
+            let initial_value: Option<PropertyValue> = self
+                .realized_cell_value(row_id, column_id)
+                .map(|c| c.value.clone());
+
+            if let Some(initial_value) = initial_value {
+                let widget = create_editor(row_id, column_id, &initial_value);
+
+                // SPEC §7.3 cell_widget_key: tag bit 0 = 1; node_id high
+                // 48 bits in bits 16-63; column_index (body-slot ordinal)
+                // 15 bits in bits 1-15. Same encoding as
+                // `reconcile_always_mounted_editors`.
+                let slot_idx = body_slot_ids
+                    .iter()
+                    .position(|&id| id == column_id)
+                    .unwrap_or(0);
+                let key_u64 = ((row_id & 0x0000_FFFF_FFFF_FFFF) << 16)
+                    | ((slot_idx as u64 & 0x7FFF) << 1)
+                    | 1;
+                let key = Some(WidgetKey::U64(key_u64));
+                let child = cx.tree.add_child(self_node_id, widget, key, 0);
+                self.current_edit_node = Some(child);
+                self.current_edit_cell = Some((row_id, column_id));
+
+                // Populate session's post-mount identity fields.
+                let widget_id = cx.tree.widget_id_for_node(child);
+                if let Some(session) = self.edit_session.as_mut() {
+                    session.editor_node_id = Some(child);
+                    session.child_widget_id = widget_id;
+                }
+
+                // SPEC-HAL-328 §3.1 deferred-focus: request focus + capture
+                // for the editor post-layout.
+                cx.tree.deferred_focus = Some(child);
+            }
+        }
+
+        // Step 6b: position the active editor (whether just-mounted or
+        // persisted from the previous pass). Editor occupies the full cell
+        // rect — slot.width × row_height at (slot.x, row top). If the row
+        // scrolled out of view (no entry in visible_rows), the editor
+        // stays in the tree but isn't laid out this pass; when the row
+        // scrolls back in, it gets repositioned. Active session is NOT
+        // cancelled by scroll (SPEC §11.2).
+        let slot_geom: HashMap<ColumnId, (f32, f32)> = self
+            .hts
+            .column_layout()
+            .body_slots()
+            .map(|s| (s.column_id, (s.x, s.width)))
+            .collect();
+
+        if let Some(editor_node) = self.current_edit_node {
+            if let Some((row_id, column_id)) = session_snapshot {
+                let vi = visible_rows.iter().position(|vr| vr.node_id == row_id);
+                let slot_data = slot_geom.get(&column_id);
+                if let (Some(vi), Some((slot_x, slot_width))) = (vi, slot_data) {
+                    let editor_constraints = Constraints::tight(Size::new(*slot_width, row_height));
+                    cx.layout_child(editor_node, editor_constraints);
+                    let by = (first_sorted + vi) as f32 * row_height;
+                    cx.set_child_rect(
+                        editor_node,
+                        RectF::new(*slot_x, by, *slot_width, row_height),
+                    );
+                }
             }
         }
     }

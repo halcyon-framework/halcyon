@@ -27,8 +27,7 @@ use crate::core::ordered_selection::{
     OrderedIndex, OrderedSelectionAction, OrderedSelectionState, reduce_ordered_selection,
 };
 use crate::core::scroll_container::HorizontalScrollLink;
-use crate::core::widget_tree::NodeId;
-use crate::engines::cell_mechanics::CellMechanicsSubstrate;
+use crate::engines::cell_mechanics::{CellMechanicsSubstrate, EditSession};
 use crate::engines::cell_source::PropertyValue;
 use crate::engines::hierarchical::NodeMeta;
 use crate::utils::id::TreeWidgetId;
@@ -40,24 +39,6 @@ use crate::engines::cell_source::{PermissionAction, PermissionQuery, PermissionR
 use super::types::{
     AdvanceDirection, ColumnKind, PropertyDataSource, PropertyNode, PropertyNodeKind,
 };
-
-// ----------------------------------------------------------------------------
-// §8.1 EditSession
-// ----------------------------------------------------------------------------
-
-/// SPEC-HAL-260A §8.1: the active edit session. At most one is `Some` at
-/// any time (INV-PE-SINGLE-EDIT).
-pub struct EditSession {
-    pub row_id: u64,
-    pub column_id: ColumnId,
-    /// Editor's widget id, set after the editor is mounted in Body's
-    /// layout pass.
-    pub child_widget_id: Option<TreeWidgetId>,
-    /// Editor's tree node id, set in the same pass. Used by Body's
-    /// edit-session reconciliation to find and remove the editor child
-    /// when the session ends (deferred tree mutation — INV-PE-TREE-DEFERRED).
-    pub editor_node_id: Option<NodeId>,
-}
 
 // ----------------------------------------------------------------------------
 // §8.1 / §10.1 PeFocus — variant-typed cell-mode cursor
@@ -233,9 +214,6 @@ pub(crate) struct PropertyEditorCore {
     /// Data row whose prior `Cell.col_id` is not navigable on the new row,
     /// and by `apply_column_intent` on every Data-column transition.
     pub(crate) last_data_column: Option<ColumnId>,
-
-    // --- Edit state (single-edit invariant) ---
-    pub(crate) edit_session: Option<EditSession>,
 
     // --- Drag selection (TreeView pattern) ---
     pub(crate) selection_drag_anchor: Option<u64>,
@@ -630,23 +608,20 @@ impl PropertyEditorCore {
                     let mut ds_mut = ds.borrow_mut();
                     let accepted = ds_mut.commit_cell(row_id, column_id, new_value.clone());
                     if accepted {
-                        // Clear validation error and clear the edit
-                        // session if this commit ended one. Bool's
-                        // always-mounted Checkbox does not open a
-                        // session, so the check is a no-op for Bool but
-                        // active for future inline-editor commits.
+                        // Clear validation error and the edit session if
+                        // this commit ended one. Bool's always-mounted
+                        // Checkbox does not open a session, so the check
+                        // is a no-op for Bool but active for inline-editor
+                        // commits.
                         self.validation_error = None;
-                        if self.edit_session.as_ref().map(|s| (s.row_id, s.column_id))
+                        if self.cms.edit_session().map(|s| (s.row_id, s.column_id))
                             == Some((row_id, column_id))
                         {
-                            self.edit_session = None;
+                            self.cms.set_edit_session(None);
                         }
                     } else {
                         // Commit rejected per SPEC §5.3 — capture the
-                        // `validate` error message. None if validate
-                        // returned Ok despite commit_cell rejecting
-                        // (consumer's prerogative; PE displays whatever
-                        // validate returned).
+                        // `validate` error message.
                         self.validation_error =
                             ds_mut.validate(row_id, column_id, &new_value).err();
                     }
@@ -655,35 +630,33 @@ impl PropertyEditorCore {
             // INV-PE-SINGLE-EDIT: reject Begin if a session is already
             // active. Caller (B7 / O3) must end any existing session via
             // Cancel or Commit first. The new session is created with
-            // both `child_widget_id` and `editor_node_id` as None; Body's
-            // reconciliation step (B6) mounts the editor and populates
-            // both fields after `add_child`.
+            // both `child_widget_id` and `editor_node_id` as None; CMS's
+            // `reconcile_edit_session` on the next layout pass mounts the
+            // editor and populates both fields after `add_child`.
             EditIntent::Begin { row_id, column_id } => {
-                if self.edit_session.is_some() {
+                if self.cms.edit_session().is_some() {
                     return;
                 }
-                self.edit_session = Some(EditSession {
+                self.cms.set_edit_session(Some(EditSession {
                     row_id,
                     column_id,
                     child_widget_id: None,
                     editor_node_id: None,
-                });
+                }));
                 self.validation_error = None;
             }
             // Clear the session only if it matches the cell. Stale Cancel
             // intents (already-ended or different-cell session) are
-            // silent no-ops — the caller is responsible for tracking
-            // which session it's ending.
+            // silent no-ops.
             EditIntent::Cancel { row_id, column_id } => {
-                if self.edit_session.as_ref().map(|s| (s.row_id, s.column_id))
+                if self.cms.edit_session().map(|s| (s.row_id, s.column_id))
                     == Some((row_id, column_id))
                 {
-                    self.edit_session = None;
+                    self.cms.set_edit_session(None);
                     self.validation_error = None;
                 }
             }
-            // CommitAndAdvance → O3 (keyboard advance handler — needs
-            // column nav from §10.2).
+            // CommitAndAdvance → keyboard advance handler (step 7).
             EditIntent::CommitAndAdvance { .. } => {}
         }
     }

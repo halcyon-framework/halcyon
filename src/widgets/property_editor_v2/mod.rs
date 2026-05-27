@@ -32,10 +32,9 @@ pub use crate::engines::cell_source::{
     RowArchetype,
 };
 
+pub use crate::engines::cell_mechanics::EditSession;
 pub use body::PropertyEditorBody;
-pub use core::{
-    ColumnIntent, DataLayerIntent, EditIntent, EditSession, PEIntent, PeFocus, TreeIntent,
-};
+pub use core::{ColumnIntent, DataLayerIntent, EditIntent, PEIntent, PeFocus, TreeIntent};
 pub use footer::PropertyEditorFooter;
 pub use policy::{
     EditDisposition, EditTrigger, EmptyAreaClickAction, HeaderClickAction, HoverAction,
