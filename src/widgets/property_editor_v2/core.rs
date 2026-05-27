@@ -271,21 +271,6 @@ pub(crate) struct PropertyEditorCore {
 
     // --- Validation feedback (display cache only; §3.5 FORBID-DLS-1) ---
     pub(crate) validation_error: Option<String>,
-
-    // --- Content-width measurement cache (elastic column resolution) ---
-    //
-    // PE measures elastic-column content widths by shaping every cell's
-    // display_text against its own text_engine and recording the per-column
-    // maximum. The result is written to `hts.set_column_content_width`,
-    // where the resolver uses it as the elastic floor (SPEC-HAL-180).
-    //
-    // Cache invalidates when the data source's revision counter bumps
-    // (data changed → remeasure) or scale_factor changes (DPI changed →
-    // remeasure). Sentinel `u64::MAX` / `f32::NAN` initial values force a
-    // first-pass measurement at the first layout after data source
-    // registration.
-    pub(crate) content_width_cache_revision: u64,
-    pub(crate) content_width_cache_scale: f32,
 }
 
 // ----------------------------------------------------------------------------

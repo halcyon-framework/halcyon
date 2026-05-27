@@ -8,13 +8,12 @@
 // always-mounted-editor reconciliation, edit-session lifecycle,
 // per-variant editor construction, cell-mode hit-test, cell-mode focus,
 // edit-mode keyboard routing, permission enforcement, validation feedback,
-// content-width measurement. Extraction lands incrementally across the
-// follow-up tasks; PE v2 internals migrate to read through CMS, then
-// TreeView wires as the second consumer.
+// content-width measurement. Extraction lands incrementally; PE v2 internals
+// migrate to read through CMS, then TreeView wires as the second consumer.
 //
 // Composition over subsumption: CMS owns an HTS field. HTS remains an
 // independent engine for any consumer that wants topology + virtualization
-// without cell mechanics. CMS is a higher-level engine that adds the
+// without cell mechanics. CMS is a higher-level substrate that adds the
 // cell-mechanics layer on top.
 //
 // Generic parameter over substrate trait is the right end-state for when
@@ -22,32 +21,60 @@
 // — premature generics carry an ergonomic cost. Generalization arrives
 // with the third consumer.
 //
-// Non-goals (same as HTS — SPEC-HAL-259 §13): no rendering API, no UI
-// events, no gesture handling. Those belong to consumer widget bodies.
+// Tier note: CMS accepts a `LayoutContext` in measurement / realization
+// methods (text shaping, child mounting in future steps). Layout-time access
+// is engine-acceptable; paint-time access is not, and the eventual paint
+// dispatch will route through `PaintContext` only at the paint phase, not
+// during state mutation.
 //
-// INV-CMS-001: HTS is owned. No alias, no shared reference. All HTS
-//              access from CMS consumers routes through `hts()` /
-//              `hts_mut()`.
-// INV-CMS-002: No widget, layout, or rendering dependency. Engine tier
-//              only — same constraint that governs HTS, ColumnGeometryEngine,
-//              and the others under `src/engines/`.
+// INV-CMS-001: HTS is owned. No alias, no shared reference. All HTS access
+//              from CMS consumers routes through `hts()` / `hts_mut()`.
+// INV-CMS-002: No paint primitives, no UI events, no gesture handling.
+//              Those belong to consumer widget bodies.
+// INV-CMS-003: Content-width cache invalidates on cell-source revision
+//              change or scale_factor change. Sentinel initial values
+//              (`u64::MAX` / `f32::NAN`) force first-pass measurement after
+//              cell-source registration.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use crate::core::widget::LayoutContext;
+use crate::engines::cell_source::{CellSource, PropertyValue};
 use crate::engines::hierarchical::HierarchicalTabularSubstrate;
+use crate::widgets::tabular_view::column::ColumnId;
 
 /// CellMechanicsSubstrate — composes HTS, adds cell-mechanics state.
-///
-/// At this stage the struct is empty beyond the HTS composition. Subsequent
-/// extraction tasks add fields one mechanism at a time, each landing with
-/// its PE v2 rewire so the test suite stays green throughout the migration.
 pub struct CellMechanicsSubstrate {
     hts: HierarchicalTabularSubstrate,
+
+    /// Universal cell-access handle. Cloned and pushed in by the consumer
+    /// widget when it registers a data source. Read by `prepare_layout`
+    /// for content-width measurement (SPEC-HAL-180) and by future
+    /// realization / paint / edit machinery.
+    cell_source: Option<Rc<RefCell<dyn CellSource>>>,
+
+    /// Content-width cache: data revision at last measurement. INV-CMS-003.
+    /// Sentinel `u64::MAX` forces a first-pass measurement on first
+    /// `prepare_layout` after cell-source registration.
+    content_width_cache_revision: u64,
+
+    /// Content-width cache: scale factor at last measurement. INV-CMS-003.
+    /// Sentinel `f32::NAN` forces a first-pass measurement on first
+    /// `prepare_layout` after cell-source registration. NaN compared by `!=`
+    /// is always true, which is the intended behavior.
+    content_width_cache_scale: f32,
 }
 
 impl CellMechanicsSubstrate {
-    /// Construct a new CMS with a default-initialized HTS.
+    /// Construct a new CMS with a default-initialized HTS and an empty
+    /// content-width cache (sentinel values force first-pass measurement).
     pub fn new() -> Self {
         Self {
             hts: HierarchicalTabularSubstrate::new(),
+            cell_source: None,
+            content_width_cache_revision: u64::MAX,
+            content_width_cache_scale: f32::NAN,
         }
     }
 
@@ -61,6 +88,148 @@ impl CellMechanicsSubstrate {
     /// route through this accessor.
     pub fn hts_mut(&mut self) -> &mut HierarchicalTabularSubstrate {
         &mut self.hts
+    }
+
+    /// Register the cell source. Setting `None` clears the source; any
+    /// previously-measured elastic content widths remain in HTS until
+    /// the next `prepare_layout` runs.
+    pub fn set_cell_source(&mut self, source: Option<Rc<RefCell<dyn CellSource>>>) {
+        self.cell_source = source;
+    }
+
+    /// Layout-phase preparation. Runs content-width measurement when the
+    /// cache is stale (revision change or scale change), then resolves HTS
+    /// column geometry. Consumer bodies call this once per layout pass at
+    /// the composite level (PE Outer / future TreeView Outer), BEFORE any
+    /// child layout that depends on `column_layout()` / `total_width()`.
+    ///
+    /// SPEC-HAL-180 (content-aware elastic columns): measurement writes
+    /// per-column max widths to `hts.set_column_content_width`; the
+    /// resolver uses them as the elastic floor.
+    /// SPEC-PM-016-R5: `CellSource::cell()` is O(1) per call.
+    pub fn prepare_layout(
+        &mut self,
+        cx: &mut LayoutContext<'_>,
+        available_width: f32,
+        scale_factor: f32,
+    ) {
+        let needs_measurement = {
+            let current_rev = self
+                .cell_source
+                .as_ref()
+                .map(|cs| cs.borrow().revision())
+                .unwrap_or(0);
+            current_rev != self.content_width_cache_revision
+                || scale_factor != self.content_width_cache_scale
+        };
+        if needs_measurement {
+            self.measure_elastic_content_widths(cx, scale_factor);
+        }
+        self.hts.resolve_geometry(available_width, scale_factor);
+    }
+
+    /// Measure max content width per elastic column by shaping every
+    /// cell's `display_text` at the consumer's font/scale, then write
+    /// results to `hts.set_column_content_width`.
+    ///
+    /// Visual-domain measurement (font, padding, swatch geometry) lives
+    /// here in the substrate, not in the data source — Constitution
+    /// Pillar D (data sources are pure data).
+    ///
+    /// Iteration shape: O(rows × elastic_columns). Acceptable because
+    /// measurement is gated by the cache and runs only on data-revision
+    /// or scale changes — not on every layout pass.
+    fn measure_elastic_content_widths(&mut self, cx: &mut LayoutContext<'_>, scale_factor: f32) {
+        let font_size = cx.theme.typography.font_size;
+        let data_text_padding = cx.theme.geometry.text_field.padding_x;
+
+        let elastic_columns: Vec<ColumnId> = self
+            .hts
+            .column_model()
+            .columns()
+            .iter()
+            .filter(|c| c.flex.is_some() && c.visible)
+            .map(|c| c.id)
+            .collect();
+
+        let current_revision = self
+            .cell_source
+            .as_ref()
+            .map(|cs| cs.borrow().revision())
+            .unwrap_or(0);
+
+        if elastic_columns.is_empty() {
+            // No elastic columns — clear cache markers so a future
+            // elastic-column registration triggers measurement on the
+            // first frame after registration.
+            self.content_width_cache_revision = u64::MAX;
+            self.content_width_cache_scale = f32::NAN;
+            return;
+        }
+
+        let Some(source_rc) = self.cell_source.clone() else {
+            // No cell source — nothing to measure. Clear elastic content
+            // widths (revert to flex_share behavior).
+            for col_id in &elastic_columns {
+                self.hts.set_column_content_width(*col_id, None);
+            }
+            return;
+        };
+
+        let row_height = self.hts.row_height();
+        // Color-cell swatch + gap. Matches per-variant paint geometry
+        // (see TreeView dispatch and future shared paint).
+        let swatch_overhead = (row_height - 6.0).max(0.0) + 4.0;
+
+        let mut max_per_column: std::collections::HashMap<ColumnId, f32> =
+            elastic_columns.iter().map(|id| (*id, 0.0_f32)).collect();
+
+        // Borrow the cell source once; iterate node_ids via topology.
+        // CMS does not require `PropertyDataSource::nodes()` — it reads row
+        // identity from the substrate it already owns. This keeps the
+        // `CellSource` contract universal across non-PE consumers.
+        {
+            let source = source_rc.borrow();
+            let topology = self.hts.topology();
+            let node_count = topology.node_count();
+            for i in 0..node_count {
+                let node_id = topology.node_id(i);
+                for col_id in &elastic_columns {
+                    let cell_opt = source.cell(node_id, *col_id);
+                    if let Some(cell) = cell_opt {
+                        let display = cell.value.display_text();
+                        if display.is_empty() {
+                            continue;
+                        }
+                        let run = cx.text_engine.shape(&display, font_size);
+                        let text_overhead = 2.0 * data_text_padding;
+                        let cell_swatch = if matches!(cell.value, PropertyValue::Color(_)) {
+                            swatch_overhead
+                        } else {
+                            0.0
+                        };
+                        let total = run.width + text_overhead + cell_swatch;
+                        if let Some(slot) = max_per_column.get_mut(col_id) {
+                            if total > *slot {
+                                *slot = total;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Write measurements + update cache markers.
+        for (col_id, max_width) in &max_per_column {
+            let value = if *max_width > 0.0 {
+                Some(*max_width)
+            } else {
+                None
+            };
+            self.hts.set_column_content_width(*col_id, value);
+        }
+        self.content_width_cache_revision = current_revision;
+        self.content_width_cache_scale = scale_factor;
     }
 }
 
