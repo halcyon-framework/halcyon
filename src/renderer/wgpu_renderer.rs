@@ -16,7 +16,7 @@ use crate::platform::native_font_backend_directwrite::DirectWriteBackend;
 #[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
 use crate::platform::native_font_backend_freetype::FreeTypeBackend;
 
-use crate::core::math::RectF;
+use crate::core::math::{RectF, snap_to_physical};
 #[cfg(target_arch = "wasm32")]
 use crate::platform::native_font_backend_glyphon::GlyphonBackend;
 use crate::renderer::FrameEpoch;
@@ -4698,7 +4698,7 @@ impl WgpuRenderer {
             if let Some(scene) = surface_scene {
                 // Build vertices/indices from this surface's primitives
                 let (surf_vertices, surf_indices) =
-                    self.build_buffers_from_surface_primitives(&scene.primitives);
+                    self.build_buffers_from_surface_primitives(&scene.primitives, scale_factor);
 
                 // Adjust batch ranges for global buffer offset and clone
                 // SPEC-HAL-263: Per-pipeline offset adjustment
@@ -5017,6 +5017,7 @@ impl WgpuRenderer {
     fn build_buffers_from_surface_primitives(
         &self,
         primitives: &[crate::renderer::batcher::FlatPrimitive],
+        scale_factor: f32,
     ) -> (Vec<RectVertex>, Vec<u16>) {
         let mut vertices = Vec::new();
         let mut indices = Vec::new();
@@ -5036,18 +5037,28 @@ impl WgpuRenderer {
                     self.add_rect(rect, fill_color, &mut vertices, &mut indices);
                     let bw = *border_width;
                     if bw > 0.0 {
-                        let top = RectF::new(rect.x, rect.y, rect.width, bw);
+                        // SPEC-HAL-266: Quantize stroke geometry to the device-pixel
+                        // grid. Snap each outer edge to a whole device pixel and round
+                        // the stroke thickness to a whole number of device pixels (>= 1).
+                        // Without this, a `bw`-logical edge scales to `bw * scale_factor`
+                        // device px at a fractional origin and rasterizes as 1px or 2px
+                        // depending on sub-pixel phase, producing uneven top/bottom
+                        // borders that drift with scroll at fractional DPI.
+                        let sf = scale_factor;
+                        let x0 = snap_to_physical(rect.x, sf);
+                        let y0 = snap_to_physical(rect.y, sf);
+                        let x1 = snap_to_physical(rect.x + rect.width, sf);
+                        let y1 = snap_to_physical(rect.y + rect.height, sf);
+                        let bw = ((bw * sf).round().max(1.0)) / sf;
+                        let w = x1 - x0;
+                        let h = y1 - y0;
+                        let top = RectF::new(x0, y0, w, bw);
                         self.add_rect(&top, border_color, &mut vertices, &mut indices);
-                        let bottom = RectF::new(rect.x, rect.y + rect.height - bw, rect.width, bw);
+                        let bottom = RectF::new(x0, y1 - bw, w, bw);
                         self.add_rect(&bottom, border_color, &mut vertices, &mut indices);
-                        let left = RectF::new(rect.x, rect.y + bw, bw, rect.height - 2.0 * bw);
+                        let left = RectF::new(x0, y0 + bw, bw, h - 2.0 * bw);
                         self.add_rect(&left, border_color, &mut vertices, &mut indices);
-                        let right = RectF::new(
-                            rect.x + rect.width - bw,
-                            rect.y + bw,
-                            bw,
-                            rect.height - 2.0 * bw,
-                        );
+                        let right = RectF::new(x1 - bw, y0 + bw, bw, h - 2.0 * bw);
                         self.add_rect(&right, border_color, &mut vertices, &mut indices);
                     }
                 }
