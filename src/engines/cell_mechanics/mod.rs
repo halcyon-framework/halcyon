@@ -607,6 +607,19 @@ impl CellMechanicsSubstrate {
     ) where
         F: Fn(u64, ColumnId, bool) + Clone + 'static,
     {
+        // An empty visible window means this is a transient/measure layout
+        // pass (e.g. content-aware elastic column resolution invokes layout
+        // with a zero viewport). Reconciling here would compute an empty
+        // eligibility set and tear down the entire always-mounted pool via
+        // stale-removal, then remount it next pass with fresh NodeIds. That
+        // churn destroys the pointer capture a Checkbox holds between Down
+        // and Up, dropping the release so the toggle never fires. An empty
+        // window carries no eligibility signal — skip the pass entirely and
+        // preserve the pool; the next non-empty pass re-syncs it.
+        if visible_rows.is_empty() {
+            return;
+        }
+
         let row_height = self.hts.row_height();
         let scroll_offset = self.hts.scroll_offset();
         let first_sorted = if row_height > 0.0 {
