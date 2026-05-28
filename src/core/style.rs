@@ -70,7 +70,7 @@ impl BorderStyle {
             inner_rect,
             fill_color,
             RoundedCorners::uniform(inner_radius),
-            z_index + 1,
+            z_index,
             None,
         );
     }

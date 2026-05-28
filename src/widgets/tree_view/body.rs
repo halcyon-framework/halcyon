@@ -409,22 +409,14 @@ impl Widget for TreeViewBody {
         let content_width = self.core.borrow().hts.column_layout().total_width();
         let row_bg_width = content_width.max(rect.width);
 
-        // Background at LAYER_CONTENT - 2: must draw before guides (LAYER_CONTENT - 1)
-        // and content (LAYER_CONTENT). Lower z_layer guarantees ordering regardless of
-        // clip_hash variance across scroll ticks.
-        cx.scene.push_rect(
-            RectF::new(
-                rect.x,
-                rect.y,
-                row_bg_width,
-                self.content_height.max(rect.height),
-            ),
-            crate::core::paint::Color::from_hex(0xFF00FF),
-            LAYER_CONTENT - 2,
-            None,
-        );
-
         if self.visible_rows.is_empty() {
+            // Empty viewport still gets a row-background substrate, viewport-bounded.
+            cx.scene.push_rect(
+                RectF::new(rect.x, rect.y, row_bg_width, rect.height),
+                theme.colors.list.row_background,
+                LAYER_CONTENT - 2,
+                None,
+            );
             return;
         }
 
@@ -450,6 +442,24 @@ impl Widget for TreeViewBody {
         // INV-TV-PAINT-CONTENT-COORDS: Canonical Y for every per-row primitive.
         // All passes use this — no per-pass drift, no visible-index-only variant.
         let row_y_abs = |vi: usize| -> f32 { snapped_y + (first_sorted + vi) as f32 * row_height };
+
+        // Row background at LAYER_CONTENT - 2: below guides (LAYER_CONTENT - 1), content
+        // (LAYER_CONTENT), and the per-row selection fills (also LAYER_CONTENT - 2, pushed
+        // below with higher order_key so they composite on top).
+        //
+        // INV-TV-BG-VISIBLE-EXTENT: height spans the visible-row extent, never the full
+        // scroll content height. A full-content background emits a quad of logical height
+        // total_count * row_height; for large topologies that exceeds the GPU guard band
+        // and the rect-pipeline draw for the entire z=0 batch (this background plus the
+        // co-batched selection fills) is discarded — neither reaches the framebuffer.
+        // Same extent the guide clip uses: row_y_abs(0), visible_rows.len() * row_height.
+        let bg_height = (self.visible_rows.len() as f32 * row_height).max(rect.height);
+        cx.scene.push_rect(
+            RectF::new(base_x, row_y_abs(0), row_bg_width, bg_height),
+            theme.colors.list.row_background,
+            LAYER_CONTENT - 2,
+            None,
+        );
 
         // Precompute column slot lookups — deterministic, no per-row iteration dependence.
         let tree_slot =
