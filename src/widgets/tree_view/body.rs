@@ -419,7 +419,7 @@ impl Widget for TreeViewBody {
                 row_bg_width,
                 self.content_height.max(rect.height),
             ),
-            theme.colors.list.row_background,
+            crate::core::paint::Color::from_hex(0xFF00FF),
             LAYER_CONTENT - 2,
             None,
         );
@@ -462,6 +462,14 @@ impl Widget for TreeViewBody {
             let is_selected = core.selection.is_selected(vr.node_id);
             let is_focused = core.selection.is_focused(vr.node_id);
             if is_selected || is_focused {
+                eprintln!(
+                    "[FOCUS-DIAG] node={} is_selected={} is_focused={} core.focused={} sel_branch={}",
+                    vr.node_id,
+                    is_selected,
+                    is_focused,
+                    core.focused,
+                    if core.focused { "row_selected" } else { "row_selected_inactive" }
+                );
                 let row_y = row_y_abs(i);
                 let row_rect = RectF::new(base_x, row_y, row_bg_width, row_height);
                 if is_selected {
