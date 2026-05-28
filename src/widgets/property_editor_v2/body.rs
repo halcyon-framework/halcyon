@@ -68,12 +68,6 @@ const TREE_INDENT_STEP: f32 = 20.0;
 /// itself.
 const TREE_CONTROL_WIDTH: f32 = 16.0;
 
-/// Hit-test slop for column separator detection (pixels, each side).
-/// PointerDown within this distance of a separator's centerline bubbles
-/// to outer/header for resize-arming (INV-RESIZE-ARM-FORWARDING).
-/// Matches `TreeViewBody`'s value.
-const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
-
 /// SPEC-HAL-260A §4.1, §6.1: row-content widget inside PE Outer's
 /// ScrollArea. Shares `PropertyEditorCore` with PE Outer through
 /// `Rc<RefCell<...>>`. Owns layout, paint, body pointer events; does NOT
@@ -126,115 +120,55 @@ impl PropertyEditorBody {
         }
     }
 
-    /// Hit-test: viewport-local Y → visible row index.
+    /// Hit-test: viewport-local Y → visible-row index.
     ///
-    /// `local_y` is viewport-local (pointer global Y − widget global rect Y).
-    /// Adds scroll offset to convert to content Y, maps to sorted row index,
-    /// then offsets by `first_sorted` to get an index into
-    /// `self.visible_rows`. Mirror of `TreeViewBody::hit_test_row`.
+    /// Delegates to `CellMechanicsSubstrate::hit_test_row`, supplying the
+    /// body's layout-cached window (`viewport_height`, `first_sorted`,
+    /// `visible_rows.len()`). CMS reads `row_height` / `scroll_offset` from
+    /// its owned HTS.
     fn hit_test_row(&self, local_y: f32) -> Option<usize> {
         let core = self.core.borrow();
-        let row_height = core.cms.hts().row_height();
-        let scroll_offset = core.cms.hts().scroll_offset();
-        drop(core);
-
-        if row_height <= 0.0 || local_y < 0.0 || local_y >= self.viewport_height {
-            return None;
-        }
-
-        let content_y = local_y + scroll_offset;
-        let sorted_index = (content_y / row_height).floor() as usize;
-
-        if sorted_index < self.first_sorted {
-            return None;
-        }
-        let vi = sorted_index - self.first_sorted;
-        if vi < self.visible_rows.len() {
-            Some(vi)
-        } else {
-            None
-        }
+        core.cms.hit_test_row(
+            local_y,
+            self.viewport_height,
+            self.first_sorted,
+            self.visible_rows.len(),
+        )
     }
 
     /// Hit-test: viewport-local (X, Y) → (node_id, column_id).
     ///
-    /// Combines `hit_test_row` for the row axis with a body-slot scan for
-    /// the column axis. Horizontal scroll is folded in via
-    /// `horizontal_scroll_link`. Returns None if either axis misses — row
-    /// outside the visible range OR X outside every column slot. NonData
-    /// (tree) columns are returned same as Data columns; the caller
-    /// classifies via `column_kinds` if needed.
+    /// Delegates to `CellMechanicsSubstrate::hit_test_cell`, supplying the
+    /// body's layout-cached window and the horizontal scroll offset.
+    /// Returns `None` over band rows and outside every column slot.
     fn hit_test_cell(&self, local_x: f32, local_y: f32) -> Option<(u64, ColumnId)> {
-        let vi = self.hit_test_row(local_y)?;
-        let node_id = self.visible_rows.get(vi)?.node_id;
-
         let core = self.core.borrow();
-        // SPEC-HAL-260A §5.5.1 / §10.5: band rows (Section / SubSection)
-        // are hit-tested as whole-row units, not as collections of
-        // cells. `hit_test_cell` returns `None` for any pointer over a
-        // band row — disclosure click routing, hover signal, focus, and
-        // activation flow through `hit_test_row` + `is_section_row` at
-        // the call sites (PointerMove, PointerDown, DoubleClick). The
-        // disclosure-toggle child widget handles its own pointer events
-        // via the widget-tree hit-test, unaffected by this branch.
-        if core.is_section_row(node_id) {
-            return None;
-        }
         let scroll_x = core
             .horizontal_scroll_link
             .as_ref()
             .map_or(0.0, |l| l.get());
-        // SPEC-HAL-168 INVARIANT-6: event-path code must read column
-        // geometry via the non-panicking gate. `set_column_width` (called
-        // from PE's column-resize Move handler) invalidates geometry and
-        // schedules a re-layout; Move events arriving before that layout
-        // pass see `resolved == false`. Returning None matches the
-        // "no-hit" outcome already produced when the X lands in any
-        // non-column gap — the next event after re-resolve computes
-        // against fresh geometry.
-        let slots: Vec<_> = core.cms.hts().try_column_layout()?.body_slots().collect();
-        drop(core);
-
-        let geometry_x = local_x + scroll_x;
-        let col_id = slots
-            .iter()
-            .find(|s| geometry_x >= s.x && geometry_x < s.x + s.width)
-            .map(|s| s.column_id)?;
-        Some((node_id, col_id))
+        core.cms.hit_test_cell(
+            local_x,
+            local_y,
+            self.viewport_height,
+            self.first_sorted,
+            &self.visible_rows,
+            scroll_x,
+        )
     }
 
     /// Check whether viewport-local X falls on a column separator.
     ///
-    /// PointerDown on a separator bubbles to outer/header for
-    /// resize-arming instead of being consumed as a row click
-    /// (INV-RESIZE-ARM-FORWARDING). Slop is symmetric around each
-    /// separator's centerline (`slot.x + slot.width - 1.0`). Mirror of
-    /// `TreeViewBody::is_on_separator`.
+    /// Delegates to `CellMechanicsSubstrate::is_on_separator` with the
+    /// horizontal scroll offset. PointerDown on a separator bubbles to
+    /// outer/header for resize-arming (INV-RESIZE-ARM-FORWARDING).
     fn is_on_separator(&self, local_x: f32) -> bool {
         let core = self.core.borrow();
         let scroll_x = core
             .horizontal_scroll_link
             .as_ref()
             .map_or(0.0, |l| l.get());
-        // SPEC-HAL-168 INVARIANT-6: event-path read gate. Geometry can be
-        // invalidated mid-drag by `set_column_width` and not yet re-
-        // resolved. Returning false matches the "no separator under
-        // pointer" outcome — the click bubbles to outer/header for
-        // resize-arming as it would for any non-separator X.
-        let slots: Vec<_> = match core.cms.hts().try_column_layout() {
-            Some(view) => view.body_slots().collect(),
-            None => return false,
-        };
-        drop(core);
-
-        if slots.len() <= 1 {
-            return false;
-        }
-
-        let geometry_x = local_x + scroll_x;
-        slots[..slots.len() - 1].iter().any(|slot| {
-            (geometry_x - (slot.x + slot.width - 1.0)).abs() <= SEPARATOR_HIT_HALF_WIDTH
-        })
+        core.cms.is_on_separator(local_x, scroll_x)
     }
 }
 

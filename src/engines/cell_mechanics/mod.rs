@@ -51,12 +51,18 @@ use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::{NodeId, WidgetKey};
 use crate::engines::cell_source::{
-    Cell, CellSource, PermissionAction, PermissionQuery, PermissionResult, PropertyValue, Severity,
+    Cell, CellSource, PermissionAction, PermissionQuery, PermissionResult, PropertyValue,
+    RowArchetype, Severity,
 };
 use crate::engines::hierarchical::{HierarchicalTabularSubstrate, VisibleRow};
 use crate::utils::id::TreeWidgetId;
 use crate::widgets::checkbox::Checkbox;
 use crate::widgets::tabular_view::column::ColumnId;
+
+/// Hit-test slop for column separator detection (pixels, each side).
+/// PointerDown within this distance of a separator's centerline bubbles
+/// to the consumer's resize-arming path (INV-RESIZE-ARM-FORWARDING).
+const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
 
 /// SPEC-HAL-260A §10.1: the cell-mode cursor. A single variant value
 /// encoding both the row-axis projection of selection focus and the
@@ -579,6 +585,117 @@ impl CellMechanicsSubstrate {
         }
 
         cx.scene.end_clip();
+    }
+
+    /// Cell-mode hit-test, row axis: viewport-local Y → visible-row index.
+    ///
+    /// Adds `scroll_offset` to convert `local_y` to content Y, maps to the
+    /// sorted row index via `row_height`, then offsets by `first_sorted` to
+    /// index into the consumer's visible window (`visible_count` rows).
+    /// Returns `None` when `local_y` is outside the viewport or the
+    /// resolved index falls outside the window.
+    ///
+    /// `row_height` / `scroll_offset` come from the owned HTS; the window
+    /// (`viewport_height`, `first_sorted`, `visible_count`) is supplied by
+    /// the consumer body, which caches it at layout time.
+    pub fn hit_test_row(
+        &self,
+        local_y: f32,
+        viewport_height: f32,
+        first_sorted: usize,
+        visible_count: usize,
+    ) -> Option<usize> {
+        let row_height = self.hts.row_height();
+        let scroll_offset = self.hts.scroll_offset();
+
+        if row_height <= 0.0 || local_y < 0.0 || local_y >= viewport_height {
+            return None;
+        }
+
+        let content_y = local_y + scroll_offset;
+        let sorted_index = (content_y / row_height).floor() as usize;
+
+        if sorted_index < first_sorted {
+            return None;
+        }
+        let vi = sorted_index - first_sorted;
+        if vi < visible_count {
+            Some(vi)
+        } else {
+            None
+        }
+    }
+
+    /// Cell-mode hit-test, cell resolution: viewport-local (X, Y) →
+    /// `(node_id, column_id)`.
+    ///
+    /// Combines `hit_test_row` for the row axis with a body-slot scan for
+    /// the column axis. Horizontal scroll is folded in via `scroll_x`.
+    ///
+    /// Band rows are hit-tested as whole-row units, never as cells:
+    /// returns `None` over any row whose `CellSource::row_archetype` is
+    /// `RowArchetype::Band` (SPEC-HAL-260A §5.5.1 / §10.5). This is the
+    /// universal seam — consumers project their richer row kinds (e.g.
+    /// PE's `PropertyNodeKind`) to the binary archetype in their
+    /// `CellSource` impl. When no cell source is registered the row is
+    /// treated as data (no band-skip), matching the no-data outcome.
+    ///
+    /// SPEC-HAL-168 INVARIANT-6: column geometry is read through the
+    /// non-panicking gate (`try_column_layout`). A resize Move arriving
+    /// before the re-layout pass sees `resolved == false`; returning `None`
+    /// matches the no-hit outcome for any X outside a column slot.
+    pub fn hit_test_cell(
+        &self,
+        local_x: f32,
+        local_y: f32,
+        viewport_height: f32,
+        first_sorted: usize,
+        visible_rows: &[VisibleRow],
+        scroll_x: f32,
+    ) -> Option<(u64, ColumnId)> {
+        let vi = self.hit_test_row(local_y, viewport_height, first_sorted, visible_rows.len())?;
+        let node_id = visible_rows.get(vi)?.node_id;
+
+        if let Some(source_rc) = self.cell_source.as_ref() {
+            if source_rc.borrow().row_archetype(node_id) == RowArchetype::Band {
+                return None;
+            }
+        }
+
+        let slots: Vec<_> = self.hts.try_column_layout()?.body_slots().collect();
+
+        let geometry_x = local_x + scroll_x;
+        let col_id = slots
+            .iter()
+            .find(|s| geometry_x >= s.x && geometry_x < s.x + s.width)
+            .map(|s| s.column_id)?;
+        Some((node_id, col_id))
+    }
+
+    /// Cell-mode hit-test, separator axis: whether viewport-local X falls
+    /// on a column separator.
+    ///
+    /// Slop is symmetric (`SEPARATOR_HIT_HALF_WIDTH`) around each
+    /// separator's centerline (`slot.x + slot.width - 1.0`). The last
+    /// column has no trailing separator. Horizontal scroll is folded in
+    /// via `scroll_x`.
+    ///
+    /// SPEC-HAL-168 INVARIANT-6: geometry read through the non-panicking
+    /// gate; `false` when geometry is unresolved mid-resize.
+    pub fn is_on_separator(&self, local_x: f32, scroll_x: f32) -> bool {
+        let slots: Vec<_> = match self.hts.try_column_layout() {
+            Some(view) => view.body_slots().collect(),
+            None => return false,
+        };
+
+        if slots.len() <= 1 {
+            return false;
+        }
+
+        let geometry_x = local_x + scroll_x;
+        slots[..slots.len() - 1].iter().any(|slot| {
+            (geometry_x - (slot.x + slot.width - 1.0)).abs() <= SEPARATOR_HIT_HALF_WIDTH
+        })
     }
 
     /// Reconcile always-mounted Bool editor children (Checkboxes) for
