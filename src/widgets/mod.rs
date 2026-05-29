@@ -18,6 +18,7 @@ pub mod action_palette;
 pub mod breadcrumbs;
 pub mod busy_indicator;
 pub mod button;
+pub(crate) mod cell_editor_factory;
 pub mod checkbox;
 pub mod color_picker;
 pub mod color_picker_field;

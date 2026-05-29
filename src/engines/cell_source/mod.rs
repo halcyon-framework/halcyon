@@ -29,6 +29,7 @@
 
 use crate::core::paint::Color;
 use crate::core::scene::linear_to_srgb;
+use crate::core::widget::Widget;
 use crate::model::tabular::column::ColumnId;
 use crate::runtime::actions::Shortcut;
 
@@ -374,4 +375,27 @@ pub enum EditExitReason {
 pub enum AdvanceDirection {
     Next,
     Previous,
+}
+
+// ----------------------------------------------------------------------------
+// CellEditorFactory — constructs the editor widget for a cell entering edit.
+// ----------------------------------------------------------------------------
+
+/// Maps a `PropertyValue` variant to its editor widget, wiring the editor's
+/// commit/cancel callbacks to `on_exit`. Defined at the engine tier so the
+/// cell-mechanics substrate can hold a `Box<dyn CellEditorFactory>` without
+/// depending on widget-tier types; implemented at the widget tier
+/// (`DefaultCellEditorFactory`, `src/widgets/cell_editor_factory.rs`), where
+/// the editor widgets live. Same engine-trait / widget-impl split as
+/// `CellSource`.
+///
+/// `cell_key` is `(row_id, column_id)`. `on_exit(reason, value)` is the sink
+/// the editor's callbacks fire into; the host decides what happens on exit.
+pub(crate) trait CellEditorFactory {
+    fn create_editor(
+        &self,
+        value: &PropertyValue,
+        cell_key: (u64, ColumnId),
+        on_exit: Box<dyn Fn(EditExitReason, Option<PropertyValue>)>,
+    ) -> Box<dyn Widget>;
 }
