@@ -1123,22 +1123,6 @@ impl Batcher {
         let clip_state = self.clip_state();
         let key = DrawBatchKey::rect(clip_state.hash, z_index);
         let order_key = self.next_order_key();
-        if z_index == crate::core::paint::LAYER_CONTENT - 2 {
-            eprintln!(
-                "[SEL-DIAG] z={} clip_hash={} order_key={} rect=({:.1},{:.1},{:.1},{:.1}) color=({:.3},{:.3},{:.3},{:.3})",
-                z_index,
-                clip_state.hash,
-                order_key,
-                scrolled_rect.x,
-                scrolled_rect.y,
-                scrolled_rect.width,
-                scrolled_rect.height,
-                color.r,
-                color.g,
-                color.b,
-                color.a
-            );
-        }
         self.primitives.push(FlatPrimitive {
             key,
             data: PrimitiveData::Rect {
