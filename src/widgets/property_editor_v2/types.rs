@@ -13,7 +13,7 @@
 //     linkage, section flag). NO value — values come from the CellSource
 //     via cell(row_id, column_id).
 //   - PropertyDataSource: extends CellSource with tree topology (nodes()).
-//   - ColumnKind, EditExitReason, AdvanceDirection.
+//   - ColumnKind.
 
 use crate::engines::cell_source::CellSource;
 
@@ -96,31 +96,4 @@ pub enum ColumnKind {
     /// columns). Not editable. May render disclosure toggles. May be a
     /// cursor target on Section rows.
     NonData,
-}
-
-// ----------------------------------------------------------------------------
-// §5.5 EditExitReason / AdvanceDirection
-// ----------------------------------------------------------------------------
-
-/// Why an active edit session terminated. Carried in the
-/// `on_exit(EditExitReason, Option<PropertyValue>)` callback signaled by
-/// the editor (or by PE itself in the ForcedCancel path).
-#[derive(Copy, Clone, Debug)]
-pub enum EditExitReason {
-    /// Editor signaled value should be committed.
-    Commit,
-    /// Editor signaled value should be discarded (Escape path).
-    Cancel,
-    /// Editor signaled commit and request cell-mode advance.
-    CommitAndAdvance { direction: AdvanceDirection },
-    /// Editor was forcibly unmounted by PE (e.g., blur policy = Cancel,
-    /// data revision changed mid-edit).
-    ForcedCancel,
-}
-
-/// Direction of cell-mode advance after CommitAndAdvance.
-#[derive(Copy, Clone, Debug)]
-pub enum AdvanceDirection {
-    Next,
-    Previous,
 }

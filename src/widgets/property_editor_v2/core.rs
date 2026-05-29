@@ -36,9 +36,8 @@ use crate::widgets::tabular_view::column::ColumnId;
 use super::policy::PropertyEditorPolicy;
 use crate::engines::cell_source::{PermissionAction, PermissionQuery, PermissionResult};
 
-use super::types::{
-    AdvanceDirection, ColumnKind, PropertyDataSource, PropertyNode, PropertyNodeKind,
-};
+use super::types::{ColumnKind, PropertyDataSource, PropertyNode, PropertyNodeKind};
+use crate::engines::cell_source::AdvanceDirection;
 
 // ----------------------------------------------------------------------------
 // §12.1 PEIntent + sub-intents

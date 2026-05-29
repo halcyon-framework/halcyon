@@ -49,7 +49,7 @@ use crate::widgets::text_field::TextField;
 
 use crate::engines::cell_source::PropertyValue;
 
-use super::types::EditExitReason;
+use crate::engines::cell_source::EditExitReason;
 
 /// SPEC-HAL-260A §6.3: mount-on-demand factory. Given a `PropertyValue`,
 /// returns the corresponding editor widget with `on_exit` wired into the

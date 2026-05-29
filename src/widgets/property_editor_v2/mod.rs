@@ -28,8 +28,8 @@ pub mod types;
 // Re-export the universal cell-access types under PE v2 for ergonomic
 // consumer imports. Sources of truth live in `src/engines/cell_source/`.
 pub use crate::engines::cell_source::{
-    Cell, CellSource, PermissionAction, PermissionQuery, PermissionResult, PropertyValue,
-    RowArchetype,
+    AdvanceDirection, Cell, CellSource, EditExitReason, PermissionAction, PermissionQuery,
+    PermissionResult, PropertyValue, RowArchetype,
 };
 
 pub use crate::engines::cell_mechanics::{EditSession, PeFocus};
@@ -42,7 +42,4 @@ pub use policy::{
     WrapBehavior,
 };
 pub use property_editor::PropertyEditor;
-pub use types::{
-    AdvanceDirection, ColumnKind, EditExitReason, PropertyDataSource, PropertyNode,
-    PropertyNodeKind,
-};
+pub use types::{ColumnKind, PropertyDataSource, PropertyNode, PropertyNodeKind};

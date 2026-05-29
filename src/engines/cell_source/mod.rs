@@ -348,3 +348,30 @@ pub trait CellSource {
         PermissionResult::Permit
     }
 }
+
+// ----------------------------------------------------------------------------
+// Editor-exit vocabulary — how an active edit session terminated.
+// ----------------------------------------------------------------------------
+
+/// Why an active edit session terminated. Carried in the
+/// `on_exit(EditExitReason, Option<PropertyValue>)` callback signaled by
+/// the editor (or by the host widget in the ForcedCancel path).
+#[derive(Copy, Clone, Debug)]
+pub enum EditExitReason {
+    /// Editor signaled value should be committed.
+    Commit,
+    /// Editor signaled value should be discarded (Escape path).
+    Cancel,
+    /// Editor signaled commit and request cell-mode advance.
+    CommitAndAdvance { direction: AdvanceDirection },
+    /// Editor was forcibly unmounted by the host (e.g., blur policy =
+    /// Cancel, data revision changed mid-edit).
+    ForcedCancel,
+}
+
+/// Direction of cell-mode advance after CommitAndAdvance.
+#[derive(Copy, Clone, Debug)]
+pub enum AdvanceDirection {
+    Next,
+    Previous,
+}
