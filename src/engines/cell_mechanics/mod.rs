@@ -40,7 +40,7 @@
 //              cell-source registration.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 use crate::core::icon::IconId;
@@ -51,8 +51,8 @@ use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::{NodeId, WidgetKey};
 use crate::engines::cell_source::{
-    Cell, CellSource, PermissionAction, PermissionQuery, PermissionResult, PropertyValue,
-    RowArchetype, Severity,
+    Cell, CellEditorFactory, CellSource, EditExitReason, PermissionAction, PermissionQuery,
+    PermissionResult, PropertyValue, RowArchetype, Severity,
 };
 use crate::engines::hierarchical::{HierarchicalTabularSubstrate, VisibleRow};
 use crate::utils::id::TreeWidgetId;
@@ -124,6 +124,17 @@ pub struct EditSession {
     /// `reconcile_edit_session` to find and remove the editor child when
     /// the session ends (INV-PE-TREE-DEFERRED).
     pub editor_node_id: Option<NodeId>,
+}
+
+/// A recorded editor exit, queued by the substrate-owned sink and drained
+/// by the consumer. Pairs the edited cell's identity with how the editor
+/// exited and the value it carried. The consumer maps each record to its
+/// own intent in its layout pass (see `drain_edit_outcomes`).
+pub struct EditOutcome {
+    pub row: u64,
+    pub col: ColumnId,
+    pub reason: EditExitReason,
+    pub value: Option<PropertyValue>,
 }
 
 /// CellMechanicsSubstrate — composes HTS, adds cell-mechanics state.
@@ -205,6 +216,18 @@ pub struct CellMechanicsSubstrate {
     /// navigable on the new row; written on every data-column
     /// transition.
     last_data_column: Option<ColumnId>,
+
+    /// Editor factory for the substrate-owned edit path. Registered once by
+    /// the consumer via `set_editor_factory`. `None` until registered; the
+    /// owned reconcile path cannot mount an editor without it.
+    editor_factory: Option<Box<dyn CellEditorFactory>>,
+
+    /// Edit-outcome queue. The substrate-owned editor sink pushes an
+    /// `EditOutcome` here on commit / cancel; the consumer drains it via
+    /// `drain_edit_outcomes`. Shared handle (`Rc`): the editor's callback
+    /// holds a clone across frames, so it can push without borrowing the
+    /// substrate.
+    edit_outcomes: Rc<RefCell<VecDeque<EditOutcome>>>,
 }
 
 impl CellMechanicsSubstrate {
@@ -223,6 +246,8 @@ impl CellMechanicsSubstrate {
             current_edit_cell: None,
             focus: PeFocus::None,
             last_data_column: None,
+            editor_factory: None,
+            edit_outcomes: Rc::new(RefCell::new(VecDeque::new())),
         }
     }
 
@@ -243,6 +268,19 @@ impl CellMechanicsSubstrate {
     /// the next `prepare_layout` runs.
     pub fn set_cell_source(&mut self, source: Option<Rc<RefCell<dyn CellSource>>>) {
         self.cell_source = source;
+    }
+
+    /// Register the editor factory used by the substrate-owned edit path.
+    /// The consumer sets this once at setup.
+    pub fn set_editor_factory(&mut self, factory: Box<dyn CellEditorFactory>) {
+        self.editor_factory = Some(factory);
+    }
+
+    /// Drain all queued edit outcomes, clearing the queue. The consumer
+    /// calls this in its layout pass and maps each outcome to its own
+    /// intent.
+    pub fn drain_edit_outcomes(&mut self) -> Vec<EditOutcome> {
+        self.edit_outcomes.borrow_mut().drain(..).collect()
     }
 
     /// Layout-phase preparation. Runs content-width measurement when the
@@ -1049,10 +1087,157 @@ impl CellMechanicsSubstrate {
             }
         }
     }
+
+    /// Reconcile the active edit-session editor child using the substrate's
+    /// own editor factory and outcome sink (mount-on-demand).
+    ///
+    /// Same mount / unmount / reposition state machine as
+    /// `reconcile_edit_session`, but the editor is constructed from the
+    /// registered `editor_factory` rather than a consumer-supplied closure,
+    /// and its commit / cancel callbacks are wired to a substrate-owned sink
+    /// that runs the validation gate and pushes an `EditOutcome` onto the
+    /// queue the consumer drains. Without a registered factory the session
+    /// cannot mount and `current_edit_node` stays `None`.
+    ///
+    /// SPEC §7.3 cell_widget_key encoding and SPEC-HAL-328 §3.1
+    /// deferred-focus are identical to `reconcile_edit_session`.
+    pub fn reconcile_edit_session_owned(
+        &mut self,
+        cx: &mut LayoutContext<'_>,
+        self_node_id: NodeId,
+        visible_rows: &[VisibleRow],
+    ) {
+        let session_snapshot: Option<(u64, ColumnId)> =
+            self.edit_session.as_ref().map(|s| (s.row_id, s.column_id));
+
+        let row_height = self.hts.row_height();
+        let scroll_offset = self.hts.scroll_offset();
+        let first_sorted = if row_height > 0.0 {
+            (scroll_offset / row_height).floor() as usize
+        } else {
+            0
+        };
+
+        let body_slot_ids: Vec<ColumnId> = self
+            .hts
+            .column_layout()
+            .body_slots()
+            .map(|s| s.column_id)
+            .collect();
+
+        // Step 6a: mount / unmount transition.
+        if session_snapshot.is_none() {
+            if let Some(node) = self.current_edit_node.take() {
+                cx.tree.remove_node(node);
+                self.current_edit_cell = None;
+            }
+        } else if self.current_edit_node.is_none() {
+            let (row_id, column_id) = session_snapshot.unwrap();
+
+            // Read initial value from the realized-cell cache (CMS-3);
+            // CellSource is never queried at this phase.
+            let initial_value: Option<PropertyValue> = self
+                .realized_cell_value(row_id, column_id)
+                .map(|c| c.value.clone());
+
+            if let Some(initial_value) = initial_value {
+                // Substrate-owned editor sink: validation gate (currently an
+                // unconditional pass) then push an EditOutcome onto the queue
+                // the consumer drains. The closure holds a clone of the queue
+                // handle, so it can push across frames without borrowing the
+                // substrate.
+                let queue = self.edit_outcomes.clone();
+                let cell = (row_id, column_id);
+                let on_exit: Box<dyn Fn(EditExitReason, Option<PropertyValue>)> =
+                    Box::new(move |reason, value| {
+                        if validate_or_pass(reason, &value) {
+                            queue.borrow_mut().push_back(EditOutcome {
+                                row: cell.0,
+                                col: cell.1,
+                                reason,
+                                value,
+                            });
+                        }
+                    });
+
+                // Construct via the registered factory. Without a factory the
+                // session cannot mount; current_edit_node stays None.
+                let widget: Option<Box<dyn Widget>> = self
+                    .editor_factory
+                    .as_ref()
+                    .map(|factory| factory.create_editor(&initial_value, cell, on_exit));
+
+                if let Some(widget) = widget {
+                    // SPEC §7.3 cell_widget_key: tag bit 0 = 1; node_id high
+                    // 48 bits in bits 16-63; column_index (body-slot ordinal)
+                    // 15 bits in bits 1-15. Same encoding as
+                    // `reconcile_always_mounted_editors`.
+                    let slot_idx = body_slot_ids
+                        .iter()
+                        .position(|&id| id == column_id)
+                        .unwrap_or(0);
+                    let key_u64 = ((row_id & 0x0000_FFFF_FFFF_FFFF) << 16)
+                        | ((slot_idx as u64 & 0x7FFF) << 1)
+                        | 1;
+                    let key = Some(WidgetKey::U64(key_u64));
+                    let child = cx.tree.add_child(self_node_id, widget, key, 0);
+                    self.current_edit_node = Some(child);
+                    self.current_edit_cell = Some((row_id, column_id));
+
+                    // Populate session's post-mount identity fields.
+                    let widget_id = cx.tree.widget_id_for_node(child);
+                    if let Some(session) = self.edit_session.as_mut() {
+                        session.editor_node_id = Some(child);
+                        session.child_widget_id = widget_id;
+                    }
+
+                    // SPEC-HAL-328 §3.1 deferred-focus: request focus +
+                    // capture for the editor post-layout.
+                    cx.tree.deferred_focus = Some(child);
+                }
+            }
+        }
+
+        // Step 6b: position the active editor (whether just-mounted or
+        // persisted from the previous pass). Editor occupies the full cell
+        // rect — slot.width × row_height at (slot.x, row top). Active session
+        // is NOT cancelled by scroll (SPEC §11.2).
+        let slot_geom: HashMap<ColumnId, (f32, f32)> = self
+            .hts
+            .column_layout()
+            .body_slots()
+            .map(|s| (s.column_id, (s.x, s.width)))
+            .collect();
+
+        if let Some(editor_node) = self.current_edit_node {
+            if let Some((row_id, column_id)) = session_snapshot {
+                let vi = visible_rows.iter().position(|vr| vr.node_id == row_id);
+                let slot_data = slot_geom.get(&column_id);
+                if let (Some(vi), Some((slot_x, slot_width))) = (vi, slot_data) {
+                    let editor_constraints = Constraints::tight(Size::new(*slot_width, row_height));
+                    cx.layout_child(editor_node, editor_constraints);
+                    let by = (first_sorted + vi) as f32 * row_height;
+                    cx.set_child_rect(
+                        editor_node,
+                        RectF::new(*slot_x, by, *slot_width, row_height),
+                    );
+                }
+            }
+        }
+    }
 }
 
 impl Default for CellMechanicsSubstrate {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Validation gate for an editor exit. Returns whether the outcome should
+/// be queued (and thus committed downstream by the consumer). Currently an
+/// unconditional pass — no validator is consulted. The conditional (reject
+/// on validation failure, keeping the editor mounted with an error) lands
+/// when the validation subsystem is built; only this function body changes.
+fn validate_or_pass(_reason: EditExitReason, _value: &Option<PropertyValue>) -> bool {
+    true
 }
