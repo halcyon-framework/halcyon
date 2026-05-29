@@ -19,7 +19,6 @@
 
 pub(crate) mod body;
 pub(crate) mod core;
-pub(crate) mod editor_registry;
 pub(crate) mod footer;
 pub mod policy;
 pub(crate) mod property_editor;

@@ -52,7 +52,7 @@ use crate::widgets::disclosure_toggle::DisclosureToggle;
 use crate::widgets::tabular_view::column::ColumnId;
 
 use super::core::{ColumnIntent, EditIntent, PEIntent, PropertyEditorCore, TreeIntent};
-use super::editor_registry::create_edit_widget;
+use crate::engines::cell_mechanics::EditOutcome;
 use crate::engines::cell_source::Cell;
 
 use super::types::{ColumnKind, PropertyNodeKind};
@@ -182,6 +182,22 @@ impl Widget for PropertyEditorBody {
     ) -> LayoutResult {
         let available_width = constraints.max_width;
         let available_height = constraints.max_height;
+
+        // SPEC §14.2: drain the editor-exit outcomes the substrate's owned
+        // edit path recorded and route each through the intent funnel, before
+        // the rest of layout runs — so a committed value is applied (and the
+        // HTS projection rebuilt) before cell realization, and the edit
+        // session is cleared before the reconcile pass below unmounts the
+        // editor.
+        {
+            let mut core = self.core.borrow_mut();
+            let outcomes = core.cms.drain_edit_outcomes();
+            for outcome in outcomes {
+                if let Some(intent) = pe_intent_from_edit_outcome(outcome) {
+                    core.dispatch_intent(intent);
+                }
+            }
+        }
 
         // SPEC §14.2 steps 1–3 + step 7 (partial): pull all HTS-derived
         // values inside one mut borrow, derive cached state outside.
@@ -375,47 +391,15 @@ impl Widget for PropertyEditorBody {
             },
         );
 
-        // SPEC §14.2 step 6: edit-session editor reconciliation. CMS
-        // owns the mount-on-demand state machine; PE supplies the per-
-        // variant editor factory (`editor_registry::create_edit_widget`)
-        // and the on_exit routing that funnels through `dispatch_intent`
-        // (INV-PE-INTENT-FUNNEL).
-        let core_rc = self.core.clone();
-        self.core.borrow_mut().cms.reconcile_edit_session(
+        // SPEC §14.2 step 6: edit-session editor reconciliation. The
+        // substrate owns the mount-on-demand state machine and builds the
+        // editor from its registered factory; editor exits land on the
+        // substrate's outcome queue, drained at the top of this layout pass
+        // and routed through `dispatch_intent` (INV-PE-INTENT-FUNNEL).
+        self.core.borrow_mut().cms.reconcile_edit_session_owned(
             cx,
             self_node_id,
             &self.visible_rows,
-            move |row_id, column_id, initial_value| {
-                let core_for_callback = core_rc.clone();
-                let on_exit: Box<dyn Fn(EditExitReason, Option<PropertyValue>)> =
-                    Box::new(move |reason, value| {
-                        let intent = match (reason, value) {
-                            (EditExitReason::Commit, Some(v)) => {
-                                Some(PEIntent::Edit(EditIntent::Commit {
-                                    row_id,
-                                    column_id,
-                                    new_value: v,
-                                }))
-                            }
-                            (EditExitReason::Cancel | EditExitReason::ForcedCancel, _) => {
-                                Some(PEIntent::Edit(EditIntent::Cancel { row_id, column_id }))
-                            }
-                            (EditExitReason::CommitAndAdvance { direction }, Some(v)) => {
-                                Some(PEIntent::Edit(EditIntent::CommitAndAdvance {
-                                    row_id,
-                                    column_id,
-                                    new_value: v,
-                                    direction,
-                                }))
-                            }
-                            _ => None,
-                        };
-                        if let Some(intent) = intent {
-                            core_for_callback.borrow_mut().dispatch_intent(intent);
-                        }
-                    });
-                create_edit_widget(initial_value, (row_id, column_id), on_exit)
-            },
         );
 
         // SPEC §14.2 step 7: tree_col_clip in widget-local coordinates.
@@ -1494,5 +1478,41 @@ impl WidgetDowncast for PropertyEditorBody {
 
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
+    }
+}
+
+/// Map a substrate edit-outcome to the PE intent that applies it. Mirrors
+/// the routing the edit-session editor callbacks used before the substrate
+/// owned the edit path: Commit / CommitAndAdvance carry the new value;
+/// Cancel and ForcedCancel discard. A Commit / CommitAndAdvance with no
+/// value, or any other combination, yields no intent.
+fn pe_intent_from_edit_outcome(outcome: EditOutcome) -> Option<PEIntent> {
+    let EditOutcome {
+        row,
+        col,
+        reason,
+        value,
+    } = outcome;
+    match (reason, value) {
+        (EditExitReason::Commit, Some(v)) => Some(PEIntent::Edit(EditIntent::Commit {
+            row_id: row,
+            column_id: col,
+            new_value: v,
+        })),
+        (EditExitReason::Cancel | EditExitReason::ForcedCancel, _) => {
+            Some(PEIntent::Edit(EditIntent::Cancel {
+                row_id: row,
+                column_id: col,
+            }))
+        }
+        (EditExitReason::CommitAndAdvance { direction }, Some(v)) => {
+            Some(PEIntent::Edit(EditIntent::CommitAndAdvance {
+                row_id: row,
+                column_id: col,
+                new_value: v,
+                direction,
+            }))
+        }
+        _ => None,
     }
 }

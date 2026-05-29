@@ -121,7 +121,7 @@ pub struct EditSession {
     /// Editor's widget id, set after the editor is mounted.
     pub child_widget_id: Option<TreeWidgetId>,
     /// Editor's tree node id, set after the editor is mounted. Used by
-    /// `reconcile_edit_session` to find and remove the editor child when
+    /// `reconcile_edit_session_owned` to find and remove the editor child when
     /// the session ends (INV-PE-TREE-DEFERRED).
     pub editor_node_id: Option<NodeId>,
 }
@@ -954,138 +954,6 @@ impl CellMechanicsSubstrate {
     /// is the only authorized caller.
     pub fn set_last_data_column(&mut self, col: Option<ColumnId>) {
         self.last_data_column = col;
-    }
-
-    /// Reconcile the active edit-session editor child (mount-on-demand).
-    ///
-    /// State machine (SPEC-HAL-260A §14.2 step 6):
-    ///   - `edit_session` None  + `current_edit_node` None  → no-op.
-    ///   - `edit_session` None  + `current_edit_node` Some → unmount.
-    ///   - `edit_session` Some + `current_edit_node` None  → mount via
-    ///                                                       `create_editor`.
-    ///   - `edit_session` Some + `current_edit_node` Some → reposition only.
-    ///
-    /// Mount uses the consumer-supplied `create_editor` factory closure to
-    /// construct the editor widget for the cell's `PropertyValue`. The
-    /// closure is called at most once per reconcile (only on the
-    /// None → Some transition).
-    ///
-    /// CMS does not know about specific editor widget types (TextField,
-    /// ComboBox, ColorPickerField, KeybindEditor, etc.) — those are
-    /// widget-tier concerns. The consumer's factory wires whatever
-    /// commit / cancel routing it owns (PE: through `dispatch_intent`).
-    ///
-    /// SPEC §7.3 cell_widget_key encoding matches
-    /// `reconcile_always_mounted_editors`: tag bit 0 = 1, node_id high
-    /// 48 bits, column_index (body-slot ordinal) 15 bits.
-    ///
-    /// SPEC-HAL-328 §3.1 deferred-focus mechanism: on mount, the editor's
-    /// node id is written to `cx.tree.deferred_focus` so the framework
-    /// post-layout handler requests focus + capture for the editor —
-    /// KeyboardAuthorityMode transitions Navigation → Capture immediately.
-    pub fn reconcile_edit_session<F>(
-        &mut self,
-        cx: &mut LayoutContext<'_>,
-        self_node_id: NodeId,
-        visible_rows: &[VisibleRow],
-        create_editor: F,
-    ) where
-        F: FnOnce(u64, ColumnId, &PropertyValue) -> Box<dyn Widget>,
-    {
-        let session_snapshot: Option<(u64, ColumnId)> =
-            self.edit_session.as_ref().map(|s| (s.row_id, s.column_id));
-
-        let row_height = self.hts.row_height();
-        let scroll_offset = self.hts.scroll_offset();
-        let first_sorted = if row_height > 0.0 {
-            (scroll_offset / row_height).floor() as usize
-        } else {
-            0
-        };
-
-        let body_slot_ids: Vec<ColumnId> = self
-            .hts
-            .column_layout()
-            .body_slots()
-            .map(|s| s.column_id)
-            .collect();
-
-        // Step 6a: mount / unmount transition.
-        if session_snapshot.is_none() {
-            if let Some(node) = self.current_edit_node.take() {
-                cx.tree.remove_node(node);
-                self.current_edit_cell = None;
-            }
-        } else if self.current_edit_node.is_none() {
-            let (row_id, column_id) = session_snapshot.unwrap();
-
-            // Read initial value from the realized-cell cache (CMS-3);
-            // CellSource is never queried at this phase.
-            let initial_value: Option<PropertyValue> = self
-                .realized_cell_value(row_id, column_id)
-                .map(|c| c.value.clone());
-
-            if let Some(initial_value) = initial_value {
-                let widget = create_editor(row_id, column_id, &initial_value);
-
-                // SPEC §7.3 cell_widget_key: tag bit 0 = 1; node_id high
-                // 48 bits in bits 16-63; column_index (body-slot ordinal)
-                // 15 bits in bits 1-15. Same encoding as
-                // `reconcile_always_mounted_editors`.
-                let slot_idx = body_slot_ids
-                    .iter()
-                    .position(|&id| id == column_id)
-                    .unwrap_or(0);
-                let key_u64 = ((row_id & 0x0000_FFFF_FFFF_FFFF) << 16)
-                    | ((slot_idx as u64 & 0x7FFF) << 1)
-                    | 1;
-                let key = Some(WidgetKey::U64(key_u64));
-                let child = cx.tree.add_child(self_node_id, widget, key, 0);
-                self.current_edit_node = Some(child);
-                self.current_edit_cell = Some((row_id, column_id));
-
-                // Populate session's post-mount identity fields.
-                let widget_id = cx.tree.widget_id_for_node(child);
-                if let Some(session) = self.edit_session.as_mut() {
-                    session.editor_node_id = Some(child);
-                    session.child_widget_id = widget_id;
-                }
-
-                // SPEC-HAL-328 §3.1 deferred-focus: request focus + capture
-                // for the editor post-layout.
-                cx.tree.deferred_focus = Some(child);
-            }
-        }
-
-        // Step 6b: position the active editor (whether just-mounted or
-        // persisted from the previous pass). Editor occupies the full cell
-        // rect — slot.width × row_height at (slot.x, row top). If the row
-        // scrolled out of view (no entry in visible_rows), the editor
-        // stays in the tree but isn't laid out this pass; when the row
-        // scrolls back in, it gets repositioned. Active session is NOT
-        // cancelled by scroll (SPEC §11.2).
-        let slot_geom: HashMap<ColumnId, (f32, f32)> = self
-            .hts
-            .column_layout()
-            .body_slots()
-            .map(|s| (s.column_id, (s.x, s.width)))
-            .collect();
-
-        if let Some(editor_node) = self.current_edit_node {
-            if let Some((row_id, column_id)) = session_snapshot {
-                let vi = visible_rows.iter().position(|vr| vr.node_id == row_id);
-                let slot_data = slot_geom.get(&column_id);
-                if let (Some(vi), Some((slot_x, slot_width))) = (vi, slot_data) {
-                    let editor_constraints = Constraints::tight(Size::new(*slot_width, row_height));
-                    cx.layout_child(editor_node, editor_constraints);
-                    let by = (first_sorted + vi) as f32 * row_height;
-                    cx.set_child_rect(
-                        editor_node,
-                        RectF::new(*slot_x, by, *slot_width, row_height),
-                    );
-                }
-            }
-        }
     }
 
     /// Reconcile the active edit-session editor child using the substrate's

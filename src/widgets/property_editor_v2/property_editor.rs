@@ -33,6 +33,7 @@ use crate::engines::cell_mechanics::CellMechanicsSubstrate;
 use crate::engines::cell_source::CellSource;
 use crate::model::tabular::column::{Column, ColumnScrollDomain};
 use crate::utils::id::WidgetInternalId;
+use crate::widgets::cell_editor_factory::DefaultCellEditorFactory;
 use crate::widgets::tabular_view::column::ColumnId;
 
 use super::body::PropertyEditorBody;
@@ -196,6 +197,7 @@ impl PropertyEditor {
     pub fn new() -> Self {
         let mut cms = CellMechanicsSubstrate::new();
         cms.hts_mut().set_row_height(DEFAULT_ROW_HEIGHT);
+        cms.set_editor_factory(Box::new(DefaultCellEditorFactory::new()));
 
         Self {
             id: WidgetInternalId::new(),
