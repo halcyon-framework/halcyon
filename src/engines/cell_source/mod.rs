@@ -391,7 +391,7 @@ pub enum AdvanceDirection {
 ///
 /// `cell_key` is `(row_id, column_id)`. `on_exit(reason, value)` is the sink
 /// the editor's callbacks fire into; the host decides what happens on exit.
-pub(crate) trait CellEditorFactory {
+pub trait CellEditorFactory {
     fn create_editor(
         &self,
         value: &PropertyValue,
