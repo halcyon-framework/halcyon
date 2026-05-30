@@ -270,6 +270,12 @@ impl Widget for TreeViewBody {
         let content_height = total_count as f32 * row_height;
         self.content_height = content_height;
 
+        // Realize cell values into the CMS cache for the current visible
+        // window. The CMS-owned realized truth is what the editor mount reads
+        // for its initial value; CellSource is queried once per visible
+        // non-tree cell here, never at paint or mount. No-op when no source.
+        self.core.borrow_mut().cms.realize_cell_values(&self.visible_rows);
+
         // --- Child widget reconciliation (INV-UI-IDENTITY-STABLE) ---
         let self_node_id = cx
             .current_node()
@@ -889,6 +895,47 @@ impl Widget for TreeViewBody {
                             drop(core);
                             cx.invalidate_layout();
                             return true;
+                        }
+                    }
+
+                    // Edit trigger: a double-click that did not toggle a parent row
+                    // (e.g. a leaf row) enters edit mode on an editable, non-tree cell.
+                    // The has_children toggle above is unchanged.
+                    let scroll_x = self
+                        .core
+                        .borrow()
+                        .horizontal_scroll_link
+                        .as_ref()
+                        .map_or(0.0, |l| l.get());
+                    let hit = self.core.borrow().cms.hit_test_cell(
+                        local_x,
+                        local_y,
+                        self.viewport_height,
+                        self.first_sorted,
+                        &self.visible_rows,
+                        scroll_x,
+                    );
+                    if let Some((row_id, column_id)) = hit {
+                        let core = self.core.borrow();
+                        let cell = if core.tree_column_id == Some(column_id) {
+                            None
+                        } else {
+                            core.cell_source
+                                .as_ref()
+                                .and_then(|src| src.borrow().cell(row_id, column_id))
+                        };
+                        drop(core);
+                        if let Some(cell) = cell {
+                            let entered = self.core.borrow_mut().cms.try_enter_edit(
+                                row_id,
+                                column_id,
+                                &cell.value,
+                                cell.editable,
+                            );
+                            if entered {
+                                cx.invalidate_layout();
+                                return true;
+                            }
                         }
                     }
                     false

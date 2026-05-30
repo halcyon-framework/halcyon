@@ -357,7 +357,9 @@ impl TreeView {
     /// SPEC-HAL-188 (CellReader contract). Pass `None` to clear (data columns
     /// paint empty).
     pub fn set_cell_source(&mut self, source: Option<Rc<RefCell<dyn CellSource>>>) {
-        self.core.borrow_mut().cell_source = source;
+        let mut core = self.core.borrow_mut();
+        core.cms.set_cell_source(source.clone());
+        core.cell_source = source;
     }
 
     // =========================================================================
