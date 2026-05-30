@@ -38,7 +38,7 @@ use halcyon::widgets::tabular_view::row::RowId;
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 mod tab_data;
@@ -487,6 +487,65 @@ impl DataEngine {
     }
 }
 
+// ─── Process metrics (status bar) ────────────────────────
+//
+// A background thread samples THIS process's CPU% and resident memory via
+// `sysinfo` at the crate minimum CPU interval (~200ms — cpu_usage() is a diff
+// and reads zero if sampled faster). It writes the latest sample into a shared
+// Mutex<ProcSample> and NEVER touches the widget tree. The status bar reads the
+// shared sample every frame in `refresh_proc_label` (Screen::update), which is
+// the sanctioned per-frame ingress — external data enters engine state only
+// inside the frame loop, never from the thread (SPEC-HAL-002 Pillars B and F).
+// The real-time perception comes from the per-frame label refresh, not from the
+// sampling rate.
+
+#[derive(Clone, Copy, Default)]
+struct ProcSample {
+    cpu: f32,
+    mem_mb: f64,
+    ready: bool,
+}
+
+fn spawn_proc_sampler(shared: Arc<Mutex<ProcSample>>) {
+    std::thread::spawn(move || {
+        use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+
+        let pid = Pid::from_u32(std::process::id());
+        let mut sys = System::new();
+        // First sample establishes the CPU baseline; the value is only
+        // meaningful after a second sample one interval later.
+        sys.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[pid]),
+            true,
+            ProcessRefreshKind::nothing().with_cpu().with_memory(),
+        );
+        loop {
+            std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
+            sys.refresh_processes_specifics(
+                ProcessesToUpdate::Some(&[pid]),
+                true,
+                ProcessRefreshKind::nothing().with_cpu().with_memory(),
+            );
+            if let Some(proc_) = sys.process(pid) {
+                let cpu = proc_.cpu_usage();
+                let mem_mb = proc_.memory() as f64 / (1024.0 * 1024.0);
+                if let Ok(mut s) = shared.lock() {
+                    s.cpu = cpu;
+                    s.mem_mb = mem_mb;
+                    s.ready = true;
+                }
+            }
+        }
+    });
+}
+
+fn proc_status_text(metrics: &Mutex<ProcSample>) -> String {
+    match metrics.lock() {
+        Ok(s) if s.ready => format!("CPU {:.1}%  \u{00b7}  {:.0} MB", s.cpu, s.mem_mb),
+        _ => "CPU --%  \u{00b7}  -- MB".to_string(),
+    }
+}
+
 // ─── Screen ──────────────────────────────────────────────
 
 struct ShowcaseScreen {
@@ -513,10 +572,17 @@ struct ShowcaseScreen {
     progress_ids: Vec<NodeId>,
     fps_label_id: Option<NodeId>,
     uptime_label_id: Option<NodeId>,
+    proc_label_id: Option<NodeId>,
+    /// Latest process CPU/mem sample, written by the `sysinfo` sampler thread,
+    /// read each frame by `refresh_proc_label`. The thread never touches the
+    /// widget tree (SPEC-HAL-002 Pillars B/F).
+    proc_metrics: Arc<Mutex<ProcSample>>,
 }
 
 impl ShowcaseScreen {
     fn new() -> Self {
+        let proc_metrics = Arc::new(Mutex::new(ProcSample::default()));
+        spawn_proc_sampler(proc_metrics.clone());
         Self {
             placeholder: Label::new(""),
             current_section: Section::Display,
@@ -539,6 +605,8 @@ impl ShowcaseScreen {
             progress_ids: Vec::new(),
             fps_label_id: None,
             uptime_label_id: None,
+            proc_label_id: None,
+            proc_metrics,
         }
     }
 }
@@ -674,6 +742,19 @@ impl ShowcaseScreen {
             }
         }
     }
+
+    fn refresh_proc_label(&self, tree: &mut halcyon::core::widget_tree::WidgetTree) {
+        use halcyon::core::widget_tree::WidgetDirty;
+        if let Some(node_id) = self.proc_label_id {
+            let text = proc_status_text(&self.proc_metrics);
+            if let Some(node) = tree.node_mut(node_id) {
+                if let Some(label) = node.widget.as_any_mut().downcast_mut::<Label>() {
+                    label.set_text(text);
+                }
+                node.dirty_flags = WidgetDirty::PaintOnly;
+            }
+        }
+    }
 }
 
 impl Screen for ShowcaseScreen {
@@ -686,6 +767,7 @@ impl Screen for ShowcaseScreen {
         self.progress_ids.clear();
         self.fps_label_id = None;
         self.uptime_label_id = None;
+        self.proc_label_id = None;
 
         // BG prepass: Panel as root (bare Flex causes INV-BG-PREPASS crash)
         let panel_node = cx.mount_child(Box::new(Label::new("")));
@@ -801,6 +883,15 @@ impl Screen for ShowcaseScreen {
             .add_child(status_row, Box::new(Label::new("\u{2502}")), None, 4);
         cx.tree
             .add_child(status_row, Box::new(Label::new("GPU: active")), None, 5);
+        cx.tree
+            .add_child(status_row, Box::new(Label::new("\u{2502}")), None, 6);
+        let proc_id = cx.tree.add_child(
+            status_row,
+            Box::new(Label::new(&proc_status_text(&self.proc_metrics))),
+            None,
+            7,
+        );
+        self.proc_label_id = Some(proc_id);
 
         // slot 9: bottom padding
         cx.tree
@@ -844,6 +935,9 @@ impl Screen for ShowcaseScreen {
         if !self.gauge_ids.is_empty() {
             self.update_values(tree);
         }
+        // Status-bar process metric refreshes every frame on every tab — it is
+        // NOT gated on gauge_ids (unlike update_values, which is Display-only).
+        self.refresh_proc_label(tree);
 
         self.frame_count += 1;
         let now = Instant::now();

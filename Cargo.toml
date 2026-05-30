@@ -64,3 +64,4 @@ path = "src/bin/playground.rs"
 [dev-dependencies]
 halcyon = { path = ".", features = ["test-harness"] }
 rand = "0.8"
+sysinfo = "0.33"
