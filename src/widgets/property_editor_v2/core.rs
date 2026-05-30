@@ -27,7 +27,7 @@ use crate::core::ordered_selection::{
     OrderedIndex, OrderedSelectionAction, OrderedSelectionState, reduce_ordered_selection,
 };
 use crate::core::scroll_container::HorizontalScrollLink;
-use crate::engines::cell_mechanics::{CellMechanicsSubstrate, EditSession, PeFocus};
+use crate::engines::cell_mechanics::{CellMechanicsSubstrate, PeFocus};
 use crate::engines::cell_source::PropertyValue;
 use crate::engines::hierarchical::NodeMeta;
 use crate::utils::id::TreeWidgetId;
@@ -573,23 +573,30 @@ impl PropertyEditorCore {
                     }
                 }
             }
-            // INV-PE-SINGLE-EDIT: reject Begin if a session is already
-            // active. Caller (B7 / O3) must end any existing session via
-            // Cancel or Commit first. The new session is created with
-            // both `child_widget_id` and `editor_node_id` as None; CMS's
-            // `reconcile_edit_session` on the next layout pass mounts the
-            // editor and populates both fields after `add_child`.
+            // Edit entry routes through the shared substrate mechanism.
+            // `CellMechanicsSubstrate::try_enter_edit` enforces the
+            // on-demand-editor eligibility rule (editable; not Bool /
+            // ReadOnly / Badge) and INV-PE-SINGLE-EDIT (reject when a
+            // session is already active), then creates the session
+            // (child_widget_id / editor_node_id as None; the reconcile pass
+            // mounts the editor next layout). The permission gate has already
+            // run in `dispatch_intent` before this arm. The cell is fetched
+            // from the data source for the eligibility check; `validation_error`
+            // clears only on a successful entry.
             EditIntent::Begin { row_id, column_id } => {
-                if self.cms.edit_session().is_some() {
-                    return;
+                let cell = {
+                    let ds = self.data_source.clone();
+                    ds.as_ref()
+                        .and_then(|ds| ds.borrow().cell(row_id, column_id))
+                };
+                if let Some(cell) = cell {
+                    if self
+                        .cms
+                        .try_enter_edit(row_id, column_id, &cell.value, cell.editable)
+                    {
+                        self.validation_error = None;
+                    }
                 }
-                self.cms.set_edit_session(Some(EditSession {
-                    row_id,
-                    column_id,
-                    child_widget_id: None,
-                    editor_node_id: None,
-                }));
-                self.validation_error = None;
             }
             // Clear the session only if it matches the cell. Stale Cancel
             // intents (already-ended or different-cell session) are
