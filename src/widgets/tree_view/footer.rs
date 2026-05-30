@@ -100,7 +100,7 @@ impl Widget for TreeViewFooter {
         // Clip footer content.
         cx.scene.begin_clip(rect, None);
 
-        let slots: Vec<_> = core.hts.column_layout().header_slots().collect();
+        let slots: Vec<_> = core.cms.hts().column_layout().header_slots().collect();
         let inter_column_slots = &slots[..slots.len().saturating_sub(1)];
         let sf = cx.scene.scale_factor();
         let snapped_x = snap_to_physical(rect.x, sf);

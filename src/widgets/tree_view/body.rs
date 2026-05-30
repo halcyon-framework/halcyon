@@ -36,7 +36,8 @@ use crate::core::paint::LAYER_CONTENT;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::WidgetKey;
 use crate::engines::cell_source::CellSource;
-use crate::engines::hierarchical::{HierarchicalTabularSubstrate, VisibleRow};
+use crate::engines::cell_mechanics::CellMechanicsSubstrate;
+use crate::engines::hierarchical::VisibleRow;
 use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy};
 use crate::widgets::tabular_view::expandable_row_host::ExpandableRowHost;
 
@@ -62,7 +63,7 @@ const GUIDE_LINE_WIDTH: f32 = 1.0;
 // =============================================================================
 
 pub(crate) struct TreeViewCore {
-    pub(crate) hts: HierarchicalTabularSubstrate,
+    pub(crate) cms: CellMechanicsSubstrate,
     pub(crate) tree_column_id: Option<ColumnId>,
     pub(crate) column_titles: HashMap<ColumnId, String>,
     /// Selection state (identity-based, survives virtualization). Routes through reducer.
@@ -190,8 +191,8 @@ impl TreeViewBody {
     /// Adds scroll offset to convert to content Y, then maps to sorted index.
     fn hit_test_row(&self, local_y: f32) -> Option<usize> {
         let core = self.core.borrow();
-        let row_height = core.hts.row_height();
-        let scroll_offset = core.hts.scroll_offset();
+        let row_height = core.cms.hts().row_height();
+        let scroll_offset = core.cms.hts().scroll_offset();
         drop(core);
 
         if row_height <= 0.0 || local_y < 0.0 || local_y >= self.viewport_height {
@@ -222,7 +223,7 @@ impl TreeViewBody {
             .horizontal_scroll_link
             .as_ref()
             .map_or(0.0, |l| l.get());
-        let Some(layout) = core.hts.try_column_layout() else {
+        let Some(layout) = core.cms.hts().try_column_layout() else {
             return false;
         };
         let slots: Vec<_> = layout.header_slots().collect();
@@ -250,13 +251,13 @@ impl Widget for TreeViewBody {
         let available_height = constraints.max_height;
 
         let mut core = self.core.borrow_mut();
-        core.hts.set_viewport_height(available_height);
+        core.cms.hts_mut().set_viewport_height(available_height);
 
         // Single engine call — topology evaluated once, returns both visible slice and total count.
-        let (visible, total_count) = core.hts.visible_rows_with_total();
-        let row_height = core.hts.row_height();
-        let scroll_offset = core.hts.scroll_offset();
-        let content_width = core.hts.column_layout().total_width();
+        let (visible, total_count) = core.cms.hts_mut().visible_rows_with_total();
+        let row_height = core.cms.hts().row_height();
+        let scroll_offset = core.cms.hts().scroll_offset();
+        let content_width = core.cms.hts().column_layout().total_width();
         drop(core);
 
         self.visible_rows = visible;
@@ -284,7 +285,7 @@ impl Widget for TreeViewBody {
             let (tree_slot_x, tree_slot_width) = {
                 let core = self.core.borrow();
                 let tree_col_id = core.tree_column_id.unwrap();
-                let layout = core.hts.column_layout();
+                let layout = core.cms.hts().column_layout();
                 let slots: Vec<_> = layout.body_slots().collect();
                 let tree_slot = slots
                     .iter()
@@ -352,7 +353,7 @@ impl Widget for TreeViewBody {
                     // Toggle is immediate — HTS is sole topology authority.
                     let core_rc = self.core.clone();
                     let dt = DisclosureToggle::new(vr.expanded).on_toggle(move || {
-                        core_rc.borrow_mut().hts.toggle_by_id(node_id);
+                        core_rc.borrow_mut().cms.hts_mut().toggle_by_id(node_id);
                     });
                     // Disclosure tag = bit 0 = 0 (`node_id << 1`). Cell-
                     // editor pools use bit 0 = 1, making the two pools
@@ -406,7 +407,7 @@ impl Widget for TreeViewBody {
         let mut clip_depth: i32 = 0;
 
         // Content width for row backgrounds — must span full scrollable width.
-        let content_width = self.core.borrow().hts.column_layout().total_width();
+        let content_width = self.core.borrow().cms.hts().column_layout().total_width();
         let row_bg_width = content_width.max(rect.width);
 
         if self.visible_rows.is_empty() {
@@ -421,17 +422,17 @@ impl Widget for TreeViewBody {
         }
 
         let core = self.core.borrow();
-        let row_height = core.hts.row_height();
+        let row_height = core.cms.hts().row_height();
         let tree_col_id = core.tree_column_id;
-        let slots: Vec<_> = core.hts.column_layout().body_slots().collect();
-        let sep_slots: Vec<_> = core.hts.column_layout().header_slots().collect();
+        let slots: Vec<_> = core.cms.hts().column_layout().body_slots().collect();
+        let sep_slots: Vec<_> = core.cms.hts().column_layout().header_slots().collect();
         let hovered_sep = core.hovered_separator;
         let active_sep = core.active_resize_separator;
         let scroll_x = core
             .horizontal_scroll_link
             .as_ref()
             .map_or(0.0, |l| l.get());
-        let scroll_y = core.hts.scroll_offset();
+        let scroll_y = core.cms.hts().scroll_offset();
 
         let first_sorted = self.first_sorted;
 
@@ -779,7 +780,7 @@ impl Widget for TreeViewBody {
                             reduce_ordered_selection(
                                 &mut core_ref.selection,
                                 action,
-                                &core_ref.hts,
+                                core_ref.cms.hts(),
                             );
                             drop(core);
                             cx.invalidate_layout();
@@ -816,7 +817,7 @@ impl Widget for TreeViewBody {
                                     anchor,
                                     current: current_id,
                                 },
-                                &core_ref.hts,
+                                core_ref.cms.hts(),
                             );
                             drop(core);
                             cx.invalidate_layout();
@@ -838,7 +839,7 @@ impl Widget for TreeViewBody {
                         reduce_ordered_selection(
                             &mut core_ref.selection,
                             OrderedSelectionAction::DragEnd,
-                            &core_ref.hts,
+                            core_ref.cms.hts(),
                         );
                     } else if let Some(row_id) = anchor_row {
                         // SHIFT+Click with no movement: extend from existing anchor
@@ -847,7 +848,7 @@ impl Widget for TreeViewBody {
                         reduce_ordered_selection(
                             &mut core_ref.selection,
                             OrderedSelectionAction::ExtendTo { key: row_id },
-                            &core_ref.hts,
+                            core_ref.cms.hts(),
                         );
                     }
 
@@ -882,8 +883,8 @@ impl Widget for TreeViewBody {
                         if vr.has_children {
                             let node_id = vr.node_id;
                             let mut core = self.core.borrow_mut();
-                            core.hts.toggle_by_id(node_id);
-                            let fresh = core.hts.visible_rows();
+                            core.cms.hts_mut().toggle_by_id(node_id);
+                            let fresh = core.cms.hts_mut().visible_rows();
                             ensure_focus_visible(&mut core, &fresh);
                             drop(core);
                             cx.invalidate_layout();
@@ -907,11 +908,11 @@ impl Widget for TreeViewBody {
     /// Returns true if offset changed (caller marks layout dirty).
     fn sync_scroll(&mut self, scroll_y: f32) -> bool {
         let mut core = self.core.borrow_mut();
-        let prev = core.hts.scroll_offset();
+        let prev = core.cms.hts().scroll_offset();
         if (scroll_y - prev).abs() < 0.01 {
             return false;
         }
-        core.hts.scroll_to(scroll_y);
+        core.cms.hts_mut().scroll_to(scroll_y);
         true
     }
 
@@ -926,7 +927,7 @@ impl Widget for TreeViewBody {
 
     fn separator_hit_bands(&self) -> Option<Vec<f32>> {
         let core = self.core.borrow();
-        let layout = core.hts.try_column_layout()?;
+        let layout = core.cms.hts().try_column_layout()?;
         let slots: Vec<_> = layout.header_slots().collect();
         if slots.len() <= 1 {
             return Some(Vec::new());
