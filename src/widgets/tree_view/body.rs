@@ -475,7 +475,7 @@ impl Widget for TreeViewBody {
         let first_sorted = self.first_sorted;
 
         let sf = cx.scene.scale_factor();
-        let base_x = rect.x;
+        let base_x = snap_to_physical(rect.x, sf);
         let snapped_y = snap_to_physical(rect.y, sf);
 
         // INV-TV-PAINT-CONTENT-COORDS: Canonical Y for every per-row primitive.
