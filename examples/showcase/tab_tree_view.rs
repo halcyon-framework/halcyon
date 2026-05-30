@@ -30,7 +30,7 @@ use super::ShowcaseScreen;
 use halcyon::core::app::ScreenFrameContext;
 use halcyon::core::layout::FlexParams;
 use halcyon::core::widget_tree::NodeId;
-use halcyon::engines::cell_source::{Cell, CellSource, PropertyValue};
+use halcyon::engines::cell_source::{Cell, CellSource, PropertyValue, Severity};
 use halcyon::engines::hierarchical::NodeMeta;
 use halcyon::prelude::*;
 use halcyon::widgets::scroll_area::ScrollArea;
@@ -227,10 +227,19 @@ impl DatacenterCellSource {
 impl CellSource for DatacenterCellSource {
     fn cell(&self, row_id: u64, column_id: ColumnId) -> Option<Cell> {
         let depth = *self.node_depths.get(&row_id)?;
+
+        // Status column renders as a severity-colored Badge (SPEC-HAL-332 §3:
+        // success / warning / error are functional, not decorative). Badge is
+        // non-editable by construction, so the read-only data-source contract
+        // is unchanged. All other data columns render as plain text.
+        if column_id == self.status_col_id {
+            let status = status_string(depth, row_id);
+            let severity = status_severity(&status);
+            return Some(Cell::read_only(PropertyValue::Badge(status, severity)));
+        }
+
         let text = if column_id == self.type_col_id {
             type_string(depth).to_string()
-        } else if column_id == self.status_col_id {
-            status_string(depth, row_id)
         } else if column_id == self.detail_col_id {
             detail_string(depth, row_id)
         } else if column_id == self.last_seen_col_id {
@@ -284,6 +293,22 @@ fn host_status(node_id: u64) -> &'static str {
         80..=89 => "DEGRADED",
         90..=95 => "OFFLINE",
         _ => "MAINTENANCE",
+    }
+}
+
+/// Maps a status label to its functional severity for Badge rendering
+/// (SPEC-HAL-332 §3 functional palette). Keep in lockstep with the strings
+/// produced by `host_status` / `status_string`:
+///   ONLINE → Success, DEGRADED → Warning, OFFLINE → Error,
+///   MAINTENANCE → Info. Aggregate / placeholder labels ("Mixed", "—")
+///   carry no health verdict and fall to Neutral (universal text color).
+fn status_severity(status: &str) -> Severity {
+    match status {
+        "ONLINE" => Severity::Success,
+        "DEGRADED" => Severity::Warning,
+        "OFFLINE" => Severity::Error,
+        "MAINTENANCE" => Severity::Info,
+        _ => Severity::Neutral,
     }
 }
 
