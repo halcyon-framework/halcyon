@@ -280,6 +280,17 @@ impl Widget for TreeViewBody {
         let self_node_id = cx
             .current_node()
             .expect("TreeViewBody must have current_node during layout");
+
+        // Mount / reposition / unmount the active edit-session editor. The
+        // editor is built by the CMS-registered factory and reads its initial
+        // value from the realized-cell cache populated above; on exit it pushes
+        // an EditOutcome onto the substrate queue. No session and no mounted
+        // editor -> no-op.
+        self.core
+            .borrow_mut()
+            .cms
+            .reconcile_edit_session_owned(cx, self_node_id, &self.visible_rows);
+
         let visible_ids: HashSet<u64> = self.visible_rows.iter().map(|vr| vr.node_id).collect();
 
         // --- Disclosure toggle reconciliation ---
