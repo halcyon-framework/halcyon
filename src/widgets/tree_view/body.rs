@@ -614,13 +614,12 @@ impl Widget for TreeViewBody {
                 let col_sep_x = snap_to_physical(base_x + slot.x + slot.width - 1.0, sf);
                 let cell_clip_w = (col_sep_x - cell_x).max(0.0);
                 let cell_rect = RectF::new(cell_x, row_y, cell_clip_w, row_height);
-                cx.scene.begin_clip(cell_rect, None);
-                #[cfg(debug_assertions)]
-                {
-                    clip_depth += 1;
-                }
-
                 if tree_slot.map_or(false, |s| s.column_id == slot.column_id) {
+                    cx.scene.begin_clip(cell_rect, None);
+                    #[cfg(debug_assertions)]
+                    {
+                        clip_depth += 1;
+                    }
                     // --- Tree column: icon + text label (disclosure handled by child widget) ---
                     let icon_size = (row_height * 0.7).floor().clamp(12.0, 18.0);
                     let icon_gap = 3.0_f32;
@@ -670,14 +669,17 @@ impl Widget for TreeViewBody {
                         cx.text_engine
                             .draw(&run, text_x, text_y, text_color, cx.scene);
                     }
-                } else {
-                    // --- Non-tree column: data columns empty ---
-                }
-
-                cx.scene.end_clip();
-                #[cfg(debug_assertions)]
+                    cx.scene.end_clip();
+                    #[cfg(debug_assertions)]
+                    {
+                        clip_depth -= 1;
+                    }
+                } else if let Some(cell) =
+                    core.cms.realized_cell_value(vr.node_id, slot.column_id)
                 {
-                    clip_depth -= 1;
+                    // --- Non-tree column: realized cell value, painted by the
+                    // shared substrate cell painter (self-clips to cell_rect). ---
+                    core.cms.paint_one_cell(cx, cell, cell_rect, is_selected);
                 }
             }
         }
