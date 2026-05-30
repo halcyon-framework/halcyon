@@ -200,9 +200,19 @@ struct DatacenterCellSource {
     status_col_id: ColumnId,
     detail_col_id: ColumnId,
     last_seen_col_id: ColumnId,
+    owner_col_id: ColumnId,
     /// `node_id` → `depth`. Built once at construction; constant for the
     /// life of the source.
     node_depths: HashMap<u64, u32>,
+    /// Per-service Owner edits, keyed by `node_id`. Empty at construction;
+    /// `commit_cell` writes here, `cell` reads here (override beats the
+    /// derived default). Identity-keyed so an edit survives virtualization
+    /// and scroll — the same `node_id` re-realizes the stored value.
+    owner_overrides: HashMap<u64, String>,
+    /// Bumped on every accepted `commit_cell`. Drives the substrate's
+    /// content-width re-measurement (SPEC-HAL-180); the per-cell display
+    /// value re-realizes every layout pass regardless (SPEC-PM-016).
+    revision: u64,
 }
 
 impl DatacenterCellSource {
@@ -211,6 +221,7 @@ impl DatacenterCellSource {
         status_col_id: ColumnId,
         detail_col_id: ColumnId,
         last_seen_col_id: ColumnId,
+        owner_col_id: ColumnId,
         topology: &[NodeMeta],
     ) -> Self {
         let node_depths = topology.iter().map(|n| (n.node_id, n.depth)).collect();
@@ -219,7 +230,10 @@ impl DatacenterCellSource {
             status_col_id,
             detail_col_id,
             last_seen_col_id,
+            owner_col_id,
             node_depths,
+            owner_overrides: HashMap::new(),
+            revision: 0,
         }
     }
 }
@@ -238,6 +252,25 @@ impl CellSource for DatacenterCellSource {
             return Some(Cell::read_only(PropertyValue::Badge(status, severity)));
         }
 
+        // Owner column: editable text on Service (leaf, depth 5) rows only.
+        // The double-click edit gesture is reachable only on leaf rows —
+        // rows with children consume double-click for expand/collapse
+        // (tree_view/body.rs) — and "owner" is a per-service attribute, not
+        // an aggregate, so Owner carries an editable cell at depth 5 and no
+        // cell elsewhere. A stored override (a prior edit) beats the derived
+        // default. SPEC-HAL-174 (edit lifecycle), SPEC-HAL-188 (commit).
+        if column_id == self.owner_col_id {
+            if depth != 5 {
+                return None;
+            }
+            let owner = self
+                .owner_overrides
+                .get(&row_id)
+                .cloned()
+                .unwrap_or_else(|| default_owner(row_id).to_string());
+            return Some(Cell::new(PropertyValue::String(owner), true));
+        }
+
         let text = if column_id == self.type_col_id {
             type_string(depth).to_string()
         } else if column_id == self.detail_col_id {
@@ -250,18 +283,18 @@ impl CellSource for DatacenterCellSource {
         Some(Cell::read_only(PropertyValue::String(text)))
     }
 
-    fn commit_cell(
-        &mut self,
-        _row_id: u64,
-        _column_id: ColumnId,
-        _new_value: PropertyValue,
-    ) -> bool {
+    fn commit_cell(&mut self, row_id: u64, column_id: ColumnId, new_value: PropertyValue) -> bool {
+        if column_id == self.owner_col_id {
+            self.owner_overrides
+                .insert(row_id, new_value.display_text());
+            self.revision = self.revision.wrapping_add(1);
+            return true;
+        }
         false
     }
 
     fn revision(&self) -> u64 {
-        // Static data; revision is constant for the lifetime of the source.
-        0
+        self.revision
     }
 }
 
@@ -293,6 +326,19 @@ fn host_status(node_id: u64) -> &'static str {
         80..=89 => "DEGRADED",
         90..=95 => "OFFLINE",
         _ => "MAINTENANCE",
+    }
+}
+
+/// Derived default Owner for a Service (leaf) row, cycled deterministically
+/// by `node_id`. Shown until the user edits the cell; a committed edit
+/// overrides it via `owner_overrides`.
+fn default_owner(node_id: u64) -> &'static str {
+    match node_id % 5 {
+        0 => "platform-team",
+        1 => "sre-team",
+        2 => "data-team",
+        3 => "identity-team",
+        _ => "observability-team",
     }
 }
 
@@ -329,11 +375,7 @@ fn detail_string(depth: u32, node_id: u64) -> String {
             RACKS_PER_DC * HOSTS_PER_RACK
         ),
         3 => format!("{} hosts", HOSTS_PER_RACK),
-        4 => format!(
-            "{}, {} services",
-            host_class(node_id),
-            INSTANCES_PER_HOST
-        ),
+        4 => format!("{}, {} services", host_class(node_id), INSTANCES_PER_HOST),
         5 => format!(
             "{}, {} req/s",
             service_version(node_id),
@@ -395,25 +437,30 @@ impl ShowcaseScreen {
 
         let nodes = build_dc_topology();
 
-        // Five columns: tree column (Name) plus four data columns (Type,
-        // Status, Detail, Last Seen). Detail is the widest because L0/L1
-        // descriptions are verbose; Status and Last Seen are narrow.
-        // Total content width 980px exceeds typical showcase tab content
-        // area on a default-sized window, exercising the horizontal
-        // scrollbar and the header↔body scroll link wired below.
+        // Six columns: tree column (Name), four read-only data columns
+        // (Type, Status, Detail, Last Seen), and one editable column
+        // (Owner). Detail is the widest because L0/L1 descriptions are
+        // verbose; Status, Last Seen, and Type are narrow. Owner sits third
+        // so it is visible without horizontal scrolling. Total content width
+        // 1140px exceeds typical showcase tab content area on a
+        // default-sized window, exercising the horizontal scrollbar and the
+        // header↔body scroll link wired below.
         let mut col_model = ColumnModel::new();
         let tree_col = Column::new(320.0);
         let type_col = Column::new(120.0);
+        let owner_col = Column::new(160.0);
         let status_col = Column::new(120.0);
         let detail_col = Column::new(300.0);
         let last_seen_col = Column::new(120.0);
         let tree_col_id = tree_col.id;
         let type_col_id = type_col.id;
+        let owner_col_id = owner_col.id;
         let status_col_id = status_col.id;
         let detail_col_id = detail_col.id;
         let last_seen_col_id = last_seen_col.id;
         col_model.push(tree_col);
         col_model.push(type_col);
+        col_model.push(owner_col);
         col_model.push(status_col);
         col_model.push(detail_col);
         col_model.push(last_seen_col);
@@ -421,6 +468,7 @@ impl ShowcaseScreen {
         tree_view.set_tree_column(tree_col_id);
         tree_view.set_column_title(tree_col_id, "Name");
         tree_view.set_column_title(type_col_id, "Type");
+        tree_view.set_column_title(owner_col_id, "Owner");
         tree_view.set_column_title(status_col_id, "Status");
         tree_view.set_column_title(detail_col_id, "Detail");
         tree_view.set_column_title(last_seen_col_id, "Last Seen");
@@ -434,6 +482,7 @@ impl ShowcaseScreen {
             status_col_id,
             detail_col_id,
             last_seen_col_id,
+            owner_col_id,
             &nodes,
         )));
         tree_view.set_cell_source(Some(cell_source));
