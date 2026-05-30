@@ -925,6 +925,51 @@ impl CellMechanicsSubstrate {
         self.edit_session = session;
     }
 
+    /// Attempt to begin an edit session on a cell, applying the shared
+    /// on-demand-editor eligibility rule. Returns `true` when a session
+    /// was entered.
+    ///
+    /// Declines (returns `false`, no state change) when:
+    /// - the cell is not `editable`;
+    /// - `value` is `Bool` (always-mounted affordance), `ReadOnly`, or
+    ///   `Badge` — none mount an on-demand editor (`PropertyValue`
+    ///   contract);
+    /// - a session is already active (INV-PE-SINGLE-EDIT).
+    ///
+    /// The consumer runs its own permission gate before calling this and
+    /// keeps its own non-editor activation paths (e.g. `Bool` toggle).
+    /// The substrate owns the eligibility rule and the single-edit guard,
+    /// not the consumer's policy. On success, `reconcile_edit_session_owned`
+    /// mounts the editor on the next layout pass. CMS sets only the edit
+    /// session here — no keyboard, capture, or mode authority (INV-CMS-002).
+    pub fn try_enter_edit(
+        &mut self,
+        row_id: u64,
+        column_id: ColumnId,
+        value: &PropertyValue,
+        editable: bool,
+    ) -> bool {
+        if !editable {
+            return false;
+        }
+        if matches!(
+            value,
+            PropertyValue::Bool(_) | PropertyValue::ReadOnly(_) | PropertyValue::Badge(_, _)
+        ) {
+            return false;
+        }
+        if self.edit_session.is_some() {
+            return false;
+        }
+        self.set_edit_session(Some(EditSession {
+            row_id,
+            column_id,
+            child_widget_id: None,
+            editor_node_id: None,
+        }));
+        true
+    }
+
     /// Tree truth: cell whose editor is currently mounted, if any.
     pub fn current_edit_cell(&self) -> Option<(u64, ColumnId)> {
         self.current_edit_cell
@@ -1113,4 +1158,58 @@ impl Default for CellMechanicsSubstrate {
 /// when the validation subsystem is built; only this function body changes.
 fn validate_or_pass(_reason: EditExitReason, _value: &Option<PropertyValue>) -> bool {
     true
+}
+
+#[cfg(test)]
+mod try_enter_edit_tests {
+    use super::CellMechanicsSubstrate;
+    use crate::engines::cell_source::{PropertyValue, Severity};
+    use crate::model::tabular::column::ColumnId;
+
+    #[test]
+    fn declines_when_not_editable() {
+        let mut cms = CellMechanicsSubstrate::default();
+        let col = ColumnId::new();
+        assert!(!cms.try_enter_edit(1, col, &PropertyValue::Integer(5), false));
+        assert!(cms.edit_session().is_none());
+    }
+
+    #[test]
+    fn declines_non_editor_value_types() {
+        let col = ColumnId::new();
+
+        let mut cms = CellMechanicsSubstrate::default();
+        assert!(!cms.try_enter_edit(1, col, &PropertyValue::Bool(true), true));
+        assert!(cms.edit_session().is_none());
+
+        let mut cms = CellMechanicsSubstrate::default();
+        let ro = PropertyValue::ReadOnly(Box::new(PropertyValue::Integer(5)));
+        assert!(!cms.try_enter_edit(1, col, &ro, true));
+        assert!(cms.edit_session().is_none());
+
+        let mut cms = CellMechanicsSubstrate::default();
+        let badge = PropertyValue::Badge("status".to_string(), Severity::Info);
+        assert!(!cms.try_enter_edit(1, col, &badge, true));
+        assert!(cms.edit_session().is_none());
+    }
+
+    #[test]
+    fn enters_for_editable_editor_value() {
+        let mut cms = CellMechanicsSubstrate::default();
+        let col = ColumnId::new();
+        assert!(cms.try_enter_edit(7, col, &PropertyValue::Integer(5), true));
+        assert!(cms.edit_session().map(|s| (s.row_id, s.column_id)) == Some((7, col)));
+    }
+
+    #[test]
+    fn rejects_second_session_while_active() {
+        let mut cms = CellMechanicsSubstrate::default();
+        let col = ColumnId::new();
+        let col2 = ColumnId::new();
+        assert!(cms.try_enter_edit(7, col, &PropertyValue::Integer(5), true));
+        // Second attempt while a session is active is rejected; the
+        // existing session is untouched (INV-PE-SINGLE-EDIT).
+        assert!(!cms.try_enter_edit(9, col2, &PropertyValue::String("x".to_string()), true));
+        assert!(cms.edit_session().map(|s| (s.row_id, s.column_id)) == Some((7, col)));
+    }
 }
