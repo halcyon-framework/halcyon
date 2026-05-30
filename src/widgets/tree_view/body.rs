@@ -35,7 +35,7 @@ use crate::core::ordered_selection::{
 use crate::core::paint::LAYER_CONTENT;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::WidgetKey;
-use crate::engines::cell_source::CellSource;
+use crate::engines::cell_source::{CellSource, EditExitReason};
 use crate::engines::cell_mechanics::CellMechanicsSubstrate;
 use crate::engines::hierarchical::VisibleRow;
 use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy};
@@ -269,6 +269,27 @@ impl Widget for TreeViewBody {
         self.viewport_height = available_height;
         let content_height = total_count as f32 * row_height;
         self.content_height = content_height;
+
+        // Drain editor-exit outcomes from the substrate queue. Commit (or
+        // CommitAndAdvance) writes the new value back through the cell source;
+        // Cancel / ForcedCancel discard. Any drained outcome ends the session,
+        // so the reconcile below unmounts the editor this pass. Runs before
+        // realize so a committed value is reflected in this pass's cache.
+        let outcomes = self.core.borrow_mut().cms.drain_edit_outcomes();
+        if !outcomes.is_empty() {
+            let source = self.core.borrow().cell_source.clone();
+            for outcome in outcomes {
+                if matches!(
+                    outcome.reason,
+                    EditExitReason::Commit | EditExitReason::CommitAndAdvance { .. }
+                ) {
+                    if let (Some(source), Some(value)) = (source.as_ref(), outcome.value) {
+                        source.borrow_mut().commit_cell(outcome.row, outcome.col, value);
+                    }
+                }
+            }
+            self.core.borrow_mut().cms.set_edit_session(None);
+        }
 
         // Realize cell values into the CMS cache for the current visible
         // window. The CMS-owned realized truth is what the editor mount reads
