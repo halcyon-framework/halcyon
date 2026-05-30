@@ -30,10 +30,15 @@
 //
 // INV-CMS-001: HTS is owned. No alias, no shared reference. All HTS access
 //              from CMS consumers routes through `hts()` / `hts_mut()`.
-// INV-CMS-002: No NEW paint primitives, no UI events, no gesture handling.
-//              CMS dispatches through existing `PaintContext` APIs;
-//              event handling and gesture interpretation belong to
-//              consumer widget bodies.
+// INV-CMS-002: No NEW paint primitives, no pointer or gesture handling, and
+//              no keyboard authority. CMS dispatches through existing
+//              `PaintContext` APIs. Pointer and gesture interpretation, and
+//              all keyboard authority — capture, mode transitions, focus, and
+//              Escape/Tab release — remain with consumer widget bodies and the
+//              framework (SPEC-HAL-328). CMS MAY derive cell-scoped keyboard
+//              intent: mapping a key to a cell-edit trigger and reporting the
+//              disposition for the consumer to act on. CMS never owns the
+//              keyboard, capture, or mode.
 // INV-CMS-003: Content-width cache invalidates on cell-source revision
 //              change or scale_factor change. Sentinel initial values
 //              (`u64::MAX` / `f32::NAN`) force first-pass measurement after
