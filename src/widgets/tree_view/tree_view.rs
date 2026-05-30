@@ -35,6 +35,7 @@ use crate::engines::cell_mechanics::CellMechanicsSubstrate;
 use crate::engines::hierarchical::{HierarchicalTabularSubstrate, NodeMeta, VisibleRow};
 use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy};
 use crate::utils::id::WidgetInternalId;
+use crate::widgets::cell_editor_factory::DefaultCellEditorFactory;
 use crate::widgets::tabular_view::column::{ColumnId, ColumnModel, ColumnScrollDomain};
 use crate::widgets::tabular_view::row::RowId;
 
@@ -182,10 +183,12 @@ impl TreeView {
     /// Create a new TreeView.
     pub fn new() -> Self {
         let link = HorizontalScrollLink::new();
+        let mut cms = CellMechanicsSubstrate::new();
+        cms.set_editor_factory(Box::new(DefaultCellEditorFactory::new()));
         Self {
             id: WidgetInternalId::new(),
             core: Rc::new(RefCell::new(TreeViewCore {
-                cms: CellMechanicsSubstrate::new(),
+                cms,
                 tree_column_id: None,
                 column_titles: HashMap::new(),
                 selection: OrderedSelectionState::new(SelectionMode::Multi),
