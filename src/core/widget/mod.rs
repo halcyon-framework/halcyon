@@ -1153,9 +1153,24 @@ impl<'a> PaintContext<'a> {
         }
         let color = self.theme.colors.borders.focus.with_alpha(focus_t);
         let two_px = 2.0 / self.scale_factor;
-        // 2-physical-pixel border at LAYER_FOCUS (z=5)
-        self.scene
-            .push_border_rect(rect, color, two_px, crate::core::paint::LAYER_FOCUS, None);
+        // 2-physical-pixel border at LAYER_FOCUS (z=5). Honor the caller's corner
+        // radius so the ring matches the control's shape: the radio group passes
+        // circle_size/2 for a full circle; rounded controls pass their corner
+        // radius. Mirrors paint_focus_indicator_for.
+        if radius > 0.0 {
+            let corners = crate::core::paint::RoundedCorners::uniform(radius);
+            self.scene.push_border_rounded_rect(
+                rect,
+                color,
+                two_px,
+                corners,
+                crate::core::paint::LAYER_FOCUS,
+                None,
+            );
+        } else {
+            self.scene
+                .push_border_rect(rect, color, two_px, crate::core::paint::LAYER_FOCUS, None);
+        }
     }
 }
 
