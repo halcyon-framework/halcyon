@@ -52,6 +52,13 @@ pub struct TabBar {
     /// Cached tab rects from layout (relative to widget origin).
     /// Recomputed only on layout, not per-frame.
     tab_rects: Vec<RectF>,
+    /// Horizontal scroll offset (px). Tabs are drawn shifted left by this.
+    /// Overflow policy is scroll (supersedes the prior clip policy).
+    scroll_x: f32,
+    /// Total laid-out strip width (sum of tab widths), cached in layout.
+    content_width: f32,
+    /// Visible width of the strip (the widget's allotted width), cached in layout.
+    viewport_width: f32,
 }
 
 impl TabBar {
@@ -65,6 +72,9 @@ impl TabBar {
             focused: false,
             disabled: false,
             tab_rects: Vec::new(),
+            scroll_x: 0.0,
+            content_width: 0.0,
+            viewport_width: 0.0,
         }
     }
 
@@ -130,6 +140,23 @@ impl TabBar {
             }
         }
         self.focus_index = idx.clamp(0, (len - 1) as isize) as usize;
+        self.ensure_index_visible(self.focus_index);
+    }
+
+    /// Scroll the strip so the tab at `index` is fully visible (no-op if it
+    /// already is). Clamps to the scrollable range. Uses geometry cached by
+    /// the most recent layout.
+    fn ensure_index_visible(&mut self, index: usize) {
+        if let Some(r) = self.tab_rects.get(index).copied() {
+            let vw = self.viewport_width;
+            if r.x < self.scroll_x {
+                self.scroll_x = r.x;
+            } else if r.x + r.width > self.scroll_x + vw {
+                self.scroll_x = r.x + r.width - vw;
+            }
+            let max_scroll = (self.content_width - vw).max(0.0);
+            self.scroll_x = self.scroll_x.clamp(0.0, max_scroll);
+        }
     }
 }
 
@@ -165,12 +192,19 @@ impl Widget for TabBar {
         }
 
         // INV-D2: Geometry is self-contained.
-        // INV-D3: Overflow is explicit — clip policy.
+        // Overflow policy is scroll: the strip occupies at most the allotted
+        // width and scrolls its content within it.
         let width = if constraints.max_width.is_finite() {
             cursor_x.min(constraints.max_width)
         } else {
             cursor_x
         };
+
+        // Cache for scroll clamping (paint is &self and cannot mutate scroll_x).
+        self.content_width = cursor_x;
+        self.viewport_width = width;
+        let max_scroll = (self.content_width - self.viewport_width).max(0.0);
+        self.scroll_x = self.scroll_x.clamp(0.0, max_scroll);
 
         LayoutResult::fit(Size::new(width, height))
     }
@@ -183,14 +217,15 @@ impl Widget for TabBar {
         let font_size = cx.theme.typography.font_size;
         let controls = &cx.theme.colors.controls;
 
-        // INV-D3: Clip to widget bounds (overflow = clip).
+        // Clip to widget bounds; tabs are translated left by scroll_x (scroll
+        // overflow policy). Content outside the viewport is clipped.
         cx.scene.begin_clip(rect, None);
 
         for (i, ((id, label, enabled), tab_rect)) in
             self.tabs.iter().zip(self.tab_rects.iter()).enumerate()
         {
             let abs_rect = RectF::new(
-                rect.x + tab_rect.x,
+                rect.x + tab_rect.x - self.scroll_x,
                 rect.y + tab_rect.y,
                 tab_rect.width,
                 tab_rect.height,
@@ -267,21 +302,40 @@ impl Widget for TabBar {
 
         match event {
             Event::Pointer(pe) => {
-                if pe.kind == PointerEventKind::Down && pe.button == Some(PointerButton::Primary) {
-                    let (lx, ly) = pe.local_pos;
-                    for (i, tab_rect) in self.tab_rects.iter().enumerate() {
-                        if lx >= tab_rect.x
-                            && lx < tab_rect.x + tab_rect.width
-                            && ly >= tab_rect.y
-                            && ly < tab_rect.y + tab_rect.height
-                        {
-                            self.focus_index = i;
-                            self.activate_tab(i);
-                            return true;
+                match pe.kind {
+                    // Wheel over the (hovered) TabBar scrolls the strip horizontally
+                    // and is absorbed regardless: wants_scroll() makes the TabBar the
+                    // sole scroll recipient under the cursor, so the event never
+                    // reaches the content below. Vertical wheel maps to horizontal
+                    // scroll; horizontal input is honored when present. Sign matches
+                    // ScrollArea (offset += -delta).
+                    PointerEventKind::Scroll { delta_x, delta_y } => {
+                        let max_scroll = (self.content_width - self.viewport_width).max(0.0);
+                        if max_scroll > 0.0 {
+                            let d = if delta_x != 0.0 { delta_x } else { delta_y };
+                            self.scroll_x = (self.scroll_x - d).clamp(0.0, max_scroll);
                         }
+                        true
                     }
+                    PointerEventKind::Down if pe.button == Some(PointerButton::Primary) => {
+                        // Hit-test in content space: pointer-local x plus scroll offset.
+                        let (lx, ly) = pe.local_pos;
+                        let content_x = lx + self.scroll_x;
+                        for (i, tab_rect) in self.tab_rects.iter().enumerate() {
+                            if content_x >= tab_rect.x
+                                && content_x < tab_rect.x + tab_rect.width
+                                && ly >= tab_rect.y
+                                && ly < tab_rect.y + tab_rect.height
+                            {
+                                self.focus_index = i;
+                                self.activate_tab(i);
+                                return true;
+                            }
+                        }
+                        false
+                    }
+                    _ => false,
                 }
-                false
             }
             Event::Key(ke) if ke.is_down => match ke.key_code {
                 KeyCode::Left => {
@@ -314,6 +368,7 @@ impl Widget for TabBar {
                 self.focus_index = idx;
             }
         }
+        self.ensure_index_visible(self.focus_index);
     }
 
     fn on_blur(&mut self, _cx: &mut EventContext) {
@@ -333,6 +388,12 @@ impl Widget for TabBar {
     }
 
     fn hit_testable(&self) -> bool {
+        true
+    }
+
+    /// Receive wheel events when hovered so the strip scrolls and the event is
+    /// absorbed (never leaks to the content below). See handle_event Scroll arm.
+    fn wants_scroll(&self) -> bool {
         true
     }
 
