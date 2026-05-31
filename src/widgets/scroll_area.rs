@@ -1824,6 +1824,16 @@ impl Widget for ScrollArea {
     }
 
     fn update(&mut self, dt: f32, _cx: &mut UpdateContext) {
+        // INV-HSCROLL-LINK-1 / INV-HSCROLL-LINK-3: publish the current visual offset
+        // here. update() runs once per frame before layout/paint
+        // (pre_layout_update_widgets), whereas scroll_offset() runs mid-paint-
+        // traversal — after the header/footer have already read the link, which left
+        // it one frame stale (separators lagged during horizontal scroll and snapped
+        // back when it stopped).
+        if let Some(ref link) = self.horizontal_scroll_link {
+            link.set(self.smooth.visual_offset().0);
+        }
+
         const HIDE_DELAY: f32 = 1.5;
         const FADE_DURATION: f32 = 0.3;
 
@@ -1911,13 +1921,9 @@ impl Widget for ScrollArea {
         // Visual offset smooths toward it; anchor logic does not affect visual directly.
         let offset = self.smooth.visual_offset();
 
-        // SPEC-HAL-086 Stage N: Update horizontal scroll link for external alignment.
-        // INV-HSCROLL-LINK-1: ScrollArea is the ONLY writer.
-        // INV-HSCROLL-LINK-3: Updated during scroll_offset() which is called each frame.
-        if let Some(ref link) = self.horizontal_scroll_link {
-            link.set(offset.0);
-        }
-
+        // The horizontal scroll link is published from update() (once per frame,
+        // before paint), NOT here: scroll_offset() runs mid-paint-traversal, after
+        // the header has already read the link. See update() / INV-HSCROLL-LINK-3.
         Some(offset)
     }
 
