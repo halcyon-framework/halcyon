@@ -857,12 +857,9 @@ impl Screen for ShowcaseScreen {
             panel_node,
             Panel::new(outer)
                 .with_padding(0.0)
+                .with_border(Color::TRANSPARENT, 0.0)
                 .with_background(cx.app.theme.colors.surfaces.content)
         );
-
-        // slot 0: top padding
-        cx.tree
-            .add_child(outer, Box::new(FixedSpacer::vertical(4.0)), None, 0);
 
         // slot 1: breadcrumbs
         let mut breadcrumbs = Breadcrumbs::new(self.breadcrumb_sink.clone());
@@ -984,10 +981,6 @@ impl Screen for ShowcaseScreen {
         );
         self.proc_label_id = Some(proc_id);
         cx.tree.set_flex(proc_id, FlexParams::fixed(164.0));
-
-        // slot 9: bottom padding
-        cx.tree
-            .add_child(outer, Box::new(FixedSpacer::vertical(4.0)), None, 9);
 
         &mut self.placeholder
     }

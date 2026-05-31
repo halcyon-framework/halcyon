@@ -112,8 +112,8 @@ impl Widget for Panel {
         // Theme → local sync MUST happen here in layout(), before paint/event.
         // Paint/event code MUST NOT read theme directly for geometry.
         // Constructor defaults are inert fallbacks only.
-        let padding = Padding::all(cx.theme.padding.m);
-        let border = Borders::new(cx.theme.borders.b1, self.border.color);
+        let padding = self.padding;
+        let border = self.border;
 
         // Title occupies vertical space at the top of the content area when present.
         let title_height = if self.title.is_some() {
