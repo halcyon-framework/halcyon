@@ -50,6 +50,7 @@ mod tab_layout;
 mod tab_property_editor;
 mod tab_text_forms;
 mod tab_tree_view;
+mod tab_list_view;
 
 // ─── Section enum ────────────────────────────────────────
 //
@@ -69,6 +70,7 @@ enum Section {
     Plot,
     PropertyEditor,
     TreeView,
+    ListView,
     Navigator,
     Overlays,
     LiveData,
@@ -85,6 +87,7 @@ impl Section {
             Section::Plot => "Plot",
             Section::PropertyEditor => "Property Editor",
             Section::TreeView => "Tree View",
+            Section::ListView => "List View",
             Section::Navigator => "Navigator",
             Section::Overlays => "Overlays",
             Section::LiveData => "Live Data",
@@ -105,9 +108,10 @@ impl Section {
             6 => Some(Section::Plot),
             7 => Some(Section::PropertyEditor),
             8 => Some(Section::TreeView),
-            9 => Some(Section::Navigator),
-            10 => Some(Section::Overlays),
-            11 => Some(Section::LiveData),
+            9 => Some(Section::ListView),
+            10 => Some(Section::Navigator),
+            11 => Some(Section::Overlays),
+            12 => Some(Section::LiveData),
             _ => None,
         }
     }
@@ -122,6 +126,7 @@ impl Section {
             Section::Plot,
             Section::PropertyEditor,
             Section::TreeView,
+            Section::ListView,
             Section::Navigator,
             Section::Overlays,
             Section::LiveData,
@@ -908,6 +913,7 @@ impl Screen for ShowcaseScreen {
             Section::Layout => self.build_layout(cx, content_node),
             Section::PropertyEditor => self.build_property_editor(cx, content_node),
             Section::TreeView => self.build_tree_view(cx, content_node),
+            Section::ListView => self.build_list_view(cx, content_node),
             _ => {
                 let content_text = format!(
                     "{} \u{2014} CPU: {:.1}%  MEM: {:.1}%",
