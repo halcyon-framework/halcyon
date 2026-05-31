@@ -34,9 +34,9 @@ impl Panel {
             id: WidgetInternalId::new(),
             child,
             margin: Margins::zero(),
-            // INV-CONSTRUCTOR-FALLBACK: Inert default; synced from theme in layout()
+            // Instance default; read directly in layout() — NOT theme-synced (INV-GEOM-SYNC-PANEL)
             padding: Padding::all(8.0),
-            // INV-CONSTRUCTOR-FALLBACK: Inert default; synced from theme in layout()
+            // Instance default; read directly in layout() — NOT theme-synced (INV-GEOM-SYNC-PANEL)
             border: Borders::new(1.0, Color::TRANSPARENT),
             // INV-CONSTRUCTOR-FALLBACK: Inert default; synced from theme in layout()
             radius: CornerRadius::all(6.0),
@@ -108,10 +108,10 @@ impl Widget for Panel {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        // INV-GEOM-SYNC-PANEL: Theme geometry sync (CANONICAL LOCATION)
-        // Theme → local sync MUST happen here in layout(), before paint/event.
-        // Paint/event code MUST NOT read theme directly for geometry.
-        // Constructor defaults are inert fallbacks only.
+        // INV-GEOM-SYNC-PANEL: Panel padding and border are instance-owned —
+        // set via with_padding / with_border (constructor defaults below) and
+        // read directly here, NOT theme-synced. A consumer must be able to zero
+        // the container inset (e.g. full-bleed root). See SPEC-HAL-096B §4.4.
         let padding = self.padding;
         let border = self.border;
 

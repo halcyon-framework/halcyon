@@ -92,6 +92,8 @@ Tokens:
 Rule:
 > Widgets MUST NOT hardcode spacing/padding values in layout or paint paths when theme access is available.
 
+**Exception:** `Panel.padding` is instance-owned — see §4.4.
+
 ---
 
 ### 4.2 Borders & Radii (Visual)
@@ -110,6 +112,8 @@ Tokens:
 Rule:
 > Visual borders and radii MUST come from theme tokens.
 
+**Exception:** `Panel.border` is instance-owned — see §4.4.
+
 ---
 
 ### 4.3 Component Heights (When Defined)
@@ -125,6 +129,29 @@ Applies to:
 Rule:
 > If SPEC-HAL-094 defines a component height, it MUST be used.
 > If not defined, literals are allowed but MUST be flagged as UNMAPPED.
+
+---
+
+### 4.4 Container Padding & Border (Instance-Owned) — Panel
+
+**Authority:** SPEC-HAL-010 (widget instance ownership)
+
+Applies to:
+- `Panel.padding` / `Panel.border`
+
+The `Panel` container's `padding` and `border` are **owned by the instance** — set via
+`with_padding` / `with_border`, defaulting to the constructor constants
+(`Padding::all(8.0)`, `Borders::new(1.0, Color::TRANSPARENT)`). `Panel::layout` reads
+`self.padding` / `self.border` directly and **does not** sync them from theme tokens.
+
+Rule:
+> `Panel` padding and border are instance-owned and MUST NOT be theme-synced in `layout()`.
+> A consumer MUST be able to zero them (e.g. `with_padding(0.0)` for a full-bleed background
+> root); a theme-forced inset that cannot be overridden is forbidden.
+
+This is a deliberate, named exception to §4.1 and §4.2, tracked in code as
+`INV-GEOM-SYNC-PANEL` (`src/widgets/panel.rs`). `Panel.margin` (already instance-owned) and
+`Panel.radius` are unaffected by this entry.
 
 ---
 
