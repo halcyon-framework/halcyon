@@ -51,6 +51,7 @@ mod tab_property_editor;
 mod tab_text_forms;
 mod tab_tree_view;
 mod tab_list_view;
+mod tab_event_log;
 
 // ─── Section enum ────────────────────────────────────────
 //
@@ -71,6 +72,7 @@ enum Section {
     PropertyEditor,
     TreeView,
     ListView,
+    EventLog,
     Navigator,
     Overlays,
     LiveData,
@@ -88,6 +90,7 @@ impl Section {
             Section::PropertyEditor => "Property Editor",
             Section::TreeView => "Tree View",
             Section::ListView => "List View",
+            Section::EventLog => "Event Log",
             Section::Navigator => "Navigator",
             Section::Overlays => "Overlays",
             Section::LiveData => "Live Data",
@@ -109,9 +112,10 @@ impl Section {
             7 => Some(Section::PropertyEditor),
             8 => Some(Section::TreeView),
             9 => Some(Section::ListView),
-            10 => Some(Section::Navigator),
-            11 => Some(Section::Overlays),
-            12 => Some(Section::LiveData),
+            10 => Some(Section::EventLog),
+            11 => Some(Section::Navigator),
+            12 => Some(Section::Overlays),
+            13 => Some(Section::LiveData),
             _ => None,
         }
     }
@@ -127,6 +131,7 @@ impl Section {
             Section::PropertyEditor,
             Section::TreeView,
             Section::ListView,
+            Section::EventLog,
             Section::Navigator,
             Section::Overlays,
             Section::LiveData,
@@ -914,6 +919,7 @@ impl Screen for ShowcaseScreen {
             Section::PropertyEditor => self.build_property_editor(cx, content_node),
             Section::TreeView => self.build_tree_view(cx, content_node),
             Section::ListView => self.build_list_view(cx, content_node),
+            Section::EventLog => self.build_event_log(cx, content_node),
             _ => {
                 let content_text = format!(
                     "{} \u{2014} CPU: {:.1}%  MEM: {:.1}%",
