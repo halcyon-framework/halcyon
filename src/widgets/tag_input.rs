@@ -1027,7 +1027,18 @@ impl Widget for TagInput {
                             };
                             let ghost_run = cx.text_engine.shape(ghost, font_size);
                             let ghost_x = tf_start + text_padding + input_width;
-                            let ghost_y = rect.y + (rect.height - ghost_run.height) / 2.0;
+                            // Baseline-anchored to match the embedded TextField's text
+                            // (text_field.rs paint): same control-text baseline math over
+                            // the same rect, so the ghost suffix sits on the typed text's
+                            // baseline instead of being naively block-centered.
+                            let ghost_baseline_y = rect.y
+                                + crate::core::text_engine::compute_control_text_baseline_y(
+                                    rect.height,
+                                    ghost_run.ascent,
+                                    ghost_run.descent,
+                                    t.typography.baseline_offset,
+                                );
+                            let ghost_y = ghost_baseline_y - ghost_run.ascent;
                             cx.scene.push_text_with_backgrounds(
                                 &ghost_run,
                                 ghost_x,
