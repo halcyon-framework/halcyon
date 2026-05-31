@@ -4,14 +4,16 @@
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;
-use halcyon::core::layout::FlexParams;
+use halcyon::core::layout::{Alignment, Constraints, EdgeInsets, FlexParams, LayoutResult};
+use halcyon::core::math::RectF;
 use halcyon::core::paint::Color;
 use halcyon::core::scroll_container::HorizontalScrollLink;
-use halcyon::core::widget::Widget;
+use halcyon::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::NodeId;
 use halcyon::model::breadcrumbs::{BreadcrumbsSink, breadcrumbs_sink};
 use halcyon::model::tab_bar::{TabBarSink, tab_bar_sink};
 use halcyon::prelude::*;
+use halcyon::utils::id::WidgetInternalId;
 use halcyon::widgets::breadcrumbs::{Breadcrumbs, CrumbId};
 use halcyon::widgets::divider::Divider;
 use halcyon::widgets::flow_grid::FlowGrid;
@@ -541,8 +543,76 @@ fn spawn_proc_sampler(shared: Arc<Mutex<ProcSample>>) {
 
 fn proc_status_text(metrics: &Mutex<ProcSample>) -> String {
     match metrics.lock() {
-        Ok(s) if s.ready => format!("CPU {:.1}%  \u{00b7}  {:.0} MB", s.cpu, s.mem_mb),
+        Ok(s) if s.ready => format!("CPU {:>6.1}%  \u{00b7}  {:>4.0} MB", s.cpu, s.mem_mb),
         _ => "CPU --%  \u{00b7}  -- MB".to_string(),
+    }
+}
+
+// ─── LiveStat (status-bar live metric) ───────────────────
+//
+// SPEC-HAL-101: a widget that returns needs_animation() == true keeps the
+// engine running at full frame rate (FrameReason::Animation) instead of
+// idle-throttling. Its doc lists "Live data: real-time updates" as the
+// canonical use. The status bar shows continuously-changing telemetry, so
+// LiveStat is the honest owner of that signal; without one mounted, the loop
+// sleeps on tabs with no animating widget and the metrics freeze until the
+// next input event. Text rendering is delegated to an inner Label — no
+// reimplementation. hit_testable() is false to match the plain Label it
+// replaces (the Widget trait DEFAULT is true; omitting this override would
+// make the readout intercept pointer events).
+struct LiveStat {
+    inner: Label,
+}
+
+impl LiveStat {
+    fn new(text: impl Into<String>) -> Self {
+        Self {
+            inner: Label::new(text),
+        }
+    }
+
+    fn set_text(&mut self, text: impl Into<String>) {
+        self.inner.set_text(text);
+    }
+}
+
+impl WidgetDowncast for LiveStat {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for LiveStat {
+    fn layout(
+        &mut self,
+        cx: &mut LayoutContext,
+        constraints: Constraints,
+        children: &[NodeId],
+    ) -> LayoutResult {
+        self.inner.layout(cx, constraints, children)
+    }
+
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, children: &[NodeId]) {
+        self.inner.paint(cx, rect, children);
+    }
+
+    fn id(&self) -> WidgetInternalId {
+        self.inner.id()
+    }
+
+    fn hit_testable(&self) -> bool {
+        false
+    }
+
+    fn debug_type_name(&self) -> &'static str {
+        "LiveStat"
+    }
+
+    fn needs_animation(&self) -> bool {
+        true
     }
 }
 
@@ -715,18 +785,23 @@ impl ShowcaseScreen {
                 node.dirty_flags = WidgetDirty::PaintOnly;
             }
         }
+    }
 
-        // Update FPS label
+    /// Refresh the status-bar FPS + uptime labels. Both live in the persistent
+    /// status bar (present on every tab), so — unlike `update_values`, which is
+    /// Display-only (gated on `gauge_ids`) — this MUST run every frame on every
+    /// tab, the same way `refresh_proc_label` does.
+    fn refresh_clock_labels(&self, tree: &mut halcyon::core::widget_tree::WidgetTree) {
+        use halcyon::core::widget_tree::WidgetDirty;
         if let Some(node_id) = self.fps_label_id {
             if let Some(node) = tree.node_mut(node_id) {
                 if let Some(label) = node.widget.as_any_mut().downcast_mut::<Label>() {
-                    label.set_text(format!("{:.0} fps", self.fps));
+                    label.set_text(format!("{:>3.0} fps", self.fps));
                 }
                 node.dirty_flags = WidgetDirty::PaintOnly;
             }
         }
 
-        // Update uptime label
         if let Some(node_id) = self.uptime_label_id {
             let uptime = self.engine.uptime();
             if let Some(node) = tree.node_mut(node_id) {
@@ -748,8 +823,8 @@ impl ShowcaseScreen {
         if let Some(node_id) = self.proc_label_id {
             let text = proc_status_text(&self.proc_metrics);
             if let Some(node) = tree.node_mut(node_id) {
-                if let Some(label) = node.widget.as_any_mut().downcast_mut::<Label>() {
-                    label.set_text(text);
+                if let Some(stat) = node.widget.as_any_mut().downcast_mut::<LiveStat>() {
+                    stat.set_text(text);
                 }
                 node.dirty_flags = WidgetDirty::PaintOnly;
             }
@@ -862,9 +937,20 @@ impl Screen for ShowcaseScreen {
         );
         let fps_str = format!("{:.0} fps", self.fps);
 
-        let status_row =
-            cx.tree
-                .add_child(outer, Box::new(Flex::row().with_spacing(16.0)), None, 8);
+        let status_row = cx.tree.add_child(
+            outer,
+            Box::new(
+                Flex::row()
+                    .with_spacing(16.0)
+                    .with_align_items(Alignment::Center)
+                    .with_padding(EdgeInsets::new(3.0, 0.0, 3.0, 0.0)),
+            ),
+            None,
+            8,
+        );
+        // Bar height = text line-height + symmetric vertical padding → a compact bar
+        // with vertically-centered content. (Label paints at the TOP of its box, so
+        // equal top/bottom padding is what actually centers the text.)
         let status_spacer = cx
             .tree
             .add_child(status_row, Box::new(FlexSpacer::new()), None, 0);
@@ -873,12 +959,17 @@ impl Screen for ShowcaseScreen {
             .tree
             .add_child(status_row, Box::new(Label::new(&fps_str)), None, 1);
         self.fps_label_id = Some(fps_id);
+        // Fixed-width status slots: values update in place, so the cluster never
+        // reflows/slides and never clips. Widths are generous for worst-case text
+        // at the 13px UI font.
+        cx.tree.set_flex(fps_id, FlexParams::fixed(58.0));
         cx.tree
             .add_child(status_row, Box::new(Label::new("\u{2502}")), None, 2);
         let uptime_id = cx
             .tree
             .add_child(status_row, Box::new(Label::new(&uptime_str)), None, 3);
         self.uptime_label_id = Some(uptime_id);
+        cx.tree.set_flex(uptime_id, FlexParams::fixed(126.0));
         cx.tree
             .add_child(status_row, Box::new(Label::new("\u{2502}")), None, 4);
         cx.tree
@@ -887,11 +978,12 @@ impl Screen for ShowcaseScreen {
             .add_child(status_row, Box::new(Label::new("\u{2502}")), None, 6);
         let proc_id = cx.tree.add_child(
             status_row,
-            Box::new(Label::new(&proc_status_text(&self.proc_metrics))),
+            Box::new(LiveStat::new(&proc_status_text(&self.proc_metrics))),
             None,
             7,
         );
         self.proc_label_id = Some(proc_id);
+        cx.tree.set_flex(proc_id, FlexParams::fixed(164.0));
 
         // slot 9: bottom padding
         cx.tree
@@ -935,9 +1027,11 @@ impl Screen for ShowcaseScreen {
         if !self.gauge_ids.is_empty() {
             self.update_values(tree);
         }
-        // Status-bar process metric refreshes every frame on every tab — it is
-        // NOT gated on gauge_ids (unlike update_values, which is Display-only).
+        // Status-bar widgets (process CPU/MEM, FPS, uptime) live on every tab,
+        // so they refresh every frame — NOT gated on gauge_ids the way
+        // update_values (Display-only gauge/sparkline data) is.
         self.refresh_proc_label(tree);
+        self.refresh_clock_labels(tree);
 
         self.frame_count += 1;
         let now = Instant::now();
