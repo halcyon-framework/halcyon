@@ -1663,8 +1663,16 @@ impl Widget for TagInput {
                             return true;
                         }
                         _ => {
-                            self.inline_input.handle_event(cx, event, phase);
-                            return true;
+                            // SPEC-HAL-176: a character KeyDown must NOT be reported
+                            // handled here. The embedded TextField inserts characters
+                            // from the paired Event::Text, and the framework swallows
+                            // that Text (swallow_text_at) whenever this KeyDown is
+                            // reported handled. Return the field's own result: false for
+                            // a character key (TextField has no Key arm for Character) so
+                            // the paired Text survives and inserts; true for Space, which
+                            // TextField consumes so its duplicate Text is suppressed.
+                            // Matches a standalone TextField.
+                            return self.inline_input.handle_event(cx, event, phase);
                         }
                     }
                 }
