@@ -1757,6 +1757,17 @@ impl Widget for Console {
         true
     }
 
+    /// SPEC-PM-005 / Widget trait contract: a virtualizing widget that derives
+    /// its viewport from `constraints.max_height` MUST request a bounded main
+    /// axis. Console stores `viewport_h` from `max_height` and computes its
+    /// auto-scroll target from it; without this, a parent Flex
+    /// (INV-FLEX-MEASURE-UNBOUNDED) measures Console with `max_height = INFINITY`,
+    /// collapsing the scroll target to 0 (snap-to-top) and defeating
+    /// manual-scroll detection. List/ListView return true for the same reason.
+    fn needs_viewport_constraint(&self) -> bool {
+        true
+    }
+
     fn id(&self) -> WidgetInternalId {
         self.id
     }
