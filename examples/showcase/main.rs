@@ -52,6 +52,7 @@ mod tab_text_forms;
 mod tab_tree_view;
 mod tab_list_view;
 mod tab_event_log;
+mod tab_console;
 
 // ─── Section enum ────────────────────────────────────────
 //
@@ -73,6 +74,7 @@ enum Section {
     TreeView,
     ListView,
     EventLog,
+    Console,
     Navigator,
     Overlays,
     LiveData,
@@ -91,6 +93,7 @@ impl Section {
             Section::TreeView => "Tree View",
             Section::ListView => "List View",
             Section::EventLog => "Event Log",
+            Section::Console => "Console",
             Section::Navigator => "Navigator",
             Section::Overlays => "Overlays",
             Section::LiveData => "Live Data",
@@ -113,9 +116,10 @@ impl Section {
             8 => Some(Section::TreeView),
             9 => Some(Section::ListView),
             10 => Some(Section::EventLog),
-            11 => Some(Section::Navigator),
-            12 => Some(Section::Overlays),
-            13 => Some(Section::LiveData),
+            11 => Some(Section::Console),
+            12 => Some(Section::Navigator),
+            13 => Some(Section::Overlays),
+            14 => Some(Section::LiveData),
             _ => None,
         }
     }
@@ -132,6 +136,7 @@ impl Section {
             Section::TreeView,
             Section::ListView,
             Section::EventLog,
+            Section::Console,
             Section::Navigator,
             Section::Overlays,
             Section::LiveData,
@@ -657,6 +662,14 @@ struct ShowcaseScreen {
     /// read each frame by `refresh_proc_label`. The thread never touches the
     /// widget tree (SPEC-HAL-002 Pillars B/F).
     proc_metrics: Arc<Mutex<ProcSample>>,
+    // Console tab streaming state (SPEC-HAL-305). `console_id` is the live
+    // Console node while the Console tab is mounted; the rest drive the line
+    // generator (see tab_console.rs).
+    console_id: Option<NodeId>,
+    console_seed: u64,
+    console_start: Instant,
+    console_next_gen: Instant,
+    console_burst_remaining: u32,
 }
 
 impl ShowcaseScreen {
@@ -687,6 +700,11 @@ impl ShowcaseScreen {
             uptime_label_id: None,
             proc_label_id: None,
             proc_metrics,
+            console_id: None,
+            console_seed: 0xDEAD_BEEF,
+            console_start: Instant::now(),
+            console_next_gen: Instant::now(),
+            console_burst_remaining: 0,
         }
     }
 }
@@ -920,6 +938,7 @@ impl Screen for ShowcaseScreen {
             Section::TreeView => self.build_tree_view(cx, content_node),
             Section::ListView => self.build_list_view(cx, content_node),
             Section::EventLog => self.build_event_log(cx, content_node),
+            Section::Console => self.build_console(cx, content_node),
             _ => {
                 let content_text = format!(
                     "{} \u{2014} CPU: {:.1}%  MEM: {:.1}%",
@@ -1037,6 +1056,11 @@ impl Screen for ShowcaseScreen {
         // update_values (Display-only gauge/sparkline data) is.
         self.refresh_proc_label(tree);
         self.refresh_clock_labels(tree);
+
+        // Console tab streams live log output while it is the active tab.
+        if self.current_section == Section::Console {
+            self.console_tick(tree);
+        }
 
         self.frame_count += 1;
         let now = Instant::now();
