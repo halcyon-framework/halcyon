@@ -19,7 +19,7 @@
 // =============================================================================
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
@@ -42,6 +42,14 @@ use super::core::{ListViewCore, RowId};
 /// Separator hit zone half-width (±3px from separator center).
 /// Must match ListView::SEPARATOR_HIT_HALF_WIDTH for consistent behavior.
 const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
+
+/// SPEC-PM-016: a shaped cell run plus the source text it was shaped from.
+/// `text` lets layout detect when a cell's content changed and re-shape only
+/// then; unchanged cells reuse the cached run across frames.
+struct CachedRun {
+    text: String,
+    run: GlyphRun,
+}
 
 /// Body widget that renders rows inside ScrollArea.
 ///
@@ -92,9 +100,13 @@ pub struct ListViewBody<S: DataSource> {
     host: ExpandableRowHost,
 
     /// SPEC-PM-016: shaped run per realized cell, keyed by (RowId, ColumnId).
-    /// Cleared and repopulated each layout; read in paint. The widget owns
-    /// shaping; the substrate never holds glyph runs (purity invariant).
-    shaped_runs: HashMap<(RowId, ColumnId), GlyphRun>,
+    /// Persists across layouts: a cell re-shapes only when its text changes
+    /// (`CachedRun::text`) or the font size changes (`shaped_font_size`); cells
+    /// that leave the realized window are evicted. Read in paint. The widget
+    /// owns shaping; the substrate never holds glyph runs (purity invariant).
+    shaped_runs: HashMap<(RowId, ColumnId), CachedRun>,
+    /// Font size the cached runs were shaped at. A change invalidates all runs.
+    shaped_font_size: f32,
 }
 
 impl<S: DataSource> ListViewBody<S> {
@@ -109,6 +121,7 @@ impl<S: DataSource> ListViewBody<S> {
             drag_is_range: false,
             host: ExpandableRowHost::new(),
             shaped_runs: HashMap::new(),
+            shaped_font_size: 0.0,
         }
     }
 
@@ -391,13 +404,22 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
 
         // SPEC-PM-016: Resolve the shaped GlyphRun for every realized cell at
         // layout (R1: realized content includes the pre-shaped run). Mirrors the
-        // SPEC-HAL-167 value resolution above. Keyed by (RowId, ColumnId) (R3);
-        // cleared and repopulated each layout (R4). Paint reads these and never
-        // shapes. Shaping lives here in the widget, never in the substrate.
-        self.shaped_runs.clear();
+        // SPEC-HAL-167 value resolution above. Keyed by (RowId, ColumnId) (R3).
+        // The cache PERSISTS across layouts: a cell re-shapes only when its text
+        // changes or the font size changes, and cells that leave the realized
+        // window are evicted. A stationary viewport therefore re-shapes nothing.
+        // Paint reads these and never shapes. Shaping lives here in the widget,
+        // never in the substrate.
         {
             let core = self.core.borrow();
             let font_size = cx.theme.typography.font_size;
+
+            // Font size governs glyph geometry. If it changed since the cached
+            // runs were shaped, every run is stale — drop the whole cache.
+            if self.shaped_font_size != font_size {
+                self.shaped_runs.clear();
+                self.shaped_font_size = font_size;
+            }
 
             // Column ids paint will iterate (scrollable in Pass 2, pinned in Pass 3).
             let mut column_ids: Vec<ColumnId> = core
@@ -413,21 +435,37 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     .map(|s| s.column_id),
             );
 
-            // Collect (row, col, text) under the core borrow, then shape after
-            // dropping it so the &mut text_engine borrow does not overlap core.
+            // Collect (row, col, text) for every realized cell under the core
+            // borrow, then shape after dropping it so the &mut text_engine borrow
+            // does not overlap the core borrow. `realized` is the live key set.
             let mut pending: Vec<(RowId, ColumnId, String)> = Vec::new();
+            let mut realized: HashSet<(RowId, ColumnId)> = HashSet::new();
             for rp in core.substrate.body().realized_rows() {
                 for &col in &column_ids {
                     if let Some(value) = core.substrate.body().cell_value(rp.row_id, col) {
+                        realized.insert((rp.row_id, col));
                         pending.push((rp.row_id, col, cell_value_text(value)));
                     }
                 }
             }
             drop(core);
 
+            // Evict runs for cells no longer realized (rows scrolled out). Bounds
+            // the cache to the realized window.
+            self.shaped_runs.retain(|key, _| realized.contains(key));
+
+            // Shape only cells that are absent or whose text changed; reuse the
+            // rest. This removes the per-frame re-shape.
             for (row_id, col, text) in pending {
-                let run = cx.text_engine.shape(&text, font_size);
-                self.shaped_runs.insert((row_id, col), run);
+                let key = (row_id, col);
+                let fresh = self
+                    .shaped_runs
+                    .get(&key)
+                    .map_or(false, |cached| cached.text == text);
+                if !fresh {
+                    let run = cx.text_engine.shape(&text, font_size);
+                    self.shaped_runs.insert(key, CachedRun { text, run });
+                }
             }
         }
 
@@ -690,7 +728,9 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                         row_projection.row_id,
                         slot.column_id,
                         cell_value,
-                        self.shaped_runs.get(&(row_projection.row_id, slot.column_id)),
+                        self.shaped_runs
+                            .get(&(row_projection.row_id, slot.column_id))
+                            .map(|c| &c.run),
                         is_selected,
                         font_size,
                         text_padding,
@@ -778,7 +818,9 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     row_projection.row_id,
                     slot.column_id,
                     cell_value,
-                    self.shaped_runs.get(&(row_projection.row_id, slot.column_id)),
+                    self.shaped_runs
+                        .get(&(row_projection.row_id, slot.column_id))
+                        .map(|c| &c.run),
                     is_selected,
                     font_size,
                     text_padding,
