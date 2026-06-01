@@ -1965,6 +1965,22 @@ fn layout_node(
         }
     }
 
+    // [DIAG] SPEC-HAL-026 per-frame re-dirty probe. Reached only when the node
+    // was NOT skipped, i.e. it is dirty or its constraints changed. Remove after
+    // diagnosis; do not ship.
+    #[cfg(debug_assertions)]
+    {
+        if let Some(node) = tree.node(node_id) {
+            let ty = node.widget.debug_type_name();
+            let reason = if node.dirty_layout {
+                "dirty"
+            } else {
+                "constraints-changed"
+            };
+            eprintln!("[LN-NOSKIP] {:?} {} reason={}", node_id, ty, reason);
+        }
+    }
+
     // SPEC-HAL-026: Remember size before layout for change detection
     // SPEC-HAL-141: Use getter for private geometry field
     let size_before = tree.get_cached_size(node_id).unwrap_or(Size::zero());
@@ -2073,6 +2089,18 @@ fn layout_node(
     // SPEC-HAL-026: Size change propagation - mark parent dirty if size changed
     if size != size_before {
         if let Some(pid) = parent_id {
+            // [DIAG] Remove after diagnosis; do not ship.
+            #[cfg(debug_assertions)]
+            {
+                let ty = tree
+                    .node(node_id)
+                    .map(|n| n.widget.debug_type_name())
+                    .unwrap_or("?");
+                eprintln!(
+                    "[LN-RESIZE] {:?} {} {:?}->{:?} dirties {:?}",
+                    node_id, ty, size_before, size, pid
+                );
+            }
             tree.mark_layout_dirty(pid);
         }
     }
