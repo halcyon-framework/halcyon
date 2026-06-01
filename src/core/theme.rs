@@ -1741,7 +1741,7 @@ impl Default for FocusRingSpec {
             alpha: 0.35,
             capture_color: Color::from_hex(0x4A90D9),
             focused_width: 1.0,
-            captured_width: 2.0,
+            captured_width: 1.0,
         }
     }
 }
