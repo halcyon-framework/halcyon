@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use crate::core::math::RectF;
 use crate::core::paint::Color;
+use crate::core::text_engine::GlyphRun;
 use crate::core::widget::PaintContext;
 use crate::widgets::list_view::{CellPainter, DefaultCellPainter};
 use crate::widgets::tabular_view::column::ColumnId;
@@ -88,6 +89,7 @@ impl CellPainter for EventLogCellPainter {
         row_id: RowId,
         column_id: ColumnId,
         value: ValueState<CellValue>,
+        shaped: Option<&GlyphRun>,
         selected: bool,
         font_size: f32,
         text_padding: f32,
@@ -110,6 +112,7 @@ impl CellPainter for EventLogCellPainter {
                 row_id,
                 column_id,
                 value,
+                shaped,
                 selected,
                 font_size,
                 text_padding,

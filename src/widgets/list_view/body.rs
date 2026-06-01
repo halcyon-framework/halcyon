@@ -19,21 +19,24 @@
 // =============================================================================
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
+use crate::core::text_engine::GlyphRun;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::model::tabular::row_expansion::ExpandedHeightPolicy;
 use crate::utils::id::WidgetInternalId;
-use crate::widgets::tabular_view::column::ColumnScrollDomain;
+use crate::widgets::tabular_view::column::{ColumnId, ColumnScrollDomain};
 use crate::widgets::tabular_view::data_adapter::{DataSource, ValueState};
 use crate::widgets::tabular_view::expandable_row_host::ExpandableRowHost;
 use crate::widgets::tabular_view::intent_policy::{IntentContext, IntentInput};
 use crate::widgets::tabular_view::intents::{ActivationIntent, SelectionIntent, TabularIntent};
 
+use super::cell_painter::cell_value_text;
 use super::core::{ListViewCore, RowId};
 
 /// Separator hit zone half-width (±3px from separator center).
@@ -87,6 +90,11 @@ pub struct ListViewBody<S: DataSource> {
 
     /// SPEC-HAL-313 §3.4: Manages per-row widget subtrees for expanded rows.
     host: ExpandableRowHost,
+
+    /// SPEC-PM-016: shaped run per realized cell, keyed by (RowId, ColumnId).
+    /// Cleared and repopulated each layout; read in paint. The widget owns
+    /// shaping; the substrate never holds glyph runs (purity invariant).
+    shaped_runs: HashMap<(RowId, ColumnId), GlyphRun>,
 }
 
 impl<S: DataSource> ListViewBody<S> {
@@ -100,6 +108,7 @@ impl<S: DataSource> ListViewBody<S> {
             drag_did_extend: false,
             drag_is_range: false,
             host: ExpandableRowHost::new(),
+            shaped_runs: HashMap::new(),
         }
     }
 
@@ -380,6 +389,48 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 .populate_cell_values(|row, col| adapter.read_cell(row, col));
         }
 
+        // SPEC-PM-016: Resolve the shaped GlyphRun for every realized cell at
+        // layout (R1: realized content includes the pre-shaped run). Mirrors the
+        // SPEC-HAL-167 value resolution above. Keyed by (RowId, ColumnId) (R3);
+        // cleared and repopulated each layout (R4). Paint reads these and never
+        // shapes. Shaping lives here in the widget, never in the substrate.
+        self.shaped_runs.clear();
+        {
+            let core = self.core.borrow();
+            let font_size = cx.theme.typography.font_size;
+
+            // Column ids paint will iterate (scrollable in Pass 2, pinned in Pass 3).
+            let mut column_ids: Vec<ColumnId> = core
+                .substrate
+                .geometry_view()
+                .scrollable_slots()
+                .map(|s| s.column_id)
+                .collect();
+            column_ids.extend(
+                core.substrate
+                    .geometry_view()
+                    .pinned_slots()
+                    .map(|s| s.column_id),
+            );
+
+            // Collect (row, col, text) under the core borrow, then shape after
+            // dropping it so the &mut text_engine borrow does not overlap core.
+            let mut pending: Vec<(RowId, ColumnId, String)> = Vec::new();
+            for rp in core.substrate.body().realized_rows() {
+                for &col in &column_ids {
+                    if let Some(value) = core.substrate.body().cell_value(rp.row_id, col) {
+                        pending.push((rp.row_id, col, cell_value_text(value)));
+                    }
+                }
+            }
+            drop(core);
+
+            for (row_id, col, text) in pending {
+                let run = cx.text_engine.shape(&text, font_size);
+                self.shaped_runs.insert((row_id, col), run);
+            }
+        }
+
         // SPEC-HAL-313 §3.4: Lay out mounted expansion children.
         // INV-PAINT-REQUIRES-LAYOUT-EPOCH: Every mounted child MUST be laid out
         // because paint_node iterates ALL tree children and asserts layout_epoch.
@@ -639,6 +690,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                         row_projection.row_id,
                         slot.column_id,
                         cell_value,
+                        self.shaped_runs.get(&(row_projection.row_id, slot.column_id)),
                         is_selected,
                         font_size,
                         text_padding,
@@ -726,6 +778,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     row_projection.row_id,
                     slot.column_id,
                     cell_value,
+                    self.shaped_runs.get(&(row_projection.row_id, slot.column_id)),
                     is_selected,
                     font_size,
                     text_padding,

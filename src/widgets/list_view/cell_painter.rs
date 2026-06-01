@@ -4,10 +4,27 @@
 // Consumer overrides for specific columns or all columns.
 
 use crate::core::math::RectF;
+use crate::core::text_engine::GlyphRun;
 use crate::core::widget::PaintContext;
 use crate::widgets::tabular_view::column::ColumnId;
 use crate::widgets::tabular_view::data_adapter::{CellValue, ValueState};
 use crate::widgets::tabular_view::row::RowId;
+
+/// Canonical cell value -> display text mapping. Single source of truth shared
+/// by realization-time shaping (ListViewBody) and the paint-time fallback.
+pub(crate) fn cell_value_text(value: &ValueState<CellValue>) -> String {
+    match value {
+        ValueState::Ready(CellValue::String(s)) => s.clone(),
+        ValueState::Ready(CellValue::Int(n)) => format!("{}", n),
+        ValueState::Ready(CellValue::Float(f)) => format!("{:.2}", f),
+        ValueState::Ready(CellValue::Bool(b)) => format!("{}", b),
+        ValueState::Ready(CellValue::Null) => "\u{2014}".to_string(),
+        ValueState::Pending => "...".to_string(),
+        ValueState::Missing => String::new(),
+        ValueState::Denied { .. } => "[denied]".to_string(),
+        ValueState::Error { .. } => "[error]".to_string(),
+    }
+}
 
 /// Delegate for custom cell rendering in ListView.
 ///
@@ -32,6 +49,7 @@ pub trait CellPainter {
         row_id: RowId,
         column_id: ColumnId,
         value: ValueState<CellValue>,
+        shaped: Option<&GlyphRun>,
         selected: bool,
         font_size: f32,
         text_padding: f32,
@@ -65,6 +83,7 @@ impl CellPainter for DefaultCellPainter {
         _row_id: RowId,
         _column_id: ColumnId,
         value: ValueState<CellValue>,
+        shaped: Option<&GlyphRun>,
         selected: bool,
         font_size: f32,
         text_padding: f32,
@@ -76,30 +95,32 @@ impl CellPainter for DefaultCellPainter {
             list_colors.text
         };
 
-        let text = match value {
-            ValueState::Ready(CellValue::String(s)) => s,
-            ValueState::Ready(CellValue::Int(n)) => format!("{}", n),
-            ValueState::Ready(CellValue::Float(f)) => format!("{:.2}", f),
-            ValueState::Ready(CellValue::Bool(b)) => format!("{}", b),
-            ValueState::Ready(CellValue::Null) => "\u{2014}".to_string(),
-            ValueState::Pending => "...".to_string(),
-            ValueState::Missing => String::new(),
-            ValueState::Denied { .. } => "[denied]".to_string(),
-            ValueState::Error { .. } => "[error]".to_string(),
-        };
-
-        let run = cx.text_engine.shape(&text, font_size);
-        let text_y = rect.y + (rect.height - run.height) / 2.0;
-        // Paint cell text at z=3 so selection overlay (z=2)
-        // can cover separators (z=1) without covering text.
-        cx.scene.push_text_with_backgrounds(
-            &run,
-            rect.x + text_padding,
-            text_y,
-            text_color,
-            Vec::new(),
-            3,
-            None,
-        );
+        // SPEC-PM-016 R1/R2: paint the run resolved at realization. Shape only
+        // as a fallback, when no realized run was supplied (non-ListView callers).
+        if let Some(run) = shaped {
+            let text_y = rect.y + (rect.height - run.height) / 2.0;
+            cx.scene.push_text_with_backgrounds(
+                run,
+                rect.x + text_padding,
+                text_y,
+                text_color,
+                Vec::new(),
+                3,
+                None,
+            );
+        } else {
+            let text = cell_value_text(&value);
+            let run = cx.text_engine.shape(&text, font_size);
+            let text_y = rect.y + (rect.height - run.height) / 2.0;
+            cx.scene.push_text_with_backgrounds(
+                &run,
+                rect.x + text_padding,
+                text_y,
+                text_color,
+                Vec::new(),
+                3,
+                None,
+            );
+        }
     }
 }
