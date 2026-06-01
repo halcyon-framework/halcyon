@@ -1148,10 +1148,25 @@ impl<'a> PaintContext<'a> {
     /// Uses borders.focus color at LAYER_FOCUS.
     /// Call from any widget's paint() when focus_t > 0.
     pub fn paint_focus_ring(&mut self, rect: RectF, focus_t: f32, radius: f32) {
+        let color = self.theme.colors.borders.focus;
+        self.paint_focus_ring_colored(rect, focus_t, radius, color);
+    }
+
+    /// Like `paint_focus_ring`, but with an explicit ring color. For controls
+    /// whose fill can equal `borders.focus` (e.g. a checked Checkbox, whose box
+    /// fills with `accents.primary` — identical to `borders.focus` in the dark
+    /// theme), where the default ring would be invisible against the fill.
+    pub fn paint_focus_ring_colored(
+        &mut self,
+        rect: RectF,
+        focus_t: f32,
+        radius: f32,
+        color: crate::core::paint::Color,
+    ) {
         if focus_t < 0.001 {
             return;
         }
-        let color = self.theme.colors.borders.focus.with_alpha(focus_t);
+        let color = color.with_alpha(focus_t);
         let two_px = 2.0 / self.scale_factor;
         // 2-physical-pixel border at LAYER_FOCUS (z=5). Honor the caller's corner
         // radius so the ring matches the control's shape: the radio group passes

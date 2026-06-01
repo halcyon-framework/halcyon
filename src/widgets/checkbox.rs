@@ -515,37 +515,6 @@ impl Widget for Checkbox {
             cx.scene.push_rect(snapped_box, overlay_color, 3, None);
         }
 
-        // Focus: thickened dark border (replaces colored ring)
-        let focus_alpha = self.focus_t.get();
-        if focus_alpha > 0.001 {
-            let focus_color = cx.theme.colors.borders.strong.with_alpha(focus_alpha);
-            let two_px = 2.0 * one_px;
-            cx.scene.push_rect(
-                RectF::new(bx - one_px, by - one_px, bw + 2.0 * one_px, two_px),
-                focus_color,
-                crate::core::paint::LAYER_FOCUS,
-                None,
-            );
-            cx.scene.push_rect(
-                RectF::new(bx - one_px, by - one_px, two_px, bh + 2.0 * one_px),
-                focus_color,
-                crate::core::paint::LAYER_FOCUS,
-                None,
-            );
-            cx.scene.push_rect(
-                RectF::new(bx - one_px, bb - one_px, bw + 2.0 * one_px, two_px),
-                focus_color,
-                crate::core::paint::LAYER_FOCUS,
-                None,
-            );
-            cx.scene.push_rect(
-                RectF::new(br - one_px, by - one_px, two_px, bh + 2.0 * one_px),
-                focus_color,
-                crate::core::paint::LAYER_FOCUS,
-                None,
-            );
-        }
-
         // V-shaped checkmark, alpha driven by check_t.
         if check_t > 0.001 {
             let geom_cb = &cx.theme.geometry.checkbox;
@@ -614,7 +583,16 @@ impl Widget for Checkbox {
                 .draw(&run, label_x, label_y, text_color, cx.scene);
         }
 
-        cx.paint_focus_ring(rect, self.focus_t.get(), geom.radius);
+        // Focus ring: lighten borders.focus so it stays visible against the
+        // accent-filled box when checked (borders.focus == accents.primary in
+        // the dark theme, which made the ring vanish on a checked box).
+        let focus_ring_color = theme.colors.borders.focus.lighten(0.30);
+        cx.paint_focus_ring_colored(
+            snapped_box,
+            self.focus_t.get(),
+            geom.radius,
+            focus_ring_color,
+        );
     }
 
     fn id(&self) -> WidgetInternalId {
