@@ -1059,17 +1059,26 @@ impl Widget for Console {
         children: &[NodeId],
     ) -> LayoutResult {
         let w = constraints.max_width;
-        let h = constraints.max_height;
 
         // Store viewport height for ConsoleBody's visible range computation.
         // ConsoleBody receives unbounded max_height from ScrollArea — that is
         // the content constraint, NOT the viewport. The viewport is Console's
         // own height.
+        //
+        // Mirror List (INV-LIST2-VIEWPORT-SIZED-WIDGET): adopt only a finite,
+        // positive viewport height. During a Flex natural-size measure pass
+        // (INV-FLEX-MEASURE-UNBOUNDED) the parent forwards max_height = INFINITY;
+        // keep the last known viewport so the rest of layout — including the
+        // auto-scroll target — never operates on a bogus height (which would
+        // collapse the scroll target to 0).
         {
             let mut state = self.state.borrow_mut();
-            state.viewport_h = h;
+            if constraints.max_height.is_finite() && constraints.max_height > 0.0 {
+                state.viewport_h = constraints.max_height;
+            }
             state.viewport_w = w;
         }
+        let h = self.state.borrow().viewport_h;
 
         // Pre-step: force subtree re-layout when pending scroll.
         // After return from Review, ConsoleBody's content_extent is stale
@@ -1089,6 +1098,16 @@ impl Widget for Console {
             let body_constraints = Constraints::new(w, w, h, h);
             _cx.layout_child(children[0], body_constraints);
             _cx.set_child_rect(children[0], RectF::new(0.0, 0.0, w, h));
+        }
+
+        // Auto-scroll needs a viewport height. `h` is the CACHED viewport (kept
+        // from the last finite pass above), so it remains valid even when THIS
+        // pass is an unbounded Flex measure — and that is exactly the pass a
+        // streamed-line relayout arrives on, so the scroll logic must run then,
+        // not be skipped. Bail only before any finite viewport has ever been
+        // seen (cached h still 0), when there is nothing to scroll to yet.
+        if h <= 0.0 {
+            return LayoutResult::fit(Size::new(w, h));
         }
 
         // ── Auto-scroll logic ──────────────────────────────
