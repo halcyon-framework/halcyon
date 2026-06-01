@@ -8,9 +8,11 @@ use halcyon::core::layout::{Alignment, Constraints, EdgeInsets, FlexParams, Layo
 use halcyon::core::math::RectF;
 use halcyon::core::paint::Color;
 use halcyon::core::scroll_container::HorizontalScrollLink;
+use halcyon::core::theme::Theme;
 use halcyon::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::NodeId;
 use halcyon::model::breadcrumbs::{BreadcrumbsSink, breadcrumbs_sink};
+use halcyon::model::form_binder::FormBinder;
 use halcyon::model::tab_bar::{TabBarSink, tab_bar_sink};
 use halcyon::prelude::*;
 use halcyon::utils::id::WidgetInternalId;
@@ -29,6 +31,7 @@ use halcyon::widgets::panel::Panel;
 use halcyon::widgets::progress_bar::ProgressBar;
 use halcyon::widgets::scroll_area::ScrollArea;
 use halcyon::widgets::sparkline::{Sparkline, SparklineConfig};
+use halcyon::widgets::switch::Switch;
 use halcyon::widgets::tab_bar::{TabBar, TabId};
 use halcyon::widgets::tabular_view::Column;
 use halcyon::widgets::tabular_view::column::ColumnId;
@@ -638,6 +641,8 @@ struct ShowcaseScreen {
     current_section: Section,
     tab_sink: TabBarSink,
     breadcrumb_sink: BreadcrumbsSink,
+    /// Form bindings — currently the header theme toggle's "dark_mode" key.
+    binder: FormBinder,
     engine: DataEngine,
     frame_count: u64,
     last_fps_update: Instant,
@@ -681,6 +686,7 @@ impl ShowcaseScreen {
             current_section: Section::Display,
             tab_sink: tab_bar_sink(),
             breadcrumb_sink: breadcrumbs_sink(),
+            binder: FormBinder::new(),
             engine: DataEngine::new(),
             frame_count: 0,
             last_fps_update: Instant::now(),
@@ -872,6 +878,9 @@ impl Screen for ShowcaseScreen {
         self.uptime_label_id = None;
         self.proc_label_id = None;
 
+        // Writer for the header theme toggle (read back in flush_pending_actions).
+        let theme_writer = self.binder.writer();
+
         // BG prepass: Panel as root (bare Flex causes INV-BG-PREPASS crash)
         let panel_node = cx.mount_child(Box::new(Label::new("")));
         let outer = cx.tree.add_child(
@@ -889,7 +898,17 @@ impl Screen for ShowcaseScreen {
                 .with_background(cx.app.theme.colors.surfaces.content)
         );
 
-        // slot 1: breadcrumbs
+        // slot 1: header row — breadcrumbs (left, flexible) + theme toggle (right)
+        let header_row = cx.tree.add_child(
+            outer,
+            Box::new(
+                Flex::row()
+                    .with_align_items(Alignment::Center)
+                    .with_padding(EdgeInsets::new(0.0, 8.0, 0.0, 0.0)),
+            ),
+            None,
+            1,
+        );
         let mut breadcrumbs = Breadcrumbs::new(self.breadcrumb_sink.clone());
         breadcrumbs.set_crumbs(&[
             (CrumbId(0), "Halcyon Showcase", true),
@@ -900,7 +919,17 @@ impl Screen for ShowcaseScreen {
             ),
         ]);
         breadcrumbs.set_current_crumb(Some(CrumbId(self.current_section as u32 + 1)));
-        cx.tree.add_child(outer, Box::new(breadcrumbs), None, 1);
+        let crumbs_node = cx
+            .tree
+            .add_child(header_row, Box::new(breadcrumbs), None, 0);
+        cx.tree.set_flex(crumbs_node, FlexParams::flexible(1.0));
+
+        // Theme toggle: writes the "dark_mode" bool; applied to the live theme in
+        // flush_pending_actions. Reflects the current theme on (re)build.
+        let mut theme_switch = Switch::on(cx.app.theme.is_dark()).with_label("Dark");
+        theme_switch.set_binding("dark_mode", theme_writer);
+        cx.tree
+            .add_child(header_row, Box::new(theme_switch), None, 1);
 
         // slot 2: spacer
         cx.tree
@@ -1021,7 +1050,7 @@ impl Screen for ShowcaseScreen {
         false
     }
 
-    fn flush_pending_actions(&mut self, _cx: &mut ScreenContext<'_>) {
+    fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
         // Poll selection sinks once per frame, after all events have routed.
         // Doing this in handle_input (per-event, before dispatch) misses
         // single-event activations like `i` (TextInput only, no follow-up
@@ -1039,6 +1068,23 @@ impl Screen for ShowcaseScreen {
                 self.current_section = Section::Display;
                 self.needs_rebuild = true;
             }
+        }
+
+        // Header theme toggle: the Switch writes "dark_mode"; apply it to the live
+        // theme when it differs. No rebuild — widgets read the active theme at paint.
+        let current_dark = cx.app.theme.is_dark();
+        let mut want_dark = current_dark;
+        self.binder.bind(cx, |b| {
+            b.bool("dark_mode").sync(&mut want_dark);
+        });
+        if want_dark != current_dark {
+            let density = cx.app.theme.density;
+            if want_dark {
+                cx.set_theme(Theme::dark_with_density(density));
+            } else {
+                cx.set_theme(Theme::light_with_density(density));
+            }
+            cx.invalidate();
         }
     }
 
