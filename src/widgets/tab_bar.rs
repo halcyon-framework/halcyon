@@ -59,6 +59,10 @@ pub struct TabBar {
     content_width: f32,
     /// Visible width of the strip (the widget's allotted width), cached in layout.
     viewport_width: f32,
+    /// Index of the tab currently under the pointer, for hover highlight.
+    /// `None` when the pointer is outside the strip or over a gap. Written on
+    /// `PointerEventKind::Move`; cleared in `on_hover_leave`. Visual only.
+    hovered_index: Option<usize>,
 }
 
 impl TabBar {
@@ -75,6 +79,7 @@ impl TabBar {
             scroll_x: 0.0,
             content_width: 0.0,
             viewport_width: 0.0,
+            hovered_index: None,
         }
     }
 
@@ -233,8 +238,11 @@ impl Widget for TabBar {
 
             // Background
             let is_active = self.active_tab == Some(*id);
+            let is_hovered = self.hovered_index == Some(i) && *enabled;
             let bg = if is_active {
                 controls.background_pressed
+            } else if is_hovered {
+                controls.background_hover
             } else {
                 controls.background
             };
@@ -291,7 +299,7 @@ impl Widget for TabBar {
         cx.scene.end_clip();
     }
 
-    fn handle_event(&mut self, _cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         if phase != EventPhase::Target {
             return false;
         }
@@ -334,6 +342,27 @@ impl Widget for TabBar {
                         }
                         false
                     }
+                    // Track which tab the pointer is over for hover highlight.
+                    // Hit-test in content space (pointer-local x plus scroll
+                    // offset), mirroring the Down arm. TabBar has no hover
+                    // animation, so request a repaint when the hovered tab
+                    // changes. Not consumed: hover is visual only, so the
+                    // framework's hover lifecycle still applies.
+                    PointerEventKind::Move => {
+                        let (lx, ly) = pe.local_pos;
+                        let content_x = lx + self.scroll_x;
+                        let new_hover = self.tab_rects.iter().position(|tab_rect| {
+                            content_x >= tab_rect.x
+                                && content_x < tab_rect.x + tab_rect.width
+                                && ly >= tab_rect.y
+                                && ly < tab_rect.y + tab_rect.height
+                        });
+                        if new_hover != self.hovered_index {
+                            self.hovered_index = new_hover;
+                            cx.request_continuous_frames();
+                        }
+                        false
+                    }
                     _ => false,
                 }
             }
@@ -373,6 +402,17 @@ impl Widget for TabBar {
 
     fn on_blur(&mut self, _cx: &mut EventContext) {
         self.focused = false;
+    }
+
+    /// Pointer left the strip: drop the hover highlight. Per-tab hover is
+    /// tracked positionally in `handle_event` (`PointerEventKind::Move`); this
+    /// clears it when the pointer is no longer over any tab, and requests a
+    /// repaint so the cleared state is drawn.
+    fn on_hover_leave(&mut self, cx: &mut EventContext) {
+        if self.hovered_index.is_some() {
+            self.hovered_index = None;
+            cx.request_continuous_frames();
+        }
     }
 
     fn accepts_keyboard_activation(&self) -> bool {
