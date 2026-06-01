@@ -85,7 +85,7 @@ impl Section {
         match self {
             Section::Inputs => "Inputs",
             Section::TextForms => "Text & Forms",
-            Section::Display => "Display",
+            Section::Display => "Gauges",
             Section::Layout => "Layout",
             Section::Data => "Data",
             Section::Plot => "Plot",
