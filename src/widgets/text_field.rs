@@ -951,7 +951,13 @@ impl Widget for TextField {
             let (border_color, border_w_logical) =
                 t.control_border(cx.is_focused(), cx.has_capture(), false);
             let edge_thick = if cx.is_focused() {
-                border_w_logical
+                // Snap the focus-border width to a whole number of physical
+                // pixels so all four edges land on the pixel grid and rasterize
+                // crisply and evenly. A raw logical width is fractional in
+                // physical pixels at non-integer DPI scales, which smears the
+                // vertical edges and makes the sides look uneven (the resting
+                // border avoids this by using `one_px`).
+                (border_w_logical * scale).round().max(1.0) / scale
             } else {
                 one_px
             };
