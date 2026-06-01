@@ -38,7 +38,7 @@ use halcyon::widgets::tabular_view::row::RowId;
 use halcyon::widgets::tabular_view::{Column, ColumnScrollDomain};
 
 // Number of rows (proves virtualization at scale).
-const ROW_COUNT: usize = 1_000_000;
+const ROW_COUNT: usize = 10_000;
 
 // Footer height (matches header for visual consistency).
 const FOOTER_HEIGHT: f32 = 24.0;
