@@ -898,11 +898,12 @@ impl Screen for ShowcaseScreen {
                 .with_background(cx.app.theme.colors.surfaces.content)
         );
 
-        // slot 1: header row — breadcrumbs (left, flexible) + theme toggle (right)
+        // slot 1: header row — breadcrumbs (left) + theme toggle (top-right corner)
         let header_row = cx.tree.add_child(
             outer,
             Box::new(
                 Flex::row()
+                    .with_spacing(8.0)
                     .with_align_items(Alignment::Center)
                     .with_padding(EdgeInsets::new(0.0, 8.0, 0.0, 0.0)),
             ),
@@ -919,17 +920,25 @@ impl Screen for ShowcaseScreen {
             ),
         ]);
         breadcrumbs.set_current_crumb(Some(CrumbId(self.current_section as u32 + 1)));
-        let crumbs_node = cx
-            .tree
+        cx.tree
             .add_child(header_row, Box::new(breadcrumbs), None, 0);
-        cx.tree.set_flex(crumbs_node, FlexParams::flexible(1.0));
 
-        // Theme toggle: writes the "dark_mode" bool; applied to the live theme in
+        // Flexible spacer pushes the theme toggle to the top-right corner.
+        let header_spacer = cx
+            .tree
+            .add_child(header_row, Box::new(FlexSpacer::new()), None, 1);
+        cx.tree.set_flex(header_spacer, FlexParams::flexible(1.0));
+
+        // Theme toggle, top-right: label on the LEFT of the indicator. The label is
+        // a separate Label (not the Switch's own) so it sits left of the track. The
+        // Switch writes "dark_mode"; applied to the live theme in
         // flush_pending_actions. Reflects the current theme on (re)build.
-        let mut theme_switch = Switch::on(cx.app.theme.is_dark()).with_label("Dark");
+        cx.tree
+            .add_child(header_row, Box::new(Label::new("Dark")), None, 2);
+        let mut theme_switch = Switch::on(cx.app.theme.is_dark());
         theme_switch.set_binding("dark_mode", theme_writer);
         cx.tree
-            .add_child(header_row, Box::new(theme_switch), None, 1);
+            .add_child(header_row, Box::new(theme_switch), None, 3);
 
         // slot 2: spacer
         cx.tree
