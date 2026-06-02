@@ -2088,6 +2088,18 @@ impl Widget for ConsoleBody {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        // TEMPORARY DIAGNOSTIC — REMOVE AFTER fps reading (TASK-CONSOLE-FPS-DIAG-PROBE).
+        struct PaintTimer(std::time::Instant);
+        impl Drop for PaintTimer {
+            fn drop(&mut self) {
+                let ms = self.0.elapsed().as_secs_f64() * 1000.0;
+                if ms > 2.0 {
+                    eprintln!("[HAL-DIAG] ConsoleBody::paint {:.2} ms", ms);
+                }
+            }
+        }
+        let _paint_timer = PaintTimer(std::time::Instant::now());
+
         let state = self.state.borrow();
         let row_h = state.config.row_height;
         let font_size = state.config.font_size;

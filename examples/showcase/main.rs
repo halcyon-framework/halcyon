@@ -46,16 +46,16 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+mod tab_console;
 mod tab_data;
 mod tab_display;
+mod tab_event_log;
 mod tab_inputs;
 mod tab_layout;
+mod tab_list_view;
 mod tab_property_editor;
 mod tab_text_forms;
 mod tab_tree_view;
-mod tab_list_view;
-mod tab_event_log;
-mod tab_console;
 
 // ─── Section enum ────────────────────────────────────────
 //
@@ -1114,7 +1114,13 @@ impl Screen for ShowcaseScreen {
 
         // Console tab streams live log output while it is the active tab.
         if self.current_section == Section::Console {
+            // TEMPORARY DIAGNOSTIC — REMOVE AFTER fps reading (TASK-CONSOLE-FPS-DIAG-PROBE).
+            let __tick_t = std::time::Instant::now();
             self.console_tick(tree);
+            let __tick_ms = __tick_t.elapsed().as_secs_f64() * 1000.0;
+            if __tick_ms > 2.0 {
+                eprintln!("[HAL-DIAG] console_tick {:.2} ms", __tick_ms);
+            }
         }
 
         self.frame_count += 1;
