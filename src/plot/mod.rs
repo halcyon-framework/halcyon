@@ -3660,9 +3660,18 @@ impl Widget for Plot {
         let pw = (size.width * scale) as u32;
         let ph = (size.height * scale) as u32;
 
-        if !self.gpu_initialized && self.gpu.is_some() && pw > 0 && ph > 0 {
+        // A Flex measures children with an unbounded main axis
+        // (INV-FLEX-MEASURE-UNBOUNDED); `f32::INFINITY as u32` saturates to
+        // u32::MAX, which would request an offscreen texture far beyond the
+        // device limit and panic in wgpu. Only (re)allocate when both
+        // dimensions are finite — the correct finite size arrives in the Flex
+        // re-layout pass.
+        let dims_finite = size.width.is_finite() && size.height.is_finite();
+
+        if dims_finite && !self.gpu_initialized && self.gpu.is_some() && pw > 0 && ph > 0 {
             self.init_gpu(pw, ph);
-        } else if self.gpu_initialized
+        } else if dims_finite
+            && self.gpu_initialized
             && (pw != self.texture_width || ph != self.texture_height)
             && pw > 0
             && ph > 0
@@ -4614,6 +4623,14 @@ impl Widget for Plot {
     }
 
     fn wants_scroll(&self) -> bool {
+        true
+    }
+
+    /// SPEC-PM-005 / INV-FLEX-MEASURE-UNBOUNDED: the Plot consumes
+    /// `constraints.max_height` to size its offscreen texture, so — like
+    /// List/ListView — it must be measured with a bounded main axis rather than
+    /// the unbounded measurement a Flex applies to fill widgets by default.
+    fn needs_viewport_constraint(&self) -> bool {
         true
     }
 

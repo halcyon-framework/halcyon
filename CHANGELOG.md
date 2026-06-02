@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.21.4-alpha] — 2026-06-02
+
+### Fixed
+- **Plot INV-FLEX-MEASURE-UNBOUNDED — `Plot` no longer requests a `u32::MAX` offscreen texture when embedded as a `Flex` child** (`src/plot/mod.rs`, SPEC-PM-005 §7) — `Plot::layout` sizes its offscreen texture from `constraints.max_height`, but a `Flex` measures fill children with an unbounded main axis (`f32::INFINITY`) unless they declare `needs_viewport_constraint() = true` (SplitPane, ScrollArea, List/ListView). The `Plot` consumed `max_height` without declaring the flag, so `f32::INFINITY as u32` saturated to `u32::MAX`; the existing `pw/ph > 0` guard let it through and `Device::create_texture` panicked with a wgpu validation error (`Dimension Y value 4294967295 exceeds the limit of 8192`). Switching to the Showcase Plot tab — the first context to measure a `Plot` as a flexible `Flex` child — crashed on entry; `plot_live` (`mount_child`) and `plot_quad` (`SplitPane`) hand the `Plot` tight finite bounds and never triggered it. Two-part fix mirroring the 0.21.2/0.21.3-alpha `needs_viewport_constraint` defense for `ScrollArea`/`ListView`: (1) `Plot` now declares `needs_viewport_constraint() = true`, so a `Flex` measures it with a bounded main axis; (2) `Plot::layout` only (re)allocates the texture when both dimensions are finite (`size.width.is_finite() && size.height.is_finite()`), so when an ancestor `Flex` is itself measured unbounded the `INFINITY` never reaches `init_gpu` — the correct finite size arrives in the `Flex` re-layout pass (`src/widgets/flex.rs:343-358`). The new guard is inert in non-`Flex` contexts (finite bounds always satisfy it), so `plot_live`/`plot_quad` render unchanged.
+
 ## [0.21.3-alpha] — 2026-05-26
 
 ### Fixed
