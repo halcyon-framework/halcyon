@@ -787,13 +787,91 @@ pub(crate) struct WrappedLine {
     segments: Vec<WrappedSegment>,
 }
 
-/// Compute wrapped visual lines for a console entry.
-/// SINGLE SOURCE OF TRUTH for wrap decisions.
+/// SPEC-PM-016 (Console port): a shaped run plus the frame generation in which
+/// it was last used. Mirrors ListView's `CachedRun`. Keyed by the exact shaped
+/// text; `gen` drives eviction (entries untouched since the previous frame are
+/// dropped), and a font-size change clears the whole cache.
+struct CachedConsoleRun {
+    run: crate::core::text_engine::GlyphRun,
+    r#gen: u64,
+}
+
+/// Ensure `text` is shaped in `cache` (shaping only on a miss), stamp the entry
+/// with the current frame `gen`, and return its width. No clone — used by the
+/// wrap-measurement pass, which needs only widths.
+fn cached_shape_width(
+    cache: &mut std::collections::HashMap<String, CachedConsoleRun>,
+    r#gen: u64,
+    text_engine: &mut dyn crate::core::text_engine::TextEngine,
+    text: &str,
+    font_size: f32,
+) -> f32 {
+    if let Some(entry) = cache.get_mut(text) {
+        entry.r#gen = r#gen;
+        return entry.run.width;
+    }
+    let run = text_engine.shape(text, font_size);
+    let width = run.width;
+    cache.insert(text.to_string(), CachedConsoleRun { run, r#gen });
+    width
+}
+
+/// Ensure `text` is shaped in `cache` (shaping only on a miss), stamp the entry
+/// with the current frame `gen`, and return an owned clone of the run. Cloning
+/// keeps the caller free of any borrow into the cache (`GlyphRun: Clone`), which
+/// keeps the paint borrow choreography trivial; the clone is cheap relative to
+/// shaping.
+fn cached_shape(
+    cache: &mut std::collections::HashMap<String, CachedConsoleRun>,
+    r#gen: u64,
+    text_engine: &mut dyn crate::core::text_engine::TextEngine,
+    text: &str,
+    font_size: f32,
+) -> crate::core::text_engine::GlyphRun {
+    if let Some(entry) = cache.get_mut(text) {
+        entry.r#gen = r#gen;
+        return entry.run.clone();
+    }
+    let run = text_engine.shape(text, font_size);
+    cache.insert(
+        text.to_string(),
+        CachedConsoleRun {
+            run: run.clone(),
+            r#gen,
+        },
+    );
+    run
+}
+
+/// Compute wrapped visual lines for a console entry (uncached convenience form
+/// for cold callers — hit-testing and measurement). Delegates to the cached
+/// form with a throwaway cache so the wrap logic stays single-sourced.
 fn compute_wrapped_lines(
     line: &ConsoleLine,
     available_width: f32,
     font_size: f32,
     text_engine: &mut dyn crate::core::text_engine::TextEngine,
+) -> Vec<WrappedLine> {
+    let mut throwaway = std::collections::HashMap::new();
+    compute_wrapped_lines_cached(
+        line,
+        available_width,
+        font_size,
+        text_engine,
+        &mut throwaway,
+        0,
+    )
+}
+
+/// SINGLE SOURCE OF TRUTH for wrap decisions. Shapes each word and whitespace
+/// run through `cache` (keyed by text), reusing shapes computed on prior frames.
+fn compute_wrapped_lines_cached(
+    line: &ConsoleLine,
+    available_width: f32,
+    font_size: f32,
+    text_engine: &mut dyn crate::core::text_engine::TextEngine,
+    cache: &mut std::collections::HashMap<String, CachedConsoleRun>,
+    r#gen: u64,
 ) -> Vec<WrappedLine> {
     let mut lines: Vec<WrappedLine> = Vec::new();
     let mut current_line = WrappedLine {
@@ -813,8 +891,7 @@ fn compute_wrapped_lines(
 
             if word_end > 0 {
                 let word = &remaining[..word_end];
-                let run = text_engine.shape(word, font_size);
-                let word_width = run.width;
+                let word_width = cached_shape_width(cache, r#gen, text_engine, word, font_size);
 
                 if x > 0.0 && x + word_width > available_width {
                     lines.push(std::mem::replace(
@@ -847,8 +924,7 @@ fn compute_wrapped_lines(
                 .unwrap_or(remaining.len());
             if ws_end > 0 {
                 let ws = &remaining[..ws_end];
-                let run = text_engine.shape(ws, font_size);
-                let ws_width = run.width;
+                let ws_width = cached_shape_width(cache, r#gen, text_engine, ws, font_size);
 
                 current_line.segments.push(WrappedSegment {
                     span_index: span_idx,
@@ -1888,6 +1964,18 @@ impl WidgetDowncast for Console {
 pub struct ConsoleBody {
     id: WidgetInternalId,
     pub(crate) state: Rc<RefCell<ConsoleState>>,
+    /// SPEC-PM-016 (Console port): per-text shaped-run cache. Console's paint is
+    /// forced every frame in always-on hosts (e.g. the Showcase status bar), so
+    /// without this it re-wraps and re-shapes every visible entry each frame.
+    /// Keyed by the exact shaped text; reused across frames; entries untouched
+    /// since the previous frame are evicted via `shape_gen`. `RefCell` because
+    /// paint takes `&self`.
+    shape_cache: RefCell<std::collections::HashMap<String, CachedConsoleRun>>,
+    /// Monotonic frame generation, bumped at the start of each paint and stamped
+    /// onto every cache entry touched that frame; drives eviction.
+    shape_gen: Cell<u64>,
+    /// Font size the cached runs were shaped at. A change clears the cache.
+    shaped_font_size: Cell<f32>,
 }
 
 impl ConsoleBody {
@@ -1895,6 +1983,9 @@ impl ConsoleBody {
         Self {
             id: WidgetInternalId::new(),
             state,
+            shape_cache: RefCell::new(std::collections::HashMap::new()),
+            shape_gen: Cell::new(0),
+            shaped_font_size: Cell::new(0.0),
         }
     }
 }
@@ -1959,6 +2050,21 @@ impl Widget for ConsoleBody {
         let pad_left = state.config.padding_left;
         let is_wrap = state.config.overflow == ConsoleOverflowMode::Wrap;
 
+        // SPEC-PM-016 (Console port): per-frame cache maintenance. Bump the frame
+        // generation, drop the whole cache if the font size changed, then evict
+        // entries not used since the previous frame (keeps the cache bounded to
+        // the visible working set). Shaping below reuses the survivors.
+        let shape_gen = self.shape_gen.get().wrapping_add(1);
+        self.shape_gen.set(shape_gen);
+        {
+            let mut sc = self.shape_cache.borrow_mut();
+            if (self.shaped_font_size.get() - font_size).abs() > f32::EPSILON {
+                sc.clear();
+                self.shaped_font_size.set(font_size);
+            }
+            sc.retain(|_, entry| entry.r#gen + 1 >= shape_gen);
+        }
+
         if state.effective_line_count() == 0 {
             return;
         }
@@ -2022,8 +2128,17 @@ impl Widget for ConsoleBody {
             let mut entry_y = rect.y + first_y_offset_val;
 
             for vis in &vis_entries {
-                let wrapped =
-                    compute_wrapped_lines(&vis.line, available_width, font_size, cx.text_engine);
+                let wrapped = {
+                    let mut sc = self.shape_cache.borrow_mut();
+                    compute_wrapped_lines_cached(
+                        &vis.line,
+                        available_width,
+                        font_size,
+                        cx.text_engine,
+                        &mut sc,
+                        shape_gen,
+                    )
+                };
                 let exact_height = wrapped.len().max(1) as f32 * row_h;
 
                 let level_color = match vis.line.level {
@@ -2062,7 +2177,10 @@ impl Widget for ConsoleBody {
                             color = color.with_alpha(color.a * 0.5);
                         }
 
-                        let run = cx.text_engine.shape(seg_text, font_size);
+                        let run = {
+                            let mut sc = self.shape_cache.borrow_mut();
+                            cached_shape(&mut sc, shape_gen, cx.text_engine, seg_text, font_size)
+                        };
 
                         let global_byte_start = span_byte_starts[seg.span_index] + seg.byte_start;
                         let global_byte_end = span_byte_starts[seg.span_index] + seg.byte_end;
@@ -2162,7 +2280,10 @@ impl Widget for ConsoleBody {
                         color = color.with_alpha(color.a * 0.5);
                     }
 
-                    let run = cx.text_engine.shape(&span.text, font_size);
+                    let run = {
+                        let mut sc = self.shape_cache.borrow_mut();
+                        cached_shape(&mut sc, shape_gen, cx.text_engine, &span.text, font_size)
+                    };
                     let span_width = run.width;
                     let span_byte_start = cumulative_bytes;
                     let span_byte_end = cumulative_bytes + span.text.len();
