@@ -239,6 +239,9 @@ impl<'a> LayoutContext<'a> {
         // once for the process lifetime. Parent type comes from the local
         // `widget` variable (real widget, taken from tree); child types come
         // from the tree (children have not been take_widget'd at this point).
+        // DELIBERATE TRIPWIRE — do not strip in diagnostic sweeps. This is the
+        // sole detector of the SPEC-HAL-026 §8 leftover-children gap; it is
+        // debug-only and deduped (not a per-frame flood).
         #[cfg(debug_assertions)]
         {
             use std::collections::HashSet;
@@ -258,7 +261,7 @@ impl<'a> LayoutContext<'a> {
                     if self
                         .tree
                         .node(grandchild_id)
-                        .map_or(false, |c| c.dirty_layout)
+                        .is_some_and(|c| c.dirty_layout)
                     {
                         if set.insert((child_id, grandchild_id)) {
                             let child_type = self
