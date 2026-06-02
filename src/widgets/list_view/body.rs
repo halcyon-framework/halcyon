@@ -285,6 +285,8 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         _children: &[NodeId],
     ) -> LayoutResult {
         let available_width = constraints.max_width;
+        #[cfg(debug_assertions)]
+        let hb_t0 = std::time::Instant::now();
 
         // SPEC-HAL-312A: Sync DataSource invalidation events into substrate RowModel.
         // Must run BEFORE resolve_layout_geometry so newly added/removed rows are
@@ -379,6 +381,8 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             }
         }
 
+        #[cfg(debug_assertions)]
+        let hb_pre = hb_t0.elapsed();
         // SPEC-HAL-168: Invoke TabularSubstrate layout-phase geometry resolution.
         {
             let mut core = self.core.borrow_mut();
@@ -386,6 +390,8 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             core.substrate.resolve_layout_geometry(available_width, sf);
         }
 
+        #[cfg(debug_assertions)]
+        let hb_resolve = hb_t0.elapsed();
         // SPEC-HAL-167: Resolve cell values for realized cells.
         // Reads the data adapter once per realized (row, column), caching into
         // the substrate body. Pass 2 and Pass 3 of paint then read from cache
@@ -401,6 +407,8 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 .populate_cell_values(|row, col| adapter.read_cell(row, col));
         }
 
+        #[cfg(debug_assertions)]
+        let hb_populate = hb_t0.elapsed();
         // SPEC-PM-016: Resolve the shaped GlyphRun for every realized cell at
         // layout (R1: realized content includes the pre-shaped run). Mirrors the
         // SPEC-HAL-167 value resolution above. Keyed by (RowId, ColumnId) (R3).
@@ -468,6 +476,8 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             }
         }
 
+        #[cfg(debug_assertions)]
+        let hb_shape = hb_t0.elapsed();
         // SPEC-HAL-313 §3.4: Lay out mounted expansion children.
         // INV-PAINT-REQUIRES-LAYOUT-EPOCH: Every mounted child MUST be laid out
         // because paint_node iterates ALL tree children and asserts layout_epoch.
@@ -542,6 +552,24 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             }
         }
 
+        #[cfg(debug_assertions)]
+        {
+            let hb_explayout = hb_t0.elapsed();
+            if hb_explayout.as_micros() as u64 > 8_000 {
+                let ms = |a: std::time::Duration, b: std::time::Duration| {
+                    (a.as_micros().saturating_sub(b.as_micros())) as f64 / 1000.0
+                };
+                eprintln!(
+                    "[HAL-BODY] total={:.1} pre={:.1} resolve={:.1} populate={:.1} shape={:.1} explayout={:.1} ms",
+                    hb_explayout.as_micros() as f64 / 1000.0,
+                    hb_pre.as_micros() as f64 / 1000.0,
+                    ms(hb_resolve, hb_pre),
+                    ms(hb_populate, hb_resolve),
+                    ms(hb_shape, hb_populate),
+                    ms(hb_explayout, hb_shape),
+                );
+            }
+        }
         // Read resolved state for layout result.
         let core = self.core.borrow();
         let content_height = core.substrate.body().content_height();
