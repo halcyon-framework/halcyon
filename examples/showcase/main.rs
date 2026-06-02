@@ -53,6 +53,7 @@ mod tab_event_log;
 mod tab_inputs;
 mod tab_layout;
 mod tab_list_view;
+mod tab_plot;
 mod tab_property_editor;
 mod tab_text_forms;
 mod tab_tree_view;
@@ -977,6 +978,7 @@ impl Screen for ShowcaseScreen {
             Section::ListView => self.build_list_view(cx, content_node),
             Section::EventLog => self.build_event_log(cx, content_node),
             Section::Console => self.build_console(cx, content_node),
+            Section::Plot => self.build_plot(cx, content_node),
             _ => {
                 let content_text = format!(
                     "{} \u{2014} CPU: {:.1}%  MEM: {:.1}%",
