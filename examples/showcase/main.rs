@@ -57,6 +57,7 @@ mod tab_plot;
 mod tab_property_editor;
 mod tab_text_forms;
 mod tab_tree_view;
+mod tab_plot_grids;
 
 // ─── Section enum ────────────────────────────────────────
 //
@@ -82,6 +83,8 @@ enum Section {
     Navigator,
     Overlays,
     LiveData,
+    PlotQuad,
+    PlotDashboard,
 }
 
 impl Section {
@@ -101,6 +104,8 @@ impl Section {
             Section::Navigator => "Navigator",
             Section::Overlays => "Overlays",
             Section::LiveData => "Live Data",
+            Section::PlotQuad => "Plot x4",
+            Section::PlotDashboard => "Plot x20",
         }
     }
 
@@ -124,6 +129,8 @@ impl Section {
             12 => Some(Section::Navigator),
             13 => Some(Section::Overlays),
             14 => Some(Section::LiveData),
+            15 => Some(Section::PlotQuad),
+            16 => Some(Section::PlotDashboard),
             _ => None,
         }
     }
@@ -136,6 +143,8 @@ impl Section {
             Section::Layout,
             Section::Data,
             Section::Plot,
+            Section::PlotQuad,
+            Section::PlotDashboard,
             Section::PropertyEditor,
             Section::TreeView,
             Section::ListView,
@@ -979,6 +988,8 @@ impl Screen for ShowcaseScreen {
             Section::EventLog => self.build_event_log(cx, content_node),
             Section::Console => self.build_console(cx, content_node),
             Section::Plot => self.build_plot(cx, content_node),
+            Section::PlotQuad => self.build_plot_quad(cx, content_node),
+            Section::PlotDashboard => self.build_plot_dashboard(cx, content_node),
             _ => {
                 let content_text = format!(
                     "{} \u{2014} CPU: {:.1}%  MEM: {:.1}%",
