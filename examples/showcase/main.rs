@@ -47,6 +47,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 mod tab_console;
+mod tab_order_book;
 mod tab_data;
 mod tab_display;
 mod tab_event_log;
@@ -85,6 +86,7 @@ enum Section {
     LiveData,
     PlotQuad,
     PlotDashboard,
+    OrderBook,
 }
 
 impl Section {
@@ -106,6 +108,7 @@ impl Section {
             Section::LiveData => "Live Data",
             Section::PlotQuad => "Plot x4",
             Section::PlotDashboard => "Plot x20",
+            Section::OrderBook => "Order Book",
         }
     }
 
@@ -131,6 +134,7 @@ impl Section {
             14 => Some(Section::LiveData),
             15 => Some(Section::PlotQuad),
             16 => Some(Section::PlotDashboard),
+            17 => Some(Section::OrderBook),
             _ => None,
         }
     }
@@ -145,6 +149,7 @@ impl Section {
             Section::Plot,
             Section::PlotQuad,
             Section::PlotDashboard,
+            Section::OrderBook,
             Section::PropertyEditor,
             Section::TreeView,
             Section::ListView,
@@ -990,6 +995,7 @@ impl Screen for ShowcaseScreen {
             Section::Plot => self.build_plot(cx, content_node),
             Section::PlotQuad => self.build_plot_quad(cx, content_node),
             Section::PlotDashboard => self.build_plot_dashboard(cx, content_node),
+            Section::OrderBook => self.build_order_book(cx, content_node),
             _ => {
                 let content_text = format!(
                     "{} \u{2014} CPU: {:.1}%  MEM: {:.1}%",
