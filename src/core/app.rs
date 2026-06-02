@@ -1895,30 +1895,18 @@ pub fn layout_tree(
     #[cfg(debug_assertions)]
     increment_layout_epoch();
 
-    // SPEC-HAL-026 Phase 3 safety net (restored from commit 9c77852,
-    // 2025-11-25). Force root dirty every frame. Originally labeled
-    // "temporary" in commit 9c77852's message, contingent on a Phase-4
-    // implementation of SPEC-HAL-026 §8 (layout_node iterates all
-    // node.children directly). That Phase 4 work is incomplete: current
-    // virtualized widgets (TreeViewBody, PropertyEditorBody, virtualized
-    // list/scroll bodies) iterate their active visible pool, not the full
-    // tree-children slice. Off-pool tree-children therefore retain
-    // dirty_layout=true indefinitely, and SPEC-HAL-026 §7 Rule 4's
-    // already-dirty early-exit in mark_layout_dirty then prevents subsequent
-    // invalidation walks from reaching root. The safety net masks this gap
-    // by ensuring root.dirty_layout = true every frame, so layout_node(root)
-    // never short-circuits and the full descent clears all dirty flags on
-    // visited nodes. This restores the working invariant Halcyon ran on
-    // from 2025-11-25 through the (unidentified) commit that removed this
-    // line. Removal of this safety net requires §8 to be implemented
-    // correctly first.
-    //
-    // SPEC-HAL-026 §7 Rule 5: root has parent=None, so mark_layout_dirty
-    // would only set root.dirty_layout=true and exit — no walk-up to
-    // perform. Set the field directly; effect on layout is identical.
-    if let Some(root_node) = tree.node_mut(root) {
-        root_node.dirty_layout = true;
-    }
+    // SPEC-HAL-026: the Phase-3 "force root dirty every frame" safety net was
+    // removed here. It masked off-pool tree-children of virtualized widgets
+    // retaining dirty_layout=true, which made §7 Rule 4's walk-up in
+    // mark_layout_dirty early-exit before reaching root. The virtualized
+    // widgets no longer leave persistent off-pool dirty children — ListView
+    // lays out ScrollArea/Footer in the allocation pass; TreeViewBody and
+    // PropertyEditorBody (v2) remove stale child widgets via remove_node and
+    // lay out the eligible pool (INV-CHILD-BOUNDED) — so mark_layout_dirty
+    // reaches root for every real change and the net is redundant. If any
+    // surface shows stale layout, revert this and fix the widget that leaves
+    // the persistent leftover (the real §8 target); do not reinstate the net
+    // as a permanent fix.
 
     let size = layout_node(tree, root, constraints, theme, text_engine, signals);
 
@@ -1965,22 +1953,6 @@ fn layout_node(
         }
     }
 
-    // [DIAG] SPEC-HAL-026 per-frame re-dirty probe. Reached only when the node
-    // was NOT skipped, i.e. it is dirty or its constraints changed. Remove after
-    // diagnosis; do not ship.
-    #[cfg(debug_assertions)]
-    {
-        if let Some(node) = tree.node(node_id) {
-            let ty = node.widget.debug_type_name();
-            let reason = if node.dirty_layout {
-                "dirty"
-            } else {
-                "constraints-changed"
-            };
-            eprintln!("[LN-NOSKIP] {:?} {} reason={}", node_id, ty, reason);
-        }
-    }
-
     // SPEC-HAL-026: Remember size before layout for change detection
     // SPEC-HAL-141: Use getter for private geometry field
     let size_before = tree.get_cached_size(node_id).unwrap_or(Size::zero());
@@ -2024,45 +1996,6 @@ fn layout_node(
     let result = widget.layout(&mut cx, constraints, &children);
     let size = result.size;
 
-    // SPEC-HAL-026 §8 DIAGNOSE: identify nodes that leave children dirty.
-    // Dedupes by (parent_node, leftover_child) — each unique pair logs
-    // once for the process lifetime. Parent type comes from the local
-    // `widget` variable (real widget, taken from tree); child types come
-    // from the tree (children have not been take_widget'd at this point).
-    // Remove after diagnosis; do not ship in place.
-    #[cfg(debug_assertions)]
-    {
-        use std::collections::HashSet;
-        use std::sync::{Mutex, OnceLock};
-        static REPORTED: OnceLock<Mutex<HashSet<(NodeId, NodeId)>>> = OnceLock::new();
-        let reported = REPORTED.get_or_init(|| Mutex::new(HashSet::new()));
-
-        let mut new_leftover: Vec<(NodeId, &'static str)> = Vec::new();
-        {
-            let mut set = reported.lock().expect("REPORTED mutex poisoned");
-            for &child_id in &children {
-                if cx.tree.node(child_id).map_or(false, |c| c.dirty_layout) {
-                    if set.insert((node_id, child_id)) {
-                        let child_type = cx
-                            .tree
-                            .node(child_id)
-                            .map(|n| n.widget.debug_type_name())
-                            .unwrap_or("<missing>");
-                        new_leftover.push((child_id, child_type));
-                    }
-                }
-            }
-        }
-
-        if !new_leftover.is_empty() {
-            let parent_type = widget.debug_type_name();
-            eprintln!(
-                "[LN-LEFTOVER] parent={:?} parent_type={} leftover={:?}",
-                node_id, parent_type, new_leftover
-            );
-        }
-    }
-
     // Update rect with new size (relative to parent)
     let new_rect = RectF::new(rect.x, rect.y, size.width, size.height);
 
@@ -2089,18 +2022,6 @@ fn layout_node(
     // SPEC-HAL-026: Size change propagation - mark parent dirty if size changed
     if size != size_before {
         if let Some(pid) = parent_id {
-            // [DIAG] Remove after diagnosis; do not ship.
-            #[cfg(debug_assertions)]
-            {
-                let ty = tree
-                    .node(node_id)
-                    .map(|n| n.widget.debug_type_name())
-                    .unwrap_or("?");
-                eprintln!(
-                    "[LN-RESIZE] {:?} {} {:?}->{:?} dirties {:?}",
-                    node_id, ty, size_before, size, pid
-                );
-            }
             tree.mark_layout_dirty(pid);
         }
     }

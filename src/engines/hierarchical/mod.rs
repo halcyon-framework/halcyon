@@ -465,7 +465,6 @@ impl HierarchicalTabularSubstrate {
     /// Single topology evaluation — no second pass needed.
     /// Returns `(viewport_visible_rows, total_sorted_count)`.
     pub fn visible_rows_with_total(&mut self) -> (Vec<VisibleRow>, usize) {
-        let __diag_t = std::time::Instant::now();
         self.enforce_row_count_invariant();
 
         // Phase 1: Ensure topology is current (SINGLE evaluation).
@@ -503,15 +502,6 @@ impl HierarchicalTabularSubstrate {
                 stem_down: self.topology.stem_down(row_index),
                 label: self.topology.label(row_index).to_owned(),
             });
-        }
-        let __diag_dt = __diag_t.elapsed();
-        if __diag_dt.as_millis() > 1 {
-            eprintln!(
-                "[DIAG] HTS::visible_rows_with_total: {}ms  total={}  visible={}",
-                __diag_dt.as_millis(),
-                total_sorted_count,
-                result.len()
-            );
         }
         (result, total_sorted_count)
     }
