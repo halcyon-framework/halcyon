@@ -557,6 +557,14 @@ impl ScrollArea {
         self.smooth.visual_offset().1
     }
 
+    /// Current content extent height (read-only).
+    ///
+    /// Used by content widgets to reconcile their reported content extent
+    /// against the live ScrollState without forcing a relayout.
+    pub fn content_extent_height(&self) -> f32 {
+        self.state.content_extent.height
+    }
+
     // =========================================================================
     // Scroll Intent Resolution
     // =========================================================================

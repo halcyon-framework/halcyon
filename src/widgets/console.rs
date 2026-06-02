@@ -1156,11 +1156,35 @@ impl Widget for Console {
         }
         let h = self.state.borrow().viewport_h;
 
-        // Pre-step: force subtree re-layout when pending scroll.
-        // After return from Review, ConsoleBody's content_extent is stale
-        // (snapshot size). ConsoleBody must re-layout to report live content_h
-        // so ScrollArea computes correct max_scroll for step 3's scroll_to.
-        if self.pending_scroll_to_bottom {
+        // Sync row_heights to the active line count (Wrap mode). Moved here from
+        // ConsoleBody::layout: the ScrollArea subtree is no longer force-relaid
+        // every content frame, so ConsoleBody::layout does not run on append.
+        // Console::layout runs every content frame via the consumer's dirty-mark
+        // (INV-305-9), so the count-sync must live here, before step 1 / step 3
+        // read row_heights and before ConsoleBody::compute_visible_range.
+        {
+            let mut state = self.state.borrow_mut();
+            if state.config.overflow == ConsoleOverflowMode::Wrap {
+                let line_count = state.effective_line_count();
+                let base_line_height = state.config.row_height;
+                if state.row_heights.fixed_height() != Some(base_line_height) {
+                    state.row_heights = RowHeights::with_fixed_height(base_line_height);
+                }
+                while state.row_heights.len() < line_count {
+                    state.row_heights.push();
+                }
+                while state.row_heights.len() > line_count {
+                    state.row_heights.remove(0);
+                }
+            }
+        }
+
+        // Pre-step (non-wrap only): force subtree re-layout when pending scroll
+        // so ConsoleBody re-reports content_extent. Wrap mode reconciles the
+        // extent directly below without a relayout.
+        if self.pending_scroll_to_bottom
+            && self.state.borrow().config.overflow != ConsoleOverflowMode::Wrap
+        {
             if let Some(sa_id) = self.scroll_area_id {
                 _cx.tree.mark_layout_dirty(sa_id);
                 for child_id in _cx.tree.children(sa_id) {
@@ -1184,6 +1208,33 @@ impl Widget for Console {
         // seen (cached h still 0), when there is nothing to scroll to yet.
         if h <= 0.0 {
             return LayoutResult::fit(Size::new(w, h));
+        }
+
+        // Wrap-mode content-extent reconciliation. Drive ScrollArea.content_extent
+        // to the authoritative content height (line_count × row_height) through
+        // the production-legal incremental API instead of forcing a per-frame
+        // subtree relayout. The delta is computed against ScrollArea's CURRENT
+        // extent, so this is the sole writer and self-corrects: on a structural
+        // relayout that already reported the absolute extent, delta is ~0.
+        // INV-305-12 / FORBID-305-8 are unaffected — the auto-scroll target is
+        // still set once per content update in step 3.
+        if self.state.borrow().config.overflow == ConsoleOverflowMode::Wrap {
+            let content_h = {
+                let state = self.state.borrow();
+                state.effective_line_count() as f32 * state.config.row_height
+            };
+            if let Some(sa_id) = self.scroll_area_id {
+                if let Some(node) = _cx.tree.node_mut(sa_id) {
+                    if let Some(sa) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
+                        let delta = content_h - sa.content_extent_height();
+                        if delta > 0.0 {
+                            sa.extend_content_height(delta);
+                        } else if delta < 0.0 {
+                            sa.trim_content_bottom(-delta);
+                        }
+                    }
+                }
+            }
         }
 
         // ── Auto-scroll logic ──────────────────────────────
@@ -1252,18 +1303,20 @@ impl Widget for Console {
         {
             let state = self.state.borrow();
             let push_count = state.push_count;
+            let is_wrap = state.config.overflow == ConsoleOverflowMode::Wrap;
+            drop(state);
             if push_count != self.last_push_count {
                 self.last_push_count = push_count;
                 if !self.manual_scroll {
                     self.pending_scroll_to_bottom = true;
-                    // Force ScrollArea + ConsoleBody to re-layout so
-                    // content_extent/max_scroll reflect new line count.
-                    // Without this, layout skip logic returns stale
-                    // content_h → scroll_to_y clamps to old max.
-                    if let Some(sa_id) = self.scroll_area_id {
-                        _cx.tree.mark_layout_dirty(sa_id);
-                        for child_id in _cx.tree.children(sa_id) {
-                            _cx.tree.mark_layout_dirty(child_id);
+                    // Non-wrap refreshes content_extent via relayout. Wrap mode
+                    // reconciles the extent above without a relayout.
+                    if !is_wrap {
+                        if let Some(sa_id) = self.scroll_area_id {
+                            _cx.tree.mark_layout_dirty(sa_id);
+                            for child_id in _cx.tree.children(sa_id) {
+                                _cx.tree.mark_layout_dirty(child_id);
+                            }
                         }
                     }
                 }
@@ -2008,19 +2061,10 @@ impl Widget for ConsoleBody {
         if is_wrap {
             let base_line_height = state.config.row_height;
 
-            // Fixed RowHeights for content_h estimate and scrollbar.
-            if state.row_heights.fixed_height() != Some(base_line_height) {
-                state.row_heights = RowHeights::with_fixed_height(base_line_height);
-            }
-            // Sync row count.
-            while state.row_heights.len() < line_count {
-                state.row_heights.push();
-            }
-            // Handle eviction.
-            while state.row_heights.len() > line_count {
-                state.row_heights.remove(0);
-            }
-
+            // row_heights count-sync is owned by Console::layout (container),
+            // which runs every content frame. ConsoleBody no longer relays out
+            // per frame, so it must not own the sync. row_heights is already
+            // synced to the active line count before this runs.
             state.compute_visible_range();
 
             let content_h = line_count as f32 * base_line_height;
