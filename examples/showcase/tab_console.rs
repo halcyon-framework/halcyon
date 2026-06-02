@@ -42,7 +42,7 @@ impl ShowcaseScreen {
             overflow: halcyon::widgets::console::ConsoleOverflowMode::Wrap,
             ..Default::default()
         };
-        let console = Console::with_config(config).with_capacity(5000);
+        let console = Console::with_config(config).with_capacity(1000);
         let body = console.create_body();
 
         // Seed an initial backlog (verbatim from examples/console.rs:68-127).
