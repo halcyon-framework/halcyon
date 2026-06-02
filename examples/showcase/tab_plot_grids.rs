@@ -4,11 +4,11 @@ use halcyon::core::paint::Color;
 use halcyon::core::widget::Widget;
 use halcyon::core::widget_tree::{NodeId, WidgetTree};
 use halcyon::plot::{
-    BarPoint, BarSeries, BarStyle, CandleSeries, DataBounds, LabelConfig, LineSeries, LineStyle,
-    Plot, PlotRenderPool, RenderCandle, ViewState,
+    AxisAuthority, BarPoint, BarSeries, BarStyle, CandleSeries, DataBounds, LabelConfig, LineSeries,
+    LineStyle, Plot, PlotRenderPool, Probe, RenderCandle, ViewState,
 };
 use halcyon::prelude::*;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use super::*;
 
@@ -90,8 +90,8 @@ fn view_state_from_candles(candles: &[RenderCandle]) -> ViewState {
 }
 
 // Build one Plot (candles + ratio-gradient volume + Fibonacci EMA ribbon),
-// add it under `parent` at `slot`, return its NodeId. No shared X-axis or
-// probe — each chart is independent.
+// add it under `parent` at `slot`, return its NodeId. The shared X-axis and
+// probe link every chart in the grid (synced pan/zoom + crosshair).
 #[allow(clippy::too_many_arguments)]
 fn build_chart(
     tree: &mut WidgetTree,
@@ -100,6 +100,8 @@ fn build_chart(
     base_price: f64,
     seed_offset: usize,
     slot: i16,
+    shared_x: Arc<Mutex<AxisAuthority>>,
+    shared_probe: Arc<Mutex<Probe>>,
     render_pool: Arc<PlotRenderPool>,
     font_size: f32,
     y_tick_count: usize,
@@ -179,6 +181,8 @@ fn build_chart(
             y_min: None,
             y_max: None,
         })
+        .with_shared_x(shared_x)
+        .with_probe(shared_probe)
         .with_render_pool(render_pool)
         .add_series(Box::new(vol_bars))
         .add_series(Box::new(candle_series));
@@ -240,7 +244,8 @@ fn build_chart(
     tree.add_child(parent, Box::new(plot), None, slot)
 }
 
-// Fixed Flex grid of `rows`×`cols` independent charts filling `parent`.
+// Fixed Flex grid of `rows`×`cols` charts filling `parent`, all sharing one
+// X-axis and one crosshair probe.
 fn build_plot_grid(
     cx: &mut ScreenFrameContext<'_>,
     parent: NodeId,
@@ -256,6 +261,12 @@ fn build_plot_grid(
         .expect("GpuResources not available")
         .clone();
     let render_pool = Arc::new(PlotRenderPool::new());
+
+    // Shared X-axis + crosshair: every chart pans/zooms on one timeline and
+    // shows the crosshair at the same X (matches plot_quad / plot_dashboard).
+    let initial_x_span = VISIBLE_COUNT as f64 * 60.0;
+    let shared_x = Arc::new(Mutex::new(AxisAuthority::new(0.0, initial_x_span)));
+    let shared_probe = Arc::new(Mutex::new(Probe::new()));
 
     let col_stack = cx
         .tree
@@ -279,6 +290,8 @@ fn build_plot_grid(
                 base_price,
                 seed_offset,
                 c as i16,
+                shared_x.clone(),
+                shared_probe.clone(),
                 render_pool.clone(),
                 font_size,
                 y_tick_count,
