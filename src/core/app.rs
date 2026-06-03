@@ -1370,11 +1370,6 @@ pub fn post_layout_reveal_focused_widget(tree: &mut WidgetTree, focus_widget_id:
         focus_rect.height,
     );
 
-    eprintln!(
-        "[LIST-REVEAL] reveal-dispatch focus_rect.y={:.1} focus_rect.h={:.1} scroll_abs.y={:.1} content_rect.y={:.1}",
-        focus_rect.y, focus_rect.height, scroll_abs_rect.y, content_rect.y
-    );
-
     // Call resolve_reveal_rect on the ScrollArea
     if let Some(scroll_node) = tree.node_mut(scroll_node_id) {
         if let Some(scroll) = scroll_node.widget.as_any_mut().downcast_mut::<ScrollArea>() {

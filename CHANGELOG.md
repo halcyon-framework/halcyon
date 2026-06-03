@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.22.2-alpha] — 2026-06-03
+
+### Fixed
+- **ScrollArea INV-REVEAL-FIT — focus-into-view no longer yanks the scroll to top for a viewport-sized target** (`src/widgets/scroll_area.rs`, `src/core/app.rs`) — `post_layout_reveal_focused_widget` runs when focus changes and calls `resolve_reveal_rect` to bring the newly-focused widget into view. When focus lands on a widget that fills its ScrollArea — a `List`/`TreeView` host (`needs_viewport_constraint = true`, so its rect height == the viewport) sitting at content origin — the reveal saw `rect.y (0) < view_top` and the `ScrollAlign::Nearest` "above viewport" branch scrolled to content top. In the Showcase Layout tab this surfaced as "click a list item after scrolling → the item selects but the list jumps back to the top, once" (the first focus-acquisition; later clicks keep focus inside the List, so no reveal fires). The List's own reveal path was innocent — it correctly requested no scroll for the visible clicked row. `resolve_reveal_rect` now establishes **INV-REVEAL-FIT**: a target whose scroll-axis extent meets or exceeds the visible viewport cannot be scrolled into view (every alignment just pins to an edge), so the reveal is a no-op and the current scroll is preserved. A small off-screen focusable (row/control height ≪ viewport) still scroll-reveals normally.
+
 ## [0.22.1-alpha] — 2026-06-03
 
 ### Fixed

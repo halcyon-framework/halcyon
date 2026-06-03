@@ -599,13 +599,18 @@ impl ScrollArea {
         let content_height = self.state.content_extent.height;
         let current_scroll = self.state.logical_offset.y;
 
-        eprintln!(
-            "[LIST-REVEAL] reveal rect.y={:.1} rect.h={:.1} cur_scroll={:.1} vis_vp_h={:.1} content_h={:.1} max_scroll={:.1}",
-            rect.y, rect.height, current_scroll, visible_viewport_height, content_height, self.state.max_scroll().y
-        );
-
         // Edge case: viewport can't show content
         if visible_viewport_height <= 0.0 || content_height <= 0.0 {
+            return;
+        }
+
+        // INV-REVEAL-FIT: a target at least as tall as the visible viewport cannot
+        // be brought into view by scrolling — every alignment just pins the scroll
+        // to an edge. This fires when focus lands on a viewport-sized scroll-content
+        // host (a List/TreeView that fills its ScrollArea and owns its internal
+        // scroll); revealing it would yank the user's scroll position to content
+        // top. Preserve the current scroll. (−0.5 absorbs sub-pixel viewport rounding.)
+        if rect.height >= visible_viewport_height - 0.5 {
             return;
         }
 
