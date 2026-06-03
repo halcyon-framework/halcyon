@@ -59,6 +59,7 @@ mod tab_property_editor;
 mod tab_text_forms;
 mod tab_tree_view;
 mod tab_plot_grids;
+mod tab_workbench;
 
 // ─── Section enum ────────────────────────────────────────
 //
@@ -87,6 +88,7 @@ enum Section {
     PlotQuad,
     PlotDashboard,
     OrderBook,
+    Workbench,
 }
 
 impl Section {
@@ -109,6 +111,7 @@ impl Section {
             Section::PlotQuad => "Plot x4",
             Section::PlotDashboard => "Plot x20",
             Section::OrderBook => "Order Book",
+            Section::Workbench => "Workbench",
         }
     }
 
@@ -135,6 +138,7 @@ impl Section {
             15 => Some(Section::PlotQuad),
             16 => Some(Section::PlotDashboard),
             17 => Some(Section::OrderBook),
+            18 => Some(Section::Workbench),
             _ => None,
         }
     }
@@ -158,6 +162,7 @@ impl Section {
             Section::Navigator,
             Section::Overlays,
             Section::LiveData,
+            Section::Workbench,
         ]
     }
 }
@@ -1016,6 +1021,7 @@ impl Screen for ShowcaseScreen {
             Section::PlotQuad => self.build_plot_quad(cx, content_node),
             Section::PlotDashboard => self.build_plot_dashboard(cx, content_node),
             Section::OrderBook => self.build_order_book(cx, content_node),
+            Section::Workbench => self.build_workbench(cx, content_node),
             _ => {
                 let content_text = format!(
                     "{} \u{2014} CPU: {:.1}%  MEM: {:.1}%",
