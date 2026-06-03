@@ -599,6 +599,11 @@ impl ScrollArea {
         let content_height = self.state.content_extent.height;
         let current_scroll = self.state.logical_offset.y;
 
+        eprintln!(
+            "[LIST-REVEAL] reveal rect.y={:.1} rect.h={:.1} cur_scroll={:.1} vis_vp_h={:.1} content_h={:.1} max_scroll={:.1}",
+            rect.y, rect.height, current_scroll, visible_viewport_height, content_height, self.state.max_scroll().y
+        );
+
         // Edge case: viewport can't show content
         if visible_viewport_height <= 0.0 || content_height <= 0.0 {
             return;
