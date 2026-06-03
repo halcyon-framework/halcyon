@@ -1125,7 +1125,12 @@ impl Screen for ShowcaseScreen {
         }
 
         // Header theme toggle: the Switch writes "dark_mode"; apply it to the live
-        // theme when it differs. No rebuild — widgets read the active theme at paint.
+        // theme when it differs. set_theme marks the tree dirty (theme_changed),
+        // which repaints every widget against the new theme at paint time — no
+        // rebuild. Do NOT call cx.invalidate() here: it forces a full screen
+        // rebuild that tears down and recreates the theme Switch on every toggle,
+        // mid-press, desyncing its pointer/toggle state (flips once each way then
+        // sticks).
         let current_dark = cx.app.theme.is_dark();
         let mut want_dark = current_dark;
         self.binder.bind(cx, |b| {
@@ -1138,7 +1143,6 @@ impl Screen for ShowcaseScreen {
             } else {
                 cx.set_theme(Theme::light_with_density(density));
             }
-            cx.invalidate();
         }
     }
 
