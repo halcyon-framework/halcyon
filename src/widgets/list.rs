@@ -30,6 +30,7 @@ use crate::core::math::{Point, RectF, Size};
 use crate::core::ordered_selection::{SelectionInteractionModel, SelectionMode};
 use crate::core::paint::Color;
 use crate::core::scroll_state::{AnchorId, AnchorResolver, ScrollAnchor};
+use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
@@ -988,8 +989,19 @@ impl Widget for List {
             let item_text = format!("Item {}", row_proj.row_index);
             let font_size = cx.theme.typography.font_size;
             let run = cx.text_engine.shape(&item_text, font_size);
-            // Vertically center the text in the row using the run's height.
-            let text_y = row_y + (row_proj.height - run.height) / 2.0;
+            // SPEC-HAL-092 §8A (INV-TYPO-CTRL-1): place row text from font
+            // metrics, not run.height. run.height is the content-tight glyph
+            // extent; centering it while the renderer anchors the baseline at
+            // top + ascent drifts the text downward in the row.
+            let metrics = cx.text_engine.font_metrics(font_size);
+            let baseline_y = row_y
+                + compute_control_text_baseline_y(
+                    row_proj.height,
+                    metrics.ascent,
+                    metrics.descent,
+                    cx.theme.typography.baseline_offset,
+                );
+            let text_y = baseline_y - metrics.ascent;
             cx.text_engine
                 .draw(&run, text_x, text_y, text_color, cx.scene);
         }

@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.22.5-alpha] — 2026-06-03
+
+### Fixed
+- **List — row text is vertically centered from font metrics, not `run.height`** (`src/widgets/list.rs`) — `List::paint` centered each row's `"Item N"` label with `row_y + (row_proj.height - run.height) / 2.0`. `GlyphRun.height` is the content-tight glyph extent (`"Item N"` has no descenders, so it is shorter than ascent + descent), while the renderer anchors the baseline at `top + ascent` (text-engine INVARIANT 1) — centering the tight box and then adding the full ascent pushed the baseline down, so row text sat low in the row (vertical drift). `paint` now uses the canonical control-text placement (SPEC-HAL-092 §8A, INV-TYPO-CTRL-1): `compute_control_text_baseline_y(row_proj.height, metrics.ascent, metrics.descent, typography.baseline_offset)` over `font_metrics(font_size)`, then `text_y = baseline_y - ascent`. Row text is now optically centered, consistent across zebra and plain rows. Paint-only; no interaction or geometry change.
+
 ## [0.22.4-alpha] — 2026-06-03
 
 ### Fixed
