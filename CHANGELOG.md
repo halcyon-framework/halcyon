@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.22.4-alpha] — 2026-06-03
+
+### Fixed
+- **TextArea — document glyph color resolves from the live theme on every repaint instead of the stale layout cache** (`src/widgets/text_area.rs`) — `paint` drew document glyphs with `run.style.color`, the color baked into the shaped paragraph by `TextLayoutCache::rebuild`. Across a light/dark theme switch that color went stale: `TextLayoutCache::set_color` does not invalidate the cache (asymmetric with `set_font_size`, which forces a rebuild), and the no-rebuild theme toggle (TASK-SHOWCASE-THEME-TOGGLE-NO-REBUILD-15) triggers neither relayout nor a document/width rebuild — so existing runs kept the previous theme's glyph color while background, border, caret, and placeholder (all resolved live from `cx.theme` in `paint`) re-themed correctly. Resizing the window changed the layout width → forced a cache rebuild that re-baked the then-current color → masked the bug. `paint` now resolves the glyph color live from `t.colors.typography.primary` (SPEC-HAL-002 §4.7) — the exact token `layout()` feeds the cache — so the document text re-colors on a theme-only repaint with no resize. No `cx.invalidate()` / relayout added; the no-rebuild toggle is preserved.
+
 ## [0.22.3-alpha] — 2026-06-03
 
 ### Fixed
