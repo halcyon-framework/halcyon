@@ -1094,20 +1094,24 @@ impl ShowcaseScreen {
             GroupBox::new(naming_row, "Output naming")
                 .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
         );
-        let naming_pattern = cx.tree.add_child(
+        // Five equal-width fields, each a label above its control, every field
+        // taking an equal share (flex 1.0) of the full band width. Uniform
+        // structure, evenly distributed, no trailing void.
+        let nf_pattern = cx.tree.add_child(
             naming_row,
             Box::new(Flex::column().with_spacing(2.0)),
             None,
             0,
         );
+        cx.tree.set_flex(nf_pattern, FlexParams::flexible(1.0));
         cx.tree.add_child(
-            naming_pattern,
+            nf_pattern,
             Box::new(Label::new("Pattern").with_size(11.0)),
             None,
             0,
         );
         cx.tree.add_child(
-            naming_pattern,
+            nf_pattern,
             Box::new(halcyon::widgets::combo_box::ComboBox::simple(vec![
                 "{name}_{seq}".into(),
                 "{date}_{name}".into(),
@@ -1117,11 +1121,24 @@ impl ShowcaseScreen {
             None,
             1,
         );
-        cx.tree.add_child(
+
+        let nf_start = cx.tree.add_child(
             naming_row,
+            Box::new(Flex::column().with_spacing(2.0)),
+            None,
+            1,
+        );
+        cx.tree.set_flex(nf_start, FlexParams::flexible(1.0));
+        cx.tree.add_child(
+            nf_start,
+            Box::new(Label::new("Start #").with_size(11.0)),
+            None,
+            0,
+        );
+        cx.tree.add_child(
+            nf_start,
             Box::new(
                 halcyon::widgets::spin_box::SpinBox::new()
-                    .with_label("Start #")
                     .with_value(1)
                     .with_min(0)
                     .with_max(9999)
@@ -1130,33 +1147,48 @@ impl ShowcaseScreen {
             None,
             1,
         );
-        cx.tree.add_child(
+
+        let nf_pad = cx.tree.add_child(
             naming_row,
+            Box::new(Flex::column().with_spacing(2.0)),
+            None,
+            2,
+        );
+        cx.tree.set_flex(nf_pad, FlexParams::flexible(1.0));
+        cx.tree.add_child(
+            nf_pad,
+            Box::new(Label::new("Padding").with_size(11.0)),
+            None,
+            0,
+        );
+        cx.tree.add_child(
+            nf_pad,
             Box::new(
                 halcyon::widgets::spin_box::SpinBox::new()
-                    .with_label("Padding")
                     .with_value(4)
                     .with_min(1)
                     .with_max(8)
                     .with_step(1),
             ),
             None,
-            2,
+            1,
         );
-        let naming_case = cx.tree.add_child(
+
+        let nf_case = cx.tree.add_child(
             naming_row,
             Box::new(Flex::column().with_spacing(2.0)),
             None,
             3,
         );
+        cx.tree.set_flex(nf_case, FlexParams::flexible(1.0));
         cx.tree.add_child(
-            naming_case,
+            nf_case,
             Box::new(Label::new("Case").with_size(11.0)),
             None,
             0,
         );
         cx.tree.add_child(
-            naming_case,
+            nf_case,
             Box::new(halcyon::widgets::combo_box::ComboBox::simple(vec![
                 "Keep".into(),
                 "lower".into(),
@@ -1166,16 +1198,26 @@ impl ShowcaseScreen {
             None,
             1,
         );
-        cx.tree.add_child(
+
+        let nf_over = cx.tree.add_child(
             naming_row,
-            Box::new(halcyon::widgets::checkbox::Checkbox::new().with_label("Overwrite existing")),
+            Box::new(Flex::column().with_spacing(2.0)),
             None,
             4,
         );
-        let naming_spacer = cx
-            .tree
-            .add_child(naming_row, Box::new(FlexSpacer::new()), None, 5);
-        cx.tree.set_flex(naming_spacer, FlexParams::flexible(1.0));
+        cx.tree.set_flex(nf_over, FlexParams::flexible(1.0));
+        cx.tree.add_child(
+            nf_over,
+            Box::new(Label::new("Overwrite").with_size(11.0)),
+            None,
+            0,
+        );
+        cx.tree.add_child(
+            nf_over,
+            Box::new(halcyon::widgets::checkbox::Checkbox::new()),
+            None,
+            1,
+        );
 
         // ── Row 2 ──
         let wall_row2 = cx
