@@ -17,6 +17,8 @@ use halcyon::core::text_engine::GlyphRun;
 use halcyon::core::widget::{PaintContext, Widget};
 use halcyon::engines::hierarchical::NodeMeta;
 use halcyon::widgets::scroll_area::ScrollArea;
+use halcyon::core::paint::Color;
+use halcyon::widgets::groupbox::GroupBox;
 use halcyon::widgets::tabular_view::Column;
 use halcyon::widgets::tabular_view::column::ColumnModel;
 use halcyon::widgets::tree_view::TreeView;
@@ -633,18 +635,492 @@ impl ShowcaseScreen {
 
         cx.tree.add_child(pipe_id, Box::new(pipe_footer), None, 1);
 
-        // Center bottom — transform-panel wall placeholder (filled next).
-        let panel_wall = cx.tree.add_child(
-            center_split,
-            Box::new(Flex::column().with_padding(EdgeInsets::all(8.0))),
+        // Center bottom — transform-panel wall: a dense grid of image-pipeline
+        // stage panels. Vertical ScrollArea over a column of control rows; each
+        // row holds three equal-width GroupBoxes (proven Inputs-tab pattern).
+        let panel_wall = cx
+            .tree
+            .add_child(center_split, Box::new(ScrollArea::new(NodeId(0))), None, 1);
+        let wall_col = cx.tree.add_child(
+            panel_wall,
+            Box::new(
+                Flex::column()
+                    .with_spacing(8.0)
+                    .with_padding(EdgeInsets::all(8.0)),
+            ),
+            None,
+            0,
+        );
+        halcyon::replace_widget!(cx.tree, panel_wall, ScrollArea::new(wall_col));
+
+        // ── Row 1 ──
+        let wall_row1 = cx
+            .tree
+            .add_child(wall_col, Box::new(Flex::row().with_spacing(8.0)), None, 0);
+
+        // GroupBox: Resize
+        let resize_box =
+            cx.tree
+                .add_child(wall_row1, Box::new(GroupBox::new(NodeId(0), "Resize")), None, 0);
+        cx.tree.set_flex(resize_box, FlexParams::flexible(1.0));
+        let resize_col = cx.tree.add_child(
+            resize_box,
+            Box::new(Flex::column().with_spacing(8.0)),
+            None,
+            0,
+        );
+        halcyon::replace_widget!(
+            cx.tree,
+            resize_box,
+            GroupBox::new(resize_col, "Resize")
+                .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
+        );
+        let resize_fit = cx.tree.add_child(
+            resize_col,
+            Box::new(Flex::column().with_spacing(2.0)),
+            None,
+            0,
+        );
+        cx.tree
+            .add_child(resize_fit, Box::new(Label::new("Fit mode").with_size(11.0)), None, 0);
+        cx.tree.add_child(
+            resize_fit,
+            Box::new(halcyon::widgets::combo_box::ComboBox::simple(vec![
+                "Longest edge".into(),
+                "Width".into(),
+                "Height".into(),
+                "Exact".into(),
+            ])),
             None,
             1,
         );
         cx.tree.add_child(
-            panel_wall,
-            Box::new(Label::new("Transform panels").with_size(11.0)),
+            resize_col,
+            Box::new(
+                halcyon::widgets::spin_box::SpinBox::new()
+                    .with_label("Target px")
+                    .with_value(2048)
+                    .with_min(16)
+                    .with_max(16384)
+                    .with_step(1),
+            ),
+            None,
+            1,
+        );
+        cx.tree.add_child(
+            resize_col,
+            Box::new(
+                halcyon::widgets::slider::Slider::new(0.0, 200.0)
+                    .with_label("Scale %")
+                    .with_value(100.0),
+            ),
+            None,
+            2,
+        );
+        cx.tree.add_child(
+            resize_col,
+            Box::new(halcyon::widgets::switch::Switch::new().with_label("Allow upscaling")),
+            None,
+            3,
+        );
+        cx.tree.add_child(
+            resize_col,
+            Box::new(
+                halcyon::widgets::checkbox::Checkbox::checked(true).with_label("Preserve aspect"),
+            ),
+            None,
+            4,
+        );
+
+        // GroupBox: Color
+        let color_box =
+            cx.tree
+                .add_child(wall_row1, Box::new(GroupBox::new(NodeId(0), "Color")), None, 1);
+        cx.tree.set_flex(color_box, FlexParams::flexible(1.0));
+        let color_col = cx.tree.add_child(
+            color_box,
+            Box::new(Flex::column().with_spacing(8.0)),
             None,
             0,
+        );
+        halcyon::replace_widget!(
+            cx.tree,
+            color_box,
+            GroupBox::new(color_col, "Color")
+                .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
+        );
+        let color_in = cx.tree.add_child(
+            color_col,
+            Box::new(Flex::column().with_spacing(2.0)),
+            None,
+            0,
+        );
+        cx.tree
+            .add_child(color_in, Box::new(Label::new("Input space").with_size(11.0)), None, 0);
+        cx.tree.add_child(
+            color_in,
+            Box::new(halcyon::widgets::combo_box::ComboBox::simple(vec![
+                "Rec.709".into(),
+                "sRGB".into(),
+                "Linear".into(),
+                "ACEScg".into(),
+            ])),
+            None,
+            1,
+        );
+        let color_out = cx.tree.add_child(
+            color_col,
+            Box::new(Flex::column().with_spacing(2.0)),
+            None,
+            1,
+        );
+        cx.tree.add_child(
+            color_out,
+            Box::new(Label::new("Output space").with_size(11.0)),
+            None,
+            0,
+        );
+        cx.tree.add_child(
+            color_out,
+            Box::new(halcyon::widgets::combo_box::ComboBox::simple(vec![
+                "sRGB".into(),
+                "Rec.709".into(),
+                "Display P3".into(),
+            ])),
+            None,
+            1,
+        );
+        cx.tree.add_child(
+            color_col,
+            Box::new(
+                halcyon::widgets::slider::Slider::new(-2.0, 2.0)
+                    .with_label("Exposure")
+                    .with_value(0.0),
+            ),
+            None,
+            2,
+        );
+        cx.tree.add_child(
+            color_col,
+            Box::new(
+                halcyon::widgets::slider::Slider::new(0.0, 2.0)
+                    .with_label("Saturation")
+                    .with_value(1.0),
+            ),
+            None,
+            3,
+        );
+        cx.tree.add_child(
+            color_col,
+            Box::new(halcyon::widgets::switch::Switch::on(true).with_label("Tone map")),
+            None,
+            4,
+        );
+
+        // GroupBox: Denoise
+        let denoise_box = cx.tree.add_child(
+            wall_row1,
+            Box::new(GroupBox::new(NodeId(0), "Denoise")),
+            None,
+            2,
+        );
+        cx.tree.set_flex(denoise_box, FlexParams::flexible(1.0));
+        let denoise_col = cx.tree.add_child(
+            denoise_box,
+            Box::new(Flex::column().with_spacing(8.0)),
+            None,
+            0,
+        );
+        halcyon::replace_widget!(
+            cx.tree,
+            denoise_box,
+            GroupBox::new(denoise_col, "Denoise")
+                .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
+        );
+        cx.tree.add_child(
+            denoise_col,
+            Box::new(halcyon::widgets::segmented_control::SegmentedControl::new(
+                vec![
+                    halcyon::widgets::segmented_control::Segment::new("NLM"),
+                    halcyon::widgets::segmented_control::Segment::new("Bilateral"),
+                    halcyon::widgets::segmented_control::Segment::new("Wavelet"),
+                ],
+                0,
+            )),
+            None,
+            0,
+        );
+        cx.tree.add_child(
+            denoise_col,
+            Box::new(
+                halcyon::widgets::slider::Slider::new(0.0, 1.0)
+                    .with_label("Strength")
+                    .with_value(0.5),
+            ),
+            None,
+            1,
+        );
+        cx.tree.add_child(
+            denoise_col,
+            Box::new(
+                halcyon::widgets::slider::Slider::new(0.0, 1.0)
+                    .with_label("Detail")
+                    .with_value(0.7),
+            ),
+            None,
+            2,
+        );
+        cx.tree.add_child(
+            denoise_col,
+            Box::new(
+                halcyon::widgets::spin_box::SpinBox::new()
+                    .with_label("Radius")
+                    .with_value(4)
+                    .with_min(1)
+                    .with_max(16)
+                    .with_step(1),
+            ),
+            None,
+            3,
+        );
+        cx.tree.add_child(
+            denoise_col,
+            Box::new(halcyon::widgets::switch::Switch::new().with_label("Chroma only")),
+            None,
+            4,
+        );
+
+        // ── Row 2 ──
+        let wall_row2 = cx
+            .tree
+            .add_child(wall_col, Box::new(Flex::row().with_spacing(8.0)), None, 1);
+
+        // GroupBox: Sharpen
+        let sharpen_box = cx.tree.add_child(
+            wall_row2,
+            Box::new(GroupBox::new(NodeId(0), "Sharpen")),
+            None,
+            0,
+        );
+        cx.tree.set_flex(sharpen_box, FlexParams::flexible(1.0));
+        let sharpen_col = cx.tree.add_child(
+            sharpen_box,
+            Box::new(Flex::column().with_spacing(8.0)),
+            None,
+            0,
+        );
+        halcyon::replace_widget!(
+            cx.tree,
+            sharpen_box,
+            GroupBox::new(sharpen_col, "Sharpen")
+                .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
+        );
+        cx.tree.add_child(
+            sharpen_col,
+            Box::new(
+                halcyon::widgets::slider::Slider::new(0.0, 2.0)
+                    .with_label("Amount")
+                    .with_value(0.8),
+            ),
+            None,
+            0,
+        );
+        cx.tree.add_child(
+            sharpen_col,
+            Box::new(
+                halcyon::widgets::slider::Slider::new(0.0, 5.0)
+                    .with_label("Radius")
+                    .with_value(1.2),
+            ),
+            None,
+            1,
+        );
+        cx.tree.add_child(
+            sharpen_col,
+            Box::new(
+                halcyon::widgets::spin_box::SpinBox::new()
+                    .with_label("Threshold")
+                    .with_value(3)
+                    .with_min(0)
+                    .with_max(255)
+                    .with_step(1),
+            ),
+            None,
+            2,
+        );
+        cx.tree.add_child(
+            sharpen_col,
+            Box::new(halcyon::widgets::switch::Switch::on(true).with_label("Edge-aware")),
+            None,
+            3,
+        );
+
+        // GroupBox: Watermark
+        let watermark_box = cx.tree.add_child(
+            wall_row2,
+            Box::new(GroupBox::new(NodeId(0), "Watermark")),
+            None,
+            1,
+        );
+        cx.tree.set_flex(watermark_box, FlexParams::flexible(1.0));
+        let watermark_col = cx.tree.add_child(
+            watermark_box,
+            Box::new(Flex::column().with_spacing(8.0)),
+            None,
+            0,
+        );
+        halcyon::replace_widget!(
+            cx.tree,
+            watermark_box,
+            GroupBox::new(watermark_col, "Watermark")
+                .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
+        );
+        let watermark_pos = cx.tree.add_child(
+            watermark_col,
+            Box::new(Flex::column().with_spacing(2.0)),
+            None,
+            0,
+        );
+        cx.tree.add_child(
+            watermark_pos,
+            Box::new(Label::new("Position").with_size(11.0)),
+            None,
+            0,
+        );
+        cx.tree.add_child(
+            watermark_pos,
+            Box::new(halcyon::widgets::combo_box::ComboBox::simple(vec![
+                "Bottom-right".into(),
+                "Bottom-left".into(),
+                "Top-right".into(),
+                "Top-left".into(),
+                "Center".into(),
+            ])),
+            None,
+            1,
+        );
+        cx.tree.add_child(
+            watermark_col,
+            Box::new(
+                halcyon::widgets::slider::Slider::new(0.0, 1.0)
+                    .with_label("Opacity")
+                    .with_value(0.35),
+            ),
+            None,
+            1,
+        );
+        cx.tree.add_child(
+            watermark_col,
+            Box::new(
+                halcyon::widgets::spin_box::SpinBox::new()
+                    .with_label("Margin px")
+                    .with_value(24)
+                    .with_min(0)
+                    .with_max(256)
+                    .with_step(1),
+            ),
+            None,
+            2,
+        );
+        cx.tree.add_child(
+            watermark_col,
+            Box::new(halcyon::widgets::switch::Switch::new().with_label("Tile")),
+            None,
+            3,
+        );
+
+        // GroupBox: Output
+        let output_box = cx.tree.add_child(
+            wall_row2,
+            Box::new(GroupBox::new(NodeId(0), "Output")),
+            None,
+            2,
+        );
+        cx.tree.set_flex(output_box, FlexParams::flexible(1.0));
+        let output_col = cx.tree.add_child(
+            output_box,
+            Box::new(Flex::column().with_spacing(8.0)),
+            None,
+            0,
+        );
+        halcyon::replace_widget!(
+            cx.tree,
+            output_box,
+            GroupBox::new(output_col, "Output")
+                .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
+        );
+        let output_codec = cx.tree.add_child(
+            output_col,
+            Box::new(Flex::column().with_spacing(2.0)),
+            None,
+            0,
+        );
+        cx.tree.add_child(
+            output_codec,
+            Box::new(Label::new("Codec").with_size(11.0)),
+            None,
+            0,
+        );
+        cx.tree.add_child(
+            output_codec,
+            Box::new(halcyon::widgets::combo_box::ComboBox::simple(vec![
+                "H.265".into(),
+                "H.264".into(),
+                "ProRes".into(),
+                "PNG".into(),
+                "EXR".into(),
+            ])),
+            None,
+            1,
+        );
+        cx.tree.add_child(
+            output_col,
+            Box::new(
+                halcyon::widgets::spin_box::SpinBox::new()
+                    .with_label("CRF")
+                    .with_value(18)
+                    .with_min(0)
+                    .with_max(51)
+                    .with_step(1),
+            ),
+            None,
+            1,
+        );
+        let output_container = cx.tree.add_child(
+            output_col,
+            Box::new(Flex::column().with_spacing(2.0)),
+            None,
+            2,
+        );
+        cx.tree.add_child(
+            output_container,
+            Box::new(Label::new("Container").with_size(11.0)),
+            None,
+            0,
+        );
+        cx.tree.add_child(
+            output_container,
+            Box::new(halcyon::widgets::combo_box::ComboBox::simple(vec![
+                "mp4".into(),
+                "mov".into(),
+                "mkv".into(),
+            ])),
+            None,
+            1,
+        );
+        cx.tree.add_child(
+            output_col,
+            Box::new(halcyon::widgets::switch::Switch::on(true).with_label("Faststart")),
+            None,
+            3,
+        );
+        cx.tree.add_child(
+            output_col,
+            Box::new(
+                halcyon::widgets::checkbox::Checkbox::checked(true).with_label("Strip metadata"),
+            ),
+            None,
+            4,
         );
 
         // Close the center vertical split now that both panes exist.
