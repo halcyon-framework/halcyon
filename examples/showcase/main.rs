@@ -60,6 +60,7 @@ mod tab_text_forms;
 mod tab_tree_view;
 mod tab_plot_grids;
 mod tab_workbench;
+mod tab_overlays;
 
 // ─── Section enum ────────────────────────────────────────
 //
@@ -1025,6 +1026,7 @@ impl Screen for ShowcaseScreen {
             Section::PlotDashboard => self.build_plot_dashboard(cx, content_node),
             Section::OrderBook => self.build_order_book(cx, content_node),
             Section::Workbench => self.build_workbench(cx, content_node),
+            Section::Overlays => self.build_overlays(cx, content_node),
             _ => {
                 let content_text = format!(
                     "{} \u{2014} CPU: {:.1}%  MEM: {:.1}%",
