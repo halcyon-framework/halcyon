@@ -1018,6 +1018,30 @@ impl Widget for ComboBox {
         let natural_width = intrinsic_width
             .max(constraints.min_width)
             .min(constraints.max_width);
+        // DIAG-COMBO-WIDTH (temporary): fire only when natural_width diverges
+        // from the last recorded width — i.e., on a width change.
+        {
+            let prev = self.last_layout_width.get();
+            if (natural_width - prev).abs() > 0.5 {
+                let tag = self
+                    .snapshot
+                    .items
+                    .first()
+                    .map(|(_, l)| l.as_str())
+                    .unwrap_or("<empty>");
+                eprintln!(
+                    "[DIAG-COMBO-WIDTH layout] tag={:?} min={:.1} max={:.1} intrinsic={:.1} natural={:.1} prev={:.1} focused={} popup_open={}",
+                    tag,
+                    constraints.min_width,
+                    constraints.max_width,
+                    intrinsic_width,
+                    natural_width,
+                    prev,
+                    self.focused,
+                    self.popup_open.get()
+                );
+            }
+        }
         self.last_layout_width.set(natural_width);
 
         // After computing the final input field dimensions, re-lay out the
@@ -1049,6 +1073,27 @@ impl Widget for ComboBox {
             }
         }
 
+        // DIAG-COMBO-WIDTH (temporary): fire only when the allocated paint
+        // width diverges from the width layout requested this frame.
+        {
+            let requested = self.last_layout_width.get();
+            if (rect.width - requested).abs() > 0.5 {
+                let tag = self
+                    .snapshot
+                    .items
+                    .first()
+                    .map(|(_, l)| l.as_str())
+                    .unwrap_or("<empty>");
+                eprintln!(
+                    "[DIAG-COMBO-WIDTH paint] tag={:?} requested={:.1} allocated={:.1} focused={} popup_open={}",
+                    tag,
+                    requested,
+                    rect.width,
+                    self.focused,
+                    self.popup_open.get()
+                );
+            }
+        }
         self.last_layout_width.set(rect.width);
         let t = cx.theme;
         let aw = self.affordance_width;
