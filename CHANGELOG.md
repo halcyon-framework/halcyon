@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.22.1-alpha] — 2026-06-03
+
+### Fixed
+- **TabBar — first click after a manual scroll no longer selects the wrong tab** (`src/widgets/tab_bar.rs`) — `on_focus` (fired once when the first click focuses the bar) initialized `focus_index` to the active tab and then called `ensure_index_visible(focus_index)`, which snapped `scroll_x` to bring the active tab into view — running *before* the `Down` handler hit-tested the click. After scrolling the strip right and clicking, focus fired first and reset the scroll toward 0, so the hit-test (`content_x = local_x + scroll_x`) landed on a leftward tab. First-click-only, because `on_focus` fires once per focus acquisition. The reset was latent until [0.22.0-alpha] made `scroll_x` survive rebuilds (before that the strip was always at ~0 on first click, so the reset was a no-op). `on_focus` no longer force-scrolls; keyboard navigation still reveals the focused tab via `move_focus → ensure_index_visible`, so the only behavioral change is that Tab-focusing into the bar no longer auto-scrolls the active tab into view (the first arrow press does).
+
 ## [0.22.0-alpha] — 2026-06-03
 
 ### Added

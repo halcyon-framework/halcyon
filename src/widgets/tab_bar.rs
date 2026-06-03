@@ -410,7 +410,6 @@ impl Widget for TabBar {
                 self.focus_index = idx;
             }
         }
-        self.ensure_index_visible(self.focus_index);
     }
 
     fn on_blur(&mut self, _cx: &mut EventContext) {
