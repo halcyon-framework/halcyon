@@ -917,11 +917,15 @@ impl Screen for ShowcaseScreen {
         // Writer for the header theme toggle (read back in flush_pending_actions).
         let theme_writer = self.binder.writer();
 
-        // BG prepass: Panel as root (bare Flex causes INV-BG-PREPASS crash)
+        // BG prepass: Panel as root (bare Flex causes INV-BG-PREPASS crash).
+        // Neither the Panel nor the outer Flex bakes a background: a Panel with
+        // no background paints theme.colors.surfaces.content live at paint, and
+        // the Flex stays transparent over it. The whole root surface is therefore
+        // theme-reactive, so a theme switch re-themes via repaint with no rebuild.
         let panel_node = cx.mount_child(Box::new(Label::new("")));
         let outer = cx.tree.add_child(
             panel_node,
-            Box::new(Flex::column().with_background(cx.app.theme.colors.surfaces.content)),
+            Box::new(Flex::column()),
             None,
             0,
         );
@@ -931,7 +935,6 @@ impl Screen for ShowcaseScreen {
             Panel::new(outer)
                 .with_padding(0.0)
                 .with_border(Color::TRANSPARENT, 0.0)
-                .with_background(cx.app.theme.colors.surfaces.content)
         );
 
         // slot 1: header row — breadcrumbs (left) + theme toggle (top-right corner)
