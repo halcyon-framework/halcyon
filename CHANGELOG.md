@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.21.6-alpha] — 2026-06-03
+
+### Fixed
+- **PropertyEditor SPEC-PM-009 — `Float` cell editor seeds from the display authority, not a second format** (`src/widgets/cell_editor_factory.rs`) — a `PropertyValue::Float` cell paints via `PropertyValue::display_text()` (`format!("{:.2}", f)` → `"2.20"`), but `make_float_field` seeded the edit-entry `TextField` with `format!("{}", initial)` — Rust's default `f64` Display, which drops trailing zeros → `"2.2"`. Two independent formatters for one value, so the editor seed diverged from the painted display (e.g. "Gamma" showed `2.20` but the editor opened on `2.2`). Float was the only affected variant — Integer/String/Color/Choice/KeyBinding already seed from the same form their display uses; only `f64`'s default Display differs from `{:.2}`. `make_float_field` now seeds from `PropertyValue::Float(initial).display_text()`, the same authority the cell display uses, so the editor text matches the painted value and follows automatically if the float precision ever changes.
+
 ## [0.21.5-alpha] — 2026-06-03
 
 ### Fixed

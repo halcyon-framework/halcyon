@@ -163,7 +163,10 @@ fn make_float_field(
     _cell_key: (u64, ColumnId),
     on_exit: Rc<dyn Fn(EditExitReason, Option<PropertyValue>)>,
 ) -> TextField {
-    let mut tf = TextField::new().with_text(format!("{}", initial));
+    // Seed from the same authority the cell display uses (PropertyValue::
+    // display_text), so the editor text matches the painted value instead of
+    // re-deriving its own float format (SPEC-PM-009).
+    let mut tf = TextField::new().with_text(PropertyValue::Float(initial).display_text());
     tf.set_select_all_on_capture(true);
     tf.set_input_filter(|c: char| {
         c.is_ascii_digit() || c == '.' || c == '-' || c == '+' || c == 'e' || c == 'E'
