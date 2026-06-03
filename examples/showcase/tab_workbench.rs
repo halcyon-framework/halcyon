@@ -236,6 +236,27 @@ impl PipelineSource {
         self.col_size = Some(size);
         self.col_eta = Some(eta);
     }
+
+    /// Aggregate status counts for the toolbar summary, computed from the
+    /// in-memory rows so the line can never drift from the table contents.
+    fn summary_line(&self) -> String {
+        let total = self.data.len();
+        let mut running = 0usize;
+        let mut queued = 0usize;
+        let mut failed = 0usize;
+        for r in &self.data {
+            match r.status {
+                "Running" => running += 1,
+                "Queued" => queued += 1,
+                "Failed" => failed += 1,
+                _ => {}
+            }
+        }
+        format!(
+            "{} jobs \u{00B7} {} running \u{00B7} {} queued \u{00B7} {} failed",
+            total, running, queued, failed
+        )
+    }
 }
 
 impl DataSource for PipelineSource {
@@ -757,7 +778,9 @@ impl ShowcaseScreen {
         // inline bar, Status a colored pill (WorkbenchPipelinePainter). Same
         // mount pattern as the presets list: ListView -> ScrollArea(body) ->
         // footer, content wired explicitly.
-        let mut pipeline = ListView::new(PipelineSource::new());
+        let pipe_source = PipelineSource::new();
+        let pipe_summary = pipe_source.summary_line();
+        let mut pipeline = ListView::new(pipe_source);
         let col_source = pipeline.add_column_raw(
             "Source",
             Column::new(240.0).with_flex(1.0).with_min_width(200.0),
@@ -794,7 +817,54 @@ impl ShowcaseScreen {
         let pipe_body = pipeline.create_body_widget();
         let pipe_footer = pipeline.create_footer_widget();
 
-        let pipe_id = cx.tree.add_child(center_split, Box::new(pipeline), None, 0);
+        let pipe_pane = cx.tree.add_child(
+            center_split,
+            Box::new(Flex::column().with_spacing(0.0)),
+            None,
+            0,
+        );
+        // Filter + summary toolbar over the table, so the pane reads as an
+        // operable job console rather than a bare grid. The toolbar is natural
+        // height; a divider separates it; the table takes the remaining space.
+        let pipe_toolbar = cx.tree.add_child(
+            pipe_pane,
+            Box::new(
+                Flex::row()
+                    .with_spacing(8.0)
+                    .with_padding(EdgeInsets::all(6.0)),
+            ),
+            None,
+            0,
+        );
+        cx.tree.add_child(
+            pipe_toolbar,
+            Box::new(halcyon::widgets::segmented_control::SegmentedControl::new(
+                vec![
+                    halcyon::widgets::segmented_control::Segment::new("All"),
+                    halcyon::widgets::segmented_control::Segment::new("Active"),
+                    halcyon::widgets::segmented_control::Segment::new("Queued"),
+                    halcyon::widgets::segmented_control::Segment::new("Failed"),
+                ],
+                0,
+            )),
+            None,
+            0,
+        );
+        let pipe_toolbar_spacer = cx
+            .tree
+            .add_child(pipe_toolbar, Box::new(FlexSpacer::new()), None, 1);
+        cx.tree
+            .set_flex(pipe_toolbar_spacer, FlexParams::flexible(1.0));
+        cx.tree.add_child(
+            pipe_toolbar,
+            Box::new(Label::new(pipe_summary).with_size(11.0)),
+            None,
+            2,
+        );
+        cx.tree
+            .add_child(pipe_pane, Box::new(Divider::horizontal()), None, 1);
+        let pipe_id = cx.tree.add_child(pipe_pane, Box::new(pipeline), None, 2);
+        cx.tree.set_flex(pipe_id, FlexParams::flexible(1.0));
 
         let pipe_scroll = ScrollArea::new_unwired()
             .enable_horizontal_scrollbar(true)
@@ -1456,7 +1526,7 @@ impl ShowcaseScreen {
         halcyon::replace_widget!(
             cx.tree,
             center_split,
-            SplitPane::vertical(pipe_id, panel_wall)
+            SplitPane::vertical(pipe_pane, panel_wall)
                 .initial_ratio(0.62)
                 .leading_min(160.0)
                 .trailing_min(120.0)
