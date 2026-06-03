@@ -551,9 +551,7 @@ impl ShowcaseScreen {
                 Button::new(lbl).with_padding(6.0).on_click(|| {})
             );
         }
-        // Separator + document mode dropdown
-        cx.tree
-            .add_child(ws_subtoolbar, Box::new(Divider::vertical()), None, 2);
+        // Document mode dropdown
         let mut mode_combo = ComboBox::simple(vec![
             "Markdown".into(),
             "Plain Text".into(),
@@ -562,39 +560,26 @@ impl ShowcaseScreen {
             "TOML".into(),
         ]);
         mode_combo.set_input_text("Markdown".into());
-        let mode_combo_id = cx.tree.add_child(ws_subtoolbar, Box::new(mode_combo), None, 3);
+        let mode_combo_id = cx.tree.add_child(ws_subtoolbar, Box::new(mode_combo), None, 2);
         cx.tree.set_flex(mode_combo_id, FlexParams::fixed(150.0));
 
-        // Separator + editor toggles
-        cx.tree
-            .add_child(ws_subtoolbar, Box::new(Divider::vertical()), None, 4);
+        // Editor toggles
         cx.tree.add_child(
             ws_subtoolbar,
             Box::new(Label::new("Wrap").with_size(11.0)),
             None,
-            5,
+            3,
         );
         cx.tree
-            .add_child(ws_subtoolbar, Box::new(Switch::on(true)), None, 6);
+            .add_child(ws_subtoolbar, Box::new(Switch::on(true)), None, 4);
         cx.tree.add_child(
             ws_subtoolbar,
             Box::new(Label::new("Read-only").with_size(11.0)),
             None,
-            7,
+            5,
         );
         cx.tree
-            .add_child(ws_subtoolbar, Box::new(Switch::on(false)), None, 8);
-
-        let ws_spacer = cx
-            .tree
-            .add_child(ws_subtoolbar, Box::new(FlexSpacer::new()), None, 9);
-        cx.tree.set_flex(ws_spacer, FlexParams::flexible(1.0));
-        cx.tree.add_child(
-            ws_subtoolbar,
-            Box::new(Label::new("Workspace").with_size(11.0)),
-            None,
-            10,
-        );
+            .add_child(ws_subtoolbar, Box::new(Switch::on(false)), None, 6);
 
         cx.tree
             .add_child(ws_col, Box::new(Divider::horizontal()), None, 1);
