@@ -23,13 +23,17 @@ use halcyon::widgets::tabular_view::Column;
 use halcyon::widgets::tabular_view::column::ColumnModel;
 use halcyon::widgets::tree_view::TreeView;
 use halcyon::widgets::list_view::{CellPainter, DefaultCellPainter, ListView};
+use halcyon::widgets::property_editor_v2::{
+    Cell as PeCell, CellSource, PropertyDataSource, PropertyEditor, PropertyNode, PropertyNodeKind,
+    PropertyValue, RowArchetype,
+};
 use halcyon::widgets::tabular_view::column::ColumnId;
 use halcyon::widgets::tabular_view::data_adapter::{
     CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode,
     ValueState,
 };
 use halcyon::widgets::tabular_view::row::RowId;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -376,6 +380,181 @@ impl CellPainter for WorkbenchPipelinePainter {
         DefaultCellPainter.paint_cell(
             cx, rect, row_id, column_id, value, shaped, selected, font_size, text_padding,
         );
+    }
+}
+
+/// In-memory PropertyDataSource backing the Workbench Inspector. Four Section
+/// rows (Source / Pipeline / Image / Output) with typed `PropertyValue` data
+/// rows. Each variant mounts the correct PE v2 editor (SPEC-HAL-260A §6.2):
+/// String → TextField, Integer/Float → SpinBox, Bool → Checkbox, Choice →
+/// ComboBox, Color → ColorPickerField. Mirrors `InspectorSource` in
+/// `examples/showcase/tab_layout.rs`, repopulated for an asset/job record.
+struct WorkbenchInspectorSource {
+    nodes: Vec<PropertyNode>,
+    cells: HashMap<(u64, ColumnId), PeCell>,
+    value_col_id: ColumnId,
+    revision: u64,
+    next_id: u64,
+}
+
+impl WorkbenchInspectorSource {
+    fn new(value_col_id: ColumnId) -> Self {
+        let mut s = Self {
+            nodes: Vec::new(),
+            cells: HashMap::new(),
+            value_col_id,
+            revision: 1,
+            next_id: 1,
+        };
+        s.populate();
+        s
+    }
+
+    fn alloc_id(&mut self) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
+    }
+
+    fn add_section(&mut self, label: &str) -> u64 {
+        let id = self.alloc_id();
+        self.nodes.push(PropertyNode {
+            node_id: id,
+            label: label.into(),
+            parent_id: None,
+            kind: PropertyNodeKind::Section,
+        });
+        id
+    }
+
+    fn add_property(&mut self, label: &str, parent_id: u64, value: PropertyValue) {
+        let id = self.alloc_id();
+        self.nodes.push(PropertyNode {
+            node_id: id,
+            label: label.into(),
+            parent_id: Some(parent_id),
+            kind: PropertyNodeKind::Data,
+        });
+        let editable = value.is_editable();
+        self.cells
+            .insert((id, self.value_col_id), PeCell::new(value, editable));
+    }
+
+    fn populate(&mut self) {
+        let source = self.add_section("Source");
+        self.add_property("Name", source, PropertyValue::String("frame_0003.exr".into()));
+        self.add_property("Size", source, PropertyValue::String("47.6 MB".into()));
+        self.add_property("Frames", source, PropertyValue::Integer(240));
+
+        let pipeline = self.add_section("Pipeline");
+        self.add_property(
+            "Stage",
+            pipeline,
+            PropertyValue::Choice {
+                selected: 4,
+                options: vec![
+                    "Ingest".into(),
+                    "Normalize".into(),
+                    "Denoise".into(),
+                    "Color".into(),
+                    "Proxy".into(),
+                    "Transcode".into(),
+                    "Watermark".into(),
+                    "Archive".into(),
+                ],
+            },
+        );
+        self.add_property(
+            "Status",
+            pipeline,
+            PropertyValue::Choice {
+                selected: 1,
+                options: vec![
+                    "Queued".into(),
+                    "Running".into(),
+                    "Done".into(),
+                    "Failed".into(),
+                    "Paused".into(),
+                ],
+            },
+        );
+        self.add_property("Progress", pipeline, PropertyValue::Float(0.55));
+
+        let image = self.add_section("Image");
+        self.add_property(
+            "Color space",
+            image,
+            PropertyValue::Choice {
+                selected: 0,
+                options: vec!["Rec.709".into(), "sRGB".into(), "Linear".into(), "ACEScg".into()],
+            },
+        );
+        self.add_property(
+            "Dimensions",
+            image,
+            PropertyValue::String("4096x2160".into()),
+        );
+        self.add_property("Tint", image, PropertyValue::Color(Color::from_hex(0x4888C8)));
+
+        let output = self.add_section("Output");
+        self.add_property(
+            "Codec",
+            output,
+            PropertyValue::Choice {
+                selected: 2,
+                options: vec![
+                    "H.265".into(),
+                    "H.264".into(),
+                    "ProRes".into(),
+                    "PNG".into(),
+                    "EXR".into(),
+                ],
+            },
+        );
+        self.add_property("CRF", output, PropertyValue::Integer(18));
+        self.add_property("Faststart", output, PropertyValue::Bool(true));
+    }
+}
+
+impl CellSource for WorkbenchInspectorSource {
+    fn cell(&self, row_id: u64, column_id: ColumnId) -> Option<PeCell> {
+        self.cells.get(&(row_id, column_id)).cloned()
+    }
+
+    fn row_archetype(&self, row_id: u64) -> RowArchetype {
+        self.nodes
+            .iter()
+            .find(|n| n.node_id == row_id)
+            .map_or(RowArchetype::Data, |n| match n.kind {
+                PropertyNodeKind::Data => RowArchetype::Data,
+                PropertyNodeKind::Section | PropertyNodeKind::SubSection => RowArchetype::Band,
+            })
+    }
+
+    fn commit_cell(&mut self, row_id: u64, column_id: ColumnId, new_value: PropertyValue) -> bool {
+        let editable = new_value.is_editable();
+        self.cells
+            .insert((row_id, column_id), PeCell::new(new_value, editable));
+        self.revision += 1;
+        true
+    }
+
+    fn revision(&self) -> u64 {
+        self.revision
+    }
+}
+
+impl PropertyDataSource for WorkbenchInspectorSource {
+    fn nodes(&self) -> Vec<PropertyNode> {
+        self.nodes
+            .iter()
+            .map(|n| PropertyNode {
+                node_id: n.node_id,
+                label: n.label.clone(),
+                parent_id: n.parent_id,
+                kind: n.kind,
+            })
+            .collect()
     }
 }
 
@@ -1133,19 +1312,31 @@ impl ShowcaseScreen {
                 .trailing_min(120.0)
         );
 
-        // Inspector — placeholder (PropertyEditor v2 wired next).
-        let inspector = cx.tree.add_child(
-            work_region,
-            Box::new(Flex::column().with_padding(EdgeInsets::all(8.0))),
-            None,
-            1,
-        );
-        cx.tree.add_child(
-            inspector,
-            Box::new(Label::new("Inspector").with_size(11.0)),
-            None,
-            0,
-        );
+        // Inspector — real PropertyEditor v2 (SPEC-HAL-260A) over the asset/job
+        // record. PE mounts DIRECTLY as the workspace split's trailing slot
+        // child so it gets a bounded max_height; an outer ScrollArea would
+        // starve the body. PE owns its own inner ScrollArea over the body.
+        let mut editor = PropertyEditor::new();
+        editor.add_name_column("Property");
+        let pe_value_col = editor.add_value_column("Value");
+
+        let pe_source = Rc::new(RefCell::new(WorkbenchInspectorSource::new(pe_value_col)));
+        editor.set_data_source(pe_source);
+
+        let pe_body = editor.create_body_widget();
+
+        let inspector = cx.tree.add_child(work_region, Box::new(editor), None, 1);
+
+        let pe_scroll = ScrollArea::new_unwired();
+        let pe_scroll_id = cx.tree.add_child(inspector, Box::new(pe_scroll), None, 0);
+
+        let pe_body_id = cx.tree.add_child(pe_scroll_id, Box::new(pe_body), None, 0);
+
+        if let Some(node) = cx.tree.node_mut(pe_scroll_id) {
+            if let Some(sa) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
+                sa.wire_content(pe_body_id);
+            }
+        }
 
         // Close the workspace horizontal split.
         halcyon::replace_widget!(
