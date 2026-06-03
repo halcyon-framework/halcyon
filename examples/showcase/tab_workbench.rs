@@ -1069,10 +1069,118 @@ impl ShowcaseScreen {
             4,
         );
 
+        // ── Full-width band — Output naming. A single GroupBox spanning the
+        // whole wall width with a horizontal control row, for layout
+        // diversity against the three-column stage panels above and below.
+        let wall_band = cx
+            .tree
+            .add_child(wall_col, Box::new(Flex::row().with_spacing(8.0)), None, 1);
+        let naming_box = cx.tree.add_child(
+            wall_band,
+            Box::new(GroupBox::new(NodeId(0), "Output naming")),
+            None,
+            0,
+        );
+        cx.tree.set_flex(naming_box, FlexParams::flexible(1.0));
+        let naming_row = cx.tree.add_child(
+            naming_box,
+            Box::new(Flex::row().with_spacing(16.0)),
+            None,
+            0,
+        );
+        halcyon::replace_widget!(
+            cx.tree,
+            naming_box,
+            GroupBox::new(naming_row, "Output naming")
+                .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
+        );
+        let naming_pattern = cx.tree.add_child(
+            naming_row,
+            Box::new(Flex::column().with_spacing(2.0)),
+            None,
+            0,
+        );
+        cx.tree.add_child(
+            naming_pattern,
+            Box::new(Label::new("Pattern").with_size(11.0)),
+            None,
+            0,
+        );
+        cx.tree.add_child(
+            naming_pattern,
+            Box::new(halcyon::widgets::combo_box::ComboBox::simple(vec![
+                "{name}_{seq}".into(),
+                "{date}_{name}".into(),
+                "{project}_{seq}".into(),
+                "{name}".into(),
+            ])),
+            None,
+            1,
+        );
+        cx.tree.add_child(
+            naming_row,
+            Box::new(
+                halcyon::widgets::spin_box::SpinBox::new()
+                    .with_label("Start #")
+                    .with_value(1)
+                    .with_min(0)
+                    .with_max(9999)
+                    .with_step(1),
+            ),
+            None,
+            1,
+        );
+        cx.tree.add_child(
+            naming_row,
+            Box::new(
+                halcyon::widgets::spin_box::SpinBox::new()
+                    .with_label("Padding")
+                    .with_value(4)
+                    .with_min(1)
+                    .with_max(8)
+                    .with_step(1),
+            ),
+            None,
+            2,
+        );
+        let naming_case = cx.tree.add_child(
+            naming_row,
+            Box::new(Flex::column().with_spacing(2.0)),
+            None,
+            3,
+        );
+        cx.tree.add_child(
+            naming_case,
+            Box::new(Label::new("Case").with_size(11.0)),
+            None,
+            0,
+        );
+        cx.tree.add_child(
+            naming_case,
+            Box::new(halcyon::widgets::combo_box::ComboBox::simple(vec![
+                "Keep".into(),
+                "lower".into(),
+                "UPPER".into(),
+                "Title".into(),
+            ])),
+            None,
+            1,
+        );
+        cx.tree.add_child(
+            naming_row,
+            Box::new(halcyon::widgets::checkbox::Checkbox::new().with_label("Overwrite existing")),
+            None,
+            4,
+        );
+        let naming_spacer = cx
+            .tree
+            .add_child(naming_row, Box::new(FlexSpacer::new()), None, 5);
+        cx.tree.set_flex(naming_spacer, FlexParams::flexible(1.0));
+
         // ── Row 2 ──
         let wall_row2 = cx
             .tree
-            .add_child(wall_col, Box::new(Flex::row().with_spacing(8.0)), None, 1);
+            .add_child(wall_col, Box::new(Flex::row().with_spacing(8.0)), None, 2);
 
         // GroupBox: Sharpen
         let sharpen_box = cx.tree.add_child(
