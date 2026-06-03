@@ -18,6 +18,16 @@ use halcyon::widgets::scroll_area::ScrollArea;
 use halcyon::widgets::tabular_view::Column;
 use halcyon::widgets::tabular_view::column::ColumnModel;
 use halcyon::widgets::tree_view::TreeView;
+use halcyon::widgets::list_view::ListView;
+use halcyon::widgets::tabular_view::column::ColumnId;
+use halcyon::widgets::tabular_view::data_adapter::{
+    CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode,
+    ValueState,
+};
+use halcyon::widgets::tabular_view::row::RowId;
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::rc::Rc;
 
 use super::*;
 
@@ -55,6 +65,81 @@ fn workbench_source_tree() -> Vec<NodeMeta> {
         n(13, Some(12), 2, false, "delivery"),
         n(14, Some(12), 2, false, "archive"),
     ]
+}
+
+/// Saved transform-chain presets for the Workbench Navigator. Single-column,
+/// in-memory, snapshot DataSource (SPEC-HAL-188) — the same shape the List View
+/// tab uses, narrowed to one "Preset" column.
+struct PresetSource {
+    rows: Vec<RowId>,
+    index_by_id: HashMap<RowId, usize>,
+    names: Vec<&'static str>,
+    name_col: Option<ColumnId>,
+    pending_events: Vec<DataInvalidationEvent>,
+}
+
+impl PresetSource {
+    fn new() -> Self {
+        let names = vec![
+            "Resize — 2048px longest edge",
+            "Strip EXIF + GPS",
+            "Transcode — H.265 / CRF 18",
+            "Color — Rec.709 to sRGB",
+            "Denoise — NLM (strong)",
+            "Sharpen — unsharp 0.8",
+            "Watermark — bottom-right",
+            "Proxy — quarter-res ProRes",
+            "Rename — sequence ####",
+            "Archive — tar + zstd-19",
+        ];
+        let rows: Vec<RowId> = (0..names.len()).map(|_| RowId::new()).collect();
+        let index_by_id: HashMap<RowId, usize> =
+            rows.iter().enumerate().map(|(i, r)| (*r, i)).collect();
+        Self {
+            rows,
+            index_by_id,
+            names,
+            name_col: None,
+            pending_events: Vec::new(),
+        }
+    }
+
+    fn set_name_col(&mut self, col: ColumnId) {
+        self.name_col = Some(col);
+    }
+}
+
+impl DataSource for PresetSource {
+    fn row_ids(&self) -> &[RowId] {
+        &self.rows
+    }
+
+    fn extent(&self) -> Extent {
+        Extent::Exact(self.rows.len())
+    }
+
+    fn mode(&self) -> UniverseMode {
+        UniverseMode::Snapshot
+    }
+
+    fn read_cell(&self, row: RowId, column: ColumnId) -> ValueState<CellValue> {
+        let Some(idx) = self.index_by_id.get(&row).copied() else {
+            return ValueState::Missing;
+        };
+        if Some(column) == self.name_col {
+            ValueState::Ready(CellValue::String(self.names[idx].to_string()))
+        } else {
+            ValueState::Missing
+        }
+    }
+
+    fn capabilities(&self, _row: RowId, _column: ColumnId) -> CellCapabilities {
+        CellCapabilities::default()
+    }
+
+    fn drain_invalidation_events(&mut self) -> Vec<DataInvalidationEvent> {
+        std::mem::take(&mut self.pending_events)
+    }
 }
 
 impl ShowcaseScreen {
@@ -172,25 +257,55 @@ impl ShowcaseScreen {
 
         cx.tree.add_child(tv_id, Box::new(tree_footer), None, 1);
 
-        // Navigator bottom — presets pane placeholder (filled by a later task).
-        let presets_region = cx.tree.add_child(
-            nav_split,
-            Box::new(Flex::column().with_padding(EdgeInsets::all(8.0))),
-            None,
-            1,
+        // Navigator bottom — real ListView of saved presets (single "Preset"
+        // column, virtualized, selectable). Same mount pattern as the List View
+        // tab: ListView -> ScrollArea(body) -> footer, content wired explicitly.
+        let mut presets = ListView::new(PresetSource::new());
+        let preset_col = presets.add_column_raw(
+            "Preset",
+            Column::new(180.0).with_flex(1.0).with_min_width(160.0),
         );
-        cx.tree.add_child(
-            presets_region,
-            Box::new(Label::new("Presets — saved transform chains")),
-            None,
-            0,
+        presets.adapter_mut().source_mut().set_name_col(preset_col);
+        presets.set_footer_height(0.0);
+
+        let preset_hscroll_link = HorizontalScrollLink::new();
+        let preset_hscroll_freeze = Rc::new(Cell::new(false));
+        presets.set_horizontal_scroll_link(
+            preset_hscroll_link.clone(),
+            preset_hscroll_freeze.clone(),
         );
+
+        let preset_body = presets.create_body_widget();
+        let preset_footer = presets.create_footer_widget();
+
+        let presets_id = cx.tree.add_child(nav_split, Box::new(presets), None, 1);
+
+        let preset_scroll = ScrollArea::new_unwired()
+            .enable_horizontal_scrollbar(true)
+            .with_horizontal_scroll_link(preset_hscroll_link)
+            .with_horizontal_freeze(preset_hscroll_freeze);
+        let preset_scroll_id = cx
+            .tree
+            .add_child(presets_id, Box::new(preset_scroll), None, 0);
+
+        let preset_body_id = cx
+            .tree
+            .add_child(preset_scroll_id, Box::new(preset_body), None, 0);
+
+        if let Some(node) = cx.tree.node_mut(preset_scroll_id) {
+            if let Some(sa) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
+                sa.wire_content(preset_body_id);
+            }
+        }
+
+        cx.tree
+            .add_child(presets_id, Box::new(preset_footer), None, 1);
 
         // Close the vertical Navigator split now that both panes exist.
         halcyon::replace_widget!(
             cx.tree,
             nav_split,
-            SplitPane::vertical(tv_id, presets_region)
+            SplitPane::vertical(tv_id, presets_id)
                 .initial_ratio(0.6)
                 .leading_min(120.0)
                 .trailing_min(80.0)
