@@ -12,13 +12,16 @@ use halcyon::prelude::*;
 use halcyon::widgets::divider::Divider;
 use halcyon::widgets::split_pane::SplitPane;
 use halcyon::core::scroll_container::HorizontalScrollLink;
-use halcyon::core::widget::Widget;
+use halcyon::core::math::RectF;
+use halcyon::core::paint::RoundedCorners;
+use halcyon::core::text_engine::GlyphRun;
+use halcyon::core::widget::{PaintContext, Widget};
 use halcyon::engines::hierarchical::NodeMeta;
 use halcyon::widgets::scroll_area::ScrollArea;
 use halcyon::widgets::tabular_view::Column;
 use halcyon::widgets::tabular_view::column::ColumnModel;
 use halcyon::widgets::tree_view::TreeView;
-use halcyon::widgets::list_view::ListView;
+use halcyon::widgets::list_view::{CellPainter, DefaultCellPainter, ListView};
 use halcyon::widgets::tabular_view::column::ColumnId;
 use halcyon::widgets::tabular_view::data_adapter::{
     CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode,
@@ -139,6 +142,243 @@ impl DataSource for PresetSource {
 
     fn drain_invalidation_events(&mut self) -> Vec<DataInvalidationEvent> {
         std::mem::take(&mut self.pending_events)
+    }
+}
+
+/// One row of the Workbench pipeline table.
+struct PipelineRow {
+    source: &'static str,
+    stage: &'static str,
+    progress: f64,
+    status: &'static str,
+    size: &'static str,
+    eta: &'static str,
+}
+
+/// Mock asset-pipeline job table. Six columns, in-memory, snapshot
+/// DataSource (SPEC-HAL-188). Progress is a fraction in [0,1]; the painter
+/// renders it as a bar. Status is one of Running/Done/Queued/Failed/Paused;
+/// the painter renders it as a colored pill.
+struct PipelineSource {
+    rows: Vec<RowId>,
+    index_by_id: HashMap<RowId, usize>,
+    data: Vec<PipelineRow>,
+    col_source: Option<ColumnId>,
+    col_stage: Option<ColumnId>,
+    col_progress: Option<ColumnId>,
+    col_status: Option<ColumnId>,
+    col_size: Option<ColumnId>,
+    col_eta: Option<ColumnId>,
+    pending_events: Vec<DataInvalidationEvent>,
+}
+
+impl PipelineSource {
+    fn new() -> Self {
+        let data = vec![
+            PipelineRow { source: "plate_A_0001.exr",   stage: "Color",     progress: 1.00, status: "Done",    size: "61.4 MB", eta: "\u{2014}" },
+            PipelineRow { source: "plate_A_0002.exr",   stage: "Color",     progress: 1.00, status: "Done",    size: "60.9 MB", eta: "\u{2014}" },
+            PipelineRow { source: "plate_A_0003.exr",   stage: "Transcode", progress: 0.82, status: "Running", size: "58.2 MB", eta: "00:07" },
+            PipelineRow { source: "plate_A_0004.exr",   stage: "Transcode", progress: 0.64, status: "Running", size: "59.1 MB", eta: "00:11" },
+            PipelineRow { source: "plate_A_0005.exr",   stage: "Denoise",   progress: 0.41, status: "Running", size: "62.0 MB", eta: "00:18" },
+            PipelineRow { source: "plate_A_0006.exr",   stage: "Denoise",   progress: 0.00, status: "Queued",  size: "61.7 MB", eta: "\u{2014}" },
+            PipelineRow { source: "scan_014.tiff",      stage: "Normalize", progress: 0.00, status: "Queued",  size: "12.8 MB", eta: "\u{2014}" },
+            PipelineRow { source: "scan_015.tiff",      stage: "Normalize", progress: 0.00, status: "Queued",  size: "12.6 MB", eta: "\u{2014}" },
+            PipelineRow { source: "scan_016.tiff",      stage: "Ingest",    progress: 0.97, status: "Running", size: "12.9 MB", eta: "00:01" },
+            PipelineRow { source: "frame_0001.exr",     stage: "Color",     progress: 1.00, status: "Done",    size: "47.3 MB", eta: "\u{2014}" },
+            PipelineRow { source: "frame_0002.exr",     stage: "Color",     progress: 1.00, status: "Done",    size: "47.1 MB", eta: "\u{2014}" },
+            PipelineRow { source: "frame_0003.exr",     stage: "Proxy",     progress: 0.55, status: "Running", size: "47.6 MB", eta: "00:09" },
+            PipelineRow { source: "frame_0004.exr",     stage: "Proxy",     progress: 0.00, status: "Paused",  size: "47.4 MB", eta: "\u{2014}" },
+            PipelineRow { source: "frame_0005.exr",     stage: "Watermark", progress: 0.00, status: "Queued",  size: "47.8 MB", eta: "\u{2014}" },
+            PipelineRow { source: "take_22_master.mov", stage: "Transcode", progress: 0.33, status: "Running", size: "1.21 GB", eta: "02:14" },
+            PipelineRow { source: "take_23_master.mov", stage: "Transcode", progress: 0.00, status: "Queued",  size: "1.18 GB", eta: "\u{2014}" },
+            PipelineRow { source: "take_19_master.mov", stage: "Transcode", progress: 0.00, status: "Failed",  size: "1.24 GB", eta: "\u{2014}" },
+            PipelineRow { source: "hdr_pano_01.exr",    stage: "Normalize", progress: 0.00, status: "Failed",  size: "184 MB",  eta: "\u{2014}" },
+            PipelineRow { source: "hdr_pano_02.exr",    stage: "Normalize", progress: 0.71, status: "Running", size: "181 MB",  eta: "00:05" },
+            PipelineRow { source: "delivery_v3.mp4",    stage: "Archive",   progress: 0.88, status: "Running", size: "742 MB",  eta: "00:04" },
+            PipelineRow { source: "delivery_v2.mp4",    stage: "Archive",   progress: 1.00, status: "Done",    size: "731 MB",  eta: "\u{2014}" },
+            PipelineRow { source: "proxy_set_0007.mov", stage: "Proxy",     progress: 0.00, status: "Queued",  size: "96.0 MB", eta: "\u{2014}" },
+        ];
+        let rows: Vec<RowId> = (0..data.len()).map(|_| RowId::new()).collect();
+        let index_by_id: HashMap<RowId, usize> =
+            rows.iter().enumerate().map(|(i, r)| (*r, i)).collect();
+        Self {
+            rows,
+            index_by_id,
+            data,
+            col_source: None,
+            col_stage: None,
+            col_progress: None,
+            col_status: None,
+            col_size: None,
+            col_eta: None,
+            pending_events: Vec::new(),
+        }
+    }
+
+    fn set_columns(
+        &mut self,
+        source: ColumnId,
+        stage: ColumnId,
+        progress: ColumnId,
+        status: ColumnId,
+        size: ColumnId,
+        eta: ColumnId,
+    ) {
+        self.col_source = Some(source);
+        self.col_stage = Some(stage);
+        self.col_progress = Some(progress);
+        self.col_status = Some(status);
+        self.col_size = Some(size);
+        self.col_eta = Some(eta);
+    }
+}
+
+impl DataSource for PipelineSource {
+    fn row_ids(&self) -> &[RowId] {
+        &self.rows
+    }
+
+    fn extent(&self) -> Extent {
+        Extent::Exact(self.rows.len())
+    }
+
+    fn mode(&self) -> UniverseMode {
+        UniverseMode::Snapshot
+    }
+
+    fn read_cell(&self, row: RowId, column: ColumnId) -> ValueState<CellValue> {
+        let Some(idx) = self.index_by_id.get(&row).copied() else {
+            return ValueState::Missing;
+        };
+        let r = &self.data[idx];
+        if Some(column) == self.col_source {
+            ValueState::Ready(CellValue::String(r.source.to_string()))
+        } else if Some(column) == self.col_stage {
+            ValueState::Ready(CellValue::String(r.stage.to_string()))
+        } else if Some(column) == self.col_progress {
+            ValueState::Ready(CellValue::Float(r.progress))
+        } else if Some(column) == self.col_status {
+            ValueState::Ready(CellValue::String(r.status.to_string()))
+        } else if Some(column) == self.col_size {
+            ValueState::Ready(CellValue::String(r.size.to_string()))
+        } else if Some(column) == self.col_eta {
+            ValueState::Ready(CellValue::String(r.eta.to_string()))
+        } else {
+            ValueState::Missing
+        }
+    }
+
+    fn capabilities(&self, _row: RowId, _column: ColumnId) -> CellCapabilities {
+        CellCapabilities::default()
+    }
+
+    fn drain_invalidation_events(&mut self) -> Vec<DataInvalidationEvent> {
+        std::mem::take(&mut self.pending_events)
+    }
+}
+
+/// Pipeline-table cell painter. Progress column -> inline bar + percent label.
+/// Status column -> tinted rounded pill with a same-hue label. Every other
+/// column falls through to `DefaultCellPainter` (text). All colors are
+/// theme-resolved (semantic / accents / surfaces).
+struct WorkbenchPipelinePainter {
+    progress_col: ColumnId,
+    status_col: ColumnId,
+}
+
+impl CellPainter for WorkbenchPipelinePainter {
+    fn paint_cell(
+        &self,
+        cx: &mut PaintContext,
+        rect: RectF,
+        row_id: RowId,
+        column_id: ColumnId,
+        value: ValueState<CellValue>,
+        shaped: Option<&GlyphRun>,
+        selected: bool,
+        font_size: f32,
+        text_padding: f32,
+    ) {
+        // Progress — inline bar + right-aligned percent.
+        if column_id == self.progress_col {
+            let frac = match &value {
+                ValueState::Ready(CellValue::Float(f)) => (*f as f32).clamp(0.0, 1.0),
+                ValueState::Ready(CellValue::Int(n)) => (*n as f32 / 100.0).clamp(0.0, 1.0),
+                _ => 0.0,
+            };
+            let label = format!("{}%", (frac * 100.0).round() as i32);
+            let run = cx.text_engine.shape(&label, font_size);
+            let label_gap = 8.0;
+            let bar_h = 6.0;
+            let bar_x = rect.x + text_padding;
+            let bar_y = rect.y + (rect.height - bar_h) / 2.0;
+            let bar_w = (rect.width - text_padding * 2.0 - run.width - label_gap).max(0.0);
+            cx.scene.push_rounded_rect(
+                RectF { x: bar_x, y: bar_y, width: bar_w, height: bar_h },
+                cx.theme.colors.surfaces.level2,
+                RoundedCorners { tl: bar_h / 2.0, tr: bar_h / 2.0, bl: bar_h / 2.0, br: bar_h / 2.0 },
+                3,
+                None,
+            );
+            if frac > 0.0 && bar_w > 0.0 {
+                cx.scene.push_rounded_rect(
+                    RectF { x: bar_x, y: bar_y, width: bar_w * frac, height: bar_h },
+                    cx.theme.colors.accents.primary,
+                    RoundedCorners { tl: bar_h / 2.0, tr: bar_h / 2.0, bl: bar_h / 2.0, br: bar_h / 2.0 },
+                    4,
+                    None,
+                );
+            }
+            let text_color = if selected {
+                cx.theme.colors.list.text_selected
+            } else {
+                cx.theme.colors.list.text
+            };
+            let tx = rect.x + rect.width - text_padding - run.width;
+            let ty = rect.y + (rect.height - run.height) / 2.0;
+            cx.scene
+                .push_text_with_backgrounds(&run, tx, ty, text_color, Vec::new(), 5, None);
+            return;
+        }
+
+        // Status — colored pill (tinted background + same-hue label).
+        if column_id == self.status_col {
+            let label = match &value {
+                ValueState::Ready(CellValue::String(s)) => s.clone(),
+                _ => String::new(),
+            };
+            let hue = match label.as_str() {
+                "Running" => cx.theme.colors.semantic.info,
+                "Done" => cx.theme.colors.semantic.success,
+                "Failed" => cx.theme.colors.semantic.error,
+                "Queued" => cx.theme.colors.semantic.warning,
+                "Paused" => cx.theme.colors.typography.secondary,
+                _ => cx.theme.colors.typography.muted,
+            };
+            let run = cx.text_engine.shape(&label, font_size);
+            let pill_h = (run.height + 6.0).min((rect.height - 4.0).max(0.0));
+            let pill_w = run.width + 16.0;
+            let pill_x = rect.x + text_padding;
+            let pill_y = rect.y + (rect.height - pill_h) / 2.0;
+            let r = pill_h / 2.0;
+            cx.scene.push_rounded_rect(
+                RectF { x: pill_x, y: pill_y, width: pill_w, height: pill_h },
+                hue.with_alpha(0.18),
+                RoundedCorners { tl: r, tr: r, bl: r, br: r },
+                3,
+                None,
+            );
+            let tx = pill_x + 8.0;
+            let ty = rect.y + (rect.height - run.height) / 2.0;
+            cx.scene
+                .push_text_with_backgrounds(&run, tx, ty, hue, Vec::new(), 4, None);
+            return;
+        }
+
+        // All other columns — default text rendering.
+        DefaultCellPainter.paint_cell(
+            cx, rect, row_id, column_id, value, shaped, selected, font_size, text_padding,
+        );
     }
 }
 
@@ -311,20 +551,139 @@ impl ShowcaseScreen {
                 .trailing_min(80.0)
         );
 
-        // Right region placeholder.
+        // ── RIGHT: Workspace — SplitPane horizontal (center | inspector) ──
         let work_region = cx.tree.add_child(
             main_split,
+            Box::new(
+                SplitPane::horizontal(NodeId(0), NodeId(0))
+                    .initial_ratio(0.74)
+                    .leading_min(420.0)
+                    .trailing_min(220.0),
+            ),
+            None,
+            1,
+        );
+
+        // Center — SplitPane vertical (pipeline table / transform-panel wall).
+        let center_split = cx.tree.add_child(
+            work_region,
+            Box::new(
+                SplitPane::vertical(NodeId(0), NodeId(0))
+                    .initial_ratio(0.62)
+                    .leading_min(160.0)
+                    .trailing_min(120.0),
+            ),
+            None,
+            0,
+        );
+
+        // Center top — DENSE pipeline table. Six columns; Progress renders an
+        // inline bar, Status a colored pill (WorkbenchPipelinePainter). Same
+        // mount pattern as the presets list: ListView -> ScrollArea(body) ->
+        // footer, content wired explicitly.
+        let mut pipeline = ListView::new(PipelineSource::new());
+        let col_source = pipeline.add_column_raw(
+            "Source",
+            Column::new(240.0).with_flex(1.0).with_min_width(200.0),
+        );
+        let col_stage =
+            pipeline.add_column_raw("Stage", Column::new(150.0).with_min_width(120.0));
+        let col_progress =
+            pipeline.add_column_raw("Progress", Column::new(160.0).with_min_width(140.0));
+        let col_status =
+            pipeline.add_column_raw("Status", Column::new(120.0).with_min_width(110.0));
+        let col_size = pipeline.add_column_raw("Size", Column::new(96.0).with_min_width(80.0));
+        let col_eta = pipeline.add_column_raw("ETA", Column::new(80.0).with_min_width(72.0));
+        pipeline.adapter_mut().source_mut().set_columns(
+            col_source,
+            col_stage,
+            col_progress,
+            col_status,
+            col_size,
+            col_eta,
+        );
+        pipeline.set_cell_painter(Box::new(WorkbenchPipelinePainter {
+            progress_col: col_progress,
+            status_col: col_status,
+        }));
+        pipeline.set_footer_height(0.0);
+
+        let pipe_hscroll_link = HorizontalScrollLink::new();
+        let pipe_hscroll_freeze = Rc::new(Cell::new(false));
+        pipeline.set_horizontal_scroll_link(
+            pipe_hscroll_link.clone(),
+            pipe_hscroll_freeze.clone(),
+        );
+
+        let pipe_body = pipeline.create_body_widget();
+        let pipe_footer = pipeline.create_footer_widget();
+
+        let pipe_id = cx.tree.add_child(center_split, Box::new(pipeline), None, 0);
+
+        let pipe_scroll = ScrollArea::new_unwired()
+            .enable_horizontal_scrollbar(true)
+            .with_horizontal_scroll_link(pipe_hscroll_link)
+            .with_horizontal_freeze(pipe_hscroll_freeze);
+        let pipe_scroll_id = cx.tree.add_child(pipe_id, Box::new(pipe_scroll), None, 0);
+
+        let pipe_body_id = cx
+            .tree
+            .add_child(pipe_scroll_id, Box::new(pipe_body), None, 0);
+
+        if let Some(node) = cx.tree.node_mut(pipe_scroll_id) {
+            if let Some(sa) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
+                sa.wire_content(pipe_body_id);
+            }
+        }
+
+        cx.tree.add_child(pipe_id, Box::new(pipe_footer), None, 1);
+
+        // Center bottom — transform-panel wall placeholder (filled next).
+        let panel_wall = cx.tree.add_child(
+            center_split,
             Box::new(Flex::column().with_padding(EdgeInsets::all(8.0))),
             None,
             1,
         );
         cx.tree.add_child(
-            work_region,
-            Box::new(Label::new(
-                "Workspace — pipeline table + transform panels + inspector",
-            )),
+            panel_wall,
+            Box::new(Label::new("Transform panels").with_size(11.0)),
             None,
             0,
+        );
+
+        // Close the center vertical split now that both panes exist.
+        halcyon::replace_widget!(
+            cx.tree,
+            center_split,
+            SplitPane::vertical(pipe_id, panel_wall)
+                .initial_ratio(0.62)
+                .leading_min(160.0)
+                .trailing_min(120.0)
+        );
+
+        // Inspector — placeholder (PropertyEditor v2 wired next).
+        let inspector = cx.tree.add_child(
+            work_region,
+            Box::new(Flex::column().with_padding(EdgeInsets::all(8.0))),
+            None,
+            1,
+        );
+        cx.tree.add_child(
+            inspector,
+            Box::new(Label::new("Inspector").with_size(11.0)),
+            None,
+            0,
+        );
+
+        // Close the workspace horizontal split.
+        halcyon::replace_widget!(
+            cx.tree,
+            work_region,
+            SplitPane::horizontal(center_split, inspector)
+                .initial_ratio(0.74)
+                .leading_min(420.0)
+                .trailing_min(220.0)
         );
 
         // Bind the real child node ids into the split.
