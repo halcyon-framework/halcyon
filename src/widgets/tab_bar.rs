@@ -99,6 +99,19 @@ impl TabBar {
         self.active_tab = tab_id;
     }
 
+    /// Current horizontal scroll offset (px). A consumer that recreates the
+    /// TabBar on rebuild can read this from the live bar and restore it via
+    /// `set_scroll_x` so the strip does not snap back to the start.
+    pub fn scroll_x(&self) -> f32 {
+        self.scroll_x
+    }
+
+    /// Restore a previously captured horizontal scroll offset. The next
+    /// `layout` clamps it to the current scrollable range.
+    pub fn set_scroll_x(&mut self, scroll_x: f32) {
+        self.scroll_x = scroll_x;
+    }
+
     /// Set global disabled state.
     pub fn set_disabled(&mut self, disabled: bool) {
         self.disabled = disabled;

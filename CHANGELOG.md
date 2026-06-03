@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.22.0-alpha] — 2026-06-03
+
+### Added
+- **`TabBar::scroll_x` / `TabBar::set_scroll_x`** (`src/widgets/tab_bar.rs`) — public get/set for the tab strip's horizontal scroll offset (the `scroll_x` field was private). A consumer that recreates the `TabBar` on rebuild can read the live bar's offset and restore it onto the freshly built bar so the strip does not snap back to the start; the next `layout` re-clamps to the current scrollable range. TabBar itself was not at fault — `scroll_x` is preserved through `set_tabs` / `set_active_tab` / activation and only clamped (never reset) in `layout`. Wired into the Showcase (`examples/showcase/main.rs`) to persist tab-strip scroll across the rebuild a tab selection triggers: selecting a tab writes to `tab_sink`, which flags a rebuild that constructs a fresh `TabBar` (`scroll_x` = 0); the showcase now captures the offset each frame in `update` and restores it in `build`, so scrolling the strip and clicking a tab (or selecting via breadcrumb / keyboard) no longer jumps it back to the first tab.
+
 ## [0.21.6-alpha] — 2026-06-03
 
 ### Fixed

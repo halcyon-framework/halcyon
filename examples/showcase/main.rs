@@ -663,6 +663,10 @@ struct ShowcaseScreen {
     last_fps_update: Instant,
     fps: f64,
     needs_rebuild: bool,
+    /// Retained TabBar node + its last-known horizontal scroll, persisted across
+    /// the rebuild a tab selection triggers (the strip is recreated each build()).
+    tab_bar_id: Option<NodeId>,
+    tab_scroll_x: f32,
     // Pre-allocated formatter closures (avoid per-frame Arc allocation)
     fmt_pct: Arc<dyn Fn(f64) -> String>,
     fmt_pct1: Arc<dyn Fn(f64) -> String>,
@@ -707,6 +711,8 @@ impl ShowcaseScreen {
             last_fps_update: Instant::now(),
             fps: 0.0,
             needs_rebuild: true,
+            tab_bar_id: None,
+            tab_scroll_x: 0.0,
             fmt_pct: Arc::new(|v: f64| format!("{:.1}%", v)),
             fmt_pct1: Arc::new(|v: f64| format!("{:.0}%", v)),
             fmt_val: Arc::new(|v: f64| format!("{:.1}", v)),
@@ -967,7 +973,11 @@ impl Screen for ShowcaseScreen {
             .collect();
         tab_bar.set_tabs(&tabs);
         tab_bar.set_active_tab(Some(self.current_section.tab_id()));
-        cx.tree.add_child(outer, Box::new(tab_bar), None, 3);
+        // Restore the scroll captured before the last rebuild so selecting a tab
+        // does not snap the strip back to the start (layout re-clamps).
+        tab_bar.set_scroll_x(self.tab_scroll_x);
+        let tab_bar_node = cx.tree.add_child(outer, Box::new(tab_bar), None, 3);
+        self.tab_bar_id = Some(tab_bar_node);
 
         // slot 4: divider
         cx.tree
@@ -1130,6 +1140,17 @@ impl Screen for ShowcaseScreen {
         // update_values (Display-only gauge/sparkline data) is.
         self.refresh_proc_label(tree);
         self.refresh_clock_labels(tree);
+
+        // Persist the tab strip's horizontal scroll so it survives the rebuild a
+        // tab selection triggers. Read from the live bar every frame; restored in
+        // build().
+        if let Some(id) = self.tab_bar_id {
+            if let Some(node) = tree.node_mut(id) {
+                if let Some(tb) = node.widget.as_any_mut().downcast_mut::<TabBar>() {
+                    self.tab_scroll_x = tb.scroll_x();
+                }
+            }
+        }
 
         // Console tab streams live log output while it is the active tab.
         if self.current_section == Section::Console {
