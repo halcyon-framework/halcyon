@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.22.6-alpha] — 2026-06-03
+
+### Fixed
+- **Renderer — path-clip slot stride grows on demand, killing the INV-PATH-CLIPS panic** (`src/renderer/wgpu_renderer.rs`) — `compile_multi` packed each target's clips into the path-clip slab at a fixed stride of `PATH_CLIPS_SLOT_SIZE` (1024 B = 63 clips + fullscreen), and `upload_path_clips_at_offset` wrote `1 + scene.path_clips.len()` `ClipRectUniform`s (16 B each) there. A maximized multi-pane scene legitimately produces ≥ 64 distinct path clips for a target; its write (e.g. 65 × 16 = 1040 B) overran the 1024 B slot into the next target's slot — caught by the `debug_assert` in debug (the observed panic), silent slot corruption in release. The slab already grew for target *count* (`ensure_path_clips_slab_capacity`) but the per-target slot *stride* was fixed. Per SPEC-HAL-081B (slab grows to any size, no fixed cap), the stride is now frame-dynamic: a new `path_clips_slot_stride` field grows grow-only to the frame's largest clip count (`1 + max path_clips`, aligned up to `PATH_CLIPS_SLAB_ALIGNMENT`, floored at `PATH_CLIPS_SLOT_SIZE`); `ensure_path_clips_slab_capacity` takes a `required_stride` and grows both slot count and stride (never shrinks); per-target offsets and the `INV-PATH-CLIPS` debug assert use the dynamic stride. No shader or bind-group-layout change (`array<ClipRect>` is runtime-sized and `has_dynamic_offset` was already set); the draw-time clip bind already passed the stored per-target offset. INV-PATH-CLIPS now holds for any clip count until allocation fails.
+
 ## [0.22.5-alpha] — 2026-06-03
 
 ### Fixed

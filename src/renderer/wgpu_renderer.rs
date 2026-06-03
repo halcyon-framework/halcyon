@@ -635,8 +635,12 @@ pub struct WgpuRenderer {
     /// SPEC-R-004 Stage 13: Current capacity of path clips buffer (in ClipRectUniform count)
     path_clips_capacity: u32,
     /// SPEC-HAL-081B: Number of per-target clip slots in the slab buffer.
-    /// Each slot is PATH_CLIPS_SLAB_ALIGNMENT bytes and contains one target's clips.
+    /// Each slot is `path_clips_slot_stride` bytes and contains one target's clips.
     path_clips_slab_capacity: u32,
+    /// SPEC-HAL-081B / INV-PATH-CLIPS: byte stride of each per-target clip slot.
+    /// Grows on demand to fit the frame's largest clip count; never shrinks.
+    /// Floor = PATH_CLIPS_SLOT_SIZE. Always a multiple of PATH_CLIPS_SLAB_ALIGNMENT.
+    path_clips_slot_stride: u64,
 
     // SPEC-HAL-264: Vector mesh cache (content-addressed tessellation cache)
     mesh_cache: MeshCache,
@@ -1284,6 +1288,7 @@ impl WgpuRenderer {
                 / std::mem::size_of::<ClipRectUniform>() as u64)
                 as u32,
             path_clips_slab_capacity: INITIAL_PATH_CLIPS_SLAB_CAPACITY,
+            path_clips_slot_stride: PATH_CLIPS_SLOT_SIZE,
             mesh_cache: MeshCache::new(),
             frame_counter: 0,
             #[cfg(debug_assertions)]
@@ -2265,22 +2270,35 @@ impl WgpuRenderer {
         self.globals_slab_capacity = new_capacity;
     }
 
-    /// SPEC-HAL-081B: Ensure path clips slab buffer has capacity for the given number of targets.
-    fn ensure_path_clips_slab_capacity(&mut self, required_slots: usize) {
-        if required_slots <= self.path_clips_slab_capacity as usize {
+    /// SPEC-HAL-081B: Ensure the path clips slab can hold `required_slots` targets,
+    /// each with a per-target slot of at least `required_stride` bytes.
+    ///
+    /// INV-PATH-CLIPS: the slot stride must be >= the largest target's clip bytes so
+    /// no target's clips overrun into the next slot. Both the slot count and the slot
+    /// stride grow on demand and never shrink (mirrors the globals slab — no fixed cap).
+    fn ensure_path_clips_slab_capacity(&mut self, required_slots: usize, required_stride: u64) {
+        let new_stride = self.path_clips_slot_stride.max(required_stride);
+        let grow_slots = required_slots > self.path_clips_slab_capacity as usize;
+        let grow_stride = new_stride > self.path_clips_slot_stride;
+        if !grow_slots && !grow_stride {
             return;
         }
 
-        // Grow to next power of 2 (minimum 1)
-        let new_capacity = required_slots.max(1).next_power_of_two() as u32;
+        // Grow slot count to next power of 2 (never shrink).
+        let new_capacity = required_slots
+            .max(self.path_clips_slab_capacity as usize)
+            .max(1)
+            .next_power_of_two() as u32;
 
         tracing::debug!(
-            "SPEC-HAL-081B: Growing path clips slab {} -> {} slots",
+            "SPEC-HAL-081B: Growing path clips slab {}x{}B -> {}x{}B",
             self.path_clips_slab_capacity,
-            new_capacity
+            self.path_clips_slot_stride,
+            new_capacity,
+            new_stride
         );
 
-        let new_size = new_capacity as u64 * PATH_CLIPS_SLOT_SIZE;
+        let new_size = new_capacity as u64 * new_stride;
 
         // Reallocate path clips buffer
         self.path_clips_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -2301,6 +2319,7 @@ impl WgpuRenderer {
         });
 
         self.path_clips_slab_capacity = new_capacity;
+        self.path_clips_slot_stride = new_stride;
     }
 
     /// SPEC-HAL-084: Advance frame epoch after successful GPU submission.
@@ -4175,11 +4194,11 @@ impl WgpuRenderer {
 
         #[cfg(debug_assertions)]
         debug_assert!(
-            total_bytes as u64 <= PATH_CLIPS_SLOT_SIZE,
-            "INV-PATH-CLIPS: {} clips ({} bytes) exceeds slot size {} bytes",
+            total_bytes as u64 <= self.path_clips_slot_stride,
+            "INV-PATH-CLIPS: {} clips ({} bytes) exceeds slot stride {} bytes",
             total_clips,
             total_bytes,
-            PATH_CLIPS_SLOT_SIZE
+            self.path_clips_slot_stride
         );
 
         // Build clip data: index 0 = fullscreen, then path_clips
@@ -4479,7 +4498,23 @@ impl WgpuRenderer {
         // No fixed upper bound - grows dynamically to any size until alloc fails.
         let required_slots = draw_plan.surface_stack.len();
         self.ensure_globals_slab_capacity(required_slots);
-        self.ensure_path_clips_slab_capacity(required_slots);
+        // SPEC-HAL-081B / INV-PATH-CLIPS: size each per-target clip slot to the
+        // frame's largest clip count (1 fullscreen + that target's path clips) so
+        // no target overruns its slot into the next. Grows on demand; never capped.
+        let frame_max_clips = draw_plan
+            .surface_stack
+            .iter()
+            .filter_map(|d| draw_plan.surface_data.get(&d.id))
+            .map(|scene| 1 + scene.path_clips.len())
+            .max()
+            .unwrap_or(1);
+        let required_clip_stride = {
+            let bytes = (frame_max_clips * std::mem::size_of::<ClipRectUniform>()) as u64;
+            let aligned = (bytes + PATH_CLIPS_SLAB_ALIGNMENT - 1) / PATH_CLIPS_SLAB_ALIGNMENT
+                * PATH_CLIPS_SLAB_ALIGNMENT;
+            aligned.max(PATH_CLIPS_SLOT_SIZE)
+        };
+        self.ensure_path_clips_slab_capacity(required_slots, required_clip_stride);
 
         // SPEC-HAL-084: Track compile_multi() invocation for phase ordering enforcement
         #[cfg(debug_assertions)]
@@ -4674,7 +4709,7 @@ impl WgpuRenderer {
             let surface_scene = draw_plan.surface_data.get(&surface_id);
 
             // SPEC-HAL-081B: Upload path clips for this target at its slot offset
-            let path_clips_offset = (target_index as u64 * PATH_CLIPS_SLOT_SIZE) as u32;
+            let path_clips_offset = (target_index as u64 * self.path_clips_slot_stride) as u32;
             if let Some(scene) = surface_scene {
                 self.upload_path_clips_at_offset(
                     path_clips_offset as u64,
