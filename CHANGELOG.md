@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.22.3-alpha] — 2026-06-03
+
+### Fixed
+- **ComboBox now fills its parent's bounded width instead of collapsing to intrinsic content width** (`src/widgets/combo_box.rs`) — `layout` computed `natural_width` as `intrinsic_width.max(min_width).min(max_width)`, so whenever the parent did not hand the control a tight width it rendered at its intrinsic content width (`padding * 2 + 60 + affordance`) — a narrow stub in ordinary column / property-cell / flex-cell layouts. The width was also state-dependent: it expanded when the popup opened or an item was selected and shrank when another control took focus. `layout` now fills the available width when the parent supplies a bounded `max_width` (`max_width.is_finite()` → `max_width.max(min_width)`), using the intrinsic width only when the available width is unbounded (`f32::INFINITY`). Every combo now fills its container and the width is stable across popup open/close and focus changes. Behavioral note: this changes ComboBox sizing app-wide — a combo intended to stay compact in a horizontal row must now be given an explicit width by its parent.
+
 ## [0.22.2-alpha] — 2026-06-03
 
 ### Fixed

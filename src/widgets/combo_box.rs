@@ -1009,39 +1009,20 @@ impl Widget for ComboBox {
         self.widest_option_px.set(content_width);
 
         // Natural width = text padding (both sides) + widest text + affordance.
-        // Intrinsic is the FLOOR, not the ceiling: a tight/stretch parent
-        // (min_width == max_width) fills the available space, and a grow=0
-        // parent gets the intrinsic width — no width jump after popup close.
+        // A dropdown fills the width its parent gives it. When the parent
+        // supplies a bounded width (the common case — form rows, property
+        // cells, flex cells), the control fills that width; the intrinsic
+        // content width is used only when the available width is unbounded.
+        // Filling also keeps the control width stable across popup open/close
+        // and focus changes, instead of collapsing to content between states.
         let min_text_area = 60.0_f32; // absolute minimum for empty ComboBox
         let text_area = content_width.max(min_text_area);
         let intrinsic_width = text_padding * 2.0 + text_area + affordance_width;
-        let natural_width = intrinsic_width
-            .max(constraints.min_width)
-            .min(constraints.max_width);
-        // DIAG-COMBO-WIDTH (temporary): fire only when natural_width diverges
-        // from the last recorded width — i.e., on a width change.
-        {
-            let prev = self.last_layout_width.get();
-            if (natural_width - prev).abs() > 0.5 {
-                let tag = self
-                    .snapshot
-                    .items
-                    .first()
-                    .map(|(_, l)| l.as_str())
-                    .unwrap_or("<empty>");
-                eprintln!(
-                    "[DIAG-COMBO-WIDTH layout] tag={:?} min={:.1} max={:.1} intrinsic={:.1} natural={:.1} prev={:.1} focused={} popup_open={}",
-                    tag,
-                    constraints.min_width,
-                    constraints.max_width,
-                    intrinsic_width,
-                    natural_width,
-                    prev,
-                    self.focused,
-                    self.popup_open.get()
-                );
-            }
-        }
+        let natural_width = if constraints.max_width.is_finite() {
+            constraints.max_width.max(constraints.min_width)
+        } else {
+            intrinsic_width.max(constraints.min_width)
+        };
         self.last_layout_width.set(natural_width);
 
         // After computing the final input field dimensions, re-lay out the
@@ -1073,27 +1054,6 @@ impl Widget for ComboBox {
             }
         }
 
-        // DIAG-COMBO-WIDTH (temporary): fire only when the allocated paint
-        // width diverges from the width layout requested this frame.
-        {
-            let requested = self.last_layout_width.get();
-            if (rect.width - requested).abs() > 0.5 {
-                let tag = self
-                    .snapshot
-                    .items
-                    .first()
-                    .map(|(_, l)| l.as_str())
-                    .unwrap_or("<empty>");
-                eprintln!(
-                    "[DIAG-COMBO-WIDTH paint] tag={:?} requested={:.1} allocated={:.1} focused={} popup_open={}",
-                    tag,
-                    requested,
-                    rect.width,
-                    self.focused,
-                    self.popup_open.get()
-                );
-            }
-        }
         self.last_layout_width.set(rect.width);
         let t = cx.theme;
         let aw = self.affordance_width;
