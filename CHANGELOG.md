@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.21.5-alpha] — 2026-06-03
+
+### Fixed
+- **ComboBox SPEC-PM-009 — popup pointer model reads painted geometry instead of re-deriving it** (`src/widgets/combo_box.rs`) — `paint_overlay` is the popup's placement authority: it flips the popup above the control when there is no room below, widens it past the control width, and shifts it left on right-edge overflow. `handle_event` ignored all of that and assumed the popup sat directly below the control at control width — `popup_row_hit` resolved rows only at `local_y >= control_height`, and the `Down` handler's dismiss test was `local_y` within `[0, control_height + popup_height]`. When the popup flipped up (e.g. a ComboBox scrolled toward the bottom of a PropertyEditor viewport), a pointer over a row had negative `local_y`, so `popup_row_hit` returned `None` (no hover, no commit) and the `Down` handler read the click as outside and dismissed the popup — the "works, then breaks after I scroll" report; widened / left-shifted popups broke the same way. Fix (single geometry authority): `paint_overlay` records the popup's actual rect in control-local space once per frame (new `popup_local_rect`, full un-animated height); `popup_row_hit` derives the row origin from that rect, and the `Down` arm hit-tests `over_control` / `over_popup` and the popup scrollbar geometry against it rather than re-deriving from `control_height` / `last_layout_width`. Rows hover and commit whether the popup opens below or flips above, and the dismiss test fires only for clicks genuinely outside both surfaces.
+
 ## [0.21.4-alpha] — 2026-06-02
 
 ### Fixed

@@ -192,6 +192,12 @@ pub struct ComboBox {
     /// Widest measured option label (logical px). Computed in layout, read in
     /// paint_overlay to size the popup so the longest option fits without truncation.
     widest_option_px: Cell<f32>,
+    /// Popup rect in control-local coordinates (origin = control top-left),
+    /// recorded by `paint_overlay` each frame. The pointer model in
+    /// `handle_event` reads this rather than assuming the popup sits directly
+    /// below the control at control width — it can flip above, widen, or shift
+    /// left. Zero-sized until first paint.
+    popup_local_rect: Cell<RectF>,
     /// Programmatic values for each option (parallel by OptionId to snapshot.items).
     /// Empty vec or empty string means label IS the value (simple mode).
     option_values: Vec<(OptionId, String)>,
@@ -244,6 +250,7 @@ impl ComboBox {
             popup_closing: Cell::new(false),
             last_frame_time_ms: Cell::new(0),
             widest_option_px: Cell::new(0.0),
+            popup_local_rect: Cell::new(RectF::default()),
             option_values: Vec::new(),
             focus_t: Cell::new(0.0),
             focus_anim: Cell::new(None),
@@ -836,12 +843,17 @@ impl ComboBox {
         self.snapshot.items.len() > self.visible_rows()
     }
 
-    /// Compute which item index the pointer is over, if any.
+    /// Compute which item index the pointer is over, if any. `local_y` is in
+    /// control-local space; the popup's local top comes from `popup_local_rect`
+    /// (set in `paint_overlay`), so this resolves rows whether the popup opened
+    /// below the control or flipped above it. Points over the control surface
+    /// fall outside the row range and return `None`.
     fn popup_row_hit(&self, local_y: f32) -> Option<usize> {
-        if local_y < self.control_height {
+        let popup_top = self.popup_local_rect.get().y;
+        if local_y < popup_top {
             return None;
         }
-        let local_row = ((local_y - self.control_height) / ROW_HEIGHT) as usize;
+        let local_row = ((local_y - popup_top) / ROW_HEIGHT) as usize;
         if local_row >= self.visible_rows() {
             return None;
         }
@@ -1292,6 +1304,16 @@ impl Widget for ComboBox {
             height: popup_height,
         };
 
+        // Record popup geometry in control-local space for the pointer model.
+        // Full (un-animated) height so rows are hittable as soon as the popup is
+        // open, matching the popup_height used by handle_event.
+        self.popup_local_rect.set(RectF {
+            x: popup_rect.x - rect.x,
+            y: popup_rect.y - rect.y,
+            width: popup_rect.width,
+            height: full_popup_height,
+        });
+
         // Backdrop: full-window overlay so any click outside popup routes to ComboBox for dismiss.
         // Registered BEFORE popup region — overlay regions are checked in reverse order,
         // so popup region (registered second) is tested first.
@@ -1708,20 +1730,26 @@ impl Widget for ComboBox {
                     }
                     let (local_x, local_y) = pe.local_pos;
 
-                    // Dismiss popup on outside click (backdrop hit region routes here)
-                    if self.popup_open.get() {
-                        let popup_height = self.visible_rows() as f32 * ROW_HEIGHT;
-                        let in_bounds = local_x >= 0.0
-                            && local_x < self.last_layout_width.get()
-                            && local_y >= 0.0
-                            && local_y < self.control_height + popup_height;
-                        if !in_bounds {
-                            self.close_without_commit();
-                            return true;
-                        }
+                    // Popup geometry in control-local space (set by paint_overlay).
+                    // The popup may be below or flipped above the control, and
+                    // wider/shifted relative to the control surface — hit-test
+                    // against the recorded rect rather than assuming directly
+                    // below at control width.
+                    let popup_rect = self.popup_local_rect.get();
+                    let over_control = local_y >= 0.0 && local_y < self.control_height;
+                    let over_popup = self.popup_open.get()
+                        && local_x >= popup_rect.x
+                        && local_x < popup_rect.x + popup_rect.width
+                        && local_y >= popup_rect.y
+                        && local_y < popup_rect.y + popup_rect.height;
+
+                    // Click outside both control and popup dismisses the popup.
+                    if self.popup_open.get() && !over_control && !over_popup {
+                        self.close_without_commit();
+                        return true;
                     }
 
-                    if local_y < self.control_height {
+                    if over_control {
                         let in_affordance =
                             local_x >= (self.last_layout_width.get() - self.affordance_width);
                         if in_affordance {
@@ -1764,9 +1792,10 @@ impl Widget for ComboBox {
                             cx.request_focus();
                         }
                         true
-                    } else if self.popup_open.get() {
-                        // Scrollbar hit check (before row hit) — ScrollbarV infrastructure
-                        if self.needs_scrollbar() && local_y >= self.control_height {
+                    } else if over_popup {
+                        // Scrollbar hit check (before row hit) — ScrollbarV infrastructure.
+                        // Geometry is popup-relative (popup_rect), matching paint_overlay.
+                        if self.needs_scrollbar() {
                             let visible = self.visible_rows();
                             let content = self.snapshot.items.len() as f32 * ROW_HEIGHT;
                             let viewport = visible as f32 * ROW_HEIGHT;
@@ -1774,15 +1803,17 @@ impl Widget for ComboBox {
                             let popup_height = viewport;
                             // Same border inset as paint_overlay
                             let border = 1.0;
-                            let inset_w = self.last_layout_width.get() - border;
+                            let inset_w = popup_rect.width - border;
                             let inset_h = popup_height - 2.0 * border;
                             let local_rect = RectF::new(0.0, 0.0, inset_w, inset_h);
                             let sb_layout = self
                                 .scrollbar_v
                                 .layout(local_rect, inset_h, content, viewport, scroll_px);
-                            // Popup-local point, offset by border to match inset layout
-                            let popup_local =
-                                Point::new(local_x, local_y - self.control_height - border);
+                            // Point relative to the popup top-left, offset by border
+                            let popup_local = Point::new(
+                                local_x - popup_rect.x,
+                                local_y - popup_rect.y - border,
+                            );
 
                             if sb_layout.hit_rect.contains(popup_local) {
                                 let max_scroll_rows =
@@ -1795,7 +1826,7 @@ impl Widget for ComboBox {
                                         .widget_global_rect()
                                         .unwrap_or(RectF::new(0.0, 0.0, 0.0, 0.0));
                                     let popup_global_y =
-                                        global_rect.y + self.control_height + border;
+                                        global_rect.y + popup_rect.y + border;
                                     let track_top = popup_global_y + sb_layout.track.y;
                                     let track_bottom = track_top + sb_layout.track.height;
                                     let (_, global_y) = pe.global_pos;
