@@ -682,6 +682,10 @@ struct ShowcaseScreen {
     fps_label_id: Option<NodeId>,
     uptime_label_id: Option<NodeId>,
     proc_label_id: Option<NodeId>,
+    /// Layout-tab workspace: retained editor + its live word/char count labels.
+    ws_textarea_id: Option<NodeId>,
+    ws_words_label_id: Option<NodeId>,
+    ws_chars_label_id: Option<NodeId>,
     /// Latest process CPU/mem sample, written by the `sysinfo` sampler thread,
     /// read each frame by `refresh_proc_label`. The thread never touches the
     /// widget tree (SPEC-HAL-002 Pillars B/F).
@@ -726,6 +730,9 @@ impl ShowcaseScreen {
             fps_label_id: None,
             uptime_label_id: None,
             proc_label_id: None,
+            ws_textarea_id: None,
+            ws_words_label_id: None,
+            ws_chars_label_id: None,
             proc_metrics,
             console_id: None,
             console_seed: 0xDEAD_BEEF,
@@ -898,6 +905,9 @@ impl Screen for ShowcaseScreen {
         self.fps_label_id = None;
         self.uptime_label_id = None;
         self.proc_label_id = None;
+        self.ws_textarea_id = None;
+        self.ws_words_label_id = None;
+        self.ws_chars_label_id = None;
 
         // Writer for the header theme toggle (read back in flush_pending_actions).
         let theme_writer = self.binder.writer();
@@ -1160,6 +1170,40 @@ impl Screen for ShowcaseScreen {
             let __tick_ms = __tick_t.elapsed().as_secs_f64() * 1000.0;
             if __tick_ms > 2.0 {
                 eprintln!("[HAL-DIAG] console_tick {:.2} ms", __tick_ms);
+            }
+        }
+
+        // Layout tab: live word/char count from the workspace editor.
+        if self.current_section == Section::Layout {
+            if let Some(ta_id) = self.ws_textarea_id {
+                let text = tree
+                    .node_mut(ta_id)
+                    .and_then(|n| {
+                        n.widget
+                            .as_any_mut()
+                            .downcast_mut::<halcyon::widgets::text_area::TextArea>()
+                    })
+                    .map(|ta| ta.text().to_string());
+                if let Some(text) = text {
+                    let words = text.split_whitespace().count();
+                    let chars = text.chars().count();
+                    if let Some(id) = self.ws_words_label_id {
+                        if let Some(n) = tree.node_mut(id) {
+                            if let Some(l) = n.widget.as_any_mut().downcast_mut::<Label>() {
+                                l.set_text(format!("Words: {}", words));
+                            }
+                            n.dirty_flags = halcyon::core::widget_tree::WidgetDirty::PaintOnly;
+                        }
+                    }
+                    if let Some(id) = self.ws_chars_label_id {
+                        if let Some(n) = tree.node_mut(id) {
+                            if let Some(l) = n.widget.as_any_mut().downcast_mut::<Label>() {
+                                l.set_text(format!("Chars: {}", chars));
+                            }
+                            n.dirty_flags = halcyon::core::widget_tree::WidgetDirty::PaintOnly;
+                        }
+                    }
+                }
             }
         }
 

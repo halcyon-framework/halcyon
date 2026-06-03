@@ -30,6 +30,9 @@ use halcyon::model::tab_bar::{TabBarSink, tab_bar_sink};
 use halcyon::prelude::*;
 use halcyon::widgets::breadcrumbs::{Breadcrumbs, CrumbId};
 use halcyon::widgets::divider::Divider;
+use halcyon::widgets::combo_box::ComboBox;
+use halcyon::widgets::switch::Switch;
+use halcyon::widgets::text_area::TextArea;
 use halcyon::widgets::flow_grid::FlowGrid;
 use halcyon::widgets::gauge::{
     Gauge, GaugeConfig, GaugeFillStyle, GaugeMode, GaugeTickMarks, GaugeZone,
@@ -347,7 +350,7 @@ impl PropertyDataSource for InspectorSource {
 }
 
 impl ShowcaseScreen {
-    pub(super) fn build_layout(&self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
+    pub(super) fn build_layout(&mut self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
         // Outer column fills the tab content area. No outer ScrollArea —
         // Layout tab is fixed-layout so SplitPane children get a real
         // bounded height from above.
@@ -548,58 +551,147 @@ impl ShowcaseScreen {
                 Button::new(lbl).with_padding(6.0).on_click(|| {})
             );
         }
+        // Separator + document mode dropdown
+        cx.tree
+            .add_child(ws_subtoolbar, Box::new(Divider::vertical()), None, 2);
+        let mut mode_combo = ComboBox::simple(vec![
+            "Markdown".into(),
+            "Plain Text".into(),
+            "Rust".into(),
+            "JSON".into(),
+            "TOML".into(),
+        ]);
+        mode_combo.set_input_text("Markdown".into());
+        let mode_combo_id = cx.tree.add_child(ws_subtoolbar, Box::new(mode_combo), None, 3);
+        cx.tree.set_flex(mode_combo_id, FlexParams::fixed(150.0));
+
+        // Separator + editor toggles
+        cx.tree
+            .add_child(ws_subtoolbar, Box::new(Divider::vertical()), None, 4);
+        cx.tree.add_child(
+            ws_subtoolbar,
+            Box::new(Label::new("Wrap").with_size(11.0)),
+            None,
+            5,
+        );
+        cx.tree
+            .add_child(ws_subtoolbar, Box::new(Switch::on(true)), None, 6);
+        cx.tree.add_child(
+            ws_subtoolbar,
+            Box::new(Label::new("Read-only").with_size(11.0)),
+            None,
+            7,
+        );
+        cx.tree
+            .add_child(ws_subtoolbar, Box::new(Switch::on(false)), None, 8);
+
         let ws_spacer = cx
             .tree
-            .add_child(ws_subtoolbar, Box::new(FlexSpacer::new()), None, 2);
+            .add_child(ws_subtoolbar, Box::new(FlexSpacer::new()), None, 9);
         cx.tree.set_flex(ws_spacer, FlexParams::flexible(1.0));
         cx.tree.add_child(
             ws_subtoolbar,
             Box::new(Label::new("Workspace").with_size(11.0)),
             None,
-            3,
+            10,
         );
 
         cx.tree
             .add_child(ws_col, Box::new(Divider::horizontal()), None, 1);
 
-        // Workspace scrollable area with FlowGrid of cards.
-        let ws_scroll = cx
-            .tree
-            .add_child(ws_col, Box::new(ScrollArea::new(NodeId(0))), None, 2);
-        cx.tree.set_flex(ws_scroll, FlexParams::flexible(1.0));
+        // Workspace document — a real TextArea editor filling the pane. TextArea
+        // is self-scrolling (owns its scrollbars), so it mounts directly with no
+        // enclosing ScrollArea.
+        let doc = "# Halcyon Showcase\n\
+            \n\
+            A GPU-first, cross-platform desktop UI framework in Rust.\n\
+            \n\
+            ## Layout\n\
+            \n\
+            This pane is a live TextArea. Type into it — the word and character\n\
+            counts in the status strip below update every frame.\n\
+            \n\
+            The left Navigator is a real TreeView over this repository, with a\n\
+            List beneath it. The right Inspector is a PropertyEditor. Every\n\
+            divider between the panes is a draggable SplitPane.\n\
+            \n\
+            ## Editing\n\
+            \n\
+            - Select with drag, or Shift+Arrow\n\
+            - Undo / redo with Cmd/Ctrl+Z and Cmd/Ctrl+Shift+Z\n\
+            - Scrolling engages once content exceeds the viewport\n";
 
-        let ws_scroll_col = cx.tree.add_child(
-            ws_scroll,
+        let ws_editor = cx.tree.add_child(
+            ws_col,
             Box::new(
-                Flex::column()
-                    .with_spacing(8.0)
-                    .with_padding(EdgeInsets::all(8.0)),
+                TextArea::new()
+                    .with_text(doc)
+                    .with_placeholder("Type here…"),
             ),
+            None,
+            2,
+        );
+        cx.tree.set_flex(ws_editor, FlexParams::flexible(1.0));
+        self.ws_textarea_id = Some(ws_editor);
+
+        // Divider above the editor status strip.
+        cx.tree
+            .add_child(ws_col, Box::new(Divider::horizontal()), None, 3);
+
+        // Editor status strip — filename (left); live word/char counts and
+        // encoding (right). Counts are updated each frame in ShowcaseScreen::update.
+        let ws_status = cx.tree.add_child(
+            ws_col,
+            Box::new(
+                Flex::row()
+                    .with_spacing(12.0)
+                    .with_padding(EdgeInsets::all(6.0)),
+            ),
+            None,
+            4,
+        );
+        cx.tree.add_child(
+            ws_status,
+            Box::new(Label::new("untitled.md").with_size(11.0)),
             None,
             0,
         );
-        halcyon::replace_widget!(cx.tree, ws_scroll, ScrollArea::new(ws_scroll_col));
-
-        // Empty workspace placeholder. A professional tool shows an empty work
-        // surface when nothing is open — not decorative card tiles. Substantive
-        // Workspace content (real Plot / TabularView / TextArea) is a separate
-        // task; this is the honest empty state.
-        let ws_spacer_top = cx
+        let ws_status_spacer = cx
             .tree
-            .add_child(ws_scroll_col, Box::new(FlexSpacer::new()), None, 0);
-        cx.tree.set_flex(ws_spacer_top, FlexParams::flexible(1.0));
-
-        cx.tree.add_child(
-            ws_scroll_col,
-            Box::new(Label::new("Empty workspace").with_size(11.0)),
+            .add_child(ws_status, Box::new(FlexSpacer::new()), None, 1);
+        cx.tree.set_flex(ws_status_spacer, FlexParams::flexible(1.0));
+        let words_id = cx.tree.add_child(
+            ws_status,
+            Box::new(Label::new("Words: 0").with_size(11.0)),
             None,
-            1,
+            2,
         );
-
-        let ws_spacer_bot = cx
-            .tree
-            .add_child(ws_scroll_col, Box::new(FlexSpacer::new()), None, 2);
-        cx.tree.set_flex(ws_spacer_bot, FlexParams::flexible(1.0));
+        self.ws_words_label_id = Some(words_id);
+        cx.tree.add_child(
+            ws_status,
+            Box::new(Label::new("\u{2502}").with_size(11.0)),
+            None,
+            3,
+        );
+        let chars_id = cx.tree.add_child(
+            ws_status,
+            Box::new(Label::new("Chars: 0").with_size(11.0)),
+            None,
+            4,
+        );
+        self.ws_chars_label_id = Some(chars_id);
+        cx.tree.add_child(
+            ws_status,
+            Box::new(Label::new("\u{2502}").with_size(11.0)),
+            None,
+            5,
+        );
+        cx.tree.add_child(
+            ws_status,
+            Box::new(Label::new("UTF-8 · LF").with_size(11.0)),
+            None,
+            6,
+        );
 
         // ── RIGHT: Inspector ──────────────────────────────────────
         // Inspector is a real PropertyEditor v2 (SPEC-HAL-260A). Three
