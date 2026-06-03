@@ -13,7 +13,6 @@ use halcyon::widgets::divider::Divider;
 use halcyon::widgets::split_pane::SplitPane;
 use halcyon::core::scroll_container::HorizontalScrollLink;
 use halcyon::core::math::RectF;
-use halcyon::core::paint::RoundedCorners;
 use halcyon::core::text_engine::GlyphRun;
 use halcyon::core::widget::{PaintContext, Widget};
 use halcyon::engines::hierarchical::NodeMeta;
@@ -313,18 +312,16 @@ impl CellPainter for WorkbenchPipelinePainter {
             let bar_x = rect.x + text_padding;
             let bar_y = rect.y + (rect.height - bar_h) / 2.0;
             let bar_w = (rect.width - text_padding * 2.0 - run.width - label_gap).max(0.0);
-            cx.scene.push_rounded_rect(
+            cx.scene.push_rect(
                 RectF { x: bar_x, y: bar_y, width: bar_w, height: bar_h },
                 cx.theme.colors.surfaces.level2,
-                RoundedCorners { tl: bar_h / 2.0, tr: bar_h / 2.0, bl: bar_h / 2.0, br: bar_h / 2.0 },
                 3,
                 None,
             );
             if frac > 0.0 && bar_w > 0.0 {
-                cx.scene.push_rounded_rect(
+                cx.scene.push_rect(
                     RectF { x: bar_x, y: bar_y, width: bar_w * frac, height: bar_h },
                     cx.theme.colors.accents.primary,
-                    RoundedCorners { tl: bar_h / 2.0, tr: bar_h / 2.0, bl: bar_h / 2.0, br: bar_h / 2.0 },
                     4,
                     None,
                 );
@@ -360,11 +357,9 @@ impl CellPainter for WorkbenchPipelinePainter {
             let pill_w = run.width + 16.0;
             let pill_x = rect.x + text_padding;
             let pill_y = rect.y + (rect.height - pill_h) / 2.0;
-            let r = pill_h / 2.0;
-            cx.scene.push_rounded_rect(
+            cx.scene.push_rect(
                 RectF { x: pill_x, y: pill_y, width: pill_w, height: pill_h },
                 hue.with_alpha(0.18),
-                RoundedCorners { tl: r, tr: r, bl: r, br: r },
                 3,
                 None,
             );
