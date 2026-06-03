@@ -1099,7 +1099,7 @@ impl ColorSpec {
         let accents = AccentColors {
             primary: Color::from_hex(0x4888C8),    // Dense professional blue
             hover: Color::from_hex(0x5898D8),      // Lift on hover
-            muted: Color::from_hex(0x263848),      // Dark blue tint
+            muted: Color::from_hex(0x4A8EE4),      // Selection tint — bright blue tuned for 35% alpha over dark surfaces
             background: Color::from_hex(0x182430), // Very dark blue wash
         };
         let semantic = SemanticColors {
