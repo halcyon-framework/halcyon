@@ -836,8 +836,16 @@ impl ShowcaseScreen {
             None,
             0,
         );
-        cx.tree.add_child(
+        let filter_tip = cx.tree.add_child(
             pipe_toolbar,
+            Box::new(super::tip::Tip::new(
+                "Filter the job list by status: all, active, queued, or failed",
+            )),
+            None,
+            0,
+        );
+        cx.tree.add_child(
+            filter_tip,
             Box::new(halcyon::widgets::segmented_control::SegmentedControl::new(
                 vec![
                     halcyon::widgets::segmented_control::Segment::new("All"),
@@ -966,19 +974,35 @@ impl ShowcaseScreen {
             None,
             2,
         );
-        cx.tree.add_child(
+        let upscale_tip = cx.tree.add_child(
             resize_col,
-            Box::new(halcyon::widgets::checkbox::Checkbox::new().with_label("Allow upscaling")),
+            Box::new(super::tip::Tip::new(
+                "Permit enlarging images past their source resolution",
+            )),
             None,
             3,
         );
         cx.tree.add_child(
+            upscale_tip,
+            Box::new(halcyon::widgets::checkbox::Checkbox::new().with_label("Allow upscaling")),
+            None,
+            0,
+        );
+        let aspect_tip = cx.tree.add_child(
             resize_col,
+            Box::new(super::tip::Tip::new(
+                "Keep the original width-to-height ratio when resizing",
+            )),
+            None,
+            4,
+        );
+        cx.tree.add_child(
+            aspect_tip,
             Box::new(
                 halcyon::widgets::checkbox::Checkbox::checked(true).with_label("Preserve aspect"),
             ),
             None,
-            4,
+            0,
         );
 
         // GroupBox: Color

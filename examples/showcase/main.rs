@@ -46,6 +46,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+mod tip;
 mod tab_console;
 mod tab_order_book;
 mod tab_data;
