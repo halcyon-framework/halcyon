@@ -719,7 +719,7 @@ impl ShowcaseScreen {
         );
         cx.tree.add_child(
             resize_col,
-            Box::new(halcyon::widgets::switch::Switch::new().with_label("Allow upscaling")),
+            Box::new(halcyon::widgets::checkbox::Checkbox::new().with_label("Allow upscaling")),
             None,
             3,
         );
@@ -812,7 +812,7 @@ impl ShowcaseScreen {
         );
         cx.tree.add_child(
             color_col,
-            Box::new(halcyon::widgets::switch::Switch::on(true).with_label("Tone map")),
+            Box::new(halcyon::widgets::checkbox::Checkbox::checked(true).with_label("Tone map")),
             None,
             4,
         );
@@ -885,7 +885,7 @@ impl ShowcaseScreen {
         );
         cx.tree.add_child(
             denoise_col,
-            Box::new(halcyon::widgets::switch::Switch::new().with_label("Chroma only")),
+            Box::new(halcyon::widgets::checkbox::Checkbox::new().with_label("Chroma only")),
             None,
             4,
         );
@@ -950,7 +950,7 @@ impl ShowcaseScreen {
         );
         cx.tree.add_child(
             sharpen_col,
-            Box::new(halcyon::widgets::switch::Switch::on(true).with_label("Edge-aware")),
+            Box::new(halcyon::widgets::checkbox::Checkbox::checked(true).with_label("Edge-aware")),
             None,
             3,
         );
@@ -1024,7 +1024,7 @@ impl ShowcaseScreen {
         );
         cx.tree.add_child(
             watermark_col,
-            Box::new(halcyon::widgets::switch::Switch::new().with_label("Tile")),
+            Box::new(halcyon::widgets::checkbox::Checkbox::new().with_label("Tile")),
             None,
             3,
         );
@@ -1110,7 +1110,7 @@ impl ShowcaseScreen {
         );
         cx.tree.add_child(
             output_col,
-            Box::new(halcyon::widgets::switch::Switch::on(true).with_label("Faststart")),
+            Box::new(halcyon::widgets::checkbox::Checkbox::checked(true).with_label("Faststart")),
             None,
             3,
         );
