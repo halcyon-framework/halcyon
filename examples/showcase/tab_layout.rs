@@ -18,7 +18,7 @@
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;
-use halcyon::core::layout::FlexParams;
+use halcyon::core::layout::{Alignment, FlexParams};
 use halcyon::core::ordered_selection::SelectionMode;
 use halcyon::core::paint::Color;
 use halcyon::core::scroll_container::HorizontalScrollLink;
@@ -532,7 +532,8 @@ impl ShowcaseScreen {
             Box::new(
                 Flex::row()
                     .with_spacing(8.0)
-                    .with_padding(EdgeInsets::all(8.0)),
+                    .with_padding(EdgeInsets::all(8.0))
+                    .with_align_items(Alignment::Center),
             ),
             None,
             0,
