@@ -367,7 +367,8 @@ impl ShowcaseScreen {
             Box::new(
                 Flex::row()
                     .with_spacing(8.0)
-                    .with_padding(EdgeInsets::all(8.0)),
+                    .with_padding(EdgeInsets::all(8.0))
+                    .with_align_items(Alignment::Center),
             ),
             None,
             0,
