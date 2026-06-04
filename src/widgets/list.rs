@@ -894,6 +894,16 @@ impl Widget for List {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        eprintln!(
+            "[HOVER-DIAG2] List::paint ENTER hovered={:?}",
+            self.hovered_index
+        );
+        if self.hovered_index.is_some() {
+            eprintln!(
+                "[HOVER-DIAG] List::paint hovered_index={:?}",
+                self.hovered_index
+            );
+        }
         // Paint background at content rect. ScrollArea clips to viewport.
         cx.scene
             .push_rect(rect, cx.theme.colors.surfaces.content, 0, None);
@@ -1033,6 +1043,13 @@ impl Widget for List {
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        if let Event::Pointer(pe) = event {
+            eprintln!(
+                "[HOVER-DIAG2] List::handle_event Pointer phase={:?} is_move={}",
+                phase,
+                matches!(pe.kind, PointerEventKind::Move)
+            );
+        }
         if self.disabled {
             return false;
         }
@@ -1053,8 +1070,13 @@ impl Widget for List {
                     // Move: Hover tracking + Drag selection
                     // =========================================================
                     PointerEventKind::Move => {
+                        eprintln!("[HOVER-DIAG] List::Move received phase={:?}", phase);
                         if phase == EventPhase::Capture || phase == EventPhase::Target {
                             let hit_index = self.hit_test_item(viewport_local_y);
+                            eprintln!(
+                                "[HOVER-DIAG] List::Move in-guard hit_index={:?} hovered_index={:?}",
+                                hit_index, self.hovered_index
+                            );
 
                             // Drag selection via policy.
                             if self.drag_active {
