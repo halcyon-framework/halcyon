@@ -403,34 +403,6 @@ impl TreeView {
         None
     }
 
-    /// Debug-only: hit_test_separator with pre-borrowed core to avoid double borrow.
-    #[cfg(debug_assertions)]
-    fn hit_test_separator_debug(
-        &self,
-        core: &super::body::TreeViewCore,
-        local_x: f32,
-        scroll_x: f32,
-    ) -> Option<(ColumnId, f32)> {
-        let slots: Vec<_> = core.cms.hts().try_column_layout()?.header_slots().collect();
-        if slots.is_empty() {
-            return None;
-        }
-        let mut best: Option<(ColumnId, f32)> = None;
-        for slot in &slots[..slots.len().saturating_sub(1)] {
-            let sep_x = slot.x + slot.width - 1.0;
-            let test_x = if slot.scroll_domain == ColumnScrollDomain::Scrollable {
-                local_x + scroll_x
-            } else {
-                local_x
-            };
-            let dist = (test_x - sep_x).abs();
-            if best.as_ref().map_or(true, |b| dist < b.1) {
-                best = Some((slot.column_id, dist));
-            }
-        }
-        best
-    }
-
     /// Get resolved width for a column.
     fn get_column_width(&self, column_id: ColumnId) -> Option<f32> {
         let core = self.core.borrow();
@@ -1106,30 +1078,6 @@ impl Widget for TreeView {
                 };
 
                 let local_x = pe.global_pos.0 - rect.x;
-
-                #[cfg(debug_assertions)]
-                {
-                    let core = self.core.borrow();
-                    let scroll_x = core
-                        .horizontal_scroll_link
-                        .as_ref()
-                        .map_or(0.0, |l| l.get());
-                    let hit = self.hit_test_separator_debug(&core, local_x, scroll_x);
-                    eprintln!(
-                        "[TREEVIEW PointerDown] phase={:?} global=({:.1},{:.1}) \
-                         rect=({:.1},{:.1}) local_x={:.1} scroll_x={:.1} \
-                         test_x={:.1} hit={:?}",
-                        phase,
-                        pe.global_pos.0,
-                        pe.global_pos.1,
-                        rect.x,
-                        rect.y,
-                        local_x,
-                        scroll_x,
-                        local_x + scroll_x,
-                        hit,
-                    );
-                }
 
                 let Some(column_id) = self.hit_test_separator(local_x) else {
                     return false;

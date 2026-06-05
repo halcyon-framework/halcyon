@@ -1464,9 +1464,6 @@ pub fn build_scene(
     // INV-ANCHOR-RESOLVE-2: Paint consumes resolved logical_offset only
     // =========================================================================
 
-    // [HAL-FRAME] DIAG — temporary frame-phase timing
-    let _hf_start = std::time::Instant::now();
-
     // 0a. Pre-layout scroll→List sync (ensures visible_range matches scroll_y BEFORE layout)
     pre_layout_sync_scroll_to_lists(widget_tree);
 
@@ -1476,8 +1473,6 @@ pub fn build_scene(
         let _update_authority = UpdateAuthorityGuard::enter();
         pre_layout_update_widgets(widget_tree, root, frame_dt, transition_layer);
     }
-    let _hf_c_update = _hf_start.elapsed().as_secs_f32() * 1000.0;
-
     // SPEC-HAL-021: Mark layout phase started (debug invariant ANIM-INV-4).
     // After this point, Timeline must not be mutated until paint completes.
     #[cfg(debug_assertions)]
@@ -1500,13 +1495,9 @@ pub fn build_scene(
             hal_pass_probe::dump(hal_layout_us);
         }
     }
-    let _hf_c_layout = _hf_start.elapsed().as_secs_f32() * 1000.0;
-
     // HAL_DUMP_LAYOUT / HAL_ASSERT_CONTAINMENT: Post-layout analysis
     dump_layout_snapshot(widget_tree, root);
     assert_containment(widget_tree, root);
-    let _hf_c_analysis = _hf_start.elapsed().as_secs_f32() * 1000.0;
-
     // 2. Post-layout input projection population (SPEC-HAL-131C)
     post_layout_populate_input_projections(widget_tree);
 
@@ -1520,8 +1511,6 @@ pub fn build_scene(
 
     // 5. Post-layout scroll→List sync (SPEC-HAL-134)
     post_layout_sync_scroll_to_lists(widget_tree);
-    let _hf_c_post = _hf_start.elapsed().as_secs_f32() * 1000.0;
-
     // SPEC-HAL-141: Exit layout authority scope before transition/paint.
     // Only layout phase may mutate rects via set_rect.
     drop(_layout_authority);
@@ -1601,8 +1590,6 @@ pub fn build_scene(
         // Bind candidates to TransitionLayer (creates real animations)
         active_layout_transitions.bind_candidates(&safe_candidates, transition_layer);
     }
-    let _hf_c_trans = _hf_start.elapsed().as_secs_f32() * 1000.0;
-
     // =========================================================================
     // SPEC-HAL-145: Transition Interpolation Phase
     // =========================================================================
@@ -1623,8 +1610,6 @@ pub fn build_scene(
         compute_interpolated_visual_rects(active_layout_transitions, transition_layer.timeline())
         // TransitionAuthorityGuard drops here - before paint begins
     };
-    let _hf_c_interp = _hf_start.elapsed().as_secs_f32() * 1000.0;
-
     // 6. Build scene
     // SPEC-HAL-145: Paint uses pre-computed interpolated rects, no rect authority active.
     // SPEC-HAL-146: Paint phase authority permits visual state mutations (animation reads, caret blink).
@@ -1648,20 +1633,6 @@ pub fn build_scene(
             keyboard_mode,
         )
     };
-    let _hf_c_paint = _hf_start.elapsed().as_secs_f32() * 1000.0;
-    if _hf_c_paint > 8.0 {
-        eprintln!(
-            "[HAL-FRAME] update={:.1} layout={:.1} analysis={:.1} post={:.1} trans={:.1} interp={:.1} paint={:.1} total={:.1} ms",
-            _hf_c_update,
-            _hf_c_layout - _hf_c_update,
-            _hf_c_analysis - _hf_c_layout,
-            _hf_c_post - _hf_c_analysis,
-            _hf_c_trans - _hf_c_post,
-            _hf_c_interp - _hf_c_trans,
-            _hf_c_paint - _hf_c_interp,
-            _hf_c_paint,
-        );
-    }
 
     // SPEC-HAL-086 Stage 8: Set overlay hit regions from paint-collected data
     widget_tree.set_overlay_hit_regions(overlay_hit_regions);
