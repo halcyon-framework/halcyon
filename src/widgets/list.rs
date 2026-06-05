@@ -916,6 +916,15 @@ impl Widget for List {
         let focus_state = self.tabular.focus_state();
         let list_colors = &cx.theme.colors.list;
 
+        // INV-HOVER-IDENTITY: hovered_index is a logical index into row_ids, but
+        // RowProjection.row_index is frame-local (NOT identity) — they diverge once
+        // the realized window scrolls off the top. Resolve the hovered row by identity
+        // (RowId), mirroring selection (row_id-based), so the highlight tracks the row
+        // under the pointer at any scroll offset.
+        let hovered_row_id = self
+            .hovered_index
+            .and_then(|i| self.row_ids.get(i).copied());
+
         // Pressed state darken factor (matches List v1 VirtualizedSlot).
         const PRESSED_DARKEN: f32 = 0.70;
         // Selection indicator stripe width (matches List v1).
@@ -927,7 +936,7 @@ impl Widget for List {
 
             // Determine row state for styling.
             let is_selected = selection_state.is_selected(row_proj.row_id);
-            let is_hovered = Some(row_proj.row_index) == self.hovered_index;
+            let is_hovered = Some(row_proj.row_id) == hovered_row_id;
             let is_pressed = Some(row_proj.row_index) == self.pressed_index;
             let is_focused = focus_state
                 .focused()
@@ -1117,6 +1126,9 @@ impl Widget for List {
 
                             if self.hovered_index != hit_index {
                                 self.hovered_index = hit_index;
+                                // Demand-driven renderer: per-row hover is paint-only
+                                // state; without a redraw request row_hover never paints.
+                                cx.invalidate_layout();
                             }
                         }
                         false
