@@ -46,22 +46,24 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-mod tip;
 mod tab_console;
-mod tab_order_book;
 mod tab_data;
 mod tab_display;
 mod tab_event_log;
 mod tab_inputs;
 mod tab_layout;
 mod tab_list_view;
+mod tab_live_data;
+mod tab_navigator;
+mod tab_order_book;
+mod tab_overlays;
 mod tab_plot;
+mod tab_plot_grids;
 mod tab_property_editor;
 mod tab_text_forms;
 mod tab_tree_view;
-mod tab_plot_grids;
 mod tab_workbench;
-mod tab_overlays;
+mod tip;
 
 // ─── Section enum ────────────────────────────────────────
 //
@@ -925,12 +927,9 @@ impl Screen for ShowcaseScreen {
         // the Flex stays transparent over it. The whole root surface is therefore
         // theme-reactive, so a theme switch re-themes via repaint with no rebuild.
         let panel_node = cx.mount_child(Box::new(Label::new("")));
-        let outer = cx.tree.add_child(
-            panel_node,
-            Box::new(Flex::column()),
-            None,
-            0,
-        );
+        let outer = cx
+            .tree
+            .add_child(panel_node, Box::new(Flex::column()), None, 0);
         halcyon::replace_widget!(
             cx.tree,
             panel_node,
@@ -1028,6 +1027,8 @@ impl Screen for ShowcaseScreen {
             Section::OrderBook => self.build_order_book(cx, content_node),
             Section::Workbench => self.build_workbench(cx, content_node),
             Section::Overlays => self.build_overlays(cx, content_node),
+            Section::Navigator => self.build_navigator(cx, content_node),
+            Section::LiveData => self.build_live_data(cx, content_node),
             _ => {
                 let content_text = format!(
                     "{} \u{2014} CPU: {:.1}%  MEM: {:.1}%",
