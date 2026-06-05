@@ -44,6 +44,10 @@ pub struct NavigatorConfig {
     pub gap_y: f32,
     /// Horizontal alignment when items don't fill the row.
     pub alignment: GridAlignment,
+    /// Opt-in fluid fill (grid-based modes). When true, item
+    /// width stretches to fill the row content width per
+    /// SPEC-HAL-310 INV-310-13; supersedes `alignment`. Default false.
+    pub fill_width: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -204,6 +208,7 @@ impl Default for NavigatorConfig {
             gap_x: 12.0,
             gap_y: 12.0,
             alignment: GridAlignment::Left,
+            fill_width: false,
         }
     }
 }
@@ -216,6 +221,7 @@ impl NavigatorConfig {
             gap_x: 0.0,
             gap_y: 0.0,
             alignment: GridAlignment::Left,
+            fill_width: false,
         }
     }
     pub fn list() -> Self {
@@ -225,6 +231,7 @@ impl NavigatorConfig {
             gap_x: 0.0,
             gap_y: 0.0,
             alignment: GridAlignment::Left,
+            fill_width: false,
         }
     }
     pub fn small_icon() -> Self {
@@ -234,6 +241,7 @@ impl NavigatorConfig {
             gap_x: 8.0,
             gap_y: 8.0,
             alignment: GridAlignment::Left,
+            fill_width: false,
         }
     }
     pub fn icon() -> Self {
@@ -246,6 +254,7 @@ impl NavigatorConfig {
             gap_x: 12.0,
             gap_y: 12.0,
             alignment: GridAlignment::Left,
+            fill_width: false,
         }
     }
     pub fn extra_large_icon() -> Self {
@@ -255,6 +264,7 @@ impl NavigatorConfig {
             gap_x: 16.0,
             gap_y: 16.0,
             alignment: GridAlignment::Left,
+            fill_width: false,
         }
     }
     pub fn tile() -> Self {
@@ -264,6 +274,7 @@ impl NavigatorConfig {
             gap_x: 8.0,
             gap_y: 4.0,
             alignment: GridAlignment::Left,
+            fill_width: false,
         }
     }
     pub fn content() -> Self {
@@ -273,6 +284,7 @@ impl NavigatorConfig {
             gap_x: 0.0,
             gap_y: 2.0,
             alignment: GridAlignment::Left,
+            fill_width: false,
         }
     }
 
