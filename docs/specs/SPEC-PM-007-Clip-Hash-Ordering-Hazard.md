@@ -108,6 +108,25 @@ during refactoring.
    background and foreground elements:** foreground z MUST
    be strictly greater than background z.
 
+4. **Row-state overlays (selection, hover, drag-band, focus
+   fill) painted as z=0 row backgrounds:** in a clip-heavy,
+   multi-pass tabular widget (ListView, TreeView, Grid) the
+   cell and separator passes run inside nested clips and
+   composite on top of z=0 content regardless of z-index. A
+   row highlight emitted only at z=0 (Pass 1) is therefore
+   buried by those clipped passes — and only *intermittently*,
+   since clip rects shift on resize, so it appears to "work
+   sometimes." Every such overlay MUST be re-painted at
+   z >= 2 (above the separator layer, below cell text) in a
+   dedicated later pass. Selection already does this; any NEW
+   overlay type (hover, drag-band, etc.) MUST replicate the
+   re-paint or the hazard returns for that overlay alone.
+
+   This is the inverse framing of patterns 1–3: there the
+   *separator* needed a higher z to sit above a background;
+   here a row *highlight* that is nominally a "background"
+   must itself be lifted above the separators.
+
 ---
 
 # 4. Invariants
@@ -126,6 +145,14 @@ separators/dividers use z_index >= 1. Content uses
 LAYER_CONTENT (2) or higher. This allocation is mandatory
 for all new widgets.
 
+**INV-PM-007-4:** Row-state overlays (selection, hover,
+drag-band, focus fill) in clip-heavy tabular widgets are NOT
+ordinary z=0 backgrounds: they must visually sit above the
+z=1 separator layer. Each MUST be re-painted at z >= 2 in a
+pass after the separators (below cell text). Adding a new
+overlay type at z=0 only is a reintroduction of the
+INV-PAINT-Z-ACROSS-CLIPS hazard scoped to that overlay.
+
 ---
 
 # 5. Forbidden Behaviors
@@ -140,6 +167,13 @@ guarantees order within the same batch (same DrawBatchKey).
 **FORBID-PM-007-3:** Using z_index 0 for separators, borders,
 or any element that must render on top of a background.
 
+**FORBID-PM-007-4:** Introducing a new row-state highlight
+(hover, selection, drag-band, focus fill) at z_index 0 only,
+without the higher-z (z >= 2) re-paint pass, in any widget
+that opens clips between painting the row background and the
+row content. The z=0 paint alone WILL be buried by the
+clipped cell/separator passes.
+
 ---
 
 # 6. Affected Widgets (Audit Required)
@@ -151,6 +185,8 @@ or any element that must render on top of a background.
 | ListView header bottom border | list_view/list_view.rs:1509 | FIX: z 0→1 |
 | ListView footer separators | list_view/footer.rs | FIX: z 0→1 |
 | ListView footer top border | list_view/footer.rs:248 | FIX: z 0→1 |
+| ListView row hover highlight | list_view/body.rs | FIX: z=2 re-paint pass (TASK-LISTVIEW-HOVER-VRESIZE-01) — pattern 4 |
+| ListView row selection highlight | list_view/body.rs | OK: already z=2 re-paint (reference pattern) |
 | TreeView header separators | tree_view/tree_view.rs | FIX: z LAYER_CONTENT→LAYER_CONTENT+1 |
 | TreeView header bottom border | tree_view/tree_view.rs:874 | FIX: z LAYER_CONTENT→LAYER_CONTENT+1 |
 | DisclosureToggle | tree_view/disclosure_toggle.rs | INVESTIGATE: child widget, may not be affected |
@@ -165,6 +201,13 @@ New widgets should be audited during SPEC review for this
 pattern. The check is: "Does this widget paint primitives
 at the same z_index in different clip states?" If yes, the
 lower-layer primitives must use a lower z_index.
+
+Second check (pattern 4): "Does this widget add a row-state
+highlight (selection / hover / drag-band / focus fill)?" If
+yes, confirm it has a z >= 2 re-paint pass above the
+separators — not just a z=0 background. A new overlay that
+only paints at z=0 is buried by the clipped cell/separator
+passes and will appear to work intermittently.
 
 A compile-time or runtime check is not feasible (clip state
 is dynamic). This is a design-time discipline enforced by
