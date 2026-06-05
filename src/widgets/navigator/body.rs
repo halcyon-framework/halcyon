@@ -103,24 +103,48 @@ impl<S: NavigatorDataSource> NavigatorBody<S> {
     }
 
     /// Compute item rect for an index (in body-local coordinates).
+    /// Single source of horizontal item geometry. `avail` is the width to lay
+    /// items into — paint passes the true painted `rect.width`; hit-test and
+    /// keyboard nav pass `state.available_width`. Returns (item_width, left_pad).
+    /// SPEC-HAL-310 INV-310-13: fluid fill stretches each item uniformly across
+    /// `cols`, never below the configured `item_width`. `fill_width == false`
+    /// preserves fixed width + GridAlignment. Removes SPEC-PM-009 dual-source
+    /// geometry drift between paint and hit-test.
+    fn resolve_item_x(state: &NavigatorState, cols: usize, avail: f32) -> (f32, f32) {
+        let cfg = &state.config;
+        if cfg.item_width <= 0.0 {
+            // Full-width modes: single column spans the row.
+            return (avail, 0.0);
+        }
+        if cfg.fill_width {
+            let gaps = (cols as f32 - 1.0).max(0.0) * cfg.gap_x;
+            (((avail - gaps) / cols as f32).max(cfg.item_width), 0.0)
+        } else {
+            let total_w =
+                cols as f32 * cfg.item_width + (cols as f32 - 1.0).max(0.0) * cfg.gap_x;
+            let pad = match cfg.alignment {
+                GridAlignment::Center => ((avail - total_w) / 2.0).max(0.0),
+                GridAlignment::Left => 0.0,
+            };
+            (cfg.item_width, pad)
+        }
+    }
+
     fn item_rect_for_index(&self, idx: usize, state: &NavigatorState) -> RectF {
         let cfg = &state.config;
         let cols = state.columns.max(1);
-        let col_stride = cfg.item_width + cfg.gap_x;
         let row_stride = cfg.item_height + cfg.gap_y;
 
-        let total_w = cols as f32 * cfg.item_width + (cols as f32 - 1.0).max(0.0) * cfg.gap_x;
-        let left_pad = match cfg.alignment {
-            GridAlignment::Center => ((state.available_width - total_w) / 2.0).max(0.0),
-            GridAlignment::Left => 0.0,
-        };
+        // SPEC-HAL-310 INV-310-13: shared geometry source (see resolve_item_x).
+        let (item_w, left_pad) = Self::resolve_item_x(state, cols, state.available_width);
+        let col_stride = item_w + cfg.gap_x;
 
         let r = idx / cols;
         let c = idx % cols;
         RectF::new(
             left_pad + c as f32 * col_stride,
             r as f32 * row_stride,
-            cfg.item_width,
+            item_w,
             cfg.item_height,
         )
     }
@@ -195,15 +219,13 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
             let cfg = &state.config;
             let cols = state.columns.max(1);
             let item_count = state.row_ids.len();
-            let col_stride = snap_px(cfg.item_width + cfg.gap_x);
+            // SPEC-HAL-310 INV-310-13: shared geometry source (see resolve_item_x).
+            // Paint stretches to the true painted width (rect.width).
+            let (resolved_item_w, resolved_left_pad) =
+                Self::resolve_item_x(&state, cols, rect.width);
+            let col_stride = snap_px(resolved_item_w + cfg.gap_x);
             let row_stride = snap_px(cfg.item_height + cfg.gap_y);
-
-            let total_cards_w =
-                cols as f32 * cfg.item_width + (cols as f32 - 1.0).max(0.0) * cfg.gap_x;
-            let left_pad = match cfg.alignment {
-                GridAlignment::Center => snap_px(((rect.width - total_cards_w) / 2.0).max(0.0)),
-                GridAlignment::Left => 0.0,
-            };
+            let left_pad = snap_px(resolved_left_pad);
 
             let (drag_src_indices, drag_primary, drag_items_vec, drag_ptr, drag_grab) =
                 match &state.drag {
@@ -223,11 +245,7 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
                 col_stride,
                 row_stride,
                 left_pad,
-                item_width: if cfg.item_width > 0.0 {
-                    snap_px(cfg.item_width)
-                } else {
-                    snap_px(state.available_width)
-                },
+                item_width: snap_px(resolved_item_w),
                 item_height: if cfg.item_height > 0.0 {
                     snap_px(cfg.item_height)
                 } else {
