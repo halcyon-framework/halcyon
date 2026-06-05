@@ -96,6 +96,12 @@ pub struct ListViewBody<S: DataSource> {
     /// Whether this drag is a range operation (policy returned ExtendToRow).
     drag_is_range: bool,
 
+    /// Currently hovered row (identity). Set on pointer Move, read by paint to draw
+    /// the row-hover band. Identity-based (RowId), robust under virtualization —
+    /// mirrors `drag_anchor` and row_id-based selection. `None` when the pointer is
+    /// not over a row.
+    hovered_row: Option<RowId>,
+
     /// SPEC-HAL-313 §3.4: Manages per-row widget subtrees for expanded rows.
     host: ExpandableRowHost,
 
@@ -119,6 +125,7 @@ impl<S: DataSource> ListViewBody<S> {
             drag_last: None,
             drag_did_extend: false,
             drag_is_range: false,
+            hovered_row: None,
             host: ExpandableRowHost::new(),
             shaped_runs: HashMap::new(),
             shaped_font_size: 0.0,
@@ -653,6 +660,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 .ordered_selection()
                 .is_selected(row_projection.row_id);
             let is_focused = core.is_row_focused(row_projection.row_id);
+            let is_hovered = Some(row_projection.row_id) == self.hovered_row;
 
             let bg_color = if is_selected {
                 if list_focused {
@@ -660,6 +668,8 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 } else {
                     list_colors.row_selected_inactive
                 }
+            } else if is_hovered {
+                list_colors.row_hover
             } else if row_projection.row_index % 2 == 1 {
                 list_colors.row_background_alt
             } else {
@@ -1161,6 +1171,14 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                         // INV-RESIZE-EXCLUSIVE: No row interaction while resize is active.
                         if self.core.borrow().active_resize_separator.is_some() {
                             return false;
+                        }
+
+                        // Hover tracking (mirrors List/TreeView). Identity-based (RowId),
+                        // robust under virtualization. Rendering is input-driven, so updating
+                        // the field is enough — the input frame repaints and paint reads it.
+                        let hovered = self.hit_test_row(local_y);
+                        if self.hovered_row != hovered {
+                            self.hovered_row = hovered;
                         }
 
                         if self.drag_active && self.drag_is_range {
