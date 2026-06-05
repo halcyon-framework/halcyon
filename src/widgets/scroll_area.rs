@@ -36,7 +36,7 @@ use crate::core::deferred_wiring::{Deferred, DeferredWiring};
 use crate::core::event::{Event, EventPhase, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
-use crate::core::paint::{Color, LAYER_SCROLLBAR, RoundedCorners};
+use crate::core::paint::{Color, LAYER_SCROLLBAR};
 use crate::core::scroll_container::{HorizontalScrollLink, ScrollContainer};
 use crate::core::scroll_link::ScrollAxis;
 use crate::core::scroll_state::{
@@ -2088,13 +2088,13 @@ impl ScrollArea {
                 .scrollbar_v
                 .thumb_color(&cx.theme.colors)
                 .with_alpha(self.scrollbar_fade_alpha);
-            // SPEC-HAL-093 v3: thumb gets a tiny 2px radius for "gloved"
-            // feel — softens hard 90° corners without becoming a pill.
+            // SPEC-HAL-093 v3 §2 R-0: scrollbar thumb is chrome on a base surface,
+            // not a floating element - sharp 0px corners. R-XS (2px) and above are
+            // reserved for overlays only (§2 Rule 3).
             // INV-PAINT-LAYERS-FOCUS: Scrollbar uses LAYER_SCROLLBAR (above focus indicators)
-            cx.scene.push_rounded_rect(
+            cx.scene.push_rect(
                 abs_thumb,
                 thumb_color,
-                RoundedCorners::uniform(2.0),
                 LAYER_SCROLLBAR,
                 cx.scene_key,
             );
@@ -2193,13 +2193,13 @@ impl ScrollArea {
                 .scrollbar_h
                 .thumb_color(&cx.theme.colors)
                 .with_alpha(self.scrollbar_fade_alpha);
-            // SPEC-HAL-093 v3: thumb gets a tiny 2px radius for "gloved"
-            // feel — softens hard 90° corners without becoming a pill.
+            // SPEC-HAL-093 v3 §2 R-0: scrollbar thumb is chrome on a base surface,
+            // not a floating element - sharp 0px corners. R-XS (2px) and above are
+            // reserved for overlays only (§2 Rule 3).
             // INV-PAINT-LAYERS-FOCUS: Scrollbar uses LAYER_SCROLLBAR (above focus indicators)
-            cx.scene.push_rounded_rect(
+            cx.scene.push_rect(
                 abs_thumb,
                 thumb_color,
-                RoundedCorners::uniform(2.0),
                 LAYER_SCROLLBAR,
                 cx.scene_key,
             );
