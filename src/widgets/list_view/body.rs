@@ -139,16 +139,14 @@ impl<S: DataSource> ListViewBody<S> {
     /// Hit-test to find the RowId at a given local Y coordinate.
     /// Returns None if outside content.
     fn hit_test_row(&self, local_y: f32) -> Option<RowId> {
+        // INV-ROW-GEOM-SINGLE-SOURCE / INV-TV-HITTEST-SPACE-EXPLICIT: route row
+        // hit-testing through the row-model viewport-Y path (the same path List
+        // uses). body_hit_test gates on body.viewport.contains_point(x, y); called
+        // with x = 0.0 that collapses to a height-only bound and rejects valid hits
+        // when the body viewport height lags a vertical resize — silently disabling
+        // hover. The row-model path carries no such gate.
         let core = self.core.borrow();
-        let hit_result = core.substrate.body_hit_test(0.0, local_y)?;
-        match hit_result {
-            crate::widgets::tabular_view::body::BodyHitResult::Cell(cell_id) => {
-                Some(cell_id.row_id)
-            }
-            crate::widgets::tabular_view::body::BodyHitResult::TreeControl { row_index } => {
-                core.substrate.row_model().get(row_index)
-            }
-        }
+        core.substrate.hit_test_row_id_viewport_y(local_y)
     }
 
     /// Check if a local X coordinate is within a separator hit zone.
@@ -1035,22 +1033,32 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 .substrate
                 .ordered_selection()
                 .is_selected(row_projection.row_id);
-            if !is_selected {
+            let is_hovered = Some(row_projection.row_id) == self.hovered_row;
+            // Re-paint selected OR hovered row backgrounds at z=2 so they survive
+            // the clip-layer compositing of the cell/separator passes, which lands
+            // on top of the z=0 Pass-1 backgrounds regardless of z-index. Without
+            // this re-paint the hover band (painted only at z=0 in Pass 1) is buried
+            // and only appears intermittently depending on geometry. Selection has
+            // visual priority over hover (mirrors Pass 1 precedence).
+            let overlay_color = if is_selected {
+                if list_focused {
+                    list_colors.row_selected
+                } else {
+                    list_colors.row_selected_inactive
+                }
+            } else if is_hovered {
+                list_colors.row_hover
+            } else {
                 continue;
-            }
+            };
             let row_y = rect.y + row_projection.y_offset;
             let cell_h = if self.host.is_mounted(row_projection.row_id) {
                 collapsed_h
             } else {
                 row_projection.height
             };
-            let sel_color = if list_focused {
-                list_colors.row_selected
-            } else {
-                list_colors.row_selected_inactive
-            };
             let row_rect = RectF::new(rect.x, row_y, row_bg_width, cell_h);
-            cx.scene.push_rect(row_rect, sel_color, 2, None);
+            cx.scene.push_rect(row_rect, overlay_color, 2, None);
         }
 
         // =====================================================================
