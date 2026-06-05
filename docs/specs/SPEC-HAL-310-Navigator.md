@@ -323,6 +323,10 @@ pub struct NavigatorConfig {
     pub gap_y: f32,
     /// Horizontal alignment when items don't fill the row.
     pub alignment: GridAlignment,
+    /// Opt-in fluid fill (grid-based modes). When true, item
+    /// width stretches to fill the row content width per
+    /// INV-310-13; supersedes `alignment`. Default false.
+    pub fill_width: bool,
     /// Active view mode.
     pub view_mode: NavigatorViewMode,
 }
@@ -603,7 +607,12 @@ DataSource.
 
 **INV-310-1:** Virtualized. Only visible items painted.
 
-**INV-310-2:** Item dimensions fixed per config preset.
+**INV-310-2:** Item *height* is fixed per config preset. Item
+*width* is fixed by default and equals `config.item_width`
+exactly. An opt-in fluid mode (`config.fill_width == true`)
+stretches item width to fill the row per INV-310-13. When
+`fill_width == false` (the default), the fixed-width behavior
+is preserved verbatim.
 
 **INV-310-3:** Column count adapts to available width
 (grid-based modes).
@@ -643,6 +652,21 @@ range, navigation, allowed modes) is configured separately.
 rejects `set_view_mode()` calls for modes not in
 `policy.allowed_modes`. Single-mode policies disable mode
 switching entirely.
+
+**INV-310-13:** Fluid row fill (opt-in). When
+`config.fill_width == true` in a grid-based mode, items fill
+the available *content* width — the layout width minus any
+reserved vertical-scrollbar space. Column count is the maximum
+number of `item_width`-minimum items that fit the content
+width (INV-310-3); items never render narrower than
+`item_width`. Stretched width =
+`(content_width − (cols − 1) · gap_x) / cols`, applied
+uniformly. Column count and stretched width MUST derive from
+the SAME content width. No residual right gutter beyond
+`gap_x`. `fill_width` supersedes `GridAlignment` (no slack
+remains to align). When content width is narrower than two
+minimum-width items, one item fills the row. Item height is
+unaffected.
 
 ---
 
@@ -788,6 +812,9 @@ remain valid, plus:
 25. Navigator paints NO item chrome — painter owns visuals
 26. Details mode uses ListView with column headers
 27. List mode uses basic List (compact, column-first flow)
+28. Fluid fill is opt-in (`fill_width`), disabled by default;
+    when enabled, item width fills the row with no residual
+    gutter and never renders below `item_width`
 
 ---
 
