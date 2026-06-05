@@ -30,8 +30,8 @@ use crate::core::ordered_selection::{
 use crate::core::paint::LAYER_CONTENT;
 use crate::core::scroll_container::HorizontalScrollLink;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
-use crate::engines::cell_source::CellSource;
 use crate::engines::cell_mechanics::CellMechanicsSubstrate;
+use crate::engines::cell_source::CellSource;
 use crate::engines::hierarchical::{HierarchicalTabularSubstrate, NodeMeta, VisibleRow};
 use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy};
 use crate::utils::id::WidgetInternalId;
@@ -197,6 +197,7 @@ impl TreeView {
                 selection_drag_did_extend: false,
                 hovered_separator: None,
                 active_resize_separator: None,
+                hovered_node: None,
                 horizontal_scroll_link: Some(link),
                 focused: false,
                 body_widget_id: None,
@@ -323,7 +324,11 @@ impl TreeView {
 
     /// SPEC-HAL-313 §3.5: Set expansion policy.
     pub fn set_expansion_policy(&mut self, policy: ExpansionPolicy) {
-        self.core.borrow_mut().cms.hts_mut().set_expansion_policy(policy);
+        self.core
+            .borrow_mut()
+            .cms
+            .hts_mut()
+            .set_expansion_policy(policy);
     }
 
     /// SPEC-HAL-313 §3.5: Set expanded height policy.
@@ -713,7 +718,11 @@ impl TreeView {
                             OrderedSelectionAction::FocusTo { key: parent_id }
                         };
                         let core_ref = &mut *core;
-                        reduce_ordered_selection(&mut core_ref.selection, action, core_ref.cms.hts());
+                        reduce_ordered_selection(
+                            &mut core_ref.selection,
+                            action,
+                            core_ref.cms.hts(),
+                        );
                         request_scroll_to_focus(core_ref);
                         drop(core);
                         cx.invalidate_layout();

@@ -35,8 +35,8 @@ use crate::core::ordered_selection::{
 use crate::core::paint::LAYER_CONTENT;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::WidgetKey;
-use crate::engines::cell_source::{CellSource, EditExitReason};
 use crate::engines::cell_mechanics::CellMechanicsSubstrate;
+use crate::engines::cell_source::{CellSource, EditExitReason};
 use crate::engines::hierarchical::VisibleRow;
 use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy};
 use crate::widgets::tabular_view::expandable_row_host::ExpandableRowHost;
@@ -78,6 +78,10 @@ pub(crate) struct TreeViewCore {
     pub(crate) hovered_separator: Option<ColumnId>,
     /// Currently resizing column separator (if any). Active resize visual has priority over hover.
     pub(crate) active_resize_separator: Option<ColumnId>,
+    /// Currently hovered data row (node identity). Set by TreeViewBody on pointer
+    /// Move, read by paint to draw the row-hover band. Identity-based (survives
+    /// virtualization), mirroring `selection`. `None` when the pointer is not over a row.
+    pub(crate) hovered_node: Option<u64>,
     /// Horizontal scroll link for header alignment with body scroll.
     pub(crate) horizontal_scroll_link: Option<crate::core::scroll_container::HorizontalScrollLink>,
     /// Whether the parent TreeView currently has keyboard focus.
@@ -284,7 +288,9 @@ impl Widget for TreeViewBody {
                     EditExitReason::Commit | EditExitReason::CommitAndAdvance { .. }
                 ) {
                     if let (Some(source), Some(value)) = (source.as_ref(), outcome.value) {
-                        source.borrow_mut().commit_cell(outcome.row, outcome.col, value);
+                        source
+                            .borrow_mut()
+                            .commit_cell(outcome.row, outcome.col, value);
                     }
                 }
             }
@@ -295,7 +301,10 @@ impl Widget for TreeViewBody {
         // window. The CMS-owned realized truth is what the editor mount reads
         // for its initial value; CellSource is queried once per visible
         // non-tree cell here, never at paint or mount. No-op when no source.
-        self.core.borrow_mut().cms.realize_cell_values(&self.visible_rows);
+        self.core
+            .borrow_mut()
+            .cms
+            .realize_cell_values(&self.visible_rows);
 
         // --- Child widget reconciliation (INV-UI-IDENTITY-STABLE) ---
         let self_node_id = cx
@@ -307,10 +316,11 @@ impl Widget for TreeViewBody {
         // value from the realized-cell cache populated above; on exit it pushes
         // an EditOutcome onto the substrate queue. No session and no mounted
         // editor -> no-op.
-        self.core
-            .borrow_mut()
-            .cms
-            .reconcile_edit_session_owned(cx, self_node_id, &self.visible_rows);
+        self.core.borrow_mut().cms.reconcile_edit_session_owned(
+            cx,
+            self_node_id,
+            &self.visible_rows,
+        );
 
         let visible_ids: HashSet<u64> = self.visible_rows.iter().map(|vr| vr.node_id).collect();
 
@@ -510,9 +520,16 @@ impl Widget for TreeViewBody {
         for (i, vr) in self.visible_rows.iter().enumerate() {
             let is_selected = core.selection.is_selected(vr.node_id);
             let is_focused = core.selection.is_focused(vr.node_id);
-            if is_selected || is_focused {
+            let is_hovered = Some(vr.node_id) == core.hovered_node;
+            if is_selected || is_focused || is_hovered {
                 let row_y = row_y_abs(i);
                 let row_rect = RectF::new(base_x, row_y, row_bg_width, row_height);
+                // Row-hover band: weaker than selection, painted only when the row is
+                // not selected (selection has visual priority — mirrors List precedence).
+                if is_hovered && !is_selected {
+                    cx.scene
+                        .push_rect(row_rect, list_colors.row_hover, LAYER_CONTENT - 2, None);
+                }
                 if is_selected {
                     let sel_color = if core.focused {
                         list_colors.row_selected
@@ -674,8 +691,7 @@ impl Widget for TreeViewBody {
                     {
                         clip_depth -= 1;
                     }
-                } else if let Some(cell) =
-                    core.cms.realized_cell_value(vr.node_id, slot.column_id)
+                } else if let Some(cell) = core.cms.realized_cell_value(vr.node_id, slot.column_id)
                 {
                     // --- Non-tree column: realized cell value, painted by the
                     // shared substrate cell painter (self-clips to cell_rect). ---
@@ -830,6 +846,25 @@ impl Widget for TreeViewBody {
                     false
                 }
                 PointerEventKind::Move => {
+                    // Resolve the row under the pointer once (visible-row index → node id).
+                    let Some(rect) = cx.widget_global_rect() else {
+                        return false;
+                    };
+                    let local_y = pe.global_pos.1 - rect.y;
+                    let hit_vi = self.hit_test_row(local_y);
+                    let hit_node = hit_vi.map(|vi| self.visible_rows[vi].node_id);
+
+                    // Hover tracking (mirrors List::handle_event Move arm). Rendering is
+                    // input-driven (FrameReason::Input), so updating the field is enough —
+                    // the input frame repaints and paint reads core.hovered_node.
+                    {
+                        let mut core = self.core.borrow_mut();
+                        if core.hovered_node != hit_node {
+                            core.hovered_node = hit_node;
+                        }
+                    }
+
+                    // Drag-select continuation (only while a drag session is active).
                     let core_ref = self.core.borrow();
                     if !core_ref.selection_drag_active {
                         return false;
@@ -840,12 +875,7 @@ impl Widget for TreeViewBody {
                     };
                     drop(core_ref);
 
-                    let Some(rect) = cx.widget_global_rect() else {
-                        return false;
-                    };
-                    let local_y = pe.global_pos.1 - rect.y;
-                    if let Some(vi) = self.hit_test_row(local_y) {
-                        let current_id = self.visible_rows[vi].node_id;
+                    if let Some(current_id) = hit_node {
                         // Only dispatch when pointer reaches a different row than anchor.
                         if current_id != anchor {
                             let mut core = self.core.borrow_mut();
