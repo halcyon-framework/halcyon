@@ -89,7 +89,7 @@ impl ItemPainter for AssetTilePainter {
         };
         cx.scene.push_rect(rect, bg, LAYER_CONTENT, None);
 
-        let swatch = RectF::new(rect.x + 8.0, rect.y + 28.0, rect.width - 16.0, 36.0);
+        let swatch = RectF::new(rect.x + 8.0, rect.y + 26.0, rect.width - 16.0, 16.0);
         let tone = ((row_id.raw() % 5) as f32) * 0.08;
         cx.scene.push_rect(
             swatch,
@@ -132,7 +132,7 @@ impl ItemPainter for AssetTilePainter {
         cx.text_engine.draw(
             &meta_run,
             rect.x + 8.0,
-            rect.y + rect.height - 18.0,
+            rect.y + 46.0,
             cx.theme.colors.typography.secondary,
             cx.scene,
         );
