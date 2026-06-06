@@ -597,10 +597,6 @@ impl ShowcaseScreen {
             .with_secondary("3 checks passed, 1 warning acknowledged");
         cx.tree.add_child(hs_col, Box::new(sh), None, 0);
 
-        // Divider — copy of tab_inputs.rs:479-480
-        cx.tree
-            .add_child(hs_col, Box::new(Divider::horizontal()), None, 1);
-
         // Bottom padding
         cx.tree
             .add_child(col, Box::new(FixedSpacer::vertical(8.0)), None, 5);
