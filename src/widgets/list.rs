@@ -124,9 +124,6 @@ pub struct List {
     /// Last index during drag.
     drag_last_index: Option<usize>,
 
-    /// Whether drag extended selection (for activation suppression).
-    drag_did_extend: bool,
-
     /// Toggle already handled in capture phase (dedup for input projection).
     ctrl_click_handled_index: Option<usize>,
 
@@ -196,7 +193,6 @@ impl List {
             drag_active: false,
             drag_anchor: None,
             drag_last_index: None,
-            drag_did_extend: false,
             ctrl_click_handled_index: None,
             intent_policy: Self::build_intent_policy(selection_mode),
             on_selection_changed: None,
@@ -585,7 +581,6 @@ impl List {
         self.drag_active = false;
         self.drag_anchor = None;
         self.drag_last_index = None;
-        self.drag_did_extend = false;
     }
 
     // =========================================================================
@@ -1094,9 +1089,6 @@ impl Widget for List {
                                                 self.fire_selection_changed();
                                             }
                                         }
-                                        if self.drag_anchor != hit_index {
-                                            self.drag_did_extend = true;
-                                        }
                                         self.drag_last_index = hit_index;
                                     }
                                 }
@@ -1153,11 +1145,17 @@ impl Widget for List {
                                     });
 
                                     if is_range {
-                                        // Arm drag session (deferred dispatch).
+                                        // Commit the range immediately on press,
+                                        // then arm the drag so a subsequent move
+                                        // keeps extending from the same anchor.
+                                        for intent in &intents {
+                                            self.tabular.handle_intent(intent);
+                                        }
+                                        self.set_focus(idx);
+                                        self.fire_selection_changed();
                                         self.drag_active = true;
                                         self.drag_anchor = Some(idx);
                                         self.drag_last_index = Some(idx);
-                                        self.drag_did_extend = false;
                                     } else {
                                         let is_toggle = intents.iter().any(|i| {
                                             matches!(
@@ -1200,52 +1198,12 @@ impl Widget for List {
                     PointerEventKind::Up if pe.button == Some(PointerButton::Primary) => {
                         if phase == EventPhase::Capture || phase == EventPhase::Target {
                             if self.drag_active {
-                                let did_extend = self.drag_did_extend;
-                                let anchor_idx = self.drag_anchor;
-
-                                // Clear drag state.
+                                // Range gesture: selection was committed on press
+                                // and during any drag-move. Just clear drag state.
                                 self.pressed_index = None;
                                 self.drag_active = false;
                                 self.drag_anchor = None;
                                 self.drag_last_index = None;
-                                self.drag_did_extend = false;
-
-                                if !did_extend {
-                                    // Deferred shift+click: re-interpret through policy.
-                                    if let Some(idx) = anchor_idx {
-                                        if let Some(row_id) = self.index_to_row_id(idx) {
-                                            let context = IntentContext {
-                                                focused: self.focused,
-                                                has_anchor: false,
-                                                is_editing: false,
-                                                focused_row: self
-                                                    .tabular
-                                                    .focus_state()
-                                                    .focused()
-                                                    .map(|c| c.row_id),
-                                                focused_row_expanded: false,
-                                            };
-                                            let input = IntentInput::Click {
-                                                target: row_id,
-                                                modifiers: Modifiers {
-                                                    shift: true,
-                                                    ctrl: false,
-                                                    alt: false,
-                                                    meta: false,
-                                                },
-                                                is_subcontrol: false,
-                                            };
-                                            let intents =
-                                                self.intent_policy.interpret(&input, &context);
-                                            for intent in &intents {
-                                                self.tabular.handle_intent(intent);
-                                            }
-                                            self.set_focus(idx);
-                                            self.fire_selection_changed();
-                                        }
-                                    }
-                                }
-                                // did_extend: drag ended, selection already committed by DragMove intents.
 
                                 // Range gestures never activate.
                                 return true;
@@ -1371,10 +1329,16 @@ impl Widget for List {
                     });
 
                     if is_range {
+                        // Commit the range immediately, then arm the drag so a
+                        // subsequent move keeps extending from the same anchor.
+                        for intent in &intents {
+                            self.tabular.handle_intent(intent);
+                        }
+                        self.set_focus(logical_index);
+                        self.fire_selection_changed();
                         self.drag_active = true;
                         self.drag_anchor = Some(logical_index);
                         self.drag_last_index = Some(logical_index);
-                        self.drag_did_extend = false;
                     } else if is_toggle {
                         if self.ctrl_click_handled_index == Some(logical_index) {
                             self.ctrl_click_handled_index = None;

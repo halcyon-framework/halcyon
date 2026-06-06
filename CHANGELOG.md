@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.23.1-alpha] — 2026-06-06
+
+### Changed
+- **List — Shift+click range selection commits on press** (`src/widgets/list.rs`) — Shift+click previously computed the `ExtendToRow` intents in the pointer-down handler, discarded them, and armed a drag session whose only job was to decide at pointer-up whether to commit (no drag) or rely on drag-move (drag). Plain click and Ctrl+click already commit on down, so range selection was the lone asymmetric case. Both the direct (`handle_event`) and projected (`handle_projected_action`) Down/Select paths now dispatch the range intents immediately on press (`handle_intent` + `set_focus` + `fire_selection_changed`) and keep the drag armed so a subsequent move keeps extending from the same anchor. This is safe because `OrderedSelectionAction::ExtendTo` is replacing — it pins the anchor to the persistent `anchor_key` and recomputes `[anchor..target]` on every call, so commit-on-press plus re-apply on drag-move cannot double-count. The deferred pointer-up re-interpretation block is removed (range gestures still `return true`, never activating), and the dead `drag_did_extend` field, its initializer, its Move-handler write, and its reset in `finalize_range_selection` are deleted.
+
 ## [0.23.0-alpha] — 2026-06-06
 
 ### Added
