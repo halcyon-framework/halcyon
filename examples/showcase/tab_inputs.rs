@@ -42,6 +42,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::tip::Tip;
 use super::*;
 
 impl ShowcaseScreen {
@@ -472,8 +473,11 @@ impl ShowcaseScreen {
             None,
             1,
         );
+        let cutover_tip =
+            cx.tree
+                .add_child(st_col, Box::new(Tip::new("Scheduled cutover time")), None, 0);
         cx.tree
-            .add_child(st_col, Box::new(Label::new("Cutover time")), None, 0);
+            .add_child(cutover_tip, Box::new(Label::new("Cutover")), None, 0);
         let tp = halcyon::widgets::time_picker::TimePicker::new(
             halcyon::widgets::time_picker::TimeValue::new(14, 30, None),
         );
@@ -490,8 +494,11 @@ impl ShowcaseScreen {
             None,
             2,
         );
+        let severity_tip =
+            cx.tree
+                .add_child(tc_col, Box::new(Tip::new("Severity indicator color")), None, 0);
         cx.tree
-            .add_child(tc_col, Box::new(Label::new("Severity color")), None, 0);
+            .add_child(severity_tip, Box::new(Label::new("Severity")), None, 0);
         let cpf = halcyon::widgets::color_picker_field::ColorPickerField::new()
             .with_color(Color::from_hex(0xE3A322));
         cx.tree.add_child(tc_col, Box::new(cpf), None, 1);
