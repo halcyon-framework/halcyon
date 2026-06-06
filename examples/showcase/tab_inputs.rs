@@ -63,45 +63,34 @@ impl ShowcaseScreen {
         );
         halcyon::replace_widget!(cx.tree, scroll, ScrollArea::new(col));
 
-        let row1 = cx.tree.add_child(
+        let columns_row = cx.tree.add_child(
             col,
             Box::new(Flex::row().with_spacing(11.0).with_align_items(Alignment::Start)),
             None,
             0,
         );
-        let row2 = cx.tree.add_child(
-            col,
-            Box::new(Flex::row().with_spacing(11.0).with_align_items(Alignment::Start)),
+        let col_left = cx.tree.add_child(
+            columns_row,
+            Box::new(Flex::column().with_spacing(8.0).with_align_items(Alignment::Stretch)),
+            None,
+            0,
+        );
+        cx.tree.set_flex(col_left, FlexParams { grow: 1.0, shrink: 1.0, basis: 0.0 });
+        let col_right = cx.tree.add_child(
+            columns_row,
+            Box::new(Flex::column().with_spacing(8.0).with_align_items(Alignment::Stretch)),
             None,
             1,
         );
-        let row3 = cx.tree.add_child(
-            col,
-            Box::new(Flex::row().with_spacing(11.0).with_align_items(Alignment::Start)),
-            None,
-            2,
-        );
-        let row4 = cx.tree.add_child(
-            col,
-            Box::new(Flex::row().with_spacing(11.0).with_align_items(Alignment::Start)),
-            None,
-            3,
-        );
-        let row5 = cx.tree.add_child(
-            col,
-            Box::new(Flex::row().with_spacing(11.0).with_align_items(Alignment::Start)),
-            None,
-            4,
-        );
+        cx.tree.set_flex(col_right, FlexParams { grow: 1.0, shrink: 1.0, basis: 0.0 });
 
         // ─── GroupBox: Runtime Endpoint ───
         let num_box = cx.tree.add_child(
-            row1,
+            col_left,
             Box::new(GroupBox::new(NodeId(0), "Runtime Endpoint")),
             None,
             0,
         );
-        cx.tree.set_flex(num_box, FlexParams { grow: 1.0, shrink: 1.0, basis: 0.0 });
         let num_col =
             cx.tree
                 .add_child(num_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
@@ -136,12 +125,11 @@ impl ShowcaseScreen {
 
         // ─── GroupBox: Execution Flags ───
         let sel_box = cx.tree.add_child(
-            row1,
+            col_left,
             Box::new(GroupBox::new(NodeId(0), "Execution Flags")),
             None,
             1,
         );
-        cx.tree.set_flex(sel_box, FlexParams { grow: 1.0, shrink: 1.0, basis: 0.0 });
         let sel_col =
             cx.tree
                 .add_child(sel_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
@@ -192,12 +180,11 @@ impl ShowcaseScreen {
 
         // ─── GroupBox: Envelope ───
         let range_box = cx.tree.add_child(
-            row2,
+            col_left,
             Box::new(GroupBox::new(NodeId(0), "Envelope")),
             None,
-            0,
+            2,
         );
-        cx.tree.set_flex(range_box, FlexParams { grow: 1.0, shrink: 1.0, basis: 0.0 });
         let range_col = cx.tree.add_child(
             range_box,
             Box::new(Flex::column().with_spacing(8.0)),
@@ -230,12 +217,11 @@ impl ShowcaseScreen {
 
         // ─── GroupBox: Commands ───
         let btn_box = cx.tree.add_child(
-            row3,
+            col_left,
             Box::new(GroupBox::new(NodeId(0), "Commands")),
             None,
-            1,
+            3,
         );
-        cx.tree.set_flex(btn_box, FlexParams { grow: 1.0, shrink: 1.0, basis: 0.0 });
         let btn_col =
             cx.tree
                 .add_child(btn_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
@@ -307,12 +293,11 @@ impl ShowcaseScreen {
 
         // ─── GroupBox: Routing ───
         let dp_box = cx.tree.add_child(
-            row4,
+            col_left,
             Box::new(GroupBox::new(NodeId(0), "Routing")),
             None,
-            0,
+            4,
         );
-        cx.tree.set_flex(dp_box, FlexParams { grow: 1.0, shrink: 1.0, basis: 0.0 });
         let dp_col = cx
             .tree
             .add_child(dp_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
@@ -340,12 +325,11 @@ impl ShowcaseScreen {
 
         // ─── GroupBox: Priority ───
         let rt_box = cx.tree.add_child(
-            row4,
+            col_right,
             Box::new(GroupBox::new(NodeId(0), "Priority")),
             None,
-            1,
+            2,
         );
-        cx.tree.set_flex(rt_box, FlexParams { grow: 1.0, shrink: 1.0, basis: 0.0 });
         let rt_col = cx
             .tree
             .add_child(rt_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
@@ -371,12 +355,11 @@ impl ShowcaseScreen {
 
         // ─── GroupBox: Calibration ───
         let sla_box = cx.tree.add_child(
-            row2,
+            col_right,
             Box::new(GroupBox::new(NodeId(0), "Calibration")),
             None,
-            1,
+            0,
         );
-        cx.tree.set_flex(sla_box, FlexParams { grow: 1.0, shrink: 1.0, basis: 0.0 });
         let sla_col =
             cx.tree
                 .add_child(sla_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
@@ -404,12 +387,11 @@ impl ShowcaseScreen {
 
         // ─── GroupBox: Connection Profile ───
         let text_box = cx.tree.add_child(
-            row3,
+            col_right,
             Box::new(GroupBox::new(NodeId(0), "Connection Profile")),
             None,
-            0,
+            1,
         );
-        cx.tree.set_flex(text_box, FlexParams { grow: 1.0, shrink: 1.0, basis: 0.0 });
         let text_col = cx.tree.add_child(
             text_box,
             Box::new(Flex::column().with_spacing(8.0)),
@@ -440,12 +422,11 @@ impl ShowcaseScreen {
 
         // ─── GroupBox: Schedule & Identity ───
         let pickers_box = cx.tree.add_child(
-            row5,
+            col_left,
             Box::new(GroupBox::new(NodeId(0), "Schedule & Identity")),
             None,
-            0,
+            5,
         );
-        cx.tree.set_flex(pickers_box, FlexParams { grow: 1.0, shrink: 1.0, basis: 0.0 });
         let pickers_col = cx.tree.add_child(
             pickers_box,
             Box::new(Flex::column().with_spacing(8.0)),
@@ -517,12 +498,11 @@ impl ShowcaseScreen {
 
         // ─── GroupBox: Classification ───
         let tags_box = cx.tree.add_child(
-            row4,
+            col_right,
             Box::new(GroupBox::new(NodeId(0), "Classification")),
             None,
-            2,
+            3,
         );
-        cx.tree.set_flex(tags_box, FlexParams { grow: 1.0, shrink: 1.0, basis: 0.0 });
         let tags_col = cx.tree.add_child(
             tags_box,
             Box::new(Flex::column().with_spacing(8.0)),
@@ -576,12 +556,11 @@ impl ShowcaseScreen {
 
         // ─── GroupBox: Validation ───
         let hs_box = cx.tree.add_child(
-            row5,
+            col_right,
             Box::new(GroupBox::new(NodeId(0), "Validation")),
             None,
-            1,
+            4,
         );
-        cx.tree.set_flex(hs_box, FlexParams { grow: 1.0, shrink: 1.0, basis: 0.0 });
         let hs_col = cx
             .tree
             .add_child(hs_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
@@ -599,6 +578,6 @@ impl ShowcaseScreen {
 
         // Bottom padding
         cx.tree
-            .add_child(col, Box::new(FixedSpacer::vertical(8.0)), None, 5);
+            .add_child(col, Box::new(FixedSpacer::vertical(8.0)), None, 1);
     }
 }
