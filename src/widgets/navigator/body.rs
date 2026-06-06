@@ -153,14 +153,12 @@ impl<S: NavigatorDataSource> NavigatorBody<S> {
     fn compute_insert_index(&self, px: f32, py: f32, state: &NavigatorState) -> usize {
         let cfg = &state.config;
         let cols = state.columns.max(1);
-        let col_stride = cfg.item_width + cfg.gap_x;
         let row_stride = cfg.item_height + cfg.gap_y;
 
-        let total_w = cols as f32 * cfg.item_width + (cols as f32 - 1.0).max(0.0) * cfg.gap_x;
-        let left_pad = match cfg.alignment {
-            GridAlignment::Center => ((state.available_width - total_w) / 2.0).max(0.0),
-            GridAlignment::Left => 0.0,
-        };
+        // SPEC-HAL-310 INV-310-13: shared geometry source (see resolve_item_x),
+        // so drag-insert mapping matches the painted tiles under fill.
+        let (item_w, left_pad) = Self::resolve_item_x(state, cols, state.available_width);
+        let col_stride = item_w + cfg.gap_x;
 
         let col = ((px - left_pad) / col_stride)
             .floor()
