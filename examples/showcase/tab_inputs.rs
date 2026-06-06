@@ -6,7 +6,7 @@
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;
-use halcyon::core::layout::{EdgeInsets, FlexParams};
+use halcyon::core::layout::{Alignment, EdgeInsets, FlexParams};
 use halcyon::core::paint::Color;
 use halcyon::core::scroll_container::HorizontalScrollLink;
 use halcyon::core::widget::Widget;
@@ -68,7 +68,12 @@ impl ShowcaseScreen {
 
         let grid = cx.tree.add_child(
             col,
-            Box::new(Flex::row().with_spacing(11.0).with_wrap()),
+            Box::new(
+                Flex::row()
+                    .with_spacing(11.0)
+                    .with_wrap()
+                    .with_align_items(Alignment::Stretch),
+            ),
             None,
             0,
         );
@@ -80,7 +85,7 @@ impl ShowcaseScreen {
             None,
             0,
         );
-        cx.tree.set_flex(num_box, FlexParams::fixed(300.0));
+        cx.tree.set_flex(num_box, FlexParams { grow: 1.0, shrink: 1.0, basis: 300.0 });
         let num_col =
             cx.tree
                 .add_child(num_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
@@ -120,7 +125,7 @@ impl ShowcaseScreen {
             None,
             1,
         );
-        cx.tree.set_flex(sel_box, FlexParams::fixed(460.0));
+        cx.tree.set_flex(sel_box, FlexParams { grow: 1.0, shrink: 1.0, basis: 460.0 });
         let sel_col =
             cx.tree
                 .add_child(sel_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
@@ -176,7 +181,7 @@ impl ShowcaseScreen {
             None,
             2,
         );
-        cx.tree.set_flex(range_box, FlexParams::fixed(460.0));
+        cx.tree.set_flex(range_box, FlexParams { grow: 1.0, shrink: 1.0, basis: 460.0 });
         let range_col = cx.tree.add_child(
             range_box,
             Box::new(Flex::column().with_spacing(8.0)),
@@ -214,7 +219,7 @@ impl ShowcaseScreen {
             None,
             3,
         );
-        cx.tree.set_flex(btn_box, FlexParams::fixed(300.0));
+        cx.tree.set_flex(btn_box, FlexParams { grow: 1.0, shrink: 1.0, basis: 300.0 });
         let btn_col =
             cx.tree
                 .add_child(btn_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
@@ -291,7 +296,7 @@ impl ShowcaseScreen {
             None,
             4,
         );
-        cx.tree.set_flex(dp_box, FlexParams::fixed(300.0));
+        cx.tree.set_flex(dp_box, FlexParams { grow: 1.0, shrink: 1.0, basis: 300.0 });
         let dp_col = cx
             .tree
             .add_child(dp_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
@@ -324,7 +329,7 @@ impl ShowcaseScreen {
             None,
             5,
         );
-        cx.tree.set_flex(rt_box, FlexParams::fixed(300.0));
+        cx.tree.set_flex(rt_box, FlexParams { grow: 1.0, shrink: 1.0, basis: 300.0 });
         let rt_col = cx
             .tree
             .add_child(rt_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
@@ -355,7 +360,7 @@ impl ShowcaseScreen {
             None,
             6,
         );
-        cx.tree.set_flex(sla_box, FlexParams::fixed(300.0));
+        cx.tree.set_flex(sla_box, FlexParams { grow: 1.0, shrink: 1.0, basis: 300.0 });
         let sla_col =
             cx.tree
                 .add_child(sla_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
@@ -388,7 +393,7 @@ impl ShowcaseScreen {
             None,
             7,
         );
-        cx.tree.set_flex(text_box, FlexParams::fixed(460.0));
+        cx.tree.set_flex(text_box, FlexParams { grow: 1.0, shrink: 1.0, basis: 460.0 });
         let text_col = cx.tree.add_child(
             text_box,
             Box::new(Flex::column().with_spacing(8.0)),
@@ -432,7 +437,7 @@ impl ShowcaseScreen {
             None,
             8,
         );
-        cx.tree.set_flex(pickers_box, FlexParams::fixed(460.0));
+        cx.tree.set_flex(pickers_box, FlexParams { grow: 1.0, shrink: 1.0, basis: 460.0 });
         let pickers_col = cx.tree.add_child(
             pickers_box,
             Box::new(Flex::column().with_spacing(8.0)),
@@ -509,7 +514,7 @@ impl ShowcaseScreen {
             None,
             9,
         );
-        cx.tree.set_flex(tags_box, FlexParams::fixed(300.0));
+        cx.tree.set_flex(tags_box, FlexParams { grow: 1.0, shrink: 1.0, basis: 300.0 });
         let tags_col = cx.tree.add_child(
             tags_box,
             Box::new(Flex::column().with_spacing(8.0)),
@@ -568,7 +573,7 @@ impl ShowcaseScreen {
             None,
             10,
         );
-        cx.tree.set_flex(hs_box, FlexParams::fixed(300.0));
+        cx.tree.set_flex(hs_box, FlexParams { grow: 1.0, shrink: 1.0, basis: 300.0 });
         let hs_col = cx
             .tree
             .add_child(hs_box, Box::new(Flex::column().with_spacing(8.0)), None, 0);
