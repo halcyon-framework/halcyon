@@ -30,6 +30,7 @@ use halcyon::widgets::linear_gauge::{
 use halcyon::widgets::list_view::{CellPainter, DefaultCellPainter, ListView};
 use halcyon::widgets::panel::Panel;
 use halcyon::widgets::progress_bar::ProgressBar;
+use halcyon::widgets::property_editor_v2::PropertyEditor;
 use halcyon::widgets::scroll_area::ScrollArea;
 use halcyon::widgets::sparkline::{Sparkline, SparklineConfig};
 use halcyon::widgets::tab_bar::{TabBar, TabId};
@@ -40,12 +41,13 @@ use halcyon::widgets::tabular_view::data_adapter::{
     ValueState,
 };
 use halcyon::widgets::tabular_view::row::RowId;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::conn_profile_source::ConnProfileSource;
 use super::*;
 
 impl ShowcaseScreen {
@@ -88,23 +90,28 @@ impl ShowcaseScreen {
                 .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
         );
 
-        // TextField — copy of tab_inputs.rs:78-80
-        let tf = halcyon::widgets::text_field::TextField::new()
-            .with_text("edge-router-07.ops.local")
-            .with_placeholder("host or service alias");
-        cx.tree.add_child(text_col, Box::new(tf), None, 0);
-
-        // TextField with initial value — copy of tab_inputs.rs:83-86
-        let tf2 = halcyon::widgets::text_field::TextField::new()
-            .with_text("10.42.18.77:9443")
-            .with_placeholder("control endpoint");
-        cx.tree.add_child(text_col, Box::new(tf2), None, 1);
-
-        // TextArea — copy of tab_inputs.rs:98-101
-        let ta = halcyon::widgets::text_area::TextArea::new()
-            .with_text("[session]\nprofile = \"canary\"\nmax_inflight = 128\ntimeout_ms = 2500\ntrace_sample = 0.10\nrollback_on_error = true")
-            .with_min_height(104.0);
-        cx.tree.add_child(text_col, Box::new(ta), None, 2);
+        // Connection Profile rendered as PropertyEditor v2 (SPEC-HAL-260A).
+        // Mount mirrors tab_property_editor.rs::build_property_editor. The
+        // editor is fixed-height here because it sits inside a group box cell,
+        // not a full tab.
+        let mut editor = PropertyEditor::new();
+        editor.add_name_column("Setting");
+        let value_col_id = editor.add_value_column("Value");
+        let source = Rc::new(RefCell::new(ConnProfileSource::new(value_col_id)));
+        editor.set_data_source(source);
+        let body_widget = editor.create_body_widget();
+        let editor_id = cx.tree.add_child(text_col, Box::new(editor), None, 0);
+        cx.tree.set_flex(editor_id, FlexParams::fixed(260.0));
+        let scroll_area = ScrollArea::new_unwired().enable_horizontal_scrollbar(true);
+        let scroll_area_id = cx.tree.add_child(editor_id, Box::new(scroll_area), None, 0);
+        let body_id = cx
+            .tree
+            .add_child(scroll_area_id, Box::new(body_widget), None, 0);
+        if let Some(node) = cx.tree.node_mut(scroll_area_id) {
+            if let Some(sa) = node.widget.as_any_mut().downcast_mut::<ScrollArea>() {
+                sa.wire_content(body_id);
+            }
+        }
 
         // ─── GroupBox: Schedule & Identity ───
         let pickers_box = cx.tree.add_child(
