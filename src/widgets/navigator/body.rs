@@ -189,9 +189,10 @@ impl<S: NavigatorDataSource + 'static> Widget for NavigatorBody<S> {
         let cfg = &state.config;
         let item_count = state.row_ids.len();
         let width = constraints.max_width;
-        // Use state.columns (set by Navigator container from full width).
-        // Body constraint width is narrower (scrollbar), but paint uses
-        // state.columns — they MUST agree or content_h is wrong.
+        // SPEC-HAL-086: content is laid out at the FULL viewport width — the
+        // vertical scrollbar overlays the right edge, it does NOT reserve width.
+        // cols comes from Navigator's full-width computation (== content width);
+        // content_h reuses that cols so rows/content_h stay consistent with paint.
         let cols = state.columns.max(1);
         let rows = (item_count + cols - 1) / cols;
         let item_h = if cfg.item_height > 0.0 {
