@@ -92,11 +92,23 @@ pub fn reduce_switch(state: &mut SwitchState, event: SwitchEvent) -> Option<bool
 ///
 /// SPEC-HAL-208 INV-A3: Label is owned directly by this widget.
 /// SPEC-HAL-209 INV-B1: State changes only on explicit commit (pointer release / keyboard).
+/// SPEC-HAL-208A: which side of the indicator the owned label occupies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum LabelSide {
+    /// Label before the indicator in flow order (left in LTR).
+    Leading,
+    /// Label after the indicator in flow order (right in LTR). Default.
+    #[default]
+    Trailing,
+}
+
 pub struct Switch {
     id: WidgetInternalId,
     state: SwitchState,
     /// SPEC-HAL-208 INV-A3: Owned label text. None = track-only.
     label: Option<String>,
+    /// SPEC-HAL-208A INV-H1: which side of the track the label occupies.
+    label_side: LabelSide,
     /// Callback invoked when on/off state changes.
     on_toggle_changed: Option<Box<dyn FnMut(bool)>>,
     /// SPEC-HAL-207: Binding key + writer for change store emission.
@@ -118,6 +130,7 @@ impl Switch {
             id: WidgetInternalId::new(),
             state: SwitchState::default(),
             label: None,
+            label_side: LabelSide::default(),
             on_toggle_changed: None,
             binding: None,
             layout_bounds: Size::zero(),
@@ -139,6 +152,7 @@ impl Switch {
                 ..Default::default()
             },
             label: None,
+            label_side: LabelSide::default(),
             on_toggle_changed: None,
             binding: None,
             layout_bounds: Size::zero(),
@@ -160,6 +174,17 @@ impl Switch {
     /// SPEC-HAL-208: Set or replace label via mutable reference.
     pub fn set_label(&mut self, text: impl Into<String>) {
         self.label = Some(text.into());
+    }
+
+    /// SPEC-HAL-208A: Set label side (builder pattern). Default is Trailing.
+    pub fn with_label_side(mut self, side: LabelSide) -> Self {
+        self.label_side = side;
+        self
+    }
+
+    /// SPEC-HAL-208A: Set label side via mutable reference.
+    pub fn set_label_side(&mut self, side: LabelSide) {
+        self.label_side = side;
     }
 
     /// Set disabled state.
@@ -302,6 +327,21 @@ impl Widget for Switch {
         let track_width = geom.track_width;
         let track_height = geom.track_height;
 
+        // SPEC-HAL-208A INV-H1/H4: shape the owned label once; its width sets the
+        // leading offset. Trailing (default) keeps the track at rect.x, so the
+        // reported width stays side-symmetric and layout is unchanged. label_x is
+        // meaningful only when a label exists.
+        let label_font_size = theme.typography.font_size;
+        let label_run = self
+            .label
+            .as_ref()
+            .map(|t| cx.text_engine.shape(t, label_font_size));
+        let (track_x, label_x) = match (&label_run, self.label_side) {
+            (Some(run), LabelSide::Leading) => (rect.x + run.width + geom.label_gap, rect.x),
+            (Some(_), LabelSide::Trailing) => (rect.x, rect.x + track_width + geom.label_gap),
+            (None, _) => (rect.x, rect.x),
+        };
+
         // Track centered vertically in rect
         let track_y = rect.y + (rect.height - track_height) * 0.5;
 
@@ -312,9 +352,9 @@ impl Widget for Switch {
         // 1-physical-pixel sunken sculpted border (input control).
         let scale = cx.scale_factor;
         let one_px = cx.one_px();
-        let bx = snap_to_physical(rect.x, scale);
+        let bx = snap_to_physical(track_x, scale);
         let by = snap_to_physical(track_y, scale);
-        let br = snap_to_physical(rect.x + track_width, scale);
+        let br = snap_to_physical(track_x + track_width, scale);
         let bb = snap_to_physical(track_y + track_height, scale);
         let bw = br - bx;
         let bh = bb - by;
@@ -384,7 +424,7 @@ impl Widget for Switch {
         let thumb_width = track_width / 2.0;
         let thumb_height = track_height;
         let thumb_travel = track_width - thumb_width;
-        let thumb_x_logical = rect.x + thumb_travel * t;
+        let thumb_x_logical = track_x + thumb_travel * t;
         let thumb_y_logical = track_y;
 
         let thumb_x_snapped = snap_to_physical(thumb_x_logical, scale);
@@ -411,12 +451,10 @@ impl Widget for Switch {
 
         cx.scene.push_rect(thumb_rect, thumb_color, 4, cx.scene_key);
 
-        // SPEC-HAL-208 INV-C2: Paint label text after track
-        if let Some(label_text) = &self.label {
-            let font_size = theme.typography.font_size;
-            let run = cx.text_engine.shape(label_text, font_size);
-
-            let label_x = rect.x + track_width + geom.label_gap;
+        // SPEC-HAL-208/208A INV-C1/H4: paint label after track (paint order is
+        // side-independent). Position (label_x) is computed above per side.
+        if let Some(run) = &label_run {
+            let font_size = label_font_size;
 
             // SPEC-HAL-092/208: Baseline-aligned label text
             let metrics = cx.text_engine.font_metrics(font_size);
@@ -435,7 +473,7 @@ impl Widget for Switch {
                 theme.colors.typography.primary
             };
             cx.text_engine
-                .draw(&run, label_x, label_y, text_color, cx.scene);
+                .draw(run, label_x, label_y, text_color, cx.scene);
         }
     }
 

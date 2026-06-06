@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.23.0-alpha] — 2026-06-06
+
+### Added
+- **Switch — configurable label side (SPEC-HAL-208A)** (`src/widgets/switch.rs`) — `Switch` gains a `LabelSide` policy (`Leading` / `Trailing`, default `Trailing`) so its owned label may sit before or after the track while remaining one owned, hit-testable, focus-enclosed unit (SPEC-HAL-208 INV-A1/A2/G1 preserved). New public API: `LabelSide` enum, `Switch::with_label_side` builder, `Switch::set_label_side` setter. Paint computes a side-aware `(track_x, label_x)` once from the shaped label width; `Trailing` keeps the track at `rect.x` so the reported width stays side-symmetric and layout/hit-testing are byte-for-byte unchanged (INV-H2/H3). Paint order stays indicator-first regardless of side (INV-H4). `layout`, `handle_event`, and `hit_testable` untouched — full-bounds hit already covers the label on either side.
+
 ## [0.22.6-alpha] — 2026-06-03
 
 ### Fixed
