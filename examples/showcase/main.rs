@@ -61,7 +61,6 @@ mod tab_overlays;
 mod tab_plot;
 mod tab_plot_grids;
 mod tab_property_editor;
-mod tab_text_forms;
 mod tab_tree_view;
 mod tab_workbench;
 mod tip;
@@ -76,8 +75,7 @@ mod tip;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Section {
-    Inputs,
-    TextForms,
+    InputsAndControls,
     Display,
     Layout,
     Data,
@@ -99,8 +97,7 @@ enum Section {
 impl Section {
     fn label(self) -> &'static str {
         match self {
-            Section::Inputs => "Inputs",
-            Section::TextForms => "Text & Forms",
+            Section::InputsAndControls => "Inputs and Controls",
             Section::Display => "Gauges",
             Section::Layout => "Layout",
             Section::Data => "Data",
@@ -126,32 +123,30 @@ impl Section {
 
     fn from_tab_id(id: TabId) -> Option<Self> {
         match id.0 {
-            1 => Some(Section::Inputs),
-            2 => Some(Section::TextForms),
-            3 => Some(Section::Display),
-            4 => Some(Section::Layout),
-            5 => Some(Section::Data),
-            6 => Some(Section::Plot),
-            7 => Some(Section::PropertyEditor),
-            8 => Some(Section::TreeView),
-            9 => Some(Section::ListView),
-            10 => Some(Section::EventLog),
-            11 => Some(Section::Console),
-            12 => Some(Section::Navigator),
-            13 => Some(Section::Overlays),
-            14 => Some(Section::LiveData),
-            15 => Some(Section::PlotQuad),
-            16 => Some(Section::PlotDashboard),
-            17 => Some(Section::OrderBook),
-            18 => Some(Section::Workbench),
+            1 => Some(Section::InputsAndControls),
+            2 => Some(Section::Display),
+            3 => Some(Section::Layout),
+            4 => Some(Section::Data),
+            5 => Some(Section::Plot),
+            6 => Some(Section::PropertyEditor),
+            7 => Some(Section::TreeView),
+            8 => Some(Section::ListView),
+            9 => Some(Section::EventLog),
+            10 => Some(Section::Console),
+            11 => Some(Section::Navigator),
+            12 => Some(Section::Overlays),
+            13 => Some(Section::LiveData),
+            14 => Some(Section::PlotQuad),
+            15 => Some(Section::PlotDashboard),
+            16 => Some(Section::OrderBook),
+            17 => Some(Section::Workbench),
             _ => None,
         }
     }
 
     fn all() -> &'static [Section] {
         &[
-            Section::Inputs,
-            Section::TextForms,
+            Section::InputsAndControls,
             Section::Display,
             Section::Layout,
             Section::Data,
@@ -1013,9 +1008,8 @@ impl Screen for ShowcaseScreen {
 
         match self.current_section {
             Section::Display => self.build_display(cx, content_node),
-            Section::Inputs => self.build_inputs(cx, content_node),
+            Section::InputsAndControls => self.build_inputs_and_controls(cx, content_node),
             Section::Data => self.build_data(cx, content_node),
-            Section::TextForms => self.build_text_forms(cx, content_node),
             Section::Layout => self.build_layout(cx, content_node),
             Section::PropertyEditor => self.build_property_editor(cx, content_node),
             Section::TreeView => self.build_tree_view(cx, content_node),
