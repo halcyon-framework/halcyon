@@ -31,7 +31,7 @@ use halcyon::widgets::panel::Panel;
 use halcyon::widgets::progress_bar::ProgressBar;
 use halcyon::widgets::scroll_area::ScrollArea;
 use halcyon::widgets::sparkline::{Sparkline, SparklineConfig};
-use halcyon::widgets::switch::Switch;
+use halcyon::widgets::switch::{LabelSide, Switch};
 use halcyon::widgets::tab_bar::{TabBar, TabId};
 use halcyon::widgets::tabular_view::Column;
 use halcyon::widgets::tabular_view::column::ColumnId;
@@ -964,16 +964,16 @@ impl Screen for ShowcaseScreen {
             .add_child(header_row, Box::new(FlexSpacer::new()), None, 1);
         cx.tree.set_flex(header_spacer, FlexParams::flexible(1.0));
 
-        // Theme toggle, top-right: label on the LEFT of the indicator. The label is
-        // a separate Label (not the Switch's own) so it sits left of the track. The
-        // Switch writes "dark_mode"; applied to the live theme in
-        // flush_pending_actions. Reflects the current theme on (re)build.
-        cx.tree
-            .add_child(header_row, Box::new(Label::new("Dark")), None, 2);
-        let mut theme_switch = Switch::on(cx.app.theme.is_dark());
+        // Theme toggle, top-right: the Switch owns its "Dark" label on the leading
+        // (left) side (SPEC-HAL-208A), so clicking the label toggles. The Switch
+        // writes "dark_mode"; applied to the live theme in flush_pending_actions.
+        // Reflects the current theme on (re)build.
+        let mut theme_switch = Switch::on(cx.app.theme.is_dark())
+            .with_label("Dark")
+            .with_label_side(LabelSide::Leading);
         theme_switch.set_binding("dark_mode", theme_writer);
         cx.tree
-            .add_child(header_row, Box::new(theme_switch), None, 3);
+            .add_child(header_row, Box::new(theme_switch), None, 2);
 
         // slot 2: spacer
         cx.tree
