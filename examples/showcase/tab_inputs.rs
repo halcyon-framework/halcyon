@@ -11,8 +11,8 @@ use halcyon::core::paint::Color;
 use halcyon::core::scroll_container::HorizontalScrollLink;
 use halcyon::core::widget::Widget;
 use halcyon::core::widget_tree::NodeId;
-use halcyon::model::breadcrumbs::{BreadcrumbsSink, breadcrumbs_sink};
-use halcyon::model::tab_bar::{TabBarSink, tab_bar_sink};
+use halcyon::model::breadcrumbs::{breadcrumbs_sink, BreadcrumbsSink};
+use halcyon::model::tab_bar::{tab_bar_sink, TabBarSink};
 use halcyon::prelude::*;
 use halcyon::widgets::breadcrumbs::{Breadcrumbs, CrumbId};
 use halcyon::widgets::divider::Divider;
@@ -22,7 +22,7 @@ use halcyon::widgets::gauge::{
 };
 use halcyon::widgets::groupbox::GroupBox;
 use halcyon::widgets::linear_gauge::{
-    LinearGauge, LinearGaugeConfig, LinearGaugeOrientation, paint_linear_gauge,
+    paint_linear_gauge, LinearGauge, LinearGaugeConfig, LinearGaugeOrientation,
 };
 use halcyon::widgets::list_view::{CellPainter, DefaultCellPainter, ListView};
 use halcyon::widgets::panel::Panel;
@@ -30,23 +30,44 @@ use halcyon::widgets::progress_bar::ProgressBar;
 use halcyon::widgets::scroll_area::ScrollArea;
 use halcyon::widgets::sparkline::{Sparkline, SparklineConfig};
 use halcyon::widgets::tab_bar::{TabBar, TabId};
-use halcyon::widgets::tabular_view::Column;
 use halcyon::widgets::tabular_view::column::ColumnId;
 use halcyon::widgets::tabular_view::data_adapter::{
     CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode,
     ValueState,
 };
 use halcyon::widgets::tabular_view::row::RowId;
+use halcyon::widgets::tabular_view::Column;
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::tip::Tip;
 use super::*;
+use crate::tip::Tip;
 
 impl ShowcaseScreen {
-    pub(super) fn build_inputs_and_controls(&self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
+    /// SPEC-HAL-226A: wrap `widget` in a `Tip` carrying `tip`, add it under
+    /// `parent` at `index`, and return the widget's NodeId (the Tip's child).
+    /// `Tip` is non-hit-testable and layout-transparent, so the hosted control
+    /// keeps its geometry and interaction.
+    fn add_tipped(
+        cx: &mut ScreenFrameContext<'_>,
+        parent: NodeId,
+        index: usize,
+        tip: &str,
+        widget: Box<dyn Widget>,
+    ) -> NodeId {
+        let t = cx
+            .tree
+            .add_child(parent, Box::new(Tip::new(tip)), None, index as i16);
+        cx.tree.add_child(t, widget, None, 0)
+    }
+
+    pub(super) fn build_inputs_and_controls(
+        &self,
+        cx: &mut ScreenFrameContext<'_>,
+        parent: NodeId,
+    ) {
         let scroll = cx
             .tree
             .add_child(parent, Box::new(ScrollArea::new(NodeId(0))), None, 0);
@@ -66,24 +87,50 @@ impl ShowcaseScreen {
 
         let columns_row = cx.tree.add_child(
             col,
-            Box::new(Flex::row().with_spacing(11.0).with_align_items(Alignment::Start)),
+            Box::new(
+                Flex::row()
+                    .with_spacing(11.0)
+                    .with_align_items(Alignment::Start),
+            ),
             None,
             0,
         );
         let col_left = cx.tree.add_child(
             columns_row,
-            Box::new(Flex::column().with_spacing(8.0).with_align_items(Alignment::Stretch)),
+            Box::new(
+                Flex::column()
+                    .with_spacing(8.0)
+                    .with_align_items(Alignment::Stretch),
+            ),
             None,
             0,
         );
-        cx.tree.set_flex(col_left, FlexParams { grow: 1.0, shrink: 1.0, basis: 0.0 });
+        cx.tree.set_flex(
+            col_left,
+            FlexParams {
+                grow: 1.0,
+                shrink: 1.0,
+                basis: 0.0,
+            },
+        );
         let col_right = cx.tree.add_child(
             columns_row,
-            Box::new(Flex::column().with_spacing(8.0).with_align_items(Alignment::Stretch)),
+            Box::new(
+                Flex::column()
+                    .with_spacing(8.0)
+                    .with_align_items(Alignment::Stretch),
+            ),
             None,
             1,
         );
-        cx.tree.set_flex(col_right, FlexParams { grow: 1.0, shrink: 1.0, basis: 0.0 });
+        cx.tree.set_flex(
+            col_right,
+            FlexParams {
+                grow: 1.0,
+                shrink: 1.0,
+                basis: 0.0,
+            },
+        );
 
         // ─── GroupBox: Runtime Endpoint ───
         let num_box = cx.tree.add_child(
@@ -109,11 +156,21 @@ impl ShowcaseScreen {
             .with_min(1)
             .with_max(65535)
             .with_step(1);
-        cx.tree.add_child(num_col, Box::new(sb), None, 0);
+        Self::add_tipped(
+            cx,
+            num_col,
+            0,
+            "TCP port the control plane listens on",
+            Box::new(sb),
+        );
 
-        let node_col =
-            cx.tree
-                .add_child(num_col, Box::new(Flex::column().with_spacing(2.0)), None, 1);
+        let node_col = Self::add_tipped(
+            cx,
+            num_col,
+            1,
+            "Compute node that receives the control session",
+            Box::new(Flex::column().with_spacing(2.0)),
+        );
         cx.tree
             .add_child(node_col, Box::new(Label::new("Target node")), None, 0);
         let node_cb = halcyon::widgets::combo_box::ComboBox::simple(vec![
@@ -149,11 +206,29 @@ impl ShowcaseScreen {
             0,
         );
         let cb1 = halcyon::widgets::checkbox::Checkbox::checked(true).with_label("Audit trail");
-        cx.tree.add_child(check_row, Box::new(cb1), None, 0);
+        Self::add_tipped(
+            cx,
+            check_row,
+            0,
+            "Record every operator action to the audit log",
+            Box::new(cb1),
+        );
         let cb2 = halcyon::widgets::checkbox::Checkbox::new().with_label("Verbose trace");
-        cx.tree.add_child(check_row, Box::new(cb2), None, 1);
+        Self::add_tipped(
+            cx,
+            check_row,
+            1,
+            "Emit detailed per-stage trace output",
+            Box::new(cb2),
+        );
         let cb3 = halcyon::widgets::checkbox::Checkbox::checked(true).with_label("Auto-retry");
-        cx.tree.add_child(check_row, Box::new(cb3), None, 2);
+        Self::add_tipped(
+            cx,
+            check_row,
+            2,
+            "Automatically retry transient failures",
+            Box::new(cb3),
+        );
 
         // Switch row
         let switch_row = cx.tree.add_child(
@@ -163,9 +238,21 @@ impl ShowcaseScreen {
             1,
         );
         let sw1 = halcyon::widgets::switch::Switch::new().with_label("Safe mode");
-        cx.tree.add_child(switch_row, Box::new(sw1), None, 0);
+        Self::add_tipped(
+            cx,
+            switch_row,
+            0,
+            "Block destructive operations",
+            Box::new(sw1),
+        );
         let sw2 = halcyon::widgets::switch::Switch::on(true).with_label("Operator alerts");
-        cx.tree.add_child(switch_row, Box::new(sw2), None, 1);
+        Self::add_tipped(
+            cx,
+            switch_row,
+            1,
+            "Notify the on-call operator on state changes",
+            Box::new(sw2),
+        );
 
         // SegmentedControl
         let sc = halcyon::widgets::segmented_control::SegmentedControl::new(
@@ -177,7 +264,13 @@ impl ShowcaseScreen {
             ],
             0,
         );
-        cx.tree.add_child(sel_col, Box::new(sc), None, 2);
+        Self::add_tipped(
+            cx,
+            sel_col,
+            2,
+            "Execution mode for the session",
+            Box::new(sc),
+        );
 
         // ─── GroupBox: Envelope ───
         let range_box = cx.tree.add_child(
@@ -203,18 +296,36 @@ impl ShowcaseScreen {
         let sl = halcyon::widgets::slider::Slider::new(0.0, 1.0)
             .with_label("Throttle")
             .with_value(0.7);
-        cx.tree.add_child(range_col, Box::new(sl), None, 0);
+        Self::add_tipped(
+            cx,
+            range_col,
+            0,
+            "Fraction of available throughput to use",
+            Box::new(sl),
+        );
 
         // Slider with different value
         let sl2 = halcyon::widgets::slider::Slider::new(0.0, 1.0)
             .with_label("GPU budget")
             .with_value(0.45);
-        cx.tree.add_child(range_col, Box::new(sl2), None, 1);
+        Self::add_tipped(
+            cx,
+            range_col,
+            1,
+            "Share of GPU capacity allocated to this job",
+            Box::new(sl2),
+        );
 
         // RangeSlider
         let rs = halcyon::widgets::range_slider::RangeSlider::new(0.0, 1000.0, 200.0, 800.0)
             .with_label("Latency band");
-        cx.tree.add_child(range_col, Box::new(rs), None, 2);
+        Self::add_tipped(
+            cx,
+            range_col,
+            2,
+            "Acceptable end-to-end latency window",
+            Box::new(rs),
+        );
 
         // ─── GroupBox: Commands ───
         let btn_box = cx.tree.add_child(
@@ -241,11 +352,12 @@ impl ShowcaseScreen {
             0,
         );
 
-        let b1 = cx.tree.add_child(
+        let b1 = Self::add_tipped(
+            cx,
             btn_row,
-            Box::new(Button::new(NodeId(0)).with_padding(8.0)),
-            None,
             0,
+            "Stage the pending configuration without applying",
+            Box::new(Button::new(NodeId(0)).with_padding(8.0)),
         );
         let b1_label = cx
             .tree
@@ -258,11 +370,12 @@ impl ShowcaseScreen {
             })
         );
 
-        let b2 = cx.tree.add_child(
+        let b2 = Self::add_tipped(
+            cx,
             btn_row,
-            Box::new(Button::new(NodeId(0)).with_padding(8.0)),
-            None,
             1,
+            "Apply the staged configuration to the target",
+            Box::new(Button::new(NodeId(0)).with_padding(8.0)),
         );
         let b2_label = cx
             .tree
@@ -275,11 +388,12 @@ impl ShowcaseScreen {
             })
         );
 
-        let b3 = cx.tree.add_child(
+        let b3 = Self::add_tipped(
+            cx,
             btn_row,
-            Box::new(Button::new(NodeId(0)).with_padding(8.0)),
-            None,
             2,
+            "Revert to the last applied configuration",
+            Box::new(Button::new(NodeId(0)).with_padding(8.0)),
         );
         let b3_label = cx
             .tree
@@ -310,9 +424,13 @@ impl ShowcaseScreen {
         );
 
         // Environment (Label + ComboBox in a column)
-        let env_col =
-            cx.tree
-                .add_child(dp_col, Box::new(Flex::column().with_spacing(2.0)), None, 0);
+        let env_col = Self::add_tipped(
+            cx,
+            dp_col,
+            0,
+            "Fleet the job is dispatched to",
+            Box::new(Flex::column().with_spacing(2.0)),
+        );
         cx.tree
             .add_child(env_col, Box::new(Label::new("Target fleet")), None, 0);
         let cb = halcyon::widgets::combo_box::ComboBox::simple(vec![
@@ -352,7 +470,7 @@ impl ShowcaseScreen {
             halcyon::widgets::radio_group_widget::RadioGroupId(1),
             &rg_options,
         );
-        cx.tree.add_child(rt_col, Box::new(rg), None, 0);
+        Self::add_tipped(cx, rt_col, 0, "Execution priority", Box::new(rg));
 
         // ─── GroupBox: Calibration ───
         let sla_box = cx.tree.add_child(
@@ -376,7 +494,13 @@ impl ShowcaseScreen {
             .with_value(42.0)
             .with_label("Overlay alpha")
             .with_value_display();
-        cx.tree.add_child(sla_col, Box::new(sl_val), None, 0);
+        Self::add_tipped(
+            cx,
+            sla_col,
+            0,
+            "Opacity of the diagnostic overlay",
+            Box::new(sl_val),
+        );
 
         // Slider with value field on left side
         let sl_left = halcyon::widgets::slider::Slider::new(0.0, 100.0)
@@ -384,7 +508,13 @@ impl ShowcaseScreen {
             .with_label("Thermal cap")
             .with_value_display()
             .with_value_field_side(halcyon::widgets::slider::ValueFieldSide::Left);
-        cx.tree.add_child(sla_col, Box::new(sl_left), None, 1);
+        Self::add_tipped(
+            cx,
+            sla_col,
+            1,
+            "Maximum sustained thermal load",
+            Box::new(sl_left),
+        );
 
         // ─── GroupBox: Connection Profile ───
         let text_box = cx.tree.add_child(
@@ -409,17 +539,29 @@ impl ShowcaseScreen {
         let tf = halcyon::widgets::text_field::TextField::new()
             .with_text("edge-router-07.ops.local")
             .with_placeholder("host or service alias");
-        cx.tree.add_child(text_col, Box::new(tf), None, 0);
+        Self::add_tipped(
+            cx,
+            text_col,
+            0,
+            "Host or service alias for the control endpoint",
+            Box::new(tf),
+        );
 
         let tf2 = halcyon::widgets::text_field::TextField::new()
             .with_text("10.42.18.77:9443")
             .with_placeholder("control endpoint");
-        cx.tree.add_child(text_col, Box::new(tf2), None, 1);
+        Self::add_tipped(
+            cx,
+            text_col,
+            1,
+            "Control endpoint address and port",
+            Box::new(tf2),
+        );
 
         let ta = halcyon::widgets::text_area::TextArea::new()
             .with_text("[session]\nprofile = \"canary\"\nmax_inflight = 128\ntimeout_ms = 2500\ntrace_sample = 0.10\nrollback_on_error = true")
             .with_min_height(104.0);
-        cx.tree.add_child(text_col, Box::new(ta), None, 2);
+        Self::add_tipped(cx, text_col, 2, "Session profile (TOML)", Box::new(ta));
 
         // ─── GroupBox: Schedule & Identity ───
         let pickers_box = cx.tree.add_child(
@@ -451,11 +593,12 @@ impl ShowcaseScreen {
         );
 
         // Start Date — copy of tab_inputs.rs:324-331
-        let sd_col = cx.tree.add_child(
+        let sd_col = Self::add_tipped(
+            cx,
             pickers_row,
-            Box::new(Flex::column().with_spacing(2.0)),
-            None,
             0,
+            "Date the deployment is scheduled",
+            Box::new(Flex::column().with_spacing(2.0)),
         );
         cx.tree
             .add_child(sd_col, Box::new(Label::new("Deploy date")), None, 0);
@@ -473,15 +616,18 @@ impl ShowcaseScreen {
             None,
             1,
         );
-        let cutover_tip =
-            cx.tree
-                .add_child(st_col, Box::new(Tip::new("Scheduled cutover time")), None, 0);
+        let cutover_tip = cx.tree.add_child(
+            st_col,
+            Box::new(Tip::new("Scheduled cutover time")),
+            None,
+            0,
+        );
         cx.tree
             .add_child(cutover_tip, Box::new(Label::new("Cutover")), None, 0);
         let tp = halcyon::widgets::time_picker::TimePicker::new(
             halcyon::widgets::time_picker::TimeValue::new(14, 30, None),
         );
-        cx.tree.add_child(st_col, Box::new(tp), None, 1);
+        Self::add_tipped(cx, st_col, 1, "Scheduled cutover time", Box::new(tp));
 
         // Theme Color — copy of tab_inputs.rs:351-366
         let tc_col = cx.tree.add_child(
@@ -494,14 +640,17 @@ impl ShowcaseScreen {
             None,
             2,
         );
-        let severity_tip =
-            cx.tree
-                .add_child(tc_col, Box::new(Tip::new("Severity indicator color")), None, 0);
+        let severity_tip = cx.tree.add_child(
+            tc_col,
+            Box::new(Tip::new("Severity indicator color")),
+            None,
+            0,
+        );
         cx.tree
             .add_child(severity_tip, Box::new(Label::new("Severity")), None, 0);
         let cpf = halcyon::widgets::color_picker_field::ColorPickerField::new()
             .with_color(Color::from_hex(0xE3A322));
-        cx.tree.add_child(tc_col, Box::new(cpf), None, 1);
+        Self::add_tipped(cx, tc_col, 1, "Severity indicator color", Box::new(cpf));
 
         // ─── GroupBox: Classification ───
         let tags_box = cx.tree.add_child(
@@ -559,7 +708,13 @@ impl ShowcaseScreen {
         let ti = halcyon::widgets::tag_input::TagInput::new()
             .with_items(tag_items)
             .with_selection(&[0, 1, 2]);
-        cx.tree.add_child(tags_col, Box::new(ti), None, 0);
+        Self::add_tipped(
+            cx,
+            tags_col,
+            0,
+            "Classification tags applied to the run",
+            Box::new(ti),
+        );
 
         // ─── GroupBox: Validation ───
         let hs_box = cx.tree.add_child(
