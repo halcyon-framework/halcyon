@@ -65,31 +65,31 @@ impl ShowcaseScreen {
 
         let row1 = cx.tree.add_child(
             col,
-            Box::new(Flex::row().with_spacing(11.0).with_align_items(Alignment::Stretch)),
+            Box::new(Flex::row().with_spacing(11.0).with_align_items(Alignment::Start)),
             None,
             0,
         );
         let row2 = cx.tree.add_child(
             col,
-            Box::new(Flex::row().with_spacing(11.0).with_align_items(Alignment::Stretch)),
+            Box::new(Flex::row().with_spacing(11.0).with_align_items(Alignment::Start)),
             None,
             1,
         );
         let row3 = cx.tree.add_child(
             col,
-            Box::new(Flex::row().with_spacing(11.0).with_align_items(Alignment::Stretch)),
+            Box::new(Flex::row().with_spacing(11.0).with_align_items(Alignment::Start)),
             None,
             2,
         );
         let row4 = cx.tree.add_child(
             col,
-            Box::new(Flex::row().with_spacing(11.0).with_align_items(Alignment::Stretch)),
+            Box::new(Flex::row().with_spacing(11.0).with_align_items(Alignment::Start)),
             None,
             3,
         );
         let row5 = cx.tree.add_child(
             col,
-            Box::new(Flex::row().with_spacing(11.0).with_align_items(Alignment::Stretch)),
+            Box::new(Flex::row().with_spacing(11.0).with_align_items(Alignment::Start)),
             None,
             4,
         );
