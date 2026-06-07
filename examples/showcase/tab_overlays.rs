@@ -266,9 +266,22 @@ impl ShowcaseScreen {
         .iter()
         .enumerate()
         {
-            let line = format!("{:<18}  {:<14}  {}", surface, owner, state);
+            let line = cx.tree.add_child(
+                stack_col,
+                Box::new(Flex::row().with_spacing(12.0)),
+                None,
+                i as i16,
+            );
+            let surface_id = cx
+                .tree
+                .add_child(line, Box::new(Label::new(surface)), None, 0);
+            cx.tree.set_flex(surface_id, FlexParams::fixed(132.0));
+            let owner_id = cx
+                .tree
+                .add_child(line, Box::new(Label::new(owner)), None, 1);
+            cx.tree.set_flex(owner_id, FlexParams::fixed(108.0));
             cx.tree
-                .add_child(stack_col, Box::new(Label::new(&line)), None, i as i16);
+                .add_child(line, Box::new(Label::new(state)), None, 2);
         }
     }
 }

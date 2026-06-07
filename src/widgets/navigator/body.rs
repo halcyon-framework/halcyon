@@ -120,8 +120,7 @@ impl<S: NavigatorDataSource> NavigatorBody<S> {
             let gaps = (cols as f32 - 1.0).max(0.0) * cfg.gap_x;
             (((avail - gaps) / cols as f32).max(cfg.item_width), 0.0)
         } else {
-            let total_w =
-                cols as f32 * cfg.item_width + (cols as f32 - 1.0).max(0.0) * cfg.gap_x;
+            let total_w = cols as f32 * cfg.item_width + (cols as f32 - 1.0).max(0.0) * cfg.gap_x;
             let pad = match cfg.alignment {
                 GridAlignment::Center => ((avail - total_w) / 2.0).max(0.0),
                 GridAlignment::Left => 0.0,

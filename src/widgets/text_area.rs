@@ -87,6 +87,7 @@ use crate::core::text_edit_delegate as delegate;
 use crate::core::text_edit_policy::{
     PolicyDecision, TextEditPolicy, TextEditingPolicy, decide_text_edit_policy,
 };
+use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
 use crate::core::widget::{
     EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
 };
@@ -1653,25 +1654,29 @@ impl Widget for TextArea {
         let t = cx.theme;
         let geom = t.geometry.text_field; // Reuse text_field geometry for now
 
-        // SPEC-HAL-328 §12.3 (amended): Theme::control_border supplies the
-        // state-conditioned border color AND width. The border rect (z=2) is
-        // drawn at full widget rect; the background fill (z=3) is inset by
-        // `border_w` so only a frame of thickness `border_w` is visible.
-        // Both primitives exist in every state — only `border_color` and the
-        // inset amount are modulated. INV-FC-NO-NEW-GEOMETRY: no new
-        // primitive is introduced when focus or capture engages.
-        //
-        // Resting: (borders.default, 1.0) — gray frame, 1 logical pixel.
-        // Focused (Navigation): (borders.focus, focus_ring.focused_width) —
-        //   blue frame, 1 logical pixel. Same thickness as resting, color
-        //   shift announces focus.
-        // Captured (Capture mode): (borders.focus, focus_ring.captured_width)
-        //   — blue frame, 2 logical pixels. Same color as focused, thicker.
-        let (border_color, border_w) = t.control_border(cx.is_focused(), cx.has_capture(), false);
+        let chrome_state = if !self.config.is_enabled {
+            ControlChromeState::Disabled
+        } else if cx.has_capture() {
+            ControlChromeState::Captured
+        } else if cx.is_focused() {
+            ControlChromeState::Focused
+        } else {
+            ControlChromeState::Idle
+        };
+        let chrome = t.control_chrome(
+            ControlChromeCategory::RecessedEditable,
+            chrome_state,
+            ControlValidationState::Neutral,
+        );
+        let border_w = chrome.border_width;
+        let radius = t.chrome_radius(ControlChromeCategory::RecessedEditable, geom.radius, false);
+
+        // SPEC-HAL-332 ControlChrome: TextArea is a recessed/editable surface
+        // with a flat border-shift shell. No inner shadow/glow decoration.
         cx.scene.push_rounded_rect(
             rect,
-            border_color,
-            RoundedCorners::uniform(geom.radius),
+            chrome.border_color,
+            RoundedCorners::uniform(radius),
             2,
             None,
         );
@@ -1688,22 +1693,12 @@ impl Widget for TextArea {
         );
         cx.scene.push_rounded_rect(
             inset_rect,
-            bg_color,
-            RoundedCorners::uniform((geom.radius - border_w).max(0.0)),
+            chrome.fill.unwrap_or(bg_color),
+            RoundedCorners::uniform((radius - border_w).max(0.0)),
             3,
             cx.scene_key,
         );
         emit_rect_count += 1; // Background
-
-        // SPEC-R-013-v2: Subtle inner shadow for recessed text area appearance
-        let s = &cx.theme.shadows;
-        cx.paint_inner_shadow(
-            rect,
-            geom.radius,
-            s.textarea_inner_blur,
-            crate::core::paint::Color::from_srgb(0.0, 0.0, 0.0, s.textarea_inner_alpha),
-            4, // z above background, below text content
-        );
 
         let font_size = t.typography.font_size;
         // SPEC-HAL-141 FIX: Compute text viewport from paint rect (absolute coords),

@@ -2092,12 +2092,8 @@ impl ScrollArea {
             // not a floating element - sharp 0px corners. R-XS (2px) and above are
             // reserved for overlays only (§2 Rule 3).
             // INV-PAINT-LAYERS-FOCUS: Scrollbar uses LAYER_SCROLLBAR (above focus indicators)
-            cx.scene.push_rect(
-                abs_thumb,
-                thumb_color,
-                LAYER_SCROLLBAR,
-                cx.scene_key,
-            );
+            cx.scene
+                .push_rect(abs_thumb, thumb_color, LAYER_SCROLLBAR, cx.scene_key);
 
             // SPEC-HAL-093 v3: subtle grip ridges — barely-visible tonal
             // shift of the thumb color (≈6% in linear) per ridge.
@@ -2197,12 +2193,8 @@ impl ScrollArea {
             // not a floating element - sharp 0px corners. R-XS (2px) and above are
             // reserved for overlays only (§2 Rule 3).
             // INV-PAINT-LAYERS-FOCUS: Scrollbar uses LAYER_SCROLLBAR (above focus indicators)
-            cx.scene.push_rect(
-                abs_thumb,
-                thumb_color,
-                LAYER_SCROLLBAR,
-                cx.scene_key,
-            );
+            cx.scene
+                .push_rect(abs_thumb, thumb_color, LAYER_SCROLLBAR, cx.scene_key);
 
             // SPEC-HAL-093 v3: subtle grip ridges (vertical, on horizontal
             // thumb) — barely-visible tonal shift of the thumb color

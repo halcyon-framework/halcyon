@@ -7,32 +7,32 @@
 
 use halcyon::core::app::ScreenFrameContext;
 use halcyon::core::layout::FlexParams;
-use halcyon::core::widget_tree::NodeId;
-use halcyon::prelude::*;
-use halcyon::widgets::divider::Divider;
-use halcyon::widgets::split_pane::SplitPane;
-use halcyon::core::scroll_container::HorizontalScrollLink;
 use halcyon::core::math::RectF;
+use halcyon::core::paint::Color;
+use halcyon::core::scroll_container::HorizontalScrollLink;
 use halcyon::core::text_engine::GlyphRun;
 use halcyon::core::widget::{PaintContext, Widget};
+use halcyon::core::widget_tree::NodeId;
 use halcyon::engines::hierarchical::NodeMeta;
-use halcyon::widgets::scroll_area::ScrollArea;
-use halcyon::core::paint::Color;
+use halcyon::prelude::*;
+use halcyon::widgets::divider::Divider;
 use halcyon::widgets::groupbox::GroupBox;
-use halcyon::widgets::tabular_view::Column;
-use halcyon::widgets::tabular_view::column::ColumnModel;
-use halcyon::widgets::tree_view::TreeView;
 use halcyon::widgets::list_view::{CellPainter, DefaultCellPainter, ListView};
 use halcyon::widgets::property_editor_v2::{
     Cell as PeCell, CellSource, PropertyDataSource, PropertyEditor, PropertyNode, PropertyNodeKind,
     PropertyValue, RowArchetype,
 };
+use halcyon::widgets::scroll_area::ScrollArea;
+use halcyon::widgets::split_pane::SplitPane;
+use halcyon::widgets::tabular_view::Column;
 use halcyon::widgets::tabular_view::column::ColumnId;
+use halcyon::widgets::tabular_view::column::ColumnModel;
 use halcyon::widgets::tabular_view::data_adapter::{
     CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode,
     ValueState,
 };
 use halcyon::widgets::tabular_view::row::RowId;
+use halcyon::widgets::tree_view::TreeView;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -43,19 +43,16 @@ use super::*;
 /// Flat pre-order `Vec<NodeMeta>` (node_id == index) — the same shape TreeView
 /// consumes in the Layout tab. Snapshot only; no live filesystem source.
 fn workbench_source_tree() -> Vec<NodeMeta> {
-    let n = |node_id: u64,
-             parent_index: Option<usize>,
-             depth: u32,
-             has_children: bool,
-             label: &str| {
-        NodeMeta {
-            node_id,
-            parent_index,
-            depth,
-            has_children,
-            label: label.to_string(),
-        }
-    };
+    let n =
+        |node_id: u64, parent_index: Option<usize>, depth: u32, has_children: bool, label: &str| {
+            NodeMeta {
+                node_id,
+                parent_index,
+                depth,
+                has_children,
+                label: label.to_string(),
+            }
+        };
     vec![
         n(0, None, 0, true, "project"),
         n(1, Some(0), 1, true, "inbox"),
@@ -180,28 +177,182 @@ struct PipelineSource {
 impl PipelineSource {
     fn new() -> Self {
         let data = vec![
-            PipelineRow { source: "plate_A_0001.exr",   stage: "Color",     progress: 1.00, status: "Done",    size: "61.4 MB", eta: "\u{2014}" },
-            PipelineRow { source: "plate_A_0002.exr",   stage: "Color",     progress: 1.00, status: "Done",    size: "60.9 MB", eta: "\u{2014}" },
-            PipelineRow { source: "plate_A_0003.exr",   stage: "Transcode", progress: 0.82, status: "Running", size: "58.2 MB", eta: "00:07" },
-            PipelineRow { source: "plate_A_0004.exr",   stage: "Transcode", progress: 0.64, status: "Running", size: "59.1 MB", eta: "00:11" },
-            PipelineRow { source: "plate_A_0005.exr",   stage: "Denoise",   progress: 0.41, status: "Running", size: "62.0 MB", eta: "00:18" },
-            PipelineRow { source: "plate_A_0006.exr",   stage: "Denoise",   progress: 0.00, status: "Queued",  size: "61.7 MB", eta: "\u{2014}" },
-            PipelineRow { source: "scan_014.tiff",      stage: "Normalize", progress: 0.00, status: "Queued",  size: "12.8 MB", eta: "\u{2014}" },
-            PipelineRow { source: "scan_015.tiff",      stage: "Normalize", progress: 0.00, status: "Queued",  size: "12.6 MB", eta: "\u{2014}" },
-            PipelineRow { source: "scan_016.tiff",      stage: "Ingest",    progress: 0.97, status: "Running", size: "12.9 MB", eta: "00:01" },
-            PipelineRow { source: "frame_0001.exr",     stage: "Color",     progress: 1.00, status: "Done",    size: "47.3 MB", eta: "\u{2014}" },
-            PipelineRow { source: "frame_0002.exr",     stage: "Color",     progress: 1.00, status: "Done",    size: "47.1 MB", eta: "\u{2014}" },
-            PipelineRow { source: "frame_0003.exr",     stage: "Proxy",     progress: 0.55, status: "Running", size: "47.6 MB", eta: "00:09" },
-            PipelineRow { source: "frame_0004.exr",     stage: "Proxy",     progress: 0.00, status: "Paused",  size: "47.4 MB", eta: "\u{2014}" },
-            PipelineRow { source: "frame_0005.exr",     stage: "Watermark", progress: 0.00, status: "Queued",  size: "47.8 MB", eta: "\u{2014}" },
-            PipelineRow { source: "take_22_master.mov", stage: "Transcode", progress: 0.33, status: "Running", size: "1.21 GB", eta: "02:14" },
-            PipelineRow { source: "take_23_master.mov", stage: "Transcode", progress: 0.00, status: "Queued",  size: "1.18 GB", eta: "\u{2014}" },
-            PipelineRow { source: "take_19_master.mov", stage: "Transcode", progress: 0.00, status: "Failed",  size: "1.24 GB", eta: "\u{2014}" },
-            PipelineRow { source: "hdr_pano_01.exr",    stage: "Normalize", progress: 0.00, status: "Failed",  size: "184 MB",  eta: "\u{2014}" },
-            PipelineRow { source: "hdr_pano_02.exr",    stage: "Normalize", progress: 0.71, status: "Running", size: "181 MB",  eta: "00:05" },
-            PipelineRow { source: "delivery_v3.mp4",    stage: "Archive",   progress: 0.88, status: "Running", size: "742 MB",  eta: "00:04" },
-            PipelineRow { source: "delivery_v2.mp4",    stage: "Archive",   progress: 1.00, status: "Done",    size: "731 MB",  eta: "\u{2014}" },
-            PipelineRow { source: "proxy_set_0007.mov", stage: "Proxy",     progress: 0.00, status: "Queued",  size: "96.0 MB", eta: "\u{2014}" },
+            PipelineRow {
+                source: "plate_A_0001.exr",
+                stage: "Color",
+                progress: 1.00,
+                status: "Done",
+                size: "61.4 MB",
+                eta: "\u{2014}",
+            },
+            PipelineRow {
+                source: "plate_A_0002.exr",
+                stage: "Color",
+                progress: 1.00,
+                status: "Done",
+                size: "60.9 MB",
+                eta: "\u{2014}",
+            },
+            PipelineRow {
+                source: "plate_A_0003.exr",
+                stage: "Transcode",
+                progress: 0.82,
+                status: "Running",
+                size: "58.2 MB",
+                eta: "00:07",
+            },
+            PipelineRow {
+                source: "plate_A_0004.exr",
+                stage: "Transcode",
+                progress: 0.64,
+                status: "Running",
+                size: "59.1 MB",
+                eta: "00:11",
+            },
+            PipelineRow {
+                source: "plate_A_0005.exr",
+                stage: "Denoise",
+                progress: 0.41,
+                status: "Running",
+                size: "62.0 MB",
+                eta: "00:18",
+            },
+            PipelineRow {
+                source: "plate_A_0006.exr",
+                stage: "Denoise",
+                progress: 0.00,
+                status: "Queued",
+                size: "61.7 MB",
+                eta: "\u{2014}",
+            },
+            PipelineRow {
+                source: "scan_014.tiff",
+                stage: "Normalize",
+                progress: 0.00,
+                status: "Queued",
+                size: "12.8 MB",
+                eta: "\u{2014}",
+            },
+            PipelineRow {
+                source: "scan_015.tiff",
+                stage: "Normalize",
+                progress: 0.00,
+                status: "Queued",
+                size: "12.6 MB",
+                eta: "\u{2014}",
+            },
+            PipelineRow {
+                source: "scan_016.tiff",
+                stage: "Ingest",
+                progress: 0.97,
+                status: "Running",
+                size: "12.9 MB",
+                eta: "00:01",
+            },
+            PipelineRow {
+                source: "frame_0001.exr",
+                stage: "Color",
+                progress: 1.00,
+                status: "Done",
+                size: "47.3 MB",
+                eta: "\u{2014}",
+            },
+            PipelineRow {
+                source: "frame_0002.exr",
+                stage: "Color",
+                progress: 1.00,
+                status: "Done",
+                size: "47.1 MB",
+                eta: "\u{2014}",
+            },
+            PipelineRow {
+                source: "frame_0003.exr",
+                stage: "Proxy",
+                progress: 0.55,
+                status: "Running",
+                size: "47.6 MB",
+                eta: "00:09",
+            },
+            PipelineRow {
+                source: "frame_0004.exr",
+                stage: "Proxy",
+                progress: 0.00,
+                status: "Paused",
+                size: "47.4 MB",
+                eta: "\u{2014}",
+            },
+            PipelineRow {
+                source: "frame_0005.exr",
+                stage: "Watermark",
+                progress: 0.00,
+                status: "Queued",
+                size: "47.8 MB",
+                eta: "\u{2014}",
+            },
+            PipelineRow {
+                source: "take_22_master.mov",
+                stage: "Transcode",
+                progress: 0.33,
+                status: "Running",
+                size: "1.21 GB",
+                eta: "02:14",
+            },
+            PipelineRow {
+                source: "take_23_master.mov",
+                stage: "Transcode",
+                progress: 0.00,
+                status: "Queued",
+                size: "1.18 GB",
+                eta: "\u{2014}",
+            },
+            PipelineRow {
+                source: "take_19_master.mov",
+                stage: "Transcode",
+                progress: 0.00,
+                status: "Failed",
+                size: "1.24 GB",
+                eta: "\u{2014}",
+            },
+            PipelineRow {
+                source: "hdr_pano_01.exr",
+                stage: "Normalize",
+                progress: 0.00,
+                status: "Failed",
+                size: "184 MB",
+                eta: "\u{2014}",
+            },
+            PipelineRow {
+                source: "hdr_pano_02.exr",
+                stage: "Normalize",
+                progress: 0.71,
+                status: "Running",
+                size: "181 MB",
+                eta: "00:05",
+            },
+            PipelineRow {
+                source: "delivery_v3.mp4",
+                stage: "Archive",
+                progress: 0.88,
+                status: "Running",
+                size: "742 MB",
+                eta: "00:04",
+            },
+            PipelineRow {
+                source: "delivery_v2.mp4",
+                stage: "Archive",
+                progress: 1.00,
+                status: "Done",
+                size: "731 MB",
+                eta: "\u{2014}",
+            },
+            PipelineRow {
+                source: "proxy_set_0007.mov",
+                stage: "Proxy",
+                progress: 0.00,
+                status: "Queued",
+                size: "96.0 MB",
+                eta: "\u{2014}",
+            },
         ];
         let rows: Vec<RowId> = (0..data.len()).map(|_| RowId::new()).collect();
         let index_by_id: HashMap<RowId, usize> =
@@ -340,14 +491,24 @@ impl CellPainter for WorkbenchPipelinePainter {
             let bar_y = rect.y + (rect.height - bar_h) / 2.0;
             let bar_w = (rect.width - text_padding * 2.0 - run.width - label_gap).max(0.0);
             cx.scene.push_rect(
-                RectF { x: bar_x, y: bar_y, width: bar_w, height: bar_h },
+                RectF {
+                    x: bar_x,
+                    y: bar_y,
+                    width: bar_w,
+                    height: bar_h,
+                },
                 cx.theme.colors.surfaces.level2,
                 3,
                 None,
             );
             if frac > 0.0 && bar_w > 0.0 {
                 cx.scene.push_rect(
-                    RectF { x: bar_x, y: bar_y, width: bar_w * frac, height: bar_h },
+                    RectF {
+                        x: bar_x,
+                        y: bar_y,
+                        width: bar_w * frac,
+                        height: bar_h,
+                    },
                     cx.theme.colors.accents.primary,
                     4,
                     None,
@@ -385,7 +546,12 @@ impl CellPainter for WorkbenchPipelinePainter {
             let pill_x = rect.x + text_padding;
             let pill_y = rect.y + (rect.height - pill_h) / 2.0;
             cx.scene.push_rect(
-                RectF { x: pill_x, y: pill_y, width: pill_w, height: pill_h },
+                RectF {
+                    x: pill_x,
+                    y: pill_y,
+                    width: pill_w,
+                    height: pill_h,
+                },
                 hue.with_alpha(0.18),
                 3,
                 None,
@@ -399,7 +565,15 @@ impl CellPainter for WorkbenchPipelinePainter {
 
         // All other columns — default text rendering.
         DefaultCellPainter.paint_cell(
-            cx, rect, row_id, column_id, value, shaped, selected, font_size, text_padding,
+            cx,
+            rect,
+            row_id,
+            column_id,
+            value,
+            shaped,
+            selected,
+            font_size,
+            text_padding,
         );
     }
 }
@@ -463,7 +637,11 @@ impl WorkbenchInspectorSource {
 
     fn populate(&mut self) {
         let source = self.add_section("Source");
-        self.add_property("Name", source, PropertyValue::String("frame_0003.exr".into()));
+        self.add_property(
+            "Name",
+            source,
+            PropertyValue::String("frame_0003.exr".into()),
+        );
         self.add_property("Size", source, PropertyValue::String("47.6 MB".into()));
         self.add_property("Frames", source, PropertyValue::Integer(240));
 
@@ -507,7 +685,12 @@ impl WorkbenchInspectorSource {
             image,
             PropertyValue::Choice {
                 selected: 0,
-                options: vec!["Rec.709".into(), "sRGB".into(), "Linear".into(), "ACEScg".into()],
+                options: vec![
+                    "Rec.709".into(),
+                    "sRGB".into(),
+                    "Linear".into(),
+                    "ACEScg".into(),
+                ],
             },
         );
         self.add_property(
@@ -515,7 +698,11 @@ impl WorkbenchInspectorSource {
             image,
             PropertyValue::String("4096x2160".into()),
         );
-        self.add_property("Tint", image, PropertyValue::Color(Color::from_hex(0x4888C8)));
+        self.add_property(
+            "Tint",
+            image,
+            PropertyValue::Color(Color::from_hex(0x4888C8)),
+        );
 
         let output = self.add_section("Output");
         self.add_property(
@@ -599,7 +786,10 @@ impl ShowcaseScreen {
             None,
             0,
         );
-        for (i, &label) in ["File", "Edit", "View", "Process", "Help"].iter().enumerate() {
+        for (i, &label) in ["File", "Edit", "View", "Process", "Help"]
+            .iter()
+            .enumerate()
+        {
             let b = cx.tree.add_child(
                 cmd_bar,
                 Box::new(Button::new(NodeId(0)).with_padding(6.0)),
@@ -707,10 +897,8 @@ impl ShowcaseScreen {
 
         let preset_hscroll_link = HorizontalScrollLink::new();
         let preset_hscroll_freeze = Rc::new(Cell::new(false));
-        presets.set_horizontal_scroll_link(
-            preset_hscroll_link.clone(),
-            preset_hscroll_freeze.clone(),
-        );
+        presets
+            .set_horizontal_scroll_link(preset_hscroll_link.clone(), preset_hscroll_freeze.clone());
 
         let preset_body = presets.create_body_widget();
         let preset_footer = presets.create_footer_widget();
@@ -785,8 +973,7 @@ impl ShowcaseScreen {
             "Source",
             Column::new(240.0).with_flex(1.0).with_min_width(200.0),
         );
-        let col_stage =
-            pipeline.add_column_raw("Stage", Column::new(150.0).with_min_width(120.0));
+        let col_stage = pipeline.add_column_raw("Stage", Column::new(150.0).with_min_width(120.0));
         let col_progress =
             pipeline.add_column_raw("Progress", Column::new(160.0).with_min_width(140.0));
         let col_status =
@@ -809,10 +996,7 @@ impl ShowcaseScreen {
 
         let pipe_hscroll_link = HorizontalScrollLink::new();
         let pipe_hscroll_freeze = Rc::new(Cell::new(false));
-        pipeline.set_horizontal_scroll_link(
-            pipe_hscroll_link.clone(),
-            pipe_hscroll_freeze.clone(),
-        );
+        pipeline.set_horizontal_scroll_link(pipe_hscroll_link.clone(), pipe_hscroll_freeze.clone());
 
         let pipe_body = pipeline.create_body_widget();
         let pipe_footer = pipeline.create_footer_widget();
@@ -858,9 +1042,9 @@ impl ShowcaseScreen {
             None,
             0,
         );
-        let pipe_toolbar_spacer = cx
-            .tree
-            .add_child(pipe_toolbar, Box::new(FlexSpacer::new()), None, 1);
+        let pipe_toolbar_spacer =
+            cx.tree
+                .add_child(pipe_toolbar, Box::new(FlexSpacer::new()), None, 1);
         cx.tree
             .set_flex(pipe_toolbar_spacer, FlexParams::flexible(1.0));
         cx.tree.add_child(
@@ -895,9 +1079,9 @@ impl ShowcaseScreen {
         // Center bottom — transform-panel wall: a dense grid of image-pipeline
         // stage panels. Vertical ScrollArea over a column of control rows; each
         // row holds three equal-width GroupBoxes (proven Inputs-tab pattern).
-        let panel_wall = cx
-            .tree
-            .add_child(center_split, Box::new(ScrollArea::new(NodeId(0))), None, 1);
+        let panel_wall =
+            cx.tree
+                .add_child(center_split, Box::new(ScrollArea::new(NodeId(0))), None, 1);
         let wall_col = cx.tree.add_child(
             panel_wall,
             Box::new(
@@ -911,14 +1095,17 @@ impl ShowcaseScreen {
         halcyon::replace_widget!(cx.tree, panel_wall, ScrollArea::new(wall_col));
 
         // ── Row 1 ──
-        let wall_row1 = cx
-            .tree
-            .add_child(wall_col, Box::new(Flex::row().with_spacing(8.0)), None, 0);
+        let wall_row1 =
+            cx.tree
+                .add_child(wall_col, Box::new(Flex::row().with_spacing(8.0)), None, 0);
 
         // GroupBox: Resize
-        let resize_box =
-            cx.tree
-                .add_child(wall_row1, Box::new(GroupBox::new(NodeId(0), "Resize")), None, 0);
+        let resize_box = cx.tree.add_child(
+            wall_row1,
+            Box::new(GroupBox::new(NodeId(0), "Resize")),
+            None,
+            0,
+        );
         cx.tree.set_flex(resize_box, FlexParams::flexible(1.0));
         let resize_col = cx.tree.add_child(
             resize_box,
@@ -938,8 +1125,12 @@ impl ShowcaseScreen {
             None,
             0,
         );
-        cx.tree
-            .add_child(resize_fit, Box::new(Label::new("Fit mode").with_size(11.0)), None, 0);
+        cx.tree.add_child(
+            resize_fit,
+            Box::new(Label::new("Fit mode").with_size(11.0)),
+            None,
+            0,
+        );
         cx.tree.add_child(
             resize_fit,
             Box::new(halcyon::widgets::combo_box::ComboBox::simple(vec![
@@ -1006,9 +1197,12 @@ impl ShowcaseScreen {
         );
 
         // GroupBox: Color
-        let color_box =
-            cx.tree
-                .add_child(wall_row1, Box::new(GroupBox::new(NodeId(0), "Color")), None, 1);
+        let color_box = cx.tree.add_child(
+            wall_row1,
+            Box::new(GroupBox::new(NodeId(0), "Color")),
+            None,
+            1,
+        );
         cx.tree.set_flex(color_box, FlexParams::flexible(1.0));
         let color_col = cx.tree.add_child(
             color_box,
@@ -1028,8 +1222,12 @@ impl ShowcaseScreen {
             None,
             0,
         );
-        cx.tree
-            .add_child(color_in, Box::new(Label::new("Input space").with_size(11.0)), None, 0);
+        cx.tree.add_child(
+            color_in,
+            Box::new(Label::new("Input space").with_size(11.0)),
+            None,
+            0,
+        );
         cx.tree.add_child(
             color_in,
             Box::new(halcyon::widgets::combo_box::ComboBox::simple(vec![
@@ -1166,9 +1364,9 @@ impl ShowcaseScreen {
         // ── Full-width band — Output naming. A single GroupBox spanning the
         // whole wall width with a horizontal control row, for layout
         // diversity against the three-column stage panels above and below.
-        let wall_band = cx
-            .tree
-            .add_child(wall_col, Box::new(Flex::row().with_spacing(8.0)), None, 1);
+        let wall_band =
+            cx.tree
+                .add_child(wall_col, Box::new(Flex::row().with_spacing(8.0)), None, 1);
         let naming_box = cx.tree.add_child(
             wall_band,
             Box::new(GroupBox::new(NodeId(0), "Output naming")),
@@ -1314,9 +1512,9 @@ impl ShowcaseScreen {
         );
 
         // ── Row 2 ──
-        let wall_row2 = cx
-            .tree
-            .add_child(wall_col, Box::new(Flex::row().with_spacing(8.0)), None, 2);
+        let wall_row2 =
+            cx.tree
+                .add_child(wall_col, Box::new(Flex::row().with_spacing(8.0)), None, 2);
 
         // GroupBox: Sharpen
         let sharpen_box = cx.tree.add_child(

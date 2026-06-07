@@ -1034,7 +1034,8 @@ mod tests {
         assert!(
             editor.leave_capture_core(),
             "real enter→leave is a transitio
-        n");
+        n"
+        );
         assert_eq!(*count.borrow(), 1);
         // Second leave after already-left: no transition.
         assert!(!editor.leave_capture_core(), "already-left: no transition");

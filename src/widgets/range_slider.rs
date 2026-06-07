@@ -13,9 +13,10 @@ use crate::core::event::{
 };
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::{RoundedCorners, ShadowMode, TrackDisplayStyle};
+use crate::core::paint::{RoundedCorners, TrackDisplayStyle};
 use crate::core::style::{BorderStyle, DecorationStack, DecorationState};
 use crate::core::text_engine::compute_control_text_baseline_y;
+use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
@@ -483,27 +484,10 @@ impl RangeSlider {
             0.0
         };
 
-        // Shadow ring channel — z=1 below the track decoration stack at z=2.
-        // Spread/softness constant at theme values; only alpha modulates.
-        if cx.is_focused() || cx.has_capture() {
-            let alpha_mul = if cx.has_capture() { 2.0 } else { 1.3 };
-            let shadow_color = theme
-                .colors
-                .borders
-                .focus
-                .with_alpha(theme.focus_ring.alpha * alpha_mul);
-            cx.scene.push_shadow(
-                track_rect,
-                track_radius,
-                ShadowMode::Ring,
-                (0.0, 0.0),
-                theme.focus_ring.spread,
-                theme.focus_ring.softness,
-                shadow_color,
-                1,
-                None,
-            );
-        }
+        // SPEC-HAL-332 Phase 2: focus is a 1px borders.focus stroke on the
+        // focused thumb (ControlFocusStyle::IndicatorStroke), painted in the
+        // thumb loop below — never a shadow ring. The accent fill saturation
+        // channel (focus_emphasis) is unchanged.
 
         // Track decoration
         let stack = DecorationStack::background(track_bg, track_radius).with_border(
@@ -606,6 +590,32 @@ impl RangeSlider {
                 z,
                 None,
             );
+
+            // SPEC-HAL-332 Phase 2: focus stroke on the focused thumb only.
+            if (cx.is_focused() || cx.has_capture())
+                && !self.disabled
+                && handle == active_or_focused
+            {
+                let chrome = theme.control_chrome(
+                    ControlChromeCategory::TrackRange,
+                    if cx.has_capture() {
+                        ControlChromeState::Captured
+                    } else {
+                        ControlChromeState::Focused
+                    },
+                    ControlValidationState::Neutral,
+                );
+                let ring_radius =
+                    theme.chrome_radius(ControlChromeCategory::TrackRange, thumb_radius, true);
+                cx.scene.push_border_rounded_rect(
+                    thumb_rect,
+                    chrome.focus_color,
+                    chrome.focus_width,
+                    RoundedCorners::uniform(ring_radius),
+                    crate::core::paint::LAYER_FOCUS,
+                    None,
+                );
+            }
         }
 
         // Paint label text after track
@@ -618,8 +628,6 @@ impl RangeSlider {
         let slider_geom = &theme.geometry.slider;
         let track_length = slider_geom.track_length;
         let bar_height = geom.bar_height;
-        let radius = geom.radius;
-
         // Bar background (full width, centered vertically)
         let bar_y = rect.y + (rect.height - bar_height) * 0.5;
         let bar_rect = RectF::new(rect.x, bar_y, track_length, bar_height);
@@ -634,27 +642,10 @@ impl RangeSlider {
             0.0
         };
 
-        // Shadow ring channel — z=0 below the background at z=1.
-        // Bar is rectangular (no rounded corners); shape_radius = 0.0.
-        if cx.is_focused() || cx.has_capture() {
-            let alpha_mul = if cx.has_capture() { 2.0 } else { 1.3 };
-            let shadow_color = theme
-                .colors
-                .borders
-                .focus
-                .with_alpha(theme.focus_ring.alpha * alpha_mul);
-            cx.scene.push_shadow(
-                bar_rect,
-                0.0,
-                ShadowMode::Ring,
-                (0.0, 0.0),
-                theme.focus_ring.spread,
-                theme.focus_ring.softness,
-                shadow_color,
-                0,
-                None,
-            );
-        }
+        // SPEC-HAL-332 Phase 2: focus is a 1px borders.focus stroke on the
+        // focused edge handle (ControlFocusStyle::IndicatorStroke), painted
+        // after the handle loop below — never a shadow ring. The accent fill
+        // saturation channel (focus_emphasis) is unchanged.
 
         // Background + border
         cx.scene
@@ -726,6 +717,43 @@ impl RangeSlider {
                 bar_height + handle_overhang * 2.0,
             );
             cx.scene.push_rect(handle_rect, handle_color, 4, None);
+        }
+
+        // SPEC-HAL-332 Phase 2: focus stroke on the focused edge handle.
+        if (cx.is_focused() || cx.has_capture()) && !self.disabled {
+            let active_or_focused = match self.drag_mode {
+                Some(DragMode::Handle(h)) => h,
+                _ => self.focused_handle,
+            };
+            let focus_x = match active_or_focused {
+                RangeHandle::Low => low_x,
+                RangeHandle::High => high_x,
+            };
+            let handle_rect = RectF::new(
+                focus_x - handle_w * 0.5,
+                bar_y - handle_overhang,
+                handle_w,
+                bar_height + handle_overhang * 2.0,
+            );
+            let chrome = theme.control_chrome(
+                ControlChromeCategory::TrackRange,
+                if cx.has_capture() {
+                    ControlChromeState::Captured
+                } else {
+                    ControlChromeState::Focused
+                },
+                ControlValidationState::Neutral,
+            );
+            let ring_radius =
+                theme.chrome_radius(ControlChromeCategory::TrackRange, geom.radius, false);
+            cx.scene.push_border_rounded_rect(
+                handle_rect,
+                chrome.focus_color,
+                chrome.focus_width,
+                RoundedCorners::uniform(ring_radius),
+                crate::core::paint::LAYER_FOCUS,
+                None,
+            );
         }
 
         // Paint label text after track

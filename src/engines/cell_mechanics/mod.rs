@@ -662,11 +662,7 @@ impl CellMechanicsSubstrate {
             return None;
         }
         let vi = sorted_index - first_sorted;
-        if vi < visible_count {
-            Some(vi)
-        } else {
-            None
-        }
+        if vi < visible_count { Some(vi) } else { None }
     }
 
     /// Cell-mode hit-test, cell resolution: viewport-local (X, Y) →

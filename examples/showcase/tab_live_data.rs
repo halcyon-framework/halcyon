@@ -187,18 +187,33 @@ impl ShowcaseScreen {
             None,
             0,
         );
-        for (i, line) in [
-            "market-feed-a    synced      seq=8842109    gap=0",
-            "market-feed-b    synced      seq=8842098    gap=0",
-            "telemetry-eu     delayed     p99=18.4ms    gap=3",
-            "orders-shadow    replaying   lag=2.1s      gap=0",
-            "risk-sim         hot         batches=128   gap=0",
+        for (i, &(feed, status, metric, gap)) in [
+            ("market-feed-a", "synced", "seq=8842109", "gap=0"),
+            ("market-feed-b", "synced", "seq=8842098", "gap=0"),
+            ("telemetry-eu", "delayed", "p99=18.4ms", "gap=3"),
+            ("orders-shadow", "replaying", "lag=2.1s", "gap=0"),
+            ("risk-sim", "hot", "batches=128", "gap=0"),
         ]
         .iter()
         .enumerate()
         {
-            cx.tree
-                .add_child(feeds_col, Box::new(Label::new(*line)), None, i as i16);
+            let line = cx.tree.add_child(
+                feeds_col,
+                Box::new(Flex::row().with_spacing(12.0)),
+                None,
+                i as i16,
+            );
+            let feed_id = cx.tree.add_child(line, Box::new(Label::new(feed)), None, 0);
+            cx.tree.set_flex(feed_id, FlexParams::fixed(124.0));
+            let status_id = cx
+                .tree
+                .add_child(line, Box::new(Label::new(status)), None, 1);
+            cx.tree.set_flex(status_id, FlexParams::fixed(88.0));
+            let metric_id = cx
+                .tree
+                .add_child(line, Box::new(Label::new(metric)), None, 2);
+            cx.tree.set_flex(metric_id, FlexParams::fixed(120.0));
+            cx.tree.add_child(line, Box::new(Label::new(gap)), None, 3);
         }
     }
 }

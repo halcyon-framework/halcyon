@@ -35,6 +35,7 @@ use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::paragraph::TextAlign;
 use crate::core::text_engine::compute_control_text_baseline_y;
+use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::model::form_binder::{BindingKey, ChangeWriter};
@@ -599,6 +600,31 @@ impl Widget for SpinBox {
         let bw = br - bx;
         let bh = bb - by;
 
+        let disabled = self.state.disabled;
+        let field_state = if disabled {
+            ControlChromeState::Disabled
+        } else if self.editing || cx.has_capture() {
+            ControlChromeState::Captured
+        } else if cx.is_focused() || self.state.focused {
+            ControlChromeState::Focused
+        } else {
+            ControlChromeState::Idle
+        };
+        let field_chrome = theme.control_chrome(
+            ControlChromeCategory::RecessedEditable,
+            field_state,
+            ControlValidationState::Neutral,
+        );
+        let button_chrome = theme.control_chrome(
+            ControlChromeCategory::RaisedClickable,
+            if disabled {
+                ControlChromeState::Disabled
+            } else {
+                ControlChromeState::Idle
+            },
+            ControlValidationState::Neutral,
+        );
+
         // Zone geometry (already have button_width, value_width from geom)
         let dec_x = bx;
         let val_x = snap_to_physical(rect.x + button_width, scale);
@@ -608,7 +634,7 @@ impl Widget for SpinBox {
         let inc_w = br - inc_x;
 
         // --- Outer border (NEUTRAL — structural frame, not sculpted) ---
-        let border_color = theme.colors.borders.default;
+        let border_color = field_chrome.border_color;
         cx.scene
             .push_rect(RectF::new(bx, by, bw, one_px), border_color, 3, None);
         cx.scene.push_rect(
@@ -631,9 +657,13 @@ impl Widget for SpinBox {
         );
 
         // --- Zone backgrounds ---
-        let dec_bg = theme.colors.controls.background;
-        let val_bg = theme.colors.surfaces.content;
-        let inc_bg = theme.colors.controls.background;
+        let dec_bg = button_chrome
+            .fill
+            .unwrap_or(theme.colors.controls.background);
+        let val_bg = field_chrome.fill.unwrap_or(theme.colors.surfaces.content);
+        let inc_bg = button_chrome
+            .fill
+            .unwrap_or(theme.colors.controls.background);
         cx.scene.push_rect(
             RectF::new(bx + one_px, by + one_px, dec_w - one_px, bh - 2.0 * one_px),
             dec_bg,
@@ -674,7 +704,14 @@ impl Widget for SpinBox {
 
         // Pressed button highlight
         if let Some(region) = self.pressed_region {
-            let pressed_bg = theme.colors.surfaces.level2;
+            let pressed_bg = theme
+                .control_chrome(
+                    ControlChromeCategory::RaisedClickable,
+                    ControlChromeState::Pressed,
+                    ControlValidationState::Neutral,
+                )
+                .fill
+                .unwrap_or(theme.colors.controls.background_pressed);
             match region {
                 HitRegion::Decrement => {
                     let r = RectF::new(dec_x, by, dec_w, bh);
@@ -795,17 +832,24 @@ impl Widget for SpinBox {
 
         // Focus ring on the value field area only, not full widget
         if self.editing {
-            let color = cx.theme.colors.borders.focus;
-            let two_px = 2.0 / cx.scale_factor;
             cx.scene.push_border_rect(
                 field_rect,
-                color,
-                two_px,
+                field_chrome.focus_color,
+                field_chrome.focus_width,
                 crate::core::paint::LAYER_FOCUS,
                 None,
             );
         } else {
-            cx.paint_focus_ring(field_rect, self.focus_t.get(), geom.radius);
+            let focus_t = self.focus_t.get();
+            if focus_t > 0.001 {
+                cx.scene.push_border_rect(
+                    field_rect,
+                    field_chrome.focus_color.with_alpha(focus_t),
+                    field_chrome.focus_width,
+                    crate::core::paint::LAYER_FOCUS,
+                    None,
+                );
+            }
         }
     }
 

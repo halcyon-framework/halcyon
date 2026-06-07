@@ -16,6 +16,7 @@ use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEvent
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size, snap_to_physical};
 use crate::core::paint::{LAYER_CONTENT, LAYER_OVERLAY, RoundedCorners, TextBackgroundSpan};
+use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
 use crate::model::search_projection_harness::{
@@ -1057,19 +1058,36 @@ impl Widget for ComboBox {
         self.last_layout_width.set(rect.width);
         let t = cx.theme;
         let aw = self.affordance_width;
-        let _ = t.geometry.combo_box.radius; // R-0 sharp corners (SPEC-HAL-093 v3)
+        let radius = t.chrome_radius(
+            ControlChromeCategory::RecessedEditable,
+            t.geometry.combo_box.radius,
+            false,
+        );
+        let chrome_state = if self.in_capture {
+            ControlChromeState::Captured
+        } else if cx.is_focused() {
+            ControlChromeState::Focused
+        } else {
+            ControlChromeState::Idle
+        };
+        let chrome = t.control_chrome(
+            ControlChromeCategory::RecessedEditable,
+            chrome_state,
+            ControlValidationState::Neutral,
+        );
 
-        // 1. Unified background + sunken sculpted border (input control, single shell)
+        // 1. Unified background + flat recessed border-shift shell.
+        // ComboBox keeps its semantic input-state fills as a documented
+        // RecessedEditable exception.
         let bg_color = match self.input_background_state() {
-            InputBgState::Default => t.colors.surfaces.content,
+            InputBgState::Default => chrome.fill.unwrap_or(t.colors.surfaces.content),
             InputBgState::Browsing => t.colors.combo_box_input.browsing,
             InputBgState::Custom => t.colors.combo_box_input.custom,
             InputBgState::NoMatch => t.colors.combo_box_input.no_match,
             InputBgState::Loading => t.colors.combo_box_input.loading,
         };
 
-        // SPEC-HAL-093 v3: per-coordinate snap to physical pixel grid;
-        // 1-physical-pixel sunken sculpted border.
+        // SPEC-HAL-332 ControlChrome: no sculpted shadow/highlight bevel.
         let scale = cx.scale_factor;
         let one_px = cx.one_px();
         let bx = snap_to_physical(rect.x, scale);
@@ -1079,30 +1097,31 @@ impl Widget for ComboBox {
         let bw = br - bx;
         let bh = bb - by;
         let snapped = RectF::new(bx, by, bw, bh);
+        let edge_thick = if self.in_capture || cx.is_focused() {
+            (chrome.border_width * scale).round().max(1.0) / scale
+        } else {
+            one_px
+        };
 
-        // Background fill (control bg sits at z=2 so it paints above
-        // container backgrounds at z=0–1 regardless of paint order).
-        cx.scene.push_rect(snapped, bg_color, 2, cx.scene_key);
-
-        // Sunken border: shadow top-left, highlight bottom-right (z=3,
-        // one layer above the control background).
-        let shadow = t.colors.borders.shadow;
-        let highlight = t.colors.borders.highlight;
-        cx.scene
-            .push_rect(RectF::new(bx, by, bw, one_px), shadow, 3, None);
-        cx.scene.push_rect(
-            RectF::new(bx, by + one_px, one_px, bh - 2.0 * one_px),
-            shadow,
-            3,
+        cx.scene.push_rounded_rect(
+            snapped,
+            chrome.border_color,
+            RoundedCorners::uniform(radius),
+            2,
             None,
         );
-        cx.scene
-            .push_rect(RectF::new(bx, bb - one_px, bw, one_px), highlight, 3, None);
-        cx.scene.push_rect(
-            RectF::new(br - one_px, by + one_px, one_px, bh - 2.0 * one_px),
-            highlight,
+        let inset_rect = RectF::new(
+            bx + edge_thick,
+            by + edge_thick,
+            (bw - edge_thick * 2.0).max(0.0),
+            (bh - edge_thick * 2.0).max(0.0),
+        );
+        cx.scene.push_rounded_rect(
+            inset_rect,
+            bg_color,
+            RoundedCorners::uniform((radius - edge_thick).max(0.0)),
             3,
-            None,
+            cx.scene_key,
         );
 
         // 2. TextField text area (embedded — renders only text/caret/selection, no border/bg)
@@ -1193,14 +1212,8 @@ impl Widget for ComboBox {
             );
         }
 
-        if self.in_capture {
-            let color = cx.theme.colors.borders.focus;
-            let two_px = 2.0 / cx.scale_factor;
-            cx.scene
-                .push_border_rect(rect, color, two_px, crate::core::paint::LAYER_FOCUS, None);
-        } else {
-            cx.paint_focus_ring(rect, self.focus_t.get(), t.geometry.combo_box.radius);
-        }
+        // Focus/capture is already represented by the recessed shell border
+        // above via ControlChrome::BorderShift.
     }
 
     fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
@@ -1815,10 +1828,8 @@ impl Widget for ComboBox {
                                 .scrollbar_v
                                 .layout(local_rect, inset_h, content, viewport, scroll_px);
                             // Point relative to the popup top-left, offset by border
-                            let popup_local = Point::new(
-                                local_x - popup_rect.x,
-                                local_y - popup_rect.y - border,
-                            );
+                            let popup_local =
+                                Point::new(local_x - popup_rect.x, local_y - popup_rect.y - border);
 
                             if sb_layout.hit_rect.contains(popup_local) {
                                 let max_scroll_rows =
@@ -1830,8 +1841,7 @@ impl Widget for ComboBox {
                                     let global_rect = cx
                                         .widget_global_rect()
                                         .unwrap_or(RectF::new(0.0, 0.0, 0.0, 0.0));
-                                    let popup_global_y =
-                                        global_rect.y + popup_rect.y + border;
+                                    let popup_global_y = global_rect.y + popup_rect.y + border;
                                     let track_top = popup_global_y + sb_layout.track.y;
                                     let track_bottom = track_top + sb_layout.track.height;
                                     let (_, global_y) = pe.global_pos;

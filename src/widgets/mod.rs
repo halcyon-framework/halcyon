@@ -34,6 +34,7 @@ pub mod disclosure_toggle;
 pub mod divider;
 pub mod dropdown_menu;
 pub mod event_log;
+pub mod exclusion_flow;
 pub mod fixed_spacer;
 pub mod flex;
 pub mod flex_spacer;
@@ -89,6 +90,9 @@ pub mod trigger_chrome;
 
 // SPEC-HAL-020 Stage 6: Action Palette Widget
 pub use action_palette::ActionPalette;
+
+// Experimental layout exclusion flow container.
+pub use exclusion_flow::{ExclusionFlow, ExclusionFlowDebug};
 
 // SPEC-HAL-130/131: RadioGroup
 pub use radio_group_widget::RadioGroupId;

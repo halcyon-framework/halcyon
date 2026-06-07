@@ -13,6 +13,7 @@ use crate::core::icon::IconId;
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
 use crate::core::paint::{LAYER_CONTENT, LAYER_OVERLAY, RoundedCorners, TextBackgroundSpan};
+use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
 use crate::utils::id::TreeWidgetId;
@@ -880,23 +881,33 @@ impl Widget for TagInput {
                         let flash_active = self.chip_flash.as_ref().map_or(false, |(fe, start)| {
                             *fe == *entry && cx.frame_time_ms() - start < 200
                         });
+                        let chip_chrome = t.control_chrome(
+                            ControlChromeCategory::RaisedClickable,
+                            ControlChromeState::Idle,
+                            ControlValidationState::Neutral,
+                        );
+                        let chip_radius = t.chrome_radius(
+                            ControlChromeCategory::RaisedClickable,
+                            ms.chip_radius,
+                            false,
+                        );
                         let chip_bg = if flash_active {
                             t.colors.semantic.error
                         } else {
-                            t.colors.controls.background
+                            chip_chrome.fill.unwrap_or(t.colors.controls.background)
                         };
                         cx.scene.push_rounded_rect(
                             chip_rect,
                             chip_bg,
-                            RoundedCorners::uniform(ms.chip_radius),
+                            RoundedCorners::uniform(chip_radius),
                             LAYER_CONTENT,
                             None,
                         );
                         cx.scene.push_border_rounded_rect(
                             chip_rect,
                             t.colors.borders.subtle,
-                            0.5,
-                            RoundedCorners::uniform(ms.chip_radius),
+                            t.borders.b1,
+                            RoundedCorners::uniform(chip_radius),
                             LAYER_CONTENT + 1,
                             None,
                         );

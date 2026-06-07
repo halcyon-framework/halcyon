@@ -8,8 +8,9 @@ use crate::core::animation::{Animation, Easing, TransitionHandle};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::paint::RoundedCorners;
-use crate::core::style::{BorderStyle, DecorationStack, DecorationState, FocusStyle};
+use crate::core::style::{BorderStyle, DecorationStack, DecorationState};
 use crate::core::text_engine::compute_control_text_baseline_y;
+use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
@@ -144,34 +145,51 @@ impl RadioButton {
         let outer_radius = circle_size * geom.checkmark_leg_ratio;
         let border_thickness = geom.border_thickness;
 
-        // Build decoration stack with border and focus ring
-        let stack = DecorationStack::background(bg_color, outer_radius)
-            .with_border(BorderStyle::new(
-                border_thickness,
-                border_color,
-                outer_radius,
-            ))
-            .with_focus(FocusStyle::shadow_ring(
-                theme.focus_ring.spread,
-                theme.focus_ring.softness,
-                theme
-                    .colors
-                    .borders
-                    .focus
-                    .with_alpha(theme.focus_ring.alpha),
-                outer_radius,
-            ));
+        // Build decoration stack with border (focus is painted separately as
+        // a hairline stroke below — no shadow ring).
+        let stack = DecorationStack::background(bg_color, outer_radius).with_border(
+            BorderStyle::new(border_thickness, border_color, outer_radius),
+        );
 
-        let focus_t_val = self.focus_t.get();
         let deco_state = DecorationState {
-            focused: state.focused && !state.disabled && focus_t_val < 0.001,
-            focus_t: focus_t_val,
+            focused: false,
+            focus_t: 0.0,
             hover_t: 0.0,
             draw_hover: false,
         };
 
         // Paint decorations: base_z=2 → border at z=2, background at z=3
         stack.paint(cx.scene, circle_rect, deco_state, 2);
+
+        // SPEC-HAL-332 Phase 2: focus is a 1px borders.focus stroke around the
+        // indicator circle (ControlFocusStyle::IndicatorStroke), never a glow.
+        let focus_t_val = self.focus_t.get();
+        if state.focused && !state.disabled {
+            let effective_focus_t = if focus_t_val > 0.001 {
+                focus_t_val
+            } else {
+                1.0
+            };
+            let chrome = theme.control_chrome(
+                ControlChromeCategory::BinarySelector,
+                if state.active {
+                    ControlChromeState::Captured
+                } else {
+                    ControlChromeState::Focused
+                },
+                ControlValidationState::Neutral,
+            );
+            let ring_radius =
+                theme.chrome_radius(ControlChromeCategory::BinarySelector, outer_radius, true);
+            cx.scene.push_border_rounded_rect(
+                circle_rect,
+                chrome.focus_color.with_alpha(effective_focus_t),
+                chrome.focus_width,
+                RoundedCorners::uniform(ring_radius),
+                crate::core::paint::LAYER_FOCUS,
+                None,
+            );
+        }
 
         // Draw selection dot if checked (widget-specific glyph)
         if state.checked {

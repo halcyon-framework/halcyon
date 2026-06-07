@@ -150,7 +150,10 @@ impl ShowcaseScreen {
 
         let navigator = Navigator::new(source, painter)
             .with_policy(NavigatorPolicy::multi_select())
-            .with_config(NavigatorConfig::for_mode(NavigatorViewMode::Tile));
+            .with_config(NavigatorConfig {
+                fill_width: true,
+                ..NavigatorConfig::for_mode(NavigatorViewMode::Tile)
+            });
         let body = navigator.create_body();
 
         let navigator_id = cx.tree.add_child(parent, Box::new(navigator), None, 0);

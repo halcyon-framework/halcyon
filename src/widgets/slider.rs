@@ -11,9 +11,10 @@ use crate::core::event::{
 };
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size, snap_to_physical};
-use crate::core::paint::{Color, RoundedCorners, ShadowMode, TrackDisplayStyle};
+use crate::core::paint::{RoundedCorners, TrackDisplayStyle};
 use crate::core::paragraph::TextAlign;
 use crate::core::text_engine::compute_control_text_baseline_y;
+use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::model::form_binder::{BindingKey, ChangeWriter};
@@ -619,30 +620,10 @@ impl Slider {
             0.0
         };
 
-        // SPEC-HAL-328 §12.4 (amended): coordinated emphasis pass — shadow
-        // ring channel. Spread and softness are constant at theme.focus_ring
-        // values across both focus states; only alpha modulates. Capture
-        // distinguishes from Navigation focus by darker opacity at the same
-        // physical width (not by widening). INV-FC-3 distinction by alpha.
-        if cx.is_focused() || cx.has_capture() {
-            let alpha_mul = if cx.has_capture() { 2.0 } else { 1.3 };
-            let shadow_color = theme
-                .colors
-                .borders
-                .focus
-                .with_alpha(theme.focus_ring.alpha * alpha_mul);
-            cx.scene.push_shadow(
-                snapped_track,
-                0.0,
-                ShadowMode::Ring,
-                (0.0, 0.0),
-                theme.focus_ring.spread,
-                theme.focus_ring.softness,
-                shadow_color,
-                1,
-                None,
-            );
-        }
+        // SPEC-HAL-332 Phase 2: focus is a 1px borders.focus stroke on the
+        // thumb (ControlFocusStyle::IndicatorStroke), painted after the thumb
+        // below — never a shadow ring. The accent fill saturation channel
+        // (focus_emphasis) is unchanged.
 
         // Background fill
         let track_bg = theme.colors.surfaces.content;
@@ -734,6 +715,30 @@ impl Slider {
             5,
             None,
         );
+
+        // SPEC-HAL-332 Phase 2: focus = 1px borders.focus stroke around the
+        // round thumb (ControlFocusStyle::IndicatorStroke), no shadow/glow.
+        if (cx.is_focused() || cx.has_capture()) && !self.state.disabled {
+            let chrome = theme.control_chrome(
+                ControlChromeCategory::TrackRange,
+                if cx.has_capture() {
+                    ControlChromeState::Captured
+                } else {
+                    ControlChromeState::Focused
+                },
+                ControlValidationState::Neutral,
+            );
+            let ring_radius =
+                theme.chrome_radius(ControlChromeCategory::TrackRange, thumb_radius, true);
+            cx.scene.push_border_rounded_rect(
+                thumb_rect,
+                chrome.focus_color,
+                chrome.focus_width,
+                RoundedCorners::uniform(ring_radius),
+                crate::core::paint::LAYER_FOCUS,
+                None,
+            );
+        }
 
         self.paint_label(cx, rect, track_x, actual_track_w);
     }

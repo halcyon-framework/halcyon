@@ -4,6 +4,16 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.25.0-alpha] — 2026-06-07
+
+### Added
+- **ExclusionFlow layout widget** (`src/widgets/exclusion_flow.rs`) — adds a flow container that computes free bands around exclusion rectangles so child widgets can wrap around reserved regions without overlap. Includes white-box coverage for band splitting, segment sorting, ignored zero-area/outside exclusions, and layout avoidance behavior.
+
+### Changed
+- **Professional control chrome application (SPEC-HAL-332)** (`src/widgets/button.rs`, `src/widgets/text_field.rs`, `src/widgets/text_area.rs`, `src/widgets/combo_box.rs`, `src/widgets/spin_box.rs`, `src/widgets/tag_input.rs`, `src/widgets/segmented_control.rs`) — routes raised clickable, recessed editable, and selector surfaces through the shared `ControlChrome` contract for compressed fills, sharper borders, capped radii, and non-glowing focus treatment.
+- **Showcase dense-workstation layout polish** (`examples/showcase/*`) — tightens several showcase panels with fixed-column rows, fill-width navigator behavior, and formatted workbench/control examples.
+- **Repository governance** (`AGENTS.md`) — removes the local rule that blocked commits whenever the branch was ahead of origin while preserving explicit commit/push separation.
+
 ## [0.24.0-alpha] — 2026-06-07
 
 ### Added

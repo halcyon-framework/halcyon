@@ -264,11 +264,7 @@ impl BodyDomain {
     /// SPEC-HAL-167: Read a cached cell value resolved during the most recent
     /// `populate_cell_values` call. Returns `None` if the cell is not realized
     /// or `populate_cell_values` was not invoked this frame.
-    pub fn cell_value(
-        &self,
-        row_id: RowId,
-        column_id: ColumnId,
-    ) -> Option<&ValueState<CellValue>> {
+    pub fn cell_value(&self, row_id: RowId, column_id: ColumnId) -> Option<&ValueState<CellValue>> {
         self.realized_cell_values.get(&(row_id, column_id))
     }
 

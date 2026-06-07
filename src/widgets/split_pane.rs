@@ -385,12 +385,8 @@ impl Widget for SplitPane {
             // received from the parent. No ratio-derived values touch the
             // child constraints; pure pass-through.
             let child_c = match self.orientation {
-                Axis::Horizontal => {
-                    Constraints::new(0.0, f32::INFINITY, cross_min, cross_max)
-                }
-                Axis::Vertical => {
-                    Constraints::new(cross_min, cross_max, 0.0, f32::INFINITY)
-                }
+                Axis::Horizontal => Constraints::new(0.0, f32::INFINITY, cross_min, cross_max),
+                Axis::Vertical => Constraints::new(cross_min, cross_max, 0.0, f32::INFINITY),
             };
 
             let leading_result = cx.layout_child(self.leading, child_c);

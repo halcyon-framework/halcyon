@@ -33,7 +33,7 @@ use crate::core::event::{
     PointerEventKind,
 };
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{Point, RectF, Size, snap_to_physical};
+use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::paint::{RoundedCorners, TextBackgroundSpan};
 use crate::core::paragraph::TextAlign;
 use crate::core::text_edit_delegate as delegate;
@@ -41,8 +41,9 @@ use crate::core::text_edit_policy::{
     PolicyDecision, TextEditPolicy, TextEditingPolicy, decide_text_edit_policy,
 };
 use crate::core::text_engine::compute_control_text_baseline_y;
+use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::{NodeId, WidgetTree};
+use crate::core::widget_tree::NodeId;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use crate::widgets::text_document::TextDocument;
 use crate::widgets::text_layout_cache::TextLayoutCache;
@@ -915,10 +916,24 @@ impl Widget for TextField {
 
         // Paint background + border (skip when embedded in host control like ComboBox)
         if !self.embedded {
-            let bg_color = t.colors.surfaces.content;
+            let chrome_state = if !self.config.is_enabled {
+                ControlChromeState::Disabled
+            } else if cx.has_capture() {
+                ControlChromeState::Captured
+            } else if cx.is_focused() {
+                ControlChromeState::Focused
+            } else {
+                ControlChromeState::Idle
+            };
+            let chrome = t.control_chrome(
+                ControlChromeCategory::RecessedEditable,
+                chrome_state,
+                ControlValidationState::Neutral,
+            );
+            let bg_color = chrome.fill.unwrap_or(t.colors.surfaces.content);
 
-            // SPEC-HAL-093 v3: per-coordinate snap to physical pixel grid;
-            // 1-physical-pixel sunken sculpted border (input control).
+            // SPEC-HAL-332 ControlChrome: recessed/editable inputs use a flat
+            // border-shift shell, not a sculpted highlight/shadow bevel.
             let scale = cx.scale_factor;
             let one_px = cx.one_px();
             let bx = snap_to_physical(rect.x, scale);
@@ -929,79 +944,39 @@ impl Widget for TextField {
             let bh = bb - by;
             let snapped = RectF::new(bx, by, bw, bh);
 
-            // Background fill (control bg sits at z=2 so it paints above
-            // container backgrounds at z=0–1 regardless of paint order).
-            cx.scene.push_rect(snapped, bg_color, 2, cx.scene_key);
-
-            // SPEC-HAL-328 §12.3 (amended): Theme::control_border supplies the
-            // state-conditioned color and width. The widget paints the SAME 4
-            // edge primitives in every state at z-layer 3 — only the colors
-            // and edge thickness are modulated. INV-FC-NO-NEW-GEOMETRY: no
-            // new primitive is introduced when focus or capture engages.
-            //
-            // Resting: 4 edges, top+left in `borders.shadow`, bottom+right in
-            // `borders.highlight`, thickness 1 physical pixel — sunken
-            // sculpted look.
-            // Focused (Navigation): 4 edges all in `borders.focus`, thickness
-            // `focus_ring.focused_width` (1.0 logical pixel) — uniform colored
-            // border.
-            // Captured (Capture mode): 4 edges all in `borders.focus`,
-            // thickness `focus_ring.captured_width` (2.0 logical pixels) —
-            // uniform colored border, thicker.
-            let (border_color, border_w_logical) =
-                t.control_border(cx.is_focused(), cx.has_capture(), false);
-            let edge_thick = if cx.is_focused() {
+            let edge_thick = if cx.is_focused() || cx.has_capture() {
                 // Snap the focus-border width to a whole number of physical
                 // pixels so all four edges land on the pixel grid and rasterize
                 // crisply and evenly. A raw logical width is fractional in
                 // physical pixels at non-integer DPI scales, which smears the
                 // vertical edges and makes the sides look uneven (the resting
                 // border avoids this by using `one_px`).
-                (border_w_logical * scale).round().max(1.0) / scale
+                (chrome.border_width * scale).round().max(1.0) / scale
             } else {
                 one_px
             };
-            let top_color = if cx.is_focused() {
-                border_color
-            } else {
-                t.colors.borders.shadow
-            };
-            let left_color = top_color;
-            let bottom_color = if cx.is_focused() {
-                border_color
-            } else {
-                t.colors.borders.highlight
-            };
-            let right_color = bottom_color;
 
-            // Top edge — full width, top-aligned.
-            cx.scene
-                .push_rect(RectF::new(bx, by, bw, edge_thick), top_color, 3, None);
-            // Left edge — vertically inset to avoid corner overlap.
-            cx.scene.push_rect(
-                RectF::new(bx, by + edge_thick, edge_thick, bh - 2.0 * edge_thick),
-                left_color,
-                3,
+            let radius =
+                t.chrome_radius(ControlChromeCategory::RecessedEditable, geom.radius, false);
+            cx.scene.push_rounded_rect(
+                snapped,
+                chrome.border_color,
+                RoundedCorners::uniform(radius),
+                2,
                 None,
             );
-            // Bottom edge — full width, bottom-aligned.
-            cx.scene.push_rect(
-                RectF::new(bx, bb - edge_thick, bw, edge_thick),
-                bottom_color,
-                3,
-                None,
+            let inset_rect = RectF::new(
+                bx + edge_thick,
+                by + edge_thick,
+                (bw - edge_thick * 2.0).max(0.0),
+                (bh - edge_thick * 2.0).max(0.0),
             );
-            // Right edge — vertically inset to avoid corner overlap.
-            cx.scene.push_rect(
-                RectF::new(
-                    br - edge_thick,
-                    by + edge_thick,
-                    edge_thick,
-                    bh - 2.0 * edge_thick,
-                ),
-                right_color,
+            cx.scene.push_rounded_rect(
+                inset_rect,
+                bg_color,
+                RoundedCorners::uniform((radius - edge_thick).max(0.0)),
                 3,
-                None,
+                cx.scene_key,
             );
         }
 

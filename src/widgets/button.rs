@@ -9,9 +9,10 @@ use crate::core::layout::{
     Borders, Constraints, LayoutResult, Margins, Padding, compute_box_model, shrink_constraints,
 };
 use crate::core::math::{RectF, Size, snap_to_physical};
-use crate::core::paint::{Color, ColorStop, GradientDef, GradientKind, LAYER_FOCUS};
+use crate::core::paint::{LAYER_FOCUS, RoundedCorners};
 use crate::core::scene_identity::SceneNodeKey;
 use crate::core::text_engine::{compute_control_text_baseline_y, draw_text_debug_overlay};
+use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
 use crate::core::widget::WidgetDowncast;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::core::widget_tree::NodeId;
@@ -273,106 +274,28 @@ impl Widget for Button {
             let visual_pressed =
                 self.state == ButtonState::Pressed || self.keyboard_pulse_active.get();
 
-            // Draw background based on visual press state
-            // Use dedicated control tokens for proper contrast (no accent colors)
-            let bg_color = if visual_pressed {
-                cx.theme.colors.controls.background_pressed
-            } else if self.state == ButtonState::Hovered {
-                cx.theme.colors.controls.background_hover
-            } else {
-                cx.theme.colors.controls.background
-            };
-
-            // ========================================================================
-            // SPEC-HAL-096A: Experimental DecorationStack path
-            // Feature-gated to verify visual equivalence before full migration.
-            //
-            // INVARIANT CONTRACT (non-negotiable):
-            //   - background z = 2
-            //   - hover z = 3
-            //   - focus z = LAYER_FOCUS (5)
-            //   - radius source = theme.geometry.button.radius
-            //   - hover alpha formula = hover_t² × max_alpha
-            //
-            // DecorationStack::paint() enforces this exact ordering:
-            //   1. Background (base_z)
-            //   2. Border (base_z, if present)
-            //   3. Hover (base_z + 1)
-            //   4. Focus (LAYER_FOCUS)
-            //
-            // Any reordering or z-index change breaks visual equivalence.
-            // ========================================================================
             {
-                // Draw background with border radius from theme
-                // rect is already absolute coordinates from paint_node()
-                // SPEC-HAL-083: Only the primary primitive gets the scene key.
-                // Sub-primitives (border, overlays) use None to avoid duplicate keys.
-                let radius = cx.theme.geometry.button.radius;
-                // Fresnel/Aero-style 4-stop vertical gradient: bright glossy
-                // band in the top half, sharp transition near the midpoint,
-                // darker base below. Pressed inverts the highlight to the
-                // bottom for a "pressed in" feel.
-                let stops: Vec<ColorStop> = if visual_pressed {
-                    vec![
-                        ColorStop {
-                            offset: 0.00,
-                            color: bg_color.darken(0.04),
-                        },
-                        ColorStop {
-                            offset: 0.50,
-                            color: bg_color.darken(0.01),
-                        },
-                        ColorStop {
-                            offset: 0.55,
-                            color: bg_color.lighten(0.06),
-                        },
-                        ColorStop {
-                            offset: 1.00,
-                            color: bg_color.lighten(0.10),
-                        },
-                    ]
+                let chrome_state = if visual_pressed {
+                    ControlChromeState::Pressed
                 } else if self.state == ButtonState::Hovered {
-                    vec![
-                        ColorStop {
-                            offset: 0.00,
-                            color: bg_color.lighten(0.14),
-                        },
-                        ColorStop {
-                            offset: 0.45,
-                            color: bg_color.lighten(0.08),
-                        },
-                        ColorStop {
-                            offset: 0.50,
-                            color: bg_color.lighten(0.01),
-                        },
-                        ColorStop {
-                            offset: 1.00,
-                            color: bg_color.darken(0.02),
-                        },
-                    ]
+                    ControlChromeState::Hovered
                 } else {
-                    vec![
-                        ColorStop {
-                            offset: 0.00,
-                            color: bg_color.lighten(0.10),
-                        },
-                        ColorStop {
-                            offset: 0.45,
-                            color: bg_color.lighten(0.06),
-                        },
-                        ColorStop {
-                            offset: 0.50,
-                            color: bg_color.darken(0.01),
-                        },
-                        ColorStop {
-                            offset: 1.00,
-                            color: bg_color.darken(0.04),
-                        },
-                    ]
+                    ControlChromeState::Idle
                 };
+                let chrome = cx.theme.control_chrome(
+                    ControlChromeCategory::RaisedClickable,
+                    chrome_state,
+                    ControlValidationState::Neutral,
+                );
+                let bg_color = chrome.fill.unwrap_or(cx.theme.colors.controls.background);
+                let radius = cx.theme.chrome_radius(
+                    ControlChromeCategory::RaisedClickable,
+                    cx.theme.geometry.button.radius,
+                    false,
+                );
 
-                // SPEC-HAL-093 v3: per-coordinate snap to physical pixel grid;
-                // 1-physical-pixel border thickness regardless of DPI.
+                // SPEC-HAL-332: raised controls use solid tonal fills and a
+                // token hairline border. No gradient, glow, or sculpted bevel.
                 let scale = cx.scale_factor;
                 let one_px = cx.one_px();
                 let bx = snap_to_physical(rect.x, scale);
@@ -383,117 +306,44 @@ impl Widget for Button {
                 let bh = bb - by;
                 let snapped_rect = RectF::new(bx, by, bw, bh);
 
-                cx.scene.push_gradient_rect(
+                cx.scene.push_rounded_rect(
                     snapped_rect,
-                    radius,
-                    &GradientDef {
-                        kind: GradientKind::Linear,
-                        stops,
-                        p0: (0.0, 0.0),
-                        p1: (0.0, 1.0),
-                    },
+                    bg_color,
+                    RoundedCorners::uniform(radius),
                     2,
                     cx.scene_key,
                 );
-
-                let (highlight, shadow) = if visual_pressed {
-                    // Pressed: INVERT sculpting (raised → sunken)
-                    (
-                        cx.theme.colors.borders.shadow,
-                        cx.theme.colors.borders.highlight,
-                    )
-                } else {
-                    // Normal/Hover: raised (highlight top-left, shadow bottom-right)
-                    (
-                        cx.theme.colors.borders.highlight,
-                        cx.theme.colors.borders.shadow,
-                    )
-                };
-
-                // Top edge — exactly 1 physical pixel
-                cx.scene
-                    .push_rect(RectF::new(bx, by, bw, one_px), highlight, 3, None);
-                // Left edge
-                cx.scene.push_rect(
-                    RectF::new(bx, by + one_px, one_px, bh - 2.0 * one_px),
-                    highlight,
-                    3,
-                    None,
-                );
-                // Bottom edge
-                cx.scene
-                    .push_rect(RectF::new(bx, bb - one_px, bw, one_px), shadow, 3, None);
-                // Right edge
-                cx.scene.push_rect(
-                    RectF::new(br - one_px, by + one_px, one_px, bh - 2.0 * one_px),
-                    shadow,
+                cx.scene.push_border_rounded_rect(
+                    snapped_rect,
+                    chrome.border_color,
+                    one_px,
+                    RoundedCorners::uniform(radius),
                     3,
                     None,
                 );
 
-                // SPEC-HAL-093 v3: Focus = thickened dark border (2 physical px), NOT colored ring
+                // Focus = shared hairline ring, no glow.
                 let focus_alpha = self.focus_t.get();
                 if focus_alpha > 0.001 {
-                    let focus_color = cx.theme.colors.borders.focus.with_alpha(focus_alpha);
-                    let two_px = 2.0 * one_px;
-                    // Top
-                    cx.scene.push_rect(
-                        RectF::new(bx, by, bw, two_px),
-                        focus_color,
+                    let focus_chrome = cx.theme.control_chrome(
+                        ControlChromeCategory::RaisedClickable,
+                        if visual_pressed {
+                            ControlChromeState::Captured
+                        } else {
+                            ControlChromeState::Focused
+                        },
+                        ControlValidationState::Neutral,
+                    );
+                    cx.scene.push_border_rounded_rect(
+                        snapped_rect,
+                        focus_chrome.focus_color.with_alpha(focus_alpha),
+                        focus_chrome.focus_width,
+                        RoundedCorners::uniform(radius),
                         LAYER_FOCUS,
                         None,
                     );
-                    // Left
-                    cx.scene.push_rect(
-                        RectF::new(bx, by, two_px, bh),
-                        focus_color,
-                        LAYER_FOCUS,
-                        None,
-                    );
-                    // Bottom
-                    cx.scene.push_rect(
-                        RectF::new(bx, bb - two_px, bw, two_px),
-                        focus_color,
-                        LAYER_FOCUS,
-                        None,
-                    );
-                    // Right
-                    cx.scene.push_rect(
-                        RectF::new(br - two_px, by, two_px, bh),
-                        focus_color,
-                        LAYER_FOCUS,
-                        None,
-                    );
-                }
-
-                // SPEC-HAL-021-A: Draw animated pressed overlay using pressed_t as alpha
-                // Pressed overlay is a darkening effect (black overlay)
-                let pressed_alpha = self.pressed_t.get();
-                if pressed_alpha > 0.001 {
-                    // Quadratic ramp for smooth visual response
-                    // Alpha contract: pass STRAIGHT alpha to GPU, shader premultiplies
-                    let alpha = pressed_alpha * pressed_alpha * cx.theme.styles.pressed.max_alpha;
-                    let overlay_color = Color::from_srgb(0.0, 0.0, 0.0, alpha); // Black overlay (straight)
-
-                    cx.scene.push_rect(rect, overlay_color, 3, None);
-                }
-
-                // SPEC-HAL-021: Draw animated hover overlay using hover_t as alpha
-                // Only draw hover overlay when NOT in Pressed state (pressed takes visual priority)
-                // This prevents double-overlay that washes out button appearance
-                let hover_alpha = self.hover_t.get();
-                if hover_alpha > 0.001 && !visual_pressed {
-                    // Light overlay for hover brightening effect
-                    // Quadratic ramp gives faster visual response without harsh snap
-                    // Alpha contract: pass STRAIGHT alpha to GPU, shader premultiplies
-                    let alpha = hover_alpha * hover_alpha * cx.theme.styles.hover.max_alpha;
-                    let overlay_color = Color::from_srgb(1.0, 1.0, 1.0, alpha); // White overlay (straight)
-
-                    cx.scene.push_rect(rect, overlay_color, 3, None);
                 }
             }
-
-            // SPEC-HAL-021-A: Pressed overlay now handled above
 
             // Paint text with proper vertical centering
             // Source priority: standalone text → child Label's text_info

@@ -9,6 +9,7 @@ use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::paint::{Color, LAYER_CONTENT, RoundedCorners};
 use crate::core::text_engine::compute_control_text_baseline_y;
+use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
@@ -229,8 +230,20 @@ impl Widget for SegmentedControl {
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         let geom = &cx.theme.geometry.segmented_control;
-        let radius = geom.radius;
+        let radius =
+            cx.theme
+                .chrome_radius(ControlChromeCategory::BinarySelector, geom.radius, false);
         let font_size = cx.theme.typography.font_size;
+        let selector_chrome = cx.theme.control_chrome(
+            ControlChromeCategory::BinarySelector,
+            ControlChromeState::Idle,
+            ControlValidationState::Neutral,
+        );
+        let selected_chrome = cx.theme.control_chrome(
+            ControlChromeCategory::RaisedClickable,
+            ControlChromeState::Idle,
+            ControlValidationState::Neutral,
+        );
 
         // Consume hover animation
         if let Some(handle) = self.hover_anim.get() {
@@ -258,7 +271,9 @@ impl Widget for SegmentedControl {
             let corners = self.selected_corners(self.selected, radius);
             cx.scene.push_rounded_rect(
                 seg_rect,
-                cx.theme.colors.controls.background,
+                selected_chrome
+                    .fill
+                    .unwrap_or(cx.theme.colors.controls.background),
                 corners,
                 LAYER_CONTENT + 1,
                 None,
@@ -303,26 +318,37 @@ impl Widget for SegmentedControl {
         // Outer border
         cx.scene.push_border_rounded_rect(
             rect,
-            cx.theme.colors.borders.default,
-            1.0,
+            selector_chrome.border_color,
+            selector_chrome.border_width,
             RoundedCorners::uniform(radius),
             LAYER_CONTENT + 2,
             None,
         );
 
-        // Focus ring on focused segment
+        // Focus ring on focused segment — SPEC-HAL-332 Phase 2:
+        // ControlFocusStyle::HairlineRing sourced from the shared chrome
+        // contract (no bespoke accent color / outset / radius math).
         if self.focused {
             if let Some(fi) = self.focused_index {
                 if fi < self.segment_x_offsets.len() {
+                    let chrome = cx.theme.control_chrome(
+                        ControlChromeCategory::BinarySelector,
+                        ControlChromeState::Focused,
+                        ControlValidationState::Neutral,
+                    );
+                    let ring_radius = cx.theme.chrome_radius(
+                        ControlChromeCategory::BinarySelector,
+                        radius,
+                        false,
+                    );
                     let seg_x = rect.x + self.segment_x_offsets[fi];
                     let seg_w = self.segment_widths[fi];
-                    let focus_rect =
-                        RectF::new(seg_x - 1.0, rect.y - 1.0, seg_w + 2.0, rect.height + 2.0);
-                    let corners = self.selected_corners(fi, radius + 1.0);
+                    let focus_rect = RectF::new(seg_x, rect.y, seg_w, rect.height);
+                    let corners = self.selected_corners(fi, ring_radius);
                     cx.scene.push_border_rounded_rect(
                         focus_rect,
-                        cx.theme.colors.accents.primary,
-                        1.5,
+                        chrome.focus_color,
+                        chrome.focus_width,
                         corners,
                         LAYER_CONTENT + 3,
                         None,

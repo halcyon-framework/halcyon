@@ -4,8 +4,8 @@ use halcyon::core::paint::Color;
 use halcyon::core::widget::Widget;
 use halcyon::core::widget_tree::{NodeId, WidgetTree};
 use halcyon::plot::{
-    AxisAuthority, BarPoint, BarSeries, BarStyle, CandleSeries, DataBounds, LabelConfig, LineSeries,
-    LineStyle, Plot, PlotRenderPool, Probe, RenderCandle, ViewState,
+    AxisAuthority, BarPoint, BarSeries, BarStyle, CandleSeries, DataBounds, LabelConfig,
+    LineSeries, LineStyle, Plot, PlotRenderPool, Probe, RenderCandle, ViewState,
 };
 use halcyon::prelude::*;
 use std::sync::{Arc, Mutex};
@@ -274,9 +274,12 @@ fn build_plot_grid(
     cx.tree.set_flex(col_stack, FlexParams::flexible(1.0));
 
     for r in 0..rows {
-        let row =
-            cx.tree
-                .add_child(col_stack, Box::new(Flex::row().with_spacing(2.0)), None, r as i16);
+        let row = cx.tree.add_child(
+            col_stack,
+            Box::new(Flex::row().with_spacing(2.0)),
+            None,
+            r as i16,
+        );
         cx.tree.set_flex(row, FlexParams::flexible(1.0));
 
         for c in 0..cols {
