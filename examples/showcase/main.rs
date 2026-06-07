@@ -917,10 +917,11 @@ impl Screen for ShowcaseScreen {
         let theme_writer = self.binder.writer();
 
         // BG prepass: Panel as root (bare Flex causes INV-BG-PREPASS crash).
-        // Neither the Panel nor the outer Flex bakes a background: a Panel with
-        // no background paints theme.colors.surfaces.content live at paint, and
-        // the Flex stays transparent over it. The whole root surface is therefore
-        // theme-reactive, so a theme switch re-themes via repaint with no rebuild.
+        // Neither the Panel nor the outer Flex bakes a background: a full-bleed
+        // Panel with no background paints theme.colors.surfaces.base0 live at
+        // paint, and the Flex stays transparent over it. The whole root surface
+        // is therefore theme-reactive, so a theme switch re-themes via repaint
+        // with no rebuild.
         let panel_node = cx.mount_child(Box::new(Label::new("")));
         let outer = cx
             .tree

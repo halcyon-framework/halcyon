@@ -4,6 +4,15 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.26.0-alpha] — 2026-06-07
+
+### Added
+- **Gauge background inheritance** (`src/widgets/gauge.rs`) — adds `GaugeConfig::background_color` so radial gauges can either inherit their parent surface by default or opt into an explicit background slab.
+
+### Changed
+- **Light theme surface hierarchy** (`src/core/theme.rs`) — trials the lighter neutral light-mode palette with clear root chassis, panel, content, border, hover, selection, and semantic tokens.
+- **Root and section surface painting** (`src/widgets/panel.rs`, `src/widgets/groupbox.rs`, `examples/showcase/main.rs`) — full-bleed plain Panels now resolve to `surfaces.base0`, ordinary Panels keep `surfaces.content`, and light GroupBoxes paint a real panel fill instead of a transparent fieldset over the window chassis.
+
 ## [0.25.0-alpha] — 2026-06-07
 
 ### Added

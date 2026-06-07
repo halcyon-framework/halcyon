@@ -229,10 +229,20 @@ impl Widget for GroupBox {
         let label_margin_left = cx.theme.padding.m;
         let label_gap = cx.theme.spacing.s;
 
-        // Resolve theme colors
-        // SPEC-HAL-093 v3: etched (groove) border — shadow outer, highlight inner.
-        let shadow_color = cx.theme.colors.borders.shadow;
-        let highlight_color = cx.theme.colors.borders.highlight;
+        // Resolve theme colors.
+        // Dark keeps the etched groove. Light uses a quieter technical rule so
+        // section chrome does not overpower editable/command controls.
+        let is_dark = cx.theme.is_dark();
+        let shadow_color = if is_dark {
+            cx.theme.colors.borders.shadow
+        } else {
+            cx.theme.colors.borders.subtle
+        };
+        let highlight_color = if is_dark {
+            cx.theme.colors.borders.highlight
+        } else {
+            cx.theme.colors.surfaces.base0
+        };
         let label_color = self
             .label_color
             .unwrap_or(cx.theme.colors.typography.primary);
@@ -254,8 +264,12 @@ impl Widget for GroupBox {
         let bw = br - bx;
         let bh = bb - by;
 
+        let panel_fill = self
+            .background
+            .or_else(|| (!is_dark).then_some(cx.theme.colors.surfaces.level1));
+
         // 3. Draw background (inside border area only)
-        if let Some(bg_color) = self.background {
+        if let Some(bg_color) = panel_fill {
             cx.scene
                 .push_rect(RectF::new(bx, by, bw, bh), bg_color, 1, cx.scene_key);
         }
@@ -367,10 +381,13 @@ impl Widget for GroupBox {
             let chip_pad_y = one_px * 2.0;
             let chip_y = label_y - chip_pad_y;
             let chip_h = label_height + chip_pad_y * 2.0;
-            // Caption chip uses the GroupBox's own background if set,
-            // otherwise surfaces.card so the chip is always visible
-            // as a subtle badge — even on a base0 canvas.
-            let chip_color = cx.theme.colors.surfaces.card;
+            // Light mode blends the legend cutout into the chassis instead of
+            // making it a badge. Dark keeps the higher card contrast.
+            let chip_color = panel_fill.unwrap_or(if is_dark {
+                cx.theme.colors.surfaces.card
+            } else {
+                cx.theme.colors.surfaces.level1
+            });
             cx.scene.push_rect(
                 RectF::new(gap_start, chip_y, gap_end - gap_start, chip_h),
                 chip_color,

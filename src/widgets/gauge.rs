@@ -32,6 +32,8 @@ pub struct GaugeConfig {
     pub thickness: f32,
     /// Track background color. None = theme border subtle.
     pub track_color: Option<Color>,
+    /// Optional widget background slab. None = inherit parent surface.
+    pub background_color: Option<Color>,
     /// Fill arc color. None = theme accent primary.
     pub fill_color: Option<Color>,
     /// Fill color for negative direction (value < origin).
@@ -65,6 +67,7 @@ impl Default for GaugeConfig {
             label: None,
             thickness: 0.15,
             track_color: None,
+            background_color: None,
             fill_color: None,
             fill_color_negative: None,
             fill_style: GaugeFillStyle::Solid,
@@ -264,10 +267,12 @@ impl Widget for Gauge {
             GaugeFillStyle::IntensityRampReverse => 4u32,
         };
 
-        // Background rect for LCD text AA (INV-BG-TEXT-COHERENCE).
-        // RadialGauge pipeline doesn't participate in BG prepass.
-        cx.scene
-            .push_rect(rect, cx.theme.colors.surfaces.level1, LAYER_CONTENT, None);
+        // Optional background slab. Default is transparent/inherited; the
+        // application surface or parent panel supplies the BG prepass primitive.
+        if let Some(background_color) = cfg.background_color {
+            cx.scene
+                .push_rect(rect, background_color, LAYER_CONTENT, None);
+        }
 
         // Tick mark params
         let tick_color = [0.6, 0.6, 0.6, 1.0];

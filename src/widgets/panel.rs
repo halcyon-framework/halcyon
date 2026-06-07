@@ -21,7 +21,8 @@ pub struct Panel {
     pub border: Borders,
     pub radius: CornerRadius,
     /// Background color. None = `surfaces.card` for Card mode (title is
-    /// Some), `surfaces.content` for plain Panel.
+    /// Some), `surfaces.base0` for full-bleed root Panels, and
+    /// `surfaces.content` for ordinary plain Panels.
     pub background: Option<Color>,
     /// Optional title rendered as painted chrome at the top of the content
     /// area, with a 1px separator below. Purely visual — not a child widget.
@@ -40,7 +41,7 @@ impl Panel {
             border: Borders::new(1.0, Color::TRANSPARENT),
             // INV-CONSTRUCTOR-FALLBACK: Inert default; synced from theme in layout()
             radius: CornerRadius::all(6.0),
-            background: None, // Default: use theme.colors.surfaces.content
+            background: None, // Default: resolved dynamically in paint()
             title: None,
         }
     }
@@ -167,17 +168,24 @@ impl Widget for Panel {
             rect.height - self.margin.vertical(),
         );
 
-        // Plain Panel defaults to `surfaces.content` — the canonical
-        // application-surface token that matches `list.row_background` in
-        // both dark and light themes. This makes Panel-as-root produce a
-        // surface seamless with embedded data widgets (PE body, List
-        // body, TreeView body), satisfying SPEC-HAL-332A §4.3 (consistent
-        // surface direction). Card mode uses `surfaces.card` — a dedicated
-        // elevation token, slightly lighter than content, calibrated per
-        // theme.
+        // Plain Panels have two roles:
+        // - full-bleed root/chassis panels (zero padding + zero border) use
+        //   `surfaces.base0`, so the application window background is visible
+        //   and theme-reactive;
+        // - ordinary content panels use `surfaces.content`, preserving the
+        //   data/editor surface continuity expected by list/property widgets.
+        // Card mode uses `surfaces.card` — a dedicated elevation token,
+        // calibrated per theme.
+        let is_full_bleed_plain_panel = self.title.is_none()
+            && self.padding.horizontal() == 0.0
+            && self.padding.vertical() == 0.0
+            && self.border.width.horizontal() == 0.0
+            && self.border.width.vertical() == 0.0;
         let bg_color = self.background.unwrap_or_else(|| {
             if self.title.is_some() {
                 cx.theme.colors.surfaces.card
+            } else if is_full_bleed_plain_panel {
+                cx.theme.colors.surfaces.base0
             } else {
                 cx.theme.colors.surfaces.content
             }
