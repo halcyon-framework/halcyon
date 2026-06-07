@@ -4521,18 +4521,32 @@ impl AppRoot {
                     tree.remove_node(old_node);
                 }
 
-                // Build and mount new widget
-                let mut frame_cx = ScreenFrameContext {
-                    app: &mut self.context,
-                    tree,
-                    parent_node: self.root_node,
-                };
-                let _root_widget = entry.screen.build(&mut frame_cx);
+                // Build and mount new widget.
+                let before_children = tree.children(self.root_node);
+                {
+                    let mut frame_cx = ScreenFrameContext {
+                        app: &mut self.context,
+                        tree,
+                        parent_node: self.root_node,
+                    };
+                    let _ = entry.screen.build(&mut frame_cx);
+                }
 
-                // Store the mounted node in AppRoot (not in entry)
-                // The base screen widget is the first child after modals
-                let children = tree.children(self.root_node);
-                self.base_screen_node = children.first().copied();
+                // Store the mounted node in AppRoot (not in entry). This must be
+                // derived from the exact insertion delta, not root child position:
+                // root overlays such as ToastWidget may already be mounted.
+                let after_children = tree.children(self.root_node);
+                let mounted_children: Vec<NodeId> = after_children
+                    .iter()
+                    .copied()
+                    .filter(|node| !before_children.contains(node))
+                    .collect();
+                assert_eq!(
+                    mounted_children.len(),
+                    1,
+                    "INV-REBUILD-ROOT: Screen::build must mount exactly one root widget"
+                );
+                self.base_screen_node = mounted_children.first().copied();
 
                 // Mark root dirty so layout re-runs for new children
                 tree.mark_layout_dirty(self.root_node);
@@ -4584,17 +4598,30 @@ impl AppRoot {
                         tree.remove_node(old_node);
                     }
 
-                    // Build and mount new widget
-                    let mut frame_cx = ScreenFrameContext {
-                        app: &mut self.context,
-                        tree,
-                        parent_node: self.root_node,
-                    };
-                    let _modal_widget = entry.screen.build(&mut frame_cx);
+                    // Build and mount new widget.
+                    let before_children = tree.children(self.root_node);
+                    {
+                        let mut frame_cx = ScreenFrameContext {
+                            app: &mut self.context,
+                            tree,
+                            parent_node: self.root_node,
+                        };
+                        let _ = entry.screen.build(&mut frame_cx);
+                    }
 
-                    // Store the mounted node (last child of root_node after build)
-                    let children = tree.children(self.root_node);
-                    entry.mounted_node = children.last().copied();
+                    // Store the mounted node by exact insertion delta, not sibling order.
+                    let after_children = tree.children(self.root_node);
+                    let mounted_children: Vec<NodeId> = after_children
+                        .iter()
+                        .copied()
+                        .filter(|node| !before_children.contains(node))
+                        .collect();
+                    assert_eq!(
+                        mounted_children.len(),
+                        1,
+                        "INV-REBUILD-MODAL: modal Screen::build must mount exactly one root widget"
+                    );
+                    entry.mounted_node = mounted_children.first().copied();
 
                     // Modal subtrees must be hit-tested BEFORE the base screen.
                     // hit_test_node sorts children by z_order descending, so a higher
