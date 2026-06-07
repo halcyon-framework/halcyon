@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.24.0-alpha] — 2026-06-07
+
+### Added
+- **ControlChrome contract scaffolding (SPEC-HAL-332 Phase 1)** (`src/core/theme.rs`) — shared control-chrome vocabulary so interactive controls can resolve fill/border/radius/focus from one source instead of re-deriving chrome per widget. Adds public types `ControlChromeCategory` (`RaisedClickable`/`RecessedEditable`/`BinarySelector`/`TrackRange`/`SectionContainer`), `ControlChromeState` (`Idle`/`Hovered`/`Pressed`/`Focused`/`Captured`/`Disabled`/`Selected`), `ControlValidationState` (`Neutral`/`Error`/`Warning`/`Success`), `ControlFocusStyle` (`None`/`HairlineRing`/`BorderShift`/`IndicatorStroke`/`EdgeStripe`), and the returned `ControlChromeSpec`. Adds `Theme::control_chrome(category, state, validation) -> ControlChromeSpec` and `Theme::chrome_radius(category, requested, is_round) -> f32`. The selector uses existing tokens only (no new colors), consumes no shadow/glow parameters (focus is hairline/stroke/border-shift, never a glow per Principle 8), clamps functional radii to ≤2px (round indicators exempt), and applies validation as a border-color override (Error > Warning > Success > Neutral). Scaffolding only — no widget consumes it yet and no visual behavior changes; `Theme::control_border` is left in place.
+
 ## [0.23.1-alpha] — 2026-06-06
 
 ### Changed

@@ -1099,7 +1099,7 @@ impl ColorSpec {
         let accents = AccentColors {
             primary: Color::from_hex(0x4888C8),    // Dense professional blue
             hover: Color::from_hex(0x5898D8),      // Lift on hover
-            muted: Color::from_hex(0x4A8EE4),      // Selection tint — bright blue tuned for 35% alpha over dark surfaces
+            muted: Color::from_hex(0x4A8EE4), // Selection tint — bright blue tuned for 35% alpha over dark surfaces
             background: Color::from_hex(0x182430), // Very dark blue wash
         };
         let semantic = SemanticColors {
@@ -1747,6 +1747,82 @@ impl Default for FocusRingSpec {
 }
 
 // ============================================================================
+// ControlChrome: SPEC-HAL-332 shared control chrome contract (scaffolding)
+// ============================================================================
+//
+// A single shared vocabulary for control fill / border / radius / focus,
+// consumed by all interactive controls so chrome is defined once rather than
+// re-derived per widget. This phase (Phase 1) adds the types and the selector
+// methods only; no widget consumes them yet.
+
+/// The chrome archetype a control belongs to. Selects fill family, border
+/// idiom, radius cap, and the legal focus treatment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ControlChromeCategory {
+    /// Buttons, spin-box stepper buttons, segmented selected segment, chips.
+    RaisedClickable,
+    /// Text fields, text areas, combo-box trigger, spin-box value field.
+    RecessedEditable,
+    /// Checkbox, radio, switch, segmented control.
+    BinarySelector,
+    /// Slider, range slider, progress/busy track, track-bar.
+    TrackRange,
+    /// GroupBox, Panel, Container, section bands.
+    SectionContainer,
+}
+
+/// Interaction state, orthogonal to validation (see `ControlValidationState`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ControlChromeState {
+    Idle,
+    Hovered,
+    Pressed,
+    Focused,
+    Captured,
+    Disabled,
+    Selected,
+}
+
+/// Validation overlay applied on top of a `ControlChromeState`. Maps to
+/// `SemanticColors`; `Neutral` leaves the state's normal border in place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ControlValidationState {
+    Neutral,
+    Error,
+    Warning,
+    Success,
+}
+
+/// How focus is expressed. No glow, ever (SPEC-HAL-332 Principle 8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ControlFocusStyle {
+    /// No focus affordance painted by the contract.
+    None,
+    /// 1px hairline border in `borders.focus` following the control radius.
+    HairlineRing,
+    /// The control's resting border color-shifts to `borders.focus`.
+    BorderShift,
+    /// 1px `borders.focus` stroke around a round indicator/thumb.
+    IndicatorStroke,
+    /// Accent left-edge stripe (reserved for list rows).
+    EdgeStripe,
+}
+
+/// The resolved style a widget paints from. Returned by
+/// [`Theme::control_chrome`].
+#[derive(Debug, Clone, Copy)]
+pub struct ControlChromeSpec {
+    pub fill: Option<Color>,
+    pub border_color: Color,
+    pub border_width: f32,
+    pub radius: f32,
+    pub content_color: Color,
+    pub focus_style: ControlFocusStyle,
+    pub focus_color: Color,
+    pub focus_width: f32,
+}
+
+// ============================================================================
 // Theme: The single authoritative theme struct
 // ============================================================================
 
@@ -1895,6 +1971,146 @@ impl Theme {
             (self.colors.borders.focus, self.focus_ring.focused_width)
         } else {
             (self.colors.borders.default, 1.0)
+        }
+    }
+
+    /// SPEC-HAL-332 Control Chrome (Phase 1 scaffolding — no callers yet).
+    ///
+    /// Clamp a requested corner radius to the charter cap for `category`.
+    /// Round indicators/thumbs (`is_round == true`) are returned unchanged
+    /// (a circle is a deliberate semantic, not a rounded rectangle). All
+    /// functional categories — including `SectionContainer` — clamp to
+    /// `requested.min(2.0)` per SPEC-HAL-332 Principle 6. Geometry tokens
+    /// are not mutated here.
+    pub fn chrome_radius(
+        &self,
+        category: ControlChromeCategory,
+        requested: f32,
+        is_round: bool,
+    ) -> f32 {
+        let _ = category;
+        if is_round {
+            requested
+        } else {
+            requested.min(2.0)
+        }
+    }
+
+    /// SPEC-HAL-332 Control Chrome (Phase 1 scaffolding — no callers yet).
+    ///
+    /// Resolve the shared chrome style for a control archetype in a given
+    /// interaction state, with a validation overlay. Uses existing tokens
+    /// only; consumes no shadow/glow parameters (Principle 8). Focus is a
+    /// hairline / stroke / border-shift — never a glow.
+    pub fn control_chrome(
+        &self,
+        category: ControlChromeCategory,
+        state: ControlChromeState,
+        validation: ControlValidationState,
+    ) -> ControlChromeSpec {
+        let co = self.colors.controls;
+        let su = self.colors.surfaces;
+        let bo = self.colors.borders;
+        let ac = self.colors.accents;
+        let ty = self.colors.typography;
+        let li = self.colors.list;
+
+        // Width follows focus state: captured/focused use the focus-ring
+        // widths, every other state uses the standard 1px border token.
+        let width = match state {
+            ControlChromeState::Captured => self.focus_ring.captured_width,
+            ControlChromeState::Focused => self.focus_ring.focused_width,
+            _ => self.borders.b1,
+        };
+
+        let (fill, border_color, content_color, focus_style) = match category {
+            ControlChromeCategory::RaisedClickable => {
+                let fs = ControlFocusStyle::HairlineRing;
+                match state {
+                    ControlChromeState::Idle => (Some(co.background), co.border, co.text, fs),
+                    ControlChromeState::Hovered => {
+                        (Some(co.background_hover), co.border_hover, co.text, fs)
+                    }
+                    ControlChromeState::Pressed => {
+                        (Some(co.background_pressed), co.border_hover, co.text, fs)
+                    }
+                    ControlChromeState::Focused | ControlChromeState::Captured => {
+                        (Some(co.background), bo.focus, co.text, fs)
+                    }
+                    ControlChromeState::Disabled => (Some(co.background), bo.subtle, ty.muted, fs),
+                    ControlChromeState::Selected => (Some(ac.primary), ac.primary, ty.inverse, fs),
+                }
+            }
+            ControlChromeCategory::RecessedEditable => {
+                let fs = ControlFocusStyle::BorderShift;
+                match state {
+                    ControlChromeState::Focused | ControlChromeState::Captured => {
+                        (Some(su.content), bo.focus, ty.primary, fs)
+                    }
+                    ControlChromeState::Disabled => (Some(su.content), bo.subtle, ty.muted, fs),
+                    // Idle, Hovered, Pressed, Selected rest at the recessed
+                    // editable surface (inputs do not hover-fill).
+                    _ => (Some(su.content), bo.default, ty.primary, fs),
+                }
+            }
+            ControlChromeCategory::BinarySelector => {
+                let fs = ControlFocusStyle::HairlineRing;
+                match state {
+                    ControlChromeState::Idle => (Some(su.content), bo.default, ty.primary, fs),
+                    ControlChromeState::Hovered => (Some(su.level2), bo.default, ty.primary, fs),
+                    ControlChromeState::Pressed => (Some(su.level3), bo.default, ty.primary, fs),
+                    ControlChromeState::Focused | ControlChromeState::Captured => {
+                        (Some(su.content), bo.focus, ty.primary, fs)
+                    }
+                    ControlChromeState::Disabled => (Some(su.content), bo.subtle, ty.muted, fs),
+                    ControlChromeState::Selected => (Some(ac.primary), ac.primary, ty.inverse, fs),
+                }
+            }
+            ControlChromeCategory::TrackRange => {
+                let fs = ControlFocusStyle::IndicatorStroke;
+                match state {
+                    ControlChromeState::Idle => (Some(su.content), bo.default, ty.primary, fs),
+                    ControlChromeState::Hovered => (Some(ac.hover), bo.default, ty.primary, fs),
+                    ControlChromeState::Pressed | ControlChromeState::Selected => {
+                        (Some(ac.primary), bo.default, ty.primary, fs)
+                    }
+                    ControlChromeState::Focused | ControlChromeState::Captured => {
+                        (Some(su.content), bo.focus, ty.primary, fs)
+                    }
+                    ControlChromeState::Disabled => (Some(su.content), bo.subtle, ty.muted, fs),
+                }
+            }
+            ControlChromeCategory::SectionContainer => {
+                let fs = ControlFocusStyle::None;
+                match state {
+                    ControlChromeState::Disabled => (Some(su.level1), bo.subtle, ty.muted, fs),
+                    ControlChromeState::Selected => {
+                        (Some(li.row_selected), bo.subtle, ty.primary, fs)
+                    }
+                    // Idle, Hovered, Pressed, Focused, Captured: static chrome.
+                    _ => (Some(su.level1), bo.subtle, ty.primary, fs),
+                }
+            }
+        };
+
+        // Validation overlay (SPEC-HAL-332 §4 P3): overrides the border color
+        // only; precedence Error > Warning > Success > Neutral.
+        let border_color = match validation {
+            ControlValidationState::Error => self.colors.semantic.error,
+            ControlValidationState::Warning => self.colors.semantic.warning,
+            ControlValidationState::Success => self.colors.semantic.success,
+            ControlValidationState::Neutral => border_color,
+        };
+
+        ControlChromeSpec {
+            fill,
+            border_color,
+            border_width: width,
+            radius: self.radii.r0,
+            content_color,
+            focus_style,
+            focus_color: bo.focus,
+            focus_width: width,
         }
     }
 }
