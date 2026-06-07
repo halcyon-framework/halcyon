@@ -11,8 +11,8 @@ use halcyon::core::paint::Color;
 use halcyon::core::scroll_container::HorizontalScrollLink;
 use halcyon::core::widget::Widget;
 use halcyon::core::widget_tree::NodeId;
-use halcyon::model::breadcrumbs::{breadcrumbs_sink, BreadcrumbsSink};
-use halcyon::model::tab_bar::{tab_bar_sink, TabBarSink};
+use halcyon::model::breadcrumbs::{BreadcrumbsSink, breadcrumbs_sink};
+use halcyon::model::tab_bar::{TabBarSink, tab_bar_sink};
 use halcyon::prelude::*;
 use halcyon::widgets::breadcrumbs::{Breadcrumbs, CrumbId};
 use halcyon::widgets::divider::Divider;
@@ -22,7 +22,7 @@ use halcyon::widgets::gauge::{
 };
 use halcyon::widgets::groupbox::GroupBox;
 use halcyon::widgets::linear_gauge::{
-    paint_linear_gauge, LinearGauge, LinearGaugeConfig, LinearGaugeOrientation,
+    LinearGauge, LinearGaugeConfig, LinearGaugeOrientation, paint_linear_gauge,
 };
 use halcyon::widgets::list_view::{CellPainter, DefaultCellPainter, ListView};
 use halcyon::widgets::panel::Panel;
@@ -30,13 +30,13 @@ use halcyon::widgets::progress_bar::ProgressBar;
 use halcyon::widgets::scroll_area::ScrollArea;
 use halcyon::widgets::sparkline::{Sparkline, SparklineConfig};
 use halcyon::widgets::tab_bar::{TabBar, TabId};
+use halcyon::widgets::tabular_view::Column;
 use halcyon::widgets::tabular_view::column::ColumnId;
 use halcyon::widgets::tabular_view::data_adapter::{
     CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode,
     ValueState,
 };
 use halcyon::widgets::tabular_view::row::RowId;
-use halcyon::widgets::tabular_view::Column;
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -50,7 +50,7 @@ impl ShowcaseScreen {
     /// `parent` at `index`, and return the widget's NodeId (the Tip's child).
     /// `Tip` is non-hit-testable and layout-transparent, so the hosted control
     /// keeps its geometry and interaction.
-    fn add_tipped(
+    pub(crate) fn add_tipped(
         cx: &mut ScreenFrameContext<'_>,
         parent: NodeId,
         index: usize,

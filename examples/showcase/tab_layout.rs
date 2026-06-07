@@ -16,6 +16,7 @@
 //   │       └── Inspector — PropertyEditor v2 (3 sections × 3 editable String rows)
 //   └── Status bar      — Flex::row, natural height
 
+use crate::tip::Tip;
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::layout::{Alignment, FlexParams};
@@ -29,10 +30,8 @@ use halcyon::model::breadcrumbs::{BreadcrumbsSink, breadcrumbs_sink};
 use halcyon::model::tab_bar::{TabBarSink, tab_bar_sink};
 use halcyon::prelude::*;
 use halcyon::widgets::breadcrumbs::{Breadcrumbs, CrumbId};
-use halcyon::widgets::divider::Divider;
 use halcyon::widgets::combo_box::ComboBox;
-use halcyon::widgets::switch::Switch;
-use halcyon::widgets::text_area::TextArea;
+use halcyon::widgets::divider::Divider;
 use halcyon::widgets::flow_grid::FlowGrid;
 use halcyon::widgets::gauge::{
     Gauge, GaugeConfig, GaugeFillStyle, GaugeMode, GaugeTickMarks, GaugeZone,
@@ -52,6 +51,7 @@ use halcyon::widgets::property_editor_v2::{
 use halcyon::widgets::scroll_area::ScrollArea;
 use halcyon::widgets::sparkline::{Sparkline, SparklineConfig};
 use halcyon::widgets::split_pane::SplitPane;
+use halcyon::widgets::switch::Switch;
 use halcyon::widgets::tab_bar::{TabBar, TabId};
 use halcyon::widgets::tabular_view::Column;
 use halcyon::widgets::tabular_view::column::{ColumnId, ColumnModel};
@@ -60,14 +60,15 @@ use halcyon::widgets::tabular_view::data_adapter::{
     ValueState,
 };
 use halcyon::widgets::tabular_view::row::RowId;
+use halcyon::widgets::text_area::TextArea;
 use halcyon::widgets::tree_view::TreeView;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use std::fs;
-use std::path::{Path, PathBuf};
 
 use super::*;
 
@@ -374,12 +375,23 @@ impl ShowcaseScreen {
             0,
         );
 
-        for (i, &label) in ["Action", "Edit", "View", "Tools"].iter().enumerate() {
+        for (i, &(label, tip)) in [
+            ("Action", "Application actions"),
+            ("Edit", "Editing commands"),
+            ("View", "View options"),
+            ("Tools", "Utilities and settings"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let b_tip = cx
+                .tree
+                .add_child(toolbar, Box::new(Tip::new(tip)), None, i as i16);
             let b = cx.tree.add_child(
-                toolbar,
+                b_tip,
                 Box::new(Button::new(NodeId(0)).with_padding(6.0)),
                 None,
-                i as i16,
+                0,
             );
             let lbl = cx.tree.add_child(b, Box::new(Label::new(label)), None, 0);
             halcyon::replace_widget!(
@@ -539,12 +551,21 @@ impl ShowcaseScreen {
             None,
             0,
         );
-        for (i, &label) in ["Apply", "Reset"].iter().enumerate() {
+        for (i, &(label, tip)) in [
+            ("Apply", "Apply pending edits to the document"),
+            ("Reset", "Discard pending edits"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let b_tip = cx
+                .tree
+                .add_child(ws_subtoolbar, Box::new(Tip::new(tip)), None, i as i16);
             let b = cx.tree.add_child(
-                ws_subtoolbar,
+                b_tip,
                 Box::new(Button::new(NodeId(0)).with_padding(6.0)),
                 None,
-                i as i16,
+                0,
             );
             let lbl = cx.tree.add_child(b, Box::new(Label::new(label)), None, 0);
             halcyon::replace_widget!(
@@ -562,26 +583,44 @@ impl ShowcaseScreen {
             "TOML".into(),
         ]);
         mode_combo.set_input_text("Markdown".into());
-        let mode_combo_id = cx.tree.add_child(ws_subtoolbar, Box::new(mode_combo), None, 2);
-        cx.tree.set_flex(mode_combo_id, FlexParams::fixed(150.0));
+        let mode_tip = cx.tree.add_child(
+            ws_subtoolbar,
+            Box::new(Tip::new("Document syntax mode")),
+            None,
+            2,
+        );
+        cx.tree.set_flex(mode_tip, FlexParams::fixed(150.0));
+        cx.tree.add_child(mode_tip, Box::new(mode_combo), None, 0);
 
         // Editor toggles
-        cx.tree.add_child(
+        Self::add_tipped(
+            cx,
             ws_subtoolbar,
-            Box::new(Label::new("Wrap").with_size(11.0)),
-            None,
             3,
+            "Wrap long lines to the pane width",
+            Box::new(Label::new("Wrap").with_size(11.0)),
         );
-        cx.tree
-            .add_child(ws_subtoolbar, Box::new(Switch::on(true)), None, 4);
-        cx.tree.add_child(
+        Self::add_tipped(
+            cx,
             ws_subtoolbar,
-            Box::new(Label::new("Read-only").with_size(11.0)),
-            None,
-            5,
+            4,
+            "Wrap long lines to the pane width",
+            Box::new(Switch::on(true)),
         );
-        cx.tree
-            .add_child(ws_subtoolbar, Box::new(Switch::on(false)), None, 6);
+        Self::add_tipped(
+            cx,
+            ws_subtoolbar,
+            5,
+            "Open the document without allowing edits",
+            Box::new(Label::new("Read-only").with_size(11.0)),
+        );
+        Self::add_tipped(
+            cx,
+            ws_subtoolbar,
+            6,
+            "Open the document without allowing edits",
+            Box::new(Switch::on(false)),
+        );
 
         cx.tree
             .add_child(ws_col, Box::new(Divider::horizontal()), None, 1);
@@ -646,7 +685,8 @@ impl ShowcaseScreen {
         let ws_status_spacer = cx
             .tree
             .add_child(ws_status, Box::new(FlexSpacer::new()), None, 1);
-        cx.tree.set_flex(ws_status_spacer, FlexParams::flexible(1.0));
+        cx.tree
+            .set_flex(ws_status_spacer, FlexParams::flexible(1.0));
         let words_id = cx.tree.add_child(
             ws_status,
             Box::new(Label::new("Words: 0").with_size(11.0)),
