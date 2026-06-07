@@ -45,7 +45,9 @@ impl Widget for ContextMenu {
         _constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        LayoutResult::fit(Size::new(0.0, 0.0))
+        // Keep the overlay controller in paint traversal; fully collapsed
+        // children are skipped before paint_overlay is called.
+        LayoutResult::fit(Size::new(1.0, 1.0))
     }
 
     fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}

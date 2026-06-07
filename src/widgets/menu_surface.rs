@@ -131,11 +131,18 @@ impl MenuSurfaceOverlay {
         let row_height = cx.theme.list_geom.row_height_min;
         let padding_x = cx.theme.list_geom.padding_x;
 
+        let owner_is_popup = owner_abs_rect.is_none();
+
         // Cache geometry for handle_event (no theme access there)
         self.cached_row_height.set(row_height);
         self.cached_padding_x.set(padding_x);
-        self.cached_popup_offset_x.set(anchor.0 - widget_rect.x);
-        self.cached_popup_offset_y.set(anchor.1 - widget_rect.y);
+        if owner_is_popup {
+            self.cached_popup_offset_x.set(0.0);
+            self.cached_popup_offset_y.set(0.0);
+        } else {
+            self.cached_popup_offset_x.set(anchor.0 - widget_rect.x);
+            self.cached_popup_offset_y.set(anchor.1 - widget_rect.y);
+        }
 
         // Compute popup width from widest item label + icon + shortcut
         let mut max_label_width: f32 = 0.0;

@@ -569,13 +569,13 @@ impl Widget for ToastWidget {
             // Clip peek draw_rect to the strip visually above pos0_rect.
             // The overlap region [pos0_rect.y .. draw_rect.bottom] bleeds through
             // pos0's background regardless of z-layer, since they cover different areas.
-            let draw_rect = if position > 0
+            let collapsed_peek = position > 0
                 && matches!(
                     self.stack_state.get(),
                     StackState::Collapsed | StackState::Collapsing,
-                )
-                && pos0_rect.y > draw_rect.y
-            {
+                );
+
+            let draw_rect = if collapsed_peek && pos0_rect.y > draw_rect.y {
                 let clipped_h = (pos0_rect.y - draw_rect.y).max(0.0);
                 RectF::new(draw_rect.x, draw_rect.y, draw_rect.width, clipped_h)
             } else {
@@ -668,6 +668,10 @@ impl Widget for ToastWidget {
                 bg_layer,
                 None,
             );
+
+            if collapsed_peek {
+                continue;
+            }
 
             // Left accent stripe
             let accent_color_base = if entry.action.is_some() {
@@ -1006,7 +1010,8 @@ impl Widget for ToastWidget {
     }
 
     fn hit_testable(&self) -> bool {
-        let r = self.stack_rect.get();
-        r.width > 0.0 && r.height > 0.0
+        // Toast input is routed through overlay hit regions. The widget lays out
+        // full-screen for overlay placement and must not block base widgets.
+        false
     }
 }

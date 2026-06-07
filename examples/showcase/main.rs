@@ -580,8 +580,8 @@ fn spawn_proc_sampler(shared: Arc<Mutex<ProcSample>>) {
 
 fn proc_status_text(metrics: &Mutex<ProcSample>) -> String {
     match metrics.lock() {
-        Ok(s) if s.ready => format!("CPU {:>6.1}%  \u{00b7}  {:>4.0} MB", s.cpu, s.mem_mb),
-        _ => "CPU --%  \u{00b7}  -- MB".to_string(),
+        Ok(s) if s.ready => format!("CPU {:>5.1}% · {:>4.0} MB", s.cpu, s.mem_mb),
+        _ => "CPU --% · -- MB".to_string(),
     }
 }
 
@@ -702,6 +702,13 @@ struct ShowcaseScreen {
     console_start: Instant,
     console_next_gen: Instant,
     console_burst_remaining: u32,
+    overlay_context_menu: Option<(
+        halcyon::model::context_menu::ContextMenuHandle,
+        halcyon::model::context_menu::SelectionSink,
+    )>,
+    overlay_menu_button_id: Option<NodeId>,
+    overlay_dialog_handle: Option<halcyon::model::dialog::DialogHandle>,
+    overlay_status: String,
 }
 
 impl ShowcaseScreen {
@@ -743,6 +750,10 @@ impl ShowcaseScreen {
             console_start: Instant::now(),
             console_next_gen: Instant::now(),
             console_burst_remaining: 0,
+            overlay_context_menu: None,
+            overlay_menu_button_id: None,
+            overlay_dialog_handle: None,
+            overlay_status: "No overlay action yet".to_string(),
         }
     }
 }
@@ -864,7 +875,7 @@ impl ShowcaseScreen {
                 if let Some(label) = node.widget.as_any_mut().downcast_mut::<Label>() {
                     label.set_text(format!("{:>3.0} fps", self.fps));
                 }
-                node.dirty_flags = WidgetDirty::PaintOnly;
+                node.dirty_flags = WidgetDirty::LayoutAndPaint;
             }
         }
 
@@ -879,7 +890,7 @@ impl ShowcaseScreen {
                         uptime.as_secs() % 60,
                     ));
                 }
-                node.dirty_flags = WidgetDirty::PaintOnly;
+                node.dirty_flags = WidgetDirty::LayoutAndPaint;
             }
         }
     }
@@ -892,7 +903,7 @@ impl ShowcaseScreen {
                 if let Some(stat) = node.widget.as_any_mut().downcast_mut::<LiveStat>() {
                     stat.set_text(text);
                 }
-                node.dirty_flags = WidgetDirty::PaintOnly;
+                node.dirty_flags = WidgetDirty::LayoutAndPaint;
             }
         }
     }
@@ -1054,7 +1065,7 @@ impl Screen for ShowcaseScreen {
             outer,
             Box::new(
                 Flex::row()
-                    .with_spacing(16.0)
+                    .with_spacing(10.0)
                     .with_align_items(Alignment::Center)
                     .with_padding(EdgeInsets::new(3.0, 0.0, 3.0, 0.0)),
             ),
@@ -1075,18 +1086,20 @@ impl Screen for ShowcaseScreen {
         // Fixed-width status slots: values update in place, so the cluster never
         // reflows/slides and never clips. Widths are generous for worst-case text
         // at the 13px UI font.
-        cx.tree.set_flex(fps_id, FlexParams::fixed(58.0));
+        cx.tree.set_flex(fps_id, FlexParams::fixed(72.0));
         cx.tree
             .add_child(status_row, Box::new(Label::new("\u{2502}")), None, 2);
         let uptime_id = cx
             .tree
             .add_child(status_row, Box::new(Label::new(&uptime_str)), None, 3);
         self.uptime_label_id = Some(uptime_id);
-        cx.tree.set_flex(uptime_id, FlexParams::fixed(126.0));
+        cx.tree.set_flex(uptime_id, FlexParams::fixed(144.0));
         cx.tree
             .add_child(status_row, Box::new(Label::new("\u{2502}")), None, 4);
-        cx.tree
+        let gpu_id = cx
+            .tree
             .add_child(status_row, Box::new(Label::new("GPU: active")), None, 5);
+        cx.tree.set_flex(gpu_id, FlexParams::fixed(96.0));
         cx.tree
             .add_child(status_row, Box::new(Label::new("\u{2502}")), None, 6);
         let proc_id = cx.tree.add_child(
@@ -1096,13 +1109,15 @@ impl Screen for ShowcaseScreen {
             7,
         );
         self.proc_label_id = Some(proc_id);
-        cx.tree.set_flex(proc_id, FlexParams::fixed(164.0));
+        cx.tree.set_flex(proc_id, FlexParams::fixed(216.0));
 
         &mut self.placeholder
     }
 
-    fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
-        // Demo Law: never consume input, never consume Escape
+    fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
+        if self.current_section == Section::Overlays {
+            return self.handle_overlays_input(event, cx);
+        }
         false
     }
 
@@ -1146,6 +1161,8 @@ impl Screen for ShowcaseScreen {
                 cx.set_theme(Theme::light_with_density(density));
             }
         }
+
+        self.flush_overlay_actions(cx);
     }
 
     fn take_rebuild_flag(&mut self) -> bool {
@@ -1229,7 +1246,9 @@ impl Screen for ShowcaseScreen {
         }
     }
 
-    fn mark_rebuild(&mut self) {}
+    fn mark_rebuild(&mut self) {
+        self.needs_rebuild = true;
+    }
 
     fn on_enter(&mut self, _cx: &mut ScreenContext<'_>) {}
 }

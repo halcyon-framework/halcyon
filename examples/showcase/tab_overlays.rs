@@ -10,16 +10,23 @@
 // accepts no input (hit_testable = false) — tooltip hover is the only legal
 // interaction for a Display element.
 
-use halcyon::core::app::ScreenFrameContext;
-use halcyon::core::event::{Event, EventPhase};
+use halcyon::core::app::{ScreenContext, ScreenFrameContext};
+use halcyon::core::event::{Event, EventPhase, FusedInputEvent, PointerButton};
 use halcyon::core::layout::{Constraints, EdgeInsets, FlexParams, LayoutResult};
 use halcyon::core::math::{RectF, Size};
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::NodeId;
+use halcyon::model::context_menu::{Anchor, context_menu_handle};
+use halcyon::model::dialog::DialogHandle;
+use halcyon::model::menu_item::MenuItem;
+use halcyon::model::toast::ToastAction;
 use halcyon::model::tooltip::TooltipPayload;
 use halcyon::prelude::*;
 use halcyon::utils::id::WidgetInternalId;
-use halcyon::widgets::groupbox::GroupBox;
+use halcyon::widgets::context_menu::ContextMenu;
+use halcyon::widgets::dialog::{Dialog, DialogButton, DialogConfig};
+use halcyon::widgets::panel::Panel;
+use halcyon::widgets::section_header::SectionHeader;
 
 use super::*;
 
@@ -98,8 +105,49 @@ impl Widget for TooltipTarget {
     }
 }
 
+fn overlay_menu_items() -> Vec<MenuItem> {
+    vec![
+        MenuItem::ActionRow {
+            id: 1,
+            label: "Open".into(),
+            icon: None,
+            shortcut: None,
+            disabled: false,
+            submenu: None,
+        },
+        MenuItem::ActionRow {
+            id: 2,
+            label: "Inspect".into(),
+            icon: None,
+            shortcut: None,
+            disabled: false,
+            submenu: None,
+        },
+        MenuItem::Separator,
+        MenuItem::ActionRow {
+            id: 3,
+            label: "Dismiss".into(),
+            icon: None,
+            shortcut: None,
+            disabled: false,
+            submenu: None,
+        },
+    ]
+}
+
+fn overlay_menu_label(id: u32) -> &'static str {
+    match id {
+        1 => "Open",
+        2 => "Inspect",
+        3 => "Dismiss",
+        _ => "Unknown",
+    }
+}
+
 impl ShowcaseScreen {
     pub(super) fn build_overlays(&mut self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
+        let writer = self.binder.writer();
+
         let scroll = cx
             .tree
             .add_child(parent, Box::new(ScrollArea::new(NodeId(0))), None, 0);
@@ -117,75 +165,56 @@ impl ShowcaseScreen {
         );
         halcyon::replace_widget!(cx.tree, scroll, ScrollArea::new(outer));
 
-        let summary_row =
-            cx.tree
-                .add_child(outer, Box::new(Flex::row().with_spacing(8.0)), None, 0);
-
-        for (i, &(label, tip)) in [
-            (
-                "Tooltip Registry",
-                "24 active trigger rects, hover delay 500 ms, instant dismiss",
-            ),
-            (
-                "Modal Stack",
-                "1 focused layer, background input capture armed",
-            ),
-            (
-                "Toast Lane",
-                "3 queued notifications, oldest expires in 2.4 s",
-            ),
-            (
-                "Popup Surfaces",
-                "Anchored placement with viewport collision checks",
-            ),
-        ]
-        .iter()
-        .enumerate()
-        {
-            let tile = cx.tree.add_child(
-                summary_row,
-                Box::new(GroupBox::empty(label)),
-                None,
-                i as i16,
-            );
-            cx.tree.set_flex(tile, FlexParams::flexible(1.0));
-            cx.tree.add_child(tile, Box::new(Label::new(tip)), None, 0);
-        }
+        cx.tree.add_child(
+            outer,
+            Box::new(SectionHeader::new("Overlay Surfaces").with_secondary(
+                "Transient surfaces, placement policy, focus capture, and dismissal routing.",
+            )),
+            None,
+            0,
+        );
 
         let matrix_row = cx
             .tree
             .add_child(outer, Box::new(Flex::row().with_spacing(8.0)), None, 1);
 
-        // ── Tooltips (SPEC-HAL-226 / 226A) ───────────────────────
-        let tips = cx
+        let probe_panel = cx
             .tree
-            .add_child(matrix_row, Box::new(GroupBox::empty("Tooltips")), None, 0);
-        cx.tree.set_flex(tips, FlexParams::flexible(1.0));
-        cx.tree.add_child(
-            tips,
-            Box::new(Label::new(
-                "Hover targets register transient text surfaces without taking input capture.",
-            )),
+            .add_child(matrix_row, Box::new(Label::new("")), None, 0);
+        cx.tree.set_flex(probe_panel, FlexParams::flexible(1.0));
+        let tips = cx.tree.add_child(
+            probe_panel,
+            Box::new(Flex::column().with_spacing(8.0)),
             None,
             0,
         );
+        halcyon::replace_widget!(cx.tree, probe_panel, Panel::new(tips).with_padding(10.0));
+
+        cx.tree
+            .add_child(tips, Box::new(Label::new("Tooltip Surface")), None, 0);
+        cx.tree.add_child(
+            tips,
+            Box::new(Label::new("Target-registered overlay.")),
+            None,
+            1,
+        );
         let row = cx
             .tree
-            .add_child(tips, Box::new(Flex::row().with_spacing(8.0)), None, 1);
+            .add_child(tips, Box::new(Flex::row().with_spacing(8.0)), None, 2);
         for (i, &(label, tip)) in [
             (
-                "Render Queue",
-                "Submit the active batch to the GPU render queue",
+                "North",
+                "Tooltip manager owns timing, placement, and dismissal",
             ),
             (
-                "Color Pipeline",
-                "Open the color-management pipeline for this source",
+                "East",
+                "Tooltip uses a transient overlay surface, not a child panel",
             ),
-            ("Cache", "Inspect and purge the on-disk frame cache"),
             (
-                "Diagnostics",
-                "Show frame timing, allocations, and pipeline counters",
+                "Cursor",
+                "Display-only tooltip: no pointer capture, no action routing",
             ),
+            ("Disabled", "Disabled target can still expose help text"),
         ]
         .iter()
         .enumerate()
@@ -197,91 +226,399 @@ impl ShowcaseScreen {
                 i as i16,
             );
         }
+        let probe_table =
+            cx.tree
+                .add_child(tips, Box::new(Flex::column().with_spacing(3.0)), None, 3);
+        for (i, &(k, v)) in [
+            ("Owner", "TooltipManager"),
+            ("Widget", "TooltipSurface"),
+            ("Input", "display-only"),
+            ("Mount", "paint_overlay"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let line = cx.tree.add_child(
+                probe_table,
+                Box::new(Flex::row().with_spacing(12.0)),
+                None,
+                i as i16,
+            );
+            let key = cx.tree.add_child(line, Box::new(Label::new(k)), None, 0);
+            cx.tree.set_flex(key, FlexParams::fixed(92.0));
+            cx.tree.add_child(line, Box::new(Label::new(v)), None, 1);
+        }
 
-        let policy_box = cx.tree.add_child(
-            matrix_row,
-            Box::new(GroupBox::empty("Placement Policy")),
-            None,
-            1,
-        );
-        cx.tree.set_flex(policy_box, FlexParams::flexible(1.0));
-        let policy_col = cx.tree.add_child(
-            policy_box,
+        let menu_panel = cx
+            .tree
+            .add_child(matrix_row, Box::new(Label::new("")), None, 1);
+        cx.tree.set_flex(menu_panel, FlexParams::flexible(1.0));
+        let menu_col = cx.tree.add_child(
+            menu_panel,
             Box::new(Flex::column().with_spacing(8.0)),
             None,
             0,
         );
+        halcyon::replace_widget!(cx.tree, menu_panel, Panel::new(menu_col).with_padding(10.0));
         cx.tree.add_child(
-            policy_col,
-            Box::new(
-                halcyon::widgets::checkbox::Checkbox::checked(true).with_label("Clamp to viewport"),
-            ),
+            menu_col,
+            Box::new(Label::new("Context Menu Surface")),
             None,
             0,
         );
         cx.tree.add_child(
-            policy_col,
-            Box::new(
-                halcyon::widgets::checkbox::Checkbox::checked(true).with_label("Flip on collision"),
-            ),
+            menu_col,
+            Box::new(Label::new("Button anchor or right-click.")),
             None,
             1,
         );
-        cx.tree.add_child(
-            policy_col,
-            Box::new(
-                halcyon::widgets::checkbox::Checkbox::new().with_label("Allow pointer tunnel"),
-            ),
+
+        let menu_button_host = cx
+            .tree
+            .add_child(menu_col, Box::new(Label::new("")), None, 2);
+        self.overlay_menu_button_id = Some(menu_button_host);
+        let menu_button_label = cx.tree.add_child(
+            menu_button_host,
+            Box::new(Label::new("Open Context Menu")),
             None,
-            2,
+            0,
         );
-        cx.tree.add_child(
-            policy_col,
+        cx.tree.replace_widget_only(
+            menu_button_host,
             Box::new(
-                halcyon::widgets::slider::Slider::new(0.0, 1000.0)
-                    .with_label("Show delay ms")
-                    .with_value(500.0)
-                    .with_value_display(),
+                Button::new(menu_button_label)
+                    .with_binding("overlay_open_context_menu", writer.clone()),
             ),
+        );
+
+        cx.tree.add_child(
+            menu_col,
+            Box::new(Label::new(&self.overlay_status)),
             None,
             3,
         );
 
-        let stack_box =
+        let modal_panel = cx
+            .tree
+            .add_child(matrix_row, Box::new(Label::new("")), None, 2);
+        cx.tree.set_flex(modal_panel, FlexParams::flexible(1.0));
+        let modal_col = cx.tree.add_child(
+            modal_panel,
+            Box::new(Flex::column().with_spacing(8.0)),
+            None,
+            0,
+        );
+        halcyon::replace_widget!(
+            cx.tree,
+            modal_panel,
+            Panel::new(modal_col).with_padding(10.0)
+        );
+        cx.tree.add_child(
+            modal_col,
+            Box::new(Label::new("Dialog and Toast Surfaces")),
+            None,
+            0,
+        );
+        cx.tree.add_child(
+            modal_col,
+            Box::new(Label::new("Modal stack and toast lane.")),
+            None,
+            1,
+        );
+
+        let modal_button_host = cx
+            .tree
+            .add_child(modal_col, Box::new(Label::new("")), None, 2);
+        let modal_button_label = cx.tree.add_child(
+            modal_button_host,
+            Box::new(Label::new("Open Modal Dialog")),
+            None,
+            0,
+        );
+        cx.tree.replace_widget_only(
+            modal_button_host,
+            Box::new(
+                Button::new(modal_button_label).with_binding("overlay_open_dialog", writer.clone()),
+            ),
+        );
+
+        let toast_row =
             cx.tree
-                .add_child(outer, Box::new(GroupBox::empty("Overlay Stack")), None, 2);
+                .add_child(modal_col, Box::new(Flex::row().with_spacing(8.0)), None, 3);
+        let toast_button_host = cx
+            .tree
+            .add_child(toast_row, Box::new(Label::new("")), None, 0);
+        let toast_button_label = cx.tree.add_child(
+            toast_button_host,
+            Box::new(Label::new("Push Toast")),
+            None,
+            0,
+        );
+        cx.tree.replace_widget_only(
+            toast_button_host,
+            Box::new(
+                Button::new(toast_button_label).with_binding("overlay_push_toast", writer.clone()),
+            ),
+        );
+
+        let action_toast_button_host =
+            cx.tree
+                .add_child(toast_row, Box::new(Label::new("")), None, 1);
+        let action_toast_button_label = cx.tree.add_child(
+            action_toast_button_host,
+            Box::new(Label::new("Push Action Toast")),
+            None,
+            0,
+        );
+        cx.tree.replace_widget_only(
+            action_toast_button_host,
+            Box::new(
+                Button::new(action_toast_button_label)
+                    .with_binding("overlay_push_action_toast", writer),
+            ),
+        );
+
+        let routing_row =
+            cx.tree
+                .add_child(outer, Box::new(Flex::row().with_spacing(8.0)), None, 2);
+
+        let stack_panel = cx
+            .tree
+            .add_child(routing_row, Box::new(Label::new("")), None, 0);
+        cx.tree.set_flex(stack_panel, FlexParams::flexible(1.0));
         let stack_col = cx.tree.add_child(
-            stack_box,
+            stack_panel,
             Box::new(Flex::column().with_spacing(4.0)),
             None,
             0,
         );
-        for (i, &(surface, owner, state)) in [
-            ("context-menu#42", "Plot", "anchored below cursor"),
-            ("tooltip#128", "Diagnostics", "tracking pointer"),
-            ("toast#9", "Event Log", "queued, 2400 ms remaining"),
-            ("modal#2", "Workbench", "capturing keyboard focus"),
-            ("popover#17", "Color Picker", "constrained to viewport"),
+        halcyon::replace_widget!(
+            cx.tree,
+            stack_panel,
+            Panel::new(stack_col).with_padding(10.0)
+        );
+        cx.tree
+            .add_child(stack_col, Box::new(Label::new("Stack Order")), None, 0);
+        for (i, &(surface, owner, authority)) in [
+            ("Dialog", "modal", "keyboard"),
+            ("Menu", "MenuSurface", "pointer"),
+            ("Tooltip", "TooltipSurface", "display"),
+            ("Toast", "ToastWidget", "passive"),
         ]
         .iter()
         .enumerate()
         {
             let line = cx.tree.add_child(
                 stack_col,
-                Box::new(Flex::row().with_spacing(12.0)),
+                Box::new(Flex::row().with_spacing(10.0)),
                 None,
-                i as i16,
+                i as i16 + 1,
             );
             let surface_id = cx
                 .tree
                 .add_child(line, Box::new(Label::new(surface)), None, 0);
-            cx.tree.set_flex(surface_id, FlexParams::fixed(132.0));
+            cx.tree.set_flex(surface_id, FlexParams::fixed(72.0));
             let owner_id = cx
                 .tree
                 .add_child(line, Box::new(Label::new(owner)), None, 1);
-            cx.tree.set_flex(owner_id, FlexParams::fixed(108.0));
+            cx.tree.set_flex(owner_id, FlexParams::fixed(112.0));
             cx.tree
-                .add_child(line, Box::new(Label::new(state)), None, 2);
+                .add_child(line, Box::new(Label::new(authority)), None, 2);
         }
+
+        let input_panel = cx
+            .tree
+            .add_child(routing_row, Box::new(Label::new("")), None, 1);
+        cx.tree.set_flex(input_panel, FlexParams::flexible(1.0));
+        let input_col = cx.tree.add_child(
+            input_panel,
+            Box::new(Flex::column().with_spacing(4.0)),
+            None,
+            0,
+        );
+        halcyon::replace_widget!(
+            cx.tree,
+            input_panel,
+            Panel::new(input_col).with_padding(10.0)
+        );
+        cx.tree
+            .add_child(input_col, Box::new(Label::new("Input Routing")), None, 0);
+        for (i, &(event, target, result)) in [
+            ("Pointer", "top hit", "menu first"),
+            ("Keyboard", "capture", "modal first"),
+            ("Escape", "capture", "dismiss top"),
+            ("Toast", "overlay hit", "non-blocking"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let line = cx.tree.add_child(
+                input_col,
+                Box::new(Flex::row().with_spacing(10.0)),
+                None,
+                i as i16 + 1,
+            );
+            let event_id = cx
+                .tree
+                .add_child(line, Box::new(Label::new(event)), None, 0);
+            cx.tree.set_flex(event_id, FlexParams::fixed(80.0));
+            let target_id = cx
+                .tree
+                .add_child(line, Box::new(Label::new(target)), None, 1);
+            cx.tree.set_flex(target_id, FlexParams::fixed(96.0));
+            cx.tree
+                .add_child(line, Box::new(Label::new(result)), None, 2);
+        }
+
+        if let Some((handle, _)) = &self.overlay_context_menu {
+            cx.tree
+                .add_child(outer, Box::new(ContextMenu::new(handle.clone())), None, 3);
+        }
+    }
+
+    pub(super) fn handle_overlays_input(
+        &mut self,
+        event: &FusedInputEvent,
+        _cx: &mut ScreenContext<'_>,
+    ) -> bool {
+        match event {
+            FusedInputEvent::PointerDown {
+                button: PointerButton::Secondary,
+                pos,
+                ..
+            } => {
+                self.open_overlay_context_menu(Anchor::Point(*pos));
+                self.needs_rebuild = true;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn flush_overlay_actions(&mut self, cx: &mut ScreenContext<'_>) {
+        let selection_id = self
+            .overlay_context_menu
+            .as_ref()
+            .and_then(|(_, sink)| sink.take());
+        let menu_dismissed = self
+            .overlay_context_menu
+            .as_ref()
+            .is_some_and(|(handle, _)| !handle.borrow().is_open());
+
+        if let Some(id) = selection_id {
+            self.overlay_status = format!("Selected: {}", overlay_menu_label(id));
+            self.overlay_context_menu = None;
+            self.needs_rebuild = true;
+        } else if menu_dismissed {
+            self.overlay_status = "Dismissed".to_string();
+            self.overlay_context_menu = None;
+            self.needs_rebuild = true;
+        }
+
+        if let Some(handle) = &self.overlay_dialog_handle {
+            if !handle.is_open() {
+                if let Some(key) = handle.pressed_key() {
+                    self.overlay_status = format!("Dialog result: {}", key);
+                } else {
+                    self.overlay_status = "Dialog dismissed".to_string();
+                }
+                self.overlay_dialog_handle = None;
+                self.needs_rebuild = true;
+            }
+        }
+
+        let mut open_menu = false;
+        let mut open_dialog = false;
+        let mut push_toast = false;
+        let mut push_action_toast = false;
+        self.binder.bind(cx, |b| {
+            if b.bool("overlay_open_context_menu").take().is_some() {
+                open_menu = true;
+            }
+            if b.bool("overlay_open_dialog").take().is_some() {
+                open_dialog = true;
+            }
+            if b.bool("overlay_push_toast").take().is_some() {
+                push_toast = true;
+            }
+            if b.bool("overlay_push_action_toast").take().is_some() {
+                push_action_toast = true;
+            }
+        });
+
+        if open_menu {
+            if let Some(anchor) = self.overlay_menu_button_anchor(cx) {
+                self.open_overlay_context_menu(anchor);
+                self.needs_rebuild = true;
+            }
+        }
+
+        if open_dialog {
+            let handle = DialogHandle::new();
+            self.overlay_dialog_handle = Some(handle.clone());
+            cx.nav_open_modal(Box::new(Dialog::new(
+                DialogConfig {
+                    title: "Overlay Modal".to_string(),
+                    body: "This is Halcyon's Dialog surface opened through nav_open_modal. It owns keyboard focus and blocks background pointer input according to its dismiss policy."
+                        .to_string(),
+                    buttons: vec![
+                        DialogButton {
+                            label: "Cancel".to_string(),
+                            key: "cancel".to_string(),
+                            is_default: false,
+                            is_cancel: true,
+                        },
+                        DialogButton {
+                            label: "Apply".to_string(),
+                            key: "apply".to_string(),
+                            is_default: true,
+                            is_cancel: false,
+                        },
+                    ],
+                    dismiss_on_escape: true,
+                    dismiss_on_outside_click: true,
+                },
+                handle,
+            )));
+            self.overlay_status = "Dialog opened".to_string();
+            self.needs_rebuild = true;
+        }
+
+        if push_toast {
+            cx.push_toast("Overlay toast from AppRoot queue.", 4000, None);
+            self.overlay_status = "Toast pushed".to_string();
+            self.needs_rebuild = true;
+        }
+
+        if push_action_toast {
+            cx.push_toast(
+                "Overlay action toast.",
+                6000,
+                Some(ToastAction {
+                    label: "Review".to_string(),
+                }),
+            );
+            self.overlay_status = "Action toast pushed".to_string();
+            self.needs_rebuild = true;
+        }
+    }
+
+    fn overlay_menu_button_anchor(&self, cx: &mut ScreenContext<'_>) -> Option<Anchor> {
+        let node = self.overlay_menu_button_id?;
+        let rect = cx.tree.as_ref()?.get_absolute_paint_rect(node)?;
+        if rect.width <= 0.0 || rect.height <= 0.0 {
+            return None;
+        }
+        Some(Anchor::Rect(rect))
+    }
+
+    fn open_overlay_context_menu(&mut self, anchor: Anchor) {
+        if let Some((handle, _)) = &self.overlay_context_menu {
+            handle.borrow_mut().dismiss();
+        }
+        let (handle, sink) = context_menu_handle();
+        handle.borrow_mut().show(anchor, overlay_menu_items());
+        self.overlay_context_menu = Some((handle, sink));
+        self.overlay_status = "Context menu open".to_string();
     }
 }
