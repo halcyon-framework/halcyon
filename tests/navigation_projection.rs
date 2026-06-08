@@ -2,7 +2,7 @@
 // Integration tests proving NavigationProjection is a pure, idempotent,
 // zero-authority snapshot of orchestrator state.
 
-use halcyon::compositor::Compositor;
+use halcyon::compositor::{Compositor, SceneKey};
 use halcyon::core::math::RectF;
 use halcyon::core::navigation_orchestrator::{
     IncrementalSceneKeyAllocator, NavigationSurfaceOrchestrator, OverlayKind,
@@ -19,6 +19,29 @@ fn test_viewport() -> RectF {
 
 fn default_allocator() -> Box<IncrementalSceneKeyAllocator> {
     Box::new(IncrementalSceneKeyAllocator::new())
+}
+
+#[test]
+fn projection_can_adopt_existing_root_surface_without_allocating() {
+    let mut compositor = Compositor::new(test_viewport());
+    let root_surface = compositor.create_surface(0, test_viewport(), SceneKey::BASE);
+    let host = NavigationHost::new(nid(1));
+
+    let orch = NavigationSurfaceOrchestrator::new_with_existing_root_surface(
+        host,
+        test_viewport(),
+        root_surface,
+        &mut compositor,
+        default_allocator(),
+    );
+
+    let proj = orch.project();
+
+    assert_eq!(compositor.surface_count(), 1);
+    assert_eq!(orch.surface_for_node(nid(1)), Some(root_surface));
+    assert_eq!(proj.navigation_surfaces, vec![root_surface]);
+    assert_eq!(proj.active_surface, Some(root_surface));
+    assert_eq!(proj.focused_surface, Some(root_surface));
 }
 
 // 1. Projection after initial construction: single root surface, focused

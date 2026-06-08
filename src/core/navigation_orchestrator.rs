@@ -171,6 +171,65 @@ impl NavigationSurfaceOrchestrator {
         Self::new_with_z_base(nav_host, viewport, compositor, scene_key_allocator, 0)
     }
 
+    /// Create orchestrator using an already-created root compositor surface.
+    ///
+    /// This binds the root navigation node to the caller-owned base surface
+    /// without allocating a second render target.
+    pub fn new_with_existing_root_surface(
+        nav_host: NavigationHost,
+        viewport: RectF,
+        root_surface: CompositorSurfaceId,
+        compositor: &mut Compositor,
+        scene_key_allocator: Box<dyn SceneKeyAllocator>,
+    ) -> Self {
+        let mut orchestrator = Self {
+            nav_host,
+            node_surface_map: HashMap::new(),
+            active_surface: None,
+            focused_surface: None,
+            overlay_stack: Vec::new(),
+            z_base: 0,
+            scene_key_allocator,
+            viewport,
+        };
+
+        let initial_path = orchestrator.nav_host.path().to_vec();
+        let last_idx = initial_path.len().saturating_sub(1);
+
+        if let Some(root_node) = initial_path.first() {
+            compositor.set_surface_z_index(root_surface, 0);
+            compositor.set_surface_bounds(root_surface, viewport);
+            let vis = if last_idx == 0 {
+                SurfaceVisibility::Visible
+            } else {
+                SurfaceVisibility::Hidden
+            };
+            compositor.set_surface_visibility(root_surface, vis);
+            orchestrator
+                .node_surface_map
+                .insert(*root_node, root_surface);
+        }
+
+        for (depth, node) in initial_path.iter().enumerate().skip(1) {
+            let scene_key = orchestrator.scene_key_allocator.allocate();
+            let surface_id = compositor.create_surface(depth as i32, viewport, scene_key);
+            let vis = if depth == last_idx {
+                SurfaceVisibility::Visible
+            } else {
+                SurfaceVisibility::Hidden
+            };
+            compositor.set_surface_visibility(surface_id, vis);
+            orchestrator.node_surface_map.insert(*node, surface_id);
+        }
+
+        orchestrator.active_surface = initial_path
+            .last()
+            .and_then(|n| orchestrator.node_surface_map.get(n).copied());
+        orchestrator.focused_surface = orchestrator.active_surface;
+
+        orchestrator
+    }
+
     /// Create orchestrator with explicit z-band base (SPEC-HAL-237).
     /// Used by NavigationRootRegistry to partition z-index space across roots.
     fn new_with_z_base(

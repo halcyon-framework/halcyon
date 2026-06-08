@@ -8,7 +8,9 @@ use crate::core::layout_transition::{
     compute_interpolated_visual_rects, resolve_layout_transition_candidates,
 };
 use crate::core::math::{Point, RectF, Size};
-use crate::core::navigation_orchestrator::NavigationSurfaceOrchestrator;
+use crate::core::navigation_orchestrator::{
+    IncrementalSceneKeyAllocator, NavigationSurfaceOrchestrator,
+};
 use crate::core::overlay_root::{DismissPolicy, OverlayRoot};
 use crate::core::rect_authority::{
     LayoutAuthorityGuard, PaintAuthorityGuard, TransitionAuthorityGuard, UpdateAuthorityGuard,
@@ -29,6 +31,7 @@ use crate::core::theme::Theme;
 use crate::core::transition::TransitionLayer;
 use crate::core::widget::{LayoutContext, PaintContext, UpdateContext};
 use crate::core::widget_tree::{NodeId, OverflowMode, WidgetDirty, WidgetTree};
+use crate::model::navigation_host::{NavigationHost, NavigationNodeId};
 use crate::model::notification::{
     NotificationAction, NotificationHandle, NotificationLevel, NotificationManager,
 };
@@ -2724,10 +2727,14 @@ pub fn run_ui_loop<F>(
     // Create base surface covering the viewport (scene_key 1 = main scene content)
     let base_surface = compositor.create_surface(0, viewport_rect, SceneKey::BASE);
 
-    // SPEC-HAL-248: Optional navigation orchestrator for projection pull.
-    // None until navigation is configured via app setup (future SPEC).
-    // When Some, projection is pulled each frame and stored in ScreenHost.
-    let nav_orchestrator: Option<NavigationSurfaceOrchestrator> = None;
+    // SPEC-HAL-248: Navigation projection pull is live for the primary root.
+    let nav_orchestrator = NavigationSurfaceOrchestrator::new_with_existing_root_surface(
+        NavigationHost::new(NavigationNodeId(1)),
+        viewport_rect,
+        base_surface,
+        &mut compositor,
+        Box::new(IncrementalSceneKeyAllocator::new()),
+    );
 
     // SPEC-HAL-226A: Framework-level tooltip manager
     let mut tooltip_manager =
@@ -3006,11 +3013,9 @@ pub fn run_ui_loop<F>(
         app_root.process_nav_queue();
 
         // 7.5 SPEC-HAL-248: Pull navigation projection into ScreenHost.
-        //     When an orchestrator is present, pull projection and apply to compositor.
+        //     Pull projection and apply to compositor.
         //     ScreenHost is the sole runtime consumer of projection data.
-        if let Some(ref orch) = nav_orchestrator {
-            pull_navigation_projection(orch, &compositor, &mut widget_tree, root);
-        }
+        pull_navigation_projection(&nav_orchestrator, &compositor, &mut widget_tree, root);
 
         // 8. SPEC-HAL-018 Stage 4: Rebuild app view under ScreenHost root (screens + modals)
         //    This calls Screen::build() for active screen and all modals,
