@@ -1,37 +1,59 @@
-// SPEC-HAL-101: TextEdit Widget Stage 1 - Minimal Widget Skeleton
-//
-// Zero rendering. Zero selection. Zero editing.
-// Only the struct, registration in widget tree, and a dummy paint.
-
+use crate::core::event::{Event, EventPhase};
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
-use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::core::math::RectF;
+use crate::core::widget::{
+    EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
+};
 use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetInternalId;
+use crate::utils::id::{TreeWidgetId, WidgetInternalId};
+use crate::widgets::text_area::TextArea;
 
-/// Stage 1: Minimal TextEdit widget skeleton.
+/// Multi-line text editor widget.
 ///
-/// Contains only text storage. No cursor, selection, layout cache, or editing logic.
+/// `TextEdit` is a compatibility wrapper over the active `TextArea` editing
+/// implementation. Text storage, layout, selection, caret, scrolling, focus,
+/// capture, clipboard, IME, undo/redo, and rendering are owned by the inner
+/// `TextArea`.
 pub struct TextEdit {
-    id: WidgetInternalId,
-    text: String,
+    inner: TextArea,
 }
 
 impl TextEdit {
     /// Create a new empty TextEdit.
     pub fn new() -> Self {
         Self {
-            id: WidgetInternalId::new(),
-            text: String::new(),
+            inner: TextArea::new(),
         }
     }
 
     /// Create a TextEdit with initial text.
     pub fn with_text(text: impl Into<String>) -> Self {
         Self {
-            id: WidgetInternalId::new(),
-            text: text.into(),
+            inner: TextArea::new().with_text(text),
         }
+    }
+
+    /// Set minimum height before content growth.
+    pub fn with_min_height(mut self, height: f32) -> Self {
+        self.inner = self.inner.with_min_height(height);
+        self
+    }
+
+    /// Set maximum height before the editor scrolls.
+    pub fn with_max_height(mut self, height: f32) -> Self {
+        self.inner = self.inner.with_max_height(height);
+        self
+    }
+
+    /// Set fixed editor height.
+    pub fn with_fixed_height(mut self, height: f32) -> Self {
+        self.inner = self.inner.with_fixed_height(height);
+        self
+    }
+
+    /// Return the current text content.
+    pub fn text(&self) -> &str {
+        self.inner.text()
     }
 }
 
@@ -51,24 +73,80 @@ impl WidgetDowncast for TextEdit {
 }
 
 impl Widget for TextEdit {
-    fn layout(
-        &mut self,
-        _cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
-        // Fixed height (e.g., 20 px), width = constraints.max_width
-        let size = Size::new(constraints.max_width, 20.0);
-        LayoutResult::fit(size)
+    fn update(&mut self, dt: f32, cx: &mut UpdateContext) {
+        self.inner.update(dt, cx);
     }
 
-    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        // Draw a simple background rect - no text, no caret
-        cx.scene
-            .push_rect(rect, cx.theme.colors.surfaces.content, 0, None);
+    fn layout(
+        &mut self,
+        cx: &mut LayoutContext,
+        constraints: Constraints,
+        children: &[NodeId],
+    ) -> LayoutResult {
+        self.inner.layout(cx, constraints, children)
+    }
+
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, children: &[NodeId]) {
+        self.inner.paint(cx, rect, children);
+    }
+
+    fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
+        self.inner.paint_overlay(cx, rect, tree_widget_id);
+    }
+
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        self.inner.handle_event(cx, event, phase)
     }
 
     fn id(&self) -> WidgetInternalId {
-        self.id
+        self.inner.id()
+    }
+
+    fn focusable(&self) -> bool {
+        self.inner.focusable()
+    }
+
+    fn needs_animation(&self) -> bool {
+        self.inner.needs_animation()
+    }
+
+    fn wants_scroll(&self) -> bool {
+        self.inner.wants_scroll()
+    }
+
+    fn on_focus(&mut self, cx: &mut EventContext) {
+        self.inner.on_focus(cx);
+    }
+
+    fn on_blur(&mut self, cx: &mut EventContext) {
+        self.inner.on_blur(cx);
+    }
+
+    fn on_hover_enter(&mut self, cx: &mut EventContext) {
+        self.inner.on_hover_enter(cx);
+    }
+
+    fn on_hover_leave(&mut self, cx: &mut EventContext) {
+        self.inner.on_hover_leave(cx);
+    }
+
+    fn as_anchor_resolver(&self) -> Option<&dyn crate::core::scroll_state::AnchorResolver> {
+        self.inner.as_anchor_resolver()
+    }
+
+    fn capture_eligible(&self) -> bool {
+        self.inner.capture_eligible()
+    }
+
+    fn on_capture_enter(&mut self, cx: &mut EventContext) {
+        self.inner.on_capture_enter(cx);
+    }
+
+    fn on_capture_leave(&mut self, cx: &mut EventContext) {
+        self.inner.on_capture_leave(cx);
+    }
+
+    fn debug_type_name(&self) -> &'static str {
+        "TextEdit"
     }
 }
