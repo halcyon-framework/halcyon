@@ -66,7 +66,7 @@ impl Widget for PopupMenu {
         );
     }
 
-    fn handle_event(&mut self, _cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         if phase != EventPhase::Target {
             return false;
         }
@@ -84,9 +84,14 @@ impl Widget for PopupMenu {
             }
             _ => {
                 let mut ctrl = self.controller.borrow_mut();
-                self.overlay
+                let consumed = self
+                    .overlay
                     .handle_event(ctrl.surface_mut(), event, false)
-                    .unwrap_or(false)
+                    .unwrap_or(false);
+                if consumed {
+                    cx.invalidate_layout();
+                }
+                consumed
             }
         }
     }

@@ -11,7 +11,7 @@ use crate::model::context_menu::ContextMenuHandle;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use crate::widgets::menu_surface::MenuSurfaceOverlay;
 
-const POPUP_MIN_WIDTH: f32 = 176.0;
+const POPUP_MIN_WIDTH: f32 = 160.0;
 
 pub struct ContextMenu {
     id: WidgetInternalId,
@@ -91,7 +91,7 @@ impl Widget for ContextMenu {
             .overlay
             .handle_event(ctrl.surface_mut(), event, false)
             .unwrap_or(false);
-        if previous_highlight != ctrl.surface().highlighted_index() {
+        if consumed || previous_highlight != ctrl.surface().highlighted_index() {
             cx.invalidate_layout();
         }
         consumed

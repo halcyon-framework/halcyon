@@ -23,6 +23,8 @@ const POPUP_TEXT_LAYER: u32 = LAYER_OVERLAY + 2;
 
 /// Height of a separator item in the menu surface.
 const SEPARATOR_HEIGHT: f32 = 7.0;
+const MENU_ROW_HEIGHT_MIN: f32 = 24.0;
+const MENU_PADDING_X_MIN: f32 = 8.0;
 
 /// Overlay renderer for MenuSurface. Handles popup painting and event-to-model routing.
 /// Embedded by PopupMenu, ContextMenu, and DropdownMenu widgets.
@@ -38,6 +40,7 @@ pub struct MenuSurfaceOverlay {
     cached_popup_offset_y: Cell<f32>,
     /// SPEC-HAL-271: Index currently animating in.
     hover_anim_index: Cell<Option<usize>>,
+    active_press_index: Cell<Option<usize>>,
 }
 
 impl MenuSurfaceOverlay {
@@ -50,6 +53,7 @@ impl MenuSurfaceOverlay {
             cached_popup_offset_x: Cell::new(0.0),
             cached_popup_offset_y: Cell::new(0.0),
             hover_anim_index: Cell::new(None),
+            active_press_index: Cell::new(None),
         }
     }
 
@@ -111,21 +115,14 @@ impl MenuSurfaceOverlay {
 
         let font_size = cx.theme.typography.font_size;
         let list_colors = &cx.theme.colors.list;
-        let row_height = cx.theme.list_geom.row_height_min.max(28.0);
-        let padding_x = cx.theme.list_geom.padding_x.max(10.0);
-
-        let owner_is_popup = owner_abs_rect.is_none();
+        let row_height = cx.theme.list_geom.row_height_min.max(MENU_ROW_HEIGHT_MIN);
+        let padding_x = cx.theme.list_geom.padding_x.max(MENU_PADDING_X_MIN);
 
         // Cache geometry for handle_event (no theme access there)
         self.cached_row_height.set(row_height);
         self.cached_padding_x.set(padding_x);
-        if owner_is_popup {
-            self.cached_popup_offset_x.set(0.0);
-            self.cached_popup_offset_y.set(0.0);
-        } else {
-            self.cached_popup_offset_x.set(anchor.0 - widget_rect.x);
-            self.cached_popup_offset_y.set(anchor.1 - widget_rect.y);
-        }
+        self.cached_popup_offset_x.set(anchor.0 - widget_rect.x);
+        self.cached_popup_offset_y.set(anchor.1 - widget_rect.y);
 
         // Compute popup width from widest item label + icon + shortcut
         let mut max_label_width: f32 = 0.0;
@@ -241,7 +238,10 @@ impl MenuSurfaceOverlay {
 
                     // Don't highlight disabled items
                     let highlighted = highlighted_index == Some(i) && !*disabled;
-                    let bg_color = if highlighted {
+                    let pressed = self.active_press_index.get() == Some(i) && !*disabled;
+                    let bg_color = if pressed {
+                        list_colors.row_selected_inactive
+                    } else if highlighted {
                         list_colors.row_hover
                     } else {
                         list_colors.row_background
@@ -280,7 +280,7 @@ impl MenuSurfaceOverlay {
                         height: row_height,
                         color: bg_color,
                     }];
-                    if highlighted {
+                    if highlighted || pressed {
                         backgrounds.push(TextBackgroundSpan {
                             x_offset: -(text_x - popup_rect.x),
                             y_offset: -(text_y - cursor_y),
@@ -302,7 +302,11 @@ impl MenuSurfaceOverlay {
 
                     // Trailing shortcut hint
                     if let Some(hint) = shortcut {
-                        let hint_color = cx.theme.colors.typography.secondary;
+                        let hint_color = if *disabled {
+                            cx.theme.colors.typography.muted
+                        } else {
+                            cx.theme.colors.typography.primary
+                        };
                         let (hw, _) = cx.text_engine.measure(hint, font_size);
                         let hint_x = popup_rect.x + popup_width - padding_x - hw;
                         let hint_run = cx.text_engine.shape(hint, font_size);
@@ -351,19 +355,59 @@ impl MenuSurfaceOverlay {
             popup_x >= 0.0 && popup_x < popup_width && popup_y >= 0.0 && popup_y < popup_height;
 
         if !in_popup {
+            self.active_press_index.set(None);
             surface.dismiss();
             return true;
         }
 
         if !is_primary {
+            self.active_press_index.set(None);
             return true;
         }
 
         if let Some((idx, _id)) = Self::item_at_y(surface.items(), popup_y, row_height) {
             if let Some(MenuItem::ActionRow { disabled: true, .. }) = surface.items().get(idx) {
+                self.active_press_index.set(None);
                 return true; // disabled — ignore click
             }
-            surface.activate_index(idx);
+            self.active_press_index.set(Some(idx));
+            surface.set_highlighted(Some(idx));
+        }
+        true
+    }
+
+    pub fn handle_pointer_up(
+        &self,
+        surface: &mut MenuSurface,
+        local_pos: (f32, f32),
+        is_primary: bool,
+    ) -> bool {
+        let popup_x = local_pos.0 - self.cached_popup_offset_x.get();
+        let popup_y = local_pos.1 - self.cached_popup_offset_y.get();
+        let popup_width = self.cached_popup_width.get();
+        let popup_height = self.cached_popup_height.get();
+        let row_height = self.cached_row_height.get();
+        let pressed = self.active_press_index.get();
+
+        self.active_press_index.set(None);
+
+        if !is_primary {
+            return true;
+        }
+
+        let in_popup =
+            popup_x >= 0.0 && popup_x < popup_width && popup_y >= 0.0 && popup_y < popup_height;
+        if !in_popup {
+            return true;
+        }
+
+        if let (Some(pressed_idx), Some((release_idx, _))) = (
+            pressed,
+            Self::item_at_y(surface.items(), popup_y, row_height),
+        ) {
+            if pressed_idx == release_idx {
+                surface.activate_index(release_idx);
+            }
         }
         true
     }
@@ -381,11 +425,16 @@ impl MenuSurfaceOverlay {
             popup_x >= 0.0 && popup_x < popup_width && popup_y >= 0.0 && popup_y < popup_height;
 
         if in_popup {
-            surface.set_highlighted(
-                Self::item_at_y(surface.items(), popup_y, row_height).map(|(idx, _)| idx),
-            );
+            let hit_index =
+                Self::item_at_y(surface.items(), popup_y, row_height).map(|(idx, _)| idx);
+            surface.set_highlighted(hit_index);
+            if self.active_press_index.get().is_some() && self.active_press_index.get() != hit_index
+            {
+                self.active_press_index.set(None);
+            }
         } else {
             surface.set_highlighted(None);
+            self.active_press_index.set(None);
         }
         true
     }
@@ -431,6 +480,10 @@ impl MenuSurfaceOverlay {
             Event::Pointer(pe) if pe.kind == PointerEventKind::Down => {
                 let is_primary = pe.button == Some(PointerButton::Primary);
                 Some(self.handle_pointer_down(surface, pe.local_pos, is_primary))
+            }
+            Event::Pointer(pe) if pe.kind == PointerEventKind::Up => {
+                let is_primary = pe.button == Some(PointerButton::Primary);
+                Some(self.handle_pointer_up(surface, pe.local_pos, is_primary))
             }
             Event::Pointer(pe) if pe.kind == PointerEventKind::Move => {
                 Some(self.handle_pointer_move(surface, pe.local_pos))

@@ -124,7 +124,7 @@ impl Widget for DropdownMenu {
         );
     }
 
-    fn handle_event(&mut self, _cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         if phase != EventPhase::Target {
             return false;
         }
@@ -138,6 +138,9 @@ impl Widget for DropdownMenu {
             // Popup open: delegate all events to overlay (with keyboard navigation enabled).
             let mut ctrl = self.controller.borrow_mut();
             if let Some(consumed) = self.overlay.handle_event(ctrl.surface_mut(), event, true) {
+                if consumed {
+                    cx.invalidate_layout();
+                }
                 return consumed;
             }
             // Event not handled by overlay — fall through.
