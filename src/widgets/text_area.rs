@@ -2340,35 +2340,6 @@ impl Widget for TextArea {
                     &[]
                 };
 
-                // DEBUG: Epoch validation - assert boundaries are fresh
-                #[cfg(debug_assertions)]
-                if needs_boundaries {
-                    let doc_len = self.state.document.len();
-                    let boundary_count = boundaries.len();
-                    let cursor_in_bounds = boundaries
-                        .iter()
-                        .any(|b| b.byte_start == self.state.cursor.pos);
-
-                    if self.layout_dirty.get() {
-                        eprintln!(
-                            "[TextArea DEBUG] WARNING: Key event with layout_dirty=true! \
-                             doc_len={}, boundaries={}, cursor={}",
-                            doc_len, boundary_count, self.state.cursor.pos
-                        );
-                    }
-
-                    if !cursor_in_bounds {
-                        eprintln!(
-                            "[TextArea DEBUG] ERROR: cursor.pos={} NOT in boundaries! \
-                             doc_len={}, boundary_count={}, valid_positions={:?}",
-                            self.state.cursor.pos,
-                            doc_len,
-                            boundary_count,
-                            boundaries.iter().map(|b| b.byte_start).collect::<Vec<_>>()
-                        );
-                    }
-                }
-
                 let mut cursor_moved = false;
                 let shift = modifiers.shift;
                 let ctrl = modifiers.ctrl;
