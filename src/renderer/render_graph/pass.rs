@@ -4,7 +4,7 @@
 //! Pass executors receive constrained context (no Device/Queue/pools).
 
 use super::executor::PassContext;
-use super::resources::ResourceRef;
+use super::resources::{AttachmentHandle, BufferHandle, ResourceRef};
 
 /// Unique identifier for a render pass node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -61,6 +61,49 @@ impl RenderPassNode {
     }
 }
 
+/// Error emitted by a render graph pass during command encoding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PassExecutionError {
+    /// A pass referenced an attachment that was not bound during Compile.
+    MissingAttachment {
+        pass: &'static str,
+        attachment: AttachmentHandle,
+    },
+    /// A pass referenced a buffer that was not bound during Compile.
+    MissingBuffer {
+        pass: &'static str,
+        buffer: BufferHandle,
+    },
+}
+
+impl PassExecutionError {
+    pub const fn missing_attachment(pass: &'static str, attachment: AttachmentHandle) -> Self {
+        Self::MissingAttachment { pass, attachment }
+    }
+
+    pub const fn missing_buffer(pass: &'static str, buffer: BufferHandle) -> Self {
+        Self::MissingBuffer { pass, buffer }
+    }
+}
+
+impl std::fmt::Display for PassExecutionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PassExecutionError::MissingAttachment { pass, attachment } => {
+                write!(
+                    f,
+                    "Pass '{pass}' references missing attachment {attachment:?}"
+                )
+            }
+            PassExecutionError::MissingBuffer { pass, buffer } => {
+                write!(f, "Pass '{pass}' references missing buffer {buffer:?}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for PassExecutionError {}
+
 /// Trait for pass executors.
 ///
 /// # Invariant (INV-RG-015)
@@ -83,5 +126,5 @@ pub trait PassExecutor: Send + Sync {
     /// # Arguments
     ///
     /// * `ctx` - Constrained context with encoder and bound resources only.
-    fn execute(&self, ctx: &mut PassContext);
+    fn execute(&self, ctx: &mut PassContext) -> Result<(), PassExecutionError>;
 }

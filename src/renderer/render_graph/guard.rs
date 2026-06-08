@@ -47,7 +47,7 @@ mod tests {
     use super::super::builder::RenderGraphBuilder;
     use super::super::executor::{BoundResources, CompiledGraph, FrameConstants};
     use super::super::graph::RenderGraph;
-    use super::super::pass::RenderPassNodeId;
+    use super::super::pass::{PassExecutionError, RenderPassNodeId};
     use super::super::resources::{AttachmentHandle, BufferHandle};
     use super::super::topology::RenderGraphTopology;
 
@@ -203,6 +203,31 @@ mod tests {
         let BufferHandle(_inner) = handle;
     }
 
+    /// PASSEXECUTIONERROR ABI GUARD: Variant field set is frozen.
+    ///
+    /// Exhaustive matching catches variant additions or field changes at compile time.
+    #[test]
+    fn pass_execution_error_abi_frozen() {
+        fn assert_shape(error: PassExecutionError) {
+            match error {
+                PassExecutionError::MissingAttachment {
+                    pass: _,
+                    attachment: _,
+                } => {}
+                PassExecutionError::MissingBuffer { pass: _, buffer: _ } => {}
+            }
+        }
+
+        assert_shape(PassExecutionError::missing_attachment(
+            "background_prepass",
+            AttachmentHandle(0),
+        ));
+        assert_shape(PassExecutionError::missing_buffer(
+            "main_pass",
+            BufferHandle(0),
+        ));
+    }
+
     // ========================================================================
     // Size Bound Assertions
     // ========================================================================
@@ -255,6 +280,18 @@ mod tests {
         );
     }
 
+    /// Size assertion for PassExecutionError.
+    #[test]
+    fn pass_execution_error_size_bounded() {
+        let size = std::mem::size_of::<PassExecutionError>();
+        // Contains: enum discriminant + pass label + one u32 handle.
+        assert!(
+            size <= 40,
+            "PassExecutionError size changed unexpectedly: {} bytes. ABI drift?",
+            size
+        );
+    }
+
     // ========================================================================
     // Mechanical Forbidden Type Firewall (NoForbidden trait)
     // ========================================================================
@@ -284,6 +321,7 @@ mod tests {
     impl NoForbidden for bool {}
     impl NoForbidden for u64 {}
     impl NoForbidden for i32 {}
+    impl NoForbidden for &'static str {}
 
     // Arrays
     impl NoForbidden for [f32; 2] {}
@@ -310,6 +348,7 @@ mod tests {
 
     // RenderGraph internal types
     impl NoForbidden for super::super::pass::RenderPassNode {}
+    impl NoForbidden for super::super::pass::PassExecutionError {}
     impl NoForbidden for super::super::resources::ResourceDescriptor {}
     impl NoForbidden for super::super::topology::RenderGraphTopology {}
     impl NoForbidden for super::super::executor::BoundResources {}
@@ -381,6 +420,21 @@ mod tests {
         assert_no_forbidden::<super::super::executor::FrameConstants>();
     }
 
+    /// PASSEXECUTIONERROR FIELD FIREWALL: All field types must be NoForbidden.
+    ///
+    /// If any variant field type is changed to a forbidden type, this test fails to compile.
+    #[test]
+    fn pass_execution_error_fields_no_forbidden() {
+        // PassExecutionError fields:
+        // - pass: &'static str
+        // - attachment: AttachmentHandle
+        // - buffer: BufferHandle
+
+        assert_no_forbidden::<&'static str>();
+        assert_no_forbidden::<AttachmentHandle>();
+        assert_no_forbidden::<BufferHandle>();
+    }
+
     /// NEGATIVE TEST DOCUMENTATION: Poison markers do NOT implement NoForbidden.
     ///
     /// The following would fail to compile if uncommented:
@@ -445,6 +499,13 @@ mod tests {
     fn graph_error_is_thread_safe() {
         fn assert_send_sync<T: Send + Sync + 'static>() {}
         assert_send_sync::<GraphError>();
+    }
+
+    /// Verify PassExecutionError is Send + Sync (can be propagated across threads).
+    #[test]
+    fn pass_execution_error_is_thread_safe() {
+        fn assert_send_sync<T: Send + Sync + 'static>() {}
+        assert_send_sync::<PassExecutionError>();
     }
 
     // ========================================================================

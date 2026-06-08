@@ -47,7 +47,7 @@ pub use executor::{
     BoundResources, CompiledGraph, FrameConstants, FrameDrawData, PassContext, RenderResources,
 };
 pub use graph::RenderGraph;
-pub use pass::{PassExecutor, RenderPassNode, RenderPassNodeId};
+pub use pass::{PassExecutionError, PassExecutor, RenderPassNode, RenderPassNodeId};
 pub use passes::{BackgroundPrepassExecutor, MainPassExecutor};
 pub use resources::{
     AttachmentDesc, AttachmentHandle, BufferDesc, BufferHandle, ResourceDescriptor, ResourceRef,

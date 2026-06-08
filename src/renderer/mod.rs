@@ -29,8 +29,8 @@ pub use vertex::{BakedVertex, QuadInstance, QuadVertex};
 pub use path_renderer::PathRenderer;
 pub use render_graph::{
     AttachmentDesc, AttachmentHandle, BoundResources, BufferDesc, BufferHandle, CompiledGraph,
-    GraphError, PassContext, PassExecutor, RenderGraphBuilder, RenderGraphTopology, RenderPassNode,
-    RenderPassNodeId, ResourceDescriptor, ResourceRef,
+    GraphError, PassContext, PassExecutionError, PassExecutor, RenderGraphBuilder,
+    RenderGraphTopology, RenderPassNode, RenderPassNodeId, ResourceDescriptor, ResourceRef,
 };
 
 // ============================================================================

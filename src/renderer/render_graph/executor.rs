@@ -195,6 +195,8 @@ impl Default for BoundResources {
 /// - SceneCache — consumed upstream by Batcher
 /// - Graph structure — executors are sandboxed
 pub struct PassContext<'a> {
+    /// Graph pass name currently being executed.
+    pub pass_name: &'static str,
     /// Command encoder for GPU command recording.
     pub encoder: &'a mut wgpu::CommandEncoder,
     /// Read-only view of bound physical resources (textures, buffers by handle).

@@ -6,6 +6,7 @@
 use super::executor::{
     BoundResources, CompiledGraph, FrameConstants, FrameDrawData, PassContext, RenderResources,
 };
+use super::pass::PassExecutionError;
 use super::resources::AttachmentHandle;
 use super::topology::RenderGraphTopology;
 use std::collections::HashMap;
@@ -82,7 +83,7 @@ impl RenderGraph {
         index_buffer: Option<&'a wgpu::Buffer>,
         text_vertex_buffer: Option<&'a wgpu::Buffer>,
         text_index_buffer: Option<&'a wgpu::Buffer>,
-    ) {
+    ) -> Result<(), PassExecutionError> {
         // Create PassContext for executors
         // Note: We need to handle the mutable borrow of encoder carefully
         // by executing passes sequentially.
@@ -91,6 +92,7 @@ impl RenderGraph {
             // Create a fresh PassContext for each pass
             // This is a bit awkward because we need &mut encoder
             let mut ctx = PassContext {
+                pass_name: pass.name,
                 encoder,
                 resources: &compiled.bound_resources,
                 constants: compiled.constants,
@@ -115,7 +117,9 @@ impl RenderGraph {
                 text_index_buffer,
             };
 
-            pass.executor.execute(&mut ctx);
+            pass.executor.execute(&mut ctx)?;
         }
+
+        Ok(())
     }
 }

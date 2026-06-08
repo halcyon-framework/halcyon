@@ -5,7 +5,7 @@
 
 use crate::renderer::batcher::PipelineId;
 use crate::renderer::render_graph::executor::PassContext;
-use crate::renderer::render_graph::pass::PassExecutor;
+use crate::renderer::render_graph::pass::{PassExecutionError, PassExecutor};
 use crate::renderer::render_graph::resources::AttachmentHandle;
 
 /// Executor for the background prepass.
@@ -38,18 +38,14 @@ impl BackgroundPrepassExecutor {
 }
 
 impl PassExecutor for BackgroundPrepassExecutor {
-    fn execute(&self, ctx: &mut PassContext) {
+    fn execute(&self, ctx: &mut PassContext) -> Result<(), PassExecutionError> {
         // Get the background texture view from bound resources
-        let bg_view = match ctx.resources.get_attachment(self.bg_attachment) {
-            Some(view) => view,
-            None => {
-                tracing::error!(
-                    "BackgroundPrepassExecutor: missing background attachment {:?}",
-                    self.bg_attachment
-                );
-                return;
-            }
-        };
+        let bg_view = ctx
+            .resources
+            .get_attachment(self.bg_attachment)
+            .ok_or_else(|| {
+                PassExecutionError::missing_attachment(ctx.pass_name, self.bg_attachment)
+            })?;
 
         // Convert clear color to wgpu format
         let clear_color = wgpu::Color {
@@ -161,5 +157,7 @@ impl PassExecutor for BackgroundPrepassExecutor {
                 ctx.render_resources.path_clips_bind_group,
             );
         }
+
+        Ok(())
     }
 }

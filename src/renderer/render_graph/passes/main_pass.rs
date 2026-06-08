@@ -8,7 +8,7 @@
 use crate::core::math::RectF;
 use crate::renderer::batcher::PipelineId;
 use crate::renderer::render_graph::executor::PassContext;
-use crate::renderer::render_graph::pass::PassExecutor;
+use crate::renderer::render_graph::pass::{PassExecutionError, PassExecutor};
 use crate::renderer::render_graph::resources::AttachmentHandle;
 
 /// Executor for the main render pass.
@@ -43,18 +43,14 @@ impl MainPassExecutor {
 }
 
 impl PassExecutor for MainPassExecutor {
-    fn execute(&self, ctx: &mut PassContext) {
+    fn execute(&self, ctx: &mut PassContext) -> Result<(), PassExecutionError> {
         // Get the output texture view from bound resources
-        let output_view = match ctx.resources.get_attachment(self.output_attachment) {
-            Some(view) => view,
-            None => {
-                tracing::error!(
-                    "MainPassExecutor: missing output attachment {:?}",
-                    self.output_attachment
-                );
-                return;
-            }
-        };
+        let output_view = ctx
+            .resources
+            .get_attachment(self.output_attachment)
+            .ok_or_else(|| {
+                PassExecutionError::missing_attachment(ctx.pass_name, self.output_attachment)
+            })?;
 
         // Convert clear color to wgpu format
         let clear_color = wgpu::Color {
@@ -278,5 +274,7 @@ impl PassExecutor for MainPassExecutor {
                 }
             }
         }
+
+        Ok(())
     }
 }
