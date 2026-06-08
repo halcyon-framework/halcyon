@@ -34,6 +34,7 @@ use crate::renderer::text_vertex::TextVertex;
 use crate::renderer::vertex::{ImageVertex, SdfRectVertex};
 use bytemuck::{Pod, Zeroable};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 // ============================================================================
 // SPEC-R-020 Stage 14: Dynamic Uniform Buffer Constants for Per-Batch Clips
@@ -500,6 +501,19 @@ pub struct GpuResources {
     pub scale_factor: f32,
 }
 
+#[derive(Debug)]
+struct PendingStagingSubmission {
+    done: Arc<AtomicBool>,
+    handles: Vec<crate::renderer::staging_pool::StagingBufferHandle>,
+}
+
+#[derive(Debug)]
+struct PendingStagingRemap {
+    done: Arc<AtomicBool>,
+    succeeded: Arc<AtomicBool>,
+    handle: crate::renderer::staging_pool::StagingBufferHandle,
+}
+
 pub struct WgpuRenderer {
     // SPEC-HAL-081B: Persistent instance for creating additional surfaces (multi-window)
     instance: wgpu::Instance,
@@ -672,6 +686,10 @@ pub struct WgpuRenderer {
     // SPEC-HAL-040 Stage 4: Staging buffer pool for CPU→GPU uploads.
     // Reuses buffers across frames instead of allocating new ones each time.
     staging_pool: StagingBufferPool,
+    staging_upload_encoder: Option<wgpu::CommandEncoder>,
+    staging_upload_handles: Vec<crate::renderer::staging_pool::StagingBufferHandle>,
+    pending_staging_submissions: Vec<PendingStagingSubmission>,
+    pending_staging_remaps: Vec<PendingStagingRemap>,
 
     // SPEC-HAL-040 Stage 7: Pipeline & BindGroup revalidation tracking.
     // Incremented when any event occurs that may invalidate pipelines/bind groups.
@@ -1302,6 +1320,10 @@ impl WgpuRenderer {
             gpu_arena,
             // SPEC-HAL-040 Stage 4: Initialize empty staging buffer pool
             staging_pool: StagingBufferPool::new(),
+            staging_upload_encoder: None,
+            staging_upload_handles: Vec::new(),
+            pending_staging_submissions: Vec::new(),
+            pending_staging_remaps: Vec::new(),
             // SPEC-HAL-040 Stage 7: Pipeline revalidation tracking
             pipeline_generation: 0,
             last_validated_pipeline_generation: 0,
@@ -1957,8 +1979,12 @@ impl WgpuRenderer {
             gamma_b: gamma,
             _pad: 0.0,
         };
-        self.queue
-            .write_buffer(&self.text_globals_buffer, 0, bytemuck::bytes_of(&globals));
+        self.stage_buffer_upload(
+            self.text_globals_buffer.clone(),
+            0,
+            bytemuck::bytes_of(&globals),
+        );
+        self.flush_staging_uploads();
     }
 
     /// SPEC-HAL-040 Stage 7: Central pipeline/bind group validation.
@@ -2337,6 +2363,8 @@ impl WgpuRenderer {
         // SPEC-HAL-040 Stage 1: Advance epoch exactly once per successful GPU frame.
         self.frame_epoch = self.frame_epoch.next();
 
+        self.poll_staging_recycles();
+
         // SPEC-HAL-040 Stage 3: Run metadata GC after advancing epoch.
         // Removes metadata entries whose destruction epoch has matured.
         self.gpu_arena.collect_garbage(self.frame_epoch);
@@ -2366,6 +2394,137 @@ impl WgpuRenderer {
     pub fn submit_and_present(&self, output: MultiTargetRenderOutput) {
         self.queue.submit(std::iter::once(output.command_buffer));
         output.surface_output.present();
+    }
+
+    fn align_buffer_upload_size(value: u64, alignment: u64) -> u64 {
+        debug_assert!(alignment.is_power_of_two());
+        (value + alignment - 1) & !(alignment - 1)
+    }
+
+    /// SPEC-HAL-040 Stage 4: Stage a CPU→GPU buffer upload without blocking the frame.
+    fn stage_buffer_upload(
+        &mut self,
+        destination: wgpu::Buffer,
+        destination_offset: u64,
+        data: &[u8],
+    ) {
+        if data.is_empty() {
+            return;
+        }
+
+        let size = data.len() as u64;
+        let copy_alignment = wgpu::COPY_BUFFER_ALIGNMENT;
+
+        if destination_offset % copy_alignment != 0 || size % copy_alignment != 0 {
+            self.queue
+                .write_buffer(&destination, destination_offset, data);
+            return;
+        }
+
+        debug_assert!(
+            destination_offset + size <= destination.size(),
+            "SPEC-HAL-040: staging upload would overrun destination buffer"
+        );
+
+        let map_size = Self::align_buffer_upload_size(size, wgpu::MAP_ALIGNMENT);
+        let handle = self.staging_pool.alloc(
+            &self.device,
+            &mut self.gpu_arena,
+            self.frame_epoch,
+            map_size,
+        );
+
+        {
+            let mut mapped = handle.buffer.slice(0..map_size).get_mapped_range_mut();
+            let data_len = data.len();
+            mapped[..data_len].copy_from_slice(data);
+            mapped[data_len..map_size as usize].fill(0);
+        }
+        handle.buffer.unmap();
+
+        if self.staging_upload_encoder.is_none() {
+            self.staging_upload_encoder = Some(self.device.create_command_encoder(
+                &wgpu::CommandEncoderDescriptor {
+                    label: Some("Staging Buffer Upload Encoder"),
+                },
+            ));
+        }
+
+        self.staging_upload_encoder
+            .as_mut()
+            .expect("SPEC-HAL-040: staging upload encoder must exist")
+            .copy_buffer_to_buffer(&handle.buffer, 0, &destination, destination_offset, size);
+        self.staging_upload_handles.push(handle);
+    }
+
+    fn flush_staging_uploads(&mut self) {
+        let Some(encoder) = self.staging_upload_encoder.take() else {
+            debug_assert!(self.staging_upload_handles.is_empty());
+            return;
+        };
+
+        let handles = std::mem::take(&mut self.staging_upload_handles);
+        if handles.is_empty() {
+            return;
+        }
+
+        self.queue.submit(std::iter::once(encoder.finish()));
+
+        let done = Arc::new(AtomicBool::new(false));
+        let done_for_callback = done.clone();
+        self.queue.on_submitted_work_done(move || {
+            done_for_callback.store(true, Ordering::Release);
+        });
+
+        self.pending_staging_submissions
+            .push(PendingStagingSubmission { done, handles });
+    }
+
+    fn poll_staging_recycles(&mut self) {
+        let _ = self.device.poll(wgpu::PollType::Poll);
+
+        let mut pending_submissions = Vec::new();
+        for pending in self.pending_staging_submissions.drain(..) {
+            if pending.done.load(Ordering::Acquire) {
+                for handle in pending.handles {
+                    let done = Arc::new(AtomicBool::new(false));
+                    let succeeded = Arc::new(AtomicBool::new(false));
+                    let done_for_callback = done.clone();
+                    let succeeded_for_callback = succeeded.clone();
+
+                    handle.buffer.slice(0..handle.size).map_async(
+                        wgpu::MapMode::Write,
+                        move |result| {
+                            succeeded_for_callback.store(result.is_ok(), Ordering::Release);
+                            done_for_callback.store(true, Ordering::Release);
+                        },
+                    );
+
+                    self.pending_staging_remaps.push(PendingStagingRemap {
+                        done,
+                        succeeded,
+                        handle,
+                    });
+                }
+            } else {
+                pending_submissions.push(pending);
+            }
+        }
+        self.pending_staging_submissions = pending_submissions;
+
+        let _ = self.device.poll(wgpu::PollType::Poll);
+
+        let mut pending_remaps = Vec::new();
+        for pending in self.pending_staging_remaps.drain(..) {
+            if pending.done.load(Ordering::Acquire) {
+                if pending.succeeded.load(Ordering::Acquire) {
+                    self.staging_pool.recycle(pending.handle);
+                }
+            } else {
+                pending_remaps.push(pending);
+            }
+        }
+        self.pending_staging_remaps = pending_remaps;
     }
 
     /// SPEC-HAL-039: Decide whether we can reuse GPU buffers or must rebuild.
@@ -2425,7 +2584,7 @@ impl WgpuRenderer {
     /// SPEC-HAL-039: Apply a GPU update to persistent buffers.
     ///
     /// - FullRebuild: (re)allocate buffers sized exactly to the data.
-    /// - OverwriteRange: write into existing buffers via queue.write_buffer.
+    /// - OverwriteRange: write into existing buffers via the staging upload path.
     fn apply_gpu_update(&mut self, update: GpuUpdate) {
         match update {
             GpuUpdate::FullRebuild { vertices, indices } => {
@@ -2461,13 +2620,11 @@ impl WgpuRenderer {
                     mapped_at_creation: false,
                 }));
 
-                if let Some(ref vb) = self.vertex_buffer {
-                    self.queue
-                        .write_buffer(vb, 0, bytemuck::cast_slice(&vertices));
+                if let Some(vb) = self.vertex_buffer.clone() {
+                    self.stage_buffer_upload(vb, 0, bytemuck::cast_slice(&vertices));
                 }
-                if let Some(ref ib) = self.index_buffer {
-                    self.queue
-                        .write_buffer(ib, 0, bytemuck::cast_slice(&indices));
+                if let Some(ib) = self.index_buffer.clone() {
+                    self.stage_buffer_upload(ib, 0, bytemuck::cast_slice(&indices));
                 }
 
                 self.vertex_capacity = vertex_count;
@@ -2498,17 +2655,15 @@ impl WgpuRenderer {
                     return self.apply_gpu_update(GpuUpdate::FullRebuild { vertices, indices });
                 }
 
-                if let Some(ref vb) = self.vertex_buffer {
+                if let Some(vb) = self.vertex_buffer.clone() {
                     let byte_offset =
                         vertex_offset as u64 * std::mem::size_of::<RectVertex>() as u64;
-                    self.queue
-                        .write_buffer(vb, byte_offset, bytemuck::cast_slice(&vertices));
+                    self.stage_buffer_upload(vb, byte_offset, bytemuck::cast_slice(&vertices));
                 }
 
-                if let Some(ref ib) = self.index_buffer {
+                if let Some(ib) = self.index_buffer.clone() {
                     let byte_offset = index_offset as u64 * std::mem::size_of::<u16>() as u64;
-                    self.queue
-                        .write_buffer(ib, byte_offset, bytemuck::cast_slice(&indices));
+                    self.stage_buffer_upload(ib, byte_offset, bytemuck::cast_slice(&indices));
                 }
             }
         }
@@ -2636,13 +2791,11 @@ impl WgpuRenderer {
         }
 
         // Upload data
-        if let Some(ref vb) = self.text_vertex_buffer {
-            self.queue
-                .write_buffer(vb, 0, bytemuck::cast_slice(vertices));
+        if let Some(vb) = self.text_vertex_buffer.clone() {
+            self.stage_buffer_upload(vb, 0, bytemuck::cast_slice(vertices));
         }
-        if let Some(ref ib) = self.text_index_buffer {
-            self.queue
-                .write_buffer(ib, 0, bytemuck::cast_slice(indices));
+        if let Some(ib) = self.text_index_buffer.clone() {
+            self.stage_buffer_upload(ib, 0, bytemuck::cast_slice(indices));
         }
     }
 
@@ -2783,13 +2936,11 @@ impl WgpuRenderer {
             self.image_index_capacity = new_index_capacity;
         }
 
-        if let Some(ref vb) = self.image_vertex_buffer {
-            self.queue
-                .write_buffer(vb, 0, bytemuck::cast_slice(vertices));
+        if let Some(vb) = self.image_vertex_buffer.clone() {
+            self.stage_buffer_upload(vb, 0, bytemuck::cast_slice(vertices));
         }
-        if let Some(ref ib) = self.image_index_buffer {
-            self.queue
-                .write_buffer(ib, 0, bytemuck::cast_slice(indices));
+        if let Some(ib) = self.image_index_buffer.clone() {
+            self.stage_buffer_upload(ib, 0, bytemuck::cast_slice(indices));
         }
     }
 
@@ -2902,20 +3053,18 @@ impl WgpuRenderer {
             self.shadow_index_capacity = new_index_capacity;
         }
 
-        if let Some(ref vb) = self.shadow_vertex_buffer {
-            self.queue
-                .write_buffer(vb, 0, bytemuck::cast_slice(vertices));
+        if let Some(vb) = self.shadow_vertex_buffer.clone() {
+            self.stage_buffer_upload(vb, 0, bytemuck::cast_slice(vertices));
         }
-        if let Some(ref ib) = self.shadow_index_buffer {
-            self.queue
-                .write_buffer(ib, 0, bytemuck::cast_slice(indices));
+        if let Some(ib) = self.shadow_index_buffer.clone() {
+            self.stage_buffer_upload(ib, 0, bytemuck::cast_slice(indices));
         }
     }
 
     /// SPEC-R-013-v2: Upload unique shadow params to uniform buffer.
     /// Returns hash→byte_offset map for dynamic binding.
     fn upload_shadow_params(
-        &self,
+        &mut self,
         unique_params: &[(u64, ShadowParamsUniform)],
     ) -> std::collections::HashMap<u64, u32> {
         use std::collections::HashMap;
@@ -2941,8 +3090,7 @@ impl WgpuRenderer {
         }
 
         if !buffer_data.is_empty() {
-            self.queue
-                .write_buffer(&self.shadow_params_buffer, 0, &buffer_data);
+            self.stage_buffer_upload(self.shadow_params_buffer.clone(), 0, &buffer_data);
         }
 
         offsets
@@ -3056,19 +3204,17 @@ impl WgpuRenderer {
             self.gradient_index_capacity = new_index_capacity;
         }
 
-        if let Some(ref vb) = self.gradient_vertex_buffer {
-            self.queue
-                .write_buffer(vb, 0, bytemuck::cast_slice(vertices));
+        if let Some(vb) = self.gradient_vertex_buffer.clone() {
+            self.stage_buffer_upload(vb, 0, bytemuck::cast_slice(vertices));
         }
-        if let Some(ref ib) = self.gradient_index_buffer {
-            self.queue
-                .write_buffer(ib, 0, bytemuck::cast_slice(indices));
+        if let Some(ib) = self.gradient_index_buffer.clone() {
+            self.stage_buffer_upload(ib, 0, bytemuck::cast_slice(indices));
         }
     }
 
     /// SPEC-R-012-v2: Upload unique gradient params to uniform buffer.
     fn upload_gradient_params(
-        &self,
+        &mut self,
         unique_params: &[(u64, GradientParamsUniform)],
     ) -> std::collections::HashMap<u64, u32> {
         use std::collections::HashMap;
@@ -3093,8 +3239,7 @@ impl WgpuRenderer {
         }
 
         if !buffer_data.is_empty() {
-            self.queue
-                .write_buffer(&self.gradient_params_buffer, 0, &buffer_data);
+            self.stage_buffer_upload(self.gradient_params_buffer.clone(), 0, &buffer_data);
         }
 
         offsets
@@ -3197,13 +3342,13 @@ impl WgpuRenderer {
                 }));
             self.color_picker_sv_index_capacity = cap;
         }
-        self.queue.write_buffer(
-            self.color_picker_sv_vertex_buffer.as_ref().unwrap(),
+        self.stage_buffer_upload(
+            self.color_picker_sv_vertex_buffer.as_ref().unwrap().clone(),
             0,
             bytemuck::cast_slice(vertices),
         );
-        self.queue.write_buffer(
-            self.color_picker_sv_index_buffer.as_ref().unwrap(),
+        self.stage_buffer_upload(
+            self.color_picker_sv_index_buffer.as_ref().unwrap().clone(),
             0,
             bytemuck::cast_slice(indices),
         );
@@ -3212,7 +3357,7 @@ impl WgpuRenderer {
     /// SPEC-HAL-272: Write ColorPickerSv params to the uniform buffer.
     /// Returns hue_bits → dynamic_offset_bytes map for draw-time binding.
     fn upload_color_picker_sv_params(
-        &self,
+        &mut self,
         params_map: &std::collections::HashMap<u64, (u32, ColorPickerSvParamsUniform)>,
     ) -> std::collections::HashMap<u64, u32> {
         let mut offsets: std::collections::HashMap<u64, u32> = std::collections::HashMap::new();
@@ -3221,8 +3366,11 @@ impl WgpuRenderer {
             let mut padded = [0u8; COLOR_PICKER_SV_PARAMS_UNIFORM_ALIGNMENT as usize];
             let src = bytemuck::bytes_of(params);
             padded[..src.len()].copy_from_slice(src);
-            self.queue
-                .write_buffer(&self.color_picker_sv_params_buffer, byte_offset, &padded);
+            self.stage_buffer_upload(
+                self.color_picker_sv_params_buffer.clone(),
+                byte_offset,
+                &padded,
+            );
             offsets.insert(*hue_bits, byte_offset as u32);
         }
         offsets
@@ -3360,13 +3508,13 @@ impl WgpuRenderer {
                 }));
             self.radial_gauge_index_capacity = cap;
         }
-        self.queue.write_buffer(
-            self.radial_gauge_vertex_buffer.as_ref().unwrap(),
+        self.stage_buffer_upload(
+            self.radial_gauge_vertex_buffer.as_ref().unwrap().clone(),
             0,
             bytemuck::cast_slice(vertices),
         );
-        self.queue.write_buffer(
-            self.radial_gauge_index_buffer.as_ref().unwrap(),
+        self.stage_buffer_upload(
+            self.radial_gauge_index_buffer.as_ref().unwrap().clone(),
             0,
             bytemuck::cast_slice(indices),
         );
@@ -3375,7 +3523,7 @@ impl WgpuRenderer {
     /// SPEC-HAL-278: Write RadialGauge params to the uniform buffer.
     /// Returns param_hash → dynamic_offset_bytes map for draw-time binding.
     fn upload_radial_gauge_params(
-        &self,
+        &mut self,
         params_map: &std::collections::HashMap<u64, (u32, RadialGaugeParamsUniform)>,
     ) -> std::collections::HashMap<u64, u32> {
         let mut offsets: std::collections::HashMap<u64, u32> = std::collections::HashMap::new();
@@ -3384,8 +3532,11 @@ impl WgpuRenderer {
             let mut padded = [0u8; RADIAL_GAUGE_PARAMS_UNIFORM_ALIGNMENT as usize];
             let src = bytemuck::bytes_of(params);
             padded[..src.len()].copy_from_slice(src);
-            self.queue
-                .write_buffer(&self.radial_gauge_params_buffer, byte_offset, &padded);
+            self.stage_buffer_upload(
+                self.radial_gauge_params_buffer.clone(),
+                byte_offset,
+                &padded,
+            );
             offsets.insert(*param_hash, byte_offset as u32);
         }
         offsets
@@ -3541,13 +3692,11 @@ impl WgpuRenderer {
             self.sdf_rect_index_capacity = new_index_capacity;
         }
 
-        if let Some(ref vb) = self.sdf_rect_vertex_buffer {
-            self.queue
-                .write_buffer(vb, 0, bytemuck::cast_slice(vertices));
+        if let Some(vb) = self.sdf_rect_vertex_buffer.clone() {
+            self.stage_buffer_upload(vb, 0, bytemuck::cast_slice(vertices));
         }
-        if let Some(ref ib) = self.sdf_rect_index_buffer {
-            self.queue
-                .write_buffer(ib, 0, bytemuck::cast_slice(indices));
+        if let Some(ib) = self.sdf_rect_index_buffer.clone() {
+            self.stage_buffer_upload(ib, 0, bytemuck::cast_slice(indices));
         }
     }
 
@@ -3953,7 +4102,7 @@ impl WgpuRenderer {
     /// * `logical_width` - Target logical width for fullscreen/no-clip rects
     /// * `logical_height` - Target logical height for fullscreen/no-clip rects
     fn prepare_rounded_clips(
-        &self,
+        &mut self,
         frame: &FrameBatches,
         logical_width: u32,
         logical_height: u32,
@@ -4040,8 +4189,7 @@ impl WgpuRenderer {
 
         // Upload all clips at once
         if !clip_data.is_empty() {
-            self.queue
-                .write_buffer(&self.rounded_clip_buffer, 0, &clip_data);
+            self.stage_buffer_upload(self.rounded_clip_buffer.clone(), 0, &clip_data);
         }
 
         clip_offsets
@@ -4064,7 +4212,7 @@ impl WgpuRenderer {
     ///
     /// SPEC-HAL-081B: Takes per-target offset and dimensions for multi-surface support.
     fn upload_path_globals(
-        &self,
+        &mut self,
         globals_offset: u32,
         logical_width: f32,
         logical_height: f32,
@@ -4082,8 +4230,8 @@ impl WgpuRenderer {
         let mut globals_data = [0u8; GLOBALS_UNIFORM_ALIGNMENT as usize];
         globals_data[..std::mem::size_of::<Globals>()]
             .copy_from_slice(bytemuck::bytes_of(&globals));
-        self.queue.write_buffer(
-            &self.path_globals_buffer,
+        self.stage_buffer_upload(
+            self.path_globals_buffer.clone(),
             globals_offset as u64,
             &globals_data,
         );
@@ -4107,7 +4255,7 @@ impl WgpuRenderer {
     ///
     /// Debug assertion if total clips exceed PATH_CLIPS_SLOT_SIZE capacity.
     fn upload_path_clips_at_offset(
-        &self,
+        &mut self,
         slot_offset: u64,
         path_clips: &[crate::core::math::RectF],
         physical_width: f32,
@@ -4150,8 +4298,8 @@ impl WgpuRenderer {
         }
 
         // Upload to GPU at the specified offset
-        self.queue.write_buffer(
-            &self.path_clips_buffer,
+        self.stage_buffer_upload(
+            self.path_clips_buffer.clone(),
             slot_offset,
             bytemuck::cast_slice(&clip_data),
         );
@@ -4620,8 +4768,8 @@ impl WgpuRenderer {
             let mut globals_data = [0u8; GLOBALS_UNIFORM_ALIGNMENT as usize];
             globals_data[..std::mem::size_of::<Globals>()]
                 .copy_from_slice(bytemuck::bytes_of(&globals));
-            self.queue.write_buffer(
-                &self.rect_globals_buffer,
+            self.stage_buffer_upload(
+                self.rect_globals_buffer.clone(),
                 globals_offset as u64,
                 &globals_data,
             );
@@ -5012,6 +5160,8 @@ impl WgpuRenderer {
         // SPEC-R-004: Prepare path batch (clips already uploaded per-target above)
         self.build_path_batch_from_frame(&combined_frame_batches);
         self.path_renderer.prepare_frame(&self.device, &self.queue);
+
+        self.flush_staging_uploads();
 
         // Remember batch layout for next frame diff
         self.last_batches = Some(combined_frame_batches);
