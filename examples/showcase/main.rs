@@ -708,6 +708,7 @@ struct ShowcaseScreen {
     )>,
     overlay_menu_button_id: Option<NodeId>,
     overlay_dialog_handle: Option<halcyon::model::dialog::DialogHandle>,
+    overlay_dialog_strict: bool,
     overlay_status: String,
 }
 
@@ -753,6 +754,7 @@ impl ShowcaseScreen {
             overlay_context_menu: None,
             overlay_menu_button_id: None,
             overlay_dialog_handle: None,
+            overlay_dialog_strict: false,
             overlay_status: "No overlay action yet".to_string(),
         }
     }

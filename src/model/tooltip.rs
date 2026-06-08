@@ -21,6 +21,7 @@ pub struct TooltipTrigger {
     pub widget_id: TreeWidgetId,
     pub trigger_rect: RectF,
     pub content: TooltipPayload,
+    pub placement: TooltipPlacement,
 }
 
 // ============================================================================
@@ -157,6 +158,7 @@ struct TooltipHoverTarget {
     widget_id: TreeWidgetId,
     trigger_rect: RectF,
     content: TooltipPayload,
+    placement: TooltipPlacement,
 }
 
 enum TooltipState {
@@ -205,6 +207,7 @@ impl TooltipManager {
         widget_id: TreeWidgetId,
         trigger_rect: RectF,
         content: TooltipPayload,
+        placement: TooltipPlacement,
         frame_time_ms: u64,
     ) {
         // If already showing for this widget, keep it
@@ -218,6 +221,7 @@ impl TooltipManager {
             widget_id,
             trigger_rect,
             content,
+            placement,
         });
 
         // Reshow shortcut: if dismissed recently, show immediately
@@ -305,6 +309,13 @@ impl TooltipManager {
         self.hover_target.as_ref().map(|t| t.trigger_rect)
     }
 
+    pub fn placement(&self) -> TooltipPlacement {
+        self.hover_target
+            .as_ref()
+            .map(|t| t.placement)
+            .unwrap_or(TooltipPlacement::Auto)
+    }
+
     /// Get computed anchor position (if visible).
     pub fn anchor(&self) -> Point {
         self.anchor
@@ -344,6 +355,7 @@ impl TooltipManager {
                 trigger.widget_id,
                 trigger.trigger_rect,
                 trigger.content.clone(),
+                trigger.placement,
                 frame_time_ms,
             );
         } else if self.hover_target.is_some() {

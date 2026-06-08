@@ -20,7 +20,7 @@ use halcyon::model::context_menu::{Anchor, context_menu_handle};
 use halcyon::model::dialog::DialogHandle;
 use halcyon::model::menu_item::MenuItem;
 use halcyon::model::toast::ToastAction;
-use halcyon::model::tooltip::TooltipPayload;
+use halcyon::model::tooltip::{TooltipPayload, TooltipPlacement};
 use halcyon::prelude::*;
 use halcyon::utils::id::WidgetInternalId;
 use halcyon::widgets::context_menu::ContextMenu;
@@ -38,14 +38,16 @@ struct TooltipTarget {
     id: WidgetInternalId,
     label: String,
     tip: String,
+    placement: TooltipPlacement,
 }
 
 impl TooltipTarget {
-    fn new(label: &str, tip: &str) -> Self {
+    fn new(label: &str, tip: &str, placement: TooltipPlacement) -> Self {
         Self {
             id: WidgetInternalId::new(),
             label: label.to_string(),
             tip: tip.to_string(),
+            placement,
         }
     }
 }
@@ -91,7 +93,7 @@ impl Widget for TooltipTarget {
             None,
         );
 
-        cx.register_tooltip(rect, TooltipPayload::Text(self.tip.clone()));
+        cx.register_tooltip_at(rect, TooltipPayload::Text(self.tip.clone()), self.placement);
     }
 
     fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
@@ -363,27 +365,18 @@ impl ShowcaseScreen {
         let row = cx
             .tree
             .add_child(tips, Box::new(Flex::row().with_spacing(8.0)), None, 2);
-        for (i, &(label, tip)) in [
-            (
-                "North",
-                "Tooltip manager owns timing, placement, and dismissal",
-            ),
-            (
-                "East",
-                "Tooltip uses a transient overlay surface, not a child panel",
-            ),
-            (
-                "Cursor",
-                "Display-only tooltip: no pointer capture, no action routing",
-            ),
-            ("Disabled", "Disabled target can still expose help text"),
+        for (i, &(label, tip, placement)) in [
+            ("North", "Above target", TooltipPlacement::Above),
+            ("East", "Right of target", TooltipPlacement::Right),
+            ("Cursor", "Auto placement", TooltipPlacement::Auto),
+            ("Disabled", "Help text", TooltipPlacement::Auto),
         ]
         .iter()
         .enumerate()
         {
             cx.tree.add_child(
                 row,
-                Box::new(TooltipTarget::new(label, tip)),
+                Box::new(TooltipTarget::new(label, tip, placement)),
                 None,
                 i as i16,
             );
@@ -683,6 +676,28 @@ impl ShowcaseScreen {
             cx.tree.set_flex(authority_id, FlexParams::fixed(72.0));
         }
 
+        let menu_state = self
+            .overlay_context_menu
+            .as_ref()
+            .map(|(handle, _)| {
+                if handle.borrow().is_open() {
+                    "open"
+                } else {
+                    "closing"
+                }
+            })
+            .unwrap_or("closed");
+        let dialog_state = self
+            .overlay_dialog_handle
+            .as_ref()
+            .map(|handle| if handle.is_open() { "open" } else { "closing" })
+            .unwrap_or("closed");
+        let menu_open = menu_state == "open";
+        let dialog_open = dialog_state == "open";
+        let toast_stats = cx.app.toast_manager.borrow().stats();
+        let toast_live =
+            toast_stats.active > 0 || toast_stats.pending > 0 || toast_stats.queue_len > 0;
+
         let input_panel = cx
             .tree
             .add_child(routing_row, Box::new(Label::new("")), None, 1);
@@ -700,15 +715,46 @@ impl ShowcaseScreen {
         );
         cx.tree
             .add_child(input_col, Box::new(Label::new("Input Routing")), None, 0);
-        for (i, &(event, target, result)) in [
-            ("Pointer", "top hit", "menu first"),
-            ("Keyboard", "capture", "modal first"),
-            ("Escape", "capture", "dismiss top"),
-            ("Toast", "overlay hit", "non-blocking"),
-        ]
-        .iter()
-        .enumerate()
-        {
+        let input_rows = if dialog_open {
+            let pointer_result = if self.overlay_dialog_strict {
+                "outside blocked"
+            } else {
+                "outside dismisses"
+            };
+            let escape_result = if self.overlay_dialog_strict {
+                "disabled"
+            } else {
+                "closes dialog"
+            };
+            vec![
+                ("Pointer", "modal curtain", pointer_result),
+                ("Keyboard", "dialog capture", "buttons first"),
+                ("Escape", "dialog policy", escape_result),
+                ("Toast", "toast lane", "behind modal"),
+            ]
+        } else if menu_open {
+            vec![
+                ("Pointer", "MenuSurface", "row hover/press"),
+                ("Keyboard", "menu surface", "Escape only"),
+                ("Escape", "menu surface", "dismiss menu"),
+                ("Toast", "toast lane", "non-blocking"),
+            ]
+        } else if toast_live {
+            vec![
+                ("Pointer", "top hit", "widgets first"),
+                ("Keyboard", "focus owner", "normal route"),
+                ("Escape", "focus owner", "no overlay"),
+                ("Toast", "toast lane", "overlay passive"),
+            ]
+        } else {
+            vec![
+                ("Pointer", "top hit", "widget target"),
+                ("Keyboard", "focus owner", "normal route"),
+                ("Escape", "focus owner", "no overlay"),
+                ("Toast", "idle", "empty lane"),
+            ]
+        };
+        for (i, &(event, target, result)) in input_rows.iter().enumerate() {
             let line = cx.tree.add_child(
                 input_col,
                 Box::new(Flex::row().with_spacing(10.0)),
@@ -732,23 +778,6 @@ impl ShowcaseScreen {
         let state_row = cx
             .tree
             .add_child(outer, Box::new(Flex::row().with_spacing(8.0)), None, 3);
-
-        let menu_state = self
-            .overlay_context_menu
-            .as_ref()
-            .map(|(handle, _)| {
-                if handle.borrow().is_open() {
-                    "open"
-                } else {
-                    "closing"
-                }
-            })
-            .unwrap_or("closed");
-        let dialog_state = self
-            .overlay_dialog_handle
-            .as_ref()
-            .map(|handle| if handle.is_open() { "open" } else { "closing" })
-            .unwrap_or("closed");
 
         let state_panel = cx
             .tree
@@ -803,11 +832,30 @@ impl ShowcaseScreen {
             None,
             0,
         );
+        let menu_behavior = if menu_open {
+            "open, pointer owner"
+        } else {
+            "closed"
+        };
+        let dialog_behavior = if dialog_open {
+            if self.overlay_dialog_strict {
+                "strict capture"
+            } else {
+                "dismissible capture"
+            }
+        } else {
+            "closed"
+        };
+        let toast_behavior = if toast_live {
+            "active lane"
+        } else {
+            "empty lane"
+        };
         for (i, &(surface, owner, behavior)) in [
-            ("Tooltip", "TooltipManager", "paint only"),
-            ("Menu", "MenuSurface", "pointer owner"),
-            ("Dialog", "ModalStack", "focus capture"),
-            ("Toast", "ToastWidget", "passive hit"),
+            ("Tooltip", "TooltipManager", "hover registered"),
+            ("Menu", "MenuSurface", menu_behavior),
+            ("Dialog", "ModalStack", dialog_behavior),
+            ("Toast", "ToastWidget", toast_behavior),
         ]
         .iter()
         .enumerate()
@@ -878,6 +926,7 @@ impl ShowcaseScreen {
                     self.overlay_status = "Dialog dismissed".to_string();
                 }
                 self.overlay_dialog_handle = None;
+                self.overlay_dialog_strict = false;
                 self.needs_rebuild = true;
             }
         }
@@ -945,6 +994,7 @@ impl ShowcaseScreen {
                     dismiss_on_outside_click: true,
                 },
                 "Dialog opened",
+                false,
             );
         }
 
@@ -973,6 +1023,7 @@ impl ShowcaseScreen {
                     dismiss_on_outside_click: false,
                 },
                 "Strict dialog opened",
+                true,
             );
         }
 
@@ -1014,9 +1065,11 @@ impl ShowcaseScreen {
         cx: &mut ScreenContext<'_>,
         config: DialogConfig,
         status: &str,
+        strict: bool,
     ) {
         let handle = DialogHandle::new();
         self.overlay_dialog_handle = Some(handle.clone());
+        self.overlay_dialog_strict = strict;
         cx.nav_open_modal(Box::new(Dialog::new(config, handle)));
         self.overlay_status = status.to_string();
         self.needs_rebuild = true;

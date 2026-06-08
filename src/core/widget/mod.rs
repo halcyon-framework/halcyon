@@ -19,7 +19,7 @@ use crate::core::text_engine::TextEngine;
 use crate::core::theme::Theme;
 use crate::core::widget_tree::{OverlayHitRegion, WidgetTree};
 use crate::model::signal_store::{SignalHandle, SignalStore};
-use crate::model::tooltip::{TooltipPayload, TooltipTrigger};
+use crate::model::tooltip::{TooltipPayload, TooltipPlacement, TooltipTrigger};
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use std::any::Any;
 
@@ -797,12 +797,22 @@ impl<'a> PaintContext<'a> {
     /// The framework manages the lifecycle — the widget does NOT manage
     /// timers, visibility, or placement.
     pub fn register_tooltip(&mut self, trigger_rect: RectF, content: TooltipPayload) {
+        self.register_tooltip_at(trigger_rect, content, TooltipPlacement::Auto);
+    }
+
+    pub fn register_tooltip_at(
+        &mut self,
+        trigger_rect: RectF,
+        content: TooltipPayload,
+        placement: TooltipPlacement,
+    ) {
         if let Some(node_id) = self.current_node {
             if let Some(node) = self.tree.node(node_id) {
                 self.tooltip_triggers.push(TooltipTrigger {
                     widget_id: node.id,
                     trigger_rect,
                     content,
+                    placement,
                 });
             }
         }

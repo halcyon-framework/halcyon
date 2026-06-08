@@ -3141,7 +3141,7 @@ pub fn run_ui_loop<F>(
                     Size::new(tooltip_w, tooltip_h),
                     viewport,
                     theme.tooltip.gap,
-                    crate::model::tooltip::TooltipPlacement::Auto,
+                    tooltip_manager.placement(),
                 );
                 tooltip_manager.set_anchor(anchor);
                 Some(TooltipRenderState { anchor, content })
@@ -8430,7 +8430,7 @@ impl App {
                                             Size::new(tooltip_w, tooltip_h),
                                             viewport,
                                             theme.tooltip.gap,
-                                            crate::model::tooltip::TooltipPlacement::Auto,
+                                            tooltip_manager.placement(),
                                         );
                                         tooltip_manager.set_anchor(anchor);
                                         Some(TooltipRenderState { anchor, content })
