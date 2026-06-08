@@ -44,7 +44,8 @@ pub mod topology;
 
 pub use builder::{GraphError, RenderGraphBuilder};
 pub use executor::{
-    BoundResources, CompiledGraph, FrameConstants, FrameDrawData, PassContext, RenderResources,
+    BoundResources, CompiledGraph, FrameConstants, FrameDrawData, PassContext, PassDrawScope,
+    RenderResources, TargetDrawContext,
 };
 pub use graph::RenderGraph;
 pub use pass::{PassExecutionError, PassExecutor, RenderPassNode, RenderPassNodeId};

@@ -7,9 +7,11 @@ use super::resources::{AttachmentHandle, BufferHandle};
 use super::topology::RenderGraphTopology;
 use crate::core::math::RectF;
 use crate::core::scene::{Color, TextQuad};
-use crate::renderer::batcher::FrameBatches;
+use crate::renderer::batcher::{DrawBatch, FrameBatches};
+use crate::renderer::path::PathDraw;
 use crate::renderer::pipelines::text_pipeline::TextPipeline;
 use std::collections::HashMap;
+use std::ops::Range;
 
 /// Per-frame constants available to all pass executors.
 #[derive(Debug, Clone, Copy)]
@@ -105,18 +107,96 @@ impl FrameConstants {
     }
 }
 
+/// Draw range owned by an executor pass within one target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum PassDrawScope {
+    /// Background prepass draws all non-text target batches into the text background.
+    Background = 1,
+    /// Main pass draws target batches below the overlay layer, then text.
+    MainUnderlay = 2,
+    /// Overlay pass draws target batches at or above the overlay layer.
+    Overlay = 3,
+}
+
+impl PassDrawScope {
+    /// Text is rendered once, between underlay and overlay batches.
+    pub const fn renders_text(self) -> bool {
+        matches!(self, Self::MainUnderlay)
+    }
+}
+
+/// Per-target execution data consumed by RenderGraph passes.
+///
+/// This uses raw renderer-local scene keys instead of compositor surface handles so
+/// RenderGraph stays a command encoder and never owns presentation routing.
+#[derive(Debug, Clone, Copy)]
+pub struct TargetDrawContext {
+    /// Raw SceneKey for the compositor target currently being encoded.
+    pub scene_key: u64,
+    /// Dynamic offset for target-scoped globals bind groups.
+    pub globals_offset: u32,
+    /// Dynamic offset for target-scoped path clip bind groups.
+    pub path_clips_offset: u32,
+}
+
+impl TargetDrawContext {
+    /// Create target-scoped execution data.
+    pub fn new(scene_key: u64, globals_offset: u32, path_clips_offset: u32) -> Self {
+        debug_assert!(scene_key != 0, "target scene_key must be non-zero");
+        Self {
+            scene_key,
+            globals_offset,
+            path_clips_offset,
+        }
+    }
+
+    /// Batch index range for this pass scope.
+    pub fn batch_range(self, frame_batches: &FrameBatches, scope: PassDrawScope) -> Range<usize> {
+        let total_batches = frame_batches.batches.len();
+        let overlay_start = frame_batches.overlay_start_batch_idx.min(total_batches);
+
+        match scope {
+            PassDrawScope::Background => 0..total_batches,
+            PassDrawScope::MainUnderlay => 0..overlay_start,
+            PassDrawScope::Overlay => overlay_start..total_batches,
+        }
+    }
+
+    /// Whether a batch belongs to this target and this pass scope.
+    pub fn batch_matches(
+        self,
+        frame_batches: &FrameBatches,
+        scope: PassDrawScope,
+        batch_index: usize,
+        batch: &DrawBatch,
+    ) -> bool {
+        batch.scene_key.get() == self.scene_key
+            && self
+                .batch_range(frame_batches, scope)
+                .contains(&batch_index)
+    }
+
+    /// Whether a path draw belongs to this target.
+    pub fn path_matches(self, path: &PathDraw) -> bool {
+        path.scene_key.get() == self.scene_key
+    }
+}
+
 /// Per-frame draw data from the Batcher.
 ///
 /// This provides read-only access to batches and related draw information.
 /// Executors use this to know what to draw, but cannot modify it.
 pub struct FrameDrawData<'a> {
+    /// Target currently being encoded.
+    pub target: TargetDrawContext,
     /// Reference to the frame batches from Batcher.
     pub frame_batches: &'a FrameBatches,
     /// Per-batch bind groups (buffer, bind_group) for globals.
     pub per_batch_globals: &'a [(wgpu::Buffer, wgpu::BindGroup)],
     /// Mapping from clip state hash to dynamic offset in clip buffer.
     pub rounded_clip_offsets: &'a HashMap<u64, u32>,
-    /// Text quads for this frame.
+    /// Text quads for this target.
     pub text_quads: &'a [TextQuad],
 }
 

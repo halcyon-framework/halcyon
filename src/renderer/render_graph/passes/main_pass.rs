@@ -7,7 +7,7 @@
 
 use crate::core::math::RectF;
 use crate::renderer::batcher::PipelineId;
-use crate::renderer::render_graph::executor::PassContext;
+use crate::renderer::render_graph::executor::{PassContext, PassDrawScope};
 use crate::renderer::render_graph::pass::{PassExecutionError, PassExecutor};
 use crate::renderer::render_graph::resources::AttachmentHandle;
 
@@ -85,6 +85,8 @@ impl PassExecutor for MainPassExecutor {
                 render_pass.set_vertex_buffer(0, vb.slice(..));
                 render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
 
+                let scope = PassDrawScope::MainUnderlay;
+                let target = ctx.draw_data.target;
                 let mut rect_batch_idx = 0usize;
 
                 for (batch_idx, batch) in ctx.draw_data.frame_batches.batches.iter().enumerate() {
@@ -105,18 +107,25 @@ impl PassExecutor for MainPassExecutor {
                         continue;
                     }
 
+                    let rect_globals_idx = rect_batch_idx;
+                    rect_batch_idx += 1;
+
+                    if !target.batch_matches(ctx.draw_data.frame_batches, scope, batch_idx, batch) {
+                        continue;
+                    }
+
                     // Bind per-batch globals
                     #[cfg(debug_assertions)]
                     debug_assert!(
-                        rect_batch_idx < ctx.draw_data.per_batch_globals.len(),
-                        "DEBUG: rect_batch_idx ({}) >= per_batch_globals.len() ({}) - bind group mismatch!",
-                        rect_batch_idx,
+                        rect_globals_idx < ctx.draw_data.per_batch_globals.len(),
+                        "DEBUG: rect_globals_idx ({}) >= per_batch_globals.len() ({}) - bind group mismatch!",
+                        rect_globals_idx,
                         ctx.draw_data.per_batch_globals.len()
                     );
-                    if let Some((_buf, bg)) = ctx.draw_data.per_batch_globals.get(rect_batch_idx) {
+                    if let Some((_buf, bg)) = ctx.draw_data.per_batch_globals.get(rect_globals_idx)
+                    {
                         render_pass.set_bind_group(0, bg, &[]);
                     }
-                    rect_batch_idx += 1;
 
                     // SPEC-R-001 Stage 3: Debug assertion - ClipState/hash must match
                     #[cfg(debug_assertions)]
@@ -178,10 +187,19 @@ impl PassExecutor for MainPassExecutor {
                 ctx.constants.physical_width,
                 ctx.constants.physical_height,
             );
-            ctx.render_resources.path_renderer.encode_draws(
+            let target = ctx.draw_data.target;
+            let paths = &ctx.draw_data.frame_batches.paths;
+            ctx.render_resources.path_renderer.encode_draws_filtered(
                 &mut render_pass,
                 ctx.render_resources.path_globals_bind_group,
                 ctx.render_resources.path_clips_bind_group,
+                target.globals_offset,
+                target.path_clips_offset,
+                |path_idx| {
+                    paths
+                        .get(path_idx)
+                        .is_some_and(|path| target.path_matches(path))
+                },
             );
 
             // ================================================================

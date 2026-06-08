@@ -97,6 +97,7 @@ impl RenderGraph {
                 resources: &compiled.bound_resources,
                 constants: compiled.constants,
                 draw_data: FrameDrawData {
+                    target: draw_data.target,
                     frame_batches: draw_data.frame_batches,
                     per_batch_globals: draw_data.per_batch_globals,
                     rounded_clip_offsets: draw_data.rounded_clip_offsets,

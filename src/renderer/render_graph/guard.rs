@@ -45,7 +45,9 @@ mod tests {
     // Module-relative imports: super::super:: reaches render_graph module
     use super::super::GraphError;
     use super::super::builder::RenderGraphBuilder;
-    use super::super::executor::{BoundResources, CompiledGraph, FrameConstants};
+    use super::super::executor::{
+        BoundResources, CompiledGraph, FrameConstants, PassDrawScope, TargetDrawContext,
+    };
     use super::super::graph::RenderGraph;
     use super::super::pass::{PassExecutionError, RenderPassNodeId};
     use super::super::resources::{AttachmentHandle, BufferHandle};
@@ -54,9 +56,13 @@ mod tests {
     use crate::compositor::{Compositor, MultiSurfaceContract, SceneKey};
     use crate::core::math::RectF;
     use crate::core::scene::{Color, SceneGraph};
+    use crate::renderer::batcher::{
+        BufferRange, ClipState, DrawBatch, DrawBatchId, DrawBatchKey, FrameBatches,
+    };
     use crate::renderer::draw_plan::DrawPlan;
     use crate::renderer::draw_plan_builder::DrawPlanBuilder;
     use crate::renderer::mesh_cache::MeshCache;
+    use crate::renderer::path::{PathDraw, PathMesh};
     use std::collections::HashMap;
 
     /// Helper to create a DrawPlan via compositor path (SPEC-HAL-081B mandatory).
@@ -76,6 +82,37 @@ mod tests {
             1.0,
             0,
         )
+    }
+
+    fn make_rect_batch(id: u32, scene_key: SceneKey, z_layer: u32) -> DrawBatch {
+        DrawBatch::new(
+            DrawBatchId(id),
+            DrawBatchKey::rect(0, z_layer),
+            BufferRange::new(0, 4),
+            BufferRange::new(0, 6),
+            ClipState::none(),
+            scene_key,
+        )
+    }
+
+    fn make_path(scene_key: SceneKey) -> PathDraw {
+        PathDraw {
+            mesh: PathMesh {
+                vertices: Vec::new(),
+                indices: Vec::new(),
+                bounds: RectF::zero(),
+            },
+            color: [1.0, 1.0, 1.0, 1.0],
+            transform: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+            clip_id: 0,
+            stroke_flag: 0,
+            debug: None,
+            z_index: 0,
+            sort_bias: 0,
+            insertion_order: 0,
+            bounds: RectF::zero(),
+            scene_key,
+        }
     }
 
     // ========================================================================
@@ -160,6 +197,34 @@ mod tests {
             scale_factor: _,
             clear_color: _,
         } = constants;
+    }
+
+    /// PASSDRAWSCOPE ABI GUARD: Variant set is frozen.
+    #[test]
+    fn pass_draw_scope_abi_frozen() {
+        fn assert_shape(scope: PassDrawScope) {
+            match scope {
+                PassDrawScope::Background => {}
+                PassDrawScope::MainUnderlay => {}
+                PassDrawScope::Overlay => {}
+            }
+        }
+
+        assert_shape(PassDrawScope::Background);
+        assert_shape(PassDrawScope::MainUnderlay);
+        assert_shape(PassDrawScope::Overlay);
+    }
+
+    /// TARGETDRAWCONTEXT ABI GUARD: Field set is frozen.
+    #[test]
+    fn target_draw_context_abi_frozen() {
+        let target = TargetDrawContext::new(SceneKey::BASE.get(), 64, 128);
+
+        let TargetDrawContext {
+            scene_key: _,
+            globals_offset: _,
+            path_clips_offset: _,
+        } = target;
     }
 
     /// BOUNDRESOURCES ABI GUARD: Field set is frozen.
@@ -292,6 +357,28 @@ mod tests {
         );
     }
 
+    /// Size assertion for PassDrawScope.
+    #[test]
+    fn pass_draw_scope_size_bounded() {
+        let size = std::mem::size_of::<PassDrawScope>();
+        assert!(
+            size <= 1,
+            "PassDrawScope size changed unexpectedly: {} bytes. ABI drift?",
+            size
+        );
+    }
+
+    /// Size assertion for TargetDrawContext.
+    #[test]
+    fn target_draw_context_size_bounded() {
+        let size = std::mem::size_of::<TargetDrawContext>();
+        assert!(
+            size <= 16,
+            "TargetDrawContext size changed unexpectedly: {} bytes. ABI drift?",
+            size
+        );
+    }
+
     // ========================================================================
     // Mechanical Forbidden Type Firewall (NoForbidden trait)
     // ========================================================================
@@ -353,6 +440,8 @@ mod tests {
     impl NoForbidden for super::super::topology::RenderGraphTopology {}
     impl NoForbidden for super::super::executor::BoundResources {}
     impl NoForbidden for super::super::executor::FrameConstants {}
+    impl NoForbidden for super::super::executor::PassDrawScope {}
+    impl NoForbidden for super::super::executor::TargetDrawContext {}
 
     /// Helper function for compile-time NoForbidden assertion.
     fn assert_no_forbidden<T: NoForbidden>() {}
@@ -375,6 +464,13 @@ mod tests {
         assert_no_forbidden::<u32>();
         assert_no_forbidden::<f32>();
         assert_no_forbidden::<crate::core::scene::Color>();
+    }
+
+    /// TARGETDRAWCONTEXT FIELD FIREWALL: All field types must be NoForbidden.
+    #[test]
+    fn target_draw_context_fields_no_forbidden() {
+        assert_no_forbidden::<u64>();
+        assert_no_forbidden::<u32>();
     }
 
     /// BOUNDRESOURCES FIELD FIREWALL: All field types must be NoForbidden.
@@ -435,6 +531,12 @@ mod tests {
         assert_no_forbidden::<BufferHandle>();
     }
 
+    /// PASSDRAWSCOPE FIELD FIREWALL: Variant discriminant remains primitive.
+    #[test]
+    fn pass_draw_scope_fields_no_forbidden() {
+        assert_no_forbidden::<super::super::executor::PassDrawScope>();
+    }
+
     /// NEGATIVE TEST DOCUMENTATION: Poison markers do NOT implement NoForbidden.
     ///
     /// The following would fail to compile if uncommented:
@@ -462,6 +564,20 @@ mod tests {
     fn frame_constants_is_cpu_safe() {
         fn assert_copy_send_sync<T: Copy + Send + Sync + 'static>() {}
         assert_copy_send_sync::<FrameConstants>();
+    }
+
+    /// Verify PassDrawScope is Copy + Send + Sync.
+    #[test]
+    fn pass_draw_scope_is_simple() {
+        fn assert_copy_send_sync<T: Copy + Send + Sync + 'static>() {}
+        assert_copy_send_sync::<PassDrawScope>();
+    }
+
+    /// Verify TargetDrawContext is Copy + Send + Sync.
+    #[test]
+    fn target_draw_context_is_simple() {
+        fn assert_copy_send_sync<T: Copy + Send + Sync + 'static>() {}
+        assert_copy_send_sync::<TargetDrawContext>();
     }
 
     /// Verify RenderGraphBuilder is Send + Sync.
@@ -506,6 +622,77 @@ mod tests {
     fn pass_execution_error_is_thread_safe() {
         fn assert_send_sync<T: Send + Sync + 'static>() {}
         assert_send_sync::<PassExecutionError>();
+    }
+
+    /// Verify target batch ranges match the renderer pass split.
+    #[test]
+    fn target_draw_context_batch_ranges_match_pass_scopes() {
+        let mut batches = FrameBatches::new();
+        batches.batches = vec![
+            make_rect_batch(0, SceneKey::BASE, 0),
+            make_rect_batch(1, SceneKey::new(2), 1),
+            make_rect_batch(2, SceneKey::BASE, 1000),
+            make_rect_batch(3, SceneKey::new(2), 1001),
+        ];
+        batches.overlay_start_batch_idx = 2;
+
+        let target = TargetDrawContext::new(SceneKey::BASE.get(), 64, 128);
+
+        assert_eq!(
+            target.batch_range(&batches, PassDrawScope::Background),
+            0..4
+        );
+        assert_eq!(
+            target.batch_range(&batches, PassDrawScope::MainUnderlay),
+            0..2
+        );
+        assert_eq!(target.batch_range(&batches, PassDrawScope::Overlay), 2..4);
+    }
+
+    /// Verify target batch matching rejects other scene keys and wrong pass scopes.
+    #[test]
+    fn target_draw_context_batch_matching_is_scene_and_scope_scoped() {
+        let mut batches = FrameBatches::new();
+        batches.batches = vec![
+            make_rect_batch(0, SceneKey::BASE, 0),
+            make_rect_batch(1, SceneKey::new(2), 1),
+            make_rect_batch(2, SceneKey::BASE, 1000),
+            make_rect_batch(3, SceneKey::new(2), 1001),
+        ];
+        batches.overlay_start_batch_idx = 2;
+
+        let target = TargetDrawContext::new(SceneKey::BASE.get(), 64, 128);
+
+        assert!(target.batch_matches(
+            &batches,
+            PassDrawScope::MainUnderlay,
+            0,
+            &batches.batches[0],
+        ));
+        assert!(!target.batch_matches(
+            &batches,
+            PassDrawScope::MainUnderlay,
+            1,
+            &batches.batches[1],
+        ));
+        assert!(!target.batch_matches(
+            &batches,
+            PassDrawScope::MainUnderlay,
+            2,
+            &batches.batches[2],
+        ));
+        assert!(target.batch_matches(&batches, PassDrawScope::Overlay, 2, &batches.batches[2],));
+    }
+
+    /// Verify path filtering uses target scene keys.
+    #[test]
+    fn target_draw_context_path_matching_is_scene_scoped() {
+        let target = TargetDrawContext::new(SceneKey::BASE.get(), 64, 128);
+        let target_path = make_path(SceneKey::BASE);
+        let other_path = make_path(SceneKey::new(2));
+
+        assert!(target.path_matches(&target_path));
+        assert!(!target.path_matches(&other_path));
     }
 
     // ========================================================================

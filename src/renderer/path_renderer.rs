@@ -66,6 +66,21 @@ impl PathRenderer {
         globals_bg: &'a wgpu::BindGroup,
         clips_bg: &'a wgpu::BindGroup,
     ) {
+        self.encode_draws_filtered(pass, globals_bg, clips_bg, 0, 0, |_| true);
+    }
+
+    /// Encode selected draw commands into a render pass with explicit dynamic offsets.
+    pub fn encode_draws_filtered<'a, F>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        globals_bg: &'a wgpu::BindGroup,
+        clips_bg: &'a wgpu::BindGroup,
+        globals_offset: u32,
+        clips_offset: u32,
+        mut include: F,
+    ) where
+        F: FnMut(usize) -> bool,
+    {
         // Skip if nothing to draw
         if self.batch.draw_commands.is_empty() {
             return;
@@ -87,14 +102,18 @@ impl PathRenderer {
 
         // Set up pipeline state once
         pass.set_pipeline(self.pipeline.render_pipeline());
-        pass.set_bind_group(0, globals_bg, &[]);
-        pass.set_bind_group(1, clips_bg, &[]);
+        pass.set_bind_group(0, globals_bg, &[globals_offset]);
+        pass.set_bind_group(1, clips_bg, &[clips_offset]);
         pass.set_vertex_buffer(0, vertex_buffer.slice(..));
         pass.set_vertex_buffer(1, instance_buffer.slice(..));
         pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
 
         // Emit one draw call per path (fixes hover bleed bug)
-        for cmd in &self.batch.draw_commands {
+        for (path_idx, cmd) in self.batch.draw_commands.iter().enumerate() {
+            if !include(path_idx) {
+                continue;
+            }
+
             pass.draw_indexed(
                 cmd.start_index..(cmd.start_index + cmd.index_count),
                 0,
