@@ -1312,14 +1312,13 @@ impl ColorSpec {
 // SpacingSpec: SPEC-HAL-090 Spacing Tokens
 // ============================================================================
 
-/// SPEC-HAL-090 spacing tokens (Balanced mode values).
+/// SPEC-HAL-090 spacing tokens.
 ///
 /// All values in logical pixels (1U = 1px @ 96 DPI).
 /// Widgets MUST use these tokens instead of hardcoding pixel values.
 ///
-/// TODO: Density mode scaling (SPEC-HAL-091) is future work. Currently only
-/// Balanced mode defaults are wired. Do not implement density switching until
-/// explicit user request.
+/// SPEC-HAL-091 defines density scaling for XS through XL. XXS and 2XL have no
+/// density rows in the spec, so they remain at their SPEC-HAL-090 base values.
 #[derive(Debug, Clone, Copy)]
 pub struct SpacingSpec {
     /// XXS = 2U — Micro gaps, gutter spacing, tight internal margins
@@ -1339,6 +1338,38 @@ pub struct SpacingSpec {
 }
 
 impl SpacingSpec {
+    pub fn for_density(d: DensityMode) -> Self {
+        match d {
+            DensityMode::Compact => Self {
+                xxs: 2.0,
+                xs: 4.0,
+                s: 6.0,
+                m: 7.0,
+                l: 9.0,
+                xl: 11.0,
+                x2l: 16.0,
+            },
+            DensityMode::Regular => Self {
+                xxs: 2.0,
+                xs: 4.0,
+                s: 6.0,
+                m: 8.0,
+                l: 10.0,
+                xl: 12.0,
+                x2l: 16.0,
+            },
+            DensityMode::Comfortable => Self {
+                xxs: 2.0,
+                xs: 5.0,
+                s: 8.0,
+                m: 10.0,
+                l: 13.0,
+                xl: 16.0,
+                x2l: 16.0,
+            },
+        }
+    }
+
     // =========================================================================
     // SPEC-HAL-094 Spacing Aliases
     // =========================================================================
@@ -1373,16 +1404,7 @@ impl SpacingSpec {
 
 impl Default for SpacingSpec {
     fn default() -> Self {
-        // SPEC-HAL-090 Section 3.1: Balanced mode values
-        Self {
-            xxs: 2.0,
-            xs: 4.0,
-            s: 6.0,
-            m: 8.0,
-            l: 10.0,
-            xl: 12.0,
-            x2l: 16.0,
-        }
+        Self::for_density(DensityMode::Regular)
     }
 }
 
@@ -1879,7 +1901,7 @@ impl Theme {
             colors: ColorSpec::dark(),
             interaction: InteractionSpec::default(),
             styles: StyleSpec::default(),
-            spacing: SpacingSpec::default(),
+            spacing: SpacingSpec::for_density(density),
             padding: PaddingSpec::default(),
             borders: BorderSpec::default(),
             radii: RadiusSpec::default(),
@@ -1907,7 +1929,7 @@ impl Theme {
             colors: ColorSpec::light(),
             interaction: InteractionSpec::default(),
             styles: StyleSpec::default(),
-            spacing: SpacingSpec::default(),
+            spacing: SpacingSpec::for_density(density),
             padding: PaddingSpec::default(),
             borders: BorderSpec::default(),
             radii: RadiusSpec::default(),
@@ -1942,6 +1964,8 @@ impl Theme {
     pub fn set_density(&mut self, density: DensityMode) {
         self.density = density;
         self.geometry = GeometrySpec::for_density(density, &self.typography);
+        self.spacing = SpacingSpec::for_density(density);
+        self.list_geom = ListGeometrySpec::for_density(density);
     }
 
     /// SPEC-HAL-328 §12.3 (canonical pattern for bordered controls).
