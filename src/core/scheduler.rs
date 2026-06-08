@@ -201,6 +201,15 @@ impl HighFreqScheduler {
     /// Remove a job by ID.
     pub fn remove(&mut self, id: SchedulerJobId) {
         self.jobs.retain(|j| j.id != id);
+        if self.jobs.is_empty() {
+            self.last_tick = None;
+            self.accumulator = 0.0;
+        }
+    }
+
+    /// Returns true when at least one high-frequency job is registered.
+    pub fn has_jobs(&self) -> bool {
+        !self.jobs.is_empty()
     }
 
     /// Get the current virtual time.
@@ -231,6 +240,12 @@ impl HighFreqScheduler {
     /// # Arguments
     /// - `frame_time`: The current frame timing from EngineTicker
     pub fn run(&mut self, frame_time: &FrameTime) {
+        if self.jobs.is_empty() {
+            self.last_tick = None;
+            self.accumulator = 0.0;
+            return;
+        }
+
         // First frame: initialize last_tick and return
         let Some(last_tick) = self.last_tick else {
             self.last_tick = Some(frame_time.now);
@@ -470,7 +485,11 @@ mod tests {
         let frame2 = start + Duration::from_millis(16);
         scheduler.run(&make_frame_time(frame2, 16, 1));
 
-        // Should have run steps but nothing happened (no jobs)
-        assert!(scheduler.signals().total_steps > 0);
+        assert!(!scheduler.has_jobs());
+        assert_eq!(scheduler.virtual_time().0, 0.0);
+        assert_eq!(scheduler.signals().total_steps, 0);
+        assert_eq!(scheduler.signals().dropped_steps, 0);
+        assert_eq!(scheduler.accumulator, 0.0);
+        assert!(scheduler.last_tick.is_none());
     }
 }

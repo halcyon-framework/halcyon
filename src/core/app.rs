@@ -2788,8 +2788,10 @@ pub fn run_ui_loop<F>(
         // Must occur before any compute_absolute_paint_rects calls.
         widget_tree.begin_layout_transition_frame();
 
-        // 4. SPEC-HAL-046: Run high-frequency scheduler (animations, charts)
-        scheduler.run(&frame_time);
+        // 4. SPEC-HAL-046: Run high-frequency scheduler only when jobs exist.
+        if scheduler.has_jobs() {
+            scheduler.run(&frame_time);
+        }
 
         // 4.5 SPEC-HAL-088 Stage 3: Update scroll animations BEFORE event routing
         //     so that hit-testing uses viewports matching the displayed content.
