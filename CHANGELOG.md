@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.26.1-alpha] — 2026-06-08
+
+### Changed
+- **Glyph atlas max-size eviction** (`src/renderer/glyph_atlas.rs`, `docs/specs/SPEC-HAL-029-Glyph-Atlas-Cache.md`, `docs/specs/SPEC-HAL-066-Unified-Glyph-Raster-Pipeline.md`) — adds deterministic LRU eviction once the atlas reaches maximum texture size. Evicted glyph rectangles are zeroed, recycled, split, and coalesced without moving retained glyph UVs; cache hits now refresh recency. Updates the glyph atlas specs from no-eviction/future-eviction language to the active max-size eviction contract.
+
 ## [0.26.0-alpha] — 2026-06-07
 
 ### Added

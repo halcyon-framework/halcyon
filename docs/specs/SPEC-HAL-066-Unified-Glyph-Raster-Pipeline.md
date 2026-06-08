@@ -300,10 +300,16 @@ AtlasEntry MUST NOT contain references into shaper output, font parser structure
 3. Upload bitmap to correct channel format
 4. Store `uv_min`, `uv_max`, `offset_px`, `bitmap_size_px`, `subpixel_bin_x`
 
-### **5.9 Eviction (Future SPEC)**
+### **5.9 Max-Size Eviction**
 
-066 requires no eviction.
-Atlas grows until full.
+Atlas grows until the renderer maximum texture size. At maximum size, insertion
+MAY evict least-recently-used glyph entries and reuse their freed atlas
+rectangles.
+
+Eviction MUST preserve UV stability for retained glyphs. Retained entries are not
+repacked during eviction; only removed entries release their rectangles. If the
+incoming glyph does not fit any released rectangle, eviction continues until a
+fit exists or the atlas is empty.
 
 ### **5.10 Frame Phase Placement**
 

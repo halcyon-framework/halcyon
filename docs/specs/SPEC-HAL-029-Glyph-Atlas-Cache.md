@@ -80,6 +80,7 @@ Replacing this with an **atlas** will produce:
 4. **Automatic atlas growth**
 
     * Power-of-two expansion: 1024 → 2048 → 4096, etc.
+    * At maximum size, deterministic LRU eviction reuses freed glyph rectangles.
 
 5. **Batch-friendly primitives**
 
@@ -210,14 +211,19 @@ Maximum:
 The atlas:
 
 * Lives for lifetime of `WgpuRenderer`
-* Never evicts glyphs during runtime (deterministic)
+* Grows until the maximum texture size
+* At maximum size, evicts least-recently-used glyph entries deterministically
+* Reuses freed atlas rectangles without moving retained glyphs
 
 Eviction is only needed if:
 
 * Unicode text is extremely large
 * Or user switches font family
 
-This will be handled in future SPEC.
+Eviction MUST NOT change existing UVs for retained glyphs. The atlas may recycle
+only rectangles whose cache entries were removed. If no evicted rectangle can fit
+the incoming glyph, eviction continues until a reusable slot exists or the atlas
+is empty.
 
 ---
 

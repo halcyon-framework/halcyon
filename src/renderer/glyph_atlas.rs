@@ -11,6 +11,7 @@ use crate::platform::native_font_backend::GlyphFormat;
 use crate::renderer::FrameEpoch;
 use crate::renderer::gpu_arena::{GpuResourceArena, GpuResourceId, GpuResourceKind};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// wgpu requires bytes_per_row to be a multiple of 256 for texture uploads.
 const WGPU_COPY_BYTES_PER_ROW_ALIGNMENT: u32 = 256;
@@ -212,6 +213,64 @@ pub struct AtlasEntry {
     pub oversample: f32,
 }
 
+#[derive(Debug)]
+struct CachedAtlasEntry {
+    entry: AtlasEntry,
+    last_used: AtomicU64,
+}
+
+impl CachedAtlasEntry {
+    fn new(entry: AtlasEntry, last_used: u64) -> Self {
+        Self {
+            entry,
+            last_used: AtomicU64::new(last_used),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct AtlasSlot {
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+}
+
+impl AtlasSlot {
+    fn area(self) -> u32 {
+        self.w.saturating_mul(self.h)
+    }
+
+    fn fits(self, w: u32, h: u32) -> bool {
+        self.w >= w && self.h >= h
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct GlyphLocation {
+    key: GlyphKey,
+    slot: AtlasSlot,
+}
+
+fn glyph_format_rank(format: GlyphFormat) -> u8 {
+    match format {
+        GlyphFormat::Grayscale => 0,
+        GlyphFormat::SubpixelRgb => 1,
+    }
+}
+
+fn glyph_eviction_sort_key(key: GlyphKey, last_used: u64) -> (u64, u64, u32, u32, u16, u8, u8) {
+    (
+        last_used,
+        key.font_id,
+        key.font_size_scaled,
+        key.glyph_id,
+        key.dpi_scaled,
+        glyph_format_rank(key.format),
+        key.subpixel_bin_x as u8,
+    )
+}
+
 // ============================================================================
 // SkylinePacker - Simple bin packing for atlas allocation
 // ============================================================================
@@ -378,15 +437,19 @@ pub struct GlyphAtlas {
     /// Bin packer for allocation
     packer: SkylinePacker,
     /// Cached glyph entries
-    entries: HashMap<GlyphKey, AtlasEntry>,
+    entries: HashMap<GlyphKey, CachedAtlasEntry>,
+    /// Monotonic access counter for deterministic LRU eviction
+    access_tick: AtomicU64,
     /// Current atlas width
     width: u32,
     /// Current atlas height
     height: u32,
     /// CPU-side bitmap data for repacking on grow
     cpu_data: Vec<u8>,
-    /// Locations of glyphs in cpu_data for repacking: (key, x, y, w, h)
-    glyph_locations: Vec<(GlyphKey, u32, u32, u32, u32)>,
+    /// Locations of glyphs in cpu_data for growth repack and eviction reuse
+    glyph_locations: Vec<GlyphLocation>,
+    /// Freed atlas rectangles available for max-size eviction reuse
+    free_slots: Vec<AtlasSlot>,
 }
 
 impl GlyphAtlas {
@@ -428,11 +491,13 @@ impl GlyphAtlas {
             texture_id,
             packer: SkylinePacker::new(width, height),
             entries: HashMap::new(),
+            access_tick: AtomicU64::new(0),
             width,
             height,
             // SPEC-HAL-064 Phase 2: 4 bytes per pixel for RGBA8
             cpu_data: vec![0; (width * height * 4) as usize],
             glyph_locations: Vec::new(),
+            free_slots: Vec::new(),
         }
     }
 
@@ -465,18 +530,246 @@ impl GlyphAtlas {
 
     /// Get an existing glyph entry from the cache.
     pub fn get(&self, key: &GlyphKey) -> Option<AtlasEntry> {
-        self.entries.get(key).copied()
+        let cached = self.entries.get(key)?;
+        cached
+            .last_used
+            .store(self.next_access_tick(), Ordering::Relaxed);
+        Some(cached.entry)
     }
 
     /// Check if a glyph is already cached.
     pub fn contains(&self, key: &GlyphKey) -> bool {
-        self.entries.contains_key(key)
+        if let Some(cached) = self.entries.get(key) {
+            cached
+                .last_used
+                .store(self.next_access_tick(), Ordering::Relaxed);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn next_access_tick(&self) -> u64 {
+        self.access_tick
+            .fetch_add(1, Ordering::Relaxed)
+            .saturating_add(1)
+    }
+
+    fn allocate_slot(&mut self, w: u32, h: u32) -> Option<(u32, u32)> {
+        Self::take_reusable_slot(&mut self.free_slots, w, h).or_else(|| self.packer.alloc(w, h))
+    }
+
+    fn take_reusable_slot(free_slots: &mut Vec<AtlasSlot>, w: u32, h: u32) -> Option<(u32, u32)> {
+        let (best_idx, slot) = free_slots
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|(_, slot)| slot.fits(w, h))
+            .min_by_key(|(_, slot)| {
+                (
+                    slot.area().saturating_sub(w.saturating_mul(h)),
+                    slot.area(),
+                    slot.y,
+                    slot.x,
+                )
+            })?;
+
+        free_slots.swap_remove(best_idx);
+
+        if slot.w > w {
+            free_slots.push(AtlasSlot {
+                x: slot.x + w,
+                y: slot.y,
+                w: slot.w - w,
+                h,
+            });
+        }
+
+        if slot.h > h {
+            free_slots.push(AtlasSlot {
+                x: slot.x,
+                y: slot.y + h,
+                w: slot.w,
+                h: slot.h - h,
+            });
+        }
+
+        Self::coalesce_free_slots(free_slots);
+        Some((slot.x, slot.y))
+    }
+
+    fn coldest_glyph_key(entries: &HashMap<GlyphKey, CachedAtlasEntry>) -> Option<GlyphKey> {
+        entries
+            .iter()
+            .min_by_key(|(key, cached)| {
+                glyph_eviction_sort_key(**key, cached.last_used.load(Ordering::Relaxed))
+            })
+            .map(|(key, _)| *key)
+    }
+
+    fn evict_lru_until_slot(&mut self, w: u32, h: u32, queue: &wgpu::Queue) -> Option<(u32, u32)> {
+        loop {
+            if let Some(pos) = Self::take_reusable_slot(&mut self.free_slots, w, h) {
+                return Some(pos);
+            }
+
+            if self.entries.is_empty() {
+                self.packer.reset(self.width, self.height);
+                self.glyph_locations.clear();
+                self.free_slots.clear();
+                self.cpu_data.fill(0);
+                return self.packer.alloc(w, h);
+            }
+
+            if !self.evict_coldest_glyph(queue) {
+                return None;
+            }
+        }
+    }
+
+    fn evict_coldest_glyph(&mut self, queue: &wgpu::Queue) -> bool {
+        let Some(key) = Self::coldest_glyph_key(&self.entries) else {
+            return false;
+        };
+
+        let Some(location_idx) = self
+            .glyph_locations
+            .iter()
+            .position(|location| location.key == key)
+        else {
+            self.entries.remove(&key);
+            tracing::warn!("Glyph atlas entry had no location during eviction");
+            return true;
+        };
+
+        let location = self.glyph_locations.swap_remove(location_idx);
+        self.entries.remove(&key);
+        self.zero_slot(location.slot, queue);
+        self.free_slots.push(location.slot);
+        Self::coalesce_free_slots(&mut self.free_slots);
+
+        tracing::debug!(
+            "Evicted glyph {:?} from atlas slot {}x{} at {},{}",
+            key,
+            location.slot.w,
+            location.slot.h,
+            location.slot.x,
+            location.slot.y
+        );
+
+        true
+    }
+
+    fn zero_slot(&mut self, slot: AtlasSlot, queue: &wgpu::Queue) {
+        if slot.w == 0 || slot.h == 0 {
+            return;
+        }
+
+        for row in 0..slot.h {
+            let start = (((slot.y + row) * self.width + slot.x) * 4) as usize;
+            let end = start + (slot.w * 4) as usize;
+            if end <= self.cpu_data.len() {
+                self.cpu_data[start..end].fill(0);
+            }
+        }
+
+        let row_pitch = align_to_copy_row(slot.w * 4);
+        let zeroed = vec![0u8; (row_pitch * slot.h) as usize];
+
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: slot.x,
+                    y: slot.y,
+                    z: 0,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            &zeroed,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(row_pitch),
+                rows_per_image: Some(slot.h),
+            },
+            wgpu::Extent3d {
+                width: slot.w,
+                height: slot.h,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+
+    fn coalesce_free_slots(free_slots: &mut Vec<AtlasSlot>) {
+        free_slots.retain(|slot| slot.w > 0 && slot.h > 0);
+
+        loop {
+            let mut merged = false;
+
+            'outer: for i in 0..free_slots.len() {
+                for j in (i + 1)..free_slots.len() {
+                    if let Some(slot) = Self::merge_slots(free_slots[i], free_slots[j]) {
+                        free_slots[i] = slot;
+                        free_slots.swap_remove(j);
+                        merged = true;
+                        break 'outer;
+                    }
+                }
+            }
+
+            if !merged {
+                break;
+            }
+        }
+    }
+
+    fn merge_slots(a: AtlasSlot, b: AtlasSlot) -> Option<AtlasSlot> {
+        if a.y == b.y && a.h == b.h {
+            if a.x + a.w == b.x {
+                return Some(AtlasSlot {
+                    x: a.x,
+                    y: a.y,
+                    w: a.w + b.w,
+                    h: a.h,
+                });
+            }
+            if b.x + b.w == a.x {
+                return Some(AtlasSlot {
+                    x: b.x,
+                    y: b.y,
+                    w: a.w + b.w,
+                    h: a.h,
+                });
+            }
+        }
+
+        if a.x == b.x && a.w == b.w {
+            if a.y + a.h == b.y {
+                return Some(AtlasSlot {
+                    x: a.x,
+                    y: a.y,
+                    w: a.w,
+                    h: a.h + b.h,
+                });
+            }
+            if b.y + b.h == a.y {
+                return Some(AtlasSlot {
+                    x: b.x,
+                    y: b.y,
+                    w: b.w,
+                    h: a.h + b.h,
+                });
+            }
+        }
+
+        None
     }
 
     /// Insert a glyph into the atlas.
     ///
     /// Returns the atlas entry with UV coordinates.
-    /// If the atlas is full, it will attempt to grow.
+    /// If the atlas is full, it will attempt to grow, then evict LRU entries at max size.
     ///
     /// SPEC-HAL-040 Stage 5: Arena and epoch are passed through for texture
     /// lifetime tracking on growth.
@@ -503,8 +796,11 @@ impl GlyphAtlas {
         epoch: FrameEpoch,
     ) -> Option<AtlasEntry> {
         // Check if already cached
-        if let Some(entry) = self.entries.get(&key) {
-            return Some(*entry);
+        if let Some(cached) = self.entries.get(&key) {
+            cached
+                .last_used
+                .store(self.next_access_tick(), Ordering::Relaxed);
+            return Some(cached.entry);
         }
 
         // Source bitmap dimensions (from rasterization)
@@ -516,17 +812,21 @@ impl GlyphAtlas {
         let dst_h = src_h + ATLAS_PAD_TOP + ATLAS_PAD_BOTTOM;
 
         // Try to allocate space using padded dimensions
-        let (x, y) = match self.packer.alloc(dst_w, dst_h) {
-            Some(pos) => pos,
-            None => {
-                // Try to grow the atlas
-                if !self.grow(device, queue, arena, epoch) {
-                    tracing::error!("Glyph atlas full and cannot grow further");
-                    return None;
-                }
-                // Try allocation again
-                self.packer.alloc(dst_w, dst_h)?
+        let (x, y) = loop {
+            if let Some(pos) = self.allocate_slot(dst_w, dst_h) {
+                break pos;
             }
+
+            if self.grow(device, queue, arena, epoch) {
+                continue;
+            }
+
+            if let Some(pos) = self.evict_lru_until_slot(dst_w, dst_h, queue) {
+                break pos;
+            }
+
+            tracing::error!("Glyph atlas full and cannot evict enough space");
+            return None;
         };
 
         // Upload bitmap to GPU with padding offset
@@ -605,8 +905,16 @@ impl GlyphAtlas {
                 }
             }
 
-            // Store padded dimensions in glyph_locations for repacking
-            self.glyph_locations.push((key, x, y, dst_w, dst_h));
+            // Store padded dimensions for growth repack and eviction reuse
+            self.glyph_locations.push(GlyphLocation {
+                key,
+                slot: AtlasSlot {
+                    x,
+                    y,
+                    w: dst_w,
+                    h: dst_h,
+                },
+            });
         }
 
         // Compute UV coordinates (normalized 0..1)
@@ -638,7 +946,9 @@ impl GlyphAtlas {
             oversample,
         };
 
-        self.entries.insert(key, entry);
+        let access_tick = self.next_access_tick();
+        self.entries
+            .insert(key, CachedAtlasEntry::new(entry, access_tick));
         Some(entry)
     }
 
@@ -689,9 +999,18 @@ impl GlyphAtlas {
         self.packer.reset(new_width, new_height);
         let old_entries = std::mem::take(&mut self.entries);
         let old_locations = std::mem::take(&mut self.glyph_locations);
+        self.free_slots.clear();
 
         // Re-pack all glyphs
-        for (key, old_x, old_y, w, h) in old_locations {
+        for location in old_locations {
+            let key = location.key;
+            let AtlasSlot {
+                x: old_x,
+                y: old_y,
+                w,
+                h,
+            } = location.slot;
+
             if let Some((new_x, new_y)) = self.packer.alloc(w, h) {
                 // Copy from old CPU data to new CPU data (4 bytes per pixel)
                 for row in 0..h {
@@ -722,10 +1041,24 @@ impl GlyphAtlas {
                     let new_uv_rect = RectF::new(u0, v0, u1 - u0, v1 - v0);
                     let new_entry = AtlasEntry {
                         uv_rect: new_uv_rect,
-                        ..*old_entry
+                        ..old_entry.entry
                     };
-                    self.entries.insert(key, new_entry);
-                    self.glyph_locations.push((key, new_x, new_y, w, h));
+                    self.entries.insert(
+                        key,
+                        CachedAtlasEntry::new(
+                            new_entry,
+                            old_entry.last_used.load(Ordering::Relaxed),
+                        ),
+                    );
+                    self.glyph_locations.push(GlyphLocation {
+                        key,
+                        slot: AtlasSlot {
+                            x: new_x,
+                            y: new_y,
+                            w,
+                            h,
+                        },
+                    });
                 }
             }
         }
@@ -791,6 +1124,10 @@ impl GlyphAtlas {
 
         // Clear glyph locations
         self.glyph_locations.clear();
+
+        // Clear reusable slots and access counters
+        self.free_slots.clear();
+        self.access_tick.store(0, Ordering::Relaxed);
 
         // Clear CPU data
         self.cpu_data.fill(0);
@@ -921,6 +1258,106 @@ mod tests {
             count >= 30,
             "Should fit at least 30 8x8 glyphs, got {}",
             count
+        );
+    }
+
+    fn dummy_entry() -> AtlasEntry {
+        AtlasEntry {
+            uv_rect: RectF::new(0.0, 0.0, 1.0, 1.0),
+            advance: 0.0,
+            bearing_x: 0.0,
+            bearing_y: 0.0,
+            size: Size::new(1.0, 1.0),
+            ascender: 0.0,
+            descender: 0.0,
+            line_height: 0.0,
+            oversample: 1.0,
+        }
+    }
+
+    #[test]
+    fn test_coldest_glyph_key_uses_lru_then_key_order() {
+        let mut entries = HashMap::new();
+        let older = GlyphKey::new(0, 12.0, 65, 1.0);
+        let newer = GlyphKey::new(0, 12.0, 66, 1.0);
+        let tie_lower_key = GlyphKey::new(0, 12.0, 64, 1.0);
+
+        entries.insert(older, CachedAtlasEntry::new(dummy_entry(), 10));
+        entries.insert(newer, CachedAtlasEntry::new(dummy_entry(), 20));
+        entries.insert(tie_lower_key, CachedAtlasEntry::new(dummy_entry(), 10));
+
+        assert_eq!(GlyphAtlas::coldest_glyph_key(&entries), Some(tie_lower_key));
+    }
+
+    #[test]
+    fn test_take_reusable_slot_best_fit_and_split() {
+        let mut free_slots = vec![
+            AtlasSlot {
+                x: 0,
+                y: 0,
+                w: 64,
+                h: 64,
+            },
+            AtlasSlot {
+                x: 128,
+                y: 0,
+                w: 20,
+                h: 20,
+            },
+        ];
+
+        let pos = GlyphAtlas::take_reusable_slot(&mut free_slots, 16, 16);
+
+        assert_eq!(pos, Some((128, 0)));
+        assert!(free_slots.iter().any(|slot| *slot
+            == AtlasSlot {
+                x: 144,
+                y: 0,
+                w: 4,
+                h: 16,
+            }));
+        assert!(free_slots.iter().any(|slot| *slot
+            == AtlasSlot {
+                x: 128,
+                y: 16,
+                w: 20,
+                h: 4,
+            }));
+    }
+
+    #[test]
+    fn test_coalesce_free_slots_merges_adjacent_rectangles() {
+        let mut free_slots = vec![
+            AtlasSlot {
+                x: 10,
+                y: 0,
+                w: 10,
+                h: 10,
+            },
+            AtlasSlot {
+                x: 0,
+                y: 0,
+                w: 10,
+                h: 10,
+            },
+            AtlasSlot {
+                x: 0,
+                y: 10,
+                w: 20,
+                h: 10,
+            },
+        ];
+
+        GlyphAtlas::coalesce_free_slots(&mut free_slots);
+
+        assert_eq!(
+            free_slots,
+            vec![AtlasSlot {
+                x: 0,
+                y: 0,
+                w: 20,
+                h: 20,
+            }]
         );
     }
 }
