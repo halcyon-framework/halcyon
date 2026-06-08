@@ -3333,6 +3333,8 @@ pub struct AppContext {
     pub registry: ActionRegistry,
     /// SPEC-HAL-031: Reactive signals for targeted widget invalidation.
     pub signals: SignalStore,
+    /// SPEC-HAL-161: Main-loop-owned bus for cross-window/domain signal delivery.
+    pub signal_bus: crate::core::signal_bus::SignalBus,
     /// SPEC-HAL-269: Shared toast manager for non-modal notifications.
     pub toast_manager: Rc<RefCell<ToastManager>>,
     /// SPEC-HAL-270: Persistent notification log.
@@ -3355,6 +3357,7 @@ impl AppContext {
             nav_queue: Vec::new(),
             registry: ActionRegistry::new(),
             signals: SignalStore::new(),
+            signal_bus: crate::core::signal_bus::SignalBus::new(),
             toast_manager: Rc::new(RefCell::new(ToastManager::new())),
             notification_manager: Rc::new(RefCell::new(NotificationManager::new())),
             exit_requested: false,
@@ -3713,6 +3716,19 @@ pub trait Screen {
 
     /// Handle application-level events not routed through the widget tree.
     fn handle_app_event(&mut self, _event: &AppEvent, _cx: &mut ScreenContext<'_>) {}
+
+    /// Handle a lifecycle-approved cross-window/domain signal.
+    ///
+    /// Called in the Signal Delivery Phase after input routing and before
+    /// layout/scene/paint. Return true if the signal mutated screen state or was
+    /// otherwise consumed.
+    fn handle_signal(
+        &mut self,
+        _signal: &crate::core::signal_bus::SignalEnvelope,
+        _cx: &mut ScreenContext<'_>,
+    ) -> bool {
+        false
+    }
 
     /// SPEC-HAL-018 Stage 7: Handle fused input events before widget tree routing.
     ///
@@ -4968,6 +4984,60 @@ impl AppRoot {
         self.sync_toast_widget(tree);
     }
 
+    /// Deliver a signal to application-level screen owners.
+    ///
+    /// Order matches input ownership: top modal first, then base screen. Signal
+    /// handling remains outside widget-tree routing and before layout.
+    fn deliver_signal_modal_first(
+        &mut self,
+        signal: &crate::core::signal_bus::SignalEnvelope,
+        tree: &mut WidgetTree,
+    ) -> bool {
+        if let Some(mut entry) = self.modals.pop_entry() {
+            let handled = {
+                let mut cx = ScreenContext {
+                    app: &mut self.context,
+                    screens: &mut self.screens,
+                    modals: &mut self.modals,
+                    tree: Some(tree),
+                };
+                entry.screen.handle_signal(signal, &mut cx)
+            };
+            self.modals.open_entry(entry);
+
+            if self.context.take_invalidate_requested() {
+                self.screens.mark_top_rebuild();
+            }
+
+            if handled {
+                return true;
+            }
+        }
+
+        if let Some(mut entry) = self.screens.pop_entry() {
+            let handled = {
+                let mut cx = ScreenContext {
+                    app: &mut self.context,
+                    screens: &mut self.screens,
+                    modals: &mut self.modals,
+                    tree: Some(tree),
+                };
+                entry.screen.handle_signal(signal, &mut cx)
+            };
+            self.screens.push_entry(entry);
+
+            if self.context.take_invalidate_requested() {
+                self.screens.mark_top_rebuild();
+            }
+
+            if handled {
+                return true;
+            }
+        }
+
+        false
+    }
+
     /// SPEC-HAL-018 Stage 9: Process navigation commands queued by screens/modals.
     ///
     /// Executes commands using existing lifecycle-aware methods:
@@ -5056,6 +5126,85 @@ mod app_root_toast_tests {
                 .dirty_layout,
             "existing toast widget must be re-laid out after manager queue changes"
         );
+    }
+}
+
+#[cfg(test)]
+mod app_signal_tests {
+    use super::*;
+    use crate::core::event::WindowId;
+    use crate::core::lifecycle::LifecycleRegistry;
+    use crate::core::signal_bus::{SignalEnvelope, SignalPayload};
+    use crate::core::widget::Widget;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    struct SignalScreen {
+        handled_count: Rc<Cell<u32>>,
+        host: ScreenHost,
+    }
+
+    impl SignalScreen {
+        fn new(handled_count: Rc<Cell<u32>>) -> Self {
+            Self {
+                handled_count,
+                host: ScreenHost::new(),
+            }
+        }
+    }
+
+    impl Screen for SignalScreen {
+        fn build<'a>(&'a mut self, _cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+            &mut self.host
+        }
+
+        fn handle_signal(
+            &mut self,
+            signal: &crate::core::signal_bus::SignalEnvelope,
+            _cx: &mut ScreenContext<'_>,
+        ) -> bool {
+            if signal.payload == SignalPayload::SettingsChanged {
+                self.handled_count.set(self.handled_count.get() + 1);
+                return true;
+            }
+            false
+        }
+    }
+
+    #[test]
+    fn app_context_signal_bus_delivers_for_alive_primary_window() {
+        let mut context = AppContext::new(Theme::dark());
+        let mut lifecycle = LifecycleRegistry::new();
+        assert!(lifecycle.register_window(WindowId::PRIMARY));
+        assert!(lifecycle.activate_window(WindowId::PRIMARY));
+
+        context.signal_bus.enqueue(SignalEnvelope::system_to_window(
+            WindowId::PRIMARY,
+            SignalPayload::SettingsChanged,
+        ));
+
+        let mut delivered = Vec::new();
+        deliver_signals(&mut context.signal_bus, &lifecycle, |envelope| {
+            delivered.push(envelope.payload);
+        });
+
+        assert_eq!(delivered, vec![SignalPayload::SettingsChanged]);
+        assert!(context.signal_bus.is_empty());
+    }
+
+    #[test]
+    fn app_root_delivers_signal_to_base_screen() {
+        let handled_count = Rc::new(Cell::new(0));
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+        let mut app_root = AppRoot::new(AppContext::new(Theme::dark()), root);
+        app_root.push_screen(Box::new(SignalScreen::new(Rc::clone(&handled_count))));
+
+        let signal =
+            SignalEnvelope::system_to_window(WindowId::PRIMARY, SignalPayload::SettingsChanged);
+
+        assert!(app_root.deliver_signal_modal_first(&signal, &mut tree));
+        assert_eq!(handled_count.get(), 1);
     }
 }
 
@@ -6924,7 +7073,7 @@ impl App {
     /// This is a blocking call that runs the event loop until the window is closed.
     /// The screen's `build()` method will be called to construct the widget tree.
     pub fn run<S: Screen + 'static>(mut self, screen: S) {
-        use crate::core::event::{Modifiers, WindowId};
+        use crate::core::event::{InteractionDomainId, Modifiers, WindowId};
         use crate::core::math::Point;
         use crate::platform::window::{
             HalcyonEvent, Window, convert_modifiers, convert_window_event, create_event_loop,
@@ -6985,6 +7134,12 @@ impl App {
         let mut event_router = EventRouter::new();
         // SPEC-HAL-151: Interaction domains own per-window interaction state
         let mut interaction_domains = InteractionDomains::new();
+        // SPEC-HAL-162: Primary window/domain are alive for signal delivery in single-window mode.
+        let mut lifecycle = crate::core::lifecycle::LifecycleRegistry::new();
+        lifecycle.register_window(WindowId::PRIMARY);
+        lifecycle.activate_window(WindowId::PRIMARY);
+        lifecycle.register_domain(InteractionDomainId::PRIMARY);
+        lifecycle.activate_domain(InteractionDomainId::PRIMARY);
         let mut input_fusion = crate::core::input_fusion::InputFusion::new();
         let mut ticker = EngineTicker::new(Instant::now());
         let agent_tx = self.config.agent_tx.clone();
@@ -7907,6 +8062,24 @@ impl App {
                                 // SPEC-HAL-269: Flush dismissed toasts in Phase 2
                                 app_root.context.toast_manager.borrow_mut().flush_dismissed();
                                 app_root.sync_toast_widget(&mut widget_tree);
+
+                                // SPEC-HAL-161: Signal Delivery Phase.
+                                // Must run after input routing and before layout/scene/paint.
+                                let mut delivered_signals = Vec::new();
+                                deliver_signals(
+                                    &mut app_root.context.signal_bus,
+                                    &lifecycle,
+                                    |envelope| delivered_signals.push(envelope),
+                                );
+
+                                let mut handled_signal = false;
+                                for envelope in delivered_signals {
+                                    handled_signal |=
+                                        app_root.deliver_signal_modal_first(&envelope, &mut widget_tree);
+                                }
+                                if handled_signal {
+                                    ticker.notify_reason(FrameReason::Forced);
+                                }
 
                                 // Stage 42I: Immediate redraw after event routing when continuous frames needed.
                                 // INV-42I-SMOOTH-1: During resize drag, request_redraw() immediately after
