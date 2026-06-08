@@ -263,7 +263,7 @@ impl Widget for DialogWidget {
         // in the main pass, causing base screen text to paint over the panel background.
         // TextBackgroundSpan renders within the text pipeline where z-ordering correctly
         // occludes base content. Sharp corners match menu_surface/tooltip_surface pattern.
-        let panel_bg = cx.theme.colors.surfaces.level1;
+        let panel_bg = cx.theme.colors.surfaces.content;
         let bg_run = cx.text_engine.shape(" ", font_size);
         cx.scene.push_text_with_backgrounds(
             &bg_run,
@@ -314,7 +314,7 @@ impl Widget for DialogWidget {
                 panel_rect.width,
                 1.0,
             ),
-            cx.theme.colors.borders.default,
+            cx.theme.colors.borders.strong,
             LAYER_OVERLAY,
             None,
         );
@@ -345,7 +345,7 @@ impl Widget for DialogWidget {
                 &run,
                 panel_rect.x + PANEL_PADDING,
                 body_y_start + i as f32 * line_height,
-                cx.theme.colors.typography.secondary,
+                cx.theme.colors.typography.primary,
                 vec![],
                 DIALOG_TEXT_LAYER,
                 None,
