@@ -637,7 +637,7 @@ impl ShowcaseScreen {
         let stack_panel = cx
             .tree
             .add_child(routing_row, Box::new(Label::new("")), None, 0);
-        cx.tree.set_flex(stack_panel, FlexParams::flexible(1.0));
+        cx.tree.set_flex(stack_panel, FlexParams::fixed(520.0));
         let stack_col = cx.tree.add_child(
             stack_panel,
             Box::new(Flex::column().with_spacing(4.0)),
@@ -673,9 +673,11 @@ impl ShowcaseScreen {
             let owner_id = cx
                 .tree
                 .add_child(line, Box::new(Label::new(owner)), None, 1);
-            cx.tree.set_flex(owner_id, FlexParams::fixed(112.0));
-            cx.tree
+            cx.tree.set_flex(owner_id, FlexParams::fixed(136.0));
+            let authority_id = cx
+                .tree
                 .add_child(line, Box::new(Label::new(authority)), None, 2);
+            cx.tree.set_flex(authority_id, FlexParams::fixed(96.0));
         }
 
         let input_panel = cx

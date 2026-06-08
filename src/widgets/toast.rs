@@ -8,9 +8,10 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
+use crate::core::icon::IconId;
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::{Color, LAYER_OVERLAY, ShadowMode, TextBackgroundSpan};
+use crate::core::paint::{Color, LAYER_OVERLAY, RoundedCorners, ShadowMode, TextBackgroundSpan};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
 use crate::model::toast::{DismissState, ToastId, ToastManager};
@@ -51,6 +52,8 @@ const TOAST_MAX_WIDTH: f32 = 480.0;
 const TOAST_MIN_WIDTH: f32 = 200.0;
 const TOAST_ITEM_GAP: f32 = 8.0;
 const ACTION_GAP: f32 = 16.0;
+const ACTION_PADDING_X: f32 = 8.0;
+const ACTION_PADDING_Y: f32 = 3.0;
 const ANIM_ENTRY_MS: f32 = 220.0;
 const ANIM_EXIT_MS: f32 = 180.0;
 const TOAST_RADIUS: f32 = 8.0;
@@ -77,6 +80,13 @@ enum StackState {
     Expanding,
     Expanded,
     Collapsing,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ToastControlTarget {
+    Action(ToastId),
+    Dismiss(ToastId),
+    ClearAll,
 }
 
 /// Per-entry gap-close animation state.
@@ -124,6 +134,8 @@ pub struct ToastWidget {
     transition_start_ms: Cell<Option<u64>>,
     /// Gap-close animations for entries above a dismissed peer.
     gap_close: RefCell<Vec<GapCloseEntry>>,
+    hover_target: Cell<Option<ToastControlTarget>>,
+    press_target: Cell<Option<ToastControlTarget>>,
 }
 
 impl ToastWidget {
@@ -137,6 +149,8 @@ impl ToastWidget {
             stack_state: Cell::new(StackState::Collapsed),
             transition_start_ms: Cell::new(None),
             gap_close: RefCell::new(Vec::new()),
+            hover_target: Cell::new(None),
+            press_target: Cell::new(None),
         }
     }
 
@@ -181,6 +195,61 @@ impl ToastWidget {
             canonical_y
         }
     }
+
+    fn target_at(&self, px: f32, py: f32, now_ms: u64) -> Option<ToastControlTarget> {
+        let rects = self.rects.borrow();
+        let state = self.stack_state.get();
+
+        if matches!(state, StackState::Expanded | StackState::Expanding) {
+            let ca = self.clear_all_rect.get();
+            if ca.width > 0.0
+                && px >= ca.x
+                && px < ca.x + ca.width
+                && py >= ca.y
+                && py < ca.y + ca.height
+            {
+                return Some(ToastControlTarget::ClearAll);
+            }
+        }
+
+        let mgr = self.manager.borrow();
+        for (id, toast_rect, action_rect, dismiss_btn_rect, _) in rects.iter() {
+            let entry = match mgr.entry_by_id(*id) {
+                Some(e) => e,
+                None => continue,
+            };
+            if entry.dismiss_state.get() != DismissState::Visible {
+                continue;
+            }
+            if matches!(state, StackState::Collapsed | StackState::Collapsing)
+                && *id != rects.first().map(|r| r.0).unwrap_or(*id)
+            {
+                continue;
+            }
+
+            let dy = self.gc_animated_y(*id, toast_rect.y, now_ms) - toast_rect.y;
+            if matches!(state, StackState::Expanded | StackState::Expanding) {
+                let b = *dismiss_btn_rect;
+                let bx = b.x;
+                let by = b.y + dy;
+                if px >= bx && px < bx + b.width && py >= by && py < by + b.height {
+                    return Some(ToastControlTarget::Dismiss(*id));
+                }
+            }
+
+            if let Some(act_rect) = action_rect {
+                if px >= act_rect.x
+                    && px < act_rect.x + act_rect.width
+                    && py >= act_rect.y + dy
+                    && py < act_rect.y + dy + act_rect.height
+                {
+                    return Some(ToastControlTarget::Action(*id));
+                }
+            }
+        }
+
+        None
+    }
 }
 
 impl WidgetDowncast for ToastWidget {
@@ -217,15 +286,20 @@ impl Widget for ToastWidget {
 
             let mut content_w = msg_w;
             let mut action_rect = None;
+            let mut action_w = 0.0;
+            let mut action_h = 0.0;
 
             if let Some(ref action) = entry.action {
-                let (act_w, _) = cx.text_engine.measure(&action.label, font_size);
-                content_w += ACTION_GAP + act_w;
+                let (act_text_w, act_text_h) = cx.text_engine.measure(&action.label, font_size);
+                action_w = act_text_w + ACTION_PADDING_X * 2.0;
+                action_h = act_text_h + ACTION_PADDING_Y * 2.0;
+                content_w += ACTION_GAP + action_w;
             }
+            content_w += ACTION_GAP + DISMISS_BTN_SIZE;
 
             let toast_w =
                 (content_w + TOAST_PADDING_H * 2.0).clamp(TOAST_MIN_WIDTH, TOAST_MAX_WIDTH);
-            let toast_h = msg_h + TOAST_PADDING_V * 2.0;
+            let toast_h = msg_h.max(action_h).max(DISMISS_BTN_SIZE) + TOAST_PADDING_V * 2.0;
             let toast_x = (screen_size.width - toast_w) / 2.0;
             cursor_y -= toast_h;
             let toast_y = cursor_y;
@@ -233,18 +307,17 @@ impl Widget for ToastWidget {
 
             let toast_rect = RectF::new(toast_x, toast_y, toast_w, toast_h);
 
-            if let Some(ref action) = entry.action {
-                let (act_w, act_h) = cx.text_engine.measure(&action.label, font_size);
-                let act_x = toast_x + toast_w - TOAST_PADDING_H - act_w;
-                let act_y = toast_y + (toast_h - act_h) / 2.0;
-                action_rect = Some(RectF::new(act_x, act_y, act_w, act_h));
-            }
-
             // Dismiss button: right-aligned inside toast, vertically centered
-            let dismiss_x = toast_x + toast_w - TOAST_PADDING_H / 2.0 - DISMISS_BTN_SIZE;
+            let dismiss_x = toast_x + toast_w - TOAST_PADDING_H - DISMISS_BTN_SIZE;
             let dismiss_y = toast_y + (toast_h - DISMISS_BTN_SIZE) / 2.0;
             let dismiss_btn_rect =
                 RectF::new(dismiss_x, dismiss_y, DISMISS_BTN_SIZE, DISMISS_BTN_SIZE);
+
+            if entry.action.is_some() {
+                let act_x = dismiss_x - ACTION_GAP - action_w;
+                let act_y = toast_y + (toast_h - action_h) / 2.0;
+                action_rect = Some(RectF::new(act_x, act_y, action_w, action_h));
+            }
 
             topmost_toast_y = toast_y;
             topmost_toast_x = toast_x;
@@ -678,22 +751,54 @@ impl Widget for ToastWidget {
             // Dismiss button (×): only when t_transition > 0.6
             if t_transition > 0.6 {
                 let btn_opacity = ((t_transition - 0.6) / 0.4).min(1.0) * fg_opacity;
-                let x_char = cx.text_engine.shape("\u{00D7}", font_size);
                 // Position relative to draw_rect (visual coordinates)
-                let btn_x =
-                    draw_rect.x + draw_rect.width - TOAST_PADDING_H / 2.0 - DISMISS_BTN_SIZE;
+                let btn_x = draw_rect.x + draw_rect.width - TOAST_PADDING_H - DISMISS_BTN_SIZE;
                 let btn_y = draw_rect.y + (draw_rect.height - DISMISS_BTN_SIZE) / 2.0;
-                let x_x = btn_x + (DISMISS_BTN_SIZE - x_char.width) / 2.0;
-                let x_y = btn_y + (DISMISS_BTN_SIZE - x_char.height) / 2.0;
-                cx.scene.push_text_with_backgrounds(
-                    &x_char,
-                    x_x,
-                    x_y,
-                    Color::from_srgb(1.0, 1.0, 1.0, btn_opacity * 0.7),
-                    vec![],
-                    text_layer,
-                    None,
-                );
+                let btn_rect = RectF::new(btn_x, btn_y, DISMISS_BTN_SIZE, DISMISS_BTN_SIZE);
+                let target = ToastControlTarget::Dismiss(*id);
+                let hovered = self.hover_target.get() == Some(target);
+                let pressed = self.press_target.get() == Some(target) && hovered;
+                if hovered || pressed {
+                    let bg_alpha = if pressed { 0.20 } else { 0.12 } * btn_opacity;
+                    let bg_run = cx.text_engine.shape(" ", font_size);
+                    cx.scene.push_text_with_backgrounds(
+                        &bg_run,
+                        btn_rect.x,
+                        btn_rect.y,
+                        Color::from_srgb(1.0, 1.0, 1.0, bg_alpha),
+                        vec![TextBackgroundSpan {
+                            x_offset: 0.0,
+                            y_offset: 0.0,
+                            width: btn_rect.width,
+                            height: btn_rect.height,
+                            color: Color::from_srgb(1.0, 1.0, 1.0, bg_alpha),
+                        }],
+                        text_layer,
+                        None,
+                    );
+                    cx.scene.push_border_rounded_rect(
+                        btn_rect,
+                        Color::from_srgb(1.0, 1.0, 1.0, 0.18 * btn_opacity),
+                        1.0,
+                        RoundedCorners::uniform(2.0),
+                        text_layer,
+                        None,
+                    );
+                }
+                if let Some(def) = cx.icon_registry.get(IconId::CLOSE) {
+                    let icon_size = 16.0;
+                    let icon_x = btn_x + (DISMISS_BTN_SIZE - icon_size) / 2.0;
+                    let icon_y = btn_y + (DISMISS_BTN_SIZE - icon_size) / 2.0;
+                    let icon_alpha = if hovered { 1.0 } else { 0.86 } * btn_opacity;
+                    cx.scene.push_icon(
+                        def,
+                        icon_x,
+                        icon_y,
+                        icon_size,
+                        Color::from_srgb(1.0, 1.0, 1.0, icon_alpha),
+                        text_layer + 8,
+                    );
+                }
             }
 
             // Action label (modulated by visual_opacity)
@@ -701,18 +806,41 @@ impl Widget for ToastWidget {
                 if let Some(act_layout_rect) = action_rect {
                     let act_x = act_layout_rect.x + (visual_x - toast_rect.x);
                     let act_y = act_layout_rect.y + (visual_y - toast_rect.y);
+                    let act_rect =
+                        RectF::new(act_x, act_y, act_layout_rect.width, act_layout_rect.height);
                     let action = entry.action.as_ref().unwrap();
                     let act_run = cx.text_engine.shape(&action.label, font_size);
-                    let act_text_color = Color::from_srgb(0.4, 0.7, 1.0, fg_opacity);
+                    let target = ToastControlTarget::Action(*id);
+                    let hovered = self.hover_target.get() == Some(target);
+                    let pressed = self.press_target.get() == Some(target) && hovered;
+                    let act_text_color = if pressed {
+                        Color::from_srgb(0.34, 0.60, 0.92, fg_opacity)
+                    } else if hovered {
+                        Color::from_srgb(0.52, 0.78, 1.0, fg_opacity)
+                    } else {
+                        Color::from_srgb(0.40, 0.70, 1.0, fg_opacity)
+                    };
+                    let text_x = act_rect.x + (act_rect.width - act_run.width) * 0.5;
+                    let text_y = act_rect.y
+                        + (act_rect.height - act_run.height) * 0.5
+                        + if pressed { 1.0 } else { 0.0 };
                     cx.scene.push_text_with_backgrounds(
                         &act_run,
-                        act_x,
-                        act_y,
+                        text_x,
+                        text_y,
                         act_text_color,
                         vec![],
                         text_layer,
                         None,
                     );
+                    if hovered || pressed {
+                        cx.scene.push_rect(
+                            RectF::new(text_x, text_y + act_run.height - 1.0, act_run.width, 1.0),
+                            act_text_color,
+                            text_layer,
+                            None,
+                        );
+                    }
                 }
             }
 
@@ -831,11 +959,17 @@ impl Widget for ToastWidget {
         match event {
             Event::Pointer(pe) if pe.kind == PointerEventKind::Move => {
                 let (px, py) = pe.local_pos;
+                let now_ms = cx.frame_time_ms();
                 let stack_rect = self.stack_rect.get();
                 let inside = px >= stack_rect.x
                     && px < stack_rect.x + stack_rect.width
                     && py >= stack_rect.y
                     && py < stack_rect.y + stack_rect.height;
+                let next_target = self.target_at(px, py, now_ms);
+                if self.hover_target.get() != next_target {
+                    self.hover_target.set(next_target);
+                    cx.invalidate_layout();
+                }
 
                 let mgr = self.manager.borrow();
                 let n = mgr.active_entries().len();
@@ -865,18 +999,12 @@ impl Widget for ToastWidget {
                 let now_ms = cx.frame_time_ms();
                 let state = self.stack_state.get();
 
-                // Clear All (expanded only)
-                if matches!(state, StackState::Expanded | StackState::Expanding) {
-                    let ca = self.clear_all_rect.get();
-                    if ca.width > 0.0
-                        && px >= ca.x
-                        && px < ca.x + ca.width
-                        && py >= ca.y
-                        && py < ca.y + ca.height
-                    {
-                        self.manager.borrow_mut().dismiss_all();
-                        return true;
-                    }
+                if let Some(target) = self.target_at(px, py, now_ms) {
+                    self.hover_target.set(Some(target));
+                    self.press_target.set(Some(target));
+                    cx.capture_pointer(PointerButton::Primary);
+                    cx.invalidate_layout();
+                    return true;
                 }
 
                 let rects = self.rects.borrow();
@@ -902,32 +1030,6 @@ impl Widget for ToastWidget {
                         _ => *toast_rect,
                     };
 
-                    // Dismiss button (×): expanded only
-                    if matches!(state, StackState::Expanded | StackState::Expanding) {
-                        let dy = self.gc_animated_y(*id, toast_rect.y, now_ms) - toast_rect.y;
-                        let b = *dismiss_btn_rect;
-                        let bx = b.x;
-                        let by = b.y + dy;
-                        if px >= bx && px < bx + b.width && py >= by && py < by + b.height {
-                            self.start_gap_close(*id, *toast_h, &rects, now_ms);
-                            entry.dismiss_state.set(DismissState::Exiting);
-                            return true;
-                        }
-                    }
-
-                    // Action
-                    if let Some(act_rect) = action_rect {
-                        let dy = self.gc_animated_y(*id, toast_rect.y, now_ms) - toast_rect.y;
-                        if px >= act_rect.x
-                            && px < act_rect.x + act_rect.width
-                            && py >= act_rect.y + dy
-                            && py < act_rect.y + dy + act_rect.height
-                        {
-                            entry.dismiss_state.set(DismissState::Exiting);
-                            return true;
-                        }
-                    }
-
                     // Body click
                     let dy = self.gc_animated_y(*id, toast_rect.y, now_ms) - toast_rect.y;
                     let animated_hit_rect =
@@ -943,6 +1045,45 @@ impl Widget for ToastWidget {
                     }
                 }
                 false
+            }
+            Event::Pointer(pe)
+                if pe.kind == PointerEventKind::Up && pe.button == Some(PointerButton::Primary) =>
+            {
+                let (px, py) = pe.local_pos;
+                let now_ms = cx.frame_time_ms();
+                let release_target = self.target_at(px, py, now_ms);
+                let armed_target = self.press_target.take();
+                self.hover_target.set(release_target);
+                cx.invalidate_layout();
+
+                let Some(target) = release_target else {
+                    return true;
+                };
+                if armed_target != Some(target) {
+                    return true;
+                }
+
+                match target {
+                    ToastControlTarget::ClearAll => {
+                        self.manager.borrow_mut().dismiss_all();
+                        true
+                    }
+                    ToastControlTarget::Dismiss(id) | ToastControlTarget::Action(id) => {
+                        let rects = self.rects.borrow();
+                        let mgr = self.manager.borrow();
+                        if let Some((_, _, _, _, toast_h)) =
+                            rects.iter().find(|(entry_id, _, _, _, _)| *entry_id == id)
+                        {
+                            self.start_gap_close(id, *toast_h, &rects, now_ms);
+                        }
+                        if let Some(entry) = mgr.entry_by_id(id) {
+                            if entry.dismiss_state.get() == DismissState::Visible {
+                                entry.dismiss_state.set(DismissState::Exiting);
+                            }
+                        }
+                        true
+                    }
+                }
             }
             _ => false,
         }
