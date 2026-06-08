@@ -1380,14 +1380,13 @@ impl Batcher {
         });
     }
 
-    // SPEC-R-003: Shape primitive methods (Stage 1 scaffold - no rendering yet)
+    // SPEC-R-003: Shape primitive methods.
 
     /// Add a circle shape primitive
     ///
     /// SPEC-R-001 Stage 2: Captures current ClipState snapshot.
     /// SPEC-R-002: Assigns monotonically increasing order_key.
-    /// SPEC-HAL-086 Stage 7: Applies current scroll offset to position.
-    /// TODO (SPEC-R-003 Stage 2+): Emit SDF geometry for GPU rendering
+    /// SPEC-HAL-086 Stage 7: Scroll is applied by add_path.
     pub fn add_circle(
         &mut self,
         center: crate::core::math::Point,
@@ -1395,28 +1394,26 @@ impl Batcher {
         color: Color,
         z_index: ZIndex,
     ) {
-        let scrolled_center = self.apply_scroll_to_point(center);
-        let clip_state = self.clip_state();
-        let key = DrawBatchKey::shape(clip_state.hash, 0, z_index); // 0 = Circle
-        let order_key = self.next_order_key();
-        self.primitives.push(FlatPrimitive {
-            key,
-            data: PrimitiveData::Circle {
-                center: scrolled_center,
-                radius,
-                color,
-            },
-            clip_state,
-            order_key,
-        });
+        if color.a < 0.001 || radius <= 0.0 {
+            return;
+        }
+
+        let path = ellipse_path(center, radius, radius);
+        let mesh = path.to_mesh();
+        if mesh.vertices.is_empty() || mesh.indices.is_empty() {
+            return;
+        }
+
+        let color_arr = [color.r, color.g, color.b, color.a];
+        let path_draw = PathDraw::fill(mesh, color_arr, self.current_scene_key());
+        self.add_path(path_draw, z_index);
     }
 
     /// Add an ellipse shape primitive
     ///
     /// SPEC-R-001 Stage 2: Captures current ClipState snapshot.
     /// SPEC-R-002: Assigns monotonically increasing order_key.
-    /// SPEC-HAL-086 Stage 7: Applies current scroll offset to position.
-    /// TODO (SPEC-R-003 Stage 2+): Emit SDF geometry for GPU rendering
+    /// SPEC-HAL-086 Stage 7: Scroll is applied by add_path.
     pub fn add_ellipse(
         &mut self,
         center: crate::core::math::Point,
@@ -1424,20 +1421,19 @@ impl Batcher {
         color: Color,
         z_index: ZIndex,
     ) {
-        let scrolled_center = self.apply_scroll_to_point(center);
-        let clip_state = self.clip_state();
-        let key = DrawBatchKey::shape(clip_state.hash, 1, z_index); // 1 = Ellipse
-        let order_key = self.next_order_key();
-        self.primitives.push(FlatPrimitive {
-            key,
-            data: PrimitiveData::Ellipse {
-                center: scrolled_center,
-                radii,
-                color,
-            },
-            clip_state,
-            order_key,
-        });
+        if color.a < 0.001 || radii.x <= 0.0 || radii.y <= 0.0 {
+            return;
+        }
+
+        let path = ellipse_path(center, radii.x, radii.y);
+        let mesh = path.to_mesh();
+        if mesh.vertices.is_empty() || mesh.indices.is_empty() {
+            return;
+        }
+
+        let color_arr = [color.r, color.g, color.b, color.a];
+        let path_draw = PathDraw::fill(mesh, color_arr, self.current_scene_key());
+        self.add_path(path_draw, z_index);
     }
 
     /// Add a line segment — routed through the path stroke pipeline.
@@ -2391,6 +2387,24 @@ impl Default for Batcher {
     }
 }
 
+fn ellipse_path(center: Point, rx: f32, ry: f32) -> Path {
+    const K: f32 = 0.5522847498;
+
+    let kx = rx * K;
+    let ky = ry * K;
+    let cx = center.x;
+    let cy = center.y;
+
+    let mut path = Path::new();
+    path.move_to(cx + rx, cy);
+    path.cubic_to(cx + rx, cy + ky, cx + kx, cy + ry, cx, cy + ry);
+    path.cubic_to(cx - kx, cy + ry, cx - rx, cy + ky, cx - rx, cy);
+    path.cubic_to(cx - rx, cy - ky, cx - kx, cy - ry, cx, cy - ry);
+    path.cubic_to(cx + kx, cy - ry, cx + rx, cy - ky, cx + rx, cy);
+    path.close();
+    path
+}
+
 /// Helper for building a single batch
 ///
 /// SPEC-R-001 Stage 2: Uses ClipState instead of Option<RectF>.
@@ -2539,6 +2553,76 @@ mod tests {
         assert_eq!(batches.batch_count(), 1);
         assert_eq!(batches.total_vertices, 12); // 3 rects * 4 vertices
         assert_eq!(batches.total_indices, 18); // 3 rects * 6 indices
+    }
+
+    #[test]
+    fn test_circle_ellipse_path_circle_routes_to_fill_pipeline() {
+        let mut batcher = Batcher::new();
+        batcher.begin_frame(SceneKey::BASE);
+
+        batcher.add_circle(Point::new(50.0, 60.0), 10.0, Color::WHITE, 7);
+
+        assert!(batcher.primitives().is_empty());
+        assert_eq!(batcher.path_draws().len(), 1);
+
+        let path_draw = &batcher.path_draws()[0];
+        assert_eq!(path_draw.stroke_flag, 0);
+        assert_eq!(path_draw.z_index, 7);
+        assert_eq!(path_draw.color, [1.0, 1.0, 1.0, 1.0]);
+        assert!((path_draw.mesh.bounds.x - 40.0).abs() < 0.5);
+        assert!((path_draw.mesh.bounds.y - 50.0).abs() < 0.5);
+        assert!((path_draw.mesh.bounds.width - 20.0).abs() < 0.5);
+        assert!((path_draw.mesh.bounds.height - 20.0).abs() < 0.5);
+
+        let frame = batcher.build_batches();
+        assert!(frame.batches.is_empty());
+        assert_eq!(frame.paths.len(), 1);
+        assert!(frame.has_paths());
+    }
+
+    #[test]
+    fn test_circle_ellipse_path_ellipse_routes_to_fill_pipeline() {
+        let mut batcher = Batcher::new();
+        batcher.begin_frame(SceneKey::BASE);
+
+        batcher.add_ellipse(
+            Point::new(50.0, 60.0),
+            Point::new(20.0, 10.0),
+            Color::from_linear(0.25, 0.5, 0.75, 1.0),
+            9,
+        );
+
+        assert!(batcher.primitives().is_empty());
+        assert_eq!(batcher.path_draws().len(), 1);
+
+        let path_draw = &batcher.path_draws()[0];
+        assert_eq!(path_draw.stroke_flag, 0);
+        assert_eq!(path_draw.z_index, 9);
+        assert_eq!(path_draw.color, [0.25, 0.5, 0.75, 1.0]);
+        assert!((path_draw.mesh.bounds.x - 30.0).abs() < 0.5);
+        assert!((path_draw.mesh.bounds.y - 50.0).abs() < 0.5);
+        assert!((path_draw.mesh.bounds.width - 40.0).abs() < 0.5);
+        assert!((path_draw.mesh.bounds.height - 20.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn test_circle_ellipse_path_degenerate_emit_no_paths() {
+        let mut batcher = Batcher::new();
+        batcher.begin_frame(SceneKey::BASE);
+
+        batcher.add_circle(Point::new(0.0, 0.0), 0.0, Color::WHITE, 0);
+        batcher.add_circle(Point::new(0.0, 0.0), 10.0, Color::TRANSPARENT, 0);
+        batcher.add_ellipse(Point::new(0.0, 0.0), Point::new(0.0, 10.0), Color::WHITE, 0);
+        batcher.add_ellipse(Point::new(0.0, 0.0), Point::new(10.0, 0.0), Color::WHITE, 0);
+        batcher.add_ellipse(
+            Point::new(0.0, 0.0),
+            Point::new(10.0, 10.0),
+            Color::TRANSPARENT,
+            0,
+        );
+
+        assert!(batcher.primitives().is_empty());
+        assert!(batcher.path_draws().is_empty());
     }
 
     #[test]
