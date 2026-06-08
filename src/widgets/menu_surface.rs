@@ -21,9 +21,6 @@ use crate::utils::id::TreeWidgetId;
 
 const POPUP_TEXT_LAYER: u32 = LAYER_OVERLAY + 2;
 
-/// SPEC-HAL-271: Duration of menu item hover fade-in, in milliseconds.
-const HOVER_ANIM_MS: f32 = 80.0;
-
 /// Height of a separator item in the menu surface.
 const SEPARATOR_HEIGHT: f32 = 7.0;
 
@@ -41,8 +38,6 @@ pub struct MenuSurfaceOverlay {
     cached_popup_offset_y: Cell<f32>,
     /// SPEC-HAL-271: Index currently animating in.
     hover_anim_index: Cell<Option<usize>>,
-    /// SPEC-HAL-271: Frame timestamp (ms) when current hover animation started.
-    hover_anim_start_ms: Cell<u64>,
 }
 
 impl MenuSurfaceOverlay {
@@ -55,7 +50,6 @@ impl MenuSurfaceOverlay {
             cached_popup_offset_x: Cell::new(0.0),
             cached_popup_offset_y: Cell::new(0.0),
             hover_anim_index: Cell::new(None),
-            hover_anim_start_ms: Cell::new(0),
         }
     }
 
@@ -110,26 +104,15 @@ impl MenuSurfaceOverlay {
             return;
         }
         let highlighted_index = surface.highlighted_index();
-        let now_ms = cx.frame_time_ms();
 
-        // SPEC-HAL-271 INV-HAL271-CHANGE-DETECT: detect index change, reset animation.
         if highlighted_index != self.hover_anim_index.get() {
             self.hover_anim_index.set(highlighted_index);
-            self.hover_anim_start_ms.set(now_ms);
         }
-
-        // SPEC-HAL-271: compute hover_t for fade-in. Snap to 0 when nothing highlighted.
-        let hover_t = if highlighted_index.is_some() {
-            let elapsed = now_ms.saturating_sub(self.hover_anim_start_ms.get()) as f32;
-            (elapsed / HOVER_ANIM_MS).min(1.0)
-        } else {
-            0.0
-        };
 
         let font_size = cx.theme.typography.font_size;
         let list_colors = &cx.theme.colors.list;
-        let row_height = cx.theme.list_geom.row_height_min;
-        let padding_x = cx.theme.list_geom.padding_x;
+        let row_height = cx.theme.list_geom.row_height_min.max(28.0);
+        let padding_x = cx.theme.list_geom.padding_x.max(10.0);
 
         let owner_is_popup = owner_abs_rect.is_none();
 
@@ -257,10 +240,9 @@ impl MenuSurfaceOverlay {
                     };
 
                     // Don't highlight disabled items
-                    let bg_color = if highlighted_index == Some(i) && !*disabled {
-                        list_colors
-                            .row_background
-                            .lerp(list_colors.row_hover, hover_t)
+                    let highlighted = highlighted_index == Some(i) && !*disabled;
+                    let bg_color = if highlighted {
+                        list_colors.row_hover
                     } else {
                         list_colors.row_background
                     };
@@ -291,19 +273,29 @@ impl MenuSurfaceOverlay {
 
                     let run = cx.text_engine.shape(label, font_size);
                     let text_y = cursor_y + (row_height - run.height) / 2.0;
+                    let mut backgrounds = vec![TextBackgroundSpan {
+                        x_offset: -(text_x - popup_rect.x),
+                        y_offset: -(text_y - cursor_y),
+                        width: popup_rect.width,
+                        height: row_height,
+                        color: bg_color,
+                    }];
+                    if highlighted {
+                        backgrounds.push(TextBackgroundSpan {
+                            x_offset: -(text_x - popup_rect.x),
+                            y_offset: -(text_y - cursor_y),
+                            width: 2.0,
+                            height: row_height,
+                            color: list_colors.selection_indicator,
+                        });
+                    }
 
                     cx.scene.push_text_with_backgrounds(
                         &run,
                         text_x,
                         text_y,
                         text_color,
-                        vec![TextBackgroundSpan {
-                            x_offset: -(text_x - popup_rect.x),
-                            y_offset: -(text_y - cursor_y),
-                            width: popup_rect.width,
-                            height: row_height,
-                            color: bg_color,
-                        }],
+                        backgrounds,
                         POPUP_TEXT_LAYER,
                         None,
                     );

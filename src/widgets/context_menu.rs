@@ -11,7 +11,7 @@ use crate::model::context_menu::ContextMenuHandle;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use crate::widgets::menu_surface::MenuSurfaceOverlay;
 
-const POPUP_MIN_WIDTH: f32 = 120.0;
+const POPUP_MIN_WIDTH: f32 = 176.0;
 
 pub struct ContextMenu {
     id: WidgetInternalId,
@@ -76,7 +76,7 @@ impl Widget for ContextMenu {
         );
     }
 
-    fn handle_event(&mut self, _cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
         if phase != EventPhase::Target {
             return false;
         }
@@ -86,9 +86,15 @@ impl Widget for ContextMenu {
 
         // ContextMenu routes all events (any button dismisses outside popup).
         let mut ctrl = self.controller.borrow_mut();
-        self.overlay
+        let previous_highlight = ctrl.surface().highlighted_index();
+        let consumed = self
+            .overlay
             .handle_event(ctrl.surface_mut(), event, false)
-            .unwrap_or(false)
+            .unwrap_or(false);
+        if previous_highlight != ctrl.surface().highlighted_index() {
+            cx.invalidate_layout();
+        }
+        consumed
     }
 
     fn id(&self) -> WidgetInternalId {

@@ -287,6 +287,7 @@ fn add_overlay_triple_row(
     third: impl Into<String>,
     first_width: f32,
     second_width: f32,
+    third_width: f32,
 ) {
     let line = cx
         .tree
@@ -299,8 +300,10 @@ fn add_overlay_triple_row(
         .tree
         .add_child(line, Box::new(Label::new(second.into())), None, 1);
     cx.tree.set_flex(second_id, FlexParams::fixed(second_width));
-    cx.tree
+    let third_id = cx
+        .tree
         .add_child(line, Box::new(Label::new(third.into())), None, 2);
+    cx.tree.set_flex(third_id, FlexParams::fixed(third_width));
 }
 
 impl ShowcaseScreen {
@@ -637,7 +640,7 @@ impl ShowcaseScreen {
         let stack_panel = cx
             .tree
             .add_child(routing_row, Box::new(Label::new("")), None, 0);
-        cx.tree.set_flex(stack_panel, FlexParams::fixed(520.0));
+        cx.tree.set_flex(stack_panel, FlexParams::fixed(380.0));
         let stack_col = cx.tree.add_child(
             stack_panel,
             Box::new(Flex::column().with_spacing(4.0)),
@@ -669,21 +672,21 @@ impl ShowcaseScreen {
             let surface_id = cx
                 .tree
                 .add_child(line, Box::new(Label::new(surface)), None, 0);
-            cx.tree.set_flex(surface_id, FlexParams::fixed(72.0));
+            cx.tree.set_flex(surface_id, FlexParams::fixed(64.0));
             let owner_id = cx
                 .tree
                 .add_child(line, Box::new(Label::new(owner)), None, 1);
-            cx.tree.set_flex(owner_id, FlexParams::fixed(136.0));
+            cx.tree.set_flex(owner_id, FlexParams::fixed(118.0));
             let authority_id = cx
                 .tree
                 .add_child(line, Box::new(Label::new(authority)), None, 2);
-            cx.tree.set_flex(authority_id, FlexParams::fixed(96.0));
+            cx.tree.set_flex(authority_id, FlexParams::fixed(72.0));
         }
 
         let input_panel = cx
             .tree
             .add_child(routing_row, Box::new(Label::new("")), None, 1);
-        cx.tree.set_flex(input_panel, FlexParams::flexible(1.0));
+        cx.tree.set_flex(input_panel, FlexParams::fixed(400.0));
         let input_col = cx.tree.add_child(
             input_panel,
             Box::new(Flex::column().with_spacing(4.0)),
@@ -719,9 +722,11 @@ impl ShowcaseScreen {
             let target_id = cx
                 .tree
                 .add_child(line, Box::new(Label::new(target)), None, 1);
-            cx.tree.set_flex(target_id, FlexParams::fixed(96.0));
-            cx.tree
+            cx.tree.set_flex(target_id, FlexParams::fixed(82.0));
+            let result_id = cx
+                .tree
                 .add_child(line, Box::new(Label::new(result)), None, 2);
+            cx.tree.set_flex(result_id, FlexParams::fixed(116.0));
         }
 
         let state_row = cx
@@ -748,7 +753,7 @@ impl ShowcaseScreen {
         let state_panel = cx
             .tree
             .add_child(state_row, Box::new(Label::new("")), None, 0);
-        cx.tree.set_flex(state_panel, FlexParams::flexible(1.0));
+        cx.tree.set_flex(state_panel, FlexParams::fixed(360.0));
         let state_col = cx.tree.add_child(
             state_panel,
             Box::new(Flex::column().with_spacing(4.0)),
@@ -766,10 +771,10 @@ impl ShowcaseScreen {
             None,
             0,
         );
-        add_overlay_kv_row(cx, state_col, 1, "Menu", menu_state, 88.0);
-        add_overlay_kv_row(cx, state_col, 2, "Dialog", dialog_state, 88.0);
-        add_overlay_kv_row(cx, state_col, 3, "Toast lane", "AppRoot owned", 88.0);
-        add_overlay_kv_row(cx, state_col, 4, "Last action", &self.overlay_status, 88.0);
+        add_overlay_kv_row(cx, state_col, 1, "Menu", menu_state, 76.0);
+        add_overlay_kv_row(cx, state_col, 2, "Dialog", dialog_state, 76.0);
+        add_overlay_kv_row(cx, state_col, 3, "Toast lane", "AppRoot owned", 76.0);
+        add_overlay_kv_row(cx, state_col, 4, "Last action", &self.overlay_status, 76.0);
         cx.tree.add_child(
             state_col,
             Box::new(ToastStatsProbe::new(Rc::clone(&cx.app.toast_manager))),
@@ -780,8 +785,7 @@ impl ShowcaseScreen {
         let capability_panel = cx
             .tree
             .add_child(state_row, Box::new(Label::new("")), None, 1);
-        cx.tree
-            .set_flex(capability_panel, FlexParams::flexible(1.0));
+        cx.tree.set_flex(capability_panel, FlexParams::fixed(480.0));
         let capability_col = cx.tree.add_child(
             capability_panel,
             Box::new(Flex::column().with_spacing(4.0)),
@@ -817,6 +821,7 @@ impl ShowcaseScreen {
                 behavior,
                 72.0,
                 112.0,
+                104.0,
             );
         }
 
