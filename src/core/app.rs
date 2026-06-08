@@ -4653,16 +4653,35 @@ impl AppRoot {
             }
         }
 
-        // SPEC-HAL-269: Mount/unmount ToastWidget based on queue state
+        self.sync_toast_widget(tree);
+    }
+
+    fn sync_toast_widget(&mut self, tree: &mut WidgetTree) {
+        // SPEC-HAL-269: Mount/unmount ToastWidget based on queue state.
         let has_active_toasts = self.context.toast_manager.borrow().has_active();
-        if has_active_toasts && self.toast_widget_node.is_none() {
-            let widget = ToastWidget::new(Rc::clone(&self.context.toast_manager));
-            let node = tree.add_child(self.root_node, Box::new(widget), None, 200);
-            self.toast_widget_node = Some(node);
-            tree.mark_layout_dirty(self.root_node);
-        } else if !has_active_toasts {
+        if let Some(node) = self.toast_widget_node {
+            let node_valid = tree
+                .node(node)
+                .is_some_and(|stored| stored.parent == Some(self.root_node));
+            if !node_valid {
+                self.toast_widget_node = None;
+            }
+        }
+
+        if has_active_toasts {
+            if let Some(node) = self.toast_widget_node {
+                tree.mark_layout_dirty(node);
+            } else {
+                let widget = ToastWidget::new(Rc::clone(&self.context.toast_manager));
+                let node = tree.add_child(self.root_node, Box::new(widget), None, 200);
+                self.toast_widget_node = Some(node);
+                tree.mark_layout_dirty(self.root_node);
+            }
+        } else {
             if let Some(node) = self.toast_widget_node.take() {
-                tree.remove_node(node);
+                if tree.node(node).is_some() {
+                    tree.remove_node(node);
+                }
                 tree.mark_layout_dirty(self.root_node);
             }
         }
@@ -4966,6 +4985,8 @@ impl AppRoot {
                 self.screens.mark_top_rebuild();
             }
         }
+
+        self.sync_toast_widget(tree);
     }
 
     /// SPEC-HAL-018 Stage 9: Process navigation commands queued by screens/modals.
@@ -5024,6 +5045,38 @@ impl AppRoot {
     /// Modals that haven't been built yet will not be included.
     pub fn modal_mounted_nodes(&self) -> Vec<NodeId> {
         self.modals.mounted_nodes()
+    }
+}
+
+#[cfg(test)]
+mod app_root_toast_tests {
+    use super::*;
+
+    #[test]
+    fn sync_toast_widget_marks_existing_node_dirty_after_push() {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+        let mut app_root = AppRoot::new(AppContext::new(Theme::dark()), root);
+
+        app_root.context.push_toast("first", 1000, None);
+        app_root.sync_toast_widget(&mut tree);
+        let toast_node = app_root
+            .toast_widget_node
+            .expect("toast widget should mount after first push");
+
+        tree.node_mut(toast_node)
+            .expect("mounted toast node should exist")
+            .dirty_layout = false;
+
+        app_root.context.push_toast("second", 1000, None);
+        app_root.sync_toast_widget(&mut tree);
+
+        assert!(
+            tree.node(toast_node)
+                .expect("mounted toast node should still exist")
+                .dirty_layout,
+            "existing toast widget must be re-laid out after manager queue changes"
+        );
     }
 }
 
@@ -7874,6 +7927,7 @@ impl App {
 
                                 // SPEC-HAL-269: Flush dismissed toasts in Phase 2
                                 app_root.context.toast_manager.borrow_mut().flush_dismissed();
+                                app_root.sync_toast_widget(&mut widget_tree);
 
                                 // Stage 42I: Immediate redraw after event routing when continuous frames needed.
                                 // INV-42I-SMOOTH-1: During resize drag, request_redraw() immediately after

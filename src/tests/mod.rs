@@ -75,6 +75,7 @@ mod svg_import;
 mod svg_path;
 mod tabular_substrate;
 mod tabular_view;
+mod toast_manager;
 mod tree;
 mod tree_row_provider;
 mod tree_substrate;

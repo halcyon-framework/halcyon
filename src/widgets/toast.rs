@@ -328,68 +328,11 @@ impl Widget for ToastWidget {
         // Step 2 — Per-entry lifecycle (timer, show_at, exit_start)
         let mgr = self.manager.borrow();
         let rects = self.rects.borrow();
-
-        for (id, _, _, _, _) in rects.iter() {
-            let entry = match mgr.entry_by_id(*id) {
-                Some(e) => e,
-                None => continue,
-            };
-
-            let state = entry.dismiss_state.get();
-            if state == DismissState::Dismissed {
-                continue;
-            }
-
-            // Initialize show_at_ms on first visible frame
-            if entry.show_at_ms.get().is_none() {
-                entry.show_at_ms.set(Some(now_ms));
-                if state == DismissState::Pending {
-                    entry.dismiss_state.set(DismissState::Visible);
-                }
-            }
-
-            let show_at = entry.show_at_ms.get().unwrap_or(now_ms);
-            let current_state = entry.dismiss_state.get();
-
-            // Check timer expiry
-            if current_state == DismissState::Visible && entry.duration_ms > 0 {
-                let is_paused = matches!(
-                    self.stack_state.get(),
-                    StackState::Expanded | StackState::Expanding
-                );
-
-                if is_paused {
-                    entry
-                        .paused_ms
-                        .set(entry.paused_ms.get().saturating_add(16));
-                }
-
-                let effective_elapsed = now_ms
-                    .saturating_sub(show_at)
-                    .saturating_sub(entry.paused_ms.get());
-
-                if effective_elapsed >= entry.duration_ms {
-                    entry.dismiss_state.set(DismissState::Exiting);
-                }
-            }
-
-            let current_state = entry.dismiss_state.get();
-
-            // Set exit_start_ms on first Exiting frame
-            if current_state == DismissState::Exiting && entry.exit_start_ms.get().is_none() {
-                entry.exit_start_ms.set(Some(now_ms));
-            }
-
-            // Complete exit animation
-            if current_state == DismissState::Exiting {
-                if let Some(exit_start) = entry.exit_start_ms.get() {
-                    let elapsed = (now_ms - exit_start) as f32;
-                    if elapsed >= ANIM_EXIT_MS {
-                        entry.dismiss_state.set(DismissState::Dismissed);
-                    }
-                }
-            }
-        }
+        let is_paused = matches!(
+            self.stack_state.get(),
+            StackState::Expanded | StackState::Expanding
+        );
+        mgr.advance_lifecycle(now_ms, is_paused, 16, ANIM_EXIT_MS as u64);
 
         // Step 3 — Compute gap-close animated y overrides.
         // gc_offsets: (ToastId, animated_y) — absolute y to use instead of toast_rect.y.
@@ -426,7 +369,22 @@ impl Widget for ToastWidget {
         }
 
         // Step 4 — Paint each toast
-        let active_count = rects.len();
+        let active_count = rects
+            .iter()
+            .filter(|(id, _, _, _, _)| {
+                mgr.entry_by_id(*id)
+                    .map(|e| e.dismiss_state.get() != DismissState::Dismissed)
+                    .unwrap_or(false)
+            })
+            .count();
+        if active_count == 0 {
+            self.clear_all_rect.set(RectF::zero());
+            self.stack_rect.set(RectF::zero());
+            self.stack_state.set(StackState::Collapsed);
+            self.transition_start_ms.set(None);
+            self.gap_close.borrow_mut().clear();
+            return;
+        }
         let mut pos0_rect = RectF::zero();
 
         for (position, (id, toast_rect, action_rect, _dismiss_btn_rect, toast_h)) in
@@ -851,7 +809,7 @@ impl Widget for ToastWidget {
                     .iter()
                     .filter(|(id, _, _, _, _)| {
                         mgr.entry_by_id(*id)
-                            .map(|e| e.dismiss_state.get() != DismissState::Dismissed)
+                            .map(|e| e.dismiss_state.get() == DismissState::Visible)
                             .unwrap_or(false)
                     })
                     .count();

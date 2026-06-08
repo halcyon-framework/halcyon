@@ -27,6 +27,8 @@ use halcyon::widgets::context_menu::ContextMenu;
 use halcyon::widgets::dialog::{Dialog, DialogButton, DialogConfig};
 use halcyon::widgets::panel::Panel;
 use halcyon::widgets::section_header::SectionHeader;
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use super::*;
 
@@ -105,13 +107,117 @@ impl Widget for TooltipTarget {
     }
 }
 
+struct ToastStatsProbe {
+    id: WidgetInternalId,
+    manager: Rc<RefCell<halcyon::model::toast::ToastManager>>,
+}
+
+impl ToastStatsProbe {
+    fn new(manager: Rc<RefCell<halcyon::model::toast::ToastManager>>) -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            manager,
+        }
+    }
+}
+
+impl WidgetDowncast for ToastStatsProbe {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for ToastStatsProbe {
+    fn layout(
+        &mut self,
+        cx: &mut LayoutContext,
+        constraints: Constraints,
+        _children: &[NodeId],
+    ) -> LayoutResult {
+        let line_h = cx
+            .text_engine
+            .metrics("0", cx.theme.typography.font_size)
+            .line_height
+            + 2.0;
+        LayoutResult::fit(Size::new(constraints.max_width, line_h * 5.0))
+    }
+
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        let stats = self.manager.borrow().stats();
+        let font_size = cx.theme.typography.font_size;
+        let line_h = cx.text_engine.metrics("0", font_size).line_height + 2.0;
+        let primary = cx.theme.colors.typography.primary;
+        let secondary = cx.theme.colors.typography.secondary;
+        let rows = [
+            (
+                format!("pushed {}", stats.total_pushed),
+                format!("queue {}", stats.queue_len),
+            ),
+            (
+                format!("tracked {}", stats.render_tracked),
+                format!("active {}", stats.active),
+            ),
+            (
+                format!("pending {}", stats.pending),
+                format!("visible {}", stats.visible),
+            ),
+            (
+                format!("exiting {}", stats.exiting),
+                format!("dismissed {}", stats.dismissed),
+            ),
+            (
+                format!("evicted {}", stats.capacity_evictions),
+                format!("flushed {}", stats.flushed_dismissed),
+            ),
+        ];
+
+        cx.scene.begin_clip(rect, None);
+        let right_x = rect.x + rect.width * 0.5;
+        for (i, (left, right)) in rows.iter().enumerate() {
+            let y = rect.y + i as f32 * line_h;
+            let left_run = cx.text_engine.shape(left, font_size);
+            let right_run = cx.text_engine.shape(right, font_size);
+            let left_color = if i == 0 { primary } else { secondary };
+            cx.text_engine
+                .draw(&left_run, rect.x, y, left_color, cx.scene);
+            cx.text_engine
+                .draw(&right_run, right_x, y, secondary, cx.scene);
+        }
+        cx.scene.end_clip();
+    }
+
+    fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
+        false
+    }
+
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    fn needs_animation(&self) -> bool {
+        self.manager.borrow().has_active()
+    }
+
+    fn hit_testable(&self) -> bool {
+        false
+    }
+
+    fn debug_type_name(&self) -> &'static str {
+        "ToastStatsProbe"
+    }
+}
+
 fn overlay_menu_items() -> Vec<MenuItem> {
     vec![
         MenuItem::ActionRow {
             id: 1,
             label: "Open".into(),
             icon: None,
-            shortcut: None,
+            shortcut: Some("Enter".into()),
             disabled: false,
             submenu: None,
         },
@@ -119,16 +225,24 @@ fn overlay_menu_items() -> Vec<MenuItem> {
             id: 2,
             label: "Inspect".into(),
             icon: None,
-            shortcut: None,
+            shortcut: Some("I".into()),
             disabled: false,
             submenu: None,
         },
         MenuItem::Separator,
         MenuItem::ActionRow {
+            id: 4,
+            label: "Locked action".into(),
+            icon: None,
+            shortcut: None,
+            disabled: true,
+            submenu: None,
+        },
+        MenuItem::ActionRow {
             id: 3,
             label: "Dismiss".into(),
             icon: None,
-            shortcut: None,
+            shortcut: Some("Esc".into()),
             disabled: false,
             submenu: None,
         },
@@ -140,8 +254,53 @@ fn overlay_menu_label(id: u32) -> &'static str {
         1 => "Open",
         2 => "Inspect",
         3 => "Dismiss",
+        4 => "Locked action",
         _ => "Unknown",
     }
+}
+
+fn add_overlay_kv_row(
+    cx: &mut ScreenFrameContext<'_>,
+    parent: NodeId,
+    z: i16,
+    key: impl Into<String>,
+    value: impl Into<String>,
+    key_width: f32,
+) {
+    let line = cx
+        .tree
+        .add_child(parent, Box::new(Flex::row().with_spacing(10.0)), None, z);
+    let key_id = cx
+        .tree
+        .add_child(line, Box::new(Label::new(key.into())), None, 0);
+    cx.tree.set_flex(key_id, FlexParams::fixed(key_width));
+    cx.tree
+        .add_child(line, Box::new(Label::new(value.into())), None, 1);
+}
+
+fn add_overlay_triple_row(
+    cx: &mut ScreenFrameContext<'_>,
+    parent: NodeId,
+    z: i16,
+    first: impl Into<String>,
+    second: impl Into<String>,
+    third: impl Into<String>,
+    first_width: f32,
+    second_width: f32,
+) {
+    let line = cx
+        .tree
+        .add_child(parent, Box::new(Flex::row().with_spacing(10.0)), None, z);
+    let first_id = cx
+        .tree
+        .add_child(line, Box::new(Label::new(first.into())), None, 0);
+    cx.tree.set_flex(first_id, FlexParams::fixed(first_width));
+    let second_id = cx
+        .tree
+        .add_child(line, Box::new(Label::new(second.into())), None, 1);
+    cx.tree.set_flex(second_id, FlexParams::fixed(second_width));
+    cx.tree
+        .add_child(line, Box::new(Label::new(third.into())), None, 2);
 }
 
 impl ShowcaseScreen {
@@ -298,6 +457,24 @@ impl ShowcaseScreen {
             3,
         );
 
+        let menu_table = cx.tree.add_child(
+            menu_col,
+            Box::new(Flex::column().with_spacing(3.0)),
+            None,
+            4,
+        );
+        for (i, &(key, value)) in [
+            ("Anchor", "button rect or pointer"),
+            ("Outside", "dismisses surface"),
+            ("Rows", "shortcuts + disabled"),
+            ("Keys", "Escape closes"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            add_overlay_kv_row(cx, menu_table, i as i16, key, value, 76.0);
+        }
+
         let modal_panel = cx
             .tree
             .add_child(matrix_row, Box::new(Label::new("")), None, 2);
@@ -326,12 +503,15 @@ impl ShowcaseScreen {
             1,
         );
 
+        let dialog_row =
+            cx.tree
+                .add_child(modal_col, Box::new(Flex::row().with_spacing(8.0)), None, 2);
         let modal_button_host = cx
             .tree
-            .add_child(modal_col, Box::new(Label::new("")), None, 2);
+            .add_child(dialog_row, Box::new(Label::new("")), None, 0);
         let modal_button_label = cx.tree.add_child(
             modal_button_host,
-            Box::new(Label::new("Open Modal Dialog")),
+            Box::new(Label::new("Open Modal")),
             None,
             0,
         );
@@ -339,6 +519,23 @@ impl ShowcaseScreen {
             modal_button_host,
             Box::new(
                 Button::new(modal_button_label).with_binding("overlay_open_dialog", writer.clone()),
+            ),
+        );
+
+        let strict_button_host = cx
+            .tree
+            .add_child(dialog_row, Box::new(Label::new("")), None, 1);
+        let strict_button_label = cx.tree.add_child(
+            strict_button_host,
+            Box::new(Label::new("Strict Modal")),
+            None,
+            0,
+        );
+        cx.tree.replace_widget_only(
+            strict_button_host,
+            Box::new(
+                Button::new(strict_button_label)
+                    .with_binding("overlay_open_strict_dialog", writer.clone()),
             ),
         );
 
@@ -366,7 +563,7 @@ impl ShowcaseScreen {
                 .add_child(toast_row, Box::new(Label::new("")), None, 1);
         let action_toast_button_label = cx.tree.add_child(
             action_toast_button_host,
-            Box::new(Label::new("Push Action Toast")),
+            Box::new(Label::new("Action Toast")),
             None,
             0,
         );
@@ -374,9 +571,64 @@ impl ShowcaseScreen {
             action_toast_button_host,
             Box::new(
                 Button::new(action_toast_button_label)
-                    .with_binding("overlay_push_action_toast", writer),
+                    .with_binding("overlay_push_action_toast", writer.clone()),
             ),
         );
+
+        let toast_tools_row =
+            cx.tree
+                .add_child(modal_col, Box::new(Flex::row().with_spacing(8.0)), None, 4);
+        let burst_toast_button_host =
+            cx.tree
+                .add_child(toast_tools_row, Box::new(Label::new("")), None, 0);
+        let burst_toast_button_label = cx.tree.add_child(
+            burst_toast_button_host,
+            Box::new(Label::new("Burst x5")),
+            None,
+            0,
+        );
+        cx.tree.replace_widget_only(
+            burst_toast_button_host,
+            Box::new(
+                Button::new(burst_toast_button_label)
+                    .with_binding("overlay_push_toast_burst", writer.clone()),
+            ),
+        );
+
+        let dismiss_toast_button_host =
+            cx.tree
+                .add_child(toast_tools_row, Box::new(Label::new("")), None, 1);
+        let dismiss_toast_button_label = cx.tree.add_child(
+            dismiss_toast_button_host,
+            Box::new(Label::new("Dismiss")),
+            None,
+            0,
+        );
+        cx.tree.replace_widget_only(
+            dismiss_toast_button_host,
+            Box::new(
+                Button::new(dismiss_toast_button_label)
+                    .with_binding("overlay_dismiss_toasts", writer),
+            ),
+        );
+
+        let modal_table = cx.tree.add_child(
+            modal_col,
+            Box::new(Flex::column().with_spacing(3.0)),
+            None,
+            5,
+        );
+        for (i, &(key, value)) in [
+            ("Dialog", "modal screen"),
+            ("Strict", "outside blocked"),
+            ("Burst", "queues 5 entries"),
+            ("Stack", "3 preview, hover expands"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            add_overlay_kv_row(cx, modal_table, i as i16, key, value, 64.0);
+        }
 
         let routing_row =
             cx.tree
@@ -470,9 +722,105 @@ impl ShowcaseScreen {
                 .add_child(line, Box::new(Label::new(result)), None, 2);
         }
 
+        let state_row = cx
+            .tree
+            .add_child(outer, Box::new(Flex::row().with_spacing(8.0)), None, 3);
+
+        let menu_state = self
+            .overlay_context_menu
+            .as_ref()
+            .map(|(handle, _)| {
+                if handle.borrow().is_open() {
+                    "open"
+                } else {
+                    "closing"
+                }
+            })
+            .unwrap_or("closed");
+        let dialog_state = self
+            .overlay_dialog_handle
+            .as_ref()
+            .map(|handle| if handle.is_open() { "open" } else { "closing" })
+            .unwrap_or("closed");
+
+        let state_panel = cx
+            .tree
+            .add_child(state_row, Box::new(Label::new("")), None, 0);
+        cx.tree.set_flex(state_panel, FlexParams::flexible(1.0));
+        let state_col = cx.tree.add_child(
+            state_panel,
+            Box::new(Flex::column().with_spacing(4.0)),
+            None,
+            0,
+        );
+        halcyon::replace_widget!(
+            cx.tree,
+            state_panel,
+            Panel::new(state_col).with_padding(10.0)
+        );
+        cx.tree.add_child(
+            state_col,
+            Box::new(Label::new("Live Overlay State")),
+            None,
+            0,
+        );
+        add_overlay_kv_row(cx, state_col, 1, "Menu", menu_state, 88.0);
+        add_overlay_kv_row(cx, state_col, 2, "Dialog", dialog_state, 88.0);
+        add_overlay_kv_row(cx, state_col, 3, "Toast lane", "AppRoot owned", 88.0);
+        add_overlay_kv_row(cx, state_col, 4, "Last action", &self.overlay_status, 88.0);
+        cx.tree.add_child(
+            state_col,
+            Box::new(ToastStatsProbe::new(Rc::clone(&cx.app.toast_manager))),
+            None,
+            5,
+        );
+
+        let capability_panel = cx
+            .tree
+            .add_child(state_row, Box::new(Label::new("")), None, 1);
+        cx.tree
+            .set_flex(capability_panel, FlexParams::flexible(1.0));
+        let capability_col = cx.tree.add_child(
+            capability_panel,
+            Box::new(Flex::column().with_spacing(4.0)),
+            None,
+            0,
+        );
+        halcyon::replace_widget!(
+            cx.tree,
+            capability_panel,
+            Panel::new(capability_col).with_padding(10.0)
+        );
+        cx.tree.add_child(
+            capability_col,
+            Box::new(Label::new("Surface Capabilities")),
+            None,
+            0,
+        );
+        for (i, &(surface, owner, behavior)) in [
+            ("Tooltip", "TooltipManager", "paint only"),
+            ("Menu", "MenuSurface", "pointer owner"),
+            ("Dialog", "ModalStack", "focus capture"),
+            ("Toast", "ToastWidget", "passive hit"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            add_overlay_triple_row(
+                cx,
+                capability_col,
+                i as i16 + 1,
+                surface,
+                owner,
+                behavior,
+                72.0,
+                112.0,
+            );
+        }
+
         if let Some((handle, _)) = &self.overlay_context_menu {
             cx.tree
-                .add_child(outer, Box::new(ContextMenu::new(handle.clone())), None, 3);
+                .add_child(outer, Box::new(ContextMenu::new(handle.clone())), None, 4);
         }
     }
 
@@ -529,8 +877,11 @@ impl ShowcaseScreen {
 
         let mut open_menu = false;
         let mut open_dialog = false;
+        let mut open_strict_dialog = false;
         let mut push_toast = false;
         let mut push_action_toast = false;
+        let mut push_toast_burst = false;
+        let mut dismiss_toasts = false;
         self.binder.bind(cx, |b| {
             if b.bool("overlay_open_context_menu").take().is_some() {
                 open_menu = true;
@@ -538,11 +889,20 @@ impl ShowcaseScreen {
             if b.bool("overlay_open_dialog").take().is_some() {
                 open_dialog = true;
             }
+            if b.bool("overlay_open_strict_dialog").take().is_some() {
+                open_strict_dialog = true;
+            }
             if b.bool("overlay_push_toast").take().is_some() {
                 push_toast = true;
             }
             if b.bool("overlay_push_action_toast").take().is_some() {
                 push_action_toast = true;
+            }
+            if b.bool("overlay_push_toast_burst").take().is_some() {
+                push_toast_burst = true;
+            }
+            if b.bool("overlay_dismiss_toasts").take().is_some() {
+                dismiss_toasts = true;
             }
         });
 
@@ -554,12 +914,11 @@ impl ShowcaseScreen {
         }
 
         if open_dialog {
-            let handle = DialogHandle::new();
-            self.overlay_dialog_handle = Some(handle.clone());
-            cx.nav_open_modal(Box::new(Dialog::new(
+            self.open_overlay_dialog(
+                cx,
                 DialogConfig {
                     title: "Overlay Modal".to_string(),
-                    body: "This is Halcyon's Dialog surface opened through nav_open_modal. It owns keyboard focus and blocks background pointer input according to its dismiss policy."
+                    body: "Dialog surface opened through nav_open_modal. Outside click and Escape both dismiss."
                         .to_string(),
                     buttons: vec![
                         DialogButton {
@@ -578,10 +937,36 @@ impl ShowcaseScreen {
                     dismiss_on_escape: true,
                     dismiss_on_outside_click: true,
                 },
-                handle,
-            )));
-            self.overlay_status = "Dialog opened".to_string();
-            self.needs_rebuild = true;
+                "Dialog opened",
+            );
+        }
+
+        if open_strict_dialog {
+            self.open_overlay_dialog(
+                cx,
+                DialogConfig {
+                    title: "Strict Modal".to_string(),
+                    body: "This modal captures the full background. Outside click is not a dismissal path."
+                        .to_string(),
+                    buttons: vec![
+                        DialogButton {
+                            label: "Cancel".to_string(),
+                            key: "cancel".to_string(),
+                            is_default: false,
+                            is_cancel: true,
+                        },
+                        DialogButton {
+                            label: "Run".to_string(),
+                            key: "run".to_string(),
+                            is_default: true,
+                            is_cancel: false,
+                        },
+                    ],
+                    dismiss_on_escape: false,
+                    dismiss_on_outside_click: false,
+                },
+                "Strict dialog opened",
+            );
         }
 
         if push_toast {
@@ -601,6 +986,33 @@ impl ShowcaseScreen {
             self.overlay_status = "Action toast pushed".to_string();
             self.needs_rebuild = true;
         }
+
+        if push_toast_burst {
+            for i in 1..=5 {
+                cx.push_toast(format!("Overlay burst toast {i}"), 5000, None);
+            }
+            self.overlay_status = "Toast burst pushed".to_string();
+            self.needs_rebuild = true;
+        }
+
+        if dismiss_toasts {
+            cx.app.toast_manager.borrow_mut().dismiss_all();
+            self.overlay_status = "Visible toasts dismissed".to_string();
+            self.needs_rebuild = true;
+        }
+    }
+
+    fn open_overlay_dialog(
+        &mut self,
+        cx: &mut ScreenContext<'_>,
+        config: DialogConfig,
+        status: &str,
+    ) {
+        let handle = DialogHandle::new();
+        self.overlay_dialog_handle = Some(handle.clone());
+        cx.nav_open_modal(Box::new(Dialog::new(config, handle)));
+        self.overlay_status = status.to_string();
+        self.needs_rebuild = true;
     }
 
     fn overlay_menu_button_anchor(&self, cx: &mut ScreenContext<'_>) -> Option<Anchor> {
