@@ -1115,9 +1115,30 @@ impl SceneGraph {
     /// Returns `Some(&SceneNode)` if a node with the given key exists in this scene.
     /// Returns `None` if no node has this key.
     ///
-    /// This is O(n) but acceptable for debug validation.
+    /// This is O(n) but acceptable for debug validation and cache dispatch.
     pub fn find_node_by_key(&self, key: SceneNodeKey) -> Option<&SceneNode> {
-        self.root.iter().find(|node| node.key() == Some(key))
+        fn find_in_nodes(nodes: &[SceneNode], key: SceneNodeKey) -> Option<&SceneNode> {
+            for node in nodes {
+                if node.key() == Some(key) {
+                    return Some(node);
+                }
+
+                let nested = match node {
+                    SceneNode::Clip(n) => find_in_nodes(&n.children, key),
+                    SceneNode::Layer(n) => find_in_nodes(&n.children, key),
+                    SceneNode::Scroll(n) => find_in_nodes(&n.children, key),
+                    _ => None,
+                };
+
+                if nested.is_some() {
+                    return nested;
+                }
+            }
+
+            None
+        }
+
+        find_in_nodes(&self.root, key)
     }
 }
 
@@ -2781,5 +2802,63 @@ mod scene_identity_tests {
         );
 
         // Should complete without panic
+    }
+
+    #[test]
+    fn test_find_node_by_key_recurses_into_containers() {
+        let clip_key = SceneNodeKey::new(1);
+        let layer_key = SceneNodeKey::new(2);
+        let scroll_key = SceneNodeKey::new(3);
+        let target_key = SceneNodeKey::new(4);
+
+        let target = SceneNode::Rect(RectNode {
+            rect: RectF::new(0.0, 0.0, 10.0, 10.0),
+            color: Color::WHITE,
+            z_index: 0,
+            key: Some(target_key),
+        });
+
+        let scroll = SceneNode::Scroll(ScrollNode {
+            offset: (0.0, 0.0),
+            children: vec![target],
+            key: Some(scroll_key),
+        });
+
+        let layer = SceneNode::Layer(LayerNode {
+            rect: RectF::new(0.0, 0.0, 10.0, 10.0),
+            children: vec![scroll],
+            opacity: 1.0,
+            z_index: 0,
+            key: Some(layer_key),
+        });
+
+        let clip = SceneNode::Clip(ClipNode {
+            rect: RectF::new(0.0, 0.0, 10.0, 10.0),
+            rounded: None,
+            children: vec![layer],
+            z_index: 0,
+            key: Some(clip_key),
+        });
+
+        let mut scene = SceneGraph::new();
+        scene.root = vec![clip];
+
+        assert_eq!(
+            scene.find_node_by_key(clip_key).map(SceneNode::kind),
+            Some(SceneNodeKind::Clip)
+        );
+        assert_eq!(
+            scene.find_node_by_key(layer_key).map(SceneNode::kind),
+            Some(SceneNodeKind::Layer)
+        );
+        assert_eq!(
+            scene.find_node_by_key(scroll_key).map(SceneNode::kind),
+            Some(SceneNodeKind::Scroll)
+        );
+        assert_eq!(
+            scene.find_node_by_key(target_key).map(SceneNode::kind),
+            Some(SceneNodeKind::Rect)
+        );
+        assert!(scene.find_node_by_key(SceneNodeKey::new(99)).is_none());
     }
 }

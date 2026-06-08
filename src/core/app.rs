@@ -16,13 +16,12 @@ use crate::core::rect_authority::{
     LayoutAuthorityGuard, PaintAuthorityGuard, TransitionAuthorityGuard, UpdateAuthorityGuard,
 };
 use crate::core::scene::{SceneBuilder, SceneFrame, SceneGraph, SceneSwapchain};
-#[cfg(debug_assertions)]
 use crate::core::scene_diff::{
     BasicCacheConsumer, CacheConsumers, SceneCache, SceneCacheExecutionMode,
-    assert_identity_stability, compute_diff_from_keys, dispatch_cache_operations,
-    extract_scene_keys, trace_identity_changes,
+    compute_diff_from_keys, dispatch_cache_operations, extract_scene_keys,
 };
 #[cfg(debug_assertions)]
+use crate::core::scene_diff::{assert_identity_stability, trace_identity_changes};
 use crate::core::scene_identity::SceneNodeKey;
 use crate::core::scheduler::HighFreqScheduler;
 use crate::core::scroll_link::ScrollLinkCoordinator;
@@ -7210,16 +7209,12 @@ impl App {
                 scale_factor as f32,
             )
             .expect("SPEC-HAL-081B: Failed to register render target");
-        // SPEC-HAL-083 Phase-4: Identity-only snapshot for scene diff (no heavy data)
-        // Only used in debug builds for diff logging.
-        #[cfg(debug_assertions)]
+        // SPEC-HAL-083 Phase-4: Identity-only snapshot for scene diff (no heavy data).
         let mut prev_scene_keys: Option<Vec<SceneNodeKey>> = None;
 
         // SPEC-HAL-083 Phase-16: Scene cache and consumers
         // Cache stores entries keyed by SceneNodeKey. Consumers process diff events.
-        #[cfg(debug_assertions)]
         let mut scene_cache = SceneCache::new();
-        #[cfg(debug_assertions)]
         let mut cache_consumers = {
             let mut consumers = CacheConsumers::new();
             consumers.register(Box::new(BasicCacheConsumer::new()));
@@ -8670,17 +8665,15 @@ impl App {
                                 }
 
                                 // ============================================================
-                                // SPEC-HAL-083 Phase-4: Scene Diff at UI→Render Handoff
-                                //
-                                // Compute identity-based diff. NO behavior change.
-                                // Logging only when HALCYON_TRACE_SCENE_DIFF=1 (debug builds).
+                                // SPEC-HAL-083 Phase-4/16: Scene Diff + SceneCache at UI→Render Handoff
+                                // Compute identity-based diff, then update the CPU-only scene cache.
                                 // ============================================================
+                                let current_keys = extract_scene_keys(&scene);
+                                let delta =
+                                    compute_diff_from_keys(prev_scene_keys.as_ref(), &current_keys);
+
                                 #[cfg(debug_assertions)]
                                 {
-                                    let current_keys = extract_scene_keys(&scene);
-                                    let delta =
-                                        compute_diff_from_keys(prev_scene_keys.as_ref(), &current_keys);
-
                                     // Log if env flag set (check every frame is fine for debug)
                                     if std::env::var("HALCYON_TRACE_SCENE_DIFF").is_ok() && !delta.is_empty()
                                     {
@@ -8699,19 +8692,18 @@ impl App {
                                     // SPEC-HAL-083 Phase-12: Identity stability assertions
                                     // Verifies stable keys maintain widget affinity across frames
                                     assert_identity_stability(&delta, scene.key_widget_map());
-
-                                    // SPEC-HAL-083 Phase-16: Dispatch cache operations
-                                    // After diff, before render. Mode is Disabled by default.
-                                    dispatch_cache_operations(
-                                        SceneCacheExecutionMode::Disabled,
-                                        &mut cache_consumers,
-                                        &delta,
-                                        &scene,
-                                        &mut scene_cache,
-                                    );
-
-                                    prev_scene_keys = Some(current_keys);
                                 }
+
+                                // SPEC-HAL-083 Phase-16: Dispatch cache operations after diff, before render.
+                                dispatch_cache_operations(
+                                    SceneCacheExecutionMode::Enabled,
+                                    &mut cache_consumers,
+                                    &delta,
+                                    &scene,
+                                    &mut scene_cache,
+                                );
+
+                                prev_scene_keys = Some(current_keys);
 
                                 // SPEC-HAL-081B + SPEC-HAL-163: Build phase — consume scene to produce DrawPlan
                                 // Multi-surface path via snapshot_multi() and build_multi()
