@@ -122,12 +122,6 @@ impl<'a> LayoutContext<'a> {
     pub fn defer_focus_to_self(&mut self) {
         if let Some(node_id) = self.current_node {
             self.tree.deferred_focus = Some(node_id);
-            eprintln!(
-                "[PE-ACTIVATE-DIAG] #3 defer_focus_to_self: tree.deferred_focus set to node={:?}",
-                node_id
-            );
-        } else {
-            eprintln!("[PE-ACTIVATE-DIAG] #3 defer_focus_to_self: NO-OP (current_node is None)");
         }
     }
 

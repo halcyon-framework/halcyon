@@ -1226,10 +1226,6 @@ impl EventRouter {
                             .node(node_id)
                             .map_or(false, |n| n.widget.capture_eligible());
                         if eligible {
-                            eprintln!(
-                                "[PE-ACTIVATE-DIAG] #7 event_router: request_keyboard_capture honored, mode transitioning {:?} -> Capture (widget_id={:?})",
-                                domain_state.keyboard_mode, widget_id
-                            );
                             domain_state.keyboard_mode =
                                 crate::core::event::KeyboardAuthorityMode::Capture;
                             // Notify widget it entered Capture
@@ -1261,10 +1257,6 @@ impl EventRouter {
                     if domain_state.keyboard_mode
                         == crate::core::event::KeyboardAuthorityMode::Capture
                     {
-                        eprintln!(
-                            "[PE-ACTIVATE-DIAG] #6 event_router: keyboard_capture_release_requested honored, mode transitioning Capture -> Navigation (widget_id={:?})",
-                            widget_id
-                        );
                         domain_state.keyboard_mode =
                             crate::core::event::KeyboardAuthorityMode::Navigation;
                         let tree_ptr2 = tree as *mut WidgetTree;

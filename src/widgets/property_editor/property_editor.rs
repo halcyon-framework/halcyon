@@ -1997,10 +1997,6 @@ impl Widget for PropertyEditorBody {
                             core.editing_node_id = None;
                         });
                         tf.set_start_captured(true);
-                        eprintln!(
-                            "[PE-ACTIVATE-DIAG] #1 PE body mount: set_start_captured(true) called for editing nid={:?}",
-                            nid
-                        );
                         // Set input filter based on value type.
                         {
                             let core = self.core.borrow();
