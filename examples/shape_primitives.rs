@@ -1,8 +1,8 @@
-//! SPEC-R-003: Shape Primitives Example (Stage 1)
+//! SPEC-R-003: Shape Primitives Example
 //!
 //! Demonstrates creating shape nodes (circles, ellipses, lines, polylines).
-//! Stage 1: Shapes are created and propagate through scene → batcher,
-//! but do not render yet (renders nothing visible).
+//! Shape primitives propagate through scene → batcher and render through
+//! the existing path fill/stroke pipeline.
 //!
 //! Run with: cargo run --example shape_primitives
 
@@ -11,7 +11,7 @@ use halcyon::prelude::*;
 fn main() {
     println!("\n========================================");
     println!("SPEC-R-003: Shape Primitives Example");
-    println!("Stage 1: Non-rendering scaffold");
+    println!("Path-backed shape rendering");
     println!("========================================\n");
 
     // Create a scene builder
@@ -141,12 +141,15 @@ fn main() {
             SceneNode::Scroll(_) => "Scroll",
             SceneNode::ScrollbarV(_) => "ScrollbarV",
             SceneNode::ScrollbarH(_) => "ScrollbarH",
+            SceneNode::Shadow(_) => "Shadow",
+            SceneNode::GradientRect(_) => "GradientRect",
+            SceneNode::ColorPickerSv(_) => "ColorPickerSv",
+            SceneNode::RadialGauge(_) => "RadialGauge",
         };
         println!("  Node {}: {}", i, node_type);
     }
 
     println!("\n========================================");
-    println!("Stage 1 complete: Shapes created");
-    println!("Note: Shapes do not render yet (Stage 2+)");
+    println!("Shapes created and routed to renderer");
     println!("========================================\n");
 }

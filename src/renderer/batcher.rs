@@ -1968,7 +1968,7 @@ impl Batcher {
                 }
                 self.pop_scroll();
             }
-            // SPEC-R-003: Shape primitives (Stage 1 - forward to batcher, no rendering)
+            // SPEC-R-003: Shape primitives route through the path fill/stroke pipeline.
             SceneNode::Circle(circle_node) => {
                 self.add_circle(
                     circle_node.center,

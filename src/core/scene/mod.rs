@@ -1766,7 +1766,7 @@ impl SceneBuilder {
         }));
     }
 
-    // SPEC-R-003: Shape primitive push methods (Stage 1 scaffold)
+    // SPEC-R-003: Shape primitive push methods.
 
     /// Push a circle shape node
     pub fn push_circle(
