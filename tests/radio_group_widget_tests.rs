@@ -1,6 +1,7 @@
 // SPEC-HAL-130/131 Stage 2: RadioGroup Widget Tests
 // Tests for the widget shell (not reducer — see radio_group_reducer_tests.rs).
 
+use halcyon::core::event::KeyboardAuthorityMode;
 use halcyon::core::math::RectF;
 use halcyon::core::scene::SceneBuilder;
 use halcyon::core::theme::Theme;
@@ -192,6 +193,7 @@ fn paint_uses_shared_state() {
     let timeline = halcyon::core::animation::Timeline::new();
     let interpolated_rects: HashMap<TreeWidgetId, RectF> = HashMap::new();
     let mut overlay_hit_regions: Vec<OverlayHitRegion> = Vec::new();
+    let mut tooltip_triggers = Vec::new();
     let icon_registry = halcyon::core::icons::builtin_registry();
     let mut cx = PaintContext::new(
         &tree,
@@ -205,6 +207,8 @@ fn paint_uses_shared_state() {
         &mut overlay_hit_regions,
         &mut tooltip_triggers,
         1.0,
+        None,
+        KeyboardAuthorityMode::Navigation,
     );
     let rect = RectF::new(0.0, 0.0, 200.0, 60.0);
 
@@ -238,6 +242,7 @@ fn paint_does_not_mutate_state() {
     let timeline = halcyon::core::animation::Timeline::new();
     let interpolated_rects: HashMap<TreeWidgetId, RectF> = HashMap::new();
     let mut overlay_hit_regions: Vec<OverlayHitRegion> = Vec::new();
+    let mut tooltip_triggers = Vec::new();
     let icon_registry = halcyon::core::icons::builtin_registry();
     let mut cx = PaintContext::new(
         &tree,
@@ -251,6 +256,8 @@ fn paint_does_not_mutate_state() {
         &mut overlay_hit_regions,
         &mut tooltip_triggers,
         1.0,
+        None,
+        KeyboardAuthorityMode::Navigation,
     );
     let rect = RectF::new(0.0, 0.0, 200.0, 60.0);
 
@@ -277,6 +284,7 @@ fn paint_does_not_mutate_members() {
     let timeline = halcyon::core::animation::Timeline::new();
     let interpolated_rects: HashMap<TreeWidgetId, RectF> = HashMap::new();
     let mut overlay_hit_regions: Vec<OverlayHitRegion> = Vec::new();
+    let mut tooltip_triggers = Vec::new();
     let icon_registry = halcyon::core::icons::builtin_registry();
     let mut cx = PaintContext::new(
         &tree,
@@ -290,6 +298,8 @@ fn paint_does_not_mutate_members() {
         &mut overlay_hit_regions,
         &mut tooltip_triggers,
         1.0,
+        None,
+        KeyboardAuthorityMode::Navigation,
     );
     let rect = RectF::new(0.0, 0.0, 200.0, 60.0);
 

@@ -2,8 +2,8 @@
 // Tests for pointer and keyboard event handling.
 
 use halcyon::core::event::{
-    Event, KeyCode, KeyEvent, Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerId,
-    PointerType,
+    Event, KeyCode, KeyEvent, KeyboardAuthorityMode, Modifiers, PointerButton, PointerEvent,
+    PointerEventKind, PointerId, PointerType,
 };
 use halcyon::core::layout::Constraints;
 use halcyon::core::math::RectF;
@@ -397,6 +397,7 @@ fn paint_unaffected_by_input() {
     let timeline = halcyon::core::animation::Timeline::new();
     let interpolated_rects: HashMap<TreeWidgetId, RectF> = HashMap::new();
     let mut overlay_hit_regions: Vec<OverlayHitRegion> = Vec::new();
+    let mut tooltip_triggers = Vec::new();
     let icon_registry = halcyon::core::icons::builtin_registry();
     let mut paint_cx = PaintContext::new(
         &tree,
@@ -410,6 +411,8 @@ fn paint_unaffected_by_input() {
         &mut overlay_hit_regions,
         &mut tooltip_triggers,
         1.0,
+        None,
+        KeyboardAuthorityMode::Navigation,
     );
     group.paint(&mut paint_cx, rect, &[]);
 

@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use halcyon::core::event::KeyboardAuthorityMode;
 use halcyon::core::math::RectF;
 use halcyon::core::scene::SceneBuilder;
 use halcyon::core::theme::Theme;
@@ -298,6 +299,8 @@ fn paint_does_not_mutate_button() {
         &mut overlay_hit_regions,
         &mut tooltip_triggers,
         1.0,
+        None,
+        KeyboardAuthorityMode::Navigation,
     );
     let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
 
@@ -345,6 +348,8 @@ fn paint_does_not_mutate_group_state() {
         &mut overlay_hit_regions,
         &mut tooltip_triggers,
         1.0,
+        None,
+        KeyboardAuthorityMode::Navigation,
     );
     let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
 

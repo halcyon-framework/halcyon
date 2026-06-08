@@ -4,8 +4,8 @@
 // ignoring Secondary (right) and other buttons.
 
 use halcyon::core::event::{
-    Event, EventPhase, Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerId,
-    PointerType,
+    Event, EventPhase, KeyboardAuthorityMode, Modifiers, PointerButton, PointerEvent,
+    PointerEventKind, PointerId, PointerType,
 };
 use halcyon::core::layout::{Constraints, LayoutResult};
 use halcyon::core::math::{RectF, Size};
@@ -98,7 +98,7 @@ fn get_event_context(tree: &mut WidgetTree, root: NodeId) -> EventContext<'_> {
         None,  // SPEC-HAL-021 Stage 2.5: Animation capability optional
         false, // has_pointer_capture
         false, // SPEC-HAL-268: Not relevant for tests
-        crate::core::event::KeyboardAuthorityMode::Navigation,
+        KeyboardAuthorityMode::Navigation,
     )
 }
 
@@ -589,6 +589,7 @@ fn test_paint_does_not_emit_callback() {
     let timeline = halcyon::core::animation::Timeline::new();
     let interpolated_rects = HashMap::new();
     let mut overlay_hit_regions: Vec<OverlayHitRegion> = Vec::new();
+    let mut tooltip_triggers = Vec::new();
     let icon_registry = halcyon::core::icons::builtin_registry();
     let mut cx = PaintContext::new(
         &tree,
@@ -602,6 +603,8 @@ fn test_paint_does_not_emit_callback() {
         &mut overlay_hit_regions,
         &mut tooltip_triggers,
         1.0,
+        None,
+        KeyboardAuthorityMode::Navigation,
     );
     let rect = RectF::new(0.0, 0.0, 100.0, 40.0);
 

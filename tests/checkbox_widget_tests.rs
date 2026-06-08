@@ -5,8 +5,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use halcyon::core::event::{
-    Event, KeyCode, KeyEvent, Modifiers, PointerButton, PointerEvent, PointerEventKind, PointerId,
-    PointerType,
+    Event, KeyCode, KeyEvent, KeyboardAuthorityMode, Modifiers, PointerButton, PointerEvent,
+    PointerEventKind, PointerId, PointerType,
 };
 use halcyon::core::layout::Constraints;
 use halcyon::core::math::RectF;
@@ -217,6 +217,8 @@ fn paint_does_not_mutate_state() {
         &mut overlay_hit_regions,
         &mut tooltip_triggers,
         1.0,
+        None,
+        KeyboardAuthorityMode::Navigation,
     );
     let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
 
@@ -257,6 +259,8 @@ fn paint_does_not_mutate_state_with_focus() {
         &mut overlay_hit_regions,
         &mut tooltip_triggers,
         1.0,
+        None,
+        KeyboardAuthorityMode::Navigation,
     );
     let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
 
@@ -702,6 +706,8 @@ fn paint_does_not_emit() {
         &mut overlay_hit_regions,
         &mut tooltip_triggers,
         1.0,
+        None,
+        KeyboardAuthorityMode::Navigation,
     );
     let rect = RectF::new(0.0, 0.0, 100.0, 20.0);
     checkbox.paint(&mut cx, rect, &[]);
