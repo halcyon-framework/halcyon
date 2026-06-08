@@ -26,7 +26,9 @@
 //
 // ============================================================================
 
-use crate::core::editing::{Selection, TextCursor, WordBoundary, find_word_at, hit_test_x_y};
+use crate::core::editing::{
+    ClusterBoundary, Selection, TextCursor, WordBoundary, find_word_at, hit_test_x_y,
+};
 use crate::core::editing_history::{EditKind, EditSnapshot, UndoHistory};
 use crate::core::event::{
     Event, EventPhase, ImeEvent, KeyCode, KeyEvent, KeyboardAuthorityMode, PointerButton,
@@ -48,6 +50,9 @@ use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use crate::widgets::text_document::TextDocument;
 use crate::widgets::text_layout_cache::TextLayoutCache;
 use std::cell::Cell;
+
+const PASSWORD_MASK_GLYPH: char = '●';
+const PASSWORD_MASK_TEXT: &str = "●";
 
 // ============================================================================
 // TextFieldConfig
@@ -207,6 +212,8 @@ pub struct TextField {
     text_align: TextAlign,
     /// Cached paint rect width for hit-test alignment in handle_event.
     cached_paint_rect_width: Cell<f32>,
+    /// Width of one password mask glyph at the current font size.
+    password_mask_advance: f32,
     /// Set true before `on_submit` fires and `release_keyboard_capture` is
     /// called from the Enter handler. Read by `on_capture_leave` to skip
     /// firing `on_cancel` on the commit path (avoiding double-dispatch).
@@ -244,6 +251,7 @@ impl TextField {
             on_escape_redirect: None,
             text_align: TextAlign::Left,
             cached_paint_rect_width: Cell::new(0.0),
+            password_mask_advance: 0.0,
             commit_pending: false,
         }
     }
@@ -340,8 +348,35 @@ impl TextField {
     }
 
     pub fn with_text(mut self, text: impl Into<String>) -> Self {
-        self.state.document.set_text(text);
+        let text = text.into();
+        self.set_text(&text);
         self
+    }
+
+    /// Enable or disable SecureEntry password masking.
+    pub fn with_password(mut self, is_password: bool) -> Self {
+        self.set_password(is_password);
+        self
+    }
+
+    /// Set the maximum text length in UTF-8 bytes.
+    pub fn with_max_len(mut self, max_len_bytes: Option<usize>) -> Self {
+        self.set_max_len_bytes(max_len_bytes);
+        self
+    }
+
+    /// Enable or disable SecureEntry password masking.
+    pub fn set_password(&mut self, is_password: bool) {
+        if self.config.is_password != is_password {
+            self.config.is_password = is_password;
+            self.layout_dirty.set(true);
+        }
+    }
+
+    /// Set the maximum text length in UTF-8 bytes.
+    pub fn set_max_len_bytes(&mut self, max_len_bytes: Option<usize>) {
+        self.config.max_len_bytes = max_len_bytes;
+        self.enforce_current_text_constraints();
     }
 
     pub fn with_placeholder(mut self, placeholder: impl Into<String>) -> Self {
@@ -402,11 +437,57 @@ impl TextField {
 
     /// Replace the entire text content programmatically.
     pub fn set_text(&mut self, text: &str) {
-        self.state.document.set_text(text);
+        let text = self.clamp_text_to_max_len(text);
+        self.state.document.set_text(&text);
         self.state.cursor.pos = text.len();
         self.state.selection = Selection::at(text.len());
         self.state.layout_cache.mark_stale();
         self.layout_dirty.set(true);
+    }
+
+    fn clamp_text_to_max_len(&self, text: &str) -> String {
+        match self.config.max_len_bytes {
+            Some(max_len) if text.len() > max_len => {
+                let end = utf8_floor_boundary(text, max_len);
+                text[..end].to_string()
+            }
+            _ => text.to_string(),
+        }
+    }
+
+    fn enforce_current_text_constraints(&mut self) {
+        let Some(max_len) = self.config.max_len_bytes else {
+            return;
+        };
+        if self.state.document.len() <= max_len {
+            return;
+        }
+
+        let constrained = {
+            let text = self.state.document.text();
+            let end = utf8_floor_boundary(text, max_len);
+            text[..end].to_string()
+        };
+        self.state.document.set_text(&constrained);
+        let len = constrained.len();
+        self.state.cursor.pos = len;
+        self.state.selection = Selection::at(len);
+        self.state.layout_cache.mark_stale();
+        self.layout_dirty.set(true);
+    }
+
+    fn selected_len(&self) -> usize {
+        self.state
+            .selection
+            .anchor
+            .abs_diff(self.state.selection.head)
+    }
+
+    fn can_insert_text(&self, text: &str) -> bool {
+        let Some(max_len) = self.config.max_len_bytes else {
+            return true;
+        };
+        self.state.document.len() - self.selected_len() + text.len() <= max_len
     }
 
     // =========================================================================
@@ -518,8 +599,67 @@ impl TextField {
         }
     }
 
+    fn password_cluster_count(&self) -> usize {
+        if self.state.document.is_empty() {
+            return 0;
+        }
+        self.state.layout_cache.boundaries().len().saturating_sub(1)
+    }
+
+    fn password_mask_text(&self) -> String {
+        std::iter::repeat_n(PASSWORD_MASK_GLYPH, self.password_cluster_count()).collect()
+    }
+
+    fn password_mask_index_for_byte(&self, byte_idx: usize) -> usize {
+        let boundaries = self.state.layout_cache.boundaries();
+        let cluster_count = boundaries.len().saturating_sub(1);
+
+        for (i, boundary) in boundaries.iter().enumerate() {
+            if boundary.byte_start == byte_idx {
+                return i.min(cluster_count);
+            }
+            if boundary.byte_start > byte_idx {
+                return i.saturating_sub(1).min(cluster_count);
+            }
+        }
+
+        cluster_count
+    }
+
+    fn password_x_for_byte(&self, byte_idx: usize) -> f32 {
+        self.password_mask_index_for_byte(byte_idx) as f32 * self.password_mask_advance
+    }
+
+    fn password_hit_test_x(&self, x_logical: f32) -> usize {
+        let boundaries = self.state.layout_cache.boundaries();
+        let cluster_count = boundaries.len().saturating_sub(1);
+        if cluster_count == 0 || self.password_mask_advance <= 0.0 {
+            return 0;
+        }
+
+        let index = ((x_logical / self.password_mask_advance) + 0.5)
+            .floor()
+            .clamp(0.0, cluster_count as f32) as usize;
+        boundaries
+            .get(index)
+            .map(|boundary| boundary.byte_start)
+            .unwrap_or_else(|| self.state.document.len())
+    }
+
+    fn hit_test_text_x(&self, boundaries: &[ClusterBoundary], x_logical: f32) -> usize {
+        if self.config.is_password {
+            self.password_hit_test_x(x_logical)
+        } else {
+            hit_test_x_y(boundaries, x_logical, 0.0)
+        }
+    }
+
     /// SPEC-HAL-107: Get caret x_logical from boundaries (no shaping)
     fn caret_x_from_boundaries(&self, caret_idx: usize) -> f32 {
+        if self.config.is_password {
+            return self.password_x_for_byte(caret_idx);
+        }
+
         let boundaries = self.state.layout_cache.boundaries();
         // Find boundary where byte_start == caret_idx
         for b in boundaries {
@@ -533,6 +673,10 @@ impl TextField {
 
     /// Get x_logical for selection start edge (left edge of first selected cluster).
     fn x_for_selection_start(&self, byte_idx: usize) -> f32 {
+        if self.config.is_password {
+            return self.password_x_for_byte(byte_idx);
+        }
+
         let boundaries = self.state.layout_cache.boundaries();
         for b in boundaries {
             if b.byte_start == byte_idx {
@@ -546,6 +690,10 @@ impl TextField {
     /// Get x_logical for selection end edge (right edge of last selected cluster).
     /// Returns the NEXT boundary's x_logical to include full glyph width.
     fn x_for_selection_end(&self, byte_idx: usize) -> f32 {
+        if self.config.is_password {
+            return self.password_x_for_byte(byte_idx);
+        }
+
         let boundaries = self.state.layout_cache.boundaries();
         // Find the boundary at byte_idx, then return the next boundary's x_logical
         for (i, b) in boundaries.iter().enumerate() {
@@ -564,6 +712,10 @@ impl TextField {
 
     /// SPEC-HAL-107: Get total text width from boundaries (sentinel's x_logical)
     fn text_width_from_boundaries(&self) -> f32 {
+        if self.config.is_password {
+            return self.password_cluster_count() as f32 * self.password_mask_advance;
+        }
+
         let boundaries = self.state.layout_cache.boundaries();
         // Sentinel is the last boundary on line 0 - its x_logical is the line width
         boundaries.last().map(|b| b.x_logical).unwrap_or(0.0)
@@ -750,6 +902,7 @@ impl TextField {
         let doc_version = doc.version();
         let cache = &mut self.state.layout_cache;
         cache.rebuild(doc.text(), doc_version, self.last_layout_width, text_engine);
+        self.password_mask_advance = text_engine.measure(PASSWORD_MASK_TEXT, cache.font_size()).0;
         self.layout_dirty.set(false);
     }
 
@@ -775,12 +928,105 @@ impl TextField {
         let metrics = text_engine.font_metrics(font_size);
         self.ascent = metrics.ascent;
         self.descent = metrics.descent;
+        self.password_mask_advance = text_engine.measure(PASSWORD_MASK_TEXT, font_size).0;
         let doc = &self.state.document;
         let doc_version = doc.version();
         let cache = &mut self.state.layout_cache;
         cache.set_font_size(font_size);
         cache.rebuild(doc.text(), doc_version, self.last_layout_width, text_engine);
         self.layout_dirty.set(false);
+    }
+}
+
+fn utf8_floor_boundary(text: &str, max_len: usize) -> usize {
+    if max_len >= text.len() {
+        return text.len();
+    }
+
+    let mut end = 0;
+    for (idx, ch) in text.char_indices() {
+        let next = idx + ch.len_utf8();
+        if next > max_len {
+            break;
+        }
+        end = next;
+    }
+    end
+}
+
+#[cfg(test)]
+mod config_enforcement_tests {
+    use super::*;
+
+    #[test]
+    fn max_len_clamps_programmatic_text_at_utf8_boundary() {
+        let mut field = TextField::new().with_max_len(Some(5));
+
+        field.set_text("abcdef");
+        assert_eq!(field.text(), "abcde");
+        assert_eq!(field.cursor_pos(), 5);
+
+        field.set_text("ééé");
+        assert_eq!(field.text(), "éé");
+        assert_eq!(field.cursor_pos(), 4);
+    }
+
+    #[test]
+    fn max_len_rejects_whole_insert_that_would_exceed_limit() {
+        let mut field = TextField::new().with_max_len(Some(5)).with_text("abcd");
+
+        assert!(field.can_insert_text("e"));
+        assert!(!field.can_insert_text("ef"));
+
+        field.state.selection.anchor = 1;
+        field.state.selection.head = 4;
+        assert!(field.can_insert_text("xyz"));
+        assert!(!field.can_insert_text("xyzabc"));
+    }
+
+    #[test]
+    fn password_geometry_maps_underlying_bytes_to_mask_clusters() {
+        let mut field = TextField::new().with_text("aé🙂").with_password(true);
+        field.password_mask_advance = 10.0;
+        field.state.layout_cache.set_boundaries_for_test(vec![
+            ClusterBoundary {
+                byte_start: 0,
+                byte_end: 1,
+                line_index: 0,
+                x_logical: 0.0,
+            },
+            ClusterBoundary {
+                byte_start: 1,
+                byte_end: 3,
+                line_index: 0,
+                x_logical: 7.0,
+            },
+            ClusterBoundary {
+                byte_start: 3,
+                byte_end: 7,
+                line_index: 0,
+                x_logical: 19.0,
+            },
+            ClusterBoundary {
+                byte_start: 7,
+                byte_end: 7,
+                line_index: 0,
+                x_logical: 31.0,
+            },
+        ]);
+        field.state.layout_cache.set_cached_doc_len_for_test(7);
+        field.state.layout_cache.set_lines_for_test(1, 20.0);
+        field.state.layout_cache.clear_stale_for_test();
+
+        assert_eq!(field.password_mask_text(), "●●●");
+        assert_eq!(field.caret_x_from_boundaries(0), 0.0);
+        assert_eq!(field.caret_x_from_boundaries(1), 10.0);
+        assert_eq!(field.caret_x_from_boundaries(3), 20.0);
+        assert_eq!(field.caret_x_from_boundaries(7), 30.0);
+        assert_eq!(
+            field.hit_test_text_x(field.state.layout_cache.boundaries(), 16.0),
+            3
+        );
     }
 }
 
@@ -834,6 +1080,7 @@ impl Widget for TextField {
         let metrics = cx.text_engine.font_metrics(font_size);
         self.ascent = metrics.ascent;
         self.descent = metrics.descent;
+        self.password_mask_advance = cx.text_engine.measure(PASSWORD_MASK_TEXT, font_size).0;
 
         // Text viewport width (inside padding)
         let max_width = constraints.max_width;
@@ -1024,6 +1271,14 @@ impl Widget for TextField {
         let text = self.state.document.text();
         if !text.is_empty() {
             if self.layout_dirty.get() {
+                let masked_text;
+                let display_text = if self.config.is_password {
+                    masked_text = std::iter::repeat_n(PASSWORD_MASK_GLYPH, text.chars().count())
+                        .collect::<String>();
+                    masked_text.as_str()
+                } else {
+                    text
+                };
                 // Cache is stale (mutation between layout and paint, or a
                 // freshly-constructed TextField whose ascent/descent are
                 // still 0). Recompute metrics + text position from the text
@@ -1040,9 +1295,9 @@ impl Widget for TextField {
                         baseline_offset,
                     );
                 let fresh_text_top_y = fresh_baseline_y - fresh_ascent;
-                let (fresh_text_width, _) = cx.text_engine.measure(text, font_size);
+                let (fresh_text_width, _) = cx.text_engine.measure(display_text, font_size);
                 let fresh_text_x = align_x_for(fresh_text_width);
-                let run = cx.text_engine.shape(text, font_size);
+                let run = cx.text_engine.shape(display_text, font_size);
                 cx.text_engine.draw(
                     &run,
                     fresh_text_x,
@@ -1051,6 +1306,13 @@ impl Widget for TextField {
                     cx.scene,
                 );
             } else {
+                let masked_text;
+                let display_text = if self.config.is_password {
+                    masked_text = self.password_mask_text();
+                    masked_text.as_str()
+                } else {
+                    text
+                };
                 // Normal path — cache is fresh, full rendering with
                 // selection highlights and caret.
                 let text_width = self.text_width_from_boundaries();
@@ -1090,7 +1352,7 @@ impl Widget for TextField {
                 }
 
                 // Draw text with integrated backgrounds (selection renders before glyphs, caret after)
-                let run = cx.text_engine.shape(text, font_size);
+                let run = cx.text_engine.shape(display_text, font_size);
                 cx.text_engine.draw_with_backgrounds(
                     &run,
                     text_x,
@@ -1207,7 +1469,7 @@ impl Widget for TextField {
                         let scroll_x = self.state.scroll_x;
                         let align_offset = self.alignment_offset();
                         let x_logical = pe.local_pos.0 - padding_x - align_offset + scroll_x;
-                        let hit_pos = hit_test_x_y(boundaries, x_logical, 0.0);
+                        let hit_pos = self.hit_test_text_x(boundaries, x_logical);
 
                         // SPEC-HAL-107 §6.7: Selection reset rules
                         self.state.cursor.pos = hit_pos;
@@ -1240,7 +1502,7 @@ impl Widget for TextField {
                             let scroll_x = self.state.scroll_x;
                             let align_offset = self.alignment_offset();
                             let x_logical = pe.local_pos.0 - padding_x - align_offset + scroll_x;
-                            let hit_pos = hit_test_x_y(boundaries, x_logical, 0.0);
+                            let hit_pos = self.hit_test_text_x(boundaries, x_logical);
 
                             // Update selection: anchor stays, head follows mouse
                             self.state.selection.anchor = anchor;
@@ -1276,7 +1538,7 @@ impl Widget for TextField {
                         let scroll_x = self.state.scroll_x;
                         let align_offset = self.alignment_offset();
                         let x_logical = pe.local_pos.0 - padding_x - align_offset + scroll_x;
-                        let hit_pos = hit_test_x_y(boundaries, x_logical, 0.0);
+                        let hit_pos = self.hit_test_text_x(boundaries, x_logical);
                         let word = find_word_at(boundaries, text, hit_pos);
 
                         // Set selection to cover the word
@@ -1444,6 +1706,9 @@ impl Widget for TextField {
                     }
                     // Space is treated as text input (prevents activation fallback)
                     KeyCode::Space => {
+                        if !self.can_insert_text(" ") {
+                            return true;
+                        }
                         let edit_kind = delegate::edit_kind_for_insert(&self.state.selection);
                         let before = self.capture_snapshot();
                         let timestamp = cx.frame_time_ms();
@@ -1530,7 +1795,9 @@ impl Widget for TextField {
 
                 // SPEC-HAL-056: Copy - Cmd/Ctrl + C
                 if shortcut_mod && (text_event.text == "c" || text_event.text == "C") {
-                    if let Some(selected_text) = delegate::get_selection_text(
+                    if self.config.is_password {
+                        cx.clipboard_set_text("");
+                    } else if let Some(selected_text) = delegate::get_selection_text(
                         self.state.document.text(),
                         &self.state.selection,
                     ) {
@@ -1541,13 +1808,19 @@ impl Widget for TextField {
 
                 // SPEC-HAL-056: Cut - Cmd/Ctrl + X
                 if shortcut_mod && (text_event.text == "x" || text_event.text == "X") {
-                    // Copy selected text to clipboard first
-                    if let Some(selected_text) = delegate::get_selection_text(
+                    let selected_text = delegate::get_selection_text(
                         self.state.document.text(),
                         &self.state.selection,
-                    ) {
-                        cx.clipboard_set_text(selected_text);
+                    )
+                    .map(str::to_owned);
 
+                    if self.config.is_password {
+                        cx.clipboard_set_text("");
+                    } else if let Some(ref selected_text) = selected_text {
+                        cx.clipboard_set_text(selected_text);
+                    }
+
+                    if selected_text.is_some() {
                         let before = self.capture_snapshot();
                         let timestamp = cx.frame_time_ms();
                         // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
@@ -1584,6 +1857,9 @@ impl Widget for TextField {
                         };
 
                         if !paste_text.is_empty() {
+                            if !self.can_insert_text(&paste_text) {
+                                return true;
+                            }
                             let before = self.capture_snapshot();
                             let timestamp = cx.frame_time_ms();
                             // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
@@ -1624,6 +1900,9 @@ impl Widget for TextField {
                 }
 
                 let edit_kind = delegate::edit_kind_for_insert(&self.state.selection);
+                if !self.can_insert_text(&text_event.text) {
+                    return true;
+                }
                 let before = self.capture_snapshot();
                 let timestamp = cx.frame_time_ms();
                 // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
@@ -1676,6 +1955,10 @@ impl Widget for TextField {
                                     &self.state.selection,
                                 )
                             });
+                        if !self.can_insert_text(text) {
+                            self.reset_caret_blink(cx);
+                            return true;
+                        }
                         // INV-TEXT-GEOM-PHASE: Rebuild cache before geometry read
                         if self.layout_dirty.get() {
                             self.rebuild_layout_cache_now(cx.text_engine());
@@ -1848,6 +2131,8 @@ impl TextField {
     /// Replace config for testing policy behavior.
     pub fn set_config_for_test(&mut self, config: TextFieldConfig) {
         self.config = config;
+        self.enforce_current_text_constraints();
+        self.layout_dirty.set(true);
     }
 
     /// Get current scroll_x for test assertions.
