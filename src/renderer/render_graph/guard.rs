@@ -156,13 +156,15 @@ mod tests {
             viewport_size: [800.0, 600.0],
             physical_width: 800,
             physical_height: 600,
+            background_width: 800,
+            background_height: 600,
             logical_width: 800,
             logical_height: 600,
             scale_factor: 1.0,
             clear_color: Color::BLACK,
         };
 
-        let compiled = RenderGraph::compile(topology, constants, HashMap::new());
+        let compiled = RenderGraph::compile(&topology, constants, HashMap::new());
 
         // Exhaustive destructuring - compile fails if fields added/removed
         let CompiledGraph {
@@ -181,6 +183,8 @@ mod tests {
             viewport_size: [800.0, 600.0],
             physical_width: 800,
             physical_height: 600,
+            background_width: 800,
+            background_height: 600,
             logical_width: 800,
             logical_height: 600,
             scale_factor: 1.0,
@@ -192,6 +196,8 @@ mod tests {
             viewport_size: _,
             physical_width: _,
             physical_height: _,
+            background_width: _,
+            background_height: _,
             logical_width: _,
             logical_height: _,
             scale_factor: _,
@@ -734,6 +740,8 @@ mod tests {
             viewport_size: [800.0, 600.0],
             physical_width: 800,
             physical_height: 600,
+            background_width: 800,
+            background_height: 600,
             logical_width: 800,
             logical_height: 600,
             scale_factor: 1.0,
@@ -747,7 +755,7 @@ mod tests {
         //
         // NOT DrawPlan, NOT SceneFrame, NOT Compositor
         let attachments: HashMap<AttachmentHandle, wgpu::TextureView> = HashMap::new();
-        let _compiled: CompiledGraph = RenderGraph::compile(topology, constants, attachments);
+        let _compiled: CompiledGraph<'_> = RenderGraph::compile(&topology, constants, attachments);
     }
 
     /// Verify no compositor types in RenderGraph signatures.

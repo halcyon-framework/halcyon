@@ -30,9 +30,23 @@ pub struct FrameConstants {
     pub scale_factor: f32,
     /// Clear color for render passes.
     pub clear_color: Color,
+    /// Background attachment width in physical pixels.
+    pub background_width: u32,
+    /// Background attachment height in physical pixels.
+    pub background_height: u32,
 }
 
 impl FrameConstants {
+    /// Convert the frame clear color to wgpu color.
+    pub fn clear_color_wgpu(&self) -> wgpu::Color {
+        wgpu::Color {
+            r: self.clear_color.r as f64,
+            g: self.clear_color.g as f64,
+            b: self.clear_color.b as f64,
+            a: self.clear_color.a as f64,
+        }
+    }
+
     /// Convert a logical clip rect to GPU scissor coordinates.
     ///
     /// # Arguments
@@ -187,15 +201,22 @@ impl TargetDrawContext {
 ///
 /// This provides read-only access to batches and related draw information.
 /// Executors use this to know what to draw, but cannot modify it.
+#[derive(Clone, Copy)]
 pub struct FrameDrawData<'a> {
     /// Target currently being encoded.
     pub target: TargetDrawContext,
     /// Reference to the frame batches from Batcher.
     pub frame_batches: &'a FrameBatches,
-    /// Per-batch bind groups (buffer, bind_group) for globals.
-    pub per_batch_globals: &'a [(wgpu::Buffer, wgpu::BindGroup)],
     /// Mapping from clip state hash to dynamic offset in clip buffer.
     pub rounded_clip_offsets: &'a HashMap<u64, u32>,
+    /// Shadow params dynamic offsets keyed by batch param hash.
+    pub shadow_params_offsets: &'a HashMap<u64, u32>,
+    /// Gradient params dynamic offsets keyed by batch param hash.
+    pub gradient_params_offsets: &'a HashMap<u64, u32>,
+    /// ColorPicker SV params dynamic offsets keyed by hue bits.
+    pub color_picker_sv_params_offsets: &'a HashMap<u64, u32>,
+    /// RadialGauge params dynamic offsets keyed by param hash.
+    pub radial_gauge_params_offsets: &'a HashMap<u64, u32>,
     /// Text quads for this target.
     pub text_quads: &'a [TextQuad],
 }
@@ -209,11 +230,38 @@ pub struct FrameDrawData<'a> {
 ///
 /// This does NOT include Device, Queue, Surface, or resource pools.
 /// Only pre-created GPU objects that executors need for encoding.
+#[derive(Clone, Copy)]
 pub struct RenderResources<'a> {
     /// Rect rendering pipeline.
     pub rect_pipeline: &'a wgpu::RenderPipeline,
+    /// Target-scoped globals bind group shared by non-path pipelines.
+    pub rect_globals_bind_group: &'a wgpu::BindGroup,
     /// Rounded clip bind group.
     pub rounded_clip_bind_group: &'a wgpu::BindGroup,
+    /// Shadow rendering pipeline.
+    pub shadow_pipeline: &'a wgpu::RenderPipeline,
+    /// Shadow params bind group.
+    pub shadow_params_bind_group: &'a wgpu::BindGroup,
+    /// Gradient rendering pipeline.
+    pub gradient_pipeline: &'a wgpu::RenderPipeline,
+    /// Gradient params bind group.
+    pub gradient_params_bind_group: &'a wgpu::BindGroup,
+    /// ColorPicker SV rendering pipeline.
+    pub color_picker_sv_pipeline: &'a wgpu::RenderPipeline,
+    /// ColorPicker SV params bind group.
+    pub color_picker_sv_params_bind_group: &'a wgpu::BindGroup,
+    /// RadialGauge rendering pipeline.
+    pub radial_gauge_pipeline: &'a wgpu::RenderPipeline,
+    /// RadialGauge params bind group.
+    pub radial_gauge_params_bind_group: &'a wgpu::BindGroup,
+    /// Optional SDF rect rendering pipeline.
+    pub sdf_rect_pipeline: Option<&'a wgpu::RenderPipeline>,
+    /// Image rendering pipeline.
+    pub image_pipeline: &'a wgpu::RenderPipeline,
+    /// Image texture bind groups keyed by texture id.
+    pub image_bind_groups: &'a HashMap<u64, &'a wgpu::BindGroup>,
+    /// Image index buffer capacity for execute-phase invariant checks.
+    pub image_index_capacity: u32,
     /// Path globals bind group.
     pub path_globals_bind_group: &'a wgpu::BindGroup,
     /// Path clips bind group.
@@ -224,6 +272,43 @@ pub struct RenderResources<'a> {
     pub text_pipeline: &'a TextPipeline,
     /// Text bind group (atlas + background texture).
     pub text_bind_group: &'a wgpu::BindGroup,
+}
+
+/// Renderer-owned GPU buffers passed to executors.
+#[derive(Clone, Copy)]
+pub struct PipelineBuffers<'a> {
+    /// Rect vertex buffer.
+    pub rect_vertex_buffer: Option<&'a wgpu::Buffer>,
+    /// Rect index buffer.
+    pub rect_index_buffer: Option<&'a wgpu::Buffer>,
+    /// Shadow vertex buffer.
+    pub shadow_vertex_buffer: Option<&'a wgpu::Buffer>,
+    /// Shadow index buffer.
+    pub shadow_index_buffer: Option<&'a wgpu::Buffer>,
+    /// Gradient vertex buffer.
+    pub gradient_vertex_buffer: Option<&'a wgpu::Buffer>,
+    /// Gradient index buffer.
+    pub gradient_index_buffer: Option<&'a wgpu::Buffer>,
+    /// ColorPicker SV vertex buffer.
+    pub color_picker_sv_vertex_buffer: Option<&'a wgpu::Buffer>,
+    /// ColorPicker SV index buffer.
+    pub color_picker_sv_index_buffer: Option<&'a wgpu::Buffer>,
+    /// RadialGauge vertex buffer.
+    pub radial_gauge_vertex_buffer: Option<&'a wgpu::Buffer>,
+    /// RadialGauge index buffer.
+    pub radial_gauge_index_buffer: Option<&'a wgpu::Buffer>,
+    /// SDF rect vertex buffer.
+    pub sdf_rect_vertex_buffer: Option<&'a wgpu::Buffer>,
+    /// SDF rect index buffer.
+    pub sdf_rect_index_buffer: Option<&'a wgpu::Buffer>,
+    /// Image vertex buffer.
+    pub image_vertex_buffer: Option<&'a wgpu::Buffer>,
+    /// Image index buffer.
+    pub image_index_buffer: Option<&'a wgpu::Buffer>,
+    /// Text vertex buffer.
+    pub text_vertex_buffer: Option<&'a wgpu::Buffer>,
+    /// Text index buffer.
+    pub text_index_buffer: Option<&'a wgpu::Buffer>,
 }
 
 /// Read-only view of bound physical resources.
@@ -287,33 +372,27 @@ pub struct PassContext<'a> {
     pub draw_data: FrameDrawData<'a>,
     /// Renderer-owned resources (pipelines, bind groups).
     pub render_resources: RenderResources<'a>,
-    /// Rect vertex buffer for this frame.
-    pub vertex_buffer: Option<&'a wgpu::Buffer>,
-    /// Rect index buffer for this frame.
-    pub index_buffer: Option<&'a wgpu::Buffer>,
-    /// Text vertex buffer for this frame.
-    pub text_vertex_buffer: Option<&'a wgpu::Buffer>,
-    /// Text index buffer for this frame.
-    pub text_index_buffer: Option<&'a wgpu::Buffer>,
+    /// Renderer-owned GPU buffers.
+    pub buffers: PipelineBuffers<'a>,
 }
 
 /// The output of RenderGraph::compile().
 ///
 /// Contains the topology plus bound physical resources.
 /// Ready for Execute phase.
-pub struct CompiledGraph {
+pub struct CompiledGraph<'a> {
     /// The graph topology (passes, order, descriptors).
-    pub(crate) topology: RenderGraphTopology,
+    pub(crate) topology: &'a RenderGraphTopology,
     /// Bound physical resources from pools.
     pub(crate) bound_resources: BoundResources,
     /// Per-frame constants.
     pub(crate) constants: FrameConstants,
 }
 
-impl CompiledGraph {
+impl CompiledGraph<'_> {
     /// Get the topology.
     pub fn topology(&self) -> &RenderGraphTopology {
-        &self.topology
+        self.topology
     }
 
     /// Get the bound resources.

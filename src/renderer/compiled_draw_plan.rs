@@ -32,6 +32,7 @@ use crate::compositor::{
 };
 use crate::core::scene::TextQuad;
 use crate::renderer::batcher::FrameBatches;
+use crate::renderer::render_graph::{AttachmentHandle, RenderGraphTopology};
 use crate::renderer::render_target::TargetDescriptor;
 use std::collections::HashMap;
 
@@ -232,6 +233,13 @@ pub struct MultiTargetDrawPlan {
     /// Compositor surface stack for surface-ordered rendering.
     /// MultiSurfaceContract permits multiple base surfaces.
     pub(crate) surface_stack: SurfaceStackSnapshot<MultiSurfaceContract>,
+
+    /// RenderGraph topology built from the DrawPlan during compile.
+    pub(crate) render_graph_topology: RenderGraphTopology,
+    /// Background attachment handle used by the RenderGraph passes.
+    pub(crate) render_graph_background: AttachmentHandle,
+    /// Output attachment handle used by the RenderGraph passes.
+    pub(crate) render_graph_output: AttachmentHandle,
 
     /// Phase marker.
     pub(crate) _phase: Contracted<MultiSurfaceContract>,

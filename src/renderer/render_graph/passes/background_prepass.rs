@@ -3,9 +3,9 @@
 //! Renders all non-text batches to the background texture for LCD-AA compositing.
 //! This is Phase 5 of SPEC-HAL-064.
 
-use crate::renderer::batcher::PipelineId;
 use crate::renderer::render_graph::executor::{PassContext, PassDrawScope};
 use crate::renderer::render_graph::pass::{PassExecutionError, PassExecutor};
+use crate::renderer::render_graph::passes::pipeline_dispatch::encode_batches_for_scope;
 use crate::renderer::render_graph::resources::AttachmentHandle;
 
 /// Executor for the background prepass.
@@ -47,16 +47,54 @@ impl PassExecutor for BackgroundPrepassExecutor {
                 PassExecutionError::missing_attachment(ctx.pass_name, self.bg_attachment)
             })?;
 
-        // Convert clear color to wgpu format
-        let clear_color = wgpu::Color {
-            r: ctx.constants.clear_color.r as f64,
-            g: ctx.constants.clear_color.g as f64,
-            b: ctx.constants.clear_color.b as f64,
-            a: ctx.constants.clear_color.a as f64,
-        };
+        let clear_color = ctx.constants.clear_color_wgpu();
+
+        #[cfg(debug_assertions)]
+        {
+            let bg_rect_batch_count = ctx
+                .draw_data
+                .frame_batches
+                .batches
+                .iter()
+                .filter(|b| {
+                    b.scene_key.get() == ctx.draw_data.target.scene_key
+                        && b.key.pipeline == crate::renderer::batcher::PipelineId::Rect
+                })
+                .count();
+            let bg_path_count = ctx
+                .draw_data
+                .frame_batches
+                .paths
+                .iter()
+                .filter(|p| p.scene_key.get() == ctx.draw_data.target.scene_key)
+                .count();
+            if !ctx.draw_data.text_quads.is_empty() && bg_rect_batch_count + bg_path_count == 0 {
+                debug_assert!(
+                    false,
+                    "INV-BG-PREPASS: sampling bg_view ({} text_quads) but bg pass has 0 draws (scene_key={})",
+                    ctx.draw_data.text_quads.len(),
+                    ctx.draw_data.target.scene_key
+                );
+            }
+        }
+
+        let constants = ctx.constants;
+        let draw_data = ctx.draw_data;
+        let render_resources = ctx.render_resources;
+        let buffers = ctx.buffers;
 
         // Begin the background prepass render pass
         {
+            #[cfg(debug_assertions)]
+            debug_assert!(
+                constants.physical_width <= constants.background_width
+                    && constants.physical_height <= constants.background_height,
+                "INV-SCISSOR-ATTACHMENT (bg baseline): scissor ({}, {}) > attachment ({}, {})",
+                constants.physical_width,
+                constants.physical_height,
+                constants.background_width,
+                constants.background_height
+            );
             let mut bg_pass = ctx.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Background Prepass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -72,99 +110,24 @@ impl PassExecutor for BackgroundPrepassExecutor {
                 occlusion_query_set: None,
             });
 
-            // Render ALL non-text pipelines to background texture
-            // This includes: Rect, Path
-            if let (Some(vb), Some(ib)) = (ctx.vertex_buffer, ctx.index_buffer) {
-                bg_pass.set_pipeline(ctx.render_resources.rect_pipeline);
-                bg_pass.set_vertex_buffer(0, vb.slice(..));
-                bg_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
-
-                let scope = PassDrawScope::Background;
-                let target = ctx.draw_data.target;
-                let mut rect_batch_idx = 0usize;
-
-                for (batch_idx, batch) in ctx.draw_data.frame_batches.batches.iter().enumerate() {
-                    // Skip text batches - background prepass is for non-text only
-                    if batch.key.pipeline == PipelineId::Text {
-                        continue;
-                    }
-
-                    // Only render rect pipeline for now (paths have their own pipeline)
-                    if batch.key.pipeline != PipelineId::Rect {
-                        continue;
-                    }
-
-                    let rect_globals_idx = rect_batch_idx;
-                    rect_batch_idx += 1;
-
-                    if !target.batch_matches(ctx.draw_data.frame_batches, scope, batch_idx, batch) {
-                        continue;
-                    }
-
-                    // Bind fresh buffer for each draw
-                    #[cfg(debug_assertions)]
-                    debug_assert!(
-                        rect_globals_idx < ctx.draw_data.per_batch_globals.len(),
-                        "DEBUG [bg_pass]: rect_globals_idx ({}) >= per_batch_globals.len() ({}) - bind group mismatch!",
-                        rect_globals_idx,
-                        ctx.draw_data.per_batch_globals.len()
-                    );
-                    if let Some((_buf, bg)) = ctx.draw_data.per_batch_globals.get(rect_globals_idx)
-                    {
-                        bg_pass.set_bind_group(0, bg, &[]);
-                    }
-
-                    // SPEC-R-020 Stage 14: Use dynamic offset to bind per-batch clip
-                    let clip_offset = ctx
-                        .draw_data
-                        .rounded_clip_offsets
-                        .get(&batch.clip_state.hash)
-                        .copied()
-                        .unwrap_or(0); // Fallback to "no clip" entry at offset 0
-
-                    #[cfg(debug_assertions)]
-                    debug_assert!(
-                        ctx.draw_data
-                            .rounded_clip_offsets
-                            .get(&batch.clip_state.hash)
-                            .is_some(),
-                        "DEBUG [bg_pass]: clip_state.hash ({}) not in rounded_clip_offsets!",
-                        batch.clip_state.hash
-                    );
-
-                    bg_pass.set_bind_group(
-                        1,
-                        ctx.render_resources.rounded_clip_bind_group,
-                        &[clip_offset],
-                    );
-
-                    let clip_ref = if batch.clip_state.is_none() {
-                        None
-                    } else {
-                        Some(&batch.clip_state.rect)
-                    };
-                    let (sx, sy, sw, sh) = ctx.constants.clip_rect_to_scissor(clip_ref);
-                    bg_pass.set_scissor_rect(sx, sy, sw, sh);
-
-                    let start = batch.index_range.start;
-                    let end = batch.index_range.end();
-                    bg_pass.draw_indexed(start..end, 0, 0..1);
-                }
-            }
+            encode_batches_for_scope(
+                &mut bg_pass,
+                constants,
+                draw_data,
+                render_resources,
+                buffers,
+                PassDrawScope::Background,
+                false,
+            );
 
             // Render path draws to background texture
-            bg_pass.set_scissor_rect(
-                0,
-                0,
-                ctx.constants.physical_width,
-                ctx.constants.physical_height,
-            );
-            let target = ctx.draw_data.target;
-            let paths = &ctx.draw_data.frame_batches.paths;
-            ctx.render_resources.path_renderer.encode_draws_filtered(
+            bg_pass.set_scissor_rect(0, 0, constants.physical_width, constants.physical_height);
+            let target = draw_data.target;
+            let paths = &draw_data.frame_batches.paths;
+            render_resources.path_renderer.encode_draws_filtered(
                 &mut bg_pass,
-                ctx.render_resources.path_globals_bind_group,
-                ctx.render_resources.path_clips_bind_group,
+                render_resources.path_globals_bind_group,
+                render_resources.path_clips_bind_group,
                 target.globals_offset,
                 target.path_clips_offset,
                 |path_idx| {

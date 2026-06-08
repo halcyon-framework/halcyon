@@ -4,7 +4,8 @@
 //! This is the main entry point for the render graph system.
 
 use super::executor::{
-    BoundResources, CompiledGraph, FrameConstants, FrameDrawData, PassContext, RenderResources,
+    BoundResources, CompiledGraph, FrameConstants, FrameDrawData, PassContext, PipelineBuffers,
+    RenderResources,
 };
 use super::pass::PassExecutionError;
 use super::resources::AttachmentHandle;
@@ -39,11 +40,11 @@ impl RenderGraph {
     /// # Returns
     ///
     /// CompiledGraph ready for Execute phase.
-    pub fn compile(
-        topology: RenderGraphTopology,
+    pub fn compile<'a>(
+        topology: &'a RenderGraphTopology,
         constants: FrameConstants,
         attachments: HashMap<AttachmentHandle, wgpu::TextureView>,
-    ) -> CompiledGraph {
+    ) -> CompiledGraph<'a> {
         let bound_resources = BoundResources {
             attachments,
             buffers: HashMap::new(),
@@ -64,10 +65,7 @@ impl RenderGraph {
     /// * `encoder` - The command encoder to record GPU commands into.
     /// * `draw_data` - Per-frame draw data from Batcher.
     /// * `render_resources` - Renderer-owned resources (pipelines, bind groups).
-    /// * `vertex_buffer` - Optional rect vertex buffer.
-    /// * `index_buffer` - Optional rect index buffer.
-    /// * `text_vertex_buffer` - Optional text vertex buffer.
-    /// * `text_index_buffer` - Optional text index buffer.
+    /// * `buffers` - Renderer-owned GPU buffers.
     ///
     /// # INV-RG-013 Compliance
     ///
@@ -79,10 +77,7 @@ impl RenderGraph {
         encoder: &'a mut wgpu::CommandEncoder,
         draw_data: FrameDrawData<'a>,
         render_resources: RenderResources<'a>,
-        vertex_buffer: Option<&'a wgpu::Buffer>,
-        index_buffer: Option<&'a wgpu::Buffer>,
-        text_vertex_buffer: Option<&'a wgpu::Buffer>,
-        text_index_buffer: Option<&'a wgpu::Buffer>,
+        buffers: PipelineBuffers<'a>,
     ) -> Result<(), PassExecutionError> {
         // Create PassContext for executors
         // Note: We need to handle the mutable borrow of encoder carefully
@@ -99,23 +94,37 @@ impl RenderGraph {
                 draw_data: FrameDrawData {
                     target: draw_data.target,
                     frame_batches: draw_data.frame_batches,
-                    per_batch_globals: draw_data.per_batch_globals,
                     rounded_clip_offsets: draw_data.rounded_clip_offsets,
+                    shadow_params_offsets: draw_data.shadow_params_offsets,
+                    gradient_params_offsets: draw_data.gradient_params_offsets,
+                    color_picker_sv_params_offsets: draw_data.color_picker_sv_params_offsets,
+                    radial_gauge_params_offsets: draw_data.radial_gauge_params_offsets,
                     text_quads: draw_data.text_quads,
                 },
                 render_resources: RenderResources {
                     rect_pipeline: render_resources.rect_pipeline,
+                    rect_globals_bind_group: render_resources.rect_globals_bind_group,
                     rounded_clip_bind_group: render_resources.rounded_clip_bind_group,
+                    shadow_pipeline: render_resources.shadow_pipeline,
+                    shadow_params_bind_group: render_resources.shadow_params_bind_group,
+                    gradient_pipeline: render_resources.gradient_pipeline,
+                    gradient_params_bind_group: render_resources.gradient_params_bind_group,
+                    color_picker_sv_pipeline: render_resources.color_picker_sv_pipeline,
+                    color_picker_sv_params_bind_group: render_resources
+                        .color_picker_sv_params_bind_group,
+                    radial_gauge_pipeline: render_resources.radial_gauge_pipeline,
+                    radial_gauge_params_bind_group: render_resources.radial_gauge_params_bind_group,
+                    sdf_rect_pipeline: render_resources.sdf_rect_pipeline,
+                    image_pipeline: render_resources.image_pipeline,
+                    image_bind_groups: render_resources.image_bind_groups,
+                    image_index_capacity: render_resources.image_index_capacity,
                     path_globals_bind_group: render_resources.path_globals_bind_group,
                     path_clips_bind_group: render_resources.path_clips_bind_group,
                     path_renderer: render_resources.path_renderer,
                     text_pipeline: render_resources.text_pipeline,
                     text_bind_group: render_resources.text_bind_group,
                 },
-                vertex_buffer,
-                index_buffer,
-                text_vertex_buffer,
-                text_index_buffer,
+                buffers,
             };
 
             pass.executor.execute(&mut ctx)?;
