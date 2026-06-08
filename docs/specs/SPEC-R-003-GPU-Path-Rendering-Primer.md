@@ -2,7 +2,7 @@
 
 **Author:** JC
 **Date:** 2025-11-24
-**Status:** Stage 1 Implemented
+**Status:** Stage 2A Implemented
 **Scope:** Conceptual boundaries for future vector primitives
 **Purpose:** Define what Halcyon *may* support regarding shapes, paths, and GPU vector rendering — without implementing full path rendering.
 
@@ -10,7 +10,7 @@
 
 ## Implementation Status
 
-**Stage 1 Complete** (Scaffold)
+**Stage 1 Complete** (Scene/Batcher Scaffold)
 
 Stage 1 implements the structural foundation for GPU path rendering:
 
@@ -20,10 +20,19 @@ Stage 1 implements the structural foundation for GPU path rendering:
 * **PipelineId::Shape**: Batch key support for shape primitives
 * **Clip metadata**: All shapes carry correct `clip_rect` from batcher stack
 
-**Not yet implemented (Stage 2+):**
-* Actual GPU rendering (SDF shaders, geometry generation)
-* Shape pipeline creation in wgpu_renderer
-* Vertex/index buffer generation for shapes
+**Stage 2A Complete** (Shader/Pipeline Contract)
+
+Stage 2A activates the constrained analytic SDF pipeline contract:
+
+* **`shape.wgsl` shader**: circle, ellipse, line segment, and polyline segment distance fields
+* **`ShapeVertex` format**: fixed locations 0-5 for position, local position, color, params, and shape type
+* **`ShapePipeline::new`**: creates the wgpu render pipeline using renderer globals at bind group 0
+* **Premultiplied output**: SDF coverage modulates alpha before premultiplied color output
+
+**Not yet implemented (Stage 2B+):**
+* `WgpuRenderer` draw submission through `ShapePipeline`
+* Vertex/index buffer generation for `ShapePipeline`
+* Batch routing from shape primitives into the active shape pipeline
 
 ---
 

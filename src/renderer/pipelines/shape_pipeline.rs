@@ -1,14 +1,12 @@
-//! SPEC-R-003: GPU Path Rendering Pipeline (Stage 1 Scaffold)
+//! SPEC-R-003: GPU Shape Rendering Pipeline
 //!
-//! This module provides the shape rendering pipeline for GPU path primitives.
-//! Stage 1 is scaffolding only - no actual rendering logic.
-//!
-//! Future stages will add:
-//! - SDF-based circle/ellipse rendering
-//! - Line segment rendering with proper width
-//! - Polyline rendering with joins
+//! This module provides the analytic SDF shape pipeline for the constrained
+//! primitive set allowed by SPEC-R-003.
 
+use bytemuck::{Pod, Zeroable};
 use std::sync::Arc;
+
+const SHAPE_SHADER_SRC: &str = include_str!("../shaders/shape.wgsl");
 
 /// Shape type identifiers for batching
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -20,85 +18,183 @@ pub enum ShapeType {
     Polyline = 3,
 }
 
-/// Vertex format for shape rendering (placeholder)
+/// Vertex format for analytic SDF shape rendering.
 ///
-/// TODO (Stage 2+): Define actual vertex layout for SDF rendering
+/// `position` is the quad vertex position in logical coordinates. Shape
+/// evaluation also occurs in logical coordinates so the shader can share the
+/// renderer's normal globals/view-projection contract.
 #[repr(C)]
-#[derive(Copy, Clone, Debug)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct ShapeVertex {
-    /// Position in logical pixels
     pub position: [f32; 2],
-    /// Color as RGBA
+    pub local_pos: [f32; 2],
     pub color: [f32; 4],
-    /// Shape-specific parameters (center, radius, etc.)
-    pub params: [f32; 4],
+    /// Circle/Ellipse: center/radius. Line/Polyline: one segment start/end.
+    pub params0: [f32; 4],
+    /// Line/Polyline: half-width in x. Remaining lanes reserved. Polylines are
+    /// expanded into per-segment vertices by the renderer integration pass.
+    pub params1: [f32; 4],
+    pub shape_type: u32,
+    _pad: [u32; 3],
+}
+
+impl ShapeVertex {
+    pub const ATTRIBUTES: [wgpu::VertexAttribute; 6] = [
+        wgpu::VertexAttribute {
+            offset: 0,
+            shader_location: 0,
+            format: wgpu::VertexFormat::Float32x2,
+        },
+        wgpu::VertexAttribute {
+            offset: 8,
+            shader_location: 1,
+            format: wgpu::VertexFormat::Float32x2,
+        },
+        wgpu::VertexAttribute {
+            offset: 16,
+            shader_location: 2,
+            format: wgpu::VertexFormat::Float32x4,
+        },
+        wgpu::VertexAttribute {
+            offset: 32,
+            shader_location: 3,
+            format: wgpu::VertexFormat::Float32x4,
+        },
+        wgpu::VertexAttribute {
+            offset: 48,
+            shader_location: 4,
+            format: wgpu::VertexFormat::Float32x4,
+        },
+        wgpu::VertexAttribute {
+            offset: 64,
+            shader_location: 5,
+            format: wgpu::VertexFormat::Uint32,
+        },
+    ];
+
+    pub fn desc() -> wgpu::VertexBufferLayout<'static> {
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<Self>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &Self::ATTRIBUTES,
+        }
+    }
 }
 
 /// Shape pipeline for GPU path rendering
 ///
-/// Stage 1: Stub implementation with no actual rendering
+/// The pipeline is intentionally narrow: one triangle-list pipeline, one
+/// globals bind group layout, and all shape parameters are per-vertex.
 pub struct ShapePipeline {
-    /// Pipeline layout (placeholder)
-    _layout: Option<Arc<wgpu::PipelineLayout>>,
-    /// Render pipeline (placeholder - not created in Stage 1)
-    _pipeline: Option<wgpu::RenderPipeline>,
-    /// Bind group layout (placeholder)
-    _bind_group_layout: Option<wgpu::BindGroupLayout>,
-    /// Bind group (placeholder)
-    _bind_group: Option<wgpu::BindGroup>,
+    layout: Option<Arc<wgpu::PipelineLayout>>,
+    pipeline: Option<wgpu::RenderPipeline>,
 }
 
 impl ShapePipeline {
-    /// Create a new shape pipeline (Stage 1: stub only)
+    /// Create a new shape pipeline.
     ///
     /// # Arguments
     /// * `device` - The wgpu device for resource creation
     /// * `format` - The target surface format
+    /// * `globals_layout` - Renderer globals layout at group(0)
     ///
     /// # Returns
-    /// A new ShapePipeline instance with placeholder state
-    pub fn new(_device: &wgpu::Device, _format: wgpu::TextureFormat) -> Self {
-        // Stage 1: No pipeline creation - just return empty stub
-        // TODO (Stage 2+): Create actual pipeline with SDF shader
+    /// A ready ShapePipeline instance
+    pub fn new(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        globals_layout: &wgpu::BindGroupLayout,
+    ) -> Self {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Shape SDF Shader"),
+            source: wgpu::ShaderSource::Wgsl(SHAPE_SHADER_SRC.into()),
+        });
+
+        let layout = Arc::new(
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("Shape Pipeline Layout"),
+                bind_group_layouts: &[globals_layout],
+                push_constant_ranges: &[],
+            }),
+        );
+
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Shape SDF Pipeline"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                buffers: &[ShapeVertex::desc()],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState {
+                        color: wgpu::BlendComponent::OVER,
+                        alpha: wgpu::BlendComponent::OVER,
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
         Self {
-            _layout: None,
-            _pipeline: None,
-            _bind_group_layout: None,
-            _bind_group: None,
+            layout: Some(layout),
+            pipeline: Some(pipeline),
         }
     }
 
     /// Check if the pipeline is ready for rendering
-    ///
-    /// Stage 1: Always returns false (no rendering)
     pub fn is_ready(&self) -> bool {
-        false
+        self.pipeline.is_some()
     }
 
-    /// Prepare shape geometry for rendering (placeholder)
-    ///
-    /// TODO (Stage 2+): Build vertex/index buffers for shapes
+    /// Prepare shape geometry for rendering.
     #[allow(dead_code)]
     pub fn prepare(&mut self, _device: &wgpu::Device, _queue: &wgpu::Queue) {
-        // Stage 1: No-op
+        // Geometry upload is owned by the future renderer integration pass.
     }
 
-    /// Render shapes (placeholder)
-    ///
-    /// TODO (Stage 2+): Implement actual draw calls
+    /// Bind the shape pipeline for rendering.
     #[allow(dead_code)]
-    pub fn render<'a>(&'a self, _render_pass: &mut wgpu::RenderPass<'a>) {
-        // Stage 1: No-op - pipeline not ready
+    pub fn render<'a>(&'a self, render_pass: &mut wgpu::RenderPass<'a>) {
+        if let Some(pipeline) = &self.pipeline {
+            render_pass.set_pipeline(pipeline);
+            // Draw calls require buffers from the future renderer integration pass.
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn pipeline(&self) -> Option<&wgpu::RenderPipeline> {
+        self.pipeline.as_ref()
+    }
+
+    #[allow(dead_code)]
+    pub fn layout(&self) -> Option<&wgpu::PipelineLayout> {
+        self.layout.as_deref()
     }
 }
 
 impl Default for ShapePipeline {
     fn default() -> Self {
         Self {
-            _layout: None,
-            _pipeline: None,
-            _bind_group_layout: None,
-            _bind_group: None,
+            layout: None,
+            pipeline: None,
         }
     }
 }
@@ -119,5 +215,28 @@ mod tests {
     fn test_shape_pipeline_default() {
         let pipeline = ShapePipeline::default();
         assert!(!pipeline.is_ready());
+    }
+
+    #[test]
+    fn test_shape_vertex_layout() {
+        let desc = ShapeVertex::desc();
+        assert_eq!(desc.array_stride, 80);
+        assert_eq!(desc.step_mode, wgpu::VertexStepMode::Vertex);
+        assert_eq!(desc.attributes.len(), 6);
+        assert_eq!(
+            desc.attributes[5],
+            wgpu::VertexAttribute {
+                offset: 64,
+                shader_location: 5,
+                format: wgpu::VertexFormat::Uint32,
+            }
+        );
+    }
+
+    #[test]
+    fn test_shape_shader_is_not_placeholder() {
+        assert!(SHAPE_SHADER_SRC.contains("sd_circle"));
+        assert!(SHAPE_SHADER_SRC.contains("sd_segment"));
+        assert!(!SHAPE_SHADER_SRC.contains("Placeholder fragment shader"));
     }
 }

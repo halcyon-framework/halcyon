@@ -274,11 +274,25 @@ Standard rect-style semantics apply.
 
 ### 6.7 Shape Pipeline (`shape.wgsl`)
 
-Placeholder module.
+Active analytic SDF module for the constrained SPEC-R-003 primitive set.
 
-* Entry points must exist
-* No binding guarantees
-* No enforcement until activated
+* Entry points: `vs_main`, `fs_main`
+* Bind group 0: renderer `Globals` uniform at binding 0
+* Coordinate transform: Absolute Logical -> NDC using `Globals.view_proj`
+* Vertex locations:
+  * `@location(0)` position: `vec2<f32>`
+  * `@location(1)` local position: `vec2<f32>`
+  * `@location(2)` color: `vec4<f32>`
+  * `@location(3)` params0: `vec4<f32>`
+  * `@location(4)` params1: `vec4<f32>`
+  * `@location(5)` shape type: `u32`
+* Shape IDs:
+  * `0` circle
+  * `1` ellipse
+  * `2` line segment
+  * `3` polyline segment
+* Output MUST be premultiplied alpha after SDF coverage modulation
+* Renderer primitive-buffer generation and draw routing remain separate from this shader-binding contract
 
 ---
 
@@ -335,4 +349,3 @@ No silent drift is permitted.
 
 **SPEC-HAL-085A is the sole binding shader contract.**
 SPEC-HAL-085 is frozen and historical.
-

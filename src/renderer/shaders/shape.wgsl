@@ -1,39 +1,103 @@
-// SPEC-R-003: GPU Path Rendering Shader (Stage 1 Placeholder)
-//
-// This shader will implement SDF-based shape rendering in future stages.
-// Stage 1 provides compilable stubs only - no actual rendering logic.
-//
-// Future stages will add:
-// - Circle SDF: length(p - center) - radius
-// - Ellipse SDF: scaled circle distance
-// - Line SDF: point-to-segment distance
-// - Anti-aliased edge smoothing
+// SPEC-R-003: Analytic SDF Shape Pipeline
+// Alpha model: PREMULTIPLIED
 
-// Placeholder vertex input (will be expanded in Stage 2+)
+struct Globals {
+    view_proj: mat4x4<f32>,
+    surface_size: vec2<f32>,
+    time_seconds: f32,
+    flags: u32,
+}
+
+@group(0) @binding(0) var<uniform> globals: Globals;
+
 struct VertexInput {
     @location(0) position: vec2<f32>,
-    @location(1) color: vec4<f32>,
+    @location(1) local_pos: vec2<f32>,
+    @location(2) color: vec4<f32>,
+    @location(3) params0: vec4<f32>,
+    @location(4) params1: vec4<f32>,
+    @location(5) shape_type: u32,
 }
 
-// Placeholder vertex output
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
-    @location(0) color: vec4<f32>,
+    @location(0) world_pos: vec2<f32>,
+    @location(1) @interpolate(flat) color: vec4<f32>,
+    @location(2) @interpolate(flat) params0: vec4<f32>,
+    @location(3) @interpolate(flat) params1: vec4<f32>,
+    @location(4) @interpolate(flat) shape_type: u32,
 }
 
-// Placeholder vertex shader
+const SHAPE_CIRCLE: u32 = 0u;
+const SHAPE_ELLIPSE: u32 = 1u;
+const SHAPE_LINE: u32 = 2u;
+const SHAPE_POLYLINE: u32 = 3u;
+
 @vertex
 fn vs_main(input: VertexInput) -> VertexOutput {
     var output: VertexOutput;
-    output.position = vec4<f32>(input.position, 0.0, 1.0);
+    output.position = globals.view_proj * vec4<f32>(input.position, 0.0, 1.0);
+    output.world_pos = input.local_pos;
     output.color = input.color;
+    output.params0 = input.params0;
+    output.params1 = input.params1;
+    output.shape_type = input.shape_type;
     return output;
 }
 
-// Placeholder fragment shader
+fn pixel_aa() -> f32 {
+    let scale_factor = max(globals.view_proj[0][0] * globals.surface_size.x * 0.5, 1.0);
+    return 0.5 / scale_factor;
+}
+
+fn sd_circle(p: vec2<f32>, center: vec2<f32>, radius: f32) -> f32 {
+    return length(p - center) - radius;
+}
+
+fn sd_ellipse(p: vec2<f32>, center: vec2<f32>, radii: vec2<f32>) -> f32 {
+    let safe_radii = max(radii, vec2<f32>(0.0001));
+    let q = (p - center) / safe_radii;
+    return (length(q) - 1.0) * min(safe_radii.x, safe_radii.y);
+}
+
+fn sd_segment(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>, half_width: f32) -> f32 {
+    let pa = p - a;
+    let ba = b - a;
+    let denom = max(dot(ba, ba), 0.0001);
+    let h = clamp(dot(pa, ba) / denom, 0.0, 1.0);
+    return length(pa - ba * h) - half_width;
+}
+
+fn shape_distance(input: VertexOutput) -> f32 {
+    let p = input.world_pos;
+    let p0 = input.params0;
+    let p1 = input.params1;
+
+    if (input.shape_type == SHAPE_CIRCLE) {
+        return sd_circle(p, p0.xy, p0.z);
+    }
+
+    if (input.shape_type == SHAPE_ELLIPSE) {
+        return sd_ellipse(p, p0.xy, p0.zw);
+    }
+
+    if (input.shape_type == SHAPE_LINE || input.shape_type == SHAPE_POLYLINE) {
+        return sd_segment(p, p0.xy, p0.zw, p1.x);
+    }
+
+    return 1.0;
+}
+
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    // Stage 1: Return transparent (no rendering)
-    // TODO (Stage 2+): Implement SDF evaluation and anti-aliasing
-    return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    let sd = shape_distance(input);
+    let aa = pixel_aa();
+    let coverage = 1.0 - smoothstep(-aa, aa, sd);
+
+    if (coverage <= 0.0 || input.color.a <= 0.0) {
+        discard;
+    }
+
+    let alpha = input.color.a * coverage;
+    return vec4<f32>(input.color.rgb * alpha, alpha);
 }

@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.27.0-alpha] — 2026-06-08
+
+### Added
+- **Analytic SDF shape pipeline contract** (`src/renderer/pipelines/shape_pipeline.rs`, `src/renderer/shaders/shape.wgsl`, `docs/specs/SPEC-R-003-GPU-Path-Rendering-Primer.md`, `docs/specs/SPEC-HAL-085A-Shader-Suite-v2-Binding.md`) — activates the dedicated shape shader/pipeline contract for circle, ellipse, line segment, and polyline segment distance fields. Adds a fixed `ShapeVertex` layout, `ShapePipeline::new` render-pipeline creation using renderer globals, premultiplied SDF coverage output, focused layout/shader tests, and ledger/spec updates that leave renderer draw submission and shape vertex/index generation as the next explicit Stage 2B work.
+
 ## [0.26.1-alpha] — 2026-06-08
 
 ### Changed
