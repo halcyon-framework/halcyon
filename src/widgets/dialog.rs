@@ -14,7 +14,8 @@ use crate::core::event::{
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
 use crate::core::overlay_root::DismissPolicy;
-use crate::core::paint::{Color, LAYER_OVERLAY, ShadowMode, TextBackgroundSpan};
+use crate::core::paint::{Color, LAYER_OVERLAY, RoundedCorners, ShadowMode, TextBackgroundSpan};
+use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
 use crate::model::dialog::DialogHandle;
@@ -49,8 +50,8 @@ const DIALOG_TEXT_LAYER: u32 = LAYER_OVERLAY + 2;
 
 const PANEL_WIDTH: f32 = 360.0;
 const PANEL_PADDING: f32 = 16.0;
-const PANEL_RADIUS: f32 = 6.0;
-const TITLE_SPACING: f32 = 8.0;
+const PANEL_RADIUS: f32 = 2.0;
+const TITLE_BAND_HEIGHT: f32 = 34.0;
 const BUTTON_SPACING: f32 = 16.0;
 const BUTTON_GAP: f32 = 8.0;
 const BUTTON_HEIGHT: f32 = 28.0;
@@ -65,6 +66,8 @@ struct DialogWidget {
     config: Rc<DialogConfig>,
     pressed_index: Rc<Cell<Option<usize>>>,
     panel_rect_shared: Rc<Cell<RectF>>,
+    hover_index: Cell<Option<usize>>,
+    active_press_index: Cell<Option<usize>>,
     // Geometry cached in layout, consumed in paint and handle_event
     panel_rect: Cell<RectF>,
     button_rects: RefCell<Vec<RectF>>,
@@ -82,10 +85,19 @@ impl DialogWidget {
             config,
             pressed_index,
             panel_rect_shared,
+            hover_index: Cell::new(None),
+            active_press_index: Cell::new(None),
             panel_rect: Cell::new(RectF::zero()),
             button_rects: RefCell::new(Vec::new()),
             body_lines: RefCell::new(Vec::new()),
         }
+    }
+
+    fn button_at(&self, local_pos: (f32, f32)) -> Option<usize> {
+        let (px, py) = local_pos;
+        self.button_rects.borrow().iter().position(|rect| {
+            px >= rect.x && px < rect.x + rect.width && py >= rect.y && py < rect.y + rect.height
+        })
     }
 }
 
@@ -107,11 +119,7 @@ impl Widget for DialogWidget {
     ) -> LayoutResult {
         let screen_size = Size::new(constraints.max_width, constraints.max_height);
         let font_size = cx.theme.typography.font_size;
-        let title_font_size = font_size + 2.0;
         let content_width = PANEL_WIDTH - PANEL_PADDING * 2.0;
-
-        // Measure title
-        let (_, title_height) = cx.text_engine.measure(&self.config.title, title_font_size);
 
         // Word-wrap body text
         let mut body_lines = Vec::new();
@@ -161,8 +169,7 @@ impl Widget for DialogWidget {
 
         // Panel height
         let panel_height = PANEL_PADDING
-            + title_height
-            + TITLE_SPACING
+            + TITLE_BAND_HEIGHT
             + body_height
             + BUTTON_SPACING
             + BUTTON_HEIGHT
@@ -227,7 +234,7 @@ impl Widget for DialogWidget {
         );
 
         // 2. Elevation shadow at LAYER_OVERLAY (shadow pipeline renders in overlay pass)
-        let elev = cx.theme.shadows.elevation[3];
+        let elev = cx.theme.shadows.elevation[1];
         cx.scene.push_shadow(
             panel_rect,
             PANEL_RADIUS,
@@ -256,7 +263,7 @@ impl Widget for DialogWidget {
         // in the main pass, causing base screen text to paint over the panel background.
         // TextBackgroundSpan renders within the text pipeline where z-ordering correctly
         // occludes base content. Sharp corners match menu_surface/tooltip_surface pattern.
-        let panel_bg = cx.theme.colors.surfaces.content;
+        let panel_bg = cx.theme.colors.surfaces.level1;
         let bg_run = cx.text_engine.shape(" ", font_size);
         cx.scene.push_text_with_backgrounds(
             &bg_run,
@@ -274,6 +281,24 @@ impl Widget for DialogWidget {
             None,
         );
 
+        let title_bg = cx.theme.colors.surfaces.chrome;
+        let title_bg_run = cx.text_engine.shape(" ", font_size);
+        cx.scene.push_text_with_backgrounds(
+            &title_bg_run,
+            panel_rect.x,
+            panel_rect.y,
+            title_bg,
+            vec![TextBackgroundSpan {
+                x_offset: 0.0,
+                y_offset: 0.0,
+                width: panel_rect.width,
+                height: TITLE_BAND_HEIGHT,
+                color: title_bg,
+            }],
+            DIALOG_BG_LAYER,
+            None,
+        );
+
         // Panel border (push_border_rect is safe at overlay z — outline only, doesn't fill)
         cx.scene.push_border_rect(
             panel_rect,
@@ -282,10 +307,21 @@ impl Widget for DialogWidget {
             LAYER_OVERLAY,
             None,
         );
+        cx.scene.push_rect(
+            RectF::new(
+                panel_rect.x,
+                panel_rect.y + TITLE_BAND_HEIGHT,
+                panel_rect.width,
+                1.0,
+            ),
+            cx.theme.colors.borders.default,
+            LAYER_OVERLAY,
+            None,
+        );
 
         // 4. Title text
         let title_run = cx.text_engine.shape(&self.config.title, title_font_size);
-        let title_y = panel_rect.y + PANEL_PADDING;
+        let title_y = panel_rect.y + (TITLE_BAND_HEIGHT - title_run.height) * 0.5;
         cx.scene.push_text_with_backgrounds(
             &title_run,
             panel_rect.x + PANEL_PADDING,
@@ -299,7 +335,7 @@ impl Widget for DialogWidget {
         // 5. Body text (word-wrapped lines)
         let body_lines = self.body_lines.borrow();
         let (_, line_height) = cx.text_engine.measure("Ag", font_size);
-        let body_y_start = title_y + title_run.height + TITLE_SPACING;
+        let body_y_start = panel_rect.y + TITLE_BAND_HEIGHT + PANEL_PADDING;
         for (i, line) in body_lines.iter().enumerate() {
             if line.is_empty() {
                 continue;
@@ -322,14 +358,47 @@ impl Widget for DialogWidget {
         for (i, btn) in self.config.buttons.iter().enumerate() {
             let btn_rect = button_rects[i];
 
-            let (bg_color, text_color) = if btn.is_default {
+            let is_hovered = self.hover_index.get() == Some(i);
+            let is_pressed = self.active_press_index.get() == Some(i) && is_hovered;
+            let chrome_state = if is_pressed {
+                ControlChromeState::Pressed
+            } else if is_hovered {
+                ControlChromeState::Hovered
+            } else {
+                ControlChromeState::Idle
+            };
+            let chrome = cx.theme.control_chrome(
+                ControlChromeCategory::RaisedClickable,
+                chrome_state,
+                ControlValidationState::Neutral,
+            );
+            let radius = cx.theme.chrome_radius(
+                ControlChromeCategory::RaisedClickable,
+                cx.theme.geometry.button.radius,
+                false,
+            );
+
+            let (bg_color, border_color, text_color) = if btn.is_default {
+                let fill = if is_pressed {
+                    cx.theme.colors.accents.hover
+                } else if is_hovered {
+                    cx.theme
+                        .colors
+                        .accents
+                        .primary
+                        .lerp(cx.theme.colors.accents.hover, 0.5)
+                } else {
+                    cx.theme.colors.accents.primary
+                };
                 (
-                    cx.theme.colors.accents.primary,
+                    fill,
+                    chrome.border_color,
                     cx.theme.colors.typography.inverse,
                 )
             } else {
                 (
-                    cx.theme.colors.controls.background,
+                    chrome.fill.unwrap_or(cx.theme.colors.controls.background),
+                    chrome.border_color,
                     cx.theme.colors.controls.text,
                 )
             };
@@ -352,6 +421,15 @@ impl Widget for DialogWidget {
                 DIALOG_TEXT_LAYER,
                 None,
             );
+
+            cx.scene.push_border_rounded_rect(
+                btn_rect,
+                border_color,
+                chrome.border_width,
+                RoundedCorners::uniform(radius),
+                DIALOG_TEXT_LAYER + 1,
+                None,
+            );
         }
     }
 
@@ -366,24 +444,47 @@ impl Widget for DialogWidget {
         });
     }
 
-    fn handle_event(&mut self, _cx: &mut EventContext, event: &Event, _phase: EventPhase) -> bool {
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, _phase: EventPhase) -> bool {
         match event {
-            Event::Pointer(pe) => {
-                if pe.kind == PointerEventKind::Down && pe.button == Some(PointerButton::Primary) {
-                    let (px, py) = pe.local_pos;
-                    for (i, rect) in self.button_rects.borrow().iter().enumerate() {
-                        if px >= rect.x
-                            && px < rect.x + rect.width
-                            && py >= rect.y
-                            && py < rect.y + rect.height
-                        {
-                            self.pressed_index.set(Some(i));
-                            break;
-                        }
+            Event::Pointer(pe) => match pe.kind {
+                PointerEventKind::Move => {
+                    let next_hover = self.button_at(pe.local_pos);
+                    if self.hover_index.get() != next_hover {
+                        self.hover_index.set(next_hover);
+                        cx.invalidate_layout();
                     }
+                    true
                 }
-                true // consume all pointer events — modal blocks everything
-            }
+                PointerEventKind::Down
+                | PointerEventKind::DoubleClick
+                | PointerEventKind::TripleClick => {
+                    if pe.button == Some(PointerButton::Primary) {
+                        let next_press = self.button_at(pe.local_pos);
+                        self.hover_index.set(next_press);
+                        self.active_press_index.set(next_press);
+                        if next_press.is_some() {
+                            cx.capture_pointer(PointerButton::Primary);
+                        }
+                        cx.invalidate_layout();
+                    }
+                    true
+                }
+                PointerEventKind::Up => {
+                    if pe.button == Some(PointerButton::Primary) {
+                        let release_index = self.button_at(pe.local_pos);
+                        let armed_index = self.active_press_index.take();
+                        self.hover_index.set(release_index);
+                        if let (Some(armed), Some(released)) = (armed_index, release_index) {
+                            if armed == released {
+                                self.pressed_index.set(Some(armed));
+                            }
+                        }
+                        cx.invalidate_layout();
+                    }
+                    true
+                }
+                _ => true,
+            },
             _ => false,
         }
     }
