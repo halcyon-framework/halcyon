@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.27.1-alpha] — 2026-06-09
+
+### Fixed
+- **Checkbox and Switch hover feedback** (`src/widgets/checkbox.rs`, `src/widgets/switch.rs`) — wires the existing hover animation state into paint output and frame invalidation so binary selectors visibly respond to pointer hover.
+
 ## [0.27.0-alpha] — 2026-06-08
 
 ### Added

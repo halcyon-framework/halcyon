@@ -447,6 +447,11 @@ impl Widget for Checkbox {
         let box_rect = RectF::new(rect.x, box_y, box_size, box_size);
 
         let check_t = self.check_t.get();
+        let hover_t = if self.state.disabled {
+            0.0
+        } else {
+            self.hover_t.get()
+        };
 
         // Colors: lerp surface→accent via check_t for smooth check transition.
         let bg_color = if self.state.disabled {
@@ -456,15 +461,30 @@ impl Widget for Checkbox {
                 theme.colors.surfaces.content
             }
         } else {
-            theme
+            let unchecked_fill = theme
                 .colors
                 .surfaces
                 .content
-                .lerp(theme.colors.accents.primary, check_t)
+                .lerp(theme.colors.surfaces.level2, hover_t);
+            let checked_fill = theme
+                .colors
+                .accents
+                .primary
+                .lerp(theme.colors.accents.hover, hover_t);
+            unchecked_fill.lerp(checked_fill, check_t)
         };
         // Visible 1px border so the checkbox box reads against any container
-        // surface (page, GroupBox, or elevated Card background).
-        let border_color = theme.colors.borders.default;
+        // surface (page, GroupBox, or elevated Card background). Hover shifts
+        // the edge toward the control hover token without using a focus ring.
+        let border_color = if self.state.disabled {
+            theme.colors.borders.default
+        } else {
+            theme
+                .colors
+                .borders
+                .default
+                .lerp(theme.colors.controls.border_hover, hover_t)
+        };
 
         // SPEC-HAL-093 v3: per-coordinate snap to physical pixel grid;
         // 1-physical-pixel border thickness regardless of DPI.
@@ -759,7 +779,10 @@ impl Widget for Checkbox {
     }
 
     fn needs_animation(&self) -> bool {
-        self.check_anim.get().is_some() || self.press_anim.get().is_some()
+        self.hover_anim.get().is_some()
+            || self.focus_anim.get().is_some()
+            || self.check_anim.get().is_some()
+            || self.press_anim.get().is_some()
     }
 
     fn on_focus(&mut self, cx: &mut EventContext) {

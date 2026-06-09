@@ -8,7 +8,6 @@ use crate::core::animation::{Animation, Easing, TransitionHandle};
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
-use crate::core::paint::Color;
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
@@ -345,8 +344,19 @@ impl Widget for Switch {
         // Track centered vertically in rect
         let track_y = rect.y + (rect.height - track_height) * 0.5;
 
-        // Track colors
-        let track_bg = theme.colors.surfaces.content;
+        let hover_t = if self.state.disabled {
+            0.0
+        } else {
+            self.hover_t.get()
+        };
+
+        // Track colors. Hover lifts the recessed track without changing the
+        // binary state signal, which stays on the thumb.
+        let track_bg = theme
+            .colors
+            .surfaces
+            .content
+            .lerp(theme.colors.surfaces.level2, hover_t);
 
         // SPEC-HAL-093 v3: per-coordinate snap to physical pixel grid;
         // 1-physical-pixel sunken sculpted border (input control).
@@ -444,9 +454,17 @@ impl Widget for Switch {
         let thumb_color = if self.state.disabled {
             theme.colors.typography.muted
         } else if self.state.on {
-            theme.colors.accents.primary
+            theme
+                .colors
+                .accents
+                .primary
+                .lerp(theme.colors.accents.hover, hover_t)
         } else {
-            theme.colors.borders.strong
+            theme
+                .colors
+                .borders
+                .strong
+                .lerp(theme.colors.controls.border_hover, hover_t)
         };
 
         cx.scene.push_rect(thumb_rect, thumb_color, 4, cx.scene_key);
@@ -563,7 +581,9 @@ impl Widget for Switch {
     }
 
     fn needs_animation(&self) -> bool {
-        self.toggle_anim.get().is_some()
+        self.hover_anim.get().is_some()
+            || self.toggle_anim.get().is_some()
+            || self.focus_anim.get().is_some()
     }
 
     fn on_focus(&mut self, cx: &mut EventContext) {
