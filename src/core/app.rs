@@ -9105,16 +9105,20 @@ impl App {
                                 app_root.flush_pending_actions_all(&mut widget_tree);
 
                                 for request in app_root.context.take_child_window_requests() {
+                                    let child_logical_size = winit::dpi::LogicalSize::new(
+                                        request.width as f64,
+                                        request.height as f64,
+                                    );
                                     let attrs = winit::window::Window::default_attributes()
                                         .with_title(request.title.clone())
-                                        .with_inner_size(winit::dpi::LogicalSize::new(
-                                            request.width as f64,
-                                            request.height as f64,
-                                        ))
-                                        .with_min_inner_size(winit::dpi::LogicalSize::new(
-                                            240.0,
-                                            120.0,
-                                        ));
+                                        .with_inner_size(child_logical_size)
+                                        .with_min_inner_size(child_logical_size)
+                                        .with_max_inner_size(child_logical_size)
+                                        .with_resizable(false)
+                                        .with_enabled_buttons(
+                                            winit::window::WindowButtons::MINIMIZE
+                                                | winit::window::WindowButtons::CLOSE,
+                                        );
                                     let child_window = match elwt.create_window(attrs) {
                                         Ok(child_window) => Arc::new(child_window),
                                         Err(err) => {
