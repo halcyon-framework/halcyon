@@ -100,6 +100,8 @@ impl RenderGraph {
                     color_picker_sv_params_offsets: draw_data.color_picker_sv_params_offsets,
                     radial_gauge_params_offsets: draw_data.radial_gauge_params_offsets,
                     text_quads: draw_data.text_quads,
+                    text_quad_offset: draw_data.text_quad_offset,
+                    path_draw_offset: draw_data.path_draw_offset,
                 },
                 render_resources: RenderResources {
                     rect_pipeline: render_resources.rect_pipeline,

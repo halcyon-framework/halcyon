@@ -448,11 +448,20 @@ fn main() {
                             surface_scenes.insert(child_surface_id, child_scene);
 
                             let fc = renderer.frame_counter();
+                            let surface_scale_factors: HashMap<_, _> = snapshot
+                                .iter()
+                                .map(|surface| (surface.id, renderer.scale_factor(surface.id)))
+                                .collect();
                             let draw_plan = draw_plan_builder.build_multi(
                                 &surface_scenes,
                                 snapshot,
                                 renderer.mesh_cache(),
-                                1.0,
+                                |surface_id| {
+                                    surface_scale_factors
+                                        .get(&surface_id)
+                                        .copied()
+                                        .unwrap_or(1.0)
+                                },
                                 fc,
                             );
 

@@ -79,7 +79,7 @@ mod tests {
             &surface_scenes,
             compositor.snapshot_multi(),
             &mut MeshCache::new(),
-            1.0,
+            |_| 1.0,
             0,
         )
     }

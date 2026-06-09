@@ -11,7 +11,7 @@ use crate::core::layout_transition::{
 };
 use crate::core::math::{Point, RectF, Size};
 use crate::core::navigation_orchestrator::{
-    IncrementalSceneKeyAllocator, NavigationSurfaceOrchestrator,
+    IncrementalSceneKeyAllocator, NavigationSurfaceOrchestrator, SceneKeyAllocator,
 };
 use crate::core::overlay_root::{DismissPolicy, OverlayRoot};
 use crate::core::rect_authority::{
@@ -62,6 +62,51 @@ use std::time::{Duration, Instant};
 
 thread_local! {
     static ANCHOR_RESOLUTION_ACTIVE: Cell<bool> = const { Cell::new(false) };
+}
+
+#[derive(Clone)]
+struct SharedSceneKeyAllocator {
+    next: Rc<Cell<u64>>,
+}
+
+impl SharedSceneKeyAllocator {
+    fn new(start: u64) -> Self {
+        Self {
+            next: Rc::new(Cell::new(start)),
+        }
+    }
+
+    fn allocate_key(&self) -> SceneKey {
+        let key = SceneKey::new(self.next.get());
+        self.next.set(key.get() + 1);
+        key
+    }
+}
+
+impl SceneKeyAllocator for SharedSceneKeyAllocator {
+    fn allocate(&mut self) -> SceneKey {
+        self.allocate_key()
+    }
+}
+
+#[cfg(test)]
+mod shared_scene_key_allocator_tests {
+    use super::SharedSceneKeyAllocator;
+    use crate::compositor::SceneKey;
+
+    #[test]
+    fn clones_share_one_monotonic_sequence() {
+        let allocator = SharedSceneKeyAllocator::new(SceneKey::BASE.get() + 1);
+        let clone = allocator.clone();
+
+        let first = allocator.allocate_key();
+        let second = clone.allocate_key();
+        let third = allocator.allocate_key();
+
+        assert_eq!(first, SceneKey::new(SceneKey::BASE.get() + 1));
+        assert_eq!(second, SceneKey::new(SceneKey::BASE.get() + 2));
+        assert_eq!(third, SceneKey::new(SceneKey::BASE.get() + 3));
+    }
 }
 
 // ============================================================================
@@ -1762,16 +1807,20 @@ pub fn run_single_frame(
 
     // SPEC-HAL-081B + SPEC-HAL-163: Build phase — consume scenes to produce DrawPlan
     let frame_counter = renderer.frame_counter();
-    let sf = surface_stack
+    let surface_scale_factors: std::collections::HashMap<_, _> = surface_stack
         .iter()
-        .next()
-        .map(|desc| renderer.scale_factor(desc.id))
-        .unwrap_or(1.0);
+        .map(|desc| (desc.id, renderer.scale_factor(desc.id)))
+        .collect();
     let draw_plan = draw_plan_builder.build_multi(
         &surface_scenes,
         surface_stack,
         renderer.mesh_cache(),
-        sf,
+        |surface_id| {
+            surface_scale_factors
+                .get(&surface_id)
+                .copied()
+                .unwrap_or(1.0)
+        },
         frame_counter,
     );
     // SPEC-HAL-081B: Compile phase — GPU buffer uploads (multi-target)
@@ -3385,6 +3434,36 @@ pub struct ChildWindowRequest {
     pub initial_value: String,
 }
 
+#[derive(Debug, Clone)]
+pub struct ChildWindowSceneState {
+    pub window_id: WindowId,
+    pub parent_window_id: WindowId,
+    pub title: String,
+    pub bounds: RectF,
+    pub edit_buffer: String,
+    pub hovered_action: Option<ChildWindowAction>,
+    pub armed_action: Option<ChildWindowAction>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChildWindowAction {
+    Confirm,
+    Cancel,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ChildWindowActionRegion {
+    pub action: ChildWindowAction,
+    pub rect: RectF,
+}
+
+pub struct ChildWindowPaintContext<'a> {
+    pub theme: &'a Theme,
+    pub text_engine: &'a mut dyn TextEngine,
+    pub scene: &'a mut dyn crate::core::paint::PaintSink,
+    pub action_regions: &'a mut Vec<ChildWindowActionRegion>,
+}
+
 /// SPEC-HAL-018: Global application context.
 ///
 /// In the full SPEC this also holds settings, workspace state, data bus,
@@ -3836,6 +3915,19 @@ pub trait Screen {
         &mut self,
         _signal: &crate::core::signal_bus::SignalEnvelope,
         _cx: &mut ScreenContext<'_>,
+    ) -> bool {
+        false
+    }
+
+    /// Paint a runtime child OS window scene without creating a second widget tree.
+    ///
+    /// SPEC-HAL-151 still constrains the retained widget tree to the primary
+    /// window. This hook gives screens a bounded, surface-scoped render path for
+    /// child windows while keeping layout, focus, and input authority unchanged.
+    fn paint_child_window_scene(
+        &self,
+        _window: &ChildWindowSceneState,
+        _cx: &mut ChildWindowPaintContext<'_>,
     ) -> bool {
         false
     }
@@ -5198,6 +5290,50 @@ impl AppRoot {
                 self.screens.mark_top_rebuild();
             }
 
+            if handled {
+                return true;
+            }
+        }
+
+        false
+    }
+
+    fn paint_child_window_scene_modal_first(
+        &mut self,
+        window: &ChildWindowSceneState,
+        theme: &Theme,
+        text_engine: &mut dyn TextEngine,
+        scene: &mut dyn crate::core::paint::PaintSink,
+        action_regions: &mut Vec<ChildWindowActionRegion>,
+    ) -> bool {
+        if let Some(entry) = self.modals.pop_entry() {
+            let handled = {
+                let mut cx = ChildWindowPaintContext {
+                    theme,
+                    text_engine,
+                    scene,
+                    action_regions,
+                };
+                entry.screen.paint_child_window_scene(window, &mut cx)
+            };
+            self.modals.open_entry(entry);
+            if handled {
+                return true;
+            }
+            action_regions.clear();
+        }
+
+        if let Some(entry) = self.screens.pop_entry() {
+            let handled = {
+                let mut cx = ChildWindowPaintContext {
+                    theme,
+                    text_engine,
+                    scene,
+                    action_regions,
+                };
+                entry.screen.paint_child_window_scene(window, &mut cx)
+            };
+            self.screens.push_entry(entry);
             if handled {
                 return true;
             }
@@ -7728,8 +7864,13 @@ impl App {
             window_id: WindowId,
             parent_window_id: WindowId,
             surface_id: crate::compositor::SurfaceId,
+            title: String,
             scale_factor: f32,
             edit_buffer: String,
+            action_regions: Vec<ChildWindowActionRegion>,
+            last_cursor_pos: Point,
+            hovered_action: Option<ChildWindowAction>,
+            armed_action: Option<ChildWindowAction>,
         }
 
         fn child_text_key(key: &Key) -> Option<char> {
@@ -7750,7 +7891,7 @@ impl App {
             self.config.width as u32,
             self.config.height as u32,
         );
-        let scale_factor = window_obj.scale_factor;
+        let mut scale_factor = window_obj.scale_factor;
         let window = Arc::new(window_obj.winit_window);
 
         let physical_size = window.inner_size();
@@ -7854,12 +7995,13 @@ impl App {
         let base_surface_id =
             compositor.create_surface(0, viewport_rect, crate::compositor::SceneKey::BASE);
         // SPEC-HAL-248: Main winit frame loop owns the same projection pull path as run_ui_loop.
+        let shared_scene_key_allocator = SharedSceneKeyAllocator::new(SceneKey::BASE.get() + 1);
         let nav_orchestrator = NavigationSurfaceOrchestrator::new_with_existing_root_surface(
             NavigationHost::new(NavigationNodeId(1)),
             viewport_rect,
             base_surface_id,
             &mut compositor,
-            Box::new(IncrementalSceneKeyAllocator::new()),
+            Box::new(shared_scene_key_allocator.clone()),
         );
 
         // SPEC-HAL-081B: Register the render target for the base surface
@@ -7980,6 +8122,30 @@ impl App {
                                     response =
                                         Some(crate::core::signal_bus::SignalPayload::DialogCancel);
                                 }
+                                WinitWindowEvent::ScaleFactorChanged {
+                                    scale_factor: new_scale_factor,
+                                    ..
+                                } => {
+                                    if let Some(child) = runtime_child_windows.get_mut(&window_id) {
+                                        child.scale_factor = new_scale_factor as f32;
+                                        child.action_regions.clear();
+                                        child.hovered_action = None;
+                                        child.armed_action = None;
+                                        child.window.set_cursor(crate::core::event::cursor_to_winit(
+                                            crate::core::event::CursorIcon::Default,
+                                        ));
+                                        renderer.set_scale_factor(child.surface_id, new_scale_factor);
+                                        let size = child.window.inner_size();
+                                        let logical_w = size.width as f32 / child.scale_factor;
+                                        let logical_h = size.height as f32 / child.scale_factor;
+                                        compositor.set_surface_bounds(
+                                            child.surface_id,
+                                            RectF::new(0.0, 0.0, logical_w, logical_h),
+                                        );
+                                        child.window.request_redraw();
+                                        window.request_redraw();
+                                    }
+                                }
                                 WinitWindowEvent::Resized(size) => {
                                     if size.width > 0 && size.height > 0 {
                                         if let Some(child) =
@@ -7991,6 +8157,12 @@ impl App {
                                             );
                                             let logical_w = size.width as f32 / child.scale_factor;
                                             let logical_h = size.height as f32 / child.scale_factor;
+                                            child.action_regions.clear();
+                                            child.hovered_action = None;
+                                            child.armed_action = None;
+                                            child.window.set_cursor(crate::core::event::cursor_to_winit(
+                                                crate::core::event::CursorIcon::Default,
+                                            ));
                                             compositor.set_surface_bounds(
                                                 child.surface_id,
                                                 RectF::new(0.0, 0.0, logical_w, logical_h),
@@ -8036,6 +8208,97 @@ impl App {
                                         }
                                     }
                                 }
+                                WinitWindowEvent::CursorMoved { position, .. } => {
+                                    if let Some(child) = runtime_child_windows.get_mut(&window_id) {
+                                        child.last_cursor_pos = Point::new(
+                                            position.x as f32 / child.scale_factor,
+                                            position.y as f32 / child.scale_factor,
+                                        );
+                                        let hovered_action = child
+                                            .action_regions
+                                            .iter()
+                                            .rev()
+                                            .find(|region| region.rect.contains(child.last_cursor_pos))
+                                            .map(|region| region.action);
+                                        if child.hovered_action != hovered_action {
+                                            child.hovered_action = hovered_action;
+                                            let cursor = if hovered_action.is_some() {
+                                                crate::core::event::CursorIcon::Pointer
+                                            } else {
+                                                crate::core::event::CursorIcon::Default
+                                            };
+                                            child.window.set_cursor(crate::core::event::cursor_to_winit(
+                                                cursor,
+                                            ));
+                                            child.window.request_redraw();
+                                            window.request_redraw();
+                                        }
+                                    }
+                                }
+                                WinitWindowEvent::CursorLeft { .. } => {
+                                    if let Some(child) = runtime_child_windows.get_mut(&window_id) {
+                                        child.hovered_action = None;
+                                        child.armed_action = None;
+                                        child.window.set_cursor(crate::core::event::cursor_to_winit(
+                                            crate::core::event::CursorIcon::Default,
+                                        ));
+                                        child.window.request_redraw();
+                                        window.request_redraw();
+                                    }
+                                }
+                                WinitWindowEvent::MouseInput { state, button, .. } => {
+                                    if button == winit::event::MouseButton::Left {
+                                        if let Some(child) =
+                                            runtime_child_windows.get_mut(&window_id)
+                                        {
+                                            let current_action = child
+                                                .action_regions
+                                                .iter()
+                                                .rev()
+                                                .find(|region| {
+                                                    region.rect.contains(child.last_cursor_pos)
+                                                })
+                                                .map(|region| region.action);
+                                            match state {
+                                                winit::event::ElementState::Pressed => {
+                                                    child.armed_action = current_action;
+                                                    if current_action.is_some() {
+                                                        child.window.request_redraw();
+                                                        window.request_redraw();
+                                                    }
+                                                }
+                                                winit::event::ElementState::Released => {
+                                                    let armed_action = child.armed_action.take();
+                                                    if armed_action.is_some() {
+                                                        child.window.request_redraw();
+                                                        window.request_redraw();
+                                                    }
+                                                    match (armed_action, current_action) {
+                                                        (
+                                                            Some(ChildWindowAction::Cancel),
+                                                            Some(ChildWindowAction::Cancel),
+                                                        ) => {
+                                                            response = Some(
+                                                                crate::core::signal_bus::SignalPayload::DialogCancel,
+                                                            );
+                                                        }
+                                                        (
+                                                            Some(ChildWindowAction::Confirm),
+                                                            Some(ChildWindowAction::Confirm),
+                                                        ) => {
+                                                            response = Some(
+                                                                crate::core::signal_bus::SignalPayload::DialogConfirm {
+                                                                    value: Some(child.edit_buffer.clone()),
+                                                                },
+                                                            );
+                                                        }
+                                                        _ => {}
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                                 WinitWindowEvent::RedrawRequested => {
                                     window.request_redraw();
                                 }
@@ -8069,6 +8332,22 @@ impl App {
                             if *focused {
                                 window.request_redraw();
                             }
+                        }
+
+                        if let WinitWindowEvent::ScaleFactorChanged {
+                            scale_factor: new_scale_factor,
+                            ..
+                        } = &win_event
+                        {
+                            scale_factor = *new_scale_factor as f32;
+                            renderer.set_scale_factor(base_surface_id, *new_scale_factor);
+                            if let Some(mut gpu) = app_root.context.gpu_resources().cloned() {
+                                gpu.scale_factor = scale_factor;
+                                app_root.context.set_gpu_resources(gpu);
+                            }
+                            pending_resize = Some(window.inner_size());
+                            ticker.notify_reason(FrameReason::Forced);
+                            window.request_redraw();
                         }
 
                         // Track modifier key state from ModifiersChanged events
@@ -8861,7 +9140,7 @@ impl App {
                                     let surface_id = compositor.create_surface(
                                         1,
                                         child_viewport,
-                                        crate::compositor::SceneKey::new(request.id.0 + 1),
+                                        shared_scene_key_allocator.allocate_key(),
                                     );
                                     match renderer.register_render_target(
                                         surface_id,
@@ -8879,8 +9158,13 @@ impl App {
                                                     window_id: request.id,
                                                     parent_window_id: request.parent,
                                                     surface_id,
+                                                    title: request.title,
                                                     scale_factor: child_scale_factor,
                                                     edit_buffer: request.initial_value,
+                                                    action_regions: Vec::new(),
+                                                    last_cursor_pos: Point::zero(),
+                                                    hovered_action: None,
+                                                    armed_action: None,
                                                 },
                                             );
                                             app_root.context.signal_bus.enqueue(
@@ -9617,6 +9901,71 @@ impl App {
                                         scene_slot
                                             .take()
                                             .unwrap_or_else(crate::core::scene::SceneGraph::new)
+                                    } else if let Some((
+                                        child_winit_id,
+                                        child_size,
+                                        child_window_id,
+                                        parent_window_id,
+                                        title,
+                                        scale_factor,
+                                        edit_buffer,
+                                        hovered_action,
+                                        armed_action,
+                                    )) = runtime_child_windows
+                                        .iter()
+                                        .find(|(_, child)| child.surface_id == surface_desc.id)
+                                        .map(|(child_winit_id, child_window)| {
+                                            (
+                                                *child_winit_id,
+                                                child_window.window.inner_size(),
+                                                child_window.window_id,
+                                                child_window.parent_window_id,
+                                                child_window.title.clone(),
+                                                child_window.scale_factor,
+                                                child_window.edit_buffer.clone(),
+                                                child_window.hovered_action,
+                                                child_window.armed_action,
+                                            )
+                                        })
+                                    {
+                                        let child_bounds = RectF::new(
+                                            0.0,
+                                            0.0,
+                                            child_size.width as f32 / scale_factor,
+                                            child_size.height as f32 / scale_factor,
+                                        );
+                                        let mut child_scene_builder =
+                                            SceneBuilder::with_scale_factor(scale_factor);
+                                        child_scene_builder
+                                            .set_clear_color(theme.colors.surfaces.base0.into());
+                                        let child_window_state = ChildWindowSceneState {
+                                            window_id: child_window_id,
+                                            parent_window_id,
+                                            title,
+                                            bounds: child_bounds,
+                                            edit_buffer,
+                                            hovered_action,
+                                            armed_action,
+                                        };
+                                        let mut action_regions = Vec::new();
+                                        {
+                                            let text_engine = renderer.text_engine_mut();
+                                            let scene = &mut child_scene_builder
+                                                as &mut dyn crate::core::paint::PaintSink;
+                                            let _ = app_root.paint_child_window_scene_modal_first(
+                                                &child_window_state,
+                                                &theme,
+                                                text_engine,
+                                                scene,
+                                                &mut action_regions,
+                                            );
+                                        }
+                                        if let Some(child) =
+                                            runtime_child_windows.get_mut(&child_winit_id)
+                                        {
+                                            child.action_regions = action_regions;
+                                        }
+                                        child_scene_builder.build()
                                     } else {
                                         let mut child_scene = crate::core::scene::SceneGraph::new();
                                         child_scene.clear_color =
@@ -9633,12 +9982,21 @@ impl App {
 
                                 let draw_plan_start = Instant::now();
                                 let fc = renderer.frame_counter();
-                                let sf = renderer.scale_factor(base_surface_id);
+                                let surface_scale_factors: std::collections::HashMap<_, _> =
+                                    surface_stack
+                                        .iter()
+                                        .map(|desc| (desc.id, renderer.scale_factor(desc.id)))
+                                        .collect();
                                 let draw_plan = draw_plan_builder.build_multi(
                                     &surface_scenes,
                                     surface_stack,
                                     renderer.mesh_cache(),
-                                    sf,
+                                    |surface_id| {
+                                        surface_scale_factors
+                                            .get(&surface_id)
+                                            .copied()
+                                            .unwrap_or(1.0)
+                                    },
                                     fc,
                                 );
                                 let draw_plan_us = draw_plan_start.elapsed().as_micros();

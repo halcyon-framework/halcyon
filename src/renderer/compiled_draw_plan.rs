@@ -162,6 +162,10 @@ pub struct SurfaceCompiledData {
     pub(crate) frame_batches: FrameBatches,
     /// Text quads for this surface only.
     pub(crate) text_quads: Vec<TextQuad>,
+    /// Offset, in text quads, into the frame-global text GPU buffers.
+    pub(crate) text_quad_offset: u32,
+    /// Offset, in path draws, into the frame-global path renderer batch.
+    pub(crate) path_draw_offset: usize,
     /// Clear color for this surface.
     pub(crate) clear_color: wgpu::Color,
     /// Rounded clip offsets for this surface.

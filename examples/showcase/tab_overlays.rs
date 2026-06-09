@@ -10,10 +10,14 @@
 // accepts no input (hit_testable = false) — tooltip hover is the only legal
 // interaction for a Display element.
 
-use halcyon::core::app::{ScreenContext, ScreenFrameContext};
+use halcyon::core::app::{
+    ChildWindowAction, ChildWindowActionRegion, ChildWindowPaintContext, ChildWindowSceneState,
+    ScreenContext, ScreenFrameContext,
+};
 use halcyon::core::event::{Event, EventPhase, FusedInputEvent, PointerButton};
 use halcyon::core::layout::{Constraints, EdgeInsets, FlexParams, LayoutResult};
 use halcyon::core::math::{RectF, Size};
+use halcyon::core::paint::RoundedCorners;
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::NodeId;
 use halcyon::model::context_menu::{Anchor, context_menu_handle};
@@ -945,6 +949,268 @@ impl ShowcaseScreen {
         add_overlay_status_pair(cx, policy_row, 3, "Context menu", "anchor or pointer");
     }
 
+    pub(super) fn paint_overlay_child_window_scene(
+        &self,
+        window: &ChildWindowSceneState,
+        cx: &mut ChildWindowPaintContext<'_>,
+    ) -> bool {
+        if self.overlay_child_window_id != Some(window.window_id) {
+            return false;
+        }
+
+        let scale = cx.scene.scale_factor();
+        let outer = window.bounds.shrink(14.0).snap_to_physical_pixels(scale);
+        let panel = outer.shrink(6.0).snap_to_physical_pixels(scale);
+        let panel_corners = RoundedCorners::uniform(10.0);
+        let header_corners = RoundedCorners::new(10.0, 10.0, 0.0, 0.0);
+        let header_h = 34.0;
+        let footer_h = 56.0;
+
+        cx.scene
+            .push_rect(window.bounds, cx.theme.colors.surfaces.base0, 0, None);
+        cx.scene.push_rounded_rect(
+            panel,
+            cx.theme.colors.surfaces.content,
+            panel_corners,
+            1,
+            None,
+        );
+        cx.scene.push_border_rounded_rect(
+            panel,
+            cx.theme.colors.borders.strong,
+            1.0,
+            panel_corners,
+            2,
+            None,
+        );
+
+        let header_rect = RectF::new(panel.x, panel.y, panel.width, header_h);
+        cx.scene.push_rounded_rect(
+            header_rect,
+            cx.theme.colors.surfaces.chrome,
+            header_corners,
+            1,
+            None,
+        );
+        cx.scene.push_rect(
+            RectF::new(panel.x, panel.y + header_h, panel.width, 1.0)
+                .snap_to_physical_pixels(scale),
+            cx.theme.colors.borders.strong,
+            2,
+            None,
+        );
+
+        let title_run = cx.text_engine.shape(&window.title, 16.0);
+        cx.text_engine.draw(
+            &title_run,
+            panel.x + 14.0,
+            panel.y + (header_h - title_run.height) * 0.5,
+            cx.theme.colors.typography.primary,
+            cx.scene,
+        );
+
+        let meta = format!(
+            "Parent {:?} · Child {:?}",
+            window.parent_window_id, window.window_id
+        );
+        let meta_run = cx.text_engine.shape(&meta, 11.0);
+        cx.text_engine.draw(
+            &meta_run,
+            panel.x + 14.0,
+            panel.y + header_h + 12.0,
+            cx.theme.colors.typography.secondary,
+            cx.scene,
+        );
+
+        let field_label = cx.text_engine.shape("Current value", 11.0);
+        let field_label_y = panel.y + header_h + 34.0;
+        cx.text_engine.draw(
+            &field_label,
+            panel.x + 14.0,
+            field_label_y,
+            cx.theme.colors.typography.muted,
+            cx.scene,
+        );
+
+        let field_rect = RectF::new(
+            panel.x + 14.0,
+            field_label_y + field_label.height + 8.0,
+            panel.width - 28.0,
+            42.0,
+        )
+        .snap_to_physical_pixels(scale);
+        let field_corners = RoundedCorners::uniform(8.0);
+        cx.scene.push_rounded_rect(
+            field_rect,
+            cx.theme.colors.surfaces.base0,
+            field_corners,
+            1,
+            None,
+        );
+        cx.scene.push_border_rounded_rect(
+            field_rect,
+            cx.theme.colors.borders.default,
+            1.0,
+            field_corners,
+            2,
+            None,
+        );
+
+        let value_text = if window.edit_buffer.is_empty() {
+            "<empty>"
+        } else {
+            &window.edit_buffer
+        };
+        let value_run = cx.text_engine.shape(value_text, 14.0);
+        cx.text_engine.draw(
+            &value_run,
+            field_rect.x + 12.0,
+            field_rect.y + (field_rect.height - value_run.height) * 0.5,
+            cx.theme.colors.typography.primary,
+            cx.scene,
+        );
+
+        let payload_label = cx.text_engine.shape("Confirm payload", 11.0);
+        let payload_label_y = field_rect.bottom() + 12.0;
+        cx.text_engine.draw(
+            &payload_label,
+            panel.x + 14.0,
+            payload_label_y,
+            cx.theme.colors.typography.muted,
+            cx.scene,
+        );
+
+        let payload_text = format!("DialogConfirm {{ value: Some(\"{}\") }}", value_text);
+        let payload_run = cx.text_engine.shape(&payload_text, 12.0);
+        cx.text_engine.draw(
+            &payload_run,
+            panel.x + 14.0,
+            payload_label_y + payload_label.height + 6.0,
+            cx.theme.colors.typography.secondary,
+            cx.scene,
+        );
+
+        let footer_top = panel.bottom() - footer_h;
+        cx.scene.push_rect(
+            RectF::new(panel.x, footer_top, panel.width, 1.0).snap_to_physical_pixels(scale),
+            cx.theme.colors.borders.default,
+            2,
+            None,
+        );
+
+        let hint_top = footer_top + 10.0;
+        let hint_a = cx
+            .text_engine
+            .shape("Type letters and space. Backspace edits locally.", 11.0);
+        cx.text_engine.draw(
+            &hint_a,
+            panel.x + 14.0,
+            hint_top,
+            cx.theme.colors.typography.secondary,
+            cx.scene,
+        );
+        let hint_b = cx.text_engine.shape(
+            "Enter confirms to parent. Escape cancels without mutation.",
+            11.0,
+        );
+        cx.text_engine.draw(
+            &hint_b,
+            panel.x + 14.0,
+            hint_top + hint_a.height + 4.0,
+            cx.theme.colors.typography.secondary,
+            cx.scene,
+        );
+
+        let button_h = 28.0;
+        let button_gap = 10.0;
+        let cancel_w = 86.0;
+        let confirm_w = 116.0;
+        let buttons_y = panel.bottom() - button_h - 12.0;
+        let confirm_rect = RectF::new(
+            panel.right() - 14.0 - confirm_w,
+            buttons_y,
+            confirm_w,
+            button_h,
+        )
+        .snap_to_physical_pixels(scale);
+        let cancel_rect = RectF::new(
+            confirm_rect.x - button_gap - cancel_w,
+            buttons_y,
+            cancel_w,
+            button_h,
+        )
+        .snap_to_physical_pixels(scale);
+        cx.action_regions.push(ChildWindowActionRegion {
+            action: ChildWindowAction::Cancel,
+            rect: cancel_rect,
+        });
+        cx.action_regions.push(ChildWindowActionRegion {
+            action: ChildWindowAction::Confirm,
+            rect: confirm_rect,
+        });
+        let cancel_hovered = window.hovered_action == Some(ChildWindowAction::Cancel);
+        let cancel_armed = window.armed_action == Some(ChildWindowAction::Cancel);
+        let confirm_hovered = window.hovered_action == Some(ChildWindowAction::Confirm);
+        let confirm_armed = window.armed_action == Some(ChildWindowAction::Confirm);
+        let cancel_fill = if cancel_armed {
+            cx.theme.colors.surfaces.base0
+        } else if cancel_hovered {
+            cx.theme.colors.surfaces.level2
+        } else {
+            cx.theme.colors.surfaces.level1
+        };
+        let cancel_border = if cancel_hovered || cancel_armed {
+            cx.theme.colors.semantic.info
+        } else {
+            cx.theme.colors.borders.default
+        };
+        let confirm_border = if confirm_hovered || confirm_armed {
+            cx.theme.colors.typography.inverse
+        } else {
+            cx.theme.colors.semantic.info
+        };
+        let button_corners = RoundedCorners::uniform(7.0);
+
+        cx.scene
+            .push_rounded_rect(cancel_rect, cancel_fill, button_corners, 1, None);
+        cx.scene
+            .push_border_rounded_rect(cancel_rect, cancel_border, 1.0, button_corners, 2, None);
+        cx.scene.push_rounded_rect(
+            confirm_rect,
+            cx.theme.colors.semantic.info,
+            button_corners,
+            1,
+            None,
+        );
+        cx.scene.push_border_rounded_rect(
+            confirm_rect,
+            confirm_border,
+            1.0,
+            button_corners,
+            2,
+            None,
+        );
+
+        let cancel_run = cx.text_engine.shape("Esc Cancel", 11.0);
+        cx.text_engine.draw(
+            &cancel_run,
+            cancel_rect.x + (cancel_rect.width - cancel_run.width) * 0.5,
+            cancel_rect.y + (cancel_rect.height - cancel_run.height) * 0.5,
+            cx.theme.colors.typography.primary,
+            cx.scene,
+        );
+        let confirm_run = cx.text_engine.shape("Enter Confirm", 11.0);
+        cx.text_engine.draw(
+            &confirm_run,
+            confirm_rect.x + (confirm_rect.width - confirm_run.width) * 0.5,
+            confirm_rect.y + (confirm_rect.height - confirm_run.height) * 0.5,
+            cx.theme.colors.typography.inverse,
+            cx.scene,
+        );
+
+        true
+    }
+
     pub(super) fn handle_overlays_input(
         &mut self,
         event: &FusedInputEvent,
@@ -1132,7 +1398,7 @@ impl ShowcaseScreen {
                 let id = cx.request_child_window(
                     "Showcase Child Window",
                     420,
-                    220,
+                    260,
                     self.overlay_child_value.clone(),
                 );
                 self.overlay_child_window_id = Some(id);

@@ -2,7 +2,10 @@
 // Single-screen demo with tabbed navigation, breadcrumbs, and status bar.
 // Content for each section is added in subsequent tasks.
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
+use halcyon::core::app::{
+    App, AppConfig, ChildWindowPaintContext, ChildWindowSceneState, Screen, ScreenContext,
+    ScreenFrameContext,
+};
 use halcyon::core::event::{FusedInputEvent, WindowId};
 use halcyon::core::layout::{Alignment, Constraints, EdgeInsets, FlexParams, LayoutResult};
 use halcyon::core::math::RectF;
@@ -1194,6 +1197,14 @@ impl Screen for ShowcaseScreen {
         }
 
         false
+    }
+
+    fn paint_child_window_scene(
+        &self,
+        window: &ChildWindowSceneState,
+        cx: &mut ChildWindowPaintContext<'_>,
+    ) -> bool {
+        self.paint_overlay_child_window_scene(window, cx)
     }
 
     fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {

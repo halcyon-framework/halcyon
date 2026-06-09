@@ -219,6 +219,10 @@ pub struct FrameDrawData<'a> {
     pub radial_gauge_params_offsets: &'a HashMap<u64, u32>,
     /// Text quads for this target.
     pub text_quads: &'a [TextQuad],
+    /// Offset into the frame-global text index buffer, measured in quads.
+    pub text_quad_offset: u32,
+    /// Offset into the frame-global path draw command list.
+    pub path_draw_offset: usize,
 }
 
 /// Renderer-owned resources passed to executors.

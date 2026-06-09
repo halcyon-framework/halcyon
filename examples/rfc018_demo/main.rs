@@ -228,11 +228,21 @@ fn main() {
                                     .filter_map(|s| Some((s.id, frame.scene.clone())))
                                     .collect();
                                 let fc = renderer.frame_counter();
+                                let surface_scale_factors: HashMap<_, _> = frame
+                                    .surface_stack
+                                    .iter()
+                                    .map(|surface| (surface.id, renderer.scale_factor(surface.id)))
+                                    .collect();
                                 let draw_plan = draw_plan_builder.build_multi(
                                     &surface_scenes,
                                     frame.surface_stack.clone(),
                                     renderer.mesh_cache(),
-                                    1.0,
+                                    |surface_id| {
+                                        surface_scale_factors
+                                            .get(&surface_id)
+                                            .copied()
+                                            .unwrap_or(1.0)
+                                    },
                                     fc,
                                 );
                                 // SPEC-HAL-084: Compile phase (multi-target)

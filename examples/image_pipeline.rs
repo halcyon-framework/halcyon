@@ -166,11 +166,12 @@ impl ApplicationHandler for ImageDemoApp {
                 let mut surface_scenes = std::collections::HashMap::new();
                 surface_scenes.insert(state.surface_id, scene);
                 let fc = state.renderer.frame_counter();
+                let surface_scale_factor = state.renderer.scale_factor(state.surface_id);
                 let draw_plan = state.draw_plan_builder.build_multi(
                     &surface_scenes,
                     surface_stack,
                     state.renderer.mesh_cache(),
-                    1.0,
+                    |_| surface_scale_factor,
                     fc,
                 );
 

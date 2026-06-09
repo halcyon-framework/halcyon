@@ -86,18 +86,15 @@ impl PassExecutor for MainPassExecutor {
 
             render_pass.set_scissor_rect(0, 0, constants.physical_width, constants.physical_height);
             let target = draw_data.target;
-            let paths = &draw_data.frame_batches.paths;
+            let path_start = draw_data.path_draw_offset;
+            let path_end = path_start + draw_data.frame_batches.paths.len();
             render_resources.path_renderer.encode_draws_filtered(
                 &mut render_pass,
                 render_resources.path_globals_bind_group,
                 render_resources.path_clips_bind_group,
                 target.globals_offset,
                 target.path_clips_offset,
-                |path_idx| {
-                    paths
-                        .get(path_idx)
-                        .is_some_and(|path| target.path_matches(path))
-                },
+                |path_idx| path_idx >= path_start && path_idx < path_end,
             );
 
             render_pass.set_scissor_rect(0, 0, constants.physical_width, constants.physical_height);
@@ -115,13 +112,14 @@ impl PassExecutor for MainPassExecutor {
                     render_pass.set_bind_group(1, render_resources.text_bind_group, &[]);
 
                     let mut current_clip: Option<Option<RectF>> = None;
-                    let mut batch_start: u32 = 0;
+                    let text_index_start = draw_data.text_quad_offset * 6;
+                    let mut batch_start: u32 = text_index_start;
 
                     for (i, quad) in text_quads.iter().enumerate() {
                         let quad_clip = quad.clip_rect;
                         if current_clip.is_none() || current_clip != Some(quad_clip) {
                             if current_clip.is_some() {
-                                let batch_end = (i * 6) as u32;
+                                let batch_end = text_index_start + (i * 6) as u32;
                                 if batch_end > batch_start {
                                     render_pass.draw_indexed(batch_start..batch_end, 0, 0..1);
                                 }
@@ -133,11 +131,11 @@ impl PassExecutor for MainPassExecutor {
                             };
                             render_pass.set_scissor_rect(sx, sy, sw, sh);
                             current_clip = Some(quad_clip);
-                            batch_start = (i * 6) as u32;
+                            batch_start = text_index_start + (i * 6) as u32;
                         }
                     }
 
-                    let final_end = (text_quads.len() * 6) as u32;
+                    let final_end = text_index_start + (text_quads.len() * 6) as u32;
                     if final_end > batch_start {
                         render_pass.draw_indexed(batch_start..final_end, 0, 0..1);
                     }

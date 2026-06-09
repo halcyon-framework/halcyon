@@ -58,7 +58,7 @@ fn setup() -> Option<(
         &surface_scenes,
         surface_stack,
         &mut MeshCache::new(),
-        1.0,
+        |_| 1.0,
         0,
     );
 

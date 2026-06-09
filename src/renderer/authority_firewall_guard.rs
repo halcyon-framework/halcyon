@@ -91,7 +91,7 @@ mod tests {
         let mut surface_scenes = HashMap::new();
         surface_scenes.insert(surface_id, scene);
         let _plan: DrawPlan<MultiSurfaceContract> =
-            builder.build_multi(&surface_scenes, snapshot, &mut MeshCache::new(), 1.0, 0);
+            builder.build_multi(&surface_scenes, snapshot, &mut MeshCache::new(), |_| 1.0, 0);
 
         // If the signature changes to require mutable compositor access,
         // this test will fail to compile.
@@ -232,7 +232,8 @@ mod tests {
         surface_scenes.insert(surface_id, scene);
 
         let mut builder = DrawPlanBuilder::new();
-        let plan = builder.build_multi(&surface_scenes, snapshot, &mut MeshCache::new(), 1.0, 0);
+        let plan =
+            builder.build_multi(&surface_scenes, snapshot, &mut MeshCache::new(), |_| 1.0, 0);
 
         // Step 3: Verify batches carry the compositor's scene_key (via per-surface data)
         let surface_data = plan
@@ -301,7 +302,7 @@ mod tests {
             &surface_scenes,
             compositor.snapshot_multi(),
             &mut MeshCache::new(),
-            1.0,
+            |_| 1.0,
             0,
         );
     }

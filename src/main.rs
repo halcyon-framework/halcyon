@@ -255,11 +255,21 @@ fn main() {
                                     surface_scenes.insert(surface_desc.id, frame.scene.clone());
                                 }
                                 let fc = renderer.frame_counter();
+                                let surface_scale_factors: std::collections::HashMap<_, _> = frame
+                                    .surface_stack
+                                    .iter()
+                                    .map(|desc| (desc.id, renderer.scale_factor(desc.id)))
+                                    .collect();
                                 let draw_plan = draw_plan_builder.build_multi(
                                     &surface_scenes,
                                     frame.surface_stack.clone(),
                                     renderer.mesh_cache(),
-                                    scale_factor,
+                                    |surface_id| {
+                                        surface_scale_factors
+                                            .get(&surface_id)
+                                            .copied()
+                                            .unwrap_or(1.0)
+                                    },
                                     fc,
                                 );
                                 // SPEC-HAL-084: Compile phase (multi-target) — GPU buffer uploads

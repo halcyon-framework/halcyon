@@ -123,18 +123,15 @@ impl PassExecutor for BackgroundPrepassExecutor {
             // Render path draws to background texture
             bg_pass.set_scissor_rect(0, 0, constants.physical_width, constants.physical_height);
             let target = draw_data.target;
-            let paths = &draw_data.frame_batches.paths;
+            let path_start = draw_data.path_draw_offset;
+            let path_end = path_start + draw_data.frame_batches.paths.len();
             render_resources.path_renderer.encode_draws_filtered(
                 &mut bg_pass,
                 render_resources.path_globals_bind_group,
                 render_resources.path_clips_bind_group,
                 target.globals_offset,
                 target.path_clips_offset,
-                |path_idx| {
-                    paths
-                        .get(path_idx)
-                        .is_some_and(|path| target.path_matches(path))
-                },
+                |path_idx| path_idx >= path_start && path_idx < path_end,
             );
         }
 

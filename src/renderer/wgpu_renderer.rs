@@ -2683,6 +2683,23 @@ impl WgpuRenderer {
         }
     }
 
+    fn extend_rebased_u16_indices(target: &mut Vec<u16>, indices: Vec<u16>, vertex_base: u32) {
+        target.extend(indices.into_iter().map(|index| {
+            let rebased = index as u32 + vertex_base;
+            debug_assert!(
+                rebased <= u16::MAX as u32,
+                "multi-surface u16 index overflow: {} + {}",
+                index,
+                vertex_base
+            );
+            rebased as u16
+        }));
+    }
+
+    fn extend_rebased_u32_indices(target: &mut Vec<u32>, indices: Vec<u32>, vertex_base: u32) {
+        target.extend(indices.into_iter().map(|index| index + vertex_base));
+    }
+
     /// SPEC-HAL-029: Build text vertex and index buffers from text quads.
     /// SPEC-HAL-064 Phase 5: Now computes screen_uv on CPU for pixel-perfect background sampling.
     /// INV-SIZE-001: Takes explicit parameters for per-target rendering.
@@ -4832,19 +4849,37 @@ impl WgpuRenderer {
         let mut all_image_vertices: Vec<ImageVertex> = Vec::new();
         let mut all_image_indices: Vec<u16> = Vec::new();
         // SPEC-R-013-v2: Separate shadow vertex/index accumulation
+        let mut global_shadow_vertex_offset: u32 = 0;
+        let mut global_shadow_index_offset: u32 = 0;
         let mut all_shadow_vertices: Vec<ShadowVertex> = Vec::new();
         let mut all_shadow_indices: Vec<u16> = Vec::new();
         // SPEC-R-012-v2: Separate gradient vertex/index accumulation
+        let mut global_gradient_vertex_offset: u32 = 0;
+        let mut global_gradient_index_offset: u32 = 0;
         let mut all_gradient_vertices: Vec<GradientVertex> = Vec::new();
         let mut all_gradient_indices: Vec<u16> = Vec::new();
         // SPEC-R-022: Separate SDF rect vertex/index accumulation
+        let mut global_sdf_rect_vertex_offset: u32 = 0;
+        let mut global_sdf_rect_index_offset: u32 = 0;
         let mut all_sdf_rect_vertices: Vec<SdfRectVertex> = Vec::new();
         let mut all_sdf_rect_indices: Vec<u16> = Vec::new();
+        // SPEC-HAL-272: Separate ColorPicker SV vertex/index accumulation
+        let mut global_color_picker_sv_vertex_offset: u32 = 0;
+        let mut global_color_picker_sv_index_offset: u32 = 0;
+        let mut all_color_picker_sv_vertices: Vec<ColorPickerSvVertex> = Vec::new();
+        let mut all_color_picker_sv_indices: Vec<u32> = Vec::new();
+        // SPEC-HAL-278: Separate RadialGauge vertex/index accumulation
+        let mut global_radial_gauge_vertex_offset: u32 = 0;
+        let mut global_radial_gauge_index_offset: u32 = 0;
+        let mut all_radial_gauge_vertices: Vec<RadialGaugeVertex> = Vec::new();
+        let mut all_radial_gauge_indices: Vec<u32> = Vec::new();
         // SPEC-R-003 Stage 2B: Separate shape vertex/index accumulation
         let mut global_shape_vertex_offset: u32 = 0;
         let mut global_shape_index_offset: u32 = 0;
         let mut all_shape_vertices: Vec<ShapeVertex> = Vec::new();
         let mut all_shape_indices: Vec<u16> = Vec::new();
+        let mut global_text_quad_offset: u32 = 0;
+        let mut global_path_draw_offset: usize = 0;
 
         for surface_desc in draw_plan.surface_stack.iter() {
             let surface_id = surface_desc.id;
@@ -5028,13 +5063,26 @@ impl WgpuRenderer {
                             batch.vertex_range.start += global_image_vertex_offset;
                             batch.index_range.start += global_image_index_offset;
                         }
-                        // These pipelines use dedicated GPU buffers indexed from 0.
-                        // Do NOT add any offset — their batch ranges are already correct.
-                        crate::renderer::batcher::PipelineId::Shadow => {}
-                        crate::renderer::batcher::PipelineId::Gradient => {}
-                        crate::renderer::batcher::PipelineId::ColorPickerSv => {}
-                        crate::renderer::batcher::PipelineId::RadialGauge => {}
-                        crate::renderer::batcher::PipelineId::SdfRect => {} // SPEC-R-022: dedicated SDF rect buffers
+                        crate::renderer::batcher::PipelineId::Shadow => {
+                            batch.vertex_range.start += global_shadow_vertex_offset;
+                            batch.index_range.start += global_shadow_index_offset;
+                        }
+                        crate::renderer::batcher::PipelineId::Gradient => {
+                            batch.vertex_range.start += global_gradient_vertex_offset;
+                            batch.index_range.start += global_gradient_index_offset;
+                        }
+                        crate::renderer::batcher::PipelineId::ColorPickerSv => {
+                            batch.vertex_range.start += global_color_picker_sv_vertex_offset;
+                            batch.index_range.start += global_color_picker_sv_index_offset;
+                        }
+                        crate::renderer::batcher::PipelineId::RadialGauge => {
+                            batch.vertex_range.start += global_radial_gauge_vertex_offset;
+                            batch.index_range.start += global_radial_gauge_index_offset;
+                        }
+                        crate::renderer::batcher::PipelineId::SdfRect => {
+                            batch.vertex_range.start += global_sdf_rect_vertex_offset;
+                            batch.index_range.start += global_sdf_rect_index_offset;
+                        }
                         crate::renderer::batcher::PipelineId::Shape => {
                             batch.vertex_range.start += global_shape_vertex_offset;
                             batch.index_range.start += global_shape_index_offset;
@@ -5067,6 +5115,10 @@ impl WgpuRenderer {
                 // Build text quads for this surface
                 let text_quads =
                     self.build_text_quads_from_surface_primitives(&scene.primitives, scale_factor);
+                let text_quad_offset = global_text_quad_offset;
+                let text_quad_count = text_quads.len() as u32;
+                let path_draw_offset = global_path_draw_offset;
+                let path_draw_count = frame_batches.paths.len();
 
                 // INV-IMG-005 (Compile-Phase Texture Validation):
                 // Every Image batch must reference a registered texture.
@@ -5106,29 +5158,54 @@ impl WgpuRenderer {
                     a: scene.clear_color.a as f64,
                 };
 
-                // Accumulate into global buffers
+                // Accumulate into global buffers. Batch ranges were shifted above;
+                // index values must be rebased too or later surfaces draw surface 0 geometry.
+                let surf_vertex_count = surf_vertices.len() as u32;
+                let surf_index_count = surf_indices.len() as u32;
                 all_vertices.extend(surf_vertices);
-                all_indices.extend(surf_indices);
+                Self::extend_rebased_u16_indices(
+                    &mut all_indices,
+                    surf_indices,
+                    global_vertex_offset,
+                );
 
                 // SPEC-HAL-263: Build and accumulate image vertices for this surface
                 let (surf_image_verts, surf_image_idxs) =
                     Self::build_image_buffers_from_surface_primitives(&scene.primitives);
+                let surf_image_vertex_count = surf_image_verts.len() as u32;
+                let surf_image_index_count = surf_image_idxs.len() as u32;
                 all_image_vertices.extend(surf_image_verts);
-                all_image_indices.extend(surf_image_idxs);
+                Self::extend_rebased_u16_indices(
+                    &mut all_image_indices,
+                    surf_image_idxs,
+                    global_image_vertex_offset,
+                );
 
                 // SPEC-R-013-v2: Build and accumulate shadow vertices for this surface
                 let (surf_shadow_verts, surf_shadow_idxs, surf_shadow_params) =
                     Self::build_shadow_buffers_from_surface_primitives(&scene.primitives);
                 let shadow_params_offsets = self.upload_shadow_params(&surf_shadow_params);
+                let surf_shadow_vertex_count = surf_shadow_verts.len() as u32;
+                let surf_shadow_index_count = surf_shadow_idxs.len() as u32;
                 all_shadow_vertices.extend(surf_shadow_verts);
-                all_shadow_indices.extend(surf_shadow_idxs);
+                Self::extend_rebased_u16_indices(
+                    &mut all_shadow_indices,
+                    surf_shadow_idxs,
+                    global_shadow_vertex_offset,
+                );
 
                 // SPEC-R-012-v2: Build and accumulate gradient vertices for this surface
                 let (surf_gradient_verts, surf_gradient_idxs, surf_gradient_params) =
                     Self::build_gradient_buffers_from_surface_primitives(&scene.primitives);
                 let gradient_params_offsets = self.upload_gradient_params(&surf_gradient_params);
+                let surf_gradient_vertex_count = surf_gradient_verts.len() as u32;
+                let surf_gradient_index_count = surf_gradient_idxs.len() as u32;
                 all_gradient_vertices.extend(surf_gradient_verts);
-                all_gradient_indices.extend(surf_gradient_idxs);
+                Self::extend_rebased_u16_indices(
+                    &mut all_gradient_indices,
+                    surf_gradient_idxs,
+                    global_gradient_vertex_offset,
+                );
 
                 // SPEC-HAL-272: Build and accumulate color picker SV vertices for this surface
                 let (surf_cp_sv_verts, surf_cp_sv_idxs, surf_cp_sv_params) =
@@ -5138,9 +5215,14 @@ impl WgpuRenderer {
                     );
                 let color_picker_sv_params_offsets =
                     self.upload_color_picker_sv_params(&surf_cp_sv_params);
-                if !surf_cp_sv_verts.is_empty() {
-                    self.update_color_picker_sv_gpu_buffers(&surf_cp_sv_verts, &surf_cp_sv_idxs);
-                }
+                let surf_cp_sv_vertex_count = surf_cp_sv_verts.len() as u32;
+                let surf_cp_sv_index_count = surf_cp_sv_idxs.len() as u32;
+                all_color_picker_sv_vertices.extend(surf_cp_sv_verts);
+                Self::extend_rebased_u32_indices(
+                    &mut all_color_picker_sv_indices,
+                    surf_cp_sv_idxs,
+                    global_color_picker_sv_vertex_offset,
+                );
 
                 // SPEC-HAL-278: Build and accumulate radial gauge vertices for this surface
                 let (surf_rg_verts, surf_rg_idxs, surf_rg_params) =
@@ -5149,36 +5231,58 @@ impl WgpuRenderer {
                         scale_factor,
                     );
                 let radial_gauge_params_offsets = self.upload_radial_gauge_params(&surf_rg_params);
-                if !surf_rg_verts.is_empty() {
-                    self.update_radial_gauge_gpu_buffers(&surf_rg_verts, &surf_rg_idxs);
-                }
+                let surf_rg_vertex_count = surf_rg_verts.len() as u32;
+                let surf_rg_index_count = surf_rg_idxs.len() as u32;
+                all_radial_gauge_vertices.extend(surf_rg_verts);
+                Self::extend_rebased_u32_indices(
+                    &mut all_radial_gauge_indices,
+                    surf_rg_idxs,
+                    global_radial_gauge_vertex_offset,
+                );
 
                 // SPEC-R-022: Build and accumulate SDF rect vertices for this surface
                 let (surf_sdf_verts, surf_sdf_idxs) =
                     Self::build_sdf_rect_buffers_from_surface_primitives(&scene.primitives);
+                let surf_sdf_vertex_count = surf_sdf_verts.len() as u32;
+                let surf_sdf_index_count = surf_sdf_idxs.len() as u32;
                 all_sdf_rect_vertices.extend(surf_sdf_verts);
-                all_sdf_rect_indices.extend(surf_sdf_idxs);
+                Self::extend_rebased_u16_indices(
+                    &mut all_sdf_rect_indices,
+                    surf_sdf_idxs,
+                    global_sdf_rect_vertex_offset,
+                );
 
                 // SPEC-R-003 Stage 2B: Build and accumulate shape SDF vertices for this surface
                 let (surf_shape_verts, surf_shape_idxs) =
                     Self::build_shape_buffers_from_surface_primitives(&scene.primitives);
-                let surf_shape_vertex_base = global_shape_vertex_offset;
                 let surf_shape_vertex_count = surf_shape_verts.len() as u32;
                 let surf_shape_index_count = surf_shape_idxs.len() as u32;
                 all_shape_vertices.extend(surf_shape_verts);
-                all_shape_indices.extend(
-                    surf_shape_idxs
-                        .into_iter()
-                        .map(|index| index + surf_shape_vertex_base as u16),
+                Self::extend_rebased_u16_indices(
+                    &mut all_shape_indices,
+                    surf_shape_idxs,
+                    global_shape_vertex_offset,
                 );
 
                 // Update global offsets for next surface
-                global_vertex_offset += scene.total_vertices;
-                global_index_offset += scene.total_indices;
-                global_image_vertex_offset += scene.total_image_vertices;
-                global_image_index_offset += scene.total_image_indices;
+                global_vertex_offset += surf_vertex_count;
+                global_index_offset += surf_index_count;
+                global_image_vertex_offset += surf_image_vertex_count;
+                global_image_index_offset += surf_image_index_count;
+                global_shadow_vertex_offset += surf_shadow_vertex_count;
+                global_shadow_index_offset += surf_shadow_index_count;
+                global_gradient_vertex_offset += surf_gradient_vertex_count;
+                global_gradient_index_offset += surf_gradient_index_count;
+                global_color_picker_sv_vertex_offset += surf_cp_sv_vertex_count;
+                global_color_picker_sv_index_offset += surf_cp_sv_index_count;
+                global_radial_gauge_vertex_offset += surf_rg_vertex_count;
+                global_radial_gauge_index_offset += surf_rg_index_count;
+                global_sdf_rect_vertex_offset += surf_sdf_vertex_count;
+                global_sdf_rect_index_offset += surf_sdf_index_count;
                 global_shape_vertex_offset += surf_shape_vertex_count;
                 global_shape_index_offset += surf_shape_index_count;
+                global_text_quad_offset += text_quad_count;
+                global_path_draw_offset += path_draw_count;
 
                 // Store per-surface compiled data
                 surface_data.insert(
@@ -5186,6 +5290,8 @@ impl WgpuRenderer {
                     SurfaceCompiledData {
                         frame_batches,
                         text_quads,
+                        text_quad_offset,
+                        path_draw_offset,
                         clear_color,
                         rounded_clip_offsets,
                         shadow_params_offsets,
@@ -5211,6 +5317,8 @@ impl WgpuRenderer {
                     SurfaceCompiledData {
                         frame_batches: empty_frame_batches,
                         text_quads: Vec::new(),
+                        text_quad_offset: global_text_quad_offset,
+                        path_draw_offset: global_path_draw_offset,
                         clear_color: wgpu::Color::BLACK,
                         rounded_clip_offsets: HashMap::new(),
                         shadow_params_offsets: HashMap::new(),
@@ -5346,43 +5454,52 @@ impl WgpuRenderer {
         // SPEC-R-012-v2: Upload gradient geometry to dedicated GPU buffers
         self.update_gradient_gpu_buffers(&all_gradient_vertices, &all_gradient_indices);
 
+        // SPEC-HAL-272: Upload ColorPicker SV geometry to dedicated GPU buffers
+        self.update_color_picker_sv_gpu_buffers(
+            &all_color_picker_sv_vertices,
+            &all_color_picker_sv_indices,
+        );
+
+        // SPEC-HAL-278: Upload RadialGauge geometry to dedicated GPU buffers
+        self.update_radial_gauge_gpu_buffers(&all_radial_gauge_vertices, &all_radial_gauge_indices);
+
         // SPEC-R-022: Upload SDF rect geometry to dedicated GPU buffers
         self.update_sdf_rect_gpu_buffers(&all_sdf_rect_vertices, &all_sdf_rect_indices);
 
         // SPEC-R-003 Stage 2B: Upload analytic shape geometry to dedicated GPU buffers
         self.update_shape_gpu_buffers(&all_shape_vertices, &all_shape_indices);
 
-        // INV-SIZE-001: Use first target's dimensions for text rendering
-        let (text_scale_factor, text_physical_w, text_physical_h) =
-            if let Some(first) = target_descriptors.first() {
-                (
-                    first.scale_factor,
-                    first.physical_size.0,
-                    first.physical_size.1,
-                )
-            } else {
-                // No targets - use sensible defaults (nothing to render anyway)
-                (1.0, 1, 1)
+        // SPEC-HAL-163 / SPEC-HAL-266: Text vertices are still uploaded through
+        // one legacy GPU buffer, but each surface's quads must be converted using
+        // that surface's physical size and scale factor before concatenation.
+        let mut text_vertices = Vec::new();
+        let mut text_indices = Vec::new();
+        for surface_desc in draw_plan.surface_stack.iter() {
+            let Some(surface_compiled) = surface_data.get(&surface_desc.id) else {
+                continue;
+            };
+            if surface_compiled.text_quads.is_empty() {
+                continue;
+            }
+            let Some(target) = target_descriptors
+                .iter()
+                .find(|target| target.surface_id == surface_desc.id)
+            else {
+                continue;
             };
 
-        // SPEC-HAL-163: TRANSITIONAL - Build combined text quads for GPU buffer upload
-        // Same rationale as combined FrameBatches above - legacy text buffer path
-        // expects a single Vec<TextQuad> for the entire frame.
-        // MUST iterate in surface_stack order (deterministic), NOT HashMap::values().
-        let mut combined_text_quads = Vec::new();
-        for surface_desc in draw_plan.surface_stack.iter() {
-            if let Some(surface_compiled) = surface_data.get(&surface_desc.id) {
-                combined_text_quads.extend(surface_compiled.text_quads.clone());
-            }
+            let vertex_base = text_vertices.len() as u32;
+            let (surface_text_vertices, surface_text_indices) = Self::build_text_buffers(
+                &surface_compiled.text_quads,
+                target.scale_factor,
+                target.physical_size.0,
+                target.physical_size.1,
+            );
+            text_vertices.extend(surface_text_vertices);
+            Self::extend_rebased_u16_indices(&mut text_indices, surface_text_indices, vertex_base);
         }
 
         // Build and upload text vertex/index buffers
-        let (text_vertices, text_indices) = Self::build_text_buffers(
-            &combined_text_quads,
-            text_scale_factor,
-            text_physical_w,
-            text_physical_h,
-        );
         self.update_text_gpu_buffers(&text_vertices, &text_indices);
 
         // SPEC-R-004: Prepare path batch (clips already uploaded per-target above)
@@ -5789,6 +5906,8 @@ impl WgpuRenderer {
                 color_picker_sv_params_offsets: &surface_compiled.color_picker_sv_params_offsets,
                 radial_gauge_params_offsets: &surface_compiled.radial_gauge_params_offsets,
                 text_quads: &surface_compiled.text_quads,
+                text_quad_offset: surface_compiled.text_quad_offset,
+                path_draw_offset: surface_compiled.path_draw_offset,
             };
             let render_resources = RenderResources {
                 rect_pipeline: &self.rect_pipeline,

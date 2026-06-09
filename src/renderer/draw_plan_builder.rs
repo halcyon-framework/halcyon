@@ -100,16 +100,17 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
     /// # Panics (debug only)
     ///
     /// - INV-BG-TEXT-COHERENCE: If a surface has text but no background-affecting nodes
-    pub fn build_multi(
+    pub fn build_multi<F>(
         &mut self,
         surface_scenes: &HashMap<SurfaceId, SceneGraph>,
         surface_stack: SurfaceStackSnapshot<MultiSurfaceContract>,
         mesh_cache: &mut MeshCache,
-        // TODO(SPEC-264): Single scale_factor applied to all surfaces. For multi-DPI
-        // multi-window, this should become per-surface lookup inside the build loop.
-        scale_factor: f32,
+        scale_factor_for_surface: F,
         current_frame: u64,
-    ) -> DrawPlan<MultiSurfaceContract> {
+    ) -> DrawPlan<MultiSurfaceContract>
+    where
+        F: Fn(SurfaceId) -> f32,
+    {
         let mut surface_data = HashMap::new();
 
         // SPEC-HAL-163: Process each surface's scene independently
@@ -140,6 +141,7 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
             }
 
             if let Some(scene) = scene {
+                let scale_factor = scale_factor_for_surface(surface_id);
                 // Process this surface's scene
                 self.batcher.begin_frame(scene_key);
                 self.batcher
@@ -255,5 +257,44 @@ impl DrawPlanBuilder<MultiSurfaceContract> {
 impl<P: Contract> Default for DrawPlanBuilder<P> {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::compositor::{Compositor, SceneKey};
+    use crate::core::math::RectF;
+    use std::cell::RefCell;
+
+    #[test]
+    fn build_multi_requests_scale_per_surface() {
+        let mut compositor = Compositor::new(RectF::new(0.0, 0.0, 800.0, 600.0));
+        let base_id =
+            compositor.create_surface(0, RectF::new(0.0, 0.0, 800.0, 600.0), SceneKey::BASE);
+        let child_id =
+            compositor.create_surface(1, RectF::new(0.0, 0.0, 320.0, 200.0), SceneKey::new(42));
+
+        let snapshot = compositor.snapshot_multi();
+        let mut surface_scenes = HashMap::new();
+        surface_scenes.insert(base_id, SceneGraph::new());
+        surface_scenes.insert(child_id, SceneGraph::new());
+
+        let seen = RefCell::new(Vec::new());
+        let mut builder = DrawPlanBuilder::new();
+        let _ = builder.build_multi(
+            &surface_scenes,
+            snapshot,
+            &mut MeshCache::new(),
+            |surface_id| {
+                seen.borrow_mut().push(surface_id);
+                1.0
+            },
+            0,
+        );
+
+        let seen = seen.into_inner();
+        assert!(seen.contains(&base_id));
+        assert!(seen.contains(&child_id));
     }
 }
