@@ -3375,6 +3375,16 @@ pub enum NavCommand {
     CloseAllModals,
 }
 
+#[derive(Debug, Clone)]
+pub struct ChildWindowRequest {
+    pub id: WindowId,
+    pub parent: WindowId,
+    pub title: String,
+    pub width: u32,
+    pub height: u32,
+    pub initial_value: String,
+}
+
 /// SPEC-HAL-018: Global application context.
 ///
 /// In the full SPEC this also holds settings, workspace state, data bus,
@@ -3403,6 +3413,10 @@ pub struct AppContext {
     theme_changed: bool,
     /// Screen invalidation requested during handle_input/flush (deferred because entry is popped).
     screen_invalidate_requested: bool,
+    /// Runtime child OS windows requested by screens. App::run owns creation.
+    pending_child_windows: Vec<ChildWindowRequest>,
+    /// Monotonic runtime window ID allocator. WindowId::PRIMARY remains 0.
+    next_runtime_window_id: u64,
     /// SPEC-HAL-295: GPU resources for widgets that perform custom rendering.
     /// None until the renderer is created (populated by App::run).
     gpu_resources: Option<crate::renderer::wgpu_renderer::GpuResources>,
@@ -3421,6 +3435,8 @@ impl AppContext {
             exit_requested: false,
             theme_changed: false,
             screen_invalidate_requested: false,
+            pending_child_windows: Vec::new(),
+            next_runtime_window_id: 1,
             gpu_resources: None,
         }
     }
@@ -3456,6 +3472,31 @@ impl AppContext {
     /// Check and clear the invalidate flag.
     pub fn take_invalidate_requested(&mut self) -> bool {
         std::mem::take(&mut self.screen_invalidate_requested)
+    }
+
+    pub fn request_child_window(
+        &mut self,
+        parent: WindowId,
+        title: impl Into<String>,
+        width: u32,
+        height: u32,
+        initial_value: impl Into<String>,
+    ) -> WindowId {
+        let id = WindowId(self.next_runtime_window_id);
+        self.next_runtime_window_id += 1;
+        self.pending_child_windows.push(ChildWindowRequest {
+            id,
+            parent,
+            title: title.into(),
+            width,
+            height,
+            initial_value: initial_value.into(),
+        });
+        id
+    }
+
+    pub fn take_child_window_requests(&mut self) -> Vec<ChildWindowRequest> {
+        std::mem::take(&mut self.pending_child_windows)
     }
 
     /// SPEC-HAL-018 Stage 9: Queue a navigation command for processing.
@@ -3615,6 +3656,17 @@ impl<'a> ScreenContext<'a> {
     /// The exit will happen at the end of the current frame.
     pub fn request_exit(&mut self) {
         self.app.request_exit();
+    }
+
+    pub fn request_child_window(
+        &mut self,
+        title: impl Into<String>,
+        width: u32,
+        height: u32,
+        initial_value: impl Into<String>,
+    ) -> WindowId {
+        self.app
+            .request_child_window(WindowId::PRIMARY, title, width, height, initial_value)
     }
 
     /// Switch to a different theme at runtime.
@@ -7663,10 +7715,33 @@ impl App {
         };
         use crate::renderer::DrawPlanBuilder;
         use crate::renderer::wgpu_renderer::WgpuRenderer;
+        use std::collections::HashMap;
         use std::sync::Arc;
         use std::time::Instant;
         use winit::event::{Event as WinitEvent, StartCause, WindowEvent as WinitWindowEvent};
         use winit::event_loop::ControlFlow;
+        use winit::keyboard::{Key, NamedKey};
+        use winit::window::WindowId as WinitWindowId;
+
+        struct RuntimeChildWindow {
+            window: Arc<winit::window::Window>,
+            window_id: WindowId,
+            parent_window_id: WindowId,
+            surface_id: crate::compositor::SurfaceId,
+            scale_factor: f32,
+            edit_buffer: String,
+        }
+
+        fn child_text_key(key: &Key) -> Option<char> {
+            match key {
+                Key::Character(text) => text
+                    .chars()
+                    .next()
+                    .filter(|ch| ch.is_ascii_alphabetic() || *ch == ' '),
+                Key::Named(NamedKey::Space) => Some(' '),
+                _ => None,
+            }
+        }
 
         let event_loop = create_event_loop();
         let window_obj = Window::new(
@@ -7811,6 +7886,7 @@ impl App {
         // Resize event coalescing: store pending resize, process once per frame
         // This eliminates the 100-200+ resize events/second on Linux during resize
         let mut pending_resize: Option<winit::dpi::PhysicalSize<u32>> = None;
+        let mut runtime_child_windows: HashMap<WinitWindowId, RuntimeChildWindow> = HashMap::new();
 
         // Linux resize burst pacing: cap frame rate to 60Hz during active resize
         // to prevent compositor starvation that causes jank
@@ -7892,8 +7968,101 @@ impl App {
 
                 match event {
                     WinitEvent::WindowEvent {
-                        event: win_event, ..
+                        window_id,
+                        event: win_event,
                     } => {
+                        if runtime_child_windows.contains_key(&window_id) {
+                            let mut response =
+                                None::<crate::core::signal_bus::SignalPayload>;
+
+                            match win_event {
+                                WinitWindowEvent::CloseRequested => {
+                                    response =
+                                        Some(crate::core::signal_bus::SignalPayload::DialogCancel);
+                                }
+                                WinitWindowEvent::Resized(size) => {
+                                    if size.width > 0 && size.height > 0 {
+                                        if let Some(child) =
+                                            runtime_child_windows.get_mut(&window_id)
+                                        {
+                                            let _ = renderer.resize_render_target(
+                                                child.surface_id,
+                                                (size.width, size.height),
+                                            );
+                                            let logical_w = size.width as f32 / child.scale_factor;
+                                            let logical_h = size.height as f32 / child.scale_factor;
+                                            compositor.set_surface_bounds(
+                                                child.surface_id,
+                                                RectF::new(0.0, 0.0, logical_w, logical_h),
+                                            );
+                                            child.window.request_redraw();
+                                            window.request_redraw();
+                                        }
+                                    }
+                                }
+                                WinitWindowEvent::KeyboardInput { event: key_event, .. } => {
+                                    if key_event.state == winit::event::ElementState::Pressed
+                                        && !key_event.repeat
+                                    {
+                                        if let Some(child) =
+                                            runtime_child_windows.get_mut(&window_id)
+                                        {
+                                            match &key_event.logical_key {
+                                                Key::Named(NamedKey::Escape) => {
+                                                    response = Some(
+                                                        crate::core::signal_bus::SignalPayload::DialogCancel,
+                                                    );
+                                                }
+                                                Key::Named(NamedKey::Enter) => {
+                                                    response = Some(
+                                                        crate::core::signal_bus::SignalPayload::DialogConfirm {
+                                                            value: Some(child.edit_buffer.clone()),
+                                                        },
+                                                    );
+                                                }
+                                                Key::Named(NamedKey::Backspace) => {
+                                                    child.edit_buffer.pop();
+                                                    child.window.request_redraw();
+                                                    window.request_redraw();
+                                                }
+                                                key => {
+                                                    if let Some(ch) = child_text_key(key) {
+                                                        child.edit_buffer.push(ch);
+                                                        child.window.request_redraw();
+                                                        window.request_redraw();
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                WinitWindowEvent::RedrawRequested => {
+                                    window.request_redraw();
+                                }
+                                _ => {}
+                            }
+
+                            if let Some(payload) = response {
+                                if let Some(child) = runtime_child_windows.remove(&window_id) {
+                                    app_root.context.signal_bus.enqueue(
+                                        crate::core::signal_bus::SignalEnvelope::window_to_window(
+                                            child.window_id,
+                                            child.parent_window_id,
+                                            crate::core::signal_bus::SignalKind::Response,
+                                            payload,
+                                        ),
+                                    );
+                                    lifecycle.begin_window_teardown(child.window_id);
+                                    lifecycle.finalize_window_teardown(child.window_id);
+                                    compositor.destroy_surface(child.surface_id);
+                                    let _ = renderer.unregister_render_target(child.surface_id);
+                                    window.request_redraw();
+                                }
+                            }
+
+                            return;
+                        }
+
                         // Track focus state
                         if let WinitWindowEvent::Focused(focused) = &win_event {
                             renderer.set_focused(*focused);
@@ -8656,6 +8825,89 @@ impl App {
                                 // smoothing paths like drag-resize.
                                 app_root.flush_pending_actions_all(&mut widget_tree);
 
+                                for request in app_root.context.take_child_window_requests() {
+                                    let attrs = winit::window::Window::default_attributes()
+                                        .with_title(request.title.clone())
+                                        .with_inner_size(winit::dpi::LogicalSize::new(
+                                            request.width as f64,
+                                            request.height as f64,
+                                        ))
+                                        .with_min_inner_size(winit::dpi::LogicalSize::new(
+                                            240.0,
+                                            120.0,
+                                        ));
+                                    let child_window = match elwt.create_window(attrs) {
+                                        Ok(child_window) => Arc::new(child_window),
+                                        Err(err) => {
+                                            tracing::error!(
+                                                "runtime child window creation failed: {:?}",
+                                                err
+                                            );
+                                            continue;
+                                        }
+                                    };
+
+                                    let child_winit_id = child_window.id();
+                                    let child_scale_factor = child_window.scale_factor() as f32;
+                                    let child_size = child_window.inner_size();
+                                    let child_viewport = RectF::new(
+                                        0.0,
+                                        0.0,
+                                        child_size.width as f32 / child_scale_factor,
+                                        child_size.height as f32 / child_scale_factor,
+                                    );
+                                    let child_surface =
+                                        renderer.create_surface_for_window(child_window.clone());
+                                    let surface_id = compositor.create_surface(
+                                        1,
+                                        child_viewport,
+                                        crate::compositor::SceneKey::new(request.id.0 + 1),
+                                    );
+                                    match renderer.register_render_target(
+                                        surface_id,
+                                        child_surface,
+                                        (child_size.width, child_size.height),
+                                        child_scale_factor,
+                                    ) {
+                                        Ok(()) => {
+                                            lifecycle.register_window(request.id);
+                                            lifecycle.activate_window(request.id);
+                                            runtime_child_windows.insert(
+                                                child_winit_id,
+                                                RuntimeChildWindow {
+                                                    window: child_window.clone(),
+                                                    window_id: request.id,
+                                                    parent_window_id: request.parent,
+                                                    surface_id,
+                                                    scale_factor: child_scale_factor,
+                                                    edit_buffer: request.initial_value,
+                                                },
+                                            );
+                                            app_root.context.signal_bus.enqueue(
+                                                crate::core::signal_bus::SignalEnvelope::window_to_window(
+                                                    request.id,
+                                                    request.parent,
+                                                    crate::core::signal_bus::SignalKind::Notification,
+                                                    crate::core::signal_bus::SignalPayload::Custom {
+                                                        id: 0x4857_4F50,
+                                                        data: b"opened".to_vec(),
+                                                    },
+                                                ),
+                                            );
+                                            child_window.request_redraw();
+                                            window.request_redraw();
+                                            ticker.notify_reason(FrameReason::Forced);
+                                        }
+                                        Err(err) => {
+                                            tracing::error!(
+                                                "runtime child render target registration failed: {:?}",
+                                                err
+                                            );
+                                            compositor.destroy_surface(surface_id);
+                                        }
+                                    }
+                                }
+
                                 // SPEC-HAL-269: Flush dismissed toasts in Phase 2
                                 app_root.context.toast_manager.borrow_mut().flush_dismissed();
                                 app_root.sync_toast_widget(&mut widget_tree);
@@ -9361,9 +9613,16 @@ impl App {
                                 let mut surface_scenes = std::collections::HashMap::new();
                                 let mut scene_slot = Some(scene);
                                 for surface_desc in surface_stack.iter() {
-                                    let surface_scene = scene_slot
-                                        .take()
-                                        .unwrap_or_else(crate::core::scene::SceneGraph::new);
+                                    let surface_scene = if surface_desc.id == base_surface_id {
+                                        scene_slot
+                                            .take()
+                                            .unwrap_or_else(crate::core::scene::SceneGraph::new)
+                                    } else {
+                                        let mut child_scene = crate::core::scene::SceneGraph::new();
+                                        child_scene.clear_color =
+                                            theme.colors.surfaces.level2.into();
+                                        child_scene
+                                    };
                                     surface_scenes.insert(surface_desc.id, surface_scene);
                                 }
 

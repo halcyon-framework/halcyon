@@ -213,6 +213,87 @@ impl Widget for ToastStatsProbe {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+enum OverlayTextRole {
+    Primary,
+    Secondary,
+    Muted,
+}
+
+struct OverlayText {
+    id: WidgetInternalId,
+    text: String,
+    size: f32,
+    role: OverlayTextRole,
+}
+
+impl OverlayText {
+    fn new(text: impl Into<String>, role: OverlayTextRole) -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            text: text.into(),
+            size: 12.0,
+            role,
+        }
+    }
+
+    fn with_size(mut self, size: f32) -> Self {
+        self.size = size;
+        self
+    }
+}
+
+impl WidgetDowncast for OverlayText {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for OverlayText {
+    fn layout(
+        &mut self,
+        cx: &mut LayoutContext,
+        constraints: Constraints,
+        _children: &[NodeId],
+    ) -> LayoutResult {
+        let run = cx.text_engine.shape(&self.text, self.size);
+        LayoutResult::fit(Size::new(
+            run.width.min(constraints.max_width),
+            run.height.min(constraints.max_height),
+        ))
+    }
+
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        let color = match self.role {
+            OverlayTextRole::Primary => cx.theme.colors.typography.primary,
+            OverlayTextRole::Secondary => cx.theme.colors.typography.secondary,
+            OverlayTextRole::Muted => cx.theme.colors.typography.muted,
+        };
+        let run = cx.text_engine.shape(&self.text, self.size);
+        cx.text_engine.draw(&run, rect.x, rect.y, color, cx.scene);
+    }
+
+    fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
+        false
+    }
+
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    fn hit_testable(&self) -> bool {
+        false
+    }
+
+    fn debug_type_name(&self) -> &'static str {
+        "OverlayText"
+    }
+}
+
 fn overlay_menu_items() -> Vec<MenuItem> {
     vec![
         MenuItem::ActionRow {
@@ -270,9 +351,8 @@ fn add_overlay_caption(
     cx.tree.add_child(
         parent,
         Box::new(
-            Label::new(text.into().to_ascii_uppercase())
-                .with_size(12.0)
-                .with_color(cx.app.theme.colors.typography.secondary),
+            OverlayText::new(text.into().to_ascii_uppercase(), OverlayTextRole::Primary)
+                .with_size(12.0),
         ),
         None,
         z,
@@ -289,11 +369,7 @@ fn add_overlay_section(
     add_overlay_caption(cx, parent, z, title);
     cx.tree.add_child(
         parent,
-        Box::new(
-            Label::new(subtitle.into())
-                .with_size(12.0)
-                .with_color(cx.app.theme.colors.typography.muted),
-        ),
+        Box::new(OverlayText::new(subtitle.into(), OverlayTextRole::Muted).with_size(12.0)),
         None,
         z + 1,
     );
@@ -318,21 +394,13 @@ fn add_overlay_status_pair(
         .add_child(parent, Box::new(Flex::row().with_spacing(6.0)), None, z);
     cx.tree.add_child(
         pair,
-        Box::new(
-            Label::new(key.into())
-                .with_size(12.0)
-                .with_color(cx.app.theme.colors.typography.muted),
-        ),
+        Box::new(OverlayText::new(key.into(), OverlayTextRole::Muted).with_size(12.0)),
         None,
         0,
     );
     cx.tree.add_child(
         pair,
-        Box::new(
-            Label::new(value.into())
-                .with_size(12.0)
-                .with_color(cx.app.theme.colors.typography.primary),
-        ),
+        Box::new(Label::new(value.into()).with_size(12.0)),
         None,
         1,
     )
@@ -348,14 +416,14 @@ fn add_overlay_table_row(
         .tree
         .add_child(parent, Box::new(Flex::row().with_spacing(10.0)), None, z);
     for (i, &(text, width, strong)) in columns.iter().enumerate() {
-        let color = if strong {
-            cx.app.theme.colors.typography.primary
+        let role = if strong {
+            OverlayTextRole::Primary
         } else {
-            cx.app.theme.colors.typography.muted
+            OverlayTextRole::Secondary
         };
         let label = cx.tree.add_child(
             line,
-            Box::new(Label::new(text).with_size(12.0).with_color(color)),
+            Box::new(OverlayText::new(text, role).with_size(12.0)),
             None,
             i as i16,
         );
@@ -407,8 +475,8 @@ impl ShowcaseScreen {
 
         cx.tree.add_child(
             outer,
-            Box::new(SectionHeader::new("Overlay Surfaces").with_secondary(
-                "Transient surfaces, placement policy, focus capture, and dismissal routing.",
+            Box::new(SectionHeader::new("Overlays and Windows").with_secondary(
+                "Transient UI surfaces, real modal routing, and verified multi-window runtime state.",
             )),
             None,
             0,
@@ -599,7 +667,30 @@ impl ShowcaseScreen {
             dismiss_toast_button_host,
             Box::new(
                 Button::new(dismiss_toast_button_label)
-                    .with_binding("overlay_dismiss_toasts", writer),
+                    .with_binding("overlay_dismiss_toasts", writer.clone()),
+            ),
+        );
+
+        let button_row_c = cx.tree.add_child(
+            overlay_buttons,
+            Box::new(Flex::row().with_spacing(8.0)),
+            None,
+            3,
+        );
+        let child_window_button_host =
+            cx.tree
+                .add_child(button_row_c, Box::new(Label::new("")), None, 0);
+        let child_window_button_label = cx.tree.add_child(
+            child_window_button_host,
+            Box::new(Label::new("Open Child Window")),
+            None,
+            0,
+        );
+        cx.tree.replace_widget_only(
+            child_window_button_host,
+            Box::new(
+                Button::new(child_window_button_label)
+                    .with_binding("overlay_open_child_window", writer.clone()),
             ),
         );
 
@@ -636,6 +727,11 @@ impl ShowcaseScreen {
             &self.overlay_status,
         ));
         self.overlay_status_label_id = self.overlay_last_action_label_id;
+        let child_state = self
+            .overlay_child_window_id
+            .map(|id| format!("open {:?}", id))
+            .unwrap_or_else(|| "closed".to_string());
+        add_overlay_status_pair(cx, state_row, 4, "Child", &child_state);
 
         let stats_row = cx.tree.add_child(
             outer,
@@ -650,6 +746,24 @@ impl ShowcaseScreen {
             None,
             0,
         );
+
+        z = add_overlay_section(
+            cx,
+            outer,
+            z,
+            "Window demo",
+            "Open Child Window creates an in-process OS window; Enter confirms to parent, Escape cancels.",
+        );
+        let window_row = cx.tree.add_child(
+            outer,
+            Box::new(Flex::row().with_spacing(18.0).with_wrap()),
+            None,
+            z,
+        );
+        z += 1;
+        add_overlay_status_pair(cx, window_row, 0, "Parent", "WindowId(0)");
+        add_overlay_status_pair(cx, window_row, 1, "Child", &child_state);
+        add_overlay_status_pair(cx, window_row, 2, "Value", &self.overlay_child_value);
 
         z = add_overlay_section(
             cx,
@@ -771,8 +885,12 @@ impl ShowcaseScreen {
             (
                 "Multi-window",
                 "shared device",
-                "two OS surfaces",
-                "widgets blocked in demo",
+                if self.overlay_child_window_id.is_some() {
+                    "child open"
+                } else {
+                    "ready"
+                },
+                "App::run child window",
             ),
             (
                 "Signals",
@@ -883,6 +1001,7 @@ impl ShowcaseScreen {
         let mut push_action_toast = false;
         let mut push_toast_burst = false;
         let mut dismiss_toasts = false;
+        let mut open_child_window = false;
         self.binder.bind(cx, |b| {
             if b.bool("overlay_open_context_menu").take().is_some() {
                 open_menu = true;
@@ -904,6 +1023,9 @@ impl ShowcaseScreen {
             }
             if b.bool("overlay_dismiss_toasts").take().is_some() {
                 dismiss_toasts = true;
+            }
+            if b.bool("overlay_open_child_window").take().is_some() {
+                open_child_window = true;
             }
         });
 
@@ -1000,6 +1122,25 @@ impl ShowcaseScreen {
         if dismiss_toasts {
             cx.app.toast_manager.borrow_mut().dismiss_all();
             self.overlay_status = "Visible toasts dismissed".to_string();
+            self.needs_rebuild = true;
+        }
+
+        if open_child_window {
+            if let Some(id) = self.overlay_child_window_id {
+                self.overlay_status = format!("Child {:?} already open", id);
+            } else {
+                let id = cx.request_child_window(
+                    "Showcase Child Window",
+                    420,
+                    220,
+                    self.overlay_child_value.clone(),
+                );
+                self.overlay_child_window_id = Some(id);
+                self.overlay_status = format!(
+                    "Child {:?} requested; type letters, Enter confirms, Escape cancels",
+                    id
+                );
+            }
             self.needs_rebuild = true;
         }
     }

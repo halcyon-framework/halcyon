@@ -3,11 +3,12 @@
 // Content for each section is added in subsequent tasks.
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::FusedInputEvent;
+use halcyon::core::event::{FusedInputEvent, WindowId};
 use halcyon::core::layout::{Alignment, Constraints, EdgeInsets, FlexParams, LayoutResult};
 use halcyon::core::math::RectF;
 use halcyon::core::paint::Color;
 use halcyon::core::scroll_container::HorizontalScrollLink;
+use halcyon::core::signal_bus::{SignalPayload, SignalSource};
 use halcyon::core::theme::Theme;
 use halcyon::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::{NodeId, WidgetDirty};
@@ -108,7 +109,7 @@ impl Section {
             Section::EventLog => "Event Log",
             Section::Console => "Console",
             Section::Navigator => "Navigator",
-            Section::Overlays => "Overlays",
+            Section::Overlays => "Overlays and Windows",
             Section::LiveData => "Live Data",
             Section::PlotQuad => "Plot x4",
             Section::PlotDashboard => "Plot x20",
@@ -717,6 +718,8 @@ struct ShowcaseScreen {
     overlay_dialog_handle: Option<halcyon::model::dialog::DialogHandle>,
     overlay_dialog_strict: bool,
     overlay_status: String,
+    overlay_child_window_id: Option<WindowId>,
+    overlay_child_value: String,
 }
 
 impl ShowcaseScreen {
@@ -769,6 +772,8 @@ impl ShowcaseScreen {
             overlay_dialog_handle: None,
             overlay_dialog_strict: false,
             overlay_status: "No overlay action yet".to_string(),
+            overlay_child_window_id: None,
+            overlay_child_value: "Initial Value".to_string(),
         }
     }
 }
@@ -1137,6 +1142,57 @@ impl Screen for ShowcaseScreen {
         if self.current_section == Section::Overlays {
             return self.handle_overlays_input(event, cx);
         }
+        false
+    }
+
+    fn handle_signal(
+        &mut self,
+        signal: &halcyon::core::signal_bus::SignalEnvelope,
+        cx: &mut ScreenContext<'_>,
+    ) -> bool {
+        let source_window = match signal.source {
+            SignalSource::Window(id) => Some(id),
+            _ => None,
+        };
+
+        match &signal.payload {
+            SignalPayload::DialogConfirm { value } => {
+                if let Some(id) = source_window {
+                    self.overlay_child_window_id = None;
+                    if let Some(value) = value {
+                        self.overlay_child_value = value.clone();
+                        self.overlay_status =
+                            format!("Child {:?} confirmed: {}", id, self.overlay_child_value);
+                    } else {
+                        self.overlay_status = format!("Child {:?} confirmed", id);
+                    }
+                    self.needs_rebuild = true;
+                    cx.invalidate();
+                    return true;
+                }
+            }
+            SignalPayload::DialogCancel => {
+                if let Some(id) = source_window {
+                    self.overlay_child_window_id = None;
+                    self.overlay_status = format!("Child {:?} cancelled", id);
+                    self.needs_rebuild = true;
+                    cx.invalidate();
+                    return true;
+                }
+            }
+            SignalPayload::Custom { id, data } if *id == 0x4857_4F50 => {
+                if let Some(window_id) = source_window {
+                    self.overlay_child_window_id = Some(window_id);
+                    let detail = String::from_utf8_lossy(data);
+                    self.overlay_status = format!("Child {:?} {}", window_id, detail);
+                    self.needs_rebuild = true;
+                    cx.invalidate();
+                    return true;
+                }
+            }
+            _ => {}
+        }
+
         false
     }
 
