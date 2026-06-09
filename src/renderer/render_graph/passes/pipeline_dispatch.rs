@@ -183,6 +183,28 @@ pub(super) fn encode_batches_for_scope<'a>(
                     pass.draw_indexed(batch.index_range.start..batch.index_range.end(), 0, 0..1);
                 }
             }
+            PipelineId::Shape => {
+                if let (Some(pipeline), Some(vb), Some(ib)) = (
+                    render_resources.shape_pipeline,
+                    buffers.shape_vertex_buffer,
+                    buffers.shape_index_buffer,
+                ) {
+                    if current_pipeline != Some(PipelineId::Shape) {
+                        pass.set_pipeline(pipeline);
+                        pass.set_vertex_buffer(0, vb.slice(..));
+                        pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+                        pass.set_bind_group(
+                            0,
+                            render_resources.rect_globals_bind_group,
+                            &[target.globals_offset],
+                        );
+                        current_pipeline = Some(PipelineId::Shape);
+                    }
+
+                    pass.set_scissor_rect(sx, sy, sw, sh);
+                    pass.draw_indexed(batch.index_range.start..batch.index_range.end(), 0, 0..1);
+                }
+            }
             PipelineId::RadialGauge => {
                 if let (Some(vb), Some(ib)) = (
                     buffers.radial_gauge_vertex_buffer,

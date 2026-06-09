@@ -256,6 +256,8 @@ pub struct RenderResources<'a> {
     pub radial_gauge_params_bind_group: &'a wgpu::BindGroup,
     /// Optional SDF rect rendering pipeline.
     pub sdf_rect_pipeline: Option<&'a wgpu::RenderPipeline>,
+    /// Optional analytic shape rendering pipeline.
+    pub shape_pipeline: Option<&'a wgpu::RenderPipeline>,
     /// Image rendering pipeline.
     pub image_pipeline: &'a wgpu::RenderPipeline,
     /// Image texture bind groups keyed by texture id.
@@ -301,6 +303,10 @@ pub struct PipelineBuffers<'a> {
     pub sdf_rect_vertex_buffer: Option<&'a wgpu::Buffer>,
     /// SDF rect index buffer.
     pub sdf_rect_index_buffer: Option<&'a wgpu::Buffer>,
+    /// Shape vertex buffer.
+    pub shape_vertex_buffer: Option<&'a wgpu::Buffer>,
+    /// Shape index buffer.
+    pub shape_index_buffer: Option<&'a wgpu::Buffer>,
     /// Image vertex buffer.
     pub image_vertex_buffer: Option<&'a wgpu::Buffer>,
     /// Image index buffer.

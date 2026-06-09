@@ -28,6 +28,7 @@ use crate::renderer::gpu_arena::{GpuResourceArena, GpuResourceId};
 use crate::renderer::mesh_cache::MeshCache;
 use crate::renderer::path_renderer::PathRenderer;
 use crate::renderer::pipelines::path_pipeline::PathVertex;
+use crate::renderer::pipelines::shape_pipeline::{ShapePipeline, ShapeType, ShapeVertex};
 use crate::renderer::pipelines::text_pipeline::{TextPipeline, create_text_pipeline};
 use crate::renderer::staging_pool::StagingBufferPool;
 use crate::renderer::text_vertex::TextVertex;
@@ -573,6 +574,12 @@ pub struct WgpuRenderer {
     sdf_rect_index_buffer: Option<wgpu::Buffer>,
     sdf_rect_vertex_capacity: u32,
     sdf_rect_index_capacity: u32,
+    // SPEC-R-003 Stage 2B: Analytic shape pipeline geometry buffers
+    shape_pipeline: ShapePipeline,
+    shape_vertex_buffer: Option<wgpu::Buffer>,
+    shape_index_buffer: Option<wgpu::Buffer>,
+    shape_vertex_capacity: u32,
+    shape_index_capacity: u32,
     #[cfg(target_os = "macos")]
     text_engine: BackendTextEngine<CoreTextBackend>,
     #[cfg(target_os = "windows")]
@@ -1219,6 +1226,8 @@ impl WgpuRenderer {
         // SPEC-R-022: SDF RoundedRect pipeline
         let sdf_rect_pipeline =
             Self::create_sdf_rect_pipeline(&device, surface_format, &rect_globals_layout);
+        // SPEC-R-003 Stage 2B: Shape pipeline shares renderer Globals at group(0).
+        let shape_pipeline = ShapePipeline::new(&device, surface_format, &rect_globals_layout);
 
         Self {
             instance,
@@ -1267,6 +1276,11 @@ impl WgpuRenderer {
             sdf_rect_index_buffer: None,
             sdf_rect_vertex_capacity: 0,
             sdf_rect_index_capacity: 0,
+            shape_pipeline,
+            shape_vertex_buffer: None,
+            shape_index_buffer: None,
+            shape_vertex_capacity: 0,
+            shape_index_capacity: 0,
             text_engine,
             vertex_buffer: None,
             index_buffer: None,
@@ -3700,6 +3714,193 @@ impl WgpuRenderer {
         }
     }
 
+    fn push_shape_quad(
+        vertices: &mut Vec<ShapeVertex>,
+        indices: &mut Vec<u16>,
+        rect: RectF,
+        color: [f32; 4],
+        params0: [f32; 4],
+        params1: [f32; 4],
+        shape_type: ShapeType,
+    ) {
+        let base = vertices.len() as u16;
+        let p0 = [rect.x, rect.y];
+        let p1 = [rect.x + rect.width, rect.y];
+        let p2 = [rect.x + rect.width, rect.y + rect.height];
+        let p3 = [rect.x, rect.y + rect.height];
+
+        vertices.push(ShapeVertex::new(
+            p0, p0, color, params0, params1, shape_type,
+        ));
+        vertices.push(ShapeVertex::new(
+            p1, p1, color, params0, params1, shape_type,
+        ));
+        vertices.push(ShapeVertex::new(
+            p2, p2, color, params0, params1, shape_type,
+        ));
+        vertices.push(ShapeVertex::new(
+            p3, p3, color, params0, params1, shape_type,
+        ));
+
+        indices.extend_from_slice(&[base, base + 1, base + 2, base + 2, base + 3, base]);
+    }
+
+    fn build_shape_buffers_from_surface_primitives(
+        primitives: &[crate::renderer::batcher::FlatPrimitive],
+    ) -> (Vec<ShapeVertex>, Vec<u16>) {
+        const AA_PAD: f32 = 1.0;
+
+        let mut vertices = Vec::new();
+        let mut indices = Vec::new();
+
+        for prim in primitives.iter() {
+            match &prim.data {
+                PrimitiveData::Circle {
+                    center,
+                    radius,
+                    color,
+                } if *radius > 0.0 && color.a >= 0.001 => {
+                    let extent = *radius + AA_PAD;
+                    let quad = RectF::new(
+                        center.x - extent,
+                        center.y - extent,
+                        extent * 2.0,
+                        extent * 2.0,
+                    );
+                    let color = [color.r, color.g, color.b, color.a];
+                    let params0 = [center.x, center.y, *radius, 0.0];
+                    Self::push_shape_quad(
+                        &mut vertices,
+                        &mut indices,
+                        quad,
+                        color,
+                        params0,
+                        [0.0; 4],
+                        ShapeType::Circle,
+                    );
+                }
+                PrimitiveData::Ellipse {
+                    center,
+                    radii,
+                    color,
+                } if radii.x > 0.0 && radii.y > 0.0 && color.a >= 0.001 => {
+                    let quad = RectF::new(
+                        center.x - radii.x - AA_PAD,
+                        center.y - radii.y - AA_PAD,
+                        (radii.x + AA_PAD) * 2.0,
+                        (radii.y + AA_PAD) * 2.0,
+                    );
+                    let color = [color.r, color.g, color.b, color.a];
+                    let params0 = [center.x, center.y, radii.x, radii.y];
+                    Self::push_shape_quad(
+                        &mut vertices,
+                        &mut indices,
+                        quad,
+                        color,
+                        params0,
+                        [0.0; 4],
+                        ShapeType::Ellipse,
+                    );
+                }
+                PrimitiveData::Line { a, b, width, color } if *width > 0.0 && color.a >= 0.001 => {
+                    let half_width = *width * 0.5;
+                    let extent = half_width + AA_PAD;
+                    let min_x = a.x.min(b.x) - extent;
+                    let min_y = a.y.min(b.y) - extent;
+                    let max_x = a.x.max(b.x) + extent;
+                    let max_y = a.y.max(b.y) + extent;
+                    let quad = RectF::new(min_x, min_y, max_x - min_x, max_y - min_y);
+                    let color = [color.r, color.g, color.b, color.a];
+                    let params0 = [a.x, a.y, b.x, b.y];
+                    let params1 = [half_width, 0.0, 0.0, 0.0];
+                    Self::push_shape_quad(
+                        &mut vertices,
+                        &mut indices,
+                        quad,
+                        color,
+                        params0,
+                        params1,
+                        ShapeType::Line,
+                    );
+                }
+                PrimitiveData::Polyline {
+                    points,
+                    width,
+                    color,
+                } if *width > 0.0 && color.a >= 0.001 && points.len() >= 2 => {
+                    let half_width = *width * 0.5;
+                    let extent = half_width + AA_PAD;
+                    let color = [color.r, color.g, color.b, color.a];
+                    let params1 = [half_width, 0.0, 0.0, 0.0];
+                    for segment in points.windows(2) {
+                        let a = segment[0];
+                        let b = segment[1];
+                        let min_x = a.x.min(b.x) - extent;
+                        let min_y = a.y.min(b.y) - extent;
+                        let max_x = a.x.max(b.x) + extent;
+                        let max_y = a.y.max(b.y) + extent;
+                        let quad = RectF::new(min_x, min_y, max_x - min_x, max_y - min_y);
+                        let params0 = [a.x, a.y, b.x, b.y];
+                        Self::push_shape_quad(
+                            &mut vertices,
+                            &mut indices,
+                            quad,
+                            color,
+                            params0,
+                            params1,
+                            ShapeType::Polyline,
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        (vertices, indices)
+    }
+
+    fn update_shape_gpu_buffers(&mut self, vertices: &[ShapeVertex], indices: &[u16]) {
+        let vertex_count = vertices.len() as u32;
+        let index_count = indices.len() as u32;
+
+        if vertex_count == 0 || index_count == 0 {
+            return;
+        }
+
+        let need_realloc = self.shape_vertex_buffer.is_none()
+            || vertex_count > self.shape_vertex_capacity
+            || index_count > self.shape_index_capacity;
+
+        if need_realloc {
+            let new_vertex_capacity = (vertex_count * 3 / 2).max(64);
+            let new_index_capacity = (index_count * 3 / 2).max(128);
+
+            self.shape_vertex_buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Shape Vertex Buffer"),
+                size: (new_vertex_capacity as usize * std::mem::size_of::<ShapeVertex>()) as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+
+            self.shape_index_buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Shape Index Buffer"),
+                size: (new_index_capacity as usize * std::mem::size_of::<u16>()) as u64,
+                usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+
+            self.shape_vertex_capacity = new_vertex_capacity;
+            self.shape_index_capacity = new_index_capacity;
+        }
+
+        if let Some(vb) = self.shape_vertex_buffer.clone() {
+            self.stage_buffer_upload(vb, 0, bytemuck::cast_slice(vertices));
+        }
+        if let Some(ib) = self.shape_index_buffer.clone() {
+            self.stage_buffer_upload(ib, 0, bytemuck::cast_slice(indices));
+        }
+    }
+
     /// Convert text quad to NDC using physical coordinates.
     ///
     /// For text rendering, we need pixel-perfect alignment between atlas bitmaps
@@ -4639,6 +4840,11 @@ impl WgpuRenderer {
         // SPEC-R-022: Separate SDF rect vertex/index accumulation
         let mut all_sdf_rect_vertices: Vec<SdfRectVertex> = Vec::new();
         let mut all_sdf_rect_indices: Vec<u16> = Vec::new();
+        // SPEC-R-003 Stage 2B: Separate shape vertex/index accumulation
+        let mut global_shape_vertex_offset: u32 = 0;
+        let mut global_shape_index_offset: u32 = 0;
+        let mut all_shape_vertices: Vec<ShapeVertex> = Vec::new();
+        let mut all_shape_indices: Vec<u16> = Vec::new();
 
         for surface_desc in draw_plan.surface_stack.iter() {
             let surface_id = surface_desc.id;
@@ -4829,6 +5035,10 @@ impl WgpuRenderer {
                         crate::renderer::batcher::PipelineId::ColorPickerSv => {}
                         crate::renderer::batcher::PipelineId::RadialGauge => {}
                         crate::renderer::batcher::PipelineId::SdfRect => {} // SPEC-R-022: dedicated SDF rect buffers
+                        crate::renderer::batcher::PipelineId::Shape => {
+                            batch.vertex_range.start += global_shape_vertex_offset;
+                            batch.index_range.start += global_shape_index_offset;
+                        }
                         _ => {
                             batch.vertex_range.start += global_vertex_offset;
                             batch.index_range.start += global_index_offset;
@@ -4949,11 +5159,26 @@ impl WgpuRenderer {
                 all_sdf_rect_vertices.extend(surf_sdf_verts);
                 all_sdf_rect_indices.extend(surf_sdf_idxs);
 
+                // SPEC-R-003 Stage 2B: Build and accumulate shape SDF vertices for this surface
+                let (surf_shape_verts, surf_shape_idxs) =
+                    Self::build_shape_buffers_from_surface_primitives(&scene.primitives);
+                let surf_shape_vertex_base = global_shape_vertex_offset;
+                let surf_shape_vertex_count = surf_shape_verts.len() as u32;
+                let surf_shape_index_count = surf_shape_idxs.len() as u32;
+                all_shape_vertices.extend(surf_shape_verts);
+                all_shape_indices.extend(
+                    surf_shape_idxs
+                        .into_iter()
+                        .map(|index| index + surf_shape_vertex_base as u16),
+                );
+
                 // Update global offsets for next surface
                 global_vertex_offset += scene.total_vertices;
                 global_index_offset += scene.total_indices;
                 global_image_vertex_offset += scene.total_image_vertices;
                 global_image_index_offset += scene.total_image_indices;
+                global_shape_vertex_offset += surf_shape_vertex_count;
+                global_shape_index_offset += surf_shape_index_count;
 
                 // Store per-surface compiled data
                 surface_data.insert(
@@ -5123,6 +5348,9 @@ impl WgpuRenderer {
 
         // SPEC-R-022: Upload SDF rect geometry to dedicated GPU buffers
         self.update_sdf_rect_gpu_buffers(&all_sdf_rect_vertices, &all_sdf_rect_indices);
+
+        // SPEC-R-003 Stage 2B: Upload analytic shape geometry to dedicated GPU buffers
+        self.update_shape_gpu_buffers(&all_shape_vertices, &all_shape_indices);
 
         // INV-SIZE-001: Use first target's dimensions for text rendering
         let (text_scale_factor, text_physical_w, text_physical_h) =
@@ -5575,6 +5803,7 @@ impl WgpuRenderer {
                 radial_gauge_pipeline: &self.radial_gauge_pipeline,
                 radial_gauge_params_bind_group: &self.radial_gauge_params_bind_group,
                 sdf_rect_pipeline: self.sdf_rect_pipeline.as_ref(),
+                shape_pipeline: self.shape_pipeline.pipeline(),
                 image_pipeline: &self.image_pipeline,
                 image_bind_groups: &image_bind_groups,
                 image_index_capacity: self.image_index_capacity,
@@ -5597,6 +5826,8 @@ impl WgpuRenderer {
                 radial_gauge_index_buffer: self.radial_gauge_index_buffer.as_ref(),
                 sdf_rect_vertex_buffer: self.sdf_rect_vertex_buffer.as_ref(),
                 sdf_rect_index_buffer: self.sdf_rect_index_buffer.as_ref(),
+                shape_vertex_buffer: self.shape_vertex_buffer.as_ref(),
+                shape_index_buffer: self.shape_index_buffer.as_ref(),
                 image_vertex_buffer: self.image_vertex_buffer.as_ref(),
                 image_index_buffer: self.image_index_buffer.as_ref(),
                 text_vertex_buffer: self.text_vertex_buffer.as_ref(),
@@ -5810,5 +6041,62 @@ mod tests {
             "RadialGaugeParamsUniform is {} bytes, exceeds 256-byte slot",
             size
         );
+    }
+
+    #[test]
+    fn shape_buffer_builder_expands_primitives_to_sdf_quads() {
+        use crate::core::math::Point;
+        use crate::renderer::batcher::{ClipState, DrawBatchKey, FlatPrimitive};
+
+        let primitives = vec![
+            FlatPrimitive {
+                key: DrawBatchKey::shape(0, ShapeType::Circle as u8, 0),
+                data: PrimitiveData::Circle {
+                    center: Point::new(10.0, 20.0),
+                    radius: 5.0,
+                    color: Color::WHITE,
+                },
+                clip_state: ClipState::none(),
+                order_key: 0,
+            },
+            FlatPrimitive {
+                key: DrawBatchKey::shape(0, ShapeType::Line as u8, 0),
+                data: PrimitiveData::Line {
+                    a: Point::new(0.0, 0.0),
+                    b: Point::new(10.0, 0.0),
+                    width: 2.0,
+                    color: Color::WHITE,
+                },
+                clip_state: ClipState::none(),
+                order_key: 1,
+            },
+            FlatPrimitive {
+                key: DrawBatchKey::shape(0, ShapeType::Polyline as u8, 0),
+                data: PrimitiveData::Polyline {
+                    points: vec![
+                        Point::new(0.0, 0.0),
+                        Point::new(10.0, 0.0),
+                        Point::new(10.0, 10.0),
+                    ],
+                    width: 2.0,
+                    color: Color::WHITE,
+                },
+                clip_state: ClipState::none(),
+                order_key: 2,
+            },
+        ];
+
+        let (vertices, indices) =
+            WgpuRenderer::build_shape_buffers_from_surface_primitives(&primitives);
+
+        assert_eq!(vertices.len(), 16);
+        assert_eq!(indices.len(), 24);
+        assert_eq!(vertices[0].shape_type, ShapeType::Circle as u32);
+        assert_eq!(vertices[4].shape_type, ShapeType::Line as u32);
+        assert_eq!(vertices[8].shape_type, ShapeType::Polyline as u32);
+        assert_eq!(vertices[12].shape_type, ShapeType::Polyline as u32);
+        assert_eq!(vertices[0].params0, [10.0, 20.0, 5.0, 0.0]);
+        assert_eq!(vertices[4].params0, [0.0, 0.0, 10.0, 0.0]);
+        assert_eq!(vertices[4].params1[0], 1.0);
     }
 }

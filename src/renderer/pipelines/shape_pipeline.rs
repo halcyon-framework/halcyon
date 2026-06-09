@@ -79,6 +79,25 @@ impl ShapeVertex {
             attributes: &Self::ATTRIBUTES,
         }
     }
+
+    pub fn new(
+        position: [f32; 2],
+        local_pos: [f32; 2],
+        color: [f32; 4],
+        params0: [f32; 4],
+        params1: [f32; 4],
+        shape_type: ShapeType,
+    ) -> Self {
+        Self {
+            position,
+            local_pos,
+            color,
+            params0,
+            params1,
+            shape_type: shape_type as u32,
+            _pad: [0; 3],
+        }
+    }
 }
 
 /// Shape pipeline for GPU path rendering
@@ -231,6 +250,23 @@ mod tests {
                 format: wgpu::VertexFormat::Uint32,
             }
         );
+    }
+
+    #[test]
+    fn test_shape_vertex_constructor_sets_type_and_padding() {
+        let vertex = ShapeVertex::new(
+            [1.0, 2.0],
+            [3.0, 4.0],
+            [0.25, 0.5, 0.75, 1.0],
+            [5.0, 6.0, 7.0, 8.0],
+            [9.0, 10.0, 11.0, 12.0],
+            ShapeType::Polyline,
+        );
+
+        assert_eq!(vertex.position, [1.0, 2.0]);
+        assert_eq!(vertex.local_pos, [3.0, 4.0]);
+        assert_eq!(vertex.shape_type, 3);
+        assert_eq!(vertex._pad, [0; 3]);
     }
 
     #[test]

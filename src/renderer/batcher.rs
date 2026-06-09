@@ -2226,6 +2226,8 @@ impl Batcher {
         let mut radial_gauge_index_offset: u32 = 0;
         let mut sdf_rect_vertex_offset: u32 = 0;
         let mut sdf_rect_index_offset: u32 = 0;
+        let mut shape_vertex_offset: u32 = 0;
+        let mut shape_index_offset: u32 = 0;
 
         for prim in &self.primitives {
             // Check if we can extend the current batch
@@ -2254,6 +2256,7 @@ impl Batcher {
                         (radial_gauge_vertex_offset, radial_gauge_index_offset)
                     }
                     PipelineId::SdfRect => (sdf_rect_vertex_offset, sdf_rect_index_offset),
+                    PipelineId::Shape => (shape_vertex_offset, shape_index_offset),
                     _ => (rect_vertex_offset, rect_index_offset),
                 };
                 current_batch = Some(BatchBuilder::new(
@@ -2293,6 +2296,10 @@ impl Batcher {
                     PipelineId::SdfRect => {
                         sdf_rect_vertex_offset += v_count;
                         sdf_rect_index_offset += i_count;
+                    }
+                    PipelineId::Shape => {
+                        shape_vertex_offset += v_count;
+                        shape_index_offset += i_count;
                     }
                     _ => {
                         rect_vertex_offset += v_count;
@@ -2478,11 +2485,13 @@ pub(crate) fn primitive_vertex_index_count(data: &PrimitiveData) -> (u32, u32) {
         PrimitiveData::RoundedRect { .. } => (4, 6), // SPEC-HAL-085: Rect pipeline with shader AA
         PrimitiveData::Text { .. } => (0, 0),        // Text handled separately
         PrimitiveData::Image { .. } => (4, 6),       // Same as rect
-        // SPEC-R-003: Shape primitives (Stage 1 - no geometry yet)
-        PrimitiveData::Circle { .. } => (0, 0), // TODO: SDF quad in Stage 2+
-        PrimitiveData::Ellipse { .. } => (0, 0), // TODO: SDF quad in Stage 2+
-        PrimitiveData::Line { .. } => (0, 0),   // TODO: Line geometry in Stage 2+
-        PrimitiveData::Polyline { .. } => (0, 0), // TODO: Polyline geometry in Stage 2+
+        PrimitiveData::Circle { .. } => (4, 6),      // SPEC-R-003: one SDF quad
+        PrimitiveData::Ellipse { .. } => (4, 6),     // SPEC-R-003: one SDF quad
+        PrimitiveData::Line { .. } => (4, 6),        // SPEC-R-003: one segment quad
+        PrimitiveData::Polyline { points, .. } => {
+            let segment_count = points.len().saturating_sub(1) as u32;
+            (segment_count * 4, segment_count * 6)
+        }
         PrimitiveData::Shadow { .. } => (4, 6), // One quad per shadow
         PrimitiveData::GradientRect { .. } => (4, 6), // One quad per gradient rect
         PrimitiveData::ColorPickerSv { .. } => (4, 6), // SPEC-HAL-272: One quad per SV square
@@ -2623,6 +2632,40 @@ mod tests {
 
         assert!(batcher.primitives().is_empty());
         assert!(batcher.path_draws().is_empty());
+    }
+
+    #[test]
+    fn test_shape_primitive_vertex_index_counts() {
+        let circle = PrimitiveData::Circle {
+            center: Point::new(10.0, 20.0),
+            radius: 5.0,
+            color: Color::WHITE,
+        };
+        let ellipse = PrimitiveData::Ellipse {
+            center: Point::new(10.0, 20.0),
+            radii: Point::new(8.0, 4.0),
+            color: Color::WHITE,
+        };
+        let line = PrimitiveData::Line {
+            a: Point::new(0.0, 0.0),
+            b: Point::new(10.0, 0.0),
+            width: 2.0,
+            color: Color::WHITE,
+        };
+        let polyline = PrimitiveData::Polyline {
+            points: vec![
+                Point::new(0.0, 0.0),
+                Point::new(10.0, 0.0),
+                Point::new(10.0, 10.0),
+            ],
+            width: 2.0,
+            color: Color::WHITE,
+        };
+
+        assert_eq!(primitive_vertex_index_count(&circle), (4, 6));
+        assert_eq!(primitive_vertex_index_count(&ellipse), (4, 6));
+        assert_eq!(primitive_vertex_index_count(&line), (4, 6));
+        assert_eq!(primitive_vertex_index_count(&polyline), (8, 12));
     }
 
     #[test]

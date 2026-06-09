@@ -115,6 +115,7 @@ impl RenderGraph {
                     radial_gauge_pipeline: render_resources.radial_gauge_pipeline,
                     radial_gauge_params_bind_group: render_resources.radial_gauge_params_bind_group,
                     sdf_rect_pipeline: render_resources.sdf_rect_pipeline,
+                    shape_pipeline: render_resources.shape_pipeline,
                     image_pipeline: render_resources.image_pipeline,
                     image_bind_groups: render_resources.image_bind_groups,
                     image_index_capacity: render_resources.image_index_capacity,

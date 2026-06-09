@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.27.3-alpha] — 2026-06-09
+
+### Added
+- **Analytic SDF shape renderer submission** (`src/renderer/wgpu_renderer.rs`, `src/renderer/batcher.rs`, `src/renderer/render_graph/`) — wires the active `ShapePipeline` into renderer resources, render graph dispatch, dedicated shape vertex/index buffers, and SDF quad generation for circle, ellipse, line, and polyline primitive batches while preserving existing path-based scene shape routing.
+
 ## [0.27.2-alpha] — 2026-06-09
 
 ### Fixed
