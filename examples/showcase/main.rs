@@ -714,7 +714,8 @@ struct ShowcaseScreen {
         halcyon::model::context_menu::ContextMenuHandle,
         halcyon::model::context_menu::SelectionSink,
     )>,
-    overlay_live_state_panel_id: Option<NodeId>,
+    overlay_status_grid_id: Option<NodeId>,
+    overlay_toast_manager: Option<Rc<std::cell::RefCell<halcyon::model::toast::ToastManager>>>,
     overlay_menu_button_id: Option<NodeId>,
     overlay_dialog_handle: Option<halcyon::model::dialog::DialogHandle>,
     overlay_dialog_strict: bool,
@@ -766,7 +767,8 @@ impl ShowcaseScreen {
             console_next_gen: Instant::now(),
             console_burst_remaining: 0,
             overlay_context_menu: None,
-            overlay_live_state_panel_id: None,
+            overlay_status_grid_id: None,
+            overlay_toast_manager: None,
             overlay_menu_button_id: None,
             overlay_dialog_handle: None,
             overlay_dialog_strict: false,
@@ -942,7 +944,8 @@ impl Screen for ShowcaseScreen {
         self.ws_textarea_id = None;
         self.ws_words_label_id = None;
         self.ws_chars_label_id = None;
-        self.overlay_live_state_panel_id = None;
+        self.overlay_status_grid_id = None;
+        self.overlay_toast_manager = None;
         self.overlay_menu_button_id = None;
 
         // Writer for the header theme toggle (read back in flush_pending_actions).
@@ -1336,19 +1339,67 @@ impl Screen for ShowcaseScreen {
                 .overlay_child_window_id
                 .map(|id| format!("open {:?}", id))
                 .unwrap_or_else(|| "closed".to_string());
-            if let Some(id) = self.overlay_live_state_panel_id {
+            if let (Some(id), Some(manager)) = (
+                self.overlay_status_grid_id,
+                self.overlay_toast_manager.as_ref(),
+            ) {
+                let stats = manager.borrow().stats();
+                let toast_state = if stats.active > 0 || stats.pending > 0 || stats.queue_len > 0 {
+                    "active"
+                } else {
+                    "idle"
+                };
                 if let Some(node) = tree.node_mut(id) {
-                    if let Some(panel) = node
+                    if let Some(grid) = node
                         .widget
                         .as_any_mut()
-                        .downcast_mut::<tab_overlays::OverlayLiveStatePanel>()
+                        .downcast_mut::<halcyon::widgets::StatusGrid>()
                     {
-                        panel.update_snapshot(
-                            menu_state,
-                            dialog_state,
-                            self.overlay_status.as_str(),
-                            child_state,
-                            self.overlay_child_value.as_str(),
+                        grid.set_readout(
+                            vec![
+                                halcyon::widgets::StatusGridCell::new("MENU", menu_state),
+                                halcyon::widgets::StatusGridCell::new("DIALOG", dialog_state),
+                                halcyon::widgets::StatusGridCell::new("TOAST", toast_state),
+                                halcyon::widgets::StatusGridCell::new("PARENT", "WindowId(0)"),
+                                halcyon::widgets::StatusGridCell::new(
+                                    "CHILD",
+                                    child_state.as_str(),
+                                ),
+                                halcyon::widgets::StatusGridCell::new(
+                                    "VALUE",
+                                    self.overlay_child_value.as_str(),
+                                ),
+                            ],
+                            vec![halcyon::widgets::StatusGridWideRow::new(
+                                "LAST ACTION",
+                                self.overlay_status.as_str(),
+                            )],
+                            vec![
+                                halcyon::widgets::StatusGridMetric::new(
+                                    "PUSHED",
+                                    stats.total_pushed.to_string(),
+                                ),
+                                halcyon::widgets::StatusGridMetric::new(
+                                    "QUEUE",
+                                    stats.queue_len.to_string(),
+                                ),
+                                halcyon::widgets::StatusGridMetric::new(
+                                    "ACTIVE",
+                                    stats.active.to_string(),
+                                ),
+                                halcyon::widgets::StatusGridMetric::new(
+                                    "VISIBLE",
+                                    stats.visible.to_string(),
+                                ),
+                                halcyon::widgets::StatusGridMetric::new(
+                                    "DISMISSED",
+                                    stats.dismissed.to_string(),
+                                ),
+                                halcyon::widgets::StatusGridMetric::new(
+                                    "FLUSHED",
+                                    stats.flushed_dismissed.to_string(),
+                                ),
+                            ],
                         );
                         node.dirty_flags = WidgetDirty::PaintOnly;
                     }

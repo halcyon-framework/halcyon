@@ -60,6 +60,7 @@ pub mod radio_button;
 pub mod radio_group;
 pub mod radio_group_widget;
 pub mod range_slider;
+pub mod readout;
 pub mod screen_host;
 pub mod scroll_area;
 pub mod scrollbar;
@@ -99,6 +100,12 @@ pub use radio_group_widget::RadioGroupId;
 
 // SPEC-HAL-201: ComboBox (Resolver-Driven, Zero Semantics)
 pub use combo_box::ComboBox;
+
+// Compact paint-only data readouts.
+pub use readout::{
+    KeyValueItem, KeyValueStrip, ReadoutCell, ReadoutColumn, ReadoutTable, ReadoutTextOverflow,
+    StatusGrid, StatusGridCell, StatusGridMetric, StatusGridWideRow,
+};
 
 // SPEC-HAL-187/188: ListView (TabularSubstrate consumer)
 pub use list_view::ListView;
