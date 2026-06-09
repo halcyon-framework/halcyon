@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.27.2-alpha] — 2026-06-09
+
+### Fixed
+- **ComboBox affordance polish** (`src/widgets/combo_box.rs`) — restores the right-side dropdown affordance above the recessed field fill and keeps the separator inside the editable body so it no longer cuts through the focused border.
+
 ## [0.27.1-alpha] — 2026-06-09
 
 ### Fixed

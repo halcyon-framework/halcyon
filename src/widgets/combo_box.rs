@@ -1154,13 +1154,24 @@ impl Widget for ComboBox {
 
         // 3. Subtle separator between text area and affordance
         // SPEC-HAL-093 v3: 1-physical-pixel thickness, snapped to physical pixel grid.
+        //
+        // This must be path-painted above the inset rounded fill. A plain
+        // `push_rect` routes through the rect pipeline, which is rendered before
+        // the path fill used for the ComboBox shell; that made the separator and
+        // affordance vanish behind the field background.
+        let affordance_layer = LAYER_CONTENT + 2;
         let sep_x = snap_to_physical(rect.x + rect.width - aw, scale);
-        let sep_top = by + one_px;
-        let sep_bottom = bb - one_px;
-        cx.scene.push_rect(
+        // Keep the divider inside the editable body. When focused/captured,
+        // the outer shell thickens; a full-height separator would cut through
+        // that blue focus edge and make the control look unfinished.
+        let sep_inset = edge_thick + 2.0 * one_px;
+        let sep_top = by + sep_inset;
+        let sep_bottom = bb - sep_inset;
+        cx.scene.push_rounded_rect(
             RectF::new(sep_x, sep_top, one_px, (sep_bottom - sep_top).max(0.0)),
             t.colors.borders.subtle,
-            LAYER_CONTENT,
+            RoundedCorners::uniform(0.5),
+            affordance_layer,
             None,
         );
 
@@ -1188,7 +1199,7 @@ impl Widget for ComboBox {
                 RectF::new(bar_x, bar_y, bar_width, bar_height),
                 indicator_color,
                 bar_radius,
-                LAYER_CONTENT,
+                affordance_layer,
                 None,
             );
         } else {
@@ -1200,14 +1211,14 @@ impl Widget for ComboBox {
                 RectF::new(bar_x, top_y, bar_width, bar_height),
                 indicator_color,
                 bar_radius,
-                LAYER_CONTENT,
+                affordance_layer,
                 None,
             );
             cx.scene.push_rounded_rect(
                 RectF::new(bar_x, top_y + bar_height + gap, bar_width, bar_height),
                 indicator_color,
                 bar_radius,
-                LAYER_CONTENT,
+                affordance_layer,
                 None,
             );
         }
