@@ -502,6 +502,44 @@ fn set_projected_view_called_from_single_runtime_location() {
     }
 }
 
+#[test]
+fn runtime_frame_loops_pull_navigation_projection() {
+    let app = std::fs::read_to_string("src/core/app.rs").expect("read app.rs");
+    let constructor_sites: Vec<_> = app
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| {
+            let trimmed = line.trim();
+            !trimmed.starts_with("//")
+                && trimmed
+                    .contains("NavigationSurfaceOrchestrator::new_with_existing_root_surface(")
+        })
+        .map(|(idx, line)| format!("{}: {}", idx + 1, line.trim()))
+        .collect();
+    let pull_sites: Vec<_> = app
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| {
+            let trimmed = line.trim();
+            !trimmed.starts_with("//") && trimmed.starts_with("pull_navigation_projection(")
+        })
+        .map(|(idx, line)| format!("{}: {}", idx + 1, line.trim()))
+        .collect();
+
+    assert_eq!(
+        constructor_sites.len(),
+        2,
+        "SPEC-HAL-248: App::run and run_ui_loop must each construct a NavigationSurfaceOrchestrator using the existing base surface.\n{}",
+        constructor_sites.join("\n")
+    );
+    assert_eq!(
+        pull_sites.len(),
+        2,
+        "SPEC-HAL-248: App::run and run_ui_loop must each call pull_navigation_projection().\n{}",
+        pull_sites.join("\n")
+    );
+}
+
 // ============================================================================
 // Guard 5 validation: Prove receiver-anchored matching does NOT false-positive
 // on unrelated .project() / .apply_projection() calls.

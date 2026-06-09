@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.27.7-alpha] — 2026-06-09
+
+### Fixed
+- **Navigation projection in main app loop** (`src/core/app.rs`, `src/tests/navigation_projection_boundary_guard.rs`) — wires `NavigationSurfaceOrchestrator` into the winit `App::run` frame loop using the existing base surface and pulls projection into `ScreenHost` before view rebuild, matching the active `run_ui_loop` SPEC-HAL-248 path.
+
 ## [0.27.6-alpha] — 2026-06-09
 
 ### Fixed

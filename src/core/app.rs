@@ -7265,6 +7265,14 @@ impl App {
         let mut compositor = crate::compositor::Compositor::new(viewport_rect);
         let base_surface_id =
             compositor.create_surface(0, viewport_rect, crate::compositor::SceneKey::BASE);
+        // SPEC-HAL-248: Main winit frame loop owns the same projection pull path as run_ui_loop.
+        let nav_orchestrator = NavigationSurfaceOrchestrator::new_with_existing_root_surface(
+            NavigationHost::new(NavigationNodeId(1)),
+            viewport_rect,
+            base_surface_id,
+            &mut compositor,
+            Box::new(IncrementalSceneKeyAllocator::new()),
+        );
 
         // SPEC-HAL-081B: Register the render target for the base surface
         renderer
@@ -8200,6 +8208,14 @@ impl App {
                                     elwt.exit();
                                     return;
                                 }
+
+                                // SPEC-HAL-248: Pull navigation projection into ScreenHost.
+                                pull_navigation_projection(
+                                    &nav_orchestrator,
+                                    &compositor,
+                                    &mut widget_tree,
+                                    screen_host,
+                                );
 
                                 // Rebuild active view
                                 app_root.rebuild_active_view(&mut widget_tree);
