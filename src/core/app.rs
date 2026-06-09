@@ -2985,6 +2985,15 @@ pub fn run_ui_loop<F>(
                 continue;
             }
 
+            let input_root = app_root.active_input_root_node();
+            if let Some(modal_root) = app_root.active_modal_input_root_node() {
+                event_router.enforce_modal_input_boundary(
+                    &mut widget_tree,
+                    modal_root,
+                    domain_state,
+                );
+            }
+
             // SPEC-HAL-021 Stage 5 / SPEC-HAL-038 Stage 6: Construct animation
             // capability BEFORE dispatch_engine_action so keyboard activation
             // (Enter/Space/i via binding registry → handle_engine_action →
@@ -3002,7 +3011,7 @@ pub fn run_ui_loop<F>(
                 &mut app_root.context.registry.binding_registry,
                 &mut event_router,
                 &mut widget_tree,
-                active_root,
+                input_root,
                 domain_state,
                 text_engine.as_mut(),
                 animation,
@@ -3021,7 +3030,7 @@ pub fn run_ui_loop<F>(
             event_router.route_input_event(
                 &mut widget_tree,
                 event,
-                Some(active_root),
+                Some(input_root),
                 text_engine.as_mut(),
                 animation,
                 domain_state,
@@ -3103,11 +3112,11 @@ pub fn run_ui_loop<F>(
             "INV-151-PRIMARY-ONLY: Focus scope sync uses primary domain; multi-window requires per-window trees"
         );
         let modal_nodes = app_root.modal_mounted_nodes();
-        event_router.sync_focus_scopes(
-            &mut widget_tree,
-            &modal_nodes,
-            interaction_domains.primary_state_mut(),
-        );
+        {
+            let domain_state = interaction_domains.primary_state_mut();
+            event_router.sync_focus_scopes(&mut widget_tree, &modal_nodes, domain_state);
+            event_router.ensure_focus_within_active_scope(&mut widget_tree, domain_state);
+        }
 
         // 9. Check throttling - sleep to avoid busy-spinning when idle
         // SPEC-HAL-041: Use frame_time.now, not a separate Instant::now() call
@@ -4205,6 +4214,10 @@ pub struct AppRoot {
     /// On rebuild_active_view:
     ///   - For each pending teardown: remove widget from tree (unmount)
     pending_widget_teardowns: Vec<NodeId>,
+    /// SPEC-HAL-137 INV-OVL-INPUT-1: when PointerDown outside a modal dismisses
+    /// it, the rest of that physical pointer sequence is still owned by the
+    /// dismissed modal boundary and must not click through to base content.
+    modal_dismiss_pointer_sequence_active: bool,
     /// SPEC-HAL-269: Mounted toast widget node (non-modal overlay).
     toast_widget_node: Option<NodeId>,
 }
@@ -4226,6 +4239,7 @@ impl AppRoot {
             root_node,
             base_screen_node: None,
             pending_widget_teardowns: Vec::new(),
+            modal_dismiss_pointer_sequence_active: false,
             toast_widget_node: None,
         }
     }
@@ -4242,6 +4256,19 @@ impl AppRoot {
     /// Stage 3: just returns the base root. Modal/screen composition comes later.
     pub fn active_root_node(&self) -> NodeId {
         self.root_node
+    }
+
+    /// SPEC-HAL-137 INV-OVL-INPUT-1: the active modal subtree is the
+    /// only widget-tree input root while a modal is mounted.
+    pub fn active_modal_input_root_node(&self) -> Option<NodeId> {
+        self.modals.top_entry().and_then(|entry| entry.mounted_node)
+    }
+
+    /// SPEC-HAL-137 INV-OVL-INPUT-1: base content is the input root only
+    /// when no mounted modal exists.
+    pub fn active_input_root_node(&self) -> NodeId {
+        self.active_modal_input_root_node()
+            .unwrap_or_else(|| self.active_root_node())
     }
 
     // ========================================================================
@@ -4836,6 +4863,25 @@ impl AppRoot {
     ) -> bool {
         use crate::core::event::FusedInputEvent;
 
+        if self.modal_dismiss_pointer_sequence_active {
+            match event {
+                FusedInputEvent::PointerMove { .. }
+                | FusedInputEvent::PointerUp { .. }
+                | FusedInputEvent::DragStart { .. }
+                | FusedInputEvent::DragUpdate { .. }
+                | FusedInputEvent::DragEnd { .. } => {
+                    if matches!(
+                        event,
+                        FusedInputEvent::PointerUp { .. } | FusedInputEvent::DragEnd { .. }
+                    ) {
+                        self.modal_dismiss_pointer_sequence_active = false;
+                    }
+                    return true;
+                }
+                _ => {}
+            }
+        }
+
         if self.overlay_root.is_empty() {
             return false;
         }
@@ -4871,6 +4917,7 @@ impl AppRoot {
                         .unwrap_or(false);
                     if should_dismiss {
                         self.close_modal();
+                        self.modal_dismiss_pointer_sequence_active = true;
                     }
                 }
 
@@ -4929,11 +4976,12 @@ impl AppRoot {
             }
         }
 
+        if self.handle_overlay_pointer_shielding(event) {
+            return true;
+        }
+
         if !self.overlay_root.is_empty() {
             if self.handle_fused_input_pre(event) {
-                return true;
-            }
-            if self.handle_overlay_pointer_shielding(event) {
                 return true;
             }
             return false;
@@ -5200,8 +5248,67 @@ mod app_root_toast_tests {
 #[cfg(test)]
 mod app_root_overlay_input_tests {
     use super::*;
-    use crate::core::event::{KeyCode, Modifiers, PointerButton, PointerDevice};
+    use crate::core::event::{
+        InteractionDomainState, KeyCode, Modifiers, PointerButton, PointerDevice,
+    };
+    use crate::core::layout::LayoutResult;
+    use crate::core::widget::{EventContext, Widget, WidgetDowncast};
+    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+    use crate::utils::id::WidgetInternalId;
     use std::time::Instant;
+
+    struct ActivatingWidget {
+        id: WidgetInternalId,
+        activations: Rc<Cell<u32>>,
+    }
+
+    impl ActivatingWidget {
+        fn new(activations: Rc<Cell<u32>>) -> Self {
+            Self {
+                id: WidgetInternalId::new(),
+                activations,
+            }
+        }
+    }
+
+    impl WidgetDowncast for ActivatingWidget {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    impl Widget for ActivatingWidget {
+        fn layout(
+            &mut self,
+            _cx: &mut LayoutContext,
+            _constraints: Constraints,
+            _children: &[NodeId],
+        ) -> LayoutResult {
+            LayoutResult::fit(Size::new(80.0, 24.0))
+        }
+
+        fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
+
+        fn id(&self) -> WidgetInternalId {
+            self.id
+        }
+
+        fn focusable(&self) -> bool {
+            true
+        }
+
+        fn accepts_keyboard_activation(&self) -> bool {
+            true
+        }
+
+        fn on_keyboard_activate(&mut self, _cx: &mut EventContext) {
+            self.activations.set(self.activations.get() + 1);
+        }
+    }
 
     struct CountingScreen {
         handled_count: Rc<Cell<u32>>,
@@ -5260,6 +5367,125 @@ mod app_root_overlay_input_tests {
         }
     }
 
+    struct MountedModalScreen {
+        placeholder: ScreenHost,
+    }
+
+    impl MountedModalScreen {
+        fn new() -> Self {
+            Self {
+                placeholder: ScreenHost::new(),
+            }
+        }
+    }
+
+    struct ScopeModalRoot {
+        id: WidgetInternalId,
+    }
+
+    impl ScopeModalRoot {
+        fn new() -> Self {
+            Self {
+                id: WidgetInternalId::new(),
+            }
+        }
+    }
+
+    impl WidgetDowncast for ScopeModalRoot {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    impl Widget for ScopeModalRoot {
+        fn layout(
+            &mut self,
+            _cx: &mut LayoutContext,
+            _constraints: Constraints,
+            _children: &[NodeId],
+        ) -> LayoutResult {
+            LayoutResult::fit(Size::new(180.0, 64.0))
+        }
+
+        fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
+
+        fn id(&self) -> WidgetInternalId {
+            self.id
+        }
+
+        fn is_focus_scope(&self) -> bool {
+            true
+        }
+    }
+
+    struct FocusableModalScreen {
+        placeholder: ScreenHost,
+        focus_target_count: Rc<Cell<u32>>,
+    }
+
+    impl FocusableModalScreen {
+        fn new(focus_target_count: Rc<Cell<u32>>) -> Self {
+            Self {
+                placeholder: ScreenHost::new(),
+                focus_target_count,
+            }
+        }
+    }
+
+    impl Screen for FocusableModalScreen {
+        fn build<'a>(
+            &'a mut self,
+            cx: &'a mut ScreenFrameContext<'a>,
+        ) -> &'a mut dyn crate::core::widget::Widget {
+            let scope_root = cx.mount_child(Box::new(ScopeModalRoot::new()));
+            cx.tree.add_child(
+                scope_root,
+                Box::new(ActivatingWidget::new(Rc::clone(&self.focus_target_count))),
+                None,
+                0,
+            );
+            &mut self.placeholder
+        }
+
+        fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
+            false
+        }
+
+        fn covers_point(&self, _logical_pos: Point) -> bool {
+            true
+        }
+
+        fn dismiss_policy(&self) -> DismissPolicy {
+            DismissPolicy::modal_default()
+        }
+    }
+
+    impl Screen for MountedModalScreen {
+        fn build<'a>(
+            &'a mut self,
+            cx: &'a mut ScreenFrameContext<'a>,
+        ) -> &'a mut dyn crate::core::widget::Widget {
+            cx.mount_child(Box::new(ScreenHost::new()));
+            &mut self.placeholder
+        }
+
+        fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
+            false
+        }
+
+        fn covers_point(&self, _logical_pos: Point) -> bool {
+            true
+        }
+
+        fn dismiss_policy(&self) -> DismissPolicy {
+            DismissPolicy::modal_default()
+        }
+    }
+
     fn empty_modifiers() -> Modifiers {
         Modifiers {
             ctrl: false,
@@ -5276,6 +5502,34 @@ mod app_root_overlay_input_tests {
         app_root.push_screen(Box::new(CountingScreen::new(base_count)));
         app_root.open_modal(Box::new(PopupBoundaryScreen::new()));
         (app_root, tree)
+    }
+
+    fn make_enter_event() -> FusedInputEvent {
+        FusedInputEvent::KeyDown {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            key_code: KeyCode::Enter,
+            modifiers: empty_modifiers(),
+            repeat: false,
+        }
+    }
+
+    fn app_with_focused_base_activation(
+        activations: Rc<Cell<u32>>,
+    ) -> (AppRoot, WidgetTree, EventRouter, InteractionDomainState) {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+        let base_node = tree.add_child(root, Box::new(ActivatingWidget::new(activations)), None, 0);
+        let base_widget_id = tree.widget_id_for_node(base_node).unwrap();
+        let mut app_root = AppRoot::new(AppContext::new(Theme::dark()), root);
+        let mut event_router = EventRouter::new();
+        let mut domain_state = InteractionDomainState::new();
+
+        event_router.request_focus_for_widget(&mut tree, base_widget_id, &mut domain_state);
+        app_root.open_modal(Box::new(MountedModalScreen::new()));
+        app_root.rebuild_active_view(&mut tree);
+
+        (app_root, tree, event_router, domain_state)
     }
 
     #[test]
@@ -5332,6 +5586,112 @@ mod app_root_overlay_input_tests {
         assert_eq!(base_count.get(), 0);
         assert_eq!(app_root.modals.len(), 1);
         assert_eq!(app_root.overlay_root.len(), 1);
+    }
+
+    #[test]
+    fn modal_boundary_clears_base_focus_before_keyboard_dispatch() {
+        let activations = Rc::new(Cell::new(0));
+        let (mut app_root, mut tree, mut event_router, mut domain_state) =
+            app_with_focused_base_activation(Rc::clone(&activations));
+        let event = make_enter_event();
+
+        assert!(!app_root.handle_fused_input_modal_first(&event, &mut tree));
+        let input_root = app_root.active_input_root_node();
+        assert_ne!(input_root, app_root.active_root_node());
+        event_router.enforce_modal_input_boundary(&mut tree, input_root, &mut domain_state);
+
+        let mut text_engine = FontManagerTextEngine::new();
+        let handled = dispatch_engine_action(
+            &event,
+            &mut app_root.context.registry.binding_registry,
+            &mut event_router,
+            &mut tree,
+            input_root,
+            &mut domain_state,
+            &mut text_engine,
+            None,
+        );
+
+        assert!(!handled);
+        assert_eq!(activations.get(), 0);
+        assert!(domain_state.focus_manager.focused().is_none());
+    }
+
+    #[test]
+    fn modal_tab_entry_does_not_restore_base_last_focus() {
+        let activations = Rc::new(Cell::new(0));
+        let (app_root, mut tree, mut event_router, mut domain_state) =
+            app_with_focused_base_activation(activations);
+        let input_root = app_root.active_input_root_node();
+
+        event_router.enforce_modal_input_boundary(&mut tree, input_root, &mut domain_state);
+        assert!(domain_state.focus_manager.focused().is_none());
+
+        let handled =
+            event_router.handle_tab_navigation(&mut tree, input_root, false, &mut domain_state);
+
+        assert!(!handled);
+        assert!(domain_state.focus_manager.focused().is_none());
+    }
+
+    #[test]
+    fn modal_scope_entry_moves_focus_inside_modal_scope() {
+        let base_activations = Rc::new(Cell::new(0));
+        let modal_activations = Rc::new(Cell::new(0));
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+        let base_node = tree.add_child(
+            root,
+            Box::new(ActivatingWidget::new(Rc::clone(&base_activations))),
+            None,
+            0,
+        );
+        let base_widget_id = tree.widget_id_for_node(base_node).unwrap();
+        let mut app_root = AppRoot::new(AppContext::new(Theme::dark()), root);
+        let mut event_router = EventRouter::new();
+        let mut domain_state = InteractionDomainState::new();
+
+        event_router.request_focus_for_widget(&mut tree, base_widget_id, &mut domain_state);
+        app_root.open_modal(Box::new(FocusableModalScreen::new(Rc::clone(
+            &modal_activations,
+        ))));
+        app_root.rebuild_active_view(&mut tree);
+
+        let modal_nodes = app_root.modal_mounted_nodes();
+        event_router.sync_focus_scopes(&mut tree, &modal_nodes, &mut domain_state);
+        event_router.ensure_focus_within_active_scope(&mut tree, &mut domain_state);
+
+        let modal_root = app_root.active_modal_input_root_node().unwrap();
+        let focused = domain_state.focus_manager.focused().unwrap();
+        assert!(tree.is_descendant_of_node(focused, modal_root));
+        assert_ne!(focused, base_widget_id);
+    }
+
+    #[test]
+    fn outside_dismiss_consumes_followup_pointer_up_after_modal_closes() {
+        let base_count = Rc::new(Cell::new(0));
+        let (mut app_root, mut tree) = test_app_root(Rc::clone(&base_count));
+        let down = FusedInputEvent::PointerDown {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos: Point::new(100.0, 100.0),
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+            click_count: 1,
+        };
+        let up = FusedInputEvent::PointerUp {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos: Point::new(100.0, 100.0),
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+        };
+
+        assert!(app_root.handle_fused_input_modal_first(&down, &mut tree));
+        assert!(app_root.modals.is_empty());
+        assert!(app_root.overlay_root.is_empty());
+        assert!(app_root.handle_fused_input_modal_first(&up, &mut tree));
+        assert_eq!(base_count.get(), 0);
     }
 }
 
@@ -8241,6 +8601,16 @@ impl App {
                                     {
                                         continue;
                                     }
+                                    let input_root = app_root.active_input_root_node();
+                                    if let Some(modal_root) =
+                                        app_root.active_modal_input_root_node()
+                                    {
+                                        event_router.enforce_modal_input_boundary(
+                                            &mut widget_tree,
+                                            modal_root,
+                                            domain_state,
+                                        );
+                                    }
                                     // SPEC-HAL-021 Stage 5 / SPEC-HAL-038 Stage 6: Construct
                                     // animation capability BEFORE dispatch_engine_action so
                                     // keyboard activation receives it.
@@ -8251,7 +8621,7 @@ impl App {
                                         &mut app_root.context.registry.binding_registry,
                                         &mut event_router,
                                         &mut widget_tree,
-                                        active_root,
+                                        input_root,
                                         domain_state,
                                         renderer.text_engine_mut(),
                                         animation,
@@ -8264,7 +8634,7 @@ impl App {
                                     event_router.route_input_event(
                                         &mut widget_tree,
                                         event,
-                                        Some(active_root),
+                                        Some(input_root),
                                         renderer.text_engine_mut(),
                                         animation,
                                         domain_state,
@@ -8428,8 +8798,18 @@ impl App {
                                     "INV-151-PRIMARY-ONLY: Focus scope sync uses primary domain; multi-window requires per-window trees"
                                 );
                                 let modal_nodes = app_root.modal_mounted_nodes();
-                                event_router
-                                    .sync_focus_scopes(&mut widget_tree, &modal_nodes, interaction_domains.primary_state_mut());
+                                {
+                                    let domain_state = interaction_domains.primary_state_mut();
+                                    event_router.sync_focus_scopes(
+                                        &mut widget_tree,
+                                        &modal_nodes,
+                                        domain_state,
+                                    );
+                                    event_router.ensure_focus_within_active_scope(
+                                        &mut widget_tree,
+                                        domain_state,
+                                    );
+                                }
 
                                 // SPEC-HAL-226A: Keep engine active while tooltip timer runs.
                                 // notify_reason prevents throttle-skipping the frame.

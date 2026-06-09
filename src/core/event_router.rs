@@ -2341,6 +2341,48 @@ impl EventRouter {
         }
     }
 
+    /// SPEC-HAL-137 INV-OVL-INPUT-1 / SPEC-HAL-137B
+    /// INV-OVL-FOCUS-TRAP-PARITY-1: modal keyboard routing must not target
+    /// a foreign widget from the base tree.
+    pub fn enforce_modal_input_boundary(
+        &mut self,
+        tree: &mut WidgetTree,
+        modal_root: crate::core::widget_tree::NodeId,
+        domain_state: &mut InteractionDomainState,
+    ) {
+        if let Some(focused_id) = domain_state.focus_manager.focused() {
+            if !tree.is_descendant_of_node(focused_id, modal_root) {
+                self.clear_focus(tree, domain_state);
+            }
+        }
+    }
+
+    /// SPEC-HAL-137B INV-OVL-FOCUS-TRAP-PARITY-1: when a modal focus scope is
+    /// active, keyboard focus must enter and remain inside that scope.
+    pub fn ensure_focus_within_active_scope(
+        &mut self,
+        tree: &mut WidgetTree,
+        domain_state: &mut InteractionDomainState,
+    ) {
+        let Some(scope_root) = domain_state.focus_manager.active_scope() else {
+            return;
+        };
+
+        if let Some(focused_id) = domain_state.focus_manager.focused() {
+            if tree.is_descendant_of_node(focused_id, scope_root) {
+                return;
+            }
+            self.clear_focus(tree, domain_state);
+        }
+
+        domain_state
+            .focus_manager
+            .rebuild_focus_chain(tree, scope_root);
+        if let Some(target_id) = domain_state.focus_manager.focus_chain_at(0) {
+            self.request_focus_for_widget(tree, target_id, domain_state);
+        }
+    }
+
     /// Notify the focused widget that it has lost Capture mode.
     /// Called when Escape releases Capture in app.rs.
     pub fn notify_capture_leave(
@@ -2524,9 +2566,10 @@ impl EventRouter {
             // If the user had a previous focus position and it is still visible,
             // restore it rather than jumping to the first visible widget.
             if let Some(last_id) = domain_state.focus_manager.last_user_focused() {
-                if domain_state
-                    .focus_manager
-                    .is_widget_visible_in_viewport(tree, last_id, root, viewport)
+                if tree.is_descendant_of_node(last_id, effective_root)
+                    && domain_state
+                        .focus_manager
+                        .is_widget_visible_in_viewport(tree, last_id, root, viewport)
                 {
                     self.request_focus_for_widget(tree, last_id, domain_state);
                     return true;
@@ -2829,9 +2872,10 @@ impl EventRouter {
             // No focus — try to restore last user focus if still visible
             if let Some(last_id) = domain_state.focus_manager.last_user_focused() {
                 let viewport = tree.get_absolute_paint_rect(root).unwrap_or_default();
-                if domain_state
-                    .focus_manager
-                    .is_widget_visible_in_viewport(tree, last_id, root, viewport)
+                if tree.is_descendant_of_node(last_id, root)
+                    && domain_state
+                        .focus_manager
+                        .is_widget_visible_in_viewport(tree, last_id, root, viewport)
                 {
                     self.request_focus_for_widget(tree, last_id, domain_state);
                     return true;

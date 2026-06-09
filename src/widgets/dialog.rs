@@ -16,7 +16,9 @@ use crate::core::math::{Point, RectF, Size};
 use crate::core::overlay_root::DismissPolicy;
 use crate::core::paint::{Color, LAYER_OVERLAY, RoundedCorners, ShadowMode, TextBackgroundSpan};
 use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::core::widget::{
+    EventContext, FocusIndicatorGeometry, LayoutContext, PaintContext, Widget, WidgetDowncast,
+};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
 use crate::model::dialog::DialogHandle;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
@@ -68,6 +70,7 @@ struct DialogWidget {
     panel_rect_shared: Rc<Cell<RectF>>,
     hover_index: Cell<Option<usize>>,
     active_press_index: Cell<Option<usize>>,
+    focused_button_index: Cell<Option<usize>>,
     // Geometry cached in layout, consumed in paint and handle_event
     panel_rect: Cell<RectF>,
     button_rects: RefCell<Vec<RectF>>,
@@ -87,6 +90,7 @@ impl DialogWidget {
             panel_rect_shared,
             hover_index: Cell::new(None),
             active_press_index: Cell::new(None),
+            focused_button_index: Cell::new(None),
             panel_rect: Cell::new(RectF::zero()),
             button_rects: RefCell::new(Vec::new()),
             body_lines: RefCell::new(Vec::new()),
@@ -98,6 +102,50 @@ impl DialogWidget {
         self.button_rects.borrow().iter().position(|rect| {
             px >= rect.x && px < rect.x + rect.width && py >= rect.y && py < rect.y + rect.height
         })
+    }
+
+    fn default_focus_index(&self) -> Option<usize> {
+        self.config
+            .buttons
+            .iter()
+            .position(|button| button.is_default)
+            .or_else(|| {
+                self.config
+                    .buttons
+                    .iter()
+                    .position(|button| button.is_cancel)
+            })
+            .or_else(|| (!self.config.buttons.is_empty()).then_some(0))
+    }
+
+    fn move_focus(&self, reverse: bool) {
+        let count = self.config.buttons.len();
+        if count == 0 {
+            self.focused_button_index.set(None);
+            return;
+        }
+
+        let current = self
+            .focused_button_index
+            .get()
+            .unwrap_or_else(|| self.default_focus_index().unwrap_or(0));
+        let next = if reverse {
+            if current == 0 { count - 1 } else { current - 1 }
+        } else {
+            (current + 1) % count
+        };
+        self.focused_button_index.set(Some(next));
+    }
+
+    fn activate_focused_button(&self) -> bool {
+        if self.focused_button_index.get().is_none() {
+            self.focused_button_index.set(self.default_focus_index());
+        }
+        if let Some(index) = self.focused_button_index.get() {
+            self.pressed_index.set(Some(index));
+            return true;
+        }
+        false
     }
 }
 
@@ -359,10 +407,11 @@ impl Widget for DialogWidget {
             let btn_rect = button_rects[i];
 
             let is_hovered = self.hover_index.get() == Some(i);
+            let is_focused = self.focused_button_index.get() == Some(i);
             let is_pressed = self.active_press_index.get() == Some(i) && is_hovered;
             let chrome_state = if is_pressed {
                 ControlChromeState::Pressed
-            } else if is_hovered {
+            } else if is_hovered || is_focused {
                 ControlChromeState::Hovered
             } else {
                 ControlChromeState::Idle
@@ -463,6 +512,9 @@ impl Widget for DialogWidget {
                         self.hover_index.set(next_press);
                         self.active_press_index.set(next_press);
                         if next_press.is_some() {
+                            self.focused_button_index.set(next_press);
+                        }
+                        if next_press.is_some() {
                             cx.capture_pointer(PointerButton::Primary);
                         }
                         cx.invalidate_layout();
@@ -485,12 +537,71 @@ impl Widget for DialogWidget {
                 }
                 _ => true,
             },
+            Event::Key(key) if key.is_down => match key.key_code {
+                KeyCode::Tab => {
+                    self.move_focus(key.modifiers.shift);
+                    cx.invalidate_layout();
+                    true
+                }
+                KeyCode::Enter | KeyCode::Space => {
+                    let handled = self.activate_focused_button();
+                    if handled {
+                        cx.invalidate_layout();
+                    }
+                    handled
+                }
+                _ => false,
+            },
             _ => false,
         }
     }
 
     fn id(&self) -> WidgetInternalId {
         self.id
+    }
+
+    fn focusable(&self) -> bool {
+        !self.config.buttons.is_empty()
+    }
+
+    fn is_focus_scope(&self) -> bool {
+        true
+    }
+
+    fn on_focus(&mut self, cx: &mut EventContext) {
+        if self.focused_button_index.get().is_none() {
+            self.focused_button_index.set(self.default_focus_index());
+        }
+        cx.invalidate_layout();
+    }
+
+    fn on_blur(&mut self, cx: &mut EventContext) {
+        self.focused_button_index.set(None);
+        cx.invalidate_layout();
+    }
+
+    fn accepts_keyboard_activation(&self) -> bool {
+        true
+    }
+
+    fn on_keyboard_activate(&mut self, cx: &mut EventContext) {
+        if self.activate_focused_button() {
+            cx.invalidate_layout();
+        }
+    }
+
+    fn focus_indicator_geometry(&self, own_rect: RectF) -> FocusIndicatorGeometry {
+        if let Some(index) = self.focused_button_index.get() {
+            if let Some(button_rect) = self.button_rects.borrow().get(index).copied() {
+                return FocusIndicatorGeometry::for_rect(RectF::new(
+                    own_rect.x + button_rect.x,
+                    own_rect.y + button_rect.y,
+                    button_rect.width,
+                    button_rect.height,
+                ));
+            }
+        }
+        FocusIndicatorGeometry::for_rect(own_rect)
     }
 }
 
@@ -544,12 +655,6 @@ impl Screen for Dialog {
     fn handle_input(&mut self, event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
         match event {
             FusedInputEvent::KeyDown { key_code, .. } => match key_code {
-                KeyCode::Enter => {
-                    if let Some(idx) = self.config.buttons.iter().position(|b| b.is_default) {
-                        self.pressed_index.set(Some(idx));
-                    }
-                    true
-                }
                 KeyCode::Escape => {
                     if !self.config.dismiss_on_escape {
                         if let Some(idx) = self.config.buttons.iter().position(|b| b.is_cancel) {
@@ -597,5 +702,94 @@ impl Screen for Dialog {
 
     fn take_rebuild_flag(&mut self) -> bool {
         std::mem::take(&mut self.needs_rebuild)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::event::{KeyEvent, KeyboardAuthorityMode, Modifiers};
+    use crate::core::widget_tree::WidgetTree;
+
+    fn test_context<'a>(tree: &'a mut WidgetTree, widget_id: TreeWidgetId) -> EventContext<'a> {
+        EventContext::new(
+            widget_id,
+            tree as *mut WidgetTree,
+            0,
+            std::ptr::null_mut(),
+            None,
+            None,
+            false,
+            false,
+            KeyboardAuthorityMode::Navigation,
+        )
+    }
+
+    fn key_event(key_code: KeyCode, shift: bool) -> Event {
+        Event::Key(KeyEvent {
+            key_code,
+            is_down: true,
+            is_repeat: false,
+            modifiers: Modifiers {
+                shift,
+                ..Modifiers::default()
+            },
+            text: None,
+        })
+    }
+
+    #[test]
+    fn dialog_keyboard_focus_cycles_buttons_and_activates_selected() {
+        let pressed = Rc::new(Cell::new(None));
+        let panel_rect = Rc::new(Cell::new(RectF::zero()));
+        let config = Rc::new(DialogConfig {
+            title: "Confirm".to_string(),
+            body: "Proceed?".to_string(),
+            buttons: vec![
+                DialogButton {
+                    label: "Cancel".to_string(),
+                    key: "cancel".to_string(),
+                    is_default: false,
+                    is_cancel: true,
+                },
+                DialogButton {
+                    label: "OK".to_string(),
+                    key: "ok".to_string(),
+                    is_default: true,
+                    is_cancel: false,
+                },
+            ],
+            dismiss_on_escape: true,
+            dismiss_on_outside_click: true,
+        });
+        let mut widget = DialogWidget::new(config, Rc::clone(&pressed), panel_rect);
+        let mut tree = WidgetTree::new();
+        let widget_id = TreeWidgetId(1);
+
+        {
+            let mut cx = test_context(&mut tree, widget_id);
+            widget.on_focus(&mut cx);
+        }
+        assert_eq!(widget.focused_button_index.get(), Some(1));
+
+        {
+            let mut cx = test_context(&mut tree, widget_id);
+            assert!(widget.handle_event(
+                &mut cx,
+                &key_event(KeyCode::Tab, false),
+                EventPhase::Target
+            ));
+        }
+        assert_eq!(widget.focused_button_index.get(), Some(0));
+
+        {
+            let mut cx = test_context(&mut tree, widget_id);
+            assert!(widget.handle_event(
+                &mut cx,
+                &key_event(KeyCode::Enter, false),
+                EventPhase::Target
+            ));
+        }
+        assert_eq!(pressed.get(), Some(0));
     }
 }
