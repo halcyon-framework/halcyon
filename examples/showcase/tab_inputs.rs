@@ -558,10 +558,25 @@ impl ShowcaseScreen {
             Box::new(tf2),
         );
 
+        cx.tree
+            .add_child(text_col, Box::new(Label::new("Operator secret")), None, 2);
+        let password = halcyon::widgets::text_field::TextField::new()
+            .with_text("rotate-this-secret")
+            .with_placeholder("password or access token")
+            .with_password(true)
+            .with_max_len(Some(20));
+        Self::add_tipped(
+            cx,
+            text_col,
+            3,
+            "SecureEntry masks painted text; copy/cut return an empty clipboard payload",
+            Box::new(password),
+        );
+
         let ta = halcyon::widgets::text_area::TextArea::new()
             .with_text("[session]\nprofile = \"canary\"\nmax_inflight = 128\ntimeout_ms = 2500\ntrace_sample = 0.10\nrollback_on_error = true")
             .with_min_height(104.0);
-        Self::add_tipped(cx, text_col, 2, "Session profile (TOML)", Box::new(ta));
+        Self::add_tipped(cx, text_col, 4, "Session profile (TOML)", Box::new(ta));
 
         // ─── GroupBox: Schedule & Identity ───
         let pickers_box = cx.tree.add_child(

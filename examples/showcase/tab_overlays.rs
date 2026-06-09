@@ -873,9 +873,82 @@ impl ShowcaseScreen {
             );
         }
 
+        let architecture_row = cx.tree.add_child(
+            outer,
+            Box::new(Flex::row().with_spacing(8.0).with_wrap()),
+            None,
+            4,
+        );
+
+        let surface_panel = cx
+            .tree
+            .add_child(architecture_row, Box::new(Label::new("")), None, 0);
+        cx.tree.set_flex(surface_panel, FlexParams::fixed(300.0));
+        let surface_col = cx.tree.add_child(
+            surface_panel,
+            Box::new(Flex::column().with_spacing(4.0)),
+            None,
+            0,
+        );
+        halcyon::replace_widget!(
+            cx.tree,
+            surface_panel,
+            Panel::new(surface_col).with_padding(10.0)
+        );
+        cx.tree
+            .add_child(surface_col, Box::new(Label::new("Surface Scenes")), None, 0);
+        add_overlay_kv_row(cx, surface_col, 1, "Owner", "SurfaceId", 88.0);
+        add_overlay_kv_row(cx, surface_col, 2, "Scene", "one per surface", 88.0);
+        add_overlay_kv_row(cx, surface_col, 3, "Renderer", "HashMap input", 88.0);
+        add_overlay_kv_row(cx, surface_col, 4, "Navigation", "projection pulled", 88.0);
+
+        let mwa_panel = cx
+            .tree
+            .add_child(architecture_row, Box::new(Label::new("")), None, 1);
+        cx.tree.set_flex(mwa_panel, FlexParams::fixed(300.0));
+        let mwa_col = cx.tree.add_child(
+            mwa_panel,
+            Box::new(Flex::column().with_spacing(4.0)),
+            None,
+            0,
+        );
+        halcyon::replace_widget!(cx.tree, mwa_panel, Panel::new(mwa_col).with_padding(10.0));
+        cx.tree
+            .add_child(mwa_col, Box::new(Label::new("MWA Status")), None, 0);
+        add_overlay_kv_row(cx, mwa_col, 1, "Example", "multi_window", 88.0);
+        add_overlay_kv_row(cx, mwa_col, 2, "Windows", "two OS surfaces", 88.0);
+        add_overlay_kv_row(cx, mwa_col, 3, "Device", "shared GPU", 88.0);
+        add_overlay_kv_row(cx, mwa_col, 4, "UI", "widgets blocked", 88.0);
+
+        let signal_panel = cx
+            .tree
+            .add_child(architecture_row, Box::new(Label::new("")), None, 2);
+        cx.tree.set_flex(signal_panel, FlexParams::fixed(300.0));
+        let signal_col = cx.tree.add_child(
+            signal_panel,
+            Box::new(Flex::column().with_spacing(4.0)),
+            None,
+            0,
+        );
+        halcyon::replace_widget!(
+            cx.tree,
+            signal_panel,
+            Panel::new(signal_col).with_padding(10.0)
+        );
+        cx.tree.add_child(
+            signal_col,
+            Box::new(Label::new("Signal Subsystem")),
+            None,
+            0,
+        );
+        add_overlay_kv_row(cx, signal_col, 1, "Local", "SignalStore", 88.0);
+        add_overlay_kv_row(cx, signal_col, 2, "Cross-win", "SignalBus", 88.0);
+        add_overlay_kv_row(cx, signal_col, 3, "Phase", "before scene", 88.0);
+        add_overlay_kv_row(cx, signal_col, 4, "Guard", "no re-entry", 88.0);
+
         if let Some((handle, _)) = &self.overlay_context_menu {
             cx.tree
-                .add_child(outer, Box::new(ContextMenu::new(handle.clone())), None, 4);
+                .add_child(outer, Box::new(ContextMenu::new(handle.clone())), None, 5);
         }
     }
 

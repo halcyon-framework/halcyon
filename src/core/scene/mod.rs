@@ -2550,6 +2550,28 @@ impl PaintSink for SceneBuilder {
         );
     }
 
+    fn push_circle(
+        &mut self,
+        center: Point,
+        radius: f32,
+        color: paint::Color,
+        z_index: paint::ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
+        self.push_circle(center, radius, color.into(), z_index, key);
+    }
+
+    fn push_ellipse(
+        &mut self,
+        center: Point,
+        radii: Point,
+        color: paint::Color,
+        z_index: paint::ZIndex,
+        key: Option<SceneNodeKey>,
+    ) {
+        self.push_ellipse(center, radii, color.into(), z_index, key);
+    }
+
     fn push_path(
         &mut self,
         path: crate::renderer::path::Path,

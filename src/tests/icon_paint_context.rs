@@ -196,6 +196,26 @@ impl PaintSink for IconTrackingSink {
     ) {
     }
 
+    fn push_circle(
+        &mut self,
+        _center: crate::core::math::Point,
+        _radius: f32,
+        _color: Color,
+        _z_index: ZIndex,
+        _key: Option<SceneNodeKey>,
+    ) {
+    }
+
+    fn push_ellipse(
+        &mut self,
+        _center: crate::core::math::Point,
+        _radii: crate::core::math::Point,
+        _color: Color,
+        _z_index: ZIndex,
+        _key: Option<SceneNodeKey>,
+    ) {
+    }
+
     fn push_text_with_backgrounds(
         &mut self,
         _run: &GlyphRun,

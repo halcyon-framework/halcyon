@@ -2,15 +2,17 @@
 // Method body moved from examples/showcase.rs:770-1090 (HEAD cb61e7e2).
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::FusedInputEvent;
-use halcyon::core::layout::FlexParams;
-use halcyon::core::paint::Color;
+use halcyon::core::event::{Event, EventPhase, FusedInputEvent};
+use halcyon::core::layout::{Constraints, FlexParams, LayoutResult};
+use halcyon::core::math::{Point, RectF, Size};
+use halcyon::core::paint::{Color, RoundedCorners};
 use halcyon::core::scroll_container::HorizontalScrollLink;
-use halcyon::core::widget::Widget;
+use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::NodeId;
 use halcyon::model::breadcrumbs::{BreadcrumbsSink, breadcrumbs_sink};
 use halcyon::model::tab_bar::{TabBarSink, tab_bar_sink};
 use halcyon::prelude::*;
+use halcyon::utils::id::WidgetInternalId;
 use halcyon::widgets::breadcrumbs::{Breadcrumbs, CrumbId};
 use halcyon::widgets::divider::Divider;
 use halcyon::widgets::flow_grid::FlowGrid;
@@ -41,6 +43,121 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::*;
+
+struct ShapePrimitivePreview {
+    id: WidgetInternalId,
+}
+
+impl ShapePrimitivePreview {
+    fn new() -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+        }
+    }
+}
+
+impl WidgetDowncast for ShapePrimitivePreview {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for ShapePrimitivePreview {
+    fn layout(
+        &mut self,
+        _cx: &mut LayoutContext,
+        constraints: Constraints,
+        _children: &[NodeId],
+    ) -> LayoutResult {
+        let width = if constraints.max_width.is_finite() {
+            constraints.max_width
+        } else {
+            520.0
+        };
+        LayoutResult::fit(Size::new(width.max(constraints.min_width), 148.0))
+    }
+
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        cx.scene.push_rounded_rect(
+            rect,
+            cx.theme.colors.surfaces.level1,
+            RoundedCorners::uniform(4.0),
+            1,
+            None,
+        );
+
+        let left = rect.x + 18.0;
+        let mid_y = rect.y + 58.0;
+        let label_y = rect.y + rect.height - 28.0;
+        let green = Color::from_hex(0x2ECC71);
+        let blue = Color::from_hex(0x3498DB);
+        let amber = Color::from_hex(0xE3A322);
+        let red = Color::from_hex(0xE74C3C);
+
+        cx.scene
+            .push_circle(Point::new(left + 34.0, mid_y), 24.0, green, 2, None);
+        cx.scene.push_ellipse(
+            Point::new(left + 116.0, mid_y),
+            Point::new(36.0, 22.0),
+            blue,
+            2,
+            None,
+        );
+        cx.scene.push_line(
+            Point::new(left + 184.0, mid_y + 24.0),
+            Point::new(left + 268.0, mid_y - 24.0),
+            4.0,
+            amber,
+            2,
+            None,
+        );
+        cx.scene.push_polyline(
+            vec![
+                Point::new(left + 322.0, mid_y + 18.0),
+                Point::new(left + 352.0, mid_y - 22.0),
+                Point::new(left + 386.0, mid_y + 10.0),
+                Point::new(left + 428.0, mid_y - 18.0),
+                Point::new(left + 468.0, mid_y + 18.0),
+            ],
+            3.0,
+            red,
+            2,
+            None,
+        );
+
+        for (i, label) in ["circle", "ellipse", "line", "polyline"].iter().enumerate() {
+            let x = left + [14.0, 91.0, 200.0, 348.0][i];
+            let run = cx.text_engine.shape(label, 11.0);
+            cx.text_engine.draw(
+                &run,
+                x,
+                label_y,
+                cx.theme.colors.typography.secondary,
+                cx.scene,
+            );
+        }
+    }
+
+    fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
+        false
+    }
+
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    fn hit_testable(&self) -> bool {
+        false
+    }
+
+    fn debug_type_name(&self) -> &'static str {
+        "ShapePrimitivePreview"
+    }
+}
 
 impl ShowcaseScreen {
     pub(super) fn build_display(&mut self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
@@ -324,12 +441,40 @@ impl ShowcaseScreen {
             self.sparkline_ids.push(spark_id);
         }
 
+        // ─── Section: Shape Primitives ──────────────────────
+        let shapes_box = cx.tree.add_child(
+            dashboard_col,
+            Box::new(GroupBox::new(NodeId(0), "Shape Primitives")),
+            None,
+            2,
+        );
+        let shapes_col = cx.tree.add_child(
+            shapes_box,
+            Box::new(Flex::column().with_spacing(6.0)),
+            None,
+            0,
+        );
+        halcyon::replace_widget!(
+            cx.tree,
+            shapes_box,
+            GroupBox::new(shapes_col, "Shape Primitives")
+                .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
+        );
+        cx.tree.add_child(
+            shapes_col,
+            Box::new(Label::new("SPEC-R-003 primitives through PaintSink")),
+            None,
+            0,
+        );
+        cx.tree
+            .add_child(shapes_col, Box::new(ShapePrimitivePreview::new()), None, 1);
+
         // ─── Section: System Status ──────────────────────
         let status_box = cx.tree.add_child(
             dashboard_col,
             Box::new(GroupBox::new(NodeId(0), "System Status")),
             None,
-            2,
+            3,
         );
         let status_row = cx.tree.add_child(
             status_box,
@@ -368,6 +513,6 @@ impl ShowcaseScreen {
 
         // Bottom padding
         cx.tree
-            .add_child(dashboard_col, Box::new(FixedSpacer::vertical(4.0)), None, 3);
+            .add_child(dashboard_col, Box::new(FixedSpacer::vertical(4.0)), None, 4);
     }
 }

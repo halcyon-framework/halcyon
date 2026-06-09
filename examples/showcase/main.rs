@@ -13,6 +13,7 @@ use halcyon::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast}
 use halcyon::core::widget_tree::NodeId;
 use halcyon::model::breadcrumbs::{BreadcrumbsSink, breadcrumbs_sink};
 use halcyon::model::form_binder::FormBinder;
+use halcyon::model::signal_store::SignalHandle;
 use halcyon::model::tab_bar::{TabBarSink, tab_bar_sink};
 use halcyon::prelude::*;
 use halcyon::utils::id::WidgetInternalId;
@@ -683,6 +684,9 @@ struct ShowcaseScreen {
     sparkline_ids: Vec<NodeId>,
     spark_value_label_ids: Vec<NodeId>,
     progress_ids: Vec<NodeId>,
+    signal_demo_counter: Option<SignalHandle<String>>,
+    signal_demo_metric: Option<SignalHandle<String>>,
+    signal_demo_phase: Option<SignalHandle<String>>,
     fps_label_id: Option<NodeId>,
     uptime_label_id: Option<NodeId>,
     proc_label_id: Option<NodeId>,
@@ -739,6 +743,9 @@ impl ShowcaseScreen {
             sparkline_ids: Vec::new(),
             spark_value_label_ids: Vec::new(),
             progress_ids: Vec::new(),
+            signal_demo_counter: None,
+            signal_demo_metric: None,
+            signal_demo_phase: None,
             fps_label_id: None,
             uptime_label_id: None,
             proc_label_id: None,
@@ -1164,6 +1171,7 @@ impl Screen for ShowcaseScreen {
             }
         }
 
+        self.refresh_signal_demo(cx);
         self.flush_overlay_actions(cx);
     }
 
@@ -1252,7 +1260,9 @@ impl Screen for ShowcaseScreen {
         self.needs_rebuild = true;
     }
 
-    fn on_enter(&mut self, _cx: &mut ScreenContext<'_>) {}
+    fn on_enter(&mut self, cx: &mut ScreenContext<'_>) {
+        self.ensure_signal_demo(cx);
+    }
 }
 
 fn main() {

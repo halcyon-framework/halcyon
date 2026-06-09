@@ -1,8 +1,14 @@
 // Showcase - Live Data tab.
 
-use halcyon::core::app::ScreenFrameContext;
-use halcyon::core::layout::{EdgeInsets, FlexParams};
+use halcyon::core::app::{ScreenContext, ScreenFrameContext};
+use halcyon::core::event::{Event, EventPhase};
+use halcyon::core::layout::{Constraints, EdgeInsets, FlexParams, LayoutResult};
+use halcyon::core::math::{RectF, Size};
 use halcyon::core::paint::Color;
+use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
+use halcyon::core::widget_tree::NodeId;
+use halcyon::model::signal_store::SignalHandle;
+use halcyon::utils::id::WidgetInternalId;
 use halcyon::widgets::groupbox::GroupBox;
 use halcyon::widgets::linear_gauge::{LinearGauge, LinearGaugeConfig, LinearGaugeOrientation};
 use halcyon::widgets::scroll_area::ScrollArea;
@@ -10,8 +16,131 @@ use halcyon::widgets::sparkline::{Sparkline, SparklineConfig};
 
 use super::*;
 
+struct SignalValueLabel {
+    id: WidgetInternalId,
+    signal: SignalHandle<String>,
+    cached_text: String,
+    color: Option<Color>,
+}
+
+impl SignalValueLabel {
+    fn new(signal: SignalHandle<String>) -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            signal,
+            cached_text: String::new(),
+            color: None,
+        }
+    }
+
+    fn with_color(mut self, color: Color) -> Self {
+        self.color = Some(color);
+        self
+    }
+}
+
+impl WidgetDowncast for SignalValueLabel {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for SignalValueLabel {
+    fn layout(
+        &mut self,
+        cx: &mut LayoutContext,
+        constraints: Constraints,
+        _children: &[NodeId],
+    ) -> LayoutResult {
+        self.cached_text = cx.watch(self.signal);
+        let font_size = cx.theme.typography.font_size;
+        let (width, _) = cx.text_engine.measure(&self.cached_text, font_size);
+        let metrics = cx.text_engine.metrics(&self.cached_text, font_size);
+        LayoutResult::new(
+            Size::new(
+                width.clamp(constraints.min_width, constraints.max_width),
+                metrics
+                    .line_height
+                    .clamp(constraints.min_height, constraints.max_height),
+            ),
+            Size::new(width, metrics.line_height),
+        )
+    }
+
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        let font_size = cx.theme.typography.font_size;
+        let run = cx.text_engine.shape(&self.cached_text, font_size);
+        let color = self.color.unwrap_or(cx.theme.colors.typography.primary);
+        cx.text_engine.draw(&run, rect.x, rect.y, color, cx.scene);
+    }
+
+    fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
+        false
+    }
+
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    fn hit_testable(&self) -> bool {
+        false
+    }
+
+    fn debug_type_name(&self) -> &'static str {
+        "SignalValueLabel"
+    }
+}
+
 impl ShowcaseScreen {
+    fn ensure_signal_demo_handles(&mut self, app: &mut halcyon::core::app::AppContext) {
+        if self.signal_demo_counter.is_none() {
+            self.signal_demo_counter = Some(app.signals.create("frame 0".to_string()));
+        }
+        if self.signal_demo_metric.is_none() {
+            self.signal_demo_metric = Some(app.signals.create("ingress 0.0".to_string()));
+        }
+        if self.signal_demo_phase.is_none() {
+            self.signal_demo_phase = Some(app.signals.create("SignalStore watch".to_string()));
+        }
+    }
+
+    pub(super) fn ensure_signal_demo(&mut self, cx: &mut ScreenContext<'_>) {
+        self.ensure_signal_demo_handles(cx.app);
+    }
+
+    pub(super) fn refresh_signal_demo(&mut self, cx: &mut ScreenContext<'_>) {
+        self.ensure_signal_demo_handles(cx.app);
+        if let Some(handle) = self.signal_demo_counter {
+            cx.app
+                .signals
+                .set(handle, format!("frame {}", self.frame_count));
+        }
+        if let Some(handle) = self.signal_demo_metric {
+            cx.app
+                .signals
+                .set(handle, format!("ingress {:.1}", self.engine.spark_a.value));
+        }
+        if let Some(handle) = self.signal_demo_phase {
+            cx.app.signals.set(handle, "targeted dirtying".to_string());
+        }
+    }
+
     pub(super) fn build_live_data(&mut self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
+        self.ensure_signal_demo_handles(cx.app);
+        let signal_counter = self
+            .signal_demo_counter
+            .expect("signal demo handles must be initialized");
+        let signal_metric = self
+            .signal_demo_metric
+            .expect("signal demo handles must be initialized");
+        let signal_phase = self
+            .signal_demo_phase
+            .expect("signal demo handles must be initialized");
+
         let scroll = cx
             .tree
             .add_child(parent, Box::new(ScrollArea::new(NodeId(0))), None, 0);
@@ -214,6 +343,44 @@ impl ShowcaseScreen {
                 .add_child(line, Box::new(Label::new(metric)), None, 2);
             cx.tree.set_flex(metric_id, FlexParams::fixed(120.0));
             cx.tree.add_child(line, Box::new(Label::new(gap)), None, 3);
+        }
+
+        let signals_box =
+            cx.tree
+                .add_child(root, Box::new(GroupBox::empty("SignalStore")), None, 3);
+        let signals_col = cx.tree.add_child(
+            signals_box,
+            Box::new(Flex::column().with_spacing(6.0)),
+            None,
+            0,
+        );
+        for (i, &(key, signal, color)) in [
+            (
+                "Subscribed label",
+                signal_counter,
+                Color::from_hex(0x2ECC71),
+            ),
+            ("Live value", signal_metric, Color::from_hex(0x3498DB)),
+            ("Invalidation", signal_phase, Color::from_hex(0xE3A322)),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let row = cx.tree.add_child(
+                signals_col,
+                Box::new(Flex::row().with_spacing(12.0)),
+                None,
+                i as i16,
+            );
+            let key_id = cx.tree.add_child(row, Box::new(Label::new(key)), None, 0);
+            cx.tree.set_flex(key_id, FlexParams::fixed(124.0));
+            let value_id = cx.tree.add_child(
+                row,
+                Box::new(SignalValueLabel::new(signal).with_color(color)),
+                None,
+                1,
+            );
+            cx.tree.set_flex(value_id, FlexParams::flexible(1.0));
         }
     }
 }

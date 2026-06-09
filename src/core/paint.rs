@@ -558,6 +558,26 @@ pub trait PaintSink {
         key: Option<SceneNodeKey>,
     );
 
+    /// SPEC-R-003: Push a circle shape primitive.
+    fn push_circle(
+        &mut self,
+        center: crate::core::math::Point,
+        radius: f32,
+        color: Color,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    );
+
+    /// SPEC-R-003: Push an ellipse shape primitive.
+    fn push_ellipse(
+        &mut self,
+        center: crate::core::math::Point,
+        radii: crate::core::math::Point,
+        color: Color,
+        z_index: ZIndex,
+        key: Option<SceneNodeKey>,
+    );
+
     // ========================================================================
     // Path / Icon Drawing
     // ========================================================================

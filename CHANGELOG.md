@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.27.8-alpha] — 2026-06-09
+
+### Added
+- **Showcase runtime subsystem demonstrations** (`examples/showcase/*`, `src/core/paint.rs`, `src/core/scene/mod.rs`) — adds live Showcase coverage for SecureEntry password masking, SPEC-R-003 shape primitives through `PaintSink`, local `SignalStore` subscriptions, and current Surface/MWA/Signal subsystem state. Extends `PaintSink` with circle and ellipse primitive forwarding so widget paint paths can submit the active shape primitives directly.
+
 ## [0.27.7-alpha] — 2026-06-09
 
 ### Fixed
