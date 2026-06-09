@@ -64,7 +64,12 @@ impl MenuSurface {
     /// Select the currently highlighted item (if any). Used by keyboard Enter/Space.
     pub fn select_highlighted(&mut self) {
         if let Some(idx) = self.highlighted_index {
-            if let Some(MenuItem::ActionRow { id, .. }) = self.items.get(idx) {
+            if let Some(MenuItem::ActionRow {
+                id,
+                disabled: false,
+                ..
+            }) = self.items.get(idx)
+            {
                 let id = *id;
                 self.select_id(id);
             }
@@ -73,7 +78,12 @@ impl MenuSurface {
 
     /// Activate item at the given index. Used by overlay after hit-testing.
     pub fn activate_index(&mut self, index: usize) {
-        if let Some(MenuItem::ActionRow { id, .. }) = self.items.get(index) {
+        if let Some(MenuItem::ActionRow {
+            id,
+            disabled: false,
+            ..
+        }) = self.items.get(index)
+        {
             let id = *id;
             self.select_id(id);
         }
@@ -124,10 +134,77 @@ impl MenuSurface {
             } else {
                 (start + len - step) % len
             };
-            if matches!(self.items[idx], MenuItem::ActionRow { .. }) {
+            if matches!(
+                self.items[idx],
+                MenuItem::ActionRow {
+                    disabled: false,
+                    ..
+                }
+            ) {
                 self.highlighted_index = Some(idx);
                 return;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    fn action(id: MenuItemId, disabled: bool) -> MenuItem {
+        MenuItem::ActionRow {
+            id,
+            label: format!("Item {id}"),
+            icon: None,
+            shortcut: None,
+            disabled,
+            submenu: None,
+        }
+    }
+
+    #[test]
+    fn disabled_index_activation_emits_no_intent() {
+        let sink = Rc::new(Cell::new(None));
+        let mut surface = MenuSurface::new(Rc::clone(&sink));
+        surface.show(vec![action(1, true)]);
+
+        surface.activate_index(0);
+
+        assert!(surface.is_open());
+        assert_eq!(sink.get(), None);
+    }
+
+    #[test]
+    fn disabled_highlight_activation_emits_no_intent() {
+        let sink = Rc::new(Cell::new(None));
+        let mut surface = MenuSurface::new(Rc::clone(&sink));
+        surface.show(vec![action(1, true)]);
+        surface.set_highlighted(Some(0));
+
+        surface.select_highlighted();
+
+        assert!(surface.is_open());
+        assert_eq!(sink.get(), None);
+    }
+
+    #[test]
+    fn keyboard_navigation_skips_disabled_rows_and_separators() {
+        let sink = Rc::new(Cell::new(None));
+        let mut surface = MenuSurface::new(sink);
+        surface.show(vec![
+            action(1, true),
+            MenuItem::Separator,
+            action(2, false),
+            action(3, true),
+        ]);
+
+        surface.navigate_highlight(true);
+        assert_eq!(surface.highlighted_index(), Some(2));
+
+        surface.navigate_highlight(true);
+        assert_eq!(surface.highlighted_index(), Some(2));
     }
 }

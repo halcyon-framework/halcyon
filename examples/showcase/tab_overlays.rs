@@ -23,7 +23,7 @@ use halcyon::model::toast::ToastAction;
 use halcyon::model::tooltip::{TooltipPayload, TooltipPlacement};
 use halcyon::prelude::*;
 use halcyon::utils::id::WidgetInternalId;
-use halcyon::widgets::context_menu::ContextMenu;
+use halcyon::widgets::context_menu::ContextMenuScreen;
 use halcyon::widgets::dialog::{Dialog, DialogButton, DialogConfig};
 use halcyon::widgets::panel::Panel;
 use halcyon::widgets::section_header::SectionHeader;
@@ -268,7 +268,7 @@ fn add_overlay_kv_row(
     key: impl Into<String>,
     value: impl Into<String>,
     key_width: f32,
-) {
+) -> NodeId {
     let line = cx
         .tree
         .add_child(parent, Box::new(Flex::row().with_spacing(10.0)), None, z);
@@ -277,7 +277,7 @@ fn add_overlay_kv_row(
         .add_child(line, Box::new(Label::new(key.into())), None, 0);
     cx.tree.set_flex(key_id, FlexParams::fixed(key_width));
     cx.tree
-        .add_child(line, Box::new(Label::new(value.into())), None, 1);
+        .add_child(line, Box::new(Label::new(value.into())), None, 1)
 }
 
 fn add_overlay_triple_row(
@@ -446,12 +446,12 @@ impl ShowcaseScreen {
             ),
         );
 
-        cx.tree.add_child(
+        self.overlay_status_label_id = Some(cx.tree.add_child(
             menu_col,
             Box::new(Label::new(&self.overlay_status)),
             None,
             3,
-        );
+        ));
 
         let menu_table = cx.tree.add_child(
             menu_col,
@@ -800,10 +800,19 @@ impl ShowcaseScreen {
             None,
             0,
         );
-        add_overlay_kv_row(cx, state_col, 1, "Menu", menu_state, 76.0);
+        self.overlay_menu_state_label_id = Some(add_overlay_kv_row(
+            cx, state_col, 1, "Menu", menu_state, 76.0,
+        ));
         add_overlay_kv_row(cx, state_col, 2, "Dialog", dialog_state, 76.0);
         add_overlay_kv_row(cx, state_col, 3, "Toast lane", "AppRoot owned", 76.0);
-        add_overlay_kv_row(cx, state_col, 4, "Last action", &self.overlay_status, 76.0);
+        self.overlay_last_action_label_id = Some(add_overlay_kv_row(
+            cx,
+            state_col,
+            4,
+            "Last action",
+            &self.overlay_status,
+            76.0,
+        ));
         cx.tree.add_child(
             state_col,
             Box::new(ToastStatsProbe::new(Rc::clone(&cx.app.toast_manager))),
@@ -945,17 +954,12 @@ impl ShowcaseScreen {
         add_overlay_kv_row(cx, signal_col, 2, "Cross-win", "SignalBus", 88.0);
         add_overlay_kv_row(cx, signal_col, 3, "Phase", "before scene", 88.0);
         add_overlay_kv_row(cx, signal_col, 4, "Guard", "no re-entry", 88.0);
-
-        if let Some((handle, _)) = &self.overlay_context_menu {
-            cx.tree
-                .add_child(outer, Box::new(ContextMenu::new(handle.clone())), None, 5);
-        }
     }
 
     pub(super) fn handle_overlays_input(
         &mut self,
         event: &FusedInputEvent,
-        _cx: &mut ScreenContext<'_>,
+        cx: &mut ScreenContext<'_>,
     ) -> bool {
         match event {
             FusedInputEvent::PointerDown {
@@ -963,8 +967,7 @@ impl ShowcaseScreen {
                 pos,
                 ..
             } => {
-                self.open_overlay_context_menu(Anchor::Point(*pos));
-                self.needs_rebuild = true;
+                self.open_overlay_context_menu(cx, Anchor::Point(*pos));
                 true
             }
             _ => false,
@@ -984,11 +987,9 @@ impl ShowcaseScreen {
         if let Some(id) = selection_id {
             self.overlay_status = format!("Selected: {}", overlay_menu_label(id));
             self.overlay_context_menu = None;
-            self.needs_rebuild = true;
         } else if menu_dismissed {
             self.overlay_status = "Dismissed".to_string();
             self.overlay_context_menu = None;
-            self.needs_rebuild = true;
         }
 
         if let Some(handle) = &self.overlay_dialog_handle {
@@ -1037,8 +1038,7 @@ impl ShowcaseScreen {
 
         if open_menu {
             if let Some(anchor) = self.overlay_menu_button_anchor(cx) {
-                self.open_overlay_context_menu(anchor);
-                self.needs_rebuild = true;
+                self.open_overlay_context_menu(cx, anchor);
             }
         }
 
@@ -1157,12 +1157,13 @@ impl ShowcaseScreen {
         Some(Anchor::Rect(rect))
     }
 
-    fn open_overlay_context_menu(&mut self, anchor: Anchor) {
+    fn open_overlay_context_menu(&mut self, cx: &mut ScreenContext<'_>, anchor: Anchor) {
         if let Some((handle, _)) = &self.overlay_context_menu {
             handle.borrow_mut().dismiss();
         }
         let (handle, sink) = context_menu_handle();
         handle.borrow_mut().show(anchor, overlay_menu_items());
+        cx.nav_open_modal(Box::new(ContextMenuScreen::new(handle.clone())));
         self.overlay_context_menu = Some((handle, sink));
         self.overlay_status = "Context menu open".to_string();
     }

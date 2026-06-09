@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.27.9-alpha] — 2026-06-09
+
+### Fixed
+- **Context menu overlay routing** (`src/core/app.rs`, `src/widgets/context_menu.rs`, `src/widgets/menu_surface.rs`, `src/model/menu_surface.rs`, `examples/showcase/tab_overlays.rs`, `examples/context_menu.rs`) — routes context menus through the modal overlay stack, restores OverlayRoot ownership of Escape/outside-click dismissal, prevents base-screen click-through and keyboard handling while overlays are active, shares popup geometry between paint and outside-hit coverage, and blocks disabled menu item activation from pointer and keyboard paths.
+
 ## [0.27.8-alpha] — 2026-06-09
 
 ### Added

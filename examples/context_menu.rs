@@ -13,7 +13,7 @@ use halcyon::core::widget::Widget;
 use halcyon::model::context_menu::{Anchor, ContextMenuHandle, SelectionSink, context_menu_handle};
 use halcyon::model::menu_item::MenuItem;
 use halcyon::prelude::*;
-use halcyon::widgets::context_menu::ContextMenu;
+use halcyon::widgets::context_menu::ContextMenuScreen;
 use halcyon::widgets::divider::Divider;
 
 fn main() {
@@ -147,12 +147,6 @@ impl Screen for ContextMenuDemoScreen {
         cx.tree
             .add_child(root, Box::new(FixedSpacer::vertical(16.0)), None, 8);
 
-        // Mount ContextMenu widget only when an active instance exists
-        if let Some((ref handle, _)) = self.active_menu {
-            cx.tree
-                .add_child(root, Box::new(ContextMenu::new(handle.clone())), None, 9);
-        }
-
         cx.tree
             .add_child(root, Box::new(FixedSpacer::vertical(8.0)), None, 10);
         cx.tree
@@ -162,37 +156,13 @@ impl Screen for ContextMenuDemoScreen {
     }
 
     fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
-        // Check for selection or dismissal from active menu
-        let selection_id = self.active_menu.as_ref().and_then(|(_, sink)| sink.take());
-        let menu_dismissed = self
-            .active_menu
-            .as_ref()
-            .map_or(false, |(h, _)| !h.borrow().is_open());
-
-        if let Some(id) = selection_id {
-            let label = label_for_id(id);
-            println!("Selected: {} (id={})", label, id);
-            self.last_selection = Some(label.to_string());
-            self.active_menu = None;
-            self.needs_rebuild = true;
-        } else if menu_dismissed {
-            self.active_menu = None;
-            self.needs_rebuild = true;
-        }
-
         match event {
             FusedInputEvent::KeyDown {
                 key_code: KeyCode::Escape,
                 ..
             } => {
-                if let Some(menu) = self.active_menu.take() {
-                    menu.0.borrow_mut().dismiss();
-                    self.needs_rebuild = true;
-                    true
-                } else {
-                    cx.request_exit();
-                    true
-                }
+                cx.request_exit();
+                true
             }
             FusedInputEvent::PointerDown {
                 button: PointerButton::Secondary,
@@ -204,6 +174,7 @@ impl Screen for ContextMenuDemoScreen {
                 handle
                     .borrow_mut()
                     .show(Anchor::Point(*pos), build_menu_items());
+                cx.nav_open_modal(Box::new(ContextMenuScreen::new(handle.clone())));
                 self.active_menu = Some((handle, sink));
                 self.needs_rebuild = true;
                 true
@@ -213,6 +184,25 @@ impl Screen for ContextMenuDemoScreen {
     }
 
     fn on_enter(&mut self, _cx: &mut ScreenContext<'_>) {}
+
+    fn flush_pending_actions(&mut self, _cx: &mut ScreenContext<'_>) {
+        let selection_id = self.active_menu.as_ref().and_then(|(_, sink)| sink.take());
+        let menu_dismissed = self
+            .active_menu
+            .as_ref()
+            .is_some_and(|(handle, _)| !handle.borrow().is_open());
+
+        if let Some(id) = selection_id {
+            let label = label_for_id(id);
+            println!("Selected: {} (id={})", label, id);
+            self.last_selection = Some(label.to_string());
+            self.active_menu = None;
+            self.needs_rebuild = true;
+        } else if menu_dismissed {
+            self.active_menu = None;
+            self.needs_rebuild = true;
+        }
+    }
 
     fn mark_rebuild(&mut self) {
         self.needs_rebuild = true;

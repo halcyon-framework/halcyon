@@ -13,6 +13,8 @@ use std::cell::Cell;
 use crate::core::event::{Event, KeyCode, PointerButton, PointerEventKind};
 use crate::core::math::RectF;
 use crate::core::paint::{LAYER_OVERLAY, TextBackgroundSpan};
+use crate::core::text_engine::TextEngine;
+use crate::core::theme::Theme;
 use crate::core::widget::PaintContext;
 use crate::core::widget_tree::OverlayHitRegion;
 use crate::model::menu_item::{MenuItem, MenuItemId};
@@ -87,6 +89,44 @@ impl MenuSurfaceOverlay {
         None
     }
 
+    /// Compute the popup rect using the same geometry authority as paint/hit-test.
+    pub fn compute_popup_rect(
+        text_engine: &mut dyn TextEngine,
+        theme: &Theme,
+        surface: &MenuSurface,
+        anchor: (f32, f32),
+        min_width: f32,
+    ) -> RectF {
+        let font_size = theme.typography.font_size;
+        let row_height = theme.list_geom.row_height_min.max(MENU_ROW_HEIGHT_MIN);
+        let padding_x = theme.list_geom.padding_x.max(MENU_PADDING_X_MIN);
+
+        let mut max_label_width: f32 = 0.0;
+        for item in surface.items() {
+            if let MenuItem::ActionRow {
+                label,
+                icon,
+                shortcut,
+                ..
+            } = item
+            {
+                let (w, _) = text_engine.measure(label, font_size);
+                let icon_w = if icon.is_some() { font_size + 6.0 } else { 0.0 };
+                let shortcut_w = if let Some(s) = shortcut {
+                    let (sw, _) = text_engine.measure(s, font_size);
+                    sw + 16.0
+                } else {
+                    0.0
+                };
+                max_label_width = max_label_width.max(w + icon_w + shortcut_w);
+            }
+        }
+
+        let popup_width = (max_label_width + padding_x * 2.0).max(min_width);
+        let popup_height = Self::compute_popup_height(surface.items(), row_height);
+        RectF::new(anchor.0, anchor.1, popup_width, popup_height)
+    }
+
     /// Paint the popup overlay. Called from parent widget's paint_overlay.
     ///
     /// - `anchor`: popup origin in absolute coords
@@ -124,39 +164,13 @@ impl MenuSurfaceOverlay {
         self.cached_popup_offset_x.set(anchor.0 - widget_rect.x);
         self.cached_popup_offset_y.set(anchor.1 - widget_rect.y);
 
-        // Compute popup width from widest item label + icon + shortcut
-        let mut max_label_width: f32 = 0.0;
-        for item in items {
-            if let MenuItem::ActionRow {
-                label,
-                icon,
-                shortcut,
-                ..
-            } = item
-            {
-                let (w, _) = cx.text_engine.measure(label, font_size);
-                let icon_w = if icon.is_some() { font_size + 6.0 } else { 0.0 };
-                let shortcut_w = if let Some(s) = shortcut {
-                    let (sw, _) = cx.text_engine.measure(s, font_size);
-                    sw + 16.0 // gap between label and shortcut
-                } else {
-                    0.0
-                };
-                max_label_width = max_label_width.max(w + icon_w + shortcut_w);
-            }
-        }
-        let popup_width = (max_label_width + padding_x * 2.0).max(min_width);
-        let popup_height = Self::compute_popup_height(items, row_height);
+        let popup_rect =
+            Self::compute_popup_rect(cx.text_engine, cx.theme, surface, anchor, min_width);
+        let popup_width = popup_rect.width;
+        let popup_height = popup_rect.height;
 
         self.cached_popup_width.set(popup_width);
         self.cached_popup_height.set(popup_height);
-
-        let popup_rect = RectF {
-            x: anchor.0,
-            y: anchor.1,
-            width: popup_width,
-            height: popup_height,
-        };
 
         let owner = owner_abs_rect.unwrap_or(popup_rect);
 

@@ -2894,12 +2894,8 @@ pub fn run_ui_loop<F>(
         // 5. Process input fusion (flush coalesced events)
         input_fusion.process_frame(&frame_time, &mut ticker, &mut fused_events);
 
-        // 6. Route fused events through AppRoot then widgets
-        //    Stage 7: Modal-first routing order:
-        //    1. Top modal (handle_input)
-        //    2. Base screen (handle_input)
-        //    3. AppRoot (global shortcuts, ESC)
-        //    4. Widget tree
+        // 6. Route fused events through AppRoot then widgets.
+        //    Active overlays bypass base-screen input before widget-tree routing.
         // SPEC-HAL-038 Stage 2: Get active root for Tab navigation
         let active_root = app_root.active_root_node();
 
@@ -4834,6 +4830,58 @@ impl AppRoot {
         false
     }
 
+    fn handle_overlay_pointer_shielding(
+        &mut self,
+        event: &crate::core::event::FusedInputEvent,
+    ) -> bool {
+        use crate::core::event::FusedInputEvent;
+
+        if self.overlay_root.is_empty() {
+            return false;
+        }
+
+        // SPEC-HAL-127 Stage 4: Modal pointer/scroll shielding + outside-click dismissal
+        // S3.INV2: OverlayRoot is the authority for modal presence.
+        // S3.INV3: No ModalStack mutation during shielding checks.
+        // S3.INV4: Same path for pointer and scroll events.
+        // S4.INV1: OverlayRoot owns dismissal policy (outside click).
+        let (pointer_pos, is_pointer_down): (Option<Point>, bool) = match event {
+            FusedInputEvent::PointerMove { pos, .. } => (Some(*pos), false),
+            FusedInputEvent::PointerDown { pos, .. } => (Some(*pos), true),
+            FusedInputEvent::PointerUp { pos, .. } => (Some(*pos), false),
+            FusedInputEvent::DragStart { origin, .. } => (Some(*origin), false),
+            FusedInputEvent::DragUpdate { current, .. } => (Some(*current), false),
+            FusedInputEvent::DragEnd { current, .. } => (Some(*current), false),
+            FusedInputEvent::Scroll { pos, .. } => (Some(*pos), false),
+            _ => (None, false),
+        };
+
+        let Some(pos) = pointer_pos else {
+            return false;
+        };
+
+        if let Some(entry) = self.modals.top_entry() {
+            if !entry.covers_point(pos) {
+                // S4.INV4: One dismissal decision per event.
+                if is_pointer_down {
+                    let should_dismiss = self
+                        .overlay_root
+                        .top()
+                        .map(|e| e.dismiss_policy.on_outside_click)
+                        .unwrap_or(false);
+                    if should_dismiss {
+                        self.close_modal();
+                    }
+                }
+
+                // No click-through: outside pointer/scroll input is consumed here.
+                return true;
+            }
+        }
+
+        false
+    }
+
     /// SPEC-HAL-018 Stage 7+8: Modal-priority input routing with pointer shielding.
     ///
     /// Returns true if the event was fully handled and should NOT be routed
@@ -4841,10 +4889,11 @@ impl AppRoot {
     ///
     /// Routing order:
     /// 1. Top modal (if any) via Screen::handle_input
-    /// 2. Base screen (if any) via Screen::handle_input
-    /// 3. AppRoot (global shortcuts + ESC)
-    /// 4. Stage 8: Modal pointer shielding (if modal exists)
-    /// 5. Otherwise falls through to widget tree
+    /// 2. If an overlay is active: AppRoot Escape/global handling
+    /// 3. If an overlay is active: overlay pointer/scroll shielding
+    /// 4. Base screen only when no overlay is active
+    /// 5. AppRoot/action shortcut handling
+    /// 6. Otherwise falls through to widget tree
     ///
     /// Stage 44: tree is now passed to ScreenContext for directive polling.
     pub fn handle_fused_input_modal_first(
@@ -4878,6 +4927,16 @@ impl AppRoot {
             if handled {
                 return true;
             }
+        }
+
+        if !self.overlay_root.is_empty() {
+            if self.handle_fused_input_pre(event) {
+                return true;
+            }
+            if self.handle_overlay_pointer_shielding(event) {
+                return true;
+            }
+            return false;
         }
 
         // 2. Base screen gets next shot (if any)
@@ -4937,50 +4996,6 @@ impl AppRoot {
             if let Some(handler) = handler_opt {
                 handler(&mut self.context);
                 return true;
-            }
-        }
-
-        // 5. SPEC-HAL-127 Stage 4: Modal pointer/scroll shielding + outside-click dismissal
-        //    S3.INV2: OverlayRoot is the authority for modal presence
-        //    S3.INV3: No ModalStack mutation during shielding checks
-        //    S3.INV4: Same path for pointer and scroll events
-        //    S4.INV1: OverlayRoot owns dismissal policy (outside click)
-        if !self.overlay_root.is_empty() {
-            // Extract pointer position and check if this is a dismissal-triggering event
-            let (pointer_pos, is_pointer_down): (Option<Point>, bool) = match event {
-                FusedInputEvent::PointerMove { pos, .. } => (Some(*pos), false),
-                FusedInputEvent::PointerDown { pos, .. } => (Some(*pos), true),
-                FusedInputEvent::PointerUp { pos, .. } => (Some(*pos), false),
-                FusedInputEvent::DragStart { origin, .. } => (Some(*origin), false),
-                FusedInputEvent::DragUpdate { current, .. } => (Some(*current), false),
-                FusedInputEvent::DragEnd { current, .. } => (Some(*current), false),
-                FusedInputEvent::Scroll { pos, .. } => (Some(*pos), false),
-                // Non-pointer events: no shielding needed
-                _ => (None, false),
-            };
-
-            if let Some(pos) = pointer_pos {
-                // S3.INV1: Single shielding path, no pop/reopen probing
-                // S3.INV3: Read-only access via top_entry()
-                if let Some(entry) = self.modals.top_entry() {
-                    if !entry.covers_point(pos) {
-                        // S4.INV1: Check dismiss policy from OverlayRoot
-                        // S4.INV4: One dismissal decision per event
-                        if is_pointer_down {
-                            let should_dismiss = self
-                                .overlay_root
-                                .top()
-                                .map(|e| e.dismiss_policy.on_outside_click)
-                                .unwrap_or(false);
-                            if should_dismiss {
-                                self.close_modal();
-                            }
-                        }
-                        // Modal doesn't cover this point → consume event
-                        // This prevents clicks outside the modal from reaching base screen widgets
-                        return true;
-                    }
-                }
             }
         }
 
@@ -5179,6 +5194,144 @@ mod app_root_toast_tests {
                 .dirty_layout,
             "existing toast widget must be re-laid out after manager queue changes"
         );
+    }
+}
+
+#[cfg(test)]
+mod app_root_overlay_input_tests {
+    use super::*;
+    use crate::core::event::{KeyCode, Modifiers, PointerButton, PointerDevice};
+    use std::time::Instant;
+
+    struct CountingScreen {
+        handled_count: Rc<Cell<u32>>,
+        host: ScreenHost,
+    }
+
+    impl CountingScreen {
+        fn new(handled_count: Rc<Cell<u32>>) -> Self {
+            Self {
+                handled_count,
+                host: ScreenHost::new(),
+            }
+        }
+    }
+
+    impl Screen for CountingScreen {
+        fn build<'a>(
+            &'a mut self,
+            _cx: &'a mut ScreenFrameContext<'a>,
+        ) -> &'a mut dyn crate::core::widget::Widget {
+            &mut self.host
+        }
+
+        fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
+            self.handled_count.set(self.handled_count.get() + 1);
+            true
+        }
+    }
+
+    struct PopupBoundaryScreen {
+        host: ScreenHost,
+    }
+
+    impl PopupBoundaryScreen {
+        fn new() -> Self {
+            Self {
+                host: ScreenHost::new(),
+            }
+        }
+    }
+
+    impl Screen for PopupBoundaryScreen {
+        fn build<'a>(
+            &'a mut self,
+            _cx: &'a mut ScreenFrameContext<'a>,
+        ) -> &'a mut dyn crate::core::widget::Widget {
+            &mut self.host
+        }
+
+        fn dismiss_policy(&self) -> DismissPolicy {
+            DismissPolicy::popup_default()
+        }
+
+        fn covers_point(&self, logical_pos: Point) -> bool {
+            RectF::new(0.0, 0.0, 50.0, 50.0).contains(logical_pos)
+        }
+    }
+
+    fn empty_modifiers() -> Modifiers {
+        Modifiers {
+            ctrl: false,
+            alt: false,
+            shift: false,
+            meta: false,
+        }
+    }
+
+    fn test_app_root(base_count: Rc<Cell<u32>>) -> (AppRoot, WidgetTree) {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+        let mut app_root = AppRoot::new(AppContext::new(Theme::dark()), root);
+        app_root.push_screen(Box::new(CountingScreen::new(base_count)));
+        app_root.open_modal(Box::new(PopupBoundaryScreen::new()));
+        (app_root, tree)
+    }
+
+    #[test]
+    fn overlay_escape_dismisses_before_base_screen_input() {
+        let base_count = Rc::new(Cell::new(0));
+        let (mut app_root, mut tree) = test_app_root(Rc::clone(&base_count));
+        let event = FusedInputEvent::KeyDown {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            key_code: KeyCode::Escape,
+            modifiers: empty_modifiers(),
+            repeat: false,
+        };
+
+        assert!(app_root.handle_fused_input_modal_first(&event, &mut tree));
+        assert_eq!(base_count.get(), 0);
+        assert!(app_root.modals.is_empty());
+        assert!(app_root.overlay_root.is_empty());
+    }
+
+    #[test]
+    fn overlay_outside_pointer_down_dismisses_without_clickthrough() {
+        let base_count = Rc::new(Cell::new(0));
+        let (mut app_root, mut tree) = test_app_root(Rc::clone(&base_count));
+        let event = FusedInputEvent::PointerDown {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos: Point::new(100.0, 100.0),
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+            click_count: 1,
+        };
+
+        assert!(app_root.handle_fused_input_modal_first(&event, &mut tree));
+        assert_eq!(base_count.get(), 0);
+        assert!(app_root.modals.is_empty());
+        assert!(app_root.overlay_root.is_empty());
+    }
+
+    #[test]
+    fn overlay_inside_pointer_down_bypasses_base_screen() {
+        let base_count = Rc::new(Cell::new(0));
+        let (mut app_root, mut tree) = test_app_root(Rc::clone(&base_count));
+        let event = FusedInputEvent::PointerDown {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos: Point::new(10.0, 10.0),
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+            click_count: 1,
+        };
+
+        assert!(!app_root.handle_fused_input_modal_first(&event, &mut tree));
+        assert_eq!(base_count.get(), 0);
+        assert_eq!(app_root.modals.len(), 1);
+        assert_eq!(app_root.overlay_root.len(), 1);
     }
 }
 

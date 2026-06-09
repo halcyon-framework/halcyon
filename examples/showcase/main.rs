@@ -10,7 +10,7 @@ use halcyon::core::paint::Color;
 use halcyon::core::scroll_container::HorizontalScrollLink;
 use halcyon::core::theme::Theme;
 use halcyon::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
-use halcyon::core::widget_tree::NodeId;
+use halcyon::core::widget_tree::{NodeId, WidgetDirty};
 use halcyon::model::breadcrumbs::{BreadcrumbsSink, breadcrumbs_sink};
 use halcyon::model::form_binder::FormBinder;
 use halcyon::model::signal_store::SignalHandle;
@@ -710,6 +710,9 @@ struct ShowcaseScreen {
         halcyon::model::context_menu::ContextMenuHandle,
         halcyon::model::context_menu::SelectionSink,
     )>,
+    overlay_status_label_id: Option<NodeId>,
+    overlay_menu_state_label_id: Option<NodeId>,
+    overlay_last_action_label_id: Option<NodeId>,
     overlay_menu_button_id: Option<NodeId>,
     overlay_dialog_handle: Option<halcyon::model::dialog::DialogHandle>,
     overlay_dialog_strict: bool,
@@ -759,6 +762,9 @@ impl ShowcaseScreen {
             console_next_gen: Instant::now(),
             console_burst_remaining: 0,
             overlay_context_menu: None,
+            overlay_status_label_id: None,
+            overlay_menu_state_label_id: None,
+            overlay_last_action_label_id: None,
             overlay_menu_button_id: None,
             overlay_dialog_handle: None,
             overlay_dialog_strict: false,
@@ -932,6 +938,10 @@ impl Screen for ShowcaseScreen {
         self.ws_textarea_id = None;
         self.ws_words_label_id = None;
         self.ws_chars_label_id = None;
+        self.overlay_status_label_id = None;
+        self.overlay_menu_state_label_id = None;
+        self.overlay_last_action_label_id = None;
+        self.overlay_menu_button_id = None;
 
         // Writer for the header theme toggle (read back in flush_pending_actions).
         let theme_writer = self.binder.writer();
@@ -1240,6 +1250,36 @@ impl Screen for ShowcaseScreen {
                                 l.set_text(format!("Chars: {}", chars));
                             }
                             n.dirty_flags = halcyon::core::widget_tree::WidgetDirty::PaintOnly;
+                        }
+                    }
+                }
+            }
+        }
+
+        if self.current_section == Section::Overlays {
+            let menu_state = if self
+                .overlay_context_menu
+                .as_ref()
+                .is_some_and(|(handle, _)| handle.borrow().is_open())
+            {
+                "open"
+            } else {
+                "closed"
+            };
+            let overlay_labels = [
+                (self.overlay_status_label_id, self.overlay_status.as_str()),
+                (self.overlay_menu_state_label_id, menu_state),
+                (
+                    self.overlay_last_action_label_id,
+                    self.overlay_status.as_str(),
+                ),
+            ];
+            for (id, text) in overlay_labels {
+                if let Some(id) = id {
+                    if let Some(node) = tree.node_mut(id) {
+                        if let Some(label) = node.widget.as_any_mut().downcast_mut::<Label>() {
+                            label.set_text(text.to_string());
+                            node.dirty_flags = WidgetDirty::PaintOnly;
                         }
                     }
                 }
