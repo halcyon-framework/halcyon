@@ -609,12 +609,14 @@ impl Plot {
     /// Set the X axis configuration.
     pub fn x_axis(mut self, axis: Axis) -> Self {
         self.x_axis = axis;
+        self.ensure_log_axis_domains();
         self
     }
 
     /// Set the Y axis configuration.
     pub fn y_axis(mut self, axis: Axis) -> Self {
         self.y_axis = axis;
+        self.ensure_log_axis_domains();
         self
     }
 
@@ -622,6 +624,7 @@ impl Plot {
     pub fn with_view_state(mut self, view_state: ViewState) -> Self {
         self.initial_x_span = view_state.x_span();
         self.view_state = view_state;
+        self.ensure_log_axis_domains();
         self
     }
 
@@ -762,14 +765,24 @@ impl Plot {
             if let Some((s_lo, s_hi)) =
                 entry.data_y_range(self.view_state.x_min, self.view_state.x_max)
             {
-                lo = lo.min(s_lo);
-                hi = hi.max(s_hi);
-                found = true;
+                if self.y_axis.kind == AxisKind::Log {
+                    if s_hi <= 0.0 {
+                        continue;
+                    }
+                    lo = lo.min(if s_lo > 0.0 { s_lo } else { s_hi });
+                    hi = hi.max(s_hi);
+                    found = true;
+                } else {
+                    lo = lo.min(s_lo);
+                    hi = hi.max(s_hi);
+                    found = true;
+                }
             }
         }
 
         if found {
             self.view_state.fit_y_to_range(lo, hi, padding);
+            self.ensure_log_axis_domains();
         }
     }
 
@@ -1216,7 +1229,7 @@ impl Plot {
         if w <= 0.0 || h <= 0.0 {
             return Vec::new();
         }
-        let transform = Transform::from_view_state(&self.view_state, w, h);
+        let transform = self.transform(w, h);
         let mut rects = Vec::new();
 
         // Circle markers
@@ -1695,6 +1708,58 @@ impl Plot {
         &mut self.view_state
     }
 
+    fn transform(&self, width_px: f32, height_px: f32) -> Transform {
+        self.transform_from_view_state(&self.view_state, width_px, height_px)
+    }
+
+    fn transform_from_view_state(
+        &self,
+        view_state: &ViewState,
+        width_px: f32,
+        height_px: f32,
+    ) -> Transform {
+        Transform::from_view_state_with_axes(
+            view_state,
+            width_px,
+            height_px,
+            self.x_axis.kind,
+            self.y_axis.kind,
+        )
+    }
+
+    fn ensure_log_axis_domains(&mut self) {
+        Self::ensure_positive_domain(
+            self.x_axis.kind,
+            &mut self.view_state.x_min,
+            &mut self.view_state.x_max,
+        );
+        Self::ensure_positive_domain(
+            self.y_axis.kind,
+            &mut self.view_state.y_min,
+            &mut self.view_state.y_max,
+        );
+    }
+
+    fn ensure_positive_domain(kind: AxisKind, min: &mut f64, max: &mut f64) {
+        if kind != AxisKind::Log {
+            return;
+        }
+
+        if min.is_finite() && max.is_finite() && *min > 0.0 && *max > *min {
+            return;
+        }
+
+        if max.is_finite() && *max > 0.0 {
+            *min = (*max * 0.01).max(f64::MIN_POSITIVE);
+            if *max <= *min {
+                *max = *min * 10.0;
+            }
+        } else {
+            *min = 1.0;
+            *max = 10.0;
+        }
+    }
+
     fn init_gpu(&mut self, width: u32, height: u32) {
         let gpu = match &self.gpu {
             Some(g) => g.clone(),
@@ -1771,7 +1836,7 @@ impl Plot {
         let crosshair_suppressed = self.is_crosshair_suppressed();
         let synced_crosshair_px = self.compute_synced_crosshair(w, h);
 
-        let phys_transform = Transform::from_view_state(&self.view_state, w, h);
+        let phys_transform = self.transform(w, h);
         let selection_rects: Vec<[f32; 4]> = self
             .object_selection
             .iter()
@@ -1791,7 +1856,7 @@ impl Plot {
         let path_vertices = self.build_path_vertices(w, h);
 
         let tool_overlay_vertices = if self.active_tool_index > 0 {
-            let phys_transform2 = Transform::from_view_state(&self.view_state, w, h);
+            let phys_transform2 = self.transform(w, h);
             self.tools[self.active_tool_index].overlay_vertices(&phys_transform2, w, h)
         } else {
             Vec::new()
@@ -1799,6 +1864,8 @@ impl Plot {
 
         let params = RenderParams {
             view_state: self.view_state.clone(),
+            x_axis_kind: self.x_axis.kind,
+            y_axis_kind: self.y_axis.kind,
             scale_factor: sf,
             crosshair_pos: self.crosshair_pos,
             crosshair_suppressed,
@@ -1846,7 +1913,7 @@ impl Plot {
             return None;
         }
         let world_x = probe.x?;
-        let transform = Transform::from_view_state(&self.view_state, w, h);
+        let transform = self.transform(w, h);
         let px = transform.x_to_px(world_x);
         if px >= 0.0 && px <= w { Some(px) } else { None }
     }
@@ -1891,7 +1958,7 @@ impl Plot {
             return Vec::new();
         }
 
-        let transform = Transform::from_view_state(&self.view_state, viewport_w, viewport_h);
+        let transform = self.transform(viewport_w, viewport_h);
         let mut vertices = Vec::new();
         let thickness = if scale_factor > 1.5 { 2.0 } else { 1.0 };
 
@@ -2079,7 +2146,7 @@ impl Plot {
             return Vec::new();
         }
 
-        let transform = Transform::from_view_state(&self.view_state, w, h);
+        let transform = self.transform(w, h);
         let mut verts = Vec::with_capacity(self.circles.len() * 6);
 
         for c in &self.circles {
@@ -2145,7 +2212,7 @@ impl Plot {
             return Vec::new();
         }
 
-        let transform = Transform::from_view_state(&self.view_state, w, h);
+        let transform = self.transform(w, h);
         let mut verts = Vec::new();
 
         for line in &self.lines {
@@ -2324,7 +2391,7 @@ impl Plot {
             return Vec::new();
         }
 
-        let transform = Transform::from_view_state(&self.view_state, w, h);
+        let transform = self.transform(w, h);
         let mut verts = Vec::new();
 
         for bez in &self.beziers {
@@ -2463,7 +2530,7 @@ impl Plot {
             return Vec::new();
         }
 
-        let transform = Transform::from_view_state(&self.view_state, w, h);
+        let transform = self.transform(w, h);
         let mut verts = Vec::new();
 
         for path in &self.styled_paths {
@@ -2537,7 +2604,7 @@ impl Plot {
             return Vec::new();
         }
 
-        let transform = Transform::from_view_state(&self.view_state, w, h);
+        let transform = self.transform(w, h);
         let mut verts = Vec::new();
 
         for path in &self.paths {
@@ -2676,6 +2743,7 @@ impl Plot {
                 vs.y_max -= shift;
             }
         }
+        self.ensure_log_axis_domains();
     }
 
     /// Sync view state from shared axis authorities.
@@ -2714,6 +2782,7 @@ impl Plot {
                 }
             }
         }
+        self.ensure_log_axis_domains();
     }
 
     /// Push current view state to shared axis authorities.
@@ -2788,7 +2857,7 @@ impl Plot {
             let w = self.layout_rect.width;
             let h = self.layout_rect.height;
             if w > 0.0 && h > 0.0 {
-                let transform = Transform::from_view_state(&self.view_state, w, h);
+                let transform = self.transform(w, h);
                 let world_x = transform.px_to_x(local_x);
                 let world_y = transform.px_to_y(local_y);
                 if let Ok(mut p) = probe.lock() {
@@ -2799,7 +2868,7 @@ impl Plot {
     }
     fn paint_axis_labels(&self, cx: &mut PaintContext, rect: RectF) {
         use crate::core::paint::LAYER_CONTENT;
-        use crate::plot::grid::{calculate_ticks, format_value};
+        use crate::plot::grid::{calculate_axis_ticks, format_value};
 
         let config = match &self.label_config {
             Some(c) => c,
@@ -2822,10 +2891,11 @@ impl Plot {
             .and_then(|guard| guard.clone())
             .unwrap_or_else(|| self.view_state.clone());
 
-        let transform = Transform::from_view_state(&vs, rect.width, rect.height);
+        let transform = self.transform_from_view_state(&vs, rect.width, rect.height);
 
         // Y-axis labels (right edge)
-        let y_ticks = calculate_ticks(vs.y_min, vs.y_max, config.y_tick_count);
+        let y_ticks =
+            calculate_axis_ticks(self.y_axis.kind, vs.y_min, vs.y_max, config.y_tick_count);
         let y_tick_interval = if y_ticks.len() >= 2 {
             (y_ticks[1] - y_ticks[0]).abs()
         } else {
@@ -2871,7 +2941,8 @@ impl Plot {
         }
 
         // X-axis labels (bottom edge)
-        let x_ticks = calculate_ticks(vs.x_min, vs.x_max, config.x_tick_count);
+        let x_ticks =
+            calculate_axis_ticks(self.x_axis.kind, vs.x_min, vs.x_max, config.x_tick_count);
         let x_tick_interval = if x_ticks.len() >= 2 {
             (x_ticks[1] - x_ticks[0]).abs()
         } else {
@@ -2923,7 +2994,7 @@ impl Plot {
         if w <= 0.0 || h <= 0.0 {
             return None;
         }
-        let transform = Transform::from_view_state(&self.view_state, w, h);
+        let transform = self.transform(w, h);
         let threshold = 5.0;
 
         // Draggable levels first
@@ -2955,7 +3026,7 @@ impl Plot {
         if w <= 0.0 || h <= 0.0 {
             return None;
         }
-        let transform = Transform::from_view_state(&self.view_state, w, h);
+        let transform = self.transform(w, h);
         let threshold = 3.0; // extra px tolerance beyond radius
 
         let mut best_dist = f32::INFINITY;
@@ -2981,7 +3052,7 @@ impl Plot {
         if w <= 0.0 || h <= 0.0 {
             return None;
         }
-        let transform = Transform::from_view_state(&self.view_state, w, h);
+        let transform = self.transform(w, h);
         let threshold = 5.0;
 
         let mut best_dist = f32::INFINITY;
@@ -3022,7 +3093,7 @@ impl Plot {
         if w <= 0.0 || h <= 0.0 {
             return None;
         }
-        let transform = Transform::from_view_state(&self.view_state, w, h);
+        let transform = self.transform(w, h);
         let threshold = 5.0;
         let samples = 32;
 
@@ -3073,7 +3144,7 @@ impl Plot {
         if w <= 0.0 || h <= 0.0 {
             return None;
         }
-        let transform = Transform::from_view_state(&self.view_state, w, h);
+        let transform = self.transform(w, h);
         let threshold = 5.0;
 
         let mut best_dist = f32::INFINITY;
@@ -3127,7 +3198,7 @@ impl Plot {
         if w <= 0.0 || h <= 0.0 {
             return None;
         }
-        let transform = Transform::from_view_state(&self.view_state, w, h);
+        let transform = self.transform(w, h);
         let threshold = 5.0;
 
         let mut best_dist = f32::INFINITY;
@@ -3184,7 +3255,7 @@ impl Plot {
             .ok()
             .and_then(|guard| guard.clone())
             .unwrap_or_else(|| self.view_state.clone());
-        let transform = Transform::from_view_state(&vs, rect.width, rect.height);
+        let transform = self.transform_from_view_state(&vs, rect.width, rect.height);
 
         let font_size = 10.0;
         let line_height = 12.0;
@@ -3365,7 +3436,7 @@ impl Plot {
                     .and_then(|guard| guard.clone())
                     .unwrap_or_else(|| self.view_state.clone());
 
-                let transform = Transform::from_view_state(&vs, rect.width, rect.height);
+                let transform = self.transform_from_view_state(&vs, rect.width, rect.height);
                 let world_x = transform.px_to_x(cx_local);
 
                 for entry in &self.hit_entries {
@@ -3481,7 +3552,7 @@ impl Plot {
             .and_then(|guard| guard.clone())
             .unwrap_or_else(|| self.view_state.clone());
 
-        let transform = Transform::from_view_state(&vs, rect.width, rect.height);
+        let transform = self.transform_from_view_state(&vs, rect.width, rect.height);
         let font_size = config.font_size;
 
         let bg_color = self.color_scheme.crosshair_label_background;
@@ -3783,8 +3854,7 @@ impl Widget for Plot {
                                     let w = self.layout_rect.width;
                                     let h = self.layout_rect.height;
                                     if w > 0.0 && h > 0.0 {
-                                        let transform =
-                                            Transform::from_view_state(&self.view_state, w, h);
+                                        let transform = self.transform(w, h);
                                         let result = self.tools[self.active_tool_index]
                                             .handle_gesture(
                                                 tool::GesturePhase::Down,
@@ -3851,7 +3921,13 @@ impl Widget for Plot {
                             let w = self.layout_rect.width;
                             let h = self.layout_rect.height;
                             if w > 0.0 && h > 0.0 {
-                                let transform = Transform::from_view_state(&self.view_state, w, h);
+                                let transform = Transform::from_view_state_with_axes(
+                                    &self.view_state,
+                                    w,
+                                    h,
+                                    self.x_axis.kind,
+                                    self.y_axis.kind,
+                                );
                                 let result = self.tools[self.active_tool_index].handle_gesture(
                                     tool::GesturePhase::Move,
                                     lx,
@@ -3872,7 +3948,13 @@ impl Widget for Plot {
                             let w = self.layout_rect.width;
                             let h = self.layout_rect.height;
                             if w > 0.0 && h > 0.0 {
-                                let transform = Transform::from_view_state(&self.view_state, w, h);
+                                let transform = Transform::from_view_state_with_axes(
+                                    &self.view_state,
+                                    w,
+                                    h,
+                                    self.x_axis.kind,
+                                    self.y_axis.kind,
+                                );
                                 let mut proposed_y = transform.px_to_y(ly);
 
                                 if let Some(ref snap) = self.level_snap_fn {
@@ -3914,11 +3996,7 @@ impl Widget for Plot {
                                             let w = self.layout_rect.width;
                                             let h = self.layout_rect.height;
                                             if w > 0.0 && h > 0.0 {
-                                                let transform = Transform::from_view_state(
-                                                    &self.view_state,
-                                                    w,
-                                                    h,
-                                                );
+                                                let transform = self.transform(w, h);
                                                 let sel = &self.object_selection[0];
                                                 let idx = sel.series_index;
                                                 if idx < self.hit_entries.len()
@@ -3956,8 +4034,7 @@ impl Widget for Plot {
                                     let w = self.layout_rect.width;
                                     let h = self.layout_rect.height;
                                     if w > 0.0 && h > 0.0 {
-                                        let transform =
-                                            Transform::from_view_state(&self.view_state, w, h);
+                                        let transform = self.transform(w, h);
                                         let world_x = transform.px_to_x(lx);
                                         let world_y = transform.px_to_y(ly);
                                         let idx = drag.series_index;
@@ -4122,8 +4199,7 @@ impl Widget for Plot {
                                 let w = self.layout_rect.width;
                                 let h = self.layout_rect.height;
                                 if w > 0.0 && h > 0.0 {
-                                    let transform =
-                                        Transform::from_view_state(&self.view_state, w, h);
+                                    let transform = self.transform(w, h);
                                     let result = self.tools[self.active_tool_index].handle_gesture(
                                         tool::GesturePhase::Up,
                                         lx,
@@ -4177,11 +4253,7 @@ impl Widget for Plot {
 
                                         if let Some((bx1, by1, bx2, by2)) = self.box_selection {
                                             if w > 0.0 && h > 0.0 {
-                                                let transform = Transform::from_view_state(
-                                                    &self.view_state,
-                                                    w,
-                                                    h,
-                                                );
+                                                let transform = self.transform(w, h);
                                                 let world_x1 = transform.px_to_x(bx1.min(bx2));
                                                 let world_x2 = transform.px_to_x(bx1.max(bx2));
                                                 let world_y_top = transform.px_to_y(by1.min(by2));
@@ -4235,8 +4307,7 @@ impl Widget for Plot {
                                         let w = self.layout_rect.width;
                                         let h = self.layout_rect.height;
                                         if w > 0.0 && h > 0.0 {
-                                            let transform =
-                                                Transform::from_view_state(&self.view_state, w, h);
+                                            let transform = self.transform(w, h);
                                             let world_x = transform.px_to_x(lx);
                                             let world_y = transform.px_to_y(ly);
                                             if let Some(point_data) =
@@ -4280,8 +4351,7 @@ impl Widget for Plot {
                                     }
 
                                     if !clicked && w > 0.0 && h > 0.0 {
-                                        let transform =
-                                            Transform::from_view_state(&self.view_state, w, h);
+                                        let transform = self.transform(w, h);
 
                                         let mut indices: Vec<usize> =
                                             (0..self.hit_entries.len()).collect();
@@ -4404,8 +4474,7 @@ impl Widget for Plot {
                                     if bw >= 10.0 && bh >= 10.0 {
                                         let tw = self.layout_rect.width;
                                         let th = self.layout_rect.height;
-                                        let transform =
-                                            Transform::from_view_state(&self.view_state, tw, th);
+                                        let transform = self.transform(tw, th);
                                         let x1 = transform.px_to_x(sx.min(lx));
                                         let x2 = transform.px_to_x(sx.max(lx));
                                         let y_top = transform.px_to_y(sy.min(ly));
@@ -4458,15 +4527,16 @@ impl Widget for Plot {
                             || (cfg!(not(target_os = "macos")) && pe.modifiers.alt)
                         {
                             // Cmd+scroll (macOS) / Alt+scroll (Linux/Windows): Y-only zoom
-                            let transform = Transform::from_view_state(&self.view_state, w, h);
+                            let transform = self.transform(w, h);
                             let center_y = transform.px_to_y(ly);
                             let factor = if delta_y > 0.0 { 1.2 } else { 0.8 };
                             self.view_state.zoom_y(factor, center_y);
                             self.manual_y = true;
+                            self.ensure_log_axis_domains();
                             self.push_to_authorities();
                         } else {
                             // Normal: zoom at cursor position
-                            let transform = Transform::from_view_state(&self.view_state, w, h);
+                            let transform = self.transform(w, h);
                             let center_x = transform.px_to_x(lx);
                             let center_y = transform.px_to_y(ly);
                             let factor = if delta_y > 0.0 { 1.2 } else { 0.8 };
@@ -4503,7 +4573,7 @@ impl Widget for Plot {
                         let w = self.layout_rect.width;
                         let h = self.layout_rect.height;
                         if w > 0.0 && h > 0.0 {
-                            let transform = Transform::from_view_state(&self.view_state, w, h);
+                            let transform = self.transform(w, h);
                             let center_x = transform.px_to_x(w / 2.0);
                             let center_y = transform.px_to_y(h / 2.0);
                             self.view_state.zoom(1.2, center_x, center_y);
@@ -4519,7 +4589,7 @@ impl Widget for Plot {
                         let w = self.layout_rect.width;
                         let h = self.layout_rect.height;
                         if w > 0.0 && h > 0.0 {
-                            let transform = Transform::from_view_state(&self.view_state, w, h);
+                            let transform = self.transform(w, h);
                             let center_x = transform.px_to_x(w / 2.0);
                             let center_y = transform.px_to_y(h / 2.0);
                             self.view_state.zoom(0.8, center_x, center_y);
@@ -4568,7 +4638,7 @@ impl Widget for Plot {
                         let w = self.layout_rect.width;
                         let h = self.layout_rect.height;
                         if w > 0.0 && h > 0.0 {
-                            let transform = Transform::from_view_state(&self.view_state, w, h);
+                            let transform = self.transform(w, h);
                             let center_x = transform.px_to_x(w / 2.0);
                             let center_y = transform.px_to_y(h / 2.0);
                             self.view_state.zoom(1.2, center_x, center_y);
@@ -4583,7 +4653,7 @@ impl Widget for Plot {
                         let w = self.layout_rect.width;
                         let h = self.layout_rect.height;
                         if w > 0.0 && h > 0.0 {
-                            let transform = Transform::from_view_state(&self.view_state, w, h);
+                            let transform = self.transform(w, h);
                             let center_x = transform.px_to_x(w / 2.0);
                             let center_y = transform.px_to_y(h / 2.0);
                             self.view_state.zoom(0.8, center_x, center_y);

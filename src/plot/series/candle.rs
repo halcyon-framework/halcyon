@@ -381,12 +381,20 @@ impl CandleSeries {
                 continue;
             }
 
-            let x1 = transform.x_to_px(c.x_open);
-            let x2 = transform.x_to_px(c.x_close);
-            let body_top_px = transform.y_to_px(c.body_top);
-            let body_bottom_px = transform.y_to_px(c.body_bottom);
-            let wick_top_px = transform.y_to_px(c.high);
-            let wick_bottom_px = transform.y_to_px(c.low);
+            let (Some(x1), Some(x2)) = (
+                transform.x_to_px_checked(c.x_open),
+                transform.x_to_px_checked(c.x_close),
+            ) else {
+                continue;
+            };
+            let (Some(body_top_px), Some(body_bottom_px), Some(wick_top_px), Some(wick_bottom_px)) = (
+                transform.y_to_px_checked(c.body_top),
+                transform.y_to_px_checked(c.body_bottom),
+                transform.y_to_px_checked(c.high),
+                transform.y_to_px_checked(c.low),
+            ) else {
+                continue;
+            };
 
             // Ensure minimum 1px body height (doji)
             let body_h = (body_bottom_px - body_top_px).abs();
@@ -654,8 +662,8 @@ impl Series for CandleSeries {
     }
 
     fn hit_test(&self, x: f32, y: f32, transform: &Transform) -> Option<Box<dyn std::any::Any>> {
-        let world_x = transform.px_to_x(x);
-        let world_y = transform.px_to_y(y);
+        let world_x = transform.px_to_x_checked(x)?;
+        let world_y = transform.px_to_y_checked(y)?;
 
         for (i, c) in self.candles.iter().enumerate() {
             if world_x >= c.x_open && world_x <= c.x_close {
@@ -677,10 +685,10 @@ impl Series for CandleSeries {
             return None;
         }
 
-        let x1 = transform.x_to_px(c.x_open);
-        let x2 = transform.x_to_px(c.x_close);
-        let y_top = transform.y_to_px(c.high);
-        let y_bot = transform.y_to_px(c.low);
+        let x1 = transform.x_to_px_checked(c.x_open)?;
+        let x2 = transform.x_to_px_checked(c.x_close)?;
+        let y_top = transform.y_to_px_checked(c.high)?;
+        let y_bot = transform.y_to_px_checked(c.low)?;
 
         Some([x1, y_top, x2, y_bot])
     }

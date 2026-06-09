@@ -254,14 +254,20 @@ impl DepthBarSeries {
         let bar_half_h = tick_h * self.style.bar_height_fraction as f64 / 2.0;
 
         let mut vertices = Vec::new();
-        let x_center = transform.x_to_px(0.0);
+        let Some(x_center) = transform.x_to_px_checked(0.0) else {
+            return Vec::new();
+        };
         let outline_t = 1.0_f32;
 
         // Bids: bars extend LEFT from center (0 to -quantity)
         for level in &self.bids.levels {
-            let y_top = transform.y_to_px(level.price + bar_half_h);
-            let y_bot = transform.y_to_px(level.price - bar_half_h);
-            let x_left = transform.x_to_px(-level.quantity);
+            let (Some(y_top), Some(y_bot), Some(x_left)) = (
+                transform.y_to_px_checked(level.price + bar_half_h),
+                transform.y_to_px_checked(level.price - bar_half_h),
+                transform.x_to_px_checked(-level.quantity),
+            ) else {
+                continue;
+            };
 
             let (bar_color, outline) =
                 self.resolve_classification_style(&level.classification, self.style.bid_color);
@@ -297,7 +303,9 @@ impl DepthBarSeries {
             }
 
             if let LevelClassification::Iceberg { inferred_total } = level.classification {
-                let x_ext = transform.x_to_px(-inferred_total);
+                let Some(x_ext) = transform.x_to_px_checked(-inferred_total) else {
+                    continue;
+                };
                 let ext_color = [
                     bar_color[0],
                     bar_color[1],
@@ -310,9 +318,13 @@ impl DepthBarSeries {
 
         // Asks: bars extend RIGHT from center (0 to +quantity)
         for level in &self.asks.levels {
-            let y_top = transform.y_to_px(level.price + bar_half_h);
-            let y_bot = transform.y_to_px(level.price - bar_half_h);
-            let x_right = transform.x_to_px(level.quantity);
+            let (Some(y_top), Some(y_bot), Some(x_right)) = (
+                transform.y_to_px_checked(level.price + bar_half_h),
+                transform.y_to_px_checked(level.price - bar_half_h),
+                transform.x_to_px_checked(level.quantity),
+            ) else {
+                continue;
+            };
 
             let (bar_color, outline) =
                 self.resolve_classification_style(&level.classification, self.style.ask_color);
@@ -355,7 +367,9 @@ impl DepthBarSeries {
             }
 
             if let LevelClassification::Iceberg { inferred_total } = level.classification {
-                let x_ext = transform.x_to_px(inferred_total);
+                let Some(x_ext) = transform.x_to_px_checked(inferred_total) else {
+                    continue;
+                };
                 let ext_color = [
                     bar_color[0],
                     bar_color[1],
@@ -536,8 +550,8 @@ impl Series for DepthBarSeries {
     }
 
     fn hit_test(&self, x: f32, y: f32, transform: &Transform) -> Option<Box<dyn std::any::Any>> {
-        let world_y = transform.px_to_y(y);
-        let world_x = transform.px_to_x(x);
+        let world_y = transform.px_to_y_checked(y)?;
+        let world_x = transform.px_to_x_checked(x)?;
 
         let (side, levels) = if world_x < 0.0 {
             (BookSideKind::Bid, &self.bids.levels)

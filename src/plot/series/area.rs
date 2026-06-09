@@ -123,12 +123,20 @@ impl AreaSeries {
             let p0 = &pair[0];
             let p1 = &pair[1];
 
-            let x0 = transform.x_to_px(p0.x);
-            let x1 = transform.x_to_px(p1.x);
-            let y0_upper = transform.y_to_px(p0.y_upper);
-            let y0_lower = transform.y_to_px(p0.y_lower);
-            let y1_upper = transform.y_to_px(p1.y_upper);
-            let y1_lower = transform.y_to_px(p1.y_lower);
+            let (Some(x0), Some(x1)) = (
+                transform.x_to_px_checked(p0.x),
+                transform.x_to_px_checked(p1.x),
+            ) else {
+                continue;
+            };
+            let (Some(y0_upper), Some(y0_lower), Some(y1_upper), Some(y1_lower)) = (
+                transform.y_to_px_checked(p0.y_upper),
+                transform.y_to_px_checked(p0.y_lower),
+                transform.y_to_px_checked(p1.y_upper),
+                transform.y_to_px_checked(p1.y_lower),
+            ) else {
+                continue;
+            };
 
             let color = self.style.fill_color.to_array();
 
@@ -165,10 +173,12 @@ impl AreaSeries {
             for pair in draw_slice.windows(2) {
                 let p0 = &pair[0];
                 let p1 = &pair[1];
-                let x0 = transform.x_to_px(p0.x);
-                let x1 = transform.x_to_px(p1.x);
-                let y0 = transform.y_to_px(p0.y_upper);
-                let y1 = transform.y_to_px(p1.y_upper);
+                let Some((x0, y0)) = transform.point_to_px_checked(p0.x, p0.y_upper) else {
+                    continue;
+                };
+                let Some((x1, y1)) = transform.point_to_px_checked(p1.x, p1.y_upper) else {
+                    continue;
+                };
 
                 let dx = x1 - x0;
                 let dy = y1 - y0;
@@ -212,10 +222,12 @@ impl AreaSeries {
             for pair in draw_slice.windows(2) {
                 let p0 = &pair[0];
                 let p1 = &pair[1];
-                let x0 = transform.x_to_px(p0.x);
-                let x1 = transform.x_to_px(p1.x);
-                let y0 = transform.y_to_px(p0.y_lower);
-                let y1 = transform.y_to_px(p1.y_lower);
+                let Some((x0, y0)) = transform.point_to_px_checked(p0.x, p0.y_lower) else {
+                    continue;
+                };
+                let Some((x1, y1)) = transform.point_to_px_checked(p1.x, p1.y_lower) else {
+                    continue;
+                };
 
                 let dx = x1 - x0;
                 let dy = y1 - y0;

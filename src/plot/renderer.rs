@@ -3,6 +3,7 @@
 // Phase 3: PlotRenderPool. Renderer is wrapped in Arc<Mutex> and shared
 // with a pool of worker threads. Generation counters skip stale jobs.
 
+use super::AxisKind;
 use super::color_scheme::PlotColorScheme;
 use crate::plot::grid;
 use crate::plot::series::candle::{Uniforms, Vertex as OverlayVertex};
@@ -18,6 +19,8 @@ use wgpu::util::DeviceExt;
 /// No references to Plot, no Arc, no Widget state.
 pub(crate) struct RenderParams {
     pub view_state: ViewState,
+    pub x_axis_kind: AxisKind,
+    pub y_axis_kind: AxisKind,
     pub scale_factor: f32,
 
     /// Local crosshair position in logical pixels. None = hidden.
@@ -372,10 +375,12 @@ impl PlotRenderer {
             height: self.texture_height,
         };
 
-        let transform = Transform::from_view_state(
+        let transform = Transform::from_view_state_with_axes(
             &params.view_state,
             self.texture_width as f32,
             self.texture_height as f32,
+            params.x_axis_kind,
+            params.y_axis_kind,
         );
 
         // Prepare visible series

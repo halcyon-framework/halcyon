@@ -132,10 +132,12 @@ impl LineSeries {
             let p0 = &pair[0];
             let p1 = &pair[1];
 
-            let x0 = transform.x_to_px(p0.x);
-            let y0 = transform.y_to_px(p0.y);
-            let x1 = transform.x_to_px(p1.x);
-            let y1 = transform.y_to_px(p1.y);
+            let Some((x0, y0)) = transform.point_to_px_checked(p0.x, p0.y) else {
+                continue;
+            };
+            let Some((x1, y1)) = transform.point_to_px_checked(p1.x, p1.y) else {
+                continue;
+            };
 
             // Line segment as a rotated quad
             let dx = x1 - x0;
@@ -345,8 +347,9 @@ impl Series for LineSeries {
         let mut best_idx = 0usize;
 
         for (i, p) in self.points.iter().enumerate() {
-            let px = transform.x_to_px(p.x);
-            let py = transform.y_to_px(p.y);
+            let Some((px, py)) = transform.point_to_px_checked(p.x, p.y) else {
+                continue;
+            };
             let dist = ((x - px).powi(2) + (y - py).powi(2)).sqrt();
             if dist < best_dist {
                 best_dist = dist;
@@ -365,8 +368,7 @@ impl Series for LineSeries {
         let idx = hit.downcast_ref::<usize>()?;
         let p = self.points.get(*idx)?;
 
-        let px = transform.x_to_px(p.x);
-        let py = transform.y_to_px(p.y);
+        let (px, py) = transform.point_to_px_checked(p.x, p.y)?;
 
         // Small rect around the point (8px radius)
         let r = 8.0_f32;

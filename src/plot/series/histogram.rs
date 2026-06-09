@@ -99,7 +99,9 @@ impl HistogramSeries {
             1.0
         };
         let bar_half_width = avg_interval * self.style.width_fraction as f64 / 2.0;
-        let zero_px = transform.y_to_px(0.0);
+        let Some(zero_px) = transform.y_to_px_checked(0.0) else {
+            return Vec::new();
+        };
 
         let mut verts = Vec::with_capacity(self.points.len() * 6);
 
@@ -108,9 +110,13 @@ impl HistogramSeries {
                 continue;
             }
 
-            let x1 = transform.x_to_px(p.x - bar_half_width);
-            let x2 = transform.x_to_px(p.x + bar_half_width);
-            let y_px = transform.y_to_px(p.y);
+            let (Some(x1), Some(x2), Some(y_px)) = (
+                transform.x_to_px_checked(p.x - bar_half_width),
+                transform.x_to_px_checked(p.x + bar_half_width),
+                transform.y_to_px_checked(p.y),
+            ) else {
+                continue;
+            };
 
             let color = if p.y >= 0.0 {
                 self.style.positive_color.to_array()

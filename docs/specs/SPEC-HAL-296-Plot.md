@@ -101,8 +101,8 @@ pub enum AxisKind {
     /// Pan/zoom operates linearly. Labels format as numbers.
     Linear,
 
-    /// Logarithmic numeric axis. Values are f64 (stored linear,
-    /// displayed logarithmic). Future extension.
+    /// Logarithmic numeric axis. Values are f64 stored in world space
+    /// and mapped logarithmically during Transform. Domain must be positive.
     Log,
 }
 
@@ -158,12 +158,21 @@ pub struct Transform {
     pub x_max: f64,
     pub y_min: f64,
     pub y_max: f64,
+    pub x_kind: AxisKind,
+    pub y_kind: AxisKind,
     pub width_px: f32,
     pub height_px: f32,
 }
 
 impl Transform {
     pub fn from_view_state(vs: &ViewState, w: f32, h: f32) -> Self;
+    pub fn from_view_state_with_axes(
+        vs: &ViewState,
+        w: f32,
+        h: f32,
+        x_kind: AxisKind,
+        y_kind: AxisKind,
+    ) -> Self;
 
     /// World X → screen pixel. f64 math until final f32 cast.
     pub fn x_to_px(&self, x: f64) -> f32;
@@ -176,6 +185,13 @@ impl Transform {
 
     /// Screen pixel → world Y. Returns f64.
     pub fn px_to_y(&self, py: f32) -> f64;
+
+    /// Checked variants return None for invalid domains, including
+    /// non-positive values on logarithmic axes.
+    pub fn x_to_px_checked(&self, x: f64) -> Option<f32>;
+    pub fn y_to_px_checked(&self, y: f64) -> Option<f32>;
+    pub fn px_to_x_checked(&self, px: f32) -> Option<f64>;
+    pub fn px_to_y_checked(&self, py: f32) -> Option<f64>;
 }
 ```
 
@@ -183,6 +199,10 @@ impl Transform {
 values. `y_to_px` computes `(y - y_min) / (y_max - y_min)` in f64,
 then multiplies by height_px, then casts to f32. This prevents collapse
 on molecular-scale prices.
+
+For `AxisKind::Log`, Transform normalizes `log10(value)` relative to
+`log10(min)..log10(max)`. Non-positive log-domain values are invalid and
+must not emit geometry.
 
 **INV-296-TR2:** Transform is ephemeral. Created from ViewState each
 frame. Never stored across frames. Never mutated.

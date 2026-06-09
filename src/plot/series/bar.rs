@@ -182,8 +182,12 @@ impl BarSeries {
                 continue;
             }
 
-            let x1 = transform.x_to_px(p.x - half_w);
-            let x2 = transform.x_to_px(p.x + half_w);
+            let (Some(x1), Some(x2)) = (
+                transform.x_to_px_checked(p.x - half_w),
+                transform.x_to_px_checked(p.x + half_w),
+            ) else {
+                continue;
+            };
 
             let (top, bot) = if let Some(frac) = viewport_mode {
                 let normalized = ((p.y - self.style.baseline) / max_visible_value) as f32;
@@ -192,8 +196,12 @@ impl BarSeries {
                 let top_y = bottom - bar_height;
                 (top_y, bottom)
             } else {
-                let y_val = transform.y_to_px(p.y);
-                let y_base = transform.y_to_px(self.style.baseline);
+                let (Some(y_val), Some(y_base)) = (
+                    transform.y_to_px_checked(p.y),
+                    transform.y_to_px_checked(self.style.baseline),
+                ) else {
+                    continue;
+                };
                 (y_val.min(y_base), y_val.max(y_base))
             };
 

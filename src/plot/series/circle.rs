@@ -288,8 +288,9 @@ impl CircleSeries {
                 continue;
             }
 
-            let px = transform.x_to_px(p.x);
-            let py = transform.y_to_px(p.y);
+            let Some((px, py)) = transform.point_to_px_checked(p.x, p.y) else {
+                continue;
+            };
             let r = p.radius.unwrap_or(default_r);
             let fill = p.fill_color.map_or(default_fill, |c| c.to_array());
 
@@ -473,8 +474,9 @@ impl Series for CircleSeries {
         let mut best_idx = 0usize;
 
         for (i, p) in self.points.iter().enumerate() {
-            let px = transform.x_to_px(p.x);
-            let py = transform.y_to_px(p.y);
+            let Some((px, py)) = transform.point_to_px_checked(p.x, p.y) else {
+                continue;
+            };
             let r = p.radius.unwrap_or(self.style.radius);
             let dist = ((x - px).powi(2) + (y - py).powi(2)).sqrt();
             let effective = dist - r; // negative = inside circle
@@ -494,8 +496,7 @@ impl Series for CircleSeries {
     fn selection_rect(&self, hit: &dyn std::any::Any, transform: &Transform) -> Option<[f32; 4]> {
         let idx = hit.downcast_ref::<usize>()?;
         let p = self.points.get(*idx)?;
-        let px = transform.x_to_px(p.x);
-        let py = transform.y_to_px(p.y);
+        let (px, py) = transform.point_to_px_checked(p.x, p.y)?;
         let r = p.radius.unwrap_or(self.style.radius) + 2.0;
         Some([px - r, py - r, px + r, py + r])
     }
