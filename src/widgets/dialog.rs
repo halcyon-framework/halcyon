@@ -543,6 +543,16 @@ impl Widget for DialogWidget {
                     cx.invalidate_layout();
                     true
                 }
+                KeyCode::Left | KeyCode::Up => {
+                    self.move_focus(true);
+                    cx.invalidate_layout();
+                    true
+                }
+                KeyCode::Right | KeyCode::Down => {
+                    self.move_focus(false);
+                    cx.invalidate_layout();
+                    true
+                }
                 KeyCode::Enter | KeyCode::Space => {
                     let handled = self.activate_focused_button();
                     if handled {
@@ -777,6 +787,46 @@ mod tests {
             assert!(widget.handle_event(
                 &mut cx,
                 &key_event(KeyCode::Tab, false),
+                EventPhase::Target
+            ));
+        }
+        assert_eq!(widget.focused_button_index.get(), Some(0));
+
+        {
+            let mut cx = test_context(&mut tree, widget_id);
+            assert!(widget.handle_event(
+                &mut cx,
+                &key_event(KeyCode::Right, false),
+                EventPhase::Target
+            ));
+        }
+        assert_eq!(widget.focused_button_index.get(), Some(1));
+
+        {
+            let mut cx = test_context(&mut tree, widget_id);
+            assert!(widget.handle_event(
+                &mut cx,
+                &key_event(KeyCode::Left, false),
+                EventPhase::Target
+            ));
+        }
+        assert_eq!(widget.focused_button_index.get(), Some(0));
+
+        {
+            let mut cx = test_context(&mut tree, widget_id);
+            assert!(widget.handle_event(
+                &mut cx,
+                &key_event(KeyCode::Up, false),
+                EventPhase::Target
+            ));
+        }
+        assert_eq!(widget.focused_button_index.get(), Some(1));
+
+        {
+            let mut cx = test_context(&mut tree, widget_id);
+            assert!(widget.handle_event(
+                &mut cx,
+                &key_event(KeyCode::Down, false),
                 EventPhase::Target
             ));
         }
