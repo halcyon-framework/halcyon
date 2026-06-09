@@ -1,5 +1,7 @@
 use crate::compositor::{Compositor, SceneKey};
-use crate::core::event::{FusedInputEvent, InteractionDomains, RawInputEvent, WindowId};
+use crate::core::event::{
+    FusedInputEvent, InteractionDomains, KeyboardAuthorityMode, RawInputEvent, WindowId,
+};
 use crate::core::event_router::EventRouter;
 use crate::core::input_fusion::InputFusion;
 use crate::core::layout::Constraints;
@@ -1402,6 +1404,18 @@ pub fn post_layout_reveal_focused_widget(tree: &mut WidgetTree, focus_widget_id:
 pub(crate) struct TooltipRenderState {
     pub anchor: crate::core::math::Point,
     pub content: crate::model::tooltip::TooltipPayload,
+}
+
+fn should_suppress_tooltips(
+    widget_tree: &WidgetTree,
+    keyboard_mode: KeyboardAuthorityMode,
+    any_pointer_captured: bool,
+    active_drag: bool,
+) -> bool {
+    keyboard_mode == KeyboardAuthorityMode::Capture
+        || any_pointer_captured
+        || active_drag
+        || widget_tree.has_blocking_overlay_hit_region()
 }
 
 pub fn build_scene(
@@ -3126,11 +3140,26 @@ pub fn run_ui_loop<F>(
         // Take pending focus reveal for post-layout scroll adjustment
         let pending_focus_reveal = event_router.take_pending_focus_reveal();
         let active_drag = interaction_domains.primary_state().drag_drop.session();
+        let active_drag_present = active_drag.is_some();
         let focused_widget = interaction_domains.primary_state().focus_manager.focused();
         let keyboard_mode = interaction_domains.primary_state().keyboard_mode;
+        let any_pointer_captured = interaction_domains
+            .primary_state()
+            .pointer_capture_manager
+            .is_any_captured();
+        let tooltip_suppressed = should_suppress_tooltips(
+            &widget_tree,
+            keyboard_mode,
+            any_pointer_captured,
+            active_drag_present,
+        );
         // SPEC-HAL-226A: Tick tooltip timer BEFORE build_scene so paint can render the tooltip.
-        tooltip_manager.tick(frame_dt, frame_time_ms);
-        let tooltip_render = if tooltip_manager.is_visible() {
+        if tooltip_suppressed {
+            tooltip_manager.suppress_interaction();
+        } else {
+            tooltip_manager.tick(frame_dt, frame_time_ms);
+        }
+        let tooltip_render = if !tooltip_suppressed && tooltip_manager.is_visible() {
             if let (Some(content), Some(trigger_rect)) = (
                 tooltip_manager.content().cloned(),
                 tooltip_manager.trigger_rect(),
@@ -3174,10 +3203,7 @@ pub fn run_ui_loop<F>(
             scale_factor,
             Some(&mut app_root.context.signals),
             active_drag,
-            interaction_domains
-                .primary_state()
-                .pointer_capture_manager
-                .is_any_captured(),
+            any_pointer_captured,
             &mut tooltip_triggers,
             tooltip_render.as_ref(),
             focused_widget,
@@ -3218,14 +3244,24 @@ pub fn run_ui_loop<F>(
         // When the tree rebuilds (screen push, widget mutation), all widgets repaint
         // and triggers are fully refreshed.
         {
-            if !tooltip_triggers.is_empty() {
-                *tooltip_manager.triggers_mut() = tooltip_triggers;
-            }
-            tooltip_manager.update_from_pointer(
-                last_pointer_pos.x,
-                last_pointer_pos.y,
-                frame_time_ms,
+            let tooltip_suppressed = should_suppress_tooltips(
+                &widget_tree,
+                keyboard_mode,
+                any_pointer_captured,
+                active_drag_present,
             );
+            if tooltip_suppressed {
+                tooltip_manager.suppress_interaction();
+            } else {
+                if !tooltip_triggers.is_empty() {
+                    *tooltip_manager.triggers_mut() = tooltip_triggers;
+                }
+                tooltip_manager.update_from_pointer(
+                    last_pointer_pos.x,
+                    last_pointer_pos.y,
+                    frame_time_ms,
+                );
+            }
         }
 
         // SPEC-HAL-226A: Request continuous frames while tooltip timer is running
@@ -8560,12 +8596,27 @@ impl App {
 
                                 let build_scene_start = Instant::now();
                                 let active_drag = interaction_domains.primary_state().drag_drop.session();
+                                let active_drag_present = active_drag.is_some();
                                 let focused_widget = interaction_domains.primary_state().focus_manager.focused();
                                 let keyboard_mode = interaction_domains.primary_state().keyboard_mode;
+                                let any_pointer_captured = interaction_domains
+                                    .primary_state()
+                                    .pointer_capture_manager
+                                    .is_any_captured();
+                                let tooltip_suppressed = should_suppress_tooltips(
+                                    &widget_tree,
+                                    keyboard_mode,
+                                    any_pointer_captured,
+                                    active_drag_present,
+                                );
 
                                 // SPEC-HAL-226A: Tick tooltip timer BEFORE build_scene.
-                                tooltip_manager.tick(frame_dt, frame_time_ms);
-                                let tooltip_render = if tooltip_manager.is_visible() {
+                                if tooltip_suppressed {
+                                    tooltip_manager.suppress_interaction();
+                                } else {
+                                    tooltip_manager.tick(frame_dt, frame_time_ms);
+                                }
+                                let tooltip_render = if !tooltip_suppressed && tooltip_manager.is_visible() {
                                     if let (Some(content), Some(trigger_rect)) = (
                                         tooltip_manager.content().cloned(),
                                         tooltip_manager.trigger_rect(),
@@ -8609,10 +8660,7 @@ impl App {
                                     scale_factor,
                                     Some(&mut app_root.context.signals),
                                     active_drag,
-                                    interaction_domains
-                                        .primary_state()
-                                        .pointer_capture_manager
-                                        .is_any_captured(),
+                                    any_pointer_captured,
                                     &mut tooltip_triggers,
                                     tooltip_render.as_ref(),
                                     focused_widget,
@@ -8647,14 +8695,24 @@ impl App {
 
                                 // SPEC-HAL-226A: Update tooltip manager from this frame's triggers.
                                 {
-                                    if !tooltip_triggers.is_empty() {
-                                        *tooltip_manager.triggers_mut() = tooltip_triggers;
-                                    }
-                                    tooltip_manager.update_from_pointer(
-                                        last_pointer_pos.x,
-                                        last_pointer_pos.y,
-                                        frame_time_ms,
+                                    let tooltip_suppressed = should_suppress_tooltips(
+                                        &widget_tree,
+                                        keyboard_mode,
+                                        any_pointer_captured,
+                                        active_drag_present,
                                     );
+                                    if tooltip_suppressed {
+                                        tooltip_manager.suppress_interaction();
+                                    } else {
+                                        if !tooltip_triggers.is_empty() {
+                                            *tooltip_manager.triggers_mut() = tooltip_triggers;
+                                        }
+                                        tooltip_manager.update_from_pointer(
+                                            last_pointer_pos.x,
+                                            last_pointer_pos.y,
+                                            frame_time_ms,
+                                        );
+                                    }
                                 }
 
                                 // Recompute animation_needed AFTER event routing + build_scene.

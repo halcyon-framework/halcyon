@@ -1368,6 +1368,12 @@ impl WidgetTree {
         }
     }
 
+    pub(crate) fn has_blocking_overlay_hit_region(&self) -> bool {
+        self.overlay_hit_regions
+            .iter()
+            .any(|region| region.abs_rect.width >= 100_000.0 || region.abs_rect.height >= 100_000.0)
+    }
+
     /// Recursively collect (NodeId, abs_rect) pairs for hit-testable nodes.
     ///
     /// Traverses in paint order (back to front within z-order groups).

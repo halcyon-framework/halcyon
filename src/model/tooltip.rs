@@ -254,6 +254,11 @@ impl TooltipManager {
         self.dismiss();
     }
 
+    /// Suppress tooltip display while another interaction owns attention.
+    pub fn suppress_interaction(&mut self) {
+        self.dismiss();
+    }
+
     /// Advance timer by dt seconds. Returns true if tooltip visibility changed.
     pub fn tick(&mut self, dt: f32, frame_time_ms: u64) -> bool {
         match &mut self.state {

@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.27.5-alpha] — 2026-06-09
+
+### Fixed
+- **Tooltip suppression during active interactions** (`src/core/app.rs`, `src/core/widget_tree.rs`, `src/model/tooltip.rs`) — dismisses and blocks tooltip re-entry while widgets are in keyboard capture, pointer capture, active drag, or popup/modal backdrop overlay states.
+
 ## [0.27.4-alpha] — 2026-06-09
 
 ### Fixed
