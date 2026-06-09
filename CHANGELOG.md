@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.27.4-alpha] — 2026-06-09
+
+### Fixed
+- **RadioGroup option spacing** (`src/widgets/radio_group_widget.rs`) — adds a 1px vertical gap between stacked radio options and covers the layout height with a regression test.
+
 ## [0.27.3-alpha] — 2026-06-09
 
 ### Added

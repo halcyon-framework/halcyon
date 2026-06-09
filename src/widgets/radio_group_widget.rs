@@ -17,6 +17,8 @@ use crate::utils::id::WidgetInternalId;
 use crate::widgets::radio_button::RadioButton;
 use crate::widgets::radio_group::{RadioGroupEvent, RadioGroupState, RadioId, reduce_radio_group};
 
+const OPTION_GAP: f32 = 1.0;
+
 /// Group identifier for action emission.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct RadioGroupId(pub u32);
@@ -41,7 +43,7 @@ pub struct RadioGroup {
     state: RadioGroupState,
     members: Vec<RadioId>,
     buttons: Vec<RadioButton>,
-    /// Cached member height from layout (for hit testing)
+    /// Cached member row stride from layout (for hit testing).
     member_height: f32,
     /// Cached max content width (indicator + gap + widest label).
     /// Used for x hit-testing — clicks beyond this width are ignored.
@@ -354,11 +356,17 @@ impl Widget for RadioGroup {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        // Vertical stack: height = sum of member heights
-        let member_height = cx.theme.geometry.checkbox.size;
+        // Vertical stack: height = sum of member heights plus a hairline row gap.
+        let option_height = cx.theme.geometry.checkbox.size;
+        let member_height = option_height + OPTION_GAP;
         // Cache for hit testing in handle_event
         self.member_height = member_height;
-        let total_height = member_height * (self.members.len() as f32);
+        let total_height = if self.members.is_empty() {
+            0.0
+        } else {
+            option_height * (self.members.len() as f32)
+                + OPTION_GAP * (self.members.len().saturating_sub(1) as f32)
+        };
         let height = total_height.clamp(constraints.min_height, constraints.max_height);
         let width = constraints.max_width;
 
@@ -395,11 +403,12 @@ impl Widget for RadioGroup {
         }
 
         // Paint each RadioButton using shared group state
-        let member_height = cx.theme.geometry.checkbox.size;
+        let option_height = cx.theme.geometry.checkbox.size;
+        let member_height = option_height + OPTION_GAP;
 
         for (i, button) in self.buttons.iter().enumerate() {
             let y = rect.y + (i as f32) * member_height;
-            let button_rect = RectF::new(rect.x, y, rect.width, member_height);
+            let button_rect = RectF::new(rect.x, y, rect.width, option_height);
             button.paint_with_group(cx, button_rect, &self.state);
         }
 
@@ -408,7 +417,7 @@ impl Widget for RadioGroup {
             if let Some(idx) = self.members.iter().position(|&m| m == focused_id) {
                 let option_x = rect.x;
                 let option_y = rect.y + (idx as f32) * member_height;
-                let row_h = member_height;
+                let row_h = option_height;
                 let circle_size = cx.theme.geometry.checkbox.size;
                 let circle_rect = RectF::new(
                     option_x,

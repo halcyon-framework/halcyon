@@ -2,10 +2,11 @@
 // Tests for the widget shell (not reducer — see radio_group_reducer_tests.rs).
 
 use halcyon::core::event::KeyboardAuthorityMode;
+use halcyon::core::layout::Constraints;
 use halcyon::core::math::RectF;
 use halcyon::core::scene::SceneBuilder;
 use halcyon::core::theme::Theme;
-use halcyon::core::widget::{PaintContext, Widget};
+use halcyon::core::widget::{LayoutContext, PaintContext, Widget};
 use halcyon::core::widget_tree::{OverlayHitRegion, WidgetTree};
 use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
 use halcyon::utils::id::TreeWidgetId;
@@ -48,6 +49,29 @@ fn initial_state_empty_group() {
         "Empty group should have no members"
     );
     assert_eq!(group.state().selected, None);
+}
+
+#[test]
+fn layout_includes_hairline_gap_between_options() {
+    let mut group = RadioGroup::new(&[RadioId(1), RadioId(2), RadioId(3)]);
+    let mut tree = WidgetTree::new();
+    let theme = Theme::dark();
+    let mut text_engine = FontManagerTextEngine::new();
+    let mut cx = LayoutContext::new(&mut tree, &mut text_engine, &theme);
+
+    let result = group.layout(
+        &mut cx,
+        Constraints {
+            min_width: 0.0,
+            max_width: 160.0,
+            min_height: 0.0,
+            max_height: 200.0,
+        },
+        &[],
+    );
+
+    let option_h = theme.geometry.checkbox.size;
+    assert_eq!(result.size.height, option_h * 3.0 + 2.0);
 }
 
 // ============================================================================
