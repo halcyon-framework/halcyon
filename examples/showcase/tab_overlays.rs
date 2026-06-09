@@ -609,7 +609,7 @@ impl Widget for OverlayPolicyStrip {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        LayoutResult::fit(Size::new(constraints.max_width, 34.0))
+        LayoutResult::fit(Size::new(constraints.max_width, 58.0))
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
@@ -622,19 +622,23 @@ impl Widget for OverlayPolicyStrip {
             ("KEYBOARD", "modal focus owns navigation"),
             ("CONTEXT MENU", "anchor or pointer"),
         ];
-        let item_w = (rect.width - 16.0) / items.len() as f32;
+        let item_w = (rect.width - 22.0) / 2.0;
+        let item_h = 24.0;
         for (index, (label, value)) in items.iter().enumerate() {
-            let x = rect.x + 8.0 + index as f32 * item_w;
+            let col = index % 2;
+            let row = index / 2;
+            let x = rect.x + 8.0 + col as f32 * (item_w + 6.0);
+            let y = rect.y + 6.0 + row as f32 * item_h;
             overlay_text_clipped(
                 cx,
-                RectF::new(x, rect.y + 6.0, item_w * 0.42, 20.0),
+                RectF::new(x, y, item_w * 0.34, 18.0),
                 label,
                 10.0,
                 colors.typography.muted,
             );
             overlay_text_clipped(
                 cx,
-                RectF::new(x + item_w * 0.42, rect.y + 6.0, item_w * 0.54, 20.0),
+                RectF::new(x + item_w * 0.34, y, item_w * 0.62, 18.0),
                 value,
                 12.0,
                 colors.typography.primary,
@@ -850,7 +854,7 @@ impl ShowcaseScreen {
             Box::new(
                 Flex::column()
                     .with_spacing(8.0)
-                    .with_padding(EdgeInsets::all(12.0)),
+                    .with_padding(EdgeInsets::new(12.0, 12.0, 28.0, 12.0)),
             ),
             None,
             0,
@@ -1103,6 +1107,7 @@ impl ShowcaseScreen {
             z,
         );
         self.overlay_live_state_panel_id = Some(live_panel);
+        cx.tree.set_flex(live_panel, FlexParams::fixed(148.0));
         z += 1;
 
         z = add_overlay_section(
@@ -1112,7 +1117,7 @@ impl ShowcaseScreen {
             "Window demo",
             "In-process OS window, fixed-size child surface, SignalBus return path.",
         );
-        cx.tree.add_child(
+        let window_demo_table = cx.tree.add_child(
             outer,
             Box::new(OverlayTable::new(
                 vec![
@@ -1145,6 +1150,7 @@ impl ShowcaseScreen {
             None,
             z,
         );
+        cx.tree.set_flex(window_demo_table, FlexParams::fixed(92.0));
         z += 1;
 
         z = add_overlay_section(
@@ -1173,7 +1179,7 @@ impl ShowcaseScreen {
         } else {
             "anchor pending"
         };
-        cx.tree.add_child(
+        let routing_table = cx.tree.add_child(
             outer,
             Box::new(OverlayTable::new(
                 vec![
@@ -1217,6 +1223,7 @@ impl ShowcaseScreen {
             None,
             z,
         );
+        cx.tree.set_flex(routing_table, FlexParams::fixed(114.0));
         z += 1;
 
         z = add_overlay_section(
@@ -1226,7 +1233,7 @@ impl ShowcaseScreen {
             "Subsystem ledger",
             "Runtime authorities and scene boundaries exposed as a compact ledger.",
         );
-        cx.tree.add_child(
+        let ledger_table = cx.tree.add_child(
             outer,
             Box::new(OverlayTable::new(
                 vec![
@@ -1272,6 +1279,7 @@ impl ShowcaseScreen {
             None,
             z,
         );
+        cx.tree.set_flex(ledger_table, FlexParams::fixed(114.0));
         z += 1;
 
         cx.tree.add_child(
@@ -1280,8 +1288,10 @@ impl ShowcaseScreen {
             None,
             z + 1,
         );
-        cx.tree
-            .add_child(outer, Box::new(OverlayPolicyStrip::new()), None, z + 2);
+        let policy_strip =
+            cx.tree
+                .add_child(outer, Box::new(OverlayPolicyStrip::new()), None, z + 2);
+        cx.tree.set_flex(policy_strip, FlexParams::fixed(58.0));
     }
 
     pub(super) fn paint_overlay_child_window_scene(
