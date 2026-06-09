@@ -25,7 +25,7 @@ use halcyon::prelude::*;
 use halcyon::utils::id::WidgetInternalId;
 use halcyon::widgets::context_menu::ContextMenuScreen;
 use halcyon::widgets::dialog::{Dialog, DialogButton, DialogConfig};
-use halcyon::widgets::panel::Panel;
+use halcyon::widgets::divider::Divider;
 use halcyon::widgets::section_header::SectionHeader;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -261,56 +261,132 @@ fn overlay_menu_label(id: u32) -> &'static str {
     }
 }
 
-fn add_overlay_kv_row(
+fn add_overlay_caption(
+    cx: &mut ScreenFrameContext<'_>,
+    parent: NodeId,
+    z: i16,
+    text: impl Into<String>,
+) {
+    cx.tree.add_child(
+        parent,
+        Box::new(
+            Label::new(text.into().to_ascii_uppercase())
+                .with_size(12.0)
+                .with_color(cx.app.theme.colors.typography.secondary),
+        ),
+        None,
+        z,
+    );
+}
+
+fn add_overlay_section(
+    cx: &mut ScreenFrameContext<'_>,
+    parent: NodeId,
+    z: i16,
+    title: impl Into<String>,
+    subtitle: impl Into<String>,
+) -> i16 {
+    add_overlay_caption(cx, parent, z, title);
+    cx.tree.add_child(
+        parent,
+        Box::new(
+            Label::new(subtitle.into())
+                .with_size(12.0)
+                .with_color(cx.app.theme.colors.typography.muted),
+        ),
+        None,
+        z + 1,
+    );
+    cx.tree.add_child(
+        parent,
+        Box::new(Divider::horizontal().with_color(cx.app.theme.colors.borders.default)),
+        None,
+        z + 2,
+    );
+    z + 3
+}
+
+fn add_overlay_status_pair(
     cx: &mut ScreenFrameContext<'_>,
     parent: NodeId,
     z: i16,
     key: impl Into<String>,
     value: impl Into<String>,
-    key_width: f32,
 ) -> NodeId {
-    let line = cx
+    let pair = cx
         .tree
-        .add_child(parent, Box::new(Flex::row().with_spacing(10.0)), None, z);
-    let key_id = cx
-        .tree
-        .add_child(line, Box::new(Label::new(key.into())), None, 0);
-    cx.tree.set_flex(key_id, FlexParams::fixed(key_width));
-    cx.tree
-        .add_child(line, Box::new(Label::new(value.into())), None, 1)
+        .add_child(parent, Box::new(Flex::row().with_spacing(6.0)), None, z);
+    cx.tree.add_child(
+        pair,
+        Box::new(
+            Label::new(key.into())
+                .with_size(12.0)
+                .with_color(cx.app.theme.colors.typography.muted),
+        ),
+        None,
+        0,
+    );
+    cx.tree.add_child(
+        pair,
+        Box::new(
+            Label::new(value.into())
+                .with_size(12.0)
+                .with_color(cx.app.theme.colors.typography.primary),
+        ),
+        None,
+        1,
+    )
 }
 
-fn add_overlay_triple_row(
+fn add_overlay_table_row(
     cx: &mut ScreenFrameContext<'_>,
     parent: NodeId,
     z: i16,
-    first: impl Into<String>,
-    second: impl Into<String>,
-    third: impl Into<String>,
-    first_width: f32,
-    second_width: f32,
-    third_width: f32,
+    columns: &[(&str, f32, bool)],
 ) {
     let line = cx
         .tree
         .add_child(parent, Box::new(Flex::row().with_spacing(10.0)), None, z);
-    let first_id = cx
-        .tree
-        .add_child(line, Box::new(Label::new(first.into())), None, 0);
-    cx.tree.set_flex(first_id, FlexParams::fixed(first_width));
-    let second_id = cx
-        .tree
-        .add_child(line, Box::new(Label::new(second.into())), None, 1);
-    cx.tree.set_flex(second_id, FlexParams::fixed(second_width));
-    let third_id = cx
-        .tree
-        .add_child(line, Box::new(Label::new(third.into())), None, 2);
-    cx.tree.set_flex(third_id, FlexParams::fixed(third_width));
+    for (i, &(text, width, strong)) in columns.iter().enumerate() {
+        let color = if strong {
+            cx.app.theme.colors.typography.primary
+        } else {
+            cx.app.theme.colors.typography.muted
+        };
+        let label = cx.tree.add_child(
+            line,
+            Box::new(Label::new(text).with_size(12.0).with_color(color)),
+            None,
+            i as i16,
+        );
+        cx.tree.set_flex(label, FlexParams::fixed(width));
+    }
 }
 
 impl ShowcaseScreen {
     pub(super) fn build_overlays(&mut self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
         let writer = self.binder.writer();
+        let menu_state = self
+            .overlay_context_menu
+            .as_ref()
+            .map(|(handle, _)| {
+                if handle.borrow().is_open() {
+                    "open"
+                } else {
+                    "closing"
+                }
+            })
+            .unwrap_or("closed");
+        let dialog_state = self
+            .overlay_dialog_handle
+            .as_ref()
+            .map(|handle| if handle.is_open() { "open" } else { "closing" })
+            .unwrap_or("closed");
+        let menu_open = menu_state == "open";
+        let dialog_open = dialog_state == "open";
+        let toast_stats = cx.app.toast_manager.borrow().stats();
+        let toast_live =
+            toast_stats.active > 0 || toast_stats.pending > 0 || toast_stats.queue_len > 0;
 
         let scroll = cx
             .tree
@@ -338,33 +414,33 @@ impl ShowcaseScreen {
             0,
         );
 
-        let matrix_row = cx
-            .tree
-            .add_child(outer, Box::new(Flex::row().with_spacing(8.0)), None, 1);
+        let mut z = add_overlay_section(
+            cx,
+            outer,
+            1,
+            "Surface controls",
+            "Actions exercise ownership; live routing is summarized below.",
+        );
 
-        let probe_panel = cx
-            .tree
-            .add_child(matrix_row, Box::new(Label::new("")), None, 0);
-        cx.tree.set_flex(probe_panel, FlexParams::flexible(1.0));
-        let tips = cx.tree.add_child(
-            probe_panel,
-            Box::new(Flex::column().with_spacing(8.0)),
+        let command_row =
+            cx.tree
+                .add_child(outer, Box::new(Flex::row().with_spacing(14.0)), None, z);
+        z += 1;
+
+        let tooltip_block = cx.tree.add_child(
+            command_row,
+            Box::new(Flex::column().with_spacing(6.0)),
             None,
             0,
         );
-        halcyon::replace_widget!(cx.tree, probe_panel, Panel::new(tips).with_padding(10.0));
-
-        cx.tree
-            .add_child(tips, Box::new(Label::new("Tooltip Surface")), None, 0);
-        cx.tree.add_child(
-            tips,
-            Box::new(Label::new("Target-registered overlay.")),
+        cx.tree.set_flex(tooltip_block, FlexParams::fixed(360.0));
+        add_overlay_caption(cx, tooltip_block, 0, "Tooltips");
+        let tooltip_row = cx.tree.add_child(
+            tooltip_block,
+            Box::new(Flex::row().with_spacing(8.0)),
             None,
             1,
         );
-        let row = cx
-            .tree
-            .add_child(tips, Box::new(Flex::row().with_spacing(8.0)), None, 2);
         for (i, &(label, tip, placement)) in [
             ("North", "Above target", TooltipPlacement::Above),
             ("East", "Right of target", TooltipPlacement::Right),
@@ -375,62 +451,31 @@ impl ShowcaseScreen {
         .enumerate()
         {
             cx.tree.add_child(
-                row,
+                tooltip_row,
                 Box::new(TooltipTarget::new(label, tip, placement)),
                 None,
                 i as i16,
             );
         }
-        let probe_table =
-            cx.tree
-                .add_child(tips, Box::new(Flex::column().with_spacing(3.0)), None, 3);
-        for (i, &(k, v)) in [
-            ("Owner", "TooltipManager"),
-            ("Widget", "TooltipSurface"),
-            ("Input", "display-only"),
-            ("Mount", "paint_overlay"),
-        ]
-        .iter()
-        .enumerate()
-        {
-            let line = cx.tree.add_child(
-                probe_table,
-                Box::new(Flex::row().with_spacing(12.0)),
-                None,
-                i as i16,
-            );
-            let key = cx.tree.add_child(line, Box::new(Label::new(k)), None, 0);
-            cx.tree.set_flex(key, FlexParams::fixed(92.0));
-            cx.tree.add_child(line, Box::new(Label::new(v)), None, 1);
-        }
 
-        let menu_panel = cx
-            .tree
-            .add_child(matrix_row, Box::new(Label::new("")), None, 1);
-        cx.tree.set_flex(menu_panel, FlexParams::flexible(1.0));
-        let menu_col = cx.tree.add_child(
-            menu_panel,
-            Box::new(Flex::column().with_spacing(8.0)),
-            None,
-            0,
-        );
-        halcyon::replace_widget!(cx.tree, menu_panel, Panel::new(menu_col).with_padding(10.0));
-        cx.tree.add_child(
-            menu_col,
-            Box::new(Label::new("Context Menu Surface")),
-            None,
-            0,
-        );
-        cx.tree.add_child(
-            menu_col,
-            Box::new(Label::new("Button anchor or right-click.")),
+        let overlay_buttons = cx.tree.add_child(
+            command_row,
+            Box::new(Flex::column().with_spacing(6.0)),
             None,
             1,
         );
+        cx.tree.set_flex(overlay_buttons, FlexParams::flexible(1.0));
+        add_overlay_caption(cx, overlay_buttons, 0, "Commands");
 
+        let button_row_a = cx.tree.add_child(
+            overlay_buttons,
+            Box::new(Flex::row().with_spacing(8.0)),
+            None,
+            1,
+        );
         let menu_button_host = cx
             .tree
-            .add_child(menu_col, Box::new(Label::new("")), None, 2);
+            .add_child(button_row_a, Box::new(Label::new("")), None, 0);
         self.overlay_menu_button_id = Some(menu_button_host);
         let menu_button_label = cx.tree.add_child(
             menu_button_host,
@@ -446,65 +491,9 @@ impl ShowcaseScreen {
             ),
         );
 
-        self.overlay_status_label_id = Some(cx.tree.add_child(
-            menu_col,
-            Box::new(Label::new(&self.overlay_status)),
-            None,
-            3,
-        ));
-
-        let menu_table = cx.tree.add_child(
-            menu_col,
-            Box::new(Flex::column().with_spacing(3.0)),
-            None,
-            4,
-        );
-        for (i, &(key, value)) in [
-            ("Anchor", "button rect or pointer"),
-            ("Outside", "dismisses surface"),
-            ("Rows", "shortcuts + disabled"),
-            ("Keys", "Escape closes"),
-        ]
-        .iter()
-        .enumerate()
-        {
-            add_overlay_kv_row(cx, menu_table, i as i16, key, value, 76.0);
-        }
-
-        let modal_panel = cx
-            .tree
-            .add_child(matrix_row, Box::new(Label::new("")), None, 2);
-        cx.tree.set_flex(modal_panel, FlexParams::flexible(1.0));
-        let modal_col = cx.tree.add_child(
-            modal_panel,
-            Box::new(Flex::column().with_spacing(8.0)),
-            None,
-            0,
-        );
-        halcyon::replace_widget!(
-            cx.tree,
-            modal_panel,
-            Panel::new(modal_col).with_padding(10.0)
-        );
-        cx.tree.add_child(
-            modal_col,
-            Box::new(Label::new("Dialog and Toast Surfaces")),
-            None,
-            0,
-        );
-        cx.tree.add_child(
-            modal_col,
-            Box::new(Label::new("Modal stack and toast lane.")),
-            None,
-            1,
-        );
-
-        let dialog_row =
-            cx.tree
-                .add_child(modal_col, Box::new(Flex::row().with_spacing(8.0)), None, 2);
         let modal_button_host = cx
             .tree
-            .add_child(dialog_row, Box::new(Label::new("")), None, 0);
+            .add_child(button_row_a, Box::new(Label::new("")), None, 1);
         let modal_button_label = cx.tree.add_child(
             modal_button_host,
             Box::new(Label::new("Open Modal")),
@@ -520,7 +509,7 @@ impl ShowcaseScreen {
 
         let strict_button_host = cx
             .tree
-            .add_child(dialog_row, Box::new(Label::new("")), None, 1);
+            .add_child(button_row_a, Box::new(Label::new("")), None, 2);
         let strict_button_label = cx.tree.add_child(
             strict_button_host,
             Box::new(Label::new("Strict Modal")),
@@ -535,9 +524,18 @@ impl ShowcaseScreen {
             ),
         );
 
-        let toast_row =
-            cx.tree
-                .add_child(modal_col, Box::new(Flex::row().with_spacing(8.0)), None, 3);
+        let button_row_b = cx.tree.add_child(
+            overlay_buttons,
+            Box::new(Flex::row().with_spacing(8.0)),
+            None,
+            2,
+        );
+        let toast_row = cx.tree.add_child(
+            button_row_b,
+            Box::new(Flex::row().with_spacing(8.0)),
+            None,
+            0,
+        );
         let toast_button_host = cx
             .tree
             .add_child(toast_row, Box::new(Label::new("")), None, 0);
@@ -571,12 +569,9 @@ impl ShowcaseScreen {
             ),
         );
 
-        let toast_tools_row =
-            cx.tree
-                .add_child(modal_col, Box::new(Flex::row().with_spacing(8.0)), None, 4);
         let burst_toast_button_host =
             cx.tree
-                .add_child(toast_tools_row, Box::new(Label::new("")), None, 0);
+                .add_child(toast_row, Box::new(Label::new("")), None, 2);
         let burst_toast_button_label = cx.tree.add_child(
             burst_toast_button_host,
             Box::new(Label::new("Burst x5")),
@@ -593,7 +588,7 @@ impl ShowcaseScreen {
 
         let dismiss_toast_button_host =
             cx.tree
-                .add_child(toast_tools_row, Box::new(Label::new("")), None, 1);
+                .add_child(toast_row, Box::new(Label::new("")), None, 3);
         let dismiss_toast_button_label = cx.tree.add_child(
             dismiss_toast_button_host,
             Box::new(Label::new("Dismiss")),
@@ -608,352 +603,228 @@ impl ShowcaseScreen {
             ),
         );
 
-        let modal_table = cx.tree.add_child(
-            modal_col,
-            Box::new(Flex::column().with_spacing(3.0)),
-            None,
-            5,
-        );
-        for (i, &(key, value)) in [
-            ("Dialog", "modal screen"),
-            ("Strict", "outside blocked"),
-            ("Burst", "queues 5 entries"),
-            ("Stack", "3 preview, hover expands"),
-        ]
-        .iter()
-        .enumerate()
-        {
-            add_overlay_kv_row(cx, modal_table, i as i16, key, value, 64.0);
-        }
-
-        let routing_row =
-            cx.tree
-                .add_child(outer, Box::new(Flex::row().with_spacing(8.0)), None, 2);
-
-        let stack_panel = cx
-            .tree
-            .add_child(routing_row, Box::new(Label::new("")), None, 0);
-        cx.tree.set_flex(stack_panel, FlexParams::fixed(380.0));
-        let stack_col = cx.tree.add_child(
-            stack_panel,
-            Box::new(Flex::column().with_spacing(4.0)),
-            None,
-            0,
-        );
-        halcyon::replace_widget!(
-            cx.tree,
-            stack_panel,
-            Panel::new(stack_col).with_padding(10.0)
-        );
-        cx.tree
-            .add_child(stack_col, Box::new(Label::new("Stack Order")), None, 0);
-        for (i, &(surface, owner, authority)) in [
-            ("Dialog", "modal", "keyboard"),
-            ("Menu", "MenuSurface", "pointer"),
-            ("Tooltip", "TooltipSurface", "display"),
-            ("Toast", "ToastWidget", "passive"),
-        ]
-        .iter()
-        .enumerate()
-        {
-            let line = cx.tree.add_child(
-                stack_col,
-                Box::new(Flex::row().with_spacing(10.0)),
-                None,
-                i as i16 + 1,
-            );
-            let surface_id = cx
-                .tree
-                .add_child(line, Box::new(Label::new(surface)), None, 0);
-            cx.tree.set_flex(surface_id, FlexParams::fixed(64.0));
-            let owner_id = cx
-                .tree
-                .add_child(line, Box::new(Label::new(owner)), None, 1);
-            cx.tree.set_flex(owner_id, FlexParams::fixed(118.0));
-            let authority_id = cx
-                .tree
-                .add_child(line, Box::new(Label::new(authority)), None, 2);
-            cx.tree.set_flex(authority_id, FlexParams::fixed(72.0));
-        }
-
-        let menu_state = self
-            .overlay_context_menu
-            .as_ref()
-            .map(|(handle, _)| {
-                if handle.borrow().is_open() {
-                    "open"
-                } else {
-                    "closing"
-                }
-            })
-            .unwrap_or("closed");
-        let dialog_state = self
-            .overlay_dialog_handle
-            .as_ref()
-            .map(|handle| if handle.is_open() { "open" } else { "closing" })
-            .unwrap_or("closed");
-        let menu_open = menu_state == "open";
-        let dialog_open = dialog_state == "open";
-        let toast_stats = cx.app.toast_manager.borrow().stats();
-        let toast_live =
-            toast_stats.active > 0 || toast_stats.pending > 0 || toast_stats.queue_len > 0;
-
-        let input_panel = cx
-            .tree
-            .add_child(routing_row, Box::new(Label::new("")), None, 1);
-        cx.tree.set_flex(input_panel, FlexParams::fixed(400.0));
-        let input_col = cx.tree.add_child(
-            input_panel,
-            Box::new(Flex::column().with_spacing(4.0)),
-            None,
-            0,
-        );
-        halcyon::replace_widget!(
-            cx.tree,
-            input_panel,
-            Panel::new(input_col).with_padding(10.0)
-        );
-        cx.tree
-            .add_child(input_col, Box::new(Label::new("Input Routing")), None, 0);
-        let input_rows = if dialog_open {
-            let pointer_result = if self.overlay_dialog_strict {
-                "outside blocked"
-            } else {
-                "outside dismisses"
-            };
-            let escape_result = if self.overlay_dialog_strict {
-                "disabled"
-            } else {
-                "closes dialog"
-            };
-            vec![
-                ("Pointer", "modal curtain", pointer_result),
-                ("Keyboard", "dialog capture", "buttons first"),
-                ("Escape", "dialog policy", escape_result),
-                ("Toast", "toast lane", "behind modal"),
-            ]
-        } else if menu_open {
-            vec![
-                ("Pointer", "MenuSurface", "row hover/press"),
-                ("Keyboard", "menu surface", "Escape only"),
-                ("Escape", "menu surface", "dismiss menu"),
-                ("Toast", "toast lane", "non-blocking"),
-            ]
-        } else if toast_live {
-            vec![
-                ("Pointer", "top hit", "widgets first"),
-                ("Keyboard", "focus owner", "normal route"),
-                ("Escape", "focus owner", "no overlay"),
-                ("Toast", "toast lane", "overlay passive"),
-            ]
-        } else {
-            vec![
-                ("Pointer", "top hit", "widget target"),
-                ("Keyboard", "focus owner", "normal route"),
-                ("Escape", "focus owner", "no overlay"),
-                ("Toast", "idle", "empty lane"),
-            ]
-        };
-        for (i, &(event, target, result)) in input_rows.iter().enumerate() {
-            let line = cx.tree.add_child(
-                input_col,
-                Box::new(Flex::row().with_spacing(10.0)),
-                None,
-                i as i16 + 1,
-            );
-            let event_id = cx
-                .tree
-                .add_child(line, Box::new(Label::new(event)), None, 0);
-            cx.tree.set_flex(event_id, FlexParams::fixed(80.0));
-            let target_id = cx
-                .tree
-                .add_child(line, Box::new(Label::new(target)), None, 1);
-            cx.tree.set_flex(target_id, FlexParams::fixed(82.0));
-            let result_id = cx
-                .tree
-                .add_child(line, Box::new(Label::new(result)), None, 2);
-            cx.tree.set_flex(result_id, FlexParams::fixed(116.0));
-        }
-
-        let state_row = cx
-            .tree
-            .add_child(outer, Box::new(Flex::row().with_spacing(8.0)), None, 3);
-
-        let state_panel = cx
-            .tree
-            .add_child(state_row, Box::new(Label::new("")), None, 0);
-        cx.tree.set_flex(state_panel, FlexParams::fixed(360.0));
-        let state_col = cx.tree.add_child(
-            state_panel,
-            Box::new(Flex::column().with_spacing(4.0)),
-            None,
-            0,
-        );
-        halcyon::replace_widget!(
-            cx.tree,
-            state_panel,
-            Panel::new(state_col).with_padding(10.0)
-        );
-        cx.tree.add_child(
-            state_col,
-            Box::new(Label::new("Live Overlay State")),
-            None,
-            0,
-        );
-        self.overlay_menu_state_label_id = Some(add_overlay_kv_row(
-            cx, state_col, 1, "Menu", menu_state, 76.0,
-        ));
-        add_overlay_kv_row(cx, state_col, 2, "Dialog", dialog_state, 76.0);
-        add_overlay_kv_row(cx, state_col, 3, "Toast lane", "AppRoot owned", 76.0);
-        self.overlay_last_action_label_id = Some(add_overlay_kv_row(
+        z = add_overlay_section(
             cx,
-            state_col,
-            4,
-            "Last action",
-            &self.overlay_status,
-            76.0,
+            outer,
+            z,
+            "Live state",
+            "The readout reflects current handles, routing mode, and toast queue counters.",
+        );
+        let state_row = cx.tree.add_child(
+            outer,
+            Box::new(Flex::row().with_spacing(18.0).with_wrap()),
+            None,
+            z,
+        );
+        z += 1;
+        self.overlay_menu_state_label_id = Some(add_overlay_status_pair(
+            cx, state_row, 0, "Menu", menu_state,
         ));
+        add_overlay_status_pair(cx, state_row, 1, "Dialog", dialog_state);
+        add_overlay_status_pair(
+            cx,
+            state_row,
+            2,
+            "Toast",
+            if toast_live { "active" } else { "idle" },
+        );
+        self.overlay_last_action_label_id = Some(add_overlay_status_pair(
+            cx,
+            state_row,
+            3,
+            "Last",
+            &self.overlay_status,
+        ));
+        self.overlay_status_label_id = self.overlay_last_action_label_id;
+
+        let stats_row = cx.tree.add_child(
+            outer,
+            Box::new(Flex::row().with_spacing(18.0).with_wrap()),
+            None,
+            z,
+        );
+        z += 1;
         cx.tree.add_child(
-            state_col,
+            stats_row,
             Box::new(ToastStatsProbe::new(Rc::clone(&cx.app.toast_manager))),
             None,
-            5,
+            0,
         );
 
-        let capability_panel = cx
-            .tree
-            .add_child(state_row, Box::new(Label::new("")), None, 1);
-        cx.tree.set_flex(capability_panel, FlexParams::fixed(480.0));
-        let capability_col = cx.tree.add_child(
-            capability_panel,
-            Box::new(Flex::column().with_spacing(4.0)),
-            None,
+        z = add_overlay_section(
+            cx,
+            outer,
+            z,
+            "Routing matrix",
+            "Each row is a surface contract: owner, input boundary, dismissal, and render path.",
+        );
+        let routing_table =
+            cx.tree
+                .add_child(outer, Box::new(Flex::column().with_spacing(3.0)), None, z);
+        z += 1;
+        add_overlay_table_row(
+            cx,
+            routing_table,
             0,
+            &[
+                ("Surface", 82.0, false),
+                ("Owner", 126.0, false),
+                ("Input", 128.0, false),
+                ("Dismissal", 154.0, false),
+                ("Render", 138.0, false),
+            ],
         );
-        halcyon::replace_widget!(
-            cx.tree,
-            capability_panel,
-            Panel::new(capability_col).with_padding(10.0)
-        );
-        cx.tree.add_child(
-            capability_col,
-            Box::new(Label::new("Surface Capabilities")),
-            None,
-            0,
-        );
-        let menu_behavior = if menu_open {
-            "open, pointer owner"
+        let dialog_input = if dialog_open {
+            "dialog capture"
         } else {
-            "closed"
+            "modal on open"
         };
-        let dialog_behavior = if dialog_open {
+        let dialog_dismissal = if dialog_open {
             if self.overlay_dialog_strict {
-                "strict capture"
+                "strict policy"
             } else {
-                "dismissible capture"
+                "Esc/outside noop-click"
             }
         } else {
-            "closed"
+            "configured policy"
         };
-        let toast_behavior = if toast_live {
-            "active lane"
+        let menu_input = if menu_open {
+            "menu top hit"
         } else {
-            "empty lane"
+            "anchor pending"
         };
-        for (i, &(surface, owner, behavior)) in [
-            ("Tooltip", "TooltipManager", "hover registered"),
-            ("Menu", "MenuSurface", menu_behavior),
-            ("Dialog", "ModalStack", dialog_behavior),
-            ("Toast", "ToastWidget", toast_behavior),
+        for (i, &(surface, owner, authority, dismissal, render)) in [
+            (
+                "Dialog",
+                "ModalStack",
+                dialog_input,
+                dialog_dismissal,
+                "modal overlay",
+            ),
+            (
+                "Menu",
+                "ContextMenuScreen",
+                menu_input,
+                "outside/Esc closes",
+                "overlay route",
+            ),
+            (
+                "Tooltip",
+                "TooltipManager",
+                "hover target",
+                "leave/timeout",
+                "paint overlay",
+            ),
+            (
+                "Toast",
+                "ToastManager",
+                "passive lane",
+                "timeout/action",
+                "toast lane",
+            ),
         ]
         .iter()
         .enumerate()
         {
-            add_overlay_triple_row(
+            add_overlay_table_row(
                 cx,
-                capability_col,
+                routing_table,
                 i as i16 + 1,
-                surface,
-                owner,
-                behavior,
-                72.0,
-                112.0,
-                104.0,
+                &[
+                    (surface, 82.0, false),
+                    (owner, 126.0, true),
+                    (authority, 128.0, true),
+                    (dismissal, 154.0, true),
+                    (render, 138.0, true),
+                ],
             );
         }
 
-        let architecture_row = cx.tree.add_child(
+        z = add_overlay_section(
+            cx,
             outer,
-            Box::new(Flex::row().with_spacing(8.0).with_wrap()),
-            None,
-            4,
+            z,
+            "Subsystem ledger",
+            "Related surfaces and architecture signals without prose boxes.",
         );
-
-        let surface_panel = cx
+        let ledger = cx
             .tree
-            .add_child(architecture_row, Box::new(Label::new("")), None, 0);
-        cx.tree.set_flex(surface_panel, FlexParams::fixed(300.0));
-        let surface_col = cx.tree.add_child(
-            surface_panel,
-            Box::new(Flex::column().with_spacing(4.0)),
-            None,
+            .add_child(outer, Box::new(Flex::column().with_spacing(3.0)), None, z);
+        add_overlay_table_row(
+            cx,
+            ledger,
             0,
+            &[
+                ("Area", 112.0, false),
+                ("Authority", 150.0, false),
+                ("State", 150.0, false),
+                ("Note", 210.0, false),
+            ],
         );
-        halcyon::replace_widget!(
-            cx.tree,
-            surface_panel,
-            Panel::new(surface_col).with_padding(10.0)
-        );
-        cx.tree
-            .add_child(surface_col, Box::new(Label::new("Surface Scenes")), None, 0);
-        add_overlay_kv_row(cx, surface_col, 1, "Owner", "SurfaceId", 88.0);
-        add_overlay_kv_row(cx, surface_col, 2, "Scene", "one per surface", 88.0);
-        add_overlay_kv_row(cx, surface_col, 3, "Renderer", "HashMap input", 88.0);
-        add_overlay_kv_row(cx, surface_col, 4, "Navigation", "projection pulled", 88.0);
+        for (i, &(area, authority, state, note)) in [
+            (
+                "Surface scenes",
+                "SurfaceId",
+                "one scene each",
+                "projection pulled before render",
+            ),
+            (
+                "Multi-window",
+                "shared device",
+                "two OS surfaces",
+                "widgets blocked in demo",
+            ),
+            (
+                "Signals",
+                "SignalStore/Bus",
+                "before scene",
+                "guarded against re-entry",
+            ),
+            (
+                "Toast lane",
+                "ToastManager",
+                if toast_live { "active" } else { "idle" },
+                "passive; never captures focus",
+            ),
+        ]
+        .iter()
+        .enumerate()
+        {
+            add_overlay_table_row(
+                cx,
+                ledger,
+                i as i16 + 1,
+                &[
+                    (area, 112.0, false),
+                    (authority, 150.0, true),
+                    (state, 150.0, true),
+                    (note, 210.0, true),
+                ],
+            );
+        }
 
-        let mwa_panel = cx
-            .tree
-            .add_child(architecture_row, Box::new(Label::new("")), None, 1);
-        cx.tree.set_flex(mwa_panel, FlexParams::fixed(300.0));
-        let mwa_col = cx.tree.add_child(
-            mwa_panel,
-            Box::new(Flex::column().with_spacing(4.0)),
-            None,
-            0,
-        );
-        halcyon::replace_widget!(cx.tree, mwa_panel, Panel::new(mwa_col).with_padding(10.0));
-        cx.tree
-            .add_child(mwa_col, Box::new(Label::new("MWA Status")), None, 0);
-        add_overlay_kv_row(cx, mwa_col, 1, "Example", "multi_window", 88.0);
-        add_overlay_kv_row(cx, mwa_col, 2, "Windows", "two OS surfaces", 88.0);
-        add_overlay_kv_row(cx, mwa_col, 3, "Device", "shared GPU", 88.0);
-        add_overlay_kv_row(cx, mwa_col, 4, "UI", "widgets blocked", 88.0);
-
-        let signal_panel = cx
-            .tree
-            .add_child(architecture_row, Box::new(Label::new("")), None, 2);
-        cx.tree.set_flex(signal_panel, FlexParams::fixed(300.0));
-        let signal_col = cx.tree.add_child(
-            signal_panel,
-            Box::new(Flex::column().with_spacing(4.0)),
-            None,
-            0,
-        );
-        halcyon::replace_widget!(
-            cx.tree,
-            signal_panel,
-            Panel::new(signal_col).with_padding(10.0)
-        );
         cx.tree.add_child(
-            signal_col,
-            Box::new(Label::new("Signal Subsystem")),
+            outer,
+            Box::new(Divider::horizontal().with_color(cx.app.theme.colors.borders.default)),
             None,
-            0,
+            z + 1,
         );
-        add_overlay_kv_row(cx, signal_col, 1, "Local", "SignalStore", 88.0);
-        add_overlay_kv_row(cx, signal_col, 2, "Cross-win", "SignalBus", 88.0);
-        add_overlay_kv_row(cx, signal_col, 3, "Phase", "before scene", 88.0);
-        add_overlay_kv_row(cx, signal_col, 4, "Guard", "no re-entry", 88.0);
+        let policy_row = cx.tree.add_child(
+            outer,
+            Box::new(Flex::row().with_spacing(18.0).with_wrap()),
+            None,
+            z + 2,
+        );
+        add_overlay_status_pair(
+            cx,
+            policy_row,
+            0,
+            "Normal modal",
+            "outside dismiss consumes click",
+        );
+        add_overlay_status_pair(cx, policy_row, 1, "Strict modal", "outside blocked");
+        add_overlay_status_pair(cx, policy_row, 2, "Keyboard", "modal focus owns navigation");
+        add_overlay_status_pair(cx, policy_row, 3, "Context menu", "anchor or pointer");
     }
 
     pub(super) fn handle_overlays_input(
