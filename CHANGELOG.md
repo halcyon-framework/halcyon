@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.27.6-alpha] — 2026-06-09
+
+### Fixed
+- **SignalBus frame-phase guard** (`src/core/app.rs`) — enforces the SPEC-HAL-161 no-signal-delivery critical section in the production `App::run` layout/scene/paint path, mirrors `run_single_frame()` with an RAII guard, and adds an `INV-XWIN-003` regression test.
+
 ## [0.27.5-alpha] — 2026-06-09
 
 ### Fixed

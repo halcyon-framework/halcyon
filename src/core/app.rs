@@ -95,8 +95,8 @@ thread_local! {
 // This thread-local tracks whether we're in a "frame critical section" where
 // signal delivery is forbidden.
 //
-// Set to true at start of layout_tree(), cleared at end of run_single_frame().
-// deliver_signals() asserts this is false in debug builds.
+// Set while layout/scene/paint is active. deliver_signals() asserts this is
+// false in debug builds.
 
 thread_local! {
     /// True when inside layout/scene/paint (signal delivery forbidden)
@@ -114,6 +114,22 @@ fn frame_critical_section_enter() {
 #[inline]
 fn frame_critical_section_exit() {
     IN_FRAME_CRITICAL_SECTION.with(|c| c.set(false));
+}
+
+struct FrameCriticalSectionGuard;
+
+impl FrameCriticalSectionGuard {
+    #[inline]
+    fn enter() -> Self {
+        frame_critical_section_enter();
+        Self
+    }
+}
+
+impl Drop for FrameCriticalSectionGuard {
+    fn drop(&mut self) {
+        frame_critical_section_exit();
+    }
 }
 
 /// Check if we're currently in a frame critical section.
@@ -1687,8 +1703,8 @@ pub fn run_single_frame(
     draw_plan_builder: &mut crate::renderer::DrawPlanBuilder,
     compositor: &crate::compositor::Compositor,
 ) {
-    // SPEC-HAL-161: Enter frame critical section (signal delivery forbidden)
-    frame_critical_section_enter();
+    // SPEC-HAL-161: Signal delivery is forbidden during layout/scene/paint.
+    let _frame_critical_section = FrameCriticalSectionGuard::enter();
 
     // Build scene (layout + paint)
     // Note: frame_time_ms = 0 since this is a single-frame render without ticker
@@ -1776,9 +1792,6 @@ pub fn run_single_frame(
             tracing::error!("Multi-surface compile error: {:?}", e);
         }
     }
-
-    // SPEC-HAL-161: Exit frame critical section
-    frame_critical_section_exit();
 }
 
 // ============================================================================
@@ -5232,6 +5245,23 @@ mod app_signal_tests {
         assert!(context.signal_bus.is_empty());
     }
 
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "INV-XWIN-003")]
+    fn inv_xwin_003_signal_delivery_forbidden_inside_frame_critical_section() {
+        let mut context = AppContext::new(Theme::dark());
+        let mut lifecycle = LifecycleRegistry::new();
+        assert!(lifecycle.register_window(WindowId::PRIMARY));
+        assert!(lifecycle.activate_window(WindowId::PRIMARY));
+        context.signal_bus.enqueue(SignalEnvelope::system_to_window(
+            WindowId::PRIMARY,
+            SignalPayload::SettingsChanged,
+        ));
+
+        let _frame_critical_section = FrameCriticalSectionGuard::enter();
+        deliver_signals(&mut context.signal_bus, &lifecycle, |_| {});
+    }
+
     #[test]
     fn app_root_delivers_signal_to_base_screen() {
         let handled_count = Rc::new(Cell::new(0));
@@ -8644,6 +8674,9 @@ impl App {
                                     None
                                 };
 
+                                // SPEC-HAL-161: Production frame path must enforce the
+                                // same no-signal-delivery critical section as run_single_frame().
+                                let _frame_critical_section = FrameCriticalSectionGuard::enter();
                                 let mut tooltip_triggers = Vec::new();
                                 let scene = build_scene(
                                     &mut widget_tree,
