@@ -113,114 +113,9 @@ impl Widget for TooltipTarget {
     }
 }
 
-struct ToastStatsProbe {
-    id: WidgetInternalId,
-    manager: Rc<RefCell<halcyon::model::toast::ToastManager>>,
-}
-
-impl ToastStatsProbe {
-    fn new(manager: Rc<RefCell<halcyon::model::toast::ToastManager>>) -> Self {
-        Self {
-            id: WidgetInternalId::new(),
-            manager,
-        }
-    }
-}
-
-impl WidgetDowncast for ToastStatsProbe {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-}
-
-impl Widget for ToastStatsProbe {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
-        let line_h = cx
-            .text_engine
-            .metrics("0", cx.theme.typography.font_size)
-            .line_height
-            + 2.0;
-        LayoutResult::fit(Size::new(constraints.max_width, line_h * 5.0))
-    }
-
-    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        let stats = self.manager.borrow().stats();
-        let font_size = cx.theme.typography.font_size;
-        let line_h = cx.text_engine.metrics("0", font_size).line_height + 2.0;
-        let primary = cx.theme.colors.typography.primary;
-        let secondary = cx.theme.colors.typography.secondary;
-        let rows = [
-            (
-                format!("pushed {}", stats.total_pushed),
-                format!("queue {}", stats.queue_len),
-            ),
-            (
-                format!("tracked {}", stats.render_tracked),
-                format!("active {}", stats.active),
-            ),
-            (
-                format!("pending {}", stats.pending),
-                format!("visible {}", stats.visible),
-            ),
-            (
-                format!("exiting {}", stats.exiting),
-                format!("dismissed {}", stats.dismissed),
-            ),
-            (
-                format!("evicted {}", stats.capacity_evictions),
-                format!("flushed {}", stats.flushed_dismissed),
-            ),
-        ];
-
-        cx.scene.begin_clip(rect, None);
-        let right_x = rect.x + rect.width * 0.5;
-        for (i, (left, right)) in rows.iter().enumerate() {
-            let y = rect.y + i as f32 * line_h;
-            let left_run = cx.text_engine.shape(left, font_size);
-            let right_run = cx.text_engine.shape(right, font_size);
-            let left_color = if i == 0 { primary } else { secondary };
-            cx.text_engine
-                .draw(&left_run, rect.x, y, left_color, cx.scene);
-            cx.text_engine
-                .draw(&right_run, right_x, y, secondary, cx.scene);
-        }
-        cx.scene.end_clip();
-    }
-
-    fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
-        false
-    }
-
-    fn id(&self) -> WidgetInternalId {
-        self.id
-    }
-
-    fn needs_animation(&self) -> bool {
-        self.manager.borrow().has_active()
-    }
-
-    fn hit_testable(&self) -> bool {
-        false
-    }
-
-    fn debug_type_name(&self) -> &'static str {
-        "ToastStatsProbe"
-    }
-}
-
 #[derive(Debug, Clone, Copy)]
 enum OverlayTextRole {
     Primary,
-    Secondary,
     Muted,
 }
 
@@ -274,7 +169,6 @@ impl Widget for OverlayText {
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         let color = match self.role {
             OverlayTextRole::Primary => cx.theme.colors.typography.primary,
-            OverlayTextRole::Secondary => cx.theme.colors.typography.secondary,
             OverlayTextRole::Muted => cx.theme.colors.typography.muted,
         };
         let run = cx.text_engine.shape(&self.text, self.size);
@@ -295,6 +189,473 @@ impl Widget for OverlayText {
 
     fn debug_type_name(&self) -> &'static str {
         "OverlayText"
+    }
+}
+
+fn overlay_border(cx: &mut PaintContext, rect: RectF, color: Color, z: ZIndex) {
+    cx.scene
+        .push_rect(RectF::new(rect.x, rect.y, rect.width, 1.0), color, z, None);
+    cx.scene.push_rect(
+        RectF::new(rect.x, rect.bottom() - 1.0, rect.width, 1.0),
+        color,
+        z,
+        None,
+    );
+    cx.scene
+        .push_rect(RectF::new(rect.x, rect.y, 1.0, rect.height), color, z, None);
+    cx.scene.push_rect(
+        RectF::new(rect.right() - 1.0, rect.y, 1.0, rect.height),
+        color,
+        z,
+        None,
+    );
+}
+
+fn overlay_text_clipped(cx: &mut PaintContext, rect: RectF, text: &str, size: f32, color: Color) {
+    cx.scene.begin_clip(rect, None);
+    let run = cx.text_engine.shape(text, size);
+    let y = rect.y + ((rect.height - run.height) * 0.5).max(0.0);
+    cx.text_engine.draw(&run, rect.x, y, color, cx.scene);
+    cx.scene.end_clip();
+}
+
+fn overlay_text_at(cx: &mut PaintContext, text: &str, x: f32, y: f32, size: f32, color: Color) {
+    let run = cx.text_engine.shape(text, size);
+    cx.text_engine.draw(&run, x, y, color, cx.scene);
+}
+
+pub(super) struct OverlayLiveStatePanel {
+    id: WidgetInternalId,
+    menu_state: String,
+    dialog_state: String,
+    last_action: String,
+    child_state: String,
+    child_value: String,
+    manager: Rc<RefCell<halcyon::model::toast::ToastManager>>,
+}
+
+impl OverlayLiveStatePanel {
+    fn new(
+        manager: Rc<RefCell<halcyon::model::toast::ToastManager>>,
+        menu_state: impl Into<String>,
+        dialog_state: impl Into<String>,
+        last_action: impl Into<String>,
+        child_state: impl Into<String>,
+        child_value: impl Into<String>,
+    ) -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            menu_state: menu_state.into(),
+            dialog_state: dialog_state.into(),
+            last_action: last_action.into(),
+            child_state: child_state.into(),
+            child_value: child_value.into(),
+            manager,
+        }
+    }
+
+    pub(super) fn update_snapshot(
+        &mut self,
+        menu_state: impl Into<String>,
+        dialog_state: impl Into<String>,
+        last_action: impl Into<String>,
+        child_state: impl Into<String>,
+        child_value: impl Into<String>,
+    ) {
+        self.menu_state = menu_state.into();
+        self.dialog_state = dialog_state.into();
+        self.last_action = last_action.into();
+        self.child_state = child_state.into();
+        self.child_value = child_value.into();
+    }
+}
+
+impl WidgetDowncast for OverlayLiveStatePanel {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for OverlayLiveStatePanel {
+    fn layout(
+        &mut self,
+        _cx: &mut LayoutContext,
+        constraints: Constraints,
+        _children: &[NodeId],
+    ) -> LayoutResult {
+        LayoutResult::fit(Size::new(constraints.max_width, 148.0))
+    }
+
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        let stats = self.manager.borrow().stats();
+        let toast_state = if stats.active > 0 || stats.pending > 0 || stats.queue_len > 0 {
+            "active"
+        } else {
+            "idle"
+        };
+
+        let colors = &cx.theme.colors;
+        cx.scene.push_rect(rect, colors.surfaces.base0, 1, None);
+        overlay_border(cx, rect, colors.borders.subtle, 3);
+
+        let pad = 8.0;
+        let gap = 6.0;
+        let cell_h = 34.0;
+        let cell_w = ((rect.width - pad * 2.0 - gap * 2.0) / 3.0).max(80.0);
+        let label_size = 10.0;
+        let value_size = 12.0;
+        let cells = [
+            ("MENU", self.menu_state.as_str()),
+            ("DIALOG", self.dialog_state.as_str()),
+            ("TOAST", toast_state),
+            ("PARENT", "WindowId(0)"),
+            ("CHILD", self.child_state.as_str()),
+            ("VALUE", self.child_value.as_str()),
+        ];
+
+        for (index, (label, value)) in cells.iter().enumerate() {
+            let col = index % 3;
+            let row = index / 3;
+            let x = rect.x + pad + col as f32 * (cell_w + gap);
+            let y = rect.y + pad + row as f32 * (cell_h + gap);
+            let cell = RectF::new(x, y, cell_w, cell_h);
+            cx.scene.push_rect(cell, colors.surfaces.level1, 2, None);
+            overlay_border(cx, cell, colors.borders.default, 4);
+            overlay_text_at(
+                cx,
+                label,
+                cell.x + 7.0,
+                cell.y + 4.0,
+                label_size,
+                colors.typography.muted,
+            );
+            overlay_text_clipped(
+                cx,
+                RectF::new(cell.x + 7.0, cell.y + 15.0, cell.width - 14.0, 17.0),
+                value,
+                value_size,
+                colors.typography.primary,
+            );
+        }
+
+        let action_y = rect.y + pad + cell_h * 2.0 + gap * 2.0;
+        let action = RectF::new(rect.x + pad, action_y, rect.width - pad * 2.0, 26.0);
+        cx.scene.push_rect(action, colors.surfaces.level1, 2, None);
+        overlay_border(cx, action, colors.borders.default, 4);
+        overlay_text_at(
+            cx,
+            "LAST ACTION",
+            action.x + 7.0,
+            action.y + 7.0,
+            label_size,
+            colors.typography.muted,
+        );
+        overlay_text_clipped(
+            cx,
+            RectF::new(action.x + 94.0, action.y + 2.0, action.width - 101.0, 22.0),
+            &self.last_action,
+            value_size,
+            colors.typography.primary,
+        );
+
+        let counter_y = action.bottom() + gap;
+        let counter = RectF::new(rect.x + pad, counter_y, rect.width - pad * 2.0, 24.0);
+        cx.scene.push_rect(counter, colors.surfaces.level1, 2, None);
+        overlay_border(cx, counter, colors.borders.default, 4);
+        let counters = [
+            ("PUSHED", stats.total_pushed.to_string()),
+            ("QUEUE", stats.queue_len.to_string()),
+            ("ACTIVE", stats.active.to_string()),
+            ("VISIBLE", stats.visible.to_string()),
+            ("DISMISSED", stats.dismissed.to_string()),
+            ("FLUSHED", stats.flushed_dismissed.to_string()),
+        ];
+        let counter_w = (counter.width - 12.0) / counters.len() as f32;
+        for (index, (label, value)) in counters.iter().enumerate() {
+            let x = counter.x + 6.0 + index as f32 * counter_w;
+            overlay_text_clipped(
+                cx,
+                RectF::new(x, counter.y + 3.0, counter_w * 0.58, 18.0),
+                label,
+                10.0,
+                colors.typography.muted,
+            );
+            overlay_text_clipped(
+                cx,
+                RectF::new(
+                    x + counter_w * 0.58,
+                    counter.y + 3.0,
+                    counter_w * 0.38,
+                    18.0,
+                ),
+                value,
+                12.0,
+                colors.typography.primary,
+            );
+        }
+    }
+
+    fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
+        false
+    }
+
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    fn needs_animation(&self) -> bool {
+        self.manager.borrow().has_active()
+    }
+
+    fn hit_testable(&self) -> bool {
+        false
+    }
+
+    fn debug_type_name(&self) -> &'static str {
+        "OverlayLiveStatePanel"
+    }
+}
+
+#[derive(Clone)]
+struct OverlayTableColumn {
+    title: String,
+    width: f32,
+}
+
+impl OverlayTableColumn {
+    fn new(title: impl Into<String>, width: f32) -> Self {
+        Self {
+            title: title.into(),
+            width,
+        }
+    }
+}
+
+#[derive(Clone)]
+struct OverlayTableCell {
+    text: String,
+    strong: bool,
+}
+
+impl OverlayTableCell {
+    fn new(text: impl Into<String>, strong: bool) -> Self {
+        Self {
+            text: text.into(),
+            strong,
+        }
+    }
+}
+
+struct OverlayTable {
+    id: WidgetInternalId,
+    columns: Vec<OverlayTableColumn>,
+    rows: Vec<Vec<OverlayTableCell>>,
+}
+
+impl OverlayTable {
+    fn new(columns: Vec<OverlayTableColumn>, rows: Vec<Vec<OverlayTableCell>>) -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            columns,
+            rows,
+        }
+    }
+}
+
+impl WidgetDowncast for OverlayTable {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for OverlayTable {
+    fn layout(
+        &mut self,
+        _cx: &mut LayoutContext,
+        constraints: Constraints,
+        _children: &[NodeId],
+    ) -> LayoutResult {
+        let height = 24.0 + self.rows.len() as f32 * 22.0 + 2.0;
+        LayoutResult::fit(Size::new(constraints.max_width, height))
+    }
+
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        let colors = &cx.theme.colors;
+        let header_h = 24.0;
+        let row_h = 22.0;
+        let pad_x = 8.0;
+        let total_width: f32 = self.columns.iter().map(|column| column.width).sum();
+        let scale = ((rect.width - pad_x * 2.0) / total_width).max(0.35);
+
+        cx.scene.push_rect(rect, colors.surfaces.base0, 1, None);
+        overlay_border(cx, rect, colors.borders.subtle, 4);
+        cx.scene.push_rect(
+            RectF::new(rect.x + 1.0, rect.y + 1.0, rect.width - 2.0, header_h),
+            colors.surfaces.level2,
+            2,
+            None,
+        );
+        cx.scene.push_rect(
+            RectF::new(rect.x + 1.0, rect.y + header_h, rect.width - 2.0, 1.0),
+            colors.borders.default,
+            4,
+            None,
+        );
+
+        let mut x = rect.x + pad_x;
+        for column in &self.columns {
+            let width = column.width * scale;
+            overlay_text_clipped(
+                cx,
+                RectF::new(x, rect.y + 3.0, width - 4.0, header_h - 6.0),
+                &column.title,
+                10.5,
+                colors.typography.primary,
+            );
+            x += width;
+        }
+
+        for (row_index, row) in self.rows.iter().enumerate() {
+            let y = rect.y + header_h + row_index as f32 * row_h + 1.0;
+            let fill = if row_index % 2 == 0 {
+                colors.surfaces.level1
+            } else {
+                colors.surfaces.base0
+            };
+            cx.scene.push_rect(
+                RectF::new(rect.x + 1.0, y, rect.width - 2.0, row_h),
+                fill,
+                1,
+                None,
+            );
+            cx.scene.push_rect(
+                RectF::new(rect.x + 1.0, y + row_h - 1.0, rect.width - 2.0, 1.0),
+                colors.borders.subtle,
+                3,
+                None,
+            );
+
+            let mut x = rect.x + pad_x;
+            for (cell, column) in row.iter().zip(self.columns.iter()) {
+                let width = column.width * scale;
+                let color = if cell.strong {
+                    colors.typography.primary
+                } else {
+                    colors.typography.secondary
+                };
+                overlay_text_clipped(
+                    cx,
+                    RectF::new(x, y + 2.0, width - 4.0, row_h - 4.0),
+                    &cell.text,
+                    12.0,
+                    color,
+                );
+                x += width;
+            }
+        }
+    }
+
+    fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
+        false
+    }
+
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    fn hit_testable(&self) -> bool {
+        false
+    }
+
+    fn debug_type_name(&self) -> &'static str {
+        "OverlayTable"
+    }
+}
+
+struct OverlayPolicyStrip {
+    id: WidgetInternalId,
+}
+
+impl OverlayPolicyStrip {
+    fn new() -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+        }
+    }
+}
+
+impl WidgetDowncast for OverlayPolicyStrip {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for OverlayPolicyStrip {
+    fn layout(
+        &mut self,
+        _cx: &mut LayoutContext,
+        constraints: Constraints,
+        _children: &[NodeId],
+    ) -> LayoutResult {
+        LayoutResult::fit(Size::new(constraints.max_width, 34.0))
+    }
+
+    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        let colors = &cx.theme.colors;
+        cx.scene.push_rect(rect, colors.surfaces.base0, 1, None);
+        overlay_border(cx, rect, colors.borders.subtle, 3);
+        let items = [
+            ("NORMAL MODAL", "outside dismiss consumes click"),
+            ("STRICT MODAL", "outside input blocked"),
+            ("KEYBOARD", "modal focus owns navigation"),
+            ("CONTEXT MENU", "anchor or pointer"),
+        ];
+        let item_w = (rect.width - 16.0) / items.len() as f32;
+        for (index, (label, value)) in items.iter().enumerate() {
+            let x = rect.x + 8.0 + index as f32 * item_w;
+            overlay_text_clipped(
+                cx,
+                RectF::new(x, rect.y + 6.0, item_w * 0.42, 20.0),
+                label,
+                10.0,
+                colors.typography.muted,
+            );
+            overlay_text_clipped(
+                cx,
+                RectF::new(x + item_w * 0.42, rect.y + 6.0, item_w * 0.54, 20.0),
+                value,
+                12.0,
+                colors.typography.primary,
+            );
+        }
+    }
+
+    fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
+        false
+    }
+
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    fn hit_testable(&self) -> bool {
+        false
+    }
+
+    fn debug_type_name(&self) -> &'static str {
+        "OverlayPolicyStrip"
     }
 }
 
@@ -384,55 +745,6 @@ fn add_overlay_section(
         z + 2,
     );
     z + 3
-}
-
-fn add_overlay_status_pair(
-    cx: &mut ScreenFrameContext<'_>,
-    parent: NodeId,
-    z: i16,
-    key: impl Into<String>,
-    value: impl Into<String>,
-) -> NodeId {
-    let pair = cx
-        .tree
-        .add_child(parent, Box::new(Flex::row().with_spacing(6.0)), None, z);
-    cx.tree.add_child(
-        pair,
-        Box::new(OverlayText::new(key.into(), OverlayTextRole::Muted).with_size(12.0)),
-        None,
-        0,
-    );
-    cx.tree.add_child(
-        pair,
-        Box::new(Label::new(value.into()).with_size(12.0)),
-        None,
-        1,
-    )
-}
-
-fn add_overlay_table_row(
-    cx: &mut ScreenFrameContext<'_>,
-    parent: NodeId,
-    z: i16,
-    columns: &[(&str, f32, bool)],
-) {
-    let line = cx
-        .tree
-        .add_child(parent, Box::new(Flex::row().with_spacing(10.0)), None, z);
-    for (i, &(text, width, strong)) in columns.iter().enumerate() {
-        let role = if strong {
-            OverlayTextRole::Primary
-        } else {
-            OverlayTextRole::Secondary
-        };
-        let label = cx.tree.add_child(
-            line,
-            Box::new(OverlayText::new(text, role).with_size(12.0)),
-            None,
-            i as i16,
-        );
-        cx.tree.set_flex(label, FlexParams::fixed(width));
-    }
 }
 
 fn child_rect(cx: &mut ChildWindowPaintContext<'_>, rect: RectF, color: Color, z: ZIndex) {
@@ -771,71 +1083,69 @@ impl ShowcaseScreen {
             outer,
             z,
             "Live state",
-            "The readout reflects current handles, routing mode, and toast queue counters.",
+            "Active surfaces, child-window state, and queue counters in one aligned readout.",
         );
-        let state_row = cx.tree.add_child(
-            outer,
-            Box::new(Flex::row().with_spacing(18.0).with_wrap()),
-            None,
-            z,
-        );
-        z += 1;
-        self.overlay_menu_state_label_id = Some(add_overlay_status_pair(
-            cx, state_row, 0, "Menu", menu_state,
-        ));
-        add_overlay_status_pair(cx, state_row, 1, "Dialog", dialog_state);
-        add_overlay_status_pair(
-            cx,
-            state_row,
-            2,
-            "Toast",
-            if toast_live { "active" } else { "idle" },
-        );
-        self.overlay_last_action_label_id = Some(add_overlay_status_pair(
-            cx,
-            state_row,
-            3,
-            "Last",
-            &self.overlay_status,
-        ));
-        self.overlay_status_label_id = self.overlay_last_action_label_id;
         let child_state = self
             .overlay_child_window_id
             .map(|id| format!("open {:?}", id))
             .unwrap_or_else(|| "closed".to_string());
-        add_overlay_status_pair(cx, state_row, 4, "Child", &child_state);
-
-        let stats_row = cx.tree.add_child(
+        let live_panel = cx.tree.add_child(
             outer,
-            Box::new(Flex::row().with_spacing(18.0).with_wrap()),
+            Box::new(OverlayLiveStatePanel::new(
+                Rc::clone(&cx.app.toast_manager),
+                menu_state,
+                dialog_state,
+                self.overlay_status.clone(),
+                child_state.clone(),
+                self.overlay_child_value.clone(),
+            )),
             None,
             z,
         );
+        self.overlay_live_state_panel_id = Some(live_panel);
         z += 1;
-        cx.tree.add_child(
-            stats_row,
-            Box::new(ToastStatsProbe::new(Rc::clone(&cx.app.toast_manager))),
-            None,
-            0,
-        );
 
         z = add_overlay_section(
             cx,
             outer,
             z,
             "Window demo",
-            "Open Child Window creates an in-process OS window; Enter confirms to parent, Escape cancels.",
+            "In-process OS window, fixed-size child surface, SignalBus return path.",
         );
-        let window_row = cx.tree.add_child(
+        cx.tree.add_child(
             outer,
-            Box::new(Flex::row().with_spacing(18.0).with_wrap()),
+            Box::new(OverlayTable::new(
+                vec![
+                    OverlayTableColumn::new("PATH", 170.0),
+                    OverlayTableColumn::new("STATE", 150.0),
+                    OverlayTableColumn::new("PAYLOAD", 240.0),
+                    OverlayTableColumn::new("WINDOW POLICY", 210.0),
+                ],
+                vec![
+                    vec![
+                        OverlayTableCell::new("Parent -> Child", false),
+                        OverlayTableCell::new(child_state.clone(), true),
+                        OverlayTableCell::new(self.overlay_child_value.clone(), true),
+                        OverlayTableCell::new("fixed OS size", true),
+                    ],
+                    vec![
+                        OverlayTableCell::new("Confirm", false),
+                        OverlayTableCell::new("DialogConfirm", true),
+                        OverlayTableCell::new("value returns to parent", true),
+                        OverlayTableCell::new("child closes", true),
+                    ],
+                    vec![
+                        OverlayTableCell::new("Cancel / Escape", false),
+                        OverlayTableCell::new("DialogCancel", true),
+                        OverlayTableCell::new("no mutation", true),
+                        OverlayTableCell::new("child closes", true),
+                    ],
+                ],
+            )),
             None,
             z,
         );
         z += 1;
-        add_overlay_status_pair(cx, window_row, 0, "Parent", "WindowId(0)");
-        add_overlay_status_pair(cx, window_row, 1, "Child", &child_state);
-        add_overlay_status_pair(cx, window_row, 2, "Value", &self.overlay_child_value);
 
         z = add_overlay_section(
             cx,
@@ -843,22 +1153,6 @@ impl ShowcaseScreen {
             z,
             "Routing matrix",
             "Each row is a surface contract: owner, input boundary, dismissal, and render path.",
-        );
-        let routing_table =
-            cx.tree
-                .add_child(outer, Box::new(Flex::column().with_spacing(3.0)), None, z);
-        z += 1;
-        add_overlay_table_row(
-            cx,
-            routing_table,
-            0,
-            &[
-                ("Surface", 82.0, false),
-                ("Owner", 126.0, false),
-                ("Input", 128.0, false),
-                ("Dismissal", 154.0, false),
-                ("Render", 138.0, false),
-            ],
         );
         let dialog_input = if dialog_open {
             "dialog capture"
@@ -879,119 +1173,106 @@ impl ShowcaseScreen {
         } else {
             "anchor pending"
         };
-        for (i, &(surface, owner, authority, dismissal, render)) in [
-            (
-                "Dialog",
-                "ModalStack",
-                dialog_input,
-                dialog_dismissal,
-                "modal overlay",
-            ),
-            (
-                "Menu",
-                "ContextMenuScreen",
-                menu_input,
-                "outside/Esc closes",
-                "overlay route",
-            ),
-            (
-                "Tooltip",
-                "TooltipManager",
-                "hover target",
-                "leave/timeout",
-                "paint overlay",
-            ),
-            (
-                "Toast",
-                "ToastManager",
-                "passive lane",
-                "timeout/action",
-                "toast lane",
-            ),
-        ]
-        .iter()
-        .enumerate()
-        {
-            add_overlay_table_row(
-                cx,
-                routing_table,
-                i as i16 + 1,
-                &[
-                    (surface, 82.0, false),
-                    (owner, 126.0, true),
-                    (authority, 128.0, true),
-                    (dismissal, 154.0, true),
-                    (render, 138.0, true),
+        cx.tree.add_child(
+            outer,
+            Box::new(OverlayTable::new(
+                vec![
+                    OverlayTableColumn::new("SURFACE", 92.0),
+                    OverlayTableColumn::new("OWNER", 150.0),
+                    OverlayTableColumn::new("INPUT", 154.0),
+                    OverlayTableColumn::new("DISMISSAL", 190.0),
+                    OverlayTableColumn::new("RENDER", 150.0),
                 ],
-            );
-        }
+                vec![
+                    vec![
+                        OverlayTableCell::new("Dialog", false),
+                        OverlayTableCell::new("ModalStack", true),
+                        OverlayTableCell::new(dialog_input, true),
+                        OverlayTableCell::new(dialog_dismissal, true),
+                        OverlayTableCell::new("modal overlay", true),
+                    ],
+                    vec![
+                        OverlayTableCell::new("Menu", false),
+                        OverlayTableCell::new("ContextMenuScreen", true),
+                        OverlayTableCell::new(menu_input, true),
+                        OverlayTableCell::new("outside/Esc closes", true),
+                        OverlayTableCell::new("overlay route", true),
+                    ],
+                    vec![
+                        OverlayTableCell::new("Tooltip", false),
+                        OverlayTableCell::new("TooltipManager", true),
+                        OverlayTableCell::new("hover target", true),
+                        OverlayTableCell::new("leave/timeout", true),
+                        OverlayTableCell::new("paint overlay", true),
+                    ],
+                    vec![
+                        OverlayTableCell::new("Toast", false),
+                        OverlayTableCell::new("ToastManager", true),
+                        OverlayTableCell::new("passive lane", true),
+                        OverlayTableCell::new("timeout/action", true),
+                        OverlayTableCell::new("toast lane", true),
+                    ],
+                ],
+            )),
+            None,
+            z,
+        );
+        z += 1;
 
         z = add_overlay_section(
             cx,
             outer,
             z,
             "Subsystem ledger",
-            "Related surfaces and architecture signals without prose boxes.",
+            "Runtime authorities and scene boundaries exposed as a compact ledger.",
         );
-        let ledger = cx
-            .tree
-            .add_child(outer, Box::new(Flex::column().with_spacing(3.0)), None, z);
-        add_overlay_table_row(
-            cx,
-            ledger,
-            0,
-            &[
-                ("Area", 112.0, false),
-                ("Authority", 150.0, false),
-                ("State", 150.0, false),
-                ("Note", 210.0, false),
-            ],
-        );
-        for (i, &(area, authority, state, note)) in [
-            (
-                "Surface scenes",
-                "SurfaceId",
-                "one scene each",
-                "projection pulled before render",
-            ),
-            (
-                "Multi-window",
-                "shared device",
-                if self.overlay_child_window_id.is_some() {
-                    "child open"
-                } else {
-                    "ready"
-                },
-                "App::run child window",
-            ),
-            (
-                "Signals",
-                "SignalStore/Bus",
-                "before scene",
-                "guarded against re-entry",
-            ),
-            (
-                "Toast lane",
-                "ToastManager",
-                if toast_live { "active" } else { "idle" },
-                "passive; never captures focus",
-            ),
-        ]
-        .iter()
-        .enumerate()
-        {
-            add_overlay_table_row(
-                cx,
-                ledger,
-                i as i16 + 1,
-                &[
-                    (area, 112.0, false),
-                    (authority, 150.0, true),
-                    (state, 150.0, true),
-                    (note, 210.0, true),
+        cx.tree.add_child(
+            outer,
+            Box::new(OverlayTable::new(
+                vec![
+                    OverlayTableColumn::new("AREA", 144.0),
+                    OverlayTableColumn::new("AUTHORITY", 162.0),
+                    OverlayTableColumn::new("STATE", 168.0),
+                    OverlayTableColumn::new("NOTE", 270.0),
                 ],
-            );
-        }
+                vec![
+                    vec![
+                        OverlayTableCell::new("Surface scenes", false),
+                        OverlayTableCell::new("SurfaceId", true),
+                        OverlayTableCell::new("one scene each", true),
+                        OverlayTableCell::new("projection pulled before render", true),
+                    ],
+                    vec![
+                        OverlayTableCell::new("Multi-window", false),
+                        OverlayTableCell::new("shared device", true),
+                        OverlayTableCell::new(
+                            if self.overlay_child_window_id.is_some() {
+                                "child open"
+                            } else {
+                                "ready"
+                            },
+                            true,
+                        ),
+                        OverlayTableCell::new("App::run child window", true),
+                    ],
+                    vec![
+                        OverlayTableCell::new("Signals", false),
+                        OverlayTableCell::new("SignalStore/Bus", true),
+                        OverlayTableCell::new("before scene", true),
+                        OverlayTableCell::new("guarded against re-entry", true),
+                    ],
+                    vec![
+                        OverlayTableCell::new("Toast lane", false),
+                        OverlayTableCell::new("ToastManager", true),
+                        OverlayTableCell::new(if toast_live { "active" } else { "idle" }, true),
+                        OverlayTableCell::new("passive; never captures focus", true),
+                    ],
+                ],
+            )),
+            None,
+            z,
+        );
+        z += 1;
 
         cx.tree.add_child(
             outer,
@@ -999,22 +1280,8 @@ impl ShowcaseScreen {
             None,
             z + 1,
         );
-        let policy_row = cx.tree.add_child(
-            outer,
-            Box::new(Flex::row().with_spacing(18.0).with_wrap()),
-            None,
-            z + 2,
-        );
-        add_overlay_status_pair(
-            cx,
-            policy_row,
-            0,
-            "Normal modal",
-            "outside dismiss consumes click",
-        );
-        add_overlay_status_pair(cx, policy_row, 1, "Strict modal", "outside blocked");
-        add_overlay_status_pair(cx, policy_row, 2, "Keyboard", "modal focus owns navigation");
-        add_overlay_status_pair(cx, policy_row, 3, "Context menu", "anchor or pointer");
+        cx.tree
+            .add_child(outer, Box::new(OverlayPolicyStrip::new()), None, z + 2);
     }
 
     pub(super) fn paint_overlay_child_window_scene(

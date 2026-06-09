@@ -714,9 +714,7 @@ struct ShowcaseScreen {
         halcyon::model::context_menu::ContextMenuHandle,
         halcyon::model::context_menu::SelectionSink,
     )>,
-    overlay_status_label_id: Option<NodeId>,
-    overlay_menu_state_label_id: Option<NodeId>,
-    overlay_last_action_label_id: Option<NodeId>,
+    overlay_live_state_panel_id: Option<NodeId>,
     overlay_menu_button_id: Option<NodeId>,
     overlay_dialog_handle: Option<halcyon::model::dialog::DialogHandle>,
     overlay_dialog_strict: bool,
@@ -768,9 +766,7 @@ impl ShowcaseScreen {
             console_next_gen: Instant::now(),
             console_burst_remaining: 0,
             overlay_context_menu: None,
-            overlay_status_label_id: None,
-            overlay_menu_state_label_id: None,
-            overlay_last_action_label_id: None,
+            overlay_live_state_panel_id: None,
             overlay_menu_button_id: None,
             overlay_dialog_handle: None,
             overlay_dialog_strict: false,
@@ -946,9 +942,7 @@ impl Screen for ShowcaseScreen {
         self.ws_textarea_id = None;
         self.ws_words_label_id = None;
         self.ws_chars_label_id = None;
-        self.overlay_status_label_id = None;
-        self.overlay_menu_state_label_id = None;
-        self.overlay_last_action_label_id = None;
+        self.overlay_live_state_panel_id = None;
         self.overlay_menu_button_id = None;
 
         // Writer for the header theme toggle (read back in flush_pending_actions).
@@ -1333,21 +1327,30 @@ impl Screen for ShowcaseScreen {
             } else {
                 "closed"
             };
-            let overlay_labels = [
-                (self.overlay_status_label_id, self.overlay_status.as_str()),
-                (self.overlay_menu_state_label_id, menu_state),
-                (
-                    self.overlay_last_action_label_id,
-                    self.overlay_status.as_str(),
-                ),
-            ];
-            for (id, text) in overlay_labels {
-                if let Some(id) = id {
-                    if let Some(node) = tree.node_mut(id) {
-                        if let Some(label) = node.widget.as_any_mut().downcast_mut::<Label>() {
-                            label.set_text(text.to_string());
-                            node.dirty_flags = WidgetDirty::PaintOnly;
-                        }
+            let dialog_state = self
+                .overlay_dialog_handle
+                .as_ref()
+                .map(|handle| if handle.is_open() { "open" } else { "closing" })
+                .unwrap_or("closed");
+            let child_state = self
+                .overlay_child_window_id
+                .map(|id| format!("open {:?}", id))
+                .unwrap_or_else(|| "closed".to_string());
+            if let Some(id) = self.overlay_live_state_panel_id {
+                if let Some(node) = tree.node_mut(id) {
+                    if let Some(panel) = node
+                        .widget
+                        .as_any_mut()
+                        .downcast_mut::<tab_overlays::OverlayLiveStatePanel>()
+                    {
+                        panel.update_snapshot(
+                            menu_state,
+                            dialog_state,
+                            self.overlay_status.as_str(),
+                            child_state,
+                            self.overlay_child_value.as_str(),
+                        );
+                        node.dirty_flags = WidgetDirty::PaintOnly;
                     }
                 }
             }
