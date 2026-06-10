@@ -1,4 +1,4 @@
-// SPEC-HAL-333 Rev 2: MenuBar — in-window menu bar host widget (Class D).
+// SPEC-HAL-333 Rev 3: MenuBar — in-window menu bar host widget (Class D).
 //
 // INV-D1: the bar drives one MenuSurface (SPEC-HAL-223) per open title. It
 //         implements no menu list layout, hover, or dismissal internally —
@@ -11,10 +11,10 @@
 // INV-D5: all colors theme-resolved at paint.
 // INV-E2: activations are buffered (shared mailbox); the host drains.
 //
-// The InWindowMenuHost controller (INV-G2) lives at the bottom of this file.
+// The concrete MenuHost bridge (INV-G2) lives at the bottom of this file.
 // Data flows host <-> widget through MenuBarMailbox — the App-side
 // shared-state pattern of ToastManager/ToastWidget. The WidgetTree remains
-// the sole owner of the widget; no tree access crosses the MenuHost trait.
+// the sole owner of the widget; no tree access crosses the host bridge.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -28,7 +28,6 @@ use crate::core::widget_tree::NodeId;
 use crate::model::menu_item::{MenuItem, MenuItemId};
 use crate::model::menu_model::{MenuModel, find_row, find_row_mut};
 use crate::model::menu_surface::MenuSurface;
-use crate::platform::menu_host::MenuHost;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use crate::widgets::menu_surface::MenuSurfaceOverlay;
 
@@ -668,24 +667,25 @@ impl Widget for MenuBar {
 }
 
 // ============================================================================
-// InWindowMenuHost (SPEC-HAL-333 INV-G2)
+// MenuHost — concrete bridge (SPEC-HAL-333 Rev 3 INV-G2)
 // ============================================================================
 
-/// In-window realization of MenuHost. Holds no tree access: projection data
-/// and activations flow through the shared mailbox; AppRoot retains the bar's
-/// NodeId for mount lifecycle and layout-dirty marking (SPEC-HAL-158).
-pub struct InWindowMenuHost {
+/// The menu host: the concrete bridge between AppRoot and the MenuBar widget
+/// (single realization — in-house everywhere, Rev 3 ruling). Holds no tree
+/// access and no authoritative state: projection data and activations flow
+/// through the shared mailbox; AppRoot retains the bar's NodeId for mount
+/// lifecycle and layout-dirty marking (SPEC-HAL-158).
+pub struct MenuHost {
     mailbox: Rc<RefCell<MenuBarMailbox>>,
 }
 
-impl InWindowMenuHost {
+impl MenuHost {
     pub fn new(mailbox: Rc<RefCell<MenuBarMailbox>>) -> Self {
         Self { mailbox }
     }
-}
 
-impl MenuHost for InWindowMenuHost {
-    fn install(&mut self, model: &MenuModel) {
+    /// Realize the full model into the mailbox (INV-G3 step 1).
+    pub fn install(&mut self, model: &MenuModel) {
         let titles: Vec<BarTitle> = model
             .titles()
             .iter()
@@ -700,7 +700,8 @@ impl MenuHost for InWindowMenuHost {
         mb.staged_syncs.clear();
     }
 
-    fn sync_item(&mut self, model: &MenuModel, id: MenuItemId) {
+    /// Mirror one item's current model state into the mailbox (INV-A5).
+    pub fn sync_item(&mut self, model: &MenuModel, id: MenuItemId) {
         let Some(state) = model.item_state(id) else {
             return;
         };
@@ -708,7 +709,7 @@ impl MenuHost for InWindowMenuHost {
             return;
         };
         // Checked is not consumed yet — named SPEC-HAL-223 gap (popup check
-        // visuals). Enabled + label mirror per INV-A5 / INV-C2.
+        // visuals). Enabled + label mirror per INV-A5.
         self.mailbox.borrow_mut().staged_syncs.push(StagedItemSync {
             id,
             enabled: state.enabled,
@@ -716,12 +717,9 @@ impl MenuHost for InWindowMenuHost {
         });
     }
 
-    fn drain_activations(&mut self) -> Vec<MenuItemId> {
+    /// Drain activations buffered since the last call (INV-E2).
+    pub fn drain_activations(&mut self) -> Vec<MenuItemId> {
         std::mem::take(&mut self.mailbox.borrow_mut().activations)
-    }
-
-    fn occupies_in_window_bar(&self) -> bool {
-        true
     }
 }
 
@@ -772,12 +770,9 @@ mod tests {
         }
     }
 
-    fn rig() -> (MenuBar, InWindowMenuHost) {
+    fn rig() -> (MenuBar, MenuHost) {
         let mailbox = Rc::new(RefCell::new(MenuBarMailbox::default()));
-        (
-            MenuBar::new(Rc::clone(&mailbox)),
-            InWindowMenuHost::new(mailbox),
-        )
+        (MenuBar::new(Rc::clone(&mailbox)), MenuHost::new(mailbox))
     }
 
     fn two_title_model() -> MenuModel {
@@ -1008,11 +1003,5 @@ mod tests {
         host.install(&model);
         assert!(bar.mailbox.borrow().staged_syncs.is_empty());
         assert!(bar.apply_mailbox());
-    }
-
-    #[test]
-    fn occupies_in_window_bar_is_true() {
-        let (_bar, host) = rig();
-        assert!(host.occupies_in_window_bar());
     }
 }

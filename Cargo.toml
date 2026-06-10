@@ -1,6 +1,6 @@
 [package]
 name = "halcyon"
-version = "0.33.3-alpha"
+version = "0.34.0-alpha"
 edition = "2024"
 
 [features]
@@ -43,7 +43,6 @@ foreign-types = "0.5"
 
 [target.'cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))'.dependencies]
 freetype-rs = "0.38.0"
-zbus = "5"
 
 [[bin]]
 name = "tower-ctl"

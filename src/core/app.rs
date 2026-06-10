@@ -4384,11 +4384,10 @@ pub struct AppRoot {
     modal_dismiss_pointer_sequence_active: bool,
     /// SPEC-HAL-269: Mounted toast widget node (non-modal overlay).
     toast_widget_node: Option<NodeId>,
-    /// SPEC-HAL-333 INV-G1: the active menu host. None until App::run
-    /// constructs it after window creation (INV-B5).
-    menu_host: Option<Box<dyn crate::platform::menu_host::MenuHost>>,
-    /// SPEC-HAL-333 INV-G2/G4: the mounted in-window bar node. None when the
-    /// active host is native — no bar node exists in the tree, ever.
+    /// SPEC-HAL-333 Rev 3 INV-G1: the menu host (concrete bridge). None
+    /// until App::run constructs it after window creation.
+    menu_host: Option<crate::widgets::menu_bar::MenuHost>,
+    /// SPEC-HAL-333 Rev 3 INV-G2: the mounted in-window bar node.
     menu_bar_node: Option<NodeId>,
 }
 
@@ -4930,11 +4929,11 @@ impl AppRoot {
         }
     }
 
-    /// SPEC-HAL-333 INV-G1: install the active menu host. Called once by
-    /// App::run after window creation and (for in-window) bar mounting.
+    /// SPEC-HAL-333 Rev 3 INV-G1: install the menu host. Called once by
+    /// App::run after window creation and bar mounting.
     pub fn set_menu_host(
         &mut self,
-        host: Box<dyn crate::platform::menu_host::MenuHost>,
+        host: crate::widgets::menu_bar::MenuHost,
         bar_node: Option<NodeId>,
     ) {
         self.menu_host = Some(host);
@@ -4949,8 +4948,6 @@ impl AppRoot {
     /// 4. In-window: apply staged projection and mark the bar layout-dirty
     ///    (SPEC-HAL-158: dirty authority lives here, never in the widget).
     fn sync_menu_host(&mut self, tree: &mut WidgetTree) {
-        use crate::platform::menu_host::MenuHost as _;
-
         let Some(host) = self.menu_host.as_mut() else {
             return;
         };
@@ -5549,7 +5546,7 @@ mod app_menu_host_tests {
     use crate::model::menu_item::MenuItem;
     use crate::model::menu_model::MenuModel;
     use crate::runtime::actions::{Action, ActionId, ActionScope};
-    use crate::widgets::menu_bar::{InWindowMenuHost, MenuBar, MenuBarMailbox};
+    use crate::widgets::menu_bar::{MenuBar, MenuBarMailbox, MenuHost};
 
     fn invalidate_handler(cx: &mut AppContext) {
         cx.request_invalidate();
@@ -5582,10 +5579,7 @@ mod app_menu_host_tests {
         let mailbox = Rc::new(RefCell::new(MenuBarMailbox::default()));
         let bar = MenuBar::new(Rc::clone(&mailbox));
         let bar_node = tree.add_child(root, Box::new(bar), None, 100);
-        app_root.set_menu_host(
-            Box::new(InWindowMenuHost::new(Rc::clone(&mailbox))),
-            Some(bar_node),
-        );
+        app_root.set_menu_host(MenuHost::new(Rc::clone(&mailbox)), Some(bar_node));
 
         Rig {
             tree,
@@ -8166,47 +8160,27 @@ impl App {
         app_context.set_gpu_resources(gpu);
         let mut app_root = AppRoot::new(app_context, screen_host);
 
-        // SPEC-HAL-333 Class G (INV-G1/G2): resolve the menu-host kind and
-        // construct the active host post-window (INV-B5). Native backends are
-        // not yet implemented (Class C tasks pending); per INV-B2
-        // fallback-total / INV-S3, absent native capability yields the
-        // in-window host — the native match arms split out when
-        // MacOsMenuHost / DbusMenuHost land.
+        // SPEC-HAL-333 Rev 3 Class G (INV-G1/G2): the menu host is the
+        // in-window bar on every platform, by ruling. Construct post-window,
+        // mount the bar under the root container, and register the strip
+        // child (same downcast idiom as pull_navigation_projection).
         {
-            use crate::platform::menu_host::{MenuHostKind, resolve_menu_host_kind};
-            use crate::widgets::menu_bar::{InWindowMenuHost, MenuBar, MenuBarMailbox};
-            let kind = resolve_menu_host_kind();
-            let (menu_host, menu_bar_node): (
-                Box<dyn crate::platform::menu_host::MenuHost>,
-                Option<NodeId>,
-            ) = match kind {
-                MenuHostKind::MacOsNative | MenuHostKind::LinuxDbus | MenuHostKind::InWindow => {
-                    let mailbox =
-                        std::rc::Rc::new(std::cell::RefCell::new(MenuBarMailbox::default()));
-                    let bar = MenuBar::new(std::rc::Rc::clone(&mailbox));
-                    // z_order 100: above base content in sibling ordering,
-                    // below the toast overlay (200).
-                    let node = widget_tree.add_child(screen_host, Box::new(bar), None, 100);
-                    // SPEC-HAL-333 INV-G2: register the strip child with the
-                    // root container (same downcast idiom as
-                    // pull_navigation_projection).
-                    if let Some(n) = widget_tree.node_mut(screen_host) {
-                        if let Some(sh) = n
-                            .widget
-                            .as_any_mut()
-                            .downcast_mut::<crate::widgets::screen_host::ScreenHost>()
-                        {
-                            sh.set_menu_bar_child(Some(node));
-                        }
-                    }
-                    (
-                        Box::new(InWindowMenuHost::new(mailbox))
-                            as Box<dyn crate::platform::menu_host::MenuHost>,
-                        Some(node),
-                    )
+            use crate::widgets::menu_bar::{MenuBar, MenuBarMailbox, MenuHost};
+            let mailbox = std::rc::Rc::new(std::cell::RefCell::new(MenuBarMailbox::default()));
+            let bar = MenuBar::new(std::rc::Rc::clone(&mailbox));
+            // z_order 100: above base content in sibling ordering,
+            // below the toast overlay (200).
+            let node = widget_tree.add_child(screen_host, Box::new(bar), None, 100);
+            if let Some(n) = widget_tree.node_mut(screen_host) {
+                if let Some(sh) = n
+                    .widget
+                    .as_any_mut()
+                    .downcast_mut::<crate::widgets::screen_host::ScreenHost>()
+                {
+                    sh.set_menu_bar_child(Some(node));
                 }
-            };
-            app_root.set_menu_host(menu_host, menu_bar_node);
+            }
+            app_root.set_menu_host(MenuHost::new(mailbox), Some(node));
         }
 
         app_root.push_screen(Box::new(screen));

@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.34.0-alpha] — 2026-06-10
+
+### Changed
+- **SPEC-HAL-333 Rev 3 conformance — retire native machinery, collapse MenuHost to the concrete bridge** (`src/platform/menu_host.rs` deleted, `src/platform/mod.rs`, `src/widgets/menu_bar.rs`, `src/widgets/mod.rs`, `src/core/app.rs`, `Cargo.toml`) — per the Rev 3 ruling (in-house everywhere, INV-S2 sovereign-total), the `MenuHost` trait, `MenuHostKind`, `resolve_menu_host_kind()`, the X11/registrar probes, and the `zbus` dependency are removed; the platform layer has no menu knowledge (INV-F3). `InWindowMenuHost` is renamed to the now-free `MenuHost` — a concrete unboxed bridge (INV-G1) with inherent `install`/`sync_item`/`drain_activations`; `occupies_in_window_bar` is retired (single realization). `AppRoot.menu_host` drops the `Box<dyn>`; the `App::run` kind-match collapses to direct construction. No behavior change — the in-window path is equivalent through the same mailbox flow. Also removed the orphaned `occupies_in_window_bar_is_true` test exercising the retired method (missed by the task's edit list; covered by its removal clause). Menu/toast/tree/showcase gates all pass.
+
 ## [0.33.3-alpha] — 2026-06-10
 
 ### Fixed
