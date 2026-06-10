@@ -4,6 +4,14 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.29.0-alpha] — 2026-06-10
+
+### Added
+- **MenuModel — SPEC-HAL-333 Rev 2 model layer** (`src/model/menu_model.rs`, `src/model/mod.rs`) — single source of truth for the application menu, owning exactly three tables (INV-A1): structure (`MenuTitle` list of `MenuItem` trees, SPEC-HAL-222), bindings (`MenuItemId → ActionId` with a bind-time snapshot of the Action's structured `Shortcut` and derived display hints replacing any authored ones, INV-A4/INV-A6), and live state (`MenuItemState` enabled/checked seeded recursively from the item tree). Runtime mutation (`set_enabled`, `set_checked`, `set_label`) applies immediately and queues the item id in a deduplicated FIFO dirty queue drained via `drain_dirty` (INV-A5); `set_checked` applies only to items declared checkable via `set_checkable`. No pixels, geometry, theme, focus, platform state, or host concept. 9 unit tests.
+
+### SPEC
+- **SPEC-HAL-333 Revision 2** (`docs/specs/SPEC-HAL-333-Menu-Bar-Host-and-Native-Projection.md`) — supersedes Revision 1 in full. Defines `MenuItemState` and fixes its ownership in the MenuModel; binds dispatch and shortcut authority to the existing Action System (SPEC-HAL-020) instead of a parallel command registry; rewrites macOS projection (native selectors confined to NSApp standard roles, Edit menu routes through action dispatch); replaces the platform-event-channel re-entry with buffered drain on the frame loop; splits host resolution (`MenuHostKind` pure probe) from construction (`App::run`); gates the Linux probe on X11 session type; adds threading law (INV-C5), the accepted macOS tracking stall (INV-C6), and the Application Integration class (G).
+
 ## [0.28.1-alpha] — 2026-06-10
 
 ### Changed

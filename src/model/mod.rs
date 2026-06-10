@@ -12,6 +12,7 @@ pub mod dialog;
 pub mod dropdown_menu;
 pub mod form_binder;
 pub mod menu_item;
+pub mod menu_model;
 pub mod menu_surface;
 pub mod navigation_host;
 pub mod notification;
