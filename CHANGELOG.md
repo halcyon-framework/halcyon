@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.33.0-alpha] — 2026-06-10
+
+### Added
+- **Menu host wiring — SPEC-HAL-333 Rev 2 Class G** (`src/core/app.rs`, `src/widgets/screen_host.rs`, `src/widgets/menu_bar.rs`) — `AppContext` gains `set_menu_model`/`menu_model_mut` (INV-G1/INV-A5); `AppRoot` owns the active host (`set_menu_host`) and runs `sync_menu_host` at the end of `flush_pending_actions_all` (INV-G3, never layout/paint): install-once per model replacement, dirty-id mirroring to the host, activation drain dispatching through the Action System with engine-ranged ActionIds rejected (INV-E1, SPEC-HAL-176), and in-window mailbox apply with AppRoot marking the bar node layout-dirty (SPEC-HAL-158). `App::run` resolves the host kind post-window (INV-B5) and mounts the in-window bar at z 100; native match arms collapse to in-window per INV-B2 fallback-total until `MacOsMenuHost`/`DbusMenuHost` land. `ScreenHost` allocates the top strip for a registered bar child (`set_menu_bar_child`, INV-G2) — full width, bar-reported height, all other children tight on the remainder below; no bar registered = exact pre-menu layout (INV-G4). Test-only `MenuBarMailbox::push_activation_for_test` injector; 4 new `app_menu_host_tests`. Until an application supplies a model, the mounted bar is an empty strip.
+
 ## [0.32.0-alpha] — 2026-06-10
 
 ### Added

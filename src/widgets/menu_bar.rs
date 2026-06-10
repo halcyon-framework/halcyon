@@ -122,6 +122,15 @@ pub struct MenuBarMailbox {
     activations: Vec<MenuItemId>,
 }
 
+impl MenuBarMailbox {
+    /// Test-only activation injection so the AppRoot dispatch path is tested
+    /// end-to-end (SPEC-HAL-129: no stub tests).
+    #[cfg(any(test, feature = "test-harness"))]
+    pub fn push_activation_for_test(&mut self, id: MenuItemId) {
+        self.activations.push(id);
+    }
+}
+
 pub struct MenuBar {
     id: WidgetInternalId,
     policy: MenuBarPolicy,

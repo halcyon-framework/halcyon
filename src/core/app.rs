@@ -3486,6 +3486,10 @@ pub struct AppContext {
     pub toast_manager: Rc<RefCell<ToastManager>>,
     /// SPEC-HAL-270: Persistent notification log.
     pub notification_manager: Rc<RefCell<NotificationManager>>,
+    /// SPEC-HAL-333 INV-G1: application-supplied menu model. None = no app menu.
+    menu_model: Option<crate::model::menu_model::MenuModel>,
+    /// SPEC-HAL-333 INV-G1: cleared by set_menu_model; AppRoot installs once.
+    menu_model_installed: bool,
     /// Exit request flag - when true, App::run will exit the event loop.
     exit_requested: bool,
     /// Theme changed flag - when true, engine syncs theme and marks tree dirty.
@@ -3511,6 +3515,8 @@ impl AppContext {
             signal_bus: crate::core::signal_bus::SignalBus::new(),
             toast_manager: Rc::new(RefCell::new(ToastManager::new())),
             notification_manager: Rc::new(RefCell::new(NotificationManager::new())),
+            menu_model: None,
+            menu_model_installed: false,
             exit_requested: false,
             theme_changed: false,
             screen_invalidate_requested: false,
@@ -3631,6 +3637,20 @@ impl AppContext {
         self.notification_manager
             .borrow_mut()
             .push(level, message, title, action, timestamp_ms)
+    }
+
+    /// SPEC-HAL-333 INV-G1: supply or replace the application menu model.
+    /// AppRoot installs it on the active host on the next frame.
+    pub fn set_menu_model(&mut self, model: crate::model::menu_model::MenuModel) {
+        self.menu_model = Some(model);
+        self.menu_model_installed = false;
+    }
+
+    /// SPEC-HAL-333 INV-A5: runtime mutation access to the menu model.
+    /// Dirty item ids accumulate in the model and are mirrored to the host
+    /// each frame by AppRoot.
+    pub fn menu_model_mut(&mut self) -> Option<&mut crate::model::menu_model::MenuModel> {
+        self.menu_model.as_mut()
     }
 }
 
@@ -4364,6 +4384,12 @@ pub struct AppRoot {
     modal_dismiss_pointer_sequence_active: bool,
     /// SPEC-HAL-269: Mounted toast widget node (non-modal overlay).
     toast_widget_node: Option<NodeId>,
+    /// SPEC-HAL-333 INV-G1: the active menu host. None until App::run
+    /// constructs it after window creation (INV-B5).
+    menu_host: Option<Box<dyn crate::platform::menu_host::MenuHost>>,
+    /// SPEC-HAL-333 INV-G2/G4: the mounted in-window bar node. None when the
+    /// active host is native — no bar node exists in the tree, ever.
+    menu_bar_node: Option<NodeId>,
 }
 
 impl AppRoot {
@@ -4385,6 +4411,8 @@ impl AppRoot {
             pending_widget_teardowns: Vec::new(),
             modal_dismiss_pointer_sequence_active: false,
             toast_widget_node: None,
+            menu_host: None,
+            menu_bar_node: None,
         }
     }
 
@@ -4902,6 +4930,87 @@ impl AppRoot {
         }
     }
 
+    /// SPEC-HAL-333 INV-G1: install the active menu host. Called once by
+    /// App::run after window creation and (for in-window) bar mounting.
+    pub fn set_menu_host(
+        &mut self,
+        host: Box<dyn crate::platform::menu_host::MenuHost>,
+        bar_node: Option<NodeId>,
+    ) {
+        self.menu_host = Some(host);
+        self.menu_bar_node = bar_node;
+    }
+
+    /// SPEC-HAL-333 Class G (INV-G3): per-frame menu-host duties, in the same
+    /// AppRoot phase as action flushing — never layout or paint.
+    /// 1. Install the application model once per replacement (INV-G1).
+    /// 2. Mirror dirty item state to the host (INV-A5).
+    /// 3. Drain activations and dispatch through the Action System (INV-E1/E2).
+    /// 4. In-window: apply staged projection and mark the bar layout-dirty
+    ///    (SPEC-HAL-158: dirty authority lives here, never in the widget).
+    fn sync_menu_host(&mut self, tree: &mut WidgetTree) {
+        use crate::platform::menu_host::MenuHost as _;
+
+        let Some(host) = self.menu_host.as_mut() else {
+            return;
+        };
+
+        if let Some(model) = self.context.menu_model.as_mut() {
+            if !self.context.menu_model_installed {
+                host.install(model);
+                self.context.menu_model_installed = true;
+            }
+            for id in model.drain_dirty() {
+                host.sync_item(model, id);
+            }
+        }
+
+        let activations = host.drain_activations();
+        for item_id in activations {
+            let Some(action_id) = self
+                .context
+                .menu_model
+                .as_ref()
+                .and_then(|m| m.bound_action(item_id))
+            else {
+                continue;
+            };
+            // INV-E1: menu items bind app-scope commands. Engine-ranged ids
+            // (SPEC-HAL-176) are keyboard-router territory; a menu binding
+            // one is an authoring error — rejected, never half-dispatched.
+            if action_id.is_engine_action() {
+                tracing::debug!(
+                    "SPEC-HAL-333: menu item {item_id} bound to engine action {action_id:?}; ignored"
+                );
+                continue;
+            }
+            let handler = self
+                .context
+                .registry
+                .actions
+                .get(&action_id)
+                .map(|a| a.handler);
+            if let Some(handler) = handler {
+                handler(&mut self.context);
+            }
+        }
+
+        if let Some(node) = self.menu_bar_node {
+            let applied = tree
+                .node_mut(node)
+                .and_then(|n| {
+                    n.widget
+                        .as_any_mut()
+                        .downcast_mut::<crate::widgets::menu_bar::MenuBar>()
+                })
+                .map(|bar| bar.apply_mailbox())
+                .unwrap_or(false);
+            if applied {
+                tree.mark_layout_dirty(node);
+            }
+        }
+    }
+
     /// Bind a global keyboard shortcut on the app root.
     pub fn bind_shortcut<F>(&mut self, shortcut: Shortcut, handler: F)
     where
@@ -5242,6 +5351,7 @@ impl AppRoot {
         }
 
         self.sync_toast_widget(tree);
+        self.sync_menu_host(tree);
     }
 
     /// Deliver a signal to application-level screen owners.
@@ -5429,6 +5539,137 @@ mod app_root_toast_tests {
                 .expect("mounted toast node should still exist")
                 .dirty_layout,
             "existing toast widget must be re-laid out after manager queue changes"
+        );
+    }
+}
+
+#[cfg(test)]
+mod app_menu_host_tests {
+    use super::*;
+    use crate::model::menu_item::MenuItem;
+    use crate::model::menu_model::MenuModel;
+    use crate::runtime::actions::{Action, ActionId, ActionScope};
+    use crate::widgets::menu_bar::{InWindowMenuHost, MenuBar, MenuBarMailbox};
+
+    fn invalidate_handler(cx: &mut AppContext) {
+        cx.request_invalidate();
+    }
+
+    fn row(id: u32, label: &str) -> MenuItem {
+        MenuItem::ActionRow {
+            id,
+            label: label.to_string(),
+            icon: None,
+            shortcut: None,
+            disabled: false,
+            submenu: None,
+        }
+    }
+
+    struct Rig {
+        tree: WidgetTree,
+        app_root: AppRoot,
+        bar_node: NodeId,
+        mailbox: Rc<RefCell<MenuBarMailbox>>,
+    }
+
+    fn rig() -> Rig {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+        let mut app_root = AppRoot::new(AppContext::new(Theme::dark()), root);
+
+        // The App::run wiring shape: mailbox, mounted bar, in-window host.
+        let mailbox = Rc::new(RefCell::new(MenuBarMailbox::default()));
+        let bar = MenuBar::new(Rc::clone(&mailbox));
+        let bar_node = tree.add_child(root, Box::new(bar), None, 100);
+        app_root.set_menu_host(
+            Box::new(InWindowMenuHost::new(Rc::clone(&mailbox))),
+            Some(bar_node),
+        );
+
+        Rig {
+            tree,
+            app_root,
+            bar_node,
+            mailbox,
+        }
+    }
+
+    #[test]
+    fn no_host_sync_is_no_op() {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+        let mut app_root = AppRoot::new(AppContext::new(Theme::dark()), root);
+        app_root.sync_menu_host(&mut tree);
+    }
+
+    #[test]
+    fn install_applies_once_and_marks_bar_dirty() {
+        let mut r = rig();
+        let mut model = MenuModel::new();
+        model.add_title("File", vec![row(1, "Do")]);
+        r.app_root.context.set_menu_model(model);
+
+        r.tree.node_mut(r.bar_node).unwrap().dirty_layout = false;
+        r.app_root.sync_menu_host(&mut r.tree);
+        assert!(
+            r.tree.node(r.bar_node).unwrap().dirty_layout,
+            "install must mark the bar layout-dirty"
+        );
+
+        // Nothing changed: second frame applies nothing, no dirty.
+        r.tree.node_mut(r.bar_node).unwrap().dirty_layout = false;
+        r.app_root.sync_menu_host(&mut r.tree);
+        assert!(!r.tree.node(r.bar_node).unwrap().dirty_layout);
+    }
+
+    #[test]
+    fn model_mutation_syncs_and_marks_bar_dirty() {
+        let mut r = rig();
+        let mut model = MenuModel::new();
+        model.add_title("File", vec![row(1, "Do")]);
+        r.app_root.context.set_menu_model(model);
+        r.app_root.sync_menu_host(&mut r.tree); // install frame
+
+        r.app_root
+            .context
+            .menu_model_mut()
+            .unwrap()
+            .set_enabled(1, false);
+
+        r.tree.node_mut(r.bar_node).unwrap().dirty_layout = false;
+        r.app_root.sync_menu_host(&mut r.tree);
+        assert!(
+            r.tree.node(r.bar_node).unwrap().dirty_layout,
+            "item sync must reach the bar and mark it dirty"
+        );
+    }
+
+    #[test]
+    fn activation_dispatches_bound_app_action() {
+        let mut r = rig();
+        r.app_root.context.registry.add(Action {
+            id: ActionId(2000),
+            name: "Test Menu Action",
+            description: "",
+            category: "Test",
+            shortcut: None,
+            scope: ActionScope::Global,
+            handler: invalidate_handler,
+        });
+        let mut model = MenuModel::new();
+        model.add_title("File", vec![row(1, "Do")]);
+        model.bind(1, ActionId(2000), &r.app_root.context.registry);
+        r.app_root.context.set_menu_model(model);
+        r.app_root.sync_menu_host(&mut r.tree); // install frame
+
+        // Activation arrives from the bar (test injector).
+        r.mailbox.borrow_mut().push_activation_for_test(1);
+        r.app_root.sync_menu_host(&mut r.tree);
+
+        assert!(
+            r.app_root.context.take_invalidate_requested(),
+            "bound app action handler must execute on activation"
         );
     }
 }
@@ -7924,6 +8165,49 @@ impl App {
         let mut app_context = AppContext::new(theme.clone());
         app_context.set_gpu_resources(gpu);
         let mut app_root = AppRoot::new(app_context, screen_host);
+
+        // SPEC-HAL-333 Class G (INV-G1/G2): resolve the menu-host kind and
+        // construct the active host post-window (INV-B5). Native backends are
+        // not yet implemented (Class C tasks pending); per INV-B2
+        // fallback-total / INV-S3, absent native capability yields the
+        // in-window host — the native match arms split out when
+        // MacOsMenuHost / DbusMenuHost land.
+        {
+            use crate::platform::menu_host::{MenuHostKind, resolve_menu_host_kind};
+            use crate::widgets::menu_bar::{InWindowMenuHost, MenuBar, MenuBarMailbox};
+            let kind = resolve_menu_host_kind();
+            let (menu_host, menu_bar_node): (
+                Box<dyn crate::platform::menu_host::MenuHost>,
+                Option<NodeId>,
+            ) = match kind {
+                MenuHostKind::MacOsNative | MenuHostKind::LinuxDbus | MenuHostKind::InWindow => {
+                    let mailbox =
+                        std::rc::Rc::new(std::cell::RefCell::new(MenuBarMailbox::default()));
+                    let bar = MenuBar::new(std::rc::Rc::clone(&mailbox));
+                    // z_order 100: above base content in sibling ordering,
+                    // below the toast overlay (200).
+                    let node = widget_tree.add_child(screen_host, Box::new(bar), None, 100);
+                    // SPEC-HAL-333 INV-G2: register the strip child with the
+                    // root container (same downcast idiom as
+                    // pull_navigation_projection).
+                    if let Some(n) = widget_tree.node_mut(screen_host) {
+                        if let Some(sh) = n
+                            .widget
+                            .as_any_mut()
+                            .downcast_mut::<crate::widgets::screen_host::ScreenHost>()
+                        {
+                            sh.set_menu_bar_child(Some(node));
+                        }
+                    }
+                    (
+                        Box::new(InWindowMenuHost::new(mailbox))
+                            as Box<dyn crate::platform::menu_host::MenuHost>,
+                        Some(node),
+                    )
+                }
+            };
+            app_root.set_menu_host(menu_host, menu_bar_node);
+        }
 
         app_root.push_screen(Box::new(screen));
 

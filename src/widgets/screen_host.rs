@@ -1,5 +1,6 @@
 // SPEC-HAL-018 Stage 4: ScreenHost Widget
 // SPEC-HAL-248: Navigation projection consumer (sole runtime pull point).
+// SPEC-HAL-333 INV-G2: top-strip allocation for the in-window menu bar.
 //
 // A container widget that hosts the active screen and modal subtrees.
 // ScreenHost itself does not know about AppRoot or screens - it's just a conduit
@@ -37,15 +38,24 @@ use crate::utils::id::WidgetInternalId;
 /// - ScreenHost does NOT store surface identity as retained state
 /// - Rendering code reads `projected_view()` for navigation_surfaces + focused_surface
 ///
-/// Layout: Fills available space, children get same constraints
+/// Layout: Fills available space. If a menu-bar child is registered
+/// (SPEC-HAL-333 INV-G2), it claims the top strip — full width, its own
+/// height — and every other child takes the remainder below it. With no
+/// bar registered, children get full tight constraints at (0, 0), exactly
+/// the pre-menu behavior (INV-G4: native hosts mount no bar).
 /// Paint: No extra rendering, children paint themselves
-/// Children ordering: child[0] = base screen, child[1..] = modals (bottom-to-top)
+/// Children ordering: base screen, modals (bottom-to-top), root overlays
+/// (toast), and — when in-window — the menu bar (registered by NodeId).
 pub struct ScreenHost {
     id: WidgetInternalId,
     /// SPEC-HAL-248: Current frame's projected surface view.
     /// Set by runtime glue after pulling NavigationProjection from orchestrator
     /// and applying via Compositor::apply_projection(). None until first pull.
     projected_view: Option<ProjectedSurfaceView>,
+    /// SPEC-HAL-333 INV-G2: the mounted in-window menu bar child, registered
+    /// by App::run at mount. None when the active host is native (INV-G4) —
+    /// layout is then identical to the pre-menu behavior.
+    menu_bar_child: Option<NodeId>,
 }
 
 impl ScreenHost {
@@ -53,6 +63,7 @@ impl ScreenHost {
         Self {
             id: WidgetInternalId::new(),
             projected_view: None,
+            menu_bar_child: None,
         }
     }
 
@@ -67,6 +78,12 @@ impl ScreenHost {
     /// Returns None before the first projection pull.
     pub fn projected_view(&self) -> Option<&ProjectedSurfaceView> {
         self.projected_view.as_ref()
+    }
+
+    /// SPEC-HAL-333 INV-G2: register (or clear) the menu-bar strip child.
+    /// Called by App::run after mounting the in-window bar.
+    pub fn set_menu_bar_child(&mut self, node: Option<NodeId>) {
+        self.menu_bar_child = node;
     }
 }
 
@@ -124,19 +141,34 @@ impl Widget for ScreenHost {
         // ScreenHost fills available space
         let size = Size::new(constraints.max_width, constraints.max_height);
 
+        // SPEC-HAL-333 INV-G2: the registered menu bar claims the top strip —
+        // tight width, loose height (the bar reports its theme-token height).
+        let mut strip_height = 0.0f32;
+        if let Some(bar_id) = self.menu_bar_child {
+            if children.contains(&bar_id) {
+                let bar_constraints = Constraints::new(size.width, size.width, 0.0, size.height);
+                let bar_size = cx.layout_child(bar_id, bar_constraints);
+                cx.set_child_rect(bar_id, RectF::new(0.0, 0.0, size.width, bar_size.height));
+                strip_height = bar_size.height;
+            }
+        }
+
         // SPEC-HAL-158: Pass TIGHT constraints to children.
         // ScrollArea's is_final_pass check requires min ≈ max to set viewport_extent.
         // Loose constraints (min=0) cause viewport_extent to stay at zero,
         // resulting in a zero-sized clip rect that clips away all content.
-        let child_constraints = Constraints::tight(size);
+        let content_size = Size::new(size.width, (size.height - strip_height).max(0.0));
+        let child_constraints = Constraints::tight(content_size);
 
-        // Layout all children with tight constraints
+        // Layout all non-bar children with tight constraints, below the strip.
         for &child_id in children {
+            if Some(child_id) == self.menu_bar_child {
+                continue;
+            }
             let child_size = cx.layout_child(child_id, child_constraints);
-            // Position child at (0, 0) - full container allocation
             cx.set_child_rect(
                 child_id,
-                RectF::new(0.0, 0.0, child_size.width, child_size.height),
+                RectF::new(0.0, strip_height, child_size.width, child_size.height),
             );
         }
 
