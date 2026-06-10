@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.33.2-alpha] — 2026-06-10
+
+### Added
+- **Showcase main menu — SPEC-HAL-333 demonstration** (`examples/showcase/menu.rs`, `examples/showcase/main.rs`) — installs a real application menu on Showcase enter (idempotent, INV-G1): File→Exit actually exits, Demo→Push Toast raises a toast, Demo→Disable "Push Toast" is the live INV-A5 demonstrator (disables the sibling item and rewrites its own label through the model's mutation→drain→host-sync path), Help→About raises a toast. Actions registered as 3001–3004 in the Showcase block; item ids 101/201/202/301. Deliberately excluded: checkable items (SPEC-HAL-223 popup check visuals are an open gap), submenus (overlay expansion unverified), shortcut hints (app-scope keyboard dispatch unverified), and a View→Toggle Theme item (pending ruling — would leave the header Switch stale).
+
 ## [0.33.1-alpha] — 2026-06-10
 
 ### Fixed

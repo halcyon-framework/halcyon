@@ -51,6 +51,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+mod menu;
 mod tab_console;
 mod tab_data;
 mod tab_display;
@@ -1423,6 +1424,7 @@ impl Screen for ShowcaseScreen {
 
     fn on_enter(&mut self, cx: &mut ScreenContext<'_>) {
         self.ensure_signal_demo(cx);
+        menu::ensure_main_menu(cx);
     }
 }
 
