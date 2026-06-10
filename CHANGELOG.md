@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.35.1-alpha] — 2026-06-10
+
+### Fixed
+- **Overlay dialog hit geometry and read-only text selection dismissal** (`src/widgets/dialog.rs`, `src/core/event_router.rs`, `src/core/widget/mod.rs`, `src/widgets/label.rs`, `src/widgets/text_block.rs`, `src/widgets/readout.rs`) — exports dialog panel and button rectangles in absolute coordinates when a modal root is offset, restoring button activation in Showcase normal and strict dialogs. Adds a widget-level hook for clearing transient read-only text selection and routes primary outside pointer-downs through the focused widget subtree check, so selection in readout/text widgets clears when clicking elsewhere without clearing focus or adding a global selection manager. Covers `Label`, `TextBlock`, `ReadoutTable`, `StatusGrid`, and `KeyValueStrip`; adds pointer-focus regression coverage.
+
 ## [0.35.0-alpha] — 2026-06-10
 
 ### Changed

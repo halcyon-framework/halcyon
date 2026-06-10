@@ -16,6 +16,8 @@ use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, W
 use halcyon::core::widget_tree::{NodeId, WidgetTree};
 use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
 use halcyon::utils::id::WidgetInternalId;
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::Instant;
 
 // ============================================================================
@@ -125,6 +127,62 @@ impl Widget for ContainerWidget {
 
     fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
         false
+    }
+}
+
+struct SelectableFocusWidget {
+    id: WidgetInternalId,
+    cleared_count: Rc<RefCell<u32>>,
+    has_selection: bool,
+}
+
+impl SelectableFocusWidget {
+    fn new(cleared_count: Rc<RefCell<u32>>) -> Self {
+        Self {
+            id: WidgetInternalId::new(),
+            cleared_count,
+            has_selection: true,
+        }
+    }
+}
+
+impl WidgetDowncast for SelectableFocusWidget {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Widget for SelectableFocusWidget {
+    fn layout(
+        &mut self,
+        _cx: &mut LayoutContext,
+        _constraints: Constraints,
+        _children: &[NodeId],
+    ) -> LayoutResult {
+        LayoutResult::fit(Size::new(100.0, 50.0))
+    }
+
+    fn paint(&self, _cx: &mut PaintContext, _rect: RectF, _children: &[NodeId]) {}
+
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+
+    fn focusable(&self) -> bool {
+        true
+    }
+
+    fn clear_read_only_text_selection(&mut self) -> bool {
+        if !self.has_selection {
+            return false;
+        }
+        self.has_selection = false;
+        *self.cleared_count.borrow_mut() += 1;
+        true
     }
 }
 
@@ -408,6 +466,72 @@ fn test_left_click_on_non_focusable_keeps_focus() {
         Some(id_a),
         "Left-click on non-focusable widget should NOT clear existing focus"
     );
+}
+
+#[test]
+fn test_left_click_on_non_focusable_clears_focused_read_only_selection() {
+    let _guard = LayoutAuthorityGuard::enter();
+    let cleared_count = Rc::new(RefCell::new(0_u32));
+    let mut tree = WidgetTree::new();
+
+    let root = tree.create_root(Box::new(ContainerWidget::new()), None, 0);
+    tree.set_rect(root, RectF::new(0.0, 0.0, 400.0, 200.0));
+
+    let selectable = tree.add_child(
+        root,
+        Box::new(SelectableFocusWidget::new(cleared_count.clone())),
+        None,
+        0,
+    );
+    tree.set_rect(selectable, RectF::new(10.0, 10.0, 100.0, 50.0));
+    let selectable_id = tree.node(selectable).unwrap().id;
+
+    compute_absolute_positions(&mut tree, root, Point::zero());
+    compute_absolute_paint_rects(&mut tree, root, Point::zero());
+    tree.compute_viewports(root);
+
+    let mut router = EventRouter::new();
+    let mut domain_state = InteractionDomainState::new();
+    let mut text_engine = FontManagerTextEngine::new();
+
+    router.route_input_event(
+        &mut tree,
+        FusedInputEvent::PointerDown {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos: Point::new(50.0, 30.0),
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+            click_count: 1,
+        },
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
+    );
+    assert_eq!(domain_state.focus_manager.focused(), Some(selectable_id));
+    assert_eq!(*cleared_count.borrow(), 0);
+
+    router.route_input_event(
+        &mut tree,
+        FusedInputEvent::PointerDown {
+            window_id: WindowId::PRIMARY,
+            time: Instant::now(),
+            pos: Point::new(350.0, 150.0),
+            device: PointerDevice::Mouse,
+            button: PointerButton::Primary,
+            click_count: 1,
+        },
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+        &mut halcyon::runtime::binding_registry::BindingRegistry::new(),
+    );
+
+    assert_eq!(domain_state.focus_manager.focused(), Some(selectable_id));
+    assert_eq!(*cleared_count.borrow(), 1);
 }
 
 // ============================================================================

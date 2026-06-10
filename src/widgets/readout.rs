@@ -587,6 +587,18 @@ impl ReadoutTable {
         }
         None
     }
+
+    fn clear_active_selection(&mut self) -> bool {
+        if self.active_selection_key.is_none()
+            && !self.text_selection.has_selection()
+            && !self.text_selection.is_dragging()
+        {
+            return false;
+        }
+        self.active_selection_key = None;
+        self.text_selection.clear();
+        true
+    }
 }
 
 impl WidgetDowncast for ReadoutTable {
@@ -650,6 +662,14 @@ impl Widget for ReadoutTable {
 
     fn focusable(&self) -> bool {
         selection_enabled(self.selection_policy)
+    }
+
+    fn on_blur(&mut self, _cx: &mut EventContext) {
+        self.clear_active_selection();
+    }
+
+    fn clear_read_only_text_selection(&mut self) -> bool {
+        self.clear_active_selection()
     }
 
     fn debug_type_name(&self) -> &'static str {
@@ -1028,6 +1048,18 @@ impl StatusGrid {
         }
     }
 
+    fn clear_active_selection(&mut self) -> bool {
+        if self.active_selection_key.is_none()
+            && !self.text_selection.has_selection()
+            && !self.text_selection.is_dragging()
+        {
+            return false;
+        }
+        self.active_selection_key = None;
+        self.text_selection.clear();
+        true
+    }
+
     fn text_region_matching(
         &self,
         mut matches: impl FnMut(u64, RectF) -> bool,
@@ -1104,6 +1136,14 @@ impl Widget for StatusGrid {
 
     fn focusable(&self) -> bool {
         selection_enabled(self.selection_policy)
+    }
+
+    fn on_blur(&mut self, _cx: &mut EventContext) {
+        self.clear_active_selection();
+    }
+
+    fn clear_read_only_text_selection(&mut self) -> bool {
+        self.clear_active_selection()
     }
 
     fn debug_type_name(&self) -> &'static str {
@@ -1400,6 +1440,18 @@ impl KeyValueStrip {
             &mut matches,
         )
     }
+
+    fn clear_active_selection(&mut self) -> bool {
+        if self.active_selection_key.is_none()
+            && !self.text_selection.has_selection()
+            && !self.text_selection.is_dragging()
+        {
+            return false;
+        }
+        self.active_selection_key = None;
+        self.text_selection.clear();
+        true
+    }
 }
 
 fn key_value_strip_region_matching(
@@ -1508,6 +1560,14 @@ impl Widget for KeyValueStrip {
 
     fn focusable(&self) -> bool {
         selection_enabled(self.selection_policy)
+    }
+
+    fn on_blur(&mut self, _cx: &mut EventContext) {
+        self.clear_active_selection();
+    }
+
+    fn clear_read_only_text_selection(&mut self) -> bool {
+        self.clear_active_selection()
     }
 
     fn debug_type_name(&self) -> &'static str {

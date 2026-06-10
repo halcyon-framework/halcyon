@@ -696,6 +696,33 @@ impl EventRouter {
         // TODO: Could add global key handler here
     }
 
+    fn clear_focused_read_only_selection_on_outside_down(
+        &mut self,
+        tree: &mut WidgetTree,
+        hit_target: Option<TreeWidgetId>,
+        domain_state: &InteractionDomainState,
+    ) {
+        let Some(focused_id) = domain_state.focus_manager.focused() else {
+            return;
+        };
+        let Some(focused_node_id) = tree.find_node_by_widget_id(focused_id) else {
+            return;
+        };
+
+        let inside_focused = hit_target
+            .map(|target| tree.is_descendant_of_node(target, focused_node_id))
+            .unwrap_or(false);
+        if inside_focused {
+            return;
+        }
+
+        if let Some(node) = tree.node_mut(focused_node_id) {
+            if node.widget.clear_read_only_text_selection() {
+                self.continuous_frames_requested = true;
+            }
+        }
+    }
+
     /// Build path from root to target widget
     fn build_event_path(&self, tree: &WidgetTree, target_id: TreeWidgetId) -> Vec<TreeWidgetId> {
         let mut path = Vec::new();
@@ -3889,6 +3916,14 @@ impl EventRouter {
 
                 // ===== PHASE 3: Routing =====
                 self.enter_phase(InputPipelinePhase::Routing, pointer_id, event_kind);
+
+                if button == PointerButton::Primary && !is_captured {
+                    self.clear_focused_read_only_selection_on_outside_down(
+                        tree,
+                        hit_result.as_ref().map(|hr| hr.widget_id),
+                        domain_state,
+                    );
+                }
 
                 // Focus assignment from HitTest results
                 // SPEC-HAL-038 Stage 7: Only assign focus on Primary button, not during capture

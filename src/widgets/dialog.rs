@@ -256,6 +256,8 @@ impl Widget for DialogWidget {
         if panel_rect.width <= 0.0 {
             return;
         }
+        let panel_abs_rect = panel_rect.translate(rect.x, rect.y);
+        self.panel_rect_shared.set(panel_abs_rect);
 
         let font_size = cx.theme.typography.font_size;
         let title_font_size = font_size + 2.0;
@@ -267,8 +269,8 @@ impl Widget for DialogWidget {
         let scrim_run = cx.text_engine.shape(" ", font_size);
         cx.scene.push_text_with_backgrounds(
             &scrim_run,
-            0.0,
-            0.0,
+            rect.x,
+            rect.y,
             Color::from_srgb(0.0, 0.0, 0.0, 0.0),
             vec![TextBackgroundSpan {
                 x_offset: 0.0,
@@ -284,7 +286,7 @@ impl Widget for DialogWidget {
         // 2. Elevation shadow at LAYER_OVERLAY (shadow pipeline renders in overlay pass)
         let elev = cx.theme.shadows.elevation[1];
         cx.scene.push_shadow(
-            panel_rect,
+            panel_abs_rect,
             PANEL_RADIUS,
             ShadowMode::Drop,
             (0.0, elev.near_offset_y),
@@ -295,7 +297,7 @@ impl Widget for DialogWidget {
             None,
         );
         cx.scene.push_shadow(
-            panel_rect,
+            panel_abs_rect,
             PANEL_RADIUS,
             ShadowMode::Drop,
             (0.0, elev.far_offset_y),
@@ -315,14 +317,14 @@ impl Widget for DialogWidget {
         let bg_run = cx.text_engine.shape(" ", font_size);
         cx.scene.push_text_with_backgrounds(
             &bg_run,
-            panel_rect.x,
-            panel_rect.y,
+            panel_abs_rect.x,
+            panel_abs_rect.y,
             panel_bg,
             vec![TextBackgroundSpan {
                 x_offset: 0.0,
                 y_offset: 0.0,
-                width: panel_rect.width,
-                height: panel_rect.height,
+                width: panel_abs_rect.width,
+                height: panel_abs_rect.height,
                 color: panel_bg,
             }],
             DIALOG_BG_LAYER,
@@ -333,13 +335,13 @@ impl Widget for DialogWidget {
         let title_bg_run = cx.text_engine.shape(" ", font_size);
         cx.scene.push_text_with_backgrounds(
             &title_bg_run,
-            panel_rect.x,
-            panel_rect.y,
+            panel_abs_rect.x,
+            panel_abs_rect.y,
             title_bg,
             vec![TextBackgroundSpan {
                 x_offset: 0.0,
                 y_offset: 0.0,
-                width: panel_rect.width,
+                width: panel_abs_rect.width,
                 height: TITLE_BAND_HEIGHT,
                 color: title_bg,
             }],
@@ -349,7 +351,7 @@ impl Widget for DialogWidget {
 
         // Panel border (push_border_rect is safe at overlay z — outline only, doesn't fill)
         cx.scene.push_border_rect(
-            panel_rect,
+            panel_abs_rect,
             cx.theme.colors.borders.strong,
             1.0,
             LAYER_OVERLAY,
@@ -357,9 +359,9 @@ impl Widget for DialogWidget {
         );
         cx.scene.push_rect(
             RectF::new(
-                panel_rect.x,
-                panel_rect.y + TITLE_BAND_HEIGHT,
-                panel_rect.width,
+                panel_abs_rect.x,
+                panel_abs_rect.y + TITLE_BAND_HEIGHT,
+                panel_abs_rect.width,
                 1.0,
             ),
             cx.theme.colors.borders.strong,
@@ -369,10 +371,10 @@ impl Widget for DialogWidget {
 
         // 4. Title text
         let title_run = cx.text_engine.shape(&self.config.title, title_font_size);
-        let title_y = panel_rect.y + (TITLE_BAND_HEIGHT - title_run.height) * 0.5;
+        let title_y = panel_abs_rect.y + (TITLE_BAND_HEIGHT - title_run.height) * 0.5;
         cx.scene.push_text_with_backgrounds(
             &title_run,
-            panel_rect.x + PANEL_PADDING,
+            panel_abs_rect.x + PANEL_PADDING,
             title_y,
             cx.theme.colors.typography.primary,
             vec![],
@@ -383,7 +385,7 @@ impl Widget for DialogWidget {
         // 5. Body text (word-wrapped lines)
         let body_lines = self.body_lines.borrow();
         let (_, line_height) = cx.text_engine.measure("Ag", font_size);
-        let body_y_start = panel_rect.y + TITLE_BAND_HEIGHT + PANEL_PADDING;
+        let body_y_start = panel_abs_rect.y + TITLE_BAND_HEIGHT + PANEL_PADDING;
         for (i, line) in body_lines.iter().enumerate() {
             if line.is_empty() {
                 continue;
@@ -391,7 +393,7 @@ impl Widget for DialogWidget {
             let run = cx.text_engine.shape(line, font_size);
             cx.scene.push_text_with_backgrounds(
                 &run,
-                panel_rect.x + PANEL_PADDING,
+                panel_abs_rect.x + PANEL_PADDING,
                 body_y_start + i as f32 * line_height,
                 cx.theme.colors.typography.primary,
                 vec![],
@@ -404,7 +406,7 @@ impl Widget for DialogWidget {
         // TextBackgroundSpan for button fill, emitted before glyphs at same z.
         let button_rects = self.button_rects.borrow();
         for (i, btn) in self.config.buttons.iter().enumerate() {
-            let btn_rect = button_rects[i];
+            let btn_rect = button_rects[i].translate(rect.x, rect.y);
 
             let is_hovered = self.hover_index.get() == Some(i);
             let is_focused = self.focused_button_index.get() == Some(i);
@@ -482,13 +484,15 @@ impl Widget for DialogWidget {
         }
     }
 
-    fn paint_overlay(&self, cx: &mut PaintContext, _rect: RectF, tree_widget_id: TreeWidgetId) {
+    fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
         let panel_rect = self.panel_rect.get();
+        let panel_abs_rect = panel_rect.translate(rect.x, rect.y);
+        self.panel_rect_shared.set(panel_abs_rect);
 
         // Full-screen overlay hit region: captures all pointer events for the dialog
         cx.register_overlay_hit_region(OverlayHitRegion {
             abs_rect: RectF::new(0.0, 0.0, 100_000.0, 100_000.0),
-            owner_abs_rect: panel_rect,
+            owner_abs_rect: rect,
             widget_id: tree_widget_id,
         });
     }
@@ -719,7 +723,12 @@ impl Screen for Dialog {
 mod tests {
     use super::*;
     use crate::core::event::{KeyEvent, KeyboardAuthorityMode, Modifiers};
-    use crate::core::widget_tree::WidgetTree;
+    use crate::core::rect_authority::{enter_paint_authority, exit_paint_authority};
+    use crate::core::scene::SceneBuilder;
+    use crate::core::theme::Theme;
+    use crate::core::widget_tree::{OverlayHitRegion, WidgetTree};
+    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+    use std::collections::HashMap;
 
     fn test_context<'a>(tree: &'a mut WidgetTree, widget_id: TreeWidgetId) -> EventContext<'a> {
         EventContext::new(
@@ -841,5 +850,69 @@ mod tests {
             ));
         }
         assert_eq!(pressed.get(), Some(0));
+    }
+
+    #[test]
+    fn dialog_paint_exports_absolute_panel_rect_for_offset_modal_root() {
+        let pressed = Rc::new(Cell::new(None));
+        let panel_rect_shared = Rc::new(Cell::new(RectF::zero()));
+        let config = Rc::new(DialogConfig {
+            title: "Confirm".to_string(),
+            body: "Proceed?".to_string(),
+            buttons: vec![DialogButton {
+                label: "OK".to_string(),
+                key: "ok".to_string(),
+                is_default: true,
+                is_cancel: false,
+            }],
+            dismiss_on_escape: true,
+            dismiss_on_outside_click: true,
+        });
+        let widget = DialogWidget::new(config, pressed, Rc::clone(&panel_rect_shared));
+        widget
+            .panel_rect
+            .set(RectF::new(220.0, 180.0, 360.0, 120.0));
+        *widget.button_rects.borrow_mut() = vec![RectF::new(492.0, 256.0, 72.0, 28.0)];
+        *widget.body_lines.borrow_mut() = vec!["Proceed?".to_string()];
+
+        let tree = WidgetTree::new();
+        let theme = Theme::dark();
+        let mut text_engine = FontManagerTextEngine::new();
+        let mut scene = SceneBuilder::new();
+        let timeline = crate::core::animation::Timeline::new();
+        let interpolated_rects = HashMap::new();
+        let mut overlay_hit_regions: Vec<OverlayHitRegion> = Vec::new();
+        let mut tooltip_triggers = Vec::new();
+        let icon_registry = crate::core::icons::builtin_registry();
+        let owner_rect = RectF::new(0.0, 28.0, 800.0, 572.0);
+
+        {
+            let mut cx = PaintContext::new(
+                &tree,
+                &mut scene,
+                &theme,
+                &mut text_engine,
+                &icon_registry,
+                0,
+                &timeline,
+                &interpolated_rects,
+                &mut overlay_hit_regions,
+                &mut tooltip_triggers,
+                1.0,
+                None,
+                KeyboardAuthorityMode::Navigation,
+            );
+            enter_paint_authority();
+            widget.paint(&mut cx, owner_rect, &[]);
+            widget.paint_overlay(&mut cx, owner_rect, TreeWidgetId(1));
+            exit_paint_authority();
+        }
+
+        assert_eq!(
+            panel_rect_shared.get(),
+            RectF::new(220.0, 208.0, 360.0, 120.0)
+        );
+        assert_eq!(overlay_hit_regions.len(), 1);
+        assert_eq!(overlay_hit_regions[0].owner_abs_rect, owner_rect);
     }
 }

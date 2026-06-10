@@ -348,6 +348,10 @@ impl Widget for Label {
         self.is_selectable()
     }
 
+    fn on_blur(&mut self, _cx: &mut EventContext) {
+        self.clear_read_only_text_selection();
+    }
+
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {
         // SPEC-HAL-315: Clear selection when leaving capture mode,
         // but only if selection is gated on capture (OnCapture policy).
@@ -357,6 +361,17 @@ impl Widget for Label {
                 sel.clear();
             }
         }
+    }
+
+    fn clear_read_only_text_selection(&mut self) -> bool {
+        let Some(sel) = self.text_selection.as_mut() else {
+            return false;
+        };
+        if !sel.has_selection() && !sel.is_dragging() {
+            return false;
+        }
+        sel.clear();
+        true
     }
 
     fn debug_type_name(&self) -> &'static str {

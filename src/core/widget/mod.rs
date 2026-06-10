@@ -2274,6 +2274,14 @@ pub trait Widget: Any + sealed::WidgetDowncast {
     /// Default is no-op.
     fn on_capture_leave(&mut self, _cx: &mut EventContext) {}
 
+    /// Clear transient read-only text selection owned by this widget.
+    ///
+    /// Called by the event router on primary pointer-down outside the focused
+    /// widget. Focus itself is unchanged; this only clears selection state.
+    fn clear_read_only_text_selection(&mut self) -> bool {
+        false
+    }
+
     /// SPEC-HAL-328 §12.2: Geometry of the focus / capture indicator the
     /// framework paints on this widget when it holds focus.
     ///
