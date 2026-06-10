@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.30.0-alpha] — 2026-06-10
+
+### Added
+- **MenuHost contract and host-kind resolution — SPEC-HAL-333 Rev 2 Class B** (`src/platform/menu_host.rs`, `src/platform/mod.rs`, `Cargo.toml`) — adds the `MenuHost` trait (`install`, `sync_item`, `drain_activations`, `occupies_in_window_bar`), the `MenuHostKind` enum, and `resolve_menu_host_kind()`: a pure probe with no construction, window, or widget-tree access (INV-B5). Compile-time arms select `MacOsNative` on macOS and `InWindow` on Windows/WASM; the Linux arm probes at runtime and yields `LinuxDbus` iff the session is X11 (`XDG_SESSION_TYPE == "x11"`, exact match) and `com.canonical.AppMenu.Registrar` is owned on the session bus — every probe failure path yields `InWindow` (INV-B1/B3). Adds `zbus = "5"` to the Linux target dependency table (pure Rust, no GTK — INV-F1/F2); the Linux probe was compile- and runtime-verified externally against zbus 5.16.0. Host construction stays out of the platform layer (Class G, later task).
+
 ## [0.29.0-alpha] — 2026-06-10
 
 ### Added
