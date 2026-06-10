@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.31.0-alpha] — 2026-06-10
+
+### Added
+- **MenuBar widget — SPEC-HAL-333 Rev 2 Class D + §4** (`src/widgets/menu_bar.rs`, `src/widgets/mod.rs`) — in-window menu bar host widget. The bar owns exactly the INV-D2 set: title open/close, hover-switch between titles while open, Left/Right traversal with wraparound, and flat title chrome (no fill at rest, hover/active-open fills, square `push_rect` only, all colors theme-resolved — INV-D3/D4/D5). All in-menu interaction delegates to one re-shown `MenuSurface`/`MenuSurfaceOverlay` (INV-D1); activations buffer in `pending_activations` for the host to drain via `take_activations` (INV-E2). `MenuBarPolicy` per SPEC §4 with canonical defaults (`ClickToOpen`, hover-switch on, traversal on, close-on-reactivate, dismiss on click-outside/Escape/activation); its `DismissPolicy` stays module-scoped — `core/overlay_root.rs` owns a different type of the same name (SPEC-HAL-127). 7 unit tests. `InWindowMenuHost` controller and AppRoot mounting are later tasks; popup check-state visuals are a named SPEC-HAL-223 gap pending state sync.
+
 ## [0.30.0-alpha] — 2026-06-10
 
 ### Added
