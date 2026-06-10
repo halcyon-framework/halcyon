@@ -464,6 +464,33 @@ impl CellMechanicsSubstrate {
         }
     }
 
+    /// Realize per-cell content using a consumer-provided resolver.
+    ///
+    /// Same cache semantics as `realize_cell_values`, but lets consumers whose
+    /// source contract is not `CellSource` feed CMS without duplicating paint
+    /// mechanics.
+    pub fn realize_cell_values_with<F>(&mut self, visible_rows: &[VisibleRow], mut resolve: F)
+    where
+        F: FnMut(u64, ColumnId) -> Option<Cell>,
+    {
+        self.realized_cell_values.clear();
+
+        let column_ids: Vec<ColumnId> = self
+            .hts
+            .column_layout()
+            .body_slots()
+            .map(|s| s.column_id)
+            .collect();
+
+        for vr in visible_rows {
+            for col_id in &column_ids {
+                let cell_opt = resolve(vr.node_id, *col_id);
+                self.realized_cell_values
+                    .insert((vr.node_id, *col_id), cell_opt);
+            }
+        }
+    }
+
     /// Read a realized cell for paint-time consumption. Returns `None` if
     /// the cell is outside the current visible window OR the source
     /// returned `None` at realization time (e.g. tree-kind / NonData

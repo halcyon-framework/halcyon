@@ -1,57 +1,39 @@
 // =============================================================================
-// ListViewCore: Shared state between ListView and ListViewBody
-// =============================================================================
-//
-// This struct holds state that both ListView (header/footer) and ListViewBody
-// (rows inside ScrollArea) need access to.
-//
-// Shared via Rc<RefCell<ListViewCore<S>>>.
+// ListViewCore: shared ListView state
 // =============================================================================
 
-use std::cell::Cell;
-use std::collections::HashMap;
+use std::cell::Cell as StdCell;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use crate::core::ordered_selection::SelectionMode;
+use crate::core::ordered_selection::{
+    OrderedIndex, OrderedSelectionAction, OrderedSelectionState, SelectionMode,
+    reduce_ordered_selection,
+};
 use crate::core::scroll_container::HorizontalScrollLink;
 use crate::core::widget::Widget;
+use crate::engines::cell_mechanics::CellMechanicsSubstrate;
+use crate::engines::cell_source::{Cell as DataCell, PropertyValue};
+use crate::engines::hierarchical::{NodeMeta, VisibleRow};
+use crate::model::tabular::column::{ColumnModel, ColumnScrollDomain};
+use crate::model::tabular::row_heights::RowHeights;
 use crate::utils::id::TreeWidgetId;
-use crate::widgets::tabular_view::TabularSubstrate;
 use crate::widgets::tabular_view::column::{Column, ColumnId};
 use crate::widgets::tabular_view::column_config::{ColumnConfigurationState, ColumnMetaSnapshot};
-use crate::widgets::tabular_view::data_adapter::{DataAdapter, DataSource};
+use crate::widgets::tabular_view::data_adapter::{CellValue, DataAdapter, DataSource, ValueState};
 use crate::widgets::tabular_view::intent_policy::TabularIntentPolicy;
-use crate::widgets::tabular_view::intents::{FocusIntent, SelectionIntent, TabularIntent};
+use crate::widgets::tabular_view::intents::{
+    ExpansionIntent, FocusIntent, ReorderIntent, ResizeIntent, SelectionIntent, TabularIntent,
+    VisibilityIntent, WidthIntent,
+};
 pub use crate::widgets::tabular_view::row::RowId;
+use crate::widgets::tabular_view::row::RowProjection;
 use crate::widgets::tabular_view::view_config::{ViewConfigKey, ViewConfigStore};
 
 use super::cell_painter::{CellPainter, DefaultCellPainter};
 
 // =============================================================================
 // Resize State Machine (SPEC-HAL-192)
-// =============================================================================
-//
-// ## States
-//
-// - Idle: No resize in progress. active_resize_separator = None, no capture.
-// - Armed: PointerDown detected on separator. No width change yet, no capture.
-// - Dragging: Pointer captured, continuous delta tracking, width updates.
-//
-// ## Transitions
-//
-// - Idle → Armed: PointerDown on separator hit zone
-// - Armed → Dragging: First PointerMove after arm (captures pointer)
-// - Armed → Idle: PointerUp before any move (click, no-op)
-// - Dragging → Idle: PointerUp (commit width) or cancel (rollback)
-//
-// ## Invariants
-//
-// INV-RESIZE-OWNERSHIP: Only ListView mutates resize state or column widths.
-// INV-RESIZE-CAPTURE: Pointer capture exists only in Dragging state.
-// INV-RESIZE-EXCLUSIVE: While resize ≠ Idle, all row interaction is suppressed.
-// INV-RESIZE-DETERMINISTIC: Width deltas computed solely from pointer movement.
-// INV-RESIZE-CLEAN-EXIT: On finish or cancel, state is fully reset (no sticky flags).
-//
 // =============================================================================
 
 /// Column resize state machine state.
@@ -63,9 +45,9 @@ pub enum ResizeState {
     Armed {
         /// Column being resized.
         column_id: ColumnId,
-        /// Global X coordinate at arm (for delta calculation).
+        /// Global X coordinate at arm.
         start_x: f32,
-        /// Column width at arm (for delta calculation).
+        /// Column width at arm.
         initial_width: f32,
     },
     /// Active resize drag with pointer capture.
@@ -85,10 +67,26 @@ impl Default for ResizeState {
     }
 }
 
+struct ListViewSelectionIndex<'a>(&'a [RowId]);
+
+impl OrderedIndex<RowId> for ListViewSelectionIndex<'_> {
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn key_at(&self, index: usize) -> RowId {
+        self.0[index]
+    }
+
+    fn index_of(&self, key: RowId) -> Option<usize> {
+        self.0.iter().position(|row_id| *row_id == key)
+    }
+}
+
 /// Core state shared between ListView and ListViewBody.
 pub struct ListViewCore<S: DataSource> {
-    /// Embedded TabularSubstrate (selection/focus/navigation authority).
-    pub substrate: TabularSubstrate,
+    /// Cell mechanics substrate. HTS inside CMS owns geometry, rows, columns, and expansion.
+    pub cms: CellMechanicsSubstrate,
 
     /// Data adapter (SPEC-HAL-188 integration seam).
     pub adapter: DataAdapter<S>,
@@ -96,17 +94,25 @@ pub struct ListViewCore<S: DataSource> {
     /// Column titles (presentation layer, keyed by ColumnId).
     pub column_titles: HashMap<ColumnId, String>,
 
-    /// Item height (uniform for this implementation).
+    /// Item height (uniform collapsed strip height).
     pub item_height: f32,
 
     /// Row IDs for index-to-RowId mapping.
     row_ids: Vec<RowId>,
 
+    /// ListView-owned row-height oracle mirrored into HTS.
+    row_heights: RowHeights,
+
+    /// ListView-owned selection/focus state.
+    pub selection: OrderedSelectionState<RowId>,
+
+    /// Focused column used when emitting cell-focus shaped intents.
+    focused_column: Option<ColumnId>,
+
     /// Widget has keyboard focus.
     pub focused: bool,
 
     /// Requested scroll Y for focus reveal.
-    /// Set by navigation handlers, consumed by ScrollArea.
     pub requested_scroll_y: Option<f32>,
 
     /// Selection mode.
@@ -115,35 +121,22 @@ pub struct ListViewCore<S: DataSource> {
     /// Viewport height (cached for page size calculation).
     pub viewport_height: f32,
 
-    /// Currently hovered column separator (if any).
-    ///
-    /// INV-HOVER-SHARED-READONLY: Body observes this but never mutates it.
-    /// Set by ListView during hover detection, read by ListViewBody during paint.
+    /// Currently hovered column separator.
     pub hovered_separator: Option<ColumnId>,
 
-    /// Currently resizing column separator (if any).
-    ///
-    /// INV-RESIZE-SHARED-READONLY: Body observes this but never mutates it.
-    /// Set by ListView during resize drag, read by ListViewBody during paint.
-    /// Active resize visual has priority over hover visual.
+    /// Currently resizing column separator.
     pub active_resize_separator: Option<ColumnId>,
 
     /// Body widget's TreeWidgetId for layout invalidation.
-    ///
-    /// Set by ListViewBody on first event dispatch. Used by ListView to mark
-    /// Body dirty when column widths change (Body must re-resolve geometry).
     pub body_widget_id: Option<TreeWidgetId>,
 
     /// Horizontal scroll link for header/footer alignment with body scroll.
-    /// INV-PAINT-HSCROLL-1: Header, body, footer use identical h-offset.
     pub horizontal_scroll_link: Option<HorizontalScrollLink>,
 
     /// Horizontal scroll freeze flag for column resize.
-    /// INV-RESIZE-HSCROLL-2: While dragging, scroll_x is frozen.
-    pub horizontal_scroll_freeze: Option<Rc<Cell<bool>>>,
+    pub horizontal_scroll_freeze: Option<Rc<StdCell<bool>>>,
 
-    /// SPEC-HAL-200: Declarative intent policy for interaction interpretation.
-    /// INV-INTENT-SINGLE-1: Exactly one policy per substrate.
+    /// Declarative intent policy for interaction interpretation.
     pub intent_policy: TabularIntentPolicy,
 
     /// View ID for persistence. None = persistence disabled.
@@ -155,94 +148,57 @@ pub struct ListViewCore<S: DataSource> {
     /// Persistence backend. None = persistence disabled.
     pub config_store: Option<Box<dyn ViewConfigStore>>,
 
-    /// Baseline column configuration (captured after initial setup).
+    /// Baseline column configuration.
     pub default_column_config: Option<ColumnConfigurationState>,
 
     /// Whether the column config overlay is open.
     pub config_overlay_open: bool,
 
-    /// Column currently being drag-reordered (if any).
-    ///
-    /// Set by ListView when drag transitions to Active state.
-    /// Read by ListViewBody to suppress painting the dragged column.
-    /// Cleared when drag finalizes (commit, cancel, or blur).
+    /// Column currently being drag-reordered.
     pub dragged_column_id: Option<ColumnId>,
 
     /// Visual X offsets for live column sliding during drag-reorder.
-    ///
-    /// Computed by ListView in paint() each frame during Active drag.
-    /// Maps ColumnId → content-space visual X (relative to base_x, before scroll_x).
-    /// Read by ListViewBody to render body cells at shifted positions.
-    /// None when drag is not active.
     pub drag_visual_offsets: Option<HashMap<ColumnId, f32>>,
 
     /// Ghost column occlusion range in slot/content-space X coordinates.
-    ///
-    /// Set by ListView in paint() during Active drag. Consumed by ListViewBody
-    /// to suppress painting cell text that overlaps with the ghost column.
-    /// Format: (start_x, end_x) — cells whose visual_x range intersects this
-    /// are skipped to prevent text bleed-through under the ghost.
-    /// None when drag is not active.
     pub ghost_occlude_range: Option<(f32, f32)>,
 
     /// Custom cell painter. Default = text rendering.
     pub cell_painter: Box<dyn CellPainter>,
 
-    /// Activation callback, invoked when an ActivationIntent is dispatched
-    /// (via Enter keyboard or future click/double-click paths).
-    ///
-    /// `Rc<dyn Fn>` rather than `Box<dyn Fn>` so the callback can be cloned
-    /// out of the borrow before invocation, avoiding re-entrant borrow panics
-    /// if the callback mutates anything reachable via Rc.
-    ///
-    /// SPEC-HAL-312A INV-312A-ACTIVATION-AUTHORITY.
-    pub activation_callback: Option<std::rc::Rc<dyn Fn(RowId)>>,
+    /// Activation callback.
+    pub activation_callback: Option<Rc<dyn Fn(RowId)>>,
 
     /// Cached scale factor for physical pixel snapping.
-    /// Set by ListView paint(), used by body layout() for geometry resolution.
     pub scale_factor: f32,
 
-    /// Whether the current pointer position is within a row expansion
-    /// region. Set by ListViewBody on every pointer event. Read by
-    /// ListView to suppress separator hover and resize arming in
-    /// expansion regions.
+    /// Whether pointer position is within a row expansion region.
     pub pointer_in_expansion_region: bool,
 
-    /// SPEC-HAL-313 §3.5: Pending row widget factory.
-    /// Set by ListView::set_row_widget_factory(). Taken by ListViewBody on first
-    /// layout to transfer ownership to the ExpandableRowHost.
+    /// Pending row widget factory.
     pub row_widget_factory: Option<Box<dyn Fn(RowId) -> Box<dyn Widget>>>,
 }
 
 impl<S: DataSource> ListViewCore<S> {
     pub fn new(source: S) -> Self {
         let mut adapter = DataAdapter::new(source);
-
-        // Fetch initial RowIds from data source.
         let row_ids = adapter.fetch_row_ids().to_vec();
-
-        // Create substrate WITHOUT columns - consumer must configure via add_column().
-        let mut substrate = TabularSubstrate::new();
-        substrate.set_listview_embedded();
-
-        // Set fixed row height BEFORE adding rows.
         let item_height = 24.0;
-        substrate.set_fixed_row_height(item_height);
-
-        // Populate substrate row model from data source.
-        for &row_id in &row_ids {
-            substrate.add_row_with_height(row_id, item_height);
-        }
-
-        // Set identity ordering (data source owns order).
-        substrate.set_sorted_indices((0..row_ids.len()).collect());
+        let row_heights = RowHeights::with_fixed_height_count(item_height, row_ids.len());
+        let mut cms = CellMechanicsSubstrate::new();
+        cms.hts_mut().set_row_heights(row_heights.clone());
+        cms.hts_mut()
+            .set_tree_data(Self::flat_nodes_from_row_ids(&row_ids));
 
         Self {
-            substrate,
+            cms,
             adapter,
             column_titles: HashMap::new(),
             item_height,
             row_ids,
+            row_heights,
+            selection: OrderedSelectionState::new(SelectionMode::Multi),
+            focused_column: None,
             focused: false,
             requested_scroll_y: None,
             selection_mode: SelectionMode::Multi,
@@ -269,19 +225,40 @@ impl<S: DataSource> ListViewCore<S> {
         }
     }
 
+    fn flat_nodes_from_row_ids(row_ids: &[RowId]) -> Vec<NodeMeta> {
+        row_ids
+            .iter()
+            .map(|row_id| NodeMeta {
+                node_id: row_id.raw(),
+                parent_index: None,
+                depth: 0,
+                has_children: false,
+                label: String::new(),
+            })
+            .collect()
+    }
+
+    fn rebuild_flat_topology(&mut self) {
+        self.cms.hts_mut().set_tree_data(Vec::new());
+        self.cms.hts_mut().set_row_heights(self.row_heights.clone());
+        self.cms
+            .hts_mut()
+            .set_tree_data(Self::flat_nodes_from_row_ids(&self.row_ids));
+    }
+
     /// Add a column and return its ID.
     pub fn add_column(&mut self, title: &str, width: f32) -> ColumnId {
         let column = Column::new(width);
-        let column_id = column.id;
-        self.substrate.add_column(column);
-        self.column_titles.insert(column_id, title.to_string());
-        column_id
+        self.add_column_raw(title, column)
     }
 
     /// Add a pre-built Column and return its ID.
     pub fn add_column_raw(&mut self, title: &str, column: Column) -> ColumnId {
         let column_id = column.id;
-        self.substrate.add_column(column);
+        self.cms.hts_mut().add_column(column);
+        if self.focused_column.is_none() {
+            self.focused_column = Some(column_id);
+        }
         self.column_titles.insert(column_id, title.to_string());
         column_id
     }
@@ -299,12 +276,8 @@ impl<S: DataSource> ListViewCore<S> {
     /// Set selection mode.
     pub fn set_selection_mode(&mut self, mode: SelectionMode) {
         self.selection_mode = mode;
-        self.substrate.set_selection_mode(mode);
+        self.selection.selection_mode = mode;
     }
-
-    // =========================================================================
-    // Index/RowId Conversion
-    // =========================================================================
 
     pub fn index_to_row_id(&self, index: usize) -> Option<RowId> {
         self.row_ids.get(index).copied()
@@ -314,171 +287,89 @@ impl<S: DataSource> ListViewCore<S> {
         self.row_ids.iter().position(|&id| id == row_id)
     }
 
-    /// Get first column ID (for focus).
     pub fn first_column_id(&self) -> Option<ColumnId> {
-        self.substrate
+        self.cms
+            .hts()
             .column_model()
             .columns()
             .first()
             .map(|c| c.id)
     }
 
-    // =========================================================================
-    // Focus State Accessors
-    // =========================================================================
+    pub fn focused_row(&self) -> Option<RowId> {
+        self.selection.focus_key
+    }
 
-    /// Get focused row index.
     pub fn focused_index(&self) -> Option<usize> {
-        self.substrate
-            .focus_state()
-            .focused()
-            .and_then(|c| self.row_id_to_index(c.row_id))
+        self.selection
+            .focus_key
+            .and_then(|row_id| self.row_id_to_index(row_id))
     }
 
-    /// Check if a row is focused.
     pub fn is_row_focused(&self, row_id: RowId) -> bool {
-        self.substrate
-            .focus_state()
-            .focused()
-            .map(|c| c.row_id == row_id)
-            .unwrap_or(false)
+        self.selection.focus_key == Some(row_id)
     }
 
-    // =========================================================================
-    // Focus Operations
-    // =========================================================================
+    pub fn is_selected(&self, row_id: RowId) -> bool {
+        self.selection.is_selected(row_id)
+    }
 
-    /// Set focus to a row by index.
     pub fn set_focus(&mut self, index: usize) {
-        if let (Some(row_id), Some(col_id)) = (self.index_to_row_id(index), self.first_column_id())
-        {
-            self.substrate
-                .handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
-                    row_id,
-                    column_id: col_id,
-                }));
-
-            // Request scroll to reveal the focused row.
-            if let Some(scroll_y) = self.substrate.compute_scroll_to_reveal_index(index) {
-                self.requested_scroll_y = Some(scroll_y);
-            }
+        if let Some(row_id) = self.index_to_row_id(index) {
+            self.dispatch_selection_action(OrderedSelectionAction::FocusTo { key: row_id });
         }
     }
 
-    // =========================================================================
-    // Selection Operations (via TabularSubstrate intents)
-    // =========================================================================
+    pub fn set_focus_by_row_id(&mut self, row_id: RowId) {
+        self.dispatch_selection_action(OrderedSelectionAction::FocusTo { key: row_id });
+    }
 
-    /// Select a single row (click without modifiers).
     pub fn action_click(&mut self, index: usize) {
         if let Some(row_id) = self.index_to_row_id(index) {
-            self.substrate
-                .handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
-                    row_id,
-                }));
-            self.set_focus(index);
+            self.action_select_row(row_id);
         }
     }
 
-    /// Toggle selection (Ctrl/Cmd+click).
     pub fn action_ctrl_click(&mut self, index: usize) {
         if let Some(row_id) = self.index_to_row_id(index) {
-            self.substrate
-                .handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
-                    row_id,
-                }));
-            self.set_focus(index);
+            self.action_toggle_row(row_id);
         }
     }
 
-    /// Shift+click range selection.
     pub fn action_shift_click(&mut self, index: usize) {
         if self.selection_mode == SelectionMode::Single {
             self.action_click(index);
             return;
         }
-
         if let Some(row_id) = self.index_to_row_id(index) {
-            self.substrate
-                .handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
-                    row_id,
-                }));
-            self.set_focus(index);
+            self.action_extend_to_row(row_id);
         }
     }
 
-    /// Drag selection: extend range from anchor to current index.
-    /// Called during drag move to update selection.
     pub fn action_drag_select(&mut self, index: usize) {
         if self.selection_mode != SelectionMode::Multi {
             return;
         }
-
         if let Some(row_id) = self.index_to_row_id(index) {
-            self.substrate
-                .handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
-                    row_id,
-                }));
-            self.set_focus(index);
+            self.action_extend_to_row(row_id);
         }
     }
 
-    // =========================================================================
-    // RowId-based Selection Operations (invariant-safe under reordering)
-    // =========================================================================
-
-    /// Set focus to a row by RowId.
-    pub fn set_focus_by_row_id(&mut self, row_id: RowId) {
-        if let Some(col_id) = self.first_column_id() {
-            self.substrate
-                .handle_intent(&TabularIntent::Focus(FocusIntent::RequestFocus {
-                    row_id,
-                    column_id: col_id,
-                }));
-
-            // Request scroll to reveal the focused row.
-            if let Some(index) = self.row_id_to_index(row_id) {
-                if let Some(scroll_y) = self.substrate.compute_scroll_to_reveal_index(index) {
-                    self.requested_scroll_y = Some(scroll_y);
-                }
-            }
-        }
-    }
-
-    /// Select a single row by RowId (click without modifiers).
     pub fn action_select_row(&mut self, row_id: RowId) {
-        self.substrate
-            .handle_intent(&TabularIntent::Selection(SelectionIntent::SelectRow {
-                row_id,
-            }));
-        self.set_focus_by_row_id(row_id);
+        self.dispatch_selection_action(OrderedSelectionAction::Select { key: row_id });
     }
 
-    /// Extend selection to a row by RowId (shift-click or drag).
     pub fn action_extend_to_row(&mut self, row_id: RowId) {
         if self.selection_mode == SelectionMode::Single {
             self.action_select_row(row_id);
             return;
         }
-        self.substrate
-            .handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
-                row_id,
-            }));
-        self.set_focus_by_row_id(row_id);
+        self.dispatch_selection_action(OrderedSelectionAction::ExtendTo { key: row_id });
     }
 
-    /// Toggle selection of a row by RowId (ctrl-click).
     pub fn action_toggle_row(&mut self, row_id: RowId) {
-        self.substrate
-            .handle_intent(&TabularIntent::Selection(SelectionIntent::ToggleRow {
-                row_id,
-            }));
-        self.set_focus_by_row_id(row_id);
+        self.dispatch_selection_action(OrderedSelectionAction::Toggle { key: row_id });
     }
-
-    // =========================================================================
-    // Keyboard Navigation
-    // =========================================================================
 
     pub fn page_size(&self) -> usize {
         if self.item_height > 0.0 && self.viewport_height > 0.0 {
@@ -509,7 +400,6 @@ impl<S: DataSource> ListViewCore<S> {
         }
     }
 
-    /// Handle arrow up navigation.
     pub fn handle_nav_up(&mut self, shift: bool, ctrl: bool) {
         if shift && self.selection_mode == SelectionMode::Multi {
             self.handle_extend_direction(-1);
@@ -520,7 +410,6 @@ impl<S: DataSource> ListViewCore<S> {
         }
     }
 
-    /// Handle arrow down navigation.
     pub fn handle_nav_down(&mut self, shift: bool, ctrl: bool) {
         if shift && self.selection_mode == SelectionMode::Multi {
             self.handle_extend_direction(1);
@@ -531,7 +420,6 @@ impl<S: DataSource> ListViewCore<S> {
         }
     }
 
-    /// Handle Home key.
     pub fn handle_nav_home(&mut self, shift: bool, ctrl: bool) {
         if shift && self.selection_mode == SelectionMode::Multi {
             self.handle_extend_to(0);
@@ -542,7 +430,6 @@ impl<S: DataSource> ListViewCore<S> {
         }
     }
 
-    /// Handle End key.
     pub fn handle_nav_end(&mut self, shift: bool, ctrl: bool) {
         let last = self.row_count().saturating_sub(1);
         if shift && self.selection_mode == SelectionMode::Multi {
@@ -554,7 +441,6 @@ impl<S: DataSource> ListViewCore<S> {
         }
     }
 
-    /// Handle Page Up.
     pub fn handle_nav_page_up(&mut self, shift: bool, ctrl: bool) {
         let page = self.page_size();
         let current = self
@@ -570,7 +456,6 @@ impl<S: DataSource> ListViewCore<S> {
         }
     }
 
-    /// Handle Page Down.
     pub fn handle_nav_page_down(&mut self, shift: bool, ctrl: bool) {
         let page = self.page_size();
         let current = self.focused_index().unwrap_or(0);
@@ -587,13 +472,11 @@ impl<S: DataSource> ListViewCore<S> {
 
     fn handle_focus_direction(&mut self, delta: isize) {
         let new_focus = self.compute_new_focus(delta);
-        self.set_focus(new_focus);
-        // In immediate mode, update selection too.
-        if self.selection_mode != SelectionMode::None {
-            if let Some(row_id) = self.index_to_row_id(new_focus) {
-                self.substrate.handle_intent(&TabularIntent::Selection(
-                    SelectionIntent::SelectRow { row_id },
-                ));
+        if let Some(row_id) = self.index_to_row_id(new_focus) {
+            if self.selection_mode == SelectionMode::None {
+                self.dispatch_selection_action(OrderedSelectionAction::FocusTo { key: row_id });
+            } else {
+                self.dispatch_selection_action(OrderedSelectionAction::Select { key: row_id });
             }
         }
     }
@@ -601,17 +484,15 @@ impl<S: DataSource> ListViewCore<S> {
     fn handle_move_focus_direction(&mut self, delta: isize) {
         let new_focus = self.compute_new_focus(delta);
         self.set_focus(new_focus);
-        // Move focus only, don't change selection.
     }
 
     fn handle_focus_to(&mut self, target: usize) {
         let target = target.min(self.row_count().saturating_sub(1));
-        self.set_focus(target);
-        if self.selection_mode != SelectionMode::None {
-            if let Some(row_id) = self.index_to_row_id(target) {
-                self.substrate.handle_intent(&TabularIntent::Selection(
-                    SelectionIntent::SelectRow { row_id },
-                ));
+        if let Some(row_id) = self.index_to_row_id(target) {
+            if self.selection_mode == SelectionMode::None {
+                self.dispatch_selection_action(OrderedSelectionAction::FocusTo { key: row_id });
+            } else {
+                self.dispatch_selection_action(OrderedSelectionAction::Select { key: row_id });
             }
         }
     }
@@ -627,11 +508,7 @@ impl<S: DataSource> ListViewCore<S> {
         }
         let new_focus = self.compute_new_focus(delta);
         if let Some(row_id) = self.index_to_row_id(new_focus) {
-            self.substrate
-                .handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
-                    row_id,
-                }));
-            self.set_focus(new_focus);
+            self.dispatch_selection_action(OrderedSelectionAction::ExtendTo { key: row_id });
         }
     }
 
@@ -641,26 +518,17 @@ impl<S: DataSource> ListViewCore<S> {
         }
         let target = target.min(self.row_count().saturating_sub(1));
         if let Some(row_id) = self.index_to_row_id(target) {
-            self.substrate
-                .handle_intent(&TabularIntent::Selection(SelectionIntent::ExtendToRow {
-                    row_id,
-                }));
-            self.set_focus(target);
+            self.dispatch_selection_action(OrderedSelectionAction::ExtendTo { key: row_id });
         }
     }
 
-    /// Take requested scroll Y (for ScrollArea consumption).
     pub fn take_requested_scroll_y(&mut self) -> Option<f32> {
         self.requested_scroll_y.take()
     }
 
-    // =========================================================================
-    // Column Configuration Snapshot
-    // =========================================================================
-
-    /// Build an ordered snapshot of column metadata for overlay display.
     pub fn build_column_snapshot(&self) -> Vec<ColumnMetaSnapshot> {
-        self.substrate
+        self.cms
+            .hts()
             .column_model()
             .columns()
             .iter()
@@ -675,7 +543,6 @@ impl<S: DataSource> ListViewCore<S> {
             .collect()
     }
 
-    /// Build the ViewConfigKey for this ListView instance, if persistence is enabled.
     pub fn view_config_key(&self) -> Option<ViewConfigKey> {
         let view_id = self.view_id.as_ref()?;
         if view_id.is_empty() {
@@ -691,15 +558,187 @@ impl<S: DataSource> ListViewCore<S> {
         })
     }
 
-    /// Drain invalidation events from the DataSource and apply them to
-    /// the substrate's RowModel + topology.
-    ///
-    /// Called once per frame in ListViewBody::layout(), BEFORE
-    /// resolve_layout_geometry. This is the only place where DataSource
-    /// mutations (push, clear, height changes) reach the substrate.
-    ///
-    /// SPEC-HAL-312A: Wires the DataAdapter invalidation pipeline that was
-    /// designed (SPEC-HAL-188) but never connected.
+    pub fn column_model(&self) -> &ColumnModel {
+        self.cms.hts().column_model()
+    }
+
+    pub fn set_column_visible(&mut self, id: ColumnId, visible: bool) -> bool {
+        self.cms.hts_mut().set_column_visible(id, visible)
+    }
+
+    pub fn toggle_column_visible(&mut self, id: ColumnId) -> bool {
+        self.cms.hts_mut().toggle_column_visible(id)
+    }
+
+    pub fn is_column_visible(&self, id: ColumnId) -> bool {
+        self.cms.hts().is_column_visible(id)
+    }
+
+    pub fn set_column_scroll_domain(&mut self, id: ColumnId, domain: ColumnScrollDomain) -> bool {
+        self.cms.hts_mut().set_column_scroll_domain(id, domain)
+    }
+
+    pub fn reorder_columns(&mut self, new_order: &[ColumnId]) -> bool {
+        self.cms.hts_mut().reorder_columns(new_order)
+    }
+
+    pub fn set_column_width(&mut self, id: ColumnId, width: f32) {
+        self.cms.hts_mut().set_column_width(id, width);
+    }
+
+    pub fn apply_column_configuration(&mut self, config: &ColumnConfigurationState) -> bool {
+        let live_ids: Vec<ColumnId> = self
+            .cms
+            .hts()
+            .column_model()
+            .columns()
+            .iter()
+            .map(|c| c.id)
+            .collect();
+        let live_set: HashSet<ColumnId> = live_ids.iter().copied().collect();
+        let order_valid = config.column_order.len() == live_ids.len()
+            && config.column_order.iter().all(|id| live_set.contains(id));
+        let mut changed = false;
+
+        if order_valid {
+            changed |= self.reorder_columns(&config.column_order);
+        }
+
+        for id in live_ids {
+            changed |= self.set_column_visible(id, config.is_visible(id));
+            changed |= self.set_column_scroll_domain(id, config.domain_for(id));
+        }
+
+        changed
+    }
+
+    pub fn content_width(&self) -> f32 {
+        self.cms.hts().column_layout().total_width()
+    }
+
+    pub fn content_height(&self) -> f32 {
+        if let Some(h) = self.row_heights.fixed_height() {
+            h * self.row_ids.len() as f32
+        } else {
+            (0..self.row_ids.len())
+                .map(|index| self.row_heights.height_at(index))
+                .sum()
+        }
+    }
+
+    pub fn row_height_at_index(&self, index: usize) -> f32 {
+        self.row_heights.height_at(index)
+    }
+
+    pub fn row_top_at_index(&self, index: usize) -> f32 {
+        if let Some(h) = self.row_heights.fixed_height() {
+            index as f32 * h
+        } else {
+            (0..index).map(|i| self.row_heights.height_at(i)).sum()
+        }
+    }
+
+    pub fn set_row_height_at(&mut self, row_id: RowId, height: f32) {
+        let Some(index) = self.row_id_to_index(row_id) else {
+            return;
+        };
+        if self.row_heights.fixed_height().is_some() {
+            self.row_heights.promote_to_variable();
+        }
+        self.row_heights.set_height(index, height);
+        self.cms.hts_mut().set_row_heights(self.row_heights.clone());
+    }
+
+    pub fn project_visible_rows(&self, visible_rows: &[VisibleRow]) -> Vec<RowProjection> {
+        visible_rows
+            .iter()
+            .map(|vr| {
+                let row_id = RowId::from_raw(vr.node_id);
+                RowProjection::new(
+                    row_id,
+                    vr.row_index,
+                    self.row_top_at_index(vr.row_index),
+                    self.row_height_at_index(vr.row_index),
+                )
+            })
+            .collect()
+    }
+
+    pub fn visible_row_projections(&self) -> Vec<RowProjection> {
+        let scroll_y = self.cms.hts().scroll_offset();
+        let viewport_bottom = scroll_y + self.viewport_height;
+        let mut rows = Vec::new();
+        for (index, row_id) in self.row_ids.iter().copied().enumerate() {
+            let y_offset = self.row_top_at_index(index);
+            let height = self.row_height_at_index(index);
+            if y_offset + height < scroll_y {
+                continue;
+            }
+            if y_offset > viewport_bottom {
+                break;
+            }
+            rows.push(RowProjection::new(row_id, index, y_offset, height));
+        }
+        rows
+    }
+
+    pub fn realize_visible_cells(&mut self, visible_rows: &[VisibleRow]) {
+        let column_ids: Vec<ColumnId> = self
+            .cms
+            .hts()
+            .column_layout()
+            .body_slots()
+            .map(|slot| slot.column_id)
+            .collect();
+        let mut cells: HashMap<(u64, ColumnId), Option<DataCell>> = HashMap::new();
+        for row in visible_rows {
+            let row_id = RowId::from_raw(row.node_id);
+            for column_id in &column_ids {
+                cells.insert(
+                    (row.node_id, *column_id),
+                    self.cell_from_value_state(self.adapter.read_cell(row_id, *column_id)),
+                );
+            }
+        }
+        self.cms
+            .realize_cell_values_with(visible_rows, |row_id, column_id| {
+                cells.remove(&(row_id, column_id)).unwrap_or(None)
+            });
+    }
+
+    pub fn dispatch_intent(&mut self, intent: &TabularIntent) {
+        match intent {
+            TabularIntent::Selection(selection) => self.dispatch_selection_intent(selection),
+            TabularIntent::Focus(focus) => self.dispatch_focus_intent(focus),
+            TabularIntent::Expansion(expansion) => self.dispatch_expansion_intent(expansion),
+            TabularIntent::Resize(ResizeIntent::Commit {
+                column_id,
+                proposed_width,
+            })
+            | TabularIntent::Resize(ResizeIntent::Update {
+                column_id,
+                proposed_width,
+            }) => {
+                self.cms
+                    .hts_mut()
+                    .commit_user_resize(*column_id, *proposed_width);
+            }
+            TabularIntent::Resize(ResizeIntent::Begin { .. })
+            | TabularIntent::Resize(ResizeIntent::Cancel { .. }) => {}
+            TabularIntent::Visibility(VisibilityIntent::SetVisible { column_id, visible }) => {
+                self.set_column_visible(*column_id, *visible);
+            }
+            TabularIntent::Width(WidthIntent::SetWidth { column_id, width }) => {
+                self.set_column_width(*column_id, *width);
+            }
+            TabularIntent::Reorder(ReorderIntent::Apply { new_order }) => {
+                self.reorder_columns(new_order);
+            }
+            TabularIntent::Sort(_) | TabularIntent::Edit(_) | TabularIntent::Tree(_) => {}
+            TabularIntent::Activation(_) => {}
+        }
+    }
+
     pub fn sync_data_source(&mut self) {
         let result = self.adapter.process_invalidation();
         if !result.has_changes() {
@@ -707,40 +746,136 @@ impl<S: DataSource> ListViewCore<S> {
         }
 
         if result.base_order_replaced {
-            // Full re-sync: clear substrate rows, re-add from adapter.
-            self.substrate.clear_rows();
-            let row_ids = self.adapter.cached_row_ids().to_vec();
-            for &row_id in &row_ids {
-                self.substrate.add_row_with_height(row_id, self.item_height);
-            }
-            self.substrate
-                .set_sorted_indices((0..row_ids.len()).collect());
-            self.row_ids = row_ids;
+            self.row_ids = self.adapter.cached_row_ids().to_vec();
+            self.row_heights =
+                RowHeights::with_fixed_height_count(self.item_height, self.row_ids.len());
+            self.rebuild_flat_topology();
         }
 
-        // SPEC-HAL-312A: Apply height changes.
         if result.row_heights_changed {
-            // Promote to variable-height mode on first height change
-            // (INV-312A-VARIABLE-SWITCH).
-            let row_model = self.substrate.body().row_model();
-            if row_model.fixed_height().is_some() {
-                // Must drop the immutable borrow before taking mutable.
-                drop(row_model);
-                self.substrate
-                    .body_mut()
-                    .row_model_mut()
-                    .heights_mut()
-                    .promote_to_variable();
-            }
-
             for (row_id, new_height) in &result.height_changes {
-                if let Some(index) = self.substrate.body().row_model().index_of(*row_id) {
-                    self.substrate
-                        .body_mut()
-                        .row_model_mut()
-                        .set_height(index, *new_height);
+                self.set_row_height_at(*row_id, *new_height);
+            }
+        }
+    }
+
+    fn dispatch_selection_intent(&mut self, intent: &SelectionIntent) {
+        match intent {
+            SelectionIntent::SelectRow { row_id } => {
+                self.dispatch_selection_action(OrderedSelectionAction::Select { key: *row_id });
+            }
+            SelectionIntent::ExtendToRow { row_id } => {
+                self.dispatch_selection_action(OrderedSelectionAction::ExtendTo { key: *row_id });
+            }
+            SelectionIntent::ToggleRow { row_id } => {
+                self.dispatch_selection_action(OrderedSelectionAction::Toggle { key: *row_id });
+            }
+            SelectionIntent::ClearSelection => {
+                self.dispatch_selection_action(OrderedSelectionAction::ClearSelection);
+            }
+            SelectionIntent::SetSelection { rows, anchor } => {
+                self.selection.selected_keys.clear();
+                self.selection.selected_keys.extend(rows.iter().copied());
+                self.selection.anchor_key = *anchor;
+                self.selection.focus_key = *anchor;
+                if let Some(row_id) = anchor {
+                    self.request_scroll_to_reveal_row(*row_id);
                 }
             }
+        }
+    }
+
+    fn dispatch_focus_intent(&mut self, intent: &FocusIntent) {
+        match intent {
+            FocusIntent::RequestFocus { row_id, column_id } => {
+                self.focused_column = Some(*column_id);
+                self.dispatch_selection_action(OrderedSelectionAction::FocusTo { key: *row_id });
+            }
+            FocusIntent::RequestClearFocus => {
+                self.selection.focus_key = None;
+            }
+            FocusIntent::RequestNavigate { .. } => {}
+        }
+    }
+
+    fn dispatch_expansion_intent(&mut self, intent: &ExpansionIntent) {
+        let expansion = self.cms.hts_mut().expansion_mut();
+        match intent {
+            ExpansionIntent::Expand { row_id } => {
+                expansion.expand(*row_id);
+            }
+            ExpansionIntent::Collapse { row_id } => {
+                expansion.collapse(*row_id);
+            }
+            ExpansionIntent::Toggle { row_id } | ExpansionIntent::ToggleWithCapture { row_id } => {
+                expansion.toggle(*row_id);
+            }
+        }
+    }
+
+    fn dispatch_selection_action(&mut self, action: OrderedSelectionAction<RowId>) {
+        let index = ListViewSelectionIndex(&self.row_ids);
+        let result = reduce_ordered_selection(&mut self.selection, action, &index);
+        if let Some(row_id) = result.new_focus {
+            if self.focused_column.is_none() {
+                self.focused_column = self.first_column_id();
+            }
+            self.request_scroll_to_reveal_row(row_id);
+        }
+    }
+
+    fn request_scroll_to_reveal_row(&mut self, row_id: RowId) {
+        let Some(index) = self.row_id_to_index(row_id) else {
+            return;
+        };
+        if let Some(scroll_y) = self.compute_scroll_to_reveal_index(index) {
+            self.requested_scroll_y = Some(scroll_y);
+        }
+    }
+
+    fn compute_scroll_to_reveal_index(&self, index: usize) -> Option<f32> {
+        let row_top = self.row_top_at_index(index);
+        let row_height = self.row_height_at_index(index);
+        let row_bottom = row_top + row_height;
+        let scroll_y = self.cms.hts().scroll_offset();
+        let viewport_bottom = scroll_y + self.cms.hts().viewport_height().max(self.viewport_height);
+
+        if row_top < scroll_y {
+            Some(row_top.max(0.0))
+        } else if row_bottom > viewport_bottom {
+            Some((row_bottom - self.viewport_height).max(0.0))
+        } else {
+            None
+        }
+    }
+
+    fn cell_from_value_state(&self, value: ValueState<CellValue>) -> Option<DataCell> {
+        match value {
+            ValueState::Ready(CellValue::String(s)) => {
+                Some(DataCell::read_only(PropertyValue::String(s)))
+            }
+            ValueState::Ready(CellValue::Int(n)) => {
+                Some(DataCell::read_only(PropertyValue::Integer(n)))
+            }
+            ValueState::Ready(CellValue::Float(f)) => {
+                Some(DataCell::read_only(PropertyValue::Float(f)))
+            }
+            ValueState::Ready(CellValue::Bool(b)) => {
+                Some(DataCell::read_only(PropertyValue::Bool(b)))
+            }
+            ValueState::Ready(CellValue::Null) => Some(DataCell::read_only(PropertyValue::String(
+                "\u{2014}".to_string(),
+            ))),
+            ValueState::Pending => Some(DataCell::read_only(PropertyValue::String(
+                "...".to_string(),
+            ))),
+            ValueState::Denied { .. } => Some(DataCell::read_only(PropertyValue::String(
+                "[denied]".to_string(),
+            ))),
+            ValueState::Error { .. } => Some(DataCell::read_only(PropertyValue::String(
+                "[error]".to_string(),
+            ))),
+            ValueState::Missing => None,
         }
     }
 }

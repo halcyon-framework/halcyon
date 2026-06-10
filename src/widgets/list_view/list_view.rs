@@ -207,20 +207,17 @@ impl<S: DataSource> ListView<S> {
 
     /// Set column visibility. Returns true if changed.
     pub fn set_column_visible(&mut self, id: ColumnId, visible: bool) -> bool {
-        self.core
-            .borrow_mut()
-            .substrate
-            .set_column_visible(id, visible)
+        self.core.borrow_mut().set_column_visible(id, visible)
     }
 
     /// Toggle column visibility. Returns true if changed.
     pub fn toggle_column_visible(&mut self, id: ColumnId) -> bool {
-        self.core.borrow_mut().substrate.toggle_column_visible(id)
+        self.core.borrow_mut().toggle_column_visible(id)
     }
 
     /// Query column visibility.
     pub fn is_column_visible(&self, id: ColumnId) -> bool {
-        self.core.borrow().substrate.is_column_visible(id)
+        self.core.borrow().is_column_visible(id)
     }
 
     /// Get mutable access to the data adapter.
@@ -275,7 +272,7 @@ impl<S: DataSource> ListView<S> {
     pub fn set_expansion_policy(&mut self, policy: ExpansionPolicy) {
         let mut core = self.core.borrow_mut();
         let enabled = !matches!(policy, ExpansionPolicy::Disabled);
-        core.substrate.set_expansion_policy(policy);
+        core.cms.hts_mut().set_expansion_policy(policy);
         core.intent_policy.expansion_enabled = enabled;
     }
 
@@ -288,7 +285,8 @@ impl<S: DataSource> ListView<S> {
     pub fn set_expanded_height_policy(&mut self, policy: ExpandedHeightPolicy) {
         self.core
             .borrow_mut()
-            .substrate
+            .cms
+            .hts_mut()
             .set_expanded_height_policy(policy);
     }
 
@@ -380,8 +378,7 @@ impl<S: DataSource> ListView<S> {
         let mut core = self.core.borrow_mut();
 
         // Capture baseline.
-        let default_config =
-            ColumnConfigurationState::default_from_model(core.substrate.column_model());
+        let default_config = ColumnConfigurationState::default_from_model(core.column_model());
         core.default_column_config = Some(default_config);
 
         // Load persisted config if available.
@@ -389,7 +386,11 @@ impl<S: DataSource> ListView<S> {
         if let Some(key) = core.view_config_key() {
             let raw_json = core.config_store.as_ref().and_then(|s| s.load(&key));
             if let Some(raw) = raw_json {
-                view_config::apply_raw_config_json(&mut core.substrate, &key, raw);
+                if let Some(config) =
+                    view_config::column_config_from_raw_json(&key, raw, core.column_model())
+                {
+                    core.apply_column_configuration(&config);
+                }
             }
         }
 
@@ -445,15 +446,10 @@ impl<S: DataSource> ListView<S> {
             // No pending resize/drag — clear selection if non-empty.
             // If selection is empty, return false to let the framework handle
             // Escape (focus reset, scope exit, etc.).
-            let has_selection = !self
-                .core
-                .borrow()
-                .substrate
-                .ordered_selection()
-                .is_selection_empty();
+            let has_selection = !self.core.borrow().selection.is_selection_empty();
             if has_selection {
                 let mut core = self.core.borrow_mut();
-                core.substrate.handle_intent(&TabularIntent::Selection(
+                core.dispatch_intent(&TabularIntent::Selection(
                     crate::widgets::tabular_view::intents::SelectionIntent::ClearSelection,
                 ));
                 return true;
@@ -523,7 +519,7 @@ impl<S: DataSource> ListView<S> {
                 // Dispatch intents and set focus.
                 let mut core = self.core.borrow_mut();
                 for intent in &intents {
-                    core.substrate.handle_intent(intent);
+                    core.dispatch_intent(intent);
                 }
                 core.set_focus(target_index);
             } else {
@@ -549,9 +545,9 @@ impl<S: DataSource> ListView<S> {
         // =====================================================================
         let (policy, focused_row, widget_focused, focused_row_expanded) = {
             let core = self.core.borrow();
-            let focused_row = core.substrate.focus_state().focused().map(|c| c.row_id);
+            let focused_row = core.focused_row();
             let focused_row_expanded = focused_row
-                .map(|r| core.substrate.expansion().is_expanded(r))
+                .map(|r| core.cms.hts().expansion().is_expanded(r))
                 .unwrap_or(false);
             (
                 core.intent_policy,
@@ -584,7 +580,7 @@ impl<S: DataSource> ListView<S> {
         let callback = {
             let mut core = self.core.borrow_mut();
             for intent in &intents {
-                core.substrate.handle_intent(intent);
+                core.dispatch_intent(intent);
             }
             core.activation_callback.clone()
         };
@@ -634,20 +630,16 @@ impl<S: DataSource> ListView<S> {
             ColumnConfigAction::ToggleVisibility(id) => {
                 let mut core = self.core.borrow_mut();
                 // Guard: don't hide last visible column.
-                let visible_count = core.substrate.column_model().visible_columns().count();
-                let currently_visible = core.substrate.is_column_visible(id);
+                let visible_count = core.column_model().visible_columns().count();
+                let currently_visible = core.is_column_visible(id);
                 if currently_visible && visible_count <= 1 {
                     return;
                 }
-                core.substrate.set_column_visible(id, !currently_visible);
+                core.set_column_visible(id, !currently_visible);
                 // Save if persistence enabled.
                 if let Some(key) = core.view_config_key() {
                     if let Some(ref store) = core.config_store {
-                        view_config::save_column_config(
-                            core.substrate.column_model(),
-                            &key,
-                            store.as_ref(),
-                        );
+                        view_config::save_column_config(core.column_model(), &key, store.as_ref());
                     }
                 }
                 if let Some(body_id) = core.body_widget_id {
@@ -657,22 +649,17 @@ impl<S: DataSource> ListView<S> {
             }
             ColumnConfigAction::MoveUp(id) => {
                 let mut core = self.core.borrow_mut();
-                let ids: Vec<ColumnId> = core
-                    .substrate
-                    .column_model()
-                    .columns()
-                    .iter()
-                    .map(|c| c.id)
-                    .collect();
+                let ids: Vec<ColumnId> =
+                    core.column_model().columns().iter().map(|c| c.id).collect();
                 if let Some(pos) = ids.iter().position(|&cid| cid == id) {
                     if pos > 0 {
                         let mut new_order = ids;
                         new_order.swap(pos, pos - 1);
-                        core.substrate.column_model_mut().reorder(&new_order);
+                        core.reorder_columns(&new_order);
                         if let Some(key) = core.view_config_key() {
                             if let Some(ref store) = core.config_store {
                                 view_config::save_column_config(
-                                    core.substrate.column_model(),
+                                    core.column_model(),
                                     &key,
                                     store.as_ref(),
                                 );
@@ -687,22 +674,17 @@ impl<S: DataSource> ListView<S> {
             }
             ColumnConfigAction::MoveDown(id) => {
                 let mut core = self.core.borrow_mut();
-                let ids: Vec<ColumnId> = core
-                    .substrate
-                    .column_model()
-                    .columns()
-                    .iter()
-                    .map(|c| c.id)
-                    .collect();
+                let ids: Vec<ColumnId> =
+                    core.column_model().columns().iter().map(|c| c.id).collect();
                 if let Some(pos) = ids.iter().position(|&cid| cid == id) {
                     if pos < ids.len() - 1 {
                         let mut new_order = ids;
                         new_order.swap(pos, pos + 1);
-                        core.substrate.column_model_mut().reorder(&new_order);
+                        core.reorder_columns(&new_order);
                         if let Some(key) = core.view_config_key() {
                             if let Some(ref store) = core.config_store {
                                 view_config::save_column_config(
-                                    core.substrate.column_model(),
+                                    core.column_model(),
                                     &key,
                                     store.as_ref(),
                                 );
@@ -717,17 +699,10 @@ impl<S: DataSource> ListView<S> {
             }
             ColumnConfigAction::PinLeft(id) => {
                 let mut core = self.core.borrow_mut();
-                core.substrate
-                    .column_model_mut()
-                    .set_scroll_domain(id, ColumnScrollDomain::PinnedLeft);
-                core.substrate.mark_geometry_dirty();
+                core.set_column_scroll_domain(id, ColumnScrollDomain::PinnedLeft);
                 if let Some(key) = core.view_config_key() {
                     if let Some(ref store) = core.config_store {
-                        view_config::save_column_config(
-                            core.substrate.column_model(),
-                            &key,
-                            store.as_ref(),
-                        );
+                        view_config::save_column_config(core.column_model(), &key, store.as_ref());
                     }
                 }
                 if let Some(body_id) = core.body_widget_id {
@@ -737,17 +712,10 @@ impl<S: DataSource> ListView<S> {
             }
             ColumnConfigAction::PinRight(id) => {
                 let mut core = self.core.borrow_mut();
-                core.substrate
-                    .column_model_mut()
-                    .set_scroll_domain(id, ColumnScrollDomain::PinnedRight);
-                core.substrate.mark_geometry_dirty();
+                core.set_column_scroll_domain(id, ColumnScrollDomain::PinnedRight);
                 if let Some(key) = core.view_config_key() {
                     if let Some(ref store) = core.config_store {
-                        view_config::save_column_config(
-                            core.substrate.column_model(),
-                            &key,
-                            store.as_ref(),
-                        );
+                        view_config::save_column_config(core.column_model(), &key, store.as_ref());
                     }
                 }
                 if let Some(body_id) = core.body_widget_id {
@@ -757,17 +725,10 @@ impl<S: DataSource> ListView<S> {
             }
             ColumnConfigAction::Unpin(id) => {
                 let mut core = self.core.borrow_mut();
-                core.substrate
-                    .column_model_mut()
-                    .set_scroll_domain(id, ColumnScrollDomain::Scrollable);
-                core.substrate.mark_geometry_dirty();
+                core.set_column_scroll_domain(id, ColumnScrollDomain::Scrollable);
                 if let Some(key) = core.view_config_key() {
                     if let Some(ref store) = core.config_store {
-                        view_config::save_column_config(
-                            core.substrate.column_model(),
-                            &key,
-                            store.as_ref(),
-                        );
+                        view_config::save_column_config(core.column_model(), &key, store.as_ref());
                     }
                 }
                 if let Some(body_id) = core.body_widget_id {
@@ -778,7 +739,7 @@ impl<S: DataSource> ListView<S> {
             ColumnConfigAction::ResetAll => {
                 let mut core = self.core.borrow_mut();
                 if let Some(default_config) = core.default_column_config.clone() {
-                    core.substrate.apply_column_configuration(&default_config);
+                    core.apply_column_configuration(&default_config);
                     // Clear persisted config.
                     if let Some(key) = core.view_config_key() {
                         if let Some(ref store) = core.config_store {
@@ -814,7 +775,7 @@ impl<S: DataSource> ListView<S> {
 
         // INV-SEPARATOR-PLACEMENT: Column resize separators are rendered and hit-tested
         // only between adjacent columns, never after the last column.
-        let all_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
+        let all_slots: Vec<_> = core.cms.hts().column_layout().header_slots().collect();
         for slot in &all_slots[..all_slots.len().saturating_sub(1)] {
             let sep_x = slot.x + slot.width - 1.0;
 
@@ -841,7 +802,7 @@ impl<S: DataSource> ListView<S> {
             .horizontal_scroll_link
             .as_ref()
             .map_or(0.0, |l| l.get());
-        for slot in core.substrate.geometry_view().header_slots() {
+        for slot in core.cms.hts().column_layout().header_slots() {
             let slot_left = slot.x;
             let slot_right = slot_left + slot.width;
             let test_x = if slot.scroll_domain != ColumnScrollDomain::Scrollable {
@@ -875,8 +836,7 @@ impl<S: DataSource> ListView<S> {
     /// Get the current width of a column.
     fn get_column_width(&self, column_id: ColumnId) -> Option<f32> {
         let core = self.core.borrow();
-        core.substrate
-            .column_model()
+        core.column_model()
             .get(column_id)
             .map(|c| c.preferred_width)
     }
@@ -927,11 +887,10 @@ impl<S: DataSource> ListView<S> {
     /// SPEC-HAL-169 INVARIANT-5: No clamping here — substrate decides.
     fn apply_column_width(&mut self, column_id: ColumnId, width: f32) {
         let mut core = self.core.borrow_mut();
-        core.substrate
-            .handle_intent(&TabularIntent::Resize(ResizeIntent::Commit {
-                column_id,
-                proposed_width: width,
-            }));
+        core.dispatch_intent(&TabularIntent::Resize(ResizeIntent::Commit {
+            column_id,
+            proposed_width: width,
+        }));
     }
 
     /// Compute auto-size width for a column based on visible content.
@@ -953,9 +912,8 @@ impl<S: DataSource> ListView<S> {
             max_width = run.width;
         }
 
-        // Measure visible cell content.
-        let realized_rows = core.substrate.body().realized_rows();
-        for row_projection in realized_rows {
+        let visible_rows = core.visible_row_projections();
+        for row_projection in visible_rows {
             let cell_value = core.adapter.read_cell(row_projection.row_id, column_id);
             let text = match cell_value {
                 crate::widgets::tabular_view::data_adapter::ValueState::Ready(
@@ -1003,12 +961,13 @@ impl<S: DataSource> ListView<S> {
             .horizontal_scroll_link
             .as_ref()
             .map_or(0.0, |l| l.get());
-        let pinned_width = core.substrate.geometry_view().pinned_width();
+        let pinned_width = core.cms.hts().column_layout().pinned_width();
         let base_x = rect.x.floor();
 
         let slots: Vec<_> = core
-            .substrate
-            .geometry_view()
+            .cms
+            .hts()
+            .column_layout()
             .header_slots()
             .filter(|s| s.column_id != dragged_id)
             .collect();
@@ -1063,19 +1022,15 @@ impl<S: DataSource> ListView<S> {
                 // then insert dragged at computed index.
                 let core = self.core.borrow();
                 let current_visible: Vec<ColumnId> = core
-                    .substrate
-                    .geometry_view()
+                    .cms
+                    .hts()
+                    .column_layout()
                     .header_slots()
                     .map(|s| s.column_id)
                     .collect();
                 // Full column list (visible + hidden) for reorder API.
-                let full_columns: Vec<ColumnId> = core
-                    .substrate
-                    .column_model()
-                    .columns()
-                    .iter()
-                    .map(|c| c.id)
-                    .collect();
+                let full_columns: Vec<ColumnId> =
+                    core.column_model().columns().iter().map(|c| c.id).collect();
                 drop(core);
 
                 let mut new_visible: Vec<ColumnId> = current_visible
@@ -1099,8 +1054,9 @@ impl<S: DataSource> ListView<S> {
                 // Check if order actually changed from full column order.
                 if new_order != full_columns {
                     let mut core = self.core.borrow_mut();
-                    core.substrate
-                        .handle_intent(&TabularIntent::Reorder(ReorderIntent::Apply { new_order }));
+                    core.dispatch_intent(&TabularIntent::Reorder(ReorderIntent::Apply {
+                        new_order,
+                    }));
                     drop(core);
                     if let Some(body_id) = self.core.borrow().body_widget_id {
                         cx.invalidate_layout_by_id(body_id);
@@ -1128,15 +1084,14 @@ impl<S: DataSource> ListView<S> {
             // ColumnModel::reorder length requirement.
             let mut core = self.core.borrow_mut();
             let mut restore_order = snapshot;
-            for col in core.substrate.column_model().columns() {
+            for col in core.column_model().columns() {
                 if !restore_order.contains(&col.id) {
                     restore_order.push(col.id);
                 }
             }
-            core.substrate
-                .handle_intent(&TabularIntent::Reorder(ReorderIntent::Apply {
-                    new_order: restore_order,
-                }));
+            core.dispatch_intent(&TabularIntent::Reorder(ReorderIntent::Apply {
+                new_order: restore_order,
+            }));
             drop(core);
             if let Some(body_id) = self.core.borrow().body_widget_id {
                 cx.invalidate_layout_by_id(body_id);
@@ -1187,9 +1142,9 @@ impl<S: DataSource> ListView<S> {
             .horizontal_scroll_link
             .as_ref()
             .map_or(0.0, |l| l.get());
-        let pinned_width = core.substrate.geometry_view().pinned_width();
+        let pinned_width = core.cms.hts().column_layout().pinned_width();
 
-        let all_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
+        let all_slots: Vec<_> = core.cms.hts().column_layout().header_slots().collect();
         let dragged_width = all_slots
             .iter()
             .find(|s| s.column_id == dragged_id)
@@ -1309,9 +1264,6 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         let available_width = constraints.max_width;
         let available_height = constraints.max_height;
 
-        // Get header height from substrate.
-        self.header_height = self.core.borrow().substrate.header().height();
-
         // Cache theme values for event handling (auto-size uses these).
         self.font_size = cx.theme.typography.font_size;
         self.text_padding = cx.theme.list_geom.padding_x;
@@ -1338,12 +1290,11 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         let body_height = (available_height - self.header_height - self.footer_height).max(0.0);
         self.body_rect = RectF::new(0.0, self.header_height, available_width, body_height);
 
-        // Configure substrate body viewport and cache viewport height.
+        // Cache viewport height for keyboard page navigation.
         {
             let mut core = self.core.borrow_mut();
-            let body_viewport = RectF::new(0.0, 0.0, available_width, body_height);
-            core.substrate.set_body_viewport(body_viewport);
             core.viewport_height = body_height;
+            core.cms.hts_mut().set_viewport_height(body_height);
         }
 
         // Layout ScrollArea child (body) with body constraints.
@@ -1422,8 +1373,9 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 let delta = current_global_x - start_global_x;
                 let ghost_range = {
                     let core = self.core.borrow();
-                    core.substrate
-                        .geometry_view()
+                    core.cms
+                        .hts()
+                        .column_layout()
                         .header_slots()
                         .find(|s| s.column_id == *dragged_id)
                         .map(|slot| (slot.x + delta, slot.x + delta + slot.width))
@@ -1465,7 +1417,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // INV-PAINT-HSCROLL-2: Clip header content to prevent overflow during scroll.
         cx.scene.begin_clip(header_rect, None);
 
-        let pinned_width = core.substrate.geometry_view().pinned_width();
+        let pinned_width = core.cms.hts().column_layout().pinned_width();
 
         // PIXEL-SNAP: Floor the column base X so geometry-snapped column positions
         // land on pixel boundaries. Prevents sub-pixel jitter during window resize.
@@ -1474,7 +1426,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         let base_x = snap_to_physical(rect.x, sf);
 
         // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
-        let all_header_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
+        let all_header_slots: Vec<_> = core.cms.hts().column_layout().header_slots().collect();
         let inter_column_slots = &all_header_slots[..all_header_slots.len().saturating_sub(1)];
 
         // Boundary separator: last PinnedLeft slot = pinned_left→scrollable transition.
@@ -1513,7 +1465,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
             cx.scene.begin_clip(scrollable_clip, None);
 
             // Paint scrollable header cells.
-            for slot in core.substrate.geometry_view().scrollable_slots() {
+            for slot in core.cms.hts().column_layout().scrollable_slots() {
                 // Skip dragged column during active drag.
                 if let ColumnDragState::Active { column_id, .. } = &self.drag_state {
                     if slot.column_id == *column_id {
@@ -1601,7 +1553,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
             }
 
             // Paint pinned header cells.
-            for slot in core.substrate.geometry_view().pinned_slots() {
+            for slot in core.cms.hts().column_layout().pinned_slots() {
                 // Skip dragged column during active drag.
                 if let ColumnDragState::Active { column_id, .. } = &self.drag_state {
                     if slot.column_id == *column_id {
@@ -1761,7 +1713,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 .horizontal_scroll_link
                 .as_ref()
                 .map_or(0.0, |l| l.get());
-            let scroll_y = core.substrate.scroll_y();
+            let scroll_y = core.cms.hts().scroll_offset();
 
             let base_x = rect.x.floor();
             let font_size = cx.theme.typography.font_size;
@@ -1769,8 +1721,9 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
             // Find dragged column slot for width and original position.
             let dragged_slot = core
-                .substrate
-                .geometry_view()
+                .cms
+                .hts()
+                .column_layout()
                 .header_slots()
                 .find(|s| s.column_id == *column_id);
 
@@ -1843,10 +1796,10 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 let body_clip = RectF::new(ghost_x, body_global_y, ghost_width, body_height);
                 cx.scene.begin_clip(body_clip, None);
 
-                let realized_rows = core.substrate.body().realized_rows();
+                let realized_rows = core.visible_row_projections();
                 let list_colors = &cx.theme.colors.list;
                 let list_focused = core.focused;
-                for row_projection in realized_rows {
+                for row_projection in &realized_rows {
                     let row_viewport_y = body_global_y + row_projection.y_offset - scroll_y;
                     let row_height = row_projection.height;
 
@@ -1857,10 +1810,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                         continue;
                     }
 
-                    let is_selected = core
-                        .substrate
-                        .ordered_selection()
-                        .is_selected(row_projection.row_id);
+                    let is_selected = core.is_selected(row_projection.row_id);
                     let is_focused_row = core.is_row_focused(row_projection.row_id);
 
                     // Row background: selection > zebra > normal (mirrors ListViewBody).
@@ -1965,10 +1915,10 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         let header_rect = RectF::new(rect.x, rect.y, rect.width, self.header_height);
         cx.scene.begin_clip(header_rect, None);
 
-        let pinned_width = core.substrate.geometry_view().pinned_width();
+        let pinned_width = core.cms.hts().column_layout().pinned_width();
 
         // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
-        let sep_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
+        let sep_slots: Vec<_> = core.cms.hts().column_layout().header_slots().collect();
         let inter_column_slots = &sep_slots[..sep_slots.len().saturating_sub(1)];
 
         // Helper: paint a hovered/active separator.
@@ -2230,7 +2180,6 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                 let hit_sep = hit_sep.filter(|&col_id| {
                                     self.core
                                         .borrow()
-                                        .substrate
                                         .column_model()
                                         .get(col_id)
                                         .map_or(true, |c| c.resizable)
@@ -2336,7 +2285,6 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                 let is_resizable = self
                                     .core
                                     .borrow()
-                                    .substrate
                                     .column_model()
                                     .get(column_id)
                                     .map_or(true, |c| c.resizable);
@@ -2393,7 +2341,6 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                                 let is_reorderable = self
                                                     .core
                                                     .borrow()
-                                                    .substrate
                                                     .column_model()
                                                     .get(column_id)
                                                     .map_or(true, |c| c.reorderable);
@@ -2403,7 +2350,6 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                                 let order_snapshot: Vec<ColumnId> = self
                                                     .core
                                                     .borrow()
-                                                    .substrate
                                                     .column_model()
                                                     .columns()
                                                     .iter()
@@ -2459,7 +2405,6 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                             let is_resizable = self
                                 .core
                                 .borrow()
-                                .substrate
                                 .column_model()
                                 .get(column_id)
                                 .map_or(true, |c| c.resizable);
@@ -2606,7 +2551,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // Clear selection when leaving capture mode (Escape or Tab away).
         // Return to clean navigation state.
         let mut core = self.core.borrow_mut();
-        core.substrate.handle_intent(&TabularIntent::Selection(
+        core.dispatch_intent(&TabularIntent::Selection(
             crate::widgets::tabular_view::intents::SelectionIntent::ClearSelection,
         ));
     }

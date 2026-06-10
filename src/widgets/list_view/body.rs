@@ -19,37 +19,28 @@
 // =============================================================================
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
-use crate::core::text_engine::GlyphRun;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
+use crate::engines::hierarchical::VisibleRow;
 use crate::model::tabular::row_expansion::ExpandedHeightPolicy;
 use crate::utils::id::WidgetInternalId;
-use crate::widgets::tabular_view::column::{ColumnId, ColumnScrollDomain};
-use crate::widgets::tabular_view::data_adapter::{DataSource, ValueState};
+use crate::widgets::tabular_view::column::ColumnScrollDomain;
+use crate::widgets::tabular_view::data_adapter::DataSource;
 use crate::widgets::tabular_view::expandable_row_host::ExpandableRowHost;
 use crate::widgets::tabular_view::intent_policy::{IntentContext, IntentInput};
 use crate::widgets::tabular_view::intents::{ActivationIntent, SelectionIntent, TabularIntent};
+use crate::widgets::tabular_view::row::RowProjection;
 
-use super::cell_painter::cell_value_text;
 use super::core::{ListViewCore, RowId};
 
 /// Separator hit zone half-width (±3px from separator center).
 /// Must match ListView::SEPARATOR_HIT_HALF_WIDTH for consistent behavior.
 const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
-
-/// SPEC-PM-016: a shaped cell run plus the source text it was shaped from.
-/// `text` lets layout detect when a cell's content changed and re-shape only
-/// then; unchanged cells reuse the cached run across frames.
-struct CachedRun {
-    text: String,
-    run: GlyphRun,
-}
 
 /// Body widget that renders rows inside ScrollArea.
 ///
@@ -103,14 +94,16 @@ pub struct ListViewBody<S: DataSource> {
     /// SPEC-HAL-313 §3.4: Manages per-row widget subtrees for expanded rows.
     host: ExpandableRowHost,
 
-    /// SPEC-PM-016: shaped run per realized cell, keyed by (RowId, ColumnId).
-    /// Persists across layouts: a cell re-shapes only when its text changes
-    /// (`CachedRun::text`) or the font size changes (`shaped_font_size`); cells
-    /// that leave the realized window are evicted. Read in paint. The widget
-    /// owns shaping; the substrate never holds glyph runs (purity invariant).
-    shaped_runs: HashMap<(RowId, ColumnId), CachedRun>,
-    /// Font size the cached runs were shaped at. A change invalidates all runs.
-    shaped_font_size: f32,
+    /// Cached visible HTS rows from last layout.
+    visible_rows: Vec<VisibleRow>,
+    /// Cached ListView row projections from last layout.
+    realized_rows: Vec<RowProjection>,
+    /// Sorted index of the first visible row.
+    first_sorted: usize,
+    /// Viewport height from last layout.
+    viewport_height: f32,
+    /// Cached content height from last layout.
+    content_height: f32,
 }
 
 impl<S: DataSource> ListViewBody<S> {
@@ -124,8 +117,11 @@ impl<S: DataSource> ListViewBody<S> {
             drag_is_range: false,
             hovered_row: None,
             host: ExpandableRowHost::new(),
-            shaped_runs: HashMap::new(),
-            shaped_font_size: 0.0,
+            visible_rows: Vec::new(),
+            realized_rows: Vec::new(),
+            first_sorted: 0,
+            viewport_height: 0.0,
+            content_height: 0.0,
         }
     }
 
@@ -136,14 +132,13 @@ impl<S: DataSource> ListViewBody<S> {
     /// Hit-test to find the RowId at a given local Y coordinate.
     /// Returns None if outside content.
     fn hit_test_row(&self, local_y: f32) -> Option<RowId> {
-        // INV-ROW-GEOM-SINGLE-SOURCE / INV-TV-HITTEST-SPACE-EXPLICIT: route row
-        // hit-testing through the row-model viewport-Y path (the same path List
-        // uses). body_hit_test gates on body.viewport.contains_point(x, y); called
-        // with x = 0.0 that collapses to a height-only bound and rejects valid hits
-        // when the body viewport height lags a vertical resize — silently disabling
-        // hover. The row-model path carries no such gate.
         let core = self.core.borrow();
-        core.substrate.hit_test_row_id_viewport_y(local_y)
+        let content_y = local_y + core.cms.hts().scroll_offset();
+        drop(core);
+        self.realized_rows
+            .iter()
+            .find(|row| content_y >= row.y_offset && content_y < row.y_offset + row.height)
+            .map(|row| row.row_id)
     }
 
     /// Check if a local X coordinate is within a separator hit zone.
@@ -162,7 +157,10 @@ impl<S: DataSource> ListViewBody<S> {
             .as_ref()
             .map_or(0.0, |l| l.get());
         // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
-        let all_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
+        let Some(layout) = core.cms.hts().try_column_layout() else {
+            return false;
+        };
+        let all_slots: Vec<_> = layout.header_slots().collect();
         for slot in &all_slots[..all_slots.len().saturating_sub(1)] {
             let sep_x = slot.x + slot.width - 1.0;
             let test_x = if slot.scroll_domain != ColumnScrollDomain::Scrollable {
@@ -195,11 +193,13 @@ impl<S: DataSource> ListViewBody<S> {
     /// Callers pass viewport-relative Y (global_y - rect.y).
     /// Row offsets from realized_rows are content-relative.
     /// We add scroll_y to convert viewport → content space.
-    fn is_y_in_expansion(viewport_local_y: f32, core: &ListViewCore<S>) -> bool {
+    fn is_y_in_expansion(&self, viewport_local_y: f32) -> bool {
+        let core = self.core.borrow();
         let collapsed_h = core.item_height;
-        let scroll_y = core.substrate.body().scroll_y();
+        let scroll_y = core.cms.hts().scroll_offset();
         let content_y = viewport_local_y + scroll_y;
-        for row in core.substrate.body().realized_rows() {
+        drop(core);
+        for row in &self.realized_rows {
             if content_y >= row.y_offset && content_y < row.y_offset + row.height {
                 // Found the row containing this Y.
                 if row.height > collapsed_h {
@@ -279,6 +279,10 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         self.id
     }
 
+    fn needs_viewport_constraint(&self) -> bool {
+        true
+    }
+
     fn layout(
         &mut self,
         cx: &mut LayoutContext,
@@ -286,12 +290,8 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         _children: &[NodeId],
     ) -> LayoutResult {
         let available_width = constraints.max_width;
-        #[cfg(debug_assertions)]
-        let hb_t0 = std::time::Instant::now();
+        let available_height = constraints.max_height;
 
-        // SPEC-HAL-312A: Sync DataSource invalidation events into substrate RowModel.
-        // Must run BEFORE resolve_layout_geometry so newly added/removed rows are
-        // present in RowModel when VirtualizationEngine computes visible range.
         {
             let mut core = self.core.borrow_mut();
             core.sync_data_source();
@@ -307,33 +307,19 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             }
         }
 
-        // SPEC-HAL-313 §3.4: Sync expansion state → mount/unmount child widgets.
-        // Must run BEFORE resolve_layout_geometry so heights reflect expansions.
         let body_node = cx
             .current_node()
             .expect("SPEC-HAL-313: ListViewBody must have current_node set during layout");
         let expansion_changes = {
             let core = self.core.borrow();
-            let expansion = core.substrate.expansion();
+            let expansion = core.cms.hts().expansion();
             self.host.sync(expansion, cx.tree, body_node)
         };
 
-        // SPEC-HAL-313: Apply height changes for mounted/unmounted rows.
         if !expansion_changes.is_empty() {
             let mut core = self.core.borrow_mut();
             let collapsed_h = core.item_height;
-
-            // Promote to variable-height mode if still in fixed mode.
-            let is_fixed = core.substrate.body().row_model().fixed_height().is_some();
-            if is_fixed {
-                core.substrate
-                    .body_mut()
-                    .row_model_mut()
-                    .heights_mut()
-                    .promote_to_variable();
-            }
-
-            let height_policy = core.substrate.expansion().height_policy();
+            let height_policy = core.cms.hts().expansion().height_policy();
             let expanded_add = match height_policy {
                 ExpandedHeightPolicy::Fixed(h) => h,
                 ExpandedHeightPolicy::Cap(cap) => cap,
@@ -341,22 +327,15 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             };
 
             for &(row_id, is_mounted) in &expansion_changes {
-                if let Some(index) = core.substrate.body().row_model().index_of(row_id) {
-                    let new_height = if is_mounted {
-                        collapsed_h + expanded_add
-                    } else {
-                        collapsed_h
-                    };
-                    core.substrate
-                        .body_mut()
-                        .row_model_mut()
-                        .set_height(index, new_height);
-                }
+                let new_height = if is_mounted {
+                    collapsed_h + expanded_add
+                } else {
+                    collapsed_h
+                };
+                core.set_row_height_at(row_id, new_height);
             }
             drop(core);
 
-            // For Natural policy: measure newly mounted children NOW
-            // to get the real height BEFORE resolve_layout_geometry.
             if matches!(height_policy, ExpandedHeightPolicy::Natural) {
                 let left_indent = 24.0_f32;
                 for &(row_id, is_mounted) in &expansion_changes {
@@ -371,132 +350,45 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                         let real_height = collapsed_h + natural_h;
 
                         let mut core = self.core.borrow_mut();
-                        if let Some(index) = core.substrate.body().row_model().index_of(row_id) {
-                            core.substrate
-                                .body_mut()
-                                .row_model_mut()
-                                .set_height(index, real_height);
-                        }
+                        core.set_row_height_at(row_id, real_height);
                     }
                 }
             }
         }
 
-        #[cfg(debug_assertions)]
-        let hb_pre = hb_t0.elapsed();
-        // SPEC-HAL-168: Invoke TabularSubstrate layout-phase geometry resolution.
-        {
+        let visible_rows = {
             let mut core = self.core.borrow_mut();
             let sf = core.scale_factor;
-            core.substrate.resolve_layout_geometry(available_width, sf);
-        }
+            core.cms.hts_mut().set_viewport_height(available_height);
+            core.cms.hts_mut().resolve_geometry(available_width, sf);
+            let (visible, _total_count) = core.cms.hts_mut().visible_rows_with_total();
+            core.realize_visible_cells(&visible);
+            visible
+        };
 
-        #[cfg(debug_assertions)]
-        let hb_resolve = hb_t0.elapsed();
-        // SPEC-HAL-167: Resolve cell values for realized cells.
-        // Reads the data adapter once per realized (row, column), caching into
-        // the substrate body. Pass 2 and Pass 3 of paint then read from cache
-        // instead of calling adapter.read_cell per cell per frame. Aligns
-        // ListView with TreeView's "values at layout, not paint" model.
-        {
-            let mut core = self.core.borrow_mut();
-            let core: &mut ListViewCore<S> = &mut *core;
-            let substrate = &mut core.substrate;
-            let adapter = &core.adapter;
-            substrate
-                .body_mut()
-                .populate_cell_values(|row, col| adapter.read_cell(row, col));
-        }
+        self.visible_rows = visible_rows;
+        self.first_sorted = self
+            .visible_rows
+            .first()
+            .map(|row| row.row_index)
+            .unwrap_or(0);
+        self.viewport_height = available_height;
+        self.content_height = self.core.borrow().content_height();
+        self.realized_rows = self.core.borrow().project_visible_rows(&self.visible_rows);
 
-        #[cfg(debug_assertions)]
-        let hb_populate = hb_t0.elapsed();
-        // SPEC-PM-016: Resolve the shaped GlyphRun for every realized cell at
-        // layout (R1: realized content includes the pre-shaped run). Mirrors the
-        // SPEC-HAL-167 value resolution above. Keyed by (RowId, ColumnId) (R3).
-        // The cache PERSISTS across layouts: a cell re-shapes only when its text
-        // changes or the font size changes, and cells that leave the realized
-        // window are evicted. A stationary viewport therefore re-shapes nothing.
-        // Paint reads these and never shapes. Shaping lives here in the widget,
-        // never in the substrate.
-        {
-            let core = self.core.borrow();
-            let font_size = cx.theme.typography.font_size;
-
-            // Font size governs glyph geometry. If it changed since the cached
-            // runs were shaped, every run is stale — drop the whole cache.
-            if self.shaped_font_size != font_size {
-                self.shaped_runs.clear();
-                self.shaped_font_size = font_size;
-            }
-
-            // Column ids paint will iterate (scrollable in Pass 2, pinned in Pass 3).
-            let mut column_ids: Vec<ColumnId> = core
-                .substrate
-                .geometry_view()
-                .scrollable_slots()
-                .map(|s| s.column_id)
-                .collect();
-            column_ids.extend(
-                core.substrate
-                    .geometry_view()
-                    .pinned_slots()
-                    .map(|s| s.column_id),
-            );
-
-            // Collect (row, col, text) for every realized cell under the core
-            // borrow, then shape after dropping it so the &mut text_engine borrow
-            // does not overlap the core borrow. `realized` is the live key set.
-            let mut pending: Vec<(RowId, ColumnId, String)> = Vec::new();
-            let mut realized: HashSet<(RowId, ColumnId)> = HashSet::new();
-            for rp in core.substrate.body().realized_rows() {
-                for &col in &column_ids {
-                    if let Some(value) = core.substrate.body().cell_value(rp.row_id, col) {
-                        realized.insert((rp.row_id, col));
-                        pending.push((rp.row_id, col, cell_value_text(value)));
-                    }
-                }
-            }
-            drop(core);
-
-            // Evict runs for cells no longer realized (rows scrolled out). Bounds
-            // the cache to the realized window.
-            self.shaped_runs.retain(|key, _| realized.contains(key));
-
-            // Shape only cells that are absent or whose text changed; reuse the
-            // rest. This removes the per-frame re-shape.
-            for (row_id, col, text) in pending {
-                let key = (row_id, col);
-                let fresh = self
-                    .shaped_runs
-                    .get(&key)
-                    .map_or(false, |cached| cached.text == text);
-                if !fresh {
-                    let run = cx.text_engine.shape(&text, font_size);
-                    self.shaped_runs.insert(key, CachedRun { text, run });
-                }
-            }
-        }
-
-        #[cfg(debug_assertions)]
-        let hb_shape = hb_t0.elapsed();
-        // SPEC-HAL-313 §3.4: Lay out mounted expansion children.
-        // INV-PAINT-REQUIRES-LAYOUT-EPOCH: Every mounted child MUST be laid out
-        // because paint_node iterates ALL tree children and asserts layout_epoch.
-        // Visible rows get full layout; non-visible get minimal zero-height layout.
         if self.host.mounted_count() > 0 {
             let core = self.core.borrow();
             let collapsed_h = core.item_height;
-            let height_policy = core.substrate.expansion().height_policy();
-            let realized_rows = core.substrate.body().realized_rows();
+            let height_policy = core.cms.hts().expansion().height_policy();
 
             let left_indent = 24.0_f32;
             let mounted_entries: Vec<(RowId, NodeId)> = self.host.mounted_entries().collect();
-
-            // Collect height corrections to apply after layout.
             let mut height_corrections: Vec<(RowId, f32)> = Vec::new();
 
             for (row_id, child_node) in mounted_entries {
-                if let Some(row_projection) = realized_rows.iter().find(|rp| rp.row_id == row_id) {
+                if let Some(row_projection) =
+                    self.realized_rows.iter().find(|rp| rp.row_id == row_id)
+                {
                     let expanded_h = row_projection.height - collapsed_h;
                     if expanded_h <= 0.0 {
                         continue;
@@ -543,40 +435,14 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 drop(core);
                 let mut core = self.core.borrow_mut();
                 for (row_id, new_h) in height_corrections {
-                    if let Some(index) = core.substrate.body().row_model().index_of(row_id) {
-                        core.substrate
-                            .body_mut()
-                            .row_model_mut()
-                            .set_height(index, new_h);
-                    }
+                    core.set_row_height_at(row_id, new_h);
                 }
             }
         }
 
-        #[cfg(debug_assertions)]
-        {
-            let hb_explayout = hb_t0.elapsed();
-            if hb_explayout.as_micros() as u64 > 8_000 {
-                let ms = |a: std::time::Duration, b: std::time::Duration| {
-                    (a.as_micros().saturating_sub(b.as_micros())) as f64 / 1000.0
-                };
-                eprintln!(
-                    "[HAL-BODY] total={:.1} pre={:.1} resolve={:.1} populate={:.1} shape={:.1} explayout={:.1} ms",
-                    hb_explayout.as_micros() as f64 / 1000.0,
-                    hb_pre.as_micros() as f64 / 1000.0,
-                    ms(hb_resolve, hb_pre),
-                    ms(hb_populate, hb_resolve),
-                    ms(hb_shape, hb_populate),
-                    ms(hb_explayout, hb_shape),
-                );
-            }
-        }
-        // Read resolved state for layout result.
-        let core = self.core.borrow();
-        let content_height = core.substrate.body().content_height();
-        let total_width = core.substrate.content_width();
-        let size = Size::new(available_width, content_height);
-        let content_size = Size::new(total_width, content_height);
+        let total_width = self.core.borrow().content_width();
+        let size = Size::new(available_width, self.content_height);
+        let content_size = Size::new(total_width, self.content_height);
         LayoutResult::new(size, content_size)
     }
 
@@ -584,18 +450,14 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         let core = self.core.borrow();
 
         let list_colors = &cx.theme.colors.list;
-        let text_padding = cx.theme.list_geom.padding_x;
-        let font_size = cx.theme.typography.font_size;
-
-        // Get realized rows from substrate.
-        let realized_rows = core.substrate.body().realized_rows();
+        let realized_rows = &self.realized_rows;
 
         // Whether the ListView has keyboard focus (affects selection appearance).
         let list_focused = core.focused;
 
         // Row backgrounds must span the wider of content or viewport so zebra
         // stripes cover all columns when scrolled AND fill the viewport when wide.
-        let row_bg_width = core.substrate.content_width().max(rect.width);
+        let row_bg_width = core.content_width().max(rect.width);
 
         // Read scroll_x for pinned column counteraction and scrollable clip.
         // Body is inside ScrollArea which applies -scroll_x to everything.
@@ -604,7 +466,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             .horizontal_scroll_link
             .as_ref()
             .map_or(0.0, |l| l.get());
-        let pinned_width = core.substrate.geometry_view().pinned_width();
+        let pinned_width = core.cms.hts().column_layout().pinned_width();
 
         // PIXEL-SNAP: Floor the column base X so geometry-snapped column positions
         // land on pixel boundaries. Prevents sub-pixel jitter during window resize.
@@ -649,10 +511,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             };
             let row_rect = RectF::new(rect.x, row_y, row_bg_width, cell_h);
 
-            let is_selected = core
-                .substrate
-                .ordered_selection()
-                .is_selected(row_projection.row_id);
+            let is_selected = core.is_selected(row_projection.row_id);
             let is_focused = core.is_row_focused(row_projection.row_id);
             let is_hovered = Some(row_projection.row_id) == self.hovered_row;
 
@@ -700,12 +559,9 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 } else {
                     row_height
                 };
-                let is_selected = core
-                    .substrate
-                    .ordered_selection()
-                    .is_selected(row_projection.row_id);
+                let is_selected = core.is_selected(row_projection.row_id);
 
-                for slot in core.substrate.geometry_view().scrollable_slots() {
+                for slot in core.cms.hts().column_layout().scrollable_slots() {
                     // Skip dragged column — suppressed during drag-reorder.
                     if core.dragged_column_id == Some(slot.column_id) {
                         continue;
@@ -732,27 +588,14 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     } else {
                         None
                     };
-                    let cell_value = core
-                        .substrate
-                        .body()
-                        .cell_value(row_projection.row_id, slot.column_id)
-                        .cloned()
-                        .unwrap_or(ValueState::Missing);
                     let cell_rect = RectF::new(cell_x, row_y, slot.width, cell_h);
                     cx.scene.begin_clip(text_clip.unwrap_or(cell_rect), None);
-                    core.cell_painter.paint_cell(
-                        cx,
-                        cell_rect,
-                        row_projection.row_id,
-                        slot.column_id,
-                        cell_value,
-                        self.shaped_runs
-                            .get(&(row_projection.row_id, slot.column_id))
-                            .map(|c| &c.run),
-                        is_selected,
-                        font_size,
-                        text_padding,
-                    );
+                    if let Some(cell) = core
+                        .cms
+                        .realized_cell_value(row_projection.row_id.raw(), slot.column_id)
+                    {
+                        core.cms.paint_one_cell(cx, cell, cell_rect, is_selected);
+                    }
                     cx.scene.end_clip();
                 }
             }
@@ -776,10 +619,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             } else {
                 row_height
             };
-            let is_selected = core
-                .substrate
-                .ordered_selection()
-                .is_selected(row_projection.row_id);
+            let is_selected = core.is_selected(row_projection.row_id);
 
             // Pinned background tint per row: after row background, before cell text.
             // Selection/focus overlays from Pass 1 remain dominant underneath.
@@ -788,7 +628,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 cx.scene.push_rect(tint_rect, pinned_tint, 0, None);
             }
 
-            for slot in core.substrate.geometry_view().pinned_slots() {
+            for slot in core.cms.hts().column_layout().pinned_slots() {
                 // Skip dragged column — suppressed during drag-reorder.
                 if core.dragged_column_id == Some(slot.column_id) {
                     continue;
@@ -815,27 +655,14 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 } else {
                     None
                 };
-                let cell_value = core
-                    .substrate
-                    .body()
-                    .cell_value(row_projection.row_id, slot.column_id)
-                    .cloned()
-                    .unwrap_or(ValueState::Missing);
                 let cell_rect = RectF::new(cell_x, row_y, slot.width, cell_h);
                 cx.scene.begin_clip(text_clip.unwrap_or(cell_rect), None);
-                core.cell_painter.paint_cell(
-                    cx,
-                    cell_rect,
-                    row_projection.row_id,
-                    slot.column_id,
-                    cell_value,
-                    self.shaped_runs
-                        .get(&(row_projection.row_id, slot.column_id))
-                        .map(|c| &c.run),
-                    is_selected,
-                    font_size,
-                    text_padding,
-                );
+                if let Some(cell) = core
+                    .cms
+                    .realized_cell_value(row_projection.row_id.raw(), slot.column_id)
+                {
+                    core.cms.paint_one_cell(cx, cell, cell_rect, is_selected);
+                }
                 cx.scene.end_clip();
             }
         }
@@ -847,7 +674,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         // INV-RESIZE-SHARED-READONLY: Body observes resize state but never mutates it.
         // INV-RESIZE-VISUAL-CONSISTENCY: Header, body, footer render identically.
         // =====================================================================
-        let sep_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
+        let sep_slots: Vec<_> = core.cms.hts().column_layout().header_slots().collect();
         let inter_column_slots = &sep_slots[..sep_slots.len().saturating_sub(1)];
 
         // Boundary separator: last PinnedLeft slot = pinned→scrollable transition.
@@ -1025,10 +852,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         // paints on top of this overlay.
         // =====================================================================
         for row_projection in realized_rows {
-            let is_selected = core
-                .substrate
-                .ordered_selection()
-                .is_selected(row_projection.row_id);
+            let is_selected = core.is_selected(row_projection.row_id);
             let is_hovered = Some(row_projection.row_id) == self.hovered_row;
             // Re-paint selected OR hovered row backgrounds at z=2 so they survive
             // the clip-layer compositing of the cell/separator passes, which lands
@@ -1088,7 +912,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 );
 
                 // Per-column expansion decoration via CellPainter.
-                let exp_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
+                let exp_slots: Vec<_> = core.cms.hts().column_layout().header_slots().collect();
                 for slot in &exp_slots {
                     let col_x = if slot.scroll_domain == ColumnScrollDomain::Scrollable {
                         base_x + slot.x
@@ -1158,9 +982,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
 
             // Set expansion region flag for ListView separator suppression.
             {
-                let core_ref = self.core.borrow();
-                let in_expansion = Self::is_y_in_expansion(local_y, &core_ref);
-                drop(core_ref);
+                let in_expansion = self.is_y_in_expansion(local_y);
                 self.core.borrow_mut().pointer_in_expansion_region = in_expansion;
             }
 
@@ -1230,7 +1052,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                         }
 
                         // Suppress row interaction in expansion content.
-                        if Self::is_y_in_expansion(local_y, &self.core.borrow()) {
+                        if self.is_y_in_expansion(local_y) {
                             return false;
                         }
 
@@ -1245,12 +1067,12 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                                     focused: core.focused,
                                     has_anchor: false,
                                     is_editing: false,
-                                    focused_row: core
-                                        .substrate
-                                        .focus_state()
-                                        .focused()
-                                        .map(|c| c.row_id),
-                                    focused_row_expanded: false,
+                                    focused_row: core.focused_row(),
+                                    focused_row_expanded: core
+                                        .cms
+                                        .hts()
+                                        .expansion()
+                                        .is_expanded(row_id),
                                 };
                                 (policy, context)
                             };
@@ -1278,7 +1100,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                                 {
                                     let mut core = self.core.borrow_mut();
                                     for intent in &intents {
-                                        core.substrate.handle_intent(intent);
+                                        core.dispatch_intent(intent);
                                     }
                                     core.set_focus_by_row_id(row_id);
                                 }
@@ -1290,7 +1112,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                                 // Non-range: dispatch intents immediately.
                                 let mut core = self.core.borrow_mut();
                                 for intent in &intents {
-                                    core.substrate.handle_intent(intent);
+                                    core.dispatch_intent(intent);
                                 }
                                 core.set_focus_by_row_id(row_id);
                             }
@@ -1353,7 +1175,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
 
                     // Suppress expansion toggle in expansion content region.
                     // Double-clicking the expansion area must NOT collapse the row.
-                    if Self::is_y_in_expansion(local_y, &self.core.borrow()) {
+                    if self.is_y_in_expansion(local_y) {
                         return false;
                     }
 
@@ -1365,8 +1187,8 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                             focused: core.focused,
                             has_anchor: false,
                             is_editing: false,
-                            focused_row: core.substrate.focus_state().focused().map(|c| c.row_id),
-                            focused_row_expanded: core.substrate.expansion().is_expanded(row_id),
+                            focused_row: core.focused_row(),
+                            focused_row_expanded: core.cms.hts().expansion().is_expanded(row_id),
                         };
                         (policy, context)
                     };
@@ -1381,7 +1203,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     let callback = {
                         let mut core = self.core.borrow_mut();
                         for intent in &intents {
-                            core.substrate.handle_intent(intent);
+                            core.dispatch_intent(intent);
                         }
                         core.activation_callback.clone()
                     };
@@ -1434,7 +1256,12 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
     /// which guarantees resolve_layout_geometry() runs this frame.
     fn sync_scroll(&mut self, scroll_y: f32) -> bool {
         let mut core = self.core.borrow_mut();
-        core.substrate.set_scroll_y_from_scroll_area(scroll_y)
+        let prev = core.cms.hts().scroll_offset();
+        if (scroll_y - prev).abs() < 0.01 {
+            return false;
+        }
+        core.cms.hts_mut().scroll_to(scroll_y);
+        true
     }
 
     /// Take requested scroll Y for focus-driven auto-scroll.
@@ -1454,15 +1281,13 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         let core = self.core.borrow();
         // Guard: geometry must be resolved for the current epoch before reads.
         // Post-layout sync may call this before TabularSubstrate::layout() has run.
-        if !core.substrate.geometry_resolved_for_current_epoch() {
-            return None;
-        }
+        let layout = core.cms.hts().try_column_layout()?;
         let scroll_x = core
             .horizontal_scroll_link
             .as_ref()
             .map_or(0.0, |l| l.get());
         // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
-        let all_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
+        let all_slots: Vec<_> = layout.header_slots().collect();
         let bands: Vec<f32> = all_slots[..all_slots.len().saturating_sub(1)]
             .iter()
             .map(|slot| {

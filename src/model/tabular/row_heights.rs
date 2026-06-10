@@ -25,7 +25,7 @@
 ///
 /// Used by VirtualizationEngine, HierarchicalBlockVirtualization, and
 /// HierarchicalTabularSubstrate.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct RowHeights {
     /// Fixed row height (if uniform).
     fixed_height: Option<f32>,
@@ -45,6 +45,16 @@ impl RowHeights {
             fixed_height: Some(height),
             variable_heights: Vec::new(),
             row_count: 0,
+            height_version: 0,
+        }
+    }
+
+    /// Create a fixed-height oracle with an explicit row count.
+    pub fn with_fixed_height_count(height: f32, row_count: usize) -> Self {
+        Self {
+            fixed_height: Some(height),
+            variable_heights: Vec::new(),
+            row_count,
             height_version: 0,
         }
     }

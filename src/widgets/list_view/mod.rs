@@ -1,28 +1,29 @@
 // =============================================================================
-// SPEC-HAL-187/188/189: ListView — Pure TabularSubstrate Consumer
+// SPEC-HAL-187/188/189: ListView — CellMechanicsSubstrate Consumer
 // =============================================================================
 //
 // STRUCTURALLY COMPLETE — NO NEW FEATURES
 //
-// ListView is the gold reference consumer of TabularSubstrate. It demonstrates
-// that a list view can exist WITHOUT owning any semantics. This implementation
-// is frozen; only bug fixes are permitted. New features must be added to new
-// consumers (TreeView, Grid, etc.) that layer on top of the same substrate.
+// ListView consumes CellMechanicsSubstrate and its composed HTS for column
+// geometry, row virtualization, row expansion, and realized cell paint.
+// ListView owns the DataAdapter bridge, row identity projection, and widget
+// interaction policy.
 //
 // ## What ListView OWNS
 //
-// - A TabularSubstrate instance (for column geometry, focus, selection, navigation)
+// - A CellMechanicsSubstrate instance (CMS + HTS)
+// - DataAdapter projection from SPEC-HAL-188 values into realized CMS cells
+// - OrderedSelectionState for flat row selection/focus
 // - Row widget hosting (creation/rebind keyed by RowId)
 // - Cell widget hosting (creation/rebind keyed by (RowId, ColumnId))
-// - Viewport wiring to substrate
+// - Viewport wiring to HTS
 //
 // ## What ListView does NOT OWN (SPEC-HAL-187/188 contracts)
 //
 // - Row identity (owned by data layer via RowId)
 // - Row order (owned by data layer, projected through adapter)
-// - Selection (owned by TabularSubstrate)
-// - Focus (owned by TabularSubstrate)
-// - Navigation (owned by TabularSubstrate)
+// - Column geometry (owned by HTS)
+// - Cell paint dispatch (owned by CMS)
 // - Data (owned by DataSource via adapter)
 // - Permissions (owned by data layer via CellCapabilities)
 //

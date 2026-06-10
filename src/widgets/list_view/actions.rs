@@ -34,7 +34,8 @@ pub fn resolve<S: DataSource>(action: &ListViewAction, core: &mut ListViewCore<S
     match action {
         ListViewAction::ToggleColumnPin { column_id } => {
             let current = core
-                .substrate
+                .cms
+                .hts()
                 .column_model()
                 .get(*column_id)
                 .map(|c| c.scroll_domain);
@@ -48,14 +49,7 @@ pub fn resolve<S: DataSource>(action: &ListViewAction, core: &mut ListViewCore<S
                 ColumnScrollDomain::PinnedRight => ColumnScrollDomain::Scrollable,
             };
 
-            let changed = core
-                .substrate
-                .column_model_mut()
-                .set_scroll_domain(*column_id, new_domain);
-            if changed {
-                core.substrate.mark_geometry_dirty();
-            }
-            changed
+            core.set_column_scroll_domain(*column_id, new_domain)
         }
         ListViewAction::BeginColumnReorder { .. } => false, // Widget-local state, not model mutation
     }

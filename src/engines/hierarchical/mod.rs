@@ -23,7 +23,7 @@ use crate::core::ordered_selection::OrderedIndex;
 use crate::engines::column_geometry::{ColumnGeometryEngine, GeometryView};
 use crate::engines::row_topology::TopologyEngine;
 use crate::engines::virtualization::VirtualizationStrategy;
-use crate::model::tabular::column::{self, Column, ColumnId, ColumnModel};
+use crate::model::tabular::column::{self, Column, ColumnId, ColumnModel, ColumnScrollDomain};
 use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy, RowExpansion};
 use crate::model::tabular::row_heights::RowHeights;
 
@@ -291,6 +291,55 @@ impl HierarchicalTabularSubstrate {
         self.geometry.invalidate();
         self.revision_counter += 1;
         id
+    }
+
+    /// Set a column's visibility.
+    pub fn set_column_visible(&mut self, id: ColumnId, visible: bool) -> bool {
+        if self.column_model.set_visible(id, visible) {
+            self.geometry.invalidate();
+            self.revision_counter += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Toggle a column's visibility.
+    pub fn toggle_column_visible(&mut self, id: ColumnId) -> bool {
+        let Some(current) = self.column_model.get(id).map(|c| c.visible) else {
+            return false;
+        };
+        self.set_column_visible(id, !current)
+    }
+
+    /// Query a column's visibility.
+    pub fn is_column_visible(&self, id: ColumnId) -> bool {
+        self.column_model
+            .get(id)
+            .map(|c| c.visible)
+            .unwrap_or(false)
+    }
+
+    /// Set a column's scroll domain.
+    pub fn set_column_scroll_domain(&mut self, id: ColumnId, domain: ColumnScrollDomain) -> bool {
+        if self.column_model.set_scroll_domain(id, domain) {
+            self.geometry.invalidate();
+            self.revision_counter += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Reorder columns according to a complete column-id order.
+    pub fn reorder_columns(&mut self, new_order: &[ColumnId]) -> bool {
+        if self.column_model.reorder(new_order) {
+            self.geometry.invalidate();
+            self.revision_counter += 1;
+            true
+        } else {
+            false
+        }
     }
 
     /// Set uniform row height.

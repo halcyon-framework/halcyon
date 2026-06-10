@@ -82,7 +82,10 @@ impl<S: DataSource> ListViewFooter<S> {
             .as_ref()
             .map_or(0.0, |l| l.get());
         // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
-        let all_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
+        let Some(layout) = core.cms.hts().try_column_layout() else {
+            return false;
+        };
+        let all_slots: Vec<_> = layout.header_slots().collect();
         for slot in &all_slots[..all_slots.len().saturating_sub(1)] {
             let sep_x = slot.x + slot.width - 1.0;
             let test_x = if slot.scroll_domain != ColumnScrollDomain::Scrollable {
@@ -160,7 +163,7 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
         // INV-PAINT-HSCROLL-2: Clip footer content to prevent overflow during scroll.
         cx.scene.begin_clip(rect, None);
 
-        let pinned_width = core.substrate.geometry_view().pinned_width();
+        let pinned_width = core.cms.hts().column_layout().pinned_width();
 
         // Pinned background tint: color differentiation from scrollable columns.
         if pinned_width > 0.0 {
@@ -170,7 +173,7 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
         }
 
         // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
-        let sep_slots: Vec<_> = core.substrate.geometry_view().header_slots().collect();
+        let sep_slots: Vec<_> = core.cms.hts().column_layout().header_slots().collect();
         let inter_column_slots = &sep_slots[..sep_slots.len().saturating_sub(1)];
 
         // Boundary separator: last PinnedLeft slot = pinned_left→scrollable transition.

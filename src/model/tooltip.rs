@@ -65,7 +65,7 @@ pub enum TooltipPlacement {
 }
 
 /// Compute tooltip anchor position.
-/// Tries preferred placement, falls back through Below → Above → Right → Left.
+/// Explicit placements stay on their orientation axis; Auto may use any side.
 /// Clamps to viewport in all cases.
 pub fn compute_tooltip_anchor(
     trigger_rect: RectF,
@@ -74,32 +74,12 @@ pub fn compute_tooltip_anchor(
     gap: f32,
     preferred: TooltipPlacement,
 ) -> Point {
-    let order = match preferred {
-        TooltipPlacement::Below => [
-            TooltipPlacement::Below,
-            TooltipPlacement::Above,
-            TooltipPlacement::Right,
-            TooltipPlacement::Left,
-        ],
-        TooltipPlacement::Above => [
-            TooltipPlacement::Above,
-            TooltipPlacement::Below,
-            TooltipPlacement::Right,
-            TooltipPlacement::Left,
-        ],
-        TooltipPlacement::Right => [
-            TooltipPlacement::Right,
-            TooltipPlacement::Left,
-            TooltipPlacement::Below,
-            TooltipPlacement::Above,
-        ],
-        TooltipPlacement::Left => [
-            TooltipPlacement::Left,
-            TooltipPlacement::Right,
-            TooltipPlacement::Below,
-            TooltipPlacement::Above,
-        ],
-        TooltipPlacement::Auto => [
+    let order: &[TooltipPlacement] = match preferred {
+        TooltipPlacement::Below => &[TooltipPlacement::Below, TooltipPlacement::Above],
+        TooltipPlacement::Above => &[TooltipPlacement::Above, TooltipPlacement::Below],
+        TooltipPlacement::Right => &[TooltipPlacement::Right, TooltipPlacement::Left],
+        TooltipPlacement::Left => &[TooltipPlacement::Left, TooltipPlacement::Right],
+        TooltipPlacement::Auto => &[
             TooltipPlacement::Below,
             TooltipPlacement::Above,
             TooltipPlacement::Right,
@@ -107,47 +87,107 @@ pub fn compute_tooltip_anchor(
         ],
     };
 
-    for placement in &order {
-        let (x, y) = match placement {
-            TooltipPlacement::Below => (
-                trigger_rect.x + (trigger_rect.width - tooltip_size.width) * 0.5,
-                trigger_rect.y + trigger_rect.height + gap,
-            ),
-            TooltipPlacement::Above => (
-                trigger_rect.x + (trigger_rect.width - tooltip_size.width) * 0.5,
-                trigger_rect.y - tooltip_size.height - gap,
-            ),
-            TooltipPlacement::Right => (
-                trigger_rect.x + trigger_rect.width + gap,
-                trigger_rect.y + (trigger_rect.height - tooltip_size.height) * 0.5,
-            ),
-            TooltipPlacement::Left => (
-                trigger_rect.x - tooltip_size.width - gap,
-                trigger_rect.y + (trigger_rect.height - tooltip_size.height) * 0.5,
-            ),
-            TooltipPlacement::Auto => unreachable!(),
-        };
+    for placement in order {
+        let (x, y) = tooltip_anchor_for_placement(*placement, trigger_rect, tooltip_size, gap);
 
-        // Check if tooltip fits within viewport
-        if x >= viewport.x
-            && y >= viewport.y
-            && x + tooltip_size.width <= viewport.x + viewport.width
-            && y + tooltip_size.height <= viewport.y + viewport.height
-        {
+        if tooltip_fits_viewport(x, y, tooltip_size, viewport) {
             return Point::new(x, y);
         }
     }
 
-    // Fallback: Below with viewport clamping
-    let x = (trigger_rect.x + (trigger_rect.width - tooltip_size.width) * 0.5).clamp(
-        viewport.x,
-        (viewport.x + viewport.width - tooltip_size.width).max(viewport.x),
-    );
-    let y = (trigger_rect.y + trigger_rect.height + gap).clamp(
-        viewport.y,
-        (viewport.y + viewport.height - tooltip_size.height).max(viewport.y),
-    );
-    Point::new(x, y)
+    let fallback = match preferred {
+        TooltipPlacement::Auto => TooltipPlacement::Below,
+        placement => placement,
+    };
+    let (x, y) = tooltip_anchor_for_placement(fallback, trigger_rect, tooltip_size, gap);
+    Point::new(
+        x.clamp(
+            viewport.x,
+            (viewport.x + viewport.width - tooltip_size.width).max(viewport.x),
+        ),
+        y.clamp(
+            viewport.y,
+            (viewport.y + viewport.height - tooltip_size.height).max(viewport.y),
+        ),
+    )
+}
+
+fn tooltip_anchor_for_placement(
+    placement: TooltipPlacement,
+    trigger_rect: RectF,
+    tooltip_size: Size,
+    gap: f32,
+) -> (f32, f32) {
+    match placement {
+        TooltipPlacement::Below => (
+            trigger_rect.x + (trigger_rect.width - tooltip_size.width) * 0.5,
+            trigger_rect.y + trigger_rect.height + gap,
+        ),
+        TooltipPlacement::Above => (
+            trigger_rect.x + (trigger_rect.width - tooltip_size.width) * 0.5,
+            trigger_rect.y - tooltip_size.height - gap,
+        ),
+        TooltipPlacement::Right => (
+            trigger_rect.x + trigger_rect.width + gap,
+            trigger_rect.y + (trigger_rect.height - tooltip_size.height) * 0.5,
+        ),
+        TooltipPlacement::Left => (
+            trigger_rect.x - tooltip_size.width - gap,
+            trigger_rect.y + (trigger_rect.height - tooltip_size.height) * 0.5,
+        ),
+        TooltipPlacement::Auto => unreachable!(),
+    }
+}
+
+fn tooltip_fits_viewport(x: f32, y: f32, tooltip_size: Size, viewport: RectF) -> bool {
+    x >= viewport.x
+        && y >= viewport.y
+        && x + tooltip_size.width <= viewport.x + viewport.width
+        && y + tooltip_size.height <= viewport.y + viewport.height
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn explicit_above_never_falls_through_to_right() {
+        let anchor = compute_tooltip_anchor(
+            RectF::new(50.0, 16.0, 20.0, 12.0),
+            Size::new(40.0, 16.0),
+            RectF::new(0.0, 5.0, 200.0, 30.0),
+            3.0,
+            TooltipPlacement::Above,
+        );
+
+        assert_eq!(anchor, Point::new(40.0, 5.0));
+    }
+
+    #[test]
+    fn explicit_right_never_falls_through_to_below() {
+        let anchor = compute_tooltip_anchor(
+            RectF::new(65.0, 40.0, 20.0, 20.0),
+            Size::new(40.0, 20.0),
+            RectF::new(50.0, 0.0, 70.0, 200.0),
+            4.0,
+            TooltipPlacement::Right,
+        );
+
+        assert_eq!(anchor, Point::new(80.0, 40.0));
+    }
+
+    #[test]
+    fn auto_can_use_right_when_vertical_does_not_fit() {
+        let anchor = compute_tooltip_anchor(
+            RectF::new(50.0, 16.0, 20.0, 12.0),
+            Size::new(40.0, 16.0),
+            RectF::new(0.0, 5.0, 200.0, 30.0),
+            3.0,
+            TooltipPlacement::Auto,
+        );
+
+        assert_eq!(anchor, Point::new(73.0, 14.0));
+    }
 }
 
 // ============================================================================

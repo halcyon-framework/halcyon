@@ -296,29 +296,41 @@ pub fn apply_raw_config_json(
     key: &ViewConfigKey,
     raw: serde_json::Value,
 ) -> bool {
-    let Ok(envelope) = serde_json::from_value::<ViewConfigEnvelope>(raw) else {
+    let Some(config) = column_config_from_raw_json(key, raw, substrate.column_model()) else {
         return false;
+    };
+    substrate.apply_column_configuration(&config)
+}
+
+/// Decode raw config JSON against the live column model.
+pub fn column_config_from_raw_json(
+    key: &ViewConfigKey,
+    raw: serde_json::Value,
+    model: &ColumnModel,
+) -> Option<ColumnConfigurationState> {
+    let Ok(envelope) = serde_json::from_value::<ViewConfigEnvelope>(raw) else {
+        return None;
     };
 
     if envelope.schema != "halcyon.view.config" {
-        return false;
+        return None;
     }
     if envelope.widget_type != key.widget_type {
-        return false;
+        return None;
     }
 
-    let live_hash = compute_structure_hash(substrate.column_model());
+    let live_hash = compute_structure_hash(model);
     let data = if envelope.structure_hash != live_hash {
-        reconcile_json(&envelope.data, substrate.column_model())
+        reconcile_json(&envelope.data, model)
     } else {
         envelope.data
     };
 
     let canonical = normalize_json(&data);
     let Ok(config) = serde_json::from_value::<ColumnConfigurationState>(canonical) else {
-        return false;
+        return None;
     };
-    substrate.apply_column_configuration(&config)
+    Some(config)
 }
 
 /// Reset column configuration to default and clear persisted state.

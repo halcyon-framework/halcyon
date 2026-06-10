@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.35.2-alpha] — 2026-06-10
+
+### Fixed
+- **ListView CellMechanicsSubstrate consumer and tooltip orientation fallback** (`src/widgets/list_view/*`, `src/engines/cell_mechanics/mod.rs`, `src/engines/hierarchical/mod.rs`, `src/model/tabular/row_heights.rs`, `src/widgets/tabular_view/view_config.rs`, `src/model/tooltip.rs`) — moves ListView onto the extracted CMS/HTS stack used by PropertyEditor v2 and TreeView, including adapter-fed realized cell values, HTS column geometry wrappers, flat row topology projection, row virtualization, expansion, resize, visibility, reorder, and config wiring. `ListViewBody` now declares bounded viewport constraints so ScrollArea does not feed infinite height during measurement, fixing the Showcase/ListView freeze path. Tooltip explicit placements now stay on their orientation axis (`Above`/`Below`, `Left`/`Right`) while `Auto` retains cross-axis fallback, fixing macOS tooltip side jumps near tight vertical space.
+
 ## [0.35.1-alpha] — 2026-06-10
 
 ### Fixed
