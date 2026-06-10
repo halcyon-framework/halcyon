@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.33.1-alpha] — 2026-06-10
+
+### Fixed
+- **MenuBar empty-projection collapse** (`src/widgets/menu_bar.rs`) — Class G mounts the in-window host unconditionally, so with no MenuModel supplied the bar laid out at theme button height and the application carried a dead strip. The bar now collapses to zero height and paints nothing when its titles are empty (no menu ⇒ no strip, INV-G1/INV-G4 spirit); `bar_height = 0.0` makes every strip/hit path inert by construction, and ScreenHost follows the bar's reported height unchanged.
+
 ## [0.33.0-alpha] — 2026-06-10
 
 ### Added

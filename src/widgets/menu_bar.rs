@@ -366,6 +366,20 @@ impl Widget for MenuBar {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
+        // SPEC-HAL-333: an empty projection occupies nothing. Until an
+        // application supplies a MenuModel (INV-G1), the bar collapses to
+        // zero height and ScreenHost allocates no strip.
+        if self.titles.is_empty() {
+            self.title_rects.clear();
+            self.bar_height = 0.0;
+            let width = if constraints.max_width.is_finite() {
+                constraints.max_width
+            } else {
+                0.0
+            };
+            return LayoutResult::fit(Size::new(width, 0.0));
+        }
+
         let font_size = cx.theme.typography.font_size;
         let padding_x = cx.theme.geometry.button.padding_x;
         let height = cx.theme.geometry.button.height;
@@ -392,6 +406,11 @@ impl Widget for MenuBar {
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         self.cached_rect.set(rect);
+
+        // SPEC-HAL-333: empty projection — no chrome, no hairline.
+        if self.titles.is_empty() {
+            return;
+        }
 
         let controls = &cx.theme.colors.controls;
         let font_size = cx.theme.typography.font_size;
