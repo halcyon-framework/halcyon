@@ -9,12 +9,14 @@
 // INV-D3: titles are flat — no button fill at rest, no caret, no disclosure.
 // INV-D4: square corners; push_rect only.
 // INV-D5: all colors theme-resolved at paint.
-// INV-E2: activations are buffered in pending_activations; the host drains.
+// INV-E2: activations are buffered (shared mailbox); the host drains.
 //
-// The InWindowMenuHost controller (Class G) is added to this file by a
-// follow-up task; this task is the widget alone.
+// The InWindowMenuHost controller (INV-G2) lives at the bottom of this file.
+// Data flows host <-> widget through MenuBarMailbox — the App-side
+// shared-state pattern of ToastManager/ToastWidget. The WidgetTree remains
+// the sole owner of the widget; no tree access crosses the MenuHost trait.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
@@ -24,7 +26,9 @@ use crate::core::paint::LAYER_CONTENT;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::model::menu_item::{MenuItem, MenuItemId};
+use crate::model::menu_model::{MenuModel, find_row, find_row_mut};
 use crate::model::menu_surface::MenuSurface;
+use crate::platform::menu_host::MenuHost;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use crate::widgets::menu_surface::MenuSurfaceOverlay;
 
@@ -93,6 +97,31 @@ pub struct BarTitle {
     pub items: Vec<MenuItem>,
 }
 
+/// One staged item mirror: enabled + label (INV-A5 sync payload). Checked is
+/// not staged yet — popup check visuals are the named SPEC-HAL-223 gap; the
+/// field arrives with that amendment.
+pub struct StagedItemSync {
+    pub id: MenuItemId,
+    pub enabled: bool,
+    pub label: String,
+}
+
+/// Shared mailbox between InWindowMenuHost (stages projection data, drains
+/// activations) and MenuBar (applies staged data, emits activations). The
+/// App-side shared-state pattern of ToastManager/ToastWidget (SPEC-HAL-269):
+/// the WidgetTree stays sole owner of the widget; no tree access crosses the
+/// MenuHost trait; AppRoot retains the bar's NodeId for mount lifecycle and
+/// layout-dirty marking only.
+#[derive(Default)]
+pub struct MenuBarMailbox {
+    /// Full projection staged by install(); applied wholesale.
+    staged_titles: Option<Vec<BarTitle>>,
+    /// Per-item mirrors staged by sync_item(); applied in order.
+    staged_syncs: Vec<StagedItemSync>,
+    /// Activations emitted by the bar (INV-E2); drained by the host.
+    activations: Vec<MenuItemId>,
+}
+
 pub struct MenuBar {
     id: WidgetInternalId,
     policy: MenuBarPolicy,
@@ -104,11 +133,11 @@ pub struct MenuBar {
     focused: bool,
     /// One surface, re-shown per open title (INV-D1).
     surface: MenuSurface,
-    /// Selection sink shared with the surface; drained into pending.
+    /// Selection sink shared with the surface; drained into the mailbox.
     sink: Rc<Cell<Option<MenuItemId>>>,
     overlay: MenuSurfaceOverlay,
-    /// Activations buffered for the host (INV-E2).
-    pending_activations: Vec<MenuItemId>,
+    /// Shared with InWindowMenuHost.
+    mailbox: Rc<RefCell<MenuBarMailbox>>,
     /// Title cell rects from layout, widget-local.
     title_rects: Vec<RectF>,
     /// Bar strip height from layout (theme button height).
@@ -118,7 +147,7 @@ pub struct MenuBar {
 }
 
 impl MenuBar {
-    pub fn new() -> Self {
+    pub fn new(mailbox: Rc<RefCell<MenuBarMailbox>>) -> Self {
         let sink: Rc<Cell<Option<MenuItemId>>> = Rc::new(Cell::new(None));
         Self {
             id: WidgetInternalId::new(),
@@ -130,7 +159,7 @@ impl MenuBar {
             surface: MenuSurface::new(Rc::clone(&sink)),
             sink,
             overlay: MenuSurfaceOverlay::new(),
-            pending_activations: Vec::new(),
+            mailbox,
             title_rects: Vec::new(),
             bar_height: 0.0,
             cached_rect: Cell::new(RectF::new(0.0, 0.0, 0.0, 0.0)),
@@ -153,9 +182,57 @@ impl MenuBar {
         self.title_rects.clear();
     }
 
-    /// Drain activations buffered since the last call (INV-E2).
-    pub fn take_activations(&mut self) -> Vec<MenuItemId> {
-        std::mem::take(&mut self.pending_activations)
+    /// Apply any staged mailbox data (install projection, item syncs).
+    /// Returns true when anything was applied. Called by the Class G wiring
+    /// immediately after host install/sync staging; the CALLER marks the bar
+    /// node layout-dirty when this returns true — dirty authority is external
+    /// (SPEC-HAL-158), never the widget's.
+    pub fn apply_mailbox(&mut self) -> bool {
+        let (staged_titles, syncs) = {
+            let mut mb = self.mailbox.borrow_mut();
+            (
+                mb.staged_titles.take(),
+                std::mem::take(&mut mb.staged_syncs),
+            )
+        };
+        let mut applied = staged_titles.is_some();
+        if let Some(titles) = staged_titles {
+            self.set_titles(titles);
+        }
+        for sync in &syncs {
+            if self.apply_item_sync(sync) {
+                applied = true;
+            }
+        }
+        applied
+    }
+
+    /// Mirror one staged item sync into the projection copy. If the item
+    /// lives in the open title, re-show the surface so the open popup
+    /// reflects it (highlight resets per SPEC-HAL-223 INV-C3).
+    fn apply_item_sync(&mut self, sync: &StagedItemSync) -> bool {
+        let mut found = false;
+        for title in &mut self.titles {
+            if let Some(MenuItem::ActionRow {
+                label, disabled, ..
+            }) = find_row_mut(&mut title.items, sync.id)
+            {
+                *label = sync.label.clone();
+                *disabled = !sync.enabled;
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            return false;
+        }
+        if let Some(idx) = self.open_title {
+            if find_row(&self.titles[idx].items, sync.id).is_some() {
+                let items = self.titles[idx].items.clone();
+                self.surface.show(items);
+            }
+        }
+        true
     }
 
     pub fn is_open(&self) -> bool {
@@ -183,11 +260,11 @@ impl MenuBar {
     }
 
     /// Reconcile bar state after the overlay handled an event: collect any
-    /// emitted activation (INV-E2) and apply the dismiss policy; detect
-    /// overlay-driven dismissal (Escape / click outside).
+    /// emitted activation into the mailbox (INV-E2) and apply the dismiss
+    /// policy; detect overlay-driven dismissal (Escape / click outside).
     fn reconcile_after_overlay(&mut self) {
         if let Some(id) = self.sink.take() {
-            self.pending_activations.push(id);
+            self.mailbox.borrow_mut().activations.push(id);
             if self.policy.dismiss.on_activation {
                 self.open_title = None;
             } else if let Some(idx) = self.open_title {
@@ -260,7 +337,7 @@ impl MenuBar {
 
 impl Default for MenuBar {
     fn default() -> Self {
-        Self::new()
+        Self::new(Rc::new(RefCell::new(MenuBarMailbox::default())))
     }
 }
 
@@ -556,6 +633,96 @@ impl Widget for MenuBar {
     }
 }
 
+// ============================================================================
+// InWindowMenuHost (SPEC-HAL-333 INV-G2)
+// ============================================================================
+
+/// In-window realization of MenuHost. Holds no tree access: projection data
+/// and activations flow through the shared mailbox; AppRoot retains the bar's
+/// NodeId for mount lifecycle and layout-dirty marking (SPEC-HAL-158).
+pub struct InWindowMenuHost {
+    mailbox: Rc<RefCell<MenuBarMailbox>>,
+}
+
+impl InWindowMenuHost {
+    pub fn new(mailbox: Rc<RefCell<MenuBarMailbox>>) -> Self {
+        Self { mailbox }
+    }
+}
+
+impl MenuHost for InWindowMenuHost {
+    fn install(&mut self, model: &MenuModel) {
+        let titles: Vec<BarTitle> = model
+            .titles()
+            .iter()
+            .map(|t| BarTitle {
+                label: t.title.clone(),
+                items: project_items(&t.items, model),
+            })
+            .collect();
+        let mut mb = self.mailbox.borrow_mut();
+        mb.staged_titles = Some(titles);
+        // Stale per-item syncs target the replaced projection: drop them.
+        mb.staged_syncs.clear();
+    }
+
+    fn sync_item(&mut self, model: &MenuModel, id: MenuItemId) {
+        let Some(state) = model.item_state(id) else {
+            return;
+        };
+        let Some(label) = model.item_label(id) else {
+            return;
+        };
+        // Checked is not consumed yet — named SPEC-HAL-223 gap (popup check
+        // visuals). Enabled + label mirror per INV-A5 / INV-C2.
+        self.mailbox.borrow_mut().staged_syncs.push(StagedItemSync {
+            id,
+            enabled: state.enabled,
+            label: label.to_string(),
+        });
+    }
+
+    fn drain_activations(&mut self) -> Vec<MenuItemId> {
+        std::mem::take(&mut self.mailbox.borrow_mut().activations)
+    }
+
+    fn occupies_in_window_bar(&self) -> bool {
+        true
+    }
+}
+
+/// Deep-copy a MenuItem tree applying live model state: enabled overrides the
+/// copy's disabled flag (the overlay renders from MenuItem data).
+fn project_items(items: &[MenuItem], model: &MenuModel) -> Vec<MenuItem> {
+    items
+        .iter()
+        .map(|item| match item {
+            MenuItem::Separator => MenuItem::Separator,
+            MenuItem::ActionRow {
+                id,
+                label,
+                icon,
+                shortcut,
+                disabled,
+                submenu,
+            } => {
+                let enabled = model
+                    .item_state(*id)
+                    .map(|s| s.enabled)
+                    .unwrap_or(!*disabled);
+                MenuItem::ActionRow {
+                    id: *id,
+                    label: label.clone(),
+                    icon: *icon,
+                    shortcut: shortcut.clone(),
+                    disabled: !enabled,
+                    submenu: submenu.as_ref().map(|c| project_items(c, model)),
+                }
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -571,8 +738,23 @@ mod tests {
         }
     }
 
+    fn rig() -> (MenuBar, InWindowMenuHost) {
+        let mailbox = Rc::new(RefCell::new(MenuBarMailbox::default()));
+        (
+            MenuBar::new(Rc::clone(&mailbox)),
+            InWindowMenuHost::new(mailbox),
+        )
+    }
+
+    fn two_title_model() -> MenuModel {
+        let mut model = MenuModel::new();
+        model.add_title("File", vec![row(1, "Open"), row(2, "Save")]);
+        model.add_title("Edit", vec![row(10, "Undo")]);
+        model
+    }
+
     fn bar_with_two_titles() -> MenuBar {
-        let mut bar = MenuBar::new();
+        let mut bar = MenuBar::default();
         bar.set_titles(vec![
             BarTitle {
                 label: "File".to_string(),
@@ -599,11 +781,13 @@ mod tests {
     }
 
     #[test]
-    fn open_then_activation_buffers_and_closes_by_default() {
-        let mut bar = bar_with_two_titles();
+    fn open_then_activation_flows_through_mailbox_and_closes_by_default() {
+        let (mut bar, mut host) = rig();
+        host.install(&two_title_model());
+        assert!(bar.apply_mailbox());
+
         bar.open_title_at(0);
         assert!(bar.is_open());
-        assert!(bar.surface.is_open());
 
         // As the overlay would on click/Enter:
         bar.surface.activate_index(1); // id 2
@@ -611,13 +795,15 @@ mod tests {
 
         assert!(!bar.is_open());
         assert!(!bar.surface.is_open());
-        assert_eq!(bar.take_activations(), vec![2]);
-        assert!(bar.take_activations().is_empty());
+        assert_eq!(host.drain_activations(), vec![2]);
+        assert!(host.drain_activations().is_empty());
     }
 
     #[test]
     fn activation_with_on_activation_false_keeps_menu_open() {
-        let mut bar = bar_with_two_titles();
+        let (mut bar, mut host) = rig();
+        host.install(&two_title_model());
+        bar.apply_mailbox();
         let mut policy = MenuBarPolicy::default();
         policy.dismiss.on_activation = false;
         bar.set_policy(policy);
@@ -629,7 +815,7 @@ mod tests {
         assert!(bar.is_open());
         assert_eq!(bar.open_title_index(), Some(0));
         assert!(bar.surface.is_open());
-        assert_eq!(bar.take_activations(), vec![1]);
+        assert_eq!(host.drain_activations(), vec![1]);
     }
 
     #[test]
@@ -642,7 +828,7 @@ mod tests {
         bar.reconcile_after_overlay();
 
         assert!(!bar.is_open());
-        assert!(bar.take_activations().is_empty());
+        assert!(bar.mailbox.borrow().activations.is_empty());
     }
 
     #[test]
@@ -675,7 +861,6 @@ mod tests {
         assert!(!bar.is_open());
         assert!(!bar.surface.is_open());
         assert_eq!(bar.hovered_title, None);
-        assert!(bar.take_activations().is_empty());
     }
 
     #[test]
@@ -684,5 +869,116 @@ mod tests {
         bar.open_title_at(5);
         assert!(!bar.is_open());
         assert!(!bar.surface.is_open());
+    }
+
+    #[test]
+    fn install_then_apply_replaces_titles_once() {
+        let (mut bar, mut host) = rig();
+        host.install(&two_title_model());
+
+        assert!(bar.apply_mailbox());
+        assert_eq!(bar.titles.len(), 2);
+        assert_eq!(bar.titles[0].label, "File");
+        assert_eq!(bar.titles[1].label, "Edit");
+
+        // Nothing staged: second apply is a no-op.
+        assert!(!bar.apply_mailbox());
+    }
+
+    #[test]
+    fn install_projects_enabled_state_including_submenus() {
+        let (mut bar, mut host) = rig();
+        let mut model = MenuModel::new();
+        model.add_title(
+            "File",
+            vec![MenuItem::ActionRow {
+                id: 1,
+                label: "Export".to_string(),
+                icon: None,
+                shortcut: None,
+                disabled: false,
+                submenu: Some(vec![row(11, "As PDF")]),
+            }],
+        );
+        model.set_enabled(11, false);
+        host.install(&model);
+        bar.apply_mailbox();
+
+        match find_row(&bar.titles[0].items, 11) {
+            Some(MenuItem::ActionRow { disabled, .. }) => assert!(*disabled),
+            other => panic!("expected nested row, got {:?}", other.is_some()),
+        }
+    }
+
+    #[test]
+    fn sync_item_patches_enabled_and_label() {
+        let (mut bar, mut host) = rig();
+        let mut model = two_title_model();
+        host.install(&model);
+        bar.apply_mailbox();
+
+        model.set_label(1, "Renamed".to_string());
+        model.set_enabled(1, false);
+        host.sync_item(&model, 1);
+        assert!(bar.apply_mailbox());
+
+        match find_row(&bar.titles[0].items, 1) {
+            Some(MenuItem::ActionRow {
+                label, disabled, ..
+            }) => {
+                assert_eq!(label, "Renamed");
+                assert!(*disabled);
+            }
+            other => panic!("expected row, got {:?}", other.is_some()),
+        }
+    }
+
+    #[test]
+    fn sync_on_open_title_reshows_surface() {
+        let (mut bar, mut host) = rig();
+        let mut model = two_title_model();
+        host.install(&model);
+        bar.apply_mailbox();
+        bar.open_title_at(0);
+
+        model.set_label(1, "Renamed".to_string());
+        host.sync_item(&model, 1);
+        assert!(bar.apply_mailbox());
+
+        assert!(bar.is_open());
+        assert!(bar.surface.is_open());
+        match bar.surface.items().first() {
+            Some(MenuItem::ActionRow { label, .. }) => assert_eq!(label, "Renamed"),
+            other => panic!("expected row, got {:?}", other.is_some()),
+        }
+    }
+
+    #[test]
+    fn sync_unknown_id_stages_nothing() {
+        let (mut bar, mut host) = rig();
+        let model = two_title_model();
+        host.install(&model);
+        bar.apply_mailbox();
+
+        host.sync_item(&model, 999);
+        assert!(!bar.apply_mailbox());
+    }
+
+    #[test]
+    fn install_drops_stale_staged_syncs() {
+        let (mut bar, mut host) = rig();
+        let mut model = two_title_model();
+        model.set_enabled(1, false);
+        host.sync_item(&model, 1);
+
+        host.install(&model);
+        assert!(bar.mailbox.borrow().staged_syncs.is_empty());
+        assert!(bar.apply_mailbox());
+    }
+
+    #[test]
+    fn occupies_in_window_bar_is_true() {
+        let (_bar, host) = rig();
+        assert!(host.occupies_in_window_bar());
     }
 }

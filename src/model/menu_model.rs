@@ -229,7 +229,7 @@ fn seed_states(items: &[MenuItem], state: &mut HashMap<MenuItemId, MenuItemState
 }
 
 /// Find the ActionRow with the given id, recursing into submenus.
-fn find_row_mut(items: &mut [MenuItem], id: MenuItemId) -> Option<&mut MenuItem> {
+pub(crate) fn find_row_mut(items: &mut [MenuItem], id: MenuItemId) -> Option<&mut MenuItem> {
     for item in items.iter_mut() {
         let hit = match &*item {
             MenuItem::ActionRow { id: row_id, .. } => *row_id == id,
@@ -252,7 +252,7 @@ fn find_row_mut(items: &mut [MenuItem], id: MenuItemId) -> Option<&mut MenuItem>
 }
 
 /// Read-only twin of find_row_mut.
-fn find_row(items: &[MenuItem], id: MenuItemId) -> Option<&MenuItem> {
+pub(crate) fn find_row(items: &[MenuItem], id: MenuItemId) -> Option<&MenuItem> {
     for item in items {
         let hit = match item {
             MenuItem::ActionRow { id: row_id, .. } => *row_id == id,

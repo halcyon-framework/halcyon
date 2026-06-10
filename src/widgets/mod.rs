@@ -119,7 +119,9 @@ pub use tab_bar::{TabBar, TabId};
 // SPEC-HAL-333: MenuBar (In-Window Menu Bar Host Widget)
 // DismissPolicy stays module-scoped: core/overlay_root.rs owns a different
 // type of the same name (SPEC-HAL-127).
-pub use menu_bar::{BarTitle, MenuBar, MenuBarPolicy, OpenTrigger};
+pub use menu_bar::{
+    BarTitle, InWindowMenuHost, MenuBar, MenuBarMailbox, MenuBarPolicy, OpenTrigger,
+};
 
 // SPEC-HAL-321: TabSwitcher (content multiplexer for tab layouts)
 pub use tab_switcher::TabSwitcher;

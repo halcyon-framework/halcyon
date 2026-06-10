@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.32.0-alpha] — 2026-06-10
+
+### Added
+- **InWindowMenuHost — SPEC-HAL-333 Rev 2 in-window MenuHost realization** (`src/widgets/menu_bar.rs`, `src/model/menu_model.rs`, `src/widgets/mod.rs`) — adds the `InWindowMenuHost` controller implementing `MenuHost` through a shared `MenuBarMailbox` (the ToastManager/ToastWidget shared-state pattern, SPEC-HAL-269): `install` stages the full projection (deep copy with live enabled state via `project_items`, dropping stale per-item syncs), `sync_item` stages enabled+label mirrors (`StagedItemSync`; checked arrives with the named SPEC-HAL-223 popup-gap amendment), `drain_activations` drains the bar's buffered activations (INV-E2). `MenuBar::new` now takes the mailbox; `apply_mailbox` applies staged data and returns `bool` so the Class G caller marks layout-dirty — dirty authority stays external (SPEC-HAL-158). A sync hitting the open title re-shows the surface so the popup reflects it. No tree access crosses the `MenuHost` trait; the trait and `src/platform/menu_host.rs` are untouched. `find_row`/`find_row_mut` in `menu_model` widened to `pub(crate)` for reuse. 14 menu_bar tests; menu_model's 9 unaffected.
+
 ## [0.31.0-alpha] — 2026-06-10
 
 ### Added
