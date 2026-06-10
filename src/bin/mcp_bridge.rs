@@ -647,6 +647,7 @@ INPUT
 
 DISPLAY
   Label          — text (string)
+  AuxiliaryText  — text (string)
   TextBlock      — text (string), font_size (px), align ("left"|"center"|"right")
   SectionHeader  — text (string), secondary (string)
   ProgressBar    — value (0.0-1.0)

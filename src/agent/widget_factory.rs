@@ -372,6 +372,13 @@ pub fn create_widget(widget_type: &str, config: &Value) -> Option<Box<dyn Widget
             Some(Box::new(sh))
         }
 
+        "AuxiliaryText" => {
+            let text = config.get("text").and_then(|v| v.as_str()).unwrap_or("");
+            Some(Box::new(
+                crate::widgets::auxiliary_text::AuxiliaryText::new(text),
+            ))
+        }
+
         "TextBlock" => {
             let text = config.get("text").and_then(|v| v.as_str()).unwrap_or("");
             let mut tb = crate::widgets::text_block::TextBlock::new(text);
@@ -569,6 +576,7 @@ pub fn available_types() -> &'static [&'static str] {
         "TagInput", // Future — complex setup, placeholder
         // Display
         "Label",
+        "AuxiliaryText",
         "TextBlock",
         "SectionHeader",
         "ProgressBar",

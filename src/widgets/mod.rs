@@ -15,6 +15,7 @@
 // =============================================================================
 
 pub mod action_palette;
+pub mod auxiliary_text;
 pub mod breadcrumbs;
 pub mod busy_indicator;
 pub mod button;
@@ -91,6 +92,7 @@ pub mod trigger_chrome;
 
 // SPEC-HAL-020 Stage 6: Action Palette Widget
 pub use action_palette::ActionPalette;
+pub use auxiliary_text::AuxiliaryText;
 
 // Experimental layout exclusion flow container.
 pub use exclusion_flow::{ExclusionFlow, ExclusionFlowDebug};

@@ -1,47 +1,67 @@
 // SPEC-HAL-214: SectionHeader Primitive
 // Visual label for grouped content. Descriptive only — not operative.
-// No interaction, no children, no hierarchy, no navigation.
+// Read-only selection only; no children, no hierarchy, no navigation.
 // No divider rendering — separation is handled by Divider (SPEC-HAL-213).
-// INV-E3: Primary text emphasized (larger size), secondary regular.
+// INV-E3: Primary text emphasized by case/role, secondary regular.
 
 use crate::core::event::{Event, EventPhase};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
+use crate::core::text_selection::TextSelectionPolicy;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
+use crate::widgets::auxiliary_text::AuxiliaryText;
+use crate::widgets::text_block::TextBlock;
 
 /// Visual section label. Owns primary text and optional secondary text directly.
-/// No children, no interaction, no hierarchy, no dividers.
+/// No children, no hierarchy, no dividers.
 /// Theme-driven typography and colors.
 pub struct SectionHeader {
     id: WidgetInternalId,
-    primary: String,
-    secondary: Option<String>,
+    primary_block: TextBlock,
+    secondary_block: Option<AuxiliaryText>,
+    primary_size: Size,
+    secondary_y: f32,
 }
 
 impl SectionHeader {
     pub fn new(primary: impl Into<String>) -> Self {
+        let primary = primary.into();
         Self {
             id: WidgetInternalId::new(),
-            primary: primary.into(),
-            secondary: None,
+            primary_block: TextBlock::new(primary.to_ascii_uppercase())
+                .with_selection_policy(TextSelectionPolicy::Enabled),
+            secondary_block: None,
+            primary_size: Size::zero(),
+            secondary_y: 0.0,
         }
     }
 
     pub fn with_secondary(mut self, secondary: impl Into<String>) -> Self {
-        self.secondary = Some(secondary.into());
+        self.secondary_block = Some(AuxiliaryText::new(secondary.into()));
         self
     }
 
-    /// INV-E3: Primary text font size — emphasized, theme-proportional.
+    /// INV-E3: Primary text font size — compact hierarchy marker.
     fn primary_font_size(base: f32) -> f32 {
-        (base * 1.25).round()
+        (base - 1.0).max(10.0).round()
     }
 
     /// Gap between primary and secondary text — theme-proportional.
     fn text_gap(line_height: f32) -> f32 {
-        (line_height * 0.15).round()
+        (line_height * 0.2).round()
+    }
+
+    fn shifted_event(event: &Event, y_offset: f32) -> Event {
+        match event {
+            Event::Pointer(pe) => {
+                let mut pe = pe.clone();
+                pe.local_pos.1 -= y_offset;
+                Event::Pointer(pe)
+            }
+            _ => event.clone(),
+        }
     }
 }
 
@@ -61,74 +81,82 @@ impl Widget for SectionHeader {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        let base_font_size = cx.theme.typography.font_size;
-        let primary_font_size = Self::primary_font_size(base_font_size);
+        self.primary_block
+            .set_font_size(Self::primary_font_size(cx.theme.typography.font_size));
+        self.primary_block
+            .set_color(Some(cx.theme.colors.typography.primary));
+        self.primary_block
+            .set_selection_policy(TextSelectionPolicy::Enabled);
 
-        // Measure primary text (emphasized size)
-        let (primary_w, _) = cx.text_engine.measure(&self.primary, primary_font_size);
-        let primary_metrics = cx.text_engine.metrics(&self.primary, primary_font_size);
+        let primary_result = self.primary_block.layout(cx, constraints, &[]);
+        self.primary_size = primary_result.size;
 
-        let top_margin = if constraints.min_height > 0.0 {
-            0.0 // Don't add margin if constrained
-        } else {
-            8.0 // Breathing room above section header
-        };
+        let mut width = self.primary_size.width;
+        let mut height = self.primary_size.height;
+        self.secondary_y = height;
 
-        let mut total_height = top_margin + primary_metrics.line_height;
-        let mut max_width = primary_w;
-
-        // Measure optional secondary text (regular size)
-        if let Some(ref secondary) = self.secondary {
-            let (secondary_w, _) = cx.text_engine.measure(secondary, base_font_size);
-            let secondary_metrics = cx.text_engine.metrics(secondary, base_font_size);
-            let gap = Self::text_gap(primary_metrics.line_height);
-            total_height += gap + secondary_metrics.line_height;
-            if secondary_w > max_width {
-                max_width = secondary_w;
-            }
+        if let Some(ref mut secondary) = self.secondary_block {
+            let gap = Self::text_gap(self.primary_size.height);
+            self.secondary_y = height + gap;
+            let secondary_max_h = (constraints.max_height - self.secondary_y).max(0.0);
+            let secondary_result = secondary.layout(
+                cx,
+                Constraints::new(
+                    constraints.min_width,
+                    constraints.max_width,
+                    0.0,
+                    secondary_max_h,
+                ),
+                &[],
+            );
+            width = width.max(secondary_result.size.width);
+            height = self.secondary_y + secondary_result.size.height;
         }
 
-        let final_width = max_width.clamp(constraints.min_width, constraints.max_width);
-        let final_height = total_height.clamp(constraints.min_height, constraints.max_height);
-
-        LayoutResult::fit(Size::new(final_width, final_height))
+        LayoutResult::fit(Size::new(
+            width.clamp(constraints.min_width, constraints.max_width),
+            height.clamp(constraints.min_height, constraints.max_height),
+        ))
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        let base_font_size = cx.theme.typography.font_size;
-        let primary_font_size = Self::primary_font_size(base_font_size);
-        let top_margin = 8.0;
-
-        // INV-E3: Primary text — emphasized size, muted color (structural marker)
-        let primary_run = cx.text_engine.shape(&self.primary, primary_font_size);
-        let primary_color = cx.theme.colors.typography.muted;
-        cx.text_engine.draw(
-            &primary_run,
-            rect.x,
-            rect.y + top_margin,
-            primary_color,
-            cx.scene,
+        self.primary_block.paint(
+            cx,
+            RectF::new(rect.x, rect.y, rect.width, self.primary_size.height),
+            &[],
         );
 
-        // INV-E3: Secondary text — regular size, secondary color
-        if let Some(ref secondary) = self.secondary {
-            let primary_metrics = cx.text_engine.metrics(&self.primary, primary_font_size);
-            let gap = Self::text_gap(primary_metrics.line_height);
-            let secondary_y = rect.y + top_margin + primary_metrics.line_height + gap;
-
-            let secondary_run = cx.text_engine.shape(secondary, base_font_size);
-            let secondary_color = cx.theme.colors.typography.secondary;
-            cx.text_engine.draw(
-                &secondary_run,
-                rect.x,
-                secondary_y,
-                secondary_color,
-                cx.scene,
+        if let Some(ref secondary) = self.secondary_block {
+            secondary.paint(
+                cx,
+                RectF::new(
+                    rect.x,
+                    rect.y + self.secondary_y,
+                    rect.width,
+                    (rect.height - self.secondary_y).max(0.0),
+                ),
+                &[],
             );
         }
     }
 
-    fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        if let Event::Pointer(pe) = event {
+            if pe.local_pos.1 >= self.secondary_y {
+                if let Some(ref mut secondary) = self.secondary_block {
+                    let shifted = Self::shifted_event(event, self.secondary_y);
+                    return secondary.handle_event(cx, &shifted, phase);
+                }
+            }
+            return self.primary_block.handle_event(cx, event, phase);
+        }
+
+        if self.primary_block.handle_event(cx, event, phase) {
+            return true;
+        }
+        if let Some(ref mut secondary) = self.secondary_block {
+            return secondary.handle_event(cx, event, phase);
+        }
         false
     }
 
@@ -137,6 +165,25 @@ impl Widget for SectionHeader {
     }
 
     fn hit_testable(&self) -> bool {
-        false
+        true
+    }
+
+    fn focusable(&self) -> bool {
+        true
+    }
+
+    fn capture_eligible(&self) -> bool {
+        true
+    }
+
+    fn on_capture_leave(&mut self, cx: &mut EventContext) {
+        self.primary_block.on_capture_leave(cx);
+        if let Some(ref mut secondary) = self.secondary_block {
+            secondary.on_capture_leave(cx);
+        }
+    }
+
+    fn debug_type_name(&self) -> &'static str {
+        "SectionHeader"
     }
 }

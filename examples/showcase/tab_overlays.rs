@@ -28,6 +28,7 @@ use halcyon::model::toast::ToastAction;
 use halcyon::model::tooltip::{TooltipPayload, TooltipPlacement};
 use halcyon::prelude::*;
 use halcyon::utils::id::WidgetInternalId;
+use halcyon::widgets::auxiliary_text::AuxiliaryText;
 use halcyon::widgets::context_menu::ContextMenuScreen;
 use halcyon::widgets::dialog::{Dialog, DialogButton, DialogConfig};
 use halcyon::widgets::divider::Divider;
@@ -117,85 +118,6 @@ impl Widget for TooltipTarget {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-enum OverlayTextRole {
-    Primary,
-    Muted,
-}
-
-struct OverlayText {
-    id: WidgetInternalId,
-    text: String,
-    size: f32,
-    role: OverlayTextRole,
-}
-
-impl OverlayText {
-    fn new(text: impl Into<String>, role: OverlayTextRole) -> Self {
-        Self {
-            id: WidgetInternalId::new(),
-            text: text.into(),
-            size: 12.0,
-            role,
-        }
-    }
-
-    fn with_size(mut self, size: f32) -> Self {
-        self.size = size;
-        self
-    }
-}
-
-impl WidgetDowncast for OverlayText {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-}
-
-impl Widget for OverlayText {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[NodeId],
-    ) -> LayoutResult {
-        let run = cx.text_engine.shape(&self.text, self.size);
-        LayoutResult::fit(Size::new(
-            run.width.min(constraints.max_width),
-            run.height.min(constraints.max_height),
-        ))
-    }
-
-    fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        let color = match self.role {
-            OverlayTextRole::Primary => cx.theme.colors.typography.primary,
-            OverlayTextRole::Muted => cx.theme.colors.typography.muted,
-        };
-        let run = cx.text_engine.shape(&self.text, self.size);
-        cx.text_engine.draw(&run, rect.x, rect.y, color, cx.scene);
-    }
-
-    fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
-        false
-    }
-
-    fn id(&self) -> WidgetInternalId {
-        self.id
-    }
-
-    fn hit_testable(&self) -> bool {
-        false
-    }
-
-    fn debug_type_name(&self) -> &'static str {
-        "OverlayText"
-    }
-}
-
 fn overlay_menu_items() -> Vec<MenuItem> {
     vec![
         MenuItem::ActionRow {
@@ -250,15 +172,8 @@ fn add_overlay_caption(
     z: i16,
     text: impl Into<String>,
 ) {
-    cx.tree.add_child(
-        parent,
-        Box::new(
-            OverlayText::new(text.into().to_ascii_uppercase(), OverlayTextRole::Primary)
-                .with_size(12.0),
-        ),
-        None,
-        z,
-    );
+    cx.tree
+        .add_child(parent, Box::new(SectionHeader::new(text.into())), None, z);
 }
 
 fn add_overlay_section(
@@ -268,10 +183,11 @@ fn add_overlay_section(
     title: impl Into<String>,
     subtitle: impl Into<String>,
 ) -> i16 {
-    add_overlay_caption(cx, parent, z, title);
+    cx.tree
+        .add_child(parent, Box::new(SectionHeader::new(title.into())), None, z);
     cx.tree.add_child(
         parent,
-        Box::new(OverlayText::new(subtitle.into(), OverlayTextRole::Muted).with_size(12.0)),
+        Box::new(AuxiliaryText::new(subtitle.into())),
         None,
         z + 1,
     );
@@ -417,17 +333,23 @@ impl ShowcaseScreen {
 
         cx.tree.add_child(
             outer,
-            Box::new(SectionHeader::new("Overlays and Windows").with_secondary(
+            Box::new(SectionHeader::new("Overlays and Windows")),
+            None,
+            0,
+        );
+        cx.tree.add_child(
+            outer,
+            Box::new(AuxiliaryText::new(
                 "Transient UI surfaces, real modal routing, and verified multi-window runtime state.",
             )),
             None,
-            0,
+            1,
         );
 
         let mut z = add_overlay_section(
             cx,
             outer,
-            1,
+            2,
             "Surface controls",
             "Actions exercise ownership; live routing is summarized below.",
         );

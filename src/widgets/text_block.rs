@@ -75,6 +75,17 @@ impl TextBlock {
         self
     }
 
+    pub(crate) fn set_font_size(&mut self, size: f32) {
+        if (self.font_size - size).abs() > f32::EPSILON {
+            self.font_size = size;
+            self.invalidate_cache();
+        }
+    }
+
+    pub(crate) fn set_color(&mut self, color: Option<Color>) {
+        self.color = color;
+    }
+
     /// Set the text content (runtime mutation)
     ///
     /// SPEC-HAL-158 INV-DIRTY-1: Automatic invalidation on state mutation.
@@ -151,6 +162,20 @@ impl TextBlock {
             self.text_selection = Some(ReadOnlyTextSelection::new(policy, self.text.clone()));
         }
         self
+    }
+
+    pub fn set_selection_policy(&mut self, policy: TextSelectionPolicy) {
+        if policy == TextSelectionPolicy::Disabled {
+            self.text_selection = None;
+        } else {
+            match &mut self.text_selection {
+                Some(sel) => sel.set_policy(policy),
+                None => {
+                    self.text_selection =
+                        Some(ReadOnlyTextSelection::new(policy, self.text.clone()));
+                }
+            }
+        }
     }
 
     fn is_selectable(&self) -> bool {
@@ -505,5 +530,25 @@ impl Widget for TextBlock {
 
     fn hit_testable(&self) -> bool {
         self.is_selectable()
+    }
+
+    fn focusable(&self) -> bool {
+        self.is_selectable()
+    }
+
+    fn capture_eligible(&self) -> bool {
+        self.is_selectable()
+    }
+
+    fn on_capture_leave(&mut self, _cx: &mut EventContext) {
+        if let Some(ref mut sel) = self.text_selection {
+            if sel.policy() == TextSelectionPolicy::OnCapture {
+                sel.clear();
+            }
+        }
+    }
+
+    fn debug_type_name(&self) -> &'static str {
+        "TextBlock"
     }
 }

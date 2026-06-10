@@ -4,6 +4,14 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.28.0-alpha] — 2026-06-10
+
+### Added
+- **Selectable section and auxiliary text primitives** (`src/widgets/section_header.rs`, `src/widgets/auxiliary_text.rs`, `src/widgets/text_block.rs`, `examples/showcase/tab_overlays.rs`) — adds `AuxiliaryText` as a compact muted supporting-copy widget, reworks `SectionHeader` into the compact all-caps visual style, enables read-only selection for section headers and auxiliary descriptions, and routes both widgets through wrapping `TextBlock` layout so long text reports natural wrapped height instead of clipping as a single line.
+
+### Fixed
+- **Overlay readout physical-pixel snapping** (`src/widgets/readout.rs`, `examples/showcase/tab_overlays.rs`) — routes reusable readout borders through the renderer's physical-pixel border path and snaps remaining one-pixel rules to the active scene scale factor so same-type readout edges render with consistent thickness.
+
 ## [0.27.9-alpha] — 2026-06-09
 
 ### Fixed

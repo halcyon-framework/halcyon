@@ -1362,13 +1362,14 @@ Multiple commands in one response:
 Available widget types:
   Layout: Flex, Container, GroupBox, ScrollArea
   Input: TextField, TextArea, ComboBox, Checkbox, Switch, Slider, SpinBox, RadioGroup, SegmentedControl, RangeSlider, TimePicker, DatePickerField, ColorPickerField
-  Display: Label, TextBlock, SectionHeader, ProgressBar, BusyIndicator, Gauge, LinearGauge, Sparkline, Divider
+  Display: Label, AuxiliaryText, TextBlock, SectionHeader, ProgressBar, BusyIndicator, Gauge, LinearGauge, Sparkline, Divider
   Spacers: FixedSpacer, FlexSpacer
   Action: Button
 
 Config keys by type:
   Flex: "direction" ("row"|"column"), "spacing" (number), "padding" (number)
   Label: "text" (string)
+  AuxiliaryText: "text" (string)
   TextBlock: "text" (string), "font_size" (number), "align" ("left"|"center"|"right")
   SectionHeader: "text" (string), "secondary" (string, optional)
   TextField: "placeholder" (string)

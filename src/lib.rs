@@ -36,6 +36,7 @@ pub mod prelude {
     pub use crate::model::date_value::*;
     pub use crate::widgets::date_picker::*;
     // SPEC-HAL-011 v2.0: Tier-1 Widgets
+    pub use crate::widgets::auxiliary_text::*;
     pub use crate::widgets::button::*;
     pub use crate::widgets::container::*;
     pub use crate::widgets::divider::*;

@@ -320,7 +320,7 @@ fn ask_for_widgets(llm: &Arc<LlmClient>, section_name: &str) -> Option<Vec<Widge
         "The section '{}' needs widgets.\n\
          List what should go in it.\n\
          Respond with ONLY a JSON array. Each item: {{\"type\": \"WidgetType\", \"label\": \"Display label\"}}\n\
-         Available types: Label, TextField, TextArea, Checkbox, Switch, Slider, SpinBox, ComboBox, Button, \
+         Available types: Label, AuxiliaryText, TextField, TextArea, Checkbox, Switch, Slider, SpinBox, ComboBox, Button, \
          Gauge, LinearGauge, Sparkline, ProgressBar, BusyIndicator, Divider.\n\
          Example: [{{\"type\": \"TextField\", \"label\": \"Username\"}}, {{\"type\": \"Checkbox\", \"label\": \"Remember me\"}}]",
         section_name
@@ -456,6 +456,7 @@ fn extract_json_array(text: &str) -> Option<String> {
 fn parse_widget_entries_fallback(text: &str) -> Option<Vec<WidgetEntry>> {
     let valid_types = [
         "Label",
+        "AuxiliaryText",
         "TextField",
         "TextArea",
         "Checkbox",
@@ -572,7 +573,7 @@ fn compile_widget(w: &WidgetEntry) -> Value {
         "SpinBox" => json!({ "min": 0, "max": 100, "value": 0, "label": label }),
         "ComboBox" => json!({ "options": ["Option 1", "Option 2", "Option 3"] }),
         "Button" => json!({ "text": label }),
-        "Label" | "SectionHeader" => json!({ "text": label }),
+        "Label" | "AuxiliaryText" | "SectionHeader" => json!({ "text": label }),
         "Divider" => json!({}),
         "BusyIndicator" => json!({ "label": label }),
         _ => json!({ "text": label }),
