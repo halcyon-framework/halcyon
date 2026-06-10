@@ -8,7 +8,7 @@
 
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
+use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::paint::{Color, ZIndex};
 use crate::core::text_engine::TextEngine;
 use crate::core::text_selection::{
@@ -85,19 +85,29 @@ fn selection_enabled(policy: TextSelectionPolicy) -> bool {
     policy != TextSelectionPolicy::Disabled
 }
 
+fn one_physical_px(scale: f32) -> f32 {
+    1.0 / scale
+}
+
 fn readout_border(cx: &mut PaintContext, rect: RectF, color: Color, z: ZIndex) {
-    cx.scene
-        .push_rect(RectF::new(rect.x, rect.y, rect.width, 1.0), color, z, None);
+    let px = one_physical_px(cx.scene.scale_factor());
+    cx.scene.push_border_rect(rect, color, px, z, None);
+}
+
+fn readout_horizontal_rule(
+    cx: &mut PaintContext,
+    x: f32,
+    y: f32,
+    width: f32,
+    color: Color,
+    z: ZIndex,
+) {
+    let scale = cx.scene.scale_factor();
+    let x0 = snap_to_physical(x, scale);
+    let x1 = snap_to_physical(x + width, scale);
+    let y0 = snap_to_physical(y, scale);
     cx.scene.push_rect(
-        RectF::new(rect.x, rect.bottom() - 1.0, rect.width, 1.0),
-        color,
-        z,
-        None,
-    );
-    cx.scene
-        .push_rect(RectF::new(rect.x, rect.y, 1.0, rect.height), color, z, None);
-    cx.scene.push_rect(
-        RectF::new(rect.right() - 1.0, rect.y, 1.0, rect.height),
+        RectF::new(x0, y0, (x1 - x0).max(0.0), one_physical_px(scale)),
         color,
         z,
         None,
@@ -440,11 +450,13 @@ impl ReadoutTable {
             2,
             None,
         );
-        cx.scene.push_rect(
-            RectF::new(rect.x + 1.0, rect.y + header_h, rect.width - 2.0, 1.0),
+        readout_horizontal_rule(
+            cx,
+            rect.x + 1.0,
+            rect.y + header_h,
+            rect.width - 2.0,
             colors.borders.default,
             4,
-            None,
         );
 
         let mut x = rect.x + pad_x;
@@ -475,11 +487,13 @@ impl ReadoutTable {
                 1,
                 None,
             );
-            cx.scene.push_rect(
-                RectF::new(rect.x + 1.0, y + row_h - 1.0, rect.width - 2.0, 1.0),
+            readout_horizontal_rule(
+                cx,
+                rect.x + 1.0,
+                y + row_h - 1.0,
+                rect.width - 2.0,
                 colors.borders.subtle,
                 3,
-                None,
             );
 
             let mut x = rect.x + pad_x;

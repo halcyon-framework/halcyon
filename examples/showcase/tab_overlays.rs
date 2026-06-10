@@ -16,7 +16,7 @@ use halcyon::core::app::{
 };
 use halcyon::core::event::{Event, EventPhase, FusedInputEvent, PointerButton};
 use halcyon::core::layout::{Constraints, EdgeInsets, FlexParams, LayoutResult};
-use halcyon::core::math::{RectF, Size};
+use halcyon::core::math::{RectF, Size, snap_to_physical};
 use halcyon::core::paint::{Color, ZIndex};
 use halcyon::core::text_selection::TextSelectionPolicy;
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
@@ -284,27 +284,65 @@ fn add_overlay_section(
     z + 3
 }
 
+fn add_overlay_section_gap(cx: &mut ScreenFrameContext<'_>, parent: NodeId, z: i16) -> i16 {
+    cx.tree
+        .add_child(parent, Box::new(FixedSpacer::vertical(4.0)), None, z);
+    z + 1
+}
+
 fn child_rect(cx: &mut ChildWindowPaintContext<'_>, rect: RectF, color: Color, z: ZIndex) {
     let scale = cx.scene.scale_factor();
     cx.scene
         .push_rect(rect.snap_to_physical_pixels(scale), color, z, None);
 }
 
+fn child_one_physical_px(scale: f32) -> f32 {
+    1.0 / scale
+}
+
+fn child_horizontal_rule(
+    cx: &mut ChildWindowPaintContext<'_>,
+    x: f32,
+    y: f32,
+    width: f32,
+    color: Color,
+    z: ZIndex,
+) {
+    let scale = cx.scene.scale_factor();
+    let x0 = snap_to_physical(x, scale);
+    let x1 = snap_to_physical(x + width, scale);
+    let y0 = snap_to_physical(y, scale);
+    cx.scene.push_rect(
+        RectF::new(x0, y0, (x1 - x0).max(0.0), child_one_physical_px(scale)),
+        color,
+        z,
+        None,
+    );
+}
+
+fn child_vertical_rule(
+    cx: &mut ChildWindowPaintContext<'_>,
+    x: f32,
+    y: f32,
+    height: f32,
+    color: Color,
+    z: ZIndex,
+) {
+    let scale = cx.scene.scale_factor();
+    let x0 = snap_to_physical(x, scale);
+    let y0 = snap_to_physical(y, scale);
+    let y1 = snap_to_physical(y + height, scale);
+    cx.scene.push_rect(
+        RectF::new(x0, y0, child_one_physical_px(scale), (y1 - y0).max(0.0)),
+        color,
+        z,
+        None,
+    );
+}
+
 fn child_border(cx: &mut ChildWindowPaintContext<'_>, rect: RectF, color: Color, z: ZIndex) {
-    child_rect(cx, RectF::new(rect.x, rect.y, rect.width, 1.0), color, z);
-    child_rect(
-        cx,
-        RectF::new(rect.x, rect.bottom() - 1.0, rect.width, 1.0),
-        color,
-        z,
-    );
-    child_rect(cx, RectF::new(rect.x, rect.y, 1.0, rect.height), color, z);
-    child_rect(
-        cx,
-        RectF::new(rect.right() - 1.0, rect.y, 1.0, rect.height),
-        color,
-        z,
-    );
+    let px = child_one_physical_px(cx.scene.scale_factor());
+    cx.scene.push_border_rect(rect, color, px, z, None);
 }
 
 fn child_sculpted_rect(
@@ -326,30 +364,11 @@ fn child_sculpted_rect(
             cx.theme.colors.borders.highlight,
         )
     };
-    child_rect(
-        cx,
-        RectF::new(rect.x, rect.y, rect.width, 1.0),
-        near_edge,
-        z + 1,
-    );
-    child_rect(
-        cx,
-        RectF::new(rect.x, rect.y, 1.0, rect.height),
-        near_edge,
-        z + 1,
-    );
-    child_rect(
-        cx,
-        RectF::new(rect.x, rect.bottom() - 1.0, rect.width, 1.0),
-        far_edge,
-        z + 1,
-    );
-    child_rect(
-        cx,
-        RectF::new(rect.right() - 1.0, rect.y, 1.0, rect.height),
-        far_edge,
-        z + 1,
-    );
+    let px = child_one_physical_px(cx.scene.scale_factor());
+    child_horizontal_rule(cx, rect.x, rect.y, rect.width, near_edge, z + 1);
+    child_vertical_rule(cx, rect.x, rect.y, rect.height, near_edge, z + 1);
+    child_horizontal_rule(cx, rect.x, rect.bottom() - px, rect.width, far_edge, z + 1);
+    child_vertical_rule(cx, rect.right() - px, rect.y, rect.height, far_edge, z + 1);
 }
 
 impl ShowcaseScreen {
@@ -660,6 +679,7 @@ impl ShowcaseScreen {
         self.overlay_status_grid_id = Some(live_grid);
         cx.tree.set_flex(live_grid, FlexParams::fixed(148.0));
         z += 1;
+        z = add_overlay_section_gap(cx, outer, z);
 
         z = add_overlay_section(
             cx,
@@ -706,6 +726,7 @@ impl ShowcaseScreen {
         );
         cx.tree.set_flex(window_demo_table, FlexParams::fixed(92.0));
         z += 1;
+        z = add_overlay_section_gap(cx, outer, z);
 
         z = add_overlay_section(
             cx,
@@ -782,6 +803,7 @@ impl ShowcaseScreen {
         );
         cx.tree.set_flex(routing_table, FlexParams::fixed(114.0));
         z += 1;
+        z = add_overlay_section_gap(cx, outer, z);
 
         z = add_overlay_section(
             cx,
@@ -891,9 +913,12 @@ impl ShowcaseScreen {
 
         let header_rect = RectF::new(frame.x, frame.y, frame.width, header_h);
         child_rect(cx, header_rect, cx.theme.colors.surfaces.level1, 2);
-        child_rect(
+        let px = child_one_physical_px(scale);
+        child_horizontal_rule(
             cx,
-            RectF::new(frame.x, header_rect.bottom() - 1.0, frame.width, 1.0),
+            frame.x,
+            header_rect.bottom() - px,
+            frame.width,
             cx.theme.colors.borders.strong,
             5,
         );
@@ -996,9 +1021,11 @@ impl ShowcaseScreen {
         let footer_rect = RectF::new(frame.x, frame.bottom() - footer_h, frame.width, footer_h)
             .snap_to_physical_pixels(scale);
         child_rect(cx, footer_rect, cx.theme.colors.surfaces.level1, 1);
-        child_rect(
+        child_horizontal_rule(
             cx,
-            RectF::new(frame.x, footer_rect.y, frame.width, 1.0),
+            frame.x,
+            footer_rect.y,
+            frame.width,
             cx.theme.colors.borders.strong,
             5,
         );
