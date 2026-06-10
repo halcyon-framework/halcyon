@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.35.0-alpha] — 2026-06-10
+
+### Changed
+- **SPEC-HAL-333 Rev 3 conformance — remove the shortcut snapshot from MenuModel** (`src/model/menu_model.rs`) — per INV-A6 Rev 3 ("hints are derived, never stored") and INV-E3 (single shortcut authority), the per-binding `Shortcut` snapshot is retired with the native machinery it served: the `Binding` struct collapses to a bare `MenuItemId → ActionId` map entry and `bound_shortcut` is removed (its only consumers were three test assertions, adjusted). `bind` behavior is preserved exactly — same registry lookup, same `to_display_string` derivation, same unconditional display-hint slot replacement and clear-on-unregistered. The menu system now holds no `Shortcut` anywhere.
+
 ## [0.34.0-alpha] — 2026-06-10
 
 ### Changed

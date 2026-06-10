@@ -1,4 +1,4 @@
-// SPEC-HAL-333 Rev 2: MenuModel — single source of truth for the application menu.
+// SPEC-HAL-333 Rev 3: MenuModel — single source of truth for the application menu.
 // Owns exactly three tables (INV-A1): structure (MenuItem trees, SPEC-HAL-222),
 // bindings (MenuItemId -> ActionId, SPEC-HAL-020), and live state
 // (MenuItemId -> MenuItemState). No pixels, geometry, theme, focus, or
@@ -8,15 +8,14 @@
 // INV-A4: command identity belongs to the Action System; no menu-local registry.
 // INV-A5: mutation applies to the model immediately and queues the item id
 //         dirty; sync is projection refresh, never an edit channel.
-// INV-A6: shortcut display hints are derived from the bound Action's structured
-//         Shortcut, never authored. The structured Shortcut is snapshotted per
-//         binding for native key equivalents — lawful because Action
-//         definitions are immutable after registration.
+// INV-A6 (Rev 3): shortcut display hints are derived at bind time from the
+//         bound Action's structured Shortcut, never authored and never
+//         stored — the menu system holds no Shortcut anywhere.
 
 use std::collections::HashMap;
 
 use crate::model::menu_item::{MenuItem, MenuItemId};
-use crate::runtime::actions::{ActionId, ActionRegistry, Shortcut};
+use crate::runtime::actions::{ActionId, ActionRegistry};
 
 /// Live, host-mirrored state of one item (SPEC-HAL-333 §1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,18 +31,11 @@ pub struct MenuTitle {
     pub items: Vec<MenuItem>,
 }
 
-/// Per-item command binding (INV-A4 / INV-A6).
-#[derive(Debug, Clone, Copy)]
-struct Binding {
-    action: ActionId,
-    /// Snapshot of the bound Action's structured shortcut at bind time.
-    shortcut: Option<Shortcut>,
-}
-
 /// Single source of truth for the application menu (SPEC-HAL-333 Class A).
 pub struct MenuModel {
     titles: Vec<MenuTitle>,
-    bindings: HashMap<MenuItemId, Binding>,
+    /// Per-item command binding (INV-A4): MenuItemId -> ActionId.
+    bindings: HashMap<MenuItemId, ActionId>,
     state: HashMap<MenuItemId, MenuItemState>,
     /// Item ids mutated since the last drain (INV-A5). Deduplicated, FIFO.
     dirty: Vec<MenuItemId>,
@@ -73,16 +65,19 @@ impl MenuModel {
         });
     }
 
-    /// Bind an activatable leaf to its Action (INV-A4). Snapshots the
-    /// Action's structured Shortcut and writes the derived display hint
-    /// into the item's shortcut slot (INV-A6) — derived output replaces
-    /// any authored hint unconditionally. If the action is not registered
-    /// at bind time, the binding is stored with no shortcut and the slot
-    /// is cleared.
+    /// Bind an activatable leaf to its Action (INV-A4). Derives the display
+    /// hint from the Action's structured Shortcut and writes it into the
+    /// item's shortcut slot (INV-A6 Rev 3) — derived output replaces any
+    /// authored hint unconditionally; an unregistered action clears the
+    /// slot. No Shortcut is stored (the Rev 2 snapshot served native key
+    /// equivalents, retired).
     pub fn bind(&mut self, id: MenuItemId, action: ActionId, registry: &ActionRegistry) {
-        let shortcut = registry.actions.get(&action).and_then(|a| a.shortcut);
-        self.bindings.insert(id, Binding { action, shortcut });
-        let hint = shortcut.map(|s| s.to_display_string());
+        self.bindings.insert(id, action);
+        let hint = registry
+            .actions
+            .get(&action)
+            .and_then(|a| a.shortcut)
+            .map(|s| s.to_display_string());
         if let Some(MenuItem::ActionRow { shortcut: slot, .. }) = self.find_item_mut(id) {
             *slot = hint;
         }
@@ -171,11 +166,7 @@ impl MenuModel {
     }
 
     pub fn bound_action(&self, id: MenuItemId) -> Option<ActionId> {
-        self.bindings.get(&id).map(|b| b.action)
-    }
-
-    pub fn bound_shortcut(&self, id: MenuItemId) -> Option<Shortcut> {
-        self.bindings.get(&id).and_then(|b| b.shortcut)
+        self.bindings.get(&id).copied()
     }
 
     // ------------------------------------------------------------------
@@ -278,7 +269,7 @@ pub(crate) fn find_row(items: &[MenuItem], id: MenuItemId) -> Option<&MenuItem> 
 mod tests {
     use super::*;
     use crate::core::event::KeyCode;
-    use crate::runtime::actions::{Action, ActionScope};
+    use crate::runtime::actions::{Action, ActionScope, Shortcut};
 
     fn noop_handler(_cx: &mut crate::core::app::AppContext) {}
 
@@ -425,7 +416,7 @@ mod tests {
     }
 
     #[test]
-    fn bind_snapshots_shortcut_and_derives_display_hint() {
+    fn bind_derives_display_hint() {
         let mut model = MenuModel::new();
         model.add_title("File", vec![row(1, "Save", false)]);
         let shortcut = Shortcut::new(KeyCode::Character('d'), true, false, false, false);
@@ -434,7 +425,6 @@ mod tests {
         model.bind(1, ActionId(2000), &registry);
 
         assert_eq!(model.bound_action(1), Some(ActionId(2000)));
-        assert_eq!(model.bound_shortcut(1), Some(shortcut));
         match find_row(&model.titles()[0].items, 1) {
             Some(MenuItem::ActionRow { shortcut: slot, .. }) => {
                 assert_eq!(slot.as_deref(), Some("Ctrl+D"));
@@ -460,7 +450,6 @@ mod tests {
         model.bind(1, ActionId(9999), &registry);
 
         assert_eq!(model.bound_action(1), Some(ActionId(9999)));
-        assert_eq!(model.bound_shortcut(1), None);
         match find_row(&model.titles()[0].items, 1) {
             Some(MenuItem::ActionRow { shortcut: slot, .. }) => {
                 assert_eq!(slot.as_deref(), None);
@@ -496,6 +485,6 @@ mod tests {
         let shortcut = Shortcut::new(KeyCode::Character('e'), true, false, true, false);
         let registry = registry_with(2001, Some(shortcut));
         model.bind(10, ActionId(2001), &registry);
-        assert_eq!(model.bound_shortcut(10), Some(shortcut));
+        assert_eq!(model.bound_action(10), Some(ActionId(2001)));
     }
 }
