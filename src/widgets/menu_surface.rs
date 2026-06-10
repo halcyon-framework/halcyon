@@ -155,6 +155,11 @@ impl MenuSurfaceOverlay {
 
         let font_size = cx.theme.typography.font_size;
         let list_colors = &cx.theme.colors.list;
+        // SPEC-HAL-333 emphasis: popups paint on the elevated popover
+        // surface (surfaces.level3 — "Dropdowns, popovers"), not the
+        // in-content list row surface. The light-theme level3 value is a
+        // SPEC-HAL-332 §9 recalibration item and is not changed here.
+        let panel_bg = cx.theme.colors.surfaces.level3;
         let row_height = cx.theme.list_geom.row_height_min.max(MENU_ROW_HEIGHT_MIN);
         let padding_x = cx.theme.list_geom.padding_x.max(MENU_PADDING_X_MIN);
 
@@ -208,7 +213,7 @@ impl MenuSurfaceOverlay {
         // are rendered AFTER text in the overlay pass and would occlude popup text).
         cx.scene.push_border_rect(
             popup_rect,
-            cx.theme.colors.borders.default,
+            cx.theme.colors.borders.strong,
             1.0,
             LAYER_OVERLAY,
             None,
@@ -220,13 +225,13 @@ impl MenuSurfaceOverlay {
             &bg_run,
             popup_rect.x,
             popup_rect.y,
-            list_colors.row_background,
+            panel_bg,
             vec![TextBackgroundSpan {
                 x_offset: 0.0,
                 y_offset: 0.0,
                 width: popup_rect.width,
                 height: popup_height,
-                color: list_colors.row_background,
+                color: panel_bg,
             }],
             POPUP_TEXT_LAYER - 1,
             None,
@@ -244,21 +249,25 @@ impl MenuSurfaceOverlay {
                     disabled,
                     submenu: _,
                 } => {
-                    let text_color = if *disabled {
-                        cx.theme.colors.typography.muted
-                    } else {
-                        list_colors.text
-                    };
-
                     // Don't highlight disabled items
                     let highlighted = highlighted_index == Some(i) && !*disabled;
                     let pressed = self.active_press_index.get() == Some(i) && !*disabled;
-                    let bg_color = if pressed {
-                        list_colors.row_selected_inactive
-                    } else if highlighted {
-                        list_colors.row_hover
+                    // SPEC-HAL-333 emphasis: the highlighted menu row is
+                    // transient selection, not idle hover — it takes the
+                    // sanctioned selection treatment (row_selected +
+                    // text_selected + indicator stripe). Resting rows sit
+                    // on the panel surface.
+                    let text_color = if *disabled {
+                        cx.theme.colors.typography.muted
+                    } else if highlighted || pressed {
+                        list_colors.text_selected
                     } else {
-                        list_colors.row_background
+                        list_colors.text
+                    };
+                    let bg_color = if highlighted || pressed {
+                        list_colors.row_selected
+                    } else {
+                        panel_bg
                     };
 
                     let mut text_x = popup_rect.x + padding_x;

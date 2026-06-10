@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.33.3-alpha] — 2026-06-10
+
+### Fixed
+- **Menu emphasis — popover surface, selection highlight, connected open title** (`src/widgets/menu_surface.rs`, `src/widgets/menu_bar.rs`) — open menus barely read in both themes. Token corrections per SPEC-HAL-332: the popup panel paints the designated popover surface `surfaces.level3` instead of the in-content `list.row_background` (which left the panel darker than the bar it descends from); the popup frame steps up to `borders.strong`; highlighted/pressed rows take the sanctioned selection treatment (`row_selected` + `text_selected`) replacing the inverted hover-stronger-than-pressed pairing; the open bar title paints `surfaces.level3` so title and popup read as one connected surface. Applies uniformly to every MenuSurfaceOverlay consumer (menu bar, ComboBox dropdowns, context menus) — intended. Light-theme `level3` recalibration (SPEC-HAL-332 §9) deliberately not taken here.
+
 ## [0.33.2-alpha] — 2026-06-10
 
 ### Added

@@ -440,8 +440,14 @@ impl Widget for MenuBar {
             let is_open = self.open_title == Some(i);
             let is_hovered = self.hovered_title == Some(i);
             if is_open {
-                cx.scene
-                    .push_rect(abs, controls.background_pressed, LAYER_CONTENT + 1, None);
+                // SPEC-HAL-333 emphasis: the open title paints the popover
+                // surface so title and popup read as one connected surface.
+                cx.scene.push_rect(
+                    abs,
+                    cx.theme.colors.surfaces.level3,
+                    LAYER_CONTENT + 1,
+                    None,
+                );
             } else if is_hovered {
                 cx.scene
                     .push_rect(abs, controls.background_hover, LAYER_CONTENT + 1, None);
