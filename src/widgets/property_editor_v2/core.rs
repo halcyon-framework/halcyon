@@ -163,7 +163,8 @@ pub(crate) struct PropertyEditorCore {
     // --- Drag selection (TreeView pattern) ---
     pub(crate) selection_drag_anchor: Option<u64>,
     pub(crate) selection_drag_active: bool,
-    pub(crate) selection_drag_did_extend: bool,
+    /// Last node during drag (for change detection).
+    pub(crate) selection_drag_last: Option<u64>,
 
     // --- Column resize (outer-managed; TreeView pattern) ---
     pub(crate) hovered_separator: Option<ColumnId>,

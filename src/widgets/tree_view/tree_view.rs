@@ -194,7 +194,7 @@ impl TreeView {
                 selection: OrderedSelectionState::new(SelectionMode::Multi),
                 selection_drag_anchor: None,
                 selection_drag_active: false,
-                selection_drag_did_extend: false,
+                selection_drag_last: None,
                 hovered_separator: None,
                 active_resize_separator: None,
                 hovered_node: None,

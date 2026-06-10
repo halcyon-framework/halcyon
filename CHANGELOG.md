@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.28.1-alpha] — 2026-06-10
+
+### Changed
+- **ListView / TreeView / PropertyEditor v2 — Shift+click range selection commits on press** (`src/widgets/list_view/body.rs`, `src/widgets/tree_view/body.rs`, `src/widgets/tree_view/tree_view.rs`, `src/widgets/property_editor_v2/body.rs`, `src/widgets/property_editor_v2/core.rs`, `src/widgets/property_editor_v2/property_editor.rs`) — ports the List mechanism from 0.23.1-alpha to the remaining range-selection consumers. All three previously armed a drag session on Shift+pointer-down and deferred the selection commit to pointer-up (ExtendTo on click-only, DragSelect/DragEnd on drag). The range now commits immediately on press and the drag stays armed, so a subsequent move keeps extending from the same persistent anchor. Drag continuation dispatches `ExtendTo` instead of `DragSelect` — `DragSelect` re-anchors at the pressed row, which would discard the press-committed range, while `ExtendTo` recomputes `[anchor..target]` from the persistent `anchor_key` on every call and cannot double-count. `DragEnd` is removed with it (it belongs to the DragSelect session mechanism and clears `focus_key`). The dead `drag_did_extend` / `selection_drag_did_extend` flags are deleted; TreeView and PropertyEditor v2 gain `selection_drag_last` for List-style row-change detection during drag.
+
 ## [0.28.0-alpha] — 2026-06-10
 
 ### Added

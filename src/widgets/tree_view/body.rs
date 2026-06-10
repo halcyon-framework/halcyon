@@ -72,8 +72,8 @@ pub(crate) struct TreeViewCore {
     pub(crate) selection_drag_anchor: Option<u64>,
     /// Whether a drag-select gesture is currently active (pointer captured).
     pub(crate) selection_drag_active: bool,
-    /// Whether the pointer actually moved to a different row during drag.
-    pub(crate) selection_drag_did_extend: bool,
+    /// Last node during drag (for change detection).
+    pub(crate) selection_drag_last: Option<u64>,
     /// Currently hovered column separator (if any). Set by TreeView, read by body for paint.
     pub(crate) hovered_separator: Option<ColumnId>,
     /// Currently resizing column separator (if any). Active resize visual has priority over hover.
@@ -812,15 +812,25 @@ impl Widget for TreeViewBody {
                     if let Some(vi) = self.hit_test_row(local_y) {
                         let node_id = self.visible_rows[vi].node_id;
                         if pe.modifiers.shift {
-                            // Arm drag session — do NOT dispatch selection yet.
-                            // Mirrors ListView: defer selection to PointerUp (click-only)
-                            // or PointerMove (drag). Preserves existing anchor_key.
+                            // Commit the range immediately on press, then keep the
+                            // drag armed so a subsequent move keeps extending from
+                            // the same anchor. ExtendTo is replacing — it recomputes
+                            // [anchor..target] from the persistent anchor on every
+                            // call, so the press-time commit plus drag re-apply
+                            // cannot double-count.
                             let mut core = self.core.borrow_mut();
                             core.selection_drag_anchor = Some(node_id);
                             core.selection_drag_active = true;
-                            core.selection_drag_did_extend = false;
+                            core.selection_drag_last = Some(node_id);
+                            let core_ref = &mut *core;
+                            reduce_ordered_selection(
+                                &mut core_ref.selection,
+                                OrderedSelectionAction::ExtendTo { key: node_id },
+                                core_ref.cms.hts(),
+                            );
                             drop(core);
                             cx.capture_pointer(PointerButton::Primary);
+                            cx.invalidate_layout();
                         } else {
                             // Non-shift click: terminate any prior drag session.
                             let action = if pe.modifiers.ctrl || pe.modifiers.meta {
@@ -831,7 +841,7 @@ impl Widget for TreeViewBody {
                             let mut core = self.core.borrow_mut();
                             core.selection_drag_anchor = None;
                             core.selection_drag_active = false;
-                            core.selection_drag_did_extend = false;
+                            core.selection_drag_last = None;
                             let core_ref = &mut *core;
                             reduce_ordered_selection(
                                 &mut core_ref.selection,
@@ -869,24 +879,24 @@ impl Widget for TreeViewBody {
                     if !core_ref.selection_drag_active {
                         return false;
                     }
-                    let anchor = match core_ref.selection_drag_anchor {
-                        Some(a) => a,
-                        None => return false,
-                    };
+                    if core_ref.selection_drag_anchor.is_none() {
+                        return false;
+                    }
                     drop(core_ref);
 
                     if let Some(current_id) = hit_node {
-                        // Only dispatch when pointer reaches a different row than anchor.
-                        if current_id != anchor {
+                        // Only dispatch when the pointer reaches a different row
+                        // than the last one. ExtendTo is replacing — it recomputes
+                        // [anchor..target] from the persistent anchor on every
+                        // call, so the press-time commit plus re-apply here
+                        // cannot double-count.
+                        if self.core.borrow().selection_drag_last != hit_node {
                             let mut core = self.core.borrow_mut();
-                            core.selection_drag_did_extend = true;
+                            core.selection_drag_last = hit_node;
                             let core_ref = &mut *core;
                             reduce_ordered_selection(
                                 &mut core_ref.selection,
-                                OrderedSelectionAction::DragSelect {
-                                    anchor,
-                                    current: current_id,
-                                },
+                                OrderedSelectionAction::ExtendTo { key: current_id },
                                 core_ref.cms.hts(),
                             );
                             drop(core);
@@ -900,31 +910,12 @@ impl Widget for TreeViewBody {
                     if !core.selection_drag_active {
                         return false;
                     }
-                    let did_extend = core.selection_drag_did_extend;
-                    let anchor_row = core.selection_drag_anchor;
 
-                    if did_extend {
-                        // Actual drag occurred: finalize DragSelect session.
-                        let core_ref = &mut *core;
-                        reduce_ordered_selection(
-                            &mut core_ref.selection,
-                            OrderedSelectionAction::DragEnd,
-                            core_ref.cms.hts(),
-                        );
-                    } else if let Some(row_id) = anchor_row {
-                        // SHIFT+Click with no movement: extend from existing anchor
-                        // to clicked row (mirrors ListView's action_extend_to_row).
-                        let core_ref = &mut *core;
-                        reduce_ordered_selection(
-                            &mut core_ref.selection,
-                            OrderedSelectionAction::ExtendTo { key: row_id },
-                            core_ref.cms.hts(),
-                        );
-                    }
-
+                    // Range gesture: selection was committed on press and during
+                    // any drag-move. Just clear drag state.
                     core.selection_drag_anchor = None;
                     core.selection_drag_active = false;
-                    core.selection_drag_did_extend = false;
+                    core.selection_drag_last = None;
                     drop(core);
                     cx.release_pointer();
                     cx.invalidate_layout();

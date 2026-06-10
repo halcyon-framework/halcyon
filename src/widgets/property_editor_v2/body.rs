@@ -1058,16 +1058,23 @@ impl Widget for PropertyEditorBody {
                     }
 
                     if pe.modifiers.shift {
-                        // Shift+Click: arm a drag session. Selection
-                        // dispatches on PointerUp (DragEnd if the pointer
-                        // moved to a different row, ExtendTo otherwise —
-                        // mirrors ListView's action_extend_to_row pattern).
+                        // Shift+Click: commit the range immediately on press
+                        // through the intent funnel, then keep the drag armed
+                        // so a subsequent move keeps extending from the same
+                        // anchor. ExtendTo is replacing — it recomputes
+                        // [anchor..target] from the persistent anchor on every
+                        // call, so the press-time commit plus drag re-apply
+                        // cannot double-count.
                         let mut core = self.core.borrow_mut();
                         core.selection_drag_anchor = Some(node_id);
                         core.selection_drag_active = true;
-                        core.selection_drag_did_extend = false;
+                        core.selection_drag_last = Some(node_id);
+                        core.dispatch_intent(PEIntent::Selection(
+                            OrderedSelectionAction::ExtendTo { key: node_id },
+                        ));
                         drop(core);
                         cx.capture_pointer(PointerButton::Primary);
+                        cx.invalidate_layout();
                     } else {
                         // Plain or Ctrl/Meta click. Clear any prior drag
                         // state (defensive — should already be clear),
@@ -1102,7 +1109,7 @@ impl Widget for PropertyEditorBody {
                         let mut core = self.core.borrow_mut();
                         core.selection_drag_anchor = None;
                         core.selection_drag_active = false;
-                        core.selection_drag_did_extend = false;
+                        core.selection_drag_last = None;
                         core.dispatch_intent(PEIntent::Selection(action));
                         if let Some(column_id) = cell_col {
                             core.dispatch_intent(PEIntent::Column(ColumnIntent::To { column_id }));
@@ -1121,26 +1128,26 @@ impl Widget for PropertyEditorBody {
                     };
 
                     if move_drag_active {
-                        let anchor = match anchor_opt {
-                            Some(a) => a,
-                            None => return false,
-                        };
+                        if anchor_opt.is_none() {
+                            return false;
+                        }
                         let Some(rect) = cx.widget_global_rect() else {
                             return false;
                         };
                         let local_y = pe.global_pos.1 - rect.y;
                         if let Some(vi) = self.hit_test_row(local_y) {
                             let current_id = self.visible_rows[vi].node_id;
-                            // Only dispatch when pointer reaches a row
-                            // different from the anchor.
-                            if current_id != anchor {
+                            // Only dispatch when the pointer reaches a row
+                            // different from the last one. ExtendTo is
+                            // replacing — it recomputes [anchor..target] from
+                            // the persistent anchor on every call, so the
+                            // press-time commit plus re-apply here cannot
+                            // double-count.
+                            if self.core.borrow().selection_drag_last != Some(current_id) {
                                 let mut core = self.core.borrow_mut();
-                                core.selection_drag_did_extend = true;
+                                core.selection_drag_last = Some(current_id);
                                 core.dispatch_intent(PEIntent::Selection(
-                                    OrderedSelectionAction::DragSelect {
-                                        anchor,
-                                        current: current_id,
-                                    },
+                                    OrderedSelectionAction::ExtendTo { key: current_id },
                                 ));
                                 drop(core);
                                 cx.invalidate_layout();
@@ -1194,28 +1201,13 @@ impl Widget for PropertyEditorBody {
                     if !drag_active {
                         return false;
                     }
-                    let (did_extend, anchor_row) = {
-                        let core = self.core.borrow();
-                        (core.selection_drag_did_extend, core.selection_drag_anchor)
-                    };
 
-                    // Compute the terminal action:
-                    //   did_extend → DragEnd (commit the drag-built range).
-                    //   else (Shift+Click with no movement) → ExtendTo
-                    //   (extend from existing anchor to clicked row).
-                    let terminal = if did_extend {
-                        Some(OrderedSelectionAction::DragEnd)
-                    } else {
-                        anchor_row.map(|key| OrderedSelectionAction::ExtendTo { key })
-                    };
-
+                    // Range gesture: selection was committed on press and
+                    // during any drag-move. Just clear drag state.
                     let mut core = self.core.borrow_mut();
                     core.selection_drag_anchor = None;
                     core.selection_drag_active = false;
-                    core.selection_drag_did_extend = false;
-                    if let Some(action) = terminal {
-                        core.dispatch_intent(PEIntent::Selection(action));
-                    }
+                    core.selection_drag_last = None;
                     drop(core);
 
                     cx.release_pointer();

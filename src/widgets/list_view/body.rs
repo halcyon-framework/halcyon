@@ -82,7 +82,7 @@ pub struct ListViewBody<S: DataSource> {
     //   - Pointer captured (via cx.capture_pointer on range Down)
     //   - drag_active == true
     //   - drag_is_range == true
-    //   On finalize: all 5 drag fields cleared deterministically.
+    //   On finalize: all 4 drag fields cleared deterministically.
     //
     // =========================================================================
     /// Drag selection active.
@@ -91,8 +91,6 @@ pub struct ListViewBody<S: DataSource> {
     drag_anchor: Option<RowId>,
     /// Last row during drag (for change detection).
     drag_last: Option<RowId>,
-    /// Whether drag extended selection (moved to different row).
-    drag_did_extend: bool,
     /// Whether this drag is a range operation (policy returned ExtendToRow).
     drag_is_range: bool,
 
@@ -123,7 +121,6 @@ impl<S: DataSource> ListViewBody<S> {
             drag_active: false,
             drag_anchor: None,
             drag_last: None,
-            drag_did_extend: false,
             drag_is_range: false,
             hovered_row: None,
             host: ExpandableRowHost::new(),
@@ -189,7 +186,6 @@ impl<S: DataSource> ListViewBody<S> {
         self.drag_active = false;
         self.drag_anchor = None;
         self.drag_last = None;
-        self.drag_did_extend = false;
         self.drag_is_range = false;
     }
 
@@ -1191,18 +1187,16 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
 
                         if self.drag_active && self.drag_is_range {
                             let hit_row = self.hit_test_row(local_y);
-                            if let (Some(anchor), Some(current_row)) = (self.drag_anchor, hit_row) {
+                            if let (Some(_anchor), Some(current_row)) = (self.drag_anchor, hit_row)
+                            {
                                 if self.drag_last != hit_row {
+                                    // Extend selection to current row. ExtendTo is
+                                    // replacing — it recomputes [anchor..target]
+                                    // from the persistent anchor on every call, so
+                                    // the press-time commit plus re-apply here
+                                    // cannot double-count.
                                     let mut core = self.core.borrow_mut();
-                                    // On first extension, set anchor to drag start row.
-                                    if !self.drag_did_extend {
-                                        core.action_select_row(anchor);
-                                    }
-                                    // Extend selection to current row.
                                     core.action_extend_to_row(current_row);
-                                    if self.drag_anchor != hit_row {
-                                        self.drag_did_extend = true;
-                                    }
                                     self.drag_last = hit_row;
                                 }
                             }
@@ -1277,12 +1271,20 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
 
                             if is_range {
                                 // Range operation: capture pointer for potential drag.
-                                // Don't change selection until Move (preserves anchor for click-only).
                                 cx.capture_pointer(PointerButton::Primary);
+                                // Commit the range immediately on press, then arm
+                                // the drag so a subsequent move keeps extending
+                                // from the same anchor.
+                                {
+                                    let mut core = self.core.borrow_mut();
+                                    for intent in &intents {
+                                        core.substrate.handle_intent(intent);
+                                    }
+                                    core.set_focus_by_row_id(row_id);
+                                }
                                 self.drag_active = true;
                                 self.drag_anchor = Some(row_id);
                                 self.drag_last = Some(row_id);
-                                self.drag_did_extend = false;
                                 self.drag_is_range = true;
                             } else {
                                 // Non-range: dispatch intents immediately.
@@ -1306,21 +1308,12 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 PointerEventKind::Up if pe.button == Some(PointerButton::Primary) => {
                     if phase == EventPhase::Capture || phase == EventPhase::Target {
                         if self.drag_active {
-                            let did_extend = self.drag_did_extend;
-                            let anchor_row = self.drag_anchor;
                             let was_range = self.drag_is_range;
 
-                            // Clear drag state.
+                            // Range gesture: selection was committed on press and
+                            // during any drag-move. Just clear drag state.
                             self.finalize_drag();
 
-                            if was_range && !did_extend {
-                                // Range click with no drag movement: extend from ORIGINAL anchor.
-                                // This preserves standard range-click behavior (extend selection).
-                                if let Some(row_id) = anchor_row {
-                                    let mut core = self.core.borrow_mut();
-                                    core.action_extend_to_row(row_id);
-                                }
-                            }
                             // Range gestures never activate, return consumed.
                             if was_range {
                                 return true;

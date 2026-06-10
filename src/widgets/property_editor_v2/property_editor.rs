@@ -222,7 +222,7 @@ impl PropertyEditor {
                 // --- Drag selection ---
                 selection_drag_anchor: None,
                 selection_drag_active: false,
-                selection_drag_did_extend: false,
+                selection_drag_last: None,
 
                 // --- Column resize ---
                 hovered_separator: None,
