@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.35.3-alpha] — 2026-06-10
+
+### Changed
+- **Password text field mask glyph** (`src/widgets/text_field.rs`) — changes SecureEntry masking from the full black-circle glyph to the smaller bullet glyph, keeping password geometry, caret movement, selection spans, and hit testing on the same cached mask-advance path.
+
 ## [0.35.2-alpha] — 2026-06-10
 
 ### Fixed

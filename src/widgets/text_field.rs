@@ -51,8 +51,8 @@ use crate::widgets::text_document::TextDocument;
 use crate::widgets::text_layout_cache::TextLayoutCache;
 use std::cell::Cell;
 
-const PASSWORD_MASK_GLYPH: char = '●';
-const PASSWORD_MASK_TEXT: &str = "●";
+const PASSWORD_MASK_GLYPH: char = '•';
+const PASSWORD_MASK_TEXT: &str = "•";
 
 // ============================================================================
 // TextFieldConfig
@@ -1018,7 +1018,7 @@ mod config_enforcement_tests {
         field.state.layout_cache.set_lines_for_test(1, 20.0);
         field.state.layout_cache.clear_stale_for_test();
 
-        assert_eq!(field.password_mask_text(), "●●●");
+        assert_eq!(field.password_mask_text(), "•••");
         assert_eq!(field.caret_x_from_boundaries(0), 0.0);
         assert_eq!(field.caret_x_from_boundaries(1), 10.0);
         assert_eq!(field.caret_x_from_boundaries(3), 20.0);
