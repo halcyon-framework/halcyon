@@ -1307,7 +1307,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
     /// during the layout pass. Returning true causes app.rs to mark layout dirty,
     /// which guarantees resolve_layout_geometry() runs this frame.
     fn sync_scroll(&mut self, scroll_y: f32) -> bool {
-        let mut core = self.core.borrow_mut();
+        let core = self.core.borrow_mut();
         let prev = core.cms.hts().scroll_offset();
         if (scroll_y - prev).abs() < 0.01 {
             return false;

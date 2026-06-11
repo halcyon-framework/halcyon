@@ -323,7 +323,9 @@ impl CellMechanicsSubstrate {
         if needs_measurement {
             self.measure_elastic_content_widths(cx, scale_factor);
         }
-        self.hts.borrow_mut().resolve_geometry(available_width, scale_factor);
+        self.hts
+            .borrow_mut()
+            .resolve_geometry(available_width, scale_factor);
     }
 
     /// Measure max content width per elastic column by shaping every
@@ -370,7 +372,9 @@ impl CellMechanicsSubstrate {
             // No cell source — nothing to measure. Clear elastic content
             // widths (revert to flex_share behavior).
             for col_id in &elastic_columns {
-                self.hts.borrow_mut().set_column_content_width(*col_id, None);
+                self.hts
+                    .borrow_mut()
+                    .set_column_content_width(*col_id, None);
             }
             return;
         };
@@ -426,7 +430,9 @@ impl CellMechanicsSubstrate {
             } else {
                 None
             };
-            self.hts.borrow_mut().set_column_content_width(*col_id, value);
+            self.hts
+                .borrow_mut()
+                .set_column_content_width(*col_id, value);
         }
         self.content_width_cache_revision = current_revision;
         self.content_width_cache_scale = scale_factor;
@@ -739,7 +745,12 @@ impl CellMechanicsSubstrate {
             }
         }
 
-        let slots: Vec<_> = self.hts.borrow().try_column_layout()?.body_slots().collect();
+        let slots: Vec<_> = self
+            .hts
+            .borrow()
+            .try_column_layout()?
+            .body_slots()
+            .collect();
 
         let geometry_x = local_x + scroll_x;
         let col_id = slots

@@ -380,7 +380,7 @@ impl PropertyEditor {
     /// `add_name_column` or `add_value_column`. Returns `true` on
     /// success, `false` if the ID is not registered to this PE.
     pub fn set_column_elastic(&mut self, column_id: ColumnId) -> bool {
-        let mut core = self.core.borrow_mut();
+        let core = self.core.borrow_mut();
 
         let known = core.name_column_id == Some(column_id)
             || core.value_column_ids.iter().any(|&id| id == column_id);
@@ -986,7 +986,7 @@ impl Widget for PropertyEditor {
 
             if is_expand_key && recursive {
                 let changed = {
-                    let mut core = self.core.borrow_mut();
+                    let core = self.core.borrow_mut();
                     core.cms.hts_mut().expand_subtree_by_id(focus_id)
                 };
                 if changed {
@@ -1001,7 +1001,7 @@ impl Widget for PropertyEditor {
 
             if is_collapse_key && recursive {
                 let changed = {
-                    let mut core = self.core.borrow_mut();
+                    let core = self.core.borrow_mut();
                     core.cms.hts_mut().collapse_subtree_by_id(focus_id)
                 };
                 if changed {
@@ -1023,7 +1023,7 @@ impl Widget for PropertyEditor {
                 // is safe. Matches TreeView's pattern at
                 // tree_view.rs:592-595.
                 let snap = {
-                    let mut core = self.core.borrow_mut();
+                    let core = self.core.borrow_mut();
                     let visible = core.cms.hts_mut().visible_rows();
                     visible
                         .iter()
@@ -1069,7 +1069,7 @@ impl Widget for PropertyEditor {
                 // HTS::visible_rows takes &mut self — see expand-path
                 // snap closure above for the rationale.
                 let snap = {
-                    let mut core = self.core.borrow_mut();
+                    let core = self.core.borrow_mut();
                     let visible = core.cms.hts_mut().visible_rows();
                     visible
                         .iter()

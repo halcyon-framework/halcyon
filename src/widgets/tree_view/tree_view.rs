@@ -186,8 +186,7 @@ impl TreeView {
     /// Create a new TreeView.
     pub fn new() -> Self {
         let link = HorizontalScrollLink::new();
-        let hts: SharedHts =
-            Rc::new(RefCell::new(HierarchicalTabularSubstrate::new()));
+        let hts: SharedHts = Rc::new(RefCell::new(HierarchicalTabularSubstrate::new()));
         let mut cms = CellMechanicsSubstrate::new(Rc::clone(&hts));
         cms.set_editor_factory(Box::new(DefaultCellEditorFactory::new()));
         Self {
@@ -1160,7 +1159,7 @@ impl Widget for TreeView {
                 if let Some(column_id) = hit_sep {
                     // Get visible rows for measurement.
                     let visible_rows = {
-                        let mut core = self.core.borrow_mut();
+                        let core = self.core.borrow_mut();
                         core.cms.hts_mut().visible_rows()
                     };
 

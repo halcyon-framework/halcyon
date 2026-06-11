@@ -2,7 +2,7 @@
 // ListViewCore: shared ListView state
 // =============================================================================
 
-use std::cell::Cell as StdCell;
+use std::cell::{Cell as StdCell, Ref};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -185,7 +185,7 @@ impl<S: DataSource> ListViewCore<S> {
         let row_ids = adapter.fetch_row_ids().to_vec();
         let item_height = 24.0;
         let row_heights = RowHeights::with_fixed_height_count(item_height, row_ids.len());
-        let mut cms = CellMechanicsSubstrate::new(std::rc::Rc::new(std::cell::RefCell::new(
+        let cms = CellMechanicsSubstrate::new(std::rc::Rc::new(std::cell::RefCell::new(
             crate::engines::hierarchical::HierarchicalTabularSubstrate::new(),
         )));
         cms.hts_mut().set_row_heights(row_heights.clone());
@@ -560,8 +560,11 @@ impl<S: DataSource> ListViewCore<S> {
         })
     }
 
-    pub fn column_model(&self) -> &ColumnModel {
-        self.cms.hts().column_model()
+    /// Mapped guard over the column model (SPEC-HAL-337 INV-337-A1:
+    /// frame-ephemeral; derive and drop within the call site's statement
+    /// or scope).
+    pub fn column_model(&self) -> Ref<'_, ColumnModel> {
+        Ref::map(self.cms.hts(), |h| h.column_model())
     }
 
     pub fn set_column_visible(&mut self, id: ColumnId, visible: bool) -> bool {

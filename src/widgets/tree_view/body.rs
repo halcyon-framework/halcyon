@@ -256,7 +256,7 @@ impl Widget for TreeViewBody {
         let available_width = constraints.max_width;
         let available_height = constraints.max_height;
 
-        let mut core = self.core.borrow_mut();
+        let core = self.core.borrow_mut();
         core.cms.hts_mut().set_viewport_height(available_height);
 
         // Single engine call — topology evaluated once, returns both visible slice and total count.
@@ -1012,7 +1012,7 @@ impl Widget for TreeViewBody {
     ///
     /// Returns true if offset changed (caller marks layout dirty).
     fn sync_scroll(&mut self, scroll_y: f32) -> bool {
-        let mut core = self.core.borrow_mut();
+        let core = self.core.borrow_mut();
         let prev = core.cms.hts().scroll_offset();
         if (scroll_y - prev).abs() < 0.01 {
             return false;

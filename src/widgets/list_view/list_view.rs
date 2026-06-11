@@ -378,7 +378,7 @@ impl<S: DataSource> ListView<S> {
         let mut core = self.core.borrow_mut();
 
         // Capture baseline.
-        let default_config = ColumnConfigurationState::default_from_model(core.column_model());
+        let default_config = ColumnConfigurationState::default_from_model(&*core.column_model());
         core.default_column_config = Some(default_config);
 
         // Load persisted config if available.
@@ -386,9 +386,14 @@ impl<S: DataSource> ListView<S> {
         if let Some(key) = core.view_config_key() {
             let raw_json = core.config_store.as_ref().and_then(|s| s.load(&key));
             if let Some(raw) = raw_json {
-                if let Some(config) =
-                    view_config::column_config_from_raw_json(&key, raw, core.column_model())
-                {
+                // Guard discipline (SPEC-HAL-337 INV-337-A1): bind the parse
+                // result in its own statement so the column-model guard drops
+                // here — an if-let scrutinee's temporaries live through the
+                // block and would hold `core` immutably across the mutable
+                // call below (E0502).
+                let config =
+                    view_config::column_config_from_raw_json(&key, raw, &*core.column_model());
+                if let Some(config) = config {
                     core.apply_column_configuration(&config);
                 }
             }
@@ -639,7 +644,7 @@ impl<S: DataSource> ListView<S> {
                 // Save if persistence enabled.
                 if let Some(key) = core.view_config_key() {
                     if let Some(ref store) = core.config_store {
-                        view_config::save_column_config(core.column_model(), &key, store.as_ref());
+                        view_config::save_column_config(&*core.column_model(), &key, store.as_ref());
                     }
                 }
                 if let Some(body_id) = core.body_widget_id {
@@ -659,7 +664,7 @@ impl<S: DataSource> ListView<S> {
                         if let Some(key) = core.view_config_key() {
                             if let Some(ref store) = core.config_store {
                                 view_config::save_column_config(
-                                    core.column_model(),
+                                    &*core.column_model(),
                                     &key,
                                     store.as_ref(),
                                 );
@@ -684,7 +689,7 @@ impl<S: DataSource> ListView<S> {
                         if let Some(key) = core.view_config_key() {
                             if let Some(ref store) = core.config_store {
                                 view_config::save_column_config(
-                                    core.column_model(),
+                                    &*core.column_model(),
                                     &key,
                                     store.as_ref(),
                                 );
@@ -702,7 +707,7 @@ impl<S: DataSource> ListView<S> {
                 core.set_column_scroll_domain(id, ColumnScrollDomain::PinnedLeft);
                 if let Some(key) = core.view_config_key() {
                     if let Some(ref store) = core.config_store {
-                        view_config::save_column_config(core.column_model(), &key, store.as_ref());
+                        view_config::save_column_config(&*core.column_model(), &key, store.as_ref());
                     }
                 }
                 if let Some(body_id) = core.body_widget_id {
@@ -715,7 +720,7 @@ impl<S: DataSource> ListView<S> {
                 core.set_column_scroll_domain(id, ColumnScrollDomain::PinnedRight);
                 if let Some(key) = core.view_config_key() {
                     if let Some(ref store) = core.config_store {
-                        view_config::save_column_config(core.column_model(), &key, store.as_ref());
+                        view_config::save_column_config(&*core.column_model(), &key, store.as_ref());
                     }
                 }
                 if let Some(body_id) = core.body_widget_id {
@@ -728,7 +733,7 @@ impl<S: DataSource> ListView<S> {
                 core.set_column_scroll_domain(id, ColumnScrollDomain::Scrollable);
                 if let Some(key) = core.view_config_key() {
                     if let Some(ref store) = core.config_store {
-                        view_config::save_column_config(core.column_model(), &key, store.as_ref());
+                        view_config::save_column_config(&*core.column_model(), &key, store.as_ref());
                     }
                 }
                 if let Some(body_id) = core.body_widget_id {

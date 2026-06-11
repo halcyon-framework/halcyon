@@ -4,7 +4,10 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
-## [0.36.0-alpha] — 2026-06-11
+## [0.37.0-alpha] — 2026-06-11
+
+### Changed
+- **SPEC-HAL-337 stage 1 — shared topology substrate handle (`SharedHts`)** (`src/engines/hierarchical/mod.rs`, `src/engines/cell_mechanics/mod.rs`, `src/widgets/tree_view/{tree_view,body}.rs`, `src/widgets/property_editor_v2/{core,property_editor,body}.rs`, `src/widgets/list_view/{core,body,footer,list_view}.rs`) — the topology substrate moves behind a single shared handle: `pub type SharedHts = Rc<RefCell<HierarchicalTabularSubstrate>>` (INV-337-O1, one instance per topology). `CellMechanicsSubstrate::new` now takes the handle; `hts()`/`hts_mut()` return frame-ephemeral `Ref`/`RefMut` guards (INV-337-A1) and `hts_handle()` exposes a clone; `hts_mut` is `&self` via interior mutability. TreeView holds its own handle clone so its `hts()`/`hts_mut()` signatures survive unchanged, plus a new `hts_handle()`. `ListViewCore::column_model()` returns `Ref<'_, ColumnModel>` via `Ref::map`. Consumer call sites adapted mechanically under bounded rules: `&*` coercions at `reduce_ordered_selection` oracle and `&ColumnModel` argument positions, guard hoists at chained-borrow statements, an if-let scrutinee bound to a local in `ListView::finalize_config` to end the guard before the mutable call, and twelve migration-born `unused_mut` removals. Ownership form only — no behavior change; stage 2 (`HtsOwnership`/`with_hts`) and stage 3 (mutation routing, 337 §4) follow. Gate: check clean; `try_enter_edit`/`tree`/`temporal` test filters green.
 
 ### Added
 - **ListView real Checkbox cell mechanics consumer** (`src/widgets/list_view/body.rs`, `src/widgets/list_view/core.rs`, `src/engines/cell_mechanics/mod.rs`, `src/widgets/tabular_view/data_adapter.rs`, `examples/showcase/tab_list_view.rs`) — ListView bool cells now consume the extracted `CellMechanicsSubstrate` always-mounted Checkbox path used by PropertyEditor v2 instead of the fallback CMS bool painter. Inline CMS paint is suppressed for bool cells, real `Checkbox` children are mounted and synchronized from realized cells, and `DataSource::commit_cell` gives ListView a default-compatible commit seam. The Showcase ListView adds a `Checkbox` column backed by mutable demo state to prove the round-trip.

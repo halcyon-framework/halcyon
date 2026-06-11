@@ -207,7 +207,7 @@ impl Widget for PropertyEditorBody {
         // runs (mirrors TreeView's composite-level resolve at
         // `tree_view.rs:805`). `column_layout()` and `total_width()` would
         // panic in debug otherwise (assert_resolved_for_epoch).
-        let mut core = self.core.borrow_mut();
+        let core = self.core.borrow_mut();
         core.cms.hts_mut().set_viewport_height(available_height);
         let (visible, total_count) = core.cms.hts_mut().visible_rows_with_total();
         let row_height = core.cms.hts().row_height();
@@ -1401,7 +1401,7 @@ impl Widget for PropertyEditorBody {
     /// Mirror of `TreeViewBody::sync_scroll` at
     /// `src/widgets/tree_view/body.rs:910-918`.
     fn sync_scroll(&mut self, scroll_y: f32) -> bool {
-        let mut core = self.core.borrow_mut();
+        let core = self.core.borrow_mut();
         let prev = core.cms.hts().scroll_offset();
         if (scroll_y - prev).abs() < 0.01 {
             return false;
