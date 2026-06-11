@@ -1,7 +1,9 @@
 # SPEC-HAL-260: PropertyEditor & Grid Specialization Model
 
 **Author:** Daedalus
-**Status:** Active (Revised April 2026)
+**Status:** Superseded — by SPEC-HAL-260A (PropertyEditor).
+
+> **Supersession notice:** The implementation built against this SPEC — PropertyEditor v1 — has been deleted (commit `a72904e2`); PropertyEditor v2 was promoted to `widgets::property_editor` and is governed by SPEC-HAL-260A, which formally supersedes this document. Retained for historical reference only — do not implement from it.
 **Layer:** Substrate Specialization
 **Depends On:**
 - SPEC-HAL-255 (Column Geometry Engine Extraction) — **COMPLETE**
