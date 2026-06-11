@@ -28,13 +28,14 @@ use halcyon::core::layout::FlexParams;
 use halcyon::core::ordered_selection::SelectionMode;
 use halcyon::core::paint::Color;
 use halcyon::core::widget::Widget;
+use halcyon::core::widget_tree::WidgetTree;
 use halcyon::engines::temporal::{
     ArrowDescriptor, IntervalDescriptor, IntervalEdge, IntervalId, IntervalLayer, IntervalSource,
     IntervalStyle, LanePolicy, MarkerDescriptor, MarkerStyle, TemporalDescriptors,
     TemporalInvalidationEvent, TemporalSubstrate, TimeGeometryEngine, TimeScale,
 };
 use halcyon::model::date_value::DateValue;
-use halcyon::model::time::{from_civil, TimeFrame, TimeRange, Timestamp};
+use halcyon::model::time::{TimeFrame, TimeRange, Timestamp, from_civil};
 use halcyon::model::time_value::TimeValue;
 use halcyon::prelude::*;
 use halcyon::widgets::flex::Flex;
@@ -47,7 +48,11 @@ const WINDOW_HEIGHT: f32 = 420.0;
 
 fn ts(hour: u8, minute: u8) -> Timestamp {
     let date = DateValue::new(2026, 6, 10).expect("valid demo date");
-    from_civil(date, TimeValue::new(hour, minute, None), TimeFrame::default())
+    from_civil(
+        date,
+        TimeValue::new(hour, minute, None),
+        TimeFrame::default(),
+    )
 }
 
 fn span(h0: u8, m0: u8, h1: u8, m1: u8) -> TimeRange {
@@ -209,24 +214,13 @@ impl TimelineStripScreen {
 
 impl Screen for TimelineStripScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-        // Per-frame drive: collection gating, resolution refresh, intent
-        // drain (SPEC-HAL-335 §10: applications drain; widgets only enqueue).
-        if let Some(substrate) = &self.substrate {
-            let mut s = substrate.borrow_mut();
-            s.begin_frame(&mut self.source, None);
-            for intent in s.drain_intents() {
-                println!("[intent] {:?}", intent);
-            }
-        }
-
         if self.built {
             return &mut self.placeholder;
         }
         self.built = true;
 
         // Engine: Hours scale, 64 px/h, anchored 05:00; fixed demo `now`.
-        let mut engine =
-            TimeGeometryEngine::new(ts(5, 0), TimeScale::Hours, 64.0, WINDOW_WIDTH);
+        let mut engine = TimeGeometryEngine::new(ts(5, 0), TimeScale::Hours, 64.0, WINDOW_WIDTH);
         engine.set_now(Some(ts(13, 30)));
 
         let substrate = Rc::new(RefCell::new(TemporalSubstrate::new(
@@ -254,6 +248,20 @@ impl Screen for TimelineStripScreen {
         cx.tree.set_flex(canvas_id, FlexParams::flexible(1.0));
 
         &mut self.placeholder
+    }
+
+    /// Per-frame drive (SPEC-HAL-335 §10: applications drain; widgets only
+    /// enqueue): collection gating, resolution refresh, intent drain.
+    /// `Screen::update` runs every frame regardless of the rebuild flag —
+    /// `build` runs once and stays construction-only.
+    fn update(&mut self, _tree: &mut WidgetTree) {
+        if let Some(substrate) = &self.substrate {
+            let mut s = substrate.borrow_mut();
+            s.begin_frame(&mut self.source, None);
+            for intent in s.drain_intents() {
+                println!("[intent] {:?}", intent);
+            }
+        }
     }
 
     fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
@@ -288,8 +296,7 @@ fn main() {
         .init();
 
     let app = App::new(
-        AppConfig::new("Timeline Strip Demo (SPEC-HAL-336)")
-            .with_size(WINDOW_WIDTH, WINDOW_HEIGHT),
+        AppConfig::new("Timeline Strip Demo (SPEC-HAL-336)").with_size(WINDOW_WIDTH, WINDOW_HEIGHT),
     );
     app.run(TimelineStripScreen::new());
 }
