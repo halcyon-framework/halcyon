@@ -238,7 +238,7 @@ impl PropertyEditorCore {
                 // call also avoids touching last_data_column on no-op
                 // transitions.
                 let prev_focus_key = self.selection.focus_key;
-                let _ = reduce_ordered_selection(&mut self.selection, action, self.cms.hts());
+                let _ = reduce_ordered_selection(&mut self.selection, action, &*self.cms.hts());
                 if self.selection.focus_key != prev_focus_key {
                     self.set_focus_row(self.selection.focus_key);
                 }
@@ -424,7 +424,8 @@ impl PropertyEditorCore {
         // Bind the GeometryView to a local; otherwise the temporary
         // returned by `column_layout()` drops at end-of-expression while
         // `header_slots()`'s iterator still borrows it (E0716).
-        let layout = self.cms.hts().column_layout();
+        let hts = self.cms.hts();
+        let layout = hts.column_layout();
         layout.header_slots().map(|s| s.column_id).collect()
     }
 

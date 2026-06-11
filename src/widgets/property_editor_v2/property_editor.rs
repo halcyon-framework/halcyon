@@ -195,7 +195,9 @@ impl PropertyEditor {
     /// slot when `name_column_id` is `None` (consumer hasn't called
     /// `add_name_column` yet); no panic.
     pub fn new() -> Self {
-        let mut cms = CellMechanicsSubstrate::new();
+        let mut cms = CellMechanicsSubstrate::new(std::rc::Rc::new(std::cell::RefCell::new(
+            crate::engines::hierarchical::HierarchicalTabularSubstrate::new(),
+        )));
         cms.hts_mut().set_row_height(DEFAULT_ROW_HEIGHT);
         cms.set_editor_factory(Box::new(DefaultCellEditorFactory::new()));
 

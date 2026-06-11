@@ -159,7 +159,10 @@ impl<S: DataSource> ListViewBody<S> {
             .as_ref()
             .map_or(0.0, |l| l.get());
         // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
-        let Some(layout) = core.cms.hts().try_column_layout() else {
+        // Guard hoisted (INV-337-A1): try_column_layout borrows from the hts
+        // guard; the slots are consumed on the next statement.
+        let hts = core.cms.hts();
+        let Some(layout) = hts.try_column_layout() else {
             return false;
         };
         let all_slots: Vec<_> = layout.header_slots().collect();
@@ -314,7 +317,8 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             .expect("SPEC-HAL-313: ListViewBody must have current_node set during layout");
         let expansion_changes = {
             let core = self.core.borrow();
-            let expansion = core.cms.hts().expansion();
+            let hts = core.cms.hts();
+            let expansion = hts.expansion();
             self.host.sync(expansion, cx.tree, body_node)
         };
 
@@ -1329,7 +1333,8 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         let core = self.core.borrow();
         // Guard: geometry must be resolved for the current epoch before reads.
         // Post-layout sync may call this before TabularSubstrate::layout() has run.
-        let layout = core.cms.hts().try_column_layout()?;
+        let hts = core.cms.hts();
+        let layout = hts.try_column_layout()?;
         let scroll_x = core
             .horizontal_scroll_link
             .as_ref()

@@ -112,6 +112,10 @@ pub struct HierarchicalTabularSubstrate {
     row_expansion: RowExpansion,
 }
 
+/// SPEC-HAL-337 §2: the only ownership form for the topology substrate.
+/// Handle clones share one instance (INV-337-O1).
+pub type SharedHts = std::rc::Rc<std::cell::RefCell<HierarchicalTabularSubstrate>>;
+
 impl HierarchicalTabularSubstrate {
     /// Create a new HierarchicalTabularSubstrate with default configuration.
     pub fn new() -> Self {

@@ -28,8 +28,10 @@
 // existing scene + text-engine APIs. Layout state mutation is layout-time
 // only; paint methods are `&self` read-only.
 //
-// INV-CMS-001: HTS is owned. No alias, no shared reference. All HTS access
-//              from CMS consumers routes through `hts()` / `hts_mut()`.
+// INV-CMS-001 (amended, SPEC-HAL-337 §2): CMS holds the SharedHts handle to
+//              the one topology instance. All HTS access from CMS consumers
+//              routes through `hts()` / `hts_mut()` (frame-ephemeral guards,
+//              INV-337-A1) or `hts_handle()`.
 // INV-CMS-002: No NEW paint primitives, no pointer or gesture handling, and
 //              no keyboard authority. CMS dispatches through existing
 //              `PaintContext` APIs. Pointer and gesture interpretation, and
@@ -44,7 +46,7 @@
 //              (`u64::MAX` / `f32::NAN`) force first-pass measurement after
 //              cell-source registration.
 
-use std::cell::RefCell;
+use std::cell::{Ref, RefCell, RefMut};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
@@ -59,7 +61,7 @@ use crate::engines::cell_source::{
     Cell, CellEditorFactory, CellSource, EditExitReason, PermissionAction, PermissionQuery,
     PermissionResult, PropertyValue, RowArchetype, Severity,
 };
-use crate::engines::hierarchical::{HierarchicalTabularSubstrate, VisibleRow};
+use crate::engines::hierarchical::{HierarchicalTabularSubstrate, SharedHts, VisibleRow};
 use crate::utils::id::TreeWidgetId;
 use crate::widgets::checkbox::Checkbox;
 use crate::widgets::tabular_view::column::ColumnId;
@@ -144,7 +146,7 @@ pub struct EditOutcome {
 
 /// CellMechanicsSubstrate — composes HTS, adds cell-mechanics state.
 pub struct CellMechanicsSubstrate {
-    hts: HierarchicalTabularSubstrate,
+    hts: SharedHts,
 
     /// Universal cell-access handle. Cloned and pushed in by the consumer
     /// widget when it registers a data source. Read by `prepare_layout`
@@ -238,9 +240,9 @@ pub struct CellMechanicsSubstrate {
 impl CellMechanicsSubstrate {
     /// Construct a new CMS with a default-initialized HTS and an empty
     /// content-width cache (sentinel values force first-pass measurement).
-    pub fn new() -> Self {
+    pub fn new(hts: SharedHts) -> Self {
         Self {
-            hts: HierarchicalTabularSubstrate::new(),
+            hts,
             cell_source: None,
             content_width_cache_revision: u64::MAX,
             content_width_cache_scale: f32::NAN,
@@ -256,16 +258,21 @@ impl CellMechanicsSubstrate {
         }
     }
 
-    /// Read access to the composed HTS.
-    pub fn hts(&self) -> &HierarchicalTabularSubstrate {
-        &self.hts
+    /// Read access to the composed HTS. Frame-ephemeral guard (INV-337-A1).
+    pub fn hts(&self) -> Ref<'_, HierarchicalTabularSubstrate> {
+        self.hts.borrow()
     }
 
-    /// Mutable access to the composed HTS. Consumer widgets that need to
-    /// mutate HTS (set columns, set tree data, set viewport height, etc.)
-    /// route through this accessor.
-    pub fn hts_mut(&mut self) -> &mut HierarchicalTabularSubstrate {
-        &mut self.hts
+    /// Mutable access to the composed HTS. Frame-ephemeral guard
+    /// (INV-337-A1). Consumer widgets that need to mutate HTS (set columns,
+    /// set tree data, set viewport height, etc.) route through this accessor.
+    pub fn hts_mut(&self) -> RefMut<'_, HierarchicalTabularSubstrate> {
+        self.hts.borrow_mut()
+    }
+
+    /// Clone of the shared topology handle (SPEC-HAL-337 §2).
+    pub fn hts_handle(&self) -> SharedHts {
+        Rc::clone(&self.hts)
     }
 
     /// Register the cell source. Setting `None` clears the source; any
@@ -316,7 +323,7 @@ impl CellMechanicsSubstrate {
         if needs_measurement {
             self.measure_elastic_content_widths(cx, scale_factor);
         }
-        self.hts.resolve_geometry(available_width, scale_factor);
+        self.hts.borrow_mut().resolve_geometry(available_width, scale_factor);
     }
 
     /// Measure max content width per elastic column by shaping every
@@ -336,6 +343,7 @@ impl CellMechanicsSubstrate {
 
         let elastic_columns: Vec<ColumnId> = self
             .hts
+            .borrow()
             .column_model()
             .columns()
             .iter()
@@ -362,12 +370,12 @@ impl CellMechanicsSubstrate {
             // No cell source — nothing to measure. Clear elastic content
             // widths (revert to flex_share behavior).
             for col_id in &elastic_columns {
-                self.hts.set_column_content_width(*col_id, None);
+                self.hts.borrow_mut().set_column_content_width(*col_id, None);
             }
             return;
         };
 
-        let row_height = self.hts.row_height();
+        let row_height = self.hts.borrow().row_height();
         // Color-cell swatch + gap. Matches per-variant paint geometry
         // (see TreeView dispatch and future shared paint).
         let swatch_overhead = (row_height - 6.0).max(0.0) + 4.0;
@@ -381,7 +389,8 @@ impl CellMechanicsSubstrate {
         // `CellSource` contract universal across non-PE consumers.
         {
             let source = source_rc.borrow();
-            let topology = self.hts.topology();
+            let hts = self.hts.borrow();
+            let topology = hts.topology();
             let node_count = topology.node_count();
             for i in 0..node_count {
                 let node_id = topology.node_id(i);
@@ -417,7 +426,7 @@ impl CellMechanicsSubstrate {
             } else {
                 None
             };
-            self.hts.set_column_content_width(*col_id, value);
+            self.hts.borrow_mut().set_column_content_width(*col_id, value);
         }
         self.content_width_cache_revision = current_revision;
         self.content_width_cache_scale = scale_factor;
@@ -449,6 +458,7 @@ impl CellMechanicsSubstrate {
 
         let column_ids: Vec<ColumnId> = self
             .hts
+            .borrow()
             .column_layout()
             .body_slots()
             .map(|s| s.column_id)
@@ -477,6 +487,7 @@ impl CellMechanicsSubstrate {
 
         let column_ids: Vec<ColumnId> = self
             .hts
+            .borrow()
             .column_layout()
             .body_slots()
             .map(|s| s.column_id)
@@ -675,8 +686,8 @@ impl CellMechanicsSubstrate {
         first_sorted: usize,
         visible_count: usize,
     ) -> Option<usize> {
-        let row_height = self.hts.row_height();
-        let scroll_offset = self.hts.scroll_offset();
+        let row_height = self.hts.borrow().row_height();
+        let scroll_offset = self.hts.borrow().scroll_offset();
 
         if row_height <= 0.0 || local_y < 0.0 || local_y >= viewport_height {
             return None;
@@ -728,7 +739,7 @@ impl CellMechanicsSubstrate {
             }
         }
 
-        let slots: Vec<_> = self.hts.try_column_layout()?.body_slots().collect();
+        let slots: Vec<_> = self.hts.borrow().try_column_layout()?.body_slots().collect();
 
         let geometry_x = local_x + scroll_x;
         let col_id = slots
@@ -749,7 +760,7 @@ impl CellMechanicsSubstrate {
     /// SPEC-HAL-168 INVARIANT-6: geometry read through the non-panicking
     /// gate; `false` when geometry is unresolved mid-resize.
     pub fn is_on_separator(&self, local_x: f32, scroll_x: f32) -> bool {
-        let slots: Vec<_> = match self.hts.try_column_layout() {
+        let slots: Vec<_> = match self.hts.borrow().try_column_layout() {
             Some(view) => view.body_slots().collect(),
             None => return false,
         };
@@ -837,8 +848,8 @@ impl CellMechanicsSubstrate {
             return;
         }
 
-        let row_height = self.hts.row_height();
-        let scroll_offset = self.hts.scroll_offset();
+        let row_height = self.hts.borrow().row_height();
+        let scroll_offset = self.hts.borrow().scroll_offset();
         let first_sorted = if row_height > 0.0 {
             (scroll_offset / row_height).floor() as usize
         } else {
@@ -852,6 +863,7 @@ impl CellMechanicsSubstrate {
         // sense.
         let body_slot_ids: Vec<ColumnId> = self
             .hts
+            .borrow()
             .column_layout()
             .body_slots()
             .map(|s| s.column_id)
@@ -906,6 +918,7 @@ impl CellMechanicsSubstrate {
         // since the earlier borrow released).
         let slot_geom: HashMap<ColumnId, (f32, f32)> = self
             .hts
+            .borrow()
             .column_layout()
             .body_slots()
             .map(|s| (s.column_id, (s.x, s.width)))
@@ -1079,8 +1092,8 @@ impl CellMechanicsSubstrate {
         let session_snapshot: Option<(u64, ColumnId)> =
             self.edit_session.as_ref().map(|s| (s.row_id, s.column_id));
 
-        let row_height = self.hts.row_height();
-        let scroll_offset = self.hts.scroll_offset();
+        let row_height = self.hts.borrow().row_height();
+        let scroll_offset = self.hts.borrow().scroll_offset();
         let first_sorted = if row_height > 0.0 {
             (scroll_offset / row_height).floor() as usize
         } else {
@@ -1089,6 +1102,7 @@ impl CellMechanicsSubstrate {
 
         let body_slot_ids: Vec<ColumnId> = self
             .hts
+            .borrow()
             .column_layout()
             .body_slots()
             .map(|s| s.column_id)
@@ -1173,6 +1187,7 @@ impl CellMechanicsSubstrate {
         // is NOT cancelled by scroll (SPEC §11.2).
         let slot_geom: HashMap<ColumnId, (f32, f32)> = self
             .hts
+            .borrow()
             .column_layout()
             .body_slots()
             .map(|s| (s.column_id, (s.x, s.width)))
@@ -1198,7 +1213,7 @@ impl CellMechanicsSubstrate {
 
 impl Default for CellMechanicsSubstrate {
     fn default() -> Self {
-        Self::new()
+        Self::new(Rc::new(RefCell::new(HierarchicalTabularSubstrate::new())))
     }
 }
 

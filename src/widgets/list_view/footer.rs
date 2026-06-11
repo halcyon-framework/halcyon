@@ -82,7 +82,8 @@ impl<S: DataSource> ListViewFooter<S> {
             .as_ref()
             .map_or(0.0, |l| l.get());
         // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
-        let Some(layout) = core.cms.hts().try_column_layout() else {
+        let hts = core.cms.hts();
+        let Some(layout) = hts.try_column_layout() else {
             return false;
         };
         let all_slots: Vec<_> = layout.header_slots().collect();

@@ -185,7 +185,9 @@ impl<S: DataSource> ListViewCore<S> {
         let row_ids = adapter.fetch_row_ids().to_vec();
         let item_height = 24.0;
         let row_heights = RowHeights::with_fixed_height_count(item_height, row_ids.len());
-        let mut cms = CellMechanicsSubstrate::new();
+        let mut cms = CellMechanicsSubstrate::new(std::rc::Rc::new(std::cell::RefCell::new(
+            crate::engines::hierarchical::HierarchicalTabularSubstrate::new(),
+        )));
         cms.hts_mut().set_row_heights(row_heights.clone());
         cms.hts_mut()
             .set_tree_data(Self::flat_nodes_from_row_ids(&row_ids));
@@ -799,7 +801,8 @@ impl<S: DataSource> ListViewCore<S> {
     }
 
     fn dispatch_expansion_intent(&mut self, intent: &ExpansionIntent) {
-        let expansion = self.cms.hts_mut().expansion_mut();
+        let mut hts = self.cms.hts_mut();
+        let expansion = hts.expansion_mut();
         match intent {
             ExpansionIntent::Expand { row_id } => {
                 expansion.expand(*row_id);

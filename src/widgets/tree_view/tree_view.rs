@@ -32,7 +32,7 @@ use crate::core::scroll_container::HorizontalScrollLink;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::engines::cell_mechanics::CellMechanicsSubstrate;
 use crate::engines::cell_source::CellSource;
-use crate::engines::hierarchical::{HierarchicalTabularSubstrate, NodeMeta, VisibleRow};
+use crate::engines::hierarchical::{HierarchicalTabularSubstrate, NodeMeta, SharedHts, VisibleRow};
 use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy};
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::cell_editor_factory::DefaultCellEditorFactory;
@@ -108,7 +108,7 @@ pub(crate) fn ensure_focus_visible(core: &mut TreeViewCore, visible_rows: &[Visi
             reduce_ordered_selection(
                 &mut core_ref.selection,
                 OrderedSelectionAction::FocusTo { key: parent_id },
-                core_ref.cms.hts(),
+                &*core_ref.cms.hts(),
             );
             return;
         }
@@ -122,7 +122,7 @@ pub(crate) fn ensure_focus_visible(core: &mut TreeViewCore, visible_rows: &[Visi
         reduce_ordered_selection(
             &mut core_ref.selection,
             OrderedSelectionAction::FocusTo { key: first_id },
-            core_ref.cms.hts(),
+            &*core_ref.cms.hts(),
         );
     }
 }
@@ -165,6 +165,9 @@ impl Default for ResizeState {
 pub struct TreeView {
     id: WidgetInternalId,
     core: Rc<RefCell<TreeViewCore>>,
+    /// Clone of the topology handle inside `core.cms` (INV-337-O1: same
+    /// instance). Lets `hts()`/`hts_mut()` return guards tied to &self.
+    hts: SharedHts,
     header_height: f32,
     footer_height: f32,
     footer_taken: bool,
@@ -183,7 +186,9 @@ impl TreeView {
     /// Create a new TreeView.
     pub fn new() -> Self {
         let link = HorizontalScrollLink::new();
-        let mut cms = CellMechanicsSubstrate::new();
+        let hts: SharedHts =
+            Rc::new(RefCell::new(HierarchicalTabularSubstrate::new()));
+        let mut cms = CellMechanicsSubstrate::new(Rc::clone(&hts));
         cms.set_editor_factory(Box::new(DefaultCellEditorFactory::new()));
         Self {
             id: WidgetInternalId::new(),
@@ -206,6 +211,7 @@ impl TreeView {
                 row_widget_factory: None,
                 cell_source: None,
             })),
+            hts,
             header_height: 24.0,
             footer_height: 0.0,
             footer_taken: false,
@@ -312,14 +318,19 @@ impl TreeView {
         self.core.borrow().cms.hts().revision()
     }
 
-    /// Access HTS (immutable).
+    /// Access HTS (immutable). Frame-ephemeral guard (INV-337-A1).
     pub fn hts(&self) -> std::cell::Ref<'_, HierarchicalTabularSubstrate> {
-        std::cell::Ref::map(self.core.borrow(), |c| c.cms.hts())
+        self.hts.borrow()
     }
 
-    /// Access HTS (mutable).
+    /// Access HTS (mutable). Frame-ephemeral guard (INV-337-A1).
     pub fn hts_mut(&self) -> std::cell::RefMut<'_, HierarchicalTabularSubstrate> {
-        std::cell::RefMut::map(self.core.borrow_mut(), |c| c.cms.hts_mut())
+        self.hts.borrow_mut()
+    }
+
+    /// Clone of the shared topology handle (SPEC-HAL-337 §2).
+    pub fn hts_handle(&self) -> SharedHts {
+        Rc::clone(&self.hts)
     }
 
     /// SPEC-HAL-313 §3.5: Set expansion policy.
@@ -519,7 +530,7 @@ impl TreeView {
         reduce_ordered_selection(
             &mut core_ref.selection,
             OrderedSelectionAction::ClearSelection,
-            core_ref.cms.hts(),
+            &*core_ref.cms.hts(),
         );
     }
 
@@ -530,7 +541,7 @@ impl TreeView {
         reduce_ordered_selection(
             &mut core_ref.selection,
             OrderedSelectionAction::SelectAll,
-            core_ref.cms.hts(),
+            &*core_ref.cms.hts(),
         );
     }
 
@@ -558,7 +569,7 @@ impl TreeView {
             reduce_ordered_selection(
                 &mut core_ref.selection,
                 OrderedSelectionAction::ClearSelection,
-                core_ref.cms.hts(),
+                &*core_ref.cms.hts(),
             );
             drop(core);
             cx.invalidate_layout();
@@ -620,7 +631,7 @@ impl TreeView {
                         OrderedSelectionAction::FocusTo { key: child_id }
                     };
                     let core_ref = &mut *core;
-                    reduce_ordered_selection(&mut core_ref.selection, action, core_ref.cms.hts());
+                    reduce_ordered_selection(&mut core_ref.selection, action, &*core_ref.cms.hts());
                     request_scroll_to_focus(core_ref);
                     drop(core);
                     cx.invalidate_layout();
@@ -693,7 +704,7 @@ impl TreeView {
                         reduce_ordered_selection(
                             &mut core_ref.selection,
                             action,
-                            core_ref.cms.hts(),
+                            &*core_ref.cms.hts(),
                         );
                         request_scroll_to_focus(core_ref);
                         drop(core);
@@ -778,7 +789,7 @@ impl TreeView {
 
         let mut core = self.core.borrow_mut();
         let core_ref = &mut *core;
-        reduce_ordered_selection(&mut core_ref.selection, action, core_ref.cms.hts());
+        reduce_ordered_selection(&mut core_ref.selection, action, &*core_ref.cms.hts());
         request_scroll_to_focus(core_ref);
         drop(core);
         cx.invalidate_layout();

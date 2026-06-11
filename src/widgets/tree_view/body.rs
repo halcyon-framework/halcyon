@@ -227,10 +227,12 @@ impl TreeViewBody {
             .horizontal_scroll_link
             .as_ref()
             .map_or(0.0, |l| l.get());
-        let Some(layout) = core.cms.hts().try_column_layout() else {
+        let hts = core.cms.hts();
+        let Some(layout) = hts.try_column_layout() else {
             return false;
         };
         let slots: Vec<_> = layout.header_slots().collect();
+        drop(hts);
         drop(core);
 
         if slots.len() <= 1 {
@@ -333,7 +335,8 @@ impl Widget for TreeViewBody {
             let (tree_slot_x, tree_slot_width) = {
                 let core = self.core.borrow();
                 let tree_col_id = core.tree_column_id.unwrap();
-                let layout = core.cms.hts().column_layout();
+                let hts = core.cms.hts();
+                let layout = hts.column_layout();
                 let slots: Vec<_> = layout.body_slots().collect();
                 let tree_slot = slots
                     .iter()
@@ -826,7 +829,7 @@ impl Widget for TreeViewBody {
                             reduce_ordered_selection(
                                 &mut core_ref.selection,
                                 OrderedSelectionAction::ExtendTo { key: node_id },
-                                core_ref.cms.hts(),
+                                &*core_ref.cms.hts(),
                             );
                             drop(core);
                             cx.capture_pointer(PointerButton::Primary);
@@ -846,7 +849,7 @@ impl Widget for TreeViewBody {
                             reduce_ordered_selection(
                                 &mut core_ref.selection,
                                 action,
-                                core_ref.cms.hts(),
+                                &*core_ref.cms.hts(),
                             );
                             drop(core);
                             cx.invalidate_layout();
@@ -897,7 +900,7 @@ impl Widget for TreeViewBody {
                             reduce_ordered_selection(
                                 &mut core_ref.selection,
                                 OrderedSelectionAction::ExtendTo { key: current_id },
-                                core_ref.cms.hts(),
+                                &*core_ref.cms.hts(),
                             );
                             drop(core);
                             cx.invalidate_layout();
@@ -1029,7 +1032,8 @@ impl Widget for TreeViewBody {
 
     fn separator_hit_bands(&self) -> Option<Vec<f32>> {
         let core = self.core.borrow();
-        let layout = core.cms.hts().try_column_layout()?;
+        let hts = core.cms.hts();
+        let layout = hts.try_column_layout()?;
         let slots: Vec<_> = layout.header_slots().collect();
         if slots.len() <= 1 {
             return Some(Vec::new());
