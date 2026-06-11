@@ -1,6 +1,7 @@
 # SPEC-HAL-259: HierarchicalTabularSubstrate Architecture
 
 **Status:** Draft (Binding upon adoption)
+**Amended by:** SPEC-HAL-337 (Shared Topology Substrate) — ownership (§4.1) and consumer mutation law (§8)
 **Layer:** Substrate (Structural Engine)
 **Depends On:**
 - SPEC-HAL-158 (Layout Authority & Invalidation Law)
@@ -87,6 +88,19 @@ HierarchicalTabularSubstrate
 HTS owns orchestration only.
 
 Each engine owns its own invariants.
+
+### 4.1 Ownership (SPEC-HAL-337)
+
+The substrate is owned through the shared handle exclusively:
+`SharedHts = Rc<RefCell<HierarchicalTabularSubstrate>>` (SPEC-HAL-337 §2).
+Exactly one instance exists per topology (INV-337-O1). No widget, core,
+or engine holds a by-value `HierarchicalTabularSubstrate` field
+(INV-337-O2). Widgets are projections over an application-level shared
+substrate: a widget may mint the substrate for single-view ergonomics
+(`HtsOwnership::Internal`) or accept an injected handle
+(`HtsOwnership::External`) — the substrate is always behind the handle,
+one code shape, no dual paths. Access is through frame-ephemeral guards
+only (INV-337-A1).
 
 ---
 
@@ -285,6 +299,12 @@ No rendering API.
 No UI events.
 
 No gesture handling.
+
+Consumer mutation flows through the SPEC-HAL-337 §4 mutation law:
+structural state mutates only through deferred intents, never during
+event routing (INV-337-M1); interaction state keeps its existing
+single event-phase write channels (INV-337-M2). The classification of
+mutation classes is owned by SPEC-HAL-337 §4 and is not restated here.
 
 ---
 
