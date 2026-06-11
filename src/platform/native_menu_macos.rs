@@ -50,6 +50,9 @@ declare_class!(
     unsafe impl HalcyonMenuTarget {
         #[method(halcyonMenuItemActivated:)]
         fn halcyon_menu_item_activated(&self, sender: &NSMenuItem) {
+            if !unsafe { sender.isEnabled() } {
+                return;
+            }
             let tag = unsafe { sender.tag() };
             if tag >= 0 {
                 self.ivars().activations.borrow_mut().push(tag as MenuItemId);
@@ -76,7 +79,8 @@ pub struct MacOsMenuHost {
 
 impl MacOsMenuHost {
     pub fn new() -> Self {
-        let mtm = MainThreadMarker::new().expect("MacOsMenuHost must be created on the main thread");
+        let mtm =
+            MainThreadMarker::new().expect("MacOsMenuHost must be created on the main thread");
         let activations = Rc::new(RefCell::new(Vec::new()));
         let target = HalcyonMenuTarget::new(Rc::clone(&activations), mtm);
 
@@ -136,7 +140,10 @@ impl MacOsMenuHost {
                     unsafe {
                         menu_item.setTag(*id as isize);
                         menu_item.setEnabled(
-                            model.item_state(*id).map(|state| state.enabled).unwrap_or(!*disabled),
+                            model
+                                .item_state(*id)
+                                .map(|state| state.enabled)
+                                .unwrap_or(!*disabled),
                         );
                         if selector.is_some() {
                             let target: &AnyObject = self.target.as_super().as_super();
@@ -174,11 +181,12 @@ impl MenuHost for MacOsMenuHost {
         self.items.clear();
 
         let main_menu = make_menu("", self.mtm);
+        let app = NSApplication::sharedApplication(self.mtm);
+        install_application_menu(&main_menu, &app, self.mtm);
         for title in model.titles() {
             self.project_title(&main_menu, &title.title, &title.items, model, registry);
         }
 
-        let app = NSApplication::sharedApplication(self.mtm);
         app.setMainMenu(Some(&main_menu));
         self.main_menu = Some(main_menu);
     }
@@ -217,10 +225,35 @@ impl MenuHost for MacOsMenuHost {
 }
 
 fn make_menu(title: &str, mtm: MainThreadMarker) -> Retained<NSMenu> {
-    unsafe { NSMenu::initWithTitle(mtm.alloc(), &NSString::from_str(title)) }
+    let menu = unsafe { NSMenu::initWithTitle(mtm.alloc(), &NSString::from_str(title)) };
+    unsafe {
+        menu.setAutoenablesItems(false);
+    }
+    menu
 }
 
-fn make_item(title: &str, selector: Option<objc2::runtime::Sel>, key: &str) -> Retained<NSMenuItem> {
+fn install_application_menu(main_menu: &NSMenu, app: &NSApplication, mtm: MainThreadMarker) {
+    let app_menu_item = make_item("", None, "");
+    let app_menu = make_menu("", mtm);
+    let quit_item = make_item("Quit", Some(sel!(terminate:)), "q");
+
+    quit_item.setKeyEquivalentModifierMask(NSCommandKeyMask);
+    unsafe {
+        quit_item.setEnabled(true);
+        let target: &AnyObject = app.as_super().as_super().as_super();
+        quit_item.setTarget(Some(target));
+    }
+
+    app_menu.addItem(&quit_item);
+    app_menu_item.setSubmenu(Some(&app_menu));
+    main_menu.addItem(&app_menu_item);
+}
+
+fn make_item(
+    title: &str,
+    selector: Option<objc2::runtime::Sel>,
+    key: &str,
+) -> Retained<NSMenuItem> {
     unsafe {
         NSMenuItem::initWithTitle_action_keyEquivalent(
             MainThreadMarker::new()
@@ -234,6 +267,10 @@ fn make_item(title: &str, selector: Option<objc2::runtime::Sel>, key: &str) -> R
 }
 
 fn shortcut_projection(shortcut: Shortcut) -> Option<(String, NSEventModifierFlags)> {
+    if is_macos_reserved_shortcut(shortcut) {
+        return None;
+    }
+
     let key = key_equivalent(shortcut.key)?;
     let mut modifiers = NSEventModifierFlags::empty();
 
@@ -251,6 +288,19 @@ fn shortcut_projection(shortcut: Shortcut) -> Option<(String, NSEventModifierFla
     }
 
     Some((key, modifiers))
+}
+
+fn is_macos_reserved_shortcut(shortcut: Shortcut) -> bool {
+    matches!(
+        shortcut,
+        Shortcut {
+            key: KeyCode::Character('q' | 'Q'),
+            ctrl: false,
+            alt: false,
+            shift: false,
+            meta: true,
+        }
+    )
 }
 
 fn key_equivalent(key: KeyCode) -> Option<String> {
@@ -288,4 +338,23 @@ fn key_equivalent(key: KeyCode) -> Option<String> {
 
 fn private_key_equivalent(key: u32) -> Option<String> {
     char::from_u32(key).map(|c| c.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cmd_q_is_not_projected_as_halcyon_native_key_equivalent() {
+        let shortcut = Shortcut::new(KeyCode::Character('q'), false, false, false, true);
+
+        assert!(shortcut_projection(shortcut).is_none());
+    }
+
+    #[test]
+    fn non_reserved_command_shortcut_projects() {
+        let shortcut = Shortcut::new(KeyCode::Character('p'), false, false, false, true);
+
+        assert!(shortcut_projection(shortcut).is_some());
+    }
 }
