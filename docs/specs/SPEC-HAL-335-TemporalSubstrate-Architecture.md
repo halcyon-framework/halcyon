@@ -4,6 +4,7 @@
 
 **Author:** JC
 **Status:** Draft (Binding upon adoption)
+**Amended by:** SPEC-HAL-337 (Shared Topology Substrate) — bound-mode row-geometry source (§7)
 **Layer:** Substrate (Structural Engine)
 **Supersedes:** SPEC-HAL-282 (TimeAxis and TimelineCanvas) — model layer
 **Depends on:**
@@ -209,7 +210,7 @@ pub trait RowSource {
 }
 ```
 
-**Bound mode:** a `RowSource` is attached — canonically the HTS `visible_rows()` projection. Vertical scroll is owned by the row provider (HTS `ScrollState`); the substrate holds **no** vertical scroll field, mirrored or otherwise.
+**Bound mode:** a `RowSource` is attached — canonically a projection of the shared topology substrate (SPEC-HAL-337): row geometry derives from the substrate-published `visible_window()` surface (SPEC-HAL-337 §5, INV-337-R1), fed through this seam by an adapter; timeline widgets never hold the substrate handle (FORBID-337-2). Vertical scroll is owned by the row provider (HTS `ScrollState`); the substrate holds **no** vertical scroll field, mirrored or otherwise.
 
 **Free mode:** no `RowSource`; the substrate presents one implicit row (id 0) spanning the widget height. Lanes (§8) provide internal vertical structure. This is the stage-strip / single-resource manifestation.
 
