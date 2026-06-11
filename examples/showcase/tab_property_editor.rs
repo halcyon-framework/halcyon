@@ -37,7 +37,7 @@ use halcyon::runtime::binding_registry::{
 };
 use halcyon::widgets::flex::Flex;
 use halcyon::widgets::label::Label;
-use halcyon::widgets::property_editor_v2::{
+use halcyon::widgets::property_editor::{
     Cell, CellSource, PropertyDataSource, PropertyEditor, PropertyNode, PropertyNodeKind,
     PropertyValue, RowArchetype,
 };

@@ -4,6 +4,14 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.40.0-alpha] — 2026-06-11
+
+### Removed
+- **PropertyEditor v1 deleted — PE v2 is the sole implementation (JC ruling, 2026-06-11)** (`src/widgets/property_editor/{mod,property_editor,types}.rs` v1 content, `examples/property_editor.rs` v1 example, `src/widgets/mod.rs`) — the SPEC-HAL-260 v1 widget and its five public exports (`PropertyEditor`, `PropertyEditorHandle`, `PropertyDataSource`, `PropertyNode`, `PropertyValue`) are removed; sole external consumer was its own example. Closes the last INV-337-O2 violation (v1's by-value `HierarchicalTabularSubstrate` field). SPEC-HAL-260 supersession marking follows as a separate docs task.
+
+### Changed
+- **PE v2 promoted to the canonical name** (`src/widgets/property_editor_v2/` → `src/widgets/property_editor/`, `examples/property_editor_v2.rs` → `examples/property_editor.rs`, `examples/showcase/{tab_layout,tab_property_editor,tab_workbench}.rs`) — module renamed `widgets::property_editor_v2` → `widgets::property_editor`; example and showcase consumers updated. Content unchanged beyond path references.
+
 ## [0.39.0-alpha] — 2026-06-11
 
 ### Added

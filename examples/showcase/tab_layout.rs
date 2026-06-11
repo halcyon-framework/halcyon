@@ -44,7 +44,7 @@ use halcyon::widgets::list::List;
 use halcyon::widgets::list_view::{CellPainter, DefaultCellPainter, ListView};
 use halcyon::widgets::panel::Panel;
 use halcyon::widgets::progress_bar::ProgressBar;
-use halcyon::widgets::property_editor_v2::{
+use halcyon::widgets::property_editor::{
     Cell as PeCell, CellSource, PropertyDataSource, PropertyEditor, PropertyNode, PropertyNodeKind,
     PropertyValue, RowArchetype,
 };

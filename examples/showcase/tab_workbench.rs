@@ -18,7 +18,7 @@ use halcyon::prelude::*;
 use halcyon::widgets::divider::Divider;
 use halcyon::widgets::groupbox::GroupBox;
 use halcyon::widgets::list_view::{CellPainter, DefaultCellPainter, ListView};
-use halcyon::widgets::property_editor_v2::{
+use halcyon::widgets::property_editor::{
     Cell as PeCell, CellSource, PropertyDataSource, PropertyEditor, PropertyNode, PropertyNodeKind,
     PropertyValue, RowArchetype,
 };

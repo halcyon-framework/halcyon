@@ -1,117 +1,72 @@
 // =============================================================================
-// SPEC-HAL-260: PropertyEditor Widget
+// SPEC-HAL-260A §4.1 / §8.2: PropertyEditor (outer composite)
 // =============================================================================
 //
-// INV-PE-006: No ListView dependency. Composes HTS + ColumnGeometryEngine.
-// Follows TreeView pattern: outer widget + ScrollArea + inner body.
-// =============================================================================
+// Outer widget for PE v2. Owns `PropertyEditorCore` via `Rc<RefCell<...>>`
+// (§8.3), composes the body inside a ScrollArea (typically wrapped by the
+// consumer or a future I-phase helper), and (in subsequent O-phase tasks)
+// will paint the header, route keyboard events, and handle column resize.
+// Mirrors `TreeView`'s structural pattern.
+//
+// O1 scope: skeleton — constructor with default Name + Value columns,
+// `create_body_widget`, minimal Widget impl that resolves column geometry
+// once at composite level and positions a single body child below a
+// reserved header strip. Header paint, keyboard handling, column resize,
+// and any filter/footer come in O2/O3/O4.
 
 use std::any::Any;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use crate::core::event::{
-    CursorIcon, Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEventKind,
-};
+use crate::core::event::{CursorIcon, Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
-use crate::core::ordered_selection::OrderedIndex;
-use crate::core::paint::{LAYER_CONTENT, LAYER_OVERLAY, RoundedCorners, TextBackgroundSpan};
+use crate::core::ordered_selection::{
+    OrderedIndex, OrderedSelectionAction, OrderedSelectionState, SelectionMode,
+};
+use crate::core::scene::LAYER_CONTENT;
+use crate::core::scroll_container::HorizontalScrollLink;
+use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
-use crate::core::widget_tree::NodeId;
-use crate::engines::hierarchical::{HierarchicalTabularSubstrate, NodeMeta, VisibleRow};
-use crate::model::default_selection_resolver::DefaultSelectionResolver;
-use crate::model::selection_resolver::{CommittedValue, OptionId, ResolverHandle};
-use crate::runtime::actions::Shortcut;
-use crate::utils::id::{TreeWidgetId, WidgetInternalId};
-use crate::widgets::combo_box::ComboBox;
-use crate::widgets::disclosure_indicator::paint_disclosure_indicator;
-use crate::widgets::label::Label;
-use crate::widgets::tabular_view::column::{Column, ColumnId, ColumnModel};
-use crate::widgets::tabular_view::row::{RowId, RowProjection};
-use crate::widgets::tabular_view::tree_paint::{self, TreeChromeConfig, TreeRenderData};
-use crate::widgets::text_field::TextField;
+use crate::engines::cell_mechanics::CellMechanicsSubstrate;
+use crate::engines::cell_source::CellSource;
+use crate::model::tabular::column::{Column, ColumnScrollDomain};
+use crate::utils::id::WidgetInternalId;
+use crate::widgets::cell_editor_factory::DefaultCellEditorFactory;
+use crate::widgets::tabular_view::column::ColumnId;
 
-use super::types::{PropertyDataSource, PropertyNode, PropertyValue};
+use super::body::PropertyEditorBody;
+use super::core::{ColumnIntent, PEIntent, PropertyEditorCore};
+use super::footer::PropertyEditorFooter;
+use super::policy::{PropertyEditorPolicy, TabBoundary, TabRowEnd};
+use super::types::{ColumnKind, PropertyDataSource};
 
-// =============================================================================
-// Editor widget factory (SPEC-HAL-260 §6.1)
-// =============================================================================
+/// Default row height for PE rows (pixels). Matches the old PE baseline.
+const DEFAULT_ROW_HEIGHT: f32 = 24.0;
 
-fn linear_to_srgb(c: f32) -> u8 {
-    let s = if c <= 0.0031308 {
-        c * 12.92
-    } else {
-        1.055 * c.powf(1.0 / 2.4) - 0.055
-    };
-    (s * 255.0).round().clamp(0.0, 255.0) as u8
-}
+/// Reserved height for the header strip (pixels). O2 paints the header
+/// background, column titles, and column separators into this region.
+const DEFAULT_HEADER_HEIGHT: f32 = 24.0;
 
-/// Create an editor widget for a PropertyValue.
-/// Mounted on double-click, unmounted on commit/cancel.
-fn create_edit_widget(value: &PropertyValue) -> Option<Box<dyn Widget>> {
-    match value {
-        PropertyValue::Bool(checked) => {
-            let resolver = ResolverHandle::new(DefaultSelectionResolver::strict());
-            let mut cb = ComboBox::new(resolver);
-            let opts: Vec<(OptionId, &str)> = vec![
-                (OptionId::from_raw(0), "No"),
-                (OptionId::from_raw(1), "Yes"),
-            ];
-            cb.set_options(&opts);
-            let idx = if *checked { 1u64 } else { 0u64 };
-            cb.set_input_text(if *checked {
-                "Yes".to_string()
-            } else {
-                "No".to_string()
-            });
-            Some(Box::new(cb))
-        }
-        PropertyValue::String(s) => Some(Box::new(TextField::new().with_text(s.clone()))),
-        PropertyValue::Integer(n) => Some(Box::new(TextField::new().with_text(n.to_string()))),
-        PropertyValue::Float(f) => Some(Box::new(TextField::new().with_text(format!("{:.2}", f)))),
-        PropertyValue::KeyBinding(_) => None, // Keybind capture mode — no widget
-        PropertyValue::Color(c) => {
-            let hex = format!(
-                "#{:02X}{:02X}{:02X}",
-                linear_to_srgb(c.r),
-                linear_to_srgb(c.g),
-                linear_to_srgb(c.b),
-            );
-            Some(Box::new(TextField::new().with_text(hex)))
-        }
-        PropertyValue::Choice { selected, options } => {
-            let resolver = ResolverHandle::new(DefaultSelectionResolver::strict());
-            let mut cb = ComboBox::new(resolver);
-            let opts: Vec<(OptionId, &str)> = options
-                .iter()
-                .enumerate()
-                .map(|(i, s)| (OptionId::from_raw(i as u64), s.as_str()))
-                .collect();
-            cb.set_options(&opts);
-            if *selected < options.len() {
-                cb.set_input_text(options[*selected].clone());
-            }
-            Some(Box::new(cb))
-        }
-        PropertyValue::ReadOnly(_) | PropertyValue::Section => None,
-    }
-}
-
-/// Tree indentation per depth level (pixels).
-const TREE_INDENT_STEP: f32 = 20.0;
-
-/// Width of the tree control zone (disclosure hit area).
-const TREE_CONTROL_WIDTH: f32 = 16.0;
-
-/// Hit-test slop for column separator detection (each side, pixels).
+/// Hit-test slop for column separator detection (pixels, each side).
+/// Mirrors `tree_view::SEPARATOR_HIT_HALF_WIDTH` at tree_view.rs:127.
 const SEPARATOR_HIT_HALF_WIDTH: f32 = 3.0;
 
-// =============================================================================
-// Resize state machine (mirrors TreeView::ResizeState).
-// =============================================================================
-
+/// Column resize state machine. Mirrors TreeView's `ResizeState`
+/// (tree_view.rs:133–145). States: `Idle → Armed → Dragging → Idle`.
+///
+/// - `Armed`: PointerDown landed on a separator. `start_x` and
+///   `initial_width` are captured; no drag has started yet.
+/// - `Dragging`: first PointerMove after Arm transitions here, the
+///   pointer is captured by PE Outer, and subsequent Moves stream
+///   width updates to HTS until PointerUp.
+///
+/// SPEC §10.5 forbids PE Escape handling; consequently there is no
+/// `cancel_resize` path that rolls back to `initial_width` — the
+/// `initial_width` field is kept for shape parity with TreeView but is
+/// unread today. (If a future SPEC amendment ever permits PE-side
+/// Escape, the rollback restores trivially.)
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum ResizeState {
     Idle,
@@ -133,441 +88,394 @@ impl Default for ResizeState {
     }
 }
 
-// =============================================================================
-// Shared core (Rc<RefCell> between PropertyEditor and PropertyEditorBody).
-// =============================================================================
+/// Compute scroll target to reveal the currently focused row.
+///
+/// Sets `core.requested_scroll_y` if the focused row is outside the
+/// viewport. No-op if no row is focused, row height is zero, or the
+/// focused node is no longer in the sorted enumeration. Direct port of
+/// TreeView's `request_scroll_to_focus` at `tree_view.rs:51-72`.
+fn request_scroll_to_focus(core: &mut PropertyEditorCore) {
+    let Some(focus_id) = core.selection.focus_key else {
+        return;
+    };
+    let rh = core.cms.hts().row_height();
+    if rh <= 0.0 {
+        return;
+    }
+    let Some(sorted_index) = core.cms.hts().index_of(focus_id) else {
+        return;
+    };
+    let row_top = sorted_index as f32 * rh;
+    let row_bottom = row_top + rh;
+    let scroll_y = core.cms.hts().scroll_offset();
+    let viewport_h = core.cms.hts().viewport_height();
 
-struct PropertyEditorCore {
-    /// Hierarchical engine composition.
-    hts: HierarchicalTabularSubstrate,
-    /// Property metadata indexed by node_id.
-    nodes: HashMap<u64, PropertyNode>,
-    /// Column IDs for the two-column layout.
-    name_column_id: ColumnId,
-    value_column_id: ColumnId,
-    /// Column titles.
-    column_titles: HashMap<ColumnId, String>,
-    /// Whether the parent PropertyEditor currently has keyboard focus.
-    focused: bool,
-    /// Currently hovered separator (paint-time visual feedback).
-    hovered_separator: Option<ColumnId>,
-    /// Currently active resize separator.
-    active_resize_separator: Option<ColumnId>,
-    /// Data revision (tracks when to re-read properties).
-    data_revision: u64,
-    /// Requested scroll_y for focus reveal.
-    requested_scroll_y: Option<f32>,
-    /// Cached scale factor for geometry resolution.
-    scale_factor: f32,
-    /// Currently focused node_id (for keyboard navigation).
-    focused_node_id: Option<u64>,
-    /// Body widget id for layout invalidation when columns resize.
-    body_widget_id: Option<TreeWidgetId>,
-    /// Data source for commit callbacks. Stored as Rc<RefCell> so
-    /// mounted widget callbacks can call commit().
-    data_source: Option<Rc<RefCell<dyn PropertyDataSource>>>,
-    /// Called when a property value is committed by the user.
-    /// Args: (node_id, new_value).
-    on_property_changed: Option<Box<dyn Fn(u64, &PropertyValue)>>,
-    /// Tree chrome configuration.
-    tree_chrome: TreeChromeConfig,
-    /// Mirror of body's editing_node_id, readable from outer PropertyEditor
-    /// for keyboard guard checks.
-    editing_node_id: Option<u64>,
-    /// TreeWidgetId of the mounted editing widget. Used for event forwarding.
-    editing_child_widget_id: Option<TreeWidgetId>,
-    /// Pending commit set by outer PropertyEditor's keyboard handler.
-    /// Consumed by the body's next layout pass.
-    pending_commit: Option<u64>,
-    /// Pending cancel set by outer PropertyEditor's keyboard handler.
-    /// Consumed by the body's next layout pass.
-    pending_cancel: Option<u64>,
-    /// When true, PropertyEditor captures the next key combination
-    /// for a KeyBinding property. No editor widget is mounted.
-    keybind_capture: bool,
-    /// Active filter query. Case-insensitive substring match on labels.
-    /// None = show all. Empty string = show all.
-    filter_query: Option<String>,
-    /// Revision counter for filter changes. Body checks this
-    /// to know when to re-filter visible_rows.
-    filter_revision: u64,
-    /// All value column IDs (first is primary, same as value_column_id).
-    value_column_ids: Vec<ColumnId>,
-    /// Column index of the cell being edited (0 for primary value).
-    editing_column: usize,
-    /// Current validation error message (shown inline).
-    validation_error: Option<String>,
-    /// Whether the built-in filter bar is enabled.
-    filter_enabled: bool,
-    /// NodeId of the internally created filter TextField.
-    filter_child_node: Option<NodeId>,
-    /// TreeWidgetId of the internal filter TextField.
-    filter_child_widget_id: Option<TreeWidgetId>,
-    /// Height of the filter bar (0.0 if disabled).
-    filter_bar_height: f32,
-    /// NodeId of the ScrollArea child. Stored to avoid
-    /// children ordering ambiguity when filter is added.
-    scroll_area_node: Option<NodeId>,
-    /// TreeWidgetId of the outer PropertyEditor widget.
-    /// Used by body layout to return focus after filter dismiss.
-    outer_widget_id: Option<TreeWidgetId>,
-    /// When true, body layout clears the filter TextField's text.
-    pending_clear_filter_text: bool,
-    /// Node being edited. Set on activation, cleared only by
-    /// successful commit or cancel. Used by Escape handler.
-    /// Decoupled from editing_node_id which is touched by Enter.
-    cancel_node_id: Option<u64>,
-}
-
-impl PropertyEditorCore {
-    /// Apply a committed value: update the local node map, notify the
-    /// data source, and notify the consumer callback.
-    ///
-    /// SPEC-HAL-260 §6.2: Editor commit pipeline.
-    fn commit_value(&mut self, node_id: u64, new_value: PropertyValue) {
-        let column = self.editing_column;
-
-        // Column 0 owns PropertyNode::value; extra columns are managed by the
-        // data source via commit_cell().
-        if column == 0 {
-            if let Some(node) = self.nodes.get_mut(&node_id) {
-                node.value = new_value.clone();
-            }
-        }
-
-        // Notify data source via commit_cell (defaults to commit() for column 0).
-        if let Some(ds) = &self.data_source {
-            ds.borrow_mut()
-                .commit_cell(node_id, column, new_value.clone());
-        }
-
-        // Notify consumer callback.
-        if let Some(cb) = &self.on_property_changed {
-            cb(node_id, &new_value);
-        }
+    if row_top < scroll_y {
+        core.requested_scroll_y = Some(row_top);
+    } else if row_bottom > scroll_y + viewport_h {
+        core.requested_scroll_y = Some(row_bottom - viewport_h);
     }
 }
 
-// =============================================================================
-// PropertyEditor (outer composite widget).
-// =============================================================================
-
-/// PropertyEditor — hierarchical, two-column property inspector.
+/// O3b helper. Compute the next/previous column from `focused_column`
+/// in slot order. Direction is `+1` (Right / next) or `-1` (Left /
+/// previous). Returns `None` when there is no target — empty slot
+/// list, or already at the edge in the requested direction (no wrap
+/// per SPEC §10.2).
 ///
-/// SPEC-HAL-260: Composes HierarchicalTabularSubstrate + ColumnGeometryEngine.
-/// Phase 1: Display only — no editing, no CellHost.
+/// First press with `focused_column = None`: Right starts at the
+/// first slot, Left starts at the last slot. Slot order is the
+/// visual order from HTS column layout (pinned-left, then
+/// scrollable, then pinned-right).
+fn next_column(core: &PropertyEditorCore, direction: i32) -> Option<ColumnId> {
+    let slots: Vec<_> = core.cms.hts().column_layout().header_slots().collect();
+    if slots.is_empty() {
+        return None;
+    }
+    let current_idx = core
+        .cms
+        .focus()
+        .col_id()
+        .and_then(|c| slots.iter().position(|s| s.column_id == c));
+    let target_idx = match (current_idx, direction) {
+        (None, d) if d > 0 => Some(0),
+        (None, _) => Some(slots.len() - 1),
+        (Some(i), d) if d > 0 && i + 1 < slots.len() => Some(i + 1),
+        (Some(i), d) if d < 0 && i > 0 => Some(i - 1),
+        _ => None,
+    };
+    target_idx.map(|i| slots[i].column_id)
+}
+
+/// SPEC-HAL-260A §4.1: outer composite widget. Owns the shared
+/// `PropertyEditorCore` and composes the body below a reserved header
+/// strip.
+///
+/// Mirrors `TreeView`'s structural pattern: the outer holds the core,
+/// `PropertyEditorBody` is a separate widget added as a child (typically
+/// inside a `ScrollArea` between this PE and the body, set up by the
+/// consumer).
 pub struct PropertyEditor {
     id: WidgetInternalId,
     core: Rc<RefCell<PropertyEditorCore>>,
+    /// Reserved height for the header strip. O2 paints into this region.
     header_height: f32,
+    /// Cached body height from the last layout pass. Used by row-axis
+    /// keyboard handling (PageUp/PageDown page size).
+    body_height: f32,
+    /// O4: column resize state machine. `Idle` between drags; `Armed`
+    /// from PointerDown on a separator until first PointerMove;
+    /// `Dragging` while the pointer is captured streaming width
+    /// updates. See `ResizeState` doc above.
     resize_state: ResizeState,
-    /// Cached body widget; created on first access via create_body_widget().
-    body_taken: bool,
-    last_filter_revision: u64,
+    /// I1: reserved height for the optional footer strip. `0.0` (the
+    /// default) means no footer; the second child slot is ignored by
+    /// layout. Set via `set_footer_height` before `create_footer_widget`.
+    footer_height: f32,
+    /// I1: guard against double-creation of the footer child. Mirrors
+    /// `tree_view::TreeView::footer_taken`.
+    footer_taken: bool,
 }
 
 impl PropertyEditor {
-    /// Create a new PropertyEditor with two columns: Name and Value.
+    /// Create a new, empty PropertyEditor (no columns, no data source).
+    ///
+    /// PE is configured via the builders per SPEC-HAL-260A §7.2:
+    /// - `add_name_column(title)` — register the Name / tree column
+    ///   (`ColumnKind::NonData`). Required exactly once before PE is
+    ///   mounted for meaningful rendering. Calling it more than once is
+    ///   a programming error (debug panic).
+    /// - `add_value_column(title)` — register zero or more value columns
+    ///   (`ColumnKind::Data`).
+    /// - `set_data_source(source)` — register a `PropertyDataSource`.
+    /// - `with_policy(policy)` — install a non-default interaction policy
+    ///   (consuming chained builder).
+    ///
+    /// Body's layout / paint degrade to empty rendering for the tree-column
+    /// slot when `name_column_id` is `None` (consumer hasn't called
+    /// `add_name_column` yet); no panic.
     pub fn new() -> Self {
-        let mut hts = HierarchicalTabularSubstrate::new();
-        hts.set_row_height(24.0);
-
-        // Two columns: Name (preferred 200, min 100) and Value (preferred 200, min 80).
-        let name_col = Column::new(200.0).with_min_width(100.0);
-        let value_col = Column::new(200.0).with_min_width(80.0).with_flex(1.0);
-        let name_column_id = name_col.id;
-        let value_column_id = value_col.id;
-        let mut model = ColumnModel::new();
-        model.push(name_col);
-        model.push(value_col);
-        hts.set_columns(model);
-
-        let mut titles = HashMap::new();
-        titles.insert(name_column_id, "Name".to_string());
-        titles.insert(value_column_id, "Value".to_string());
+        let mut cms = CellMechanicsSubstrate::new(std::rc::Rc::new(std::cell::RefCell::new(
+            crate::engines::hierarchical::HierarchicalTabularSubstrate::new(),
+        )));
+        cms.hts_mut().set_row_height(DEFAULT_ROW_HEIGHT);
+        cms.set_editor_factory(Box::new(DefaultCellEditorFactory::new()));
 
         Self {
             id: WidgetInternalId::new(),
             core: Rc::new(RefCell::new(PropertyEditorCore {
-                hts,
-                nodes: HashMap::new(),
-                name_column_id,
-                value_column_id,
-                column_titles: titles,
-                focused: false,
+                // --- Topology + geometry ---
+                cms,
+                column_kinds: HashMap::new(),
+                name_column_id: None,
+                tree_column_id: None,
+                value_column_ids: Vec::new(),
+                column_titles: HashMap::new(),
+                column_readonly: HashSet::new(),
+
+                // --- Property data ---
+                data_source: None,
+                property_nodes: HashMap::new(),
+                data_revision: 0,
+
+                // --- Row-axis selection / focus ---
+                selection: OrderedSelectionState::new(SelectionMode::Multi),
+
+                // --- Drag selection ---
+                selection_drag_anchor: None,
+                selection_drag_active: false,
+                selection_drag_last: None,
+
+                // --- Column resize ---
                 hovered_separator: None,
                 active_resize_separator: None,
-                data_revision: 0,
-                requested_scroll_y: None,
-                scale_factor: 1.0,
-                focused_node_id: None,
+
+                // --- Hover (paint affordance) ---
+                hovered_cell: None,
+                hovered_row: None,
+
+                // --- Body ↔ outer signaling ---
                 body_widget_id: None,
-                data_source: None,
-                on_property_changed: None,
-                tree_chrome: TreeChromeConfig::property_editor(),
-                editing_node_id: None,
-                editing_child_widget_id: None,
-                pending_commit: None,
-                pending_cancel: None,
-                keybind_capture: false,
-                filter_query: None,
-                filter_revision: 0,
-                value_column_ids: Vec::new(),
-                editing_column: 0,
+                requested_scroll_y: None,
+                focused: false,
+                scale_factor: 1.0,
+                horizontal_scroll_link: Some(HorizontalScrollLink::new()),
+
+                // --- Interaction policy ---
+                policy: PropertyEditorPolicy::default(),
+
+                // --- Validation feedback ---
                 validation_error: None,
-                filter_enabled: false,
-                filter_child_node: None,
-                filter_child_widget_id: None,
-                filter_bar_height: 0.0,
-                scroll_area_node: None,
-                outer_widget_id: None,
-                pending_clear_filter_text: false,
-                cancel_node_id: None,
             })),
-            header_height: 24.0,
+            header_height: DEFAULT_HEADER_HEIGHT,
+            body_height: 0.0,
             resize_state: ResizeState::Idle,
-            body_taken: false,
-            last_filter_revision: 0,
+            footer_height: 0.0,
+            footer_taken: false,
         }
     }
 
-    /// Enable or disable the built-in filter bar.
+    // =========================================================================
+    // O1: Builder API (SPEC-HAL-260A §7.2 / §8.2)
+    // =========================================================================
+
+    /// Install a `PropertyEditorPolicy` at construction time (consuming
+    /// builder).
     ///
-    /// When enabled, PropertyEditor creates an internal filter
-    /// TextField above the column headers. Press '/' or 'f' to
-    /// focus it. Escape clears and returns focus to the list.
-    pub fn enable_filter(&mut self, enabled: bool) {
-        self.core.borrow_mut().filter_enabled = enabled;
+    /// Chains with `PropertyEditor::new()`:
+    /// ```ignore
+    /// let pe = PropertyEditor::new().with_policy(my_policy);
+    /// ```
+    ///
+    /// Policy fields cover tab traversal, cursor behavior, wrap policy,
+    /// edit triggers, blur disposition, and other configuration knobs
+    /// per SPEC-HAL-260A §11. Default policy is installed by `new()`;
+    /// this builder replaces it.
+    ///
+    /// SPEC-HAL-260A §8.2 ownership: `policy` is written by Outer (builder
+    /// API). This is the builder entry point.
+    pub fn with_policy(self, policy: PropertyEditorPolicy) -> Self {
+        self.core.borrow_mut().policy = policy;
+        self
     }
 
-    /// Create the body content widget. Add as content of a ScrollArea.
-    pub fn create_body_widget(&mut self) -> PropertyEditorBody {
-        assert!(
-            !self.body_taken,
-            "create_body_widget() called more than once"
+    /// Register the Name column (also the tree column).
+    ///
+    /// Constructs a `ColumnKind::NonData` column with PE-default geometry
+    /// (preferred 200px, min 100px) and forwards to
+    /// `HierarchicalTabularSubstrate::add_column` (SPEC-HAL-165 INV-1 /
+    /// INV-3). Sets both `name_column_id` and `tree_column_id` to
+    /// `Some(id)`; registers PE-side metadata (`column_kinds`,
+    /// `column_titles`).
+    ///
+    /// Returns the allocated `ColumnId`.
+    ///
+    /// SPEC-HAL-260A §7.2: calling `add_name_column` more than once is a
+    /// programming error (debug panic). The Name column is the tree
+    /// column; PE supports exactly one tree column per §7.1.
+    pub fn add_name_column(&mut self, title: impl Into<String>) -> ColumnId {
+        let mut core = self.core.borrow_mut();
+        debug_assert!(
+            core.name_column_id.is_none(),
+            "add_name_column called more than once (SPEC-HAL-260A §7.2)"
         );
-        self.body_taken = true;
-        PropertyEditorBody::new(self.core.clone())
+        let column = Column::new(200.0).with_min_width(100.0);
+        let column_id = core.cms.hts_mut().add_column(column);
+        core.column_kinds.insert(column_id, ColumnKind::NonData);
+        core.column_titles.insert(column_id, title.into());
+        core.name_column_id = Some(column_id);
+        core.tree_column_id = Some(column_id);
+        column_id
     }
 
-    /// Set the data source. Reads properties() and rebuilds the tree.
+    /// Append a value column to PE.
     ///
-    /// SPEC-HAL-260 §6.2: Stored as Rc<RefCell> so mounted editor
-    /// widget callbacks can call commit() on it.
-    pub fn set_data_source(&mut self, source: Rc<RefCell<dyn PropertyDataSource>>) {
-        let (props, revision) = {
-            let s = source.borrow();
-            (s.properties(), s.revision())
-        };
-
-        // Move PropertyNodes into the keyed map.
-        let mut node_map: HashMap<u64, PropertyNode> = HashMap::with_capacity(props.len());
-        for p in props {
-            node_map.insert(p.node_id, p);
-        }
-
-        // Read column configuration from data source.
-        let value_col_labels = source.borrow().value_columns();
-
-        // Create columns: Name + N value columns.
-        let mut model = ColumnModel::new();
-        let name_col = Column::new(200.0).with_min_width(100.0);
-        let name_column_id = name_col.id;
-        model.push(name_col);
-
-        let mut value_column_ids: Vec<ColumnId> = Vec::new();
-        for (i, _label) in value_col_labels.iter().enumerate() {
-            let col = Column::new(200.0)
-                .with_min_width(80.0)
-                .with_flex(if i == 0 { 1.0 } else { 1.0 });
-            value_column_ids.push(col.id);
-            model.push(col);
-        }
-
+    /// Appends a `ColumnKind::Data` column. The **first** value column
+    /// registered gets PE-default elastic geometry (preferred 200px, min
+    /// 80px, flex 1.0); **subsequent** value columns get fixed geometry
+    /// (preferred 200px, min 80px). This honors SPEC-HAL-180
+    /// INV-COL-ELASTIC-1 (at most one elastic column per layout, scoped
+    /// to scrollable). The first-elastic convention matches Unity
+    /// Inspector / VS Properties / typical desktop property panels: the
+    /// primary value column fills remaining horizontal space, auxiliary
+    /// value columns are fixed-width.
+    ///
+    /// Forwards to the substrate
+    /// `HierarchicalTabularSubstrate::add_column` mutator (SPEC-HAL-165
+    /// INV-1 / INV-3) which owns the column model. Updates PE-side
+    /// per-column metadata (`column_kinds`, `column_titles`,
+    /// `value_column_ids`) per SPEC-HAL-260A §8.1 / §8.2.
+    ///
+    /// Returns the `ColumnId` allocated for the new column. Consumers
+    /// store this to address cells in the column via
+    /// `CellSource::cell(row_id, column_id)` and to apply per-cell
+    /// editability via `Cell.editable`.
+    ///
+    /// Multiple calls append additional columns; columns appear in call
+    /// order after the default Name + default Value pair created by
+    /// `new()`.
+    ///
+    /// SPEC-HAL-260A §7.2: builder signature
+    /// `add_value_column(&mut self, title: impl Into<String>) -> ColumnId`.
+    pub fn add_value_column(&mut self, title: impl Into<String>) -> ColumnId {
         let mut core = self.core.borrow_mut();
-        core.hts.set_columns(model);
-        core.name_column_id = name_column_id;
-        core.value_column_id = value_column_ids[0]; // Primary value column
-        core.value_column_ids = value_column_ids.clone();
 
-        // Column titles.
-        let mut titles = HashMap::new();
-        titles.insert(name_column_id, "Name".to_string());
-        for (i, label) in value_col_labels.iter().enumerate() {
-            titles.insert(core.value_column_ids[i], label.clone());
+        // SPEC-HAL-180 INV-COL-ELASTIC-1: at most one elastic column per
+        // layout. The first value column registered becomes the elastic
+        // one (matches the conventional PE shape: primary value column
+        // fills remaining horizontal space, auxiliary value columns are
+        // fixed-width). Subsequent value columns get fixed geometry.
+        let is_first_value_column = core.value_column_ids.is_empty();
+        let mut column = Column::new(200.0).with_min_width(80.0);
+        if is_first_value_column {
+            column = column.with_flex(1.0);
         }
-        core.column_titles = titles;
 
-        core.nodes = node_map;
-        core.data_revision = revision;
-        core.focused_node_id = None;
-        core.data_source = Some(source);
-        drop(core);
-
-        // Build HTS tree data from nodes (no filter on initial load).
-        self.rebuild_hts_data();
+        let column_id = core.cms.hts_mut().add_column(column);
+        core.column_kinds.insert(column_id, ColumnKind::Data);
+        core.column_titles.insert(column_id, title.into());
+        core.value_column_ids.push(column_id);
+        column_id
     }
 
-    /// Rebuild HTS tree data from core.nodes, optionally filtered.
+    /// Override the default elastic-column convention, marking
+    /// `column_id` as the layout's elastic column.
     ///
-    /// When filter_query is Some, only nodes whose label matches
-    /// (plus their parent sections) are included. When None, all
-    /// nodes are included.
+    /// `add_value_column` registers the first value column with
+    /// `flex = 1.0` and subsequent columns with no flex, per
+    /// SPEC-HAL-260A §7.2's default convention (primary value
+    /// column absorbs remaining width). For compositions where a
+    /// non-primary column should absorb the leftover instead — e.g.
+    /// a wide free-text Notes column following narrow Value /
+    /// Default columns — call this method after registration with
+    /// the desired column's ID.
     ///
-    /// This is the ONLY place HTS row data is set. Filter changes
-    /// call this to rebuild the tree.
-    fn rebuild_hts_data(&self) {
-        let mut core = self.core.borrow_mut();
+    /// SPEC-HAL-180 INV-COL-ELASTIC-1 (at most one elastic column
+    /// per layout) is preserved: this method clears flex on every
+    /// PE-registered column (name column + every value column),
+    /// then sets `flex = 1.0` on the target. The end state has
+    /// exactly one elastic column — the target.
+    ///
+    /// `column_id` must be a column previously registered via
+    /// `add_name_column` or `add_value_column`. Returns `true` on
+    /// success, `false` if the ID is not registered to this PE.
+    pub fn set_column_elastic(&mut self, column_id: ColumnId) -> bool {
+        let core = self.core.borrow_mut();
 
-        // Collect all nodes in insertion order (by node_id).
-        let mut all_nodes: Vec<&PropertyNode> = core.nodes.values().collect();
-        all_nodes.sort_by_key(|n| n.node_id);
+        let known = core.name_column_id == Some(column_id)
+            || core.value_column_ids.iter().any(|&id| id == column_id);
+        if !known {
+            return false;
+        }
 
-        // Determine which nodes pass the filter.
-        let filter_query = core.filter_query.clone();
-        let included_ids: std::collections::HashSet<u64> = if let Some(ref query) = filter_query {
-            // First pass: direct label matches.
-            let mut matching: std::collections::HashSet<u64> = std::collections::HashSet::new();
-            for node in &all_nodes {
-                if node.value.is_section() {
-                    continue; // Sections are kept only if children match
-                }
-                if node.label.to_lowercase().contains(query) {
-                    matching.insert(node.node_id);
-                }
-            }
-
-            // Second pass: include parent sections of matching nodes.
-            let mut included = matching.clone();
-            for node in &all_nodes {
-                if matching.contains(&node.node_id) {
-                    if let Some(parent_id) = node.parent_id {
-                        included.insert(parent_id);
-                    }
-                }
-            }
-            included
-        } else {
-            // No filter — include everything.
-            all_nodes.iter().map(|n| n.node_id).collect()
-        };
-
-        // Build filtered NodeMeta list.
-        let filtered_nodes: Vec<&PropertyNode> = all_nodes
-            .iter()
-            .filter(|n| included_ids.contains(&n.node_id))
-            .copied()
+        // Collect every registered column ID, then clear flex on each.
+        // Vec to avoid aliasing the borrow on `core` across `hts.set_column_flex`.
+        let all_ids: Vec<ColumnId> = core
+            .name_column_id
+            .into_iter()
+            .chain(core.value_column_ids.iter().copied())
             .collect();
-
-        // Build id_to_phys for the filtered set.
-        let mut id_to_phys: HashMap<u64, usize> = HashMap::new();
-        for (i, n) in filtered_nodes.iter().enumerate() {
-            id_to_phys.insert(n.node_id, i);
+        for id in &all_ids {
+            core.cms.hts_mut().set_column_flex(*id, None);
         }
+        core.cms.hts_mut().set_column_flex(column_id, Some(1.0));
 
-        let mut has_child_flags = vec![false; filtered_nodes.len()];
-        for n in &filtered_nodes {
-            if let Some(parent_id) = n.parent_id {
-                if let Some(&parent_idx) = id_to_phys.get(&parent_id) {
-                    has_child_flags[parent_idx] = true;
-                }
+        true
+    }
+
+    /// Register a `PropertyDataSource` and rebuild the HTS topology
+    /// from it.
+    ///
+    /// Stores the data source in `core.data_source`, then calls
+    /// `rebuild_hts_data` to convert `data_source.nodes()` into
+    /// `NodeMeta` topology and push to HTS via `hts.set_tree_data`.
+    /// Updates `core.property_nodes` (the keyed `PropertyNode` map
+    /// per SPEC-HAL-260A §8.1) and caches `core.data_revision`.
+    ///
+    /// Calling `set_data_source` while an edit session is active is a
+    /// programming pattern that may leave the edit session referencing
+    /// stale node / column IDs. PE does not clear `edit_session` here;
+    /// the reducer and mounting code (§6) observe stale IDs as transient
+    /// per INV-DLS-1's read-back-after-revision-bump pattern. Consumers
+    /// who swap data sources at runtime should commit or cancel any
+    /// active edit first.
+    ///
+    /// SPEC-HAL-260A §8.2 ownership: `data_source` written by Outer
+    /// (`set_data_source`); `property_nodes` and `data_revision` written
+    /// by Outer (`rebuild_hts_data` after `revision()` change). This is
+    /// the initial-load path; runtime revision-change detection in PE
+    /// Outer's layout pass is a separate concern (next task).
+    pub fn set_data_source(&mut self, source: Rc<RefCell<dyn PropertyDataSource>>) {
+        let mut core = self.core.borrow_mut();
+        // Trait upcast `dyn PropertyDataSource` → `dyn CellSource`. Same
+        // underlying RefCell; CMS reads cell content via the universal
+        // trait. PE keeps the PropertyDataSource handle for `nodes()`.
+        let cell_source: Rc<RefCell<dyn CellSource>> = source.clone();
+        core.cms.set_cell_source(Some(cell_source));
+        core.data_source = Some(source);
+        core.rebuild_hts_data();
+    }
+
+    // =========================================================================
+    // O4: column resize internals (SPEC-HAL-260A §8.2 / §11.2)
+    // =========================================================================
+
+    /// Hit-test header separators against a viewport-local X coordinate.
+    /// Returns the column whose right-edge separator is within
+    /// `SEPARATOR_HIT_HALF_WIDTH` of `local_x`. Skips the rightmost
+    /// column (no separator after it). Direct port of
+    /// `TreeView::hit_test_separator` (tree_view.rs:352–377).
+    ///
+    /// Uses `try_column_layout()` (non-panicking) because geometry may
+    /// not be resolved during event dispatch — same reason TreeView's
+    /// event-path code does (line 358).
+    ///
+    /// Scrollable-domain slots are tested in content-local space
+    /// (`local_x + scroll_x`) to keep hit-bands aligned with their
+    /// painted positions after horizontal scroll.
+    fn hit_test_separator(&self, local_x: f32, local_y: f32) -> Option<ColumnId> {
+        let core = self.core.borrow();
+
+        // SPEC §10.2 / §14.3 symmetry: hit-test skips separators over
+        // section rows so column-resize agrees with paint geometry.
+        // Header strip (local_y < header_height) is always allowed —
+        // sections live in the body only. The predicate derives on
+        // demand from `hts` + `is_section_row` via
+        // `core.is_section_at_body_y`; no stored intermediate, no
+        // paint/hit-test synchronization to drift.
+        if local_y >= self.header_height {
+            let scroll_y = core.cms.hts().scroll_offset();
+            let body_content_y = local_y - self.header_height + scroll_y;
+            if core.is_section_at_body_y(body_content_y) {
+                return None;
             }
         }
 
-        let mut depths = vec![0u32; filtered_nodes.len()];
-        let mut node_metas: Vec<NodeMeta> = Vec::with_capacity(filtered_nodes.len());
-        for (i, n) in filtered_nodes.iter().enumerate() {
-            let depth = match n.parent_id {
-                Some(parent_id) => match id_to_phys.get(&parent_id) {
-                    Some(&parent_idx) => depths[parent_idx] + 1,
-                    None => 0,
-                },
-                None => 0,
-            };
-            depths[i] = depth;
-
-            node_metas.push(NodeMeta {
-                node_id: n.node_id,
-                parent_index: n.parent_id.and_then(|pid| id_to_phys.get(&pid).copied()),
-                depth,
-                has_children: has_child_flags[i],
-                label: n.label.clone(),
-            });
-        }
-
-        core.hts.set_tree_data(node_metas);
-    }
-
-    /// Set callback for property value changes.
-    ///
-    /// SPEC-HAL-260 §6.2: Called after the data source has been notified
-    /// of a commit. Args: (node_id, new_value).
-    pub fn set_on_property_changed<F>(&mut self, callback: F)
-    where
-        F: Fn(u64, &PropertyValue) + 'static,
-    {
-        self.core.borrow_mut().on_property_changed = Some(Box::new(callback));
-    }
-
-    /// Filter visible properties by label substring (case-insensitive).
-    ///
-    /// When a filter is active, only properties whose label contains the
-    /// query are shown. Section headers remain visible when any child
-    /// matches. Empty string or None clears the filter.
-    ///
-    /// Consumer provides the UI (TextField, search bar, etc.) and
-    /// calls this method on change.
-    pub fn set_filter(&mut self, query: &str) {
-        let q = if query.is_empty() {
-            None
-        } else {
-            Some(query.to_lowercase())
-        };
-        let mut core = self.core.borrow_mut();
-        core.filter_query = q;
-        core.filter_revision += 1;
-    }
-
-    /// Clear the active filter. Shows all properties.
-    pub fn clear_filter(&mut self) {
-        let mut core = self.core.borrow_mut();
-        core.filter_query = None;
-        core.filter_revision += 1;
-    }
-
-    /// Force PropertyEditor to re-read from the data source.
-    ///
-    /// Called by consumers when external data changes that aren't
-    /// reflected in revision(). Triggers a full re-read of
-    /// properties() on the next layout pass.
-    pub fn invalidate_data(&mut self) {
-        // Set data_revision to a value that won't match the data source's
-        // revision, forcing a re-read on the next layout pass.
-        self.core.borrow_mut().data_revision = u64::MAX;
-    }
-
-    /// Set tree chrome configuration (guides, disclosure, click behavior).
-    pub fn set_tree_chrome(&mut self, config: TreeChromeConfig) {
-        self.core.borrow_mut().tree_chrome = config;
-    }
-
-    /// Get a handle for external control of this PropertyEditor.
-    ///
-    /// The handle can be stored by the consumer and used to call
-    /// set_filter() / clear_filter() / invalidate_data() from
-    /// outside the widget tree (e.g., from Screen::handle_input
-    /// or a filter TextField callback).
-    pub fn handle(&self) -> PropertyEditorHandle {
-        PropertyEditorHandle {
-            core: self.core.clone(),
-        }
-    }
-
-    /// Hit-test header separators (returns column whose right edge is near `local_x`).
-    fn hit_test_separator(&self, local_x: f32) -> Option<ColumnId> {
-        let core = self.core.borrow();
-        let layout = core.hts.try_column_layout()?;
-        let slots: Vec<_> = layout.header_slots().collect();
+        let scroll_x = core
+            .horizontal_scroll_link
+            .as_ref()
+            .map_or(0.0, |l| l.get());
+        let slots: Vec<_> = core.cms.hts().try_column_layout()?.header_slots().collect();
         drop(core);
 
         if slots.is_empty() {
@@ -576,31 +484,53 @@ impl PropertyEditor {
 
         for slot in &slots[..slots.len().saturating_sub(1)] {
             let sep_x = slot.x + slot.width - 1.0;
-            if (local_x - sep_x).abs() <= SEPARATOR_HIT_HALF_WIDTH {
+            let test_x = if slot.scroll_domain == ColumnScrollDomain::Scrollable {
+                local_x + scroll_x
+            } else {
+                local_x
+            };
+            if (test_x - sep_x).abs() <= SEPARATOR_HIT_HALF_WIDTH {
                 return Some(slot.column_id);
             }
         }
         None
     }
 
-    /// Get the resolved width for a column.
+    /// Resolve a column's current width via the HTS geometry view.
+    /// Returns None if geometry is unresolved this evaluation (e.g.
+    /// pre-first-layout) or the column id is not registered. Mirrors
+    /// `TreeView::get_column_width` (tree_view.rs:408–414).
     fn get_column_width(&self, column_id: ColumnId) -> Option<f32> {
         let core = self.core.borrow();
-        core.hts
+        core.cms
+            .hts()
             .try_column_layout()?
-            .header_slots()
-            .find(|s| s.column_id == column_id)
+            .get(column_id)
             .map(|s| s.width)
     }
 
-    /// Apply column width via HTS.
+    /// Apply a user-initiated column resize via HTS.
+    ///
+    /// Routes through `HierarchicalTabularSubstrate::commit_user_resize`, the
+    /// substrate authority for user-initiated resize gestures. The substrate
+    /// applies SPEC-HAL-165 / SPEC-HAL-169 INVARIANT-5 (clamp, INV-RESIZE-
+    /// CLEARS-ELASTIC, set preferred_width); PE proposes the width only.
+    ///
+    /// `set_column_width` (the raw programmatic setter) is NOT called here —
+    /// that path is for programmatic configuration that must not override
+    /// elastic behavior.
     fn apply_column_width(&mut self, column_id: ColumnId, width: f32) {
         self.core
             .borrow_mut()
-            .hts
-            .set_column_width(column_id, width);
+            .cms
+            .hts_mut()
+            .commit_user_resize(column_id, width);
     }
 
+    /// Commit current resize state: width sticks, all transient
+    /// affordance flags clear. Called from PointerUp (both Armed and
+    /// Dragging paths). Mirrors `TreeView::finalize_resize`
+    /// (tree_view.rs:425–430).
     fn finalize_resize(&mut self) {
         self.resize_state = ResizeState::Idle;
         let mut core = self.core.borrow_mut();
@@ -608,313 +538,43 @@ impl PropertyEditor {
         core.hovered_separator = None;
     }
 
-    fn cancel_resize(&mut self) {
-        if let ResizeState::Dragging {
-            column_id,
-            initial_width,
-            ..
-        } = self.resize_state
-        {
-            self.apply_column_width(column_id, initial_width);
-        }
-        self.finalize_resize();
+    /// I1: set the footer height. `0.0` (default) disables the footer
+    /// band; layout will not reserve space for it and any second child
+    /// is ignored. Mirrors `TreeView::set_footer_height`.
+    pub fn set_footer_height(&mut self, h: f32) {
+        self.footer_height = h;
     }
 
-    fn handle_keyboard(&mut self, cx: &mut EventContext, event: &KeyEvent) -> bool {
-        if !event.is_down {
-            return true; // Consume key-up — prevent spatial nav leak
-        }
-
-        // Escape cancels active resize.
-        if event.key_code == KeyCode::Escape && !matches!(self.resize_state, ResizeState::Idle) {
-            if matches!(self.resize_state, ResizeState::Dragging { .. }) {
-                cx.release_pointer();
-            }
-            self.cancel_resize();
-            cx.invalidate_layout();
-            return true;
-        }
-
-        // Resolve current visible rows for navigation context.
-        let (visible_rows, focused_id) = {
-            let mut core = self.core.borrow_mut();
-            let vrs = core.hts.visible_rows();
-            (vrs, core.focused_node_id)
-        };
-
-        if visible_rows.is_empty() {
-            // No rows to navigate. Absorb navigation keys to prevent
-            // framework spatial nav from stealing focus (e.g., to filter TextField).
-            return matches!(
-                event.key_code,
-                KeyCode::Up
-                    | KeyCode::Down
-                    | KeyCode::Left
-                    | KeyCode::Right
-                    | KeyCode::Tab
-                    | KeyCode::Enter
-            );
-        }
-
-        // Find the index in visible_rows of the currently focused node, or default to 0.
-        let current_vi = focused_id
-            .and_then(|id| visible_rows.iter().position(|vr| vr.node_id == id))
-            .unwrap_or(0);
-
-        match event.key_code {
-            KeyCode::Enter => {
-                // Activate editing for the focused row.
-                return self.activate_editing(cx);
-            }
-            KeyCode::Up => {
-                let new_vi = current_vi.saturating_sub(1);
-                let new_id = visible_rows[new_vi].node_id;
-                let mut core = self.core.borrow_mut();
-                core.focused_node_id = Some(new_id);
-                let body_id = core.body_widget_id;
-                drop(core);
-                self.request_reveal(new_id);
-                cx.invalidate_layout();
-                if let Some(bid) = body_id {
-                    cx.invalidate_layout_by_id(bid);
-                }
-                true
-            }
-            KeyCode::Down => {
-                let new_vi = (current_vi + 1).min(visible_rows.len() - 1);
-                let new_id = visible_rows[new_vi].node_id;
-                let mut core = self.core.borrow_mut();
-                core.focused_node_id = Some(new_id);
-                let body_id = core.body_widget_id;
-                drop(core);
-                self.request_reveal(new_id);
-                cx.invalidate_layout();
-                if let Some(bid) = body_id {
-                    cx.invalidate_layout_by_id(bid);
-                }
-                true
-            }
-            KeyCode::Left => {
-                let vr = &visible_rows[current_vi];
-                if vr.has_children && vr.expanded {
-                    let node_id = vr.node_id;
-                    let body_id = {
-                        let mut core = self.core.borrow_mut();
-                        core.hts.collapse_by_id(node_id);
-                        core.body_widget_id
-                    };
-                    cx.invalidate_layout();
-                    if let Some(bid) = body_id {
-                        cx.invalidate_layout_by_id(bid);
-                    }
-                } else {
-                    // Move to parent if any.
-                    let mut core = self.core.borrow_mut();
-                    let phys = core.hts.topology().index_for_id(vr.node_id);
-                    let parent_id = phys
-                        .and_then(|p| {
-                            core.hts
-                                .topology()
-                                .node_meta(p)
-                                .and_then(|m| m.parent_index)
-                        })
-                        .map(|pi| core.hts.topology().node_id(pi));
-                    if let Some(pid) = parent_id {
-                        core.focused_node_id = Some(pid);
-                        let body_id = core.body_widget_id;
-                        drop(core);
-                        self.request_reveal(pid);
-                        cx.invalidate_layout();
-                        if let Some(bid) = body_id {
-                            cx.invalidate_layout_by_id(bid);
-                        }
-                    }
-                }
-                true
-            }
-            KeyCode::Right => {
-                let vr = &visible_rows[current_vi];
-                if vr.has_children && !vr.expanded {
-                    let node_id = vr.node_id;
-                    let body_id = {
-                        let mut core = self.core.borrow_mut();
-                        core.hts.expand_by_id(node_id);
-                        core.body_widget_id
-                    };
-                    cx.invalidate_layout();
-                    if let Some(bid) = body_id {
-                        cx.invalidate_layout_by_id(bid);
-                    }
-                }
-                true
-            }
-            KeyCode::Tab => {
-                // SPEC-HAL-260 §10: Tab navigates between editable value cells.
-                // Minimal: absorb Tab to prevent framework Tab navigation leak.
-                // Full Tab-to-next-editable implementation is a follow-up task.
-                true
-            }
-            _ => false,
-        }
-    }
-
-    fn handle_text_input(
-        &mut self,
-        cx: &mut EventContext,
-        text_event: &crate::core::event::TextInputEvent,
-    ) -> bool {
-        eprintln!("[PE-HTINPUT] text={:?}", text_event.text,);
-        if text_event.modifiers.ctrl || text_event.modifiers.alt || text_event.modifiers.meta {
-            return false;
-        }
-        if text_event.text.len() != 1 {
-            return false;
-        }
-        let ch = text_event.text.chars().next().unwrap();
-        let key = match ch {
-            'j' | 'J' => KeyCode::Down,
-            'k' | 'K' => KeyCode::Up,
-            'h' | 'H' => KeyCode::Left,
-            'l' | 'L' => KeyCode::Right,
-            'i' => {
-                // Activate editing for the focused row (vim "insert" mode).
-                return self.activate_editing(cx);
-            }
-            '/' | 'f' => {
-                let filter_wid = self.core.borrow().filter_child_widget_id;
-                if let Some(wid) = filter_wid {
-                    cx.redirect_focus(wid);
-                }
-                return true;
-            }
-            _ => return false,
-        };
-        let ke = KeyEvent {
-            key_code: key,
-            is_down: true,
-            is_repeat: false,
-            modifiers: text_event.modifiers,
-            text: None,
-        };
-        self.handle_keyboard(cx, &ke)
-    }
-
-    /// Activate editing for the currently focused row.
+    /// I1: create the footer widget (`PropertyEditorFooter`).
     ///
-    /// Sets editing_node_id on core. Body layout syncs from core
-    /// on the next layout pass.
-    fn activate_editing(&mut self, cx: &mut EventContext) -> bool {
-        let core = self.core.borrow();
-        let focused_id = core.focused_node_id;
-        drop(core);
-
-        let Some(nid) = focused_id else {
-            return false;
-        };
-
-        let should_activate = {
-            let core = self.core.borrow();
-            core.nodes.get(&nid).map_or(false, |p| {
-                p.editable
-                    && !matches!(p.value, PropertyValue::Section | PropertyValue::ReadOnly(_))
-            })
-        };
-
-        if !should_activate {
-            return false;
-        }
-
-        let mut core = self.core.borrow_mut();
-        core.editing_node_id = Some(nid);
-        core.cancel_node_id = Some(nid);
-        core.editing_column = 0;
-        let body_id = core.body_widget_id;
-        drop(core);
-
-        // Clear keybind capture from any previous editing session.
-        self.core.borrow_mut().keybind_capture = false;
-
-        // Check if KeyBinding — set keybind capture mode.
-        let is_keybinding = self
-            .core
-            .borrow()
-            .nodes
-            .get(&nid)
-            .map_or(false, |p| matches!(p.value, PropertyValue::KeyBinding(_)));
-        if is_keybinding {
-            self.core.borrow_mut().keybind_capture = true;
-        }
-
-        cx.invalidate_layout();
-        if let Some(bid) = body_id {
-            cx.invalidate_layout_by_id(bid);
-        }
-        true
+    /// Call this before adding PE to the widget tree. Add the returned
+    /// footer as the second child of `PropertyEditor` (after the
+    /// `ScrollArea` body child). Mirrors `TreeView::create_footer_widget`.
+    ///
+    /// Panics if called more than once.
+    pub fn create_footer_widget(&mut self) -> PropertyEditorFooter {
+        assert!(
+            !self.footer_taken,
+            "create_footer_widget() called more than once"
+        );
+        self.footer_taken = true;
+        PropertyEditorFooter::new(self.core.clone())
     }
 
-    /// Request a scroll-to-row reveal for the given node_id.
-    fn request_reveal(&mut self, node_id: u64) {
-        let mut core = self.core.borrow_mut();
-        let rh = core.hts.row_height();
-        if rh <= 0.0 {
-            return;
-        }
-        let Some(sorted_index) = core.hts.index_of(node_id) else {
-            return;
-        };
-        let row_top = sorted_index as f32 * rh;
-        let row_bottom = row_top + rh;
-        let scroll_y = core.hts.scroll_offset();
-        let viewport_h = core.hts.viewport_height();
-        if row_top < scroll_y {
-            core.requested_scroll_y = Some(row_top);
-        } else if row_bottom > scroll_y + viewport_h {
-            core.requested_scroll_y = Some(row_bottom - viewport_h);
-        }
+    /// Create the body content widget (`PropertyEditorBody`).
+    ///
+    /// Call this before adding PE to the widget tree. Add the returned
+    /// body as the content of a `ScrollArea`, then add the `ScrollArea`
+    /// as a child of this PropertyEditor. Mirrors
+    /// `TreeView::create_body_widget`.
+    pub fn create_body_widget(&self) -> PropertyEditorBody {
+        PropertyEditorBody::new(self.core.clone())
     }
 }
 
 impl Default for PropertyEditor {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-/// External control handle for PropertyEditor.
-///
-/// Obtained via `PropertyEditor::handle()`. Can be stored and
-/// used to control the PropertyEditor from outside the widget
-/// tree — e.g., a filter TextField callback, or
-/// Screen::handle_input for keyboard-driven filter toggle.
-#[derive(Clone)]
-pub struct PropertyEditorHandle {
-    core: Rc<RefCell<PropertyEditorCore>>,
-}
-
-impl PropertyEditorHandle {
-    /// Filter visible properties by label substring (case-insensitive).
-    pub fn set_filter(&self, query: &str) {
-        let q = if query.is_empty() {
-            None
-        } else {
-            Some(query.to_lowercase())
-        };
-        let mut core = self.core.borrow_mut();
-        core.filter_query = q;
-        core.filter_revision += 1;
-    }
-
-    /// Clear the active filter. Shows all properties.
-    pub fn clear_filter(&self) {
-        let mut core = self.core.borrow_mut();
-        core.filter_query = None;
-        core.filter_revision += 1;
-        core.pending_clear_filter_text = true;
-    }
-
-    /// Force re-read from the data source.
-    pub fn invalidate_data(&self) {
-        self.core.borrow_mut().data_revision = u64::MAX;
     }
 }
 
@@ -928,102 +588,37 @@ impl Widget for PropertyEditor {
         let w = constraints.max_width;
         let h = constraints.max_height;
         let header_h = self.header_height;
-        let self_node = children.first().and_then(|c| cx.tree.parent(*c));
+        let footer_h = self.footer_height;
+        let body_h = (h - header_h - footer_h).max(0.0);
+        self.body_height = body_h;
 
-        // Resolve column geometry once at composite level.
+        // Resolve column geometry once at composite level — before any
+        // child layout. Body is a pure consumer of resolved geometry
+        // (mirrors TreeView at tree_view.rs:805). CMS owns the
+        // content-width measurement cache (SPEC-HAL-180) and the HTS
+        // resolve call; prepare_layout consolidates both into a single
+        // call gated on data-revision / scale changes.
         let sf = self.core.borrow().scale_factor;
-        self.core.borrow_mut().hts.resolve_geometry(w, sf);
+        self.core.borrow_mut().cms.prepare_layout(cx, w, sf);
 
-        // Create internal filter TextField on first layout if enabled.
-        let filter_enabled = self.core.borrow().filter_enabled;
-        let filter_h = if filter_enabled { 28.0 } else { 0.0 };
-
-        if filter_enabled && self.core.borrow().filter_child_node.is_none() {
-            if let Some(self_nid) = self_node {
-                let mut filter_tf = TextField::new().with_placeholder("Filter properties...");
-                filter_tf.set_select_all_on_capture(true);
-
-                // Wire on_change to update filter query on core.
-                let core_ref = self.core.clone();
-                filter_tf.set_on_change(move |text| {
-                    let mut core = core_ref.borrow_mut();
-                    core.filter_query = if text.is_empty() {
-                        None
-                    } else {
-                        Some(text.to_lowercase())
-                    };
-                    core.filter_revision += 1;
-                });
-
-                // Wire on_cancel (Escape) to clear filter.
-                let core_ref2 = self.core.clone();
-                filter_tf.set_on_cancel(move || {
-                    let mut core = core_ref2.borrow_mut();
-                    core.filter_query = None;
-                    core.filter_revision += 1;
-                    core.pending_clear_filter_text = true;
-                });
-
-                // Focus redirect: Enter and Escape return to PropertyEditor.
-                // Get PropertyEditor's widget_id from its tree node.
-                if let Some(pe_wid) = cx.tree.widget_id_for_node(self_nid) {
-                    filter_tf.set_on_submit_redirect(pe_wid);
-                    filter_tf.set_on_escape_redirect(pe_wid);
-                    // Also store outer_widget_id so other code paths can use it.
-                    self.core.borrow_mut().outer_widget_id = Some(pe_wid);
-                }
-
-                let child_node = cx.tree.add_child(self_nid, Box::new(filter_tf), None, 0);
-                let wid = cx.tree.widget_id_for_node(child_node);
-                self.core.borrow_mut().filter_child_node = Some(child_node);
-                self.core.borrow_mut().filter_child_widget_id = wid;
-            }
-        }
-
-        // Layout filter TextField (if present).
-        if let Some(filter_node) = self.core.borrow().filter_child_node {
-            let fc = Constraints::new(w, w, filter_h, filter_h);
-            cx.layout_child(filter_node, fc);
-            cx.set_child_rect(filter_node, RectF::new(0.0, 0.0, w, filter_h));
-        }
-
-        // If filter changed, mark scroll area dirty so body re-filters.
-        let current_rev = self.core.borrow().filter_revision;
-        if current_rev != self.last_filter_revision {
-            self.last_filter_revision = current_rev;
-            self.rebuild_hts_data();
-            if let Some(sa_node) = self.core.borrow().scroll_area_node {
-                cx.tree.mark_layout_dirty(sa_node);
-            }
-        }
-
-        // Layout ScrollArea child below filter + header.
-        let content_y = filter_h + header_h;
-        let body_h = (h - content_y).max(0.0);
-
-        // Identify the ScrollArea node — it's the child that
-        // is NOT the filter. Store on first identification.
-        let mut core = self.core.borrow_mut();
-        if core.scroll_area_node.is_none() {
-            let filter_node = core.filter_child_node;
-            for &child in children {
-                if Some(child) != filter_node {
-                    core.scroll_area_node = Some(child);
-                    break;
-                }
-            }
-        }
-        let scroll_node = core.scroll_area_node;
-        drop(core);
-
-        if let Some(sa_node) = scroll_node {
+        // Child 0 — body (typically a consumer-wrapped ScrollArea + Body).
+        // Header is painted by PE Outer at the top strip.
+        if !children.is_empty() {
             let c = Constraints::new(w, w, body_h, body_h);
-            cx.layout_child(sa_node, c);
-            cx.set_child_rect(sa_node, RectF::new(0.0, content_y, w, body_h));
+            cx.layout_child(children[0], c);
+            cx.set_child_rect(children[0], RectF::new(0.0, header_h, w, body_h));
         }
 
-        // Store filter_h for paint offset.
-        self.core.borrow_mut().filter_bar_height = filter_h;
+        // I1: child 1 — optional footer (`PropertyEditorFooter`). Laid
+        // out below the body band when both (a) `footer_height > 0` and
+        // (b) a second child is present. When `footer_height == 0` any
+        // second child is left un-laid-out, matching the "no footer"
+        // contract of `set_footer_height(0.0)`.
+        if footer_h > 0.0 && children.len() >= 2 {
+            let c = Constraints::new(w, w, footer_h, footer_h);
+            cx.layout_child(children[1], c);
+            cx.set_child_rect(children[1], RectF::new(0.0, header_h + body_h, w, footer_h));
+        }
 
         let size = Size::new(w, h);
         LayoutResult::new(size, size)
@@ -1035,15 +630,24 @@ impl Widget for PropertyEditor {
         rect: RectF,
         _children: &[crate::core::widget_tree::NodeId],
     ) {
+        // SPEC-HAL-260A §14.5: header paint — background fill, column
+        // titles (vertically centered, per-slot clipped), column
+        // separators (1px subtle / 2px hover / 2px focus-colored
+        // active), and a 1px header bottom border. Body and any other
+        // children paint themselves via framework tree traversal; this
+        // method owns only the header strip. Mirror of TreeView at
+        // `tree_view.rs:828-936`.
         let theme = cx.theme;
         let header_h = self.header_height;
+
+        // Sync `scale_factor` from paint context. The next layout pass
+        // uses it for column geometry resolution. RefCell interior
+        // mutability does not violate `&self` — state lives behind
+        // Rc<RefCell>, not as widget-owned mutable state.
         self.core.borrow_mut().scale_factor = cx.scene.scale_factor();
 
-        let filter_h = self.core.borrow().filter_bar_height;
-        let header_y = rect.y + filter_h;
-
-        // Header background.
-        let header_rect = RectF::new(rect.x, header_y, rect.width, header_h);
+        // Header background — full strip width.
+        let header_rect = RectF::new(rect.x, rect.y, rect.width, header_h);
         cx.scene.push_rect(
             header_rect,
             theme.colors.list.header_background,
@@ -1051,36 +655,80 @@ impl Widget for PropertyEditor {
             None,
         );
 
+        // Collect slots, titles, scroll_x, and separator state in a
+        // single core borrow.
         let core = self.core.borrow();
-        let slots: Vec<_> = core.hts.column_layout().header_slots().collect();
+        let slots: Vec<_> = core.cms.hts().column_layout().header_slots().collect();
         let titles: Vec<_> = slots
             .iter()
             .map(|s| core.column_titles.get(&s.column_id).cloned())
             .collect();
+        let scroll_x = core
+            .horizontal_scroll_link
+            .as_ref()
+            .map_or(0.0, |l| l.get());
         let hovered_sep = core.hovered_separator;
         let active_sep = core.active_resize_separator;
         drop(core);
 
         let font_size = theme.typography.font_size;
-        let text_padding = theme.list_geom.padding_x;
+        // SPEC-HAL-260A §14.5: header titles align with data column text
+        // inset so each column reads as a vertical strip with one
+        // consistent left edge. Body B3b uses `text_field.padding_x`
+        // (matches editor children); header mirrors. See body.rs:910
+        // comment for rationale.
+        let text_padding = theme.geometry.text_field.padding_x;
         let header_text_color = theme.colors.typography.secondary;
         let separator_color = theme.colors.borders.default;
 
+        // Header clip — constrains title text + separators to the
+        // header strip. Per-slot clips below further constrain each
+        // title to its column boundary.
         cx.scene.begin_clip(header_rect, None);
         let sf = cx.scene.scale_factor();
         let snapped_x = snap_to_physical(rect.x, sf);
-
         let slot_count = slots.len();
+
         for (i, (slot, title)) in slots.iter().zip(titles.iter()).enumerate() {
-            let visual_x = snapped_x + slot.x;
-            let sep_x = snap_to_physical(snapped_x + slot.x + slot.width - 1.0, sf);
+            // Scroll-domain-aware X: subtract scroll_x only for
+            // scrollable columns; pinned columns ignore horizontal
+            // scroll.
+            let visual_x = if slot.scroll_domain == ColumnScrollDomain::Scrollable {
+                snapped_x + slot.x - scroll_x
+            } else {
+                snapped_x + slot.x
+            };
+
+            // Separator X — snap in content space, then subtract
+            // scroll_x for scrollable columns. Matches the per-slot
+            // clip right edge for consistent rounding.
+            let sep_x = if slot.scroll_domain == ColumnScrollDomain::Scrollable {
+                snap_to_physical(snapped_x + slot.x + slot.width - 1.0, sf) - scroll_x
+            } else {
+                snap_to_physical(snapped_x + slot.x + slot.width - 1.0, sf)
+            };
+
+            // Per-slot clip — keeps long titles from overflowing into
+            // adjacent columns. Right edge aligns with the separator X
+            // so the title text never overlaps the separator pixel.
             let cell_clip_w = (sep_x - visual_x).max(0.0);
             cx.scene
-                .begin_clip(RectF::new(visual_x, header_y, cell_clip_w, header_h), None);
+                .begin_clip(RectF::new(visual_x, rect.y, cell_clip_w, header_h), None);
 
             if let Some(title) = title {
                 let run = cx.text_engine.shape(title, font_size);
-                let text_y = header_y + (header_h - run.height) / 2.0;
+                // SPEC-HAL-092 §8A: canonical baseline placement. Header
+                // height differs from row height but the rule is the same
+                // — use ascent+descent, not run.height.
+                let metrics = cx.text_engine.font_metrics(font_size);
+                let baseline_y = rect.y
+                    + compute_control_text_baseline_y(
+                        header_h,
+                        metrics.ascent,
+                        metrics.descent,
+                        theme.typography.baseline_offset,
+                    );
+                let text_y = baseline_y - metrics.ascent;
                 let text_x = visual_x + text_padding;
                 cx.text_engine
                     .draw(&run, text_x, text_y, header_text_color, cx.scene);
@@ -1088,6 +736,11 @@ impl Widget for PropertyEditor {
 
             cx.scene.end_clip();
 
+            // Column separator (skip after last column). Width / color
+            // vary with hover/active state — O4 mutates
+            // `hovered_separator` / `active_resize_separator` from
+            // pointer events; for now both are None and all separators
+            // paint at 1px default.
             if i < slot_count - 1 {
                 let is_active = active_sep == Some(slot.column_id);
                 let is_hovered = hovered_sep == Some(slot.column_id);
@@ -1099,7 +752,7 @@ impl Widget for PropertyEditor {
                     (1.0, separator_color)
                 };
                 cx.scene.push_rect(
-                    RectF::new(sep_x, header_y, sep_width, header_h),
+                    RectF::new(sep_x, rect.y, sep_width, header_h),
                     sep_color,
                     LAYER_CONTENT + 1,
                     None,
@@ -1109,8 +762,9 @@ impl Widget for PropertyEditor {
 
         cx.scene.end_clip();
 
-        // Header bottom border.
-        let border_y = snap_to_physical(header_y + header_h - 1.0, sf);
+        // Header bottom border — outside the header clip; full PE
+        // width.
+        let border_y = snap_to_physical(rect.y + header_h - 1.0, sf);
         cx.scene.push_rect(
             RectF::new(rect.x, border_y, rect.width, 1.0),
             separator_color,
@@ -1120,273 +774,106 @@ impl Widget for PropertyEditor {
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
-        if matches!(event, Event::Text(_) | Event::Key(_)) {
-            eprintln!(
-                "[PE-EVT] phase={:?} event={} editing={} wid={:?}",
-                phase,
-                match event {
-                    Event::Text(te) => format!("Text({})", te.text),
-                    Event::Key(ke) => format!("Key({:?},down={})", ke.key_code, ke.is_down),
-                    _ => "other".into(),
-                },
-                self.core.borrow().editing_node_id.is_some(),
-                cx.widget_id.0,
-            );
-        }
-
-        // Capture outer widget ID for focus-return-on-filter-dismiss.
-        if self.core.borrow().outer_widget_id.is_none() {
-            self.core.borrow_mut().outer_widget_id = Some(cx.widget_id);
-        }
-
-        // Acquire framework focus on pointer interaction so key events
-        // (Enter, Escape, vim nav) route to PropertyEditor.
+        // -----------------------------------------------------------------
+        // O4: column resize (SPEC-HAL-260A §8.2 / §11.2).
+        //
+        // Mirrors `TreeView::handle_event`'s pointer block
+        // (tree_view.rs:972–1043 Move; 1048–1109 Down; 1114–1136 Up).
+        //
+        // Phase discipline (INV-SEPARATOR-HITTEST-EXCLUDES-SCROLLBAR):
+        //   - Move(Idle), Down, Up(Armed) accept Target + Bubble only.
+        //     Capture-phase routing in those states is reserved for
+        //     ScrollArea horizontal-scrollbar overlay hits.
+        //   - Move(Dragging) and Up(Dragging) accept Target + Capture
+        //     because the captured pointer routes through Capture once
+        //     the drag transition has taken capture.
+        //
+        // SPEC §10.5 forbids PE-side Escape handling: no drag-cancel
+        // on Escape. If a drag is in flight when the framework releases
+        // the pointer (e.g. capture revoked), the next PointerUp from
+        // Idle just no-ops; state will reset on a subsequent
+        // PointerDown / Up cycle. Acceptable for the conformant path.
+        // -----------------------------------------------------------------
         if let Event::Pointer(pe) = event {
-            if matches!(
-                pe.kind,
-                PointerEventKind::Down | PointerEventKind::DoubleClick
-            ) && pe.button == Some(PointerButton::Primary)
-            {
-                cx.request_focus();
-            }
-        }
-
-        if phase == EventPhase::Target {
-            let editing_active = self.core.borrow().editing_node_id.is_some();
-
-            match event {
-                Event::Key(ke) if ke.is_down && editing_active => {
-                    // Keybind capture: intercept ALL keys except Escape.
-                    if self.core.borrow().keybind_capture {
-                        eprintln!(
-                            "[KB-CAP] key={:?} mods=ctrl:{} alt:{} shift:{} meta:{}",
-                            ke.key_code,
-                            ke.modifiers.ctrl,
-                            ke.modifiers.alt,
-                            ke.modifiers.shift,
-                            ke.modifiers.meta,
-                        );
-                        // Escape cancels keybind capture.
-                        if ke.key_code == KeyCode::Escape {
-                            let mut core = self.core.borrow_mut();
-                            if let Some(nid) = core.editing_node_id.take() {
-                                core.pending_cancel = Some(nid);
-                                core.keybind_capture = false;
-                                let body_id = core.body_widget_id;
-                                drop(core);
-                                cx.invalidate_layout();
-                                if let Some(bid) = body_id {
-                                    cx.invalidate_layout_by_id(bid);
-                                }
-                            }
-                            return true;
+            match pe.kind {
+                // ----------------------------------------------------
+                // Move
+                // ----------------------------------------------------
+                PointerEventKind::Move => match self.resize_state {
+                    ResizeState::Idle => {
+                        if phase != EventPhase::Target && phase != EventPhase::Bubble {
+                            return false;
                         }
-                        // Skip modifier-only key presses.
-                        if matches!(
-                            ke.key_code,
-                            KeyCode::Shift | KeyCode::Control | KeyCode::Alt | KeyCode::Meta
-                        ) {
-                            return true; // Consume but don't commit
+                        if cx.has_pointer_capture() {
+                            return false;
                         }
-                        // Backspace (no modifiers) clears the binding.
-                        if ke.key_code == KeyCode::Backspace
-                            && !ke.modifiers.ctrl
-                            && !ke.modifiers.alt
-                            && !ke.modifiers.shift
-                            && !ke.modifiers.meta
-                        {
-                            let mut core = self.core.borrow_mut();
-                            if let Some(nid) = core.editing_node_id.take() {
-                                core.commit_value(nid, PropertyValue::KeyBinding(String::new()));
-                                core.keybind_capture = false;
-                                let body_id = core.body_widget_id;
-                                drop(core);
-                                cx.invalidate_layout();
-                                if let Some(bid) = body_id {
-                                    cx.invalidate_layout_by_id(bid);
-                                }
-                            }
-                            return true;
+                        let Some(rect) = cx.widget_global_rect() else {
+                            return false;
+                        };
+                        let local_x = pe.global_pos.0 - rect.x;
+                        let local_y = pe.global_pos.1 - rect.y;
+                        let hit_sep = self.hit_test_separator(local_x, local_y);
+                        self.core.borrow_mut().hovered_separator = hit_sep;
+                        if hit_sep.is_some() {
+                            cx.request_cursor(CursorIcon::ColResize);
                         }
-                        // Capture this key combination as the binding.
-                        let shortcut = Shortcut::from_key_and_modifiers(ke.key_code, ke.modifiers);
-                        let binding_text = shortcut.to_display_string();
-                        let mut core = self.core.borrow_mut();
-                        if let Some(nid) = core.editing_node_id.take() {
-                            core.commit_value(nid, PropertyValue::KeyBinding(binding_text));
-                            core.keybind_capture = false;
-                            let body_id = core.body_widget_id;
-                            drop(core);
-                            cx.invalidate_layout();
-                            if let Some(bid) = body_id {
-                                cx.invalidate_layout_by_id(bid);
-                            }
+                        return false;
+                    }
+                    ResizeState::Armed {
+                        column_id,
+                        start_x,
+                        initial_width,
+                    } => {
+                        // First move after arm: transition Armed →
+                        // Dragging, take pointer capture, apply the
+                        // first width delta.
+                        self.resize_state = ResizeState::Dragging {
+                            column_id,
+                            start_x,
+                            initial_width,
+                        };
+                        cx.capture_pointer(PointerButton::Primary);
+                        let delta_x = pe.global_pos.0 - start_x;
+                        let new_width = initial_width + delta_x;
+                        self.apply_column_width(column_id, new_width);
+                        cx.invalidate_layout();
+                        if let Some(body_id) = self.core.borrow().body_widget_id {
+                            cx.invalidate_layout_by_id(body_id);
                         }
+                        cx.request_continuous_frames();
+                        cx.request_cursor(CursorIcon::ColResize);
                         return true;
                     }
-
-                    // During editing: Enter commits, Escape cancels,
-                    // all other keys forward to the editing widget.
-                    match ke.key_code {
-                        KeyCode::Enter => {
-                            // Forward Enter to editing child FIRST.
-                            // ComboBox needs this to convert its highlighted
-                            // selection into committed_latch via attempt_commit().
-                            // TextField ignores it (commit pipeline reads text directly).
-                            let child_wid = self.core.borrow().editing_child_widget_id;
-                            if let Some(wid) = child_wid {
-                                cx.dispatch_to_child(wid, event, phase);
-                            }
-                            let mut core = self.core.borrow_mut();
-                            if let Some(nid) = core.editing_node_id.take() {
-                                core.pending_commit = Some(nid);
-                                let body_id = core.body_widget_id;
-                                drop(core);
-                                cx.invalidate_layout();
-                                if let Some(bid) = body_id {
-                                    cx.invalidate_layout_by_id(bid);
-                                }
-                                return true;
-                            }
+                    ResizeState::Dragging {
+                        column_id,
+                        start_x,
+                        initial_width,
+                    } => {
+                        if phase != EventPhase::Capture && phase != EventPhase::Target {
                             return false;
                         }
-                        KeyCode::Escape => {
-                            let mut core = self.core.borrow_mut();
-                            // Use cancel_node_id — NOT editing_node_id.
-                            // editing_node_id may be None if Enter just
-                            // took it for a failed validation commit.
-                            let nid = core
-                                .cancel_node_id
-                                .take()
-                                .or_else(|| core.editing_node_id.take());
-                            if let Some(nid) = nid {
-                                core.pending_cancel = Some(nid);
-                                core.editing_node_id = None;
-                                core.editing_child_widget_id = None;
-                                core.validation_error = None;
-                                core.cancel_node_id = None;
-                                let body_id = core.body_widget_id;
-                                drop(core);
-                                cx.invalidate_layout();
-                                if let Some(bid) = body_id {
-                                    cx.invalidate_layout_by_id(bid);
-                                }
-                                return true;
-                            }
-                            return false;
+                        let delta_x = pe.global_pos.0 - start_x;
+                        let new_width = initial_width + delta_x;
+                        self.apply_column_width(column_id, new_width);
+                        cx.invalidate_layout();
+                        if let Some(body_id) = self.core.borrow().body_widget_id {
+                            cx.invalidate_layout_by_id(body_id);
                         }
-                        _ => {
-                            // Forward key to editing widget.
-                            let child_wid = self.core.borrow().editing_child_widget_id;
-                            if let Some(wid) = child_wid {
-                                let handled = cx.dispatch_to_child(wid, event, phase);
-                                if handled {
-                                    return true;
-                                }
-                                // Child didn't handle it. Absorb navigation keys
-                                // to prevent framework fallback from stealing focus.
-                                return matches!(
-                                    ke.key_code,
-                                    KeyCode::Up
-                                        | KeyCode::Down
-                                        | KeyCode::Left
-                                        | KeyCode::Right
-                                        | KeyCode::Tab
-                                );
-                            }
-                            return true;
-                        }
+                        cx.request_continuous_frames();
+                        cx.request_cursor(CursorIcon::ColResize);
+                        return true;
                     }
-                }
-                Event::Key(ke) => {
-                    // Not editing: normal keyboard navigation.
-                    return self.handle_keyboard(cx, ke);
-                }
-                Event::Text(te) if editing_active => {
-                    // Keybind capture: bare letter key (no modifiers).
-                    if self.core.borrow().keybind_capture {
-                        if !te.text.is_empty()
-                            && !te.modifiers.ctrl
-                            && !te.modifiers.alt
-                            && !te.modifiers.meta
-                        {
-                            let ch = te.text.chars().next().unwrap();
-                            let shortcut = Shortcut::key_only(KeyCode::Character(ch));
-                            let binding_text = shortcut.to_display_string();
-                            let mut core = self.core.borrow_mut();
-                            if let Some(nid) = core.editing_node_id.take() {
-                                core.commit_value(nid, PropertyValue::KeyBinding(binding_text));
-                                core.keybind_capture = false;
-                                let body_id = core.body_widget_id;
-                                drop(core);
-                                cx.invalidate_layout();
-                                if let Some(bid) = body_id {
-                                    cx.invalidate_layout_by_id(bid);
-                                }
-                            }
-                            return true;
-                        }
-                        return true; // Consume all text during keybind capture
+                },
+                // ----------------------------------------------------
+                // Down — arm resize on separator hit
+                // ----------------------------------------------------
+                PointerEventKind::Down => {
+                    if pe.button != Some(PointerButton::Primary) {
+                        return false;
                     }
-                    // 'i' on ComboBox (Bool/Choice): commit highlighted or close.
-                    // Text-based properties forward 'i' literally to TextField.
-                    if te.text == "i" {
-                        let is_combo = {
-                            let core = self.core.borrow();
-                            core.editing_node_id.and_then(|nid| {
-                                core.nodes.get(&nid).map(|p| {
-                                    matches!(
-                                        p.value,
-                                        PropertyValue::Bool(_) | PropertyValue::Choice { .. }
-                                    )
-                                })
-                            })
-                        };
-                        if is_combo == Some(true) {
-                            // Forward 'i' to ComboBox — commits highlighted
-                            // selection or closes popup if nothing highlighted.
-                            let child_wid = self.core.borrow().editing_child_widget_id;
-                            if let Some(wid) = child_wid {
-                                cx.dispatch_to_child(wid, event, phase);
-                            }
-                            // Trigger commit pipeline — same path as Enter.
-                            // With committed_latch: commits value, clears editing.
-                            // Without latch: no commit, still clears editing.
-                            let mut core = self.core.borrow_mut();
-                            if let Some(nid) = core.editing_node_id.take() {
-                                core.pending_commit = Some(nid);
-                                let body_id = core.body_widget_id;
-                                drop(core);
-                                cx.invalidate_layout();
-                                if let Some(bid) = body_id {
-                                    cx.invalidate_layout_by_id(bid);
-                                }
-                                return true;
-                            }
-                        }
+                    if !matches!(self.resize_state, ResizeState::Idle) {
+                        return false;
                     }
-                    // During editing: forward text to editing widget.
-                    let child_wid = self.core.borrow().editing_child_widget_id;
-                    if let Some(wid) = child_wid {
-                        return cx.dispatch_to_child(wid, event, phase);
-                    }
-                    return false;
-                }
-                Event::Text(te) => {
-                    // Not editing: vim navigation.
-                    return self.handle_text_input(cx, te);
-                }
-                _ => {}
-            }
-        }
-
-        let Event::Pointer(pe) = event else {
-            return false;
-        };
-
-        match pe.kind {
-            PointerEventKind::Move => match self.resize_state {
-                ResizeState::Idle => {
                     if phase != EventPhase::Target && phase != EventPhase::Bubble {
                         return false;
                     }
@@ -1397,138 +884,646 @@ impl Widget for PropertyEditor {
                         return false;
                     };
                     let local_x = pe.global_pos.0 - rect.x;
-                    let hit_sep = self.hit_test_separator(local_x);
-                    self.core.borrow_mut().hovered_separator = hit_sep;
-                    if hit_sep.is_some() {
-                        cx.request_cursor(CursorIcon::ColResize);
-                    }
-                    false
-                }
-                ResizeState::Armed {
-                    column_id,
-                    start_x,
-                    initial_width,
-                } => {
-                    self.resize_state = ResizeState::Dragging {
+                    let local_y = pe.global_pos.1 - rect.y;
+                    let Some(column_id) = self.hit_test_separator(local_x, local_y) else {
+                        return false;
+                    };
+                    let initial_width = self.get_column_width(column_id).unwrap_or(100.0);
+                    self.resize_state = ResizeState::Armed {
                         column_id,
-                        start_x,
+                        start_x: pe.global_pos.0,
                         initial_width,
                     };
-                    cx.capture_pointer(PointerButton::Primary);
-                    let delta_x = pe.global_pos.0 - start_x;
-                    let new_width = initial_width + delta_x;
-                    self.apply_column_width(column_id, new_width);
-                    cx.invalidate_layout();
-                    if let Some(body_id) = self.core.borrow().body_widget_id {
-                        cx.invalidate_layout_by_id(body_id);
-                    }
-                    cx.request_continuous_frames();
+                    self.core.borrow_mut().active_resize_separator = Some(column_id);
                     cx.request_cursor(CursorIcon::ColResize);
-                    true
+                    return true;
                 }
-                ResizeState::Dragging {
-                    column_id,
-                    start_x,
-                    initial_width,
-                } => {
-                    if phase != EventPhase::Capture && phase != EventPhase::Target {
+                // ----------------------------------------------------
+                // Up — finalize resize (commit current width)
+                // ----------------------------------------------------
+                PointerEventKind::Up => {
+                    if pe.button != Some(PointerButton::Primary) {
                         return false;
                     }
-                    let delta_x = pe.global_pos.0 - start_x;
-                    let new_width = initial_width + delta_x;
-                    self.apply_column_width(column_id, new_width);
-                    cx.invalidate_layout();
-                    if let Some(body_id) = self.core.borrow().body_widget_id {
-                        cx.invalidate_layout_by_id(body_id);
-                    }
-                    cx.request_continuous_frames();
-                    cx.request_cursor(CursorIcon::ColResize);
-                    true
-                }
-            },
-            PointerEventKind::Down => {
-                if pe.button != Some(PointerButton::Primary) {
-                    return false;
-                }
-                if !matches!(self.resize_state, ResizeState::Idle) {
-                    return false;
-                }
-                if phase != EventPhase::Target && phase != EventPhase::Bubble {
-                    return false;
-                }
-                if cx.has_pointer_capture() {
-                    return false;
-                }
-                let Some(rect) = cx.widget_global_rect() else {
-                    return false;
-                };
-                let local_x = pe.global_pos.0 - rect.x;
-                let Some(column_id) = self.hit_test_separator(local_x) else {
-                    return false;
-                };
-                let initial_width = self.get_column_width(column_id).unwrap_or(100.0);
-                self.resize_state = ResizeState::Armed {
-                    column_id,
-                    start_x: pe.global_pos.0,
-                    initial_width,
-                };
-                self.core.borrow_mut().active_resize_separator = Some(column_id);
-                cx.request_cursor(CursorIcon::ColResize);
-                true
-            }
-            PointerEventKind::Up => {
-                if pe.button != Some(PointerButton::Primary) {
-                    return false;
-                }
-                match self.resize_state {
-                    ResizeState::Dragging { .. } => {
-                        if phase == EventPhase::Capture || phase == EventPhase::Target {
-                            cx.release_pointer();
-                            self.finalize_resize();
-                            return true;
+                    match self.resize_state {
+                        ResizeState::Dragging { .. } => {
+                            if phase == EventPhase::Capture || phase == EventPhase::Target {
+                                cx.release_pointer();
+                                self.finalize_resize();
+                                return true;
+                            }
+                            return false;
                         }
-                        false
-                    }
-                    ResizeState::Armed { .. } => {
-                        if phase == EventPhase::Target || phase == EventPhase::Bubble {
-                            self.finalize_resize();
-                            return true;
+                        ResizeState::Armed { .. } => {
+                            if phase == EventPhase::Target || phase == EventPhase::Bubble {
+                                self.finalize_resize();
+                                return true;
+                            }
+                            return false;
                         }
-                        false
+                        ResizeState::Idle => {
+                            return false;
+                        }
                     }
-                    ResizeState::Idle => false,
                 }
+                // ----------------------------------------------------
+                // All other pointer kinds (Scroll, DoubleClick,
+                // TripleClick, DragStart): not handled by O4. Returning
+                // false lets the event continue its normal phase walk.
+                // ----------------------------------------------------
+                _ => return false,
             }
-            _ => false,
         }
+
+        // O3a: row-axis keyboard navigation only. Target-only —
+        // bubble / capture phases are not consumed here. O3b adds Left
+        // / Right (column nav); O3c adds Enter / Space / F2 / Escape;
+        // O3d adds Tab (CommitAndAdvance during edit).
+        if phase != EventPhase::Target {
+            return false;
+        }
+        let Event::Key(key) = event else {
+            return false;
+        };
+        if !key.is_down {
+            return false;
+        }
+
+        // SPEC-HAL-260A §5.5.1 / §10.5: band keyboard expand/collapse.
+        // Mirrors the TreeView convention at tree_view.rs:567-702.
+        // Active ONLY when focus is on a Section / SubSection row —
+        // for Data rows the `if let Some(focus_id) = band_focus` block
+        // does not match and control falls through to the column-nav
+        // handler immediately below.
+        //
+        //   Right / `l`              → expand collapsed band, OR
+        //                              descend to first child if
+        //                              already expanded.
+        //   Left  / `h`              → collapse expanded band, OR
+        //                              ascend to parent if already
+        //                              collapsed (no-op at depth 0).
+        //   Ctrl/Cmd + Right / `l`   → expand_subtree_by_id (recursive
+        //                              expand of all descendants).
+        //   Ctrl/Cmd + Left  / `h`   → collapse_subtree_by_id
+        //                              (recursive collapse).
+        //
+        // Shift modifier on the descend / ascend cases switches
+        // FocusTo → ExtendTo for selection-range extension, matching
+        // TreeView. Topology mutations call hts methods directly (Tree
+        // bypass of the intent funnel — pre-existing pattern, META
+        // cleanup tracked separately and matches B4 disclosure and
+        // T6 DoubleClick band-activation paths). Focus mutations
+        // route through `dispatch_intent(PEIntent::Selection(..))`
+        // per INV-PE-INTENT-FUNNEL.
+        let band_focus = {
+            let core = self.core.borrow();
+            core.selection.focus_key.filter(|&k| core.is_section_row(k))
+        };
+        if let Some(focus_id) = band_focus {
+            let recursive = key.modifiers.ctrl || key.modifiers.meta;
+            let is_expand_key = matches!(key.key_code, KeyCode::Right | KeyCode::Character('l'));
+            let is_collapse_key = matches!(key.key_code, KeyCode::Left | KeyCode::Character('h'));
+
+            if is_expand_key && recursive {
+                let changed = {
+                    let core = self.core.borrow_mut();
+                    core.cms.hts_mut().expand_subtree_by_id(focus_id)
+                };
+                if changed {
+                    let mut core = self.core.borrow_mut();
+                    request_scroll_to_focus(&mut core);
+                    drop(core);
+                    cx.invalidate_layout();
+                    return true;
+                }
+                return false;
+            }
+
+            if is_collapse_key && recursive {
+                let changed = {
+                    let core = self.core.borrow_mut();
+                    core.cms.hts_mut().collapse_subtree_by_id(focus_id)
+                };
+                if changed {
+                    let mut core = self.core.borrow_mut();
+                    request_scroll_to_focus(&mut core);
+                    drop(core);
+                    cx.invalidate_layout();
+                    return true;
+                }
+                return false;
+            }
+
+            if is_expand_key {
+                // Snapshot the band's topology state under a single
+                // mut borrow (HTS::visible_rows takes &mut self —
+                // orchestrates Topology → Virtualization phases); act
+                // after the borrow releases so the subsequent
+                // borrow_mut for `expand_by_id` / `dispatch_intent`
+                // is safe. Matches TreeView's pattern at
+                // tree_view.rs:592-595.
+                let snap = {
+                    let core = self.core.borrow_mut();
+                    let visible = core.cms.hts_mut().visible_rows();
+                    visible
+                        .iter()
+                        .position(|vr| vr.node_id == focus_id)
+                        .map(|vi| {
+                            let vr = &visible[vi];
+                            let child_id =
+                                if vr.has_children && vr.expanded && vi + 1 < visible.len() {
+                                    Some(visible[vi + 1].node_id)
+                                } else {
+                                    None
+                                };
+                            (vr.has_children, vr.expanded, child_id)
+                        })
+                };
+                if let Some((has_children, expanded, child_id)) = snap {
+                    if has_children && !expanded {
+                        {
+                            let mut core = self.core.borrow_mut();
+                            core.cms.hts_mut().expand_by_id(focus_id);
+                            request_scroll_to_focus(&mut core);
+                        }
+                        cx.invalidate_layout();
+                        return true;
+                    } else if let Some(child) = child_id {
+                        let action = if key.modifiers.shift {
+                            OrderedSelectionAction::ExtendTo { key: child }
+                        } else {
+                            OrderedSelectionAction::FocusTo { key: child }
+                        };
+                        let mut core = self.core.borrow_mut();
+                        core.dispatch_intent(PEIntent::Selection(action));
+                        request_scroll_to_focus(&mut core);
+                        drop(core);
+                        cx.invalidate_layout();
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            if is_collapse_key {
+                // HTS::visible_rows takes &mut self — see expand-path
+                // snap closure above for the rationale.
+                let snap = {
+                    let core = self.core.borrow_mut();
+                    let visible = core.cms.hts_mut().visible_rows();
+                    visible
+                        .iter()
+                        .position(|vr| vr.node_id == focus_id)
+                        .map(|vi| {
+                            let vr = &visible[vi];
+                            let parent_id = if vr.depth > 0 {
+                                let target_depth = vr.depth - 1;
+                                (0..vi)
+                                    .rev()
+                                    .find(|&j| visible[j].depth == target_depth)
+                                    .map(|j| visible[j].node_id)
+                            } else {
+                                None
+                            };
+                            (vr.expanded, parent_id)
+                        })
+                };
+                if let Some((expanded, parent_id)) = snap {
+                    if expanded {
+                        {
+                            let mut core = self.core.borrow_mut();
+                            core.cms.hts_mut().collapse_by_id(focus_id);
+                            request_scroll_to_focus(&mut core);
+                        }
+                        cx.invalidate_layout();
+                        return true;
+                    } else if let Some(parent) = parent_id {
+                        let action = if key.modifiers.shift {
+                            OrderedSelectionAction::ExtendTo { key: parent }
+                        } else {
+                            OrderedSelectionAction::FocusTo { key: parent }
+                        };
+                        let mut core = self.core.borrow_mut();
+                        core.dispatch_intent(PEIntent::Selection(action));
+                        request_scroll_to_focus(&mut core);
+                        drop(core);
+                        cx.invalidate_layout();
+                        return true;
+                    }
+                }
+                return false;
+            }
+            // Not a tree-nav key on a band — fall through to other
+            // handlers below.
+        }
+
+        // O3b: column-axis nav (Left / Right). Walks slot order; no
+        // wrap. Independent from the row-axis match below — Left /
+        // Right do not consume page_size or share OrderedSelection
+        // semantics. Emitted as `ColumnIntent::To { column_id }`
+        // through the intent funnel (INV-PE-INTENT-FUNNEL — the
+        // permission gate decides Permit / Deny). Horizontal
+        // scroll-to-reveal for the newly focused column is a separate
+        // concern (HorizontalScrollLink) deferred past O3b.
+        if matches!(key.key_code, KeyCode::Left | KeyCode::Right) {
+            let direction: i32 = if key.key_code == KeyCode::Left { -1 } else { 1 };
+            let target_col = {
+                let core = self.core.borrow();
+                next_column(&core, direction)
+            };
+            if let Some(column_id) = target_col {
+                self.core
+                    .borrow_mut()
+                    .dispatch_intent(PEIntent::Column(ColumnIntent::To { column_id }));
+                cx.invalidate_layout();
+                return true;
+            }
+            return false;
+        }
+
+        // O3c: activation. SPEC-HAL-260A §10.5:
+        //   Enter / `i` → `PEIntent::Activate { row_id: focus_key }`.
+        //   Cell-aware effect routed inside `activate_row` (core.rs).
+        //   Space → `OrderedSelectionAction::ToggleFocused` (row
+        //   selection toggle, uniform across cell archetypes).
+        // No focus_key → no row to activate / toggle; return false so
+        // framework can route the key elsewhere. Escape is NOT handled
+        // here — SPEC §10.5 + FORBID-KBD-ESCAPE-SEMANTICS reserve it
+        // for the framework.
+        let is_activate = matches!(key.key_code, KeyCode::Enter)
+            || matches!(key.key_code, KeyCode::Character('i'));
+        if is_activate {
+            let Some(row_id) = self.core.borrow().selection.focus_key else {
+                return false;
+            };
+            self.core
+                .borrow_mut()
+                .dispatch_intent(PEIntent::Activate { row_id });
+            cx.invalidate_layout();
+            return true;
+        }
+        if matches!(key.key_code, KeyCode::Space) {
+            let has_focus = self.core.borrow().selection.focus_key.is_some();
+            if !has_focus {
+                return false;
+            }
+            self.core
+                .borrow_mut()
+                .dispatch_intent(PEIntent::Selection(OrderedSelectionAction::ToggleFocused));
+            cx.invalidate_layout();
+            return true;
+        }
+
+        // O3d: Tab / Shift+Tab cell traversal (Navigation mode).
+        // SPEC-HAL-260A §10.4 + INV-PE-TAB-PE-DRIVEN: PE consumes Tab
+        // inside its focus scope; the framework's focus_next chain is
+        // reserved for boundary exits (suppressed here by
+        // tab_at_last_cell = NoOp default).
+        //
+        // Forward (direction = +1) / Shift+Tab (direction = -1):
+        // - Within row: step to next / previous navigable column.
+        // - At row-end column: per `tab_at_row_end` — StayInRow consumes
+        //   without movement; WrapToNextRow attempts a row-axis move via
+        //   FocusNext / FocusPrevious, then column-resets to the first /
+        //   last navigable column of the new row.
+        // - At PE's overall last (or first) cell: per `tab_at_last_cell`
+        //   — NoOp consumes without movement; WrapToFirstCell wraps to
+        //   the first / last row and first / last navigable column.
+        //
+        // Ctrl / Meta / Alt + Tab is NOT consumed — those modifier combos
+        // belong to app-level or OS-level handlers.
+        if matches!(key.key_code, KeyCode::Tab) {
+            if key.modifiers.ctrl || key.modifiers.meta || key.modifiers.alt {
+                return false;
+            }
+            let direction: i32 = if key.modifiers.shift { -1 } else { 1 };
+
+            // Snapshot navigation context under a single borrow.
+            let (focus_key, current_col, nav_cols, cur_row_idx, total_rows, p_row_end, p_last_cell) = {
+                let core = self.core.borrow();
+                let focus_key = core.selection.focus_key;
+                let current_col = core.cms.focus().col_id();
+                let nav_cols = focus_key
+                    .map(|rk| core.navigable_columns_for_row(rk))
+                    .unwrap_or_default();
+                let total_rows = core.cms.hts().len();
+                let cur_row_idx = focus_key.and_then(|k| core.cms.hts().index_of(k));
+                let p_row_end = core.policy.tab_at_row_end;
+                let p_last_cell = core.policy.tab_at_last_cell;
+                (
+                    focus_key,
+                    current_col,
+                    nav_cols,
+                    cur_row_idx,
+                    total_rows,
+                    p_row_end,
+                    p_last_cell,
+                )
+            };
+
+            // No focus or no navigable columns: consume Tab (INV-F8
+            // trap) without movement.
+            let Some(_focus_key) = focus_key else {
+                return true;
+            };
+            if nav_cols.is_empty() {
+                return true;
+            }
+
+            // Locate the current column inside the navigable list.
+            // None = either no column focused yet (first Tab), or
+            // current column is stale (no longer registered / not
+            // navigable on this row kind). Both treated as "clamp to
+            // edge" — forward clamps to first, backward to last.
+            let col_pos = current_col.and_then(|c| nav_cols.iter().position(|x| *x == c));
+
+            if col_pos.is_none() {
+                let target = if direction > 0 {
+                    nav_cols[0]
+                } else {
+                    nav_cols[nav_cols.len() - 1]
+                };
+                self.core
+                    .borrow_mut()
+                    .dispatch_intent(PEIntent::Column(ColumnIntent::To { column_id: target }));
+                cx.invalidate_layout();
+                return true;
+            }
+            let col_pos = col_pos.unwrap();
+
+            // Within-row column step?
+            let can_step_within_row = if direction > 0 {
+                col_pos + 1 < nav_cols.len()
+            } else {
+                col_pos > 0
+            };
+            if can_step_within_row {
+                let new_col = if direction > 0 {
+                    nav_cols[col_pos + 1]
+                } else {
+                    nav_cols[col_pos - 1]
+                };
+                self.core
+                    .borrow_mut()
+                    .dispatch_intent(PEIntent::Column(ColumnIntent::To { column_id: new_col }));
+                cx.invalidate_layout();
+                return true;
+            }
+
+            // Row-end (forward) or row-start (backward). Consult policy.
+            let can_step_row = match (cur_row_idx, direction) {
+                (Some(i), d) if d > 0 && i + 1 < total_rows => true,
+                (Some(i), d) if d < 0 && i > 0 => true,
+                _ => false,
+            };
+
+            if can_step_row {
+                match p_row_end {
+                    TabRowEnd::StayInRow => {
+                        // Consume without movement.
+                        return true;
+                    }
+                    TabRowEnd::WrapToNextRow => {
+                        let action = if direction > 0 {
+                            OrderedSelectionAction::FocusNext
+                        } else {
+                            OrderedSelectionAction::FocusPrevious
+                        };
+                        self.core
+                            .borrow_mut()
+                            .dispatch_intent(PEIntent::Selection(action));
+                        // Re-read focus_key to discover the new row,
+                        // then column-reset.
+                        let (new_row, new_col) = {
+                            let core = self.core.borrow();
+                            let new_row = core.selection.focus_key;
+                            let new_col = new_row.and_then(|r| {
+                                let nc = core.navigable_columns_for_row(r);
+                                if direction > 0 {
+                                    nc.first().copied()
+                                } else {
+                                    nc.last().copied()
+                                }
+                            });
+                            (new_row, new_col)
+                        };
+                        if new_row.is_some() {
+                            if let Some(c) = new_col {
+                                self.core.borrow_mut().dispatch_intent(PEIntent::Column(
+                                    ColumnIntent::To { column_id: c },
+                                ));
+                            }
+                            let mut core = self.core.borrow_mut();
+                            request_scroll_to_focus(&mut core);
+                            drop(core);
+                        }
+                        cx.invalidate_layout();
+                        return true;
+                    }
+                }
+            }
+
+            // PE's overall last (forward) or first (backward) cell.
+            match p_last_cell {
+                TabBoundary::NoOp => {
+                    return true;
+                }
+                TabBoundary::WrapToFirstCell => {
+                    // Guard against empty oracle: this branch is
+                    // reachable with `total_rows == 0` when focus_key
+                    // is stale (Some but not in the oracle —
+                    // cur_row_idx then None, can_step_row then false,
+                    // falls here). `key_at` panics on out-of-bounds
+                    // per its trait docstring
+                    // (ordered_selection/mod.rs:77-78).
+                    if total_rows == 0 {
+                        return true;
+                    }
+                    let target_row_idx = if direction > 0 { 0 } else { total_rows - 1 };
+                    // `key_at` returns `u64` directly, NOT Option<u64>
+                    // (HTS impl at hierarchical/mod.rs:579-582). With
+                    // the `total_rows == 0` guard above, the call is
+                    // panic-safe.
+                    let target_row = self.core.borrow().cms.hts().key_at(target_row_idx);
+                    let new_col = {
+                        let core = self.core.borrow();
+                        let nc = core.navigable_columns_for_row(target_row);
+                        if direction > 0 {
+                            nc.first().copied()
+                        } else {
+                            nc.last().copied()
+                        }
+                    };
+                    self.core.borrow_mut().dispatch_intent(PEIntent::Selection(
+                        OrderedSelectionAction::Select { key: target_row },
+                    ));
+                    if let Some(c) = new_col {
+                        self.core
+                            .borrow_mut()
+                            .dispatch_intent(PEIntent::Column(ColumnIntent::To { column_id: c }));
+                    }
+                    let mut core = self.core.borrow_mut();
+                    request_scroll_to_focus(&mut core);
+                    drop(core);
+                    cx.invalidate_layout();
+                    return true;
+                }
+            }
+        }
+
+        // Page size from cached body_height. Falls back to 10 when
+        // body_height hasn't been populated yet (pre-first-layout edge
+        // case during programmatic event injection).
+        let page_size = {
+            let core = self.core.borrow();
+            let rh = core.cms.hts().row_height();
+            if rh > 0.0 && self.body_height > 0.0 {
+                (self.body_height / rh).floor().max(1.0) as isize
+            } else {
+                10
+            }
+        };
+
+        // Map row-axis keys to OrderedSelectionAction. Modifier
+        // semantics:
+        //   plain     → Focus*       (move focus). A follow-up
+        //                            `Select { key: new_focus }` runs
+        //                            after the dispatch when the new
+        //                            focus row is a Data row —
+        //                            select-follows-focus, mirrors the
+        //                            mouse-click pathway in body.rs
+        //                            (plain PointerDown → Select).
+        //                            Bands are non-selectable per
+        //                            §10.2, so the follow-up is
+        //                            suppressed for band rows; their
+        //                            `band_focused_overlay` carries
+        //                            the active-state signal.
+        //   Shift     → Extend*      (extend selection from anchor)
+        //   Ctrl/Meta → MoveFocus*   (move focus only, keep selection)
+        let action: OrderedSelectionAction<u64> = match key.key_code {
+            KeyCode::Up if key.modifiers.shift => OrderedSelectionAction::ExtendPrevious,
+            KeyCode::Up if key.modifiers.ctrl || key.modifiers.meta => {
+                OrderedSelectionAction::MoveFocusPrevious
+            }
+            KeyCode::Up => OrderedSelectionAction::FocusPrevious,
+
+            KeyCode::Down if key.modifiers.shift => OrderedSelectionAction::ExtendNext,
+            KeyCode::Down if key.modifiers.ctrl || key.modifiers.meta => {
+                OrderedSelectionAction::MoveFocusNext
+            }
+            KeyCode::Down => OrderedSelectionAction::FocusNext,
+
+            KeyCode::Home if key.modifiers.shift => OrderedSelectionAction::ExtendFirst,
+            KeyCode::Home if key.modifiers.ctrl || key.modifiers.meta => {
+                OrderedSelectionAction::MoveFocusFirst
+            }
+            KeyCode::Home => OrderedSelectionAction::FocusFirst,
+
+            KeyCode::End if key.modifiers.shift => OrderedSelectionAction::ExtendLast,
+            KeyCode::End if key.modifiers.ctrl || key.modifiers.meta => {
+                OrderedSelectionAction::MoveFocusLast
+            }
+            KeyCode::End => OrderedSelectionAction::FocusLast,
+
+            KeyCode::PageUp if key.modifiers.shift => {
+                OrderedSelectionAction::ExtendPage { delta: -page_size }
+            }
+            KeyCode::PageUp => OrderedSelectionAction::FocusPage { delta: -page_size },
+
+            KeyCode::PageDown if key.modifiers.shift => {
+                OrderedSelectionAction::ExtendPage { delta: page_size }
+            }
+            KeyCode::PageDown => OrderedSelectionAction::FocusPage { delta: page_size },
+
+            _ => return false,
+        };
+
+        // Route through the intent funnel (INV-PE-INTENT-FUNNEL — the
+        // permission gate runs first). After dispatch, request scroll
+        // reveal for the new focused row before invalidating layout.
+        //
+        // SPEC-HAL-260A select-follows-focus (mouse parity): when the
+        // primary action is a plain Focus* movement, dispatch a
+        // follow-up `Select { key: new_focus }` so the new focus row
+        // becomes the sole entry in `selected_keys`. This mirrors the
+        // mouse PointerDown plain branch in body.rs which dispatches
+        // `Select { key: node_id }` unconditionally (no archetype
+        // check). The follow-up applies on bands too — §10.2's
+        // "bands are non-selectable" governs the VISUAL treatment
+        // (pass 2's band arms don't consult `is_selected`), not
+        // `selected_keys` membership. Without this, stepping from a
+        // Data row onto a band would leave the previously-selected
+        // Data row in `selected_keys` and visually selected behind
+        // the band focus — selection would lag focus by one step.
+        // `was_plain_focus` is captured BEFORE the move so the
+        // predicate survives the dispatch.
+        let was_plain_focus = matches!(
+            action,
+            OrderedSelectionAction::FocusPrevious
+                | OrderedSelectionAction::FocusNext
+                | OrderedSelectionAction::FocusFirst
+                | OrderedSelectionAction::FocusLast
+                | OrderedSelectionAction::FocusPage { .. }
+        );
+
+        let mut core = self.core.borrow_mut();
+        core.dispatch_intent(PEIntent::Selection(action));
+        if was_plain_focus {
+            if let Some(new_focus) = core.selection.focus_key {
+                core.dispatch_intent(PEIntent::Selection(OrderedSelectionAction::Select {
+                    key: new_focus,
+                }));
+            }
+        }
+        request_scroll_to_focus(&mut core);
+        drop(core);
+        cx.invalidate_layout();
+        true
     }
 
     fn id(&self) -> WidgetInternalId {
         self.id
     }
 
-    fn debug_type_name(&self) -> &'static str {
-        "PropertyEditor"
-    }
-
     fn focusable(&self) -> bool {
+        // SPEC-HAL-260A §10: PE is a focus target.
         true
     }
 
+    fn defines_focus_scope(&self) -> bool {
+        // SPEC-HAL-176 / SPEC-HAL-038 Stage 3: PE is a focus scope root
+        // — Tab navigation is confined to PE's focusable descendants
+        // (currently the active inline editor when one is mounted by
+        // B6). Mutually exclusive with `capture_eligible` (which stays
+        // default `false` for PE — PE itself does not consume raw
+        // keyboard input as text).
+        true
+    }
+
+    /// SPEC-HAL-260A §14.3 paint pass 2: `band_focused_overlay` and the
+    /// data-row active selection color (`row_selected` vs
+    /// `row_selected_inactive`) both gate on `core.focused`. This
+    /// override mirrors `TreeView::on_focus` at `tree_view.rs:1211-1214`
+    /// — the single seam through which the framework's focus state
+    /// reaches the paint gate. Without it, `core.focused` stays at its
+    /// init value (`false`) and band-focus / active-selection
+    /// affordances never paint, regardless of `selection.focus_key`.
     fn on_focus(&mut self, cx: &mut EventContext) {
         self.core.borrow_mut().focused = true;
         cx.invalidate_layout();
     }
 
+    /// SPEC-HAL-260A §14.3: the symmetric blur seam. Mirrors
+    /// `TreeView::on_blur` at `tree_view.rs:1216-1228` (minus the
+    /// resize-state cleanup, which is a separate INV-RESIZE-CLEAN-EXIT
+    /// concern not yet wired on PE — tracked separately).
     fn on_blur(&mut self, cx: &mut EventContext) {
         self.core.borrow_mut().focused = false;
-        if !matches!(self.resize_state, ResizeState::Idle) {
-            if matches!(self.resize_state, ResizeState::Dragging { .. }) {
-                cx.release_pointer();
-            }
-            self.cancel_resize();
-        }
         cx.invalidate_layout();
+    }
+
+    fn debug_type_name(&self) -> &'static str {
+        "PropertyEditor"
     }
 }
 
@@ -1536,1177 +1531,7 @@ impl WidgetDowncast for PropertyEditor {
     fn as_any(&self) -> &dyn Any {
         self
     }
-    fn as_any_mut(&mut self) -> &mut dyn Any {
-        self
-    }
-}
 
-// =============================================================================
-// PropertyEditorBody (content widget inside ScrollArea).
-// =============================================================================
-
-/// Inner body widget — paints rows, handles row clicks + disclosure clicks.
-pub struct PropertyEditorBody {
-    id: WidgetInternalId,
-    core: Rc<RefCell<PropertyEditorCore>>,
-    visible_rows: Vec<VisibleRow>,
-    first_sorted: usize,
-    viewport_height: f32,
-    content_height: f32,
-    /// Mounted value cell widgets, keyed by node_id.
-    /// Created when a row becomes visible, removed when off-screen.
-    value_widgets: HashMap<u64, NodeId>,
-    /// Node ID of the value widget that currently has focus (if any).
-    editing_node_id: Option<u64>,
-    /// Original value text before editing started. Used for Escape revert.
-    editing_original_text: Option<String>,
-    /// Pending commit: set by event handler, consumed by layout.
-    pending_commit: Option<u64>,
-    /// Pending cancel: set by event handler, consumed by layout.
-    pending_cancel: Option<u64>,
-}
-
-impl PropertyEditorBody {
-    fn new(core: Rc<RefCell<PropertyEditorCore>>) -> Self {
-        Self {
-            id: WidgetInternalId::new(),
-            core,
-            visible_rows: Vec::new(),
-            first_sorted: 0,
-            viewport_height: 0.0,
-            content_height: 0.0,
-            value_widgets: HashMap::new(),
-            editing_node_id: None,
-            editing_original_text: None,
-            pending_commit: None,
-            pending_cancel: None,
-        }
-    }
-
-    /// Hit-test viewport-local Y → visible row index.
-    fn hit_test_row(&self, local_y: f32) -> Option<usize> {
-        let core = self.core.borrow();
-        let row_height = core.hts.row_height();
-        let scroll_offset = core.hts.scroll_offset();
-        drop(core);
-
-        if row_height <= 0.0 || local_y < 0.0 || local_y >= self.viewport_height {
-            return None;
-        }
-        let content_y = local_y + scroll_offset;
-        let sorted_index = (content_y / row_height).floor() as usize;
-        if sorted_index < self.first_sorted {
-            return None;
-        }
-        let vi = sorted_index - self.first_sorted;
-        if vi < self.visible_rows.len() {
-            Some(vi)
-        } else {
-            None
-        }
-    }
-
-    /// Whether the local_x lies on a column separator (allow bubble for resize).
-    fn is_on_separator(&self, local_x: f32) -> bool {
-        let core = self.core.borrow();
-        let Some(layout) = core.hts.try_column_layout() else {
-            return false;
-        };
-        let slots: Vec<_> = layout.header_slots().collect();
-        drop(core);
-        if slots.len() <= 1 {
-            return false;
-        }
-        slots[..slots.len() - 1]
-            .iter()
-            .any(|slot| (local_x - (slot.x + slot.width - 1.0)).abs() <= SEPARATOR_HIT_HALF_WIDTH)
-    }
-
-    /// Whether `local_x` lies on the disclosure hit box for the given visible row.
-    fn is_on_disclosure(&self, local_x: f32, vi: usize) -> bool {
-        if vi >= self.visible_rows.len() {
-            return false;
-        }
-        let vr = &self.visible_rows[vi];
-        if !vr.has_children {
-            return false;
-        }
-        let core = self.core.borrow();
-        let name_col_id = core.name_column_id;
-        let layout = match core.hts.try_column_layout() {
-            Some(l) => l,
-            None => return false,
-        };
-        let name_slot = match layout.body_slots().find(|s| s.column_id == name_col_id) {
-            Some(s) => s,
-            None => return false,
-        };
-        let indent = vr.depth as f32 * TREE_INDENT_STEP;
-        let bx = name_slot.x + indent + (TREE_INDENT_STEP - TREE_CONTROL_WIDTH) * 0.5;
-        local_x >= bx && local_x < bx + TREE_CONTROL_WIDTH
-    }
-}
-
-impl Widget for PropertyEditorBody {
-    fn layout(
-        &mut self,
-        cx: &mut LayoutContext,
-        constraints: Constraints,
-        _children: &[crate::core::widget_tree::NodeId],
-    ) -> LayoutResult {
-        let available_width = constraints.max_width;
-        let available_height = constraints.max_height;
-
-        // Clear filter TextField text when filter was dismissed.
-        if self.core.borrow().pending_clear_filter_text {
-            let wid = self.core.borrow().filter_child_widget_id;
-            if let Some(wid) = wid {
-                if let Some(node_id) = cx.tree.find_node_by_widget_id(wid) {
-                    if let Some(node) = cx.tree.node_mut(node_id) {
-                        if let Some(tf) = node.widget.as_any_mut().downcast_mut::<TextField>() {
-                            tf.set_text("");
-                        }
-                    }
-                }
-            }
-            self.core.borrow_mut().pending_clear_filter_text = false;
-        }
-
-        let mut core = self.core.borrow_mut();
-        core.hts.set_viewport_height(available_height);
-
-        let visible = core.hts.visible_rows();
-        let row_height = core.hts.row_height();
-        let scroll_offset = core.hts.scroll_offset();
-        let content_width = core.hts.column_layout().total_width();
-        drop(core);
-
-        self.visible_rows = visible;
-
-        self.first_sorted = if row_height > 0.0 {
-            (scroll_offset / row_height).floor() as usize
-        } else {
-            0
-        };
-        self.viewport_height = available_height;
-        let content_height = self.visible_rows.len() as f32 * row_height;
-        self.content_height = content_height;
-
-        // ---------------------------------------------------------------------
-        // SPEC-HAL-260 §6.2: View/edit mode — mount widgets only for
-        //   - Bool: always Checkbox (immediate single-click toggle)
-        //   - editing_node_id: the currently active inline editor
-        // All other visible rows render as plain text in paint().
-        // ---------------------------------------------------------------------
-        let self_node_id = cx
-            .current_node()
-            .expect("PropertyEditorBody must have current_node during layout");
-
-        // Register body_widget_id on core so outer PropertyEditor can
-        // invalidate body layout from keyboard handlers (activate_editing).
-        // Must happen in layout, not handle_event — keyboard-only paths
-        // never route events to body (events go to the focused outer PE).
-        if self.core.borrow().body_widget_id.is_none() {
-            if let Some(wid) = cx.tree.widget_id_for_node(self_node_id) {
-                self.core.borrow_mut().body_widget_id = Some(wid);
-            }
-        }
-
-        // ---------------------------------------------------------------------
-        // SPEC-HAL-260 §6.2: Process pending commit/cancel (from Enter/Escape).
-        //
-        // Read pending actions from core (set by outer PropertyEditor) OR from
-        // body-local fields (set by body's Bubble handler). Process before the
-        // mount/unmount diff so the widget is unmounted on the same frame.
-        // ---------------------------------------------------------------------
-        // Auto-commit: poll mounted ComboBox for committed value.
-        // When the user selects from dropdown, ComboBox sets the latch.
-        // No Enter needed — commit immediately.
-        if let Some(nid) = self.editing_node_id {
-            if let Some(&child_node) = self.value_widgets.get(&nid) {
-                let committed = cx
-                    .tree
-                    .node_mut(child_node)
-                    .and_then(|n| n.widget.as_any_mut().downcast_mut::<ComboBox>())
-                    .and_then(|cb| cb.take_committed());
-
-                if let Some(cv) = committed {
-                    // Determine the PropertyValue from the committed option.
-                    let original = self.core.borrow().nodes.get(&nid).map(|n| n.value.clone());
-                    let new_value = match original.as_ref() {
-                        Some(PropertyValue::Bool(_)) => match cv {
-                            CommittedValue::ExistingOption(id) => {
-                                Some(PropertyValue::Bool(id.raw() == 1))
-                            }
-                            _ => None,
-                        },
-                        Some(PropertyValue::Choice { options, .. }) => match cv {
-                            CommittedValue::ExistingOption(id) => {
-                                let idx = id.raw() as usize;
-                                if idx < options.len() {
-                                    Some(PropertyValue::Choice {
-                                        selected: idx,
-                                        options: options.clone(),
-                                    })
-                                } else {
-                                    None
-                                }
-                            }
-                            _ => None,
-                        },
-                        _ => None,
-                    };
-                    let mut keep_editing = false;
-                    if let Some(val) = new_value {
-                        // Validate before commit. If invalid, keep editing open.
-                        let validation_error = {
-                            let core = self.core.borrow();
-                            if let Some(ds) = &core.data_source {
-                                ds.borrow().validate(nid, &val)
-                            } else {
-                                None
-                            }
-                        };
-                        if let Some(error) = validation_error {
-                            self.core.borrow_mut().validation_error = Some(error);
-                            keep_editing = true;
-                        } else {
-                            self.core.borrow_mut().validation_error = None;
-                            self.core.borrow_mut().commit_value(nid, val);
-                        }
-                    }
-                    if !keep_editing {
-                        // Clear editing state — selection is the commit.
-                        self.editing_node_id = None;
-                        self.editing_original_text = None;
-                        {
-                            let mut core = self.core.borrow_mut();
-                            core.editing_node_id = None;
-                            core.editing_child_widget_id = None;
-                            core.editing_column = 0;
-                        }
-                    } else {
-                        self.core.borrow_mut().editing_node_id = Some(nid);
-                    }
-                }
-            }
-        }
-
-        let pending_commit = self
-            .core
-            .borrow_mut()
-            .pending_commit
-            .take()
-            .or_else(|| self.pending_commit.take());
-        let pending_cancel = self
-            .core
-            .borrow_mut()
-            .pending_cancel
-            .take()
-            .or_else(|| self.pending_cancel.take());
-
-        if let Some(nid) = pending_commit {
-            let mut keep_editing = false;
-            if let Some(&child_node) = self.value_widgets.get(&nid) {
-                let original_value = self.core.borrow().nodes.get(&nid).map(|n| n.value.clone());
-                if let Some(original) = original_value {
-                    let new_value = match &original {
-                        PropertyValue::String(_) => cx
-                            .tree
-                            .node(child_node)
-                            .and_then(|n| n.widget.as_any().downcast_ref::<TextField>())
-                            .map(|tf| PropertyValue::String(tf.text().to_string())),
-                        PropertyValue::Integer(_) => cx
-                            .tree
-                            .node(child_node)
-                            .and_then(|n| n.widget.as_any().downcast_ref::<TextField>())
-                            .and_then(|tf| tf.text().parse::<i64>().ok())
-                            .map(PropertyValue::Integer),
-                        PropertyValue::Float(_) => cx
-                            .tree
-                            .node(child_node)
-                            .and_then(|n| n.widget.as_any().downcast_ref::<TextField>())
-                            .and_then(|tf| tf.text().parse::<f64>().ok())
-                            .map(PropertyValue::Float),
-                        PropertyValue::KeyBinding(_) => cx
-                            .tree
-                            .node(child_node)
-                            .and_then(|n| n.widget.as_any().downcast_ref::<TextField>())
-                            .map(|tf| PropertyValue::KeyBinding(tf.text().to_string())),
-                        PropertyValue::Color(_) => cx
-                            .tree
-                            .node(child_node)
-                            .and_then(|n| n.widget.as_any().downcast_ref::<TextField>())
-                            .and_then(|tf| {
-                                let text = tf.text();
-                                let hex = text.trim_start_matches('#');
-                                u32::from_str_radix(hex, 16).ok().map(|v| {
-                                    PropertyValue::Color(crate::core::paint::Color::from_hex(v))
-                                })
-                            }),
-                        PropertyValue::Bool(_) => {
-                            let committed = cx
-                                .tree
-                                .node_mut(child_node)
-                                .and_then(|n| n.widget.as_any_mut().downcast_mut::<ComboBox>())
-                                .and_then(|cb| cb.take_committed());
-                            committed.and_then(|cv| match cv {
-                                CommittedValue::ExistingOption(id) => {
-                                    Some(PropertyValue::Bool(id.raw() == 1))
-                                }
-                                CommittedValue::CustomValue(_) => None,
-                            })
-                        }
-                        PropertyValue::Choice { options, .. } => {
-                            let committed = cx
-                                .tree
-                                .node_mut(child_node)
-                                .and_then(|n| n.widget.as_any_mut().downcast_mut::<ComboBox>())
-                                .and_then(|cb| cb.take_committed());
-                            committed.and_then(|cv| match cv {
-                                CommittedValue::ExistingOption(id) => {
-                                    let idx = id.raw() as usize;
-                                    if idx < options.len() {
-                                        Some(PropertyValue::Choice {
-                                            selected: idx,
-                                            options: options.clone(),
-                                        })
-                                    } else {
-                                        None
-                                    }
-                                }
-                                CommittedValue::CustomValue(_) => None,
-                            })
-                        }
-                        _ => None,
-                    };
-                    if let Some(val) = new_value {
-                        // Validate before commit. If validation fails, store
-                        // the error and keep the editor open so the user can
-                        // fix the value.
-                        let validation_error = {
-                            let core = self.core.borrow();
-                            if let Some(ds) = &core.data_source {
-                                ds.borrow().validate(nid, &val)
-                            } else {
-                                None
-                            }
-                        };
-
-                        if let Some(error) = validation_error {
-                            self.core.borrow_mut().validation_error = Some(error);
-                            keep_editing = true;
-                        } else {
-                            self.core.borrow_mut().validation_error = None;
-                            self.core.borrow_mut().commit_value(nid, val);
-                        }
-                    }
-                }
-            }
-            if !keep_editing {
-                // Clear editing state after commit (or when there is nothing to commit).
-                self.editing_node_id = None;
-                self.editing_original_text = None;
-                {
-                    let mut core = self.core.borrow_mut();
-                    core.editing_child_widget_id = None;
-                    core.keybind_capture = false;
-                    core.editing_column = 0;
-                    core.cancel_node_id = None;
-                }
-            } else {
-                // Validation failed — restore core editing_node_id
-                // so Escape can find it and cancel.
-                self.core.borrow_mut().editing_node_id = Some(nid);
-            }
-            let _ = nid;
-        }
-
-        if let Some(_nid) = pending_cancel {
-            // Clear editing state. Widget will be unmounted in the
-            // mount/unmount diff below (editing_nid is None).
-            self.editing_node_id = None;
-            self.editing_original_text = None;
-            {
-                let mut core = self.core.borrow_mut();
-                core.editing_child_widget_id = None;
-                core.keybind_capture = false;
-                core.editing_column = 0;
-            }
-        }
-
-        // Sync editing state from core (set by outer for keyboard activation).
-        if self.editing_node_id.is_none() {
-            let core = self.core.borrow();
-            if let Some(nid) = core.editing_node_id {
-                self.editing_node_id = Some(nid);
-                // Read original text from node map for cancel support.
-                self.editing_original_text = core.nodes.get(&nid).map(|n| n.value.display_text());
-            }
-        }
-
-        let editing_nid = self.editing_node_id;
-
-        // Only mount a widget for the row being edited.
-        // All other rows render as text in paint().
-        let mut needs_widget: std::collections::HashSet<u64> = std::collections::HashSet::new();
-        if let Some(nid) = editing_nid {
-            // Only if this node is in the visible set.
-            if self.visible_rows.iter().any(|vr| vr.node_id == nid) {
-                needs_widget.insert(nid);
-            }
-        }
-
-        // Unmount stale widgets.
-        let stale: Vec<u64> = self
-            .value_widgets
-            .keys()
-            .copied()
-            .filter(|id| !needs_widget.contains(id))
-            .collect();
-        for id in stale {
-            if let Some(child_node) = self.value_widgets.remove(&id) {
-                cx.tree.remove_node(child_node);
-            }
-        }
-
-        // Mount widget for editing node if not already mounted.
-        if let Some(nid) = editing_nid {
-            if !self.value_widgets.contains_key(&nid) {
-                let widget_opt = {
-                    let core = self.core.borrow();
-                    core.nodes
-                        .get(&nid)
-                        .and_then(|p| create_edit_widget(&p.value))
-                };
-                if let Some(mut widget) = widget_opt {
-                    // Wire TextField submit/cancel callbacks.
-                    if let Some(tf) = widget.as_any_mut().downcast_mut::<TextField>() {
-                        let core_ref = self.core.clone();
-                        let node_id = nid;
-                        tf.set_on_submit(move |_text| {
-                            let mut core = core_ref.borrow_mut();
-                            core.pending_commit = Some(node_id);
-                            core.editing_node_id = None;
-                        });
-                        let core_ref2 = self.core.clone();
-                        let node_id2 = nid;
-                        tf.set_on_cancel(move || {
-                            let mut core = core_ref2.borrow_mut();
-                            core.pending_cancel = Some(node_id2);
-                            core.editing_node_id = None;
-                        });
-                        tf.set_start_captured(true);
-                        // Set input filter based on value type.
-                        {
-                            let core = self.core.borrow();
-                            if let Some(prop) = core.nodes.get(&nid) {
-                                match &prop.value {
-                                    PropertyValue::Integer(_) => {
-                                        tf.set_input_filter(|c| c.is_ascii_digit() || c == '-');
-                                    }
-                                    PropertyValue::Float(_) => {
-                                        tf.set_input_filter(|c| {
-                                            c.is_ascii_digit() || c == '.' || c == '-'
-                                        });
-                                    }
-                                    PropertyValue::Color(_) => {
-                                        tf.set_input_filter(|c| c.is_ascii_hexdigit() || c == '#');
-                                    }
-                                    _ => {} // String, KeyBinding: accept all
-                                }
-                            }
-                        }
-                    }
-
-                    let child_node = cx.tree.add_child(self_node_id, widget, None, 0);
-                    self.value_widgets.insert(nid, child_node);
-                    if let Some(wid) = cx.tree.widget_id_for_node(child_node) {
-                        self.core.borrow_mut().editing_child_widget_id = Some(wid);
-                    }
-                    // Auto-open ComboBox dropdown on activation.
-                    if let Some(node) = cx.tree.node_mut(child_node) {
-                        if let Some(cb) = node.widget.as_any_mut().downcast_mut::<ComboBox>() {
-                            cb.open_popup();
-                        }
-                    }
-                }
-            }
-        }
-
-        // Position each mounted value widget within its row's editing-column cell.
-        let editing_slot = {
-            let core = self.core.borrow();
-            let col_idx = core.editing_column;
-            let value_col_id = core
-                .value_column_ids
-                .get(col_idx)
-                .copied()
-                .unwrap_or(core.value_column_id);
-            core.hts
-                .try_column_layout()
-                .and_then(|l| l.body_slots().find(|s| s.column_id == value_col_id))
-        };
-
-        if let Some(slot) = editing_slot {
-            let first_sorted = self.first_sorted;
-            for (i, vr) in self.visible_rows.iter().enumerate() {
-                if let Some(&child_node) = self.value_widgets.get(&vr.node_id) {
-                    let mut cell_x = slot.x;
-                    let cell_y = (first_sorted + i) as f32 * row_height;
-                    let mut cell_w = slot.width;
-                    let cell_h = row_height;
-
-                    // Color rows: offset widget to leave room for swatch.
-                    let is_color = self
-                        .core
-                        .borrow()
-                        .nodes
-                        .get(&vr.node_id)
-                        .map_or(false, |p| matches!(p.value, PropertyValue::Color(_)));
-                    if is_color {
-                        let swatch_size = row_height - 6.0;
-                        let text_padding = cx.theme.list_geom.padding_x;
-                        let swatch_offset = text_padding + swatch_size + 4.0;
-                        cell_x += swatch_offset;
-                        cell_w -= swatch_offset;
-                    }
-
-                    let cell_constraints = Constraints::tight(Size::new(cell_w, cell_h));
-                    cx.layout_child(child_node, cell_constraints);
-                    cx.set_child_rect(child_node, RectF::new(cell_x, cell_y, cell_w, cell_h));
-                }
-            }
-        }
-
-        let size = Size::new(available_width, available_height);
-        let content_size = Size::new(content_width, content_height);
-        LayoutResult::new(size, content_size)
-    }
-
-    fn paint(
-        &self,
-        cx: &mut PaintContext,
-        rect: RectF,
-        _children: &[crate::core::widget_tree::NodeId],
-    ) {
-        let theme = cx.theme;
-        let font_size = theme.typography.font_size;
-
-        let content_width = self.core.borrow().hts.column_layout().total_width();
-        let row_bg_width = content_width.max(rect.width);
-
-        // Default body background spanning full content extent.
-        cx.scene.push_rect(
-            RectF::new(
-                rect.x,
-                rect.y,
-                row_bg_width,
-                self.content_height.max(rect.height),
-            ),
-            theme.colors.list.row_background,
-            LAYER_CONTENT - 2,
-            None,
-        );
-
-        if self.visible_rows.is_empty() {
-            return;
-        }
-
-        let core = self.core.borrow();
-        let row_height = core.hts.row_height();
-        let name_col_id = core.name_column_id;
-        let value_column_ids: Vec<ColumnId> = core.value_column_ids.clone();
-        let editing_column = core.editing_column;
-        let data_source = core.data_source.clone();
-        let validation_error = core.validation_error.clone();
-        let slots: Vec<_> = core.hts.column_layout().body_slots().collect();
-        let sep_slots: Vec<_> = core.hts.column_layout().header_slots().collect();
-        let hovered_sep = core.hovered_separator;
-        let active_sep = core.active_resize_separator;
-        let scroll_y = core.hts.scroll_offset();
-        let focused_node_id = core.focused_node_id;
-        let core_focused = core.focused;
-
-        let first_sorted = self.first_sorted;
-
-        let sf = cx.scene.scale_factor();
-        let base_x = rect.x;
-        let snapped_y = snap_to_physical(rect.y, sf);
-        let row_y_abs = |vi: usize| -> f32 { snapped_y + (first_sorted + vi) as f32 * row_height };
-
-        let name_slot = slots.iter().find(|s| s.column_id == name_col_id).copied();
-
-        let list_colors = &theme.colors.list;
-
-        // Pass 1: Section row backgrounds (header-style strip across full width)
-        // and focus/alternating backgrounds.
-        for (i, vr) in self.visible_rows.iter().enumerate() {
-            let row_y = row_y_abs(i);
-            let row_rect = RectF::new(base_x, row_y, row_bg_width, row_height);
-
-            // Section header background.
-            let is_section = self
-                .core
-                .borrow()
-                .nodes
-                .get(&vr.node_id)
-                .map(|n| n.value.is_section())
-                .unwrap_or(false);
-            if is_section {
-                cx.scene.push_rect(
-                    row_rect,
-                    theme.colors.list.header_background,
-                    LAYER_CONTENT - 2,
-                    None,
-                );
-            } else if (first_sorted + i) % 2 == 1 {
-                // Alternating row background — subtle stripe via row_selected_inactive
-                // is too heavy; reuse header_background at lower opacity isn't trivial.
-                // Use the existing list striping via row_background_alt when available;
-                // otherwise leave the default bg painted earlier.
-                // Halcyon's theme doesn't ship a separate alt color universally;
-                // fall back to subtle border tint at low alpha for visibility.
-                let mut alt = theme.colors.borders.subtle;
-                alt.a = 0.25;
-                cx.scene.push_rect(row_rect, alt, LAYER_CONTENT - 2, None);
-            }
-
-            if focused_node_id == Some(vr.node_id) {
-                let sel_color = if core_focused {
-                    list_colors.row_selected
-                } else {
-                    list_colors.row_selected_inactive
-                };
-                cx.scene
-                    .push_rect(row_rect, sel_color, LAYER_CONTENT - 2, None);
-                cx.scene.push_border_rect(
-                    row_rect,
-                    theme.colors.borders.focus,
-                    1.0,
-                    LAYER_CONTENT,
-                    None,
-                );
-            }
-        }
-
-        // Pass 3: Per-row content (label, disclosure, value text).
-        let text_padding = theme.list_geom.padding_x;
-
-        for (i, vr) in self.visible_rows.iter().enumerate() {
-            let row_y = row_y_abs(i);
-            let indent = vr.depth as f32 * TREE_INDENT_STEP;
-            let is_focused_row = focused_node_id == Some(vr.node_id);
-            let text_color = if is_focused_row {
-                list_colors.text_selected
-            } else {
-                list_colors.text
-            };
-
-            let prop = self.core.borrow().nodes.get(&vr.node_id).map(|n| {
-                (
-                    n.value.is_section(),
-                    n.value.display_text(),
-                    matches!(n.value, PropertyValue::ReadOnly(_)),
-                )
-            });
-            let (is_section, value_text, is_readonly) =
-                prop.unwrap_or((false, String::new(), false));
-
-            // --- Name column ---
-            if let Some(slot) = name_slot {
-                let cell_x = base_x + slot.x;
-                let col_sep_x = snap_to_physical(base_x + slot.x + slot.width - 1.0, sf);
-                let cell_clip_w = (col_sep_x - cell_x).max(0.0);
-                let cell_rect = RectF::new(cell_x, row_y, cell_clip_w, row_height);
-                cx.scene.begin_clip(cell_rect, None);
-
-                if vr.has_children && core.tree_chrome.show_disclosure {
-                    let bx = cell_x + indent + (TREE_INDENT_STEP - TREE_CONTROL_WIDTH) * 0.5;
-                    let by = row_y;
-                    let disc_rect = RectF::new(bx, by, TREE_CONTROL_WIDTH, row_height);
-                    paint_disclosure_indicator(cx, disc_rect, vr.expanded, LAYER_CONTENT);
-                }
-
-                let label_x = if vr.has_children {
-                    cell_x + indent + TREE_INDENT_STEP
-                } else {
-                    cell_x + indent + TREE_INDENT_STEP
-                };
-                let max_w = slot.width - indent - TREE_INDENT_STEP;
-                if max_w > 0.0 && !vr.label.is_empty() {
-                    // SPEC-HAL-260 §10: Section headers use full-contrast text
-                    // for clearer visual hierarchy.
-                    let label_color = if is_section {
-                        theme.colors.list.text
-                    } else {
-                        text_color
-                    };
-                    let run = cx.text_engine.shape(&vr.label, font_size);
-                    let text_y = row_y + (row_height - run.height) / 2.0;
-                    cx.text_engine
-                        .draw(&run, label_x, text_y, label_color, cx.scene);
-                }
-
-                cx.scene.end_clip();
-            }
-
-            // SPEC-HAL-260 §10: Subtle bottom separator under section rows.
-            if is_section {
-                let sep_y = snap_to_physical(row_y + row_height - 1.0, sf);
-                cx.scene.push_rect(
-                    RectF::new(base_x, sep_y, row_bg_width, 1.0),
-                    theme.colors.borders.subtle,
-                    LAYER_CONTENT,
-                    None,
-                );
-            }
-
-            // --- Value columns (skipped for sections) ---
-            // SPEC-HAL-260 §6: When a value widget is mounted for this row,
-            // the widget paints itself in the editing column. Other columns
-            // still render text. For column 0 we use prop.value.display_text();
-            // for column N>0 we ask the data source for cell_value(node_id, N).
-            if !is_section {
-                let widget_mounted = self.value_widgets.contains_key(&vr.node_id);
-                for (col_idx, vid) in value_column_ids.iter().enumerate() {
-                    let Some(slot) = slots.iter().find(|s| s.column_id == *vid).copied() else {
-                        continue;
-                    };
-                    let cell_x = base_x + slot.x;
-
-                    let mut swatch_offset = 0.0f32;
-                    // Color swatch: paint even when editing widget is mounted.
-                    if col_idx == 0 {
-                        let swatch_color =
-                            self.core.borrow().nodes.get(&vr.node_id).and_then(|p| {
-                                if let PropertyValue::Color(c) = &p.value {
-                                    Some(*c)
-                                } else {
-                                    None
-                                }
-                            });
-                        if let Some(c) = swatch_color {
-                            let swatch_size = row_height - 6.0;
-                            let swatch_x = cell_x + text_padding;
-                            let swatch_y = row_y + (row_height - swatch_size) / 2.0;
-                            cx.scene.push_rect(
-                                RectF::new(swatch_x, swatch_y, swatch_size, swatch_size),
-                                c,
-                                LAYER_CONTENT,
-                                None,
-                            );
-                            cx.scene.push_border_rect(
-                                RectF::new(swatch_x, swatch_y, swatch_size, swatch_size),
-                                theme.colors.borders.subtle,
-                                1.0,
-                                LAYER_CONTENT + 1,
-                                None,
-                            );
-                            swatch_offset = swatch_size + 4.0;
-                        }
-                    }
-
-                    // Skip painting TEXT for the column where an editing widget is mounted.
-                    if widget_mounted && col_idx == editing_column {
-                        continue;
-                    }
-                    let col_sep_x = snap_to_physical(base_x + slot.x + slot.width - 1.0, sf);
-                    let cell_clip_w = (col_sep_x - cell_x).max(0.0);
-                    let cell_rect = RectF::new(cell_x, row_y, cell_clip_w, row_height);
-                    cx.scene.begin_clip(cell_rect, None);
-
-                    // Compute the display text and readonly-ness for this cell.
-                    let (display_for_cell, cell_is_readonly) = if col_idx == 0 {
-                        (value_text.clone(), is_readonly)
-                    } else {
-                        match data_source
-                            .as_ref()
-                            .and_then(|ds| ds.borrow().cell_value(vr.node_id, col_idx))
-                        {
-                            Some(v) => {
-                                let ro = matches!(v, PropertyValue::ReadOnly(_));
-                                (v.display_text(), ro)
-                            }
-                            None => (String::new(), false),
-                        }
-                    };
-
-                    // Keybind capture prompt only applies to the editing column.
-                    let keybind_prompt = core.keybind_capture
-                        && self.editing_node_id == Some(vr.node_id)
-                        && col_idx == editing_column;
-                    let display = if keybind_prompt {
-                        "Press a key combination...".to_string()
-                    } else {
-                        display_for_cell
-                    };
-
-                    if !display.is_empty() {
-                        let value_color = if keybind_prompt {
-                            theme.colors.typography.muted
-                        } else if cell_is_readonly {
-                            theme.colors.typography.secondary
-                        } else {
-                            text_color
-                        };
-                        let run = cx.text_engine.shape(&display, font_size);
-                        let text_y = row_y + (row_height - run.height) / 2.0;
-                        let text_x = cell_x + text_padding + swatch_offset;
-                        cx.text_engine
-                            .draw(&run, text_x, text_y, value_color, cx.scene);
-                    }
-
-                    cx.scene.end_clip();
-                }
-            }
-        }
-
-        // Pass 4: Column separators (body coords match header).
-        {
-            let inter_column_slots = &sep_slots[..sep_slots.len().saturating_sub(1)];
-            for slot in inter_column_slots {
-                let is_active = active_sep == Some(slot.column_id);
-                let is_hovered = hovered_sep == Some(slot.column_id);
-                if is_active || is_hovered {
-                    continue;
-                }
-                let sep_x = snap_to_physical(base_x + slot.x + slot.width - 1.0, sf);
-                cx.scene.push_rect(
-                    RectF::new(sep_x, rect.y + scroll_y, 1.0, rect.height),
-                    cx.theme.colors.borders.subtle,
-                    LAYER_CONTENT + 1,
-                    None,
-                );
-            }
-            for slot in inter_column_slots {
-                let is_active = active_sep == Some(slot.column_id);
-                let is_hovered = hovered_sep == Some(slot.column_id);
-                if !is_active && !is_hovered {
-                    continue;
-                }
-                let sep_x = snap_to_physical(base_x + slot.x + slot.width - 1.0, sf);
-                let (sep_w, sep_color) = if is_active {
-                    (2.0, cx.theme.colors.borders.focus)
-                } else {
-                    (2.0, cx.theme.colors.borders.default)
-                };
-                cx.scene.push_rect(
-                    RectF::new(sep_x, rect.y + scroll_y, sep_w, rect.height),
-                    sep_color,
-                    LAYER_CONTENT + 2,
-                    None,
-                );
-            }
-        }
-
-        drop(core);
-    }
-
-    fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, _tree_widget_id: TreeWidgetId) {
-        let core = self.core.borrow();
-        let error = match &core.validation_error {
-            Some(e) => e.clone(),
-            None => return,
-        };
-        let editing_nid = match self.editing_node_id {
-            Some(nid) => nid,
-            None => return,
-        };
-
-        // Find the visible row for the editing node.
-        let vi = match self
-            .visible_rows
-            .iter()
-            .position(|vr| vr.node_id == editing_nid)
-        {
-            Some(i) => i,
-            None => return,
-        };
-
-        let editing_column = core.editing_column;
-        let value_column_ids: Vec<_> = core.value_column_ids.clone();
-        let slots: Vec<_> = core.hts.column_layout().body_slots().collect();
-        let row_height = core.hts.row_height();
-        drop(core);
-
-        let vid = match value_column_ids.get(editing_column) {
-            Some(v) => *v,
-            None => return,
-        };
-        let slot = match slots.iter().find(|s| s.column_id == vid) {
-            Some(s) => *s,
-            None => return,
-        };
-
-        let theme = &cx.theme;
-        let font_size = theme.typography.font_size;
-        let sf = cx.scene.scale_factor();
-
-        let base_x = rect.x;
-        let snapped_y = snap_to_physical(rect.y, sf);
-        let row_y = snapped_y + (self.first_sorted + vi) as f32 * row_height;
-        let cell_x = base_x + slot.x;
-
-        let error_font_size = font_size - 1.0;
-        let error_run = cx.text_engine.shape(&error, error_font_size);
-
-        // Tooltip geometry.
-        let pad_x: f32 = 6.0;
-        let pad_y: f32 = 3.0;
-        let radius: f32 = 4.0;
-        let tooltip_x = cell_x;
-        let tooltip_y = row_y + row_height + 1.0;
-        let tooltip_w = error_run.width + pad_x * 2.0;
-        let tooltip_h = error_run.height + pad_y * 2.0;
-        let tooltip_rect = RectF::new(tooltip_x, tooltip_y, tooltip_w, tooltip_h);
-
-        // Rounded background + border (SDF rect pipeline — works in overlay pass).
-        let border_color = crate::core::paint::Color {
-            a: 0.40,
-            ..theme.colors.semantic.error
-        };
-        // Border outline (overlay rect pass — outline only, transparent fill,
-        // does not occlude text).
-        cx.scene.push_border_rounded_rect(
-            tooltip_rect,
-            border_color,
-            1.0,
-            RoundedCorners::uniform(radius),
-            LAYER_OVERLAY + 1,
-            None,
-        );
-
-        // Error text with fill background as TextBackgroundSpan.
-        // TextBackgroundSpan renders in the text pass BEFORE glyphs,
-        // so the fill doesn't cover the error text.
-        // Same pattern as ComboBox popup (POPUP_TEXT_LAYER).
-        let text_x = tooltip_x + pad_x;
-        let text_y = tooltip_y + pad_y;
-        cx.scene.push_text_with_backgrounds(
-            &error_run,
-            text_x,
-            text_y,
-            theme.colors.semantic.error,
-            vec![TextBackgroundSpan {
-                x_offset: -pad_x,
-                y_offset: -pad_y,
-                width: tooltip_w,
-                height: tooltip_h,
-                color: theme.colors.surfaces.level3,
-            }],
-            LAYER_OVERLAY + 2,
-            None,
-        );
-    }
-
-    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
-        if phase == EventPhase::Capture {
-            return false;
-        }
-
-        // Bubble phase: unchanged (Enter/Escape from TextField children).
-        if phase == EventPhase::Bubble {
-            return false;
-        }
-
-        if phase != EventPhase::Target {
-            return false;
-        }
-
-        let Event::Pointer(pe) = event else {
-            return false;
-        };
-
-        match pe.kind {
-            PointerEventKind::Down => {
-                if pe.button != Some(PointerButton::Primary) {
-                    return false;
-                }
-                let Some(rect) = cx.widget_global_rect() else {
-                    return false;
-                };
-                let local_x = pe.global_pos.0 - rect.x;
-                let local_y = pe.global_pos.1 - rect.y;
-
-                if self.is_on_separator(local_x) {
-                    return false;
-                }
-
-                let Some(vi) = self.hit_test_row(local_y) else {
-                    return false;
-                };
-
-                let node_id = self.visible_rows[vi].node_id;
-
-                // If editing is active and user clicks a different row → cancel.
-                if let Some(editing_nid) = self.editing_node_id {
-                    if node_id != editing_nid {
-                        self.editing_node_id = None;
-                        self.editing_original_text = None;
-                        {
-                            let mut core = self.core.borrow_mut();
-                            core.editing_node_id = None;
-                            core.editing_column = 0;
-                        }
-                        cx.invalidate_layout();
-                    }
-                }
-
-                // Disclosure hit → toggle expansion.
-                if self.core.borrow().tree_chrome.disclosure_click_enabled
-                    && self.is_on_disclosure(local_x, vi)
-                {
-                    self.core.borrow_mut().hts.toggle_by_id(node_id);
-                    cx.invalidate_layout();
-                    return true;
-                }
-
-                // Otherwise focus the row.
-                self.core.borrow_mut().focused_node_id = Some(node_id);
-                cx.invalidate_layout();
-                true
-            }
-            PointerEventKind::DoubleClick => {
-                if pe.button != Some(PointerButton::Primary) {
-                    return false;
-                }
-                let Some(rect) = cx.widget_global_rect() else {
-                    return false;
-                };
-                let local_x = pe.global_pos.0 - rect.x;
-                let local_y = pe.global_pos.1 - rect.y;
-                if self.is_on_separator(local_x) {
-                    return false;
-                }
-                let Some(vi) = self.hit_test_row(local_y) else {
-                    return false;
-                };
-                let vr = &self.visible_rows[vi];
-                let node_id = vr.node_id;
-
-                // Sections / groups: toggle expand/collapse.
-                if vr.has_children {
-                    self.core.borrow_mut().hts.toggle_by_id(node_id);
-                    cx.invalidate_layout();
-                    return true;
-                }
-
-                // Editable leaf rows: activate edit mode.
-                let should_activate = {
-                    let core = self.core.borrow();
-                    core.nodes.get(&node_id).map_or(false, |p| {
-                        p.editable
-                            && !matches!(
-                                p.value,
-                                PropertyValue::Section | PropertyValue::ReadOnly(_)
-                            )
-                    })
-                };
-                if should_activate {
-                    // Clear keybind capture from any previous editing session.
-                    self.core.borrow_mut().keybind_capture = false;
-
-                    // Determine which value column was clicked (column index).
-                    let clicked_column = {
-                        let core = self.core.borrow();
-                        let value_ids = core.value_column_ids.clone();
-                        let layout_opt = core.hts.try_column_layout();
-                        let mut col = 0usize;
-                        if let Some(layout) = layout_opt {
-                            let slots: Vec<_> = layout.body_slots().collect();
-                            for (i, vid) in value_ids.iter().enumerate() {
-                                if let Some(slot) = slots.iter().find(|s| s.column_id == *vid) {
-                                    if local_x >= slot.x && local_x < slot.x + slot.width {
-                                        col = i;
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-                        col
-                    };
-
-                    let original = self
-                        .core
-                        .borrow()
-                        .nodes
-                        .get(&node_id)
-                        .map(|n| n.value.display_text());
-                    self.editing_node_id = Some(node_id);
-                    self.editing_original_text = original;
-                    {
-                        let mut core = self.core.borrow_mut();
-                        core.editing_node_id = Some(node_id);
-                        core.cancel_node_id = Some(node_id);
-                        core.editing_column = clicked_column;
-                    }
-                    // Check if this is a KeyBinding — enter capture mode.
-                    {
-                        let core = self.core.borrow();
-                        if let Some(prop) = core.nodes.get(&node_id) {
-                            if matches!(prop.value, PropertyValue::KeyBinding(_)) {
-                                drop(core);
-                                self.core.borrow_mut().keybind_capture = true;
-                            }
-                        }
-                    }
-                    cx.invalidate_layout();
-                    return true;
-                }
-
-                false
-            }
-            _ => false,
-        }
-    }
-
-    fn sync_scroll(&mut self, scroll_y: f32) -> bool {
-        let mut core = self.core.borrow_mut();
-        let prev = core.hts.scroll_offset();
-        if (scroll_y - prev).abs() < 0.01 {
-            return false;
-        }
-        core.hts.scroll_to(scroll_y);
-        true
-    }
-
-    fn take_requested_scroll_y(&mut self) -> Option<f32> {
-        self.core.borrow_mut().requested_scroll_y.take()
-    }
-
-    fn separator_hit_bands(&self) -> Option<Vec<f32>> {
-        let core = self.core.borrow();
-        let layout = core.hts.try_column_layout()?;
-        let slots: Vec<_> = layout.header_slots().collect();
-        if slots.len() <= 1 {
-            return Some(Vec::new());
-        }
-        Some(
-            slots[..slots.len() - 1]
-                .iter()
-                .map(|slot| slot.x + slot.width - 1.0)
-                .collect(),
-        )
-    }
-
-    fn id(&self) -> WidgetInternalId {
-        self.id
-    }
-
-    fn needs_viewport_constraint(&self) -> bool {
-        true
-    }
-
-    fn debug_type_name(&self) -> &'static str {
-        "PropertyEditorBody"
-    }
-}
-
-impl WidgetDowncast for PropertyEditorBody {
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
     }
