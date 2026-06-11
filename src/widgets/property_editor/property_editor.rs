@@ -31,6 +31,7 @@ use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::engines::cell_mechanics::CellMechanicsSubstrate;
 use crate::engines::cell_source::CellSource;
+use crate::engines::hierarchical::{HierarchicalTabularSubstrate, HtsOwnership, SharedHts};
 use crate::model::tabular::column::{Column, ColumnScrollDomain};
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::cell_editor_factory::DefaultCellEditorFactory;
@@ -158,6 +159,8 @@ fn next_column(core: &PropertyEditorCore, direction: i32) -> Option<ColumnId> {
 pub struct PropertyEditor {
     id: WidgetInternalId,
     core: Rc<RefCell<PropertyEditorCore>>,
+    /// SPEC-HAL-337 §2: who constructed the topology this widget projects.
+    ownership: HtsOwnership,
     /// Reserved height for the header strip. O2 paints into this region.
     header_height: f32,
     /// Cached body height from the last layout pass. Used by row-axis
@@ -195,10 +198,25 @@ impl PropertyEditor {
     /// slot when `name_column_id` is `None` (consumer hasn't called
     /// `add_name_column` yet); no panic.
     pub fn new() -> Self {
-        let mut cms = CellMechanicsSubstrate::new(std::rc::Rc::new(std::cell::RefCell::new(
-            crate::engines::hierarchical::HierarchicalTabularSubstrate::new(),
-        )));
-        cms.hts_mut().set_row_height(DEFAULT_ROW_HEIGHT);
+        let hts: SharedHts = Rc::new(RefCell::new(HierarchicalTabularSubstrate::new()));
+        hts.borrow_mut().set_row_height(DEFAULT_ROW_HEIGHT);
+        Self::with_handle(hts, HtsOwnership::Internal)
+    }
+
+    /// Create a PropertyEditor projecting an injected shared topology
+    /// substrate (SPEC-HAL-337 §2: `HtsOwnership::External`). Exactly one
+    /// substrate instance exists per topology (INV-337-O1): the given
+    /// handle is threaded into the CMS unchanged. The injected substrate's
+    /// configuration (row height, columns, data) is not modified — only
+    /// the CMS attaches and PE's editor factory is installed.
+    pub fn with_hts(hts: SharedHts) -> Self {
+        Self::with_handle(hts, HtsOwnership::External)
+    }
+
+    /// Shared constructor body — one code shape, no dual paths
+    /// (SPEC-HAL-337 §2).
+    fn with_handle(hts: SharedHts, ownership: HtsOwnership) -> Self {
+        let mut cms = CellMechanicsSubstrate::new(hts);
         cms.set_editor_factory(Box::new(DefaultCellEditorFactory::new()));
 
         Self {
@@ -247,6 +265,7 @@ impl PropertyEditor {
                 // --- Validation feedback ---
                 validation_error: None,
             })),
+            ownership,
             header_height: DEFAULT_HEADER_HEIGHT,
             body_height: 0.0,
             resize_state: ResizeState::Idle,
@@ -277,6 +296,16 @@ impl PropertyEditor {
     pub fn with_policy(self, policy: PropertyEditorPolicy) -> Self {
         self.core.borrow_mut().policy = policy;
         self
+    }
+
+    /// Clone of the shared topology handle (SPEC-HAL-337 §2).
+    pub fn hts_handle(&self) -> SharedHts {
+        self.core.borrow().cms.hts_handle()
+    }
+
+    /// Who constructed the topology this widget projects (SPEC-HAL-337 §2).
+    pub fn ownership(&self) -> HtsOwnership {
+        self.ownership
     }
 
     /// Register the Name column (also the tree column).

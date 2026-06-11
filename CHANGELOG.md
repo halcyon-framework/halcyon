@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.41.0-alpha] — 2026-06-11
+
+### Added
+- **SPEC-HAL-337 stage 4 — PropertyEditor ownership surface** (`src/widgets/property_editor/property_editor.rs`, `src/tests/property_editor_shared_hts.rs` new, `src/tests/mod.rs`) — exact mirror of the stage-2 TreeView pattern: constructor splits into `new()` (mints + configures `DEFAULT_ROW_HEIGHT`, `HtsOwnership::Internal`) and `with_hts(SharedHts)` (injected substrate, `External`, configuration untouched), both through a shared private `with_handle()`. New `hts_handle()` (clones through `core.cms` — PE holds no substrate field, INV-337-O2) and `ownership()` accessors. Four INV-337-O1 tests including the injected-substrate-not-reconfigured pin. Gate: check clean; targeted 4/4; full lib 1453 pass / 7 pre-existing fail.
+
 ## [0.40.0-alpha] — 2026-06-11
 
 ### Removed

@@ -70,6 +70,7 @@ mod navigation_projection_boundary_guard;
 // mod listview_smoke;
 pub mod oracles;
 mod path_cache;
+mod property_editor_shared_hts;
 mod route_geometry;
 mod scene_text_ownership;
 mod svg_import;
