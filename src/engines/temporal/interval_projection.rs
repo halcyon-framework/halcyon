@@ -48,6 +48,12 @@ impl TemporalFrameSnapshot {
         self.index.get(&id).map(|&i| &self.intervals[i])
     }
 
+    /// Frame-local index into the canonical interval order — the same index
+    /// space LaneLayoutEngine resolves against. Never retain across frames.
+    pub fn index_of(&self, id: IntervalId) -> Option<usize> {
+        self.index.get(&id).copied()
+    }
+
     fn clear(&mut self) {
         self.intervals.clear();
         self.bands.clear();
