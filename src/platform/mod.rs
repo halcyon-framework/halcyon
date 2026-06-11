@@ -3,7 +3,10 @@ pub mod clipboard;
 pub mod font_manager;
 pub mod font_manager_text_engine;
 pub mod font_resolver;
+pub mod menu_host;
 pub mod native_font_backend;
+#[cfg(target_os = "macos")]
+pub mod native_menu_macos;
 pub mod system_font_provider;
 
 // Legacy glyphon-based implementations (deprecated, WASM fallback only)

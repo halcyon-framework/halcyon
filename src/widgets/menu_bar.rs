@@ -1,4 +1,4 @@
-// SPEC-HAL-333 Rev 3: MenuBar — in-window menu bar host widget (Class D).
+// SPEC-HAL-333 Rev 4: MenuBar — in-window menu bar host widget (Class D).
 //
 // INV-D1: the bar drives one MenuSurface (SPEC-HAL-223) per open title. It
 //         implements no menu list layout, hover, or dismissal internally —
@@ -11,7 +11,7 @@
 // INV-D5: all colors theme-resolved at paint.
 // INV-E2: activations are buffered (shared mailbox); the host drains.
 //
-// The concrete MenuHost bridge (INV-G2) lives at the bottom of this file.
+// The concrete InWindowMenuHost bridge (INV-G2) lives at the bottom of this file.
 // Data flows host <-> widget through MenuBarMailbox — the App-side
 // shared-state pattern of ToastManager/ToastWidget. The WidgetTree remains
 // the sole owner of the widget; no tree access crosses the host bridge.
@@ -28,6 +28,8 @@ use crate::core::widget_tree::NodeId;
 use crate::model::menu_item::{MenuItem, MenuItemId};
 use crate::model::menu_model::{MenuModel, find_row, find_row_mut};
 use crate::model::menu_surface::MenuSurface;
+use crate::platform::menu_host::MenuHost as PlatformMenuHost;
+use crate::runtime::actions::ActionRegistry;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use crate::widgets::menu_surface::MenuSurfaceOverlay;
 
@@ -667,25 +669,27 @@ impl Widget for MenuBar {
 }
 
 // ============================================================================
-// MenuHost — concrete bridge (SPEC-HAL-333 Rev 3 INV-G2)
+// InWindowMenuHost — concrete bridge (SPEC-HAL-333 Rev 4 INV-G2)
 // ============================================================================
 
-/// The menu host: the concrete bridge between AppRoot and the MenuBar widget
-/// (single realization — in-house everywhere, Rev 3 ruling). Holds no tree
+/// The in-window menu host: the concrete bridge between AppRoot and the MenuBar widget.
+/// Holds no tree
 /// access and no authoritative state: projection data and activations flow
 /// through the shared mailbox; AppRoot retains the bar's NodeId for mount
 /// lifecycle and layout-dirty marking (SPEC-HAL-158).
-pub struct MenuHost {
+pub struct InWindowMenuHost {
     mailbox: Rc<RefCell<MenuBarMailbox>>,
 }
 
-impl MenuHost {
+impl InWindowMenuHost {
     pub fn new(mailbox: Rc<RefCell<MenuBarMailbox>>) -> Self {
         Self { mailbox }
     }
+}
 
+impl PlatformMenuHost for InWindowMenuHost {
     /// Realize the full model into the mailbox (INV-G3 step 1).
-    pub fn install(&mut self, model: &MenuModel) {
+    fn install(&mut self, model: &MenuModel, _registry: &ActionRegistry) {
         let titles: Vec<BarTitle> = model
             .titles()
             .iter()
@@ -701,7 +705,7 @@ impl MenuHost {
     }
 
     /// Mirror one item's current model state into the mailbox (INV-A5).
-    pub fn sync_item(&mut self, model: &MenuModel, id: MenuItemId) {
+    fn sync_item(&mut self, model: &MenuModel, id: MenuItemId) {
         let Some(state) = model.item_state(id) else {
             return;
         };
@@ -718,8 +722,12 @@ impl MenuHost {
     }
 
     /// Drain activations buffered since the last call (INV-E2).
-    pub fn drain_activations(&mut self) -> Vec<MenuItemId> {
+    fn drain_activations(&mut self) -> Vec<MenuItemId> {
         std::mem::take(&mut self.mailbox.borrow_mut().activations)
+    }
+
+    fn occupies_in_window_bar(&self) -> bool {
+        true
     }
 }
 
@@ -770,9 +778,16 @@ mod tests {
         }
     }
 
-    fn rig() -> (MenuBar, MenuHost) {
+    fn rig() -> (MenuBar, InWindowMenuHost) {
         let mailbox = Rc::new(RefCell::new(MenuBarMailbox::default()));
-        (MenuBar::new(Rc::clone(&mailbox)), MenuHost::new(mailbox))
+        (
+            MenuBar::new(Rc::clone(&mailbox)),
+            InWindowMenuHost::new(mailbox),
+        )
+    }
+
+    fn action_registry() -> ActionRegistry {
+        ActionRegistry::new()
     }
 
     fn two_title_model() -> MenuModel {
@@ -812,7 +827,7 @@ mod tests {
     #[test]
     fn open_then_activation_flows_through_mailbox_and_closes_by_default() {
         let (mut bar, mut host) = rig();
-        host.install(&two_title_model());
+        host.install(&two_title_model(), &action_registry());
         assert!(bar.apply_mailbox());
 
         bar.open_title_at(0);
@@ -831,7 +846,7 @@ mod tests {
     #[test]
     fn activation_with_on_activation_false_keeps_menu_open() {
         let (mut bar, mut host) = rig();
-        host.install(&two_title_model());
+        host.install(&two_title_model(), &action_registry());
         bar.apply_mailbox();
         let mut policy = MenuBarPolicy::default();
         policy.dismiss.on_activation = false;
@@ -903,7 +918,7 @@ mod tests {
     #[test]
     fn install_then_apply_replaces_titles_once() {
         let (mut bar, mut host) = rig();
-        host.install(&two_title_model());
+        host.install(&two_title_model(), &action_registry());
 
         assert!(bar.apply_mailbox());
         assert_eq!(bar.titles.len(), 2);
@@ -930,7 +945,7 @@ mod tests {
             }],
         );
         model.set_enabled(11, false);
-        host.install(&model);
+        host.install(&model, &action_registry());
         bar.apply_mailbox();
 
         match find_row(&bar.titles[0].items, 11) {
@@ -943,7 +958,7 @@ mod tests {
     fn sync_item_patches_enabled_and_label() {
         let (mut bar, mut host) = rig();
         let mut model = two_title_model();
-        host.install(&model);
+        host.install(&model, &action_registry());
         bar.apply_mailbox();
 
         model.set_label(1, "Renamed".to_string());
@@ -966,7 +981,7 @@ mod tests {
     fn sync_on_open_title_reshows_surface() {
         let (mut bar, mut host) = rig();
         let mut model = two_title_model();
-        host.install(&model);
+        host.install(&model, &action_registry());
         bar.apply_mailbox();
         bar.open_title_at(0);
 
@@ -986,7 +1001,7 @@ mod tests {
     fn sync_unknown_id_stages_nothing() {
         let (mut bar, mut host) = rig();
         let model = two_title_model();
-        host.install(&model);
+        host.install(&model, &action_registry());
         bar.apply_mailbox();
 
         host.sync_item(&model, 999);
@@ -1000,7 +1015,7 @@ mod tests {
         model.set_enabled(1, false);
         host.sync_item(&model, 1);
 
-        host.install(&model);
+        host.install(&model, &action_registry());
         assert!(bar.mailbox.borrow().staged_syncs.is_empty());
         assert!(bar.apply_mailbox());
     }
