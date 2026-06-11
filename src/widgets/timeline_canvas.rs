@@ -22,11 +22,12 @@ use std::rc::Rc;
 
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
+use crate::core::math::{Point, RectF, Size};
 use crate::core::ordered_selection::OrderedSelectionAction;
 use crate::core::paint::{Color, LAYER_CONTENT};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
+use crate::engines::route_geometry::{RouteDirection, RouteEndpoint, RouteParams, route_right_angle};
 use crate::engines::temporal::{
     IntervalEdge, IntervalId, IntervalLayer, IntervalStyle, LaneLayoutEngine, MarkerStyle,
     TemporalFrameSnapshot, TemporalIntent, TemporalSubstrate, TimeGeometryEngine,
@@ -593,27 +594,51 @@ impl Widget for TimelineCanvas {
                 a.color.unwrap_or(arrow_default)
             };
 
-            let fy = f_bar.y + f_bar.height / 2.0;
-            let ty = t_bar.y + t_bar.height / 2.0;
-            let fx = match a.from_edge {
-                IntervalEdge::Start => f_bar.x,
-                IntervalEdge::End => f_bar.x + f_bar.width,
+            // SPEC-HAL-338: IntervalEdge → directed endpoints (consumer-side
+            // translation); waypoints from the route geometry engine; the
+            // realization below is unchanged (INV-336-R8).
+            let from = RouteEndpoint {
+                point: Point::new(
+                    match a.from_edge {
+                        IntervalEdge::Start => f_bar.x,
+                        IntervalEdge::End => f_bar.x + f_bar.width,
+                    },
+                    f_bar.y + f_bar.height / 2.0,
+                ),
+                dir: match a.from_edge {
+                    IntervalEdge::Start => RouteDirection::Left,
+                    IntervalEdge::End => RouteDirection::Right,
+                },
             };
-            let out_dir = match a.from_edge {
-                IntervalEdge::Start => -1.0,
-                IntervalEdge::End => 1.0,
+            let to = RouteEndpoint {
+                point: Point::new(
+                    match a.to_edge {
+                        IntervalEdge::Start => t_bar.x,
+                        IntervalEdge::End => t_bar.x + t_bar.width,
+                    },
+                    t_bar.y + t_bar.height / 2.0,
+                ),
+                dir: match a.to_edge {
+                    IntervalEdge::Start => RouteDirection::Left,
+                    IntervalEdge::End => RouteDirection::Right,
+                },
             };
-            let (tx, head_dir) = match a.to_edge {
-                IntervalEdge::Start => (t_bar.x, 1.0),
-                IntervalEdge::End => (t_bar.x + t_bar.width, -1.0),
-            };
-            let mid_x = fx + out_dir * ARROW_STUB;
-            let approach_x = tx - head_dir * ARROW_HEAD;
+            let plan = route_right_angle(
+                from,
+                to,
+                RouteParams { stub: ARROW_STUB, head_length: ARROW_HEAD },
+            );
 
-            Self::h_seg(cx, fx, mid_x, fy, t, color);
-            Self::v_seg(cx, mid_x, fy, ty, t, color);
-            Self::h_seg(cx, mid_x, approach_x, ty, t, color);
-            Self::arrow_head(cx, tx, ty, head_dir, color);
+            Self::h_seg(cx, plan.points[0].x, plan.points[1].x, plan.points[0].y, t, color);
+            Self::v_seg(cx, plan.points[1].x, plan.points[1].y, plan.points[2].y, t, color);
+            Self::h_seg(cx, plan.points[2].x, plan.points[3].x, plan.points[2].y, t, color);
+            Self::arrow_head(
+                cx,
+                plan.head_anchor.x,
+                plan.head_anchor.y,
+                plan.head_dir.sign(),
+                color,
+            );
         }
 
         // 9. Markers, then the now marker on top.

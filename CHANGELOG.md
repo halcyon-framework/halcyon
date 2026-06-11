@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.38.0-alpha] — 2026-06-11
+
+### Added
+- **SPEC-HAL-338 step 1 — right-angle route geometry engine** (`src/engines/route_geometry/mod.rs` new, `src/engines/mod.rs`, `src/widgets/timeline_canvas.rs`, `src/tests/route_geometry.rs` new, `src/tests/mod.rs`) — extracts the timeline canvas's inline dependency-arrow waypoint arithmetic into a pure, stateless, allocation-free engine: `RouteDirection`, `RouteEndpoint`, `RouteParams`, `RightAnglePlan`, and `route_right_angle` (INV-338-G1 stub-out/H–V–H/terminal-inset law, INV-338-G2 backward double-back, INV-338-G3 legal degenerate segments, INV-338-P1/P2 purity). The canvas translates `IntervalEdge` to directed endpoints and consumes the plan; realization (`h_seg`/`v_seg`/`arrow_head`) is untouched and scene output is bit-identical (INV-336-R8). Seven invariant tests cover the plan law, backward targets, degeneracy, and determinism. No styling fields, no obstacle input, no style arms ahead of a consumer (FORBID-338-1..4).
+
 ## [0.37.0-alpha] — 2026-06-11
 
 ### Changed
