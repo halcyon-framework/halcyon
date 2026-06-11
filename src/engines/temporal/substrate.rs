@@ -27,10 +27,13 @@
 // =============================================================================
 
 use crate::core::event::Modifiers;
-use crate::core::ordered_selection::{OrderedSelectionState, SelectionMode};
+use crate::core::ordered_selection::{
+    reduce_ordered_selection, OrderedIndex, OrderedSelectionAction, OrderedSelectionState,
+    ReduceResult, SelectionMode,
+};
 use crate::model::time::{TimeRange, Timestamp};
 
-use super::descriptors::{IntervalId, IntervalSource, TemporalInvalidationEvent};
+use super::descriptors::{IntervalId, IntervalLayer, IntervalSource, TemporalInvalidationEvent};
 use super::interval_projection::{IntervalProjection, TemporalFrameSnapshot};
 use super::lane_layout::{LaneLayoutEngine, LanePolicy};
 use super::time_geometry::{TimeGeometryEngine, TimeGeometryResolution};
@@ -57,6 +60,30 @@ pub struct TimeContext {
 /// substrate instance (INV-336-1). FORBID-335-5: the substrate itself
 /// remains a non-widget; widgets hold this handle.
 pub type SharedTemporalSubstrate = std::rc::Rc<std::cell::RefCell<TemporalSubstrate>>;
+
+/// Ordered oracle over the contiguous Primary block of the canonical
+/// snapshot order (layer-major sort guarantees contiguity).
+struct PrimaryOracle<'a> {
+    snapshot: &'a TemporalFrameSnapshot,
+    lo: usize,
+    hi: usize,
+}
+
+impl OrderedIndex<IntervalId> for PrimaryOracle<'_> {
+    fn len(&self) -> usize {
+        self.hi - self.lo
+    }
+
+    fn key_at(&self, index: usize) -> IntervalId {
+        self.snapshot.intervals[self.lo + index].id
+    }
+
+    fn index_of(&self, key: IntervalId) -> Option<usize> {
+        self.snapshot
+            .index_of(key)
+            .and_then(|i| (i >= self.lo && i < self.hi).then(|| i - self.lo))
+    }
+}
 
 pub struct TemporalSubstrate {
     geometry: TimeGeometryEngine,
@@ -204,6 +231,24 @@ impl TemporalSubstrate {
 
     pub fn selection_mut(&mut self) -> &mut OrderedSelectionState<IntervalId> {
         &mut self.selection
+    }
+
+    /// INV-335-S1: selection mutations route through the shared reducer
+    /// (SPEC-HAL-114/135/136) against a Primary-layer oracle. Range sweeps
+    /// never touch Baseline/Preview ids.
+    pub fn reduce_selection(
+        &mut self,
+        action: OrderedSelectionAction<IntervalId>,
+    ) -> ReduceResult<IntervalId> {
+        let snapshot = self.projection.snapshot();
+        let lo = snapshot
+            .intervals
+            .partition_point(|d| d.layer < IntervalLayer::Primary);
+        let hi = snapshot
+            .intervals
+            .partition_point(|d| d.layer <= IntervalLayer::Primary);
+        let oracle = PrimaryOracle { snapshot, lo, hi };
+        reduce_ordered_selection(&mut self.selection, action, &oracle)
     }
 
     // --------------------------------------------------------------- intents

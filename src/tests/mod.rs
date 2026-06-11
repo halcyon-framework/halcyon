@@ -81,6 +81,7 @@ mod temporal_projection;
 mod temporal_substrate;
 mod time_model;
 mod timeline_canvas_geometry;
+mod timeline_canvas_hit;
 mod toast_manager;
 mod tree;
 mod tree_row_provider;

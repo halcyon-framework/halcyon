@@ -20,14 +20,18 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
+use crate::core::ordered_selection::OrderedSelectionAction;
 use crate::core::math::{RectF, Size};
 use crate::core::paint::{Color, LAYER_CONTENT};
-use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::engines::temporal::{
-    IntervalEdge, IntervalLayer, IntervalStyle, MarkerStyle, TemporalSubstrate,
+    IntervalEdge, IntervalId, IntervalLayer, IntervalStyle, LaneLayoutEngine, MarkerStyle,
+    TemporalFrameSnapshot, TemporalIntent, TemporalSubstrate, TimeGeometryEngine,
 };
+use crate::model::time::{TimeRange, Timestamp};
 use crate::renderer::path::Path;
 use crate::utils::id::WidgetInternalId;
 
@@ -45,6 +49,7 @@ const HATCH_PITCH: f32 = 4.0;
 const ARROW_STUB: f32 = 8.0;
 const ARROW_HEAD: f32 = 5.0;
 const MARKER_GLYPH: f32 = 8.0;
+pub(crate) const RESIZE_GRIP: f32 = 4.0;
 
 /// SPEC-HAL-336 §2: interaction policy. Display renders and (in the
 /// interaction task) navigates the viewport only; Select adds selection and
@@ -107,6 +112,84 @@ pub(crate) fn label_fits_inside(run_width: f32, bar_width: f32, pad: f32) -> boo
     run_width <= bar_width - 2.0 * pad
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HitZone {
+    Body,
+    ResizeEnd,
+}
+
+/// INV-336-H1 / SPEC-PM-009-R3: identity hit-testing over the Primary layer,
+/// topmost-first, walking the same interval_paint_rect paint uses. Operates
+/// in widget-local space (x_of is viewport-local; rows are canvas-local).
+pub(crate) fn hit_test_primary(
+    snapshot: &TemporalFrameSnapshot,
+    lanes: &LaneLayoutEngine,
+    geometry: &TimeGeometryEngine,
+    row_rect: impl Fn(u64) -> Option<(f32, f32)>,
+    pos: (f32, f32),
+    edit_grip: bool,
+) -> (Option<(IntervalId, HitZone)>, Timestamp) {
+    let ts = geometry.instant_at(pos.0);
+    let lo = snapshot
+        .intervals
+        .partition_point(|d| d.layer < IntervalLayer::Primary);
+    let hi = snapshot
+        .intervals
+        .partition_point(|d| d.layer <= IntervalLayer::Primary);
+
+    for i in (lo..hi).rev() {
+        let d = &snapshot.intervals[i];
+        let Some((row_y, row_h)) = row_rect(d.row) else {
+            continue;
+        };
+        let x0 = geometry.x_of(d.range.start);
+        let x1 = geometry.x_of(d.range.end);
+        let bar = interval_paint_rect(
+            x0,
+            x1,
+            row_y,
+            row_h,
+            lanes.lane_of(i),
+            lanes.lane_count(d.row),
+            BAR_MARGIN,
+            LANE_GAP,
+        );
+
+        let hit = if d.style == IntervalStyle::Milestone {
+            let half = bar.height / 2.0;
+            let cy = bar.y + half;
+            (pos.0 - x0).abs() <= half && (pos.1 - cy).abs() <= half
+        } else {
+            pos.0 >= bar.x
+                && pos.0 < bar.x + bar.width
+                && pos.1 >= bar.y
+                && pos.1 < bar.y + bar.height
+        };
+
+        if hit {
+            let zone = if edit_grip
+                && d.style != IntervalStyle::Milestone
+                && pos.0 >= bar.x + bar.width - RESIZE_GRIP
+            {
+                HitZone::ResizeEnd
+            } else {
+                HitZone::Body
+            };
+            return (Some((d.id, zone)), ts);
+        }
+    }
+    (None, ts)
+}
+
+#[derive(Debug, Clone, Copy)]
+struct DragState {
+    id: IntervalId,
+    zone: HitZone,
+    grab: Timestamp,
+    orig: TimeRange,
+    active: bool,
+}
+
 // =============================================================================
 // Widget
 // =============================================================================
@@ -116,6 +199,10 @@ pub struct TimelineCanvas {
     substrate: Rc<RefCell<TemporalSubstrate>>,
     policy: TemporalCanvasPolicy,
     rows: Vec<RowGeometry>,
+    drag: Option<DragState>,
+    /// Cached layout size: handle_event needs the canvas height for the
+    /// free-mode implicit row (events carry local_pos, not bounds).
+    last_size: Size,
 }
 
 impl TimelineCanvas {
@@ -125,6 +212,8 @@ impl TimelineCanvas {
             substrate,
             policy: TemporalCanvasPolicy::Display,
             rows: Vec::new(),
+            drag: None,
+            last_size: Size::new(0.0, 0.0),
         }
     }
 
@@ -281,7 +370,8 @@ impl Widget for TimelineCanvas {
         } else {
             constraints.min_height
         };
-        LayoutResult::fit(Size::new(width, height))
+        self.last_size = Size::new(width, height);
+        LayoutResult::fit(self.last_size)
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
@@ -580,7 +670,275 @@ impl Widget for TimelineCanvas {
             );
         }
 
+        // 10. Selection/focus affordances. FORBID-336-1: never in Display.
+        if self.policy != TemporalCanvasPolicy::Display {
+            let selected_color = cx.theme.colors.accents.primary;
+            let focus_color = cx.theme.colors.borders.focus;
+            let selection = substrate.selection();
+            let lo = snapshot
+                .intervals
+                .partition_point(|d| d.layer < IntervalLayer::Primary);
+            let hi = snapshot
+                .intervals
+                .partition_point(|d| d.layer <= IntervalLayer::Primary);
+            for i in lo..hi {
+                let d = &snapshot.intervals[i];
+                let is_selected = selection.is_selected(d.id);
+                let is_focused = selection.is_focused(d.id);
+                if !is_selected && !is_focused {
+                    continue;
+                }
+                let Some((row_y, row_h)) = row_rect(d.row) else {
+                    continue;
+                };
+                let bar = interval_paint_rect(
+                    rect.x + geometry.x_of(d.range.start),
+                    rect.x + geometry.x_of(d.range.end),
+                    row_y,
+                    row_h,
+                    lanes.lane_of(i),
+                    lanes.lane_count(d.row),
+                    BAR_MARGIN,
+                    LANE_GAP,
+                );
+                if is_selected {
+                    Self::stroke_rect_strips(cx, bar, OUTLINE, selected_color);
+                }
+                if is_focused {
+                    let inflated = RectF::new(
+                        bar.x - 2.0,
+                        bar.y - 2.0,
+                        bar.width + 4.0,
+                        bar.height + 4.0,
+                    );
+                    Self::stroke_rect_strips(cx, inflated, OUTLINE, focus_color);
+                }
+            }
+        }
+
         cx.scene.end_clip();
+    }
+
+    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        if phase != EventPhase::Target && phase != EventPhase::Bubble {
+            return false;
+        }
+
+        // Free/bound row lookup in widget-local space (mirrors paint).
+        let free_mode = self.rows.is_empty();
+
+        match event {
+            // ── Wheel: viewport navigation, all tiers (§7). ──
+            Event::Pointer(pe) => {
+                if let PointerEventKind::Scroll { delta_x, delta_y } = pe.kind {
+                    let mut substrate = self.substrate.borrow_mut();
+                    if pe.modifiers.ctrl {
+                        // INV-335-G3 anchor law via the engine.
+                        let factor = if delta_y < 0.0 { 1.25 } else { 0.8 };
+                        substrate.geometry_mut().zoom_at(pe.local_pos.0, factor);
+                    } else if pe.modifiers.shift || delta_x != 0.0 {
+                        let d = if delta_x != 0.0 { delta_x } else { delta_y };
+                        substrate.geometry_mut().scroll_by_px(d);
+                    } else {
+                        // Plain vertical: forwarded to the row provider (§7).
+                        return false;
+                    }
+                    let range = substrate.geometry().visible_range();
+                    substrate.push_intent(TemporalIntent::VisibleRangeChanged { range });
+                    return true;
+                }
+
+                // Hit-test once for the pointer arms below.
+                let hit = {
+                    let substrate = self.substrate.borrow();
+                    let rows = &self.rows;
+                    let canvas_h = self.last_size.height;
+                    let row_rect = |row: u64| -> Option<(f32, f32)> {
+                        if free_mode {
+                            // Free mode: one implicit row spanning the canvas
+                            // (height cached from layout, SPEC-HAL-335 §7).
+                            Some((0.0, canvas_h))
+                        } else {
+                            rows.iter().find(|r| r.id == row).map(|r| (r.y, r.height))
+                        }
+                    };
+                    hit_test_primary(
+                        substrate.snapshot(),
+                        substrate.lanes(),
+                        substrate.geometry(),
+                        row_rect,
+                        pe.local_pos,
+                        self.policy == TemporalCanvasPolicy::Edit,
+                    )
+                };
+
+                match pe.kind {
+                    PointerEventKind::Move => {
+                        // INV-336-I2: publish the cursor instant, all tiers.
+                        let (_, ts) = hit;
+                        let mut substrate = self.substrate.borrow_mut();
+                        substrate.set_cursor(Some(ts));
+
+                        if let Some(drag) = self.drag {
+                            if drag.active && self.policy == TemporalCanvasPolicy::Edit {
+                                let cur = substrate.geometry().instant_at(pe.local_pos.0);
+                                match drag.zone {
+                                    HitZone::Body => {
+                                        let shift = cur.0 - drag.grab.0;
+                                        let new_range = TimeRange::new(
+                                            Timestamp(drag.orig.start.0 + shift),
+                                            Timestamp(drag.orig.end.0 + shift),
+                                        );
+                                        substrate.push_intent(TemporalIntent::DragMove {
+                                            id: drag.id,
+                                            new_range,
+                                        });
+                                    }
+                                    HitZone::ResizeEnd => {
+                                        let new_end =
+                                            Timestamp(cur.0.max(drag.orig.start.0));
+                                        substrate.push_intent(TemporalIntent::DragResize {
+                                            id: drag.id,
+                                            new_end,
+                                        });
+                                    }
+                                }
+                                return true;
+                            }
+                        }
+                        false
+                    }
+
+                    PointerEventKind::Down if pe.button == Some(PointerButton::Primary) => {
+                        if self.policy == TemporalCanvasPolicy::Display {
+                            return false;
+                        }
+                        let (target, _) = hit;
+                        let mut substrate = self.substrate.borrow_mut();
+                        match target {
+                            Some((id, zone)) => {
+                                // SPEC-HAL-135: commit on press.
+                                let action = if pe.modifiers.ctrl {
+                                    OrderedSelectionAction::Toggle { key: id }
+                                } else if pe.modifiers.shift {
+                                    OrderedSelectionAction::ExtendTo { key: id }
+                                } else {
+                                    OrderedSelectionAction::Select { key: id }
+                                };
+                                substrate.reduce_selection(action);
+                                substrate.push_intent(TemporalIntent::Select {
+                                    id,
+                                    modifiers: pe.modifiers,
+                                });
+                                if self.policy == TemporalCanvasPolicy::Edit {
+                                    let orig = substrate
+                                        .snapshot()
+                                        .interval(id)
+                                        .map(|d| d.range);
+                                    if let Some(orig) = orig {
+                                        let grab =
+                                            substrate.geometry().instant_at(pe.local_pos.0);
+                                        self.drag = Some(DragState {
+                                            id,
+                                            zone,
+                                            grab,
+                                            orig,
+                                            active: false,
+                                        });
+                                        cx.capture_pointer(PointerButton::Primary);
+                                    }
+                                }
+                                true
+                            }
+                            None => {
+                                // §7 empty-space rule per SPEC-HAL-135.
+                                substrate.reduce_selection(
+                                    OrderedSelectionAction::ClearSelection,
+                                );
+                                true
+                            }
+                        }
+                    }
+
+                    PointerEventKind::Down if pe.button == Some(PointerButton::Secondary) => {
+                        if self.policy == TemporalCanvasPolicy::Display {
+                            return false;
+                        }
+                        let (target, ts) = hit;
+                        let mut substrate = self.substrate.borrow_mut();
+                        substrate.push_intent(TemporalIntent::ContextMenu {
+                            id: target.map(|(id, _)| id),
+                            ts,
+                        });
+                        true
+                    }
+
+                    PointerEventKind::DoubleClick
+                        if pe.button == Some(PointerButton::Primary) =>
+                    {
+                        if self.policy == TemporalCanvasPolicy::Display {
+                            return false;
+                        }
+                        if let (Some((id, _)), _) = hit {
+                            let mut substrate = self.substrate.borrow_mut();
+                            substrate.push_intent(TemporalIntent::Activate { id });
+                            return true;
+                        }
+                        false
+                    }
+
+                    PointerEventKind::DragStart => {
+                        // INV-LV-RESIZE-ACTIVATION: activation on DragStart only.
+                        if self.policy == TemporalCanvasPolicy::Edit {
+                            if let Some(drag) = &mut self.drag {
+                                drag.active = true;
+                                return true;
+                            }
+                        }
+                        false
+                    }
+
+                    PointerEventKind::Up => {
+                        if self.drag.take().is_some() {
+                            return true;
+                        }
+                        false
+                    }
+
+                    _ => false,
+                }
+            }
+
+            // ── Keyboard (§7): Enter activates, Space toggles focused. ──
+            Event::Key(ke) if ke.is_down => {
+                if self.policy == TemporalCanvasPolicy::Display {
+                    return false;
+                }
+                match ke.key_code {
+                    KeyCode::Enter => {
+                        let focused = self.substrate.borrow().selection().focused_key();
+                        if let Some(id) = focused {
+                            self.substrate
+                                .borrow_mut()
+                                .push_intent(TemporalIntent::Activate { id });
+                            return true;
+                        }
+                        false
+                    }
+                    KeyCode::Space => {
+                        let changed = self
+                            .substrate
+                            .borrow_mut()
+                            .reduce_selection(OrderedSelectionAction::ToggleFocused);
+                        let _ = changed;
+                        true
+                    }
+                    _ => false,
+                }
+            }
+
+            _ => false,
+        }
     }
 
     fn id(&self) -> WidgetInternalId {
