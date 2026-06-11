@@ -64,6 +64,7 @@ Halcyon may integrate with the OS only through these domains:
 6. Native dialogs
 7. Permissions & secure prompts
 8. System theming & metrics
+9. System menu projection
 
 Anything else is forbidden unless SPEC’d.
 
@@ -82,6 +83,7 @@ Examples:
 * DragSource
 * DragTarget
 * AccessibilityBridge
+* SystemMenuProjection
 
 **INV-OS-CAP-1**
 Capabilities must be requested explicitly by the engine.
@@ -106,6 +108,31 @@ Native dialogs are substitutes for confirmation UI, not shortcuts.
 
 **INV-OS-DIALOG-2**
 Dialog dismissal without explicit choice equals Cancel.
+
+---
+
+## SECTION E2 — System Menu Projection
+
+Native system menu bars integrate through SPEC-HAL-333.
+
+Pipeline:
+
+1. Engine owns a platform-neutral menu model
+2. OS backend may project that model into native system chrome
+3. Native activation returns an engine-owned command identity
+4. Engine dispatches through the Action System in its mutation-legal phase
+
+**INV-OS-MENU-1**
+Native menus are projections, not authorities.
+
+**INV-OS-MENU-2**
+OS menu APIs may not own focus, routing, validation, edit semantics, lifecycle policy, window/domain state, clipboard state, or application state.
+
+**INV-OS-MENU-3**
+Menu services that require selection or clipboard access must use explicit Halcyon capabilities. Ambient OS access is forbidden.
+
+**INV-OS-MENU-4**
+The first permitted native system menu backend is macOS main-menu projection. Windows `HMENU`, Linux dbusmenu, Wayland appmenu, tray menus, dock menus, and status-item menus require separate SPEC authority.
 
 ---
 

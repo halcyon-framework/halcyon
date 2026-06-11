@@ -56,8 +56,25 @@ Native frameworks can:
 * coexist with system UI layers
 * negotiate z-order with OS surfaces
 * host foreign surfaces (IME, accessibility, video, platform views)
+* project application-level commands into system-owned chrome where the platform convention requires it
 
 Halcyon currently renders in isolation.
+
+---
+
+### C.1A System Main Menu Projection
+
+Mature desktop platforms can expose application commands through platform-owned main-menu chrome. On macOS, this is not cosmetic: the system menu bar is the expected application command surface.
+
+Halcyon requires:
+
+* a platform-neutral application menu model
+* target-gated native projection where platform convention demands it
+* framework-rendered fallback where native menus are insufficient or absent
+* activation re-entry through Halcyon's Action System
+* no OS ownership of command, edit, focus, routing, lifecycle, clipboard, or window/domain semantics
+
+This capability is specified by SPEC-HAL-333 and mediated by SPEC-HAL-139.
 
 ---
 
