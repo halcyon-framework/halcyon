@@ -10,6 +10,7 @@
 * SPEC-HAL-002 (Constitution & Architectural Invariants)
 * SPEC-HAL-334 (Time Model)
 * SPEC-HAL-335 (TemporalSubstrate Architecture)
+* SPEC-HAL-338 (Connector Route Geometry) — arrow waypoint authority
 * SPEC-HAL-096 (Theming), SPEC-HAL-332 / 332A (Professional Visual Charter)
 * SPEC-PM-006 (Rendering Pre-Flight), SPEC-PM-009 (Dual-Source Geometry Drift)
 
@@ -96,7 +97,7 @@ All values from the shared resolution and the frame's row geometry. Hit-testing 
 
 **INV-336-R7 (Hatched):** `IntervalStyle::Hatched` fills with 45° stripe geometry pre-tessellated as `push_path` parallelograms clipped to the interval rect, 4px pitch. (Reference realization: the PTO treatment in professional schedulers.)
 
-**INV-336-R8 (Arrows):** Right-angle polylines from segment rects, 1px; exit/enter per `IntervalEdge`; arrowhead = filled path triangle. `critical: true` → 2px, `semantic.error`. Endpoint geometry from the same frame snapshot — arrows with missing endpoints never reach the canvas (INV-335-D4).
+**INV-336-R8 (Arrows):** Waypoints per SPEC-HAL-338 (INV-338-G1 right-angle plan); the canvas computes no route geometry. Canvas-owned translation: exit/enter per `IntervalEdge` — directed endpoint at the bar edge's vertical center, `Start` → outward `Left`, `End` → outward `Right`. Canvas-owned realization: plan segments as segment rects, 1px; arrowhead = filled path triangle at the plan's head anchor and direction. `critical: true` → 2px, `semantic.error`. Endpoint geometry from the same frame snapshot — arrows with missing endpoints never reach the canvas (INV-335-D4; discharges INV-338-P3).
 
 **FORBID-336-5:** No hardcoded colors. Every color above resolves through theme tokens; descriptor `color` fields are application-supplied values passed through unmodified.
 
