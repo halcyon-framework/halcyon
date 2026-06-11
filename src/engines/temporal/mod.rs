@@ -6,8 +6,16 @@
 // and resolve logic; they have no widget, layout, or rendering dependencies.
 // =============================================================================
 
+pub mod descriptors;
+pub mod interval_projection;
 pub mod time_geometry;
 
+pub use descriptors::{
+    ArrowDescriptor, IntervalDescriptor, IntervalEdge, IntervalId, IntervalLayer,
+    IntervalSource, IntervalStyle, MarkerDescriptor, MarkerStyle, RowBandDescriptor,
+    TemporalDescriptors, TemporalInvalidationEvent,
+};
+pub use interval_projection::{IntervalProjection, TemporalFrameSnapshot};
 pub use time_geometry::{
     HeaderCell, HeaderTier, TimeGeometryEngine, TimeGeometryResolution, TimeScale,
     WorkingCalendar,
