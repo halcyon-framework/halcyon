@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.39.0-alpha] — 2026-06-11
+
+### Added
+- **SPEC-HAL-337 stage 2 — TreeView ownership surface** (`src/engines/hierarchical/mod.rs`, `src/widgets/tree_view/tree_view.rs`, `src/tests/tree_view_shared_hts.rs` new, `src/tests/mod.rs`) — the §2 policy type `HtsOwnership` (`Internal`/`External`) lands beside the `SharedHts` alias with its first consumer. TreeView's constructor splits into `new()` (mints its own substrate, `Internal`) and `with_hts(SharedHts)` (injected substrate, `External`), both delegating to a shared private `with_handle()` — the relocated original constructor body, one code shape, no dual paths. New `ownership()` accessor; `ownership` field on the widget. Stage-1 accessors `hts()`/`hts_mut()`/`hts_handle()` untouched. Four INV-337-O1 tests prove handle identity and mutation visibility in both directions through both constructors. Gate: check clean; `tree_view_shared_hts` 4/4; `tree` filter 83/83.
+
 ## [0.38.0-alpha] — 2026-06-11
 
 ### Added

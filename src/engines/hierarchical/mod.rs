@@ -116,6 +116,17 @@ pub struct HierarchicalTabularSubstrate {
 /// Handle clones share one instance (INV-337-O1).
 pub type SharedHts = std::rc::Rc<std::cell::RefCell<HierarchicalTabularSubstrate>>;
 
+/// SPEC-HAL-337 §2 policy type: who constructed the topology this widget
+/// projects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HtsOwnership {
+    /// Widget minted its own substrate at construction and exposes the handle.
+    Internal,
+    /// Substrate was injected; the application (or another composer) owns
+    /// construction.
+    External,
+}
+
 impl HierarchicalTabularSubstrate {
     /// Create a new HierarchicalTabularSubstrate with default configuration.
     pub fn new() -> Self {

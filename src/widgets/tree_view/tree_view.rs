@@ -32,7 +32,9 @@ use crate::core::scroll_container::HorizontalScrollLink;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
 use crate::engines::cell_mechanics::CellMechanicsSubstrate;
 use crate::engines::cell_source::CellSource;
-use crate::engines::hierarchical::{HierarchicalTabularSubstrate, NodeMeta, SharedHts, VisibleRow};
+use crate::engines::hierarchical::{
+    HierarchicalTabularSubstrate, HtsOwnership, NodeMeta, SharedHts, VisibleRow,
+};
 use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy};
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::cell_editor_factory::DefaultCellEditorFactory;
@@ -168,6 +170,8 @@ pub struct TreeView {
     /// Clone of the topology handle inside `core.cms` (INV-337-O1: same
     /// instance). Lets `hts()`/`hts_mut()` return guards tied to &self.
     hts: SharedHts,
+    /// SPEC-HAL-337 §2: who constructed the topology this widget projects.
+    ownership: HtsOwnership,
     header_height: f32,
     footer_height: f32,
     footer_taken: bool,
@@ -183,10 +187,26 @@ pub struct TreeView {
 }
 
 impl TreeView {
-    /// Create a new TreeView.
+    /// Create a new TreeView with an internally minted topology substrate
+    /// (SPEC-HAL-337 §2: `HtsOwnership::Internal`). The handle is exposed
+    /// via `hts_handle()`.
     pub fn new() -> Self {
-        let link = HorizontalScrollLink::new();
         let hts: SharedHts = Rc::new(RefCell::new(HierarchicalTabularSubstrate::new()));
+        Self::with_handle(hts, HtsOwnership::Internal)
+    }
+
+    /// Create a TreeView projecting an injected shared topology substrate
+    /// (SPEC-HAL-337 §2: `HtsOwnership::External`). Exactly one substrate
+    /// instance exists per topology (INV-337-O1): the given handle is
+    /// threaded into the CMS and the widget unchanged.
+    pub fn with_hts(hts: SharedHts) -> Self {
+        Self::with_handle(hts, HtsOwnership::External)
+    }
+
+    /// Shared constructor body — one code shape, no dual paths
+    /// (SPEC-HAL-337 §2).
+    fn with_handle(hts: SharedHts, ownership: HtsOwnership) -> Self {
+        let link = HorizontalScrollLink::new();
         let mut cms = CellMechanicsSubstrate::new(Rc::clone(&hts));
         cms.set_editor_factory(Box::new(DefaultCellEditorFactory::new()));
         Self {
@@ -211,6 +231,7 @@ impl TreeView {
                 cell_source: None,
             })),
             hts,
+            ownership,
             header_height: 24.0,
             footer_height: 0.0,
             footer_taken: false,
@@ -330,6 +351,11 @@ impl TreeView {
     /// Clone of the shared topology handle (SPEC-HAL-337 §2).
     pub fn hts_handle(&self) -> SharedHts {
         Rc::clone(&self.hts)
+    }
+
+    /// Who constructed the topology this widget projects (SPEC-HAL-337 §2).
+    pub fn ownership(&self) -> HtsOwnership {
+        self.ownership
     }
 
     /// SPEC-HAL-313 §3.5: Set expansion policy.
