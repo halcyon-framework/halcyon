@@ -8,6 +8,7 @@
 
 pub mod descriptors;
 pub mod interval_projection;
+pub mod lane_layout;
 pub mod time_geometry;
 
 pub use descriptors::{
@@ -16,6 +17,7 @@ pub use descriptors::{
     TemporalDescriptors, TemporalInvalidationEvent,
 };
 pub use interval_projection::{IntervalProjection, TemporalFrameSnapshot};
+pub use lane_layout::{LaneLayoutEngine, LanePolicy, MAX_LANES};
 pub use time_geometry::{
     HeaderCell, HeaderTier, TimeGeometryEngine, TimeGeometryResolution, TimeScale,
     WorkingCalendar,
