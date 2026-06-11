@@ -9,7 +9,12 @@ use crate::engines::temporal::{
 use crate::model::time::{TimeRange, Timestamp};
 
 fn c() -> Color {
-    Color { r: 0.5, g: 0.5, b: 0.5, a: 1.0 }
+    Color {
+        r: 0.5,
+        g: 0.5,
+        b: 0.5,
+        a: 1.0,
+    }
 }
 
 fn iv(id: u64, row: u64, s: i64, e: i64) -> IntervalDescriptor {
@@ -47,7 +52,11 @@ fn marker(ts: i64) -> MarkerDescriptor {
 }
 
 fn band(row: u64, s: i64, e: i64) -> RowBandDescriptor {
-    RowBandDescriptor { row, range: TimeRange::new(Timestamp(s), Timestamp(e)), color: c() }
+    RowBandDescriptor {
+        row,
+        range: TimeRange::new(Timestamp(s), Timestamp(e)),
+        color: c(),
+    }
 }
 
 /// Deliberately over-returns: ignores rows and range entirely.
@@ -68,10 +77,17 @@ impl IntervalSource for VecSource {
     fn drain_invalidation_events(&mut self) -> Vec<TemporalInvalidationEvent> {
         std::mem::take(&mut self.events)
     }
+
+    fn interval_exists(&self, id: IntervalId) -> bool {
+        self.data.intervals.iter().any(|d| d.id == id)
+    }
 }
 
 fn source(data: TemporalDescriptors) -> VecSource {
-    VecSource { data, events: Vec::new() }
+    VecSource {
+        data,
+        events: Vec::new(),
+    }
 }
 
 fn window() -> TimeRange {
@@ -138,7 +154,10 @@ fn arrows_drop_hidden_endpoints() {
     let mut p = IntervalProjection::new();
     let snap = p.collect_frame(&s, Some(&[10]), window());
     assert_eq!(snap.arrows.len(), 1);
-    assert_eq!((snap.arrows[0].from, snap.arrows[0].to), (IntervalId(1), IntervalId(2)));
+    assert_eq!(
+        (snap.arrows[0].from, snap.arrows[0].to),
+        (IntervalId(1), IntervalId(2))
+    );
 }
 
 #[test]
@@ -201,7 +220,10 @@ fn identity_lookup_and_buffer_reuse() {
 
     let snap = p.collect_frame(&s, None, window());
     assert!(snap.contains(IntervalId(2)));
-    assert_eq!(snap.interval(IntervalId(2)).unwrap().range.start, Timestamp(160));
+    assert_eq!(
+        snap.interval(IntervalId(2)).unwrap().range.start,
+        Timestamp(160)
+    );
 
     // Second frame with a window that excludes id 2: no stale leakage.
     let snap = p.collect_frame(&s, None, TimeRange::new(Timestamp(100), Timestamp(155)));

@@ -137,8 +137,7 @@ pub fn to_civil(ts: Timestamp, frame: TimeFrame) -> (DateValue, TimeValue) {
 /// Inverse of to_civil under the same frame. `second: None` reads as 0.
 pub fn from_civil(date: DateValue, time: TimeValue, frame: TimeFrame) -> Timestamp {
     let days = days_from_civil(date.year, date.month, date.day);
-    let secs =
-        time.hour as i64 * 3600 + time.minute as i64 * 60 + time.second.unwrap_or(0) as i64;
+    let secs = time.hour as i64 * 3600 + time.minute as i64 * 60 + time.second.unwrap_or(0) as i64;
     Timestamp(
         days * MICROS_PER_DAY + secs * MICROS_PER_SECOND
             - frame.utc_offset_minutes as i64 * MICROS_PER_MINUTE,

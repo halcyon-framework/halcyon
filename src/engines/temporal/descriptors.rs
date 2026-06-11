@@ -131,4 +131,10 @@ pub trait IntervalSource {
     fn collect(&self, rows: Option<&[u64]>, range: TimeRange, out: &mut TemporalDescriptors);
 
     fn drain_invalidation_events(&mut self) -> Vec<TemporalInvalidationEvent>;
+
+    /// Identity liveness: does an interval with this id currently exist in
+    /// the source, regardless of visibility? Pruning oracle for
+    /// INV-335-S2 — the culled snapshot cannot answer this, because
+    /// selection survives cull.
+    fn interval_exists(&self, id: IntervalId) -> bool;
 }

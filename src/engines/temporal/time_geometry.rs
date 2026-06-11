@@ -26,8 +26,8 @@
 
 use crate::model::date_value::DateValue;
 use crate::model::time::{
-    day_of_week, epoch_days, from_civil, to_civil, TimeFrame, TimeRange, Timestamp,
-    MICROS_PER_DAY, MICROS_PER_HOUR, MICROS_PER_MINUTE, MICROS_PER_SECOND,
+    MICROS_PER_DAY, MICROS_PER_HOUR, MICROS_PER_MINUTE, MICROS_PER_SECOND, TimeFrame, TimeRange,
+    Timestamp, day_of_week, epoch_days, from_civil, to_civil,
 };
 use crate::model::time_value::TimeValue;
 
@@ -111,15 +111,27 @@ impl WorkingCalendar {
 /// ISO-8601 weeks in the given year: 53 iff Jan 1 or Dec 31 is a Thursday.
 pub fn iso_weeks_in_year(year: i32) -> u32 {
     let thu = |d: DateValue| day_of_week(d) == 3;
-    let jan1 = DateValue { year, month: 1, day: 1 };
-    let dec31 = DateValue { year, month: 12, day: 31 };
+    let jan1 = DateValue {
+        year,
+        month: 1,
+        day: 1,
+    };
+    let dec31 = DateValue {
+        year,
+        month: 12,
+        day: 31,
+    };
     if thu(jan1) || thu(dec31) { 53 } else { 52 }
 }
 
 /// ISO-8601 week number of the given date.
 pub fn iso_week(date: DateValue) -> u32 {
     let wd = day_of_week(date) as i64 + 1; // 1 = Monday … 7 = Sunday
-    let jan1 = DateValue { year: date.year, month: 1, day: 1 };
+    let jan1 = DateValue {
+        year: date.year,
+        month: 1,
+        day: 1,
+    };
     let ordinal = epoch_days(date) - epoch_days(jan1) + 1;
     let week = (ordinal - wd + 10) / 7;
     if week < 1 {
@@ -211,12 +223,7 @@ pub struct TimeGeometryEngine {
 }
 
 impl TimeGeometryEngine {
-    pub fn new(
-        anchor: Timestamp,
-        scale: TimeScale,
-        px_per_unit: f32,
-        viewport_width: f32,
-    ) -> Self {
+    pub fn new(anchor: Timestamp, scale: TimeScale, px_per_unit: f32, viewport_width: f32) -> Self {
         Self {
             anchor,
             px_per_unit: px_per_unit.clamp(DEFAULT_MIN_PX_PER_UNIT, DEFAULT_MAX_PX_PER_UNIT),
@@ -344,12 +351,8 @@ impl TimeGeometryEngine {
     fn floor_to(&self, ts: Timestamp, unit: TierUnit) -> Timestamp {
         let s = self.shifted(ts);
         match unit {
-            TierUnit::Second => {
-                self.unshift(s.div_euclid(MICROS_PER_SECOND) * MICROS_PER_SECOND)
-            }
-            TierUnit::Minute => {
-                self.unshift(s.div_euclid(MICROS_PER_MINUTE) * MICROS_PER_MINUTE)
-            }
+            TierUnit::Second => self.unshift(s.div_euclid(MICROS_PER_SECOND) * MICROS_PER_SECOND),
+            TierUnit::Minute => self.unshift(s.div_euclid(MICROS_PER_MINUTE) * MICROS_PER_MINUTE),
             TierUnit::Hour => self.unshift(s.div_euclid(MICROS_PER_HOUR) * MICROS_PER_HOUR),
             TierUnit::Day => self.unshift(s.div_euclid(MICROS_PER_DAY) * MICROS_PER_DAY),
             TierUnit::Week => {
@@ -359,12 +362,20 @@ impl TimeGeometryEngine {
             }
             TierUnit::Month => {
                 let (date, _) = to_civil(ts, self.frame);
-                let first = DateValue { year: date.year, month: date.month, day: 1 };
+                let first = DateValue {
+                    year: date.year,
+                    month: date.month,
+                    day: 1,
+                };
                 from_civil(first, midnight(), self.frame)
             }
             TierUnit::Year => {
                 let (date, _) = to_civil(ts, self.frame);
-                let first = DateValue { year: date.year, month: 1, day: 1 };
+                let first = DateValue {
+                    year: date.year,
+                    month: 1,
+                    day: 1,
+                };
                 from_civil(first, midnight(), self.frame)
             }
         }
@@ -384,12 +395,24 @@ impl TimeGeometryEngine {
                 } else {
                     (date.year, date.month + 1)
                 };
-                from_civil(DateValue { year: y, month: m, day: 1 }, midnight(), self.frame)
+                from_civil(
+                    DateValue {
+                        year: y,
+                        month: m,
+                        day: 1,
+                    },
+                    midnight(),
+                    self.frame,
+                )
             }
             TierUnit::Year => {
                 let (date, _) = to_civil(at, self.frame);
                 from_civil(
-                    DateValue { year: date.year + 1, month: 1, day: 1 },
+                    DateValue {
+                        year: date.year + 1,
+                        month: 1,
+                        day: 1,
+                    },
                     midnight(),
                     self.frame,
                 )
@@ -445,7 +468,11 @@ impl TimeGeometryEngine {
             let next = self.next_boundary(at, unit);
             let x = self.x_of(at);
             let width = self.x_of(next) - x;
-            cells.push(HeaderCell { x, width, label: self.unit_label(at, unit, top) });
+            cells.push(HeaderCell {
+                x,
+                width,
+                label: self.unit_label(at, unit, top),
+            });
             at = next;
             guard += 1;
             if guard > MAX_TIER_CELLS {
@@ -548,9 +575,19 @@ impl TimeGeometryEngine {
         let non_working = self.build_non_working(range);
         let now_x = self.now.and_then(|n| {
             let x = self.x_of(n);
-            if x >= 0.0 && x <= self.viewport_width { Some(x) } else { None }
+            if x >= 0.0 && x <= self.viewport_width {
+                Some(x)
+            } else {
+                None
+            }
         });
-        TimeGeometryResolution { visible_range: range, tiers, gridlines, non_working, now_x }
+        TimeGeometryResolution {
+            visible_range: range,
+            tiers,
+            gridlines,
+            non_working,
+            now_x,
+        }
     }
 
     // ------------------------------------------------------- working time

@@ -8,7 +8,12 @@ use crate::engines::temporal::{
 use crate::model::time::{TimeRange, Timestamp};
 
 fn c() -> Color {
-    Color { r: 0.5, g: 0.5, b: 0.5, a: 1.0 }
+    Color {
+        r: 0.5,
+        g: 0.5,
+        b: 0.5,
+        a: 1.0,
+    }
 }
 
 fn iv(id: u64, row: u64, s: i64, e: i64) -> IntervalDescriptor {
@@ -116,8 +121,7 @@ fn deterministic_across_runs() {
 #[test]
 fn packing_overflow_collapses_into_last_lane() {
     // 70 fully overlapping primaries on one row.
-    let input: Vec<IntervalDescriptor> =
-        (0..70).map(|i| iv(i as u64 + 1, 8, 0, 1_000)).collect();
+    let input: Vec<IntervalDescriptor> = (0..70).map(|i| iv(i as u64 + 1, 8, 0, 1_000)).collect();
     let mut e = LaneLayoutEngine::new();
     e.resolve(&input, LanePolicy::Auto);
     assert_eq!(e.lane_count(8), MAX_LANES);

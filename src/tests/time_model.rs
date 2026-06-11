@@ -2,7 +2,7 @@
 
 use crate::model::date_value::DateValue;
 use crate::model::time::{
-    day_of_week, from_civil, to_civil, TimeFrame, TimeRange, Timestamp, MICROS_PER_DAY,
+    MICROS_PER_DAY, TimeFrame, TimeRange, Timestamp, day_of_week, from_civil, to_civil,
 };
 use crate::model::time_value::TimeValue;
 
@@ -46,13 +46,17 @@ fn pre_epoch_round_trip() {
 #[test]
 fn fixed_offset_inverse_both_signs() {
     // INV-334-4: to_civil and from_civil are mutually inverse under a fixed offset.
-    let plus = TimeFrame { utc_offset_minutes: 330 }; // +05:30
+    let plus = TimeFrame {
+        utc_offset_minutes: 330,
+    }; // +05:30
     let (date, time) = to_civil(Timestamp(0), plus);
     assert_eq!(date, d(1970, 1, 1));
     assert_eq!((time.hour, time.minute), (5, 30));
     assert_eq!(from_civil(date, time, plus), Timestamp(0));
 
-    let minus = TimeFrame { utc_offset_minutes: -480 }; // -08:00
+    let minus = TimeFrame {
+        utc_offset_minutes: -480,
+    }; // -08:00
     let (date, time) = to_civil(Timestamp(0), minus);
     assert_eq!(date, d(1969, 12, 31));
     assert_eq!((time.hour, time.minute), (16, 0));
@@ -79,7 +83,10 @@ fn to_civil_monotonic() {
         2 * MICROS_PER_DAY + 12_345,
     ];
     for w in points.windows(2) {
-        assert!(key(w[0]) <= key(w[1]), "INV-334-4: projection must be monotonic");
+        assert!(
+            key(w[0]) <= key(w[1]),
+            "INV-334-4: projection must be monotonic"
+        );
     }
 }
 

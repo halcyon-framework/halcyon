@@ -12,9 +12,8 @@ use crate::core::paint::{
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetInternalId;
 pub use crate::model::time_value::TimeValue;
-
+use crate::utils::id::WidgetInternalId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TimeDisplayMode {
