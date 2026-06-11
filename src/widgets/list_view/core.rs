@@ -852,29 +852,33 @@ impl<S: DataSource> ListViewCore<S> {
     fn cell_from_value_state(&self, value: ValueState<CellValue>) -> Option<DataCell> {
         match value {
             ValueState::Ready(CellValue::String(s)) => {
-                Some(DataCell::read_only(PropertyValue::String(s)))
+                Some(DataCell::new(PropertyValue::String(s), true))
             }
             ValueState::Ready(CellValue::Int(n)) => {
-                Some(DataCell::read_only(PropertyValue::Integer(n)))
+                Some(DataCell::new(PropertyValue::Integer(n), true))
             }
             ValueState::Ready(CellValue::Float(f)) => {
-                Some(DataCell::read_only(PropertyValue::Float(f)))
+                Some(DataCell::new(PropertyValue::Float(f), true))
             }
             ValueState::Ready(CellValue::Bool(b)) => {
-                Some(DataCell::read_only(PropertyValue::Bool(b)))
+                Some(DataCell::new(PropertyValue::Bool(b), true))
             }
-            ValueState::Ready(CellValue::Null) => Some(DataCell::read_only(PropertyValue::String(
-                "\u{2014}".to_string(),
-            ))),
-            ValueState::Pending => Some(DataCell::read_only(PropertyValue::String(
-                "...".to_string(),
-            ))),
-            ValueState::Denied { .. } => Some(DataCell::read_only(PropertyValue::String(
-                "[denied]".to_string(),
-            ))),
-            ValueState::Error { .. } => Some(DataCell::read_only(PropertyValue::String(
-                "[error]".to_string(),
-            ))),
+            ValueState::Ready(CellValue::Null) => Some(DataCell::new(
+                PropertyValue::String("\u{2014}".to_string()),
+                true,
+            )),
+            ValueState::Pending => Some(DataCell::new(
+                PropertyValue::String("...".to_string()),
+                true,
+            )),
+            ValueState::Denied { .. } => Some(DataCell::new(
+                PropertyValue::String("[denied]".to_string()),
+                true,
+            )),
+            ValueState::Error { .. } => Some(DataCell::new(
+                PropertyValue::String("[error]".to_string()),
+                true,
+            )),
             ValueState::Missing => None,
         }
     }

@@ -10,11 +10,11 @@
 //          |    +- ListViewBody
 //          +- ListViewFooter
 //
-// Five columns (Index pinned-left, Name, Description, Status, Category) total
-// 1030px, exceeding the tab content area on a default-sized window, so the
+// Six columns (Index pinned-left, Name, Description, Status, Checkbox, Category)
+// total 1130px, exceeding the tab content area on a default-sized window, so the
 // horizontal scrollbar engages and header/body/footer move in lockstep via the
-// HorizontalScrollLink. ROW_COUNT rows prove virtualization (only the visible
-// rows are realized). Data is synchronous, in-memory, and deterministic
+// HorizontalScrollLink. ROW_COUNT rows prove virtualization (only the visible rows
+// are realized). Data is synchronous, in-memory, and deterministic
 // (DemoDataSource, SPEC-HAL-188), so the showcase is reproducible across runs.
 
 use std::cell::Cell;
@@ -31,8 +31,8 @@ use halcyon::widgets::list_view::ListView;
 use halcyon::widgets::scroll_area::ScrollArea;
 use halcyon::widgets::tabular_view::column::ColumnId;
 use halcyon::widgets::tabular_view::data_adapter::{
-    CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode,
-    ValueState,
+    CellCapabilities, CellValue, ColumnInvalidationScope, DataInvalidationEvent, DataSource,
+    Extent, UniverseMode, ValueState,
 };
 use halcyon::widgets::tabular_view::row::RowId;
 use halcyon::widgets::tabular_view::{Column, ColumnScrollDomain};
@@ -43,12 +43,13 @@ const ROW_COUNT: usize = 10_000;
 // Footer height (matches header for visual consistency).
 const FOOTER_HEIGHT: f32 = 24.0;
 
-// Column widths. Total 80 + 200 + 400 + 150 + 200 = 1030px > tab content width
+// Column widths. Total 80 + 200 + 400 + 150 + 100 + 200 = 1130px > tab content width
 // on a default window -> horizontal scroll engages.
 const COL_INDEX_WIDTH: f32 = 80.0;
 const COL_NAME_WIDTH: f32 = 200.0;
 const COL_DESC_WIDTH: f32 = 400.0;
 const COL_STATUS_WIDTH: f32 = 150.0;
+const COL_ENABLED_WIDTH: f32 = 100.0;
 const COL_CATEGORY_WIDTH: f32 = 200.0;
 
 // Column identifiers, set after ListView configures its columns.
@@ -58,6 +59,7 @@ struct DemoColumns {
     name: Option<ColumnId>,
     description: Option<ColumnId>,
     status: Option<ColumnId>,
+    enabled: Option<ColumnId>,
     category: Option<ColumnId>,
 }
 
@@ -68,6 +70,7 @@ struct DemoDataSource {
     // cell per frame, so an O(N) lookup here would freeze at scale.
     index_by_id: HashMap<RowId, usize>,
     columns: DemoColumns,
+    enabled_overrides: HashMap<RowId, bool>,
     pending_events: Vec<DataInvalidationEvent>,
 }
 
@@ -80,6 +83,7 @@ impl DemoDataSource {
             rows,
             index_by_id,
             columns: DemoColumns::default(),
+            enabled_overrides: HashMap::new(),
             pending_events: Vec::new(),
         }
     }
@@ -90,12 +94,14 @@ impl DemoDataSource {
         name: ColumnId,
         description: ColumnId,
         status: ColumnId,
+        enabled: ColumnId,
         category: ColumnId,
     ) {
         self.columns.index = Some(index);
         self.columns.name = Some(name);
         self.columns.description = Some(description);
         self.columns.status = Some(status);
+        self.columns.enabled = Some(enabled);
         self.columns.category = Some(category);
     }
 
@@ -138,6 +144,13 @@ impl DataSource for DemoDataSource {
                 _ => "Archived",
             };
             ValueState::Ready(CellValue::String(status.to_string()))
+        } else if Some(column) == self.columns.enabled {
+            let checked = self
+                .enabled_overrides
+                .get(&row)
+                .copied()
+                .unwrap_or(idx % 2 == 0);
+            ValueState::Ready(CellValue::Bool(checked))
         } else if Some(column) == self.columns.category {
             let category = match idx % 4 {
                 0 => "Engineering",
@@ -151,8 +164,36 @@ impl DataSource for DemoDataSource {
         }
     }
 
-    fn capabilities(&self, _row: RowId, _column: ColumnId) -> CellCapabilities {
-        CellCapabilities::default()
+    fn capabilities(&self, _row: RowId, column: ColumnId) -> CellCapabilities {
+        if Some(column) == self.columns.enabled {
+            CellCapabilities {
+                visible: true,
+                readable: true,
+                editable: true,
+                committable: true,
+                redacted: false,
+            }
+        } else {
+            CellCapabilities::default()
+        }
+    }
+
+    fn commit_cell(&mut self, row: RowId, column: ColumnId, value: CellValue) -> bool {
+        if Some(column) != self.columns.enabled {
+            return false;
+        }
+
+        let CellValue::Bool(checked) = value else {
+            return false;
+        };
+
+        self.enabled_overrides.insert(row, checked);
+        self.pending_events
+            .push(DataInvalidationEvent::CellsInvalidated {
+                rows: vec![row],
+                columns: ColumnInvalidationScope::Specific(vec![column]),
+            });
+        true
     }
 
     fn drain_invalidation_events(&mut self) -> Vec<DataInvalidationEvent> {
@@ -178,6 +219,7 @@ impl ShowcaseScreen {
         let col_name = list_view.add_column("Name", COL_NAME_WIDTH);
         let col_desc = list_view.add_column("Description", COL_DESC_WIDTH);
         let col_status = list_view.add_column("Status", COL_STATUS_WIDTH);
+        let col_enabled = list_view.add_column("Checkbox", COL_ENABLED_WIDTH);
         let col_category = list_view.add_column("Category", COL_CATEGORY_WIDTH);
 
         list_view.adapter_mut().source_mut().set_columns(
@@ -185,6 +227,7 @@ impl ShowcaseScreen {
             col_name,
             col_desc,
             col_status,
+            col_enabled,
             col_category,
         );
 

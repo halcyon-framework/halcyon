@@ -254,6 +254,13 @@ pub trait DataSource {
     /// Get capabilities for a cell.
     fn capabilities(&self, row: RowId, column: ColumnId) -> CellCapabilities;
 
+    /// Commit a new value to a cell.
+    ///
+    /// Default rejects commits so existing read-only data sources remain valid.
+    fn commit_cell(&mut self, _row: RowId, _column: ColumnId, _value: CellValue) -> bool {
+        false
+    }
+
     /// Drain pending invalidation events.
     ///
     /// Called by the adapter to retrieve events since last poll.
@@ -374,6 +381,11 @@ impl<S: DataSource> DataAdapter<S> {
     /// SPEC-HAL-188 §8: Capabilities are advisory to UI behavior.
     pub fn capabilities(&self, row: RowId, column: ColumnId) -> CellCapabilities {
         self.source.capabilities(row, column)
+    }
+
+    /// Commit a cell value through the data source.
+    pub fn commit_cell(&mut self, row: RowId, column: ColumnId, value: CellValue) -> bool {
+        self.source.commit_cell(row, column, value)
     }
 
     // =========================================================================

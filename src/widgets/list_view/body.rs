@@ -19,6 +19,7 @@
 // =============================================================================
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
@@ -26,11 +27,12 @@ use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
+use crate::engines::cell_source::PropertyValue;
 use crate::engines::hierarchical::VisibleRow;
 use crate::model::tabular::row_expansion::ExpandedHeightPolicy;
 use crate::utils::id::WidgetInternalId;
-use crate::widgets::tabular_view::column::ColumnScrollDomain;
-use crate::widgets::tabular_view::data_adapter::DataSource;
+use crate::widgets::tabular_view::column::{ColumnId, ColumnScrollDomain};
+use crate::widgets::tabular_view::data_adapter::{CellValue, DataSource};
 use crate::widgets::tabular_view::expandable_row_host::ExpandableRowHost;
 use crate::widgets::tabular_view::intent_policy::{IntentContext, IntentInput};
 use crate::widgets::tabular_view::intents::{ActivationIntent, SelectionIntent, TabularIntent};
@@ -363,6 +365,48 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             core.cms.hts_mut().resolve_geometry(available_width, sf);
             let (visible, _total_count) = core.cms.hts_mut().visible_rows_with_total();
             core.realize_visible_cells(&visible);
+
+            let body_slot_ids: Vec<ColumnId> = core
+                .cms
+                .hts()
+                .column_layout()
+                .body_slots()
+                .map(|slot| slot.column_id)
+                .collect();
+            let mut enabled_bool_cells: HashSet<(u64, ColumnId)> = HashSet::new();
+            for row in &visible {
+                let row_id = RowId::from_raw(row.node_id);
+                for column_id in &body_slot_ids {
+                    let capabilities = core.adapter.capabilities(row_id, *column_id);
+                    if capabilities.visible
+                        && capabilities.readable
+                        && capabilities.editable
+                        && capabilities.committable
+                    {
+                        enabled_bool_cells.insert((row.node_id, *column_id));
+                    }
+                }
+            }
+
+            let core_rc = self.core.clone();
+            core.cms.reconcile_always_mounted_editors_with(
+                cx,
+                body_node,
+                &visible,
+                move |node_id, column_id, _slot_idx, _cell| {
+                    enabled_bool_cells.contains(&(node_id, column_id))
+                },
+                move |node_id, column_id, new_value| {
+                    let mut core = core_rc.borrow_mut();
+                    let row_id = RowId::from_raw(node_id);
+                    if core
+                        .adapter
+                        .commit_cell(row_id, column_id, CellValue::Bool(new_value))
+                    {
+                        core.sync_data_source();
+                    }
+                },
+            );
             visible
         };
 
@@ -594,7 +638,9 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                         .cms
                         .realized_cell_value(row_projection.row_id.raw(), slot.column_id)
                     {
-                        core.cms.paint_one_cell(cx, cell, cell_rect, is_selected);
+                        if !matches!(cell.value, PropertyValue::Bool(_)) {
+                            core.cms.paint_one_cell(cx, cell, cell_rect, is_selected);
+                        }
                     }
                     cx.scene.end_clip();
                 }
@@ -661,7 +707,9 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     .cms
                     .realized_cell_value(row_projection.row_id.raw(), slot.column_id)
                 {
-                    core.cms.paint_one_cell(cx, cell, cell_rect, is_selected);
+                    if !matches!(cell.value, PropertyValue::Bool(_)) {
+                        core.cms.paint_one_cell(cx, cell, cell_rect, is_selected);
+                    }
                 }
                 cx.scene.end_clip();
             }

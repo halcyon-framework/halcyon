@@ -372,8 +372,8 @@ impl Widget for PropertyEditorBody {
         }
 
         // SPEC §14.2 step 5: always-mounted Checkbox reconciliation for
-        // editable Bool cells. CMS owns the mount pool and per-cell
-        // sync; the toggle callback PE supplies routes through
+        // Bool cells. CMS owns the mount pool, per-cell sync, and disabled
+        // state; the toggle callback PE supplies routes through
         // `dispatch_intent` (INV-PE-INTENT-FUNNEL). The intent funnel
         // itself moves into CMS in a later extraction step.
         let core_rc = self.core.clone();

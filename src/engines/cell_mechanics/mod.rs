@@ -790,6 +790,40 @@ impl CellMechanicsSubstrate {
     ) where
         F: Fn(u64, ColumnId, bool) + Clone + 'static,
     {
+        let source_rc = self.cell_source.clone();
+        self.reconcile_always_mounted_editors_with(
+            cx,
+            self_node_id,
+            visible_rows,
+            move |node_id, _col_id, slot_idx, cell| {
+                if !cell.editable {
+                    return false;
+                }
+                let Some(source_rc) = source_rc.as_ref() else {
+                    return false;
+                };
+                let perm = source_rc.borrow().permission_check(PermissionQuery {
+                    row_id: node_id,
+                    column_index: Some(slot_idx),
+                    action: PermissionAction::Edit,
+                });
+                matches!(perm, PermissionResult::Permit)
+            },
+            on_bool_toggle,
+        );
+    }
+
+    pub fn reconcile_always_mounted_editors_with<F, P>(
+        &mut self,
+        cx: &mut LayoutContext<'_>,
+        self_node_id: NodeId,
+        visible_rows: &[VisibleRow],
+        mut is_bool_editor_enabled: P,
+        on_bool_toggle: F,
+    ) where
+        F: Fn(u64, ColumnId, bool) + Clone + 'static,
+        P: FnMut(u64, ColumnId, usize, &Cell) -> bool,
+    {
         // An empty visible window means this is a transient/measure layout
         // pass (e.g. content-aware elastic column resolution invokes layout
         // with a zero viewport). Reconciling here would compute an empty
@@ -823,49 +857,38 @@ impl CellMechanicsSubstrate {
             .map(|s| s.column_id)
             .collect();
 
-        // Eligibility list: (visible_row_index, node_id, column_id,
-        // body_slot_index, current_bool).
-        let mut eligible: Vec<(usize, u64, ColumnId, usize, bool)> = Vec::new();
-        if let Some(source_rc) = self.cell_source.clone() {
-            let source = source_rc.borrow();
-            for (vi, vr) in visible_rows.iter().enumerate() {
-                for (slot_idx, col_id) in body_slot_ids.iter().enumerate() {
-                    let cell = match self
-                        .realized_cell_values
-                        .get(&(vr.node_id, *col_id))
-                        .and_then(|opt| opt.as_ref())
-                    {
-                        Some(c) => c,
-                        None => continue,
-                    };
-                    let current_bool = match cell.value {
-                        PropertyValue::Bool(b) => b,
-                        _ => continue,
-                    };
-                    if !cell.editable {
-                        continue;
-                    }
-                    let perm = source.permission_check(PermissionQuery {
-                        row_id: vr.node_id,
-                        column_index: Some(slot_idx),
-                        action: PermissionAction::Edit,
-                    });
-                    if matches!(perm, PermissionResult::Deny) {
-                        continue;
-                    }
-                    eligible.push((vi, vr.node_id, *col_id, slot_idx, current_bool));
-                }
+        // Mounted list: (visible_row_index, node_id, column_id,
+        // body_slot_index, current_bool, enabled). Bool cells always use
+        // real Checkbox widgets; editability/permission only controls disabled
+        // state, never fallback painting.
+        let mut mounted: Vec<(usize, u64, ColumnId, usize, bool, bool)> = Vec::new();
+        for (vi, vr) in visible_rows.iter().enumerate() {
+            for (slot_idx, col_id) in body_slot_ids.iter().enumerate() {
+                let cell = match self
+                    .realized_cell_values
+                    .get(&(vr.node_id, *col_id))
+                    .and_then(|opt| opt.as_ref())
+                {
+                    Some(c) => c,
+                    None => continue,
+                };
+                let current_bool = match cell.value {
+                    PropertyValue::Bool(b) => b,
+                    _ => continue,
+                };
+                let enabled = is_bool_editor_enabled(vr.node_id, *col_id, slot_idx, cell);
+                mounted.push((vi, vr.node_id, *col_id, slot_idx, current_bool, enabled));
             }
         }
 
-        let eligible_keys: HashSet<(u64, ColumnId)> =
-            eligible.iter().map(|(_, n, c, _, _)| (*n, *c)).collect();
+        let mounted_keys: HashSet<(u64, ColumnId)> =
+            mounted.iter().map(|(_, n, c, _, _, _)| (*n, *c)).collect();
 
-        // Stale removal: cells in the pool that are no longer eligible.
+        // Stale removal: cells in the pool that are no longer mounted bool cells.
         let stale: Vec<(u64, ColumnId)> = self
             .always_mounted_editors
             .keys()
-            .filter(|key| !eligible_keys.contains(key))
+            .filter(|key| !mounted_keys.contains(key))
             .copied()
             .collect();
         for key in stale {
@@ -874,7 +897,7 @@ impl CellMechanicsSubstrate {
             }
         }
 
-        // Mount / sync each eligible cell.
+        // Mount / sync each bool cell.
         let checkbox_size = cx.theme.geometry.checkbox.size;
         let cell_text_padding = cx.theme.list_geom.padding_x;
         let checkbox_constraints = Constraints::tight(Size::new(checkbox_size, row_height));
@@ -888,7 +911,7 @@ impl CellMechanicsSubstrate {
             .map(|s| (s.column_id, (s.x, s.width)))
             .collect();
 
-        for (vi, node_id, col_id, slot_idx, current_bool) in eligible {
+        for (vi, node_id, col_id, slot_idx, current_bool, enabled) in mounted {
             let key_pair = (node_id, col_id);
             let child_node = if let Some(&existing) = self.always_mounted_editors.get(&key_pair) {
                 // Sync state from the cell value. `set_checked` does NOT
@@ -899,15 +922,20 @@ impl CellMechanicsSubstrate {
                         if cb.is_checked() != current_bool {
                             cb.set_checked(current_bool);
                         }
+                        let disabled = !enabled;
+                        if cb.is_disabled() != disabled {
+                            cb.set_disabled(disabled);
+                        }
                     }
                 }
                 existing
             } else {
                 let toggle_handler = on_bool_toggle.clone();
                 let captured_col_id = col_id;
-                let cb = Checkbox::checked(current_bool).on_toggle_changed(move |new_val| {
+                let mut cb = Checkbox::checked(current_bool).on_toggle_changed(move |new_val| {
                     toggle_handler(node_id, captured_col_id, new_val);
                 });
+                cb.set_disabled(!enabled);
                 // SPEC §7.3 cell_widget_key: tag bit 0 = 1; node_id high
                 // 48 bits in bits 16-63; column_index (body-slot ordinal)
                 // 15 bits in bits 1-15. Disjoint from disclosure

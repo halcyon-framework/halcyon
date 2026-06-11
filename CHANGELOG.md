@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.36.0-alpha] — 2026-06-11
+
+### Added
+- **ListView real Checkbox cell mechanics consumer** (`src/widgets/list_view/body.rs`, `src/widgets/list_view/core.rs`, `src/engines/cell_mechanics/mod.rs`, `src/widgets/tabular_view/data_adapter.rs`, `examples/showcase/tab_list_view.rs`) — ListView bool cells now consume the extracted `CellMechanicsSubstrate` always-mounted Checkbox path used by PropertyEditor v2 instead of the fallback CMS bool painter. Inline CMS paint is suppressed for bool cells, real `Checkbox` children are mounted and synchronized from realized cells, and `DataSource::commit_cell` gives ListView a default-compatible commit seam. The Showcase ListView adds a `Checkbox` column backed by mutable demo state to prove the round-trip.
+
 ## [0.35.3-alpha] — 2026-06-10
 
 ### Changed
