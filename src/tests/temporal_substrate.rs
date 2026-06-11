@@ -210,3 +210,27 @@ fn lane_policy_change_forces_rebuild() {
     assert_eq!(src.collects.get(), 2); // policy change forced a rebuild
     assert_eq!(sub.lanes().lane_count(7), 4); // pin 3 honored → count 4
 }
+
+#[test]
+fn resolution_cached_per_frame_and_tracks_geometry() {
+    let mut src = CountingSource::new(TemporalDescriptors::default());
+    let mut sub = substrate();
+    sub.begin_frame(&mut src, None);
+    let r0 = sub.resolution().clone();
+    assert_eq!(r0.visible_range, sub.geometry().visible_range());
+    assert_eq!(r0.now_x, None);
+
+    // Geometry-only change (now): resolution must update while collection
+    // stays gated (INV-335-G5 vs SPEC-PM-010 triggers are independent).
+    sub.geometry_mut().set_now(Some(Timestamp(3 * S)));
+    sub.begin_frame(&mut src, None);
+    assert_eq!(src.collects.get(), 1); // collect still gated
+    assert!(sub.resolution().now_x.is_some());
+    assert_ne!(sub.resolution(), &r0);
+
+    // Range change: both collect and resolution follow.
+    sub.geometry_mut().scroll_by_px(16.0);
+    sub.begin_frame(&mut src, None);
+    assert_eq!(src.collects.get(), 2);
+    assert_eq!(sub.resolution().visible_range.start, Timestamp(S));
+}

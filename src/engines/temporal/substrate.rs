@@ -33,7 +33,7 @@ use crate::model::time::{TimeRange, Timestamp};
 use super::descriptors::{IntervalId, IntervalSource, TemporalInvalidationEvent};
 use super::interval_projection::{IntervalProjection, TemporalFrameSnapshot};
 use super::lane_layout::{LaneLayoutEngine, LanePolicy};
-use super::time_geometry::TimeGeometryEngine;
+use super::time_geometry::{TimeGeometryEngine, TimeGeometryResolution};
 
 /// Deferred interaction products. SPEC-HAL-335 §10.
 #[derive(Debug, Clone, PartialEq)]
@@ -53,6 +53,11 @@ pub struct TimeContext {
     pub cursor: Option<Timestamp>,
 }
 
+/// Shared handle: header, canvas, and the composing screen consume one
+/// substrate instance (INV-336-1). FORBID-335-5: the substrate itself
+/// remains a non-widget; widgets hold this handle.
+pub type SharedTemporalSubstrate = std::rc::Rc<std::cell::RefCell<TemporalSubstrate>>;
+
 pub struct TemporalSubstrate {
     geometry: TimeGeometryEngine,
     projection: IntervalProjection,
@@ -61,6 +66,9 @@ pub struct TemporalSubstrate {
     selection: OrderedSelectionState<IntervalId>,
     intents: Vec<TemporalIntent>,
     cursor: Option<Timestamp>,
+    /// Per-frame geometry resolution (INV-335-G5): computed once at the end
+    /// of begin_frame; header, canvas, and hit-testing read this cache.
+    resolution: TimeGeometryResolution,
     // Collect cache keys (SPEC-PM-010: exhaustive triggers).
     last_visible: Option<TimeRange>,
     last_rows: Vec<u64>,
@@ -74,6 +82,7 @@ impl TemporalSubstrate {
         selection_mode: SelectionMode,
         lane_policy: LanePolicy,
     ) -> Self {
+        let resolution = geometry.resolve();
         Self {
             geometry,
             projection: IntervalProjection::new(),
@@ -82,6 +91,7 @@ impl TemporalSubstrate {
             selection: OrderedSelectionState::new(selection_mode),
             intents: Vec::new(),
             cursor: None,
+            resolution,
             last_visible: None,
             last_rows: Vec::new(),
             last_rows_some: false,
@@ -122,6 +132,11 @@ impl TemporalSubstrate {
         if set_replaced {
             self.prune_selection(&*source);
         }
+
+        // INV-335-G5: one resolution per frame, recomputed unconditionally —
+        // geometry-only changes (now, calendar, frame) must reflect even when
+        // collection stays gated.
+        self.resolution = self.geometry.resolve();
     }
 
     /// INV-335-S2: prune to source-surviving ids only. Never wholesale.
@@ -156,6 +171,12 @@ impl TemporalSubstrate {
     /// begin_frame detects the visible-range change and recollects.
     pub fn geometry_mut(&mut self) -> &mut TimeGeometryEngine {
         &mut self.geometry
+    }
+
+    /// INV-336-1 / INV-335-G5: the per-frame resolution shared by header,
+    /// canvas, and hit-testing. Valid after begin_frame.
+    pub fn resolution(&self) -> &TimeGeometryResolution {
+        &self.resolution
     }
 
     pub fn snapshot(&self) -> &TemporalFrameSnapshot {
