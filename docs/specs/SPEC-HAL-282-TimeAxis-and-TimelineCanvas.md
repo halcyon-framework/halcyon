@@ -3,7 +3,9 @@
 ### *Non-Opinionated Foundation for Gantt Charts, Schedulers, and Time-Series Displays*
 
 **Author:** JC
-**Status:** Draft (Binding upon adoption)
+**Status:** Superseded — never implemented. Superseded by SPEC-HAL-334 (Time Model), SPEC-HAL-335 (TemporalSubstrate Architecture), and SPEC-HAL-336 (TimelineHeader and TimelineCanvas).
+
+> **Supersession notice:** No code was ever built against this SPEC. The temporal foundation is governed by SPEC-HAL-334/335/336, which replace this document's TimeAxis / TimelineCanvas / BarDescriptor design with TimeGeometryEngine, IntervalProjection, LaneLayoutEngine, and the TemporalSubstrate composition. This file is retained for historical reference only — do not implement from it.
 **Depends on:**
 
 * SPEC-HAL-002 (Constitution & Architectural Invariants)
