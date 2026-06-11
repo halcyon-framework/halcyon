@@ -75,6 +75,8 @@ mod svg_import;
 mod svg_path;
 mod tabular_substrate;
 mod tabular_view;
+mod temporal_geometry;
+mod time_model;
 mod toast_manager;
 mod tree;
 mod tree_row_provider;

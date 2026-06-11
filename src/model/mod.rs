@@ -20,6 +20,8 @@ pub mod popup_menu;
 pub mod search_projection_harness;
 pub mod selection_resolver;
 pub mod tab_bar;
+pub mod time;
+pub mod time_value;
 pub mod tooltip;
 pub mod tree;
 pub mod tree_row_provider;
