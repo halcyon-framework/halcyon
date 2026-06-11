@@ -1,21 +1,14 @@
 // =============================================================================
-// SPEC-HAL-260A: PropertyEditor (v2 rewrite)
+// SPEC-HAL-260A: PropertyEditor
 // =============================================================================
 //
-// In-progress rewrite of `src/widgets/property_editor/` per SPEC-HAL-260A.
-// During migration, both `property_editor` (old, SPEC-HAL-260) and
-// `property_editor_v2` (new, SPEC-HAL-260A) coexist under `src/widgets/`.
-// Final cutover happens in Step 4 Phase F:
-//   F1  swap imports in `src/widgets/mod.rs`
-//   F2  delete `src/widgets/property_editor/`
-//   F3  mark SPEC-HAL-260 superseded (header in old SPEC)
+// Halcyon's composite widget for hierarchical property inspection and
+// editing, governed by SPEC-HAL-260A. Originally developed as
+// `property_editor_v2` alongside the SPEC-HAL-260 implementation; the
+// cutover is complete — v1 is deleted, SPEC-HAL-260 is superseded, and
+// this module is the sole PropertyEditor.
 //
-// Module location and migration policy: SPEC-HAL-260A §4.2.
-// Task sequence: `docs/PropertyEditor-Rewrite-Plan-Step-4.md`.
-//
-// Submodules land one at a time per the Step 4 plan. T2 adds `types`;
-// T3 adds `policy`; T4 adds `core`; T5 adds `editor_registry`; B1+ adds
-// `body`; O1+ adds `property_editor`; I1 adds `footer`.
+// Module location and policy: SPEC-HAL-260A §4.2.
 
 pub(crate) mod body;
 pub(crate) mod core;
