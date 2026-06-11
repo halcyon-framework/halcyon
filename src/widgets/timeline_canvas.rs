@@ -371,6 +371,14 @@ impl Widget for TimelineCanvas {
             constraints.min_height
         };
         self.last_size = Size::new(width, height);
+        // INV-335-G1: the canvas is the engine's single viewport-width
+        // writer. Culling and resolution must track the laid-out width;
+        // layout-time mutation of a geometry input mirrors column-geometry
+        // resolution. The header never writes geometry (FORBID-336-4).
+        self.substrate
+            .borrow_mut()
+            .geometry_mut()
+            .set_viewport_width(width);
         LayoutResult::fit(self.last_size)
     }
 
