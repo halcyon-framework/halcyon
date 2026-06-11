@@ -22,8 +22,8 @@ use std::rc::Rc;
 
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::ordered_selection::OrderedSelectionAction;
 use crate::core::math::{RectF, Size};
+use crate::core::ordered_selection::OrderedSelectionAction;
 use crate::core::paint::{Color, LAYER_CONTENT};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
@@ -244,8 +244,12 @@ impl TimelineCanvas {
             LAYER_CONTENT,
             None,
         );
-        cx.scene
-            .push_rect(RectF::new(r.x, r.y, t, r.height), color, LAYER_CONTENT, None);
+        cx.scene.push_rect(
+            RectF::new(r.x, r.y, t, r.height),
+            color,
+            LAYER_CONTENT,
+            None,
+        );
         cx.scene.push_rect(
             RectF::new(r.x + r.width - t, r.y, t, r.height),
             color,
@@ -392,7 +396,12 @@ impl Widget for TimelineCanvas {
         let pad = cx.theme.list_geom.padding_x;
         let font_size = cx.theme.typography.font_size;
         let bg = cx.theme.colors.surfaces.base0;
-        let non_working = cx.theme.colors.surfaces.content.with_alpha(NON_WORKING_ALPHA);
+        let non_working = cx
+            .theme
+            .colors
+            .surfaces
+            .content
+            .with_alpha(NON_WORKING_ALPHA);
         let grid = cx.theme.colors.borders.subtle;
         let label_inside = cx.theme.colors.typography.inverse;
         let label_outside = cx.theme.colors.typography.primary;
@@ -497,13 +506,7 @@ impl Widget for TimelineCanvas {
                         match d.style {
                             IntervalStyle::Milestone => {
                                 let half = bar.height / 2.0;
-                                Self::diamond(
-                                    cx,
-                                    x0,
-                                    bar.y + half,
-                                    half,
-                                    d.color,
-                                );
+                                Self::diamond(cx, x0, bar.y + half, half, d.color);
                                 continue; // no progress, no label width rules
                             }
                             IntervalStyle::Solid => {
@@ -533,13 +536,8 @@ impl Widget for TimelineCanvas {
                             let run = cx.text_engine.shape(label, font_size);
                             let ty = bar.y + (bar.height - run.height) / 2.0;
                             if label_fits_inside(run.width, bar.width, pad) {
-                                cx.text_engine.draw(
-                                    &run,
-                                    bar.x + pad,
-                                    ty,
-                                    label_inside,
-                                    cx.scene,
-                                );
+                                cx.text_engine
+                                    .draw(&run, bar.x + pad, ty, label_inside, cx.scene);
                             } else {
                                 cx.text_engine.draw(
                                     &run,
@@ -557,12 +555,10 @@ impl Widget for TimelineCanvas {
 
         // 7. Arrows (painted after primaries; preview overlays them).
         for a in &snapshot.arrows {
-            let (Some(fd), Some(td)) = (snapshot.interval(a.from), snapshot.interval(a.to))
-            else {
+            let (Some(fd), Some(td)) = (snapshot.interval(a.from), snapshot.interval(a.to)) else {
                 continue;
             };
-            let (Some(fi), Some(ti)) = (snapshot.index_of(a.from), snapshot.index_of(a.to))
-            else {
+            let (Some(fi), Some(ti)) = (snapshot.index_of(a.from), snapshot.index_of(a.to)) else {
                 continue;
             };
             let (Some((f_ry, f_rh)), Some((t_ry, t_rh))) = (row_rect(fd.row), row_rect(td.row))
@@ -713,12 +709,8 @@ impl Widget for TimelineCanvas {
                     Self::stroke_rect_strips(cx, bar, OUTLINE, selected_color);
                 }
                 if is_focused {
-                    let inflated = RectF::new(
-                        bar.x - 2.0,
-                        bar.y - 2.0,
-                        bar.width + 4.0,
-                        bar.height + 4.0,
-                    );
+                    let inflated =
+                        RectF::new(bar.x - 2.0, bar.y - 2.0, bar.width + 4.0, bar.height + 4.0);
                     Self::stroke_rect_strips(cx, inflated, OUTLINE, focus_color);
                 }
             }
@@ -803,8 +795,7 @@ impl Widget for TimelineCanvas {
                                         });
                                     }
                                     HitZone::ResizeEnd => {
-                                        let new_end =
-                                            Timestamp(cur.0.max(drag.orig.start.0));
+                                        let new_end = Timestamp(cur.0.max(drag.orig.start.0));
                                         substrate.push_intent(TemporalIntent::DragResize {
                                             id: drag.id,
                                             new_end,
@@ -839,13 +830,9 @@ impl Widget for TimelineCanvas {
                                     modifiers: pe.modifiers,
                                 });
                                 if self.policy == TemporalCanvasPolicy::Edit {
-                                    let orig = substrate
-                                        .snapshot()
-                                        .interval(id)
-                                        .map(|d| d.range);
+                                    let orig = substrate.snapshot().interval(id).map(|d| d.range);
                                     if let Some(orig) = orig {
-                                        let grab =
-                                            substrate.geometry().instant_at(pe.local_pos.0);
+                                        let grab = substrate.geometry().instant_at(pe.local_pos.0);
                                         self.drag = Some(DragState {
                                             id,
                                             zone,
@@ -860,9 +847,7 @@ impl Widget for TimelineCanvas {
                             }
                             None => {
                                 // §7 empty-space rule per SPEC-HAL-135.
-                                substrate.reduce_selection(
-                                    OrderedSelectionAction::ClearSelection,
-                                );
+                                substrate.reduce_selection(OrderedSelectionAction::ClearSelection);
                                 true
                             }
                         }
@@ -881,9 +866,7 @@ impl Widget for TimelineCanvas {
                         true
                     }
 
-                    PointerEventKind::DoubleClick
-                        if pe.button == Some(PointerButton::Primary) =>
-                    {
+                    PointerEventKind::DoubleClick if pe.button == Some(PointerButton::Primary) => {
                         if self.policy == TemporalCanvasPolicy::Display {
                             return false;
                         }

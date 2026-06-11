@@ -28,8 +28,8 @@
 
 use crate::core::event::Modifiers;
 use crate::core::ordered_selection::{
-    reduce_ordered_selection, OrderedIndex, OrderedSelectionAction, OrderedSelectionState,
-    ReduceResult, SelectionMode,
+    OrderedIndex, OrderedSelectionAction, OrderedSelectionState, ReduceResult, SelectionMode,
+    reduce_ordered_selection,
 };
 use crate::model::time::{TimeRange, Timestamp};
 
@@ -41,12 +41,28 @@ use super::time_geometry::{TimeGeometryEngine, TimeGeometryResolution};
 /// Deferred interaction products. SPEC-HAL-335 §10.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TemporalIntent {
-    Select { id: IntervalId, modifiers: Modifiers },
-    Activate { id: IntervalId },
-    DragMove { id: IntervalId, new_range: TimeRange },
-    DragResize { id: IntervalId, new_end: Timestamp },
-    ContextMenu { id: Option<IntervalId>, ts: Timestamp },
-    VisibleRangeChanged { range: TimeRange },
+    Select {
+        id: IntervalId,
+        modifiers: Modifiers,
+    },
+    Activate {
+        id: IntervalId,
+    },
+    DragMove {
+        id: IntervalId,
+        new_range: TimeRange,
+    },
+    DragResize {
+        id: IntervalId,
+        new_end: Timestamp,
+    },
+    ContextMenu {
+        id: Option<IntervalId>,
+        ts: Timestamp,
+    },
+    VisibleRangeChanged {
+        range: TimeRange,
+    },
 }
 
 /// Shared time context. SPEC-HAL-335 §11.

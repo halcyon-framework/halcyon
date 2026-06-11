@@ -2,7 +2,7 @@
 // (SPEC-PM-009-R3: hit-testing will call these same functions).
 
 use crate::widgets::timeline_canvas::{
-    dash_spans, interval_paint_rect, label_fits_inside, BAR_MARGIN, DASH_GAP, DASH_LEN, LANE_GAP,
+    BAR_MARGIN, DASH_GAP, DASH_LEN, LANE_GAP, dash_spans, interval_paint_rect, label_fits_inside,
 };
 
 #[test]

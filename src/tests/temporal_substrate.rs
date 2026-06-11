@@ -13,7 +13,12 @@ use crate::engines::temporal::{
 use crate::model::time::{TimeRange, Timestamp};
 
 fn c() -> Color {
-    Color { r: 0.5, g: 0.5, b: 0.5, a: 1.0 }
+    Color {
+        r: 0.5,
+        g: 0.5,
+        b: 0.5,
+        a: 1.0,
+    }
 }
 
 fn iv(id: u64, row: u64, s: i64, e: i64) -> IntervalDescriptor {
@@ -38,7 +43,11 @@ struct CountingSource {
 
 impl CountingSource {
     fn new(data: TemporalDescriptors) -> Self {
-        Self { data, events: Vec::new(), collects: Cell::new(0) }
+        Self {
+            data,
+            events: Vec::new(),
+            collects: Cell::new(0),
+        }
     }
 }
 
@@ -62,8 +71,7 @@ impl IntervalSource for CountingSource {
 
 /// Anchor 0, Seconds scale, 16 px/s, 160 px viewport → visible [0 s, 10 s).
 fn substrate() -> TemporalSubstrate {
-    let geometry =
-        TimeGeometryEngine::new(Timestamp(0), TimeScale::Seconds, 16.0, 160.0);
+    let geometry = TimeGeometryEngine::new(Timestamp(0), TimeScale::Seconds, 16.0, 160.0);
     TemporalSubstrate::new(geometry, SelectionMode::Multi, LanePolicy::Auto)
 }
 
@@ -166,7 +174,10 @@ fn intents_fifo_and_drain() {
     assert_eq!(drained.len(), 3);
     assert!(matches!(drained[0], TemporalIntent::Select { .. }));
     assert!(matches!(drained[1], TemporalIntent::Activate { .. }));
-    assert!(matches!(drained[2], TemporalIntent::VisibleRangeChanged { .. }));
+    assert!(matches!(
+        drained[2],
+        TemporalIntent::VisibleRangeChanged { .. }
+    ));
     assert!(!sub.has_pending_intents());
     assert!(sub.drain_intents().is_empty());
 }

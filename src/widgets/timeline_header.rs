@@ -97,7 +97,8 @@ impl Widget for TimelineHeader {
                 let run = cx.text_engine.shape(&cell.label, font_size);
                 let text_x = cell_x + pad;
                 let text_y = row_y + (tier_h - run.height) / 2.0;
-                cx.text_engine.draw(&run, text_x, text_y, text_color, cx.scene);
+                cx.text_engine
+                    .draw(&run, text_x, text_y, text_color, cx.scene);
             }
 
             // Tier separator under the row.

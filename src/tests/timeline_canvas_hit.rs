@@ -9,12 +9,17 @@ use crate::engines::temporal::{
     TemporalSubstrate, TimeGeometryEngine, TimeScale,
 };
 use crate::model::time::{TimeRange, Timestamp};
-use crate::widgets::timeline_canvas::{hit_test_primary, HitZone, BAR_MARGIN, RESIZE_GRIP};
+use crate::widgets::timeline_canvas::{BAR_MARGIN, HitZone, RESIZE_GRIP, hit_test_primary};
 
 const S: i64 = 1_000_000;
 
 fn c() -> Color {
-    Color { r: 0.5, g: 0.5, b: 0.5, a: 1.0 }
+    Color {
+        r: 0.5,
+        g: 0.5,
+        b: 0.5,
+        a: 1.0,
+    }
 }
 
 fn iv(id: u64, row: u64, s: i64, e: i64) -> IntervalDescriptor {
