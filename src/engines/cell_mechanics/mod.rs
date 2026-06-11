@@ -238,8 +238,9 @@ pub struct CellMechanicsSubstrate {
 }
 
 impl CellMechanicsSubstrate {
-    /// Construct a new CMS with a default-initialized HTS and an empty
-    /// content-width cache (sentinel values force first-pass measurement).
+    /// Construct a new CMS over the given shared topology handle
+    /// (SPEC-HAL-337 §2) with an empty content-width cache (sentinel
+    /// values force first-pass measurement).
     pub fn new(hts: SharedHts) -> Self {
         Self {
             hts,
