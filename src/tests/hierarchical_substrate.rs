@@ -793,3 +793,63 @@ fn add_column_invalidates_geometry_and_bumps_revision() {
         "add_column invalidates cached geometry"
     );
 }
+
+// =============================================================================
+// 14. visible_window (SPEC-HAL-337 §5)
+// =============================================================================
+
+/// Flat list: n root nodes, ids 0..n.
+fn flat_nodes(n: usize) -> Vec<NodeMeta> {
+    (0..n)
+        .map(|i| NodeMeta {
+            node_id: i as u64,
+            parent_index: None,
+            depth: 0,
+            has_children: false,
+            label: format!("Row {i}"),
+        })
+        .collect()
+}
+
+#[test]
+fn visible_window_first_y_at_scroll_origin() {
+    let mut hts = HierarchicalTabularSubstrate::new();
+    hts.set_viewport_height(100.0);
+    hts.set_tree_data(flat_nodes(100));
+
+    let w = hts.visible_window();
+    assert_eq!(w.first_y, 0.0);
+    assert_eq!(w.rows[0].row_index, 0);
+}
+
+#[test]
+fn visible_window_first_y_matches_fixed_height_arithmetic() {
+    // Default fixed row height is 24.0. scroll 50 → first = floor(50/24) = 2,
+    // first_y = 2 · 24 = 48 (the y_offset compute_visible_range produces).
+    let mut hts = HierarchicalTabularSubstrate::new();
+    hts.set_viewport_height(100.0);
+    hts.set_tree_data(flat_nodes(100));
+    hts.scroll_to(50.0);
+
+    let w = hts.visible_window();
+    assert_eq!(w.first_y, 48.0);
+    assert_eq!(w.rows[0].row_index, 2);
+}
+
+#[test]
+fn visible_window_rows_match_visible_rows() {
+    let mut hts = make_hts_with_tree(simple_tree());
+    let w = hts.visible_window();
+    let rows = hts.visible_rows();
+    assert_eq!(w.rows.len(), rows.len());
+    assert_eq!(visible_indices(&w.rows), visible_indices(&rows));
+}
+
+#[test]
+fn visible_window_empty_substrate() {
+    let mut hts = HierarchicalTabularSubstrate::new();
+    hts.set_viewport_height(200.0);
+    let w = hts.visible_window();
+    assert!(w.rows.is_empty());
+    assert_eq!(w.first_y, 0.0);
+}

@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.42.0-alpha] — 2026-06-11
+
+### Added
+- **SPEC-HAL-337 stage 5 — HTS `visible_window()` read surface** (`src/engines/hierarchical/mod.rs`, `src/tests/hierarchical_substrate.rs`) — new `VisibleWindow { rows, first_y }` struct; the windowing orchestration moved verbatim from `visible_rows()` into `visible_window()`, which publishes the virtualization's y-offset as `first_y` instead of discarding it (INV-337-R1). `visible_rows()` is now a thin `.rows` projection — one orchestration, no second copy (`visible_rows_with_total` deliberately untouched, separate disposition). Four §14 tests (scroll origin, fixed-height arithmetic, parity with `visible_rows`, empty substrate). Consumer adoption is stage 6. Gate: check clean; hierarchical_substrate 41/41; full lib 1457 pass / 7 pre-existing fail.
+
 ## [0.41.0-alpha] — 2026-06-11
 
 ### Added

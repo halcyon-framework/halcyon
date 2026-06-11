@@ -58,6 +58,20 @@ pub struct VisibleRow {
     pub label: String,
 }
 
+/// Visible viewport window: the rows plus the content-space y of the
+/// first one (SPEC-HAL-337 §5).
+///
+/// INV-337-R1: consumers derive per-row geometry exclusively from
+/// substrate-published values; `first_y` is the virtualization's
+/// y-offset, published instead of discarded.
+#[derive(Debug, Clone)]
+pub struct VisibleWindow {
+    pub rows: Vec<VisibleRow>,
+    /// Content-space y of `rows[0]` (the value `compute_visible_range`
+    /// already produces). `0.0` when `rows` is empty.
+    pub first_y: f32,
+}
+
 /// HierarchicalTabularSubstrate — structural engine composition.
 ///
 /// SPEC-HAL-259: Composes extracted engines for hierarchical tabular views.
@@ -476,15 +490,14 @@ impl HierarchicalTabularSubstrate {
         self.revision_counter += 1;
     }
 
-    /// Query visible rows in the current viewport.
-    ///
-    /// SPEC-HAL-259 §8: `visible_rows() -> &[VisibleRow]`.
+    /// Query the visible viewport window: rows plus the content-space y
+    /// of the first row (SPEC-HAL-337 §5).
     ///
     /// Orchestration: ensures topology is current, then computes visible range
     /// via virtualization strategy, then builds VisibleRow entries.
     ///
     /// Phase order: Topology → Virtualization (geometry not needed for row queries).
-    pub fn visible_rows(&mut self) -> Vec<VisibleRow> {
+    pub fn visible_window(&mut self) -> VisibleWindow {
         self.enforce_row_count_invariant();
 
         // Phase 1: Ensure topology is current.
@@ -498,7 +511,7 @@ impl HierarchicalTabularSubstrate {
         let sorted = self.topology.sorted_indices();
         let stamp = self.topology.topology_version();
         let viewport_bottom = self.scroll_y + self.viewport_height;
-        let (first, last, _y_offset) = self.virtualization.compute_visible_range(
+        let (first, last, y_offset) = self.virtualization.compute_visible_range(
             self.scroll_y,
             viewport_bottom,
             &self.row_heights,
@@ -507,10 +520,10 @@ impl HierarchicalTabularSubstrate {
         );
 
         // Phase 3: Build visible row entries.
-        let mut result = Vec::with_capacity(last - first);
+        let mut rows = Vec::with_capacity(last - first);
         for i in first..last {
             let row_index = sorted[i];
-            result.push(VisibleRow {
+            rows.push(VisibleRow {
                 node_id: self.topology.node_id(row_index),
                 row_index,
                 depth: self.topology.depth(row_index),
@@ -521,7 +534,19 @@ impl HierarchicalTabularSubstrate {
                 label: self.topology.label(row_index).to_owned(),
             });
         }
-        result
+        VisibleWindow {
+            rows,
+            first_y: y_offset,
+        }
+    }
+
+    /// Query visible rows in the current viewport.
+    ///
+    /// SPEC-HAL-259 §8: `visible_rows() -> &[VisibleRow]`.
+    /// Thin projection over `visible_window()` (SPEC-HAL-337 §5) — one
+    /// windowing orchestration, no second copy.
+    pub fn visible_rows(&mut self) -> Vec<VisibleRow> {
+        self.visible_window().rows
     }
 
     /// Query visible rows in the current viewport, plus total visible row count.
