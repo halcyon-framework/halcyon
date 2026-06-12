@@ -187,6 +187,12 @@ pub struct ScrollArea {
     /// content to be wired. Not produced by `new()` or `new_unwired()`;
     /// only via `empty()`.
     standalone_empty: bool,
+    /// SPEC-PM-017 R1b: when true, the wired content widget performs its
+    /// own vertical translation (f64, viewport-relative paint) and the
+    /// scene Scroll node translates X only — scroll_offset() reports
+    /// (visual_x, 0.0). Vertical scroll state, domain, scrollbars,
+    /// smoothing, reveal, and sync_scroll dispatch are unchanged.
+    content_owns_vertical_translation: bool,
 }
 
 impl ScrollArea {
@@ -230,6 +236,7 @@ impl ScrollArea {
             scrollbar_fade_alpha: 1.0,
             scrollbar_activity: false,
             standalone_empty: false,
+            content_owns_vertical_translation: false,
         }
     }
 
@@ -241,6 +248,14 @@ impl ScrollArea {
         let mut s = Self::new_unwired();
         s.standalone_empty = true;
         s
+    }
+
+    /// SPEC-PM-017 R1b: content performs its own vertical translation in
+    /// f64 (deep-content widgets — TreeView). The scene Scroll node then
+    /// translates X only; see `scroll_offset()`.
+    pub fn with_content_owned_vertical_translation(mut self) -> Self {
+        self.content_owns_vertical_translation = true;
+        self
     }
 
     /// Wire the content NodeId (SPEC-HAL-154: deferred wiring phase only).
@@ -1256,8 +1271,8 @@ impl Widget for ScrollArea {
         // (SPEC-PM-005 discipline). Only the scroll domain changes; child
         // layout is untouched.
         let bar_thickness = self.scrollbar_v.config.thickness;
-        let hbar_occludes = self.enable_scrollbar_h
-            && self.state.content_extent.width > container_size.width + 0.5;
+        let hbar_occludes =
+            self.enable_scrollbar_h && self.state.content_extent.width > container_size.width + 0.5;
         let vbar_occludes = self.enable_scrollbar_v
             && self.state.content_extent.height > container_size.height + 0.5;
         let domain_viewport = Size::new(
@@ -1965,6 +1980,14 @@ impl Widget for ScrollArea {
         // The horizontal scroll link is published from update() (once per frame,
         // before paint), NOT here: scroll_offset() runs mid-paint-traversal, after
         // the header has already read the link. See update() / INV-HSCROLL-LINK-3.
+        //
+        // SPEC-PM-017 R1b: with content-owned vertical translation, the
+        // content widget already painted at viewport-relative Y (single f64
+        // subtraction); the scene must not translate Y again. X translation
+        // (columns) is unchanged.
+        if self.content_owns_vertical_translation {
+            return Some((offset.0, 0.0));
+        }
         Some(offset)
     }
 

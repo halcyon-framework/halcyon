@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.47.0-alpha] — 2026-06-12
+
+### Changed
+- **SPEC-PM-017 rung 1b — TreeView viewport-relative geometry, single f64 subtraction** (`src/widgets/scroll_area.rs`, `src/widgets/tabular_view/tree_paint.rs`, `src/widgets/tree_view/body.rs`, `examples/treeview.rs`, `examples/showcase/{tab_tree_view,tab_layout,tab_workbench}.rs`) — the widget half of the PM-017 remedy (INV-PM-017-3): one f64 subtraction converts content space to viewport space before any f32 narrowing; no content-magnitude value reaches paint, hit, or child geometry. ScrollArea gains `content_owns_vertical_translation` (builder `with_content_owned_vertical_translation()`): the scene Scroll node translates X only — `scroll_offset()` reports `(visual_x, 0.0)`; vertical scroll state, domain, scrollbars, smoothing, reveal, and sync_scroll dispatch unchanged. TreeViewBody hit-tests in f64, computes content height as a single f64 product, sizes the tree-column clip to the viewport, positions disclosure toggles at viewport-relative Y (restoring their hit rects at depth), paints rows/guides via the R1b form of INV-TV-PAINT-CONTENT-COORDS (viewport-relative `row_y_abs`), and retires the separator counter-scroll. `build_tree_guide_rects` gains `content_phase_parity` so the 1-on/1-off dot pattern stays content-anchored. All four TreeView ScrollArea mounts flagged (pipeline ListView unflagged — rung 2). Pixel-identical at shallow offsets, correct at deep offsets; the f32 sync channel (2px scroll quantization past 2^24) is the documented rung-3 limitation. Gates: `check --lib --tests` 0 errors; tree 86/86, hts 17/17, hierarchical 41/41, temporal 45/45, tabular 182/182; examples fail only on the pre-existing E0061 trio.
+
 ## [0.46.2-alpha] — 2026-06-12
 
 ### Fixed

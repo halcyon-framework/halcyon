@@ -463,6 +463,10 @@ pub fn compute_guide_color(bg: Color, fg: Color) -> Color {
 /// * `indent_step` - Pixels per depth level (TREE_INDENT_STEP).
 /// * `line_width` - Width of guide lines in pixels.
 /// * `viewport_y` - Y offset of body viewport (header height).
+/// `content_phase_parity`: parity of the floored vertical scroll offset
+/// (0 or 1). SPEC-PM-017 R1b: callers now pass viewport-relative
+/// `y_offset`s, so the dot phase — anchored to content-local Y for scroll
+/// stability — must add the scroll parity back to stay content-anchored.
 pub fn build_tree_guide_rects(
     realized_rows: &[RowProjection],
     tree_data: &dyn TreeRenderData,
@@ -471,6 +475,7 @@ pub fn build_tree_guide_rects(
     line_width: f32,
     viewport_y: f32,
     scale_factor: f32,
+    content_phase_parity: i32,
 ) -> Vec<RectF> {
     let mut rects = Vec::new();
     emit_tree_guide_segments(
@@ -491,7 +496,7 @@ pub fn build_tree_guide_rects(
                     // Vertical dots.
                     // Phase anchored to content-local Y for scroll stability.
                     let x = snap_to_physical(r.x, scale_factor);
-                    let phase_base = (r.y - viewport_y).floor() as i32;
+                    let phase_base = (r.y - viewport_y).floor() as i32 + content_phase_parity;
                     let total = r.height.floor() as i32;
                     for dy in 0..total {
                         if (phase_base + dy).rem_euclid(2) == 0 {

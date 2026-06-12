@@ -508,7 +508,8 @@ impl ShowcaseScreen {
         // tracks body horizontal scroll.
         let scroll_area = ScrollArea::new_unwired()
             .enable_horizontal_scrollbar(true)
-            .with_horizontal_scroll_link(hscroll_link);
+            .with_horizontal_scroll_link(hscroll_link)
+            .with_content_owned_vertical_translation();
         let scroll_area_id = cx
             .tree
             .add_child(tree_view_id, Box::new(scroll_area), None, 0);

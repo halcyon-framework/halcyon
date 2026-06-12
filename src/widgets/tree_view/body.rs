@@ -205,17 +205,18 @@ impl TreeViewBody {
     fn hit_test_row(&self, local_y: f32) -> Option<usize> {
         let core = self.core.borrow();
         let row_height = core.cms.hts().row_height();
-        // SPEC-PM-017: f32 shim — rung 1b converts hit-testing to the
-        // single-f64-subtraction form (INV-PM-017-3).
-        let scroll_offset = core.cms.hts().scroll_offset() as f32;
+        // SPEC-PM-017 R1b / INV-PM-017-3: viewport-local → content index in
+        // f64, so the small local_y is not absorbed by a quantized f32
+        // content-space sum at deep offsets.
+        let scroll_offset = core.cms.hts().scroll_offset();
         drop(core);
 
         if row_height <= 0.0 || local_y < 0.0 || local_y >= self.viewport_height {
             return None;
         }
 
-        let content_y = local_y + scroll_offset;
-        let sorted_index = (content_y / row_height).floor() as usize;
+        let content_y = local_y as f64 + scroll_offset;
+        let sorted_index = (content_y / row_height as f64).floor() as usize;
 
         if sorted_index < self.first_sorted {
             return None;
@@ -277,12 +278,16 @@ impl Widget for TreeViewBody {
         let (visible, total_count, engine_first) = core.cms.hts_mut().visible_rows_with_total();
         let row_height = core.cms.hts().row_height();
         let content_width = core.cms.hts().column_layout().total_width();
+        // SPEC-PM-017 R1b: f64 scroll for viewport-relative child geometry.
+        let scroll_y = core.cms.hts().scroll_offset();
         drop(core);
 
         self.visible_rows = visible;
         self.first_sorted = engine_first;
         self.viewport_height = available_height;
-        let content_height = total_count as f32 * row_height;
+        // SPEC-PM-017 R1b: single f64 product, narrowed once for the
+        // (rung-3 f32) scroll domain.
+        let content_height = (total_count as f64 * row_height as f64) as f32;
         self.content_height = content_height;
 
         // Drain editor-exit outcomes from the substrate queue. Commit (or
@@ -357,10 +362,12 @@ impl Widget for TreeViewBody {
             // clip_bounds() child clip: constrain all children (DisclosureToggle) to tree column.
             // Widget-local coords: framework converts via abs_rect.x + clip_rect.x.
             // Height = content_height (not viewport) because this clip lives inside
-            // ScrollArea's ScrollNode — content-local Y range must cover all toggle positions.
-            // The batcher intersects with ScrollArea's viewport clip, constraining the scissor.
+            // SPEC-PM-017 R1b: the scene Scroll node no longer translates Y
+            // for this body (content-owned vertical translation), so the Y
+            // clip lives in viewport space and spans the viewport height.
+            // X is still scene-translated; the X extent stays content-space.
             let clip_w = (effective_right - tree_slot_x).max(0.0);
-            self.tree_col_clip = Some(RectF::new(tree_slot_x, 0.0, clip_w, content_height));
+            self.tree_col_clip = Some(RectF::new(tree_slot_x, 0.0, clip_w, available_height));
 
             // Nodes eligible for disclosure toggles: visible, has_children, AND fits within
             // the effective clip boundary (same boundary used in paint for tree-column clip).
@@ -430,10 +437,13 @@ impl Widget for TreeViewBody {
 
                 cx.layout_child(child_node, disclosure_constraints);
 
-                // Position: in tree column at indent offset, content-local Y.
+                // Position: in tree column at indent offset, viewport-
+                // relative Y via the single f64 subtraction (SPEC-PM-017
+                // R1b) — toggle rects live in the same small space the body
+                // paints in, which also restores their hit rects at depth.
                 let indent = vr.depth as f32 * TREE_INDENT_STEP;
                 let bx = tree_slot_x + indent + (TREE_INDENT_STEP - TREE_CONTROL_WIDTH) * 0.5;
-                let by = (self.first_sorted + i) as f32 * row_height;
+                let by = ((self.first_sorted + i) as f64 * row_height as f64 - scroll_y) as f32;
                 cx.set_child_rect(
                     child_node,
                     RectF::new(bx, by, TREE_CONTROL_WIDTH, row_height),
@@ -492,9 +502,10 @@ impl Widget for TreeViewBody {
         let sep_slots: Vec<_> = core.cms.hts().column_layout().header_slots().collect();
         let hovered_sep = core.hovered_separator;
         let active_sep = core.active_resize_separator;
-        // SPEC-PM-017: f32 shim — rung 1b moves paint to viewport-relative
-        // f64 subtraction (INV-PM-017-3).
-        let scroll_y = core.cms.hts().scroll_offset() as f32;
+        // SPEC-PM-017 R1b / INV-PM-017-3: the f64 scroll offset feeds the
+        // single subtraction in row_y_abs; nothing downstream sees
+        // content-magnitude Y.
+        let scroll_y = core.cms.hts().scroll_offset();
 
         let first_sorted = self.first_sorted;
 
@@ -502,9 +513,14 @@ impl Widget for TreeViewBody {
         let base_x = snap_to_physical(rect.x, sf);
         let snapped_y = snap_to_physical(rect.y, sf);
 
-        // INV-TV-PAINT-CONTENT-COORDS: Canonical Y for every per-row primitive.
-        // All passes use this — no per-pass drift, no visible-index-only variant.
-        let row_y_abs = |vi: usize| -> f32 { snapped_y + (first_sorted + vi) as f32 * row_height };
+        // INV-TV-PAINT-CONTENT-COORDS (R1b form): canonical Y for every
+        // per-row primitive — now viewport-relative. The content-space
+        // product and the scroll subtraction happen in f64 (INV-PM-017-3);
+        // only the small viewport-local result narrows to f32.
+        let row_y_abs = |vi: usize| -> f32 {
+            let content_y = (first_sorted + vi) as f64 * row_height as f64;
+            snapped_y + (content_y - scroll_y) as f32
+        };
 
         // Row background at LAYER_CONTENT - 2: below guides (LAYER_CONTENT - 1), content
         // (LAYER_CONTENT), and the per-row selection fills (also LAYER_CONTENT - 2, pushed
@@ -576,7 +592,8 @@ impl Widget for TreeViewBody {
                 .map(|(vi, vr)| RowProjection {
                     row_id: RowId::from_raw(vr.row_index as u64),
                     row_index: vi,
-                    y_offset: (first_sorted + vi) as f32 * row_height,
+                    // SPEC-PM-017 R1b: viewport-relative, single f64 subtraction.
+                    y_offset: ((first_sorted + vi) as f64 * row_height as f64 - scroll_y) as f32,
                     height: row_height,
                 })
                 .collect();
@@ -612,6 +629,8 @@ impl Widget for TreeViewBody {
                 GUIDE_LINE_WIDTH,
                 rect.y,
                 sf,
+                // SPEC-PM-017 R1b: keep the dot pattern content-anchored.
+                (scroll_y.floor() as i64).rem_euclid(2) as i32,
             );
             // Guide mesh at LAYER_CONTENT - 1: above background, below disclosure
             // toggles and icons (LAYER_CONTENT). Toggles must render above guides.
@@ -737,7 +756,9 @@ impl Widget for TreeViewBody {
                     continue;
                 }
                 let sep_x = snap_to_physical(base_x + slot.x + slot.width - 1.0, sf);
-                let sep_rect = RectF::new(sep_x, rect.y + scroll_y, 1.0, rect.height);
+                // SPEC-PM-017 R1b: no scene Y translation — paint directly
+                // at the viewport top; the counter-scroll trick is retired.
+                let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
                 cx.scene.push_rect(
                     sep_rect,
                     cx.theme.colors.borders.subtle,
@@ -759,7 +780,7 @@ impl Widget for TreeViewBody {
                 } else {
                     (2.0, cx.theme.colors.borders.default)
                 };
-                let sep_rect = RectF::new(sep_x, rect.y + scroll_y, sep_w, rect.height);
+                let sep_rect = RectF::new(sep_x, rect.y, sep_w, rect.height);
                 cx.scene
                     .push_rect(sep_rect, sep_color, LAYER_CONTENT + 2, None);
             }

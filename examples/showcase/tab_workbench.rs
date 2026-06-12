@@ -869,7 +869,8 @@ impl ShowcaseScreen {
 
         let tv_scroll = ScrollArea::new_unwired()
             .enable_horizontal_scrollbar(true)
-            .with_horizontal_scroll_link(hscroll_link);
+            .with_horizontal_scroll_link(hscroll_link)
+            .with_content_owned_vertical_translation();
         let tv_scroll_id = cx.tree.add_child(tv_id, Box::new(tv_scroll), None, 0);
 
         let tv_body_id = cx
