@@ -147,26 +147,26 @@ fn build_demo_data() -> TemporalDescriptors {
     let s = IntervalStyle::Solid;
     let p = IntervalLayer::Primary;
 
-    data.intervals.push(bar(0, 0, span_d(1, 19), 0x5A6B7E, "Programme 2412", 0.45, s, p));
-    data.intervals.push(bar(1, 1, span_d(2, 10), 0x4A7BD0, "Release 2412", 0.7, s, p));
-    data.intervals.push(bar(2, 2, span_d(2, 4), 0x3F9B6E, "Build", 1.0, s, p));
-    data.intervals.push(bar(3, 3, span_d(3, 6), 0x3F9B6E, "Integration", 0.8, s, p));
+    data.intervals.push(bar(0, 0, span_d(1, 19), 0x8FA6C4, "Programme 2412", 0.45, s, p));
+    data.intervals.push(bar(1, 1, span_d(2, 10), 0x5E9CFF, "Release 2412", 0.7, s, p));
+    data.intervals.push(bar(2, 2, span_d(2, 4), 0x3DCC8E, "Build", 1.0, s, p));
+    data.intervals.push(bar(3, 3, span_d(3, 6), 0x3DCC8E, "Integration", 0.8, s, p));
     // Planned window for Integration: baseline ghost.
-    data.intervals.push(bar(100, 3, span_d(4, 7), 0x3F9B6E, "", 0.0, s, IntervalLayer::Baseline));
-    data.intervals.push(bar(4, 4, span_d(6, 9), 0xB08A3E, "Soak", 0.0, IntervalStyle::Hatched, p));
-    data.intervals.push(bar(5, 5, span_d(9, 10), 0xA45BC0, "Deploy", 0.0, IntervalStyle::Hollow, p));
-    data.intervals.push(bar(6, 6, span_d(4, 15), 0x4A7BD0, "Infra", 0.3, s, p));
-    data.intervals.push(bar(7, 7, span_d(4, 7), 0x3F9B6E, "Provision", 1.0, s, p));
-    data.intervals.push(bar(8, 8, span_d(7, 12), 0xB08A3E, "Migration", 0.4, s, p));
-    data.intervals.push(bar(9, 9, span_d(12, 15), 0xA45BC0, "Cutover", 0.0, IntervalStyle::Hollow, p));
-    data.intervals.push(bar(10, 10, span_d(5, 18), 0x4A7BD0, "QA", 0.2, s, p));
-    data.intervals.push(bar(11, 11, span_d(5, 16), 0x3F9B6E, "Regression", 0.3, s, p));
+    data.intervals.push(bar(100, 3, span_d(4, 7), 0x3DCC8E, "", 0.0, s, IntervalLayer::Baseline));
+    data.intervals.push(bar(4, 4, span_d(6, 9), 0xE8A33D, "Soak", 0.0, IntervalStyle::Hatched, p));
+    data.intervals.push(bar(5, 5, span_d(9, 10), 0xC678F0, "Deploy", 0.0, IntervalStyle::Hollow, p));
+    data.intervals.push(bar(6, 6, span_d(4, 15), 0x5E9CFF, "Infra", 0.3, s, p));
+    data.intervals.push(bar(7, 7, span_d(4, 7), 0x3DCC8E, "Provision", 1.0, s, p));
+    data.intervals.push(bar(8, 8, span_d(7, 12), 0xE8A33D, "Migration", 0.4, s, p));
+    data.intervals.push(bar(9, 9, span_d(12, 15), 0xC678F0, "Cutover", 0.0, IntervalStyle::Hollow, p));
+    data.intervals.push(bar(10, 10, span_d(5, 18), 0x5E9CFF, "QA", 0.2, s, p));
+    data.intervals.push(bar(11, 11, span_d(5, 16), 0x3DCC8E, "Regression", 0.3, s, p));
     // Sign-off milestone (zero duration).
     data.intervals.push(bar(
         12,
         12,
         TimeRange::new(ts_d(18, 0), ts_d(18, 0)),
-        0xC2554F,
+        0xE05A50,
         "",
         0.0,
         IntervalStyle::Milestone,
@@ -184,7 +184,7 @@ fn build_demo_data() -> TemporalDescriptors {
 
     data.markers.push(MarkerDescriptor {
         ts: ts_d(8, 0),
-        color: Color::from_hex(0x8A8F98),
+        color: Color::from_hex(0xA8B0BC),
         label: Some("Freeze".to_string()),
         style: MarkerStyle::VerticalLine,
     });
