@@ -128,16 +128,32 @@ All values from the shared resolution and the frame's row geometry. Hit-testing 
 **Gantt / resource board (bound mode):**
 
 ```
+Screen mints SharedHts (SPEC-HAL-337 §2)
 SplitPane
-├── Left: TreeView (HTS)            — task/resource columns
+├── Left: TreeView::with_hts(handle)  — HtsOwnership::External; task/resource columns
 └── Right: Flex column
-     ├── TimelineHeader             — same substrate
-     └── TimelineCanvas             — RowSource = HTS visible_rows()
+     ├── TimelineHeader               — same TemporalSubstrate (INV-336-1)
+     └── TimelineCanvas               — same TemporalSubstrate; rows via hts_rows(&handle)
 ```
+
+Exactly one topology substrate exists per composition: the screen owns the
+`SharedHts` handle and the TreeView projects it (INV-337-O1). Timeline
+widgets never hold `SharedHts` (FORBID-337-2): the sanctioned boundary is
+the engine-layer adapter `hts_rows(&SharedHts) -> Vec<RowGeometry>`
+(SPEC-HAL-337 §5), called once per frame by the composition and fed into
+`TimelineCanvas::set_row_geometry` — the SPEC-HAL-335 §7 seam.
+`RowGeometry.y` is viewport-space; bound mode is defined for
+fixed-row-height substrates (INV-HTSROWS-1).
+
+Bound-mode selection is unified at row level: the composition maps
+`TemporalIntent::Select`'s interval to its `IntervalDescriptor.row` and
+reduces the tree's row selection; interval-level detail remains
+canvas-local. The canvas's own selection layer mirrors the row selection —
+it never becomes a second authority.
 
 Vertical scroll: HTS-owned, both panels follow (INV-335-R2). Horizontal: TimeGeometryEngine-owned, header and canvas follow (INV-336-1).
 
-**Stage strip (free mode):** standalone `TimelineHeader + TimelineCanvas`, no RowSource, lanes for internal structure. Process phases, pipeline stages, session timelines.
+**Stage strip (free mode):** standalone `TimelineHeader + TimelineCanvas` with an empty row-geometry set — the §7 seam's free-mode definition; lanes for internal structure. Process phases, pipeline stages, session timelines.
 
 **Cross-view sync:** any other widget (a Plot via adapter, a second canvas in another pane or window) observes `TimeContext` per SPEC-HAL-335 §11.
 
