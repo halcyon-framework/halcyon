@@ -10,6 +10,7 @@
 * SPEC-HAL-284 (Infinite Canvas)
 * SPEC-HAL-286 (Node Widget)
 * SPEC-HAL-287 (Port Model)
+* SPEC-HAL-293 (Node Graph Model)
 
 ---
 
@@ -17,33 +18,31 @@
 
 Define a search overlay that appears on the canvas for quickly finding and adding nodes by name. This is the node editor's equivalent of Halcyon's existing ActionPalette — a fuzzy-search popup that appears at the cursor, filters a catalog of available node types, and creates a node on selection.
 
+The overlay is editor/session state. The node catalog is application-provided authority. Selecting a result emits an intent; graph mutation happens only through `NodeGraphDocument` transactions.
+
 ---
 
 # 2. Trigger Conditions
 
 **INV-291-T1: Right-Click on Empty Canvas**
-Right-click on empty canvas space → open search overlay at the click position (world coordinates).
+Right-click on empty canvas space -> set `NodeEditorSession.search` to open at the click position (world coordinates).
 
 **INV-291-T2: Tab Key**
-Tab key (when no item is focused) → open search overlay at viewport center.
+Tab key (when no item is focused) -> set `NodeEditorSession.search` to open at viewport center.
 
 **INV-291-T3: Double-Click Empty Space**
-Double-click on empty canvas → open search overlay at click position.
+Double-click on empty canvas -> set `NodeEditorSession.search` to open at click position.
 
 **INV-291-T4: Dangling Wire Drop**
-When a connection drag (SPEC-289) is dropped on empty space, the search overlay opens at the drop position. The search is **pre-filtered** to node types that have a compatible port for the dangling wire. Selecting a node creates it AND connects the wire in one action.
+When a connection drag (SPEC-289) is dropped on empty space, the search overlay opens at the drop position. The search is **pre-filtered** to node types that have a compatible port for the dangling wire. Selecting a node emits one compound graph transaction that creates the node and connects the wire.
 
 ---
 
-# 3. Node Type Catalog
+# 3. Catalog View
 
 ```rust
-/// Application-provided catalog of available node types.
-pub struct NodeTypeCatalog {
-    types: Vec<NodeTypeEntry>,
-}
-
-pub struct NodeTypeEntry {
+/// Search-facing projection of a NodeTypeCatalog entry.
+pub struct NodeSearchEntry {
     pub type_id: u64,
     pub name: String,
     pub category: String,
@@ -56,10 +55,16 @@ pub struct NodeTypeEntry {
 ```
 
 **INV-291-C1: Application-Provided**
-The catalog is provided by the application, not the framework. The application registers node types at startup and can update dynamically.
+`NodeTypeCatalog` is defined by SPEC-293 and provided by the application, not the canvas, overlay, or node widget. The application registers node types at startup and can update dynamically.
 
 **INV-291-C2: Category Grouping**
 Results are grouped by category (e.g., "Math", "Logic", "IO", "Transform").
+
+**INV-291-C3: Catalog Is Read-Only to Overlay**
+Search reads from `NodeTypeCatalog`; it never inserts, removes, or mutates node type definitions.
+
+**INV-291-C4: Search Entries Are Projection**
+`NodeSearchEntry` is a search-facing projection of catalog data plus application-provided metadata such as description, icon, and usage frequency. It is not the authoritative node type definition.
 
 ---
 
@@ -109,24 +114,27 @@ The text input is immediately focused when the overlay opens. Typing starts filt
 **INV-291-OL4: Z-Order**
 Renders above everything — nodes, wires, selection rectangles. Uses overlay layer.
 
+**INV-291-OL5: Overlay State Is Session State**
+Open/closed state, query string, selected result index, trigger position, and dangling-wire context live in `NodeEditorSession`.
+
 ---
 
 # 6. Interaction
 
 **INV-291-I1: Keyboard Navigation**
 - Up/Down or `k`/`j` → move cursor between results
-- Enter → create the selected node type at the trigger position
+- Enter → emit a create-node intent for the selected node type at the trigger position
 - Escape → close overlay, no action
 - Typing → filter results
 
 **INV-291-I2: Click**
-Click on a result → create node. Click outside the overlay → close, no action.
+Click on a result -> emit a create-node intent. Click outside the overlay -> close, no action.
 
 **INV-291-I3: Auto-Connect (Dangling Wire)**
 When triggered from a dangling wire drop (INV-291-T4), creating a node also creates the connection:
-1. Node is created at the drop position
+1. A compound graph transaction creates the node at the drop position
 2. The compatible port on the new node is identified
-3. A connection is created between the dangling wire's source port and the new node's compatible port
+3. The same compound graph transaction creates the connection between the dangling wire's source port and the new node's compatible port
 
 **INV-291-I4: Dismiss on Scroll/Pan**
 If the canvas is panned or zoomed while the overlay is open, the overlay closes (cancel).
@@ -146,12 +154,21 @@ Category headers render in `typography.muted` with slight indent. Result items r
 
 ---
 
-# 8. Callbacks
+# 8. Intent Boundary
 
 ```rust
-on_node_create: Option<Box<dyn FnMut(u64, WorldPoint)>>,  // type_id, position
-on_node_create_and_connect: Option<Box<dyn FnMut(u64, WorldPoint, u64, u32)>>,  // type_id, pos, source_node, source_port
+pub enum NodeSearchIntent {
+    Open { position: WorldPoint, dangling_wire: Option<DanglingWireContext> },
+    UpdateQuery(String),
+    MoveCursor(SearchCursorDelta),
+    Close,
+    CommitCreate { type_id: u64, position: WorldPoint },
+    CommitCreateAndConnect { type_id: u64, position: WorldPoint, dangling_wire: DanglingWireContext },
+}
 ```
+
+**INV-291-I5: Search Does Not Mutate Graph Directly**
+`CommitCreate` and `CommitCreateAndConnect` are consumed by the owner, which validates and applies `GraphTransaction` values.
 
 ---
 
@@ -159,12 +176,13 @@ on_node_create_and_connect: Option<Box<dyn FnMut(u64, WorldPoint, u64, u32)>>,  
 
 - Overlay opens on right-click / Tab / double-click on empty canvas
 - Fuzzy search filters node types by name and category
-- Enter or click creates node at trigger position
+- Enter or click emits an intent that creates a node through graph transaction
 - Escape closes without action
 - Dangling wire drop opens pre-filtered search
-- Selecting from pre-filtered search creates node AND connects wire
+- Selecting from pre-filtered search commits node creation and connection as one compound graph transaction
 - Recently used nodes appear first when query is empty
 - Overlay renders above all canvas content
+- Search overlay state lives in `NodeEditorSession`
 
 ---
 

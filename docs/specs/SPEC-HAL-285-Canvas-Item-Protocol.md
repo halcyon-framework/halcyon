@@ -1,6 +1,6 @@
-# SPEC-HAL-285: **Canvas Item Protocol — Positioned Elements on Infinite Canvas**
+# SPEC-HAL-285: **Canvas Projection Protocol**
 
-### *Generic Trait for Anything That Lives on a Canvas*
+### *Read-Only Projected Elements on an Infinite Canvas*
 
 **Author:** JC
 **Status:** Draft (Binding upon adoption)
@@ -13,70 +13,68 @@
 
 # 1. Purpose
 
-Define the trait and storage model for items that live on an InfiniteCanvas. Nodes are one consumer, but so are annotations, frames, images, sticky notes, shapes, and any other positioned element.
+Define the read-only projection protocol for anything displayed on an
+InfiniteCanvas.
 
-This SPEC keeps the canvas generic — it doesn't know about nodes or wires. It knows about positioned, paintable, hit-testable items.
+The canvas does not own items. It does not own selection. It does not move,
+delete, duplicate, serialize, or mutate projected content.
+
+Every projected item is derived from an external authority:
+
+* document/domain authority, such as `NodeGraphDocument`
+* editor/session authority, such as `NodeEditorSession`
+* application-owned non-node models for whiteboards or diagrams
+
+The projection is disposable view data for paint, hit testing, culling, and
+zoom-to-fit.
 
 ---
 
-# 2. CanvasItem Trait
+# 2. Authority Boundary
+
+**INV-285-A1: Projection Is Not Authority**
+`CanvasProjection` is never the source of truth. It is rebuilt from external
+authorities and may be discarded at any frame boundary.
+
+**INV-285-A2: No Mutable Item API**
+Projected items MUST NOT expose `set_position`, `set_selected`,
+`set_z_order`, `delete`, `duplicate`, or any equivalent mutator.
+
+**INV-285-A3: No Selection Storage**
+Selection belongs to the consumer's editor/session authority. The projection
+may expose whether an entity is selected as already-derived visual state, but
+it cannot change that state.
+
+**INV-285-A4: No Domain Object Storage**
+The canvas and projection MUST NOT store boxed domain objects such as
+`Box<dyn CanvasItem>`. They store plain projection records only.
+
+---
+
+# 3. Entity Identity
 
 ```rust
-pub trait CanvasItem {
-    /// Unique identifier.
-    fn id(&self) -> u64;
-
-    /// Position in world space (top-left corner).
-    fn position(&self) -> WorldPoint;
-
-    /// Set position (called during drag-move).
-    fn set_position(&mut self, pos: WorldPoint);
-
-    /// Size in world units.
-    fn size(&self) -> (f64, f64);
-
-    /// Bounding rect in world space.
-    fn world_bounds(&self) -> WorldRect {
-        let pos = self.position();
-        let (w, h) = self.size();
-        WorldRect { x: pos.x, y: pos.y, width: w, height: h }
-    }
-
-    /// Z-order for draw sorting. Higher = drawn later (on top).
-    fn z_order(&self) -> i32;
-
-    /// Set z-order.
-    fn set_z_order(&mut self, z: i32);
-
-    /// Paint this item. Coordinates are in world space;
-    /// the canvas transform is already applied to the renderer.
-    fn paint(&self, cx: &mut CanvasPaintContext);
-
-    /// Hit test: does the given world point fall within this item?
-    /// More precise than bounding box for non-rectangular items.
-    fn hit_test(&self, world_point: WorldPoint) -> bool {
-        self.world_bounds().contains(world_point)
-    }
-
-    /// Whether this item is currently selected.
-    fn is_selected(&self) -> bool;
-    fn set_selected(&mut self, selected: bool);
-
-    /// Whether this item can be moved by dragging.
-    fn is_movable(&self) -> bool { true }
-
-    /// Whether this item can be deleted.
-    fn is_deletable(&self) -> bool { true }
-
-    /// Whether this item can be selected.
-    fn is_selectable(&self) -> bool { true }
-
-    /// Type name for debugging.
-    fn item_type_name(&self) -> &'static str;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CanvasEntityId {
+    Node(u64),
+    Port { node_id: u64, port_id: u32, direction: PortDirection },
+    Wire(u64),
+    Frame(u64),
+    Annotation(u64),
+    Custom(u64),
 }
 ```
 
-### WorldRect
+**INV-285-ID1: Stable Semantic ID**
+Projected entity IDs are stable semantic IDs from the owning authority, not
+widget IDs and not insertion indices.
+
+**INV-285-ID2: Unique Per Projection**
+Each `CanvasEntityId` appears at most once in a single `CanvasProjection`.
+
+---
+
+# 4. Geometry
 
 ```rust
 #[derive(Debug, Clone, Copy)]
@@ -100,145 +98,146 @@ impl WorldRect {
 }
 ```
 
+```rust
+#[derive(Debug, Clone)]
+pub struct ProjectedCanvasItem {
+    pub id: CanvasEntityId,
+    pub bounds: WorldRect,
+    pub z_order: i32,
+    pub hit_regions: Vec<CanvasHitRegion>,
+    pub paint: CanvasPaintDescriptor,
+}
+
+#[derive(Debug, Clone)]
+pub enum CanvasHitRegion {
+    Rect { id: CanvasEntityId, rect: WorldRect, priority: HitPriority },
+    Circle { id: CanvasEntityId, center: WorldPoint, radius: f64, priority: HitPriority },
+    Path { id: CanvasEntityId, path: Path, tolerance: f64, priority: HitPriority },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum HitPriority {
+    Background,
+    Frame,
+    Wire,
+    Node,
+    Port,
+    Overlay,
+}
+```
+
+**INV-285-G1: World-Space Geometry**
+All projection geometry is expressed in world coordinates. Screen-space
+conversion is performed only by the canvas transform.
+
+**INV-285-G2: Derived Bounds**
+`bounds` is derived from the authoritative model plus editor/session state.
+Moving an item requires an intent or transaction against that authority.
+
 ---
 
-# 3. CanvasPaintContext
-
-A wrapper that provides paint primitives in world-space coordinates. The canvas transform has already been applied — items paint as if world coordinates are screen coordinates.
+# 5. Paint Context
 
 ```rust
 pub struct CanvasPaintContext<'a> {
     pub scene: &'a mut SceneGraph,
     pub text_engine: &'a TextEngine,
     pub theme: &'a Theme,
-    pub zoom: f64,           // current zoom for LOD decisions
-    pub viewport: WorldRect, // visible world region for culling
+    pub zoom: f64,
+    pub viewport: WorldRect,
 }
 ```
 
 **INV-285-PC1: LOD Access**
-Items can read `cx.zoom` to make level-of-detail decisions: skip text at low zoom, simplify shapes, reduce detail.
+Projected paint code may read `cx.zoom` to choose level of detail.
 
 **INV-285-PC2: Viewport Awareness**
-Items can read `cx.viewport` to skip painting sub-elements outside the visible region (useful for large items that partially overlap the viewport).
+Projected paint code may read `cx.viewport` for internal culling.
+
+**INV-285-PC3: Paint Is Pure Projection**
+Painting a projected item MUST NOT mutate document state, session state, the
+projection, or the widget tree.
 
 ---
 
-# 4. CanvasItemList
-
-Typed storage for canvas items. The canvas owns this; consumers populate it.
+# 6. CanvasProjection
 
 ```rust
-pub struct CanvasItemList {
-    items: Vec<Box<dyn CanvasItem>>,
-    /// Spatial index for fast hit-testing and viewport culling (optional optimization).
-    dirty: bool,
+pub struct CanvasProjection {
+    revision: ProjectionRevision,
+    items: Vec<ProjectedCanvasItem>,
 }
 
-impl CanvasItemList {
-    pub fn add(&mut self, item: Box<dyn CanvasItem>);
-    pub fn remove(&mut self, id: u64) -> Option<Box<dyn CanvasItem>>;
-    pub fn get(&self, id: u64) -> Option<&dyn CanvasItem>;
-    pub fn get_mut(&mut self, id: u64) -> Option<&mut dyn CanvasItem>;
-    pub fn iter(&self) -> impl Iterator<Item = &dyn CanvasItem>;
-    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut dyn CanvasItem>;
-
-    /// Items in draw order (sorted by z_order).
-    pub fn in_draw_order(&self) -> Vec<&dyn CanvasItem>;
-
-    /// Items whose bounds intersect the given world rect.
-    pub fn in_region(&self, region: &WorldRect) -> Vec<&dyn CanvasItem>;
-
-    /// Hit test: topmost item at the given world point (reverse z-order).
-    pub fn hit_test(&self, point: WorldPoint) -> Option<u64>;
-
-    /// All selected items.
-    pub fn selected(&self) -> Vec<u64>;
-
-    /// Clear all selections.
-    pub fn deselect_all(&mut self);
-
-    /// Select items intersecting a world rect (rubber band).
-    pub fn select_in_region(&mut self, region: &WorldRect);
-
-    /// Move all selected items by a world-space delta.
-    pub fn move_selected(&mut self, dx: f64, dy: f64);
-
-    /// Delete all selected items. Returns removed items.
-    pub fn delete_selected(&mut self) -> Vec<Box<dyn CanvasItem>>;
-
-    /// Bounding box of all items (for zoom-to-fit).
+impl CanvasProjection {
+    pub fn revision(&self) -> ProjectionRevision;
+    pub fn iter(&self) -> impl Iterator<Item = &ProjectedCanvasItem>;
+    pub fn in_draw_order(&self) -> Vec<&ProjectedCanvasItem>;
+    pub fn in_region(&self, region: &WorldRect) -> Vec<&ProjectedCanvasItem>;
+    pub fn hit_test(&self, point: WorldPoint) -> Option<CanvasHit>;
     pub fn world_bounds(&self) -> Option<WorldRect>;
 }
 ```
 
-### Invariants
+**INV-285-P1: Read-Only Projection**
+All `CanvasProjection` APIs are read-only. Mutation APIs are forbidden.
 
-**INV-285-IL1: ID Uniqueness**
-Item IDs must be unique within a CanvasItemList. Adding an item with a duplicate ID is a panic (debug) or no-op (release).
+**INV-285-P2: Draw Order**
+Items are drawn in ascending `z_order`. Items with equal `z_order` are drawn in
+projection order.
 
-**INV-285-IL2: Draw Order**
-Items are drawn in ascending `z_order`. Items with equal `z_order` are drawn in insertion order.
+**INV-285-P3: Hit Test Order**
+Hit testing sorts by `HitPriority`, then reverse draw order. Ports beat nodes;
+nodes beat wires; wires beat frames; overlays beat all content.
 
-**INV-285-IL3: Hit Test Order**
-Hit testing checks items in REVERSE draw order (topmost first). The first item whose `hit_test` returns true is the hit target.
-
----
-
-# 5. Selection Model
-
-**INV-285-S1: Single Click**
-Click on an item → deselect all others, select this item.
-
-**INV-285-S2: Shift+Click**
-Shift+click → toggle this item's selection without affecting others.
-
-**INV-285-S3: Ctrl+Click**
-Same as Shift+click (platform convention).
-
-**INV-285-S4: Rubber Band**
-Drag on empty space → selection rectangle. On release, select all items intersecting the rectangle (additive if Shift held, replace otherwise).
-
-**INV-285-S5: Select All**
-Ctrl+A → select all selectable items.
-
-**INV-285-S6: Selection Callback**
-`on_selection_change(selected_ids: &[u64])` fires when selection changes.
+**INV-285-P4: Rebuild on Authority Revision**
+A projection is rebuilt when its source document revision or session revision
+changes. Incremental caches are allowed only if the output is identical to a
+fresh rebuild.
 
 ---
 
-# 6. Item Operations
+# 7. Intent Boundary
 
-**INV-285-O1: Move**
-Drag a selected item → move all selected items by the same delta. Grid snapping applies if enabled on the canvas.
+Canvas interaction produces intents, not effects.
 
-**INV-285-O2: Delete**
-Delete key → remove all selected deletable items. Fire `on_items_deleted(ids)`.
+```rust
+pub enum CanvasIntent {
+    Hit(CanvasHit),
+    EmptyClick(WorldPoint),
+    EmptyContextMenu(WorldPoint),
+    RubberBandChanged(WorldRect),
+    RubberBandCommitted(WorldRect),
+    ViewportChanged(CanvasTransform),
+}
+```
 
-**INV-285-O3: Duplicate**
-Ctrl+D → duplicate all selected items with a world-space offset. Fire `on_items_duplicated(old_ids, new_ids)`.
+**INV-285-I1: Intent Only**
+The canvas emits `CanvasIntent` values. The consumer decides whether an intent
+mutates document authority, session authority, or nothing.
 
-**INV-285-O4: Z-Order**
-Bring to Front / Send to Back operations adjust `z_order` of selected items.
-
----
-
-# 7. Acceptance Criteria
-
-- Items can be added, removed, selected, moved, deleted
-- Hit testing returns the topmost item at a world point
-- Rubber band selection selects all intersecting items
-- Multi-select with Shift+click works
-- Move selected items moves all selected items together
-- Draw order respects z_order
-- Viewport culling: only items in view are painted
-- Zoom-to-fit calculates correct bounds from all items
+**INV-285-I2: No Callbacks That Mutate Projection**
+Callbacks may consume intents, but they MUST NOT receive mutable access to
+projection items.
 
 ---
 
-# 8. Non-Goals
+# 8. Acceptance Criteria
 
-- Specific item types (nodes, wires, frames — defined in later SPECs)
-- Undo/redo (Graph Model SPEC-293 handles this)
-- Serialization (items are runtime objects; persistence is application-level)
-- Collision detection between items (items can overlap freely)
+- Projection can represent nodes, ports, wires, frames, annotations, and custom
+  items without owning their models.
+- Hit testing returns the topmost projected entity at a world point.
+- Draw order respects `z_order`.
+- Viewport culling uses projection bounds.
+- Zoom-to-fit calculates bounds from projection records.
+- No API exists for canvas-owned selection, movement, deletion, duplication, or
+  domain mutation.
+
+---
+
+# 9. Non-Goals
+
+- Document storage.
+- Editor/session storage.
+- Undo/redo.
+- Serialization.
+- Collision resolution between entities.

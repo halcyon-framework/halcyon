@@ -1,6 +1,6 @@
-# SPEC-HAL-294: **Node Flow Editor — Top-Level Composition Widget**
+# SPEC-HAL-294: **Node Flow View — Top-Level Composition Surface**
 
-### *The Assembled Node Graph Editor Widget*
+### *The Assembled Node Graph Editing Surface*
 
 **Author:** Daedalus
 **Status:** Draft (Binding upon adoption)
@@ -8,7 +8,7 @@
 
 * SPEC-HAL-002 (Constitution & Architectural Invariants)
 * SPEC-HAL-284 (Infinite Canvas)
-* SPEC-HAL-285 (Canvas Item Protocol)
+* SPEC-HAL-285 (Canvas Projection Protocol)
 * SPEC-HAL-286 (Node Widget)
 * SPEC-HAL-287 (Port Model)
 * SPEC-HAL-288 (Wire Rendering)
@@ -22,51 +22,57 @@
 
 # 1. Purpose
 
-Define the top-level widget that composes all node graph subsystems into a single embeddable editor. This is the public API surface that applications interact with — the only widget they need to instantiate.
+Define the top-level composition surface that assembles all node graph subsystems into a single embeddable node editing view.
 
-The NodeFlowEditor owns the canvas, the graph model, the visual state, and the interaction orchestration. Applications provide a node type catalog and receive callbacks when the graph changes.
+`NodeFlowView` owns no graph document and no editor session authority. Applications provide `NodeGraphDocument`, `NodeEditorSession`, `NodeTypeCatalog`, and `PortTypeRegistry`. The view builds a disposable `CanvasProjection`, delegates coordinate behavior to `InfiniteCanvas`, and emits intents. The owning application applies session changes and graph transactions.
 
 ---
 
-# 2. Widget Architecture
+# 2. Authority Architecture
 
 ```rust
-pub struct NodeFlowEditor {
+pub struct NodeFlowView {
     id: WidgetInternalId,
-    /// The underlying canvas.
+    /// Coordinate substrate and projection renderer.
     canvas: InfiniteCanvas,
-    /// The graph data model (pure data, serializable).
-    graph: NodeGraph,
-    /// Node type catalog (application-provided).
-    catalog: NodeTypeCatalog,
-    /// Port type registry (application-provided).
-    port_registry: PortTypeRegistry,
-    /// Visual instances (projected from graph model).
-    node_visuals: HashMap<u64, NodeInstance>,
-    wire_visuals: Vec<WireDescriptor>,
-    frame_visuals: HashMap<u64, FrameInstance>,
-    /// Interaction state.
-    interaction: InteractionState,
-    /// Search overlay state.
-    search_overlay: Option<NodeSearchOverlay>,
     /// Configuration.
     config: NodeFlowConfig,
-    /// Callbacks.
-    callbacks: NodeFlowCallbacks,
+    /// Outbound intents for the owning application.
+    intents: Vec<NodeEditorIntent>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum InteractionState {
-    #[default]
-    Idle,
-    Panning,
-    DraggingNodes { anchor: WorldPoint },
-    DraggingWire { from_node: u64, from_port: u32, is_output: bool },
-    RubberBandSelecting { start: WorldPoint },
-    ResizingFrame { frame_id: u64, edge: ResizeEdge },
-    InlineEditing { target_id: u64 },
+pub struct NodeFlowInputs<'a> {
+    pub document: &'a NodeGraphDocument,
+    pub session: &'a NodeEditorSession,
+    pub catalog: &'a NodeTypeCatalog,
+    pub port_registry: &'a PortTypeRegistry,
+    pub execution_overlay: Option<&'a ExecutionOverlay>,
 }
 ```
+
+```rust
+pub struct NodeEditorSession {
+    pub viewport: CanvasViewportState,
+    pub selection: SelectionSet,
+    pub active_tool: NodeEditorTool,
+    pub drag: Option<DragSession>,
+    pub wire_drag: Option<WireDragSession>,
+    pub rubber_band: Option<RubberBandSession>,
+    pub search: Option<NodeSearchSession>,
+    pub inline_edit: Option<InlineEditSession>,
+    pub clipboard: Option<NodeClipboard>,
+    pub revision: SessionRevision,
+}
+```
+
+**INV-294-A1: Document Authority Is External**
+`NodeFlowView` MUST NOT own `NodeGraphDocument`, `NodeGraph`, `NodeTypeCatalog`, or `PortTypeRegistry`.
+
+**INV-294-A2: Session Authority Is External**
+Selection, viewport, active interaction, search overlay, clipboard, and inline edit draft live in `NodeEditorSession`, not in `NodeFlowView` or `InfiniteCanvas`.
+
+**INV-294-A3: Projection Is Disposable**
+Node, port, wire, and frame visuals are rebuilt into `CanvasProjection` from `NodeGraphDocument + NodeEditorSession + catalogs`. The view MUST NOT store `node_visuals`, `wire_visuals`, or `frame_visuals` as authoritative mutable state.
 
 ---
 
@@ -84,12 +90,8 @@ pub struct NodeFlowConfig {
     pub show_arrowheads: bool,
     /// Whether grid snapping is enabled.
     pub snap_to_grid: bool,
-    /// Whether to allow cycles in the graph.
-    pub allow_cycles: bool,
     /// Whether dropping a wire on empty space opens node search.
     pub auto_search_on_drop: bool,
-    /// Maximum undo depth.
-    pub max_undo_depth: usize,
     /// Background style.
     pub background: CanvasBackground,
 }
@@ -100,75 +102,93 @@ pub struct NodeFlowConfig {
 # 4. Builder API
 
 ```rust
-NodeFlowEditor::new()
-    .with_catalog(catalog)
-    .with_port_registry(registry)
-    .with_graph(existing_graph)  // or starts with empty graph
+NodeFlowView::new()
     .with_config(NodeFlowConfig {
         read_only: false,
         show_minimap: true,
         wire_style: WireStyle::Bezier,
         snap_to_grid: true,
-        allow_cycles: false,
         auto_search_on_drop: true,
         ..Default::default()
     })
-    .on_graph_changed(|graph| { /* auto-save, execute, etc. */ })
-    .on_node_selected(|node_id| { /* show properties panel */ })
-    .on_connection_created(|from, to| { /* validate, trigger execution */ })
-    .on_connection_removed(|wire_id| { /* update execution */ })
 ```
+
+The owning application stores the document/session/catalog/registry and passes them through `NodeFlowInputs` during event, layout, and paint phases.
 
 ---
 
-# 5. Model-Visual Synchronization
+# 5. Projection Synchronization
 
-**INV-294-MV1: Graph Is Source of Truth**
-The `NodeGraph` (SPEC-293) is the authoritative data model. `node_visuals`, `wire_visuals`, and `frame_visuals` are projections of the graph model for rendering.
+**INV-294-MV1: Document + Session Are Sources of Truth**
+`NodeGraphDocument` (SPEC-293) is the authoritative persistent graph model. `NodeEditorSession` is the authoritative ephemeral editor model. `CanvasProjection` is derived from both.
 
 **INV-294-MV2: Projection on Change**
-When the graph changes (add/remove/move node, add/remove connection), the visual layer is updated to match. This is a one-way projection: graph → visuals. Visual state (hover, animation) does not flow back to the graph.
+When document revision, session revision, catalog revision, or registry revision changes, the projection is rebuilt or incrementally refreshed to identical output. Projection is one-way: authorities -> projection. Projection never mutates authorities.
 
 **INV-294-MV3: Visual-Only State**
-Some state is visual-only and does NOT live in the graph model:
+Some state is editor/session-only and does NOT live in the graph model:
 - Hover state
 - Selection state (selection is ephemeral, not serialized)
 - Animation progress
-- Collapsed state is in BOTH model and visual (it persists in the graph)
+- Active drag / wire preview
+- Search overlay state
+- Inline edit draft
+
+Collapsed state is persistent graph state (`GraphNode.collapsed`, `GraphFrame.collapsed`) and appears in projection only as derived visual output.
 
 **INV-294-MV4: Bulk Sync**
-When loading a graph (`set_graph()`), all visuals are rebuilt from scratch. When modifying incrementally, only affected visuals are updated.
+When loading a graph into a new `NodeGraphDocument`, projection is rebuilt from scratch. When revisions change incrementally, caches may update only affected projected records if the result is byte-for-byte equivalent to a fresh rebuild.
+
+**INV-294-MV5: No Visual Backflow**
+`NodeProjection`, `WireProjection`, `FrameProjection`, and `CanvasProjection` are not write-back buffers. They expose no setters and cannot be used to mutate graph or session state.
 
 ---
 
 # 6. Event Orchestration
 
-The NodeFlowEditor is the single event handler. It dispatches events based on interaction state:
+`NodeFlowView` translates input events into `NodeEditorIntent` values. It reads the current document/session/projection state but does not mutate document or session authority directly.
 
 ```
 Event arrives (pointer, key)
-├── If search overlay is open → dispatch to search overlay
-├── If inline editing → dispatch to text input
-├── If dragging wire → update preview wire, check port snapping
-├── If dragging nodes → update positions, grid snap
-├── If rubber band → update selection rectangle
-├── Else → standard dispatch:
-│   ├── Hit test: port? → start wire drag
-│   ├── Hit test: node title? → start node drag (or double-click rename)
-│   ├── Hit test: node body? → start node drag
-│   ├── Hit test: wire? → select wire
-│   ├── Hit test: frame border? → select/drag/resize frame
-│   ├── Hit test: empty space? → start rubber band (or pan)
+├── Build/read CanvasProjection from current inputs
+├── If search overlay is open -> emit search/session intents
+├── If inline editing -> emit inline-edit/session or graph-transaction intent
+├── If dragging wire -> emit wire-drag session intent or connection transaction intent
+├── If dragging nodes -> emit drag session intent or move transaction intent
+├── If rubber band -> emit rubber-band session intent or selection intent
+├── Else -> standard dispatch:
+│   ├── Hit test: port? -> emit start-wire-drag intent
+│   ├── Hit test: node title? -> emit start-node-drag or inline-rename intent
+│   ├── Hit test: node body? -> emit start-node-drag intent
+│   ├── Hit test: wire? -> emit selection intent
+│   ├── Hit test: frame border? -> emit select/drag/resize-frame intent
+│   ├── Hit test: empty space? -> emit rubber-band/pan/search intent
 │   └── Keyboard:
-│       ├── Delete → delete selected
-│       ├── Ctrl+A → select all
-│       ├── Ctrl+D → duplicate selected
-│       ├── Ctrl+C/V/X → copy/paste/cut
-│       ├── Ctrl+Z/Y → undo/redo
-│       ├── Tab → open node search
-│       ├── F → zoom to fit
-│       └── Escape → deselect / close overlay / cancel drag
+│       ├── Delete -> emit delete-selected transaction intent
+│       ├── Ctrl+A -> emit select-all session intent
+│       ├── Ctrl+D -> emit duplicate-selected transaction intent
+│       ├── Ctrl+C/V/X -> emit copy/paste/cut intents
+│       ├── Ctrl+Z/Y -> emit undo/redo document intent
+│       ├── Tab -> emit open-search session intent
+│       ├── F -> emit viewport zoom-to-fit session intent
+│       └── Escape -> emit cancel/clear session intent
 ```
+
+```rust
+pub enum NodeEditorIntent {
+    Session(SessionIntent),
+    Graph(GraphTransaction),
+    Undo,
+    Redo,
+    ContextMenu(NodeContextMenuRequest),
+}
+```
+
+**INV-294-E1: Intent Boundary**
+`NodeFlowView` emits intents. The owner applies them to `NodeEditorSession` or `NodeGraphDocument`.
+
+**INV-294-E2: Read-Only Gate**
+When `read_only` is true, `NodeFlowView` MUST NOT emit graph-mutating `GraphTransaction` intents. It may still emit session intents for selection, pan, zoom, hover, and inspection.
 
 ---
 
@@ -202,12 +222,12 @@ Event arrives (pointer, key)
 
 **INV-294-RO1: View Only**
 When `config.read_only == true`:
-- All editing interactions are disabled (no drag-to-connect, no move, no delete, no add)
-- Selection still works (for inspection)
-- Pan and zoom still work
+- All document-mutating interactions are disabled (no drag-to-connect commit, no move commit, no delete, no add)
+- Selection still works through `NodeEditorSession` (for inspection)
+- Pan and zoom still work through `NodeEditorSession.viewport`
 - Context menus show only "view" options
 - Node search is disabled
-- Undo/redo is disabled
+- Undo/redo graph intents are disabled
 
 Useful for documentation, code review, debugging visualization.
 
@@ -216,15 +236,16 @@ Useful for documentation, code review, debugging visualization.
 # 9. Execution Visualization
 
 **INV-294-EV1: Active Node Highlighting**
-The application can mark nodes as "currently executing":
+The application can provide execution overlay state:
 
 ```rust
-editor.set_node_state(node_id, NodeVisualState::Running);
-editor.set_node_state(node_id, NodeVisualState::Completed);
-editor.set_node_state(node_id, NodeVisualState::Error);
+pub struct ExecutionOverlay {
+    pub node_states: HashMap<u64, NodeVisualState>,
+    pub wire_states: HashMap<u64, WireVisualState>,
+}
 ```
 
-This updates the visual state without modifying the graph model.
+This affects projection output without modifying the graph document or editor session.
 
 **INV-294-EV2: Wire Flow Animation (Future)**
 Future: animated dots on wires showing data flow during execution. Uses the `time_seconds` shader uniform. Deferred.
@@ -234,29 +255,27 @@ Future: animated dots on wires showing data flow during execution. Uses the `tim
 # 10. Public API
 
 ```rust
-impl NodeFlowEditor {
-    // === Graph Access ===
-    pub fn graph(&self) -> &NodeGraph;
-    pub fn graph_mut(&mut self) -> &mut NodeGraph;
-    pub fn set_graph(&mut self, graph: NodeGraph);
+impl NodeFlowView {
+    // === Projection ===
+    pub fn build_projection(&self, inputs: NodeFlowInputs<'_>) -> CanvasProjection;
 
-    // === Visual State ===
-    pub fn set_node_state(&mut self, node_id: u64, state: NodeVisualState);
-    pub fn selected_nodes(&self) -> Vec<u64>;
-    pub fn selected_connections(&self) -> Vec<u64>;
+    // === Events ===
+    pub fn handle_event(&mut self, inputs: NodeFlowInputs<'_>, event: &Event);
+    pub fn take_intents(&mut self) -> Vec<NodeEditorIntent>;
 
-    // === View Control ===
-    pub fn zoom_to_fit(&mut self);
-    pub fn zoom_to_node(&mut self, node_id: u64);
-    pub fn pan_to(&mut self, pos: WorldPoint);
-    pub fn reset_view(&mut self);
-    pub fn current_transform(&self) -> &CanvasTransform;
-
-    // === Catalog ===
-    pub fn set_catalog(&mut self, catalog: NodeTypeCatalog);
-    pub fn set_port_registry(&mut self, registry: PortTypeRegistry);
+    // === View Helpers ===
+    pub fn zoom_to_fit_intent(&self, projection: &CanvasProjection) -> SessionIntent;
+    pub fn zoom_to_node_intent(&self, projection: &CanvasProjection, node_id: u64) -> Option<SessionIntent>;
+    pub fn pan_to_intent(&self, pos: WorldPoint) -> SessionIntent;
+    pub fn reset_view_intent(&self) -> SessionIntent;
 }
 ```
+
+**INV-294-API1: No Graph Ownership API**
+`NodeFlowView` MUST NOT expose `graph()`, `graph_mut()`, `set_graph()`, `with_graph()`, or equivalent graph ownership/mutation APIs.
+
+**INV-294-API2: No External Catalog Mutation API**
+Catalog and registry updates happen by changing the external inputs supplied by the owner. `NodeFlowView` does not store or mutate them.
 
 ---
 
@@ -269,11 +288,13 @@ impl NodeFlowEditor {
 - Delete removes selected nodes and their connections, undoable
 - Ctrl+Z/Y undoes/redoes all operations
 - Read-only mode prevents all editing but allows pan/zoom/select
-- `set_graph()` loads and displays an existing graph
-- `graph().to_serializable()` round-trips correctly
-- Execution visualization: `set_node_state(Running)` highlights the node
+- Supplying a new `NodeGraphDocument` displays that graph through projection
+- `NodeGraphDocument::to_serializable()` round-trips correctly
+- Execution visualization supplied through `ExecutionOverlay` highlights nodes/wires
 - All keyboard shortcuts from §7 work
 - Zoom-to-fit frames all nodes
+- `NodeFlowView` owns no graph document, editor session, catalog, registry, or mutable visual maps
+- All graph changes are emitted as `GraphTransaction` intents and applied by the owner
 
 ---
 

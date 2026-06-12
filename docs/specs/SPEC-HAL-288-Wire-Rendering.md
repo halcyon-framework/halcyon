@@ -8,8 +8,9 @@
 
 * SPEC-HAL-002 (Constitution & Architectural Invariants)
 * SPEC-HAL-284 (Infinite Canvas)
-* SPEC-HAL-285 (Canvas Item Protocol)
+* SPEC-HAL-285 (Canvas Projection Protocol)
 * SPEC-HAL-287 (Port Model)
+* SPEC-HAL-293 (Node Graph Model)
 
 ---
 
@@ -27,12 +28,12 @@ Define how connections between ports are rendered as visual wires. Wires are the
 
 ---
 
-# 3. Wire Data Model
+# 3. Wire Projection Model
 
 ```rust
-/// A connection between two ports.
+/// Disposable projected view of a GraphConnection.
 #[derive(Debug, Clone)]
-pub struct WireDescriptor {
+pub struct WireProjection {
     pub id: u64,
     pub from_node: u64,
     pub from_port: u32,
@@ -62,6 +63,12 @@ pub enum WireVisualState {
     Dimmed,      // de-emphasized (when highlighting other connections)
 }
 ```
+
+**INV-288-A1: WireProjection Is Not Authority**
+`WireProjection` is derived from `GraphConnection`, `PortProjection`, `NodeEditorSession`, and `NodeFlowConfig`. It MUST NOT be the source of truth for the connection.
+
+**INV-288-A2: Connection Identity Lives in Graph**
+Permanent wire identity and endpoints live in `GraphConnection` (SPEC-293). Wire visual state is derived session/application overlay state.
 
 ---
 
@@ -115,7 +122,7 @@ if to.x < from.x {
 Wires use the existing path pipeline. Each wire is a `Path` with `build_stroke_mesh()` applied.
 
 ```rust
-fn paint_wire(cx: &mut CanvasPaintContext, wire: &WireDescriptor, from: WorldPoint, to: WorldPoint) {
+fn paint_wire(cx: &mut CanvasPaintContext, wire: &WireProjection, from: WorldPoint, to: WorldPoint) {
     let path = wire_bezier(from, to);
     let stroke = StrokeParams {
         width: wire_width(wire.state),
@@ -165,15 +172,21 @@ For cubic bezier: flatten to line segments (using `Path::flatten()`), then compu
 **INV-288-H3: Hit Priority**
 Wires have lower hit priority than nodes and ports. If a pointer event hits both a wire and a node, the node wins.
 
+**INV-288-H4: Hit Test Emits Entity ID**
+Wire hit testing returns `CanvasEntityId::Wire(connection_id)` through the canvas projection. It does not select or delete the wire directly.
+
 ---
 
 # 7. Temporary Wire (Drag Preview)
 
 **INV-288-T1: During Connection Drag**
-When the user drags from a port (SPEC-289), a temporary "preview" wire renders from the source port to the cursor position. It uses `WireVisualState::Preview`.
+When the user drags from a port (SPEC-289), `NodeEditorSession` stores the active drag endpoint. Projection emits a temporary preview wire from the source port to the cursor position. It uses `WireVisualState::Preview`.
 
 **INV-288-T2: Snap Preview**
 When the cursor nears a compatible port, the preview wire snaps to that port's position (instead of following the cursor exactly).
+
+**INV-288-T3: Preview Is Not Graph State**
+A preview wire is not inserted into `NodeGraphDocument`. A graph connection appears only after a successful committed transaction.
 
 ---
 
@@ -193,6 +206,7 @@ New wire "grows" from source to target with a short animation. Deferred.
 - Wire color derived from port type
 - Wire hit testing works (click to select a wire)
 - Temporary preview wire follows cursor during drag
+- Temporary preview wire is session/projection state, not graph state
 - Backward connections route without overlapping nodes
 - Wire visual states (default, hovered, selected, critical, preview, dimmed)
 - Wires render behind nodes (z-order)

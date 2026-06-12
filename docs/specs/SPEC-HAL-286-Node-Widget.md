@@ -8,8 +8,9 @@
 
 * SPEC-HAL-002 (Constitution & Architectural Invariants)
 * SPEC-HAL-284 (Infinite Canvas)
-* SPEC-HAL-285 (Canvas Item Protocol)
+* SPEC-HAL-285 (Canvas Projection Protocol)
 * SPEC-HAL-287 (Port Model)
+* SPEC-HAL-293 (Node Graph Model)
 
 ---
 
@@ -19,38 +20,28 @@ Define the visual representation and interaction model for a node — the rectan
 
 ---
 
-# 2. Data Model
+# 2. Projection Model
+
+Node type definitions are owned by `NodeTypeCatalog` (SPEC-293). This spec defines the projected visual shape of a graph node.
 
 ```rust
-/// Descriptor for a node type (template, not instance).
-#[derive(Debug, Clone)]
-pub struct NodeType {
-    pub type_id: u64,
-    pub name: String,
-    pub category: String,
-    pub default_color: Color,
-    pub input_ports: Vec<PortDefinition>,
-    pub output_ports: Vec<PortDefinition>,
-    pub resizable: bool,
-    pub collapsible: bool,
-}
-
-/// Instance of a node on the canvas.
-pub struct NodeInstance {
+/// Disposable projected view of a graph node for paint and hit testing.
+pub struct NodeProjection {
     pub id: u64,
     pub type_id: u64,
+    /// Derived from GraphNode.position plus any active session drag delta.
     pub position: WorldPoint,
     pub title: String,
     pub color: Color,
     pub collapsed: bool,
-    pub selected: bool,
+    /// Derived from NodeEditorSession and application execution overlays.
     pub state: NodeVisualState,
-    /// Port instances (cloned from NodeType, with connection state).
-    pub inputs: Vec<PortInstance>,
-    pub outputs: Vec<PortInstance>,
+    /// Port projections derived from NodeType, NodeGraphDocument, and layout.
+    pub inputs: Vec<PortProjection>,
+    pub outputs: Vec<PortProjection>,
     /// Optional body content height (world units). 0.0 if no body.
     pub body_height: f64,
-    /// Cached layout.
+    /// Cached layout in the projection. Rebuildable, never authoritative.
     cached_size: (f64, f64),
 }
 
@@ -65,6 +56,15 @@ pub enum NodeVisualState {
     Completed,
 }
 ```
+
+**INV-286-A1: Node Projection Is Not Authority**
+`NodeProjection` is derived from `NodeGraphDocument`, `NodeTypeCatalog`, and `NodeEditorSession`. It MUST NOT be stored as the graph source of truth.
+
+**INV-286-A2: Persistent Node State Lives in the Graph**
+Node identity, type, position, title, collapsed state, and parameter values live in `GraphNode` (SPEC-293).
+
+**INV-286-A3: Ephemeral Editor State Lives in Session**
+Selection, hover, active drag delta, inline rename draft, and execution highlight overlay are session/application state. They do not live in `GraphNode` and do not live in the canvas.
 
 ---
 
@@ -99,7 +99,7 @@ Input ports align left. Output ports align right. Ports are laid out top-to-bott
 When collapsed, only the title bar and ports are visible. Body content is hidden. Total height = title_bar_height + max(input_count, output_count) × port_row_height.
 
 **INV-286-L5: Size Caching**
-Node size is recomputed only when content changes (port count, body height, collapsed state). Cached for paint.
+Node size may be cached inside the projection builder. The cache is valid only for the source document/session/catalog revisions used to build it and may be discarded at any frame boundary.
 
 ---
 
@@ -157,56 +157,60 @@ Optional drop shadow behind the node for depth. Uses `push_shadow` with `ShadowM
 # 6. Interaction
 
 **INV-286-I1: Drag to Move**
-Left-click on title bar or body → drag to move. Grid snap if canvas grid is enabled. All selected nodes move together.
+Left-click on title bar or body emits a node-drag intent. During drag, `NodeEditorSession` stores the provisional delta for preview. On pointer release, the owner commits one graph transaction that moves all selected nodes.
 
 **INV-286-I2: Click to Select**
-Left-click on node → select (deselect others). Shift+click → toggle selection.
+Left-click on node emits a selection intent. `NodeEditorSession` updates the selection set. The node projection only reflects the resulting selected visual state.
 
 **INV-286-I3: Double-Click Title**
-Double-click on title bar → inline rename. Escape cancels. Enter commits.
+Double-click on title bar opens an inline rename session. Escape discards the session draft. Enter commits a graph transaction that changes the node title.
 
 **INV-286-I4: Collapse Toggle**
-Click collapse icon → toggle collapsed state.
+Click collapse icon emits a collapse-toggle intent. The owner commits a graph transaction that changes `GraphNode.collapsed`.
 
 **INV-286-I5: Right-Click**
-Right-click on node → context menu callback with node ID.
+Right-click on node emits a context-menu intent with the node ID.
 
 **INV-286-I6: Port Interaction**
 Port clicks and drags are handled by the Connection Interaction protocol (SPEC-289). The node delegates port events upward.
 
 ---
 
-# 7. CanvasItem Implementation
+# 7. Canvas Projection Contribution
 
-`NodeInstance` implements `CanvasItem` (SPEC-285):
+`NodeProjection` contributes a `ProjectedCanvasItem` (SPEC-285):
 
 ```rust
-impl CanvasItem for NodeInstance {
-    fn id(&self) -> u64 { self.id }
-    fn position(&self) -> WorldPoint { self.position }
-    fn set_position(&mut self, pos: WorldPoint) { self.position = pos; }
-    fn size(&self) -> (f64, f64) { self.cached_size }
-    fn z_order(&self) -> i32 { /* nodes at z=100 base, selected nodes +10 */ }
-    fn paint(&self, cx: &mut CanvasPaintContext) { /* see §5 */ }
-    fn hit_test(&self, p: WorldPoint) -> bool { self.world_bounds().contains(p) }
-    fn is_selected(&self) -> bool { self.selected }
-    fn set_selected(&mut self, s: bool) { self.selected = s; }
-    fn item_type_name(&self) -> &'static str { "Node" }
+impl NodeProjection {
+    pub fn to_projected_item(&self) -> ProjectedCanvasItem {
+        ProjectedCanvasItem {
+            id: CanvasEntityId::Node(self.id),
+            bounds: self.world_bounds(),
+            z_order: 100 + selected_z_lift(self.state),
+            hit_regions: self.hit_regions(),
+            paint: CanvasPaintDescriptor::Node(self.id),
+        }
+    }
 }
 ```
+
+**INV-286-P1: No Node Mutators in Projection**
+The projection contribution MUST NOT expose movement, selection, deletion, duplication, title mutation, collapse mutation, or parameter mutation APIs.
+
+**INV-286-P2: Port Hit Regions Beat Node Body**
+Port hit regions use `HitPriority::Port`; node title/body hit regions use `HitPriority::Node`.
 
 ---
 
 # 8. Body Content
 
 **INV-286-B1: Application-Defined**
-Node body content is opaque to the framework. The application provides a paint callback:
+Node body content is opaque to the framework. The framework allocates the body rect; the application paints whatever it wants inside from immutable graph/projection inputs:
 
 ```rust
-pub type NodeBodyPainter = Box<dyn Fn(&mut CanvasPaintContext, WorldRect, &NodeInstance)>;
+pub type NodeBodyPainter =
+    Box<dyn Fn(&mut CanvasPaintContext, WorldRect, &GraphNode, &NodeProjection)>;
 ```
-
-The framework allocates the body rect; the application paints whatever it wants inside.
 
 **INV-286-B2: No Child Widgets**
 Node bodies do NOT contain child Halcyon widgets. They are painted directly. This avoids the complexity of nesting the widget tree inside canvas items. Interactive body content (sliders, text fields for parameters) is a future extension.
@@ -216,7 +220,7 @@ Node bodies do NOT contain child Halcyon widgets. They are painted directly. Thi
 # 9. Acceptance Criteria
 
 - Nodes render with title bar, ports, optional body
-- Drag on title bar moves node
+- Drag on title bar previews through session state and commits one graph transaction
 - Node visual states (default, hovered, selected, error, running)
 - Collapsed mode hides body
 - Port circles show connected/disconnected state
@@ -224,6 +228,7 @@ Node bodies do NOT contain child Halcyon widgets. They are painted directly. Thi
 - Multi-select move works
 - Context menu on right-click
 - Inline title rename on double-click
+- Node projection exposes no mutator API
 
 ---
 

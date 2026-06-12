@@ -365,9 +365,9 @@ pub struct PhysicalRect {
 ```text
 Trading Engine
     ↓ (Arc/ArcSwap<FrameSnapshot>)
-Widget (owns ViewState, InteractionState, GpuResources)
+Widget (owns render-local cache and GpuResources)
     ↓
-Widget::prepare()  [widget's own timing]
+Widget::prepare()  [widget's render timing]
     ↓ GeometryBuilder builds CandleInstance[]
     ↓ queue.write_buffer(instance_data)
     ↓ queue.write_buffer(wick_vertices)
@@ -434,6 +434,15 @@ The widget owns its offscreen textures. It creates them, renders to them,
 and drops them. Halcyon holds a registered reference (`ImageTextureEntry`)
 for sampling. When the widget is destroyed, it unregisters the texture.
 
+**INV-295-6A: No Semantic State Ownership**
+
+Custom render widgets may own GPU resources, offscreen textures, pipelines,
+buffers, and rebuildable render caches. They MUST NOT become the authority
+for application/domain data. If view or interaction state must be serialized,
+shared, inspected externally, or coordinated with other widgets, that state
+belongs to the application/session authority and is supplied to the custom
+render widget as input.
+
 **INV-295-7: Send + Sync**
 
 `GpuResources` is `Send + Sync` because `Arc<Device>` and `Arc<Queue>`
@@ -453,8 +462,8 @@ and render passes. Under this SPEC, it is decomposed into:
 | Pipeline creation (in `resumed()`) | Moved to widget init (receives `GpuResources`) |
 | Buffer management (ensure_buffer_capacity) | Stays — in widget's prepare phase |
 | Geometry building (GeometryBuilder) | Stays — called in prepare |
-| Input handling (window_event) | Moves to Widget::handle_event() |
-| ViewState / InteractionState | Owned by the widget |
+| Input handling (window_event) | Moves to widget event handling that emits application/session intents |
+| ViewState / InteractionState | External if semantic; widget may keep only transient render-local mechanics |
 | candle_body.wgsl / overlay.wgsl | Unchanged — compiled at widget init |
 | glyphon text rendering | Replaced by Halcyon's text engine (PaintSink) |
 | `FrameSnapshot` / `RenderCandle` | Unchanged — data model stays |
@@ -516,7 +525,7 @@ No new SceneNode variants. No PassExecutor modifications.
 
 | Pillar | Status |
 |--------|--------|
-| A — Retained-Mode Ownership | Preserved. Widget owns textures and pipelines. Halcyon owns widget. |
+| A — Retained-Mode Ownership | Preserved. Widget owns textures, pipelines, buffers, and render-local cache. Application/session owns semantic data. Halcyon owns widget lifecycle. |
 | B — Phase Separation | Preserved. Widget's GPU work is external to Halcyon's phases. Paint only pushes an image quad. |
 | C — ID-based Identity | Preserved. Texture referenced by u64 ID. No cross-widget references. |
 | D — Pure Data | Preserved. GpuResources is pure data (Arc handles). |

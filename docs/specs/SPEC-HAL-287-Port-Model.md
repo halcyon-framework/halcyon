@@ -7,7 +7,7 @@
 **Depends on:**
 
 * SPEC-HAL-002 (Constitution & Architectural Invariants)
-* SPEC-HAL-286 (Node Widget)
+* SPEC-HAL-284 (Infinite Canvas)
 
 ---
 
@@ -49,16 +49,23 @@ pub enum PortCardinality {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PortTypeId(pub u64);
 
-/// Runtime port instance on a node.
+/// Disposable port projection produced during node layout.
 #[derive(Debug, Clone)]
-pub struct PortInstance {
+pub struct PortProjection {
+    pub node_id: u64,
     pub definition: PortDefinition,
-    /// Number of currently connected wires.
+    /// Derived from NodeGraphDocument connections.
     pub connection_count: u32,
-    /// Cached screen position (set during node layout).
-    pub cached_world_pos: WorldPoint,
+    /// Derived world position set during projection layout.
+    pub world_pos: WorldPoint,
 }
 ```
+
+**INV-287-A1: Definitions Are Catalog Authority**
+`PortDefinition` belongs to an application-supplied node type catalog. It is not owned by the canvas and is not mutated by port interaction.
+
+**INV-287-A2: PortProjection Is Rebuildable**
+`PortProjection.connection_count` and `PortProjection.world_pos` are derived from `NodeGraphDocument` plus layout. They are cacheable projection data, not source-of-truth state.
 
 ---
 
@@ -91,20 +98,20 @@ impl PortTypeRegistry {
 ### Invariants
 
 **INV-287-T1: Application-Defined Types**
-Port types are registered by the application, not the framework. The framework provides the registry; the application populates it.
+Port types are registered by the application, not the canvas or node widget. The registry is an application/document-side input to validation and projection.
 
 **INV-287-T2: Compatibility Is Directional**
 `are_compatible(output_type, input_type)` checks if `output_type.compatible_with` contains `input_type`. Compatibility is NOT symmetric — the output defines what it can connect to.
 
 **INV-287-T3: Universal Type**
-A port type with `compatible_with: vec![]` means "not compatible with anything." A special `PortTypeId::ANY` constant (value 0) is compatible with all types. Application can use this for "generic" ports.
+A port type with `compatible_with: vec![]` means "not compatible with anything" unless either endpoint is `PortTypeId::ANY`. A special `PortTypeId::ANY` constant (value 0) is compatible with all types in either direction. Application can use this for "generic" ports.
 
 ---
 
 # 4. Port Hit Testing
 
 **INV-287-H1: Hit Radius**
-Port hit area is a circle with `port_hit_radius` (from NodeGeometry). This is larger than the visual port radius for easy targeting.
+Port hit area is a circle with `port_hit_radius` from node geometry/theme. This is larger than the visual port radius for easy targeting.
 
 **INV-287-H2: Port Priority**
 When a pointer event hits a port, the port takes priority over the node body. This allows clicking on ports that visually overlap the node border.
@@ -113,10 +120,10 @@ When a pointer event hits a port, the port takes priority over the node body. Th
 Port centers are positioned at the node's left edge (inputs) or right edge (outputs), vertically centered in their row.
 
 ```rust
-impl PortInstance {
+impl PortProjection {
     pub fn hit_test(&self, world_point: WorldPoint) -> bool {
-        let dx = world_point.x - self.cached_world_pos.x;
-        let dy = world_point.y - self.cached_world_pos.y;
+        let dx = world_point.x - self.world_pos.x;
+        let dy = world_point.y - self.world_pos.y;
         (dx * dx + dy * dy) <= (hit_radius * hit_radius)
     }
 }
@@ -153,13 +160,16 @@ Connections must go from Output to Input. Output→Output and Input→Input conn
 A port cannot connect to another port on the same node.
 
 **INV-287-CR3: Cardinality Rule**
-Single-cardinality ports: attempting to connect when already at max disconnects the existing wire first (re-route pattern). Multiple-cardinality ports: new connections added alongside existing ones.
+Single-cardinality ports: a committed connection transaction must either replace the existing connection in the same compound transaction or be rejected. Multiple-cardinality ports: new connections are added alongside existing ones.
 
 **INV-287-CR4: Type Compatibility Rule**
 Connection is allowed only if `registry.are_compatible(output_type, input_type)` returns true.
 
 **INV-287-CR5: Application Veto**
-After all framework rules pass, the application gets a `on_connection_validate(from, to) -> bool` callback. This allows domain-specific validation (e.g., cycle detection in DAGs).
+After all framework rules pass, the owning application/document validator receives the proposed connection and may veto it. This allows domain-specific validation (e.g., cycle detection in DAGs).
+
+**INV-287-CR6: Validation Uses Authoritative Graph**
+Cardinality and duplicate checks are evaluated against `NodeGraphDocument`, not against projected port counters.
 
 ---
 
@@ -169,8 +179,9 @@ After all framework rules pass, the application gets a `on_connection_validate(f
 - Ports render as filled (connected) or hollow (disconnected) circles
 - Port hit testing with generous hit radius works
 - Compatibility check works directionally (output → input)
-- Application veto callback fires before connection is created
-- Cardinality enforced: single ports disconnect old wire before new
+- Application/document validator runs before a connection transaction commits
+- Cardinality enforced: single ports replace old wire and add new wire in one compound transaction
+- Port projections expose no mutation API and are rebuildable from graph/catalog state
 
 ---
 
