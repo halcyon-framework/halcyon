@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.45.1-alpha] — 2026-06-12
+
+### Removed
+- **TreeViewBody dead code** (`src/widgets/tree_view/body.rs`) — rustc-attested dead code removed: the parked SPEC-HAL-313 §3.4 `host: ExpandableRowHost` field (its variable-row-height precondition never landed; `ListViewBody` remains the live reference) with its constructor init and both dead imports (`row_expansion::{ExpandedHeightPolicy, ExpansionPolicy}`, `ExpandableRowHost`); the superseded `visible_ids` local (disclosure pruning uses the stricter `eligible_ids`); the vestigial paint-side `scroll_x` read (the DoubleClick arm's own read is the live one). Behavior-identical; the four named warnings gone (101 → 97). Gate: check 0 errors; `tree` filter 86/86.
+
 ## [0.45.0-alpha] — 2026-06-12
 
 ### Added

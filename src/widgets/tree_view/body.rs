@@ -38,8 +38,6 @@ use crate::core::widget_tree::WidgetKey;
 use crate::engines::cell_mechanics::CellMechanicsSubstrate;
 use crate::engines::cell_source::{CellSource, EditExitReason};
 use crate::engines::hierarchical::VisibleRow;
-use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy};
-use crate::widgets::tabular_view::expandable_row_host::ExpandableRowHost;
 
 use super::tree_view::SEPARATOR_HIT_HALF_WIDTH;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
@@ -182,9 +180,6 @@ pub struct TreeViewBody {
     /// Debug-only: paint metadata query counter (INV-TV-3 enforcement).
     #[cfg(debug_assertions)]
     paint_query_count: std::cell::Cell<usize>,
-    /// SPEC-HAL-313 §3.4: Manages per-row widget subtrees for expanded rows.
-    /// Body integration deferred until HTS supports variable row heights.
-    host: ExpandableRowHost,
 }
 
 impl TreeViewBody {
@@ -200,7 +195,6 @@ impl TreeViewBody {
             tree_col_clip: None,
             #[cfg(debug_assertions)]
             paint_query_count: std::cell::Cell::new(0),
-            host: ExpandableRowHost::new(),
         }
     }
 
@@ -338,8 +332,6 @@ impl Widget for TreeViewBody {
             self_node_id,
             &self.visible_rows,
         );
-
-        let visible_ids: HashSet<u64> = self.visible_rows.iter().map(|vr| vr.node_id).collect();
 
         // --- Disclosure toggle reconciliation ---
         let has_tree_col = self.core.borrow().tree_column_id.is_some();
@@ -500,10 +492,6 @@ impl Widget for TreeViewBody {
         let sep_slots: Vec<_> = core.cms.hts().column_layout().header_slots().collect();
         let hovered_sep = core.hovered_separator;
         let active_sep = core.active_resize_separator;
-        let scroll_x = core
-            .horizontal_scroll_link
-            .as_ref()
-            .map_or(0.0, |l| l.get());
         let scroll_y = core.cms.hts().scroll_offset();
 
         let first_sorted = self.first_sorted;
