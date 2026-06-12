@@ -878,9 +878,9 @@ impl Widget for TimePicker {
                     }
                 } else {
                     // Capture mode: full editing
-                    self.flush_digit_buffer();
                     match ke.key_code {
                         KeyCode::Left => {
+                            self.flush_digit_buffer();
                             if !self.retreat_column() {
                                 let cols = self.active_columns();
                                 self.focused_column = *cols.last().unwrap();
@@ -888,6 +888,7 @@ impl Widget for TimePicker {
                             true
                         }
                         KeyCode::Right => {
+                            self.flush_digit_buffer();
                             if !self.advance_column() {
                                 let cols = self.active_columns();
                                 self.focused_column = cols[0];
@@ -895,6 +896,7 @@ impl Widget for TimePicker {
                             true
                         }
                         KeyCode::Tab => {
+                            self.flush_digit_buffer();
                             if ke.modifiers.shift {
                                 if !self.retreat_column() {
                                     cx.release_keyboard_capture();
@@ -909,10 +911,12 @@ impl Widget for TimePicker {
                             true
                         }
                         KeyCode::Up => {
+                            self.flush_digit_buffer();
                             self.increment_column();
                             true
                         }
                         KeyCode::Down => {
+                            self.flush_digit_buffer();
                             self.decrement_column();
                             true
                         }
@@ -1056,5 +1060,66 @@ impl Widget for TimePicker {
 
     fn debug_type_name(&self) -> &'static str {
         "TimePicker"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::event::{KeyEvent, KeyboardAuthorityMode, Modifiers, TextInputEvent};
+    use crate::utils::id::TreeWidgetId;
+
+    fn event_context() -> EventContext<'static> {
+        EventContext::new(
+            TreeWidgetId(1),
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            None,
+            None,
+            false,
+            false,
+            KeyboardAuthorityMode::Capture,
+        )
+    }
+
+    fn key_down(key_code: KeyCode) -> Event {
+        Event::Key(KeyEvent {
+            key_code,
+            is_down: true,
+            is_repeat: false,
+            modifiers: Modifiers::default(),
+            text: None,
+        })
+    }
+
+    fn text_input(text: &str) -> Event {
+        Event::Text(TextInputEvent {
+            text: text.to_string(),
+            modifiers: Modifiers::default(),
+        })
+    }
+
+    #[test]
+    fn digit_keydown_between_text_events_does_not_flush_buffer() {
+        let mut picker = TimePicker::new(TimeValue::new(0, 0, None));
+        picker.in_capture = true;
+
+        let mut cx = event_context();
+        assert!(picker.handle_event(&mut cx, &text_input("1"), EventPhase::Target));
+
+        let mut cx = event_context();
+        assert!(!picker.handle_event(
+            &mut cx,
+            &key_down(KeyCode::Character('2')),
+            EventPhase::Target
+        ));
+
+        let mut cx = event_context();
+        assert!(picker.handle_event(&mut cx, &text_input("2"), EventPhase::Target));
+
+        assert_eq!(picker.working.hour, 12);
+        assert_eq!(picker.focused_column, TimeColumn::Minute);
+        assert_eq!(picker.digit_buffer, None);
     }
 }
