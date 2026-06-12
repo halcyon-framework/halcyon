@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.44.0-alpha] — 2026-06-12
+
+### Changed
+- **SPEC-HAL-337 stage-3 companion — PropertyEditor `Tree(ToggleExpand)` deferral** (`src/widgets/property_editor/{core,property_editor}.rs`, `src/tests/property_editor_intent_deferral.rs` new, `src/tests/mod.rs`) — the last synchronous structural mutation leaves event routing (§4.1 / INV-337-M1): `apply_tree_intent` becomes `enqueue_tree_intent`, which keeps the bound-check and resolves the frame-local `row_index` to a node id at dispatch time (identity law — the queue carries node ids, never indices), pushing onto the new `pending_topology_toggles` field; a new `PropertyEditor::update` per-frame hook drains and applies via `toggle_by_id` before layout, with no choreography (the replaced arm had none). Permission gate keeps its event-time position inside the single funnel (INV-PE-INTENT-FUNNEL); new pub(crate) widget-level `dispatch_intent` is a pass-through into it, not a second entry path. Behavioral delta: NONE — both emitters already invalidate the frame whose update now applies the toggle. Doc-rot fixed alongside: §8.1 banner drops the stale "22 fields" count; `node_id_for_index`'s doc renames both stale `apply_tree_intent` mentions and drops the rotted `core.rs:468` line pin. Three INV-337-M1 tests (deferral until update, toggle round-trip, empty-queue no-op). Gate: check 0 errors; deferral 3/3; `property_editor` filter 7/7; `apply_tree_intent` zero hits in src/.
+
 ## [0.43.0-alpha] — 2026-06-12
 
 ### Added

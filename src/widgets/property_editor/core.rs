@@ -136,7 +136,7 @@ impl TreeIntent {
 pub enum DataLayerIntent {}
 
 // ----------------------------------------------------------------------------
-// §8.1 PropertyEditorCore — 22 fields
+// §8.1 PropertyEditorCore
 // ----------------------------------------------------------------------------
 
 /// SPEC-HAL-260A §8.1: runtime state shared by Outer, Body, and Footer
@@ -195,6 +195,13 @@ pub(crate) struct PropertyEditorCore {
 
     // --- Validation feedback (display cache only; §3.5 FORBID-DLS-1) ---
     pub(crate) validation_error: Option<String>,
+
+    // --- Deferred topology (SPEC-HAL-337 §4.1 / INV-337-M1) ---
+    /// Node ids whose expansion toggles were dispatched during event
+    /// routing; applied by `PropertyEditor::update` before layout.
+    /// Identity-resolved at dispatch time (frame-local `row_index` →
+    /// `node_id`), immune to same-batch projection shifts.
+    pub(crate) pending_topology_toggles: Vec<u64>,
 }
 
 // ----------------------------------------------------------------------------
@@ -245,7 +252,7 @@ impl PropertyEditorCore {
             }
             PEIntent::Column(c) => self.apply_column_intent(c),
             PEIntent::Edit(e) => self.apply_edit_intent(e),
-            PEIntent::Tree(t) => self.apply_tree_intent(t),
+            PEIntent::Tree(t) => self.enqueue_tree_intent(t),
             PEIntent::Activate { row_id } => self.activate_row(row_id),
             PEIntent::DataLayer(d) => self.forward_to_data_layer(d),
         }
@@ -312,15 +319,15 @@ impl PropertyEditorCore {
 
     /// Map a sorted-enumeration row index → node_id for the gate's
     /// `PEIntent::Tree` query (SPEC-HAL-260A §13.2). Uses
-    /// `OrderedIndex::key_at` — the same resolver `apply_tree_intent`
-    /// uses (core.rs:468). Out-of-bounds (stale caller-supplied index)
-    /// returns the `0` sentinel rather than panicking, matching the
+    /// `OrderedIndex::key_at` — the same resolver `enqueue_tree_intent`
+    /// uses. Out-of-bounds (stale caller-supplied index) returns the
+    /// `0` sentinel rather than panicking, matching the
     /// `extract_row_from_action(...).unwrap_or(0)` and
     /// `selection.focus_key.unwrap_or(0)` conventions already used in
     /// `build_permission_query` for unresolvable row identities.
     /// Consumer `permission_check` implementations are expected to
     /// deny or no-op on row_id=0 if they enforce a non-trivial access
-    /// policy; the matched `apply_tree_intent` call additionally
+    /// policy; the matched `enqueue_tree_intent` call additionally
     /// bound-checks and silently no-ops on the same stale index.
     fn node_id_for_index(&self, row_index: usize) -> u64 {
         if row_index < self.cms.hts().len() {
@@ -616,15 +623,21 @@ impl PropertyEditorCore {
         }
     }
 
-    /// Apply a tree-structural intent (SPEC-HAL-260A §12.2). The
-    /// permission gate has already run for the inbound `PEIntent::Tree`
-    /// before this helper is invoked (core.rs:229–234, query at
-    /// :271–275). Internal callers (e.g. `activate_row`'s NonData
-    /// branch) are inside an outer gated `dispatch_intent` and call
-    /// this helper directly — that is consistent with the
-    /// `apply_edit_intent` pattern (SPEC §13.2 row-level activation
-    /// gate) and is not a funnel bypass.
-    fn apply_tree_intent(&mut self, intent: TreeIntent) {
+    /// Enqueue a tree-structural intent (SPEC-HAL-260A §12.2,
+    /// SPEC-HAL-337 §4.1 / INV-337-M1). The permission gate has already
+    /// run for the inbound `PEIntent::Tree` before this helper is
+    /// invoked. Internal callers (e.g. `activate_row`'s NonData branch)
+    /// are inside an outer gated `dispatch_intent` and call this helper
+    /// directly — that is consistent with the `apply_edit_intent`
+    /// pattern (SPEC §13.2 row-level activation gate) and is not a
+    /// funnel bypass.
+    ///
+    /// Application is deferred: `PropertyEditor::update` (the per-frame
+    /// hook) drains `pending_topology_toggles` before layout. Identity
+    /// is resolved HERE, while the frame-local `row_index` is still
+    /// valid against the current projection — the queue carries node
+    /// ids, never indices.
+    fn enqueue_tree_intent(&mut self, intent: TreeIntent) {
         match intent {
             TreeIntent::ToggleExpand { row_index } => {
                 // Bound-check before `key_at`: the trait docstring at
@@ -634,7 +647,7 @@ impl PropertyEditorCore {
                 // becomes a silent no-op rather than a panic.
                 if row_index < self.cms.hts().len() {
                     let node_id = self.cms.hts().key_at(row_index);
-                    self.cms.hts_mut().toggle_by_id(node_id);
+                    self.pending_topology_toggles.push(node_id);
                 }
             }
         }
@@ -674,9 +687,9 @@ impl PropertyEditorCore {
             Some(ColumnKind::NonData) => {
                 // Resolve the visible row index for the focused row
                 // (HTS-sorted enumeration). Used both for the
-                // has_children check and as the `apply_tree_intent`
+                // has_children check and as the `enqueue_tree_intent`
                 // argument. Borrow of `topology()` is scoped — released
-                // before the `&mut self` call to `apply_tree_intent`.
+                // before the `&mut self` call to `enqueue_tree_intent`.
                 let row_index_opt = self.cms.hts().index_of(row_id);
                 let has_children = row_index_opt
                     .map(|idx| self.cms.hts().topology().has_children(idx))
@@ -687,11 +700,11 @@ impl PropertyEditorCore {
                 if let Some(row_index) = row_index_opt {
                     // Already inside a gated `dispatch_intent`
                     // (Activate). The internal call to
-                    // `apply_tree_intent` is a sub-step of that gated
+                    // `enqueue_tree_intent` is a sub-step of that gated
                     // intent, not a new emission — matches the
                     // `apply_edit_intent` pattern used elsewhere in
                     // this method.
-                    self.apply_tree_intent(TreeIntent::ToggleExpand { row_index });
+                    self.enqueue_tree_intent(TreeIntent::ToggleExpand { row_index });
                 }
             }
             Some(ColumnKind::Data) => {

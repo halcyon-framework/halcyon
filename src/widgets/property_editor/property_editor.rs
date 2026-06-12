@@ -28,7 +28,9 @@ use crate::core::ordered_selection::{
 use crate::core::scene::LAYER_CONTENT;
 use crate::core::scroll_container::HorizontalScrollLink;
 use crate::core::text_engine::compute_control_text_baseline_y;
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::core::widget::{
+    EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
+};
 use crate::engines::cell_mechanics::CellMechanicsSubstrate;
 use crate::engines::cell_source::CellSource;
 use crate::engines::hierarchical::{HierarchicalTabularSubstrate, HtsOwnership, SharedHts};
@@ -264,6 +266,9 @@ impl PropertyEditor {
 
                 // --- Validation feedback ---
                 validation_error: None,
+
+                // --- Deferred topology (SPEC-HAL-337 §4.1) ---
+                pending_topology_toggles: Vec::new(),
             })),
             ownership,
             header_height: DEFAULT_HEADER_HEIGHT,
@@ -306,6 +311,14 @@ impl PropertyEditor {
     /// Who constructed the topology this widget projects (SPEC-HAL-337 §2).
     pub fn ownership(&self) -> HtsOwnership {
         self.ownership
+    }
+
+    /// SPEC-HAL-337 §4.1: widget-level pass-through into the single gated
+    /// funnel (SPEC-HAL-260A §12.2). The permission gate runs inside the
+    /// core funnel — this adds no second entry path (INV-PE-INTENT-FUNNEL).
+    /// Exists for tests and programmatic intent dispatch.
+    pub(crate) fn dispatch_intent(&mut self, intent: PEIntent) -> bool {
+        self.core.borrow_mut().dispatch_intent(intent)
     }
 
     /// Register the Name column (also the tree column).
@@ -608,6 +621,23 @@ impl Default for PropertyEditor {
 }
 
 impl Widget for PropertyEditor {
+    fn update(&mut self, _dt: f32, _cx: &mut UpdateContext) {
+        // SPEC-HAL-337 §4.1 / INV-337-M1: the per-frame application hook.
+        // Tree(ToggleExpand) dispatches enqueued identity-resolved node
+        // ids during event routing; apply them here so this frame's
+        // layout sees the new topology. No choreography — the synchronous
+        // arm this replaces performed none (focus reconciliation in PE is
+        // owned by the selection path).
+        let mut core = self.core.borrow_mut();
+        if core.pending_topology_toggles.is_empty() {
+            return;
+        }
+        let ids = std::mem::take(&mut core.pending_topology_toggles);
+        for node_id in ids {
+            core.cms.hts_mut().toggle_by_id(node_id);
+        }
+    }
+
     fn layout(
         &mut self,
         cx: &mut LayoutContext,
