@@ -1326,12 +1326,32 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // Layout ScrollArea child (body) with body constraints.
         // Position it at the body region (below header).
         //
+        // INV-FINALITY-PROPAGATION: a tight height is the Stage-2.8 "final
+        // pass" signal for the ScrollArea below — the only pass allowed to
+        // commit scroll state. ListView must not fabricate it. When our own
+        // incoming height is loose (Flex measurement bound, SPEC-PM-005 §7),
+        // the forwarded height stays loose so the ScrollArea skips its
+        // commit; the Flex allocation pass arrives height-tight and commits
+        // normally. Fabricating tightness from the measurement committed a
+        // second, wrong max_scroll every frame — last writer won, clamping
+        // input 34px short and oscillating at the end stop (Workbench
+        // pipeline table, 2026-06-12; PM-009 class). Width stays tight as
+        // before: finality requires both axes, so the honest height alone
+        // gates it (Flex allocation is main-axis tight only, flex.rs).
+        //
         // Child order:
         // - children[0]: ScrollArea (body, required)
         // - children[1]: ListViewFooter (optional)
         if !children.is_empty() {
-            let body_constraints =
-                Constraints::new(available_width, available_width, body_height, body_height);
+            let height_is_tight =
+                (constraints.min_height - constraints.max_height).abs() < 0.01;
+            let body_min_height = if height_is_tight { body_height } else { 0.0 };
+            let body_constraints = Constraints::new(
+                available_width,
+                available_width,
+                body_min_height,
+                body_height,
+            );
             cx.layout_child(children[0], body_constraints);
 
             // Position child at body region (y = header_height).

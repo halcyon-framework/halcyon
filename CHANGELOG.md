@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.46.2-alpha] — 2026-06-12
+
+### Fixed
+- **ListView finality propagation — stop fabricating the ScrollArea's final pass** (`src/widgets/list_view/list_view.rs`) — Flex measures the ListView with a loose height bound (SPEC-PM-005 §7), and `ListView::layout` forwarded that as a tight height to its internal ScrollArea, fabricating the Stage-2.8 finality signal: the ScrollArea committed scroll state twice per frame with two different container heights, the measurement-bound commit landing last (PM-009 class — live probes showed max_y clamped at 103.0 instead of 137.2 and a 103↔111.6 end-stop oscillation: the Workbench pipeline table's unreachable last row and mushy stop). `layout()` now derives `height_is_tight` from its own incoming constraints and forwards `min_height = 0.0` when loose — the measurement pass skips the commit, the height-tight allocation pass commits exactly as before. One commit per frame, the correct one; no layout sizes change. TreeView/PE finality audit follows separately. Gate: check 0 errors; `list` 11/11; `scroll` 137 passed (2 pre-existing pm004 name-matches); showcase compiles clean; interactively confirmed (one PROBE-A line per frame, max_y=137.2 held, mush gone) before probe removal.
+
 ## [0.46.1-alpha] — 2026-06-12
 
 ### Fixed
