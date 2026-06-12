@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.45.3-alpha] — 2026-06-12
+
+### Fixed
+- **Selection toggle reachable on macOS — `ctrl || meta` in TimelineCanvas** (`src/widgets/timeline_canvas.rs`, `examples/timeline_strip.rs`) — the canvas's toggle branch checked `pe.modifiers.ctrl` only, but macOS converts Ctrl+primary-click into a secondary click at the OS level, so toggle attempts arrived as right-clicks and fired `ContextMenu` intents instead. Now `ctrl || meta` per the house convention (TreeView body, PE body, List policy) — Cmd+click toggles on macOS; Ctrl+click remains the macOS context-menu gesture, unchanged. The `timeline_strip` banner names the chord. Gate: check 0 errors; `timeline_strip` example compiles clean.
+
 ## [0.45.2-alpha] — 2026-06-12
 
 ### Fixed

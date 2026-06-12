@@ -834,7 +834,7 @@ impl Widget for TimelineCanvas {
                         match target {
                             Some((id, zone)) => {
                                 // SPEC-HAL-135: commit on press.
-                                let action = if pe.modifiers.ctrl {
+                                let action = if pe.modifiers.ctrl || pe.modifiers.meta {
                                     OrderedSelectionAction::Toggle { key: id }
                                 } else if pe.modifiers.shift {
                                     OrderedSelectionAction::ExtendTo { key: id }

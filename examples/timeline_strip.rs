@@ -274,7 +274,7 @@ impl Screen for TimelineStripScreen {
         println!("Interaction:");
         println!("  Ctrl+wheel  zoom about the cursor");
         println!("  Shift+wheel scroll horizontally");
-        println!("  Click       select (accent outline); Ctrl+click toggles");
+        println!("  Click       select (accent outline); Cmd/Ctrl+click toggles");
         println!("  Click empty clear selection");
         println!("  Right-click ContextMenu intent (logged)");
         println!("  Double-click Activate intent (logged)");
