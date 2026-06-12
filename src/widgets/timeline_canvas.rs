@@ -12,9 +12,9 @@
 // SPEC-PM-009-R3: All paint geometry lives in the pure functions below;
 //             hit-testing (interaction task) calls the same functions.
 //
-// Interaction is NOT implemented here: no handle_event override exists, so
-// the canvas is inert beyond painting (Display tier). FORBID-336-1/2/3 hold
-// by construction until the interaction task lands.
+// Interaction is implemented per TemporalCanvasPolicy (SPEC-HAL-336 §2):
+// Display navigates the viewport only; Select adds selection and activation
+// intents; Edit adds drag-move and drag-resize intents.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -53,9 +53,9 @@ const ARROW_HEAD: f32 = 5.0;
 const MARKER_GLYPH: f32 = 8.0;
 pub(crate) const RESIZE_GRIP: f32 = 4.0;
 
-/// SPEC-HAL-336 §2: interaction policy. Display renders and (in the
-/// interaction task) navigates the viewport only; Select adds selection and
-/// activation intents; Edit adds drag-move and drag-resize intents.
+/// SPEC-HAL-336 §2: interaction policy. Display renders and navigates the
+/// viewport only; Select adds selection and activation intents; Edit adds
+/// drag-move and drag-resize intents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TemporalCanvasPolicy {
     #[default]
