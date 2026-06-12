@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.43.0-alpha] — 2026-06-12
+
+### Added
+- **SPEC-HAL-337 stage 3 — TreeView topology-intent funnel** (`src/widgets/tree_view/{body,tree_view,mod}.rs`, `src/tests/tree_view_intent_funnel.rs` new, `src/tests/mod.rs`) — structural topology mutation leaves event routing (§4.1 / INV-337-M1): new `TreeTopologyIntent` enum (`Toggle`/`Expand`/`Collapse`/`ExpandSubtree`/`CollapseSubtree`) and `topology_intents` queue on `TreeViewCore`; all five mutation sites (body DoubleClick arm, disclosure-toggle closure, Right-expand, Cmd/Ctrl+Right, Left-collapse, Cmd/Ctrl+Left keyboard arms) now enqueue + invalidate, and a new `TreeView::update` per-frame hook drains the queue before layout with `ensure_focus_visible`/`request_scroll_to_focus` choreography gated once per batch on `revision()` change. `enqueue_topology_intent` is the pub(crate) funnel entry; selection branches stay byte-identical (INV-337-M2); HTS remains sole topology authority (INV-TV-1). Documented deltas: Cmd/Ctrl+Right/Left consume whenever a focused row exists, and application moves to the same frame's update before layout. Three INV-337-M1 tests (deferral until update, toggle round-trip, empty-queue no-op). Gate: check 0 errors; funnel 3/3; `tree` filter 86/86.
+
 ## [0.42.0-alpha] — 2026-06-11
 
 ### Added

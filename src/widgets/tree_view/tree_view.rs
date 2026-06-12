@@ -29,7 +29,7 @@ use crate::core::ordered_selection::{
 };
 use crate::core::paint::LAYER_CONTENT;
 use crate::core::scroll_container::HorizontalScrollLink;
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget};
+use crate::core::widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget};
 use crate::engines::cell_mechanics::CellMechanicsSubstrate;
 use crate::engines::cell_source::CellSource;
 use crate::engines::hierarchical::{
@@ -41,7 +41,7 @@ use crate::widgets::cell_editor_factory::DefaultCellEditorFactory;
 use crate::widgets::tabular_view::column::{ColumnId, ColumnModel, ColumnScrollDomain};
 use crate::widgets::tabular_view::row::RowId;
 
-use super::body::{TREE_INDENT_STEP, TreeViewBody, TreeViewCore};
+use super::body::{TREE_INDENT_STEP, TreeTopologyIntent, TreeViewBody, TreeViewCore};
 use super::footer::TreeViewFooter;
 
 /// Ensure the focused node is visible after an expand/collapse/toggle.
@@ -229,6 +229,7 @@ impl TreeView {
                 scale_factor: 1.0,
                 row_widget_factory: None,
                 cell_source: None,
+                topology_intents: Vec::new(),
             })),
             hts,
             ownership,
@@ -356,6 +357,14 @@ impl TreeView {
     /// Who constructed the topology this widget projects (SPEC-HAL-337 §2).
     pub fn ownership(&self) -> HtsOwnership {
         self.ownership
+    }
+
+    /// SPEC-HAL-337 §4.1: enqueue a topology intent for application by the
+    /// per-frame hook (`Widget::update`) before the next layout. The funnel
+    /// entry for event handlers and tests. Programmatic consumer mutation
+    /// outside event routing may keep using the direct substrate API.
+    pub(crate) fn enqueue_topology_intent(&self, intent: TreeTopologyIntent) {
+        self.core.borrow_mut().topology_intents.push(intent);
     }
 
     /// SPEC-HAL-313 §3.5: Set expansion policy.
@@ -601,24 +610,23 @@ impl TreeView {
             return true;
         }
 
-        // Cmd/Ctrl + Right: recursively expand subtree.
+        // Cmd/Ctrl + Right: recursively expand subtree (deferred, INV-337-M1).
+        // Consumes whenever a focused row exists; the substrate decides
+        // whether anything changes (documented delta, this task).
         if (event.key_code == KeyCode::Right || event.key_code == KeyCode::Character('l'))
             && (event.modifiers.ctrl || event.modifiers.meta)
         {
             let mut core = self.core.borrow_mut();
             if let Some(focus_id) = core.selection.focus_key {
-                if core.cms.hts_mut().expand_subtree_by_id(focus_id) {
-                    let fresh = core.cms.hts_mut().visible_rows();
-                    ensure_focus_visible(&mut core, &fresh);
-                    request_scroll_to_focus(&mut core);
-                    let body_id = core.body_widget_id;
-                    drop(core);
-                    cx.invalidate_layout();
-                    if let Some(bid) = body_id {
-                        cx.invalidate_layout_by_id(bid);
-                    }
-                    return true;
+                core.topology_intents
+                    .push(TreeTopologyIntent::ExpandSubtree { node_id: focus_id });
+                let body_id = core.body_widget_id;
+                drop(core);
+                cx.invalidate_layout();
+                if let Some(bid) = body_id {
+                    cx.invalidate_layout_by_id(bid);
                 }
+                return true;
             }
             drop(core);
             return false;
@@ -635,11 +643,9 @@ impl TreeView {
                 let vr = &visible[vi];
                 let node_id = vr.node_id;
                 if vr.has_children && !vr.expanded {
-                    // Expand collapsed parent.
-                    core.cms.hts_mut().expand_by_id(node_id);
-                    let fresh = core.cms.hts_mut().visible_rows();
-                    ensure_focus_visible(&mut core, &fresh);
-                    request_scroll_to_focus(&mut core);
+                    // Expand collapsed parent (deferred, INV-337-M1).
+                    core.topology_intents
+                        .push(TreeTopologyIntent::Expand { node_id });
                     let body_id = core.body_widget_id;
                     drop(core);
                     cx.invalidate_layout();
@@ -667,24 +673,23 @@ impl TreeView {
             return false;
         }
 
-        // Cmd/Ctrl + Left: recursively collapse subtree.
+        // Cmd/Ctrl + Left: recursively collapse subtree (deferred, INV-337-M1).
+        // Consumes whenever a focused row exists; the substrate decides
+        // whether anything changes (documented delta, this task).
         if (event.key_code == KeyCode::Left || event.key_code == KeyCode::Character('h'))
             && (event.modifiers.ctrl || event.modifiers.meta)
         {
             let mut core = self.core.borrow_mut();
             if let Some(focus_id) = core.selection.focus_key {
-                if core.cms.hts_mut().collapse_subtree_by_id(focus_id) {
-                    let fresh = core.cms.hts_mut().visible_rows();
-                    ensure_focus_visible(&mut core, &fresh);
-                    request_scroll_to_focus(&mut core);
-                    let body_id = core.body_widget_id;
-                    drop(core);
-                    cx.invalidate_layout();
-                    if let Some(bid) = body_id {
-                        cx.invalidate_layout_by_id(bid);
-                    }
-                    return true;
+                core.topology_intents
+                    .push(TreeTopologyIntent::CollapseSubtree { node_id: focus_id });
+                let body_id = core.body_widget_id;
+                drop(core);
+                cx.invalidate_layout();
+                if let Some(bid) = body_id {
+                    cx.invalidate_layout_by_id(bid);
                 }
+                return true;
             }
             drop(core);
             return false;
@@ -701,11 +706,9 @@ impl TreeView {
                 let vr = &visible[vi];
                 let node_id = vr.node_id;
                 if vr.expanded {
-                    // Collapse expanded node.
-                    core.cms.hts_mut().collapse_by_id(node_id);
-                    let fresh = core.cms.hts_mut().visible_rows();
-                    ensure_focus_visible(&mut core, &fresh);
-                    request_scroll_to_focus(&mut core);
+                    // Collapse expanded node (deferred, INV-337-M1).
+                    core.topology_intents
+                        .push(TreeTopologyIntent::Collapse { node_id });
                     let body_id = core.body_widget_id;
                     drop(core);
                     cx.invalidate_layout();
@@ -829,6 +832,45 @@ impl Default for TreeView {
 }
 
 impl Widget for TreeView {
+    fn update(&mut self, _dt: f32, _cx: &mut UpdateContext) {
+        // SPEC-HAL-337 §4.1 / INV-337-M1: the per-frame application hook.
+        // Event handlers enqueued topology intents and invalidated layout;
+        // apply them here so this frame's layout sees the new topology.
+        let mut core = self.core.borrow_mut();
+        if core.topology_intents.is_empty() {
+            return;
+        }
+        let intents = std::mem::take(&mut core.topology_intents);
+        let rev_before = core.cms.hts().revision();
+        for intent in intents {
+            match intent {
+                TreeTopologyIntent::Toggle { node_id } => {
+                    core.cms.hts_mut().toggle_by_id(node_id);
+                }
+                TreeTopologyIntent::Expand { node_id } => {
+                    core.cms.hts_mut().expand_by_id(node_id);
+                }
+                TreeTopologyIntent::Collapse { node_id } => {
+                    core.cms.hts_mut().collapse_by_id(node_id);
+                }
+                TreeTopologyIntent::ExpandSubtree { node_id } => {
+                    core.cms.hts_mut().expand_subtree_by_id(node_id);
+                }
+                TreeTopologyIntent::CollapseSubtree { node_id } => {
+                    core.cms.hts_mut().collapse_subtree_by_id(node_id);
+                }
+            }
+        }
+        // Choreography once per batch, only when the topology actually
+        // changed — revision() bumps on any state mutation, so the gate
+        // preserves the pre-funnel no-change-no-scroll behavior exactly.
+        if core.cms.hts().revision() != rev_before {
+            let fresh = core.cms.hts_mut().visible_rows();
+            ensure_focus_visible(&mut core, &fresh);
+            request_scroll_to_focus(&mut core);
+        }
+    }
+
     fn layout(
         &mut self,
         cx: &mut LayoutContext,

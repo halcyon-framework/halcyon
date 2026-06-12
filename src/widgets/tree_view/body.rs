@@ -41,7 +41,7 @@ use crate::engines::hierarchical::VisibleRow;
 use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy};
 use crate::widgets::tabular_view::expandable_row_host::ExpandableRowHost;
 
-use super::tree_view::{SEPARATOR_HIT_HALF_WIDTH, ensure_focus_visible};
+use super::tree_view::SEPARATOR_HIT_HALF_WIDTH;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use crate::widgets::disclosure_toggle::DisclosureToggle;
 use crate::widgets::tabular_view::column::ColumnId;
@@ -61,6 +61,18 @@ const GUIDE_LINE_WIDTH: f32 = 1.0;
 // Shared state between TreeView (composite) and TreeViewBody (content widget).
 // Mirrors ListViewCore pattern (Rc<RefCell> shared ownership).
 // =============================================================================
+
+/// SPEC-HAL-337 §4.1 / INV-337-M1: deferred topology intents. Event handlers
+/// enqueue; `TreeView::update` (the per-frame application hook) drains and
+/// applies before layout. INV-TV-1: HTS stays the sole topology authority —
+/// intents name nodes, the substrate decides what changes.
+pub(crate) enum TreeTopologyIntent {
+    Toggle { node_id: u64 },
+    Expand { node_id: u64 },
+    Collapse { node_id: u64 },
+    ExpandSubtree { node_id: u64 },
+    CollapseSubtree { node_id: u64 },
+}
 
 pub(crate) struct TreeViewCore {
     pub(crate) cms: CellMechanicsSubstrate,
@@ -112,6 +124,9 @@ pub(crate) struct TreeViewCore {
     /// per-realization `realized_cell_values` cache at end of layout from
     /// this source; paint reads only from the cache (SPEC-PM-016-R1).
     pub(crate) cell_source: Option<Rc<RefCell<dyn CellSource>>>,
+    /// SPEC-HAL-337 §4.1 / INV-337-M1: topology intents enqueued during
+    /// event routing, drained by `TreeView::update` before layout.
+    pub(crate) topology_intents: Vec<TreeTopologyIntent>,
 }
 
 // =============================================================================
@@ -400,11 +415,17 @@ impl Widget for TreeViewBody {
                     }
                     existing
                 } else {
-                    // Create new disclosure toggle with callback routed to HTS.
-                    // Toggle is immediate — HTS is sole topology authority.
+                    // Create new disclosure toggle with callback routed to the
+                    // topology-intent funnel (SPEC-HAL-337 INV-337-M1). The
+                    // toggle's own Up arm invalidates layout after the callback;
+                    // TreeView::update applies the intent before that frame's
+                    // layout. HTS stays sole topology authority.
                     let core_rc = self.core.clone();
                     let dt = DisclosureToggle::new(vr.expanded).on_toggle(move || {
-                        core_rc.borrow_mut().cms.hts_mut().toggle_by_id(node_id);
+                        core_rc
+                            .borrow_mut()
+                            .topology_intents
+                            .push(TreeTopologyIntent::Toggle { node_id });
                     });
                     // Disclosure tag = bit 0 = 0 (`node_id << 1`). Cell-
                     // editor pools use bit 0 = 1, making the two pools
@@ -946,11 +967,13 @@ impl Widget for TreeViewBody {
                         let vr = &self.visible_rows[vi];
                         if vr.has_children {
                             let node_id = vr.node_id;
-                            let mut core = self.core.borrow_mut();
-                            core.cms.hts_mut().toggle_by_id(node_id);
-                            let fresh = core.cms.hts_mut().visible_rows();
-                            ensure_focus_visible(&mut core, &fresh);
-                            drop(core);
+                            // SPEC-HAL-337 INV-337-M1: enqueue; TreeView::update
+                            // applies before this frame's layout. Focus
+                            // choreography runs in the drain.
+                            self.core
+                                .borrow_mut()
+                                .topology_intents
+                                .push(TreeTopologyIntent::Toggle { node_id });
                             cx.invalidate_layout();
                             return true;
                         }

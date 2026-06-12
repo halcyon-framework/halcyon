@@ -88,5 +88,6 @@ mod toast_manager;
 mod tree;
 mod tree_row_provider;
 mod tree_substrate;
+mod tree_view_intent_funnel;
 mod tree_view_shared_hts;
 mod treeview_smoke;
