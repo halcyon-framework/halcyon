@@ -109,15 +109,23 @@ All values from the shared resolution and the frame's row geometry. Hit-testing 
 
 | Input | Tier | Effect |
 |---|---|---|
-| Wheel / Shift+wheel | Display+ | `engine.scroll_by_px` (horizontal) |
-| Wheel (vertical, bound mode) | Display+ | forwarded to the row provider's scroll owner |
-| Ctrl+wheel | Display+ | `engine.zoom_at(cursor_x, factor)` — INV-335-G3 anchor law |
-| Click on interval | Select+ | `TemporalIntent::Select { id, modifiers }`; selection semantics per SPEC-HAL-135 (commit on press) |
+| Wheel, no modifiers | Display+ | two-axis pan: `delta_x` → `engine.scroll_by_px`; `delta_y` → `TemporalIntent::VerticalPanBy { dy }` in bound mode (no vertical domain in free mode) |
+| Shift+wheel | Display+ | horizontal pan from a vertical-wheel device: `engine.scroll_by_px(delta_y)` |
+| Cmd/Ctrl+wheel | Display+ | `engine.zoom_at(cursor_x, factor)` — wheel up zooms in, down zooms out; INV-335-G3 anchor law |
+| Space held + primary drag | Display+ | hand tool, two-axis pan, content follows the pointer: `dx` → `engine.scroll_by_px(-dx)`; `dy` → `VerticalPanBy { dy: -dy }` (bound mode); suppresses selection and Edit-drag arms while active |
+| Primary press on interval | Select+ | `TemporalIntent::Select { id, modifiers }`; selection semantics per SPEC-HAL-135 (commit on press) |
 | Double-click / Enter on focused | Select+ | `TemporalIntent::Activate` |
-| Click empty | Select+ | `TemporalIntent::DeselectAll`; empty-space rule per SPEC-HAL-135 (commit on press) |
-| Right-click | Select+ | `TemporalIntent::ContextMenu { id, ts }` |
+| Primary press on empty | Select+ | `TemporalIntent::DeselectAll`; empty-space rule per SPEC-HAL-135 (commit on press) |
+| Secondary press | Select+ | `TemporalIntent::ContextMenu { id, ts }` (on press, not release) |
 | Drag interval body | Edit | `DragMove` intent stream; ghost = application-fed Preview layer |
 | Drag interval end edge (4px grip) | Edit | `DragResize` intent stream |
+
+`VerticalPanBy { dy }` is a deferred product: the canvas never scrolls rows itself
+(FORBID-337-2); the composition applies `dy` through the row provider's single
+vertical-scroll path (INV-337-S1 / FORBID-337-4). Sign convention matches
+ScrollArea: positive `dy` advances `scroll_y`. Keyboard: Space is the pan
+modifier and is unbound from `ToggleFocused`; toggling remains available via
+Cmd/Ctrl+click. Enter remains Activate.
 
 **INV-336-I1:** Every row in this table terminates in an engine call or an enqueued intent. The canvas mutates no application state, ever (INV-335-I1).
 
