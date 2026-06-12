@@ -2502,56 +2502,33 @@ impl EventRouter {
     ) {
         // Check preconditions before consuming the memory
         let Some(last_focus) = domain_state.focus_manager.take_last_focus() else {
-            tracing::warn!(
-                "try_restore_focus: BAIL — no remembered focus (take_last_focus returned None)"
-            );
             return;
         };
 
         // Condition 1: No widget currently focused (don't overwrite user-triggered focus)
         if domain_state.focus_manager.focused().is_some() {
-            tracing::warn!(
-                "try_restore_focus: BAIL — another widget already focused; dropping memory for {:?}",
-                last_focus.0
-            );
             // DO NOT re-store memory — user intent overrides memory
             return;
         }
 
         // Condition 2: No focus scope is active
         if domain_state.focus_manager.active_scope().is_some() {
-            tracing::warn!(
-                "try_restore_focus: BAIL — active focus scope blocks restore for {:?}",
-                last_focus.0
-            );
             // memory already consumed by take_last_focus(); do NOT restore it
             return;
         }
 
         // Condition 3: Widget must exist
         if !self.widget_exists(tree, last_focus) {
-            tracing::warn!(
-                "try_restore_focus: BAIL — widget {:?} no longer exists in tree (tree rebuilt?)",
-                last_focus.0
-            );
             return;
         }
 
         // Condition 4: Widget must be focusable
         if !self.is_widget_focusable(tree, last_focus) {
-            tracing::warn!(
-                "try_restore_focus: BAIL — widget {:?} exists but no longer focusable",
-                last_focus.0
-            );
             return;
         }
 
         // All conditions passed - restore focus
         self.request_focus_for_widget(tree, last_focus, domain_state);
-        tracing::warn!(
-            "try_restore_focus: SUCCESS — restored focus to widget {:?}",
-            last_focus.0
-        );
     }
 
     /// SPEC-HAL-038 Stage 2: Handle Tab key navigation.

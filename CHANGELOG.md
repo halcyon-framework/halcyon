@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.45.5-alpha] — 2026-06-12
+
+### Removed
+- **Diagnosis-era tracing in `try_restore_focus`** (`src/core/event_router.rs`) — six `tracing::warn!` calls removed under the logging law: the function logged at WARN on every path, including the routine cold-start no-memory case (multiple times per session), all four normal-lifecycle bail conditions, and the success path (SUCCESS at warn level — categorical diagnosis residue). Control flow, `take_last_focus` consumption order, do-not-re-store semantics, and `request_focus_for_widget` byte-identical. Gate: check 0 errors; `event_router` filter 7/7; `try_restore_focus:` zero hits in src/.
+
 ## [0.45.4-alpha] — 2026-06-12
 
 ### Removed
