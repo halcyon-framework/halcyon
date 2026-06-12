@@ -32,6 +32,7 @@ use crate::engines::temporal::{
     IntervalEdge, IntervalId, IntervalLayer, IntervalStyle, LaneLayoutEngine, MarkerStyle,
     TemporalFrameSnapshot, TemporalIntent, TemporalSubstrate, TimeGeometryEngine,
 };
+pub use crate::engines::temporal::RowGeometry;
 use crate::model::time::{TimeRange, Timestamp};
 use crate::renderer::path::Path;
 use crate::utils::id::WidgetInternalId;
@@ -61,15 +62,6 @@ pub enum TemporalCanvasPolicy {
     Display,
     Select,
     Edit,
-}
-
-/// Frame-resolved row geometry from the row authority (INV-335-R2).
-/// `y` is relative to the canvas top.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct RowGeometry {
-    pub id: u64,
-    pub y: f32,
-    pub height: f32,
 }
 
 // =============================================================================

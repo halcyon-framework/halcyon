@@ -7,6 +7,7 @@
 // =============================================================================
 
 pub mod descriptors;
+pub mod hts_rows;
 pub mod interval_projection;
 pub mod lane_layout;
 pub mod substrate;
@@ -17,6 +18,7 @@ pub use descriptors::{
     IntervalStyle, MarkerDescriptor, MarkerStyle, RowBandDescriptor, TemporalDescriptors,
     TemporalInvalidationEvent,
 };
+pub use hts_rows::{RowGeometry, hts_rows};
 pub use interval_projection::{IntervalProjection, TemporalFrameSnapshot};
 pub use lane_layout::{LaneLayoutEngine, LanePolicy, MAX_LANES};
 pub use substrate::{SharedTemporalSubstrate, TemporalIntent, TemporalSubstrate, TimeContext};

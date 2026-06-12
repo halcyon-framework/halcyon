@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.45.0-alpha] — 2026-06-12
+
+### Added
+- **SPEC-HAL-337 §5 — the FORBID-337-2 adapter: `engines::temporal::hts_rows`** (`src/engines/temporal/hts_rows.rs` new, `src/engines/temporal/mod.rs`, `src/widgets/timeline_canvas.rs`, `src/tests/temporal_hts_rows.rs` new, `src/tests/mod.rs`) — the sanctioned HTS → timeline boundary: `hts_rows(&SharedHts) -> Vec<RowGeometry>` derives per-frame viewport-space row geometry exclusively from the substrate's published read surface (`visible_window` + `row_height` + `scroll_offset`, INV-337-R1); timeline widgets never hold `SharedHts` (FORBID-337-2) and no consumer re-implements the virtualization arithmetic. `RowGeometry` relocated from `widgets::timeline_canvas` to the engine (engines do not depend on widgets; the widget re-exports it so the old path stays valid — both prior references were canvas-internal). INV-HTSROWS-1 names the fixed-row-height contract (`visible_window` publishes no per-row heights; variable-height bound mode is a SPEC question first). Empty topology → empty `Vec` → free mode per the §7 seam. Three tests (unscrolled viewport mapping, scrolled partial first row in `(-height, 0]`, empty-topology free mode). Wiring into compositions is out of scope — the bound Gantt waits on the §9 selection ruling. Gate: check 0 errors; hts_rows 3/3; `temporal` filter 45/45; `check --examples` fails only on pre-existing E0061 arity drift (boundary_test / min_hit_test / border_focus), proven identical on clean HEAD.
+
 ## [0.44.0-alpha] — 2026-06-12
 
 ### Changed
