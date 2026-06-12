@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.45.4-alpha] — 2026-06-12
+
+### Removed
+- **ALPHA-PROBE diagnostic residue in `Batcher::add_rect`** (`src/renderer/batcher.rs`) — leftover alpha-blending diagnosis instrumentation removed under the logging law: a `debug_assertions`-gated static-counter block logging the first 10 rects of every debug run at INFO in the renderer hot path. Observation-only; primitive emission untouched. Gate: check 0 errors; `batcher` filter 69 passed / 6 failed — the 6 are the pre-existing stale pm004/stage17 SDF-pipeline tests documented since 2026-06-08, unrelated to this removal.
+
 ## [0.45.3-alpha] — 2026-06-12
 
 ### Fixed
