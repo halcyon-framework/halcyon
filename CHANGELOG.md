@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.46.1-alpha] — 2026-06-12
+
+### Fixed
+- **Occlusion-aware scroll domain — content clears the opposing overlay scrollbar** (`src/widgets/scroll_area.rs`) — `max_scroll = content − viewport` used the full container as viewport while the overlay scrollbar occludes a `thickness` strip of it, leaving the last `thickness` px of content permanently under the bar at max scroll (Workbench pipeline table: last row half-hidden and unreachable, thumb stopping at the corner, wheel rubber-banding). `layout()` now computes a `domain_viewport` = container minus the occluded strip per axis (visibility from the previous frame's content extent — frame-driven convergence, SPEC-PM-005 discipline) and feeds it to `state.set_viewport_extent`, `smooth.set_viewport_size`, and the INV-SCROLL-DOMAIN-CLOSED assertion. Drag mapping, thumb math, and reveal inherit the corrected domain through `state.viewport_extent` with zero edits; child constraints and virtualization untouched — zero reflow. Both axes fixed symmetrically. Gate: check 0 errors; `scroll` filter 137 passed (2 fails = pre-existing pm004 batcher tests, name-matched only); `list` 11/11; showcase example compiles clean.
+
 ## [0.46.0-alpha] — 2026-06-12
 
 ### Changed

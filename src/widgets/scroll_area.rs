@@ -1242,7 +1242,28 @@ impl Widget for ScrollArea {
         };
 
         // =======================================================================
+        // Child-facing viewport: the full container. Child constraints and
+        // virtualization are unchanged by overlay-scrollbar occlusion.
         let content_viewport_size = container_size;
+
+        // SPEC-HAL-110 §18 / INV-SCROLL-DOMAIN-CLOSED (occlusion-aware): an
+        // overlay scrollbar occludes a `thickness` strip of the container on
+        // its edge, so the OPPOSING axis's scroll domain must extend past
+        // that strip — otherwise the last `thickness` px of content are
+        // unreachable at max scroll (Workbench pipeline-table regression,
+        // 2026-06-12). Bar visibility derives from the previous frame's
+        // content extent: frame-driven convergence, no same-pass relayout
+        // (SPEC-PM-005 discipline). Only the scroll domain changes; child
+        // layout is untouched.
+        let bar_thickness = self.scrollbar_v.config.thickness;
+        let hbar_occludes = self.enable_scrollbar_h
+            && self.state.content_extent.width > container_size.width + 0.5;
+        let vbar_occludes = self.enable_scrollbar_v
+            && self.state.content_extent.height > container_size.height + 0.5;
+        let domain_viewport = Size::new(
+            container_size.width - if vbar_occludes { bar_thickness } else { 0.0 },
+            container_size.height - if hbar_occludes { bar_thickness } else { 0.0 },
+        );
 
         self.container_size = container_size;
         self.content_offset = 0.0;
@@ -1327,14 +1348,16 @@ impl Widget for ScrollArea {
             // INV-VIEWPORT-ORIGIN-ZERO: viewport_extent = container (no offset).
             // =======================================================================
             //
-            // viewport_extent = container_size (for scroll domain: max_scroll formula).
+            // viewport_extent = domain_viewport: the container minus any strip
+            // occluded by a visible opposing overlay scrollbar (occlusion-aware
+            // INV-SCROLL-DOMAIN-CLOSED). max_scroll = content_extent - viewport_extent
+            // therefore lets content clear the bar.
             // content_extent = child content + 2*root_inset (padding in scroll domain).
             //
-            // NOTE: viewport_extent is used for max_scroll = content_extent - viewport_extent.
             // The reveal calculation in resolve_reveal_rect() must account for root_inset
             // separately, since the VISIBLE viewport is container - 2*root_inset.
             // =======================================================================
-            self.state.set_viewport_extent(container_size);
+            self.state.set_viewport_extent(domain_viewport);
 
             // SPEC-HAL-086 Stage 8 (REVISED): Since we always pass finite viewport width,
             // child should always return finite content_size. Set content_extent directly.
@@ -1353,7 +1376,7 @@ impl Widget for ScrollArea {
             // Sync geometry to smooth container for frame-driven visual smoothing.
             // smooth mirrors state extents so update_visual() clamps correctly.
             // INV-ROOT-INSET-SCROLLABLE: Use same expanded extents as state.
-            self.smooth.set_viewport_size(container_size);
+            self.smooth.set_viewport_size(domain_viewport);
             self.smooth.set_content_size(content_size);
 
             // Stage 2.5: Clamp smooth offsets to new valid range on resize.
@@ -1436,14 +1459,14 @@ impl Widget for ScrollArea {
 
             // Verify max_scroll formula: max_scroll_y = child_content - content_viewport_size
             // This equals (content_extent - viewport_extent) with expanded extents.
-            let expected_max_y = (content_size.height - content_viewport_size.height).max(0.0);
+            let expected_max_y = (content_size.height - domain_viewport.height).max(0.0);
             debug_assert!(
                 (max_scroll.y - expected_max_y).abs() < 0.01,
-                "INV-SCROLL-DOMAIN-CLOSED VIOLATION: max_scroll.y ({}) != child_content ({}) - content_viewport ({}).  \
+                "INV-SCROLL-DOMAIN-CLOSED VIOLATION: max_scroll.y ({}) != child_content ({}) - domain_viewport ({}).  \
                  Formula mismatch.",
                 max_scroll.y,
                 content_size.height,
-                content_viewport_size.height
+                domain_viewport.height
             );
 
             // NOTE: logical_offset may temporarily exceed max_scroll during Flex measurement pass.
