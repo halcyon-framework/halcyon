@@ -3,7 +3,7 @@
 ### *The Assembled Node Graph Editing Surface*
 
 **Author:** Daedalus
-**Status:** Draft (Binding upon adoption)
+**Status:** Binding
 **Depends on:**
 
 * SPEC-HAL-002 (Constitution & Architectural Invariants)

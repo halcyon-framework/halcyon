@@ -3,7 +3,7 @@
 ### *Fuzzy-Search Overlay for Adding Nodes to the Canvas*
 
 **Author:** JC
-**Status:** Draft (Binding upon adoption)
+**Status:** Binding
 **Depends on:**
 
 * SPEC-HAL-002 (Constitution & Architectural Invariants)
@@ -71,7 +71,7 @@ Search reads from `NodeTypeCatalog`; it never inserts, removes, or mutates node 
 # 4. Search Behavior
 
 **INV-291-S1: Fuzzy Match**
-Search query fuzzy-matches against node type name AND category. Same algorithm as ActionPalette (`update_search`).
+Search query fuzzy-matches against node type name AND category using the canonical fuzzy-search scoring owned by `ActionRegistry::search` / `ActionRegistry::search_fuzzy`. `ActionPalette::update_search` is an existing UI consumer of that registry search, not the algorithm owner.
 
 **INV-291-S2: Pre-Filter (Dangling Wire)**
 When opened from a dangling wire (INV-291-T4), results are filtered to only show node types that have a compatible port:

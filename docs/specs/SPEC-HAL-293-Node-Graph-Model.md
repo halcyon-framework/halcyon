@@ -3,7 +3,7 @@
 ### *Pure Data Model for Node Graphs with Undo/Redo and Validation*
 
 **Author:** JC
-**Status:** Draft (Binding upon adoption)
+**Status:** Binding
 **Depends on:**
 
 * SPEC-HAL-002 (Constitution & Architectural Invariants)

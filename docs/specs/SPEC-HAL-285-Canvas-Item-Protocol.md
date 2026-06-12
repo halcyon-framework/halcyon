@@ -3,7 +3,7 @@
 ### *Read-Only Projected Elements on an Infinite Canvas*
 
 **Author:** JC
-**Status:** Draft (Binding upon adoption)
+**Status:** Binding
 **Depends on:**
 
 * SPEC-HAL-002 (Constitution & Architectural Invariants)

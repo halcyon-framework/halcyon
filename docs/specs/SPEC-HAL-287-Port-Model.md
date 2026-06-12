@@ -3,7 +3,7 @@
 ### *Typed Input/Output Ports on Nodes*
 
 **Author:** JC
-**Status:** Draft (Binding upon adoption)
+**Status:** Binding
 **Depends on:**
 
 * SPEC-HAL-002 (Constitution & Architectural Invariants)

@@ -3,7 +3,7 @@
 ### *The Rectangular Block Element in a Node Graph*
 
 **Author:** JC
-**Status:** Draft (Binding upon adoption)
+**Status:** Binding
 **Depends on:**
 
 * SPEC-HAL-002 (Constitution & Architectural Invariants)

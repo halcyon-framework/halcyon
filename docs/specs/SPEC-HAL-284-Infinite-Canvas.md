@@ -3,7 +3,7 @@
 ### *Foundation Primitive for Node Editors, Whiteboards, Diagram Tools, and Map-Style UIs*
 
 **Author:** JC
-**Status:** Draft (Binding upon adoption)
+**Status:** Binding
 **Depends on:**
 
 * SPEC-HAL-002 (Constitution & Architectural Invariants)

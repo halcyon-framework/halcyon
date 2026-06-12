@@ -3,7 +3,7 @@
 ### *Creating and Modifying Wire Connections Between Ports*
 
 **Author:** JC
-**Status:** Draft (Binding upon adoption)
+**Status:** Binding
 **Depends on:**
 
 * SPEC-HAL-002 (Constitution & Architectural Invariants)

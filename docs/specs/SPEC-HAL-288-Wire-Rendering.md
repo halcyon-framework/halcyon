@@ -3,7 +3,7 @@
 ### *Visual Lines and Curves Connecting Node Ports*
 
 **Author:** JC
-**Status:** Draft (Binding upon adoption)
+**Status:** Binding
 **Depends on:**
 
 * SPEC-HAL-002 (Constitution & Architectural Invariants)
