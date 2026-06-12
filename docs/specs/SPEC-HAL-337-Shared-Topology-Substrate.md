@@ -68,7 +68,8 @@ The ownership exemption is abolished. The lawful channel depends on the mutation
 uniformly for **all** consumers including TreeView itself.
 
 **4.1 Structural state** — topology (expand/collapse/toggle, `set_tree_data`), column
-model, row heights, anything that changes row count, order, or content extent:
+model structure (add/remove/reorder), row heights, anything that changes row count,
+order, or content extent:
 
 - **INV-337-M1** — MUST NOT be mutated during event routing (Constitution §3.2). Event
   handlers enqueue an intent; application of the intent occurs in the deferred phase
@@ -79,11 +80,17 @@ model, row heights, anything that changes row count, order, or content extent:
   DoubleClick arm, the disclosure-toggle activation path, and TreeView keyboard
   expand/collapse. These migrate onto a TreeView topology-intent funnel mirroring PE's.
 
-**4.2 Interaction state** — vertical scroll, viewport dimensions, hover, selection:
+**4.2 Interaction state** — vertical scroll, viewport dimensions, hover, selection, and
+active column resize (JC ruling, 2026-06-12: the resize drag is a gesture — live width
+streaming preserves the established preview behavior; the gesture ends at
+`finalize_resize` / `cancel_resize`):
 
 - **INV-337-M2** — Event-phase writes remain lawful through their existing single channels
   (SPEC-HAL-135 commit-on-press for selection; viewport sync at layout for layout-domain
-  inputs, per the established TreeViewBody / TimelineCanvas pattern).
+  inputs, per the established TreeViewBody / TimelineCanvas pattern; live width streaming
+  during an active resize drag through the existing resize-intent channel, with
+  `finalize_resize` / `cancel_resize` ending the gesture — Esc rolls back to the
+  pre-drag width).
 - **INV-337-S1** — The substrate's `scroll_y` remains the single vertical-scroll authority
   (INV-TV-5, generalized). Exactly one application path writes it per pane — the existing
   ScrollArea sync. **FORBID-337-4** — no second concurrent scroll writer; additional
