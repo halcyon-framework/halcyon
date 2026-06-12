@@ -169,15 +169,17 @@ fn intents_fifo_and_drain() {
     sub.push_intent(TemporalIntent::VisibleRangeChanged {
         range: TimeRange::new(Timestamp(0), Timestamp(S)),
     });
+    sub.push_intent(TemporalIntent::DeselectAll);
     assert!(sub.has_pending_intents());
     let drained = sub.drain_intents();
-    assert_eq!(drained.len(), 3);
+    assert_eq!(drained.len(), 4);
     assert!(matches!(drained[0], TemporalIntent::Select { .. }));
     assert!(matches!(drained[1], TemporalIntent::Activate { .. }));
     assert!(matches!(
         drained[2],
         TemporalIntent::VisibleRangeChanged { .. }
     ));
+    assert!(matches!(drained[3], TemporalIntent::DeselectAll));
     assert!(!sub.has_pending_intents());
     assert!(sub.drain_intents().is_empty());
 }

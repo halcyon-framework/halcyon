@@ -891,6 +891,7 @@ impl Widget for TimelineCanvas {
                             None => {
                                 // §7 empty-space rule per SPEC-HAL-135.
                                 substrate.reduce_selection(OrderedSelectionAction::ClearSelection);
+                                substrate.push_intent(TemporalIntent::DeselectAll);
                                 true
                             }
                         }

@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.48.0-alpha] — 2026-06-12
+
+### Added
+- **`TemporalIntent::DeselectAll` — empty-canvas press emits the promised intent** (`src/engines/temporal/substrate.rs`, `src/widgets/timeline_canvas.rs`, `src/tests/temporal_substrate.rs`, `docs/specs/SPEC-HAL-335/336`) — SPEC-HAL-336 §7 "Click empty" promised a deselect *intent*; the `None` arm performed only the local engine clear. New `DeselectAll` variant; the empty-press arm now mirrors the `Select` arm's reduce-then-push shape per INV-335-I1 (local clear retained — free mode keeps working with no drain consumer). Folded SPEC-HAL-335 §10 audit corrections: enumeration gains the variant; `SelectModifiers` type drift corrected to `Modifiers`. 336 §7 row names the intent. `intents_fifo_and_drain` extended to four intents. Gates: `check --lib --tests` 0 errors; test 1/1; examples fail only on the pre-existing E0061 trio.
+
 ## [0.47.0-alpha] — 2026-06-12
 
 ### Changed

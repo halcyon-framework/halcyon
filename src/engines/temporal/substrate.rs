@@ -45,6 +45,9 @@ pub enum TemporalIntent {
         id: IntervalId,
         modifiers: Modifiers,
     },
+    /// Empty-canvas press cleared the selection — SPEC-HAL-336 §7 /
+    /// SPEC-HAL-135 empty-space rule (commit on press).
+    DeselectAll,
     Activate {
         id: IntervalId,
     },

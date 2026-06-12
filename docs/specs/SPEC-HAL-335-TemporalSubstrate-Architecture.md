@@ -251,7 +251,8 @@ All interaction products are deferred intents per SPEC-HAL-177; gating per the S
 
 ```rust
 pub enum TemporalIntent {
-    Select { id: IntervalId, modifiers: SelectModifiers },
+    Select { id: IntervalId, modifiers: Modifiers },
+    DeselectAll,                                  // empty-canvas press (SPEC-HAL-135 empty-space rule)
     Activate { id: IntervalId },                  // double-click / Enter
     DragMove   { id: IntervalId, new_range: TimeRange },
     DragResize { id: IntervalId, new_end: Timestamp },

@@ -114,7 +114,7 @@ All values from the shared resolution and the frame's row geometry. Hit-testing 
 | Ctrl+wheel | Display+ | `engine.zoom_at(cursor_x, factor)` — INV-335-G3 anchor law |
 | Click on interval | Select+ | `TemporalIntent::Select { id, modifiers }`; selection semantics per SPEC-HAL-135 (commit on press) |
 | Double-click / Enter on focused | Select+ | `TemporalIntent::Activate` |
-| Click empty | Select+ | deselect intent per SPEC-HAL-135 empty-space rules |
+| Click empty | Select+ | `TemporalIntent::DeselectAll`; empty-space rule per SPEC-HAL-135 (commit on press) |
 | Right-click | Select+ | `TemporalIntent::ContextMenu { id, ts }` |
 | Drag interval body | Edit | `DragMove` intent stream; ghost = application-fed Preview layer |
 | Drag interval end edge (4px grip) | Edit | `DragResize` intent stream |
