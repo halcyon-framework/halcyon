@@ -29,7 +29,10 @@ fn unscrolled_rows_map_to_viewport_space() {
 
     let rows = hts_rows(&h);
 
-    assert!(rows.len() >= 3, "50px viewport at 24px rows shows >= 3 rows");
+    assert!(
+        rows.len() >= 3,
+        "50px viewport at 24px rows shows >= 3 rows"
+    );
     for (i, r) in rows.iter().enumerate() {
         assert_eq!(r.id, (i + 1) as u64);
         assert_eq!(r.y, i as f32 * 24.0);

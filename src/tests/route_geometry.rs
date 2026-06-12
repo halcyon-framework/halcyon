@@ -7,10 +7,16 @@ use crate::engines::route_geometry::{
     RouteDirection, RouteEndpoint, RouteParams, route_right_angle,
 };
 
-const PARAMS: RouteParams = RouteParams { stub: 8.0, head_length: 5.0 };
+const PARAMS: RouteParams = RouteParams {
+    stub: 8.0,
+    head_length: 5.0,
+};
 
 fn ep(x: f32, y: f32, dir: RouteDirection) -> RouteEndpoint {
-    RouteEndpoint { point: Point::new(x, y), dir }
+    RouteEndpoint {
+        point: Point::new(x, y),
+        dir,
+    }
 }
 
 #[test]

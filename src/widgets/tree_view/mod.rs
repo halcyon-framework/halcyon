@@ -20,7 +20,7 @@ mod body;
 mod footer;
 mod tree_view;
 
-pub use body::TreeViewBody;
 pub(crate) use body::TreeTopologyIntent;
+pub use body::TreeViewBody;
 pub use footer::TreeViewFooter;
 pub use tree_view::TreeView;

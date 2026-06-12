@@ -27,12 +27,14 @@ use crate::core::ordered_selection::OrderedSelectionAction;
 use crate::core::paint::{Color, LAYER_CONTENT};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
-use crate::engines::route_geometry::{RouteDirection, RouteEndpoint, RouteParams, route_right_angle};
+use crate::engines::route_geometry::{
+    RouteDirection, RouteEndpoint, RouteParams, route_right_angle,
+};
+pub use crate::engines::temporal::RowGeometry;
 use crate::engines::temporal::{
     IntervalEdge, IntervalId, IntervalLayer, IntervalStyle, LaneLayoutEngine, MarkerStyle,
     TemporalFrameSnapshot, TemporalIntent, TemporalSubstrate, TimeGeometryEngine,
 };
-pub use crate::engines::temporal::RowGeometry;
 use crate::model::time::{TimeRange, Timestamp};
 use crate::renderer::path::Path;
 use crate::utils::id::WidgetInternalId;
@@ -618,12 +620,36 @@ impl Widget for TimelineCanvas {
             let plan = route_right_angle(
                 from,
                 to,
-                RouteParams { stub: ARROW_STUB, head_length: ARROW_HEAD },
+                RouteParams {
+                    stub: ARROW_STUB,
+                    head_length: ARROW_HEAD,
+                },
             );
 
-            Self::h_seg(cx, plan.points[0].x, plan.points[1].x, plan.points[0].y, t, color);
-            Self::v_seg(cx, plan.points[1].x, plan.points[1].y, plan.points[2].y, t, color);
-            Self::h_seg(cx, plan.points[2].x, plan.points[3].x, plan.points[2].y, t, color);
+            Self::h_seg(
+                cx,
+                plan.points[0].x,
+                plan.points[1].x,
+                plan.points[0].y,
+                t,
+                color,
+            );
+            Self::v_seg(
+                cx,
+                plan.points[1].x,
+                plan.points[1].y,
+                plan.points[2].y,
+                t,
+                color,
+            );
+            Self::h_seg(
+                cx,
+                plan.points[2].x,
+                plan.points[3].x,
+                plan.points[2].y,
+                t,
+                color,
+            );
             Self::arrow_head(
                 cx,
                 plan.head_anchor.x,

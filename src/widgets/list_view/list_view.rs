@@ -1343,8 +1343,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // - children[0]: ScrollArea (body, required)
         // - children[1]: ListViewFooter (optional)
         if !children.is_empty() {
-            let height_is_tight =
-                (constraints.min_height - constraints.max_height).abs() < 0.01;
+            let height_is_tight = (constraints.min_height - constraints.max_height).abs() < 0.01;
             let body_min_height = if height_is_tight { body_height } else { 0.0 };
             let body_constraints = Constraints::new(
                 available_width,

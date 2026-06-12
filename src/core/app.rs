@@ -8184,8 +8184,7 @@ impl App {
             }
             crate::platform::menu_host::MenuHostKind::InWindow => {
                 use crate::widgets::menu_bar::{InWindowMenuHost, MenuBar, MenuBarMailbox};
-                let mailbox =
-                    std::rc::Rc::new(std::cell::RefCell::new(MenuBarMailbox::default()));
+                let mailbox = std::rc::Rc::new(std::cell::RefCell::new(MenuBarMailbox::default()));
                 let bar = MenuBar::new(std::rc::Rc::clone(&mailbox));
                 // z_order 100: above base content in sibling ordering,
                 // below the toast overlay (200).

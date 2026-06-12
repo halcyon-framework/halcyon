@@ -48,9 +48,7 @@ fn dispatch_is_deferred_until_update() {
     let count_before = h.borrow_mut().visible_rows().len();
     let rev_before = h.borrow().revision();
 
-    let accepted = pe.dispatch_intent(PEIntent::Tree(TreeIntent::ToggleExpand {
-        row_index: 0,
-    }));
+    let accepted = pe.dispatch_intent(PEIntent::Tree(TreeIntent::ToggleExpand { row_index: 0 }));
     assert!(accepted);
 
     // INV-337-M1: nothing applied at dispatch time.
@@ -73,13 +71,9 @@ fn toggle_round_trip_restores_projection() {
 
     let count_before = h.borrow_mut().visible_rows().len();
 
-    let _ = pe.dispatch_intent(PEIntent::Tree(TreeIntent::ToggleExpand {
-        row_index: 0,
-    }));
+    let _ = pe.dispatch_intent(PEIntent::Tree(TreeIntent::ToggleExpand { row_index: 0 }));
     drain(&mut pe);
-    let _ = pe.dispatch_intent(PEIntent::Tree(TreeIntent::ToggleExpand {
-        row_index: 0,
-    }));
+    let _ = pe.dispatch_intent(PEIntent::Tree(TreeIntent::ToggleExpand { row_index: 0 }));
     drain(&mut pe);
 
     assert_eq!(h.borrow_mut().visible_rows().len(), count_before);
