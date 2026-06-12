@@ -166,6 +166,12 @@ pub struct ListViewCore<S: DataSource> {
     /// Custom cell painter. Default = text rendering.
     pub cell_painter: Box<dyn CellPainter>,
 
+    /// True after a consumer installs a custom cell painter.
+    pub custom_cell_painter: bool,
+
+    /// SPEC-HAL-167: Cached SPEC-HAL-188 cell values for custom painters.
+    realized_cell_values: HashMap<(u64, ColumnId), ValueState<CellValue>>,
+
     /// Activation callback.
     pub activation_callback: Option<Rc<dyn Fn(RowId)>>,
 
@@ -220,6 +226,8 @@ impl<S: DataSource> ListViewCore<S> {
             drag_visual_offsets: None,
             ghost_occlude_range: None,
             cell_painter: Box::new(DefaultCellPainter),
+            custom_cell_painter: false,
+            realized_cell_values: HashMap::new(),
             activation_callback: None,
             scale_factor: 1.0,
             pointer_in_expansion_region: false,
@@ -670,7 +678,8 @@ impl<S: DataSource> ListViewCore<S> {
     }
 
     pub fn visible_row_projections(&self) -> Vec<RowProjection> {
-        let scroll_y = self.cms.hts().scroll_offset();
+        // SPEC-PM-017: f32 shim — rung 2.
+        let scroll_y = self.cms.hts().scroll_offset() as f32;
         let viewport_bottom = scroll_y + self.viewport_height;
         let mut rows = Vec::new();
         for (index, row_id) in self.row_ids.iter().copied().enumerate() {
@@ -688,6 +697,8 @@ impl<S: DataSource> ListViewCore<S> {
     }
 
     pub fn realize_visible_cells(&mut self, visible_rows: &[VisibleRow]) {
+        self.realized_cell_values.clear();
+
         let column_ids: Vec<ColumnId> = self
             .cms
             .hts()
@@ -699,16 +710,27 @@ impl<S: DataSource> ListViewCore<S> {
         for row in visible_rows {
             let row_id = RowId::from_raw(row.node_id);
             for column_id in &column_ids {
-                cells.insert(
-                    (row.node_id, *column_id),
-                    self.cell_from_value_state(self.adapter.read_cell(row_id, *column_id)),
-                );
+                let value = self.adapter.read_cell(row_id, *column_id);
+                self.realized_cell_values
+                    .insert((row.node_id, *column_id), value.clone());
+                cells.insert((row.node_id, *column_id), self.cell_from_value_state(value));
             }
         }
         self.cms
             .realize_cell_values_with(visible_rows, |row_id, column_id| {
                 cells.remove(&(row_id, column_id)).unwrap_or(None)
             });
+    }
+
+    pub fn realized_cell_value_state(
+        &self,
+        node_id: u64,
+        column_id: ColumnId,
+    ) -> ValueState<CellValue> {
+        self.realized_cell_values
+            .get(&(node_id, column_id))
+            .cloned()
+            .unwrap_or(ValueState::Missing)
     }
 
     pub fn dispatch_intent(&mut self, intent: &TabularIntent) {
@@ -843,7 +865,8 @@ impl<S: DataSource> ListViewCore<S> {
         let row_top = self.row_top_at_index(index);
         let row_height = self.row_height_at_index(index);
         let row_bottom = row_top + row_height;
-        let scroll_y = self.cms.hts().scroll_offset();
+        // SPEC-PM-017: f32 shim — rung 2.
+        let scroll_y = self.cms.hts().scroll_offset() as f32;
         let viewport_bottom = scroll_y + self.cms.hts().viewport_height().max(self.viewport_height);
 
         if row_top < scroll_y {

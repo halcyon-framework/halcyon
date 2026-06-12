@@ -47,14 +47,15 @@ pub(crate) trait VirtualizationStrategy {
     /// Compute [first_visible, last_visible_exclusive) in sorted-index space.
     ///
     /// Returns (first, last_exclusive, y_offset_at_first).
+    /// f64 viewport bounds and y-offset per SPEC-PM-017 INV-PM-017-2.
     fn compute_visible_range(
         &mut self,
-        viewport_top: f32,
-        viewport_bottom: f32,
+        viewport_top: f64,
+        viewport_bottom: f64,
         row_heights: &RowHeights,
         sorted_indices: &[usize],
         topology_stamp: u64,
-    ) -> (usize, usize, f32);
+    ) -> (usize, usize, f64);
 
     /// Visible range query surface for substrate delegation.
     ///
@@ -66,20 +67,23 @@ pub(crate) trait VirtualizationStrategy {
 impl VirtualizationStrategy for VirtualizationEngine {
     fn compute_visible_range(
         &mut self,
-        viewport_top: f32,
-        viewport_bottom: f32,
+        viewport_top: f64,
+        viewport_bottom: f64,
         row_heights: &RowHeights,
         sorted_indices: &[usize],
         topology_stamp: u64,
-    ) -> (usize, usize, f32) {
-        VirtualizationEngine::compute_visible_range(
+    ) -> (usize, usize, f64) {
+        // SPEC-PM-017: boundary shim — the legacy VirtualizationEngine
+        // stays f32 internally until the rung-5 audit converts it.
+        let (first, last, y_offset) = VirtualizationEngine::compute_visible_range(
             self,
-            viewport_top,
-            viewport_bottom,
+            viewport_top as f32,
+            viewport_bottom as f32,
             row_heights,
             sorted_indices,
             topology_stamp,
-        )
+        );
+        (first, last, y_offset as f64)
     }
 
     fn visible_range_from(&self, start: usize, end: usize) -> (usize, usize) {

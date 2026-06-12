@@ -68,8 +68,14 @@ pub struct VisibleRow {
 pub struct VisibleWindow {
     pub rows: Vec<VisibleRow>,
     /// Content-space y of `rows[0]` (the value `compute_visible_range`
-    /// already produces). `0.0` when `rows` is empty.
-    pub first_y: f32,
+    /// already produces), in f64 per SPEC-PM-017 INV-PM-017-2. `0.0`
+    /// when `rows` is empty.
+    pub first_y: f64,
+    /// Engine-computed sorted index of `rows[0]` — the single source
+    /// for consumers (SPEC-PM-017 / SPEC-PM-009: consumers must not
+    /// re-derive this from an f32 scroll division). `0` when `rows`
+    /// is empty.
+    pub first_sorted: usize,
 }
 
 /// HierarchicalTabularSubstrate — structural engine composition.
@@ -108,8 +114,9 @@ pub struct HierarchicalTabularSubstrate {
     // row count is derived from topology's sorted indices.
     row_heights: RowHeights,
 
-    // --- Scroll state (SPEC-HAL-259 §5.5) ---
-    scroll_y: f32,
+    // --- Scroll state (SPEC-HAL-259 §5.5, amended by SPEC-PM-017
+    // INV-PM-017-1: scroll authorities store f64) ---
+    scroll_y: f64,
     viewport_height: f32,
 
     // --- Evaluation epoch (geometry epoch tracking) ---
@@ -474,7 +481,7 @@ impl HierarchicalTabularSubstrate {
     ///
     /// SPEC-HAL-259 §8: `scroll_to(offset)`.
     /// INV-HTS-005: Scroll → Virtualization only. No topology/geometry rebuild.
-    pub fn scroll_to(&mut self, offset: f32) {
+    pub fn scroll_to(&mut self, offset: f64) {
         self.scroll_y = offset;
         self.revision_counter += 1;
     }
@@ -510,7 +517,7 @@ impl HierarchicalTabularSubstrate {
         // Phase 2: Compute visible range via virtualization.
         let sorted = self.topology.sorted_indices();
         let stamp = self.topology.topology_version();
-        let viewport_bottom = self.scroll_y + self.viewport_height;
+        let viewport_bottom = self.scroll_y + self.viewport_height as f64;
         let (first, last, y_offset) = self.virtualization.compute_visible_range(
             self.scroll_y,
             viewport_bottom,
@@ -537,6 +544,7 @@ impl HierarchicalTabularSubstrate {
         VisibleWindow {
             rows,
             first_y: y_offset,
+            first_sorted: first,
         }
     }
 
@@ -549,11 +557,14 @@ impl HierarchicalTabularSubstrate {
         self.visible_window().rows
     }
 
-    /// Query visible rows in the current viewport, plus total visible row count.
+    /// Query visible rows in the current viewport, plus total visible row count
+    /// and the engine-computed first sorted index.
     ///
     /// Single topology evaluation — no second pass needed.
-    /// Returns `(viewport_visible_rows, total_sorted_count)`.
-    pub fn visible_rows_with_total(&mut self) -> (Vec<VisibleRow>, usize) {
+    /// Returns `(viewport_visible_rows, total_sorted_count, first_sorted)`.
+    /// SPEC-PM-017 / SPEC-PM-009: `first_sorted` is the single source;
+    /// consumers must not re-derive it from scroll arithmetic.
+    pub fn visible_rows_with_total(&mut self) -> (Vec<VisibleRow>, usize, usize) {
         self.enforce_row_count_invariant();
 
         // Phase 1: Ensure topology is current (SINGLE evaluation).
@@ -568,7 +579,7 @@ impl HierarchicalTabularSubstrate {
 
         // Phase 2: Compute visible range via virtualization.
         let stamp = self.topology.topology_version();
-        let viewport_bottom = self.scroll_y + self.viewport_height;
+        let viewport_bottom = self.scroll_y + self.viewport_height as f64;
         let (first, last, _y_offset) = self.virtualization.compute_visible_range(
             self.scroll_y,
             viewport_bottom,
@@ -592,7 +603,7 @@ impl HierarchicalTabularSubstrate {
                 label: self.topology.label(row_index).to_owned(),
             });
         }
-        (result, total_sorted_count)
+        (result, total_sorted_count, first)
     }
 
     /// Resolve column geometry for a given available width.
@@ -644,7 +655,7 @@ impl HierarchicalTabularSubstrate {
     /// Query current scroll offset.
     ///
     /// INV-TV-5: HTS is the single scroll authority.
-    pub fn scroll_offset(&self) -> f32 {
+    pub fn scroll_offset(&self) -> f64 {
         self.scroll_y
     }
 

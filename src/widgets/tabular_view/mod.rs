@@ -1025,13 +1025,16 @@ impl TabularSubstrate {
         let body_height = self.body.viewport().height;
         let viewport_top = self.body.scroll_y();
         let viewport_bottom = viewport_top + body_height;
+        // SPEC-PM-017: f32 boundary shims — legacy tabular_view stays f32
+        // internally until the rung-5 audit.
         let (first, last, y_offset) = self.virtualization.compute_visible_range(
-            viewport_top,
-            viewport_bottom,
+            viewport_top as f64,
+            viewport_bottom as f64,
             self.body.row_model().heights(),
             self.row_topology.sorted_indices(),
             self.row_topology.topology_version(),
         );
+        let y_offset = y_offset as f32;
         self.body.realize_with_range(
             GeometryView::new(&self.geometry_table, epoch),
             self.row_topology.sorted_indices(),
@@ -1146,13 +1149,16 @@ impl TabularSubstrate {
         // INV-VZ-20: This is the SINGLE compute point per frame for the scroll sync path.
         // Result is cached for consumption by prepare_evaluation — no recompute there.
         let viewport_bottom = scroll_y + self.body.viewport().height;
+        // SPEC-PM-017: f32 boundary shims — legacy tabular_view stays f32
+        // internally until the rung-5 audit.
         let (first, last, y_offset) = self.virtualization.compute_visible_range(
-            scroll_y,
-            viewport_bottom,
+            scroll_y as f64,
+            viewport_bottom as f64,
             self.body.row_model().heights(),
             self.row_topology.sorted_indices(),
             self.row_topology.topology_version(),
         );
+        let y_offset = y_offset as f32;
 
         // INV-VZ-34: Must not overwrite an unconsumed token.
         debug_assert!(
@@ -2504,13 +2510,16 @@ impl TabularSubstrate {
         let viewport_bottom = viewport_top + self.body.viewport().height;
         let sorted = self.row_topology.sorted_indices();
         let version = self.row_topology.topology_version();
+        // SPEC-PM-017: f32 boundary shims — test accessor mirrors the
+        // production call shape; rung-5 audit.
         let (first, last, y_offset) = self.virtualization.compute_visible_range(
-            viewport_top,
-            viewport_bottom,
+            viewport_top as f64,
+            viewport_bottom as f64,
             self.body.row_model().heights(),
             sorted,
             version,
         );
+        let y_offset = y_offset as f32;
         let epoch = self.evaluation_guard.evaluation_epoch();
         let sorted = self.row_topology.sorted_indices();
         self.body.realize_with_range(
@@ -2533,11 +2542,13 @@ impl TabularSubstrate {
     }
 
     /// Test accessor: compute visible range via virtualization engine.
+    /// SPEC-PM-017: signature mirrors the f64 trait surface — no shims in
+    /// test plumbing. All three callers pass unsuffixed literals (verified).
     pub(crate) fn test_compute_visible_range(
         &mut self,
-        vp_top: f32,
-        vp_bottom: f32,
-    ) -> (usize, usize, f32) {
+        vp_top: f64,
+        vp_bottom: f64,
+    ) -> (usize, usize, f64) {
         let sorted = self.row_topology.sorted_indices();
         let version = self.row_topology.topology_version();
         self.virtualization.compute_visible_range(
@@ -2631,13 +2642,16 @@ impl Widget for TabularSubstrate {
         let viewport_bottom = viewport_top + body_height;
         let sorted = self.row_topology.sorted_indices();
         let version = self.row_topology.topology_version();
+        // SPEC-PM-017: f32 boundary shims — legacy tabular_view stays f32
+        // internally until the rung-5 audit.
         let (first, last, y_offset) = self.virtualization.compute_visible_range(
-            viewport_top,
-            viewport_bottom,
+            viewport_top as f64,
+            viewport_bottom as f64,
             self.body.row_model().heights(),
             sorted,
             version,
         );
+        let y_offset = y_offset as f32;
         let sorted = self.row_topology.sorted_indices();
         self.body.realize_with_range(
             GeometryView::new(&self.geometry_table, epoch),
@@ -3181,13 +3195,16 @@ mod tests {
         view.body.set_scroll_y(0.0);
         let sorted = view.row_topology.sorted_indices();
         let version = view.row_topology.topology_version();
+        // SPEC-PM-017: f32 boundary shims — test mirrors the production
+        // call shape; rung-5 audit.
         let (first, last, y_off) = view.virtualization.compute_visible_range(
             0.0,
-            viewport_height,
+            viewport_height as f64,
             view.body.row_model().heights(),
             sorted,
             version,
         );
+        let y_off = y_off as f32;
         let sorted = view.row_topology.sorted_indices();
         view.body.realize_with_range(
             geometry::GeometryView::new(
@@ -3214,13 +3231,16 @@ mod tests {
         view.body.set_scroll_y(300.0);
         let sorted = view.row_topology.sorted_indices();
         let version = view.row_topology.topology_version();
+        // SPEC-PM-017: f32 boundary shims — test mirrors the production
+        // call shape; rung-5 audit.
         let (first2, last2, y_off2) = view.virtualization.compute_visible_range(
             300.0,
-            300.0 + viewport_height,
+            (300.0 + viewport_height) as f64,
             view.body.row_model().heights(),
             sorted,
             version,
         );
+        let y_off2 = y_off2 as f32;
         let sorted = view.row_topology.sorted_indices();
         view.body.realize_with_range(
             geometry::GeometryView::new(
@@ -3271,13 +3291,16 @@ mod tests {
         view.resolve_geometry(100.0, 1.0);
         let sorted = view.row_topology.sorted_indices();
         let version = view.row_topology.topology_version();
+        // SPEC-PM-017: f32 boundary shims — test mirrors the production
+        // call shape; rung-5 audit.
         let (first, last, y_off) = view.virtualization.compute_visible_range(
-            scroll_y,
-            scroll_y + viewport_height,
+            scroll_y as f64,
+            (scroll_y + viewport_height) as f64,
             view.body.row_model().heights(),
             sorted,
             version,
         );
+        let y_off = y_off as f32;
         let sorted = view.row_topology.sorted_indices();
         view.body.realize_with_range(
             geometry::GeometryView::new(

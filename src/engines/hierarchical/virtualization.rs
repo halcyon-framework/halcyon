@@ -33,7 +33,9 @@ use crate::model::tabular::row_heights::RowHeights;
 #[derive(Debug)]
 pub(crate) struct HierarchicalBlockVirtualization {
     /// Prefix sum of row heights in sorted order (variable-height only).
-    prefix_sums: Vec<f32>,
+    /// f64 per SPEC-PM-017 FORBID-PM-017-2 (no f32 accumulation of
+    /// content extents).
+    prefix_sums: Vec<f64>,
     /// Last seen row count for staleness detection.
     last_row_count: usize,
     /// Last seen RowHeights height version for staleness detection.
@@ -55,30 +57,32 @@ impl HierarchicalBlockVirtualization {
     /// O(1) visible range for uniform row height.
     fn compute_fixed_height(
         &self,
-        viewport_top: f32,
-        viewport_bottom: f32,
+        viewport_top: f64,
+        viewport_bottom: f64,
         h: f32,
         row_count: usize,
-    ) -> (usize, usize, f32) {
+    ) -> (usize, usize, f64) {
         if h <= 0.0 {
             return (0, 0, 0.0);
         }
+        // SPEC-PM-017 INV-PM-017-2: content-space products in f64.
+        let h = h as f64;
         let first = (viewport_top / h).floor().max(0.0) as usize;
         let first = first.min(row_count);
         let last = ((viewport_bottom / h).floor().max(0.0) as usize)
             .saturating_add(1)
             .min(row_count);
-        let y_offset = first as f32 * h;
+        let y_offset = first as f64 * h;
         (first, last, y_offset)
     }
 
     /// O(log N) visible range for variable row heights using prefix-sum binary search.
     fn compute_variable_height(
         &self,
-        viewport_top: f32,
-        viewport_bottom: f32,
+        viewport_top: f64,
+        viewport_bottom: f64,
         row_count: usize,
-    ) -> (usize, usize, f32) {
+    ) -> (usize, usize, f64) {
         debug_assert_eq!(
             self.prefix_sums.len(),
             row_count + 1,
@@ -115,9 +119,10 @@ impl HierarchicalBlockVirtualization {
         self.prefix_sums.clear();
         self.prefix_sums.reserve(row_count + 1);
         self.prefix_sums.push(0.0);
-        let mut cumulative = 0.0;
+        // SPEC-PM-017 FORBID-PM-017-2: accumulate in f64.
+        let mut cumulative: f64 = 0.0;
         for &row_index in sorted_indices {
-            cumulative += row_heights.height_at(row_index);
+            cumulative += row_heights.height_at(row_index) as f64;
             self.prefix_sums.push(cumulative);
         }
 
@@ -130,12 +135,12 @@ impl HierarchicalBlockVirtualization {
 impl VirtualizationStrategy for HierarchicalBlockVirtualization {
     fn compute_visible_range(
         &mut self,
-        viewport_top: f32,
-        viewport_bottom: f32,
+        viewport_top: f64,
+        viewport_bottom: f64,
         row_heights: &RowHeights,
         sorted_indices: &[usize],
         topology_stamp: u64,
-    ) -> (usize, usize, f32) {
+    ) -> (usize, usize, f64) {
         let row_count = sorted_indices.len();
         if row_count == 0 || viewport_bottom <= viewport_top {
             return (0, 0, 0.0);

@@ -110,7 +110,8 @@ fn request_scroll_to_focus(core: &mut PropertyEditorCore) {
     };
     let row_top = sorted_index as f32 * rh;
     let row_bottom = row_top + rh;
-    let scroll_y = core.cms.hts().scroll_offset();
+    // SPEC-PM-017: f32 shim — PE rung.
+    let scroll_y = core.cms.hts().scroll_offset() as f32;
     let viewport_h = core.cms.hts().viewport_height();
 
     if row_top < scroll_y {
@@ -506,7 +507,8 @@ impl PropertyEditor {
         // `core.is_section_at_body_y`; no stored intermediate, no
         // paint/hit-test synchronization to drift.
         if local_y >= self.header_height {
-            let scroll_y = core.cms.hts().scroll_offset();
+            // SPEC-PM-017: f32 shim — PE rung.
+            let scroll_y = core.cms.hts().scroll_offset() as f32;
             let body_content_y = local_y - self.header_height + scroll_y;
             if core.is_section_at_body_y(body_content_y) {
                 return None;

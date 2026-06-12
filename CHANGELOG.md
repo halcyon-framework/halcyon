@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.46.0-alpha] — 2026-06-12
+
+### Changed
+- **SPEC-PM-017 rung 1a — f64 scroll core in HTS + virtualization, single-source `first_sorted`** (`src/engines/hierarchical/{mod,virtualization}.rs`, `src/engines/virtualization/mod.rs`, `src/engines/cell_mechanics/mod.rs`, `src/engines/temporal/hts_rows.rs`, `src/widgets/tree_view/{body,tree_view}.rs`, `src/widgets/list_view/{body,core,list_view}.rs`, `src/widgets/property_editor/{body,property_editor}.rs`, `src/widgets/tabular_view/mod.rs`, `src/tests/hts_f64_scroll_core.rs` new, `src/tests/{mod,hierarchical_substrate}.rs`) — the engine half of the PM-017 remedy (ruling B: f64 document space, f32 view space). `HierarchicalTabularSubstrate` scroll state and its `scroll_to`/`scroll_offset` surfaces are f64 (INV-PM-017-1, amends SPEC-HAL-259 §5.5); fixed-height products and variable-height prefix sums compute/accumulate in f64 (INV-PM-017-2, FORBID-PM-017-2); the `VirtualizationStrategy` trait speaks f64 (legacy `VirtualizationEngine` shimmed at the boundary until rung 5). `VisibleWindow` gains f64 `first_y` and engine-published `first_sorted`; `visible_rows_with_total` returns the 3-tuple — TreeViewBody consumes `first_sorted` instead of re-deriving it from an f32 scroll division (the task's only behavioral delta; discharges the SPEC-PM-009 dual-source hazard). Every remaining f32 cast is a marked shim naming its removal rung (1b/2/3/4/5). Two precision tests pin exactness past 2^24 (scroll 16,777,300 → first 699,054, phase −4.0 exact). Landed as R1a + two corrective sets (missed ripple: ListView's third `visible_rows_with_total` caller, three tabular_view dyn call sites, five `cfg(test)` sites — `test_compute_visible_range` widened to mirror the trait by ruling). New law from the misses: gate 0 for signature changes is `cargo check --lib --tests`. Gates: lib+tests 0 errors; hts 17/17, hierarchical 41/41, tree 86/86, temporal 45/45, list 11/11, tabular 182/182; examples fail only on the pre-existing E0061 trio.
+
 ## [0.45.5-alpha] — 2026-06-12
 
 ### Removed

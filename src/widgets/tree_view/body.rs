@@ -205,7 +205,9 @@ impl TreeViewBody {
     fn hit_test_row(&self, local_y: f32) -> Option<usize> {
         let core = self.core.borrow();
         let row_height = core.cms.hts().row_height();
-        let scroll_offset = core.cms.hts().scroll_offset();
+        // SPEC-PM-017: f32 shim — rung 1b converts hit-testing to the
+        // single-f64-subtraction form (INV-PM-017-3).
+        let scroll_offset = core.cms.hts().scroll_offset() as f32;
         drop(core);
 
         if row_height <= 0.0 || local_y < 0.0 || local_y >= self.viewport_height {
@@ -268,19 +270,17 @@ impl Widget for TreeViewBody {
         let core = self.core.borrow_mut();
         core.cms.hts_mut().set_viewport_height(available_height);
 
-        // Single engine call — topology evaluated once, returns both visible slice and total count.
-        let (visible, total_count) = core.cms.hts_mut().visible_rows_with_total();
+        // Single engine call — topology evaluated once, returns visible slice,
+        // total count, and the engine-computed first sorted index
+        // (SPEC-PM-017 / SPEC-PM-009: single source — no f32 re-derivation
+        // from scroll).
+        let (visible, total_count, engine_first) = core.cms.hts_mut().visible_rows_with_total();
         let row_height = core.cms.hts().row_height();
-        let scroll_offset = core.cms.hts().scroll_offset();
         let content_width = core.cms.hts().column_layout().total_width();
         drop(core);
 
         self.visible_rows = visible;
-        self.first_sorted = if row_height > 0.0 {
-            (scroll_offset / row_height).floor() as usize
-        } else {
-            0
-        };
+        self.first_sorted = engine_first;
         self.viewport_height = available_height;
         let content_height = total_count as f32 * row_height;
         self.content_height = content_height;
@@ -492,7 +492,9 @@ impl Widget for TreeViewBody {
         let sep_slots: Vec<_> = core.cms.hts().column_layout().header_slots().collect();
         let hovered_sep = core.hovered_separator;
         let active_sep = core.active_resize_separator;
-        let scroll_y = core.cms.hts().scroll_offset();
+        // SPEC-PM-017: f32 shim — rung 1b moves paint to viewport-relative
+        // f64 subtraction (INV-PM-017-3).
+        let scroll_y = core.cms.hts().scroll_offset() as f32;
 
         let first_sorted = self.first_sorted;
 
@@ -1025,10 +1027,12 @@ impl Widget for TreeViewBody {
     fn sync_scroll(&mut self, scroll_y: f32) -> bool {
         let core = self.core.borrow_mut();
         let prev = core.cms.hts().scroll_offset();
-        if (scroll_y - prev).abs() < 0.01 {
+        // SPEC-PM-017: the f32 inbound offset is a rung-3 limitation
+        // (ScrollArea core is still f32); widen at the boundary.
+        if (scroll_y as f64 - prev).abs() < 0.01 {
             return false;
         }
-        core.cms.hts_mut().scroll_to(scroll_y);
+        core.cms.hts_mut().scroll_to(scroll_y as f64);
         true
     }
 

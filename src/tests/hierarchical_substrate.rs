@@ -358,7 +358,7 @@ fn revision_never_decreases() {
         assert!(hts.revision() >= last_rev);
         last_rev = hts.revision();
 
-        hts.scroll_to(last_rev as f32);
+        hts.scroll_to(last_rev as f64);
         assert!(hts.revision() >= last_rev);
         last_rev = hts.revision();
     }

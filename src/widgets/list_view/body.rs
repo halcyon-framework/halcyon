@@ -135,7 +135,8 @@ impl<S: DataSource> ListViewBody<S> {
     /// Returns None if outside content.
     fn hit_test_row(&self, local_y: f32) -> Option<RowId> {
         let core = self.core.borrow();
-        let content_y = local_y + core.cms.hts().scroll_offset();
+        // SPEC-PM-017: f32 shim — rung 2 converts ListView hit-testing.
+        let content_y = local_y + core.cms.hts().scroll_offset() as f32;
         drop(core);
         self.realized_rows
             .iter()
@@ -201,7 +202,8 @@ impl<S: DataSource> ListViewBody<S> {
     fn is_y_in_expansion(&self, viewport_local_y: f32) -> bool {
         let core = self.core.borrow();
         let collapsed_h = core.item_height;
-        let scroll_y = core.cms.hts().scroll_offset();
+        // SPEC-PM-017: f32 shim — rung 2.
+        let scroll_y = core.cms.hts().scroll_offset() as f32;
         let content_y = viewport_local_y + scroll_y;
         drop(core);
         for row in &self.realized_rows {
@@ -367,7 +369,10 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             let sf = core.scale_factor;
             core.cms.hts_mut().set_viewport_height(available_height);
             core.cms.hts_mut().resolve_geometry(available_width, sf);
-            let (visible, _total_count) = core.cms.hts_mut().visible_rows_with_total();
+            // SPEC-PM-017: engine_first published but not yet consumed here —
+            // ListView adopts single-source first_sorted at rung 2.
+            let (visible, _total_count, _engine_first) =
+                core.cms.hts_mut().visible_rows_with_total();
             core.realize_visible_cells(&visible);
 
             let body_slot_ids: Vec<ColumnId> = core
@@ -527,6 +532,8 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         // collapsed_h + expanded_h, but cell painting must NOT stretch into the
         // expanded region (FORBID-313-SELECTION-OVERLAY-BLEED-1).
         let collapsed_h = core.item_height;
+        let font_size = cx.theme.typography.font_size;
+        let text_padding = cx.theme.list_geom.padding_x;
 
         // Build list of expansion Y-ranges for separator segmentation.
         // Separators must NOT paint through expansion regions.
@@ -643,7 +650,25 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                         .realized_cell_value(row_projection.row_id.raw(), slot.column_id)
                     {
                         if !matches!(cell.value, PropertyValue::Bool(_)) {
-                            core.cms.paint_one_cell(cx, cell, cell_rect, is_selected);
+                            if core.custom_cell_painter {
+                                let value = core.realized_cell_value_state(
+                                    row_projection.row_id.raw(),
+                                    slot.column_id,
+                                );
+                                core.cell_painter.paint_cell(
+                                    cx,
+                                    cell_rect,
+                                    row_projection.row_id,
+                                    slot.column_id,
+                                    value,
+                                    None,
+                                    is_selected,
+                                    font_size,
+                                    text_padding,
+                                );
+                            } else {
+                                core.cms.paint_one_cell(cx, cell, cell_rect, is_selected);
+                            }
                         }
                     }
                     cx.scene.end_clip();
@@ -712,7 +737,25 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     .realized_cell_value(row_projection.row_id.raw(), slot.column_id)
                 {
                     if !matches!(cell.value, PropertyValue::Bool(_)) {
-                        core.cms.paint_one_cell(cx, cell, cell_rect, is_selected);
+                        if core.custom_cell_painter {
+                            let value = core.realized_cell_value_state(
+                                row_projection.row_id.raw(),
+                                slot.column_id,
+                            );
+                            core.cell_painter.paint_cell(
+                                cx,
+                                cell_rect,
+                                row_projection.row_id,
+                                slot.column_id,
+                                value,
+                                None,
+                                is_selected,
+                                font_size,
+                                text_padding,
+                            );
+                        } else {
+                            core.cms.paint_one_cell(cx, cell, cell_rect, is_selected);
+                        }
                     }
                 }
                 cx.scene.end_clip();
@@ -1309,10 +1352,12 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
     fn sync_scroll(&mut self, scroll_y: f32) -> bool {
         let core = self.core.borrow_mut();
         let prev = core.cms.hts().scroll_offset();
-        if (scroll_y - prev).abs() < 0.01 {
+        // SPEC-PM-017: the f32 inbound offset is a rung-3 limitation
+        // (ScrollArea core is still f32); widen at the boundary.
+        if (scroll_y as f64 - prev).abs() < 0.01 {
             return false;
         }
-        core.cms.hts_mut().scroll_to(scroll_y);
+        core.cms.hts_mut().scroll_to(scroll_y as f64);
         true
     }
 

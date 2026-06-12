@@ -66,7 +66,9 @@ pub(crate) fn request_scroll_to_focus(core: &mut TreeViewCore) {
     };
     let row_top = sorted_index as f32 * rh;
     let row_bottom = row_top + rh;
-    let scroll_y = core.cms.hts().scroll_offset();
+    // SPEC-PM-017: f32 shim — reveal math converts with the rung-3
+    // request channel.
+    let scroll_y = core.cms.hts().scroll_offset() as f32;
     let viewport_h = core.cms.hts().viewport_height();
 
     if row_top < scroll_y {

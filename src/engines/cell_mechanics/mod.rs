@@ -694,7 +694,8 @@ impl CellMechanicsSubstrate {
         visible_count: usize,
     ) -> Option<usize> {
         let row_height = self.hts.borrow().row_height();
-        let scroll_offset = self.hts.borrow().scroll_offset();
+        // SPEC-PM-017: f32 shim — CMS converts at the rung-5 audit.
+        let scroll_offset = self.hts.borrow().scroll_offset() as f32;
 
         if row_height <= 0.0 || local_y < 0.0 || local_y >= viewport_height {
             return None;
@@ -861,7 +862,9 @@ impl CellMechanicsSubstrate {
         }
 
         let row_height = self.hts.borrow().row_height();
-        let scroll_offset = self.hts.borrow().scroll_offset();
+        // SPEC-PM-017: f32 shim + PM-009 dual-source derivation — CMS
+        // adopts the engine-published first_sorted at the rung-5 audit.
+        let scroll_offset = self.hts.borrow().scroll_offset() as f32;
         let first_sorted = if row_height > 0.0 {
             (scroll_offset / row_height).floor() as usize
         } else {
@@ -1105,7 +1108,9 @@ impl CellMechanicsSubstrate {
             self.edit_session.as_ref().map(|s| (s.row_id, s.column_id));
 
         let row_height = self.hts.borrow().row_height();
-        let scroll_offset = self.hts.borrow().scroll_offset();
+        // SPEC-PM-017: f32 shim + PM-009 dual-source derivation — CMS
+        // adopts the engine-published first_sorted at the rung-5 audit.
+        let scroll_offset = self.hts.borrow().scroll_offset() as f32;
         let first_sorted = if row_height > 0.0 {
             (scroll_offset / row_height).floor() as usize
         } else {

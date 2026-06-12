@@ -237,7 +237,9 @@ impl<S: DataSource> ListView<S> {
     /// handling should fall through to text rendering (typically by delegating to
     /// `DefaultCellPainter` for those columns).
     pub fn set_cell_painter(&mut self, painter: Box<dyn CellPainter>) {
-        self.core.borrow_mut().cell_painter = painter;
+        let mut core = self.core.borrow_mut();
+        core.cell_painter = painter;
+        core.custom_cell_painter = true;
     }
 
     /// Install an activation callback.
@@ -367,7 +369,10 @@ impl<S: DataSource> ListView<S> {
     /// Set a custom cell painter for rendering cell contents.
     /// Default: text rendering (DefaultCellPainter).
     pub fn with_cell_painter(self, painter: Box<dyn super::cell_painter::CellPainter>) -> Self {
-        self.core.borrow_mut().cell_painter = painter;
+        let mut core = self.core.borrow_mut();
+        core.cell_painter = painter;
+        core.custom_cell_painter = true;
+        drop(core);
         self
     }
 
@@ -644,7 +649,11 @@ impl<S: DataSource> ListView<S> {
                 // Save if persistence enabled.
                 if let Some(key) = core.view_config_key() {
                     if let Some(ref store) = core.config_store {
-                        view_config::save_column_config(&*core.column_model(), &key, store.as_ref());
+                        view_config::save_column_config(
+                            &*core.column_model(),
+                            &key,
+                            store.as_ref(),
+                        );
                     }
                 }
                 if let Some(body_id) = core.body_widget_id {
@@ -707,7 +716,11 @@ impl<S: DataSource> ListView<S> {
                 core.set_column_scroll_domain(id, ColumnScrollDomain::PinnedLeft);
                 if let Some(key) = core.view_config_key() {
                     if let Some(ref store) = core.config_store {
-                        view_config::save_column_config(&*core.column_model(), &key, store.as_ref());
+                        view_config::save_column_config(
+                            &*core.column_model(),
+                            &key,
+                            store.as_ref(),
+                        );
                     }
                 }
                 if let Some(body_id) = core.body_widget_id {
@@ -720,7 +733,11 @@ impl<S: DataSource> ListView<S> {
                 core.set_column_scroll_domain(id, ColumnScrollDomain::PinnedRight);
                 if let Some(key) = core.view_config_key() {
                     if let Some(ref store) = core.config_store {
-                        view_config::save_column_config(&*core.column_model(), &key, store.as_ref());
+                        view_config::save_column_config(
+                            &*core.column_model(),
+                            &key,
+                            store.as_ref(),
+                        );
                     }
                 }
                 if let Some(body_id) = core.body_widget_id {
@@ -733,7 +750,11 @@ impl<S: DataSource> ListView<S> {
                 core.set_column_scroll_domain(id, ColumnScrollDomain::Scrollable);
                 if let Some(key) = core.view_config_key() {
                     if let Some(ref store) = core.config_store {
-                        view_config::save_column_config(&*core.column_model(), &key, store.as_ref());
+                        view_config::save_column_config(
+                            &*core.column_model(),
+                            &key,
+                            store.as_ref(),
+                        );
                     }
                 }
                 if let Some(body_id) = core.body_widget_id {
@@ -1718,7 +1739,8 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 .horizontal_scroll_link
                 .as_ref()
                 .map_or(0.0, |l| l.get());
-            let scroll_y = core.cms.hts().scroll_offset();
+            // SPEC-PM-017: f32 shim — rung 2.
+            let scroll_y = core.cms.hts().scroll_offset() as f32;
 
             let base_x = rect.x.floor();
             let font_size = cx.theme.typography.font_size;

@@ -46,15 +46,18 @@ pub struct RowGeometry {
 pub fn hts_rows(hts: &SharedHts) -> Vec<RowGeometry> {
     let mut guard = hts.borrow_mut();
     let height = guard.row_height();
-    let scroll = guard.scroll_offset();
+    // SPEC-PM-017: f32 shims — rung 4 converts this adapter to the
+    // single-f64-subtraction form (INV-PM-017-3).
+    let scroll = guard.scroll_offset() as f32;
     let window = guard.visible_window();
+    let first_y = window.first_y as f32;
     window
         .rows
         .iter()
         .enumerate()
         .map(|(i, vr)| RowGeometry {
             id: vr.node_id,
-            y: (window.first_y + i as f32 * height) - scroll,
+            y: (first_y + i as f32 * height) - scroll,
             height,
         })
         .collect()
