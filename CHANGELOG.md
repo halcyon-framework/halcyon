@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.45.2-alpha] — 2026-06-12
+
+### Fixed
+- **TimelineCanvas claims wheel routing — `wants_scroll` override** (`src/widgets/timeline_canvas.rs`) — the router's scroll pipeline dispatches wheel only to the nearest hit-chain widget whose `wants_scroll()` returns true and drops the event when none exists; the canvas had no override, leaving its fully-implemented SPEC-HAL-336 §7 wheel arm (Ctrl = zoom about the cursor per the INV-335-G3 anchor law, Shift / native horizontal = pan) unreachable — zero `VisibleRangeChanged` intents across an interactive session. One trait-method override (`ScrollArea::wants_scroll` is the house precedent); plain vertical wheel still returns false from the arm and bubbles, preserving §7 row-provider forwarding for bound compositions. Gate: check 0 errors; `temporal` filter 45/45; examples fail only on the pre-existing E0061 trio.
+
 ## [0.45.1-alpha] — 2026-06-12
 
 ### Removed

@@ -956,4 +956,14 @@ impl Widget for TimelineCanvas {
     fn debug_type_name(&self) -> &'static str {
         "TimelineCanvas"
     }
+
+    fn wants_scroll(&self) -> bool {
+        // SPEC-HAL-336 §7: the canvas owns wheel navigation (zoom about the
+        // cursor, horizontal pan). The router's scroll pipeline dispatches
+        // wheel only to the nearest wants_scroll() ancestor and drops the
+        // event otherwise — without this override the §7 wheel arm is
+        // unreachable. Plain vertical wheel still returns false from
+        // handle_event and bubbles to the row provider.
+        true
+    }
 }
