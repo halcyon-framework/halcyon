@@ -195,6 +195,10 @@ pub struct TimelineCanvas {
     policy: TemporalCanvasPolicy,
     rows: Vec<RowGeometry>,
     drag: Option<DragState>,
+    /// Composition-fed Space-held state (SPEC-HAL-336 §7 hand tool).
+    pan_modifier: bool,
+    /// Active hand-tool drag: last pointer position in widget-local space.
+    pan: Option<(f32, f32)>,
     /// Cached layout size: handle_event needs the canvas height for the
     /// free-mode implicit row (events carry local_pos, not bounds).
     last_size: Size,
@@ -208,6 +212,8 @@ impl TimelineCanvas {
             policy: TemporalCanvasPolicy::Display,
             rows: Vec::new(),
             drag: None,
+            pan_modifier: false,
+            pan: None,
             last_size: Size::new(0.0, 0.0),
         }
     }
@@ -226,6 +232,16 @@ impl TimelineCanvas {
     /// ignored (SPEC-HAL-335 §7).
     pub fn set_row_geometry(&mut self, rows: Vec<RowGeometry>) {
         self.rows = rows;
+    }
+
+    /// Composition-fed Space-held state (SPEC-HAL-336 §7 hand tool). The
+    /// modifier transport crosses the same boundary as row geometry; the
+    /// canvas owns the gesture itself.
+    pub fn set_pan_modifier(&mut self, held: bool) {
+        self.pan_modifier = held;
+        if !held {
+            self.pan = None;
+        }
     }
 
     /// Four 1px strips forming a rectangle outline (INV-336-R1: no
@@ -775,19 +791,38 @@ impl Widget for TimelineCanvas {
             Event::Pointer(pe) => {
                 if let PointerEventKind::Scroll { delta_x, delta_y } = pe.kind {
                     let mut substrate = self.substrate.borrow_mut();
-                    if pe.modifiers.ctrl {
-                        // INV-335-G3 anchor law via the engine.
+                    let mut range_changed = false;
+                    if pe.modifiers.ctrl || pe.modifiers.meta {
+                        // INV-335-G3 anchor law via the engine. Wheel up = in.
                         let factor = if delta_y < 0.0 { 1.25 } else { 0.8 };
                         substrate.geometry_mut().zoom_at(pe.local_pos.0, factor);
-                    } else if pe.modifiers.shift || delta_x != 0.0 {
-                        let d = if delta_x != 0.0 { delta_x } else { delta_y };
-                        substrate.geometry_mut().scroll_by_px(d);
+                        range_changed = true;
+                    } else if pe.modifiers.shift {
+                        // §7: horizontal pan from a vertical-wheel device.
+                        substrate.geometry_mut().scroll_by_px(delta_y);
+                        range_changed = true;
                     } else {
-                        // Plain vertical: forwarded to the row provider (§7).
-                        return false;
+                        // §7: plain wheel, two-axis pan. dx → engine; dy →
+                        // deferred VerticalPanBy in bound mode (FORBID-337-2:
+                        // the canvas never scrolls rows itself).
+                        let handled_dx = delta_x != 0.0;
+                        let handled_dy = !free_mode && delta_y != 0.0;
+                        if handled_dx {
+                            substrate.geometry_mut().scroll_by_px(delta_x);
+                            range_changed = true;
+                        }
+                        if handled_dy {
+                            substrate.push_intent(TemporalIntent::VerticalPanBy { dy: delta_y });
+                        }
+                        if !handled_dx && !handled_dy {
+                            // Free mode has no vertical domain: bubble.
+                            return false;
+                        }
                     }
-                    let range = substrate.geometry().visible_range();
-                    substrate.push_intent(TemporalIntent::VisibleRangeChanged { range });
+                    if range_changed {
+                        let range = substrate.geometry().visible_range();
+                        substrate.push_intent(TemporalIntent::VisibleRangeChanged { range });
+                    }
                     return true;
                 }
 
@@ -822,6 +857,27 @@ impl Widget for TimelineCanvas {
                         let mut substrate = self.substrate.borrow_mut();
                         substrate.set_cursor(Some(ts));
 
+                        // §7 hand tool: content follows the pointer, both axes.
+                        if let Some(last) = self.pan {
+                            let dx = pe.local_pos.0 - last.0;
+                            let dy = pe.local_pos.1 - last.1;
+                            self.pan = Some(pe.local_pos);
+                            let mut range_changed = false;
+                            if dx != 0.0 {
+                                substrate.geometry_mut().scroll_by_px(-dx);
+                                range_changed = true;
+                            }
+                            if !free_mode && dy != 0.0 {
+                                substrate.push_intent(TemporalIntent::VerticalPanBy { dy: -dy });
+                            }
+                            if range_changed {
+                                let range = substrate.geometry().visible_range();
+                                substrate
+                                    .push_intent(TemporalIntent::VisibleRangeChanged { range });
+                            }
+                            return true;
+                        }
+
                         if let Some(drag) = self.drag {
                             if drag.active && self.policy == TemporalCanvasPolicy::Edit {
                                 let cur = substrate.geometry().instant_at(pe.local_pos.0);
@@ -852,6 +908,13 @@ impl Widget for TimelineCanvas {
                     }
 
                     PointerEventKind::Down if pe.button == Some(PointerButton::Primary) => {
+                        if self.pan_modifier {
+                            // §7 hand tool (Display+): suppresses the selection
+                            // and Edit-drag arms while active.
+                            self.pan = Some(pe.local_pos);
+                            cx.capture_pointer(PointerButton::Primary);
+                            return true;
+                        }
                         if self.policy == TemporalCanvasPolicy::Display {
                             return false;
                         }
@@ -934,6 +997,9 @@ impl Widget for TimelineCanvas {
                     }
 
                     PointerEventKind::Up => {
+                        if self.pan.take().is_some() {
+                            return true;
+                        }
                         if self.drag.take().is_some() {
                             return true;
                         }
@@ -960,14 +1026,8 @@ impl Widget for TimelineCanvas {
                         }
                         false
                     }
-                    KeyCode::Space => {
-                        let changed = self
-                            .substrate
-                            .borrow_mut()
-                            .reduce_selection(OrderedSelectionAction::ToggleFocused);
-                        let _ = changed;
-                        true
-                    }
+                    // Space is the §7 pan modifier — unbound from ToggleFocused
+                    // (JC ruling 2026-06-12); toggling remains via Cmd/Ctrl+click.
                     _ => false,
                 }
             }
@@ -986,11 +1046,11 @@ impl Widget for TimelineCanvas {
 
     fn wants_scroll(&self) -> bool {
         // SPEC-HAL-336 §7: the canvas owns wheel navigation (zoom about the
-        // cursor, horizontal pan). The router's scroll pipeline dispatches
+        // cursor, two-axis pan). The router's scroll pipeline dispatches
         // wheel only to the nearest wants_scroll() ancestor and drops the
         // event otherwise — without this override the §7 wheel arm is
-        // unreachable. Plain vertical wheel still returns false from
-        // handle_event and bubbles to the row provider.
+        // unreachable. Plain vertical in bound mode is consumed as a
+        // deferred VerticalPanBy; in free mode it returns false and bubbles.
         true
     }
 }

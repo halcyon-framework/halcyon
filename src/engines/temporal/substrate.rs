@@ -63,6 +63,13 @@ pub enum TemporalIntent {
         id: Option<IntervalId>,
         ts: Timestamp,
     },
+    /// Plain-wheel / hand-tool vertical pan request — SPEC-HAL-336 §7.
+    /// The composition applies `dy` through the row provider's single
+    /// vertical-scroll path (INV-337-S1 / FORBID-337-4). Positive `dy`
+    /// advances scroll_y (ScrollArea convention).
+    VerticalPanBy {
+        dy: f32,
+    },
     VisibleRangeChanged {
         range: TimeRange,
     },

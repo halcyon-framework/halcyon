@@ -29,14 +29,15 @@
 //   [ ] Click empty canvas — tree selection clears; console logs DeselectAll
 //   [ ] Critical arrow Build → Deploy; Freeze marker at Jun 8; now at Jun 12
 //   [ ] Splitter drags; both panes stay coherent
-//   [ ] KNOWN GAP (ladder task 4, FORBID-337-4): vertical wheel over the
-//       canvas does not scroll the tree yet — scroll over the tree pane
+//   [ ] Plain wheel over the canvas: dy scrolls the tree rows, dx pans time
+//   [ ] Cmd/Ctrl+wheel zooms about the cursor (up = in); Shift+wheel pans time
+//   [ ] Space held + drag: hand tool pans both axes, content follows pointer
 // =============================================================================
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use halcyon::core::event::FusedInputEvent;
+use halcyon::core::event::{FusedInputEvent, KeyCode};
 use halcyon::core::layout::FlexParams;
 use halcyon::core::ordered_selection::{
     OrderedSelectionAction, SelectionMode, reduce_ordered_selection,
@@ -147,20 +148,89 @@ fn build_demo_data() -> TemporalDescriptors {
     let s = IntervalStyle::Solid;
     let p = IntervalLayer::Primary;
 
-    data.intervals.push(bar(0, 0, span_d(1, 19), 0x8FA6C4, "Programme 2412", 0.45, s, p));
-    data.intervals.push(bar(1, 1, span_d(2, 10), 0x5E9CFF, "Release 2412", 0.7, s, p));
-    data.intervals.push(bar(2, 2, span_d(2, 4), 0x3DCC8E, "Build", 1.0, s, p));
-    data.intervals.push(bar(3, 3, span_d(3, 6), 0x3DCC8E, "Integration", 0.8, s, p));
+    data.intervals.push(bar(
+        0,
+        0,
+        span_d(1, 19),
+        0x8FA6C4,
+        "Programme 2412",
+        0.45,
+        s,
+        p,
+    ));
+    data.intervals.push(bar(
+        1,
+        1,
+        span_d(2, 10),
+        0x5E9CFF,
+        "Release 2412",
+        0.7,
+        s,
+        p,
+    ));
+    data.intervals
+        .push(bar(2, 2, span_d(2, 4), 0x3DCC8E, "Build", 1.0, s, p));
+    data.intervals
+        .push(bar(3, 3, span_d(3, 6), 0x3DCC8E, "Integration", 0.8, s, p));
     // Planned window for Integration: baseline ghost.
-    data.intervals.push(bar(100, 3, span_d(4, 7), 0x3DCC8E, "", 0.0, s, IntervalLayer::Baseline));
-    data.intervals.push(bar(4, 4, span_d(6, 9), 0xE8A33D, "Soak", 0.0, IntervalStyle::Hatched, p));
-    data.intervals.push(bar(5, 5, span_d(9, 10), 0xC678F0, "Deploy", 0.0, IntervalStyle::Hollow, p));
-    data.intervals.push(bar(6, 6, span_d(4, 15), 0x5E9CFF, "Infra", 0.3, s, p));
-    data.intervals.push(bar(7, 7, span_d(4, 7), 0x3DCC8E, "Provision", 1.0, s, p));
-    data.intervals.push(bar(8, 8, span_d(7, 12), 0xE8A33D, "Migration", 0.4, s, p));
-    data.intervals.push(bar(9, 9, span_d(12, 15), 0xC678F0, "Cutover", 0.0, IntervalStyle::Hollow, p));
-    data.intervals.push(bar(10, 10, span_d(5, 18), 0x5E9CFF, "QA", 0.2, s, p));
-    data.intervals.push(bar(11, 11, span_d(5, 16), 0x3DCC8E, "Regression", 0.3, s, p));
+    data.intervals.push(bar(
+        100,
+        3,
+        span_d(4, 7),
+        0x3DCC8E,
+        "",
+        0.0,
+        s,
+        IntervalLayer::Baseline,
+    ));
+    data.intervals.push(bar(
+        4,
+        4,
+        span_d(6, 9),
+        0xE8A33D,
+        "Soak",
+        0.0,
+        IntervalStyle::Hatched,
+        p,
+    ));
+    data.intervals.push(bar(
+        5,
+        5,
+        span_d(9, 10),
+        0xC678F0,
+        "Deploy",
+        0.0,
+        IntervalStyle::Hollow,
+        p,
+    ));
+    data.intervals
+        .push(bar(6, 6, span_d(4, 15), 0x5E9CFF, "Infra", 0.3, s, p));
+    data.intervals
+        .push(bar(7, 7, span_d(4, 7), 0x3DCC8E, "Provision", 1.0, s, p));
+    data.intervals
+        .push(bar(8, 8, span_d(7, 12), 0xE8A33D, "Migration", 0.4, s, p));
+    data.intervals.push(bar(
+        9,
+        9,
+        span_d(12, 15),
+        0xC678F0,
+        "Cutover",
+        0.0,
+        IntervalStyle::Hollow,
+        p,
+    ));
+    data.intervals
+        .push(bar(10, 10, span_d(5, 18), 0x5E9CFF, "QA", 0.2, s, p));
+    data.intervals.push(bar(
+        11,
+        11,
+        span_d(5, 16),
+        0x3DCC8E,
+        "Regression",
+        0.3,
+        s,
+        p,
+    ));
     // Sign-off milestone (zero duration).
     data.intervals.push(bar(
         12,
@@ -223,6 +293,8 @@ struct BoundTimelineScreen {
     source: DemoSource,
     canvas_id: Option<NodeId>,
     tree_view_id: Option<NodeId>,
+    scroll_area_id: Option<NodeId>,
+    space_held: bool,
 }
 
 impl BoundTimelineScreen {
@@ -238,6 +310,8 @@ impl BoundTimelineScreen {
             },
             canvas_id: None,
             tree_view_id: None,
+            scroll_area_id: None,
+            space_held: false,
         }
     }
 }
@@ -334,15 +408,19 @@ impl Screen for BoundTimelineScreen {
 
         self.canvas_id = Some(canvas_id);
         self.tree_view_id = Some(tree_view_id);
+        self.scroll_area_id = Some(scroll_area_id);
 
         &mut self.placeholder
     }
 
     /// Per-frame drive, pre-layout (SPEC-HAL-335 §10; SPEC-HAL-337 §4.1).
     fn update(&mut self, tree: &mut WidgetTree) {
-        let (Some(canvas_id), Some(tree_view_id), Some(substrate)) =
-            (self.canvas_id, self.tree_view_id, self.substrate.as_ref())
-        else {
+        let (Some(canvas_id), Some(tree_view_id), Some(scroll_area_id), Some(substrate)) = (
+            self.canvas_id,
+            self.tree_view_id,
+            self.scroll_area_id,
+            self.substrate.as_ref(),
+        ) else {
             return;
         };
 
@@ -350,20 +428,24 @@ impl Screen for BoundTimelineScreen {
         let rows = hts_rows(&self.hts);
         let row_ids: Vec<u64> = rows.iter().map(|r| r.id).collect();
 
-        // 2. Feed the SPEC-HAL-335 §7 seam.
+        // 2. Feed the SPEC-HAL-335 §7 seam + the §7 hand-tool modifier.
         if let Some(n) = tree.node_mut(canvas_id) {
             if let Some(canvas) = n.widget.as_any_mut().downcast_mut::<TimelineCanvas>() {
                 canvas.set_row_geometry(rows);
+                canvas.set_pan_modifier(self.space_held);
             }
         }
 
         // 3. Temporal frame + intent drain (INV-335-I1: application drains).
         let mut actions: Vec<OrderedSelectionAction<u64>> = Vec::new();
+        let mut pan_dy: f32 = 0.0;
         {
             let mut s = substrate.borrow_mut();
             s.begin_frame(&mut self.source, Some(&row_ids));
             for intent in s.drain_intents() {
-                println!("[intent] {:?}", intent);
+                if !matches!(intent, TemporalIntent::VerticalPanBy { .. }) {
+                    println!("[intent] {:?}", intent);
+                }
                 match intent {
                     TemporalIntent::Select { id, modifiers } => {
                         // SPEC-HAL-336 §8: interval → its row, reduce row selection.
@@ -381,7 +463,21 @@ impl Screen for BoundTimelineScreen {
                     TemporalIntent::DeselectAll => {
                         actions.push(OrderedSelectionAction::ClearSelection);
                     }
+                    TemporalIntent::VerticalPanBy { dy } => {
+                        pan_dy += dy;
+                    }
                     _ => {}
+                }
+            }
+        }
+
+        // 3b. Apply vertical pan through the row provider's single scroll
+        //     path (SPEC-HAL-336 §7 / INV-337-S1 / FORBID-337-4).
+        if pan_dy != 0.0 {
+            if let Some(n) = tree.node_mut(scroll_area_id) {
+                if let Some(sa) = n.widget.as_any_mut().downcast_mut::<ScrollArea>() {
+                    let y = sa.target_scroll_y() + pan_dy;
+                    sa.scroll_to_y(y);
                 }
             }
         }
@@ -401,7 +497,21 @@ impl Screen for BoundTimelineScreen {
         }
     }
 
-    fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
+    fn handle_input(&mut self, event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
+        // Space-held tracking for the §7 hand tool; fed to the canvas per
+        // frame via set_pan_modifier in update(). Never consumes events.
+        match event {
+            FusedInputEvent::KeyDown { key_code, .. } if *key_code == KeyCode::Space => {
+                self.space_held = true;
+            }
+            FusedInputEvent::KeyUp { key_code, .. } if *key_code == KeyCode::Space => {
+                self.space_held = false;
+            }
+            FusedInputEvent::FocusChanged { focused: false, .. } => {
+                self.space_held = false;
+            }
+            _ => {}
+        }
         false
     }
 
@@ -412,13 +522,14 @@ impl Screen for BoundTimelineScreen {
         println!("Row geometry crosses via hts_rows once per frame (FORBID-337-2).");
         println!();
         println!("Verify:");
-        println!("  Scroll tree        bars track rows exactly");
-        println!("  Collapse Release   child bars vanish same frame");
+        println!("  Wheel              dy scrolls rows, dx pans time (no modifiers)");
+        println!("  Cmd/Ctrl+wheel     zoom about cursor (up = in)");
+        println!("  Shift+wheel        horizontal time pan");
+        println!("  Space + drag       hand tool, both axes");
         println!("  Click bar          tree row selects (Ctrl toggles, Shift extends)");
         println!("  Click empty        tree selection clears; DeselectAll logged");
         println!("  Drag splitter      both panes stay coherent");
         println!();
-        println!("Known gap: vertical wheel over the canvas (ladder task 4).");
         println!("Close window to exit.");
         println!("=======================================================");
     }
@@ -436,8 +547,7 @@ fn main() {
         .init();
 
     let app = App::new(
-        AppConfig::new("Bound Timeline (SPEC-HAL-337 §8.6)")
-            .with_size(WINDOW_WIDTH, WINDOW_HEIGHT),
+        AppConfig::new("Bound Timeline (SPEC-HAL-337 §8.6)").with_size(WINDOW_WIDTH, WINDOW_HEIGHT),
     );
     app.run(BoundTimelineScreen::new());
 }

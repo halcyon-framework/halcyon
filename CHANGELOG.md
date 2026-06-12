@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.49.0-alpha] — 2026-06-12
+
+### Added
+- **SPEC-HAL-336 §7 control law — `VerticalPanBy`, wheel rework, hand tool** (`src/engines/temporal/substrate.rs`, `src/widgets/timeline_canvas.rs`, `examples/timeline_bound.rs`, `docs/specs/SPEC-HAL-335-TemporalSubstrate-Architecture.md`) — new `TemporalIntent::VerticalPanBy { dy }`: plain-wheel / hand-tool vertical pan crosses as a deferred intent, applied by the composition through the row provider's single vertical-scroll path (`ScrollArea::scroll_to_y`; INV-337-S1 / FORBID-337-4 — the canvas never scrolls rows, FORBID-337-2). Wheel arm reworked per §7: Ctrl/Cmd+wheel zooms about the cursor (up = in), Shift+wheel pans time from a vertical-wheel device, plain wheel is a two-axis pan (dx → engine, dy → deferred `VerticalPanBy` in bound mode; free mode has no vertical domain and bubbles). Hand tool (Display+ tier, grab precedes the policy gate): composition-fed Space-held state via new `TimelineCanvas::set_pan_modifier` (same boundary class as `set_row_geometry`; FORBID-337-1 clean — no callbacks, no handles), Space+drag pans both axes with content following the pointer (negated deltas); Up or Space release ends the pan. Space unbound from `ToggleFocused` (JC ruling 2026-06-12); toggling remains via Cmd/Ctrl+click. `VisibleRangeChanged` now fires only when the horizontal range actually changed. `timeline_bound` demo: Space tracking in `handle_input` (KeyDown/KeyUp + window `FocusChanged(false)` clear), fed per frame through `set_pan_modifier`; drained `VerticalPanBy` accumulates and applies via `scroll_to_y`; excluded from the `[intent]` log (wheel-frequency spam); header checklist and banner updated. SPEC-HAL-335 §10 listing gains the variant. Gates: `check --lib --tests` 0 errors; `intents_fifo_and_drain` 1/1; examples fail only on the pre-existing E0061 trio.
+
 ## [0.48.0-alpha] — 2026-06-12
 
 ### Added

@@ -257,6 +257,7 @@ pub enum TemporalIntent {
     DragMove   { id: IntervalId, new_range: TimeRange },
     DragResize { id: IntervalId, new_end: Timestamp },
     ContextMenu { id: Option<IntervalId>, ts: Timestamp },
+    VerticalPanBy { dy: f32 },                    // plain-wheel / hand-tool row pan (SPEC-HAL-336 §7)
     VisibleRangeChanged { range: TimeRange },
 }
 ```
