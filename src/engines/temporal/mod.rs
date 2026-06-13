@@ -14,7 +14,7 @@ pub mod lane_layout;
 pub mod substrate;
 pub mod time_geometry;
 
-pub use containment::{ContainmentPolicy, ContainmentSource};
+pub use containment::{ContainmentPolicy, ContainmentSource, RootedContainmentSource};
 pub use descriptors::{
     ArrowDescriptor, IntervalDescriptor, IntervalEdge, IntervalId, IntervalLayer, IntervalSource,
     IntervalStyle, MarkerDescriptor, MarkerStyle, RowBandDescriptor, TemporalDescriptors,
