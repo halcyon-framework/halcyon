@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.52.0-alpha] — 2026-06-13
+
+### Added
+- **Node graph projection model** (`src/model/node_graph_projection.rs`, `src/model/mod.rs`, `tests/node_graph_projection.rs`) — added disposable node, port, wire, and frame projections derived from `NodeGraphDocument`, `NodeTypeCatalog`, and `PortTypeRegistry`; generated `CanvasProjection` items for node/port/wire/frame hit testing and draw order; implemented deterministic port layout, wire paths, frame containment derivation, overlay visual-state inputs, and projection errors for missing catalog/port data. Gates: `check_health` 0 errors; `node_graph_projection` 4/4; `node_graph_model` 7/7.
+
 ## [0.51.0-alpha] — 2026-06-13
 
 ### Added

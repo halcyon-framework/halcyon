@@ -1,0 +1,261 @@
+use halcyon::core::paint::Color;
+use halcyon::model::canvas::{CanvasEntityId, HitPriority, WorldPoint};
+use halcyon::model::node_graph::*;
+use halcyon::model::node_graph_projection::*;
+use halcyon::renderer::path::PathCommand;
+
+fn catalog_and_registry() -> (NodeTypeCatalog, PortTypeRegistry) {
+    let number = PortTypeId(1);
+
+    let mut registry = PortTypeRegistry::new();
+    registry.register(PortTypeInfo {
+        type_id: number,
+        name: "Number".to_string(),
+        color: Color::from_linear(0.25, 0.5, 0.75, 1.0),
+        compatible_with: vec![number],
+    });
+
+    let mut catalog = NodeTypeCatalog::new();
+    catalog.register(NodeType {
+        type_id: 10,
+        name: "Source".to_string(),
+        category: "Math".to_string(),
+        default_title: "Source".to_string(),
+        default_color: Color::WHITE,
+        input_ports: vec![],
+        output_ports: vec![PortDefinition {
+            port_id: 0,
+            label: "out".to_string(),
+            direction: PortDirection::Output,
+            type_id: number,
+            max_connections: PortCardinality::Multiple,
+        }],
+        resizable: false,
+        collapsible: true,
+    });
+    catalog.register(NodeType {
+        type_id: 20,
+        name: "Sink".to_string(),
+        category: "Math".to_string(),
+        default_title: "Sink".to_string(),
+        default_color: Color::BLACK,
+        input_ports: vec![PortDefinition {
+            port_id: 0,
+            label: "in".to_string(),
+            direction: PortDirection::Input,
+            type_id: number,
+            max_connections: PortCardinality::Single,
+        }],
+        output_ports: vec![],
+        resizable: false,
+        collapsible: true,
+    });
+
+    (catalog, registry)
+}
+
+fn context<'a>(
+    catalog: &'a NodeTypeCatalog,
+    registry: &'a PortTypeRegistry,
+) -> GraphTransactionContext<'a> {
+    GraphTransactionContext {
+        catalog,
+        port_registry: registry,
+        validator: None,
+    }
+}
+
+fn add_node(
+    document: &mut NodeGraphDocument,
+    catalog: &NodeTypeCatalog,
+    registry: &PortTypeRegistry,
+    type_id: u64,
+    position: (f64, f64),
+) -> u64 {
+    let commit = document
+        .apply(
+            GraphTransaction::AddNode {
+                type_id,
+                position,
+                title: None,
+            },
+            context(catalog, registry),
+        )
+        .unwrap();
+    match commit.delta {
+        GraphDelta::AddNode { node } => node.id,
+        _ => panic!("expected AddNode delta"),
+    }
+}
+
+#[test]
+fn projects_nodes_ports_and_canvas_hit_regions() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(1, "graph");
+    let source = add_node(&mut document, &catalog, &registry, 10, (10.0, 20.0));
+
+    let projection = NodeGraphProjection::from_document(&document, &catalog, &registry).unwrap();
+
+    assert_eq!(
+        projection.revision().0,
+        document.revision().0 * 31 + catalog.revision().0
+    );
+    assert_eq!(projection.nodes().len(), 1);
+    assert_eq!(projection.ports().count(), 1);
+
+    let node = &projection.nodes()[0];
+    assert_eq!(node.id, source);
+    assert_eq!(node.size(), (180.0, 56.0));
+    assert_eq!(node.outputs[0].world_pos, WorldPoint::new(190.0, 64.0));
+    assert_eq!(node.outputs[0].connection_count, 0);
+
+    let hit = projection
+        .canvas()
+        .hit_test(WorldPoint::new(190.0, 64.0))
+        .unwrap();
+    assert_eq!(
+        hit.id,
+        CanvasEntityId::Port {
+            node_id: source,
+            port_id: 0,
+            direction: PortDirection::Output
+        }
+    );
+    assert_eq!(hit.priority, HitPriority::Port);
+}
+
+#[test]
+fn projects_wire_from_connection_endpoints() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(1, "graph");
+    let source = add_node(&mut document, &catalog, &registry, 10, (0.0, 0.0));
+    let sink = add_node(&mut document, &catalog, &registry, 20, (300.0, 0.0));
+    document
+        .apply(
+            GraphTransaction::AddConnection {
+                from_node: source,
+                from_port: 0,
+                to_node: sink,
+                to_port: 0,
+            },
+            context(&catalog, &registry),
+        )
+        .unwrap();
+
+    let projection = NodeGraphProjection::from_document(&document, &catalog, &registry).unwrap();
+
+    assert_eq!(projection.wires().len(), 1);
+    let wire = &projection.wires()[0];
+    assert_eq!(wire.from_pos, WorldPoint::new(180.0, 44.0));
+    assert_eq!(wire.to_pos, WorldPoint::new(300.0, 44.0));
+    assert_eq!(wire.color, Some(Color::from_linear(0.25, 0.5, 0.75, 1.0)));
+    assert!(matches!(wire.path.commands[0], PathCommand::MoveTo(_, _)));
+    assert!(matches!(
+        wire.path.commands[1],
+        PathCommand::CubicTo(_, _, _, _, _, _)
+    ));
+
+    assert_eq!(
+        projection
+            .canvas()
+            .hit_test(WorldPoint::new(240.0, 44.0))
+            .unwrap()
+            .id,
+        CanvasEntityId::Wire(wire.id)
+    );
+    assert_eq!(
+        projection
+            .ports()
+            .map(|port| (port.node_id, port.connection_count))
+            .collect::<Vec<_>>(),
+        vec![(source, 1), (sink, 1)]
+    );
+}
+
+#[test]
+fn frame_containment_uses_smallest_enclosing_frame() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(1, "graph");
+    let source = add_node(&mut document, &catalog, &registry, 10, (20.0, 20.0));
+    document
+        .apply(
+            GraphTransaction::AddFrame {
+                title: "Outer".to_string(),
+                position: (0.0, 0.0),
+                size: (400.0, 300.0),
+                color: (10, 20, 30),
+            },
+            context(&catalog, &registry),
+        )
+        .unwrap();
+    document
+        .apply(
+            GraphTransaction::AddFrame {
+                title: "Inner".to_string(),
+                position: (10.0, 10.0),
+                size: (240.0, 160.0),
+                color: (10, 20, 30),
+            },
+            context(&catalog, &registry),
+        )
+        .unwrap();
+
+    let projection = NodeGraphProjection::from_document(&document, &catalog, &registry).unwrap();
+
+    let inner = projection
+        .frames()
+        .iter()
+        .find(|frame| frame.title == "Inner")
+        .unwrap();
+    let outer = projection
+        .frames()
+        .iter()
+        .find(|frame| frame.title == "Outer")
+        .unwrap();
+    assert_eq!(inner.contained_nodes, vec![source]);
+    assert!(outer.contained_nodes.is_empty());
+
+    let draw_order: Vec<CanvasEntityId> = projection
+        .canvas()
+        .in_draw_order()
+        .into_iter()
+        .map(|item| item.id)
+        .collect();
+    assert!(matches!(draw_order[0], CanvasEntityId::Frame(_)));
+    assert_eq!(
+        *draw_order.last().unwrap(),
+        CanvasEntityId::Port {
+            node_id: source,
+            port_id: 0,
+            direction: PortDirection::Output,
+        }
+    );
+}
+
+#[test]
+fn projection_reports_unknown_catalog_types() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(1, "graph");
+    let _ = document
+        .apply(
+            GraphTransaction::AddNode {
+                type_id: 10,
+                position: (0.0, 0.0),
+                title: None,
+            },
+            context(&catalog, &registry),
+        )
+        .unwrap();
+    let empty_catalog = NodeTypeCatalog::new();
+
+    let error =
+        NodeGraphProjection::from_document(&document, &empty_catalog, &registry).unwrap_err();
+
+    assert!(matches!(
+        error,
+        NodeGraphProjectionError::UnknownNodeType {
+            node_id: _,
+            type_id: 10
+        }
+    ));
+}
