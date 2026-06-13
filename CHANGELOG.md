@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.66.0-alpha] — 2026-06-13
+
+### Added
+- **SPEC-HAL-295 custom render pass lifecycle** (`src/renderer/custom_render_pass.rs`, `src/renderer/mod.rs`, `src/tests/custom_render_pass.rs`) — added a generic widget-owned custom render pass lifecycle with physical-pixel sizing, front/back offscreen texture ownership, back-texture command encoding and queue submission, front-texture view registration, resize re-registration, explicit unregister-before-drop destruction, and focused acceptance coverage for registration, double-buffer swap, resize, unregistration, clipping, z-order, and surrounding scene composition. Gates: `check_health` 0 errors; `custom_render_pass` 5/5.
+
 ## [0.65.0-alpha] — 2026-06-13
 
 ### Added

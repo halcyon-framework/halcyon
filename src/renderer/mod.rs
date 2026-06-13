@@ -1,6 +1,7 @@
 mod authority_firewall_guard;
 pub mod batcher;
 pub mod compiled_draw_plan;
+pub mod custom_render_pass;
 pub mod draw_plan;
 pub mod draw_plan_builder;
 mod draw_plan_guard;
@@ -18,6 +19,10 @@ pub mod vertex;
 pub mod wgpu_renderer;
 
 pub use compiled_draw_plan::{CompiledDrawPlan, MultiTargetDrawPlan, MultiTargetRenderOutput};
+pub use custom_render_pass::{
+    CustomRenderFrame, CustomRenderLifecycle, CustomRenderPass, CustomRenderPassError,
+    CustomRenderPassResult, PhysicalRect,
+};
 pub use draw_plan::{DrawPlan, RectVertex};
 pub use draw_plan_builder::DrawPlanBuilder;
 pub use render_target::{
