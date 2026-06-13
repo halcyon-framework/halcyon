@@ -12,6 +12,9 @@ use crate::plot::series::circle::CircleVertex;
 use crate::plot::series::{PhysicalRect, Series};
 use crate::plot::transform::Transform;
 use crate::plot::view_state::ViewState;
+use crate::renderer::custom_render_pass::{
+    CustomRenderPass, CustomRenderPassResult, PhysicalRect as RenderPhysicalRect,
+};
 use crate::renderer::wgpu_renderer::GpuResources;
 use wgpu::util::DeviceExt;
 
@@ -72,8 +75,8 @@ pub(crate) struct RenderParams {
 pub(crate) struct PlotRenderer {
     gpu: GpuResources,
 
-    // Offscreen texture
-    offscreen_texture: wgpu::Texture,
+    // Offscreen texture lifecycle
+    render_pass: Option<CustomRenderPass>,
     pub(crate) texture_width: u32,
     pub(crate) texture_height: u32,
 
@@ -99,33 +102,18 @@ pub(crate) struct PlotRenderer {
 
 impl PlotRenderer {
     /// Create a new PlotRenderer with initialized GPU resources.
-    ///
-    /// Returns the renderer AND a PendingImageRegistration for Plot to queue.
     pub(crate) fn new(
         gpu: GpuResources,
         width: u32,
         height: u32,
         mut series: Vec<Box<dyn Series>>,
         texture_id: u64,
-    ) -> (
-        Self,
-        crate::renderer::wgpu_renderer::PendingImageRegistration,
-    ) {
-        let offscreen_texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Plot Offscreen Texture"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: gpu.format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        });
-
+    ) -> CustomRenderPassResult<Self> {
+        let render_pass = CustomRenderPass::new(
+            texture_id,
+            gpu.clone(),
+            RenderPhysicalRect::new(0, 0, width, height),
+        )?;
         for s in series.iter_mut() {
             s.init(&gpu.device, &gpu.queue, gpu.format);
         }
@@ -298,16 +286,9 @@ impl PlotRenderer {
                 cache: None,
             });
 
-        let view = offscreen_texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let reg = crate::renderer::wgpu_renderer::PendingImageRegistration {
-            texture_id,
-            view,
-            nearest: true,
-        };
-
-        let renderer = Self {
+        Ok(Self {
             gpu,
-            offscreen_texture,
+            render_pass: Some(render_pass),
             texture_width: width,
             texture_height: height,
             overlay_pipeline,
@@ -319,32 +300,14 @@ impl PlotRenderer {
             circle_bind_group,
             series,
             last_rendered_gen: 0,
-        };
-
-        (renderer, reg)
+        })
     }
 
-    /// Resize the offscreen texture. Returns a new PendingImageRegistration.
-    pub(crate) fn resize(
-        &mut self,
-        width: u32,
-        height: u32,
-        texture_id: u64,
-    ) -> crate::renderer::wgpu_renderer::PendingImageRegistration {
-        self.offscreen_texture = self.gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Plot Offscreen Texture"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: self.gpu.format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        });
+    /// Resize the offscreen texture.
+    pub(crate) fn resize(&mut self, width: u32, height: u32) -> CustomRenderPassResult<()> {
+        if let Some(render_pass) = self.render_pass.as_mut() {
+            render_pass.resize(RenderPhysicalRect::new(0, 0, width, height))?;
+        }
         self.texture_width = width;
         self.texture_height = height;
 
@@ -355,15 +318,7 @@ impl PlotRenderer {
             0,
             bytemuck::cast_slice(&uniform_data),
         );
-
-        let view = self
-            .offscreen_texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
-        crate::renderer::wgpu_renderer::PendingImageRegistration {
-            texture_id,
-            view,
-            nearest: true,
-        }
+        Ok(())
     }
 
     /// Render one frame to the offscreen texture.
@@ -865,17 +820,15 @@ impl PlotRenderer {
         };
 
         // Render pass
-        let view = self
-            .offscreen_texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
-        let mut encoder = self
-            .gpu
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Plot Encoder"),
-            });
+        let Some(render_pass) = self.render_pass.as_ref() else {
+            return;
+        };
+        let Ok(mut frame) = render_pass.begin_frame(Some("Plot Encoder")) else {
+            return;
+        };
 
         {
+            let (encoder, view) = frame.encoder_and_view();
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Plot Render Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1067,7 +1020,9 @@ impl PlotRenderer {
             }
         }
 
-        self.gpu.queue.submit(std::iter::once(encoder.finish()));
+        if let Some(render_pass) = self.render_pass.as_mut() {
+            let _ = render_pass.submit_and_swap(frame);
+        }
     }
 
     pub(crate) fn last_rendered_generation(&self) -> u64 {
@@ -1080,5 +1035,17 @@ impl PlotRenderer {
 
     pub(crate) fn series_mut(&mut self) -> &mut [Box<dyn Series>] {
         &mut self.series
+    }
+
+    pub(crate) fn destroy_deferred(&mut self) {
+        if let Some(render_pass) = self.render_pass.take() {
+            let _ = render_pass.destroy_deferred();
+        }
+    }
+}
+
+impl Drop for PlotRenderer {
+    fn drop(&mut self) {
+        self.destroy_deferred();
     }
 }

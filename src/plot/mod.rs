@@ -1761,19 +1761,19 @@ impl Plot {
     }
 
     fn init_gpu(&mut self, width: u32, height: u32) {
+        if width == 0 || height == 0 {
+            return;
+        }
+
         let gpu = match &self.gpu {
             Some(g) => g.clone(),
             None => return,
         };
 
-        let pending = gpu.pending_registrations.clone();
-
         if let Some(ref renderer_arc) = self.renderer {
             // Resize existing
-            let reg =
-                render_pool::PlotRenderPool::resize(renderer_arc, width, height, self.texture_id);
-            if let Ok(mut queue) = pending.lock() {
-                queue.push(reg);
+            if render_pool::PlotRenderPool::resize(renderer_arc, width, height).is_err() {
+                return;
             }
             self.texture_width = width;
             self.texture_height = height;
@@ -1793,12 +1793,10 @@ impl Plot {
                 .collect();
 
             let series = std::mem::take(&mut self.pending_series);
-            let (plot_renderer, reg) =
-                PlotRenderer::new(gpu, width, height, series, self.texture_id);
-
-            if let Ok(mut queue) = pending.lock() {
-                queue.push(reg);
-            }
+            let Ok(plot_renderer) = PlotRenderer::new(gpu, width, height, series, self.texture_id)
+            else {
+                return;
+            };
 
             self.renderer = Some(Arc::new(Mutex::new(plot_renderer)));
             self.texture_width = width;
@@ -4702,6 +4700,16 @@ impl Widget for Plot {
     /// the unbounded measurement a Flex applies to fill widgets by default.
     fn needs_viewport_constraint(&self) -> bool {
         true
+    }
+
+    fn on_unmount(&mut self) {
+        if let Some(renderer_arc) = self.renderer.take() {
+            match renderer_arc.lock() {
+                Ok(mut renderer) => renderer.destroy_deferred(),
+                Err(poisoned) => poisoned.into_inner().destroy_deferred(),
+            }
+        }
+        self.gpu_initialized = false;
     }
 
     fn on_focus(&mut self, _cx: &mut EventContext) {

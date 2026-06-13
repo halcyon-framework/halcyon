@@ -63,10 +63,9 @@ impl PlotRenderPool {
         renderer: &Arc<Mutex<PlotRenderer>>,
         width: u32,
         height: u32,
-        texture_id: u64,
-    ) -> crate::renderer::wgpu_renderer::PendingImageRegistration {
+    ) -> crate::renderer::custom_render_pass::CustomRenderPassResult<()> {
         let mut r = renderer.lock().unwrap();
-        r.resize(width, height, texture_id)
+        r.resize(width, height)
     }
 
     fn pool_size() -> usize {

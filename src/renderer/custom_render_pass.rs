@@ -1,4 +1,6 @@
-use crate::renderer::wgpu_renderer::{GpuResources, PendingImageRegistration, WgpuRenderer};
+use crate::renderer::wgpu_renderer::{
+    GpuResources, PendingImageRegistration, PendingImageUnregistration, WgpuRenderer,
+};
 
 /// Rectangle in physical pixels for custom offscreen rendering.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +67,9 @@ pub trait CustomRenderLifecycle {
         rect: PhysicalRect,
     ) -> CustomRenderPassResult<()>;
     fn destroy(self, renderer: &mut WgpuRenderer)
+    where
+        Self: Sized;
+    fn destroy_deferred(self) -> CustomRenderPassResult<()>
     where
         Self: Sized;
 }
@@ -139,6 +144,13 @@ impl CustomRenderPass {
         self.gpu.format
     }
 
+    #[cfg(test)]
+    pub(crate) fn front_texture_for_test(&self) -> CustomRenderPassResult<&wgpu::Texture> {
+        self.front_texture
+            .as_ref()
+            .ok_or(CustomRenderPassError::Destroyed)
+    }
+
     pub fn swap_count(&self) -> u64 {
         self.swap_count
     }
@@ -151,6 +163,19 @@ impl CustomRenderPass {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         pending.push(registration);
+        Ok(())
+    }
+
+    pub fn queue_front_unregistration(&self) -> CustomRenderPassResult<()> {
+        self.ensure_live()?;
+        let mut pending = self
+            .gpu
+            .pending_unregistrations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        pending.push(PendingImageUnregistration {
+            texture_id: self.texture_id,
+        });
         Ok(())
     }
 
@@ -192,6 +217,7 @@ impl CustomRenderPass {
     pub fn resize(&mut self, rect: PhysicalRect) -> CustomRenderPassResult<()> {
         self.ensure_live()?;
         Self::validate_rect(rect)?;
+        self.queue_front_unregistration()?;
         self.recreate_textures(rect);
         self.queue_front_registration()
     }
@@ -210,9 +236,13 @@ impl CustomRenderPass {
 
     pub fn destroy(mut self, renderer: &mut WgpuRenderer) {
         renderer.unregister_image(self.texture_id);
-        self.front_texture.take();
-        self.back_texture.take();
-        self.destroyed = true;
+        self.release_textures();
+    }
+
+    pub fn destroy_deferred(mut self) -> CustomRenderPassResult<()> {
+        self.queue_front_unregistration()?;
+        self.release_textures();
+        Ok(())
     }
 
     fn ensure_live(&self) -> CustomRenderPassResult<()> {
@@ -250,7 +280,9 @@ impl CustomRenderPass {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: gpu.format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         })
     }
@@ -268,6 +300,12 @@ impl CustomRenderPass {
         ));
         self.rect = rect;
         self.swap_count = 0;
+    }
+
+    fn release_textures(&mut self) {
+        self.front_texture.take();
+        self.back_texture.take();
+        self.destroyed = true;
     }
 
     fn front_registration(&self) -> CustomRenderPassResult<PendingImageRegistration> {
@@ -323,6 +361,10 @@ impl CustomRenderLifecycle for CustomRenderPass {
 
     fn destroy(self, renderer: &mut WgpuRenderer) {
         self.destroy(renderer);
+    }
+
+    fn destroy_deferred(self) -> CustomRenderPassResult<()> {
+        self.destroy_deferred()
     }
 }
 

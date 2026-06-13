@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.67.0-alpha] — 2026-06-13
+
+### Changed
+- **SPEC-HAL-295 custom render pass integration** (`src/renderer/custom_render_pass.rs`, `src/renderer/wgpu_renderer.rs`, `src/plot/renderer.rs`, `src/plot/render_pool.rs`, `src/plot/mod.rs`, `src/tests/custom_render_pass.rs`) — added deferred image unregistration, deferred custom pass destruction, resize unregister-before-register ordering, COPY_SRC readback support, Plot renderer migration onto `CustomRenderPass`, Plot unmount cleanup, custom WGSL pipeline acceptance coverage, pixel readback validation, and deferred-destroy compile guards. Gates: `check_health` 0 errors; `custom_render_pass` 7/7; `plot` 4/4.
+
 ## [0.66.0-alpha] — 2026-06-13
 
 ### Added

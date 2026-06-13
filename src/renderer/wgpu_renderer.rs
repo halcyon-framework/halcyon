@@ -489,6 +489,11 @@ pub struct PendingImageRegistration {
     pub nearest: bool,
 }
 
+/// SPEC-HAL-295: Pending texture unregistration for deferred processing.
+pub struct PendingImageUnregistration {
+    pub texture_id: u64,
+}
+
 #[derive(Clone)]
 pub struct GpuResources {
     pub device: std::sync::Arc<wgpu::Device>,
@@ -497,6 +502,8 @@ pub struct GpuResources {
     /// Deferred texture registrations. Widgets push during layout,
     /// frame loop drains before compile.
     pub pending_registrations: std::sync::Arc<std::sync::Mutex<Vec<PendingImageRegistration>>>,
+    /// Deferred texture unregistrations. Drained before registrations.
+    pub pending_unregistrations: std::sync::Arc<std::sync::Mutex<Vec<PendingImageUnregistration>>>,
     /// Display scale factor for offscreen texture sizing.
     /// Set by App::run from the window's scale_factor.
     pub scale_factor: f32,
@@ -614,6 +621,8 @@ pub struct WgpuRenderer {
     image_textures: std::collections::HashMap<u64, ImageTextureEntry>,
     /// Shared registration queue (same Arc as GpuResources clones)
     pending_registrations: std::sync::Arc<std::sync::Mutex<Vec<PendingImageRegistration>>>,
+    /// Shared unregistration queue (same Arc as GpuResources clones)
+    pending_unregistrations: std::sync::Arc<std::sync::Mutex<Vec<PendingImageUnregistration>>>,
 
     // Last frame's batch layout, for SPEC-039 diffing
     last_batches: Option<FrameBatches>,
@@ -1296,6 +1305,7 @@ impl WgpuRenderer {
             nearest_sampler,
             image_textures: std::collections::HashMap::new(),
             pending_registrations: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            pending_unregistrations: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             last_batches: None,
             window_focused: true,
             gpu_rounded_clips_enabled: !use_cpu_fallback, // SPEC-R-020 Stage 10+11: Disabled on fallback
@@ -4026,6 +4036,7 @@ impl WgpuRenderer {
             queue: self.queue.clone(),
             format: self.surface_format,
             pending_registrations: self.pending_registrations.clone(),
+            pending_unregistrations: self.pending_unregistrations.clone(),
             scale_factor: 1.0,
         }
     }
@@ -4164,6 +4175,18 @@ impl WgpuRenderer {
     /// Called by the frame loop between build_scene and compile_multi.
     /// Processes all registrations queued by widgets during layout.
     pub fn drain_pending_image_registrations(&mut self) {
+        let removals: Vec<PendingImageUnregistration> = {
+            let mut queue = self
+                .pending_unregistrations
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            std::mem::take(&mut *queue)
+        };
+
+        for removal in removals {
+            self.unregister_image(removal.texture_id);
+        }
+
         let entries: Vec<PendingImageRegistration> = {
             let mut queue = self
                 .pending_registrations
