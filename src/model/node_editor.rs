@@ -401,9 +401,13 @@ impl NodeFlowCoordinator {
                 )));
             }
             ActionId::NODE_FLOW_PASTE => {
-                intents.push(NodeEditorIntent::Session(SessionIntent::Selection(
-                    SelectionIntent::PasteClipboard { position },
-                )));
+                if let Some(clipboard) = &context.session.clipboard {
+                    if let Some(transaction) =
+                        clipboard_paste_transaction(context.document, clipboard, position)
+                    {
+                        intents.push(NodeEditorIntent::Graph(transaction));
+                    }
+                }
             }
             ActionId::NODE_FLOW_CUT_SELECTED => {
                 intents.push(NodeEditorIntent::Session(SessionIntent::Selection(
@@ -1276,6 +1280,18 @@ pub fn selection_duplicate_transaction(
     (!entities.is_empty()).then_some(GraphTransaction::DuplicateSelection { entities, offset })
 }
 
+pub fn clipboard_paste_transaction(
+    document: &NodeGraphDocument,
+    clipboard: &NodeClipboard,
+    position: WorldPoint,
+) -> Option<GraphTransaction> {
+    let anchor = clipboard_anchor(document, &clipboard.entities)?;
+    Some(GraphTransaction::DuplicateSelection {
+        entities: clipboard.entities.clone(),
+        offset: (position.x - anchor.0, position.y - anchor.1),
+    })
+}
+
 pub fn selection_nudge_transaction(
     document: &NodeGraphDocument,
     selection: &SelectionSet,
@@ -1346,6 +1362,27 @@ fn push_nudge_intent(
     if let Some(transaction) = selection_nudge_transaction(document, &session.selection, delta) {
         intents.push(NodeEditorIntent::Graph(transaction));
     }
+}
+
+fn clipboard_anchor(
+    document: &NodeGraphDocument,
+    entities: &[GraphEntityId],
+) -> Option<(f64, f64)> {
+    let mut anchor: Option<(f64, f64)> = None;
+    for entity in entities {
+        let pos = match *entity {
+            GraphEntityId::Node(id) => document.node(id).map(|node| node.position),
+            GraphEntityId::Frame(id) => document.frame(id).map(|frame| frame.position),
+            GraphEntityId::Connection(_) => None,
+        };
+        if let Some(pos) = pos {
+            anchor = Some(match anchor {
+                Some((x, y)) => (x.min(pos.0), y.min(pos.1)),
+                None => pos,
+            });
+        }
+    }
+    anchor
 }
 
 fn cancel_action_intents(session: &NodeEditorSession) -> Vec<NodeEditorIntent> {

@@ -600,6 +600,40 @@ fn coordinator_action_intents_map_shortcuts_without_mutating_authorities() {
 }
 
 #[test]
+fn paste_action_uses_session_clipboard_and_target_position() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(1, "graph");
+    let source = add_node(&mut document, &catalog, &registry, 10, (10.0, 20.0));
+    let projection = projection(&document, &catalog, &registry);
+    let mut session = NodeEditorSession::new();
+    session.apply_selection_intent(
+        SelectionIntent::Replace(CanvasEntityId::Node(source)),
+        &projection,
+    );
+    session.apply_selection_intent(SelectionIntent::CopySelected, &projection);
+    let mut coordinator = NodeFlowCoordinator::new();
+
+    let intents = coordinator.action_intents(
+        ActionId::NODE_FLOW_PASTE,
+        NodeFlowActionContext {
+            session: &session,
+            document: &document,
+            projection: Some(&projection),
+            pointer_position: Some(WorldPoint::new(100.0, 200.0)),
+            viewport_center: WorldPoint::new(500.0, 600.0),
+            grid_unit: 8.0,
+        },
+    );
+
+    assert_eq!(document.nodes().count(), 1);
+    assert!(matches!(
+        &intents[..],
+        [NodeEditorIntent::Graph(GraphTransaction::DuplicateSelection { entities, offset })]
+            if entities == &vec![GraphEntityId::Node(source)] && *offset == (90.0, 180.0)
+    ));
+}
+
+#[test]
 fn cancel_action_targets_active_session_layer_first() {
     let (catalog, registry) = catalog_and_registry();
     let mut document = NodeGraphDocument::new(1, "graph");

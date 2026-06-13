@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.57.0-alpha] — 2026-06-13
+
+### Added
+- **Node flow clipboard paste transaction** (`src/model/node_editor.rs`, `tests/node_editor_session.rs`) — added document-derived paste transaction generation from `NodeEditorSession.clipboard`, anchoring copied node/frame entities at the requested world position and reusing `DuplicateSelection` without mutating document authority during intent resolution. Gates: `check_health` 0 errors; `node_editor_session` 14/14.
+
 ## [0.56.0-alpha] — 2026-06-13
 
 ### Added
