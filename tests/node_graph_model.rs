@@ -283,6 +283,56 @@ fn move_frame_with_nodes_deduplicates_targets_for_exact_undo_redo() {
 }
 
 #[test]
+fn undo_stack_depth_drops_oldest_delta() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(77, "graph").with_max_undo_depth(2);
+    let first = add_node(&mut document, &catalog, &registry, 10, (0.0, 0.0));
+    let second = add_node(&mut document, &catalog, &registry, 10, (10.0, 0.0));
+    let third = add_node(&mut document, &catalog, &registry, 10, (20.0, 0.0));
+
+    assert_eq!(document.revision(), GraphRevision(3));
+    assert!(document.undo());
+    assert_eq!(document.revision(), GraphRevision(4));
+    assert!(document.node(third).is_none());
+    assert!(document.undo());
+    assert_eq!(document.revision(), GraphRevision(5));
+    assert!(document.node(second).is_none());
+    assert!(!document.undo());
+    assert_eq!(document.revision(), GraphRevision(5));
+    assert!(document.node(first).is_some());
+}
+
+#[test]
+fn new_successful_apply_clears_redo_stack() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(77, "graph");
+    let first = add_node(&mut document, &catalog, &registry, 10, (0.0, 0.0));
+    let second = add_node(&mut document, &catalog, &registry, 10, (10.0, 0.0));
+
+    assert!(document.undo());
+    assert_eq!(document.revision(), GraphRevision(3));
+    assert!(document.can_redo());
+    assert!(document.node(second).is_none());
+
+    document
+        .apply(
+            GraphTransaction::SetNodeTitle {
+                node_id: first,
+                title: "Retitled".to_string(),
+            },
+            context(&catalog, &registry),
+        )
+        .unwrap();
+
+    assert_eq!(document.revision(), GraphRevision(4));
+    assert!(!document.can_redo());
+    assert!(!document.redo());
+    assert_eq!(document.revision(), GraphRevision(4));
+    assert!(document.node(second).is_none());
+    assert_eq!(document.node(first).unwrap().title, "Retitled");
+}
+
+#[test]
 fn failed_transaction_is_atomic() {
     let (catalog, registry) = catalog_and_registry();
     let mut document = NodeGraphDocument::new(77, "graph");
