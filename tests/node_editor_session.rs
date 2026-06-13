@@ -1,10 +1,12 @@
 use std::collections::HashMap;
 
 use halcyon::core::paint::Color;
-use halcyon::model::canvas::{CanvasEntityId, CanvasProjection, WorldPoint, WorldRect};
+use halcyon::model::canvas::{
+    CanvasEntityId, CanvasProjection, CanvasTransform, CanvasViewportState, WorldPoint, WorldRect,
+};
 use halcyon::model::node_editor::*;
 use halcyon::model::node_graph::*;
-use halcyon::model::node_graph_projection::NodeGraphProjection;
+use halcyon::model::node_graph_projection::{NodeGraphProjection, NodeVisualState};
 
 fn catalog_and_registry() -> (NodeTypeCatalog, PortTypeRegistry) {
     let number = PortTypeId(1);
@@ -354,5 +356,111 @@ fn search_filters_by_query_frequency_and_dangling_wire() {
             .map(|entry| entry.type_id)
             .collect::<Vec<_>>(),
         vec![20]
+    );
+}
+
+#[test]
+fn coordinator_builds_projection_from_external_authorities() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(1, "graph");
+    let source = add_node(&mut document, &catalog, &registry, 10, (0.0, 0.0));
+    let projection = projection(&document, &catalog, &registry);
+    let mut session = NodeEditorSession::new();
+    session.apply_selection_intent(
+        SelectionIntent::Replace(CanvasEntityId::Node(source)),
+        &projection,
+    );
+    let coordinator = NodeFlowCoordinator::new();
+
+    let node_projection = coordinator
+        .build_node_graph_projection(NodeFlowInputs {
+            document: &document,
+            session: &session,
+            catalog: &catalog,
+            port_registry: &registry,
+            execution_overlay: None,
+        })
+        .unwrap();
+
+    assert_eq!(node_projection.nodes()[0].state, NodeVisualState::Selected);
+    assert_eq!(node_projection.canvas().iter().count(), 2);
+}
+
+#[test]
+fn coordinator_read_only_gate_blocks_graph_search_and_connect_intents() {
+    let mut coordinator = NodeFlowCoordinator::new().with_config(NodeFlowConfig {
+        read_only: true,
+        ..NodeFlowConfig::default()
+    });
+
+    assert_eq!(
+        coordinator.emit_intent(NodeEditorIntent::Graph(GraphTransaction::AddNode {
+            type_id: 10,
+            position: (0.0, 0.0),
+            title: None,
+        })),
+        NodeFlowIntentStatus::RejectedReadOnly
+    );
+    assert_eq!(
+        coordinator.emit_intent(NodeEditorIntent::Session(SessionIntent::Search(
+            NodeSearchIntent::Open {
+                position: WorldPoint::new(0.0, 0.0),
+                dangling_wire: None,
+            },
+        ))),
+        NodeFlowIntentStatus::RejectedReadOnly
+    );
+    assert_eq!(
+        coordinator.emit_intent(NodeEditorIntent::Session(SessionIntent::SetTool(
+            NodeEditorTool::Connect,
+        ))),
+        NodeFlowIntentStatus::RejectedReadOnly
+    );
+    assert_eq!(
+        coordinator.emit_intent(NodeEditorIntent::Session(SessionIntent::Selection(
+            SelectionIntent::Clear,
+        ))),
+        NodeFlowIntentStatus::Accepted
+    );
+
+    assert_eq!(coordinator.take_intents().len(), 1);
+}
+
+#[test]
+fn coordinator_view_helpers_emit_session_viewport_intents() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(1, "graph");
+    let source = add_node(&mut document, &catalog, &registry, 10, (100.0, 200.0));
+    let projection = projection(&document, &catalog, &registry);
+    let mut session = NodeEditorSession::new();
+    session.viewport = CanvasViewportState {
+        transform: CanvasTransform {
+            offset_x: 5.0,
+            offset_y: 10.0,
+            zoom: 2.0,
+        },
+    };
+    let mut coordinator = NodeFlowCoordinator::new().with_viewport_size(800.0, 600.0);
+
+    let SessionIntent::SetViewport(panned) =
+        coordinator.pan_to_intent(&session, WorldPoint::new(25.0, 50.0))
+    else {
+        panic!("expected SetViewport");
+    };
+    assert_eq!(panned.transform.offset_x, 25.0);
+    assert_eq!(panned.transform.offset_y, 50.0);
+    assert_eq!(panned.transform.zoom, 2.0);
+
+    let SessionIntent::SetViewport(fit_node) = coordinator
+        .zoom_to_node_intent(&session, &projection, source)
+        .unwrap()
+    else {
+        panic!("expected SetViewport");
+    };
+    assert!(fit_node.transform.zoom > 2.0);
+    assert!(
+        coordinator
+            .zoom_to_node_intent(&session, &projection, source + 999)
+            .is_none()
     );
 }

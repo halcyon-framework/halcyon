@@ -2,15 +2,16 @@ use std::collections::{HashMap, HashSet};
 
 use crate::core::icon::IconId;
 use crate::model::canvas::{
-    CanvasBackground, CanvasEntityId, CanvasProjection, CanvasViewportState, WorldPoint, WorldRect,
+    CanvasBackground, CanvasEntityId, CanvasProjection, CanvasViewportState, InfiniteCanvas,
+    ProjectedCanvasItem, ProjectionRevision, WorldPoint, WorldRect,
 };
 use crate::model::node_graph::{
     GraphEntityId, GraphTransaction, NodeGraphDocument, NodeType, NodeTypeCatalog, PortDefinition,
     PortDirection, PortTypeId, PortTypeRegistry,
 };
 use crate::model::node_graph_projection::{
-    FrameVisualState, NodeGraphProjectionConfig, NodeGraphProjectionState, NodeVisualState,
-    WireStyle, WireVisualState,
+    FrameVisualState, NodeGraphProjection, NodeGraphProjectionConfig, NodeGraphProjectionError,
+    NodeGraphProjectionState, NodeVisualState, WireStyle, WireVisualState,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -250,6 +251,118 @@ impl Default for NodeFlowConfig {
 }
 
 #[derive(Debug, Clone)]
+pub struct NodeFlowCoordinator {
+    canvas: InfiniteCanvas,
+    config: NodeFlowConfig,
+    intents: Vec<NodeEditorIntent>,
+}
+
+impl NodeFlowCoordinator {
+    pub fn new() -> Self {
+        Self {
+            canvas: InfiniteCanvas::new(),
+            config: NodeFlowConfig::default(),
+            intents: Vec::new(),
+        }
+    }
+
+    pub fn with_config(mut self, config: NodeFlowConfig) -> Self {
+        self.canvas = self.canvas.clone().with_background(config.background);
+        self.config = config;
+        self
+    }
+
+    pub fn with_viewport_size(mut self, width: f64, height: f64) -> Self {
+        self.canvas = self.canvas.with_viewport_size(width, height);
+        self
+    }
+
+    pub fn config(&self) -> &NodeFlowConfig {
+        &self.config
+    }
+
+    pub fn canvas(&self) -> &InfiniteCanvas {
+        &self.canvas
+    }
+
+    pub fn build_node_graph_projection(
+        &self,
+        inputs: NodeFlowInputs<'_>,
+    ) -> Result<NodeGraphProjection, NodeFlowBuildError> {
+        NodeGraphProjection::build(
+            inputs.document,
+            inputs.catalog,
+            inputs.port_registry,
+            &inputs.session.projection_config(&self.config),
+            &inputs.session.projection_state(inputs.execution_overlay),
+        )
+        .map_err(NodeFlowBuildError::Projection)
+    }
+
+    pub fn build_projection(
+        &self,
+        inputs: NodeFlowInputs<'_>,
+    ) -> Result<CanvasProjection, NodeFlowBuildError> {
+        Ok(self.build_node_graph_projection(inputs)?.canvas().clone())
+    }
+
+    pub fn emit_intent(&mut self, intent: NodeEditorIntent) -> NodeFlowIntentStatus {
+        if self.config.read_only && !read_only_allows_intent(&intent) {
+            return NodeFlowIntentStatus::RejectedReadOnly;
+        }
+
+        self.intents.push(intent);
+        NodeFlowIntentStatus::Accepted
+    }
+
+    pub fn take_intents(&mut self) -> Vec<NodeEditorIntent> {
+        std::mem::take(&mut self.intents)
+    }
+
+    pub fn zoom_to_fit_intent(
+        &mut self,
+        session: &NodeEditorSession,
+        projection: &CanvasProjection,
+    ) -> Option<SessionIntent> {
+        let mut viewport = session.viewport;
+        let changed = self.canvas.zoom_to_fit(&mut viewport, projection);
+        let _ = self.canvas.take_intents();
+        changed.then_some(SessionIntent::SetViewport(viewport))
+    }
+
+    pub fn zoom_to_node_intent(
+        &mut self,
+        session: &NodeEditorSession,
+        projection: &CanvasProjection,
+        node_id: u64,
+    ) -> Option<SessionIntent> {
+        let item = projection
+            .iter()
+            .find(|item| item.id == CanvasEntityId::Node(node_id))?
+            .clone();
+        let node_projection = projection_from_item(projection.revision(), item);
+        self.zoom_to_fit_intent(session, &node_projection)
+    }
+
+    pub fn pan_to_intent(&self, session: &NodeEditorSession, pos: WorldPoint) -> SessionIntent {
+        let mut viewport = session.viewport;
+        viewport.transform.offset_x = pos.x;
+        viewport.transform.offset_y = pos.y;
+        SessionIntent::SetViewport(viewport)
+    }
+
+    pub fn reset_view_intent(&self, _session: &NodeEditorSession) -> SessionIntent {
+        SessionIntent::SetViewport(CanvasViewportState::default())
+    }
+}
+
+impl Default for NodeFlowCoordinator {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct NodeFlowInputs<'a> {
     pub document: &'a NodeGraphDocument,
     pub session: &'a NodeEditorSession,
@@ -284,6 +397,23 @@ pub enum NodeEditorSessionError {
         to: PortEndpoint,
     },
     NoWireDrag,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NodeFlowIntentStatus {
+    Accepted,
+    RejectedReadOnly,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NodeFlowBuildError {
+    Projection(NodeGraphProjectionError),
+}
+
+impl From<NodeGraphProjectionError> for NodeFlowBuildError {
+    fn from(value: NodeGraphProjectionError) -> Self {
+        Self::Projection(value)
+    }
 }
 
 impl Default for NodeEditorSession {
@@ -885,6 +1015,29 @@ pub fn move_drag_transaction(
         })
         .collect();
     (!moves.is_empty()).then_some(GraphTransaction::MoveNodes { moves })
+}
+
+fn read_only_allows_intent(intent: &NodeEditorIntent) -> bool {
+    match intent {
+        NodeEditorIntent::Session(session_intent) => match session_intent {
+            SessionIntent::Selection(_) | SessionIntent::SetViewport(_) => true,
+            SessionIntent::SetTool(NodeEditorTool::Select | NodeEditorTool::Pan) => true,
+            SessionIntent::SetTool(NodeEditorTool::Connect) => false,
+            SessionIntent::Search(NodeSearchIntent::Close) => true,
+            SessionIntent::Search(_) => false,
+            SessionIntent::CancelWireDrag => true,
+            SessionIntent::BeginWireDrag { .. } | SessionIntent::UpdateWireDrag { .. } => false,
+        },
+        NodeEditorIntent::ContextMenu(_) => true,
+        NodeEditorIntent::Graph(_) | NodeEditorIntent::Undo | NodeEditorIntent::Redo => false,
+    }
+}
+
+fn projection_from_item(
+    revision: ProjectionRevision,
+    item: ProjectedCanvasItem,
+) -> CanvasProjection {
+    CanvasProjection::new(revision, vec![item])
 }
 
 fn connection_transaction(

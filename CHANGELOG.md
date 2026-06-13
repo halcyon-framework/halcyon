@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.54.0-alpha] — 2026-06-13
+
+### Added
+- **Node flow coordinator model** (`src/model/node_editor.rs`, `tests/node_editor_session.rs`) — added a pure `NodeFlowCoordinator` surface that owns only `InfiniteCanvas`, `NodeFlowConfig`, and outbound intents while building disposable node graph/canvas projections from external document, session, catalog, registry, and execution overlay inputs. Added read-only intent gating for graph/search/connect edits, view helper intents for zoom-to-fit, zoom-to-node, pan, and reset, plus focused coverage for projection build, read-only filtering, and viewport intent helpers. Gates: `check_health` 0 errors; `node_editor_session` 9/9.
+
 ## [0.53.0-alpha] — 2026-06-13
 
 ### Added
