@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.50.0-alpha] — 2026-06-13
+
+### Added
+- **SPEC-HAL-293 node graph document authority** (`src/model/node_graph.rs`, `src/model/mod.rs`, `tests/node_graph_model.rs`) — added the pure serializable `NodeGraphDocument` / `NodeGraph` model, graph IDs, node/port/connection/frame data, catalog and port registry inputs, transaction-only mutation, deltas, bounded undo/redo, serde round-trip surface, catalog-aware validation, duplicate/cardinality/type/direction/dangling checks, and DAG topological sorting. Added focused integration coverage for transaction atomicity, cascading node deletion, undo/redo, compound duplication, serialization runtime-state exclusion, validation failures, and cycle reporting. Gates: `check_health` 0 errors; `node_graph_model` 7/7.
+
 ## [0.49.0-alpha] — 2026-06-12
 
 ### Added

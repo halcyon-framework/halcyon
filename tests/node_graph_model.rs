@@ -1,0 +1,423 @@
+use halcyon::core::paint::Color;
+use halcyon::model::node_graph::*;
+
+fn catalog_and_registry() -> (NodeTypeCatalog, PortTypeRegistry) {
+    let number = PortTypeId(1);
+    let boolean = PortTypeId(2);
+
+    let mut registry = PortTypeRegistry::new();
+    registry.register(PortTypeInfo {
+        type_id: number,
+        name: "Number".to_string(),
+        color: Color::WHITE,
+        compatible_with: vec![number],
+    });
+    registry.register(PortTypeInfo {
+        type_id: boolean,
+        name: "Boolean".to_string(),
+        color: Color::BLACK,
+        compatible_with: vec![boolean],
+    });
+
+    let mut catalog = NodeTypeCatalog::new();
+    catalog.register(NodeType {
+        type_id: 10,
+        name: "Source".to_string(),
+        category: "Math".to_string(),
+        default_title: "Source".to_string(),
+        default_color: Color::WHITE,
+        input_ports: vec![],
+        output_ports: vec![PortDefinition {
+            port_id: 0,
+            label: "out".to_string(),
+            direction: PortDirection::Output,
+            type_id: number,
+            max_connections: PortCardinality::Multiple,
+        }],
+        resizable: false,
+        collapsible: true,
+    });
+    catalog.register(NodeType {
+        type_id: 20,
+        name: "Sink".to_string(),
+        category: "Math".to_string(),
+        default_title: "Sink".to_string(),
+        default_color: Color::BLACK,
+        input_ports: vec![PortDefinition {
+            port_id: 0,
+            label: "in".to_string(),
+            direction: PortDirection::Input,
+            type_id: number,
+            max_connections: PortCardinality::Single,
+        }],
+        output_ports: vec![],
+        resizable: false,
+        collapsible: true,
+    });
+    catalog.register(NodeType {
+        type_id: 30,
+        name: "BooleanSink".to_string(),
+        category: "Logic".to_string(),
+        default_title: "Boolean Sink".to_string(),
+        default_color: Color::BLACK,
+        input_ports: vec![PortDefinition {
+            port_id: 0,
+            label: "in".to_string(),
+            direction: PortDirection::Input,
+            type_id: boolean,
+            max_connections: PortCardinality::Single,
+        }],
+        output_ports: vec![],
+        resizable: false,
+        collapsible: true,
+    });
+
+    (catalog, registry)
+}
+
+fn context<'a>(
+    catalog: &'a NodeTypeCatalog,
+    registry: &'a PortTypeRegistry,
+) -> GraphTransactionContext<'a> {
+    GraphTransactionContext {
+        catalog,
+        port_registry: registry,
+        validator: None,
+    }
+}
+
+fn add_node(
+    document: &mut NodeGraphDocument,
+    catalog: &NodeTypeCatalog,
+    registry: &PortTypeRegistry,
+    type_id: u64,
+    position: (f64, f64),
+) -> u64 {
+    let commit = document
+        .apply(
+            GraphTransaction::AddNode {
+                type_id,
+                position,
+                title: None,
+            },
+            context(catalog, registry),
+        )
+        .unwrap();
+    match commit.delta {
+        GraphDelta::AddNode { node } => node.id,
+        _ => panic!("expected AddNode delta"),
+    }
+}
+
+#[test]
+fn graph_transactions_add_connect_and_sort() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(77, "graph");
+
+    let source = add_node(&mut document, &catalog, &registry, 10, (10.0, 20.0));
+    let sink = add_node(&mut document, &catalog, &registry, 20, (100.0, 20.0));
+    let commit = document
+        .apply(
+            GraphTransaction::AddConnection {
+                from_node: source,
+                from_port: 0,
+                to_node: sink,
+                to_port: 0,
+            },
+            context(&catalog, &registry),
+        )
+        .unwrap();
+
+    assert_eq!(commit.revision, GraphRevision(3));
+    assert_eq!(document.revision(), GraphRevision(3));
+    assert_eq!(document.connections_for_node(source).len(), 1);
+    assert_eq!(document.topological_sort().unwrap(), vec![source, sink]);
+    assert!(!document.has_cycles());
+}
+
+#[test]
+fn failed_transaction_is_atomic() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(77, "graph");
+    let source = add_node(&mut document, &catalog, &registry, 10, (0.0, 0.0));
+
+    let result = document.apply(
+        GraphTransaction::AddConnection {
+            from_node: source,
+            from_port: 99,
+            to_node: 1000,
+            to_port: 0,
+        },
+        context(&catalog, &registry),
+    );
+
+    assert!(result.is_err());
+    assert_eq!(document.revision(), GraphRevision(1));
+    assert_eq!(document.connections().count(), 0);
+    assert!(!document.can_undo() || document.nodes().count() == 1);
+}
+
+#[test]
+fn remove_node_cascades_and_undo_redo_restores_exactly() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(77, "graph");
+    let source = add_node(&mut document, &catalog, &registry, 10, (0.0, 0.0));
+    let sink = add_node(&mut document, &catalog, &registry, 20, (100.0, 0.0));
+    document
+        .apply(
+            GraphTransaction::AddConnection {
+                from_node: source,
+                from_port: 0,
+                to_node: sink,
+                to_port: 0,
+            },
+            context(&catalog, &registry),
+        )
+        .unwrap();
+
+    document
+        .apply(
+            GraphTransaction::RemoveNode { node_id: source },
+            context(&catalog, &registry),
+        )
+        .unwrap();
+
+    assert!(document.node(source).is_none());
+    assert_eq!(document.connections().count(), 0);
+    assert!(document.undo());
+    assert!(document.node(source).is_some());
+    assert_eq!(document.connections().count(), 1);
+    assert!(document.redo());
+    assert!(document.node(source).is_none());
+    assert_eq!(document.connections().count(), 0);
+}
+
+#[test]
+fn compound_duplicate_selection_is_one_undo_step() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(77, "graph");
+    let source = add_node(&mut document, &catalog, &registry, 10, (0.0, 0.0));
+    let sink = add_node(&mut document, &catalog, &registry, 20, (100.0, 0.0));
+    document
+        .apply(
+            GraphTransaction::AddConnection {
+                from_node: source,
+                from_port: 0,
+                to_node: sink,
+                to_port: 0,
+            },
+            context(&catalog, &registry),
+        )
+        .unwrap();
+
+    let commit = document
+        .apply(
+            GraphTransaction::DuplicateSelection {
+                entities: vec![GraphEntityId::Node(source), GraphEntityId::Node(sink)],
+                offset: (20.0, 20.0),
+            },
+            context(&catalog, &registry),
+        )
+        .unwrap();
+
+    assert!(matches!(commit.delta, GraphDelta::Compound(_)));
+    assert_eq!(document.nodes().count(), 4);
+    assert_eq!(document.connections().count(), 2);
+    assert!(document.undo());
+    assert_eq!(document.nodes().count(), 2);
+    assert_eq!(document.connections().count(), 1);
+}
+
+#[test]
+fn serialization_round_trip_preserves_graph_not_runtime_state() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(77, "graph");
+    let source = add_node(&mut document, &catalog, &registry, 10, (0.0, 0.0));
+    document
+        .apply(
+            GraphTransaction::SetParameter {
+                node_id: source,
+                key: "gain".to_string(),
+                value: ParameterValue::Float(0.75),
+            },
+            context(&catalog, &registry),
+        )
+        .unwrap();
+
+    let json = serde_json::to_string(&document.to_serializable()).unwrap();
+    let graph: SerializableGraph = serde_json::from_str(&json).unwrap();
+    let loaded = NodeGraphDocument::from_serializable(graph).unwrap();
+
+    assert_eq!(loaded.to_serializable(), document.to_serializable());
+    assert_eq!(loaded.revision(), GraphRevision(0));
+    assert!(!loaded.can_undo());
+    assert!(!loaded.can_redo());
+}
+
+#[test]
+fn validation_detects_connection_rule_violations() {
+    let (catalog, registry) = catalog_and_registry();
+    let graph: SerializableGraph = serde_json::from_str(
+        r#"{
+            "id": 1,
+            "name": "invalid",
+            "nodes": {
+                "1": {
+                    "id": 1,
+                    "type_id": 10,
+                    "position": [0.0, 0.0],
+                    "title": "Source A",
+                    "collapsed": false,
+                    "parameters": {}
+                },
+                "2": {
+                    "id": 2,
+                    "type_id": 10,
+                    "position": [10.0, 0.0],
+                    "title": "Source B",
+                    "collapsed": false,
+                    "parameters": {}
+                },
+                "3": {
+                    "id": 3,
+                    "type_id": 20,
+                    "position": [20.0, 0.0],
+                    "title": "Sink",
+                    "collapsed": false,
+                    "parameters": {}
+                },
+                "4": {
+                    "id": 4,
+                    "type_id": 30,
+                    "position": [30.0, 0.0],
+                    "title": "Boolean Sink",
+                    "collapsed": false,
+                    "parameters": {}
+                }
+            },
+            "connections": {
+                "10": { "id": 10, "from_node": 1, "from_port": 0, "to_node": 3, "to_port": 0 },
+                "11": { "id": 11, "from_node": 1, "from_port": 0, "to_node": 3, "to_port": 0 },
+                "12": { "id": 12, "from_node": 2, "from_port": 0, "to_node": 3, "to_port": 0 },
+                "13": { "id": 13, "from_node": 1, "from_port": 0, "to_node": 4, "to_port": 0 },
+                "14": { "id": 14, "from_node": 999, "from_port": 0, "to_node": 3, "to_port": 0 },
+                "15": { "id": 15, "from_node": 3, "from_port": 0, "to_node": 1, "to_port": 0 },
+                "16": { "id": 16, "from_node": 1, "from_port": 99, "to_node": 3, "to_port": 0 }
+            },
+            "frames": {},
+            "metadata": {
+                "created_at": null,
+                "modified_at": null,
+                "version": 1,
+                "custom": {}
+            }
+        }"#,
+    )
+    .unwrap();
+    let document = NodeGraphDocument::from_serializable(graph).unwrap();
+    let errors = document.validate(&catalog, &registry);
+
+    assert!(errors.iter().any(|error| matches!(
+        error,
+        GraphError::DuplicateConnection {
+            from: (1, 0),
+            to: (3, 0)
+        }
+    )));
+    assert!(errors.iter().any(|error| matches!(
+        error,
+        GraphError::CardinalityViolation {
+            node_id: 3,
+            port_id: 0,
+            ..
+        }
+    )));
+    assert!(errors.iter().any(|error| matches!(
+        error,
+        GraphError::TypeMismatch {
+            connection_id: 13,
+            ..
+        }
+    )));
+    assert!(errors.iter().any(|error| matches!(
+        error,
+        GraphError::DanglingConnection {
+            connection_id: 14,
+            missing_node: 999
+        }
+    )));
+    assert!(
+        errors
+            .iter()
+            .any(|error| matches!(error, GraphError::DirectionMismatch { connection_id: 15 }))
+    );
+    assert!(errors.iter().any(|error| matches!(
+        error,
+        GraphError::UnknownPort {
+            node_id: 1,
+            port_id: 99
+        }
+    )));
+}
+
+#[test]
+fn validate_reports_cycles_without_forcing_transaction_policy() {
+    let (mut catalog, registry) = catalog_and_registry();
+    catalog.register(NodeType {
+        type_id: 40,
+        name: "Pass".to_string(),
+        category: "Math".to_string(),
+        default_title: "Pass".to_string(),
+        default_color: Color::WHITE,
+        input_ports: vec![PortDefinition {
+            port_id: 0,
+            label: "in".to_string(),
+            direction: PortDirection::Input,
+            type_id: PortTypeId(1),
+            max_connections: PortCardinality::Multiple,
+        }],
+        output_ports: vec![PortDefinition {
+            port_id: 1,
+            label: "out".to_string(),
+            direction: PortDirection::Output,
+            type_id: PortTypeId(1),
+            max_connections: PortCardinality::Multiple,
+        }],
+        resizable: false,
+        collapsible: true,
+    });
+
+    let mut document = NodeGraphDocument::new(77, "graph");
+    let first = add_node(&mut document, &catalog, &registry, 40, (0.0, 0.0));
+    let second = add_node(&mut document, &catalog, &registry, 40, (100.0, 0.0));
+    document
+        .apply(
+            GraphTransaction::AddConnection {
+                from_node: first,
+                from_port: 1,
+                to_node: second,
+                to_port: 0,
+            },
+            context(&catalog, &registry),
+        )
+        .unwrap();
+    document
+        .apply(
+            GraphTransaction::AddConnection {
+                from_node: second,
+                from_port: 1,
+                to_node: first,
+                to_port: 0,
+            },
+            context(&catalog, &registry),
+        )
+        .unwrap();
+
+    assert!(document.has_cycles());
+    assert!(
+        document
+            .validate(&catalog, &registry)
+            .iter()
+            .any(|error| matches!(error, GraphError::CycleDetected { .. }))
+    );
+}
