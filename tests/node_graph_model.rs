@@ -154,6 +154,30 @@ fn add_frame(
     }
 }
 
+fn add_connection(
+    document: &mut NodeGraphDocument,
+    catalog: &NodeTypeCatalog,
+    registry: &PortTypeRegistry,
+    from_node: u64,
+    to_node: u64,
+) -> u64 {
+    let commit = document
+        .apply(
+            GraphTransaction::AddConnection {
+                from_node,
+                from_port: 0,
+                to_node,
+                to_port: 0,
+            },
+            context(catalog, registry),
+        )
+        .unwrap();
+    match commit.delta {
+        GraphDelta::AddConnection { connection } => connection.id,
+        _ => panic!("expected AddConnection delta"),
+    }
+}
+
 #[test]
 fn graph_transactions_add_connect_and_sort() {
     let (catalog, registry) = catalog_and_registry();
@@ -360,17 +384,7 @@ fn remove_node_cascades_and_undo_redo_restores_exactly() {
     let mut document = NodeGraphDocument::new(77, "graph");
     let source = add_node(&mut document, &catalog, &registry, 10, (0.0, 0.0));
     let sink = add_node(&mut document, &catalog, &registry, 20, (100.0, 0.0));
-    document
-        .apply(
-            GraphTransaction::AddConnection {
-                from_node: source,
-                from_port: 0,
-                to_node: sink,
-                to_port: 0,
-            },
-            context(&catalog, &registry),
-        )
-        .unwrap();
+    add_connection(&mut document, &catalog, &registry, source, sink);
 
     document
         .apply(
@@ -387,6 +401,94 @@ fn remove_node_cascades_and_undo_redo_restores_exactly() {
     assert!(document.redo());
     assert!(document.node(source).is_none());
     assert_eq!(document.connections().count(), 0);
+}
+
+#[test]
+fn remove_nodes_bulk_delete_is_one_undo_step() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(77, "graph");
+    let source = add_node(&mut document, &catalog, &registry, 10, (0.0, 0.0));
+    let sink = add_node(&mut document, &catalog, &registry, 20, (100.0, 0.0));
+    add_connection(&mut document, &catalog, &registry, source, sink);
+
+    let commit = document
+        .apply(
+            GraphTransaction::RemoveNodes {
+                node_ids: vec![source, sink, source],
+            },
+            context(&catalog, &registry),
+        )
+        .unwrap();
+
+    assert!(matches!(commit.delta, GraphDelta::Compound(ref deltas) if deltas.len() == 2));
+    assert_eq!(document.nodes().count(), 0);
+    assert_eq!(document.connections().count(), 0);
+    assert!(document.undo());
+    assert_eq!(document.nodes().count(), 2);
+    assert_eq!(document.connections().count(), 1);
+    assert!(document.redo());
+    assert_eq!(document.nodes().count(), 0);
+    assert_eq!(document.connections().count(), 0);
+}
+
+#[test]
+fn remove_and_replace_connection_undo_redo_restore_exactly() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(77, "graph");
+    let first_source = add_node(&mut document, &catalog, &registry, 10, (0.0, 0.0));
+    let second_source = add_node(&mut document, &catalog, &registry, 10, (50.0, 0.0));
+    let sink = add_node(&mut document, &catalog, &registry, 20, (100.0, 0.0));
+    let old_connection = add_connection(&mut document, &catalog, &registry, first_source, sink);
+
+    let remove_commit = document
+        .apply(
+            GraphTransaction::RemoveConnection {
+                connection_id: old_connection,
+            },
+            context(&catalog, &registry),
+        )
+        .unwrap();
+    assert!(matches!(
+        remove_commit.delta,
+        GraphDelta::RemoveConnection { ref connection } if connection.id == old_connection
+    ));
+    assert!(document.connection(old_connection).is_none());
+    assert!(document.undo());
+    assert!(document.connection(old_connection).is_some());
+
+    let replace_commit = document
+        .apply(
+            GraphTransaction::ReplaceConnection {
+                old_connection_id: old_connection,
+                from_node: second_source,
+                from_port: 0,
+                to_node: sink,
+                to_port: 0,
+            },
+            context(&catalog, &registry),
+        )
+        .unwrap();
+
+    let new_connection = match replace_commit.delta {
+        GraphDelta::Compound(ref deltas) if deltas.len() == 2 => match &deltas[1] {
+            GraphDelta::AddConnection { connection } => connection.id,
+            _ => panic!("expected AddConnection delta"),
+        },
+        _ => panic!("expected compound replace delta"),
+    };
+    assert!(document.connection(old_connection).is_none());
+    assert_eq!(
+        document
+            .connection(new_connection)
+            .map(|connection| (connection.from_node, connection.to_node)),
+        Some((second_source, sink))
+    );
+    assert!(document.undo());
+    assert!(document.connection(old_connection).is_some());
+    assert!(document.connection(new_connection).is_none());
+    assert!(document.redo());
+    assert!(document.connection(old_connection).is_none());
+    assert!(document.connection(new_connection).is_some());
 }
 
 #[test]
