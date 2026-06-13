@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.68.1-alpha] — 2026-06-13
+
+### Fixed
+- **SPEC-HAL-295 custom render pass closeout** (`docs/specs/SPEC-HAL-295-Custom-Render-Pass.md`, `src/renderer/custom_render_pass.rs`, `src/tests/custom_render_pass.rs`) — finalized the binding SPEC against the implemented lifecycle and closed stale pending-registration paths for immediate register, direct resize, direct destroy, deferred destroy, and repeated resize before frame drain; strengthened custom WGSL acceptance with readback validation. Gates: `check_health` 0 errors; `custom_render_pass` 14/14; `plot` 4/4.
+
 ## [0.68.0-alpha] — 2026-06-13
 
 ### Added

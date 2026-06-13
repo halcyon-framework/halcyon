@@ -150,6 +150,45 @@ fn custom_render_pass_registers_front_view_for_compile() {
 }
 
 #[test]
+fn custom_render_pass_register_front_now_discards_pending_registration() {
+    let Some(mut renderer) = setup_renderer() else {
+        return;
+    };
+
+    let gpu = renderer.gpu_resources();
+    let pass = CustomRenderPass::new(TEX_ID + 11, gpu.clone(), PhysicalRect::new(0, 0, 64, 48))
+        .expect("custom render pass init failed");
+
+    {
+        let registrations = gpu
+            .pending_registrations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        assert_eq!(registrations.len(), 1);
+        assert_eq!(registrations[0].texture_id, TEX_ID + 11);
+    }
+
+    pass.register_front_now(&mut renderer)
+        .expect("register_front_now failed");
+
+    {
+        let registrations = gpu
+            .pending_registrations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        assert!(registrations.is_empty());
+    }
+
+    let (_, draw_plan) = build_draw_plan(&mut renderer, build_image_scene(pass.texture_id()));
+    let compiled = renderer
+        .compile_multi(&draw_plan)
+        .expect("compile_multi failed");
+    assert!(compiled.is_some());
+
+    pass.destroy(&mut renderer);
+}
+
+#[test]
 fn custom_render_pass_renders_to_back_then_swaps_front() {
     let Some(mut renderer) = setup_renderer() else {
         return;
@@ -325,6 +364,25 @@ fn fs_main() -> @location(0) vec4<f32> {
 
     pass.submit_and_swap(frame).expect("submit_and_swap failed");
     assert_eq!(pass.swap_count(), 1);
+    let pixel = read_front_pixel(&pass, &gpu);
+    match pass.texture_format() {
+        wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb => {
+            assert!(pixel[2] > 200);
+            assert!(pixel[0] < 20);
+            assert!(pixel[1] < 20);
+            assert!(pixel[3] > 200);
+        }
+        wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Rgba8UnormSrgb => {
+            assert!(pixel[0] > 200);
+            assert!(pixel[1] < 20);
+            assert!(pixel[2] < 20);
+            assert!(pixel[3] > 200);
+        }
+        _ => {
+            assert!(pixel[3] > 200);
+            assert!(pixel[0] > 200 || pixel[1] > 200 || pixel[2] > 200);
+        }
+    }
 
     renderer.drain_pending_image_registrations();
     let (_, draw_plan) = build_draw_plan(&mut renderer, build_image_scene(pass.texture_id()));
@@ -365,6 +423,37 @@ fn custom_render_pass_resize_recreates_front_registration() {
 }
 
 #[test]
+fn custom_render_pass_resize_registered_discards_pending_registration() {
+    let Some(mut renderer) = setup_renderer() else {
+        return;
+    };
+
+    let gpu = renderer.gpu_resources();
+    let mut pass = CustomRenderPass::new(TEX_ID + 12, gpu.clone(), PhysicalRect::new(0, 0, 32, 32))
+        .expect("custom render pass init failed");
+
+    pass.resize_registered(&mut renderer, PhysicalRect::new(0, 0, 80, 40))
+        .expect("resize_registered failed");
+
+    {
+        let registrations = gpu
+            .pending_registrations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        assert!(registrations.is_empty());
+    }
+
+    assert_eq!(pass.physical_size(), (80, 40));
+    let (_, draw_plan) = build_draw_plan(&mut renderer, build_image_scene(pass.texture_id()));
+    let compiled = renderer
+        .compile_multi(&draw_plan)
+        .expect("compile_multi failed");
+    assert!(compiled.is_some());
+
+    pass.destroy(&mut renderer);
+}
+
+#[test]
 fn custom_render_pass_resize_retains_old_textures_until_unregister_drain() {
     let Some(mut renderer) = setup_renderer() else {
         return;
@@ -390,6 +479,56 @@ fn custom_render_pass_resize_retains_old_textures_until_unregister_drain() {
     }
 
     renderer.drain_pending_image_registrations();
+    pass.destroy(&mut renderer);
+}
+
+#[test]
+fn custom_render_pass_repeated_resize_discards_stale_pending_registration() {
+    let Some(mut renderer) = setup_renderer() else {
+        return;
+    };
+
+    let gpu = renderer.gpu_resources();
+    let mut pass = CustomRenderPass::new(TEX_ID + 9, gpu.clone(), PhysicalRect::new(0, 0, 32, 32))
+        .expect("custom render pass init failed");
+    renderer.drain_pending_image_registrations();
+
+    pass.resize(PhysicalRect::new(0, 0, 48, 24))
+        .expect("first resize failed");
+    pass.resize(PhysicalRect::new(0, 0, 64, 32))
+        .expect("second resize failed");
+
+    {
+        let registrations = gpu
+            .pending_registrations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        assert_eq!(registrations.len(), 1);
+        assert_eq!(registrations[0].texture_id, TEX_ID + 9);
+    }
+    {
+        let removals = gpu
+            .pending_unregistrations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        assert_eq!(removals.len(), 2);
+        assert_eq!(
+            removals
+                .iter()
+                .map(|removal| removal.retained_textures.len())
+                .sum::<usize>(),
+            4
+        );
+    }
+
+    renderer.drain_pending_image_registrations();
+    assert_eq!(pass.physical_size(), (64, 32));
+    let (_, draw_plan) = build_draw_plan(&mut renderer, build_image_scene(pass.texture_id()));
+    let compiled = renderer
+        .compile_multi(&draw_plan)
+        .expect("compile_multi failed");
+    assert!(compiled.is_some());
+
     pass.destroy(&mut renderer);
 }
 
@@ -424,6 +563,92 @@ fn custom_render_pass_deferred_destroy_retains_textures_until_unregister_drain()
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     assert!(removals.is_empty());
+}
+
+#[test]
+fn custom_render_pass_deferred_destroy_discards_initial_pending_registration() {
+    let Some(mut renderer) = setup_renderer() else {
+        return;
+    };
+
+    let gpu = renderer.gpu_resources();
+    let pass = CustomRenderPass::new(TEX_ID + 10, gpu.clone(), PhysicalRect::new(0, 0, 32, 32))
+        .expect("custom render pass init failed");
+
+    {
+        let registrations = gpu
+            .pending_registrations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        assert_eq!(registrations.len(), 1);
+        assert_eq!(registrations[0].texture_id, TEX_ID + 10);
+    }
+
+    pass.destroy_deferred()
+        .expect("deferred destroy queue failed");
+
+    {
+        let registrations = gpu
+            .pending_registrations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        assert!(registrations.is_empty());
+    }
+    {
+        let removals = gpu
+            .pending_unregistrations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        assert_eq!(removals.len(), 1);
+        assert_eq!(removals[0].texture_id, TEX_ID + 10);
+        assert_eq!(removals[0].retained_textures.len(), 2);
+    }
+
+    renderer.drain_pending_image_registrations();
+
+    let registrations = gpu
+        .pending_registrations
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    assert!(registrations.is_empty());
+}
+
+#[test]
+fn custom_render_pass_destroy_discards_initial_pending_registration() {
+    let Some(mut renderer) = setup_renderer() else {
+        return;
+    };
+
+    let gpu = renderer.gpu_resources();
+    let pass = CustomRenderPass::new(TEX_ID + 13, gpu.clone(), PhysicalRect::new(0, 0, 32, 32))
+        .expect("custom render pass init failed");
+
+    {
+        let registrations = gpu
+            .pending_registrations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        assert_eq!(registrations.len(), 1);
+        assert_eq!(registrations[0].texture_id, TEX_ID + 13);
+    }
+
+    pass.destroy(&mut renderer);
+
+    {
+        let registrations = gpu
+            .pending_registrations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        assert!(registrations.is_empty());
+    }
+
+    renderer.drain_pending_image_registrations();
+
+    let registrations = gpu
+        .pending_registrations
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    assert!(registrations.is_empty());
 }
 
 #[cfg(debug_assertions)]

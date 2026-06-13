@@ -175,6 +175,7 @@ impl CustomRenderPass {
         retained_textures: Vec<wgpu::Texture>,
     ) -> CustomRenderPassResult<()> {
         self.ensure_live()?;
+        self.discard_pending_registrations();
         let mut pending = self
             .gpu
             .pending_unregistrations
@@ -188,6 +189,7 @@ impl CustomRenderPass {
     }
 
     pub fn register_front_now(&self, renderer: &mut WgpuRenderer) -> CustomRenderPassResult<()> {
+        self.discard_pending_registrations();
         let registration = self.front_registration()?;
         if registration.nearest {
             renderer.register_image_from_view_nearest(registration.texture_id, registration.view);
@@ -238,12 +240,14 @@ impl CustomRenderPass {
     ) -> CustomRenderPassResult<()> {
         self.ensure_live()?;
         Self::validate_rect(rect)?;
+        self.discard_pending_registrations();
         renderer.unregister_image(self.texture_id);
         self.recreate_textures(rect);
         self.register_front_now(renderer)
     }
 
     pub fn destroy(mut self, renderer: &mut WgpuRenderer) {
+        self.discard_pending_registrations();
         renderer.unregister_image(self.texture_id);
         self.release_textures();
     }
@@ -327,6 +331,15 @@ impl CustomRenderPass {
             textures.push(texture);
         }
         textures
+    }
+
+    fn discard_pending_registrations(&self) {
+        let mut pending = self
+            .gpu
+            .pending_registrations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        pending.retain(|entry| entry.texture_id != self.texture_id);
     }
 
     fn front_registration(&self) -> CustomRenderPassResult<PendingImageRegistration> {

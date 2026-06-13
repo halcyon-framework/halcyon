@@ -3,8 +3,8 @@
 ### *Offscreen Texture Model for GPU-Native Widget Rendering*
 
 **Author:** JC
-**Status:** Binding
-**Version:** 3 — binding cleanup against current implementation state
+**Status:** Implemented / Closed
+**Version:** 4 — finalized against implemented custom render pass lifecycle
 **Depends on:**
 
 * SPEC-HAL-002 (Constitution & Architectural Invariants)
@@ -43,10 +43,11 @@ A charting widget needs:
 | Multiple pipelines per widget (candle + overlay) | ✗ | ✓ |
 | Independent frame rate (120fps chart, idle UI) | ✗ | ✓ (own encoder + submit) |
 
-The remaining gap: Halcyon has display-side substrate and a Plot-specific
-offscreen renderer, but the binding extension point must finish the generic
-widget lifecycle, double-buffer ownership model, and acceptance tests that
-prove custom GPU rendering works without render graph ownership leaks.
+This extension point is implemented by the generic `CustomRenderPass`
+lifecycle, front/back texture ownership, view-based registration, deferred
+unregister-before-drop handling, and acceptance coverage for offscreen
+rendering, double-buffer swaps, resize, composition, and stale registration
+cleanup.
 
 ---
 
@@ -88,32 +89,27 @@ relaxation. The custom widget's GPU work is external to the render graph.
 
 # 4. Architecture
 
-## 4.1 Current Implementation State
+## 4.1 Implemented State
 
-Halcyon already has the display-side substrate:
+Halcyon has the finalized display-side substrate and custom-render lifecycle:
 
-| Component | Current state | Location |
-|-----------|---------------|----------|
-| `Arc<wgpu::Device>` access | Exists | `WgpuRenderer::device()` and `WgpuRenderer::gpu_resources()` |
-| `Arc<wgpu::Queue>` access | Exists | `WgpuRenderer::queue()` and `WgpuRenderer::gpu_resources()` |
-| Surface texture format access | Exists | `WgpuRenderer::surface_format()` and `GpuResources::format` |
-| Texture ownership registration | Exists | `WgpuRenderer::register_image_texture()` |
-| External texture-view registration | Exists | `WgpuRenderer::register_image_from_view()` / `register_image_from_view_nearest()` |
-| Texture unregistration | Exists | `WgpuRenderer::unregister_image()` |
-| Deferred widget registration queue | Exists | `GpuResources::pending_registrations`, drained before draw-plan compile |
-| Scene image quad | Exists | `ImageNode` and `SceneBuilder::push_image()` |
-| PaintSink image API | Exists | `PaintSink::push_image()` forwards to `SceneBuilder::push_image()` |
-| Image pipeline | Exists | `WgpuRenderer::image_pipeline` and registered `ImageTextureEntry` table |
-| Plot offscreen renderer | Exists | Plot owns GPU pipelines, an offscreen texture, and paints the texture as an image quad |
-
-Remaining gaps before this SPEC is feature-complete:
-
-| Component | Required state | Current gap |
-|-----------|----------------|-------------|
-| Generic custom-render lifecycle | Init, resize, render, register, unregister, and destroy are specified for any custom-render widget | Current consumer is Plot-specific |
-| Double buffering | Front texture is sampled by Halcyon; back texture is written by the widget; completion swaps front/back | Plot currently uses a single offscreen texture |
-| Registration ownership enforcement | Widget-owned textures are registered by current front `TextureView`; Halcyon never becomes semantic owner | Low-level APIs exist; lifecycle enforcement is not generic |
-| Acceptance coverage | Tests prove offscreen rendering, registration, resize, double-buffer swap, z-order, clipping, and surrounding widgets | Existing coverage only proves unregistered image texture rejection |
+| Component | Implemented state | Location |
+|-----------|-------------------|----------|
+| `Arc<wgpu::Device>` access | Shared device access for widget-owned GPU resources | `WgpuRenderer::device()` and `WgpuRenderer::gpu_resources()` |
+| `Arc<wgpu::Queue>` access | Shared queue access for independent widget submission | `WgpuRenderer::queue()` and `WgpuRenderer::gpu_resources()` |
+| Surface texture format access | Offscreen textures use the renderer surface format | `WgpuRenderer::surface_format()` and `GpuResources::format` |
+| Texture ownership registration | Renderer-owned texture registration remains available for ownership-transfer cases | `WgpuRenderer::register_image_texture()` |
+| External texture-view registration | Widget-owned front texture views register without transferring texture ownership | `WgpuRenderer::register_image_from_view()` / `register_image_from_view_nearest()` |
+| Texture unregistration | Registered texture IDs can be removed before widget-owned texture drop | `WgpuRenderer::unregister_image()` |
+| Deferred widget registration queue | Widget registrations are drained before draw-plan compile | `GpuResources::pending_registrations` |
+| Scene image quad | Custom-render output is displayed as a normal image node | `ImageNode` and `SceneBuilder::push_image()` |
+| PaintSink image API | Widgets paint offscreen output through the existing image path | `PaintSink::push_image()` forwards to `SceneBuilder::push_image()` |
+| Image pipeline | The existing image pipeline samples registered `TextureView`s | `WgpuRenderer::image_pipeline` and registered `ImageTextureEntry` table |
+| Generic custom-render lifecycle | Init, resize, render, register, unregister, and destroy are implemented for any custom-render widget | `src/renderer/custom_render_pass.rs` |
+| Double buffering | Widget-owned front/back textures isolate Halcyon sampling from widget rendering; submit happens before swap | `src/renderer/custom_render_pass.rs` |
+| Registration ownership enforcement | Pending unregisters retain old textures until renderer drain; stale pending registrations are discarded on immediate register, resize, and destroy | `src/renderer/custom_render_pass.rs`, `src/renderer/wgpu_renderer.rs` |
+| Plot integration | Plot consumes `CustomRenderPass` for offscreen texture lifecycle | `src/plot/renderer.rs`, `src/plot/mod.rs`, `src/plot/render_pool.rs` |
+| Acceptance coverage | Tests cover registration, offscreen render readback, custom WGSL output, resize, double-buffer swap, unregister-before-drop, stale pending registration cleanup, clipping, z-order, and surrounding scene composition | `src/tests/custom_render_pass.rs` |
 
 ## 4.2 Lifecycle
 
@@ -493,9 +489,7 @@ and render passes. Under this SPEC, it is decomposed into:
 
 ---
 
-# 9. What Halcyon Needs (Implementation Checklist)
-
-Already implemented:
+# 9. Implemented Components
 
 1. **`WgpuRenderer::device()`** — returns `Arc<wgpu::Device>`.
 2. **`WgpuRenderer::queue()`** — returns `Arc<wgpu::Queue>`.
@@ -505,13 +499,12 @@ Already implemented:
 6. **`GpuResources` struct** — cloneable data containing GPU handles, registration queue, format, and scale factor.
 7. **Deferred image registration drain** — widget registrations are drained before draw-plan compile.
 8. **Plot offscreen rendering path** — proves one concrete custom GPU consumer.
-
-Still required:
-
-1. **Generic lifecycle contract** — custom-render widgets must have a binding protocol for GPU init, resize, render, texture registration, unregistration, and destruction.
-2. **Double-buffer implementation** — custom-render widgets must own front/back offscreen textures and swap only after back-texture submit.
-3. **View-based registration as default** — widget-owned textures register their current front `TextureView`; ownership-transfer registration remains available only when the renderer is intended to own the texture.
-4. **Feature tests** — cover offscreen render, resize, double-buffer swap, external-view registration, unregistration before drop, z-order, clipping, and surrounding widgets.
+9. **Generic lifecycle contract** — custom-render widgets have a binding protocol for GPU init, resize, render, texture registration, unregistration, and destruction.
+10. **Double-buffer implementation** — custom-render widgets own front/back offscreen textures and swap only after back-texture submit.
+11. **View-based registration as default** — widget-owned textures register their current front `TextureView`; ownership-transfer registration remains available only when the renderer is intended to own the texture.
+12. **Deferred unregister-before-drop handling** — deferred resize and destroy paths retain widget-owned textures until the renderer drains the unregister.
+13. **Stale pending registration cleanup** — direct register, direct resize, direct destroy, deferred destroy, and repeated resize discard superseded pending registrations before the renderer drains them.
+14. **Feature tests** — cover offscreen render, resize, double-buffer swap, external-view registration, unregistration before drop, stale pending registration cleanup, z-order, clipping, and surrounding widgets.
 
 No render graph changes. No scene graph changes. No batcher changes.
 No new SceneNode variants. No PassExecutor modifications.
@@ -576,7 +569,12 @@ not receive them through `PassContext` or any render graph mechanism.
 
 ---
 
-# 13. Acceptance Criteria
+# 13. Acceptance Criteria — Implemented
+
+All criteria below are implemented by the current custom render pass code and
+focused acceptance coverage. Criterion 16 is enforced structurally: windows
+without custom-render widgets do not allocate custom-render textures, custom
+pipelines, or custom render passes.
 
 1. `WgpuRenderer` exposes `device()`, `queue()`, `surface_format()` accessors
 2. `PaintSink` trait has `push_image()` method
@@ -593,4 +591,4 @@ not receive them through `PassContext` or any render graph mechanism.
 13. Other widgets (buttons, labels, text fields) render correctly around the image quad
 14. Axis labels rendered via PaintSink composite above the image quad
 15. Texture resize on layout change works without artifacts
-16. No performance regression for windows without offscreen-rendering widgets
+16. Windows without offscreen-rendering widgets allocate no custom-render textures, custom pipelines, or custom render passes
