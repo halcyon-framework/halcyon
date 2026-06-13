@@ -950,7 +950,8 @@ fn move_nodes(
     graph: &mut NodeGraph,
     moves: &[(u64, (f64, f64))],
 ) -> Result<GraphDelta, GraphError> {
-    for (node_id, _) in moves {
+    let moves = stable_latest_node_moves(moves);
+    for (node_id, _) in &moves {
         if !graph.nodes.contains_key(node_id) {
             return Err(GraphError::UnknownNode { node_id: *node_id });
         }
@@ -958,10 +959,13 @@ fn move_nodes(
 
     let mut delta_moves = Vec::with_capacity(moves.len());
     for (node_id, new_pos) in moves {
-        let node = graph.nodes.get_mut(node_id).expect("validated node exists");
+        let node = graph
+            .nodes
+            .get_mut(&node_id)
+            .expect("validated node exists");
         let old_pos = node.position;
-        node.position = *new_pos;
-        delta_moves.push((*node_id, old_pos, *new_pos));
+        node.position = new_pos;
+        delta_moves.push((node_id, old_pos, new_pos));
     }
 
     if delta_moves.len() == 1 {
@@ -1034,7 +1038,8 @@ fn move_frame_with_nodes(
     frame_new_pos: (f64, f64),
     node_moves: &[(u64, (f64, f64))],
 ) -> Result<GraphDelta, GraphError> {
-    for (node_id, _) in node_moves {
+    let node_moves = stable_latest_node_moves(node_moves);
+    for (node_id, _) in &node_moves {
         if !graph.nodes.contains_key(node_id) {
             return Err(GraphError::UnknownNode { node_id: *node_id });
         }
@@ -1049,10 +1054,13 @@ fn move_frame_with_nodes(
 
     let mut delta_node_moves = Vec::with_capacity(node_moves.len());
     for (node_id, new_pos) in node_moves {
-        let node = graph.nodes.get_mut(node_id).expect("validated node exists");
+        let node = graph
+            .nodes
+            .get_mut(&node_id)
+            .expect("validated node exists");
         let old_pos = node.position;
-        node.position = *new_pos;
-        delta_node_moves.push((*node_id, old_pos, *new_pos));
+        node.position = new_pos;
+        delta_node_moves.push((node_id, old_pos, new_pos));
     }
 
     Ok(GraphDelta::MoveFrameWithNodes {
@@ -1640,4 +1648,18 @@ fn next_id_after_graph(graph: &NodeGraph) -> u64 {
 fn stable_unique_ids(ids: impl Iterator<Item = u64>) -> Vec<u64> {
     let mut seen = BTreeSet::new();
     ids.filter(|id| seen.insert(*id)).collect()
+}
+
+fn stable_latest_node_moves(moves: &[(u64, (f64, f64))]) -> Vec<(u64, (f64, f64))> {
+    let mut index_by_id: HashMap<u64, usize> = HashMap::new();
+    let mut normalized: Vec<(u64, (f64, f64))> = Vec::new();
+    for (node_id, position) in moves {
+        if let Some(index) = index_by_id.get(node_id).copied() {
+            normalized[index].1 = *position;
+        } else {
+            index_by_id.insert(*node_id, normalized.len());
+            normalized.push((*node_id, *position));
+        }
+    }
+    normalized
 }

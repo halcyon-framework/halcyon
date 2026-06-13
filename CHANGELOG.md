@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.63.0-alpha] — 2026-06-13
+
+### Fixed
+- **Node graph duplicate move undo** (`src/model/node_graph.rs`, `tests/node_graph_model.rs`) — normalized duplicate node targets in `MoveNodes` and `MoveFrameWithNodes` transactions so each node produces one delta entry with the original position and final target, preserving exact undo/redo. Gates: `check_health` 0 errors; `node_graph_model` 12/12.
+
 ## [0.62.0-alpha] — 2026-06-13
 
 ### Fixed

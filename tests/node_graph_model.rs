@@ -212,6 +212,77 @@ fn frame_title_transaction_undo_redo_restores_exactly() {
 }
 
 #[test]
+fn move_nodes_deduplicates_targets_for_exact_undo_redo() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(77, "graph");
+    let source = add_node(&mut document, &catalog, &registry, 10, (0.0, 0.0));
+
+    let commit = document
+        .apply(
+            GraphTransaction::MoveNodes {
+                moves: vec![(source, (10.0, 10.0)), (source, (30.0, 40.0))],
+            },
+            context(&catalog, &registry),
+        )
+        .unwrap();
+
+    assert_eq!(commit.revision, GraphRevision(2));
+    assert!(matches!(
+        commit.delta,
+        GraphDelta::MoveNode {
+            id,
+            old_pos: (0.0, 0.0),
+            new_pos: (30.0, 40.0),
+        } if id == source
+    ));
+    assert_eq!(document.node(source).unwrap().position, (30.0, 40.0));
+    assert!(document.undo());
+    assert_eq!(document.revision(), GraphRevision(3));
+    assert_eq!(document.node(source).unwrap().position, (0.0, 0.0));
+    assert!(document.redo());
+    assert_eq!(document.revision(), GraphRevision(4));
+    assert_eq!(document.node(source).unwrap().position, (30.0, 40.0));
+}
+
+#[test]
+fn move_frame_with_nodes_deduplicates_targets_for_exact_undo_redo() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(77, "graph");
+    let node_id = add_node(&mut document, &catalog, &registry, 10, (5.0, 5.0));
+    let frame_id = add_frame(&mut document, &catalog, &registry);
+
+    let commit = document
+        .apply(
+            GraphTransaction::MoveFrameWithNodes {
+                frame_id,
+                new_pos: (50.0, 50.0),
+                node_moves: vec![(node_id, (15.0, 15.0)), (node_id, (25.0, 30.0))],
+            },
+            context(&catalog, &registry),
+        )
+        .unwrap();
+
+    assert!(matches!(
+        commit.delta,
+        GraphDelta::MoveFrameWithNodes {
+            frame_id: id,
+            frame_old_pos: (0.0, 0.0),
+            frame_new_pos: (50.0, 50.0),
+            ref node_moves,
+        } if id == frame_id
+            && node_moves == &vec![(node_id, (5.0, 5.0), (25.0, 30.0))]
+    ));
+    assert_eq!(document.frame(frame_id).unwrap().position, (50.0, 50.0));
+    assert_eq!(document.node(node_id).unwrap().position, (25.0, 30.0));
+    assert!(document.undo());
+    assert_eq!(document.frame(frame_id).unwrap().position, (0.0, 0.0));
+    assert_eq!(document.node(node_id).unwrap().position, (5.0, 5.0));
+    assert!(document.redo());
+    assert_eq!(document.frame(frame_id).unwrap().position, (50.0, 50.0));
+    assert_eq!(document.node(node_id).unwrap().position, (25.0, 30.0));
+}
+
+#[test]
 fn failed_transaction_is_atomic() {
     let (catalog, registry) = catalog_and_registry();
     let mut document = NodeGraphDocument::new(77, "graph");
