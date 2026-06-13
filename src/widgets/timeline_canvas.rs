@@ -806,9 +806,10 @@ impl Widget for TimelineCanvas {
                         }
                         substrate.geometry_mut().scroll_by_px(pan);
                     } else if delta_y != 0.0 {
-                        // §7: plain wheel zooms about the cursor. Up = in,
-                        // down = out (INV-335-G3 anchor law).
-                        let factor = if delta_y < 0.0 { 1.25 } else { 0.8 };
+                        // §7: plain wheel zooms about the cursor — scroll up
+                        // zooms in, scroll down zooms out (INV-335-G3 anchor
+                        // law). Wheel-up reports a positive delta_y here.
+                        let factor = if delta_y > 0.0 { 1.25 } else { 0.8 };
                         substrate.geometry_mut().zoom_at(pe.local_pos.0, factor);
                     } else {
                         // Pure-horizontal wheel, no modifier: nothing to do.
