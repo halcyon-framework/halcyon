@@ -281,6 +281,9 @@ pub struct NodeFlowCoordinator {
     intents: Vec<NodeEditorIntent>,
 }
 
+/// Public top-level node flow composition surface.
+pub type NodeFlowView = NodeFlowCoordinator;
+
 impl NodeFlowCoordinator {
     pub fn new() -> Self {
         Self {
@@ -538,6 +541,10 @@ impl NodeFlowCoordinator {
                 );
             }
             _ => {}
+        }
+
+        if self.config.read_only {
+            intents.retain(read_only_allows_intent);
         }
 
         intents

@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.64.0-alpha] — 2026-06-13
+
+### Added
+- **Node flow public view surface** (`src/model/node_editor.rs`, `tests/node_editor_session.rs`) — added the public `NodeFlowView` surface name over the existing coordinator authority model and enforced the read-only gate on shortcut/action intent resolution so graph, search, undo, and redo intents cannot bypass read-only mode. Gates: `check_health` 0 errors; `node_editor_session` 20/20.
+
 ## [0.63.0-alpha] — 2026-06-13
 
 ### Fixed

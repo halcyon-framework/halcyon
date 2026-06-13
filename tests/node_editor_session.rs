@@ -718,6 +718,75 @@ fn coordinator_read_only_gate_blocks_graph_search_and_connect_intents() {
 }
 
 #[test]
+fn node_flow_view_alias_builds_projection_from_external_authorities() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(1, "graph");
+    add_node(&mut document, &catalog, &registry, 10, (0.0, 0.0));
+    let session = NodeEditorSession::new();
+    let view = NodeFlowView::new();
+
+    let projection = view
+        .build_projection(NodeFlowInputs {
+            document: &document,
+            session: &session,
+            catalog: &catalog,
+            port_registry: &registry,
+            execution_overlay: None,
+        })
+        .unwrap();
+
+    assert_eq!(projection.iter().count(), 2);
+    assert!(!view.config().read_only);
+}
+
+#[test]
+fn coordinator_read_only_gate_filters_action_intents() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(1, "graph");
+    let source = add_node(&mut document, &catalog, &registry, 10, (10.0, 20.0));
+    let projection = projection(&document, &catalog, &registry);
+    let mut session = NodeEditorSession::new();
+    session.apply_selection_intent(
+        SelectionIntent::Replace(CanvasEntityId::Node(source)),
+        &projection,
+    );
+    let mut coordinator = NodeFlowCoordinator::new().with_config(NodeFlowConfig {
+        read_only: true,
+        ..NodeFlowConfig::default()
+    });
+    let context = NodeFlowActionContext {
+        session: &session,
+        document: &document,
+        projection: Some(&projection),
+        pointer_position: None,
+        viewport_center: WorldPoint::new(500.0, 600.0),
+        grid_unit: 8.0,
+    };
+
+    assert!(
+        coordinator
+            .action_intents(ActionId::NODE_FLOW_DELETE_SELECTED, context)
+            .is_empty()
+    );
+    assert!(
+        coordinator
+            .action_intents(ActionId::NODE_FLOW_OPEN_SEARCH, context)
+            .is_empty()
+    );
+    assert!(
+        coordinator
+            .action_intents(ActionId::NODE_FLOW_UNDO, context)
+            .is_empty()
+    );
+    assert!(matches!(
+        &coordinator.action_intents(ActionId::NODE_FLOW_SELECT_ALL, context)[..],
+        [NodeEditorIntent::Session(SessionIntent::Selection(
+            SelectionIntent::SelectAll
+        ))]
+    ));
+}
+
+#[test]
 fn coordinator_view_helpers_emit_session_viewport_intents() {
     let (catalog, registry) = catalog_and_registry();
     let mut document = NodeGraphDocument::new(1, "graph");
