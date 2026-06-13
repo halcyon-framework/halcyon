@@ -635,6 +635,49 @@ fn frame_resize_preview_and_transaction_use_session_authority() {
 }
 
 #[test]
+fn inline_edit_commit_emits_node_and_frame_title_transactions() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(1, "graph");
+    let source = add_node(&mut document, &catalog, &registry, 10, (20.0, 30.0));
+    let frame_id = add_frame(
+        &mut document,
+        &catalog,
+        &registry,
+        (0.0, 0.0),
+        (260.0, 160.0),
+    );
+    let mut session = NodeEditorSession::new();
+
+    assert!(session.begin_inline_edit(
+        CanvasEntityId::Node(source),
+        document.node(source).unwrap().title.clone()
+    ));
+    assert!(session.update_inline_edit("Renamed Source"));
+    let transaction = session.commit_inline_edit(&document).unwrap();
+    assert!(session.inline_edit.is_none());
+    assert!(matches!(
+        transaction,
+        GraphTransaction::SetNodeTitle { node_id, ref title }
+            if node_id == source && title == "Renamed Source"
+    ));
+
+    assert!(session.begin_inline_edit(
+        CanvasEntityId::Frame(frame_id),
+        document.frame(frame_id).unwrap().title.clone()
+    ));
+    assert!(session.update_inline_edit("Renamed Frame"));
+    let transaction = session.commit_inline_edit(&document).unwrap();
+    assert!(session.inline_edit.is_none());
+    assert!(matches!(
+        transaction,
+        GraphTransaction::SetFrameTitle {
+            frame_id: id,
+            ref title,
+        } if id == frame_id && title == "Renamed Frame"
+    ));
+}
+
+#[test]
 fn coordinator_read_only_gate_blocks_graph_search_and_connect_intents() {
     let mut coordinator = NodeFlowCoordinator::new().with_config(NodeFlowConfig {
         read_only: true,
@@ -891,5 +934,24 @@ fn cancel_action_targets_active_session_layer_first() {
     assert!(matches!(
         &intents[..],
         [NodeEditorIntent::Session(SessionIntent::CancelFrameResize)]
+    ));
+
+    session.cancel_frame_resize();
+    assert!(session.begin_inline_edit(CanvasEntityId::Frame(frame_id), "Group"));
+    let intents = coordinator.action_intents(
+        ActionId::NODE_FLOW_CANCEL,
+        NodeFlowActionContext {
+            session: &session,
+            document: &document,
+            projection: Some(&projection),
+            pointer_position: None,
+            viewport_center: WorldPoint::new(0.0, 0.0),
+            grid_unit: 1.0,
+        },
+    );
+
+    assert!(matches!(
+        &intents[..],
+        [NodeEditorIntent::Session(SessionIntent::CancelInlineEdit)]
     ));
 }

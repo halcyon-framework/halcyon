@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.60.0-alpha] — 2026-06-13
+
+### Added
+- **Node graph inline title edit authority** (`src/model/node_graph.rs`, `src/model/node_editor.rs`, `tests/node_graph_model.rs`, `tests/node_editor_session.rs`) — added frame title transactions and deltas with undo/redo replay, session-owned inline edit commit/cancel flow, node/frame title transaction planning, and cancel/read-only routing for active inline title edits. Gates: `check_health` 0 errors; `node_graph_model` 8/8; `node_editor_session` 18/18.
+
 ## [0.59.0-alpha] — 2026-06-13
 
 ### Added

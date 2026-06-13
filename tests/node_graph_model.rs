@@ -109,6 +109,28 @@ fn add_node(
     }
 }
 
+fn add_frame(
+    document: &mut NodeGraphDocument,
+    catalog: &NodeTypeCatalog,
+    registry: &PortTypeRegistry,
+) -> u64 {
+    let commit = document
+        .apply(
+            GraphTransaction::AddFrame {
+                title: "Group".to_string(),
+                position: (0.0, 0.0),
+                size: (240.0, 160.0),
+                color: (10, 20, 30),
+            },
+            context(catalog, registry),
+        )
+        .unwrap();
+    match commit.delta {
+        GraphDelta::AddFrame { frame } => frame.id,
+        _ => panic!("expected AddFrame delta"),
+    }
+}
+
 #[test]
 fn graph_transactions_add_connect_and_sort() {
     let (catalog, registry) = catalog_and_registry();
@@ -133,6 +155,37 @@ fn graph_transactions_add_connect_and_sort() {
     assert_eq!(document.connections_for_node(source).len(), 1);
     assert_eq!(document.topological_sort().unwrap(), vec![source, sink]);
     assert!(!document.has_cycles());
+}
+
+#[test]
+fn frame_title_transaction_undo_redo_restores_exactly() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(77, "graph");
+    let frame_id = add_frame(&mut document, &catalog, &registry);
+
+    let commit = document
+        .apply(
+            GraphTransaction::SetFrameTitle {
+                frame_id,
+                title: "Renamed".to_string(),
+            },
+            context(&catalog, &registry),
+        )
+        .unwrap();
+
+    assert!(matches!(
+        commit.delta,
+        GraphDelta::SetFrameTitle {
+            id,
+            ref old_title,
+            ref new_title,
+        } if id == frame_id && old_title == "Group" && new_title == "Renamed"
+    ));
+    assert_eq!(document.frame(frame_id).unwrap().title, "Renamed");
+    assert!(document.undo());
+    assert_eq!(document.frame(frame_id).unwrap().title, "Group");
+    assert!(document.redo());
+    assert_eq!(document.frame(frame_id).unwrap().title, "Renamed");
 }
 
 #[test]

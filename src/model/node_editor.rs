@@ -218,6 +218,7 @@ pub enum SessionIntent {
     },
     CancelWireDrag,
     CancelFrameResize,
+    CancelInlineEdit,
     SetViewport(CanvasViewportState),
     SetTool(NodeEditorTool),
 }
@@ -1057,6 +1058,41 @@ impl NodeEditorSession {
         }
     }
 
+    pub fn begin_inline_edit(&mut self, entity: CanvasEntityId, draft: impl Into<String>) -> bool {
+        if !matches!(entity, CanvasEntityId::Node(_) | CanvasEntityId::Frame(_)) {
+            return false;
+        }
+
+        self.inline_edit = Some(InlineEditSession {
+            entity,
+            draft: draft.into(),
+        });
+        self.bump_revision();
+        true
+    }
+
+    pub fn update_inline_edit(&mut self, draft: impl Into<String>) -> bool {
+        let Some(inline_edit) = &mut self.inline_edit else {
+            return false;
+        };
+        inline_edit.draft = draft.into();
+        self.bump_revision();
+        true
+    }
+
+    pub fn cancel_inline_edit(&mut self) {
+        if self.inline_edit.take().is_some() {
+            self.bump_revision();
+        }
+    }
+
+    pub fn commit_inline_edit(&mut self, document: &NodeGraphDocument) -> Option<GraphTransaction> {
+        let inline_edit = self.inline_edit.take()?;
+        let transaction = inline_edit_transaction(document, &inline_edit);
+        self.bump_revision();
+        transaction
+    }
+
     pub fn commit_selected_search_result(
         &self,
         results: &[NodeSearchEntry],
@@ -1604,6 +1640,32 @@ pub fn frame_resize_transaction(
     })
 }
 
+pub fn inline_edit_transaction(
+    document: &NodeGraphDocument,
+    inline_edit: &InlineEditSession,
+) -> Option<GraphTransaction> {
+    match inline_edit.entity {
+        CanvasEntityId::Node(node_id) => {
+            let node = document.node(node_id)?;
+            (node.title != inline_edit.draft).then_some(GraphTransaction::SetNodeTitle {
+                node_id,
+                title: inline_edit.draft.clone(),
+            })
+        }
+        CanvasEntityId::Frame(frame_id) => {
+            let frame = document.frame(frame_id)?;
+            (frame.title != inline_edit.draft).then_some(GraphTransaction::SetFrameTitle {
+                frame_id,
+                title: inline_edit.draft.clone(),
+            })
+        }
+        CanvasEntityId::Wire(_)
+        | CanvasEntityId::Port { .. }
+        | CanvasEntityId::Annotation(_)
+        | CanvasEntityId::Custom(_) => None,
+    }
+}
+
 fn push_nudge_intent(
     intents: &mut Vec<NodeEditorIntent>,
     document: &NodeGraphDocument,
@@ -1641,6 +1703,9 @@ fn cancel_action_intents(session: &NodeEditorSession) -> Vec<NodeEditorIntent> {
         return vec![NodeEditorIntent::Session(SessionIntent::Search(
             NodeSearchIntent::Close,
         ))];
+    }
+    if session.inline_edit.is_some() {
+        return vec![NodeEditorIntent::Session(SessionIntent::CancelInlineEdit)];
     }
     if session.wire_drag.is_some() {
         return vec![NodeEditorIntent::Session(SessionIntent::CancelWireDrag)];
@@ -1681,7 +1746,9 @@ fn read_only_allows_intent(intent: &NodeEditorIntent) -> bool {
             SessionIntent::SetTool(NodeEditorTool::Connect) => false,
             SessionIntent::Search(NodeSearchIntent::Close) => true,
             SessionIntent::Search(_) => false,
-            SessionIntent::CancelWireDrag | SessionIntent::CancelFrameResize => true,
+            SessionIntent::CancelWireDrag
+            | SessionIntent::CancelFrameResize
+            | SessionIntent::CancelInlineEdit => true,
             SessionIntent::BeginWireDrag { .. } | SessionIntent::UpdateWireDrag { .. } => false,
         },
         NodeEditorIntent::ContextMenu(_) => true,

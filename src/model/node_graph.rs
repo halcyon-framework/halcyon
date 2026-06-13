@@ -204,6 +204,10 @@ pub enum GraphTransaction {
     RemoveFrame {
         frame_id: u64,
     },
+    SetFrameTitle {
+        frame_id: u64,
+        title: String,
+    },
     MoveFrame {
         frame_id: u64,
         new_pos: (f64, f64),
@@ -295,6 +299,11 @@ pub enum GraphDelta {
     },
     RemoveFrame {
         frame: GraphFrame,
+    },
+    SetFrameTitle {
+        id: u64,
+        old_title: String,
+        new_title: String,
     },
     MoveFrame {
         id: u64,
@@ -791,6 +800,21 @@ fn execute_transaction(
                     frame_id: *frame_id,
                 })?;
             Ok(GraphDelta::RemoveFrame { frame })
+        }
+        GraphTransaction::SetFrameTitle { frame_id, title } => {
+            let frame = graph
+                .frames
+                .get_mut(frame_id)
+                .ok_or(GraphError::UnknownFrame {
+                    frame_id: *frame_id,
+                })?;
+            let old_title = frame.title.clone();
+            frame.title = title.clone();
+            Ok(GraphDelta::SetFrameTitle {
+                id: *frame_id,
+                old_title,
+                new_title: title.clone(),
+            })
         }
         GraphTransaction::MoveFrame { frame_id, new_pos } => {
             let frame = graph
@@ -1391,6 +1415,11 @@ fn apply_delta_forward(graph: &mut NodeGraph, delta: &GraphDelta) {
         GraphDelta::RemoveFrame { frame } => {
             graph.frames.remove(&frame.id);
         }
+        GraphDelta::SetFrameTitle { id, new_title, .. } => {
+            if let Some(frame) = graph.frames.get_mut(id) {
+                frame.title = new_title.clone();
+            }
+        }
         GraphDelta::MoveFrame { id, new_pos, .. } => {
             if let Some(frame) = graph.frames.get_mut(id) {
                 frame.position = *new_pos;
@@ -1495,6 +1524,11 @@ fn apply_delta_inverse(graph: &mut NodeGraph, delta: &GraphDelta) {
         }
         GraphDelta::RemoveFrame { frame } => {
             graph.frames.insert(frame.id, frame.clone());
+        }
+        GraphDelta::SetFrameTitle { id, old_title, .. } => {
+            if let Some(frame) = graph.frames.get_mut(id) {
+                frame.title = old_title.clone();
+            }
         }
         GraphDelta::MoveFrame { id, old_pos, .. } => {
             if let Some(frame) = graph.frames.get_mut(id) {
