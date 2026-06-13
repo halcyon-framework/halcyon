@@ -1606,6 +1606,7 @@ fn validate_serialized_shape(graph: &NodeGraph) -> Result<(), GraphError> {
                 reason: format!("frame map key {} does not match frame id {}", id, frame.id),
             });
         }
+        validate_frame_size(frame.size)?;
     }
     Ok(())
 }

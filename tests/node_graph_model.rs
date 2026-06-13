@@ -371,6 +371,42 @@ fn serialization_round_trip_preserves_graph_not_runtime_state() {
 }
 
 #[test]
+fn from_serializable_rejects_invalid_frame_size() {
+    let graph: SerializableGraph = serde_json::from_str(
+        r#"{
+            "id": 1,
+            "name": "invalid-frame",
+            "nodes": {},
+            "connections": {},
+            "frames": {
+                "7": {
+                    "id": 7,
+                    "title": "Bad Frame",
+                    "description": null,
+                    "color": [10, 20, 30],
+                    "position": [0.0, 0.0],
+                    "size": [0.0, 120.0],
+                    "collapsed": false
+                }
+            },
+            "metadata": {
+                "created_at": null,
+                "modified_at": null,
+                "version": 1,
+                "custom": {}
+            }
+        }"#,
+    )
+    .unwrap();
+
+    let error = NodeGraphDocument::from_serializable(graph).unwrap_err();
+    assert!(matches!(
+        error,
+        GraphError::InvalidFrameSize { size: (0.0, 120.0) }
+    ));
+}
+
+#[test]
 fn validation_detects_connection_rule_violations() {
     let (catalog, registry) = catalog_and_registry();
     let graph: SerializableGraph = serde_json::from_str(
@@ -409,6 +445,14 @@ fn validation_detects_connection_rule_violations() {
                     "title": "Boolean Sink",
                     "collapsed": false,
                     "parameters": {}
+                },
+                "5": {
+                    "id": 5,
+                    "type_id": 999,
+                    "position": [40.0, 0.0],
+                    "title": "Unknown",
+                    "collapsed": false,
+                    "parameters": {}
                 }
             },
             "connections": {
@@ -433,6 +477,13 @@ fn validation_detects_connection_rule_violations() {
     let document = NodeGraphDocument::from_serializable(graph).unwrap();
     let errors = document.validate(&catalog, &registry);
 
+    assert!(errors.iter().any(|error| matches!(
+        error,
+        GraphError::UnknownNodeType {
+            node_id: 5,
+            type_id: 999
+        }
+    )));
     assert!(errors.iter().any(|error| matches!(
         error,
         GraphError::DuplicateConnection {

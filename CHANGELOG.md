@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.62.0-alpha] — 2026-06-13
+
+### Fixed
+- **Node graph serialized frame validation** (`src/model/node_graph.rs`, `tests/node_graph_model.rs`) — rejected imported serialized graphs with non-positive frame sizes so deserialization cannot bypass the same frame invariant enforced by graph transactions; added validation coverage for unknown node types. Gates: `check_health` 0 errors; `node_graph_model` 10/10.
+
 ## [0.61.0-alpha] — 2026-06-13
 
 ### Fixed
