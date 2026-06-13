@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.65.0-alpha] — 2026-06-13
+
+### Added
+- **SPEC-HAL-340 temporal containment substrate** (`src/engines/temporal/containment.rs`, `src/engines/temporal/mod.rs`) — added `ContainmentPolicy` (Enforced/Emergent) and the object-safe `ContainmentSource` trait (`children_of`/`parent_of`/`has_children`/`interval`/`drain_invalidation_events`), a single-level parent/child relation over identity-keyed intervals (INV-340-C1/C2/C4/C6). Independent of `IntervalSource` — a flat source pays nothing (FORBID-340-1); re-exported from `engines::temporal`. Purely additive; no implementor or consumer; no existing SPEC-HAL-335 type touched. Gates: `check --lib` 0 errors.
+
 ## [0.64.0-alpha] — 2026-06-13
 
 ### Added
