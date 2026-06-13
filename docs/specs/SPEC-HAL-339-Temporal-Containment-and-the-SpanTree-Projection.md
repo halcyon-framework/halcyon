@@ -3,7 +3,7 @@
 ### *A Second Projection Family over the Temporal–Topology Substrate Pair*
 
 **Author:** JC
-**Status:** Design (Non-binding — §7 questions gate any implementation; no code is authorized by this document)
+**Status:** Ruled — fork (b), SpanTree-first, adopted (§6). §7 answered by SPEC-HAL-340 (Q1) and SPEC-HAL-341 (Q2–Q8). No code is authorized by this document; implementation is gated by SPEC-HAL-341 tasks.
 **Layer:** Architecture (Projection Family)
 **Depends on:**
 
@@ -46,7 +46,7 @@ frame ────────────────────────�
   present ─────
 ```
 
-Encoding: **x** = instant (`x_of(range.start)`), **width** = duration, **indentation** = ancestry, **vertical order** = topology order, **expand/collapse** = subtree folding exactly as TreeView. Hierarchy, time, and duration in a single visual structure.
+**Encoding (drill-in — see SPEC-HAL-341).** One ViewRoot fills the frame; x = instant, width = duration. Only the ViewRoot's *direct children* render, on one level — lanes resolve same-level overlap. Ancestry is the breadcrumb (the root path), not vertical indentation. Descent is an explicit enter (re-root onto a child); ascent is an automatic pop on zoom-out past the root's extent. The vertical flame-stack diagram above illustrates the alternative idiom — all levels stacked, TreeView-style fold — which is **not** adopted for v1.
 
 This projection family is not hypothetical. It is the span/trace/waterfall view — Tracy, perfetto, Jaeger, flame charts — converged upon by an entire tool category because it sits closer to the data, and lived in daily by exactly Halcyon's target audience. Its existence is proven; only its priority and widget shape are open.
 
@@ -79,6 +79,8 @@ The earlier TreeView/Timeline merge question is a **Gantt-lane widget-shape ques
 
 `TemporalIntent::DeselectAll` (ladder task 2) is intent law and proceeds under every branch.
 
+**Ruling (2026-06-13).** Fork (b) — the SpanTree lane — adopted, in the observational / read-only, zoom-threshold (dimensional drill-in) form. SPEC-HAL-340 (containment relation) and SPEC-HAL-341 (SpanTreeView projection) realize it. The flame-stack and the HTS-bound mode remain available as later, separately-specified variants.
+
 # 7. Open Questions — Gate Implementation
 
 **Q1 — Containment law.** Is `child.range ⊆ parent.range` an enforced substrate relation (new invariant + validation) or emergent (topology asserts parent/child; ranges free)? Trace data satisfies it natively; schedule data does not. Per the mandatory-policy law (337 §2 precedent), the implementing RFC must define a `ContainmentPolicy` before code.
@@ -96,6 +98,17 @@ The earlier TreeView/Timeline merge question is a **Gantt-lane widget-shape ques
 **Q7 — Header reuse.** `TimelineHeader` is expected to apply unmodified (INV-336-1 is projection-agnostic) — confirm no row-bound assumptions exist.
 
 **Q8 — Interaction tier.** Which `TemporalIntent`s apply: `Select`/`Activate`/`ContextMenu` clearly; `DragMove`/`DragResize` presumably excluded in a read-mostly v1. The implementing RFC defines the policy tiers per the 336 §7 model.
+
+## §7 Resolution
+
+Q1 → SPEC-HAL-340: Enforced containment (`child.range ⊆ parent.range`), validated; never clamped.
+Q2 → SPEC-HAL-341 §4: free-mode v1 (own `ContainmentSource`, no HTS). HTS-bound deferred.
+Q3 → dissolves: there is no in-place collapse — descent re-roots (drill-in), ascent pops. No subtree-fold semantics in v1.
+Q4 → SPEC-HAL-341 §5: lanes resolve overlap *within* the rendered level; depth is navigated (enter/pop), not stacked.
+Q5 → SPEC-HAL-341 §10: breadcrumb renders the root path. A frozen name gutter is deferred.
+Q6 → standalone SpanTreeView widget for v1. Extraction of a shared canvas core is deferred until a second contained-projection exists.
+Q7 → confirmed: TimelineHeader reused unmodified.
+Q8 → SPEC-HAL-341 §7: read-only (Select / Activate / ContextMenu + cursor readout). No edit intents.
 
 # 8. Non-Goals
 
