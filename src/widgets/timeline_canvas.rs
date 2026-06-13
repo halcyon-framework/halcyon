@@ -796,38 +796,26 @@ impl Widget for TimelineCanvas {
             Event::Pointer(pe) => {
                 if let PointerEventKind::Scroll { delta_x, delta_y } = pe.kind {
                     let mut substrate = self.substrate.borrow_mut();
-                    let mut range_changed = false;
-                    if pe.modifiers.ctrl || pe.modifiers.meta {
-                        // INV-335-G3 anchor law via the engine. Wheel up = in.
-                        let factor = if delta_y < 0.0 { 1.25 } else { 0.8 };
-                        substrate.geometry_mut().zoom_at(pe.local_pos.0, factor);
-                        range_changed = true;
-                    } else if pe.modifiers.shift {
-                        // §7: horizontal pan from a vertical-wheel device.
-                        substrate.geometry_mut().scroll_by_px(delta_y);
-                        range_changed = true;
-                    } else {
-                        // §7: plain wheel, two-axis pan. dx → engine; dy →
-                        // deferred VerticalPanBy in bound mode (FORBID-337-2:
-                        // the canvas never scrolls rows itself).
-                        let handled_dx = delta_x != 0.0;
-                        let handled_dy = !free_mode && delta_y != 0.0;
-                        if handled_dx {
-                            substrate.geometry_mut().scroll_by_px(delta_x);
-                            range_changed = true;
-                        }
-                        if handled_dy {
-                            substrate.push_intent(TemporalIntent::VerticalPanBy { dy: delta_y });
-                        }
-                        if !handled_dx && !handled_dy {
-                            // Free mode has no vertical domain: bubble.
+                    if pe.modifiers.shift {
+                        // §7: Shift+wheel pans the time axis. Down or left
+                        // advances forward (later); up or right moves back.
+                        // scroll_by_px(+) advances the anchor (INV-335-G4).
+                        let pan = delta_y - delta_x;
+                        if pan == 0.0 {
                             return false;
                         }
+                        substrate.geometry_mut().scroll_by_px(pan);
+                    } else if delta_y != 0.0 {
+                        // §7: plain wheel zooms about the cursor. Up = in,
+                        // down = out (INV-335-G3 anchor law).
+                        let factor = if delta_y < 0.0 { 1.25 } else { 0.8 };
+                        substrate.geometry_mut().zoom_at(pe.local_pos.0, factor);
+                    } else {
+                        // Pure-horizontal wheel, no modifier: nothing to do.
+                        return false;
                     }
-                    if range_changed {
-                        let range = substrate.geometry().visible_range();
-                        substrate.push_intent(TemporalIntent::VisibleRangeChanged { range });
-                    }
+                    let range = substrate.geometry().visible_range();
+                    substrate.push_intent(TemporalIntent::VisibleRangeChanged { range });
                     return true;
                 }
 

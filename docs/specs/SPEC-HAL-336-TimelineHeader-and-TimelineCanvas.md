@@ -109,9 +109,8 @@ All values from the shared resolution and the frame's row geometry. Hit-testing 
 
 | Input | Tier | Effect |
 |---|---|---|
-| Wheel, no modifiers | Display+ | two-axis pan: `delta_x` → `engine.scroll_by_px`; `delta_y` → `TemporalIntent::VerticalPanBy { dy }` in bound mode (no vertical domain in free mode) |
-| Shift+wheel | Display+ | horizontal pan from a vertical-wheel device: `engine.scroll_by_px(delta_y)` |
-| Cmd/Ctrl+wheel | Display+ | `engine.zoom_at(cursor_x, factor)` — wheel up zooms in, down zooms out; INV-335-G3 anchor law |
+| Wheel, no modifiers | Display+ | zoom about the cursor: `engine.zoom_at(cursor_x, factor)` — wheel up zooms in, down zooms out (INV-335-G3 anchor law); a pure-horizontal wheel with no modifier is ignored |
+| Shift+wheel | Display+ | pan the time axis: `engine.scroll_by_px(delta_y - delta_x)` — down or left advances forward (later), up or right moves backward (INV-335-G4) |
 | Space held + primary drag | Display+ | hand tool, two-axis pan, content follows the pointer: `dx` → `engine.scroll_by_px(-dx)`; `dy` → `VerticalPanBy { dy: -dy }` (bound mode); suppresses selection and Edit-drag arms while active |
 | Primary press on interval | Select+ | `TemporalIntent::Select { id, modifiers }`; selection semantics per SPEC-HAL-135 (commit on press) |
 | Double-click / Enter on focused | Select+ | `TemporalIntent::Activate` |
