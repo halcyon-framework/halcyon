@@ -16,6 +16,7 @@ pub mod menu_item;
 pub mod menu_model;
 pub mod menu_surface;
 pub mod navigation_host;
+pub mod node_editor;
 pub mod node_graph;
 pub mod node_graph_projection;
 pub mod notification;

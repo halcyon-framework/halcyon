@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.53.0-alpha] — 2026-06-13
+
+### Added
+- **Node editor session and intent model** (`src/model/node_editor.rs`, `src/model/mod.rs`, `tests/node_editor_session.rs`) — added external editor/session authority data for viewport, selection, drag, wire drag, rubber band, node search, clipboard, execution overlay, node-flow config, and outbound editor intents; added selection-to-graph transaction helpers, document-safe wire drag commit/reroute/remove intent helpers, node search catalog projection/filtering, and projection-state derivation from session/execution overlays. Gates: `check_health` 0 errors; `node_editor_session` 6/6.
+
 ## [0.52.0-alpha] — 2026-06-13
 
 ### Added

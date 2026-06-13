@@ -1,0 +1,358 @@
+use std::collections::HashMap;
+
+use halcyon::core::paint::Color;
+use halcyon::model::canvas::{CanvasEntityId, CanvasProjection, WorldPoint, WorldRect};
+use halcyon::model::node_editor::*;
+use halcyon::model::node_graph::*;
+use halcyon::model::node_graph_projection::NodeGraphProjection;
+
+fn catalog_and_registry() -> (NodeTypeCatalog, PortTypeRegistry) {
+    let number = PortTypeId(1);
+    let boolean = PortTypeId(2);
+
+    let mut registry = PortTypeRegistry::new();
+    registry.register(PortTypeInfo {
+        type_id: number,
+        name: "Number".to_string(),
+        color: Color::WHITE,
+        compatible_with: vec![number],
+    });
+    registry.register(PortTypeInfo {
+        type_id: boolean,
+        name: "Boolean".to_string(),
+        color: Color::BLACK,
+        compatible_with: vec![boolean],
+    });
+
+    let mut catalog = NodeTypeCatalog::new();
+    catalog.register(NodeType {
+        type_id: 10,
+        name: "Number Source".to_string(),
+        category: "Math".to_string(),
+        default_title: "Source".to_string(),
+        default_color: Color::WHITE,
+        input_ports: vec![],
+        output_ports: vec![PortDefinition {
+            port_id: 0,
+            label: "out".to_string(),
+            direction: PortDirection::Output,
+            type_id: number,
+            max_connections: PortCardinality::Multiple,
+        }],
+        resizable: false,
+        collapsible: true,
+    });
+    catalog.register(NodeType {
+        type_id: 20,
+        name: "Number Sink".to_string(),
+        category: "Math".to_string(),
+        default_title: "Sink".to_string(),
+        default_color: Color::BLACK,
+        input_ports: vec![PortDefinition {
+            port_id: 0,
+            label: "in".to_string(),
+            direction: PortDirection::Input,
+            type_id: number,
+            max_connections: PortCardinality::Single,
+        }],
+        output_ports: vec![],
+        resizable: false,
+        collapsible: true,
+    });
+    catalog.register(NodeType {
+        type_id: 30,
+        name: "Boolean Sink".to_string(),
+        category: "Logic".to_string(),
+        default_title: "Boolean Sink".to_string(),
+        default_color: Color::BLACK,
+        input_ports: vec![PortDefinition {
+            port_id: 0,
+            label: "in".to_string(),
+            direction: PortDirection::Input,
+            type_id: boolean,
+            max_connections: PortCardinality::Single,
+        }],
+        output_ports: vec![],
+        resizable: false,
+        collapsible: true,
+    });
+
+    (catalog, registry)
+}
+
+fn context<'a>(
+    catalog: &'a NodeTypeCatalog,
+    registry: &'a PortTypeRegistry,
+) -> GraphTransactionContext<'a> {
+    GraphTransactionContext {
+        catalog,
+        port_registry: registry,
+        validator: None,
+    }
+}
+
+fn add_node(
+    document: &mut NodeGraphDocument,
+    catalog: &NodeTypeCatalog,
+    registry: &PortTypeRegistry,
+    type_id: u64,
+    position: (f64, f64),
+) -> u64 {
+    let commit = document
+        .apply(
+            GraphTransaction::AddNode {
+                type_id,
+                position,
+                title: None,
+            },
+            context(catalog, registry),
+        )
+        .unwrap();
+    match commit.delta {
+        GraphDelta::AddNode { node } => node.id,
+        _ => panic!("expected AddNode delta"),
+    }
+}
+
+fn projection(
+    document: &NodeGraphDocument,
+    catalog: &NodeTypeCatalog,
+    registry: &PortTypeRegistry,
+) -> CanvasProjection {
+    NodeGraphProjection::from_document(document, catalog, registry)
+        .unwrap()
+        .canvas()
+        .clone()
+}
+
+#[test]
+fn selection_intents_mutate_session_not_document() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(1, "graph");
+    let source = add_node(&mut document, &catalog, &registry, 10, (0.0, 0.0));
+    let sink = add_node(&mut document, &catalog, &registry, 20, (240.0, 0.0));
+    let projection = projection(&document, &catalog, &registry);
+    let mut session = NodeEditorSession::new();
+
+    session.apply_selection_intent(
+        SelectionIntent::Replace(CanvasEntityId::Node(source)),
+        &projection,
+    );
+    session.apply_selection_intent(
+        SelectionIntent::Toggle(CanvasEntityId::Node(sink)),
+        &projection,
+    );
+
+    assert_eq!(
+        session.selection.entities,
+        vec![CanvasEntityId::Node(source), CanvasEntityId::Node(sink)]
+    );
+    assert_eq!(session.revision, SessionRevision(2));
+    assert_eq!(document.revision(), GraphRevision(2));
+
+    let delete = selection_delete_transaction(&session.selection).unwrap();
+    assert!(matches!(delete, GraphTransaction::RemoveNodes { .. }));
+}
+
+#[test]
+fn move_drag_transaction_commits_absolute_node_positions() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(1, "graph");
+    let source = add_node(&mut document, &catalog, &registry, 10, (10.0, 20.0));
+    let projection = projection(&document, &catalog, &registry);
+    let mut session = NodeEditorSession::new();
+
+    session.apply_selection_intent(
+        SelectionIntent::Replace(CanvasEntityId::Node(source)),
+        &projection,
+    );
+    session.apply_selection_intent(
+        SelectionIntent::BeginMove {
+            anchor: WorldPoint::new(10.0, 20.0),
+            primary: CanvasEntityId::Node(source),
+        },
+        &projection,
+    );
+    session.apply_selection_intent(
+        SelectionIntent::UpdateMove {
+            delta: (15.0, -5.0),
+        },
+        &projection,
+    );
+
+    let transaction = move_drag_transaction(&document, session.drag.as_ref().unwrap()).unwrap();
+
+    assert!(matches!(
+        transaction,
+        GraphTransaction::MoveNodes { moves } if moves == vec![(source, (25.0, 15.0))]
+    ));
+}
+
+#[test]
+fn rubber_band_selects_intersecting_graph_entities_only() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(1, "graph");
+    let source = add_node(&mut document, &catalog, &registry, 10, (0.0, 0.0));
+    let sink = add_node(&mut document, &catalog, &registry, 20, (300.0, 0.0));
+    let projection = projection(&document, &catalog, &registry);
+    let mut session = NodeEditorSession::new();
+
+    session.apply_selection_intent(
+        SelectionIntent::RubberBandCommit {
+            rect: WorldRect::new(-10.0, -10.0, 240.0, 120.0),
+            additive: false,
+        },
+        &projection,
+    );
+
+    assert_eq!(
+        session.selection.entities,
+        vec![CanvasEntityId::Node(source)]
+    );
+    session.apply_selection_intent(SelectionIntent::SelectAll, &projection);
+    assert!(
+        session
+            .selection
+            .entities
+            .contains(&CanvasEntityId::Node(sink))
+    );
+    assert!(!session.selection.entities.iter().any(|entity| {
+        matches!(
+            entity,
+            CanvasEntityId::Port {
+                node_id: _,
+                port_id: _,
+                direction: _
+            }
+        )
+    }));
+}
+
+#[test]
+fn wire_drag_emits_connection_transaction_without_mutating_document() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(1, "graph");
+    let source = add_node(&mut document, &catalog, &registry, 10, (0.0, 0.0));
+    let sink = add_node(&mut document, &catalog, &registry, 20, (240.0, 0.0));
+    let mut session = NodeEditorSession::new();
+
+    session
+        .begin_wire_drag(
+            &document,
+            &catalog,
+            PortEndpoint {
+                node_id: source,
+                port_id: 0,
+                direction: PortDirection::Output,
+            },
+            WorldPoint::new(180.0, 44.0),
+        )
+        .unwrap();
+    let transaction = session
+        .commit_wire_drag(
+            &document,
+            &catalog,
+            &registry,
+            Some(PortEndpoint {
+                node_id: sink,
+                port_id: 0,
+                direction: PortDirection::Input,
+            }),
+        )
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(document.connections().count(), 0);
+    assert!(matches!(
+        transaction,
+        GraphTransaction::AddConnection {
+            from_node,
+            from_port: 0,
+            to_node,
+            to_port: 0
+        } if from_node == source && to_node == sink
+    ));
+    assert!(session.wire_drag.is_none());
+}
+
+#[test]
+fn connected_input_drag_reroutes_or_removes_existing_connection() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(1, "graph");
+    let source = add_node(&mut document, &catalog, &registry, 10, (0.0, 0.0));
+    let sink = add_node(&mut document, &catalog, &registry, 20, (240.0, 0.0));
+    document
+        .apply(
+            GraphTransaction::AddConnection {
+                from_node: source,
+                from_port: 0,
+                to_node: sink,
+                to_port: 0,
+            },
+            context(&catalog, &registry),
+        )
+        .unwrap();
+    let connection_id = document.connections().next().unwrap().id;
+    let mut session = NodeEditorSession::new();
+
+    session
+        .begin_wire_drag(
+            &document,
+            &catalog,
+            PortEndpoint {
+                node_id: sink,
+                port_id: 0,
+                direction: PortDirection::Input,
+            },
+            WorldPoint::new(240.0, 44.0),
+        )
+        .unwrap();
+    let transaction = session
+        .commit_wire_drag(&document, &catalog, &registry, None)
+        .unwrap()
+        .unwrap();
+
+    assert!(matches!(
+        transaction,
+        GraphTransaction::RemoveConnection { connection_id: id } if id == connection_id
+    ));
+    assert_eq!(document.connections().count(), 1);
+}
+
+#[test]
+fn search_filters_by_query_frequency_and_dangling_wire() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut metadata = HashMap::new();
+    metadata.insert(
+        30,
+        NodeSearchMetadata {
+            description: Some("Boolean receiver".to_string()),
+            icon: None,
+            frequency: 10,
+        },
+    );
+    let entries = node_search_entries(&catalog, &metadata);
+
+    let empty_results = search_node_entries(&entries, "", None, &registry);
+    assert_eq!(empty_results[0].type_id, 30);
+
+    let math_results = search_node_entries(&entries, "nso", None, &registry);
+    assert_eq!(math_results[0].name, "Number Source");
+
+    let dangling = DanglingWireContext {
+        endpoint: PortEndpoint {
+            node_id: 1,
+            port_id: 0,
+            direction: PortDirection::Output,
+        },
+        port_type: PortTypeId(1),
+    };
+    let compatible_results = search_node_entries(&entries, "", Some(dangling), &registry);
+    assert_eq!(
+        compatible_results
+            .iter()
+            .map(|entry| entry.type_id)
+            .collect::<Vec<_>>(),
+        vec![20]
+    );
+}
