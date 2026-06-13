@@ -1136,3 +1136,39 @@ fn coordinator_handle_event_uses_default_bindings_and_read_only_gate() {
 
     assert!(read_only.take_intents().is_empty());
 }
+
+#[test]
+fn alignment_snap_resolves_edge_delta_and_vertical_guide() {
+    let moving = [WorldRect::new(0.0, 0.0, 100.0, 60.0)];
+    let stationary = [WorldRect::new(205.0, 20.0, 80.0, 80.0)];
+
+    let result = resolve_alignment_snap(
+        &moving,
+        &stationary,
+        (102.0, 11.0),
+        AlignmentSnapConfig::default(),
+    );
+
+    assert_eq!(result.delta, (105.0, 11.0));
+    assert_eq!(result.guides.len(), 1);
+    assert_eq!(result.guides[0].axis, AlignmentGuideAxis::Vertical);
+    assert_eq!(result.guides[0].position, 205.0);
+}
+
+#[test]
+fn alignment_snap_can_resolve_center_only_horizontal_guide() {
+    let moving = [WorldRect::new(0.0, 0.0, 100.0, 40.0)];
+    let stationary = [WorldRect::new(300.0, 75.0, 120.0, 50.0)];
+    let config = AlignmentSnapConfig {
+        snap_edges: false,
+        snap_centers: true,
+        ..AlignmentSnapConfig::default()
+    };
+
+    let result = resolve_alignment_snap(&moving, &stationary, (20.0, 76.0), config);
+
+    assert_eq!(result.delta, (20.0, 80.0));
+    assert_eq!(result.guides.len(), 1);
+    assert_eq!(result.guides[0].axis, AlignmentGuideAxis::Horizontal);
+    assert_eq!(result.guides[0].position, 100.0);
+}

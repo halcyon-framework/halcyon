@@ -63,6 +63,45 @@ pub struct DragSession {
     pub frame_captures: Vec<FrameDragCapture>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AlignmentSnapConfig {
+    pub enabled: bool,
+    pub tolerance: f64,
+    pub snap_edges: bool,
+    pub snap_centers: bool,
+}
+
+impl Default for AlignmentSnapConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            tolerance: 8.0,
+            snap_edges: true,
+            snap_centers: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AlignmentGuideAxis {
+    Vertical,
+    Horizontal,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AlignmentGuide {
+    pub axis: AlignmentGuideAxis,
+    pub position: f64,
+    pub span_start: f64,
+    pub span_end: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AlignmentSnapResult {
+    pub delta: (f64, f64),
+    pub guides: Vec<AlignmentGuide>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FrameDragCapture {
     pub frame_id: u64,
@@ -1325,6 +1364,154 @@ impl SelectionSet {
         }
         graph_entities
     }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct SnapCandidate {
+    axis: AlignmentGuideAxis,
+    correction: f64,
+    target_position: f64,
+    moving_rect: WorldRect,
+    target_rect: WorldRect,
+}
+
+pub fn resolve_alignment_snap(
+    moving: &[WorldRect],
+    stationary: &[WorldRect],
+    requested_delta: (f64, f64),
+    config: AlignmentSnapConfig,
+) -> AlignmentSnapResult {
+    if !config.enabled || config.tolerance <= 0.0 || moving.is_empty() || stationary.is_empty() {
+        return AlignmentSnapResult {
+            delta: requested_delta,
+            guides: Vec::new(),
+        };
+    }
+
+    let mut best_vertical: Option<SnapCandidate> = None;
+    let mut best_horizontal: Option<SnapCandidate> = None;
+
+    for moving_rect in moving {
+        let translated = translate_rect(*moving_rect, requested_delta);
+        for target_rect in stationary {
+            for moving_x in snap_x_positions(translated, config) {
+                for target_x in snap_x_positions(*target_rect, config) {
+                    let correction = target_x - moving_x;
+                    if correction.abs() <= config.tolerance {
+                        update_snap_candidate(
+                            &mut best_vertical,
+                            SnapCandidate {
+                                axis: AlignmentGuideAxis::Vertical,
+                                correction,
+                                target_position: target_x,
+                                moving_rect: *moving_rect,
+                                target_rect: *target_rect,
+                            },
+                        );
+                    }
+                }
+            }
+
+            for moving_y in snap_y_positions(translated, config) {
+                for target_y in snap_y_positions(*target_rect, config) {
+                    let correction = target_y - moving_y;
+                    if correction.abs() <= config.tolerance {
+                        update_snap_candidate(
+                            &mut best_horizontal,
+                            SnapCandidate {
+                                axis: AlignmentGuideAxis::Horizontal,
+                                correction,
+                                target_position: target_y,
+                                moving_rect: *moving_rect,
+                                target_rect: *target_rect,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    let resolved_delta = (
+        requested_delta.0 + best_vertical.map_or(0.0, |candidate| candidate.correction),
+        requested_delta.1 + best_horizontal.map_or(0.0, |candidate| candidate.correction),
+    );
+    let mut guides = Vec::new();
+    if let Some(candidate) = best_vertical {
+        guides.push(alignment_guide(candidate, resolved_delta));
+    }
+    if let Some(candidate) = best_horizontal {
+        guides.push(alignment_guide(candidate, resolved_delta));
+    }
+
+    AlignmentSnapResult {
+        delta: resolved_delta,
+        guides,
+    }
+}
+
+fn update_snap_candidate(current: &mut Option<SnapCandidate>, candidate: SnapCandidate) {
+    let replace = current
+        .as_ref()
+        .map(|current| candidate.correction.abs() < current.correction.abs())
+        .unwrap_or(true);
+    if replace {
+        *current = Some(candidate);
+    }
+}
+
+fn alignment_guide(candidate: SnapCandidate, resolved_delta: (f64, f64)) -> AlignmentGuide {
+    let moving = translate_rect(candidate.moving_rect, resolved_delta);
+    match candidate.axis {
+        AlignmentGuideAxis::Vertical => AlignmentGuide {
+            axis: candidate.axis,
+            position: candidate.target_position,
+            span_start: moving.y.min(candidate.target_rect.y) - 24.0,
+            span_end: rect_bottom(moving).max(rect_bottom(candidate.target_rect)) + 24.0,
+        },
+        AlignmentGuideAxis::Horizontal => AlignmentGuide {
+            axis: candidate.axis,
+            position: candidate.target_position,
+            span_start: moving.x.min(candidate.target_rect.x) - 24.0,
+            span_end: rect_right(moving).max(rect_right(candidate.target_rect)) + 24.0,
+        },
+    }
+}
+
+fn translate_rect(rect: WorldRect, delta: (f64, f64)) -> WorldRect {
+    WorldRect::new(rect.x + delta.0, rect.y + delta.1, rect.width, rect.height)
+}
+
+fn snap_x_positions(rect: WorldRect, config: AlignmentSnapConfig) -> Vec<f64> {
+    let mut positions = Vec::with_capacity(3);
+    if config.snap_edges {
+        positions.push(rect.x);
+        positions.push(rect_right(rect));
+    }
+    if config.snap_centers {
+        positions.push(rect.center().x);
+    }
+    positions
+}
+
+fn snap_y_positions(rect: WorldRect, config: AlignmentSnapConfig) -> Vec<f64> {
+    let mut positions = Vec::with_capacity(3);
+    if config.snap_edges {
+        positions.push(rect.y);
+        positions.push(rect_bottom(rect));
+    }
+    if config.snap_centers {
+        positions.push(rect.center().y);
+    }
+    positions
+}
+
+fn rect_right(rect: WorldRect) -> f64 {
+    rect.x + rect.width
+}
+
+fn rect_bottom(rect: WorldRect) -> f64 {
+    rect.y + rect.height
 }
 
 impl NodeSearchEntry {

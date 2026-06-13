@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.69.0-alpha] — 2026-06-13
+
+### Added
+- **Node graph alignment snapping** (`src/model/node_editor.rs`, `examples/showcase/tab_node_graph.rs`, `tests/node_editor_session.rs`) — added optional edge/center alignment snapping with guide projections for node/frame drag movement, compacted the node graph showcase HUD so status text cannot spill under the overlay, and covered snap resolution with focused model tests. Gates: `check_health` 0 errors; `alignment_snap` 2/2; `check --example showcase` 0 errors.
+
 ## [0.68.1-alpha] — 2026-06-13
 
 ### Fixed

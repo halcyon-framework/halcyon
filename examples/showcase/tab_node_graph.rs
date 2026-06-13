@@ -5,15 +5,17 @@ use halcyon::core::event::{
 use halcyon::core::layout::{Constraints, FlexParams, LayoutResult};
 use halcyon::core::math::{Point, RectF, Size};
 use halcyon::core::paint::{Color, RoundedCorners};
+use halcyon::core::theme::Theme;
 use halcyon::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::NodeId;
 use halcyon::model::canvas::{
     CanvasEntityId, CanvasProjection, CanvasTransform, CanvasViewportState, WorldPoint, WorldRect,
 };
 use halcyon::model::node_editor::{
-    ExecutionOverlay, NodeEditorIntent, NodeEditorSession, NodeFlowConfig, NodeFlowInputs,
-    NodeFlowView, NodeSearchIntent, PortEndpoint, SearchCursorDelta, SelectionIntent,
-    SessionIntent, WireDragOrigin,
+    AlignmentGuide, AlignmentGuideAxis, AlignmentSnapConfig, AlignmentSnapResult, ExecutionOverlay,
+    NodeEditorIntent, NodeEditorSession, NodeFlowConfig, NodeFlowInputs, NodeFlowView,
+    NodeSearchIntent, PortEndpoint, SearchCursorDelta, SelectionIntent, SessionIntent,
+    WireDragOrigin, resolve_alignment_snap,
 };
 use halcyon::model::node_graph::{
     GraphDelta, GraphTransaction, GraphTransactionContext, NodeGraphDocument, NodeType,
@@ -30,6 +32,10 @@ use super::ShowcaseScreen;
 
 const WIDTH: f32 = 1180.0;
 const HEIGHT: f32 = 760.0;
+const DEMO_WORLD_LEFT: f64 = 44.0;
+const DEMO_WORLD_TOP: f64 = 56.0;
+const DEMO_WORLD_RIGHT: f64 = 1565.0;
+const DEMO_WORLD_BOTTOM: f64 = 576.0;
 
 impl ShowcaseScreen {
     pub(super) fn build_node_graph(&self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
@@ -51,6 +57,9 @@ struct NodeGraphDemoWidget {
     selected_node: u64,
     status: String,
     interaction: DemoInteraction,
+    viewport_fitted: bool,
+    alignment_snap: AlignmentSnapConfig,
+    alignment_guides: Vec<AlignmentGuide>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -93,8 +102,8 @@ impl NodeGraphDemoWidget {
             &catalog,
             &registry,
             "Decision Gates",
-            (810.0, 92.0),
-            (340.0, 420.0),
+            (820.0, 92.0),
+            (470.0, 420.0),
             (204, 146, 62),
         );
         let frame_outputs = add_frame(
@@ -102,8 +111,8 @@ impl NodeGraphDemoWidget {
             &catalog,
             &registry,
             "Execution Outputs",
-            (1180.0, 160.0),
-            (260.0, 360.0),
+            (1285.0, 160.0),
+            (280.0, 360.0),
             (138, 104, 206),
         );
 
@@ -113,7 +122,7 @@ impl NodeGraphDemoWidget {
             &registry,
             10,
             (86.0, 110.0),
-            Some("Price Feed"),
+            Some("Price"),
         );
         let volume_feed = add_node(
             &mut document,
@@ -121,7 +130,7 @@ impl NodeGraphDemoWidget {
             &registry,
             10,
             (86.0, 205.0),
-            Some("Volume Feed"),
+            Some("Volume"),
         );
         let volatility_feed = add_node(
             &mut document,
@@ -129,7 +138,7 @@ impl NodeGraphDemoWidget {
             &registry,
             10,
             (86.0, 300.0),
-            Some("Volatility Feed"),
+            Some("Volatility"),
         );
         let liquidity_index = add_node(
             &mut document,
@@ -137,7 +146,7 @@ impl NodeGraphDemoWidget {
             &registry,
             10,
             (86.0, 395.0),
-            Some("Liquidity Index"),
+            Some("Liquidity"),
         );
         let news_score = add_node(
             &mut document,
@@ -145,7 +154,7 @@ impl NodeGraphDemoWidget {
             &registry,
             10,
             (86.0, 490.0),
-            Some("News Score"),
+            Some("News"),
         );
 
         let normalize_price = add_node(
@@ -154,7 +163,7 @@ impl NodeGraphDemoWidget {
             &registry,
             70,
             (400.0, 110.0),
-            Some("Normalize Price"),
+            Some("Normalize"),
         );
         let volume_smooth = add_node(
             &mut document,
@@ -162,7 +171,7 @@ impl NodeGraphDemoWidget {
             &registry,
             70,
             (400.0, 230.0),
-            Some("Smooth Volume"),
+            Some("Smooth Vol"),
         );
         let volatility_model = add_node(
             &mut document,
@@ -170,7 +179,7 @@ impl NodeGraphDemoWidget {
             &registry,
             70,
             (400.0, 350.0),
-            Some("Volatility Model"),
+            Some("Vol Model"),
         );
         let alpha_blend = add_node(
             &mut document,
@@ -194,7 +203,7 @@ impl NodeGraphDemoWidget {
             &registry,
             20,
             (600.0, 470.0),
-            Some("Composite Score"),
+            Some("Composite"),
         );
 
         let trend_threshold = add_node(
@@ -203,7 +212,7 @@ impl NodeGraphDemoWidget {
             &registry,
             30,
             (850.0, 160.0),
-            Some("Trend Threshold"),
+            Some("Trend Gate"),
         );
         let risk_threshold = add_node(
             &mut document,
@@ -211,14 +220,14 @@ impl NodeGraphDemoWidget {
             &registry,
             30,
             (850.0, 340.0),
-            Some("Risk Threshold"),
+            Some("Risk Gate"),
         );
         let signal_gate = add_node(
             &mut document,
             &catalog,
             &registry,
             50,
-            (1020.0, 250.0),
+            (1085.0, 250.0),
             Some("Signal Gate"),
         );
 
@@ -227,24 +236,24 @@ impl NodeGraphDemoWidget {
             &catalog,
             &registry,
             40,
-            (1210.0, 210.0),
-            Some("Strategy Output"),
+            (1325.0, 210.0),
+            Some("Strategy"),
         );
         let alert_output = add_node(
             &mut document,
             &catalog,
             &registry,
             40,
-            (1210.0, 330.0),
-            Some("Alert Output"),
+            (1325.0, 330.0),
+            Some("Alert"),
         );
         let audit_output = add_node(
             &mut document,
             &catalog,
             &registry,
             60,
-            (1210.0, 450.0),
-            Some("Audit Output"),
+            (1325.0, 450.0),
+            Some("Audit"),
         );
 
         let wire_price = add_connection(
@@ -474,6 +483,9 @@ impl NodeGraphDemoWidget {
             status: "Scroll zooms. Shift-drag selects. Cmd/Ctrl-click toggles. Drag ports to wire."
                 .to_string(),
             interaction: DemoInteraction::Idle,
+            viewport_fitted: false,
+            alignment_snap: AlignmentSnapConfig::default(),
+            alignment_guides: Vec::new(),
         }
     }
 
@@ -489,6 +501,22 @@ impl NodeGraphDemoWidget {
 
     fn current_projection(&self) -> Option<NodeGraphProjection> {
         self.view.build_node_graph_projection(self.inputs()).ok()
+    }
+
+    fn fit_viewport_to_demo(&mut self, size: Size) {
+        let world_width = DEMO_WORLD_RIGHT - DEMO_WORLD_LEFT;
+        let world_height = DEMO_WORLD_BOTTOM - DEMO_WORLD_TOP;
+        let available_width = (size.width as f64 - 72.0).max(360.0);
+        let available_height = (size.height as f64 - 118.0).max(260.0);
+        let zoom = (available_width / world_width)
+            .min(available_height / world_height)
+            .clamp(0.42, 0.82);
+
+        self.session.viewport.transform = CanvasTransform {
+            offset_x: DEMO_WORLD_LEFT - 34.0 / zoom,
+            offset_y: DEMO_WORLD_TOP - 22.0 / zoom,
+            zoom,
+        };
     }
 
     fn world_from_local(&self, local: (f32, f32)) -> WorldPoint {
@@ -686,16 +714,81 @@ impl NodeGraphDemoWidget {
     }
 
     fn update_active_move(&mut self, world: WorldPoint) -> bool {
-        let Some(drag) = self.session.drag.as_ref() else {
+        let Some(drag) = self.session.drag.clone() else {
             return false;
         };
-        let delta = (world.x - drag.anchor.x, world.y - drag.anchor.y);
+        let requested_delta = (world.x - drag.anchor.x, world.y - drag.anchor.y);
         if let Some(projection) = self.current_projection() {
+            let snap = self.resolve_move_snap(&projection, &drag, requested_delta);
+            let delta = snap.delta;
+            self.alignment_guides = snap.guides;
             self.session
                 .apply_selection_intent(SelectionIntent::UpdateMove { delta }, projection.canvas());
+            self.status = if self.alignment_guides.is_empty() {
+                format!("Move delta=({:.1}, {:.1})", delta.0, delta.1)
+            } else {
+                format!(
+                    "Snapped delta=({:.1}, {:.1}) guides={}",
+                    delta.0,
+                    delta.1,
+                    self.alignment_guides.len()
+                )
+            };
+        } else {
+            self.alignment_guides.clear();
+            self.status = format!(
+                "Move delta=({:.1}, {:.1})",
+                requested_delta.0, requested_delta.1
+            );
         }
-        self.status = format!("Move delta=({:.1}, {:.1})", delta.0, delta.1);
         true
+    }
+
+    fn resolve_move_snap(
+        &self,
+        projection: &NodeGraphProjection,
+        drag: &halcyon::model::node_editor::DragSession,
+        requested_delta: (f64, f64),
+    ) -> AlignmentSnapResult {
+        let mut moving_nodes = Vec::new();
+        let mut moving_frames = Vec::new();
+        for entity in &drag.entities {
+            match *entity {
+                CanvasEntityId::Node(node_id) => moving_nodes.push(node_id),
+                CanvasEntityId::Frame(frame_id) => moving_frames.push(frame_id),
+                _ => {}
+            }
+        }
+        for capture in &drag.frame_captures {
+            for node_id in &capture.node_ids {
+                if !moving_nodes.contains(node_id) {
+                    moving_nodes.push(*node_id);
+                }
+            }
+        }
+
+        let mut moving = Vec::new();
+        let mut stationary = Vec::new();
+        for node in projection.nodes() {
+            let bounds = translate_world_rect(node.bounds(), (-drag.delta.0, -drag.delta.1));
+            if moving_nodes.contains(&node.id) {
+                if drag.entities.contains(&CanvasEntityId::Node(node.id)) {
+                    moving.push(bounds);
+                }
+            } else {
+                stationary.push(node.bounds());
+            }
+        }
+        for frame in projection.frames() {
+            let bounds = translate_world_rect(frame.bounds(), (-drag.delta.0, -drag.delta.1));
+            if moving_frames.contains(&frame.id) {
+                moving.push(bounds);
+            } else {
+                stationary.push(frame.bounds());
+            }
+        }
+
+        resolve_alignment_snap(&moving, &stationary, requested_delta, self.alignment_snap)
     }
 
     fn commit_active_move(&mut self) -> bool {
@@ -717,6 +810,7 @@ impl NodeGraphDemoWidget {
             self.session.drag = None;
         }
         self.interaction = DemoInteraction::Idle;
+        self.alignment_guides.clear();
 
         if let Some(transaction) = transaction {
             self.apply_graph_transaction(transaction, "Committed move")
@@ -831,6 +925,7 @@ impl NodeGraphDemoWidget {
             .begin_wire_drag(&self.document, &self.catalog, endpoint, world)
         {
             Ok(()) => {
+                self.alignment_guides.clear();
                 self.interaction = DemoInteraction::Wiring;
                 self.status = format!(
                     "Dragging wire from node {} port {}",
@@ -869,6 +964,7 @@ impl NodeGraphDemoWidget {
     fn commit_wire_drag(&mut self, projection: &NodeGraphProjection, world: WorldPoint) -> bool {
         let target = self.hit_port(projection, world);
         self.interaction = DemoInteraction::Idle;
+        self.alignment_guides.clear();
 
         match self
             .session
@@ -897,6 +993,7 @@ impl NodeGraphDemoWidget {
     }
 
     fn begin_pan(&mut self, local: (f32, f32)) {
+        self.alignment_guides.clear();
         self.interaction = DemoInteraction::Panning {
             start_local: local,
             start_offset: (
@@ -908,6 +1005,7 @@ impl NodeGraphDemoWidget {
     }
 
     fn begin_rubber_band(&mut self, world: WorldPoint, additive: bool) {
+        self.alignment_guides.clear();
         self.session.begin_rubber_band(world, additive);
         self.interaction = DemoInteraction::RubberBand;
         self.status = if additive {
@@ -1303,6 +1401,12 @@ impl NodeGraphDemoWidget {
         for port in projection.ports() {
             paint_port(cx, rect, &self.session.viewport.transform, port);
         }
+        paint_alignment_guides(
+            cx,
+            rect,
+            &self.session.viewport.transform,
+            &self.alignment_guides,
+        );
         if let Some(rubber_band) = &self.session.rubber_band {
             paint_rubber_band(
                 cx,
@@ -1328,51 +1432,54 @@ impl NodeGraphDemoWidget {
     }
 
     fn paint_overlay_text(&self, cx: &mut PaintContext, rect: RectF, canvas: &CanvasProjection) {
-        let panel = RectF::new(rect.x + 22.0, rect.y + rect.height - 116.0, 760.0, 86.0);
-        cx.scene.push_rounded_rect(
-            panel,
-            Color::from_srgb(0.05, 0.06, 0.08, 0.92),
-            RoundedCorners::uniform(8.0),
-            30,
-            cx.scene_key,
+        let panel_width = (rect.width - 44.0).clamp(360.0, 520.0);
+        let panel = RectF::new(
+            rect.x + 22.0,
+            rect.y + rect.height - 70.0,
+            panel_width,
+            44.0,
         );
-        cx.scene.push_border_rect(
-            panel,
-            Color::from_srgb(0.45, 0.50, 0.58, 0.55),
-            1.0,
-            31,
-            cx.scene_key,
-        );
+        let fill = if cx.theme.is_dark() {
+            Color::from_srgb(0.05, 0.06, 0.08, 0.92)
+        } else {
+            Color::from_srgb(0.08, 0.09, 0.11, 0.78)
+        };
+        let border = if cx.theme.is_dark() {
+            Color::from_srgb(0.45, 0.50, 0.58, 0.55)
+        } else {
+            Color::from_srgb(0.16, 0.18, 0.22, 0.42)
+        };
+        cx.scene
+            .push_rounded_rect(panel, fill, RoundedCorners::uniform(8.0), 30, cx.scene_key);
+        cx.scene
+            .push_border_rect(panel, border, 1.0, 31, cx.scene_key);
         paint_text_probe(
             cx,
-            (panel.x + 18.0, panel.y + 16.0),
+            (panel.x + 14.0, panel.y + 11.0),
             "Node Graph Demo",
-            18.0,
+            13.0,
             Color::WHITE,
             32,
         );
         let stats = format!(
-            "nodes={} wires={} frames={} canvas_items={} selected_node={}",
+            "n={} w={} f={} items={} sel={}",
             self.document.nodes().count(),
             self.document.connections().count(),
             self.document.frames().count(),
             canvas.iter().count(),
             self.selected_node
         );
-        paint_text_probe(
-            cx,
-            (panel.x + 18.0, panel.y + 42.0),
-            &stats,
-            13.0,
-            Color::from_srgb(0.78, 0.83, 0.90, 1.0),
-            32,
+        let meta = fit_text(
+            &format!("{stats}  {}", self.status),
+            panel.width - 28.0,
+            10.0,
         );
         paint_text_probe(
             cx,
-            (panel.x + 18.0, panel.y + 63.0),
-            &self.status,
-            12.0,
-            Color::from_srgb(0.72, 0.78, 0.86, 1.0),
+            (panel.x + 14.0, panel.y + 29.0),
+            &meta,
+            10.0,
+            Color::from_srgb(0.78, 0.83, 0.90, 1.0),
             32,
         );
     }
@@ -1395,16 +1502,17 @@ impl Widget for NodeGraphDemoWidget {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        LayoutResult::fit(constraints.constrain(Size::new(WIDTH, HEIGHT)))
+        let size = constraints.constrain(Size::new(WIDTH, HEIGHT));
+        if !self.viewport_fitted {
+            self.fit_viewport_to_demo(size);
+            self.viewport_fitted = true;
+        }
+        LayoutResult::fit(size)
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        cx.scene.push_rect(
-            rect,
-            Color::from_srgb(0.025, 0.030, 0.040, 1.0),
-            0,
-            cx.scene_key,
-        );
+        cx.scene
+            .push_rect(rect, canvas_background(cx.theme), 0, cx.scene_key);
 
         if let Some(projection) = self.current_projection() {
             self.paint_graph(cx, rect, &projection);
@@ -1733,9 +1841,61 @@ fn add_frame(
     }
 }
 
+fn canvas_background(theme: &Theme) -> Color {
+    if theme.is_dark() {
+        Color::from_srgb(0.025, 0.030, 0.040, 1.0)
+    } else {
+        Color::from_srgb(0.92, 0.93, 0.94, 1.0)
+    }
+}
+
+fn grid_colors(theme: &Theme) -> (Color, Color) {
+    if theme.is_dark() {
+        (
+            Color::from_srgb(0.12, 0.14, 0.18, 0.42),
+            Color::from_srgb(0.18, 0.21, 0.27, 0.55),
+        )
+    } else {
+        (
+            Color::from_srgb(0.10, 0.11, 0.13, 0.16),
+            Color::from_srgb(0.08, 0.09, 0.11, 0.28),
+        )
+    }
+}
+
+fn frame_title_color(theme: &Theme) -> Color {
+    if theme.is_dark() {
+        Color::from_srgb(0.82, 0.88, 0.94, 0.85)
+    } else {
+        Color::from_srgb(0.12, 0.15, 0.20, 0.76)
+    }
+}
+
+fn node_body_color(theme: &Theme) -> Color {
+    if theme.is_dark() {
+        Color::from_srgb(0.09, 0.105, 0.13, 0.96)
+    } else {
+        Color::from_srgb(0.10, 0.12, 0.15, 0.92)
+    }
+}
+
+fn fit_text(text: &str, width: f32, font_size: f32) -> String {
+    let max_chars = (width.max(1.0) / (font_size * 0.56)).floor() as usize;
+    let char_count = text.chars().count();
+    if char_count <= max_chars {
+        return text.to_string();
+    }
+    if max_chars <= 3 {
+        return "...".chars().take(max_chars).collect();
+    }
+
+    let mut out: String = text.chars().take(max_chars - 3).collect();
+    out.push_str("...");
+    out
+}
+
 fn paint_grid(cx: &mut PaintContext, rect: RectF, transform: &CanvasTransform) {
-    let minor = Color::from_srgb(0.12, 0.14, 0.18, 0.42);
-    let major = Color::from_srgb(0.18, 0.21, 0.27, 0.55);
+    let (minor, major) = grid_colors(cx.theme);
     let spacing = 32.0 * transform.zoom as f32;
     if spacing < 8.0 {
         return;
@@ -1793,11 +1953,18 @@ fn paint_frame(
         FrameVisualState::Selected => Color::from_srgb(0.78, 0.88, 1.0, 0.95),
         FrameVisualState::Resizing => Color::from_srgb(0.92, 0.82, 0.36, 0.95),
         FrameVisualState::Hovered => Color::from_srgb(0.82, 0.88, 0.94, 0.75),
-        FrameVisualState::Default => frame.color.with_alpha(0.62),
+        FrameVisualState::Default => {
+            if cx.theme.is_dark() {
+                frame.color.with_alpha(0.62)
+            } else {
+                frame.color.with_alpha(0.42)
+            }
+        }
     };
+    let fill_alpha = if cx.theme.is_dark() { 0.10 } else { 0.06 };
     cx.scene.push_rounded_rect(
         rect,
-        frame.color.with_alpha(0.10),
+        frame.color.with_alpha(fill_alpha),
         RoundedCorners::uniform(10.0),
         2,
         cx.scene_key,
@@ -1805,12 +1972,13 @@ fn paint_frame(
     cx.scene
         .push_border_rect(rect, border, 1.5, 3, cx.scene_key);
     let title = format!("{} ({})", frame.title, frame.contained_nodes.len());
+    let label = fit_text(&title, rect.width - 28.0, 13.0);
     paint_text_probe(
         cx,
         (rect.x + 14.0, rect.y + 10.0),
-        &title,
+        &label,
         13.0,
-        Color::from_srgb(0.82, 0.88, 0.94, 0.85),
+        frame_title_color(cx.theme),
         4,
     );
 }
@@ -1892,12 +2060,74 @@ fn paint_wire_preview(
     }
 }
 
+fn paint_alignment_guides(
+    cx: &mut PaintContext,
+    origin: RectF,
+    transform: &CanvasTransform,
+    guides: &[AlignmentGuide],
+) {
+    let color = if cx.theme.is_dark() {
+        Color::from_srgb(0.42, 0.74, 1.0, 0.82)
+    } else {
+        Color::from_srgb(0.05, 0.36, 0.86, 0.72)
+    };
+
+    for guide in guides {
+        match guide.axis {
+            AlignmentGuideAxis::Vertical => {
+                let start = world_point_to_screen(
+                    origin,
+                    transform,
+                    WorldPoint::new(guide.position, guide.span_start),
+                );
+                let end = world_point_to_screen(
+                    origin,
+                    transform,
+                    WorldPoint::new(guide.position, guide.span_end),
+                );
+                let y = start.y.min(end.y);
+                let height = (start.y - end.y).abs().max(1.0);
+                cx.scene.push_rect(
+                    RectF::new(start.x - 0.75, y, 1.5, height),
+                    color,
+                    24,
+                    cx.scene_key,
+                );
+            }
+            AlignmentGuideAxis::Horizontal => {
+                let start = world_point_to_screen(
+                    origin,
+                    transform,
+                    WorldPoint::new(guide.span_start, guide.position),
+                );
+                let end = world_point_to_screen(
+                    origin,
+                    transform,
+                    WorldPoint::new(guide.span_end, guide.position),
+                );
+                let x = start.x.min(end.x);
+                let width = (start.x - end.x).abs().max(1.0);
+                cx.scene.push_rect(
+                    RectF::new(x, start.y - 0.75, width, 1.5),
+                    color,
+                    24,
+                    cx.scene_key,
+                );
+            }
+        }
+    }
+}
+
 fn normalized_world_rect(start: WorldPoint, current: WorldPoint) -> WorldRect {
     let min_x = start.x.min(current.x);
     let min_y = start.y.min(current.y);
     let max_x = start.x.max(current.x);
     let max_y = start.y.max(current.y);
     WorldRect::new(min_x, min_y, max_x - min_x, max_y - min_y)
+}
+
+fn translate_world_rect(rect: WorldRect, delta: (f64, f64)) -> WorldRect {
+    WorldRect::new(rect.x + delta.0, rect.y + delta.1, rect.width, rect.height)
 }
 
 fn paint_rubber_band(
@@ -1946,13 +2176,8 @@ fn paint_node(
     let title_h = 32.0 * transform.zoom as f32;
     let title_rect = RectF::new(rect.x, rect.y, rect.width, title_h);
 
-    cx.scene.push_rounded_rect(
-        rect,
-        Color::from_srgb(0.09, 0.105, 0.13, 0.96),
-        radius,
-        10,
-        cx.scene_key,
-    );
+    cx.scene
+        .push_rounded_rect(rect, node_body_color(cx.theme), radius, 10, cx.scene_key);
     cx.scene.push_rect(
         title_rect,
         node.color.with_alpha(if selected { 0.95 } else { 0.78 }),
@@ -1966,11 +2191,13 @@ fn paint_node(
         12,
         cx.scene_key,
     );
+    let font_size = (13.0 * transform.zoom as f32).clamp(10.0, 13.0);
+    let title = fit_text(&node.title, rect.width - 28.0, font_size);
     paint_text_probe(
         cx,
-        (rect.x + 14.0, rect.y + 9.0),
-        &node.title,
-        13.0,
+        (rect.x + 14.0, rect.y + (title_h - font_size) * 0.5 - 1.0),
+        &title,
+        font_size,
         Color::WHITE,
         13,
     );
@@ -1985,7 +2212,11 @@ fn paint_port(
     let center = world_point_to_screen(origin, transform, port.world_pos);
     let radius = 6.0_f32.max((5.0 * transform.zoom as f32).min(9.0));
     let outline = if port.connection_count > 0 {
-        Color::WHITE
+        if cx.theme.is_dark() {
+            Color::WHITE
+        } else {
+            Color::from_srgb(0.12, 0.14, 0.18, 0.95)
+        }
     } else {
         Color::from_srgb(0.40, 0.46, 0.55, 1.0)
     };
