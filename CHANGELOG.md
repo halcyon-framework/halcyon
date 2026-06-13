@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.67.1-alpha] — 2026-06-13
+
+### Fixed
+- **SPEC-HAL-295 deferred unregistration ownership** (`src/renderer/custom_render_pass.rs`, `src/renderer/wgpu_renderer.rs`, `src/tests/custom_render_pass.rs`) — retained widget-owned front/back textures inside pending unregistrations until the renderer drains the unregister, preserving unregister-before-drop ordering for deferred resize and destroy paths. Gates: `check_health` 0 errors; `custom_render_pass` 9/9; `plot` 4/4.
+
 ## [0.67.0-alpha] — 2026-06-13
 
 ### Changed

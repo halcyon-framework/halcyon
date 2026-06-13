@@ -364,6 +364,68 @@ fn custom_render_pass_resize_recreates_front_registration() {
     pass.destroy(&mut renderer);
 }
 
+#[test]
+fn custom_render_pass_resize_retains_old_textures_until_unregister_drain() {
+    let Some(mut renderer) = setup_renderer() else {
+        return;
+    };
+
+    let gpu = renderer.gpu_resources();
+    let mut pass = CustomRenderPass::new(TEX_ID + 7, gpu.clone(), PhysicalRect::new(0, 0, 32, 32))
+        .expect("custom render pass init failed");
+    renderer.drain_pending_image_registrations();
+
+    pass.resize(PhysicalRect::new(0, 0, 48, 24))
+        .expect("resize failed");
+    assert_eq!(pass.physical_size(), (48, 24));
+
+    {
+        let removals = gpu
+            .pending_unregistrations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        assert_eq!(removals.len(), 1);
+        assert_eq!(removals[0].texture_id, TEX_ID + 7);
+        assert_eq!(removals[0].retained_textures.len(), 2);
+    }
+
+    renderer.drain_pending_image_registrations();
+    pass.destroy(&mut renderer);
+}
+
+#[test]
+fn custom_render_pass_deferred_destroy_retains_textures_until_unregister_drain() {
+    let Some(mut renderer) = setup_renderer() else {
+        return;
+    };
+
+    let gpu = renderer.gpu_resources();
+    let pass = CustomRenderPass::new(TEX_ID + 8, gpu.clone(), PhysicalRect::new(0, 0, 32, 32))
+        .expect("custom render pass init failed");
+    renderer.drain_pending_image_registrations();
+
+    pass.destroy_deferred()
+        .expect("deferred destroy queue failed");
+
+    {
+        let removals = gpu
+            .pending_unregistrations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        assert_eq!(removals.len(), 1);
+        assert_eq!(removals[0].texture_id, TEX_ID + 8);
+        assert_eq!(removals[0].retained_textures.len(), 2);
+    }
+
+    renderer.drain_pending_image_registrations();
+
+    let removals = gpu
+        .pending_unregistrations
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    assert!(removals.is_empty());
+}
+
 #[cfg(debug_assertions)]
 #[test]
 fn custom_render_pass_destroy_unregisters_before_drop() {

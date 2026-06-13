@@ -492,6 +492,8 @@ pub struct PendingImageRegistration {
 /// SPEC-HAL-295: Pending texture unregistration for deferred processing.
 pub struct PendingImageUnregistration {
     pub texture_id: u64,
+    /// Widget-owned textures kept alive until the renderer drains this removal.
+    pub retained_textures: Vec<wgpu::Texture>,
 }
 
 #[derive(Clone)]
@@ -4184,7 +4186,12 @@ impl WgpuRenderer {
         };
 
         for removal in removals {
-            self.unregister_image(removal.texture_id);
+            let PendingImageUnregistration {
+                texture_id,
+                retained_textures,
+            } = removal;
+            self.unregister_image(texture_id);
+            drop(retained_textures);
         }
 
         let entries: Vec<PendingImageRegistration> = {

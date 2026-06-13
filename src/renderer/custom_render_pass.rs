@@ -167,6 +167,13 @@ impl CustomRenderPass {
     }
 
     pub fn queue_front_unregistration(&self) -> CustomRenderPassResult<()> {
+        self.queue_unregistration(Vec::new())
+    }
+
+    fn queue_unregistration(
+        &self,
+        retained_textures: Vec<wgpu::Texture>,
+    ) -> CustomRenderPassResult<()> {
         self.ensure_live()?;
         let mut pending = self
             .gpu
@@ -175,6 +182,7 @@ impl CustomRenderPass {
             .unwrap_or_else(|e| e.into_inner());
         pending.push(PendingImageUnregistration {
             texture_id: self.texture_id,
+            retained_textures,
         });
         Ok(())
     }
@@ -217,7 +225,8 @@ impl CustomRenderPass {
     pub fn resize(&mut self, rect: PhysicalRect) -> CustomRenderPassResult<()> {
         self.ensure_live()?;
         Self::validate_rect(rect)?;
-        self.queue_front_unregistration()?;
+        let retained_textures = self.take_textures();
+        self.queue_unregistration(retained_textures)?;
         self.recreate_textures(rect);
         self.queue_front_registration()
     }
@@ -240,8 +249,10 @@ impl CustomRenderPass {
     }
 
     pub fn destroy_deferred(mut self) -> CustomRenderPassResult<()> {
-        self.queue_front_unregistration()?;
-        self.release_textures();
+        self.ensure_live()?;
+        let retained_textures = self.take_textures();
+        self.queue_unregistration(retained_textures)?;
+        self.destroyed = true;
         Ok(())
     }
 
@@ -303,9 +314,19 @@ impl CustomRenderPass {
     }
 
     fn release_textures(&mut self) {
-        self.front_texture.take();
-        self.back_texture.take();
+        self.take_textures();
         self.destroyed = true;
+    }
+
+    fn take_textures(&mut self) -> Vec<wgpu::Texture> {
+        let mut textures = Vec::with_capacity(2);
+        if let Some(texture) = self.front_texture.take() {
+            textures.push(texture);
+        }
+        if let Some(texture) = self.back_texture.take() {
+            textures.push(texture);
+        }
+        textures
     }
 
     fn front_registration(&self) -> CustomRenderPassResult<PendingImageRegistration> {
