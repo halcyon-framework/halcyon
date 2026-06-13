@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.68.0-alpha] — 2026-06-13
+
+### Added
+- **SPEC-HAL-342 temporal emphasis substrate** (`src/engines/temporal/emphasis.rs`, `src/engines/temporal/mod.rs`, `src/engines/temporal/substrate.rs`) — added `EmphasisRelation` (Identity/Containment), `EmphasisRole`, and `EmphasisState`: a transient hover/focus state, the sibling of selection (INV-335-S1). `resolve` builds the one-hop linked set (direct parent + direct children via `ContainmentSource`, INV-342-E3/E7), gated on focus/relation change (INV-342-E4), independent of selection (INV-342-E5). `TemporalSubstrate` holds an `EmphasisState` beside `selection` and exposes `emphasis()` / `set_emphasis_focus` / `resolve_emphasis`. Additive to SPEC-HAL-335 (`begin_frame`/snapshot untouched); containment arrives via parameter (FORBID-342-7). Gates: `test --lib emphasis` 4/4.
+
 ## [0.67.1-alpha] — 2026-06-13
 
 ### Fixed
