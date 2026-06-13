@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::core::paint::Color;
 use crate::model::canvas::{
@@ -170,6 +170,7 @@ impl Default for NodeGraphProjectionConfig {
 pub struct NodeGraphProjectionState {
     pub revision_salt: u64,
     pub node_offsets: HashMap<u64, (f64, f64)>,
+    pub frame_offsets: HashMap<u64, (f64, f64)>,
     pub node_states: HashMap<u64, NodeVisualState>,
     pub wire_states: HashMap<u64, WireVisualState>,
     pub frame_states: HashMap<u64, FrameVisualState>,
@@ -233,11 +234,23 @@ impl NodeGraphProjection {
         let mut nodes = build_node_projections(document, catalog, registry, config, state)?;
         nodes.sort_by_key(|node| node.id);
 
-        let port_lookup = build_port_lookup(&nodes);
         let mut frames = build_frame_projections(document, &nodes, state);
         frames.sort_by_key(|frame| frame.id);
+        let hidden_nodes = collapsed_frame_nodes(&frames);
+        let nodes: Vec<NodeProjection> = nodes
+            .into_iter()
+            .filter(|node| !hidden_nodes.contains(&node.id))
+            .collect();
 
-        let mut wires = build_wire_projections(document, &port_lookup, registry, config, state)?;
+        let port_lookup = build_port_lookup(&nodes);
+        let mut wires = build_wire_projections(
+            document,
+            &port_lookup,
+            &hidden_nodes,
+            registry,
+            config,
+            state,
+        )?;
         wires.sort_by_key(|wire| wire.id);
 
         let mut items = Vec::new();
@@ -463,12 +476,18 @@ fn build_port_lookup(nodes: &[NodeProjection]) -> HashMap<PortKey, &PortProjecti
 fn build_wire_projections(
     document: &NodeGraphDocument,
     ports: &HashMap<PortKey, &PortProjection>,
+    hidden_nodes: &HashSet<u64>,
     registry: &PortTypeRegistry,
     config: &NodeGraphProjectionConfig,
     state: &NodeGraphProjectionState,
 ) -> Result<Vec<WireProjection>, NodeGraphProjectionError> {
     let mut wires = Vec::new();
     for connection in document.connections() {
+        if hidden_nodes.contains(&connection.from_node)
+            || hidden_nodes.contains(&connection.to_node)
+        {
+            continue;
+        }
         let from = resolve_connection_port(
             connection,
             connection.from_node,
@@ -542,6 +561,11 @@ fn build_frame_projections(
 }
 
 fn project_frame(frame: &GraphFrame, state: &NodeGraphProjectionState) -> FrameProjection {
+    let offset = state
+        .frame_offsets
+        .get(&frame.id)
+        .copied()
+        .unwrap_or((0.0, 0.0));
     FrameProjection {
         id: frame.id,
         title: frame.title.clone(),
@@ -552,7 +576,7 @@ fn project_frame(frame: &GraphFrame, state: &NodeGraphProjectionState) -> FrameP
             frame.color.2 as f32 / 255.0,
             1.0,
         ),
-        position: WorldPoint::new(frame.position.0, frame.position.1),
+        position: WorldPoint::new(frame.position.0 + offset.0, frame.position.1 + offset.1),
         size: frame.size,
         collapsed: frame.collapsed,
         contained_nodes: Vec::new(),
@@ -585,6 +609,14 @@ fn assign_contained_nodes(frames: &mut [FrameProjection], nodes: &[NodeProjectio
     for frame in frames {
         frame.contained_nodes.sort_unstable();
     }
+}
+
+fn collapsed_frame_nodes(frames: &[FrameProjection]) -> HashSet<u64> {
+    frames
+        .iter()
+        .filter(|frame| frame.collapsed)
+        .flat_map(|frame| frame.contained_nodes.iter().copied())
+        .collect()
 }
 
 fn append_frame_items(items: &mut Vec<ProjectedCanvasItem>, frames: &[FrameProjection]) {

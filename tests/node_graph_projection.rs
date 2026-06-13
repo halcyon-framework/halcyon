@@ -233,6 +233,70 @@ fn frame_containment_uses_smallest_enclosing_frame() {
 }
 
 #[test]
+fn collapsed_frame_hides_contained_nodes_ports_and_wires() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(1, "graph");
+    let source = add_node(&mut document, &catalog, &registry, 10, (20.0, 20.0));
+    let sink = add_node(&mut document, &catalog, &registry, 20, (320.0, 20.0));
+    document
+        .apply(
+            GraphTransaction::AddConnection {
+                from_node: source,
+                from_port: 0,
+                to_node: sink,
+                to_port: 0,
+            },
+            context(&catalog, &registry),
+        )
+        .unwrap();
+    let frame_id = match document
+        .apply(
+            GraphTransaction::AddFrame {
+                title: "Group".to_string(),
+                position: (0.0, 0.0),
+                size: (260.0, 160.0),
+                color: (10, 20, 30),
+            },
+            context(&catalog, &registry),
+        )
+        .unwrap()
+        .delta
+    {
+        GraphDelta::AddFrame { frame } => frame.id,
+        _ => panic!("expected AddFrame delta"),
+    };
+    document
+        .apply(
+            GraphTransaction::SetFrameCollapsed {
+                frame_id,
+                collapsed: true,
+            },
+            context(&catalog, &registry),
+        )
+        .unwrap();
+
+    let projection = NodeGraphProjection::from_document(&document, &catalog, &registry).unwrap();
+
+    assert_eq!(projection.frames()[0].contained_nodes, vec![source]);
+    assert_eq!(
+        projection
+            .nodes()
+            .iter()
+            .map(|node| node.id)
+            .collect::<Vec<_>>(),
+        vec![sink]
+    );
+    assert!(projection.wires().is_empty());
+    assert!(
+        projection
+            .canvas()
+            .iter()
+            .all(|item| item.id != CanvasEntityId::Node(source))
+    );
+    assert!(!projection.ports().any(|port| port.node_id == source));
+}
+
+#[test]
 fn projection_reports_unknown_catalog_types() {
     let (catalog, registry) = catalog_and_registry();
     let mut document = NodeGraphDocument::new(1, "graph");

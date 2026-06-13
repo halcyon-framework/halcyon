@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.58.0-alpha] — 2026-06-13
+
+### Added
+- **Node graph frame collapse and drag planning** (`src/model/node_graph_projection.rs`, `src/model/node_editor.rs`, `tests/node_graph_projection.rs`, `tests/node_editor_session.rs`) — added collapsed-frame projection filtering for contained nodes, ports, and wires; added session-owned frame drag captures, frame preview offsets, and transaction planning that emits `MoveFrameWithNodes` for captured containment without mutating document authority. Gates: `check_health` 0 errors; `node_graph_projection` 5/5; `node_editor_session` 15/15.
+
 ## [0.57.0-alpha] — 2026-06-13
 
 ### Added

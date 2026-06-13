@@ -118,6 +118,30 @@ fn add_node(
     }
 }
 
+fn add_frame(
+    document: &mut NodeGraphDocument,
+    catalog: &NodeTypeCatalog,
+    registry: &PortTypeRegistry,
+    position: (f64, f64),
+    size: (f64, f64),
+) -> u64 {
+    let commit = document
+        .apply(
+            GraphTransaction::AddFrame {
+                title: "Group".to_string(),
+                position,
+                size,
+                color: (10, 20, 30),
+            },
+            context(catalog, registry),
+        )
+        .unwrap();
+    match commit.delta {
+        GraphDelta::AddFrame { frame } => frame.id,
+        _ => panic!("expected AddFrame delta"),
+    }
+}
+
 fn projection(
     document: &NodeGraphDocument,
     catalog: &NodeTypeCatalog,
@@ -431,6 +455,79 @@ fn coordinator_projection_applies_session_drag_without_mutating_document() {
         WorldPoint::new(205.0, 59.0)
     );
     assert!(projected.revision().0 > document.revision().0 * 31 + catalog.revision().0);
+}
+
+#[test]
+fn frame_drag_preview_and_transaction_move_captured_nodes() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(1, "graph");
+    let source = add_node(&mut document, &catalog, &registry, 10, (20.0, 20.0));
+    let sink = add_node(&mut document, &catalog, &registry, 20, (320.0, 20.0));
+    let frame_id = add_frame(
+        &mut document,
+        &catalog,
+        &registry,
+        (0.0, 0.0),
+        (260.0, 160.0),
+    );
+    let base_projection =
+        NodeGraphProjection::from_document(&document, &catalog, &registry).unwrap();
+    let canvas_projection = base_projection.canvas().clone();
+    let mut session = NodeEditorSession::new();
+
+    assert!(session.begin_frame_drag(
+        WorldPoint::new(0.0, 0.0),
+        frame_id,
+        base_projection.frames()
+    ));
+    session.apply_selection_intent(
+        SelectionIntent::UpdateMove {
+            delta: (40.0, 30.0),
+        },
+        &canvas_projection,
+    );
+    let coordinator = NodeFlowCoordinator::new();
+
+    let projected = coordinator
+        .build_node_graph_projection(NodeFlowInputs {
+            document: &document,
+            session: &session,
+            catalog: &catalog,
+            port_registry: &registry,
+            execution_overlay: None,
+        })
+        .unwrap();
+    let moved_frame = projected
+        .frames()
+        .iter()
+        .find(|frame| frame.id == frame_id)
+        .unwrap();
+    let moved_source = projected
+        .nodes()
+        .iter()
+        .find(|node| node.id == source)
+        .unwrap();
+    let fixed_sink = projected
+        .nodes()
+        .iter()
+        .find(|node| node.id == sink)
+        .unwrap();
+
+    assert_eq!(document.frame(frame_id).unwrap().position, (0.0, 0.0));
+    assert_eq!(document.node(source).unwrap().position, (20.0, 20.0));
+    assert_eq!(moved_frame.position, WorldPoint::new(40.0, 30.0));
+    assert_eq!(moved_source.position, WorldPoint::new(60.0, 50.0));
+    assert_eq!(fixed_sink.position, WorldPoint::new(320.0, 20.0));
+
+    let transaction = move_drag_transaction(&document, session.drag.as_ref().unwrap()).unwrap();
+    assert!(matches!(
+        transaction,
+        GraphTransaction::MoveFrameWithNodes {
+            frame_id: id,
+            new_pos,
+            node_moves,
+        } if id == frame_id && new_pos == (40.0, 30.0) && node_moves == vec![(source, (60.0, 50.0))]
+    ));
 }
 
 #[test]

@@ -11,8 +11,9 @@ use crate::model::node_graph::{
     PortDirection, PortTypeId, PortTypeRegistry,
 };
 use crate::model::node_graph_projection::{
-    FrameVisualState, NodeGraphProjection, NodeGraphProjectionConfig, NodeGraphProjectionError,
-    NodeGraphProjectionState, NodeVisualState, WireStyle, WireVisualState,
+    FrameProjection, FrameVisualState, NodeGraphProjection, NodeGraphProjectionConfig,
+    NodeGraphProjectionError, NodeGraphProjectionState, NodeVisualState, WireStyle,
+    WireVisualState,
 };
 use crate::runtime::actions::{ActionId, Shortcut};
 use crate::runtime::binding_registry::{Binding, BindingLayer, BindingPriority, InputPattern};
@@ -54,6 +55,13 @@ pub struct DragSession {
     pub primary: CanvasEntityId,
     pub entities: Vec<CanvasEntityId>,
     pub delta: (f64, f64),
+    pub frame_captures: Vec<FrameDragCapture>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FrameDragCapture {
+    pub frame_id: u64,
+    pub node_ids: Vec<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -741,6 +749,7 @@ impl NodeEditorSession {
                     primary,
                     entities,
                     delta: (0.0, 0.0),
+                    frame_captures: Vec::new(),
                 });
             }
             SelectionIntent::UpdateMove { delta } => {
@@ -766,6 +775,54 @@ impl NodeEditorSession {
             | SelectionIntent::PasteClipboard { .. } => {}
         }
         self.bump_revision();
+    }
+
+    pub fn begin_frame_drag(
+        &mut self,
+        anchor: WorldPoint,
+        primary_frame_id: u64,
+        frames: &[FrameProjection],
+    ) -> bool {
+        let primary = CanvasEntityId::Frame(primary_frame_id);
+        let mut entities = self.selection.entities.clone();
+        if !entities.contains(&primary) {
+            entities = vec![primary];
+            self.selection.replace(primary);
+        }
+
+        let selected_frame_ids: HashSet<u64> = entities
+            .iter()
+            .filter_map(|entity| match *entity {
+                CanvasEntityId::Frame(id) => Some(id),
+                _ => None,
+            })
+            .collect();
+        let mut frame_captures: Vec<FrameDragCapture> = frames
+            .iter()
+            .filter(|frame| selected_frame_ids.contains(&frame.id))
+            .map(|frame| FrameDragCapture {
+                frame_id: frame.id,
+                node_ids: frame.contained_nodes.clone(),
+            })
+            .collect();
+        frame_captures.sort_by_key(|capture| capture.frame_id);
+
+        if !frame_captures
+            .iter()
+            .any(|capture| capture.frame_id == primary_frame_id)
+        {
+            return false;
+        }
+
+        self.drag = Some(DragSession {
+            anchor,
+            primary,
+            entities,
+            delta: (0.0, 0.0),
+            frame_captures,
+        });
+        self.bump_revision();
+        true
     }
 
     pub fn begin_rubber_band(&mut self, start: WorldPoint, additive: bool) {
@@ -969,9 +1026,24 @@ impl NodeEditorSession {
         state.revision_salt = self.revision.0;
 
         if let Some(drag) = &self.drag {
+            for capture in &drag.frame_captures {
+                state.frame_offsets.insert(capture.frame_id, drag.delta);
+                for node_id in &capture.node_ids {
+                    state.node_offsets.insert(*node_id, drag.delta);
+                }
+            }
             for entity in &drag.entities {
-                if let CanvasEntityId::Node(id) = *entity {
-                    state.node_offsets.insert(id, drag.delta);
+                match *entity {
+                    CanvasEntityId::Node(id) => {
+                        state.node_offsets.insert(id, drag.delta);
+                    }
+                    CanvasEntityId::Frame(id) => {
+                        state.frame_offsets.insert(id, drag.delta);
+                    }
+                    CanvasEntityId::Wire(_)
+                    | CanvasEntityId::Port { .. }
+                    | CanvasEntityId::Annotation(_)
+                    | CanvasEntityId::Custom(_) => {}
                 }
             }
         }
@@ -1334,23 +1406,74 @@ pub fn move_drag_transaction(
     document: &NodeGraphDocument,
     drag: &DragSession,
 ) -> Option<GraphTransaction> {
-    let moves: Vec<(u64, (f64, f64))> = drag
+    let mut transactions = Vec::new();
+    let mut captured_node_ids = HashSet::new();
+
+    for capture in &drag.frame_captures {
+        let Some(frame) = document.frame(capture.frame_id) else {
+            continue;
+        };
+        let node_moves: Vec<(u64, (f64, f64))> = capture
+            .node_ids
+            .iter()
+            .filter_map(|node_id| {
+                captured_node_ids.insert(*node_id);
+                document.node(*node_id).map(|node| {
+                    (
+                        *node_id,
+                        (
+                            node.position.0 + drag.delta.0,
+                            node.position.1 + drag.delta.1,
+                        ),
+                    )
+                })
+            })
+            .collect();
+        let new_pos = (
+            frame.position.0 + drag.delta.0,
+            frame.position.1 + drag.delta.1,
+        );
+        if node_moves.is_empty() {
+            transactions.push(GraphTransaction::MoveFrame {
+                frame_id: capture.frame_id,
+                new_pos,
+            });
+        } else {
+            transactions.push(GraphTransaction::MoveFrameWithNodes {
+                frame_id: capture.frame_id,
+                new_pos,
+                node_moves,
+            });
+        }
+    }
+
+    let node_moves: Vec<(u64, (f64, f64))> = drag
         .entities
         .iter()
         .filter_map(|entity| match *entity {
-            CanvasEntityId::Node(id) => document.node(id).map(|node| {
-                (
-                    id,
+            CanvasEntityId::Node(id) if !captured_node_ids.contains(&id) => {
+                document.node(id).map(|node| {
                     (
-                        node.position.0 + drag.delta.0,
-                        node.position.1 + drag.delta.1,
-                    ),
-                )
-            }),
+                        id,
+                        (
+                            node.position.0 + drag.delta.0,
+                            node.position.1 + drag.delta.1,
+                        ),
+                    )
+                })
+            }
             _ => None,
         })
         .collect();
-    (!moves.is_empty()).then_some(GraphTransaction::MoveNodes { moves })
+    if !node_moves.is_empty() {
+        transactions.push(GraphTransaction::MoveNodes { moves: node_moves });
+    }
+
+    match transactions.len() {
+        0 => None,
+        1 => transactions.pop(),
+        _ => Some(GraphTransaction::Compound(transactions)),
+    }
 }
 
 fn push_nudge_intent(
