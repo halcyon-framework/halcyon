@@ -61,6 +61,7 @@ mod tab_layout;
 mod tab_list_view;
 mod tab_live_data;
 mod tab_navigator;
+mod tab_node_graph;
 mod tab_order_book;
 mod tab_overlays;
 mod tab_plot;
@@ -97,6 +98,7 @@ enum Section {
     PlotDashboard,
     OrderBook,
     Workbench,
+    NodeGraph,
 }
 
 impl Section {
@@ -119,6 +121,7 @@ impl Section {
             Section::PlotDashboard => "Plot x20",
             Section::OrderBook => "Order Book",
             Section::Workbench => "Workbench",
+            Section::NodeGraph => "Node Graph",
         }
     }
 
@@ -145,6 +148,7 @@ impl Section {
             15 => Some(Section::PlotDashboard),
             16 => Some(Section::OrderBook),
             17 => Some(Section::Workbench),
+            18 => Some(Section::NodeGraph),
             _ => None,
         }
     }
@@ -168,6 +172,7 @@ impl Section {
             Section::Overlays,
             Section::LiveData,
             Section::Workbench,
+            Section::NodeGraph,
         ]
     }
 }
@@ -1057,6 +1062,7 @@ impl Screen for ShowcaseScreen {
             Section::PlotDashboard => self.build_plot_dashboard(cx, content_node),
             Section::OrderBook => self.build_order_book(cx, content_node),
             Section::Workbench => self.build_workbench(cx, content_node),
+            Section::NodeGraph => self.build_node_graph(cx, content_node),
             Section::Overlays => self.build_overlays(cx, content_node),
             Section::Navigator => self.build_navigator(cx, content_node),
             Section::LiveData => self.build_live_data(cx, content_node),
