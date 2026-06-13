@@ -70,6 +70,31 @@ impl ActionId {
     pub const PLOT_TOGGLE_TOOLBAR: Self = Self(2014);
     // 2020-2049: Reserved for consumer-defined tool actions.
 
+    // -- Node flow editor actions (SPEC-HAL-294 §7) --
+    // Range 2200-2299 reserved for node graph / node flow editor actions.
+    pub const NODE_FLOW_DELETE_SELECTED: Self = Self(2200);
+    pub const NODE_FLOW_SELECT_ALL: Self = Self(2201);
+    pub const NODE_FLOW_DUPLICATE_SELECTED: Self = Self(2202);
+    pub const NODE_FLOW_COPY_SELECTED: Self = Self(2203);
+    pub const NODE_FLOW_PASTE: Self = Self(2204);
+    pub const NODE_FLOW_CUT_SELECTED: Self = Self(2205);
+    pub const NODE_FLOW_UNDO: Self = Self(2206);
+    pub const NODE_FLOW_REDO: Self = Self(2207);
+    pub const NODE_FLOW_OPEN_SEARCH: Self = Self(2208);
+    pub const NODE_FLOW_CANCEL: Self = Self(2209);
+    pub const NODE_FLOW_ZOOM_TO_FIT: Self = Self(2210);
+    pub const NODE_FLOW_RESET_VIEW: Self = Self(2211);
+    pub const NODE_FLOW_ZOOM_IN: Self = Self(2212);
+    pub const NODE_FLOW_ZOOM_OUT: Self = Self(2213);
+    pub const NODE_FLOW_NUDGE_LEFT: Self = Self(2220);
+    pub const NODE_FLOW_NUDGE_RIGHT: Self = Self(2221);
+    pub const NODE_FLOW_NUDGE_UP: Self = Self(2222);
+    pub const NODE_FLOW_NUDGE_DOWN: Self = Self(2223);
+    pub const NODE_FLOW_NUDGE_LEFT_FAST: Self = Self(2224);
+    pub const NODE_FLOW_NUDGE_RIGHT_FAST: Self = Self(2225);
+    pub const NODE_FLOW_NUDGE_UP_FAST: Self = Self(2226);
+    pub const NODE_FLOW_NUDGE_DOWN_FAST: Self = Self(2227);
+
     /// Check if this is an engine-level action that the event router handles.
     pub fn is_engine_action(self) -> bool {
         self.0 >= 100 && self.0 < 200

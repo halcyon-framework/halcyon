@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.56.0-alpha] — 2026-06-13
+
+### Added
+- **Node flow action binding model** (`src/runtime/actions.rs`, `src/model/node_editor.rs`, `tests/node_editor_session.rs`) — added stable node-flow `ActionId` values, declarative default binding records for SPEC-HAL-294 keyboard shortcuts, and coordinator action-to-intent resolution for selection, graph transactions, search, cancel, view, zoom, undo/redo, and keyboard nudging without widget/event handling. Gates: `check_health` 0 errors; `node_editor_session` 13/13.
+
 ## [0.55.0-alpha] — 2026-06-13
 
 ### Added

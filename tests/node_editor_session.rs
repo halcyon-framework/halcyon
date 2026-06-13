@@ -7,6 +7,8 @@ use halcyon::model::canvas::{
 use halcyon::model::node_editor::*;
 use halcyon::model::node_graph::*;
 use halcyon::model::node_graph_projection::{NodeGraphProjection, NodeVisualState};
+use halcyon::runtime::actions::ActionId;
+use halcyon::runtime::binding_registry::{BindingRegistry, InputPattern};
 
 fn catalog_and_registry() -> (NodeTypeCatalog, PortTypeRegistry) {
     let number = PortTypeId(1);
@@ -508,4 +510,125 @@ fn coordinator_view_helpers_emit_session_viewport_intents() {
             .zoom_to_node_intent(&session, &projection, source + 999)
             .is_none()
     );
+}
+
+#[test]
+fn node_flow_default_bindings_resolve_to_stable_action_ids() {
+    let mut registry = BindingRegistry::new();
+    for binding in node_flow_default_bindings() {
+        registry.add(binding);
+    }
+
+    assert_eq!(
+        registry.lookup(&InputPattern::key_only(
+            halcyon::core::event::KeyCode::Delete
+        )),
+        Some(ActionId::NODE_FLOW_DELETE_SELECTED)
+    );
+    assert_eq!(
+        registry.lookup(&InputPattern::key_only(halcyon::core::event::KeyCode::Tab)),
+        Some(ActionId::NODE_FLOW_OPEN_SEARCH)
+    );
+    assert_eq!(
+        registry.lookup(&InputPattern::key_only(
+            halcyon::core::event::KeyCode::Escape
+        )),
+        Some(ActionId::NODE_FLOW_CANCEL)
+    );
+    assert_eq!(
+        registry.lookup(&InputPattern {
+            key: halcyon::core::event::KeyCode::Down,
+            ctrl: false,
+            alt: false,
+            shift: true,
+            meta: false,
+        }),
+        Some(ActionId::NODE_FLOW_NUDGE_DOWN_FAST)
+    );
+}
+
+#[test]
+fn coordinator_action_intents_map_shortcuts_without_mutating_authorities() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(1, "graph");
+    let source = add_node(&mut document, &catalog, &registry, 10, (10.0, 20.0));
+    let projection = projection(&document, &catalog, &registry);
+    let mut session = NodeEditorSession::new();
+    session.apply_selection_intent(
+        SelectionIntent::Replace(CanvasEntityId::Node(source)),
+        &projection,
+    );
+    let mut coordinator = NodeFlowCoordinator::new();
+
+    let intents = coordinator.action_intents(
+        ActionId::NODE_FLOW_NUDGE_RIGHT_FAST,
+        NodeFlowActionContext {
+            session: &session,
+            document: &document,
+            projection: Some(&projection),
+            pointer_position: None,
+            viewport_center: WorldPoint::new(500.0, 600.0),
+            grid_unit: 8.0,
+        },
+    );
+
+    assert_eq!(document.node(source).unwrap().position, (10.0, 20.0));
+    assert!(matches!(
+        &intents[..],
+        [NodeEditorIntent::Graph(GraphTransaction::MoveNodes { moves })]
+            if moves == &vec![(source, (90.0, 20.0))]
+    ));
+
+    let search = coordinator.action_intents(
+        ActionId::NODE_FLOW_OPEN_SEARCH,
+        NodeFlowActionContext {
+            session: &session,
+            document: &document,
+            projection: Some(&projection),
+            pointer_position: None,
+            viewport_center: WorldPoint::new(500.0, 600.0),
+            grid_unit: 8.0,
+        },
+    );
+    assert!(matches!(
+        &search[..],
+        [NodeEditorIntent::Session(SessionIntent::Search(NodeSearchIntent::Open {
+            position,
+            dangling_wire: None,
+        }))] if *position == WorldPoint::new(500.0, 600.0)
+    ));
+}
+
+#[test]
+fn cancel_action_targets_active_session_layer_first() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(1, "graph");
+    let source = add_node(&mut document, &catalog, &registry, 10, (0.0, 0.0));
+    let projection = projection(&document, &catalog, &registry);
+    let mut session = NodeEditorSession::new();
+    session.apply_selection_intent(
+        SelectionIntent::Replace(CanvasEntityId::Node(source)),
+        &projection,
+    );
+    session.open_search(WorldPoint::new(1.0, 2.0), None);
+    let mut coordinator = NodeFlowCoordinator::new();
+
+    let intents = coordinator.action_intents(
+        ActionId::NODE_FLOW_CANCEL,
+        NodeFlowActionContext {
+            session: &session,
+            document: &document,
+            projection: Some(&projection),
+            pointer_position: None,
+            viewport_center: WorldPoint::new(0.0, 0.0),
+            grid_unit: 1.0,
+        },
+    );
+
+    assert!(matches!(
+        &intents[..],
+        [NodeEditorIntent::Session(SessionIntent::Search(
+            NodeSearchIntent::Close
+        ))]
+    ));
 }

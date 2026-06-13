@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
+use crate::core::event::KeyCode;
 use crate::core::icon::IconId;
 use crate::model::canvas::{
     CanvasBackground, CanvasEntityId, CanvasProjection, CanvasViewportState, InfiniteCanvas,
@@ -13,6 +14,8 @@ use crate::model::node_graph_projection::{
     FrameVisualState, NodeGraphProjection, NodeGraphProjectionConfig, NodeGraphProjectionError,
     NodeGraphProjectionState, NodeVisualState, WireStyle, WireVisualState,
 };
+use crate::runtime::actions::{ActionId, Shortcut};
+use crate::runtime::binding_registry::{Binding, BindingLayer, BindingPriority, InputPattern};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct SessionRevision(pub u64);
@@ -152,6 +155,7 @@ pub enum SelectionIntent {
     UpdateMove {
         delta: (f64, f64),
     },
+    CancelMove,
     CommitMove,
     DeleteSelected,
     DuplicateSelected,
@@ -354,6 +358,174 @@ impl NodeFlowCoordinator {
     pub fn reset_view_intent(&self, _session: &NodeEditorSession) -> SessionIntent {
         SessionIntent::SetViewport(CanvasViewportState::default())
     }
+
+    pub fn zoom_in_intent(&mut self, session: &NodeEditorSession) -> SessionIntent {
+        self.zoom_by_intent(session, 1.2)
+    }
+
+    pub fn zoom_out_intent(&mut self, session: &NodeEditorSession) -> SessionIntent {
+        self.zoom_by_intent(session, 1.0 / 1.2)
+    }
+
+    pub fn action_intents(
+        &mut self,
+        action_id: ActionId,
+        context: NodeFlowActionContext<'_>,
+    ) -> Vec<NodeEditorIntent> {
+        let position = context.pointer_position.unwrap_or(context.viewport_center);
+        let grid_unit = context.grid_unit.max(1.0);
+        let mut intents = Vec::new();
+
+        match action_id {
+            ActionId::NODE_FLOW_DELETE_SELECTED => {
+                if let Some(transaction) = selection_delete_transaction(&context.session.selection)
+                {
+                    intents.push(NodeEditorIntent::Graph(transaction));
+                }
+            }
+            ActionId::NODE_FLOW_SELECT_ALL => {
+                intents.push(NodeEditorIntent::Session(SessionIntent::Selection(
+                    SelectionIntent::SelectAll,
+                )));
+            }
+            ActionId::NODE_FLOW_DUPLICATE_SELECTED => {
+                if let Some(transaction) =
+                    selection_duplicate_transaction(&context.session.selection, (20.0, 20.0))
+                {
+                    intents.push(NodeEditorIntent::Graph(transaction));
+                }
+            }
+            ActionId::NODE_FLOW_COPY_SELECTED => {
+                intents.push(NodeEditorIntent::Session(SessionIntent::Selection(
+                    SelectionIntent::CopySelected,
+                )));
+            }
+            ActionId::NODE_FLOW_PASTE => {
+                intents.push(NodeEditorIntent::Session(SessionIntent::Selection(
+                    SelectionIntent::PasteClipboard { position },
+                )));
+            }
+            ActionId::NODE_FLOW_CUT_SELECTED => {
+                intents.push(NodeEditorIntent::Session(SessionIntent::Selection(
+                    SelectionIntent::CutSelected,
+                )));
+                if let Some(transaction) = selection_delete_transaction(&context.session.selection)
+                {
+                    intents.push(NodeEditorIntent::Graph(transaction));
+                }
+            }
+            ActionId::NODE_FLOW_UNDO => intents.push(NodeEditorIntent::Undo),
+            ActionId::NODE_FLOW_REDO => intents.push(NodeEditorIntent::Redo),
+            ActionId::NODE_FLOW_OPEN_SEARCH => {
+                intents.push(NodeEditorIntent::Session(SessionIntent::Search(
+                    NodeSearchIntent::Open {
+                        position: context.viewport_center,
+                        dangling_wire: None,
+                    },
+                )));
+            }
+            ActionId::NODE_FLOW_CANCEL => {
+                intents.extend(cancel_action_intents(context.session));
+            }
+            ActionId::NODE_FLOW_ZOOM_TO_FIT => {
+                if let Some(projection) = context.projection {
+                    if let Some(intent) = self.zoom_to_fit_intent(context.session, projection) {
+                        intents.push(NodeEditorIntent::Session(intent));
+                    }
+                }
+            }
+            ActionId::NODE_FLOW_RESET_VIEW => {
+                intents.push(NodeEditorIntent::Session(
+                    self.reset_view_intent(context.session),
+                ));
+            }
+            ActionId::NODE_FLOW_ZOOM_IN => {
+                intents.push(NodeEditorIntent::Session(
+                    self.zoom_in_intent(context.session),
+                ));
+            }
+            ActionId::NODE_FLOW_ZOOM_OUT => {
+                intents.push(NodeEditorIntent::Session(
+                    self.zoom_out_intent(context.session),
+                ));
+            }
+            ActionId::NODE_FLOW_NUDGE_LEFT => {
+                push_nudge_intent(
+                    &mut intents,
+                    context.document,
+                    context.session,
+                    (-grid_unit, 0.0),
+                );
+            }
+            ActionId::NODE_FLOW_NUDGE_RIGHT => {
+                push_nudge_intent(
+                    &mut intents,
+                    context.document,
+                    context.session,
+                    (grid_unit, 0.0),
+                );
+            }
+            ActionId::NODE_FLOW_NUDGE_UP => {
+                push_nudge_intent(
+                    &mut intents,
+                    context.document,
+                    context.session,
+                    (0.0, -grid_unit),
+                );
+            }
+            ActionId::NODE_FLOW_NUDGE_DOWN => {
+                push_nudge_intent(
+                    &mut intents,
+                    context.document,
+                    context.session,
+                    (0.0, grid_unit),
+                );
+            }
+            ActionId::NODE_FLOW_NUDGE_LEFT_FAST => {
+                push_nudge_intent(
+                    &mut intents,
+                    context.document,
+                    context.session,
+                    (-grid_unit * 10.0, 0.0),
+                );
+            }
+            ActionId::NODE_FLOW_NUDGE_RIGHT_FAST => {
+                push_nudge_intent(
+                    &mut intents,
+                    context.document,
+                    context.session,
+                    (grid_unit * 10.0, 0.0),
+                );
+            }
+            ActionId::NODE_FLOW_NUDGE_UP_FAST => {
+                push_nudge_intent(
+                    &mut intents,
+                    context.document,
+                    context.session,
+                    (0.0, -grid_unit * 10.0),
+                );
+            }
+            ActionId::NODE_FLOW_NUDGE_DOWN_FAST => {
+                push_nudge_intent(
+                    &mut intents,
+                    context.document,
+                    context.session,
+                    (0.0, grid_unit * 10.0),
+                );
+            }
+            _ => {}
+        }
+
+        intents
+    }
+
+    fn zoom_by_intent(&mut self, session: &NodeEditorSession, factor: f64) -> SessionIntent {
+        let mut viewport = session.viewport;
+        let zoom = viewport.transform.zoom * factor;
+        self.canvas.zoom_to(&mut viewport, zoom);
+        let _ = self.canvas.take_intents();
+        SessionIntent::SetViewport(viewport)
+    }
 }
 
 impl Default for NodeFlowCoordinator {
@@ -410,9 +582,110 @@ pub enum NodeFlowBuildError {
     Projection(NodeGraphProjectionError),
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct NodeFlowActionContext<'a> {
+    pub session: &'a NodeEditorSession,
+    pub document: &'a NodeGraphDocument,
+    pub projection: Option<&'a CanvasProjection>,
+    pub pointer_position: Option<WorldPoint>,
+    pub viewport_center: WorldPoint,
+    pub grid_unit: f64,
+}
+
 impl From<NodeGraphProjectionError> for NodeFlowBuildError {
     fn from(value: NodeGraphProjectionError) -> Self {
         Self::Projection(value)
+    }
+}
+
+pub fn node_flow_default_bindings() -> Vec<Binding> {
+    vec![
+        node_flow_key_binding(KeyCode::Delete, ActionId::NODE_FLOW_DELETE_SELECTED),
+        node_flow_key_binding(KeyCode::Backspace, ActionId::NODE_FLOW_DELETE_SELECTED),
+        node_flow_shortcut_binding(
+            Shortcut::platform_command(KeyCode::Character('a'), false),
+            ActionId::NODE_FLOW_SELECT_ALL,
+        ),
+        node_flow_shortcut_binding(
+            Shortcut::platform_command(KeyCode::Character('d'), false),
+            ActionId::NODE_FLOW_DUPLICATE_SELECTED,
+        ),
+        node_flow_shortcut_binding(
+            Shortcut::platform_command(KeyCode::Character('c'), false),
+            ActionId::NODE_FLOW_COPY_SELECTED,
+        ),
+        node_flow_shortcut_binding(
+            Shortcut::platform_command(KeyCode::Character('v'), false),
+            ActionId::NODE_FLOW_PASTE,
+        ),
+        node_flow_shortcut_binding(
+            Shortcut::platform_command(KeyCode::Character('x'), false),
+            ActionId::NODE_FLOW_CUT_SELECTED,
+        ),
+        node_flow_shortcut_binding(
+            Shortcut::platform_command(KeyCode::Character('z'), false),
+            ActionId::NODE_FLOW_UNDO,
+        ),
+        node_flow_shortcut_binding(
+            Shortcut::platform_command(KeyCode::Character('y'), false),
+            ActionId::NODE_FLOW_REDO,
+        ),
+        node_flow_shortcut_binding(
+            Shortcut::platform_command(KeyCode::Character('z'), true),
+            ActionId::NODE_FLOW_REDO,
+        ),
+        node_flow_key_binding(KeyCode::Tab, ActionId::NODE_FLOW_OPEN_SEARCH),
+        node_flow_key_binding(KeyCode::Escape, ActionId::NODE_FLOW_CANCEL),
+        node_flow_key_binding(KeyCode::Character('f'), ActionId::NODE_FLOW_ZOOM_TO_FIT),
+        node_flow_key_binding(KeyCode::Home, ActionId::NODE_FLOW_RESET_VIEW),
+        node_flow_key_binding(KeyCode::Character('0'), ActionId::NODE_FLOW_RESET_VIEW),
+        node_flow_key_binding(KeyCode::Character('+'), ActionId::NODE_FLOW_ZOOM_IN),
+        node_flow_key_binding(KeyCode::Character('='), ActionId::NODE_FLOW_ZOOM_IN),
+        node_flow_key_binding(KeyCode::Character('-'), ActionId::NODE_FLOW_ZOOM_OUT),
+        node_flow_key_binding(KeyCode::Left, ActionId::NODE_FLOW_NUDGE_LEFT),
+        node_flow_key_binding(KeyCode::Right, ActionId::NODE_FLOW_NUDGE_RIGHT),
+        node_flow_key_binding(KeyCode::Up, ActionId::NODE_FLOW_NUDGE_UP),
+        node_flow_key_binding(KeyCode::Down, ActionId::NODE_FLOW_NUDGE_DOWN),
+        node_flow_shift_key_binding(KeyCode::Left, ActionId::NODE_FLOW_NUDGE_LEFT_FAST),
+        node_flow_shift_key_binding(KeyCode::Right, ActionId::NODE_FLOW_NUDGE_RIGHT_FAST),
+        node_flow_shift_key_binding(KeyCode::Up, ActionId::NODE_FLOW_NUDGE_UP_FAST),
+        node_flow_shift_key_binding(KeyCode::Down, ActionId::NODE_FLOW_NUDGE_DOWN_FAST),
+    ]
+}
+
+fn node_flow_key_binding(key: KeyCode, action_id: ActionId) -> Binding {
+    Binding {
+        pattern: InputPattern::key_only(key),
+        action_id,
+        layer: BindingLayer::App,
+        priority: BindingPriority::Normal,
+        tag: Some("node_flow"),
+    }
+}
+
+fn node_flow_shift_key_binding(key: KeyCode, action_id: ActionId) -> Binding {
+    Binding {
+        pattern: InputPattern {
+            key,
+            ctrl: false,
+            alt: false,
+            shift: true,
+            meta: false,
+        },
+        action_id,
+        layer: BindingLayer::App,
+        priority: BindingPriority::Normal,
+        tag: Some("node_flow"),
+    }
+}
+
+fn node_flow_shortcut_binding(shortcut: Shortcut, action_id: ActionId) -> Binding {
+    Binding {
+        pattern: InputPattern::from(&shortcut),
+        action_id,
+        layer: BindingLayer::App,
+        priority: BindingPriority::Normal,
+        tag: Some("node_flow"),
     }
 }
 
@@ -471,7 +744,7 @@ impl NodeEditorSession {
                     drag.delta = delta;
                 }
             }
-            SelectionIntent::CommitMove => {
+            SelectionIntent::CancelMove | SelectionIntent::CommitMove => {
                 self.drag = None;
             }
             SelectionIntent::CopySelected => {
@@ -1003,6 +1276,44 @@ pub fn selection_duplicate_transaction(
     (!entities.is_empty()).then_some(GraphTransaction::DuplicateSelection { entities, offset })
 }
 
+pub fn selection_nudge_transaction(
+    document: &NodeGraphDocument,
+    selection: &SelectionSet,
+    delta: (f64, f64),
+) -> Option<GraphTransaction> {
+    let mut transactions = Vec::new();
+    let mut node_moves = Vec::new();
+
+    for entity in selection.graph_entities() {
+        match entity {
+            GraphEntityId::Node(id) => {
+                if let Some(node) = document.node(id) {
+                    node_moves.push((id, (node.position.0 + delta.0, node.position.1 + delta.1)));
+                }
+            }
+            GraphEntityId::Frame(id) => {
+                if let Some(frame) = document.frame(id) {
+                    transactions.push(GraphTransaction::MoveFrame {
+                        frame_id: id,
+                        new_pos: (frame.position.0 + delta.0, frame.position.1 + delta.1),
+                    });
+                }
+            }
+            GraphEntityId::Connection(_) => {}
+        }
+    }
+
+    if !node_moves.is_empty() {
+        transactions.push(GraphTransaction::MoveNodes { moves: node_moves });
+    }
+
+    match transactions.len() {
+        0 => None,
+        1 => transactions.pop(),
+        _ => Some(GraphTransaction::Compound(transactions)),
+    }
+}
+
 pub fn move_drag_transaction(
     document: &NodeGraphDocument,
     drag: &DragSession,
@@ -1024,6 +1335,39 @@ pub fn move_drag_transaction(
         })
         .collect();
     (!moves.is_empty()).then_some(GraphTransaction::MoveNodes { moves })
+}
+
+fn push_nudge_intent(
+    intents: &mut Vec<NodeEditorIntent>,
+    document: &NodeGraphDocument,
+    session: &NodeEditorSession,
+    delta: (f64, f64),
+) {
+    if let Some(transaction) = selection_nudge_transaction(document, &session.selection, delta) {
+        intents.push(NodeEditorIntent::Graph(transaction));
+    }
+}
+
+fn cancel_action_intents(session: &NodeEditorSession) -> Vec<NodeEditorIntent> {
+    if session.search.is_some() {
+        return vec![NodeEditorIntent::Session(SessionIntent::Search(
+            NodeSearchIntent::Close,
+        ))];
+    }
+    if session.wire_drag.is_some() {
+        return vec![NodeEditorIntent::Session(SessionIntent::CancelWireDrag)];
+    }
+    if session.drag.is_some() {
+        return vec![NodeEditorIntent::Session(SessionIntent::Selection(
+            SelectionIntent::CancelMove,
+        ))];
+    }
+    if !session.selection.entities.is_empty() {
+        return vec![NodeEditorIntent::Session(SessionIntent::Selection(
+            SelectionIntent::Clear,
+        ))];
+    }
+    Vec::new()
 }
 
 fn read_only_allows_intent(intent: &NodeEditorIntent) -> bool {
