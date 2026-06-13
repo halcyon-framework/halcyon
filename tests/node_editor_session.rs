@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use halcyon::core::event::{Event, KeyCode, KeyEvent, Modifiers};
 use halcyon::core::paint::Color;
 use halcyon::model::canvas::{
     CanvasEntityId, CanvasProjection, CanvasTransform, CanvasViewportState, WorldPoint, WorldRect,
@@ -153,6 +154,21 @@ fn projection(
         .unwrap()
         .canvas()
         .clone()
+}
+
+fn key_event(key_code: KeyCode, is_down: bool, shift: bool) -> Event {
+    Event::Key(KeyEvent {
+        key_code,
+        is_down,
+        is_repeat: false,
+        modifiers: Modifiers {
+            ctrl: false,
+            alt: false,
+            shift,
+            meta: false,
+        },
+        text: None,
+    })
 }
 
 #[test]
@@ -1023,4 +1039,100 @@ fn cancel_action_targets_active_session_layer_first() {
         &intents[..],
         [NodeEditorIntent::Session(SessionIntent::CancelInlineEdit)]
     ));
+}
+
+#[test]
+fn coordinator_handle_event_routes_key_actions_without_mutating_authorities() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(1, "graph");
+    let source = add_node(&mut document, &catalog, &registry, 10, (10.0, 20.0));
+    let projection = projection(&document, &catalog, &registry);
+    let mut session = NodeEditorSession::new();
+    session.apply_selection_intent(
+        SelectionIntent::Replace(CanvasEntityId::Node(source)),
+        &projection,
+    );
+    let mut coordinator = NodeFlowCoordinator::new();
+
+    coordinator.handle_event(
+        NodeFlowInputs {
+            document: &document,
+            session: &session,
+            catalog: &catalog,
+            port_registry: &registry,
+            execution_overlay: None,
+        },
+        &key_event(KeyCode::Delete, true, false),
+    );
+
+    assert_eq!(document.nodes().count(), 1);
+    assert!(matches!(
+        &coordinator.take_intents()[..],
+        [NodeEditorIntent::Graph(GraphTransaction::RemoveNodes { node_ids })]
+            if node_ids == &vec![source]
+    ));
+
+    coordinator.handle_event(
+        NodeFlowInputs {
+            document: &document,
+            session: &session,
+            catalog: &catalog,
+            port_registry: &registry,
+            execution_overlay: None,
+        },
+        &key_event(KeyCode::Delete, false, false),
+    );
+
+    assert!(coordinator.take_intents().is_empty());
+}
+
+#[test]
+fn coordinator_handle_event_uses_default_bindings_and_read_only_gate() {
+    let (catalog, registry) = catalog_and_registry();
+    let document = NodeGraphDocument::new(1, "graph");
+    let mut session = NodeEditorSession::new();
+    session.viewport = CanvasViewportState {
+        transform: CanvasTransform {
+            offset_x: 10.0,
+            offset_y: 20.0,
+            zoom: 2.0,
+        },
+    };
+    let mut coordinator = NodeFlowCoordinator::new().with_viewport_size(800.0, 600.0);
+
+    coordinator.handle_event(
+        NodeFlowInputs {
+            document: &document,
+            session: &session,
+            catalog: &catalog,
+            port_registry: &registry,
+            execution_overlay: None,
+        },
+        &key_event(KeyCode::Tab, true, false),
+    );
+
+    assert!(matches!(
+        &coordinator.take_intents()[..],
+        [NodeEditorIntent::Session(SessionIntent::Search(NodeSearchIntent::Open {
+            position,
+            dangling_wire: None,
+        }))] if *position == WorldPoint::new(210.0, 170.0)
+    ));
+
+    let mut read_only = NodeFlowCoordinator::new().with_config(NodeFlowConfig {
+        read_only: true,
+        ..NodeFlowConfig::default()
+    });
+    read_only.handle_event(
+        NodeFlowInputs {
+            document: &document,
+            session: &session,
+            catalog: &catalog,
+            port_registry: &registry,
+            execution_overlay: None,
+        },
+        &key_event(KeyCode::Tab, true, false),
+    );
+
+    assert!(read_only.take_intents().is_empty());
 }

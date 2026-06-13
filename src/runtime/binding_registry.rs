@@ -93,6 +93,7 @@ pub enum BindingPriority {
 // ============================================================================
 
 /// A single binding entry.
+#[derive(Debug, Clone, Copy)]
 pub struct Binding {
     pub pattern: InputPattern,
     pub action_id: ActionId,
@@ -107,6 +108,7 @@ pub struct Binding {
 // ResolvedBinding (internal)
 // ============================================================================
 
+#[derive(Debug, Clone, Copy)]
 struct ResolvedBinding {
     action_id: ActionId,
     layer: BindingLayer,
@@ -117,6 +119,7 @@ struct ResolvedBinding {
 // BindingRegistry
 // ============================================================================
 
+#[derive(Debug, Clone)]
 pub struct BindingRegistry {
     /// All registered bindings, stored by layer.
     layers: [Vec<Binding>; 4], // indexed by BindingLayer as usize

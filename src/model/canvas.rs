@@ -358,6 +358,13 @@ impl InfiniteCanvas {
         viewport.transform.screen_to_world(screen_x, screen_y)
     }
 
+    pub fn viewport_center(&self, viewport: &CanvasViewportState) -> WorldPoint {
+        viewport.transform.screen_to_world(
+            (self.viewport_size.0 * 0.5) as f32,
+            (self.viewport_size.1 * 0.5) as f32,
+        )
+    }
+
     pub fn hit_test(
         &self,
         _viewport: &CanvasViewportState,

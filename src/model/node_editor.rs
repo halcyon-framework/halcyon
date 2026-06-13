@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::core::event::KeyCode;
+use crate::core::event::{Event, KeyCode};
 use crate::core::icon::IconId;
 use crate::model::canvas::{
     CanvasBackground, CanvasEntityId, CanvasProjection, CanvasViewportState, InfiniteCanvas,
@@ -16,7 +16,9 @@ use crate::model::node_graph_projection::{
     WireVisualState,
 };
 use crate::runtime::actions::{ActionId, Shortcut};
-use crate::runtime::binding_registry::{Binding, BindingLayer, BindingPriority, InputPattern};
+use crate::runtime::binding_registry::{
+    Binding, BindingLayer, BindingPriority, BindingRegistry, InputPattern,
+};
 
 pub const DEFAULT_FRAME_PADDING: f64 = 32.0;
 
@@ -278,6 +280,7 @@ impl Default for NodeFlowConfig {
 pub struct NodeFlowCoordinator {
     canvas: InfiniteCanvas,
     config: NodeFlowConfig,
+    bindings: BindingRegistry,
     intents: Vec<NodeEditorIntent>,
 }
 
@@ -289,6 +292,7 @@ impl NodeFlowCoordinator {
         Self {
             canvas: InfiniteCanvas::new(),
             config: NodeFlowConfig::default(),
+            bindings: node_flow_binding_registry(),
             intents: Vec::new(),
         }
     }
@@ -344,6 +348,37 @@ impl NodeFlowCoordinator {
 
     pub fn take_intents(&mut self) -> Vec<NodeEditorIntent> {
         std::mem::take(&mut self.intents)
+    }
+
+    pub fn handle_event(&mut self, inputs: NodeFlowInputs<'_>, event: &Event) {
+        let action_id = match event {
+            Event::Key(key) if key.is_down => {
+                let pattern = InputPattern::from_key_modifiers(key.key_code, key.modifiers);
+                self.bindings.lookup(&pattern)
+            }
+            _ => None,
+        };
+        let Some(action_id) = action_id else {
+            return;
+        };
+
+        let Ok(projection) = self.build_projection(inputs) else {
+            return;
+        };
+        let viewport_center = self.canvas.viewport_center(&inputs.session.viewport);
+        let grid_unit = self.node_flow_grid_unit();
+        let context = NodeFlowActionContext {
+            session: inputs.session,
+            document: inputs.document,
+            projection: Some(&projection),
+            pointer_position: None,
+            viewport_center,
+            grid_unit,
+        };
+        let intents = self.action_intents(action_id, context);
+        for intent in intents {
+            let _ = self.emit_intent(intent);
+        }
     }
 
     pub fn zoom_to_fit_intent(
@@ -557,6 +592,14 @@ impl NodeFlowCoordinator {
         let _ = self.canvas.take_intents();
         SessionIntent::SetViewport(viewport)
     }
+
+    fn node_flow_grid_unit(&self) -> f64 {
+        if self.config.snap_to_grid {
+            self.canvas.grid().base_spacing.max(1.0)
+        } else {
+            1.0
+        }
+    }
 }
 
 impl Default for NodeFlowCoordinator {
@@ -565,7 +608,7 @@ impl Default for NodeFlowCoordinator {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 pub struct NodeFlowInputs<'a> {
     pub document: &'a NodeGraphDocument,
     pub session: &'a NodeEditorSession,
@@ -627,6 +670,14 @@ impl From<NodeGraphProjectionError> for NodeFlowBuildError {
     fn from(value: NodeGraphProjectionError) -> Self {
         Self::Projection(value)
     }
+}
+
+fn node_flow_binding_registry() -> BindingRegistry {
+    let mut registry = BindingRegistry::new();
+    for binding in node_flow_default_bindings() {
+        registry.add(binding);
+    }
+    registry
 }
 
 pub fn node_flow_default_bindings() -> Vec<Binding> {
