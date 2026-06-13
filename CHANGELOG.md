@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.51.0-alpha] — 2026-06-13
+
+### Added
+- **SPEC-HAL-284/285 canvas coordinate and projection protocol** (`src/model/canvas.rs`, `src/model/mod.rs`, `tests/canvas_projection.rs`) — added the pure canvas model layer: world-space points and rects, explicit viewport transform, zoom clamping and zoom-to-fit helpers, advisory grid config, read-only projection records, semantic canvas entity IDs, hit regions, draw-order and hit-test ordering, world-bounds/region queries, path hit testing, and intent drainage. No widget, document, selection, or session authority added. Gates: `check_health` 0 errors; `canvas_projection` 9/9; `node_graph_model` 7/7.
+
 ## [0.50.0-alpha] — 2026-06-13
 
 ### Added

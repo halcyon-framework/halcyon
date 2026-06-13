@@ -4,6 +4,7 @@ pub mod order_book;
 pub mod tabular;
 
 pub mod breadcrumbs;
+pub mod canvas;
 pub mod collapsible_section;
 pub mod context_menu;
 pub mod date_value;
