@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.59.0-alpha] — 2026-06-13
+
+### Added
+- **Node graph frame creation and resize sessions** (`src/model/node_editor.rs`, `src/model/node_graph_projection.rs`, `tests/node_editor_session.rs`) — added projected-node-bounds frame creation transactions, session-owned frame resize preview state, frame size projection overrides, resize commit transaction planning, and cancel/read-only routing for active frame resize without document mutation during preview. Gates: `check_health` 0 errors; `node_editor_session` 17/17; `node_graph_projection` 5/5.
+
 ## [0.58.0-alpha] — 2026-06-13
 
 ### Added

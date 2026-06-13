@@ -12,11 +12,13 @@ use crate::model::node_graph::{
 };
 use crate::model::node_graph_projection::{
     FrameProjection, FrameVisualState, NodeGraphProjection, NodeGraphProjectionConfig,
-    NodeGraphProjectionError, NodeGraphProjectionState, NodeVisualState, WireStyle,
+    NodeGraphProjectionError, NodeGraphProjectionState, NodeProjection, NodeVisualState, WireStyle,
     WireVisualState,
 };
 use crate::runtime::actions::{ActionId, Shortcut};
 use crate::runtime::binding_registry::{Binding, BindingLayer, BindingPriority, InputPattern};
+
+pub const DEFAULT_FRAME_PADDING: f64 = 32.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct SessionRevision(pub u64);
@@ -27,6 +29,7 @@ pub struct NodeEditorSession {
     pub selection: SelectionSet,
     pub active_tool: NodeEditorTool,
     pub drag: Option<DragSession>,
+    pub frame_resize: Option<FrameResizeSession>,
     pub wire_drag: Option<WireDragSession>,
     pub rubber_band: Option<RubberBandSession>,
     pub search: Option<NodeSearchSession>,
@@ -62,6 +65,13 @@ pub struct DragSession {
 pub struct FrameDragCapture {
     pub frame_id: u64,
     pub node_ids: Vec<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FrameResizeSession {
+    pub frame_id: u64,
+    pub original_size: (f64, f64),
+    pub current_size: (f64, f64),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -207,6 +217,7 @@ pub enum SessionIntent {
         snapped_port: Option<PortEndpoint>,
     },
     CancelWireDrag,
+    CancelFrameResize,
     SetViewport(CanvasViewportState),
     SetTool(NodeEditorTool),
 }
@@ -708,6 +719,7 @@ impl Default for NodeEditorSession {
             selection: SelectionSet::default(),
             active_tool: NodeEditorTool::Select,
             drag: None,
+            frame_resize: None,
             wire_drag: None,
             rubber_band: None,
             search: None,
@@ -823,6 +835,50 @@ impl NodeEditorSession {
         });
         self.bump_revision();
         true
+    }
+
+    pub fn begin_frame_resize(&mut self, frame_id: u64, original_size: (f64, f64)) -> bool {
+        if !valid_frame_size(original_size) {
+            return false;
+        }
+
+        self.selection.replace(CanvasEntityId::Frame(frame_id));
+        self.frame_resize = Some(FrameResizeSession {
+            frame_id,
+            original_size,
+            current_size: original_size,
+        });
+        self.bump_revision();
+        true
+    }
+
+    pub fn update_frame_resize(&mut self, new_size: (f64, f64)) -> bool {
+        if !valid_frame_size(new_size) {
+            return false;
+        }
+
+        let Some(resize) = &mut self.frame_resize else {
+            return false;
+        };
+        resize.current_size = new_size;
+        self.bump_revision();
+        true
+    }
+
+    pub fn cancel_frame_resize(&mut self) {
+        if self.frame_resize.take().is_some() {
+            self.bump_revision();
+        }
+    }
+
+    pub fn commit_frame_resize(
+        &mut self,
+        document: &NodeGraphDocument,
+    ) -> Option<GraphTransaction> {
+        let resize = self.frame_resize.take()?;
+        let transaction = frame_resize_transaction(document, &resize);
+        self.bump_revision();
+        transaction
     }
 
     pub fn begin_rubber_band(&mut self, start: WorldPoint, additive: bool) {
@@ -1063,6 +1119,15 @@ impl NodeEditorSession {
                 | CanvasEntityId::Annotation(_)
                 | CanvasEntityId::Custom(_) => {}
             }
+        }
+
+        if let Some(resize) = &self.frame_resize {
+            state
+                .frame_size_overrides
+                .insert(resize.frame_id, resize.current_size);
+            state
+                .frame_states
+                .insert(resize.frame_id, FrameVisualState::Resizing);
         }
 
         if let Some(execution) = execution {
@@ -1352,6 +1417,55 @@ pub fn selection_duplicate_transaction(
     (!entities.is_empty()).then_some(GraphTransaction::DuplicateSelection { entities, offset })
 }
 
+pub fn create_frame_around_selection_transaction(
+    selection: &SelectionSet,
+    nodes: &[NodeProjection],
+    padding: f64,
+    title: impl Into<String>,
+    color: (u8, u8, u8),
+) -> Option<GraphTransaction> {
+    if !padding.is_finite() || padding < 0.0 {
+        return None;
+    }
+
+    let selected_node_ids: HashSet<u64> = selection
+        .entities
+        .iter()
+        .filter_map(|entity| match *entity {
+            CanvasEntityId::Node(id) => Some(id),
+            _ => None,
+        })
+        .collect();
+    if selected_node_ids.is_empty() {
+        return None;
+    }
+
+    let mut bounds = None;
+    for node in nodes
+        .iter()
+        .filter(|node| selected_node_ids.contains(&node.id))
+    {
+        let node_bounds = node.bounds();
+        bounds = Some(match bounds {
+            Some(existing) => union_world_rect(existing, node_bounds),
+            None => node_bounds,
+        });
+    }
+
+    let bounds = bounds?;
+    let size = (bounds.width + padding * 2.0, bounds.height + padding * 2.0);
+    if !valid_frame_size(size) {
+        return None;
+    }
+
+    Some(GraphTransaction::AddFrame {
+        title: title.into(),
+        position: (bounds.x - padding, bounds.y - padding),
+        size,
+        color,
+    })
+}
+
 pub fn clipboard_paste_transaction(
     document: &NodeGraphDocument,
     clipboard: &NodeClipboard,
@@ -1476,6 +1590,20 @@ pub fn move_drag_transaction(
     }
 }
 
+pub fn frame_resize_transaction(
+    document: &NodeGraphDocument,
+    resize: &FrameResizeSession,
+) -> Option<GraphTransaction> {
+    let frame = document.frame(resize.frame_id)?;
+    if frame.size == resize.current_size || !valid_frame_size(resize.current_size) {
+        return None;
+    }
+    Some(GraphTransaction::ResizeFrame {
+        frame_id: resize.frame_id,
+        new_size: resize.current_size,
+    })
+}
+
 fn push_nudge_intent(
     intents: &mut Vec<NodeEditorIntent>,
     document: &NodeGraphDocument,
@@ -1522,12 +1650,27 @@ fn cancel_action_intents(session: &NodeEditorSession) -> Vec<NodeEditorIntent> {
             SelectionIntent::CancelMove,
         ))];
     }
+    if session.frame_resize.is_some() {
+        return vec![NodeEditorIntent::Session(SessionIntent::CancelFrameResize)];
+    }
     if !session.selection.entities.is_empty() {
         return vec![NodeEditorIntent::Session(SessionIntent::Selection(
             SelectionIntent::Clear,
         ))];
     }
     Vec::new()
+}
+
+fn valid_frame_size(size: (f64, f64)) -> bool {
+    size.0 > 0.0 && size.1 > 0.0
+}
+
+fn union_world_rect(left: WorldRect, right: WorldRect) -> WorldRect {
+    let min_x = left.x.min(right.x);
+    let min_y = left.y.min(right.y);
+    let max_x = (left.x + left.width).max(right.x + right.width);
+    let max_y = (left.y + left.height).max(right.y + right.height);
+    WorldRect::new(min_x, min_y, max_x - min_x, max_y - min_y)
 }
 
 fn read_only_allows_intent(intent: &NodeEditorIntent) -> bool {
@@ -1538,7 +1681,7 @@ fn read_only_allows_intent(intent: &NodeEditorIntent) -> bool {
             SessionIntent::SetTool(NodeEditorTool::Connect) => false,
             SessionIntent::Search(NodeSearchIntent::Close) => true,
             SessionIntent::Search(_) => false,
-            SessionIntent::CancelWireDrag => true,
+            SessionIntent::CancelWireDrag | SessionIntent::CancelFrameResize => true,
             SessionIntent::BeginWireDrag { .. } | SessionIntent::UpdateWireDrag { .. } => false,
         },
         NodeEditorIntent::ContextMenu(_) => true,

@@ -171,6 +171,7 @@ pub struct NodeGraphProjectionState {
     pub revision_salt: u64,
     pub node_offsets: HashMap<u64, (f64, f64)>,
     pub frame_offsets: HashMap<u64, (f64, f64)>,
+    pub frame_size_overrides: HashMap<u64, (f64, f64)>,
     pub node_states: HashMap<u64, NodeVisualState>,
     pub wire_states: HashMap<u64, WireVisualState>,
     pub frame_states: HashMap<u64, FrameVisualState>,
@@ -566,6 +567,11 @@ fn project_frame(frame: &GraphFrame, state: &NodeGraphProjectionState) -> FrameP
         .get(&frame.id)
         .copied()
         .unwrap_or((0.0, 0.0));
+    let size = state
+        .frame_size_overrides
+        .get(&frame.id)
+        .copied()
+        .unwrap_or(frame.size);
     FrameProjection {
         id: frame.id,
         title: frame.title.clone(),
@@ -577,7 +583,7 @@ fn project_frame(frame: &GraphFrame, state: &NodeGraphProjectionState) -> FrameP
             1.0,
         ),
         position: WorldPoint::new(frame.position.0 + offset.0, frame.position.1 + offset.1),
-        size: frame.size,
+        size,
         collapsed: frame.collapsed,
         contained_nodes: Vec::new(),
         state: *state

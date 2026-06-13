@@ -6,7 +6,9 @@ use halcyon::model::canvas::{
 };
 use halcyon::model::node_editor::*;
 use halcyon::model::node_graph::*;
-use halcyon::model::node_graph_projection::{NodeGraphProjection, NodeVisualState};
+use halcyon::model::node_graph_projection::{
+    FrameVisualState, NodeGraphProjection, NodeVisualState,
+};
 use halcyon::runtime::actions::ActionId;
 use halcyon::runtime::binding_registry::{BindingRegistry, InputPattern};
 
@@ -531,6 +533,108 @@ fn frame_drag_preview_and_transaction_move_captured_nodes() {
 }
 
 #[test]
+fn create_frame_around_selection_uses_projected_node_bounds() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(1, "graph");
+    let source = add_node(&mut document, &catalog, &registry, 10, (20.0, 30.0));
+    let sink = add_node(&mut document, &catalog, &registry, 20, (320.0, 80.0));
+    let projection = NodeGraphProjection::from_document(&document, &catalog, &registry).unwrap();
+    let mut session = NodeEditorSession::new();
+    session.selection.entities = vec![
+        CanvasEntityId::Node(source),
+        CanvasEntityId::Wire(99),
+        CanvasEntityId::Node(sink),
+    ];
+
+    let transaction = create_frame_around_selection_transaction(
+        &session.selection,
+        projection.nodes(),
+        DEFAULT_FRAME_PADDING,
+        "Selection",
+        (1, 2, 3),
+    )
+    .unwrap();
+    let source_bounds = projection
+        .nodes()
+        .iter()
+        .find(|node| node.id == source)
+        .unwrap()
+        .bounds();
+    let sink_bounds = projection
+        .nodes()
+        .iter()
+        .find(|node| node.id == sink)
+        .unwrap()
+        .bounds();
+    let min_x = source_bounds.x.min(sink_bounds.x);
+    let min_y = source_bounds.y.min(sink_bounds.y);
+    let max_x = (source_bounds.x + source_bounds.width).max(sink_bounds.x + sink_bounds.width);
+    let max_y = (source_bounds.y + source_bounds.height).max(sink_bounds.y + sink_bounds.height);
+
+    assert!(matches!(
+        transaction,
+        GraphTransaction::AddFrame {
+            ref title,
+            position,
+            size,
+            color,
+        } if title == "Selection"
+            && position == (min_x - DEFAULT_FRAME_PADDING, min_y - DEFAULT_FRAME_PADDING)
+            && size == (
+                max_x - min_x + DEFAULT_FRAME_PADDING * 2.0,
+                max_y - min_y + DEFAULT_FRAME_PADDING * 2.0
+            )
+            && color == (1, 2, 3)
+    ));
+}
+
+#[test]
+fn frame_resize_preview_and_transaction_use_session_authority() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(1, "graph");
+    let frame_id = add_frame(
+        &mut document,
+        &catalog,
+        &registry,
+        (0.0, 0.0),
+        (260.0, 160.0),
+    );
+    let mut session = NodeEditorSession::new();
+
+    assert!(session.begin_frame_resize(frame_id, (260.0, 160.0)));
+    assert!(session.update_frame_resize((320.0, 220.0)));
+    let coordinator = NodeFlowCoordinator::new();
+    let projected = coordinator
+        .build_node_graph_projection(NodeFlowInputs {
+            document: &document,
+            session: &session,
+            catalog: &catalog,
+            port_registry: &registry,
+            execution_overlay: None,
+        })
+        .unwrap();
+    let resized_frame = projected
+        .frames()
+        .iter()
+        .find(|frame| frame.id == frame_id)
+        .unwrap();
+
+    assert_eq!(document.frame(frame_id).unwrap().size, (260.0, 160.0));
+    assert_eq!(resized_frame.size, (320.0, 220.0));
+    assert_eq!(resized_frame.state, FrameVisualState::Resizing);
+
+    let transaction = session.commit_frame_resize(&document).unwrap();
+    assert!(session.frame_resize.is_none());
+    assert!(matches!(
+        transaction,
+        GraphTransaction::ResizeFrame {
+            frame_id: id,
+            new_size,
+        } if id == frame_id && new_size == (320.0, 220.0)
+    ));
+}
+
+#[test]
 fn coordinator_read_only_gate_blocks_graph_search_and_connect_intents() {
     let mut coordinator = NodeFlowCoordinator::new().with_config(NodeFlowConfig {
         read_only: true,
@@ -735,6 +839,13 @@ fn cancel_action_targets_active_session_layer_first() {
     let (catalog, registry) = catalog_and_registry();
     let mut document = NodeGraphDocument::new(1, "graph");
     let source = add_node(&mut document, &catalog, &registry, 10, (0.0, 0.0));
+    let frame_id = add_frame(
+        &mut document,
+        &catalog,
+        &registry,
+        (0.0, 0.0),
+        (260.0, 160.0),
+    );
     let projection = projection(&document, &catalog, &registry);
     let mut session = NodeEditorSession::new();
     session.apply_selection_intent(
@@ -761,5 +872,24 @@ fn cancel_action_targets_active_session_layer_first() {
         [NodeEditorIntent::Session(SessionIntent::Search(
             NodeSearchIntent::Close
         ))]
+    ));
+
+    session.close_search();
+    assert!(session.begin_frame_resize(frame_id, (260.0, 160.0)));
+    let intents = coordinator.action_intents(
+        ActionId::NODE_FLOW_CANCEL,
+        NodeFlowActionContext {
+            session: &session,
+            document: &document,
+            projection: Some(&projection),
+            pointer_position: None,
+            viewport_center: WorldPoint::new(0.0, 0.0),
+            grid_unit: 1.0,
+        },
+    );
+
+    assert!(matches!(
+        &intents[..],
+        [NodeEditorIntent::Session(SessionIntent::CancelFrameResize)]
     ));
 }
