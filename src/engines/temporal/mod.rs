@@ -6,6 +6,7 @@
 // and resolve logic; they have no widget, layout, or rendering dependencies.
 // =============================================================================
 
+pub mod containment;
 pub mod descriptors;
 pub mod hts_rows;
 pub mod interval_projection;
@@ -13,6 +14,7 @@ pub mod lane_layout;
 pub mod substrate;
 pub mod time_geometry;
 
+pub use containment::{ContainmentPolicy, ContainmentSource};
 pub use descriptors::{
     ArrowDescriptor, IntervalDescriptor, IntervalEdge, IntervalId, IntervalLayer, IntervalSource,
     IntervalStyle, MarkerDescriptor, MarkerStyle, RowBandDescriptor, TemporalDescriptors,
