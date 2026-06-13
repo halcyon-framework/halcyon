@@ -168,6 +168,8 @@ impl Default for NodeGraphProjectionConfig {
 
 #[derive(Debug, Clone, Default)]
 pub struct NodeGraphProjectionState {
+    pub revision_salt: u64,
+    pub node_offsets: HashMap<u64, (f64, f64)>,
     pub node_states: HashMap<u64, NodeVisualState>,
     pub wire_states: HashMap<u64, WireVisualState>,
     pub frame_states: HashMap<u64, FrameVisualState>,
@@ -225,7 +227,8 @@ impl NodeGraphProjection {
                 .revision()
                 .0
                 .saturating_mul(31)
-                .saturating_add(catalog.revision().0),
+                .saturating_add(catalog.revision().0)
+                .saturating_add(state.revision_salt),
         );
         let mut nodes = build_node_projections(document, catalog, registry, config, state)?;
         nodes.sort_by_key(|node| node.id);
@@ -328,12 +331,20 @@ fn build_node_projections(
                     node_id: graph_node.id,
                     type_id: graph_node.type_id,
                 })?;
+        let offset = state
+            .node_offsets
+            .get(&graph_node.id)
+            .copied()
+            .unwrap_or((0.0, 0.0));
         projections.push(project_node(
             document,
             registry,
             node_type,
             graph_node.id,
-            graph_node.position,
+            (
+                graph_node.position.0 + offset.0,
+                graph_node.position.1 + offset.1,
+            ),
             graph_node.title.clone(),
             graph_node.collapsed,
             *state

@@ -689,6 +689,15 @@ impl NodeEditorSession {
         execution: Option<&ExecutionOverlay>,
     ) -> NodeGraphProjectionState {
         let mut state = NodeGraphProjectionState::default();
+        state.revision_salt = self.revision.0;
+
+        if let Some(drag) = &self.drag {
+            for entity in &drag.entities {
+                if let CanvasEntityId::Node(id) = *entity {
+                    state.node_offsets.insert(id, drag.delta);
+                }
+            }
+        }
 
         for entity in &self.selection.entities {
             match *entity {

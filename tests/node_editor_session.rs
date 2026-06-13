@@ -387,6 +387,51 @@ fn coordinator_builds_projection_from_external_authorities() {
 }
 
 #[test]
+fn coordinator_projection_applies_session_drag_without_mutating_document() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(1, "graph");
+    let source = add_node(&mut document, &catalog, &registry, 10, (10.0, 20.0));
+    let projection = projection(&document, &catalog, &registry);
+    let mut session = NodeEditorSession::new();
+    session.apply_selection_intent(
+        SelectionIntent::Replace(CanvasEntityId::Node(source)),
+        &projection,
+    );
+    session.apply_selection_intent(
+        SelectionIntent::BeginMove {
+            anchor: WorldPoint::new(10.0, 20.0),
+            primary: CanvasEntityId::Node(source),
+        },
+        &projection,
+    );
+    session.apply_selection_intent(
+        SelectionIntent::UpdateMove {
+            delta: (15.0, -5.0),
+        },
+        &projection,
+    );
+    let coordinator = NodeFlowCoordinator::new();
+
+    let projected = coordinator
+        .build_node_graph_projection(NodeFlowInputs {
+            document: &document,
+            session: &session,
+            catalog: &catalog,
+            port_registry: &registry,
+            execution_overlay: None,
+        })
+        .unwrap();
+
+    assert_eq!(document.node(source).unwrap().position, (10.0, 20.0));
+    assert_eq!(projected.nodes()[0].position, WorldPoint::new(25.0, 15.0));
+    assert_eq!(
+        projected.nodes()[0].outputs[0].world_pos,
+        WorldPoint::new(205.0, 59.0)
+    );
+    assert!(projected.revision().0 > document.revision().0 * 31 + catalog.revision().0);
+}
+
+#[test]
 fn coordinator_read_only_gate_blocks_graph_search_and_connect_intents() {
     let mut coordinator = NodeFlowCoordinator::new().with_config(NodeFlowConfig {
         read_only: true,

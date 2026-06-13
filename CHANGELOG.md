@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.55.0-alpha] — 2026-06-13
+
+### Added
+- **Node graph session drag projection** (`src/model/node_graph_projection.rs`, `src/model/node_editor.rs`, `tests/node_editor_session.rs`) — added session-owned node projection offsets and session revision salting so move drag previews alter disposable node, port, wire, and frame projection geometry without mutating `NodeGraphDocument` authority. Gates: `check_health` 0 errors; `node_editor_session` 10/10; `node_graph_projection` 4/4.
+
 ## [0.54.0-alpha] — 2026-06-13
 
 ### Added
