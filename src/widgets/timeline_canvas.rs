@@ -438,7 +438,12 @@ impl Widget for TimelineCanvas {
             }
         };
 
-        cx.scene.push_rect(rect, bg, LAYER_CONTENT, None);
+        // SPEC-PM-007 INV-PM-007-3: the background fill is z-index 0, strictly
+        // below LAYER_CONTENT. It is pushed outside the clip opened below, so at
+        // the same z_layer it would order against the clipped content by clip_hash
+        // (FORBID-PM-007-1/2) and could overpaint it. z=0 forces it beneath all
+        // content via the primary z_layer sort, at every window size.
+        cx.scene.push_rect(rect, bg, 0, None);
         cx.scene.begin_clip(rect, None);
 
         // 2. Non-working shading.
