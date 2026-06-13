@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.61.0-alpha] — 2026-06-13
+
+### Fixed
+- **Node graph compound validator authority** (`src/model/node_graph.rs`, `tests/node_graph_model.rs`) — changed compound transaction execution so a supplied `GraphValidator` validates the whole compound exactly once while built-in child transaction validation still executes atomically on the cloned graph. Gates: `check_health` 0 errors; `node_graph_model` 9/9.
+
 ## [0.60.0-alpha] — 2026-06-13
 
 ### Added

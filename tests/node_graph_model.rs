@@ -1,3 +1,5 @@
+use std::cell::Cell;
+
 use halcyon::core::paint::Color;
 use halcyon::model::node_graph::*;
 
@@ -83,6 +85,27 @@ fn context<'a>(
         catalog,
         port_registry: registry,
         validator: None,
+    }
+}
+
+struct CountingValidator {
+    calls: Cell<u32>,
+    saw_compound: Cell<bool>,
+}
+
+impl GraphValidator for CountingValidator {
+    fn validate_transaction(
+        &self,
+        _graph: &NodeGraph,
+        transaction: &GraphTransaction,
+        _catalog: &NodeTypeCatalog,
+        _registry: &PortTypeRegistry,
+    ) -> Result<(), GraphError> {
+        self.calls.set(self.calls.get() + 1);
+        if matches!(transaction, GraphTransaction::Compound(_)) {
+            self.saw_compound.set(true);
+        }
+        Ok(())
     }
 }
 
@@ -279,6 +302,46 @@ fn compound_duplicate_selection_is_one_undo_step() {
     assert!(document.undo());
     assert_eq!(document.nodes().count(), 2);
     assert_eq!(document.connections().count(), 1);
+}
+
+#[test]
+fn compound_transaction_validator_runs_once_for_whole_transaction() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(77, "graph");
+    let validator = CountingValidator {
+        calls: Cell::new(0),
+        saw_compound: Cell::new(false),
+    };
+
+    let commit = document
+        .apply(
+            GraphTransaction::Compound(vec![
+                GraphTransaction::AddNode {
+                    type_id: 10,
+                    position: (0.0, 0.0),
+                    title: None,
+                },
+                GraphTransaction::AddNode {
+                    type_id: 20,
+                    position: (100.0, 0.0),
+                    title: None,
+                },
+            ]),
+            GraphTransactionContext {
+                catalog: &catalog,
+                port_registry: &registry,
+                validator: Some(&validator),
+            },
+        )
+        .unwrap();
+
+    assert_eq!(validator.calls.get(), 1);
+    assert!(validator.saw_compound.get());
+    assert_eq!(commit.revision, GraphRevision(1));
+    assert!(matches!(commit.delta, GraphDelta::Compound(_)));
+    assert_eq!(document.nodes().count(), 2);
+    assert!(document.undo());
+    assert_eq!(document.nodes().count(), 0);
 }
 
 #[test]

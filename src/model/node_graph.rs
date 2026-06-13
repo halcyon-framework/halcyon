@@ -683,6 +683,15 @@ fn execute_transaction(
         )?;
     }
 
+    execute_transaction_unvalidated(graph, next_id, transaction, context)
+}
+
+fn execute_transaction_unvalidated(
+    graph: &mut NodeGraph,
+    next_id: &mut u64,
+    transaction: &GraphTransaction,
+    context: GraphTransactionContext<'_>,
+) -> Result<GraphDelta, GraphError> {
     match transaction {
         GraphTransaction::AddNode {
             type_id,
@@ -880,7 +889,12 @@ fn execute_transaction(
 
             let mut deltas = Vec::with_capacity(transactions.len());
             for transaction in transactions {
-                deltas.push(execute_transaction(graph, next_id, transaction, context)?);
+                deltas.push(execute_transaction_unvalidated(
+                    graph,
+                    next_id,
+                    transaction,
+                    context,
+                )?);
             }
             Ok(GraphDelta::Compound(deltas))
         }
