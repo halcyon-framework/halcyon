@@ -33,7 +33,9 @@ use crate::core::ordered_selection::{
 };
 use crate::model::time::{TimeRange, Timestamp};
 
+use super::containment::ContainmentSource;
 use super::descriptors::{IntervalId, IntervalLayer, IntervalSource, TemporalInvalidationEvent};
+use super::emphasis::{EmphasisRelation, EmphasisState};
 use super::interval_projection::{IntervalProjection, TemporalFrameSnapshot};
 use super::lane_layout::{LaneLayoutEngine, LanePolicy};
 use super::time_geometry::{TimeGeometryEngine, TimeGeometryResolution};
@@ -117,6 +119,7 @@ pub struct TemporalSubstrate {
     lanes: LaneLayoutEngine,
     lane_policy: LanePolicy,
     selection: OrderedSelectionState<IntervalId>,
+    emphasis: EmphasisState,
     intents: Vec<TemporalIntent>,
     cursor: Option<Timestamp>,
     /// Per-frame geometry resolution (INV-335-G5): computed once at the end
@@ -142,6 +145,7 @@ impl TemporalSubstrate {
             lanes: LaneLayoutEngine::new(),
             lane_policy,
             selection: OrderedSelectionState::new(selection_mode),
+            emphasis: EmphasisState::new(),
             intents: Vec::new(),
             cursor: None,
             resolution,
@@ -275,6 +279,34 @@ impl TemporalSubstrate {
             .partition_point(|d| d.layer <= IntervalLayer::Primary);
         let oracle = PrimaryOracle { snapshot, lo, hi };
         reduce_ordered_selection(&mut self.selection, action, &oracle)
+    }
+
+    // -------------------------------------------------------------- emphasis
+
+    /// The emphasis state, parallel to `selection()` (SPEC-HAL-342). Valid
+    /// after this frame's `resolve_emphasis`.
+    pub fn emphasis(&self) -> &EmphasisState {
+        &self.emphasis
+    }
+
+    /// Set the hovered focus — the emphasis peer of `set_cursor`. Cheap;
+    /// resolution is deferred to `resolve_emphasis` (INV-342-E4).
+    pub fn set_emphasis_focus(&mut self, focus: Option<IntervalId>) {
+        self.emphasis.set_focus(focus);
+    }
+
+    /// Resolve the linked set for the current focus under `relation`, against
+    /// the current visible range. `containment` supplies the Containment
+    /// relation's data; `None` (or a flat source) degrades Containment to
+    /// Identity (INV-342-E7). Gated on focus/relation change (INV-342-E4); one
+    /// hop only (INV-342-E3).
+    pub fn resolve_emphasis(
+        &mut self,
+        relation: EmphasisRelation,
+        containment: Option<&dyn ContainmentSource>,
+    ) {
+        let visible = self.geometry.visible_range();
+        self.emphasis.resolve(relation, containment, visible);
     }
 
     // --------------------------------------------------------------- intents
