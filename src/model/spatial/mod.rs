@@ -138,6 +138,41 @@ pub enum SpatialRoutePlan {
     },
 }
 
+impl SpatialRoutePlan {
+    pub fn polyline(
+        points: &[Point],
+        head_anchor: Point,
+        head_dir: RouteDirection,
+    ) -> Option<Self> {
+        if !(2..=4).contains(&points.len()) {
+            return None;
+        }
+
+        let mut stored = [Point::zero(); 4];
+        for (index, point) in points.iter().enumerate() {
+            stored[index] = *point;
+        }
+
+        Some(Self::Polyline {
+            points: stored,
+            point_count: points.len(),
+            head_anchor,
+            head_dir,
+        })
+    }
+
+    pub fn polyline_points(&self) -> Option<&[Point]> {
+        match self {
+            SpatialRoutePlan::Polyline {
+                points,
+                point_count,
+                ..
+            } => Some(&points[..(*point_count).min(points.len())]),
+            SpatialRoutePlan::RightAngle(_) => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SpatialGuideRole {
     Active,
@@ -159,6 +194,28 @@ pub struct SpatialGuidePlan {
     pub end: f64,
 }
 
+impl SpatialGuidePlan {
+    pub const fn vertical(role: SpatialGuideRole, position: f64, start: f64, end: f64) -> Self {
+        Self {
+            axis: SpatialGuideAxis::Vertical,
+            role,
+            position,
+            start,
+            end,
+        }
+    }
+
+    pub const fn horizontal(role: SpatialGuideRole, position: f64, start: f64, end: f64) -> Self {
+        Self {
+            axis: SpatialGuideAxis::Horizontal,
+            role,
+            position,
+            start,
+            end,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SpatialOverlayAnchor {
     TopLeft,
@@ -173,6 +230,21 @@ pub struct SpatialOverlayPlan {
     pub offset: Point,
     pub size: RectF,
     pub edge_padding: f32,
+}
+
+impl SpatialOverlayPlan {
+    pub const fn anchored(anchor: SpatialOverlayAnchor, size: RectF, edge_padding: f32) -> Self {
+        Self {
+            anchor,
+            offset: Point::zero(),
+            size,
+            edge_padding,
+        }
+    }
+
+    pub const fn with_offset(self, offset: Point) -> Self {
+        Self { offset, ..self }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

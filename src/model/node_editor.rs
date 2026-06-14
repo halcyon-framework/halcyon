@@ -15,6 +15,7 @@ use crate::model::node_graph_projection::{
     NodeGraphProjectionError, NodeGraphProjectionState, NodeProjection, NodeVisualState, WireStyle,
     WireVisualState,
 };
+use crate::model::spatial::{SpatialGuideAxis, SpatialGuidePlan, SpatialGuideRole};
 use crate::runtime::actions::{ActionId, Shortcut};
 use crate::runtime::binding_registry::{
     Binding, BindingLayer, BindingPriority, BindingRegistry, InputPattern,
@@ -107,6 +108,30 @@ pub struct AlignmentGuide {
     pub position: f64,
     pub span_start: f64,
     pub span_end: f64,
+}
+
+impl From<AlignmentGuide> for SpatialGuidePlan {
+    fn from(value: AlignmentGuide) -> Self {
+        let axis = match value.axis {
+            AlignmentGuideAxis::Vertical => SpatialGuideAxis::Vertical,
+            AlignmentGuideAxis::Horizontal => SpatialGuideAxis::Horizontal,
+        };
+        let role = match value.role {
+            AlignmentGuideRole::ActiveSnap => SpatialGuideRole::Active,
+            AlignmentGuideRole::Structural => SpatialGuideRole::Structural,
+        };
+        SpatialGuidePlan {
+            axis,
+            role,
+            position: value.position,
+            start: value.span_start,
+            end: value.span_end,
+        }
+    }
+}
+
+pub fn spatial_guides_from_alignment_guides(guides: &[AlignmentGuide]) -> Vec<SpatialGuidePlan> {
+    guides.iter().copied().map(SpatialGuidePlan::from).collect()
 }
 
 #[derive(Debug, Clone, PartialEq)]

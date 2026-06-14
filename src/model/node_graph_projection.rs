@@ -2,13 +2,14 @@ use std::collections::{HashMap, HashSet};
 
 use crate::core::paint::Color;
 use crate::model::canvas::{
-    CanvasEntityId, CanvasHitRegion, CanvasPaintDescriptor, CanvasProjection, HitPriority,
-    ProjectedCanvasItem, ProjectionRevision, WorldPoint, WorldRect,
+    CanvasEntityId, CanvasHitRegion, CanvasPaintDescriptor, CanvasProjection, CanvasViewportState,
+    HitPriority, ProjectedCanvasItem, ProjectionRevision, WorldPoint, WorldRect,
 };
 use crate::model::node_graph::{
     GraphConnection, GraphFrame, NodeGraphDocument, NodeType, NodeTypeCatalog, PortDefinition,
     PortDirection, PortTypeRegistry,
 };
+use crate::model::spatial::{CanvasSpatialBridge, SpatialProjection, SpatialVisualPolicy};
 use crate::renderer::path::Path;
 
 const DEFAULT_NODE_WIDTH: f64 = 180.0;
@@ -293,6 +294,23 @@ impl NodeGraphProjection {
 
     pub fn canvas(&self) -> &CanvasProjection {
         &self.canvas
+    }
+
+    pub fn spatial_bridge(
+        &self,
+        viewport: Option<CanvasViewportState>,
+        visual_policy: SpatialVisualPolicy,
+    ) -> CanvasSpatialBridge {
+        CanvasSpatialBridge::from_canvas_projection(&self.canvas, viewport, visual_policy)
+    }
+
+    pub fn spatial_projection(
+        &self,
+        viewport: Option<CanvasViewportState>,
+        visual_policy: SpatialVisualPolicy,
+    ) -> SpatialProjection {
+        self.spatial_bridge(viewport, visual_policy)
+            .into_projection()
     }
 }
 

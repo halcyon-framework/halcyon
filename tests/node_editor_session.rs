@@ -10,6 +10,7 @@ use halcyon::model::node_graph::*;
 use halcyon::model::node_graph_projection::{
     FrameVisualState, NodeGraphProjection, NodeVisualState,
 };
+use halcyon::model::spatial::{SpatialGuideAxis, SpatialGuideRole};
 use halcyon::runtime::actions::ActionId;
 use halcyon::runtime::binding_registry::{BindingRegistry, InputPattern};
 
@@ -1291,6 +1292,14 @@ fn alignment_snap_resolves_edge_delta_and_vertical_guide() {
     assert_eq!(result.guides[0].axis, AlignmentGuideAxis::Vertical);
     assert_eq!(result.guides[0].role, AlignmentGuideRole::ActiveSnap);
     assert_eq!(result.guides[0].position, 205.0);
+
+    let spatial = spatial_guides_from_alignment_guides(&result.guides);
+    assert_eq!(spatial.len(), 1);
+    assert_eq!(spatial[0].axis, SpatialGuideAxis::Vertical);
+    assert_eq!(spatial[0].role, SpatialGuideRole::Active);
+    assert_eq!(spatial[0].position, result.guides[0].position);
+    assert_eq!(spatial[0].start, result.guides[0].span_start);
+    assert_eq!(spatial[0].end, result.guides[0].span_end);
 }
 
 #[test]
@@ -1354,5 +1363,12 @@ fn alignment_snap_adds_bounded_structural_guides_without_changing_delta() {
                 && guide.role == AlignmentGuideRole::Structural)
             .count()
             <= 1
+    );
+
+    let spatial = spatial_guides_from_alignment_guides(&result.guides);
+    assert!(
+        spatial
+            .iter()
+            .any(|guide| guide.role == SpatialGuideRole::Structural)
     );
 }

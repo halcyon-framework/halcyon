@@ -175,6 +175,51 @@ fn spatial_route_plan_carries_route_geometry_without_recomputing_it() {
 }
 
 #[test]
+fn spatial_polyline_route_plan_preserves_supplied_geometry() {
+    let points = [
+        Point::new(0.0, 1.0),
+        Point::new(12.0, 1.0),
+        Point::new(12.0, 24.0),
+    ];
+    let route =
+        SpatialRoutePlan::polyline(&points, Point::new(12.0, 24.0), RouteDirection::Right).unwrap();
+
+    match &route {
+        SpatialRoutePlan::Polyline {
+            point_count,
+            head_anchor,
+            head_dir,
+            ..
+        } => {
+            assert_eq!(*point_count, 3);
+            assert_eq!(route.polyline_points(), Some(points.as_slice()));
+            assert_eq!(*head_anchor, Point::new(12.0, 24.0));
+            assert_eq!(*head_dir, RouteDirection::Right);
+        }
+        SpatialRoutePlan::RightAngle(_) => panic!("expected polyline plan"),
+    }
+
+    assert_eq!(
+        SpatialRoutePlan::polyline(&points[..1], Point::zero(), RouteDirection::Right),
+        None
+    );
+    assert_eq!(
+        SpatialRoutePlan::polyline(
+            &[
+                Point::new(0.0, 0.0),
+                Point::new(1.0, 0.0),
+                Point::new(2.0, 0.0),
+                Point::new(3.0, 0.0),
+                Point::new(4.0, 0.0)
+            ],
+            Point::zero(),
+            RouteDirection::Right
+        ),
+        None
+    );
+}
+
+#[test]
 fn spatial_grid_realization_matches_affine_viewport() {
     let lines = realize_spatial_grid(
         RectF::new(10.0, 20.0, 128.0, 96.0),
@@ -211,6 +256,44 @@ fn spatial_overlay_rect_is_viewport_anchored() {
     );
 
     assert_eq!(rect, RectF::new(25.0, 86.0, 50.0, 20.0));
+}
+
+#[test]
+fn spatial_guide_and_overlay_constructors_are_domain_neutral() {
+    assert_eq!(
+        SpatialGuidePlan::vertical(SpatialGuideRole::Active, 12.0, 3.0, 44.0),
+        SpatialGuidePlan {
+            axis: SpatialGuideAxis::Vertical,
+            role: SpatialGuideRole::Active,
+            position: 12.0,
+            start: 3.0,
+            end: 44.0,
+        }
+    );
+    assert_eq!(
+        SpatialGuidePlan::horizontal(SpatialGuideRole::Structural, 9.0, -10.0, 30.0),
+        SpatialGuidePlan {
+            axis: SpatialGuideAxis::Horizontal,
+            role: SpatialGuideRole::Structural,
+            position: 9.0,
+            start: -10.0,
+            end: 30.0,
+        }
+    );
+    assert_eq!(
+        SpatialOverlayPlan::anchored(
+            SpatialOverlayAnchor::TopRight,
+            RectF::new(0.0, 0.0, 80.0, 24.0),
+            10.0
+        )
+        .with_offset(Point::new(-2.0, 6.0)),
+        SpatialOverlayPlan {
+            anchor: SpatialOverlayAnchor::TopRight,
+            offset: Point::new(-2.0, 6.0),
+            size: RectF::new(0.0, 0.0, 80.0, 24.0),
+            edge_padding: 10.0,
+        }
+    );
 }
 
 #[test]

@@ -1,7 +1,8 @@
 use halcyon::core::paint::Color;
-use halcyon::model::canvas::{CanvasEntityId, HitPriority, WorldPoint};
+use halcyon::model::canvas::{CanvasEntityId, CanvasViewportState, HitPriority, WorldPoint};
 use halcyon::model::node_graph::*;
 use halcyon::model::node_graph_projection::*;
+use halcyon::model::spatial::{SpatialCoordinateMode, SpatialHitPriority, SpatialVisualPolicy};
 use halcyon::renderer::path::PathCommand;
 
 fn catalog_and_registry() -> (NodeTypeCatalog, PortTypeRegistry) {
@@ -122,6 +123,44 @@ fn projects_nodes_ports_and_canvas_hit_regions() {
         }
     );
     assert_eq!(hit.priority, HitPriority::Port);
+}
+
+#[test]
+fn spatial_bridge_preserves_node_graph_canvas_projection_parity() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(1, "graph");
+    let source = add_node(&mut document, &catalog, &registry, 10, (10.0, 20.0));
+
+    let projection = NodeGraphProjection::from_document(&document, &catalog, &registry).unwrap();
+    let bridge = projection.spatial_bridge(
+        Some(CanvasViewportState::default()),
+        SpatialVisualPolicy::default(),
+    );
+    let spatial = bridge.projection();
+
+    assert_eq!(spatial.revision().0, projection.revision().0);
+    assert_eq!(
+        spatial.coordinate_mode(),
+        SpatialCoordinateMode::AffineSurface
+    );
+    assert_eq!(spatial.items().len(), projection.canvas().iter().count());
+    assert!(spatial.viewport().is_some());
+
+    let canvas_hit = projection
+        .canvas()
+        .hit_test(WorldPoint::new(190.0, 64.0))
+        .unwrap();
+    let spatial_hit = spatial.hit_test(WorldPoint::new(190.0, 64.0)).unwrap();
+    assert_eq!(
+        bridge.canvas_entity(spatial_hit.id),
+        Some(CanvasEntityId::Port {
+            node_id: source,
+            port_id: 0,
+            direction: PortDirection::Output
+        })
+    );
+    assert_eq!(bridge.canvas_entity(spatial_hit.id), Some(canvas_hit.id));
+    assert_eq!(spatial_hit.priority, SpatialHitPriority::Anchor);
 }
 
 #[test]
