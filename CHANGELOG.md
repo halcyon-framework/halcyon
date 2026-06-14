@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.76.9-alpha] — 2026-06-14
+
+### Changed
+- **SPEC-HAL-343 Spatial public contract guard** (`src/tests/spatial_public_contract.rs`, `src/tests/mod.rs`) — added an internal source-scan invariant proving public `Spatial*` type and enum variant names remain free of concrete domain vocabulary. Gates: `check_health` 0 errors; `spatial_public_names_remain_domain_neutral` 1/1.
+
 ## [0.76.8-alpha] — 2026-06-14
 
 ### Changed

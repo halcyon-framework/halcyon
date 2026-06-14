@@ -78,6 +78,7 @@ mod property_editor_intent_deferral;
 mod property_editor_shared_hts;
 mod route_geometry;
 mod scene_text_ownership;
+mod spatial_public_contract;
 mod svg_import;
 mod svg_path;
 mod tabular_substrate;
