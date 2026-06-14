@@ -8,7 +8,6 @@ use crate::model::canvas::{
     CanvasEntityId, CanvasHit, CanvasHitRegion, CanvasIntent, CanvasPaintDescriptor,
     CanvasProjection, CanvasTransform, CanvasViewportState, HitPriority, WorldPoint, WorldRect,
 };
-use crate::model::node_graph::PortDirection;
 use crate::renderer::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -1283,43 +1282,10 @@ fn spatial_item_id_for_canvas_hit(hit: CanvasHit) -> SpatialItemId {
 fn spatial_item_id_for_canvas(entity: CanvasEntityId, role_discriminator: u16) -> SpatialItemId {
     let mut value = 0xcbf29ce484222325u64;
     mix_u16(&mut value, role_discriminator);
-    match entity {
-        CanvasEntityId::Node(id) => {
-            mix_u8(&mut value, 1);
-            mix_u64(&mut value, id);
-        }
-        CanvasEntityId::Port {
-            node_id,
-            port_id,
-            direction,
-        } => {
-            mix_u8(&mut value, 2);
-            mix_u64(&mut value, node_id);
-            mix_u64(&mut value, port_id as u64);
-            mix_u8(
-                &mut value,
-                match direction {
-                    PortDirection::Input => 1,
-                    PortDirection::Output => 2,
-                },
-            );
-        }
-        CanvasEntityId::Wire(id) => {
-            mix_u8(&mut value, 3);
-            mix_u64(&mut value, id);
-        }
-        CanvasEntityId::Frame(id) => {
-            mix_u8(&mut value, 4);
-            mix_u64(&mut value, id);
-        }
-        CanvasEntityId::Annotation(id) => {
-            mix_u8(&mut value, 5);
-            mix_u64(&mut value, id);
-        }
-        CanvasEntityId::Custom(id) => {
-            mix_u8(&mut value, 6);
-            mix_u64(&mut value, id);
-        }
+    let identity = entity.stable_identity_parts();
+    mix_u8(&mut value, identity.kind);
+    for word in identity.words[..identity.word_count].iter().copied() {
+        mix_u64(&mut value, word);
     }
     SpatialItemId(value)
 }

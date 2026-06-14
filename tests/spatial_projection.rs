@@ -117,6 +117,49 @@ fn canvas_bridge_keeps_projection_revision_bounds_and_hit_parity() {
 }
 
 #[test]
+fn canvas_bridge_keeps_port_direction_identity_distinct() {
+    let input = CanvasEntityId::Port {
+        node_id: 1,
+        port_id: 2,
+        direction: PortDirection::Input,
+    };
+    let output = CanvasEntityId::Port {
+        node_id: 1,
+        port_id: 2,
+        direction: PortDirection::Output,
+    };
+    let projection = CanvasProjection::new(
+        ProjectionRevision(10),
+        vec![
+            item(
+                input,
+                WorldRect::new(0.0, 0.0, 12.0, 12.0),
+                10,
+                HitPriority::Port,
+            ),
+            item(
+                output,
+                WorldRect::new(20.0, 0.0, 12.0, 12.0),
+                20,
+                HitPriority::Port,
+            ),
+        ],
+    );
+
+    let bridge = CanvasSpatialBridge::from_canvas_projection(
+        &projection,
+        None,
+        SpatialVisualPolicy::default(),
+    );
+    let input_id = bridge.spatial_id_for_canvas(input).unwrap();
+    let output_id = bridge.spatial_id_for_canvas(output).unwrap();
+
+    assert_ne!(input_id, output_id);
+    assert_eq!(bridge.canvas_entity(input_id), Some(input));
+    assert_eq!(bridge.canvas_entity(output_id), Some(output));
+}
+
+#[test]
 fn canvas_bridge_maps_canvas_roles_to_neutral_spatial_roles() {
     let mut path = Path::new();
     path.move_to(0.0, 0.0);

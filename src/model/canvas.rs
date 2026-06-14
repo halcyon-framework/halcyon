@@ -74,6 +74,61 @@ pub enum CanvasEntityId {
     Custom(u64),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CanvasEntityIdentityParts {
+    pub(crate) kind: u8,
+    pub(crate) words: [u64; 3],
+    pub(crate) word_count: usize,
+}
+
+impl CanvasEntityId {
+    pub(crate) fn stable_identity_parts(self) -> CanvasEntityIdentityParts {
+        match self {
+            CanvasEntityId::Node(id) => CanvasEntityIdentityParts {
+                kind: 1,
+                words: [id, 0, 0],
+                word_count: 1,
+            },
+            CanvasEntityId::Port {
+                node_id,
+                port_id,
+                direction,
+            } => CanvasEntityIdentityParts {
+                kind: 2,
+                words: [
+                    node_id,
+                    port_id as u64,
+                    match direction {
+                        PortDirection::Input => 1,
+                        PortDirection::Output => 2,
+                    },
+                ],
+                word_count: 3,
+            },
+            CanvasEntityId::Wire(id) => CanvasEntityIdentityParts {
+                kind: 3,
+                words: [id, 0, 0],
+                word_count: 1,
+            },
+            CanvasEntityId::Frame(id) => CanvasEntityIdentityParts {
+                kind: 4,
+                words: [id, 0, 0],
+                word_count: 1,
+            },
+            CanvasEntityId::Annotation(id) => CanvasEntityIdentityParts {
+                kind: 5,
+                words: [id, 0, 0],
+                word_count: 1,
+            },
+            CanvasEntityId::Custom(id) => CanvasEntityIdentityParts {
+                kind: 6,
+                words: [id, 0, 0],
+                word_count: 1,
+            },
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ProjectedCanvasItem {
     pub id: CanvasEntityId,

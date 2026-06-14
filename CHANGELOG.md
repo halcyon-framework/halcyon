@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.76.2-alpha] — 2026-06-14
+
+### Changed
+- **SPEC-HAL-343 Canvas bridge identity boundary** (`src/model/canvas.rs`, `src/model/spatial/mod.rs`, `tests/spatial_projection.rs`) — moved Canvas entity stable identity decomposition into the Canvas compatibility layer so `src/model/spatial/` no longer depends directly on node graph port direction types, while preserving distinct spatial identities for input and output ports. Gates: `check_health` 0 errors; `spatial_projection` 26/26.
+
 ## [0.76.1-alpha] — 2026-06-14
 
 ### Changed
