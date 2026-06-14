@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.76.8-alpha] — 2026-06-14
+
+### Changed
+- **SPEC-HAL-343 Timeline route authority proof** (`src/tests/timeline_spatial.rs`) — added an internal invariant proving timeline arrow projections preserve SPEC-HAL-338 right-angle route geometry in both the route map and rendered route primitive without widening the public API. Gates: `check_health` 0 errors; `timeline_spatial_adapter_preserves_spec338_arrow_route_geometry` 1/1.
+
 ## [0.76.7-alpha] — 2026-06-14
 
 ### Fixed

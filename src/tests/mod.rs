@@ -90,6 +90,7 @@ mod temporal_substrate;
 mod time_model;
 mod timeline_canvas_geometry;
 mod timeline_canvas_hit;
+mod timeline_spatial;
 mod toast_manager;
 mod tree;
 mod tree_row_provider;
