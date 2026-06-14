@@ -9,18 +9,7 @@ const DOMAIN_NOUNS: &[&str] = &[
 
 #[test]
 fn spatial_public_names_remain_domain_neutral() {
-    let path = Path::new(SPATIAL_SOURCE_FILE);
-    assert!(
-        path.exists(),
-        "SPEC-HAL-343: spatial source file not found: {}",
-        SPATIAL_SOURCE_FILE
-    );
-    let content = fs::read_to_string(path).unwrap_or_else(|err| {
-        panic!(
-            "SPEC-HAL-343: failed to read {}: {}",
-            SPATIAL_SOURCE_FILE, err
-        )
-    });
+    let content = spatial_source();
 
     let mut violations = Vec::new();
     let mut enum_depth = 0usize;
@@ -78,6 +67,95 @@ fn spatial_public_names_remain_domain_neutral() {
     );
 }
 
+#[test]
+fn spatial_projection_public_api_has_no_mutation_channel() {
+    let content = spatial_source();
+    let mut violations = Vec::new();
+    let mut struct_depth = 0usize;
+    let mut impl_depth = 0usize;
+    let mut inside_projection_struct = false;
+    let mut inside_projection_impl = false;
+    let mut pending_signature: Option<(usize, String)> = None;
+
+    for (line_index, line) in content.lines().enumerate() {
+        let code = line.split("//").next().unwrap_or("").trim();
+        if code.is_empty() || code.starts_with("#[") {
+            continue;
+        }
+
+        if inside_projection_struct {
+            if struct_depth == 1 && code.starts_with("pub ") {
+                violations.push(format!(
+                    "{}:{}: SpatialProjection field is public",
+                    SPATIAL_SOURCE_FILE,
+                    line_index + 1
+                ));
+            }
+            struct_depth = enum_depth_after(struct_depth, code);
+            if struct_depth == 0 {
+                inside_projection_struct = false;
+            }
+            continue;
+        }
+
+        if inside_projection_impl {
+            if let Some((start_line, signature)) = &mut pending_signature {
+                signature.push(' ');
+                signature.push_str(code);
+                if code.contains('{') || code.ends_with(';') {
+                    push_mutation_signature_violation(*start_line, signature, &mut violations);
+                    pending_signature = None;
+                }
+            } else if impl_depth == 1 && code.starts_with("pub fn ") {
+                if code.contains('{') || code.ends_with(';') {
+                    push_mutation_signature_violation(line_index + 1, code, &mut violations);
+                } else {
+                    pending_signature = Some((line_index + 1, code.to_string()));
+                }
+            }
+
+            impl_depth = enum_depth_after(impl_depth, code);
+            if impl_depth == 0 {
+                inside_projection_impl = false;
+                pending_signature = None;
+            }
+            continue;
+        }
+
+        if code.starts_with("pub struct SpatialProjection") {
+            struct_depth = enum_depth_after(0, code);
+            inside_projection_struct = struct_depth > 0;
+            continue;
+        }
+
+        if code.starts_with("impl SpatialProjection") {
+            impl_depth = enum_depth_after(0, code);
+            inside_projection_impl = impl_depth > 0;
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "SPEC-HAL-343 violation: SpatialProjection must expose no mutation channel\n{}",
+        violations.join("\n")
+    );
+}
+
+fn spatial_source() -> String {
+    let path = Path::new(SPATIAL_SOURCE_FILE);
+    assert!(
+        path.exists(),
+        "SPEC-HAL-343: spatial source file not found: {}",
+        SPATIAL_SOURCE_FILE
+    );
+    fs::read_to_string(path).unwrap_or_else(|err| {
+        panic!(
+            "SPEC-HAL-343: failed to read {}: {}",
+            SPATIAL_SOURCE_FILE, err
+        )
+    })
+}
+
 fn public_spatial_type_name(code: &str) -> Option<&str> {
     ["pub struct ", "pub enum ", "pub trait "]
         .iter()
@@ -110,4 +188,35 @@ fn enum_depth_after(depth: usize, code: &str) -> usize {
     let opens = code.bytes().filter(|byte| *byte == b'{').count();
     let closes = code.bytes().filter(|byte| *byte == b'}').count();
     depth.saturating_add(opens).saturating_sub(closes)
+}
+
+fn push_mutation_signature_violation(
+    line_number: usize,
+    signature: &str,
+    violations: &mut Vec<String>,
+) {
+    if signature.contains("&mut self") || signature.contains("-> &mut") {
+        violations.push(format!(
+            "{}:{}: mutable SpatialProjection accessor: {}",
+            SPATIAL_SOURCE_FILE, line_number, signature
+        ));
+        return;
+    }
+
+    if public_fn_name(signature).is_some_and(|name| name.ends_with("_mut")) {
+        violations.push(format!(
+            "{}:{}: mutable-style SpatialProjection accessor name: {}",
+            SPATIAL_SOURCE_FILE, line_number, signature
+        ));
+    }
+}
+
+fn public_fn_name(signature: &str) -> Option<&str> {
+    signature
+        .strip_prefix("pub fn ")
+        .and_then(|rest| {
+            rest.split(|ch: char| ch == '(' || ch.is_whitespace())
+                .next()
+        })
+        .filter(|name| !name.is_empty())
 }

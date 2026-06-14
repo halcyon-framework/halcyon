@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.76.11-alpha] — 2026-06-14
+
+### Changed
+- **SPEC-HAL-343 Spatial projection mutation guard** (`src/tests/spatial_public_contract.rs`) — added an internal source-scan invariant proving `SpatialProjection` exposes no public mutable fields, mutable accessors, or mutable-style public accessors. Gates: `check_health` 0 errors; `spatial_projection_public_api_has_no_mutation_channel` 1/1.
+
 ## [0.76.10-alpha] — 2026-06-14
 
 ### Changed
