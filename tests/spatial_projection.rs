@@ -926,6 +926,10 @@ fn plot_spatial_adapter_translates_intents_without_mutation_authority() {
             screen_pos: Point::new(100.0, 50.0),
         })
     );
+    assert_eq!(
+        PlotSpatialAdapter.translate_intent(&SpatialIntent::KeyCommand(KeyCode::Delete), &context),
+        None
+    );
 }
 
 #[test]
@@ -1022,6 +1026,11 @@ fn timeline_spatial_adapter_translates_press_without_mutation_authority() {
             surface_pos: WorldPoint::new(50.0, 15.0),
             screen_pos: Point::new(50.0, 15.0),
         })
+    );
+    assert_eq!(
+        TimelineSpatialAdapter
+            .translate_intent(&SpatialIntent::KeyCommand(KeyCode::Delete), &context),
+        None
     );
 }
 

@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.76.5-alpha] — 2026-06-14
+
+### Changed
+- **SPEC-HAL-343 Adapter action-routing proof** (`tests/node_graph_projection.rs`, `tests/spatial_projection.rs`) — added node graph, timeline, and plot adapter assertions proving shared spatial key commands are not translated into domain mutation authority; delete/action routing remains owned by the domain command layers. Gates: `check_health` 0 errors; `spatial_projection` 26/26; `node_graph_projection` 8/8.
+
 ## [0.76.4-alpha] — 2026-06-14
 
 ### Changed

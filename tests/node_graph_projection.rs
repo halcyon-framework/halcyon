@@ -1,4 +1,4 @@
-use halcyon::core::event::{Modifiers, PointerButton};
+use halcyon::core::event::{KeyCode, Modifiers, PointerButton};
 use halcyon::core::math::Point;
 use halcyon::core::paint::Color;
 use halcyon::model::canvas::{
@@ -232,6 +232,11 @@ fn node_graph_spatial_adapter_translates_press_to_canvas_intent() {
             priority: HitPriority::Port,
             z_order: spatial_hit.z_order,
         })
+    );
+    assert_eq!(
+        NodeGraphSpatialAdapter
+            .translate_intent(&SpatialIntent::KeyCommand(KeyCode::Delete), &bridge),
+        None
     );
 }
 
