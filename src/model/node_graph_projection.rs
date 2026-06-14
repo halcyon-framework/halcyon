@@ -1,6 +1,10 @@
 use std::collections::{HashMap, HashSet};
 
+use crate::core::math::Point;
 use crate::core::paint::Color;
+use crate::engines::route_geometry::{
+    RouteDirection, RouteEndpoint, RouteParams, route_right_angle,
+};
 use crate::model::canvas::{
     CanvasEntityId, CanvasHit, CanvasHitRegion, CanvasIntent, CanvasPaintDescriptor,
     CanvasProjection, CanvasViewportState, HitPriority, ProjectedCanvasItem, ProjectionRevision,
@@ -11,8 +15,8 @@ use crate::model::node_graph::{
     PortDirection, PortTypeRegistry,
 };
 use crate::model::spatial::{
-    CanvasSpatialBridge, SpatialAdapter, SpatialHitPriority, SpatialIntent, SpatialProjection,
-    SpatialViewportState, SpatialVisualPolicy,
+    CanvasSpatialBridge, SpatialAdapter, SpatialHitPriority, SpatialIntent, SpatialItemId,
+    SpatialProjection, SpatialRoutePlan, SpatialViewportState, SpatialVisualPolicy,
 };
 use crate::renderer::path::Path;
 
@@ -321,8 +325,64 @@ impl NodeGraphProjection {
         viewport: Option<CanvasViewportState>,
         visual_policy: SpatialVisualPolicy,
     ) -> SpatialProjection {
-        self.spatial_bridge(viewport, visual_policy)
-            .into_projection()
+        let bridge = self.spatial_bridge(viewport, visual_policy);
+        let projection = bridge.projection();
+        SpatialProjection::from_parts(
+            projection.revision(),
+            projection.viewport(),
+            projection.coordinate_mode(),
+            projection.items().to_vec(),
+            projection.hit_regions().to_vec(),
+            node_graph_spatial_routes(&self.wires, &bridge),
+            projection.guides().to_vec(),
+            projection.overlays().to_vec(),
+            projection.visual_policy().clone(),
+        )
+    }
+}
+
+fn node_graph_spatial_routes(
+    wires: &[WireProjection],
+    bridge: &CanvasSpatialBridge,
+) -> HashMap<SpatialItemId, SpatialRoutePlan> {
+    let mut routes = HashMap::new();
+    for wire in wires {
+        let Some(route) = node_graph_wire_route_plan(wire) else {
+            continue;
+        };
+        let Some(spatial_id) = bridge.spatial_id_for_canvas(CanvasEntityId::Wire(wire.id)) else {
+            continue;
+        };
+        routes.insert(spatial_id, route);
+    }
+    routes
+}
+
+fn node_graph_wire_route_plan(wire: &WireProjection) -> Option<SpatialRoutePlan> {
+    match wire.style {
+        WireStyle::RightAngle => {
+            if wire.to_pos.x < wire.from_pos.x {
+                return None;
+            }
+            let stub = ((wire.to_pos.x - wire.from_pos.x) * 0.5) as f32;
+            let from = RouteEndpoint {
+                point: Point::new(wire.from_pos.x as f32, wire.from_pos.y as f32),
+                dir: RouteDirection::Right,
+            };
+            let to = RouteEndpoint {
+                point: Point::new(wire.to_pos.x as f32, wire.to_pos.y as f32),
+                dir: RouteDirection::Left,
+            };
+            Some(SpatialRoutePlan::RightAngle(route_right_angle(
+                from,
+                to,
+                RouteParams {
+                    stub,
+                    head_length: 0.0,
+                },
+            )))
+        }
+        WireStyle::Bezier | WireStyle::Straight => None,
     }
 }
 

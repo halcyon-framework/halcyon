@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.76.17-alpha] — 2026-06-14
+
+### Changed
+- **SPEC-HAL-343 node graph route plans** (`src/model/node_graph_projection.rs`, `tests/node_graph_projection.rs`) — enriched node graph spatial projections with SPEC-HAL-338-backed `SpatialRoutePlan` entries for forward right-angle wires while preserving the canvas compatibility bridge, and added parity proof that realized route geometry matches existing wire endpoints. Gates: `check_health` 0 errors; `node_graph_projection` 10/10.
+
 ## [0.76.16-alpha] — 2026-06-14
 
 ### Changed

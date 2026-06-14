@@ -9,7 +9,8 @@ use halcyon::model::node_graph::*;
 use halcyon::model::node_graph_projection::*;
 use halcyon::model::spatial::{
     SpatialAdapter, SpatialCoordinateMode, SpatialHitPriority, SpatialIntent, SpatialPointerFacts,
-    SpatialTransform, SpatialViewportState, SpatialVisualPolicy,
+    SpatialRoutePlan, SpatialTransform, SpatialViewportState, SpatialVisualPolicy,
+    realize_spatial_route_plan,
 };
 use halcyon::renderer::path::PathCommand;
 
@@ -331,6 +332,71 @@ fn projects_wire_from_connection_endpoints() {
             .collect::<Vec<_>>(),
         vec![(source, 1), (sink, 1)]
     );
+}
+
+#[test]
+fn node_graph_spatial_projection_carries_right_angle_route_plan() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(1, "graph");
+    let source = add_node(&mut document, &catalog, &registry, 10, (0.0, 0.0));
+    let sink = add_node(&mut document, &catalog, &registry, 20, (300.0, 0.0));
+    document
+        .apply(
+            GraphTransaction::AddConnection {
+                from_node: source,
+                from_port: 0,
+                to_node: sink,
+                to_port: 0,
+            },
+            context(&catalog, &registry),
+        )
+        .unwrap();
+
+    let config = NodeGraphProjectionConfig {
+        wire_style: WireStyle::RightAngle,
+        ..NodeGraphProjectionConfig::default()
+    };
+    let projection = NodeGraphProjection::build(
+        &document,
+        &catalog,
+        &registry,
+        &config,
+        &NodeGraphProjectionState::default(),
+    )
+    .unwrap();
+    let wire = &projection.wires()[0];
+    let bridge = projection.spatial_bridge(
+        Some(CanvasViewportState::default()),
+        SpatialVisualPolicy::default(),
+    );
+    let spatial_id = bridge
+        .spatial_id_for_canvas(CanvasEntityId::Wire(wire.id))
+        .unwrap();
+
+    assert!(bridge.projection().routes().is_empty());
+
+    let spatial = projection.spatial_projection(
+        Some(CanvasViewportState::default()),
+        SpatialVisualPolicy::default(),
+    );
+    let plan = spatial.routes().get(&spatial_id).unwrap();
+    let SpatialRoutePlan::RightAngle(route) = *plan else {
+        panic!("expected right-angle route plan");
+    };
+    assert_eq!(
+        route.points,
+        [
+            Point::new(180.0, 44.0),
+            Point::new(240.0, 44.0),
+            Point::new(240.0, 44.0),
+            Point::new(300.0, 44.0),
+        ]
+    );
+
+    let realized = realize_spatial_route_plan(*plan);
+    assert_eq!(realized.segments()[0].from, Point::new(180.0, 44.0));
+    assert_eq!(realized.segments()[0].to, Point::new(240.0, 44.0));
+    assert_eq!(realized.segments()[2].to, Point::new(300.0, 44.0));
 }
 
 #[test]
