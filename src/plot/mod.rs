@@ -532,6 +532,19 @@ pub struct Plot {
     pub color_scheme: PlotColorScheme,
 }
 
+const CHART_INFO_EDGE_PADDING: f32 = 8.0;
+
+pub(crate) fn chart_info_overlay_rect(viewport_rect: RectF) -> RectF {
+    resolve_spatial_overlay_rect(
+        viewport_rect,
+        SpatialOverlayPlan::anchored(
+            SpatialOverlayAnchor::TopLeft,
+            RectF::new(0.0, 0.0, 0.0, 0.0),
+            CHART_INFO_EDGE_PADDING,
+        ),
+    )
+}
+
 impl Plot {
     /// Create a new Plot with default axes (linear X, linear Y).
     pub fn new() -> Self {
@@ -3418,14 +3431,7 @@ impl Plot {
     fn paint_chart_info(&self, cx: &mut PaintContext, rect: RectF) {
         let font_size = 11.0;
         let line_h = 14.0;
-        let overlay_rect = resolve_spatial_overlay_rect(
-            rect,
-            SpatialOverlayPlan::anchored(
-                SpatialOverlayAnchor::TopLeft,
-                RectF::new(0.0, 0.0, 0.0, 0.0),
-                8.0,
-            ),
-        );
+        let overlay_rect = chart_info_overlay_rect(rect);
         let text_x = overlay_rect.x;
         let mut text_y = overlay_rect.y;
 

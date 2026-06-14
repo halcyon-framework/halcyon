@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.76.4-alpha] — 2026-06-14
+
+### Changed
+- **SPEC-HAL-343 Plot overlay placement proof** (`src/plot/mod.rs`, `src/tests/mod.rs`, `src/tests/plot_spatial_overlay.rs`) — routed the chart-info HUD through a crate-private `chart_info_overlay_rect` helper backed by `SpatialOverlayPlan` and added an internal invariant test proving the Plot paint path preserves viewport-edge padding across viewport movement and resize. Gates: `check_health` 0 errors; `plot_chart_info_overlay_preserves_viewport_edge_padding` 1/1.
+
 ## [0.76.3-alpha] — 2026-06-14
 
 ### Changed

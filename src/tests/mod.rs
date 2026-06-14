@@ -73,6 +73,7 @@ mod navigation_projection_boundary_guard;
 // mod listview_smoke;
 pub mod oracles;
 mod path_cache;
+mod plot_spatial_overlay;
 mod property_editor_intent_deferral;
 mod property_editor_shared_hts;
 mod route_geometry;
