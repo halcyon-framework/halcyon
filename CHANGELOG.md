@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.74.0-alpha] — 2026-06-14
+
+### Added
+- **SPEC-HAL-343 Spatial label bounds access** (`src/model/spatial/mod.rs`, `tests/spatial_projection.rs`) — added `SpatialProjection::label_bounds` and included projected `TextBounds` in `world_bounds` so shared fit, guide, alignment, and route consumers account for externally supplied label regions that extend beyond item geometry. Gates: `check_health` 0 errors; `spatial_projection` 22/22.
+
 ## [0.73.2-alpha] — 2026-06-14
 
 ### Fixed

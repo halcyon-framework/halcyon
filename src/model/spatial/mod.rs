@@ -821,6 +821,13 @@ impl SpatialProjection {
             .collect()
     }
 
+    pub fn label_bounds(&self) -> Vec<WorldRect> {
+        self.items
+            .iter()
+            .flat_map(|item| item.primitives.iter().filter_map(spatial_label_bounds))
+            .collect()
+    }
+
     pub fn hit_test(&self, point: WorldPoint) -> Option<SpatialHit> {
         let mut best: Option<(SpatialHitPriority, i32, usize, SpatialItemId)> = None;
         for (index, item) in self.items.iter().enumerate() {
@@ -852,8 +859,18 @@ impl SpatialProjection {
     pub fn world_bounds(&self) -> Option<WorldRect> {
         self.items
             .iter()
-            .map(|item| item.bounds)
+            .flat_map(|item| {
+                std::iter::once(item.bounds)
+                    .chain(item.primitives.iter().filter_map(spatial_label_bounds))
+            })
             .reduce(|bounds, next| bounds.union(&next))
+    }
+}
+
+fn spatial_label_bounds(primitive: &SpatialPrimitive) -> Option<WorldRect> {
+    match primitive {
+        SpatialPrimitive::TextBounds(rect) => Some(*rect),
+        _ => None,
     }
 }
 

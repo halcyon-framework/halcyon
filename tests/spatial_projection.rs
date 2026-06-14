@@ -232,6 +232,38 @@ fn canvas_bridge_projects_text_bounds_for_text_bearing_items() {
 }
 
 #[test]
+fn spatial_projection_world_bounds_include_label_bounds() {
+    let item_bounds = WorldRect::new(0.0, 0.0, 10.0, 10.0);
+    let label_bounds = WorldRect::new(20.0, -5.0, 30.0, 12.0);
+    let projection = SpatialProjection::from_parts(
+        SpatialProjectionRevision(3),
+        None,
+        SpatialCoordinateMode::AffineSurface,
+        vec![SpatialItem {
+            id: SpatialItemId::from_opaque(42),
+            role: SpatialItemRole::Item,
+            bounds: item_bounds,
+            z_order: 0,
+            primitives: vec![
+                SpatialPrimitive::Rect(item_bounds),
+                SpatialPrimitive::TextBounds(label_bounds),
+            ],
+        }],
+        Vec::new(),
+        Default::default(),
+        Vec::new(),
+        Vec::new(),
+        SpatialVisualPolicy::default(),
+    );
+
+    assert_eq!(projection.label_bounds(), vec![label_bounds]);
+    assert_eq!(
+        projection.world_bounds(),
+        Some(WorldRect::new(0.0, -5.0, 50.0, 15.0))
+    );
+}
+
+#[test]
 fn spatial_route_plan_carries_route_geometry_without_recomputing_it() {
     let plan = route_right_angle(
         RouteEndpoint {
