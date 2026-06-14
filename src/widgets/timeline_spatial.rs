@@ -455,17 +455,9 @@ fn push_arrows(
     routes: &mut HashMap<SpatialItemId, SpatialRoutePlan>,
 ) {
     for (index, arrow) in snapshot.frame.arrows.iter().enumerate() {
-        let Some((from, to)) = arrow_endpoints(snapshot, arrow) else {
+        let Some(plan) = timeline_arrow_route_plan(snapshot, arrow) else {
             continue;
         };
-        let plan = SpatialRoutePlan::RightAngle(route_right_angle(
-            from,
-            to,
-            RouteParams {
-                stub: ARROW_STUB,
-                head_length: ARROW_HEAD,
-            },
-        ));
         let id = timeline_spatial_id(TimelineProjectionKey::Arrow {
             index,
             from: arrow.from,
@@ -480,6 +472,21 @@ fn push_arrows(
         });
         routes.insert(id, plan);
     }
+}
+
+pub(crate) fn timeline_arrow_route_plan(
+    snapshot: &TimelineSpatialSnapshot,
+    arrow: &ArrowDescriptor,
+) -> Option<SpatialRoutePlan> {
+    let (from, to) = arrow_endpoints(snapshot, arrow)?;
+    Some(SpatialRoutePlan::RightAngle(route_right_angle(
+        from,
+        to,
+        RouteParams {
+            stub: ARROW_STUB,
+            head_length: ARROW_HEAD,
+        },
+    )))
 }
 
 fn push_markers(

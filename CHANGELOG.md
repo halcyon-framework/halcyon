@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.74.3-alpha] — 2026-06-14
+
+### Changed
+- **SPEC-HAL-343 Timeline route-plan sharing** (`src/widgets/timeline_canvas.rs`, `src/widgets/timeline_spatial.rs`) — moved timeline arrow route-plan construction behind the timeline spatial adapter helper and made paint consume the shared `SpatialRoutePlan` realization path, preserving TemporalSubstrate geometry authority and SPEC-HAL-338 route math ownership. Gates: `check_health` 0 errors; `spatial_projection` 23/23.
+
 ## [0.74.2-alpha] — 2026-06-14
 
 ### Changed

@@ -22,29 +22,26 @@ use std::rc::Rc;
 
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{Point, RectF, Size};
+use crate::core::math::{RectF, Size};
 use crate::core::ordered_selection::OrderedSelectionAction;
 use crate::core::paint::{Color, LAYER_CONTENT};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
-use crate::engines::route_geometry::{
-    RouteDirection, RouteEndpoint, RouteParams, route_right_angle,
-};
 pub use crate::engines::temporal::RowGeometry;
 use crate::engines::temporal::{
-    IntervalEdge, IntervalId, IntervalLayer, IntervalStyle, LaneLayoutEngine, MarkerStyle,
-    TemporalFrameSnapshot, TemporalIntent, TemporalSubstrate, TimeGeometryEngine,
+    IntervalId, IntervalLayer, IntervalStyle, LaneLayoutEngine, MarkerStyle, TemporalFrameSnapshot,
+    TemporalIntent, TemporalSubstrate, TimeGeometryEngine,
 };
 use crate::model::spatial::{
     SpatialAdapter, SpatialGestureClass, SpatialInteractionPolicy, SpatialProjection,
-    SpatialRoutePlan, SpatialRouteSegment, SpatialRouteSegmentAxis, SpatialVisualPolicy,
-    realize_spatial_route_plan,
+    SpatialRouteSegment, SpatialRouteSegmentAxis, SpatialVisualPolicy, realize_spatial_route_plan,
 };
 use crate::model::time::{TimeRange, Timestamp};
 use crate::renderer::path::Path;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::timeline_spatial::{
     TimelineProjectionSession, TimelineSpatialAdapter, TimelineSpatialSnapshot,
+    timeline_arrow_route_plan,
 };
 
 // Deterministic rendering constants (SPEC-HAL-336 §5).
@@ -467,6 +464,14 @@ impl Widget for TimelineCanvas {
         let snapshot = substrate.snapshot();
         let lanes = substrate.lanes();
         let geometry = substrate.geometry();
+        let spatial_snapshot = TimelineSpatialSnapshot::with_derived_revision(
+            rect,
+            resolution.clone(),
+            snapshot.clone(),
+            geometry.clone(),
+            self.rows.clone(),
+            lanes.lanes().to_vec(),
+        );
 
         let pad = cx.theme.list_geom.padding_x;
         let font_size = cx.theme.typography.font_size;
@@ -635,36 +640,9 @@ impl Widget for TimelineCanvas {
 
         // 7. Arrows (painted after primaries; preview overlays them).
         for a in &snapshot.arrows {
-            let (Some(fd), Some(td)) = (snapshot.interval(a.from), snapshot.interval(a.to)) else {
+            let Some(plan) = timeline_arrow_route_plan(&spatial_snapshot, a) else {
                 continue;
             };
-            let (Some(fi), Some(ti)) = (snapshot.index_of(a.from), snapshot.index_of(a.to)) else {
-                continue;
-            };
-            let (Some((f_ry, f_rh)), Some((t_ry, t_rh))) = (row_rect(fd.row), row_rect(td.row))
-            else {
-                continue;
-            };
-            let f_bar = interval_paint_rect(
-                rect.x + geometry.x_of(fd.range.start),
-                rect.x + geometry.x_of(fd.range.end),
-                f_ry,
-                f_rh,
-                lanes.lane_of(fi),
-                lanes.lane_count(fd.row),
-                BAR_MARGIN,
-                LANE_GAP,
-            );
-            let t_bar = interval_paint_rect(
-                rect.x + geometry.x_of(td.range.start),
-                rect.x + geometry.x_of(td.range.end),
-                t_ry,
-                t_rh,
-                lanes.lane_of(ti),
-                lanes.lane_count(td.row),
-                BAR_MARGIN,
-                LANE_GAP,
-            );
 
             let t = if a.critical { 2.0 } else { 1.0 };
             let color = if a.critical {
@@ -673,43 +651,6 @@ impl Widget for TimelineCanvas {
                 a.color.unwrap_or(arrow_default)
             };
 
-            // SPEC-HAL-338: IntervalEdge → directed endpoints (consumer-side
-            // translation); waypoints from the route geometry engine; the
-            // realization below is unchanged (INV-336-R8).
-            let from = RouteEndpoint {
-                point: Point::new(
-                    match a.from_edge {
-                        IntervalEdge::Start => f_bar.x,
-                        IntervalEdge::End => f_bar.x + f_bar.width,
-                    },
-                    f_bar.y + f_bar.height / 2.0,
-                ),
-                dir: match a.from_edge {
-                    IntervalEdge::Start => RouteDirection::Left,
-                    IntervalEdge::End => RouteDirection::Right,
-                },
-            };
-            let to = RouteEndpoint {
-                point: Point::new(
-                    match a.to_edge {
-                        IntervalEdge::Start => t_bar.x,
-                        IntervalEdge::End => t_bar.x + t_bar.width,
-                    },
-                    t_bar.y + t_bar.height / 2.0,
-                ),
-                dir: match a.to_edge {
-                    IntervalEdge::Start => RouteDirection::Left,
-                    IntervalEdge::End => RouteDirection::Right,
-                },
-            };
-            let plan = SpatialRoutePlan::RightAngle(route_right_angle(
-                from,
-                to,
-                RouteParams {
-                    stub: ARROW_STUB,
-                    head_length: ARROW_HEAD,
-                },
-            ));
             let route = realize_spatial_route_plan(plan);
 
             for segment in route.segments() {
