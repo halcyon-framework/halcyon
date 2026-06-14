@@ -1,4 +1,4 @@
-use halcyon::core::math::Point;
+use halcyon::core::math::{Point, RectF};
 use halcyon::engines::route_geometry::{
     RouteDirection, RouteEndpoint, RouteParams, route_right_angle,
 };
@@ -171,4 +171,43 @@ fn spatial_route_plan_carries_route_geometry_without_recomputing_it() {
         SpatialRoutePlan::RightAngle(carried) => assert_eq!(carried, plan),
         SpatialRoutePlan::Polyline { .. } => panic!("expected right-angle plan"),
     }
+}
+
+#[test]
+fn spatial_grid_realization_matches_affine_viewport() {
+    let lines = realize_spatial_grid(
+        RectF::new(10.0, 20.0, 128.0, 96.0),
+        SpatialTransform::identity(),
+        SpatialGridPolicy::default(),
+    );
+    let vertical: Vec<_> = lines
+        .iter()
+        .filter(|line| line.axis == SpatialGuideAxis::Vertical)
+        .collect();
+    let horizontal: Vec<_> = lines
+        .iter()
+        .filter(|line| line.axis == SpatialGuideAxis::Horizontal)
+        .collect();
+
+    assert_eq!(vertical.len(), 5);
+    assert_eq!(horizontal.len(), 4);
+    assert_eq!(vertical[0].rect, RectF::new(10.0, 20.0, 1.0, 96.0));
+    assert_eq!(vertical[0].role, SpatialGridLineRole::Major);
+    assert_eq!(vertical[4].rect, RectF::new(138.0, 20.0, 1.0, 96.0));
+    assert_eq!(vertical[4].role, SpatialGridLineRole::Major);
+}
+
+#[test]
+fn spatial_overlay_rect_is_viewport_anchored() {
+    let rect = resolve_spatial_overlay_rect(
+        RectF::new(10.0, 20.0, 200.0, 100.0),
+        SpatialOverlayPlan {
+            anchor: SpatialOverlayAnchor::BottomLeft,
+            offset: Point::new(3.0, -2.0),
+            size: RectF::new(0.0, 0.0, 50.0, 20.0),
+            edge_padding: 12.0,
+        },
+    );
+
+    assert_eq!(rect, RectF::new(25.0, 86.0, 50.0, 20.0));
 }

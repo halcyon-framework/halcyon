@@ -200,7 +200,30 @@ pub struct SpatialVisualPolicy {
     pub hud_background: Color,
     pub hud_border: Color,
     pub hud_text: Color,
+    pub hud_secondary_text: Color,
     pub hud_edge_padding: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SpatialGridPolicy {
+    pub enabled: bool,
+    pub base_spacing: f64,
+    pub major_every: u32,
+    pub min_screen_spacing: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SpatialGridLineRole {
+    Minor,
+    Major,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SpatialGridLine {
+    pub axis: SpatialGuideAxis,
+    pub role: SpatialGridLineRole,
+    pub world_position: f64,
+    pub rect: RectF,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -346,15 +369,57 @@ impl Default for SpatialViewportState {
 
 impl Default for SpatialVisualPolicy {
     fn default() -> Self {
+        Self::for_theme(true)
+    }
+}
+
+impl SpatialVisualPolicy {
+    pub fn for_theme(dark: bool) -> Self {
         let transparent = Color::from_linear(0.0, 0.0, 0.0, 0.0);
-        let background = Color::from_linear(0.055, 0.061, 0.071, 1.0);
-        let minor = Color::from_linear(1.0, 1.0, 1.0, 0.06);
-        let major = Color::from_linear(1.0, 1.0, 1.0, 0.16);
-        let active = Color::from_linear(0.35, 0.73, 1.0, 0.9);
-        let structural = Color::from_linear(0.76, 0.83, 0.91, 0.38);
-        let selected = Color::from_linear(0.20, 0.62, 1.0, 1.0);
-        let preview = Color::from_linear(0.50, 0.85, 0.55, 0.72);
-        let route = Color::from_linear(0.72, 0.78, 0.86, 1.0);
+        let (
+            background,
+            minor,
+            major,
+            active,
+            structural,
+            selected,
+            preview_fill,
+            route,
+            hud_background,
+            hud_border,
+            hud_text,
+            hud_secondary_text,
+        ) = if dark {
+            (
+                Color::from_srgb(0.025, 0.030, 0.040, 1.0),
+                Color::from_srgb(0.12, 0.14, 0.18, 0.42),
+                Color::from_srgb(0.18, 0.21, 0.27, 0.55),
+                Color::from_srgb(1.0, 0.24, 0.62, 0.88),
+                Color::from_srgb(1.0, 0.24, 0.62, 0.34),
+                Color::from_srgb(0.56, 0.78, 1.0, 0.88),
+                Color::from_srgb(0.38, 0.66, 1.0, 0.14),
+                Color::from_srgb(0.72, 0.78, 0.86, 1.0),
+                Color::from_srgb(0.05, 0.06, 0.08, 0.92),
+                Color::from_srgb(0.45, 0.50, 0.58, 0.55),
+                Color::WHITE,
+                Color::from_srgb(0.78, 0.83, 0.90, 1.0),
+            )
+        } else {
+            (
+                Color::from_srgb(0.965, 0.970, 0.975, 1.0),
+                Color::from_srgb(0.16, 0.18, 0.22, 0.09),
+                Color::from_srgb(0.12, 0.14, 0.18, 0.17),
+                Color::from_srgb(0.82, 0.0, 0.42, 0.78),
+                Color::from_srgb(0.82, 0.0, 0.42, 0.28),
+                Color::from_srgb(0.56, 0.78, 1.0, 0.88),
+                Color::from_srgb(0.38, 0.66, 1.0, 0.14),
+                Color::from_srgb(0.30, 0.34, 0.42, 1.0),
+                Color::from_srgb(0.98, 0.985, 0.99, 0.88),
+                Color::from_srgb(0.36, 0.40, 0.48, 0.34),
+                Color::from_srgb(0.12, 0.14, 0.18, 1.0),
+                Color::from_srgb(0.30, 0.34, 0.42, 1.0),
+            )
+        };
         Self {
             canvas_background: background,
             grid_minor: SpatialRoleVisual {
@@ -370,7 +435,7 @@ impl Default for SpatialVisualPolicy {
             active_guide: SpatialRoleVisual {
                 fill: transparent,
                 stroke: active,
-                stroke_width: 1.0,
+                stroke_width: 1.5,
             },
             structural_guide: SpatialRoleVisual {
                 fill: transparent,
@@ -383,8 +448,8 @@ impl Default for SpatialVisualPolicy {
                 stroke_width: 1.0,
             },
             drag_preview: SpatialRoleVisual {
-                fill: transparent,
-                stroke: preview,
+                fill: preview_fill,
+                stroke: selected,
                 stroke_width: 1.0,
             },
             handle_anchor: SpatialRoleVisual {
@@ -414,13 +479,25 @@ impl Default for SpatialVisualPolicy {
             },
             route_preview: SpatialRoleVisual {
                 fill: transparent,
-                stroke: preview,
+                stroke: preview_fill,
                 stroke_width: 1.0,
             },
-            hud_background: Color::from_linear(0.08, 0.09, 0.105, 0.94),
-            hud_border: Color::from_linear(1.0, 1.0, 1.0, 0.14),
-            hud_text: Color::from_linear(0.88, 0.91, 0.95, 1.0),
-            hud_edge_padding: 12.0,
+            hud_background,
+            hud_border,
+            hud_text,
+            hud_secondary_text,
+            hud_edge_padding: 22.0,
+        }
+    }
+}
+
+impl Default for SpatialGridPolicy {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            base_spacing: 32.0,
+            major_every: 4,
+            min_screen_spacing: 8.0,
         }
     }
 }
@@ -568,6 +645,92 @@ impl SpatialProjection {
             .map(|item| item.bounds)
             .reduce(|bounds, next| bounds.union(&next))
     }
+}
+
+pub fn realize_spatial_grid(
+    viewport: RectF,
+    transform: SpatialTransform,
+    policy: SpatialGridPolicy,
+) -> Vec<SpatialGridLine> {
+    if !policy.enabled || transform.zoom <= 0.0 {
+        return Vec::new();
+    }
+
+    let world_step = policy.base_spacing.max(1.0);
+    let spacing = (world_step * transform.zoom) as f32;
+    if spacing < policy.min_screen_spacing.max(1.0) {
+        return Vec::new();
+    }
+
+    let mut lines = Vec::new();
+    let major_every = policy.major_every.max(1) as i64;
+
+    let world_left = transform.offset_x;
+    let world_right = transform.offset_x + viewport.width as f64 / transform.zoom;
+    let first_x = (world_left / world_step).floor() as i64 - 1;
+    let last_x = (world_right / world_step).ceil() as i64 + 1;
+    for grid_x in first_x..=last_x {
+        let world_x = grid_x as f64 * world_step;
+        let x = stable_spatial_grid_line(
+            viewport.x + ((world_x - transform.offset_x) * transform.zoom) as f32,
+        );
+        if x < viewport.x - 1.0 || x > viewport.x + viewport.width + 1.0 {
+            continue;
+        }
+        lines.push(SpatialGridLine {
+            axis: SpatialGuideAxis::Vertical,
+            role: if grid_x.rem_euclid(major_every) == 0 {
+                SpatialGridLineRole::Major
+            } else {
+                SpatialGridLineRole::Minor
+            },
+            world_position: world_x,
+            rect: RectF::new(x, viewport.y, 1.0, viewport.height),
+        });
+    }
+
+    let world_top = transform.offset_y;
+    let world_bottom = transform.offset_y + viewport.height as f64 / transform.zoom;
+    let first_y = (world_top / world_step).floor() as i64 - 1;
+    let last_y = (world_bottom / world_step).ceil() as i64 + 1;
+    for grid_y in first_y..=last_y {
+        let world_y = grid_y as f64 * world_step;
+        let y = stable_spatial_grid_line(
+            viewport.y + ((world_y - transform.offset_y) * transform.zoom) as f32,
+        );
+        if y < viewport.y - 1.0 || y > viewport.y + viewport.height + 1.0 {
+            continue;
+        }
+        lines.push(SpatialGridLine {
+            axis: SpatialGuideAxis::Horizontal,
+            role: if grid_y.rem_euclid(major_every) == 0 {
+                SpatialGridLineRole::Major
+            } else {
+                SpatialGridLineRole::Minor
+            },
+            world_position: world_y,
+            rect: RectF::new(viewport.x, y, viewport.width, 1.0),
+        });
+    }
+
+    lines
+}
+
+pub fn resolve_spatial_overlay_rect(viewport: RectF, plan: SpatialOverlayPlan) -> RectF {
+    let width = plan.size.width;
+    let height = plan.size.height;
+    let left = viewport.x + plan.edge_padding + plan.offset.x;
+    let right = viewport.x + viewport.width - plan.edge_padding - width + plan.offset.x;
+    let top = viewport.y + plan.edge_padding + plan.offset.y;
+    let bottom = viewport.y + viewport.height - plan.edge_padding - height + plan.offset.y;
+
+    let (x, y) = match plan.anchor {
+        SpatialOverlayAnchor::TopLeft => (left, top),
+        SpatialOverlayAnchor::TopRight => (right, top),
+        SpatialOverlayAnchor::BottomLeft => (left, bottom),
+        SpatialOverlayAnchor::BottomRight => (right, bottom),
+    };
+    RectF::new(x, y, width, height)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -927,6 +1090,10 @@ fn spatial_hit_candidate_beats(
     candidate.0 > current.0
         || (candidate.0 == current.0
             && (candidate.1 > current.1 || (candidate.1 == current.1 && candidate.2 > current.2)))
+}
+
+fn stable_spatial_grid_line(value: f32) -> f32 {
+    value.round()
 }
 
 fn spatial_path_hit_test(path: &Path, point: WorldPoint, tolerance: f64) -> bool {

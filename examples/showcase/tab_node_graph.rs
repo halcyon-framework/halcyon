@@ -27,6 +27,11 @@ use halcyon::model::node_graph_projection::{
     FrameProjection, FrameVisualState, NodeGraphProjection, NodeProjection, NodeVisualState,
     PortProjection, WireProjection, WireStyle, WireVisualState, wire_path,
 };
+use halcyon::model::spatial::{
+    SpatialGridLineRole, SpatialGridPolicy, SpatialGuideRole, SpatialOverlayAnchor,
+    SpatialOverlayPlan, SpatialRoleVisual, SpatialTransform, SpatialVisualPolicy,
+    realize_spatial_grid, resolve_spatial_overlay_rect,
+};
 use halcyon::utils::id::WidgetInternalId;
 
 use super::ShowcaseScreen;
@@ -1532,39 +1537,33 @@ impl NodeGraphDemoWidget {
     }
 
     fn paint_overlay_text(&self, cx: &mut PaintContext, rect: RectF, canvas: &CanvasProjection) {
+        let policy = spatial_visual_policy(cx.theme);
         let panel_height = 58.0;
-        let panel_margin = 22.0;
-        let panel_width = (rect.width - 44.0).clamp(360.0, 520.0);
-        let panel = RectF::new(
-            rect.x + 22.0,
-            rect.y + rect.height - panel_height - panel_margin,
-            panel_width,
-            panel_height,
+        let panel_width = (rect.width - policy.hud_edge_padding * 2.0).clamp(360.0, 520.0);
+        let panel = resolve_spatial_overlay_rect(
+            rect,
+            SpatialOverlayPlan {
+                anchor: SpatialOverlayAnchor::BottomLeft,
+                offset: Point::zero(),
+                size: RectF::new(0.0, 0.0, panel_width, panel_height),
+                edge_padding: policy.hud_edge_padding,
+            },
         );
-        let fill = if cx.theme.is_dark() {
-            Color::from_srgb(0.05, 0.06, 0.08, 0.92)
-        } else {
-            Color::from_srgb(0.98, 0.985, 0.99, 0.88)
-        };
-        let border = if cx.theme.is_dark() {
-            Color::from_srgb(0.45, 0.50, 0.58, 0.55)
-        } else {
-            Color::from_srgb(0.36, 0.40, 0.48, 0.34)
-        };
+        cx.scene.push_rounded_rect(
+            panel,
+            policy.hud_background,
+            RoundedCorners::uniform(8.0),
+            30,
+            cx.scene_key,
+        );
         cx.scene
-            .push_rounded_rect(panel, fill, RoundedCorners::uniform(8.0), 30, cx.scene_key);
-        cx.scene
-            .push_border_rect(panel, border, 1.0, 31, cx.scene_key);
+            .push_border_rect(panel, policy.hud_border, 1.0, 31, cx.scene_key);
         paint_text_probe(
             cx,
             (panel.x + 14.0, panel.y + 14.0),
             "Node Graph Demo",
             13.0,
-            if cx.theme.is_dark() {
-                Color::WHITE
-            } else {
-                Color::from_srgb(0.12, 0.14, 0.18, 1.0)
-            },
+            policy.hud_text,
             32,
         );
         let stats = format!(
@@ -1585,11 +1584,7 @@ impl NodeGraphDemoWidget {
             (panel.x + 14.0, panel.y + 38.0),
             &meta,
             10.0,
-            if cx.theme.is_dark() {
-                Color::from_srgb(0.78, 0.83, 0.90, 1.0)
-            } else {
-                Color::from_srgb(0.30, 0.34, 0.42, 1.0)
-            },
+            policy.hud_secondary_text,
             32,
         );
     }
@@ -1636,8 +1631,12 @@ impl Widget for NodeGraphDemoWidget {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        cx.scene
-            .push_rect(rect, canvas_background(cx.theme), 0, cx.scene_key);
+        cx.scene.push_rect(
+            rect,
+            spatial_visual_policy(cx.theme).canvas_background,
+            0,
+            cx.scene_key,
+        );
 
         if let Some(projection) = self.current_projection() {
             self.paint_graph(cx, rect, &projection);
@@ -1974,25 +1973,14 @@ fn add_frame(
     }
 }
 
-fn canvas_background(theme: &Theme) -> Color {
-    if theme.is_dark() {
-        Color::from_srgb(0.025, 0.030, 0.040, 1.0)
-    } else {
-        Color::from_srgb(0.965, 0.970, 0.975, 1.0)
-    }
+fn spatial_visual_policy(theme: &Theme) -> SpatialVisualPolicy {
+    SpatialVisualPolicy::for_theme(theme.is_dark())
 }
 
-fn grid_colors(theme: &Theme) -> (Color, Color) {
-    if theme.is_dark() {
-        (
-            Color::from_srgb(0.12, 0.14, 0.18, 0.42),
-            Color::from_srgb(0.18, 0.21, 0.27, 0.55),
-        )
-    } else {
-        (
-            Color::from_srgb(0.16, 0.18, 0.22, 0.09),
-            Color::from_srgb(0.12, 0.14, 0.18, 0.17),
-        )
+fn spatial_guide_visual(policy: &SpatialVisualPolicy, role: SpatialGuideRole) -> SpatialRoleVisual {
+    match role {
+        SpatialGuideRole::Active => policy.active_guide,
+        SpatialGuideRole::Structural => policy.structural_guide,
     }
 }
 
@@ -2028,66 +2016,19 @@ fn fit_text(text: &str, width: f32, font_size: f32) -> String {
 }
 
 fn paint_grid(cx: &mut PaintContext, rect: RectF, transform: &CanvasTransform) {
-    let (minor, major) = grid_colors(cx.theme);
-    if transform.zoom <= 0.0 {
-        return;
-    }
-
-    let world_step = 32.0;
-    let spacing = (world_step * transform.zoom) as f32;
-    if spacing < 8.0 {
-        return;
-    }
-
-    let world_left = transform.offset_x;
-    let world_right = transform.offset_x + rect.width as f64 / transform.zoom;
-    let first_x = (world_left / world_step).floor() as i64 - 1;
-    let last_x = (world_right / world_step).ceil() as i64 + 1;
-    for grid_x in first_x..=last_x {
-        let world_x = grid_x as f64 * world_step;
-        let x = stable_grid_line(rect.x + ((world_x - transform.offset_x) * transform.zoom) as f32);
-        if x < rect.x - 1.0 || x > rect.x + rect.width + 1.0 {
-            continue;
-        }
-        let color = if grid_x.rem_euclid(4) == 0 {
-            major
-        } else {
-            minor
+    let policy = spatial_visual_policy(cx.theme);
+    for line in realize_spatial_grid(
+        rect,
+        SpatialTransform::from(*transform),
+        SpatialGridPolicy::default(),
+    ) {
+        let visual = match line.role {
+            SpatialGridLineRole::Minor => policy.grid_minor,
+            SpatialGridLineRole::Major => policy.grid_major,
         };
-        cx.scene.push_rect(
-            RectF::new(x, rect.y, 1.0, rect.height),
-            color,
-            1,
-            cx.scene_key,
-        );
+        cx.scene
+            .push_rect(line.rect, visual.stroke, 1, cx.scene_key);
     }
-
-    let world_top = transform.offset_y;
-    let world_bottom = transform.offset_y + rect.height as f64 / transform.zoom;
-    let first_y = (world_top / world_step).floor() as i64 - 1;
-    let last_y = (world_bottom / world_step).ceil() as i64 + 1;
-    for grid_y in first_y..=last_y {
-        let world_y = grid_y as f64 * world_step;
-        let y = stable_grid_line(rect.y + ((world_y - transform.offset_y) * transform.zoom) as f32);
-        if y < rect.y - 1.0 || y > rect.y + rect.height + 1.0 {
-            continue;
-        }
-        let color = if grid_y.rem_euclid(4) == 0 {
-            major
-        } else {
-            minor
-        };
-        cx.scene.push_rect(
-            RectF::new(rect.x, y, rect.width, 1.0),
-            color,
-            1,
-            cx.scene_key,
-        );
-    }
-}
-
-fn stable_grid_line(position: f32) -> f32 {
-    position.round()
 }
 
 fn paint_frame(
@@ -2249,24 +2190,18 @@ fn paint_alignment_guides(
     guides: &[AlignmentGuide],
 ) {
     let visible = visible_world_rect(origin, transform);
+    let policy = spatial_visual_policy(cx.theme);
 
     for guide in guides {
-        let (color, thickness) = match guide.role {
+        let visual = match guide.role {
             AlignmentGuideRole::ActiveSnap => {
-                if cx.theme.is_dark() {
-                    (Color::from_srgb(1.0, 0.24, 0.62, 0.88), 1.5)
-                } else {
-                    (Color::from_srgb(0.82, 0.0, 0.42, 0.78), 1.5)
-                }
+                spatial_guide_visual(&policy, SpatialGuideRole::Active)
             }
             AlignmentGuideRole::Structural => {
-                if cx.theme.is_dark() {
-                    (Color::from_srgb(1.0, 0.24, 0.62, 0.34), 1.0)
-                } else {
-                    (Color::from_srgb(0.82, 0.0, 0.42, 0.28), 1.0)
-                }
+                spatial_guide_visual(&policy, SpatialGuideRole::Structural)
             }
         };
+        let thickness = visual.stroke_width;
 
         match guide.axis {
             AlignmentGuideAxis::Vertical => {
@@ -2284,7 +2219,7 @@ fn paint_alignment_guides(
                 let height = (start.y - end.y).abs().max(1.0);
                 cx.scene.push_rect(
                     RectF::new(start.x - thickness * 0.5, y, thickness, height),
-                    color,
+                    visual.stroke,
                     24,
                     cx.scene_key,
                 );
@@ -2304,7 +2239,7 @@ fn paint_alignment_guides(
                 let width = (start.x - end.x).abs().max(1.0);
                 cx.scene.push_rect(
                     RectF::new(x, start.y - thickness * 0.5, width, thickness),
-                    color,
+                    visual.stroke,
                     24,
                     cx.scene_key,
                 );
@@ -2375,17 +2310,18 @@ fn paint_rubber_band(
     world_rect: WorldRect,
 ) {
     let rect = world_rect_to_screen(origin, transform, world_rect);
+    let policy = spatial_visual_policy(cx.theme);
     cx.scene.push_rounded_rect(
         rect,
-        Color::from_srgb(0.38, 0.66, 1.0, 0.14),
+        policy.drag_preview.fill,
         RoundedCorners::uniform(3.0),
         20,
         cx.scene_key,
     );
     cx.scene.push_border_rect(
         rect,
-        Color::from_srgb(0.56, 0.78, 1.0, 0.88),
-        1.0,
+        policy.drag_preview.stroke,
+        policy.drag_preview.stroke_width,
         21,
         cx.scene_key,
     );
