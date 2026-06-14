@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.76.19-alpha] — 2026-06-14
+
+### Fixed
+- **SPEC-HAL-344 Console FPS remediation** (`src/widgets/console.rs`, `src/renderer/wgpu_renderer.rs`, `examples/showcase/main.rs`) — cached Console wrap segmentation, retained shaped runs under a hard cap, removed duplicate paint-side shaping for unselected Console text, and cached renderer font metrics per text-quad build pass to eliminate per-primitive CoreText font construction in Showcase Console. Gate: `check_health` 0 errors; Console-active Showcase verified at 120-121 fps.
+
 ## [0.76.18-alpha] — 2026-06-14
 
 ### Changed

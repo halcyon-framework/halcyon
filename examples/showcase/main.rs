@@ -1284,13 +1284,7 @@ impl Screen for ShowcaseScreen {
 
         // Console tab streams live log output while it is the active tab.
         if self.current_section == Section::Console {
-            // TEMPORARY DIAGNOSTIC — REMOVE AFTER fps reading (TASK-CONSOLE-FPS-DIAG-PROBE).
-            let __tick_t = std::time::Instant::now();
             self.console_tick(tree);
-            let __tick_ms = __tick_t.elapsed().as_secs_f64() * 1000.0;
-            if __tick_ms > 2.0 {
-                eprintln!("[HAL-DIAG] console_tick {:.2} ms", __tick_ms);
-            }
         }
 
         // Layout tab: live word/char count from the workspace editor.

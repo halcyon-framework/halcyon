@@ -14,7 +14,7 @@ use std::rc::Rc;
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::{Color, LAYER_CONTENT, LAYER_OVERLAY, RoundedCorners, TextBackgroundSpan};
+use crate::core::paint::{Color, LAYER_CONTENT, LAYER_OVERLAY, TextBackgroundSpan};
 use crate::core::sliding_window::SlidingWindow;
 use crate::core::text_selection::{find_word_boundaries, hit_test_run, x_for_offset};
 use crate::core::widget::{
@@ -774,6 +774,7 @@ fn entry_index_from_y_exact(
 }
 
 /// A segment of text within a wrapped visual line.
+#[derive(Clone)]
 pub(crate) struct WrappedSegment {
     span_index: usize,
     byte_start: usize,
@@ -783,17 +784,71 @@ pub(crate) struct WrappedSegment {
 }
 
 /// A single visual line within a wrapped entry.
+#[derive(Clone)]
 pub(crate) struct WrappedLine {
     segments: Vec<WrappedSegment>,
 }
 
 /// SPEC-PM-016 (Console port): a shaped run plus the frame generation in which
 /// it was last used. Mirrors ListView's `CachedRun`. Keyed by the exact shaped
-/// text; `gen` drives eviction (entries untouched since the previous frame are
-/// dropped), and a font-size change clears the whole cache.
+/// text; `gen` drives hard-cap LRU eviction, and a font-size change clears the
+/// whole cache.
 struct CachedConsoleRun {
     run: crate::core::text_engine::GlyphRun,
     r#gen: u64,
+}
+
+const CONSOLE_SHAPE_CACHE_MAX_ENTRIES: usize = 4096;
+
+#[derive(Hash, Eq, PartialEq)]
+struct ConsoleWrapCacheKey {
+    available_width_bits: u32,
+    font_size_bits: u32,
+    spans: String,
+}
+
+struct CachedWrappedConsoleLine {
+    lines: Vec<WrappedLine>,
+    r#gen: u64,
+}
+
+fn trim_console_shape_cache(cache: &mut std::collections::HashMap<String, CachedConsoleRun>) {
+    if cache.len() <= CONSOLE_SHAPE_CACHE_MAX_ENTRIES {
+        return;
+    }
+
+    let remove_count = cache.len() - CONSOLE_SHAPE_CACHE_MAX_ENTRIES;
+    let mut oldest: Vec<(String, u64)> = cache
+        .iter()
+        .map(|(key, entry)| (key.clone(), entry.r#gen))
+        .collect();
+    oldest.sort_unstable_by_key(|(_, generation)| *generation);
+
+    for (key, _) in oldest.into_iter().take(remove_count) {
+        cache.remove(&key);
+    }
+}
+
+fn console_wrap_cache_key(
+    line: &ConsoleLine,
+    available_width: f32,
+    font_size: f32,
+) -> ConsoleWrapCacheKey {
+    let mut spans = String::new();
+    spans.push_str(&line.spans.len().to_string());
+    spans.push('|');
+    for span in &line.spans {
+        spans.push_str(&span.text.len().to_string());
+        spans.push(':');
+        spans.push_str(&span.text);
+        spans.push('|');
+    }
+
+    ConsoleWrapCacheKey {
+        available_width_bits: available_width.to_bits(),
+        font_size_bits: font_size.to_bits(),
+        spans,
+    }
 }
 
 /// Ensure `text` is shaped in `cache` (shaping only on a miss), stamp the entry
@@ -946,6 +1001,56 @@ fn compute_wrapped_lines_cached(
         });
     }
 
+    lines
+}
+
+fn console_scene_run(
+    text: &str,
+    width: f32,
+    font_size: f32,
+    metrics: crate::core::text_engine::TextMetrics,
+) -> crate::core::text_engine::GlyphRun {
+    crate::core::text_engine::GlyphRun {
+        glyphs: Vec::new(),
+        width,
+        height: metrics.line_height,
+        text: text.to_string(),
+        font_size,
+        ascent: metrics.ascent,
+        descent: metrics.descent,
+    }
+}
+
+fn cached_wrapped_lines(
+    line: &ConsoleLine,
+    available_width: f32,
+    font_size: f32,
+    text_engine: &mut dyn crate::core::text_engine::TextEngine,
+    shape_cache: &mut std::collections::HashMap<String, CachedConsoleRun>,
+    wrap_cache: &mut std::collections::HashMap<ConsoleWrapCacheKey, CachedWrappedConsoleLine>,
+    r#gen: u64,
+) -> Vec<WrappedLine> {
+    let key = console_wrap_cache_key(line, available_width, font_size);
+    if let Some(entry) = wrap_cache.get_mut(&key) {
+        entry.r#gen = r#gen;
+        return entry.lines.clone();
+    }
+
+    let lines = compute_wrapped_lines_cached(
+        line,
+        available_width,
+        font_size,
+        text_engine,
+        shape_cache,
+        r#gen,
+    );
+    wrap_cache.insert(
+        key,
+        CachedWrappedConsoleLine {
+            lines: lines.clone(),
+            r#gen,
+        },
+    );
     lines
 }
 
@@ -2024,6 +2129,10 @@ pub struct ConsoleBody {
     /// since the previous frame are evicted via `shape_gen`. `RefCell` because
     /// paint takes `&self`.
     shape_cache: RefCell<std::collections::HashMap<String, CachedConsoleRun>>,
+    /// SPEC-HAL-344: cached wrap segmentation for exact entry text at the active
+    /// width/font. Stores only wrapped segment geometry; GlyphRuns remain owned
+    /// by `shape_cache`.
+    wrap_cache: RefCell<std::collections::HashMap<ConsoleWrapCacheKey, CachedWrappedConsoleLine>>,
     /// Monotonic frame generation, bumped at the start of each paint and stamped
     /// onto every cache entry touched that frame; drives eviction.
     shape_gen: Cell<u64>,
@@ -2037,6 +2146,7 @@ impl ConsoleBody {
             id: WidgetInternalId::new(),
             state,
             shape_cache: RefCell::new(std::collections::HashMap::new()),
+            wrap_cache: RefCell::new(std::collections::HashMap::new()),
             shape_gen: Cell::new(0),
             shaped_font_size: Cell::new(0.0),
         }
@@ -2088,37 +2198,33 @@ impl Widget for ConsoleBody {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        // TEMPORARY DIAGNOSTIC — REMOVE AFTER fps reading (TASK-CONSOLE-FPS-DIAG-PROBE).
-        struct PaintTimer(std::time::Instant);
-        impl Drop for PaintTimer {
-            fn drop(&mut self) {
-                let ms = self.0.elapsed().as_secs_f64() * 1000.0;
-                if ms > 2.0 {
-                    eprintln!("[HAL-DIAG] ConsoleBody::paint {:.2} ms", ms);
-                }
-            }
-        }
-        let _paint_timer = PaintTimer(std::time::Instant::now());
-
         let state = self.state.borrow();
         let row_h = state.config.row_height;
         let font_size = state.config.font_size;
         let pad_left = state.config.padding_left;
         let is_wrap = state.config.overflow == ConsoleOverflowMode::Wrap;
 
-        // SPEC-PM-016 (Console port): per-frame cache maintenance. Bump the frame
-        // generation, drop the whole cache if the font size changed, then evict
-        // entries not used since the previous frame (keeps the cache bounded to
-        // the visible working set). Shaping below reuses the survivors.
+        // SPEC-PM-016 / SPEC-HAL-344: bump the frame generation, clear shaped
+        // runs on font-size changes, and otherwise keep them until the hard LRU
+        // cap evicts oldest entries. Wrap segmentation remains visible-set scoped.
         let shape_gen = self.shape_gen.get().wrapping_add(1);
         self.shape_gen.set(shape_gen);
+        let font_size_changed = (self.shaped_font_size.get() - font_size).abs() > f32::EPSILON;
         {
             let mut sc = self.shape_cache.borrow_mut();
-            if (self.shaped_font_size.get() - font_size).abs() > f32::EPSILON {
+            if font_size_changed {
                 sc.clear();
                 self.shaped_font_size.set(font_size);
             }
-            sc.retain(|_, entry| entry.r#gen + 1 >= shape_gen);
+            trim_console_shape_cache(&mut sc);
+        }
+        {
+            let mut wc = self.wrap_cache.borrow_mut();
+            if font_size_changed {
+                wc.clear();
+            } else {
+                wc.retain(|_, entry| entry.r#gen + 1 >= shape_gen);
+            }
         }
 
         if state.effective_line_count() == 0 {
@@ -2186,12 +2292,14 @@ impl Widget for ConsoleBody {
             for vis in &vis_entries {
                 let wrapped = {
                     let mut sc = self.shape_cache.borrow_mut();
-                    compute_wrapped_lines_cached(
+                    let mut wc = self.wrap_cache.borrow_mut();
+                    cached_wrapped_lines(
                         &vis.line,
                         available_width,
                         font_size,
                         cx.text_engine,
                         &mut sc,
+                        &mut wc,
                         shape_gen,
                     )
                 };
@@ -2233,17 +2341,24 @@ impl Widget for ConsoleBody {
                             color = color.with_alpha(color.a * 0.5);
                         }
 
-                        let run = {
-                            let mut sc = self.shape_cache.borrow_mut();
-                            cached_shape(&mut sc, shape_gen, cx.text_engine, seg_text, font_size)
-                        };
-
                         let global_byte_start = span_byte_starts[seg.span_index] + seg.byte_start;
                         let global_byte_end = span_byte_starts[seg.span_index] + seg.byte_end;
                         let mut backgrounds = Vec::new();
+                        let mut shaped_run = None;
 
                         if let Some((sel_start, sel_end)) = vis.sel_range {
                             if sel_end > global_byte_start && sel_start < global_byte_end {
+                                let run = {
+                                    let mut sc = self.shape_cache.borrow_mut();
+                                    cached_shape(
+                                        &mut sc,
+                                        shape_gen,
+                                        cx.text_engine,
+                                        seg_text,
+                                        font_size,
+                                    )
+                                };
+
                                 let os = sel_start.max(global_byte_start) - global_byte_start;
                                 let oe = sel_end.min(global_byte_end) - global_byte_start;
                                 let x0 = x_for_offset(&run, os);
@@ -2257,8 +2372,13 @@ impl Widget for ConsoleBody {
                                         color: sel_color,
                                     });
                                 }
+                                shaped_run = Some(run);
                             }
                         }
+
+                        let run = shaped_run.unwrap_or_else(|| {
+                            console_scene_run(seg_text, seg.width, font_size, font_metrics)
+                        });
 
                         if backgrounds.is_empty() {
                             cx.text_engine

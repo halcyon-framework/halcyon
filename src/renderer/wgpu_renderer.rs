@@ -5658,6 +5658,7 @@ impl WgpuRenderer {
         scale_factor: f32,
     ) -> Vec<TextQuad> {
         let mut text_quads = Vec::new();
+        let mut metrics_cache = std::collections::HashMap::new();
 
         for prim in primitives.iter() {
             if let PrimitiveData::Text {
@@ -5697,10 +5698,17 @@ impl WgpuRenderer {
                 let (glyph_run, glyph_keys) = self.text_engine.shape_with_keys(text, *font_size);
 
                 // Get font metrics for baseline calculation
-                let metrics = self
-                    .text_engine
-                    .backend_mut()
-                    .font_metrics(*font_size, scale_factor);
+                let metrics_key = (font_size.to_bits(), scale_factor.to_bits());
+                let metrics = if let Some(metrics) = metrics_cache.get(&metrics_key) {
+                    *metrics
+                } else {
+                    let metrics = self
+                        .text_engine
+                        .backend_mut()
+                        .font_metrics(*font_size, scale_factor);
+                    metrics_cache.insert(metrics_key, metrics);
+                    metrics
+                };
 
                 // SPEC-066 Fix: single-snap model - snap origin ONCE here
                 let origin_phys_x = (position.x * scale_factor).floor();
