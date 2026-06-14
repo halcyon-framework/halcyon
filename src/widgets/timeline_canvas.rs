@@ -36,11 +36,16 @@ use crate::engines::temporal::{
     TemporalFrameSnapshot, TemporalIntent, TemporalSubstrate, TimeGeometryEngine,
 };
 use crate::model::spatial::{
-    SpatialRoutePlan, SpatialRouteSegment, SpatialRouteSegmentAxis, realize_spatial_route_plan,
+    SpatialAdapter, SpatialGestureClass, SpatialInteractionPolicy, SpatialProjection,
+    SpatialProjectionRevision, SpatialRoutePlan, SpatialRouteSegment, SpatialRouteSegmentAxis,
+    SpatialVisualPolicy, realize_spatial_route_plan,
 };
 use crate::model::time::{TimeRange, Timestamp};
 use crate::renderer::path::Path;
 use crate::utils::id::WidgetInternalId;
+use crate::widgets::timeline_spatial::{
+    TimelineProjectionSession, TimelineSpatialAdapter, TimelineSpatialSnapshot,
+};
 
 // Deterministic rendering constants (SPEC-HAL-336 §5).
 pub(crate) const BAR_MARGIN: f32 = 2.0;
@@ -53,9 +58,9 @@ pub(crate) const DASH_LEN: f32 = 4.0;
 pub(crate) const DASH_GAP: f32 = 3.0;
 const OUTLINE: f32 = 1.0;
 const HATCH_PITCH: f32 = 4.0;
-const ARROW_STUB: f32 = 8.0;
-const ARROW_HEAD: f32 = 5.0;
-const MARKER_GLYPH: f32 = 8.0;
+pub(crate) const ARROW_STUB: f32 = 8.0;
+pub(crate) const ARROW_HEAD: f32 = 5.0;
+pub(crate) const MARKER_GLYPH: f32 = 8.0;
 pub(crate) const RESIZE_GRIP: f32 = 4.0;
 
 /// SPEC-HAL-336 §2: interaction policy. Display renders and navigates the
@@ -244,6 +249,51 @@ impl TimelineCanvas {
         self.pan_modifier = held;
         if !held {
             self.pan = None;
+        }
+    }
+
+    /// Returns the current Timeline snapshot for read-only spatial projection.
+    pub fn spatial_snapshot(&self, rect: RectF) -> TimelineSpatialSnapshot {
+        let substrate = self.substrate.borrow();
+        TimelineSpatialSnapshot::new(
+            SpatialProjectionRevision(0),
+            rect,
+            substrate.resolution().clone(),
+            substrate.snapshot().clone(),
+            substrate.geometry().clone(),
+            self.rows.clone(),
+            substrate.lanes().lanes().to_vec(),
+        )
+    }
+
+    /// Builds a read-only spatial projection over current Timeline geometry.
+    pub fn spatial_projection(&self, rect: RectF) -> SpatialProjection {
+        self.spatial_projection_with_policy(rect, SpatialVisualPolicy::default())
+    }
+
+    /// Builds a read-only spatial projection over current Timeline geometry.
+    pub fn spatial_projection_with_policy(
+        &self,
+        rect: RectF,
+        visual_policy: SpatialVisualPolicy,
+    ) -> SpatialProjection {
+        let snapshot = self.spatial_snapshot(rect);
+        TimelineSpatialAdapter.build_projection(
+            &snapshot,
+            &TimelineProjectionSession,
+            None,
+            &visual_policy,
+        )
+    }
+
+    /// Shared domain-neutral interaction policy facts for Timeline gestures.
+    pub fn spatial_interaction_policy(&self) -> SpatialInteractionPolicy {
+        SpatialInteractionPolicy {
+            pan_gesture: SpatialGestureClass::SpacePrimaryDrag,
+            rubber_band_gesture: SpatialGestureClass::Disabled,
+            delete_keys_enabled: false,
+            route_creation_gesture: SpatialGestureClass::Disabled,
+            ..SpatialInteractionPolicy::default()
         }
     }
 

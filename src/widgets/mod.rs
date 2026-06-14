@@ -87,6 +87,7 @@ pub mod text_widget_test_harness;
 pub mod time_picker;
 pub mod timeline_canvas;
 pub mod timeline_header;
+pub mod timeline_spatial;
 pub mod toast;
 pub mod tooltip_surface;
 pub mod tree_view;

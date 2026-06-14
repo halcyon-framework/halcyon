@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.72.0-alpha] — 2026-06-14
+
+### Added
+- **SPEC-HAL-343 Timeline spatial projection adapter** (`src/widgets/timeline_spatial.rs`, `src/widgets/timeline_canvas.rs`, `tests/spatial_projection.rs`) — added a pure `SpatialAdapter` for Timeline snapshots that projects rows, lanes, bands, gridlines, intervals, arrows, markers, and the now marker into read-only `SpatialProjection` geometry after TemporalSubstrate-owned time/lane resolution, preserving Timeline paint/event paths and temporal mutation authority. Gates: `check_health` 0 errors; `spatial_projection` 18/18.
+
 ## [0.71.0-alpha] — 2026-06-14
 
 ### Added

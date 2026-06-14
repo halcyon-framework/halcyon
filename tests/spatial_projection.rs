@@ -4,15 +4,26 @@ use halcyon::core::paint::Color;
 use halcyon::engines::route_geometry::{
     RouteDirection, RouteEndpoint, RouteParams, route_right_angle,
 };
+use halcyon::engines::temporal::{
+    ArrowDescriptor, IntervalDescriptor, IntervalEdge, IntervalId, IntervalLayer,
+    IntervalProjection, IntervalSource, IntervalStyle, LaneLayoutEngine, LanePolicy,
+    MarkerDescriptor, MarkerStyle, RowBandDescriptor, RowGeometry, TemporalDescriptors,
+    TemporalInvalidationEvent, TimeGeometryEngine, TimeScale,
+};
 use halcyon::model::canvas::*;
 use halcyon::model::node_graph::PortDirection;
 use halcyon::model::spatial::*;
+use halcyon::model::time::{TimeRange, Timestamp};
 use halcyon::plot::{
     PlotBezier, PlotCircle, PlotLine, PlotPath, PlotProjectionContext, PlotProjectionIntent,
     PlotProjectionKey, PlotProjectionSession, PlotRegion, PlotSpatialAdapter, PlotSpatialSnapshot,
     PlotStyledPath, PlotTag, PriceLevel, StyledSegment, TagAnchor, TagLine, Transform, ViewState,
 };
 use halcyon::renderer::path::Path;
+use halcyon::widgets::timeline_spatial::{
+    TimelineProjectionContext, TimelineProjectionIntent, TimelineProjectionKey,
+    TimelineProjectionSession, TimelineSpatialAdapter, TimelineSpatialSnapshot,
+};
 
 fn item(
     id: CanvasEntityId,
@@ -307,6 +318,121 @@ fn empty_plot_snapshot() -> PlotSpatialSnapshot {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+struct TimelineSpatialSource {
+    descriptors: TemporalDescriptors,
+}
+
+impl IntervalSource for TimelineSpatialSource {
+    fn collect(&self, _rows: Option<&[u64]>, _range: TimeRange, out: &mut TemporalDescriptors) {
+        out.intervals.extend(self.descriptors.intervals.clone());
+        out.bands.extend(self.descriptors.bands.clone());
+        out.arrows.extend(self.descriptors.arrows.clone());
+        out.markers.extend(self.descriptors.markers.clone());
+    }
+
+    fn drain_invalidation_events(&mut self) -> Vec<TemporalInvalidationEvent> {
+        Vec::new()
+    }
+
+    fn interval_exists(&self, id: IntervalId) -> bool {
+        self.descriptors
+            .intervals
+            .iter()
+            .any(|interval| interval.id == id)
+    }
+}
+
+fn timeline_spatial_snapshot() -> TimelineSpatialSnapshot {
+    let mut source = TimelineSpatialSource::default();
+    source.descriptors.intervals.extend([
+        IntervalDescriptor {
+            id: IntervalId(1),
+            row: 10,
+            range: TimeRange::new(Timestamp::from_secs(2), Timestamp::from_secs(8)),
+            color: Color::WHITE,
+            label: Some("alpha".to_string()),
+            progress: 0.25,
+            style: IntervalStyle::Solid,
+            layer: IntervalLayer::Primary,
+            lane: None,
+        },
+        IntervalDescriptor {
+            id: IntervalId(2),
+            row: 10,
+            range: TimeRange::new(Timestamp::from_secs(3), Timestamp::from_secs(9)),
+            color: Color::from_srgb(0.2, 0.6, 1.0, 1.0),
+            label: None,
+            progress: 0.0,
+            style: IntervalStyle::Hollow,
+            layer: IntervalLayer::Primary,
+            lane: None,
+        },
+        IntervalDescriptor {
+            id: IntervalId(3),
+            row: 20,
+            range: TimeRange::new(Timestamp::from_secs(12), Timestamp::from_secs(18)),
+            color: Color::from_srgb(0.9, 0.3, 0.2, 1.0),
+            label: None,
+            progress: 0.0,
+            style: IntervalStyle::Milestone,
+            layer: IntervalLayer::Primary,
+            lane: None,
+        },
+    ]);
+    source.descriptors.bands.push(RowBandDescriptor {
+        row: 10,
+        range: TimeRange::new(Timestamp::from_secs(1), Timestamp::from_secs(4)),
+        color: Color::from_srgb(0.1, 0.2, 0.3, 0.4),
+    });
+    source.descriptors.arrows.push(ArrowDescriptor {
+        from: IntervalId(1),
+        from_edge: IntervalEdge::End,
+        to: IntervalId(3),
+        to_edge: IntervalEdge::Start,
+        critical: true,
+        color: None,
+    });
+    source.descriptors.markers.push(MarkerDescriptor {
+        ts: Timestamp::from_secs(10),
+        color: Color::from_srgb(1.0, 0.8, 0.2, 1.0),
+        label: Some("gate".to_string()),
+        style: MarkerStyle::Flag,
+    });
+
+    let mut geometry =
+        TimeGeometryEngine::new(Timestamp::from_secs(0), TimeScale::Seconds, 10.0, 220.0);
+    geometry.set_now(Some(Timestamp::from_secs(15)));
+    let resolution = geometry.resolve();
+    let mut projection = IntervalProjection::new();
+    let frame = projection
+        .collect_frame(&source, Some(&[10, 20]), geometry.visible_range())
+        .clone();
+    let mut lanes = LaneLayoutEngine::new();
+    lanes.resolve(&frame.intervals, LanePolicy::Auto);
+
+    TimelineSpatialSnapshot::new(
+        SpatialProjectionRevision(88),
+        RectF::new(5.0, 7.0, 220.0, 90.0),
+        resolution,
+        frame,
+        geometry,
+        vec![
+            RowGeometry {
+                id: 10,
+                y: 4.0,
+                height: 40.0,
+            },
+            RowGeometry {
+                id: 20,
+                y: 50.0,
+                height: 30.0,
+            },
+        ],
+        lanes.lanes().to_vec(),
+    )
+}
+
 #[test]
 fn plot_spatial_adapter_projects_only_domain_neutral_markers() {
     let mut snapshot = empty_plot_snapshot();
@@ -531,6 +657,103 @@ fn plot_spatial_adapter_translates_intents_without_mutation_authority() {
             key: Some(PlotProjectionKey::Circle(77)),
             surface_pos: WorldPoint::new(100.0, 50.0),
             screen_pos: Point::new(100.0, 50.0),
+        })
+    );
+}
+
+#[test]
+fn timeline_spatial_adapter_projects_temporal_snapshot_without_taking_authority() {
+    let snapshot = timeline_spatial_snapshot();
+    let projection = TimelineSpatialAdapter.build_projection(
+        &snapshot,
+        &TimelineProjectionSession,
+        None,
+        &SpatialVisualPolicy::default(),
+    );
+    let context = snapshot.context();
+
+    assert_eq!(
+        projection.coordinate_mode(),
+        SpatialCoordinateMode::DomainMappedSurface
+    );
+    assert_eq!(projection.viewport(), None);
+    assert_eq!(projection.revision(), SpatialProjectionRevision(88));
+    assert_eq!(projection.routes().len(), 1);
+    assert_eq!(projection.guides().len(), 0);
+    assert_eq!(projection.overlays().len(), 0);
+
+    let roles: Vec<_> = projection.items().iter().map(|item| item.role).collect();
+    assert!(roles.contains(&SpatialItemRole::Container));
+    assert!(roles.contains(&SpatialItemRole::Background));
+    assert!(roles.contains(&SpatialItemRole::Item));
+    assert!(roles.contains(&SpatialItemRole::Route));
+    assert!(roles.contains(&SpatialItemRole::Guide));
+    assert!(projection.items().iter().any(|item| {
+        context.key_for(item.id) == Some(TimelineProjectionKey::Lane { row: 10, lane: 1 })
+    }));
+    assert!(
+        projection
+            .routes()
+            .values()
+            .all(|route| matches!(route, SpatialRoutePlan::RightAngle(_)))
+    );
+}
+
+#[test]
+fn timeline_spatial_adapter_preserves_primary_interval_hit_geometry() {
+    let snapshot = timeline_spatial_snapshot();
+    let projection = TimelineSpatialAdapter.build_projection(
+        &snapshot,
+        &TimelineProjectionSession,
+        None,
+        &SpatialVisualPolicy::default(),
+    );
+    let context = snapshot.context();
+
+    let hit = projection.hit_test(WorldPoint::new(50.0, 15.0)).unwrap();
+    assert_eq!(hit.priority, SpatialHitPriority::Item);
+    assert_eq!(
+        context.key_for(hit.id),
+        Some(TimelineProjectionKey::Interval {
+            id: IntervalId(1),
+            layer: IntervalLayer::Primary
+        })
+    );
+    assert!(projection.hit_test(WorldPoint::new(30.0, 80.0)).is_none());
+}
+
+#[test]
+fn timeline_spatial_adapter_translates_press_without_mutation_authority() {
+    let snapshot = timeline_spatial_snapshot();
+    let projection = TimelineSpatialAdapter.build_projection(
+        &snapshot,
+        &TimelineProjectionSession,
+        None,
+        &SpatialVisualPolicy::default(),
+    );
+    let hit = projection.hit_test(WorldPoint::new(50.0, 15.0)).unwrap();
+    let context = TimelineProjectionContext::from_snapshot(&snapshot);
+
+    let translated = TimelineSpatialAdapter.translate_intent(
+        &SpatialIntent::Press(SpatialPointerFacts {
+            modifiers: Modifiers::default(),
+            button: PointerButton::Primary,
+            item: Some(hit.id),
+            surface_pos: WorldPoint::new(50.0, 15.0),
+            screen_pos: Point::new(50.0, 15.0),
+        }),
+        &context,
+    );
+
+    assert_eq!(
+        translated,
+        Some(TimelineProjectionIntent::Press {
+            key: Some(TimelineProjectionKey::Interval {
+                id: IntervalId(1),
+                layer: IntervalLayer::Primary
+            }),
+            surface_pos: WorldPoint::new(50.0, 15.0),
+            screen_pos: Point::new(50.0, 15.0),
         })
     );
 }
