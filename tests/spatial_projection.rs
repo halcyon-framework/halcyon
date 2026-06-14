@@ -15,9 +15,10 @@ use halcyon::model::node_graph::PortDirection;
 use halcyon::model::spatial::*;
 use halcyon::model::time::{TimeRange, Timestamp};
 use halcyon::plot::{
-    PlotBezier, PlotCircle, PlotLine, PlotPath, PlotProjectionContext, PlotProjectionIntent,
-    PlotProjectionKey, PlotProjectionSession, PlotRegion, PlotSpatialAdapter, PlotSpatialSnapshot,
-    PlotStyledPath, PlotTag, PriceLevel, StyledSegment, TagAnchor, TagLine, Transform, ViewState,
+    AxisKind, PlotBezier, PlotCircle, PlotLine, PlotPath, PlotProjectionContext,
+    PlotProjectionIntent, PlotProjectionKey, PlotProjectionSession, PlotRegion, PlotSpatialAdapter,
+    PlotSpatialSnapshot, PlotStyledPath, PlotTag, PriceLevel, StyledSegment, TagAnchor, TagLine,
+    Transform, ViewState,
 };
 use halcyon::renderer::path::Path;
 use halcyon::widgets::timeline_spatial::{
@@ -788,6 +789,55 @@ fn plot_spatial_adapter_preserves_marker_hit_tolerances() {
             .hit_test(WorldPoint::new(100.0, 55.2))
             .is_none()
     );
+}
+
+#[test]
+fn plot_spatial_adapter_rejects_partial_invalid_path_geometry() {
+    let mut snapshot = empty_plot_snapshot();
+    snapshot.transform = Transform::from_view_state_with_axes(
+        &ViewState::new(1.0, 100.0, 1.0, 100.0),
+        200.0,
+        100.0,
+        AxisKind::Log,
+        AxisKind::Log,
+    );
+    snapshot.paths.push(PlotPath {
+        id: 21,
+        points: vec![(10.0, 10.0), (0.0, 20.0), (30.0, 30.0)],
+        closed: true,
+        width: 2.0,
+        ..PlotPath::default()
+    });
+    snapshot.styled_paths.push(PlotStyledPath {
+        id: 22,
+        segments: vec![
+            StyledSegment {
+                x: 10.0,
+                y: 10.0,
+                color: Color::WHITE,
+                width: 2.0,
+                line_style: Default::default(),
+            },
+            StyledSegment {
+                x: 20.0,
+                y: -1.0,
+                color: Color::WHITE,
+                width: 2.0,
+                line_style: Default::default(),
+            },
+        ],
+        group: None,
+    });
+
+    let projection = PlotSpatialAdapter.build_projection(
+        &snapshot,
+        &PlotProjectionSession,
+        None,
+        &SpatialVisualPolicy::default(),
+    );
+
+    assert!(projection.items().is_empty());
+    assert!(projection.hit_regions().is_empty());
 }
 
 #[test]

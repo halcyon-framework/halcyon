@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.75.1-alpha] — 2026-06-14
+
+### Fixed
+- **SPEC-HAL-343 Plot spatial path parity** (`src/plot/spatial.rs`, `tests/spatial_projection.rs`) — rejected partial Plot path and styled-path spatial projections when any waypoint is outside the active Plot transform domain, preventing synthetic shared spatial hit geometry while preserving Plot axis and series authority. Gates: `check_health` 0 errors; `spatial_projection` 24/24. Full `cargo test` remains blocked by pre-existing `examples/boundary_test.rs` `layout_tree` arity mismatch.
+
 ## [0.75.0-alpha] — 2026-06-14
 
 ### Added

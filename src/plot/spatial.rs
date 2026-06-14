@@ -441,21 +441,23 @@ fn push_styled_paths(
         if styled_path.segments.len() < 2 {
             continue;
         }
-        let mut path = Path::new();
+        let mut points = Vec::with_capacity(styled_path.segments.len());
         let mut max_width = 0.0f32;
-        for (index, segment) in styled_path.segments.iter().enumerate() {
+        for segment in &styled_path.segments {
             let Some((x, y)) = snapshot.transform.point_to_px_checked(segment.x, segment.y) else {
-                continue;
+                points.clear();
+                break;
             };
             max_width = max_width.max(segment.width);
-            if index == 0 {
-                path.move_to(x, y);
-            } else {
-                path.line_to(x, y);
-            }
+            points.push((x, y));
         }
-        if path.commands.len() < 2 {
+        if points.len() < 2 {
             continue;
+        }
+        let mut path = Path::new();
+        path.move_to(points[0].0, points[0].1);
+        for (x, y) in points.iter().skip(1) {
+            path.line_to(*x, *y);
         }
         let id = plot_spatial_id(PlotProjectionKey::StyledPath(styled_path.id));
         let tolerance = max_width as f64 / 2.0 + CONNECTOR_HIT_TOLERANCE;
@@ -484,16 +486,21 @@ fn push_paths(
         if plot_path.points.len() < 2 {
             continue;
         }
-        let mut path = Path::new();
-        for (index, (world_x, world_y)) in plot_path.points.iter().enumerate() {
+        let mut points = Vec::with_capacity(plot_path.points.len());
+        for (world_x, world_y) in &plot_path.points {
             let Some((x, y)) = snapshot.transform.point_to_px_checked(*world_x, *world_y) else {
-                continue;
+                points.clear();
+                break;
             };
-            if index == 0 {
-                path.move_to(x, y);
-            } else {
-                path.line_to(x, y);
-            }
+            points.push((x, y));
+        }
+        if points.len() < 2 {
+            continue;
+        }
+        let mut path = Path::new();
+        path.move_to(points[0].0, points[0].1);
+        for (x, y) in points.iter().skip(1) {
+            path.line_to(*x, *y);
         }
         if plot_path.closed {
             path.close();
