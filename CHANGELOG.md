@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.76.20-alpha] — 2026-06-14
+
+### Fixed
+- **SPEC-HAL-345 Showcase ListView/TreeView fast-scroll remediation** (`Cargo.toml`, `docs/specs/SPEC-HAL-345-ListView-TreeView-Performance-Diagnostic-and-Remediation.md`) — set dev profile optimization to `opt-level = 1` after probes proved debug-built text shaping dominated fast-scroll CPU in Showcase ListView and TreeView. Gates: `check_health` 0 errors; ListView fast-scroll verified at 102-121 fps; TreeView fast-scroll verified at 117-121 fps.
+
 ## [0.76.19-alpha] — 2026-06-14
 
 ### Fixed

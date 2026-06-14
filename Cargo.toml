@@ -1,6 +1,6 @@
 [package]
 name = "halcyon"
-version = "0.76.19-alpha"
+version = "0.76.20-alpha"
 edition = "2024"
 
 [features]
@@ -68,3 +68,6 @@ path = "src/bin/playground.rs"
 halcyon = { path = ".", features = ["test-harness"] }
 rand = "0.8"
 sysinfo = "0.33"
+
+[profile.dev]
+opt-level = 1
