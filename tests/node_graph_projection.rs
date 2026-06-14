@@ -1,8 +1,15 @@
+use halcyon::core::event::{Modifiers, PointerButton};
+use halcyon::core::math::Point;
 use halcyon::core::paint::Color;
-use halcyon::model::canvas::{CanvasEntityId, CanvasViewportState, HitPriority, WorldPoint};
+use halcyon::model::canvas::{
+    CanvasEntityId, CanvasHit, CanvasIntent, CanvasViewportState, HitPriority, WorldPoint,
+};
 use halcyon::model::node_graph::*;
 use halcyon::model::node_graph_projection::*;
-use halcyon::model::spatial::{SpatialCoordinateMode, SpatialHitPriority, SpatialVisualPolicy};
+use halcyon::model::spatial::{
+    SpatialAdapter, SpatialCoordinateMode, SpatialHitPriority, SpatialIntent, SpatialPointerFacts,
+    SpatialTransform, SpatialViewportState, SpatialVisualPolicy,
+};
 use halcyon::renderer::path::PathCommand;
 
 fn catalog_and_registry() -> (NodeTypeCatalog, PortTypeRegistry) {
@@ -161,6 +168,71 @@ fn spatial_bridge_preserves_node_graph_canvas_projection_parity() {
     );
     assert_eq!(bridge.canvas_entity(spatial_hit.id), Some(canvas_hit.id));
     assert_eq!(spatial_hit.priority, SpatialHitPriority::Anchor);
+}
+
+#[test]
+fn node_graph_spatial_adapter_matches_bridge_projection() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(1, "graph");
+    add_node(&mut document, &catalog, &registry, 10, (10.0, 20.0));
+
+    let projection = NodeGraphProjection::from_document(&document, &catalog, &registry).unwrap();
+    let viewport = SpatialViewportState {
+        transform: SpatialTransform::identity(),
+    };
+    let spatial = NodeGraphSpatialAdapter.build_projection(
+        &projection,
+        &NodeGraphProjectionSession,
+        Some(&viewport),
+        &SpatialVisualPolicy::default(),
+    );
+
+    assert_eq!(spatial.revision().0, projection.revision().0);
+    assert_eq!(
+        spatial.coordinate_mode(),
+        SpatialCoordinateMode::AffineSurface
+    );
+    assert_eq!(spatial.items().len(), projection.canvas().iter().count());
+    assert_eq!(spatial.viewport(), Some(viewport));
+}
+
+#[test]
+fn node_graph_spatial_adapter_translates_press_to_canvas_intent() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(1, "graph");
+    let source = add_node(&mut document, &catalog, &registry, 10, (10.0, 20.0));
+
+    let projection = NodeGraphProjection::from_document(&document, &catalog, &registry).unwrap();
+    let bridge = projection.spatial_bridge(
+        Some(CanvasViewportState::default()),
+        SpatialVisualPolicy::default(),
+    );
+    let surface_pos = WorldPoint::new(190.0, 64.0);
+    let spatial_hit = bridge.projection().hit_test(surface_pos).unwrap();
+    let intent = SpatialIntent::Press(SpatialPointerFacts {
+        modifiers: Modifiers::default(),
+        button: PointerButton::Primary,
+        item: Some(spatial_hit.id),
+        surface_pos,
+        screen_pos: Point::zero(),
+    });
+
+    let translated = NodeGraphSpatialAdapter
+        .translate_intent(&intent, &bridge)
+        .unwrap();
+
+    assert_eq!(
+        translated,
+        CanvasIntent::Hit(CanvasHit {
+            id: CanvasEntityId::Port {
+                node_id: source,
+                port_id: 0,
+                direction: PortDirection::Output,
+            },
+            priority: HitPriority::Port,
+            z_order: spatial_hit.z_order,
+        })
+    );
 }
 
 #[test]

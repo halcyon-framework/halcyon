@@ -2,14 +2,18 @@ use std::collections::{HashMap, HashSet};
 
 use crate::core::paint::Color;
 use crate::model::canvas::{
-    CanvasEntityId, CanvasHitRegion, CanvasPaintDescriptor, CanvasProjection, CanvasViewportState,
-    HitPriority, ProjectedCanvasItem, ProjectionRevision, WorldPoint, WorldRect,
+    CanvasEntityId, CanvasHit, CanvasHitRegion, CanvasIntent, CanvasPaintDescriptor,
+    CanvasProjection, CanvasViewportState, HitPriority, ProjectedCanvasItem, ProjectionRevision,
+    WorldPoint, WorldRect,
 };
 use crate::model::node_graph::{
     GraphConnection, GraphFrame, NodeGraphDocument, NodeType, NodeTypeCatalog, PortDefinition,
     PortDirection, PortTypeRegistry,
 };
-use crate::model::spatial::{CanvasSpatialBridge, SpatialProjection, SpatialVisualPolicy};
+use crate::model::spatial::{
+    CanvasSpatialBridge, SpatialAdapter, SpatialHitPriority, SpatialIntent, SpatialProjection,
+    SpatialViewportState, SpatialVisualPolicy,
+};
 use crate::renderer::path::Path;
 
 const DEFAULT_NODE_WIDTH: f64 = 180.0;
@@ -33,6 +37,14 @@ pub struct NodeGraphProjection {
     frames: Vec<FrameProjection>,
     canvas: CanvasProjection,
 }
+
+/// Stateless session marker for node graph spatial projection.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NodeGraphProjectionSession;
+
+/// Spatial adapter for read-only node graph projection and Canvas intent translation.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NodeGraphSpatialAdapter;
 
 #[derive(Debug, Clone)]
 pub struct NodeProjection {
@@ -314,6 +326,61 @@ impl NodeGraphProjection {
     }
 }
 
+impl SpatialAdapter for NodeGraphSpatialAdapter {
+    type DomainSnapshot = NodeGraphProjection;
+    type SessionSnapshot = NodeGraphProjectionSession;
+    type PolicyInput = SpatialVisualPolicy;
+    type Context = CanvasSpatialBridge;
+    type DomainIntent = CanvasIntent;
+
+    fn build_projection(
+        &self,
+        domain: &Self::DomainSnapshot,
+        _session: &Self::SessionSnapshot,
+        viewport: Option<&SpatialViewportState>,
+        policy: &Self::PolicyInput,
+    ) -> SpatialProjection {
+        domain.spatial_projection(
+            viewport.copied().map(CanvasViewportState::from),
+            policy.clone(),
+        )
+    }
+
+    fn translate_intent(
+        &self,
+        intent: &SpatialIntent,
+        context: &Self::Context,
+    ) -> Option<Self::DomainIntent> {
+        match intent {
+            SpatialIntent::Press(facts) => match facts.item {
+                Some(_) => {
+                    let hit = context.projection().hit_test(facts.surface_pos)?;
+                    let entity = context.canvas_entity(hit.id)?;
+                    Some(CanvasIntent::Hit(CanvasHit {
+                        id: entity,
+                        priority: node_graph_hit_priority(entity, hit.priority),
+                        z_order: hit.z_order,
+                    }))
+                }
+                None => Some(CanvasIntent::EmptyClick(facts.surface_pos)),
+            },
+            SpatialIntent::RubberBandChanged(rect) => Some(CanvasIntent::RubberBandChanged(*rect)),
+            SpatialIntent::RubberBandCommitted(rect) => {
+                Some(CanvasIntent::RubberBandCommitted(*rect))
+            }
+            SpatialIntent::ViewportChanged(transform) => {
+                Some(CanvasIntent::ViewportChanged((*transform).into()))
+            }
+            SpatialIntent::HoverChanged { .. }
+            | SpatialIntent::DragStarted(_)
+            | SpatialIntent::DragUpdated { .. }
+            | SpatialIntent::DragCommitted(_)
+            | SpatialIntent::DragCanceled
+            | SpatialIntent::KeyCommand(_) => None,
+        }
+    }
+}
+
 impl NodeProjection {
     pub fn size(&self) -> (f64, f64) {
         self.cached_size
@@ -336,6 +403,22 @@ impl NodeProjection {
 impl FrameProjection {
     pub fn bounds(&self) -> WorldRect {
         WorldRect::new(self.position.x, self.position.y, self.size.0, self.size.1)
+    }
+}
+
+fn node_graph_hit_priority(entity: CanvasEntityId, fallback: SpatialHitPriority) -> HitPriority {
+    match entity {
+        CanvasEntityId::Node(_) => HitPriority::Node,
+        CanvasEntityId::Port { .. } => HitPriority::Port,
+        CanvasEntityId::Wire(_) => HitPriority::Wire,
+        CanvasEntityId::Frame(_) => HitPriority::Frame,
+        CanvasEntityId::Annotation(_) | CanvasEntityId::Custom(_) => match fallback {
+            SpatialHitPriority::Background => HitPriority::Background,
+            SpatialHitPriority::Container => HitPriority::Frame,
+            SpatialHitPriority::Route => HitPriority::Wire,
+            SpatialHitPriority::Item | SpatialHitPriority::Anchor => HitPriority::Node,
+            SpatialHitPriority::Overlay => HitPriority::Overlay,
+        },
     }
 }
 

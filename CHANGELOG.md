@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.75.0-alpha] — 2026-06-14
+
+### Added
+- **SPEC-HAL-343 Node graph spatial adapter** (`src/model/node_graph_projection.rs`, `tests/node_graph_projection.rs`) — added `NodeGraphSpatialAdapter` and `NodeGraphProjectionSession` so node graph exposes the native `SpatialAdapter` shape while delegating projection construction through the lossless Canvas bridge and translating spatial presses back to Canvas intents. Gates: `check_health` 0 errors; `node_graph_projection` 8/8.
+
 ## [0.74.4-alpha] — 2026-06-14
 
 ### Fixed
