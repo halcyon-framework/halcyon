@@ -12,10 +12,10 @@ use halcyon::model::canvas::{
     CanvasEntityId, CanvasProjection, CanvasTransform, CanvasViewportState, WorldPoint, WorldRect,
 };
 use halcyon::model::node_editor::{
-    AlignmentGuide, AlignmentGuideAxis, AlignmentSnapConfig, AlignmentSnapResult, ExecutionOverlay,
-    NodeEditorIntent, NodeEditorSession, NodeFlowConfig, NodeFlowInputs, NodeFlowView,
-    NodeSearchIntent, PortEndpoint, SearchCursorDelta, SelectionIntent, SessionIntent,
-    WireDragOrigin, resolve_alignment_snap,
+    AlignmentGuide, AlignmentGuideAxis, AlignmentGuideRole, AlignmentSnapConfig,
+    AlignmentSnapResult, ExecutionOverlay, NodeEditorIntent, NodeEditorSession, NodeFlowConfig,
+    NodeFlowInputs, NodeFlowView, NodeSearchIntent, PortEndpoint, SearchCursorDelta,
+    SelectionIntent, SessionIntent, WireDragOrigin, resolve_alignment_snap,
 };
 use halcyon::model::node_graph::{
     GraphDelta, GraphTransaction, GraphTransactionContext, NodeGraphDocument, NodeType,
@@ -1552,12 +1552,14 @@ impl NodeGraphDemoWidget {
     }
 
     fn paint_overlay_text(&self, cx: &mut PaintContext, rect: RectF, canvas: &CanvasProjection) {
+        let panel_height = 58.0;
+        let panel_margin = 22.0;
         let panel_width = (rect.width - 44.0).clamp(360.0, 520.0);
         let panel = RectF::new(
             rect.x + 22.0,
-            rect.y + rect.height - 70.0,
+            rect.y + rect.height - panel_height - panel_margin,
             panel_width,
-            44.0,
+            panel_height,
         );
         let fill = if cx.theme.is_dark() {
             Color::from_srgb(0.05, 0.06, 0.08, 0.92)
@@ -1575,7 +1577,7 @@ impl NodeGraphDemoWidget {
             .push_border_rect(panel, border, 1.0, 31, cx.scene_key);
         paint_text_probe(
             cx,
-            (panel.x + 14.0, panel.y + 11.0),
+            (panel.x + 14.0, panel.y + 14.0),
             "Node Graph Demo",
             13.0,
             Color::WHITE,
@@ -1596,7 +1598,7 @@ impl NodeGraphDemoWidget {
         );
         paint_text_probe(
             cx,
-            (panel.x + 14.0, panel.y + 29.0),
+            (panel.x + 14.0, panel.y + 38.0),
             &meta,
             10.0,
             Color::from_srgb(0.78, 0.83, 0.90, 1.0),
@@ -1622,7 +1624,21 @@ impl Widget for NodeGraphDemoWidget {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        let size = constraints.constrain(Size::new(WIDTH, HEIGHT));
+        let target_width = if constraints.max_width.is_finite() {
+            constraints.max_width
+        } else {
+            WIDTH
+        };
+        let target_height = if constraints.max_height.is_finite() {
+            constraints.max_height
+        } else {
+            HEIGHT
+        };
+        let size = constraints.constrain(Size::new(target_width, target_height));
+        if size != self.last_layout_size {
+            self.view = std::mem::take(&mut self.view)
+                .with_viewport_size(size.width as f64, size.height as f64);
+        }
         self.last_layout_size = size;
         if !self.viewport_fitted {
             self.fit_viewport_to_demo(size);
@@ -2152,6 +2168,10 @@ fn paint_wire(
             .color
             .unwrap_or_else(|| Color::from_srgb(0.55, 0.64, 0.78, 0.82)),
     };
+    let stroke_width = match wire.state {
+        WireVisualState::Selected | WireVisualState::Critical | WireVisualState::Hovered => 2.0,
+        WireVisualState::Preview | WireVisualState::Dimmed | WireVisualState::Default => 1.5,
+    };
     let points: Vec<Point> = wire
         .path
         .flatten()
@@ -2166,7 +2186,8 @@ fn paint_wire(
         .collect();
 
     if points.len() >= 2 {
-        cx.scene.push_polyline(points, 3.0, color, 8, cx.scene_key);
+        cx.scene
+            .push_polyline(points, stroke_width, color, 8, cx.scene_key);
     }
 }
 
@@ -2209,7 +2230,13 @@ fn paint_wire_preview(
         .collect();
 
     if points.len() >= 2 {
-        cx.scene.push_polyline(points, 3.0, color, 18, cx.scene_key);
+        cx.scene.push_polyline(
+            points,
+            if snapped { 2.0 } else { 1.5 },
+            color,
+            18,
+            cx.scene_key,
+        );
     }
 }
 
@@ -2219,29 +2246,42 @@ fn paint_alignment_guides(
     transform: &CanvasTransform,
     guides: &[AlignmentGuide],
 ) {
-    let color = if cx.theme.is_dark() {
-        Color::from_srgb(0.42, 0.74, 1.0, 0.82)
-    } else {
-        Color::from_srgb(0.05, 0.36, 0.86, 0.72)
-    };
+    let visible = visible_world_rect(origin, transform);
 
     for guide in guides {
+        let (color, thickness) = match guide.role {
+            AlignmentGuideRole::ActiveSnap => {
+                if cx.theme.is_dark() {
+                    (Color::from_srgb(1.0, 0.24, 0.62, 0.88), 1.5)
+                } else {
+                    (Color::from_srgb(0.82, 0.0, 0.42, 0.78), 1.5)
+                }
+            }
+            AlignmentGuideRole::Structural => {
+                if cx.theme.is_dark() {
+                    (Color::from_srgb(1.0, 0.24, 0.62, 0.34), 1.0)
+                } else {
+                    (Color::from_srgb(0.82, 0.0, 0.42, 0.28), 1.0)
+                }
+            }
+        };
+
         match guide.axis {
             AlignmentGuideAxis::Vertical => {
                 let start = world_point_to_screen(
                     origin,
                     transform,
-                    WorldPoint::new(guide.position, guide.span_start),
+                    WorldPoint::new(guide.position, visible.y),
                 );
                 let end = world_point_to_screen(
                     origin,
                     transform,
-                    WorldPoint::new(guide.position, guide.span_end),
+                    WorldPoint::new(guide.position, visible.y + visible.height),
                 );
                 let y = start.y.min(end.y);
                 let height = (start.y - end.y).abs().max(1.0);
                 cx.scene.push_rect(
-                    RectF::new(start.x - 0.75, y, 1.5, height),
+                    RectF::new(start.x - thickness * 0.5, y, thickness, height),
                     color,
                     24,
                     cx.scene_key,
@@ -2251,17 +2291,17 @@ fn paint_alignment_guides(
                 let start = world_point_to_screen(
                     origin,
                     transform,
-                    WorldPoint::new(guide.span_start, guide.position),
+                    WorldPoint::new(visible.x, guide.position),
                 );
                 let end = world_point_to_screen(
                     origin,
                     transform,
-                    WorldPoint::new(guide.span_end, guide.position),
+                    WorldPoint::new(visible.x + visible.width, guide.position),
                 );
                 let x = start.x.min(end.x);
                 let width = (start.x - end.x).abs().max(1.0);
                 cx.scene.push_rect(
-                    RectF::new(x, start.y - 0.75, width, 1.5),
+                    RectF::new(x, start.y - thickness * 0.5, width, thickness),
                     color,
                     24,
                     cx.scene_key,
@@ -2269,6 +2309,17 @@ fn paint_alignment_guides(
             }
         }
     }
+}
+
+fn visible_world_rect(origin: RectF, transform: &CanvasTransform) -> WorldRect {
+    let top_left = transform.screen_to_world(0.0, 0.0);
+    let bottom_right = transform.screen_to_world(origin.width, origin.height);
+    WorldRect::new(
+        top_left.x.min(bottom_right.x),
+        top_left.y.min(bottom_right.y),
+        (top_left.x - bottom_right.x).abs(),
+        (top_left.y - bottom_right.y).abs(),
+    )
 }
 
 fn projection_content_bounds(projection: &NodeGraphProjection) -> Option<WorldRect> {

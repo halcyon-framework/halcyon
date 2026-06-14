@@ -69,6 +69,9 @@ pub struct AlignmentSnapConfig {
     pub tolerance: f64,
     pub snap_edges: bool,
     pub snap_centers: bool,
+    pub structural_guides: bool,
+    pub structural_guides_per_axis: usize,
+    pub structural_guide_radius: f64,
 }
 
 impl Default for AlignmentSnapConfig {
@@ -78,6 +81,9 @@ impl Default for AlignmentSnapConfig {
             tolerance: 8.0,
             snap_edges: true,
             snap_centers: true,
+            structural_guides: true,
+            structural_guides_per_axis: 6,
+            structural_guide_radius: 160.0,
         }
     }
 }
@@ -88,9 +94,16 @@ pub enum AlignmentGuideAxis {
     Horizontal,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AlignmentGuideRole {
+    ActiveSnap,
+    Structural,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AlignmentGuide {
     pub axis: AlignmentGuideAxis,
+    pub role: AlignmentGuideRole,
     pub position: f64,
     pub span_start: f64,
     pub span_end: f64,
@@ -1375,6 +1388,15 @@ struct SnapCandidate {
     target_rect: WorldRect,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct StructuralGuideCandidate {
+    axis: AlignmentGuideAxis,
+    position: f64,
+    distance: f64,
+    moving_rect: WorldRect,
+    target_rect: WorldRect,
+}
+
 pub fn resolve_alignment_snap(
     moving: &[WorldRect],
     stationary: &[WorldRect],
@@ -1438,11 +1460,28 @@ pub fn resolve_alignment_snap(
     );
     let mut guides = Vec::new();
     if let Some(candidate) = best_vertical {
-        guides.push(alignment_guide(candidate, resolved_delta));
+        guides.push(alignment_guide(
+            candidate,
+            resolved_delta,
+            AlignmentGuideRole::ActiveSnap,
+        ));
     }
     if let Some(candidate) = best_horizontal {
-        guides.push(alignment_guide(candidate, resolved_delta));
+        guides.push(alignment_guide(
+            candidate,
+            resolved_delta,
+            AlignmentGuideRole::ActiveSnap,
+        ));
     }
+    append_structural_guides(
+        &mut guides,
+        moving,
+        stationary,
+        resolved_delta,
+        config,
+        best_vertical.map(|candidate| candidate.target_position),
+        best_horizontal.map(|candidate| candidate.target_position),
+    );
 
     AlignmentSnapResult {
         delta: resolved_delta,
@@ -1460,17 +1499,152 @@ fn update_snap_candidate(current: &mut Option<SnapCandidate>, candidate: SnapCan
     }
 }
 
-fn alignment_guide(candidate: SnapCandidate, resolved_delta: (f64, f64)) -> AlignmentGuide {
+fn append_structural_guides(
+    guides: &mut Vec<AlignmentGuide>,
+    moving: &[WorldRect],
+    stationary: &[WorldRect],
+    resolved_delta: (f64, f64),
+    config: AlignmentSnapConfig,
+    active_vertical: Option<f64>,
+    active_horizontal: Option<f64>,
+) {
+    if !config.structural_guides
+        || config.structural_guides_per_axis == 0
+        || config.structural_guide_radius <= 0.0
+    {
+        return;
+    }
+
+    let mut vertical = Vec::new();
+    let mut horizontal = Vec::new();
+
+    for moving_rect in moving {
+        let translated = translate_rect(*moving_rect, resolved_delta);
+        let moving_x_positions = snap_x_positions(translated, config);
+        let moving_y_positions = snap_y_positions(translated, config);
+
+        for target_rect in stationary {
+            for target_x in snap_x_positions(*target_rect, config) {
+                if active_vertical.map_or(false, |position| same_guide_position(position, target_x))
+                {
+                    continue;
+                }
+                if let Some(distance) = nearest_position_distance(target_x, &moving_x_positions) {
+                    if distance <= config.structural_guide_radius {
+                        update_structural_candidate(
+                            &mut vertical,
+                            StructuralGuideCandidate {
+                                axis: AlignmentGuideAxis::Vertical,
+                                position: target_x,
+                                distance,
+                                moving_rect: *moving_rect,
+                                target_rect: *target_rect,
+                            },
+                        );
+                    }
+                }
+            }
+
+            for target_y in snap_y_positions(*target_rect, config) {
+                if active_horizontal
+                    .map_or(false, |position| same_guide_position(position, target_y))
+                {
+                    continue;
+                }
+                if let Some(distance) = nearest_position_distance(target_y, &moving_y_positions) {
+                    if distance <= config.structural_guide_radius {
+                        update_structural_candidate(
+                            &mut horizontal,
+                            StructuralGuideCandidate {
+                                axis: AlignmentGuideAxis::Horizontal,
+                                position: target_y,
+                                distance,
+                                moving_rect: *moving_rect,
+                                target_rect: *target_rect,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    push_structural_guides(guides, &mut vertical, resolved_delta, config);
+    push_structural_guides(guides, &mut horizontal, resolved_delta, config);
+}
+
+fn update_structural_candidate(
+    candidates: &mut Vec<StructuralGuideCandidate>,
+    candidate: StructuralGuideCandidate,
+) {
+    if let Some(existing) = candidates.iter_mut().find(|existing| {
+        existing.axis == candidate.axis
+            && same_guide_position(existing.position, candidate.position)
+    }) {
+        if candidate.distance < existing.distance {
+            *existing = candidate;
+        }
+        return;
+    }
+
+    candidates.push(candidate);
+}
+
+fn push_structural_guides(
+    guides: &mut Vec<AlignmentGuide>,
+    candidates: &mut [StructuralGuideCandidate],
+    resolved_delta: (f64, f64),
+    config: AlignmentSnapConfig,
+) {
+    candidates.sort_by(|a, b| {
+        a.distance
+            .partial_cmp(&b.distance)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+
+    for candidate in candidates.iter().take(config.structural_guides_per_axis) {
+        guides.push(alignment_guide(
+            SnapCandidate {
+                axis: candidate.axis,
+                correction: 0.0,
+                target_position: candidate.position,
+                moving_rect: candidate.moving_rect,
+                target_rect: candidate.target_rect,
+            },
+            resolved_delta,
+            AlignmentGuideRole::Structural,
+        ));
+    }
+}
+
+fn nearest_position_distance(position: f64, positions: &[f64]) -> Option<f64> {
+    positions
+        .iter()
+        .map(|candidate| (position - candidate).abs())
+        .min_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
+}
+
+fn same_guide_position(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 0.001
+}
+
+fn alignment_guide(
+    candidate: SnapCandidate,
+    resolved_delta: (f64, f64),
+    role: AlignmentGuideRole,
+) -> AlignmentGuide {
     let moving = translate_rect(candidate.moving_rect, resolved_delta);
     match candidate.axis {
         AlignmentGuideAxis::Vertical => AlignmentGuide {
             axis: candidate.axis,
+            role,
             position: candidate.target_position,
             span_start: moving.y.min(candidate.target_rect.y) - 24.0,
             span_end: rect_bottom(moving).max(rect_bottom(candidate.target_rect)) + 24.0,
         },
         AlignmentGuideAxis::Horizontal => AlignmentGuide {
             axis: candidate.axis,
+            role,
             position: candidate.target_position,
             span_start: moving.x.min(candidate.target_rect.x) - 24.0,
             span_end: rect_right(moving).max(rect_right(candidate.target_rect)) + 24.0,

@@ -1146,12 +1146,16 @@ fn alignment_snap_resolves_edge_delta_and_vertical_guide() {
         &moving,
         &stationary,
         (102.0, 11.0),
-        AlignmentSnapConfig::default(),
+        AlignmentSnapConfig {
+            structural_guides: false,
+            ..AlignmentSnapConfig::default()
+        },
     );
 
     assert_eq!(result.delta, (105.0, 11.0));
     assert_eq!(result.guides.len(), 1);
     assert_eq!(result.guides[0].axis, AlignmentGuideAxis::Vertical);
+    assert_eq!(result.guides[0].role, AlignmentGuideRole::ActiveSnap);
     assert_eq!(result.guides[0].position, 205.0);
 }
 
@@ -1162,6 +1166,7 @@ fn alignment_snap_can_resolve_center_only_horizontal_guide() {
     let config = AlignmentSnapConfig {
         snap_edges: false,
         snap_centers: true,
+        structural_guides: false,
         ..AlignmentSnapConfig::default()
     };
 
@@ -1170,5 +1175,50 @@ fn alignment_snap_can_resolve_center_only_horizontal_guide() {
     assert_eq!(result.delta, (20.0, 80.0));
     assert_eq!(result.guides.len(), 1);
     assert_eq!(result.guides[0].axis, AlignmentGuideAxis::Horizontal);
+    assert_eq!(result.guides[0].role, AlignmentGuideRole::ActiveSnap);
     assert_eq!(result.guides[0].position, 100.0);
+}
+
+#[test]
+fn alignment_snap_adds_bounded_structural_guides_without_changing_delta() {
+    let moving = [WorldRect::new(0.0, 0.0, 100.0, 60.0)];
+    let stationary = [
+        WorldRect::new(240.0, 0.0, 100.0, 60.0),
+        WorldRect::new(0.0, 145.0, 100.0, 60.0),
+    ];
+    let config = AlignmentSnapConfig {
+        tolerance: 4.0,
+        structural_guides: true,
+        structural_guides_per_axis: 1,
+        structural_guide_radius: 60.0,
+        ..AlignmentSnapConfig::default()
+    };
+
+    let result = resolve_alignment_snap(&moving, &stationary, (100.0, 80.0), config);
+
+    assert_eq!(result.delta, (100.0, 80.0));
+    assert!(
+        result
+            .guides
+            .iter()
+            .any(|guide| guide.role == AlignmentGuideRole::Structural)
+    );
+    assert!(
+        result
+            .guides
+            .iter()
+            .filter(|guide| guide.axis == AlignmentGuideAxis::Vertical
+                && guide.role == AlignmentGuideRole::Structural)
+            .count()
+            <= 1
+    );
+    assert!(
+        result
+            .guides
+            .iter()
+            .filter(|guide| guide.axis == AlignmentGuideAxis::Horizontal
+                && guide.role == AlignmentGuideRole::Structural)
+            .count()
+            <= 1
+    );
 }
