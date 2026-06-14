@@ -1,11 +1,17 @@
 use halcyon::core::event::{KeyCode, Modifiers, PointerButton};
 use halcyon::core::math::{Point, RectF};
+use halcyon::core::paint::Color;
 use halcyon::engines::route_geometry::{
     RouteDirection, RouteEndpoint, RouteParams, route_right_angle,
 };
 use halcyon::model::canvas::*;
 use halcyon::model::node_graph::PortDirection;
 use halcyon::model::spatial::*;
+use halcyon::plot::{
+    PlotBezier, PlotCircle, PlotLine, PlotPath, PlotProjectionContext, PlotProjectionIntent,
+    PlotProjectionKey, PlotProjectionSession, PlotRegion, PlotSpatialAdapter, PlotSpatialSnapshot,
+    PlotStyledPath, PlotTag, PriceLevel, StyledSegment, TagAnchor, TagLine, Transform, ViewState,
+};
 use halcyon::renderer::path::Path;
 
 fn item(
@@ -279,6 +285,253 @@ fn spatial_route_realization_classifies_polyline_segment_axes() {
             SpatialRouteSegmentAxis::Vertical,
             SpatialRouteSegmentAxis::Freeform,
         ]
+    );
+}
+
+fn plot_transform() -> Transform {
+    Transform::from_view_state(&ViewState::new(0.0, 100.0, 0.0, 100.0), 200.0, 100.0)
+}
+
+fn empty_plot_snapshot() -> PlotSpatialSnapshot {
+    PlotSpatialSnapshot {
+        revision: SpatialProjectionRevision(44),
+        transform: plot_transform(),
+        price_levels: Vec::new(),
+        regions: Vec::new(),
+        tags: Vec::new(),
+        circles: Vec::new(),
+        lines: Vec::new(),
+        beziers: Vec::new(),
+        styled_paths: Vec::new(),
+        paths: Vec::new(),
+    }
+}
+
+#[test]
+fn plot_spatial_adapter_projects_only_domain_neutral_markers() {
+    let mut snapshot = empty_plot_snapshot();
+    snapshot.price_levels.push(PriceLevel {
+        id: 1,
+        y: 25.0,
+        display_y: 25.0,
+        color: Color::WHITE,
+        draggable: true,
+        ..PriceLevel::default()
+    });
+    snapshot.regions.push(PlotRegion {
+        id: 2,
+        x_min: Some(10.0),
+        x_max: Some(20.0),
+        y_min: Some(30.0),
+        y_max: Some(40.0),
+        fill_color: Color::from_srgb(0.2, 0.4, 0.8, 0.2),
+        label: Some("range".to_string()),
+        ..PlotRegion::default()
+    });
+    snapshot.tags.push(PlotTag {
+        id: 3,
+        x: 40.0,
+        y: 40.0,
+        tag: vec![TagLine::new("note")],
+        color: Color::WHITE,
+        anchor: TagAnchor::Above,
+    });
+    snapshot.circles.push(PlotCircle {
+        id: 4,
+        x: 50.0,
+        y: 50.0,
+        radius: 6.0,
+        ..PlotCircle::default()
+    });
+    snapshot.lines.push(PlotLine {
+        id: 5,
+        x1: 10.0,
+        y1: 10.0,
+        x2: 90.0,
+        y2: 10.0,
+        width: 2.0,
+        ..PlotLine::default()
+    });
+    snapshot
+        .beziers
+        .push(PlotBezier::arc(6, 10.0, 20.0, 90.0, 20.0, 0.2));
+    snapshot.styled_paths.push(PlotStyledPath {
+        id: 7,
+        segments: vec![
+            StyledSegment {
+                x: 10.0,
+                y: 80.0,
+                color: Color::WHITE,
+                width: 2.0,
+                line_style: Default::default(),
+            },
+            StyledSegment {
+                x: 50.0,
+                y: 70.0,
+                color: Color::WHITE,
+                width: 3.0,
+                line_style: Default::default(),
+            },
+        ],
+        group: None,
+    });
+    snapshot.paths.push(PlotPath {
+        id: 8,
+        points: vec![(10.0, 90.0), (50.0, 95.0), (90.0, 90.0)],
+        width: 2.0,
+        ..PlotPath::default()
+    });
+
+    let projection = PlotSpatialAdapter.build_projection(
+        &snapshot,
+        &PlotProjectionSession,
+        None,
+        &SpatialVisualPolicy::default(),
+    );
+
+    assert_eq!(
+        projection.coordinate_mode(),
+        SpatialCoordinateMode::DomainMappedSurface
+    );
+    assert_eq!(projection.viewport(), None);
+    assert_eq!(projection.items().len(), 8);
+    assert_eq!(projection.hit_regions().len(), 6);
+    assert_eq!(projection.routes().len(), 0);
+    assert_eq!(projection.guides().len(), 0);
+
+    let roles: Vec<_> = projection.items().iter().map(|item| item.role).collect();
+    assert!(roles.contains(&SpatialItemRole::Route));
+    assert!(roles.contains(&SpatialItemRole::Container));
+    assert!(roles.contains(&SpatialItemRole::Label));
+    assert!(roles.contains(&SpatialItemRole::Anchor));
+    assert!(projection.items().iter().any(|item| {
+        item.primitives
+            .iter()
+            .any(|primitive| matches!(primitive, SpatialPrimitive::TextBounds(_)))
+    }));
+}
+
+#[test]
+fn plot_spatial_adapter_preserves_marker_hit_tolerances() {
+    let mut circle_snapshot = empty_plot_snapshot();
+    circle_snapshot.circles.push(PlotCircle {
+        id: 10,
+        x: 50.0,
+        y: 50.0,
+        radius: 4.0,
+        ..PlotCircle::default()
+    });
+    let circle_projection = PlotSpatialAdapter.build_projection(
+        &circle_snapshot,
+        &PlotProjectionSession,
+        None,
+        &SpatialVisualPolicy::default(),
+    );
+    assert_eq!(
+        circle_projection
+            .hit_test(WorldPoint::new(106.9, 50.0))
+            .unwrap()
+            .priority,
+        SpatialHitPriority::Anchor
+    );
+    assert!(
+        circle_projection
+            .hit_test(WorldPoint::new(107.2, 50.0))
+            .is_none()
+    );
+
+    let mut line_snapshot = empty_plot_snapshot();
+    line_snapshot.lines.push(PlotLine {
+        id: 11,
+        x1: 0.0,
+        y1: 50.0,
+        x2: 100.0,
+        y2: 50.0,
+        width: 2.0,
+        ..PlotLine::default()
+    });
+    let line_projection = PlotSpatialAdapter.build_projection(
+        &line_snapshot,
+        &PlotProjectionSession,
+        None,
+        &SpatialVisualPolicy::default(),
+    );
+    assert_eq!(
+        line_projection
+            .hit_test(WorldPoint::new(100.0, 55.9))
+            .unwrap()
+            .priority,
+        SpatialHitPriority::Route
+    );
+    assert!(
+        line_projection
+            .hit_test(WorldPoint::new(100.0, 56.2))
+            .is_none()
+    );
+
+    let mut level_snapshot = empty_plot_snapshot();
+    level_snapshot.price_levels.push(PriceLevel {
+        id: 12,
+        y: 50.0,
+        display_y: 50.0,
+        color: Color::WHITE,
+        ..PriceLevel::default()
+    });
+    let level_projection = PlotSpatialAdapter.build_projection(
+        &level_snapshot,
+        &PlotProjectionSession,
+        None,
+        &SpatialVisualPolicy::default(),
+    );
+    assert!(
+        level_projection
+            .hit_test(WorldPoint::new(100.0, 54.9))
+            .is_some()
+    );
+    assert!(
+        level_projection
+            .hit_test(WorldPoint::new(100.0, 55.2))
+            .is_none()
+    );
+}
+
+#[test]
+fn plot_spatial_adapter_translates_intents_without_mutation_authority() {
+    let mut snapshot = empty_plot_snapshot();
+    snapshot.circles.push(PlotCircle {
+        id: 77,
+        x: 50.0,
+        y: 50.0,
+        radius: 4.0,
+        ..PlotCircle::default()
+    });
+    let projection = PlotSpatialAdapter.build_projection(
+        &snapshot,
+        &PlotProjectionSession,
+        None,
+        &SpatialVisualPolicy::default(),
+    );
+    let hit = projection.hit_test(WorldPoint::new(100.0, 50.0)).unwrap();
+    let context = PlotProjectionContext::from_snapshot(&snapshot);
+
+    let translated = PlotSpatialAdapter.translate_intent(
+        &SpatialIntent::Press(SpatialPointerFacts {
+            modifiers: Modifiers::default(),
+            button: PointerButton::Primary,
+            item: Some(hit.id),
+            surface_pos: WorldPoint::new(100.0, 50.0),
+            screen_pos: Point::new(100.0, 50.0),
+        }),
+        &context,
+    );
+
+    assert_eq!(
+        translated,
+        Some(PlotProjectionIntent::Press {
+            key: Some(PlotProjectionKey::Circle(77)),
+            surface_pos: WorldPoint::new(100.0, 50.0),
+            screen_pos: Point::new(100.0, 50.0),
+        })
     );
 }
 

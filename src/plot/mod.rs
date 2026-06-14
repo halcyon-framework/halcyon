@@ -18,6 +18,7 @@ pub mod render_pool;
 mod renderer;
 pub mod router;
 pub mod series;
+pub mod spatial;
 pub mod tool;
 pub mod transform;
 pub mod view_state;
@@ -46,6 +47,10 @@ pub use series::depth::{
 };
 pub use series::histogram::{HistogramPoint, HistogramSeries, HistogramStyle};
 pub use series::line::{LinePoint, LineSeries, LineStyle};
+pub use spatial::{
+    PlotProjectionContext, PlotProjectionIntent, PlotProjectionKey, PlotProjectionSession,
+    PlotSpatialAdapter, PlotSpatialSnapshot,
+};
 pub use transform::Transform;
 pub use view_state::ViewState;
 

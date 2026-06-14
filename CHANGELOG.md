@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.71.0-alpha] — 2026-06-14
+
+### Added
+- **SPEC-HAL-343 Plot spatial marker adapter** (`src/plot/spatial.rs`, `src/plot/mod.rs`, `tests/spatial_projection.rs`) — added a pure `SpatialAdapter` for Plot marker snapshots that projects price-level markers, regions, tags, circles, connector lines, Beziers, styled paths, and paths into read-only `SpatialProjection` geometry after Plot-owned coordinate mapping, preserving axes, series, probes, tools, and mutation authority in Plot. Gates: `check_health` 0 errors; `spatial_projection` 15/15.
+
 ## [0.70.0-alpha] — 2026-06-14
 
 ### Added
