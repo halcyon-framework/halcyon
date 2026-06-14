@@ -8,6 +8,7 @@
 
 * SPEC-HAL-002 (Constitution & Architectural Invariants)
 * SPEC-HAL-328 (Keyboard Authority, Focus, and Capture)
+* SPEC-HAL-343 (Spatial Subsystem Reconciliation)
 * SPEC-PM-006 (Rendering Pre-Flight Checklist)
 
 ---
@@ -19,6 +20,8 @@ Define a pannable, zoomable, infinite 2D coordinate space widget. This is the ba
 The canvas is NOT a node editor. It is a coordinate substrate. It defines viewport transform behavior, grid/background rendering, and coordinate conversion. It does not own canvas items, selection, graph data, domain objects, editor commands, or hidden viewport authority.
 
 Consumers provide a read-only `CanvasProjection` (SPEC-HAL-285) for paint, hit testing, culling, minimap bounds, and zoom-to-fit. The canvas emits intents; the consumer decides what those intents mean.
+
+Under SPEC-HAL-343, `CanvasProjection` remains the compatibility source for existing canvas consumers. A spatial adapter may losslessly bridge `CanvasProjection`, `CanvasEntityId`, `CanvasHitRegion`, `CanvasPaintDescriptor`, and `CanvasIntent` into domain-neutral `Spatial*` projection records, but that bridge must preserve the public `Canvas*` behavior and must not move selection, graph, timeline, plot, or document mutation authority into the canvas substrate.
 
 ---
 
@@ -100,6 +103,9 @@ pub struct InfiniteCanvas {
 
 **INV-284-A2: Projection Is External**
 Every paint, hit-test, culling, minimap, and zoom-to-fit operation that refers to content uses an externally supplied `CanvasProjection`.
+
+**INV-284-A2A: Spatial Bridge Is Compatibility Only**
+When a `CanvasProjection` is bridged into a `SpatialProjection`, the bridge is read-only and lossless over canvas identity, paint descriptors, hit regions, draw order, viewport state, and intent translation. The bridge may expose domain-neutral spatial records for shared paint, hit-test, route, guide, overlay, and policy helpers. It MUST NOT replace `CanvasProjection` as the canvas compatibility API, delete `Canvas*` concepts, or acquire domain mutation authority.
 
 **INV-284-A3: Viewport State Is Explicit**
 `CanvasViewportState` is passed in by the owner. In node-editor usage, it belongs to `NodeEditorSession`. A standalone canvas adapter may store it, but the substrate protocol still treats it as explicit owner state.

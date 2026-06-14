@@ -194,6 +194,15 @@ A projection is rebuilt when its source document revision or session revision
 changes. Incremental caches are allowed only if the output is identical to a
 fresh rebuild.
 
+**INV-285-P5: Spatial Compatibility Bridge**
+Under SPEC-HAL-343, `CanvasProjection` may be translated into `SpatialProjection`
+through a read-only compatibility bridge. The bridge is lossless over
+`CanvasEntityId`, projected item bounds, label bounds, paint descriptors, hit
+regions, hit priority, draw order, revision, viewport state, and `CanvasIntent`
+translation. The bridge MUST NOT rename, delete, flatten, or reinterpret
+existing `Canvas*` identities and MUST NOT introduce canvas-owned selection,
+movement, deletion, duplication, wire creation, or domain mutation.
+
 ---
 
 # 7. Intent Boundary
@@ -231,6 +240,8 @@ projection items.
 - Zoom-to-fit calculates bounds from projection records.
 - No API exists for canvas-owned selection, movement, deletion, duplication, or
   domain mutation.
+- SPEC-HAL-343 spatial bridging preserves existing `Canvas*` projection, hit
+  testing, bounds, draw-order, and intent behavior.
 
 ---
 

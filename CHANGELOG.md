@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.76.13-alpha] — 2026-06-14
+
+### Changed
+- **SPEC-HAL-343 Canvas compatibility spec amendment** (`docs/specs/SPEC-HAL-284-Infinite-Canvas.md`, `docs/specs/SPEC-HAL-285-Canvas-Item-Protocol.md`) — amended the dependent Canvas specs to define the lossless read-only `CanvasProjection` to `SpatialProjection` compatibility bridge while preserving public `Canvas*` behavior and keeping mutation authority outside the canvas/spatial substrate. Gate: `check_health` 0 errors.
+
 ## [0.76.12-alpha] — 2026-06-14
 
 ### Changed
