@@ -1,3 +1,4 @@
+use halcyon::core::event::{KeyCode, Modifiers, PointerButton};
 use halcyon::core::math::{Point, RectF};
 use halcyon::engines::route_geometry::{
     RouteDirection, RouteEndpoint, RouteParams, route_right_angle,
@@ -210,4 +211,113 @@ fn spatial_overlay_rect_is_viewport_anchored() {
     );
 
     assert_eq!(rect, RectF::new(25.0, 86.0, 50.0, 20.0));
+}
+
+#[test]
+fn spatial_interaction_policy_resolves_shared_gestures() {
+    let policy = SpatialInteractionPolicy::default();
+    let primary = SpatialGestureFacts {
+        modifiers: Modifiers::default(),
+        button: PointerButton::Primary,
+        space_pressed: false,
+    };
+    let shift_primary = SpatialGestureFacts {
+        modifiers: Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        },
+        button: PointerButton::Primary,
+        space_pressed: false,
+    };
+    let space_primary = SpatialGestureFacts {
+        modifiers: Modifiers::default(),
+        button: PointerButton::Primary,
+        space_pressed: true,
+    };
+    let middle = SpatialGestureFacts {
+        modifiers: Modifiers::default(),
+        button: PointerButton::Auxiliary,
+        space_pressed: false,
+    };
+    let secondary = SpatialGestureFacts {
+        modifiers: Modifiers::default(),
+        button: PointerButton::Secondary,
+        space_pressed: false,
+    };
+
+    assert_eq!(
+        policy.gesture_class(primary),
+        SpatialGestureClass::PrimaryDrag
+    );
+    assert_eq!(
+        policy.gesture_class(shift_primary),
+        SpatialGestureClass::ShiftPrimaryDrag
+    );
+    assert_eq!(
+        policy.gesture_class(space_primary),
+        SpatialGestureClass::SpacePrimaryDrag
+    );
+    assert_eq!(
+        policy.gesture_class(middle),
+        SpatialGestureClass::MiddleDrag
+    );
+    assert_eq!(
+        policy.gesture_class(secondary),
+        SpatialGestureClass::Disabled
+    );
+    assert!(policy.is_pan_gesture(policy.gesture_class(space_primary)));
+    assert!(policy.is_rubber_band_gesture(policy.gesture_class(shift_primary)));
+    assert!(policy.is_route_creation_gesture(policy.gesture_class(primary)));
+}
+
+#[test]
+fn spatial_interaction_policy_keeps_cursor_and_key_commands_domain_neutral() {
+    let policy = SpatialInteractionPolicy::default();
+    assert_eq!(
+        policy.cursor_for_gesture(SpatialGestureClass::PrimaryDrag, false),
+        SpatialCursorPolicy::Default
+    );
+    assert_eq!(
+        policy.cursor_for_gesture(SpatialGestureClass::PrimaryDrag, true),
+        SpatialCursorPolicy::DragActive
+    );
+    assert_eq!(
+        policy.cursor_for_route_creation(SpatialGestureClass::PrimaryDrag, true),
+        SpatialCursorPolicy::CrosshairActive
+    );
+    assert!(policy.selection_toggle_requested(Modifiers {
+        ctrl: true,
+        ..Modifiers::default()
+    }));
+    assert!(policy.selection_toggle_requested(Modifiers {
+        meta: true,
+        ..Modifiers::default()
+    }));
+    assert!(!policy.selection_toggle_requested(Modifiers {
+        shift: true,
+        ..Modifiers::default()
+    }));
+    assert_eq!(
+        policy.key_intent(KeyCode::Delete),
+        Some(SpatialIntent::KeyCommand(KeyCode::Delete))
+    );
+    assert_eq!(
+        policy.key_intent(KeyCode::Backspace),
+        Some(SpatialIntent::KeyCommand(KeyCode::Backspace))
+    );
+    assert_eq!(
+        policy.key_intent(KeyCode::Character('f')),
+        Some(SpatialIntent::KeyCommand(KeyCode::Character('f')))
+    );
+    assert_eq!(
+        policy.key_intent(KeyCode::Home),
+        Some(SpatialIntent::KeyCommand(KeyCode::Home))
+    );
+    assert_eq!(policy.key_intent(KeyCode::Enter), None);
+
+    let no_delete = SpatialInteractionPolicy {
+        delete_keys_enabled: false,
+        ..SpatialInteractionPolicy::default()
+    };
+    assert_eq!(no_delete.key_intent(KeyCode::Delete), None);
 }

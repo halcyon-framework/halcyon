@@ -235,6 +235,13 @@ pub enum SpatialGestureClass {
     MiddleDrag,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SpatialGestureFacts {
+    pub modifiers: Modifiers,
+    pub button: PointerButton,
+    pub space_pressed: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SpatialCursorPolicy {
     Default,
@@ -518,6 +525,67 @@ impl Default for SpatialInteractionPolicy {
     }
 }
 
+impl SpatialInteractionPolicy {
+    pub fn gesture_class(&self, facts: SpatialGestureFacts) -> SpatialGestureClass {
+        resolve_spatial_gesture_class(facts)
+    }
+
+    pub fn is_pan_gesture(&self, gesture: SpatialGestureClass) -> bool {
+        gesture == self.pan_gesture
+    }
+
+    pub fn is_rubber_band_gesture(&self, gesture: SpatialGestureClass) -> bool {
+        gesture == self.rubber_band_gesture
+    }
+
+    pub fn is_route_creation_gesture(&self, gesture: SpatialGestureClass) -> bool {
+        gesture == self.route_creation_gesture
+    }
+
+    pub fn selection_toggle_requested(&self, modifiers: Modifiers) -> bool {
+        !self.selection_toggle_requires_command || modifiers.meta || modifiers.ctrl
+    }
+
+    pub fn cursor_for_gesture(
+        &self,
+        gesture: SpatialGestureClass,
+        active: bool,
+    ) -> SpatialCursorPolicy {
+        if !active {
+            return SpatialCursorPolicy::Default;
+        }
+
+        match gesture {
+            SpatialGestureClass::PrimaryDrag
+            | SpatialGestureClass::ShiftPrimaryDrag
+            | SpatialGestureClass::SpacePrimaryDrag
+            | SpatialGestureClass::MiddleDrag => self.drag_cursor,
+            SpatialGestureClass::Disabled => SpatialCursorPolicy::Default,
+        }
+    }
+
+    pub fn cursor_for_route_creation(
+        &self,
+        gesture: SpatialGestureClass,
+        active: bool,
+    ) -> SpatialCursorPolicy {
+        if active && self.is_route_creation_gesture(gesture) {
+            SpatialCursorPolicy::CrosshairActive
+        } else {
+            self.cursor_for_gesture(gesture, active)
+        }
+    }
+
+    pub fn key_intent(&self, key: KeyCode) -> Option<SpatialIntent> {
+        let is_delete =
+            self.delete_keys_enabled && matches!(key, KeyCode::Delete | KeyCode::Backspace);
+        let is_fit = self.fit_key == Some(key);
+        let is_reset = self.reset_key == Some(key);
+
+        (is_delete || is_fit || is_reset).then_some(SpatialIntent::KeyCommand(key))
+    }
+}
+
 impl SpatialProjection {
     pub fn new(
         revision: SpatialProjectionRevision,
@@ -731,6 +799,16 @@ pub fn resolve_spatial_overlay_rect(viewport: RectF, plan: SpatialOverlayPlan) -
         SpatialOverlayAnchor::BottomRight => (right, bottom),
     };
     RectF::new(x, y, width, height)
+}
+
+pub fn resolve_spatial_gesture_class(facts: SpatialGestureFacts) -> SpatialGestureClass {
+    match facts.button {
+        PointerButton::Primary if facts.space_pressed => SpatialGestureClass::SpacePrimaryDrag,
+        PointerButton::Primary if facts.modifiers.shift => SpatialGestureClass::ShiftPrimaryDrag,
+        PointerButton::Primary => SpatialGestureClass::PrimaryDrag,
+        PointerButton::Auxiliary => SpatialGestureClass::MiddleDrag,
+        PointerButton::Secondary => SpatialGestureClass::Disabled,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
