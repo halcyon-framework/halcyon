@@ -1170,7 +1170,10 @@ fn canvas_item_primitives(
             })
             .collect(),
         CanvasPaintDescriptor::Frame(_) | CanvasPaintDescriptor::Node(_) => {
-            vec![SpatialPrimitive::Rect(item.bounds)]
+            vec![
+                SpatialPrimitive::Rect(item.bounds),
+                SpatialPrimitive::TextBounds(item.bounds),
+            ]
         }
         CanvasPaintDescriptor::Annotation(_) | CanvasPaintDescriptor::Custom(_) => {
             vec![SpatialPrimitive::TextBounds(item.bounds)]

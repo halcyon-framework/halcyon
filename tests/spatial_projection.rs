@@ -168,6 +168,70 @@ fn canvas_bridge_maps_canvas_roles_to_neutral_spatial_roles() {
 }
 
 #[test]
+fn canvas_bridge_projects_text_bounds_for_text_bearing_items() {
+    let node_bounds = WorldRect::new(0.0, 0.0, 120.0, 80.0);
+    let frame_bounds = WorldRect::new(-20.0, -15.0, 180.0, 140.0);
+    let projection = CanvasProjection::new(
+        ProjectionRevision(2),
+        vec![
+            ProjectedCanvasItem {
+                id: CanvasEntityId::Node(1),
+                bounds: node_bounds,
+                z_order: 10,
+                hit_regions: vec![CanvasHitRegion::Rect {
+                    id: CanvasEntityId::Node(1),
+                    rect: node_bounds,
+                    priority: HitPriority::Node,
+                }],
+                paint: CanvasPaintDescriptor::Node(1),
+            },
+            ProjectedCanvasItem {
+                id: CanvasEntityId::Frame(2),
+                bounds: frame_bounds,
+                z_order: 0,
+                hit_regions: vec![CanvasHitRegion::Rect {
+                    id: CanvasEntityId::Frame(2),
+                    rect: frame_bounds,
+                    priority: HitPriority::Frame,
+                }],
+                paint: CanvasPaintDescriptor::Frame(2),
+            },
+        ],
+    );
+    let bridge = CanvasSpatialBridge::from_canvas_projection(
+        &projection,
+        None,
+        SpatialVisualPolicy::default(),
+    );
+
+    let node = bridge
+        .projection()
+        .items()
+        .iter()
+        .find(|item| bridge.canvas_entity(item.id) == Some(CanvasEntityId::Node(1)))
+        .unwrap();
+    assert!(node.primitives.iter().any(
+        |primitive| matches!(primitive, SpatialPrimitive::Rect(rect) if *rect == node_bounds)
+    ));
+    assert!(node.primitives.iter().any(
+        |primitive| matches!(primitive, SpatialPrimitive::TextBounds(rect) if *rect == node_bounds)
+    ));
+
+    let frame = bridge
+        .projection()
+        .items()
+        .iter()
+        .find(|item| bridge.canvas_entity(item.id) == Some(CanvasEntityId::Frame(2)))
+        .unwrap();
+    assert!(frame.primitives.iter().any(
+        |primitive| matches!(primitive, SpatialPrimitive::Rect(rect) if *rect == frame_bounds)
+    ));
+    assert!(frame.primitives.iter().any(
+        |primitive| matches!(primitive, SpatialPrimitive::TextBounds(rect) if *rect == frame_bounds)
+    ));
+}
+
+#[test]
 fn spatial_route_plan_carries_route_geometry_without_recomputing_it() {
     let plan = route_right_angle(
         RouteEndpoint {

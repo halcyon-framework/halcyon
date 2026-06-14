@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.73.2-alpha] — 2026-06-14
+
+### Fixed
+- **SPEC-HAL-343 Canvas label constraint bridge** (`src/model/spatial/mod.rs`, `tests/spatial_projection.rs`) — preserved existing Canvas node/frame geometry while adding spatial `TextBounds` primitives for text-bearing compatibility items so shared spatial guide, fit, route, and label-avoidance logic can treat domain-provided label regions as occupied without remeasuring labels or changing Canvas hit behavior. Gates: `check_health` 0 errors; `spatial_projection` 21/21.
+
 ## [0.73.1-alpha] — 2026-06-14
 
 ### Fixed
