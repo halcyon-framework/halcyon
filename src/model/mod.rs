@@ -23,6 +23,7 @@ pub mod notification;
 pub mod popup_menu;
 pub mod search_projection_harness;
 pub mod selection_resolver;
+pub mod spatial;
 pub mod tab_bar;
 pub mod time;
 pub mod time_value;
