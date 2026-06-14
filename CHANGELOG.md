@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.74.4-alpha] — 2026-06-14
+
+### Fixed
+- **Timeline pan probe cleanup** (`src/widgets/timeline_canvas.rs`) — removed live pan debug stderr probes from timeline pointer handling so pan/space-drag interaction no longer emits diagnostic output during normal runtime. Gates: `check_health` 0 errors.
+
 ## [0.74.3-alpha] — 2026-06-14
 
 ### Changed
