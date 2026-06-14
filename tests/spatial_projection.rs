@@ -433,6 +433,44 @@ fn timeline_spatial_snapshot() -> TimelineSpatialSnapshot {
     )
 }
 
+fn derived_timeline_spatial_snapshot() -> TimelineSpatialSnapshot {
+    let snapshot = timeline_spatial_snapshot();
+    TimelineSpatialSnapshot::with_derived_revision(
+        snapshot.canvas_rect,
+        snapshot.resolution,
+        snapshot.frame,
+        snapshot.geometry,
+        snapshot.rows,
+        snapshot.lanes,
+    )
+}
+
+#[test]
+fn timeline_spatial_snapshot_derives_stable_nonzero_revision() {
+    let first = derived_timeline_spatial_snapshot();
+    let second = derived_timeline_spatial_snapshot();
+
+    assert_ne!(first.revision, SpatialProjectionRevision(0));
+    assert_eq!(first.revision, second.revision);
+}
+
+#[test]
+fn timeline_spatial_snapshot_revision_tracks_projected_state() {
+    let baseline = derived_timeline_spatial_snapshot();
+    let mut changed = timeline_spatial_snapshot();
+    changed.frame.intervals[0].progress = 0.5;
+    let changed = TimelineSpatialSnapshot::with_derived_revision(
+        changed.canvas_rect,
+        changed.resolution,
+        changed.frame,
+        changed.geometry,
+        changed.rows,
+        changed.lanes,
+    );
+
+    assert_ne!(baseline.revision, changed.revision);
+}
+
 #[test]
 fn plot_spatial_adapter_projects_only_domain_neutral_markers() {
     let mut snapshot = empty_plot_snapshot();

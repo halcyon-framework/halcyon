@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.73.0-alpha] — 2026-06-14
+
+### Added
+- **SPEC-HAL-343 Timeline spatial projection revision derivation** (`src/widgets/timeline_spatial.rs`, `src/widgets/timeline_canvas.rs`, `tests/spatial_projection.rs`) — added deterministic Timeline spatial projection revisions derived from Timeline-owned geometry, temporal frame state, lane resolution, and projection bounds so `TimelineCanvas::spatial_snapshot` no longer emits a placeholder revision while preserving read-only spatial adapter authority. Gates: `check_health` 0 errors; `spatial_projection` 20/20.
+
 ## [0.72.0-alpha] — 2026-06-14
 
 ### Added

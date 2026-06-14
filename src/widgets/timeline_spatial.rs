@@ -15,7 +15,7 @@ use crate::model::spatial::{
     SpatialProjection, SpatialProjectionRevision, SpatialRoutePlan, SpatialStrokeRole,
     SpatialViewportState, SpatialVisualPolicy,
 };
-use crate::model::time::Timestamp;
+use crate::model::time::{TimeRange, Timestamp};
 use crate::renderer::path::Path;
 use crate::widgets::timeline_canvas::{
     ARROW_HEAD, ARROW_STUB, BAR_MARGIN, LANE_GAP, MARKER_GLYPH, interval_paint_rect,
@@ -139,6 +139,36 @@ impl TimelineSpatialSnapshot {
         lanes: Vec<u8>,
     ) -> Self {
         let row_lane_counts = row_lane_counts(&frame, &lanes);
+        Self {
+            revision,
+            canvas_rect,
+            resolution,
+            frame,
+            geometry,
+            rows,
+            lanes,
+            row_lane_counts,
+        }
+    }
+
+    pub fn with_derived_revision(
+        canvas_rect: RectF,
+        resolution: TimeGeometryResolution,
+        frame: TemporalFrameSnapshot,
+        geometry: TimeGeometryEngine,
+        rows: Vec<RowGeometry>,
+        lanes: Vec<u8>,
+    ) -> Self {
+        let row_lane_counts = row_lane_counts(&frame, &lanes);
+        let revision = derive_timeline_revision(
+            canvas_rect,
+            &resolution,
+            &frame,
+            &geometry,
+            &rows,
+            &lanes,
+            &row_lane_counts,
+        );
         Self {
             revision,
             canvas_rect,
@@ -828,6 +858,98 @@ fn route_bounds(plan: SpatialRoutePlan) -> WorldRect {
     )
 }
 
+fn derive_timeline_revision(
+    canvas_rect: RectF,
+    resolution: &TimeGeometryResolution,
+    frame: &TemporalFrameSnapshot,
+    geometry: &TimeGeometryEngine,
+    rows: &[RowGeometry],
+    lanes: &[u8],
+    row_lane_counts: &[(u64, u8)],
+) -> SpatialProjectionRevision {
+    let mut value = 0xcbf2_9ce4_8422_2325;
+    value = mix_rect_revision(value, canvas_rect);
+    value = mix_range_revision(value, resolution.visible_range);
+    for gridline in &resolution.gridlines {
+        value = mix_revision(value, gridline.to_bits() as u64);
+    }
+    for (x0, x1) in &resolution.non_working {
+        value = mix_revision(value, x0.to_bits() as u64);
+        value = mix_revision(value, x1.to_bits() as u64);
+    }
+    value = mix_revision(
+        value,
+        resolution
+            .now_x
+            .map(|x| x.to_bits() as u64)
+            .unwrap_or(u64::MAX),
+    );
+    value = mix_revision(value, geometry.anchor().0 as u64);
+    value = mix_revision(value, time_scale_discriminator(geometry.scale()));
+    value = mix_revision(value, geometry.px_per_unit().to_bits() as u64);
+    value = mix_revision(value, geometry.viewport_width().to_bits() as u64);
+    value = mix_revision(value, geometry.frame().utc_offset_minutes as u64);
+    for row in rows {
+        value = mix_revision(value, row.id);
+        value = mix_revision(value, row.y.to_bits() as u64);
+        value = mix_revision(value, row.height.to_bits() as u64);
+    }
+    for lane in lanes {
+        value = mix_revision(value, u64::from(*lane));
+    }
+    for (row, count) in row_lane_counts {
+        value = mix_revision(value, *row);
+        value = mix_revision(value, u64::from(*count));
+    }
+    for interval in &frame.intervals {
+        value = mix_revision(value, interval.id.0);
+        value = mix_revision(value, interval.row);
+        value = mix_range_revision(value, interval.range);
+        value = mix_revision(value, u64::from(interval.label.is_some()));
+        value = mix_revision(value, interval.progress.to_bits() as u64);
+        value = mix_revision(value, interval_style_discriminator(interval.style));
+        value = mix_revision(value, interval_layer_discriminator(interval.layer));
+        value = mix_revision(value, interval.lane.map(u64::from).unwrap_or(u64::MAX));
+    }
+    for band in &frame.bands {
+        value = mix_revision(value, band.row);
+        value = mix_range_revision(value, band.range);
+    }
+    for marker in &frame.markers {
+        value = mix_revision(value, marker.ts.0 as u64);
+        value = mix_revision(value, u64::from(marker.label.is_some()));
+        value = mix_revision(value, marker_style_discriminator(marker.style));
+    }
+    for arrow in &frame.arrows {
+        value = mix_revision(value, arrow.from.0);
+        value = mix_revision(value, interval_edge_discriminator(arrow.from_edge));
+        value = mix_revision(value, arrow.to.0);
+        value = mix_revision(value, interval_edge_discriminator(arrow.to_edge));
+        value = mix_revision(value, u64::from(arrow.critical));
+        value = mix_revision(value, u64::from(arrow.color.is_some()));
+    }
+    if value == 0 {
+        value = 1;
+    }
+    SpatialProjectionRevision(value)
+}
+
+fn mix_rect_revision(value: u64, rect: RectF) -> u64 {
+    let value = mix_revision(value, rect.x.to_bits() as u64);
+    let value = mix_revision(value, rect.y.to_bits() as u64);
+    let value = mix_revision(value, rect.width.to_bits() as u64);
+    mix_revision(value, rect.height.to_bits() as u64)
+}
+
+fn mix_range_revision(value: u64, range: TimeRange) -> u64 {
+    let value = mix_revision(value, range.start.0 as u64);
+    mix_revision(value, range.end.0 as u64)
+}
+
+fn mix_revision(value: u64, part: u64) -> u64 {
+    mix_timeline_projection_id(value, part)
+}
+
 fn mix_many(kind: u64, parts: &[u64]) -> u64 {
     let mut value = kind.wrapping_mul(0x9e37_79b9_7f4a_7c15);
     for part in parts {
@@ -843,4 +965,39 @@ fn mix_timeline_projection_id(kind: u64, id: u64) -> u64 {
     value ^= value >> 33;
     value = value.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
     value ^ (value >> 33)
+}
+
+fn time_scale_discriminator(scale: crate::engines::temporal::TimeScale) -> u64 {
+    match scale {
+        crate::engines::temporal::TimeScale::Seconds => 1,
+        crate::engines::temporal::TimeScale::Minutes => 2,
+        crate::engines::temporal::TimeScale::Hours => 3,
+        crate::engines::temporal::TimeScale::Days => 4,
+        crate::engines::temporal::TimeScale::Weeks => 5,
+        crate::engines::temporal::TimeScale::Months => 6,
+    }
+}
+
+fn interval_style_discriminator(style: IntervalStyle) -> u64 {
+    match style {
+        IntervalStyle::Solid => 1,
+        IntervalStyle::Hatched => 2,
+        IntervalStyle::Hollow => 3,
+        IntervalStyle::Milestone => 4,
+    }
+}
+
+fn interval_edge_discriminator(edge: IntervalEdge) -> u64 {
+    match edge {
+        IntervalEdge::Start => 1,
+        IntervalEdge::End => 2,
+    }
+}
+
+fn marker_style_discriminator(style: MarkerStyle) -> u64 {
+    match style {
+        MarkerStyle::VerticalLine => 1,
+        MarkerStyle::Diamond => 2,
+        MarkerStyle::Flag => 3,
+    }
 }

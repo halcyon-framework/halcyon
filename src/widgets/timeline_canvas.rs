@@ -37,8 +37,8 @@ use crate::engines::temporal::{
 };
 use crate::model::spatial::{
     SpatialAdapter, SpatialGestureClass, SpatialInteractionPolicy, SpatialProjection,
-    SpatialProjectionRevision, SpatialRoutePlan, SpatialRouteSegment, SpatialRouteSegmentAxis,
-    SpatialVisualPolicy, realize_spatial_route_plan,
+    SpatialRoutePlan, SpatialRouteSegment, SpatialRouteSegmentAxis, SpatialVisualPolicy,
+    realize_spatial_route_plan,
 };
 use crate::model::time::{TimeRange, Timestamp};
 use crate::renderer::path::Path;
@@ -255,8 +255,7 @@ impl TimelineCanvas {
     /// Returns the current Timeline snapshot for read-only spatial projection.
     pub fn spatial_snapshot(&self, rect: RectF) -> TimelineSpatialSnapshot {
         let substrate = self.substrate.borrow();
-        TimelineSpatialSnapshot::new(
-            SpatialProjectionRevision(0),
+        TimelineSpatialSnapshot::with_derived_revision(
             rect,
             substrate.resolution().clone(),
             substrate.snapshot().clone(),
