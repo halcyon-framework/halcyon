@@ -10,6 +10,24 @@ const DOMAIN_NOUNS: &[&str] = &[
 const PLOT_DOMAIN_AUTHORITY_WORDS: &[&str] = &[
     "Axis", "axis", "Series", "series", "Probe", "probe", "Tool", "tool", "Candle", "candle",
 ];
+const SPATIAL_FORBIDDEN_AUTHORITY_WORDS: &[&str] = &[
+    "crate::plot",
+    "crate::widgets::timeline",
+    "crate::model::time",
+    "TimeGeometry",
+    "Timestamp",
+    "ViewState",
+    "AxisAuthority",
+    "AxisKind",
+    "Series",
+    "Candle",
+    "Probe",
+    "TemporalSubstrate",
+    "TimelineCanvas",
+    "NodeGraphDocument",
+    "GraphTransaction",
+    "PriceLevel",
+];
 
 #[test]
 fn spatial_public_names_remain_domain_neutral() {
@@ -236,6 +254,37 @@ fn plot_spatial_adapter_excludes_plot_domain_rendering_authority() {
     assert!(
         violations.is_empty(),
         "SPEC-HAL-343 violation: Plot axes, series, probes, and tools must remain outside the spatial adapter\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn spatial_substrate_excludes_domain_coordinate_authorities() {
+    let content = spatial_source();
+    let mut violations = Vec::new();
+
+    for (line_index, line) in content.lines().enumerate() {
+        let code = line.split("//").next().unwrap_or("").trim();
+        if code.is_empty() || code.starts_with("#[") {
+            continue;
+        }
+
+        for word in SPATIAL_FORBIDDEN_AUTHORITY_WORDS {
+            if code.contains(word) {
+                violations.push(format!(
+                    "{}:{}: spatial substrate contains forbidden domain authority word '{}': {}",
+                    SPATIAL_SOURCE_FILE,
+                    line_index + 1,
+                    word,
+                    code
+                ));
+            }
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "SPEC-HAL-343 violation: spatial substrate must not own plot, timeline, or domain coordinate authority\n{}",
         violations.join("\n")
     );
 }

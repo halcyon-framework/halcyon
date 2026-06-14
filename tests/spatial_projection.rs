@@ -1405,6 +1405,50 @@ fn spatial_overlay_rect_is_viewport_anchored() {
 }
 
 #[test]
+fn spatial_overlay_rect_preserves_padding_for_all_anchors_and_resize() {
+    let size = RectF::new(0.0, 0.0, 40.0, 16.0);
+    let padding = 10.0;
+    let viewport = RectF::new(0.0, 0.0, 100.0, 50.0);
+
+    assert_eq!(
+        resolve_spatial_overlay_rect(
+            viewport,
+            SpatialOverlayPlan::anchored(SpatialOverlayAnchor::TopLeft, size, padding)
+        ),
+        RectF::new(10.0, 10.0, 40.0, 16.0)
+    );
+    assert_eq!(
+        resolve_spatial_overlay_rect(
+            viewport,
+            SpatialOverlayPlan::anchored(SpatialOverlayAnchor::TopRight, size, padding)
+        ),
+        RectF::new(50.0, 10.0, 40.0, 16.0)
+    );
+    assert_eq!(
+        resolve_spatial_overlay_rect(
+            viewport,
+            SpatialOverlayPlan::anchored(SpatialOverlayAnchor::BottomLeft, size, padding)
+        ),
+        RectF::new(10.0, 24.0, 40.0, 16.0)
+    );
+    assert_eq!(
+        resolve_spatial_overlay_rect(
+            viewport,
+            SpatialOverlayPlan::anchored(SpatialOverlayAnchor::BottomRight, size, padding)
+        ),
+        RectF::new(50.0, 24.0, 40.0, 16.0)
+    );
+
+    assert_eq!(
+        resolve_spatial_overlay_rect(
+            RectF::new(20.0, 30.0, 200.0, 120.0),
+            SpatialOverlayPlan::anchored(SpatialOverlayAnchor::BottomRight, size, padding)
+        ),
+        RectF::new(170.0, 124.0, 40.0, 16.0)
+    );
+}
+
+#[test]
 fn spatial_guide_and_overlay_constructors_are_domain_neutral() {
     assert_eq!(
         SpatialGuidePlan::vertical(SpatialGuideRole::Active, 12.0, 3.0, 44.0),
@@ -1453,6 +1497,35 @@ fn spatial_visual_policy_keeps_guides_distinct_from_grid_roles() {
         assert_ne!(policy.structural_guide, policy.grid_minor);
         assert_ne!(policy.structural_guide, policy.grid_major);
         assert_ne!(policy.active_guide, policy.structural_guide);
+    }
+}
+
+#[test]
+fn spatial_visual_policy_resolves_light_dark_shared_roles() {
+    let light = SpatialVisualPolicy::for_theme(false);
+    let dark = SpatialVisualPolicy::for_theme(true);
+
+    assert_ne!(light.canvas_background, dark.canvas_background);
+    assert_ne!(light.grid_minor, dark.grid_minor);
+    assert_ne!(light.grid_major, dark.grid_major);
+    assert_ne!(light.active_guide, dark.active_guide);
+    assert_ne!(light.structural_guide, dark.structural_guide);
+    assert_ne!(light.route_default, dark.route_default);
+    assert_ne!(light.hud_background, dark.hud_background);
+    assert_ne!(light.hud_border, dark.hud_border);
+    assert_ne!(light.hud_text, dark.hud_text);
+    assert_ne!(light.hud_secondary_text, dark.hud_secondary_text);
+
+    for policy in [light, dark] {
+        assert!(policy.hud_edge_padding > 0.0);
+        assert_ne!(policy.grid_minor, policy.grid_major);
+        assert_ne!(policy.route_default, policy.route_selected);
+        assert_ne!(policy.route_default, policy.route_hovered);
+        assert_ne!(policy.route_default, policy.route_blocked);
+        assert_ne!(policy.route_default, policy.route_preview);
+        assert!(policy.route_selected.stroke_width > policy.route_default.stroke_width);
+        assert!(policy.route_hovered.stroke_width > policy.route_default.stroke_width);
+        assert!(policy.route_blocked.stroke_width > policy.route_default.stroke_width);
     }
 }
 
