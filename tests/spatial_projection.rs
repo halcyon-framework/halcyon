@@ -1112,6 +1112,20 @@ fn spatial_guide_and_overlay_constructors_are_domain_neutral() {
 }
 
 #[test]
+fn spatial_visual_policy_keeps_guides_distinct_from_grid_roles() {
+    for policy in [
+        SpatialVisualPolicy::for_theme(false),
+        SpatialVisualPolicy::for_theme(true),
+    ] {
+        assert_ne!(policy.active_guide, policy.grid_minor);
+        assert_ne!(policy.active_guide, policy.grid_major);
+        assert_ne!(policy.structural_guide, policy.grid_minor);
+        assert_ne!(policy.structural_guide, policy.grid_major);
+        assert_ne!(policy.active_guide, policy.structural_guide);
+    }
+}
+
+#[test]
 fn spatial_interaction_policy_resolves_shared_gestures() {
     let policy = SpatialInteractionPolicy::default();
     assert!(policy.zoom_scroll_requires_control);

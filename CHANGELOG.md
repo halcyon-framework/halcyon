@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.76.6-alpha] — 2026-06-14
+
+### Changed
+- **SPEC-HAL-343 Spatial visual guide proof** (`tests/spatial_projection.rs`) — added visual-policy assertions proving active and structural guide roles remain distinct from grid line roles and from each other for light and dark themes. Gates: `check_health` 0 errors; `spatial_projection` 27/27.
+
 ## [0.76.5-alpha] — 2026-06-14
 
 ### Changed
