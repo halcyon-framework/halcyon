@@ -138,6 +138,47 @@ pub enum SpatialRoutePlan {
     },
 }
 
+/// Segment orientation produced from a realized spatial route plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SpatialRouteSegmentAxis {
+    /// Segment lies on a constant y coordinate.
+    Horizontal,
+    /// Segment lies on a constant x coordinate.
+    Vertical,
+    /// Segment is not axis-aligned.
+    Freeform,
+}
+
+/// A single realized route segment.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SpatialRouteSegment {
+    pub from: Point,
+    pub to: Point,
+    pub axis: SpatialRouteSegmentAxis,
+}
+
+/// Arrowhead metadata for a realized route.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SpatialRouteHead {
+    pub anchor: Point,
+    pub dir: RouteDirection,
+}
+
+/// Realized route geometry derived from a route plan without owning route math.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SpatialRouteGeometry {
+    segments: [SpatialRouteSegment; 3],
+    segment_count: usize,
+    pub head: SpatialRouteHead,
+}
+
+impl SpatialRouteGeometry {
+    /// Returns realized route segments in draw order.
+    pub fn segments(&self) -> &[SpatialRouteSegment] {
+        &self.segments[..self.segment_count.min(self.segments.len())]
+    }
+}
+
 impl SpatialRoutePlan {
     pub fn polyline(
         points: &[Point],
@@ -169,6 +210,35 @@ impl SpatialRoutePlan {
                 ..
             } => Some(&points[..(*point_count).min(points.len())]),
             SpatialRoutePlan::RightAngle(_) => None,
+        }
+    }
+}
+
+/// Realizes a spatial route plan into drawable segment metadata.
+pub fn realize_spatial_route_plan(plan: SpatialRoutePlan) -> SpatialRouteGeometry {
+    match plan {
+        SpatialRoutePlan::RightAngle(plan) => spatial_route_geometry(
+            &plan.points,
+            [
+                SpatialRouteSegmentAxis::Horizontal,
+                SpatialRouteSegmentAxis::Vertical,
+                SpatialRouteSegmentAxis::Horizontal,
+            ],
+            plan.head_anchor,
+            plan.head_dir,
+        ),
+        SpatialRoutePlan::Polyline {
+            points,
+            point_count,
+            head_anchor,
+            head_dir,
+        } => {
+            let count = point_count.min(points.len());
+            let mut axes = [SpatialRouteSegmentAxis::Freeform; 3];
+            for index in 0..count.saturating_sub(1).min(axes.len()) {
+                axes[index] = spatial_route_segment_axis(points[index], points[index + 1]);
+            }
+            spatial_route_geometry(&points[..count], axes, head_anchor, head_dir)
         }
     }
 }
@@ -1240,6 +1310,47 @@ fn spatial_hit_candidate_beats(
     candidate.0 > current.0
         || (candidate.0 == current.0
             && (candidate.1 > current.1 || (candidate.1 == current.1 && candidate.2 > current.2)))
+}
+
+fn spatial_route_geometry(
+    points: &[Point],
+    axes: [SpatialRouteSegmentAxis; 3],
+    head_anchor: Point,
+    head_dir: RouteDirection,
+) -> SpatialRouteGeometry {
+    let empty = SpatialRouteSegment {
+        from: Point::zero(),
+        to: Point::zero(),
+        axis: SpatialRouteSegmentAxis::Freeform,
+    };
+    let mut segments = [empty; 3];
+    let segment_count = points.len().saturating_sub(1).min(segments.len());
+    for index in 0..segment_count {
+        segments[index] = SpatialRouteSegment {
+            from: points[index],
+            to: points[index + 1],
+            axis: axes[index],
+        };
+    }
+
+    SpatialRouteGeometry {
+        segments,
+        segment_count,
+        head: SpatialRouteHead {
+            anchor: head_anchor,
+            dir: head_dir,
+        },
+    }
+}
+
+fn spatial_route_segment_axis(from: Point, to: Point) -> SpatialRouteSegmentAxis {
+    if (from.y - to.y).abs() <= f32::EPSILON {
+        SpatialRouteSegmentAxis::Horizontal
+    } else if (from.x - to.x).abs() <= f32::EPSILON {
+        SpatialRouteSegmentAxis::Vertical
+    } else {
+        SpatialRouteSegmentAxis::Freeform
+    }
 }
 
 fn stable_spatial_grid_line(value: f32) -> f32 {

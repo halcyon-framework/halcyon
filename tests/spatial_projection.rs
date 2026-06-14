@@ -175,6 +175,39 @@ fn spatial_route_plan_carries_route_geometry_without_recomputing_it() {
 }
 
 #[test]
+fn spatial_route_realization_preserves_right_angle_segment_axes() {
+    let plan = route_right_angle(
+        RouteEndpoint {
+            point: Point::new(10.0, 20.0),
+            dir: RouteDirection::Right,
+        },
+        RouteEndpoint {
+            point: Point::new(42.0, 20.0),
+            dir: RouteDirection::Left,
+        },
+        RouteParams {
+            stub: 16.0,
+            head_length: 16.0,
+        },
+    );
+    let realized = realize_spatial_route_plan(SpatialRoutePlan::RightAngle(plan));
+    let segments = realized.segments();
+
+    assert_eq!(segments.len(), 3);
+    assert_eq!(segments[0].axis, SpatialRouteSegmentAxis::Horizontal);
+    assert_eq!(segments[1].axis, SpatialRouteSegmentAxis::Vertical);
+    assert_eq!(segments[2].axis, SpatialRouteSegmentAxis::Horizontal);
+    assert_eq!(segments[0].from, plan.points[0]);
+    assert_eq!(segments[0].to, plan.points[1]);
+    assert_eq!(segments[1].from, plan.points[1]);
+    assert_eq!(segments[1].to, plan.points[2]);
+    assert_eq!(segments[2].from, plan.points[2]);
+    assert_eq!(segments[2].to, plan.points[3]);
+    assert_eq!(realized.head.anchor, plan.head_anchor);
+    assert_eq!(realized.head.dir, plan.head_dir);
+}
+
+#[test]
 fn spatial_polyline_route_plan_preserves_supplied_geometry() {
     let points = [
         Point::new(0.0, 1.0),
@@ -216,6 +249,36 @@ fn spatial_polyline_route_plan_preserves_supplied_geometry() {
             RouteDirection::Right
         ),
         None
+    );
+}
+
+#[test]
+fn spatial_route_realization_classifies_polyline_segment_axes() {
+    let route = SpatialRoutePlan::polyline(
+        &[
+            Point::new(0.0, 0.0),
+            Point::new(10.0, 0.0),
+            Point::new(10.0, 12.0),
+            Point::new(16.0, 20.0),
+        ],
+        Point::new(16.0, 20.0),
+        RouteDirection::Right,
+    )
+    .unwrap();
+    let realized = realize_spatial_route_plan(route);
+    let axes: Vec<_> = realized
+        .segments()
+        .iter()
+        .map(|segment| segment.axis)
+        .collect();
+
+    assert_eq!(
+        axes,
+        vec![
+            SpatialRouteSegmentAxis::Horizontal,
+            SpatialRouteSegmentAxis::Vertical,
+            SpatialRouteSegmentAxis::Freeform,
+        ]
     );
 }
 

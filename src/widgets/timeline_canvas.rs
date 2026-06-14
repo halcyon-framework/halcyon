@@ -35,6 +35,9 @@ use crate::engines::temporal::{
     IntervalEdge, IntervalId, IntervalLayer, IntervalStyle, LaneLayoutEngine, MarkerStyle,
     TemporalFrameSnapshot, TemporalIntent, TemporalSubstrate, TimeGeometryEngine,
 };
+use crate::model::spatial::{
+    SpatialRoutePlan, SpatialRouteSegment, SpatialRouteSegmentAxis, realize_spatial_route_plan,
+};
 use crate::model::time::{TimeRange, Timestamp};
 use crate::renderer::path::Path;
 use crate::utils::id::WidgetInternalId;
@@ -348,6 +351,18 @@ impl TimelineCanvas {
         );
     }
 
+    fn route_segment(cx: &mut PaintContext, segment: SpatialRouteSegment, t: f32, color: Color) {
+        match segment.axis {
+            SpatialRouteSegmentAxis::Horizontal => {
+                Self::h_seg(cx, segment.from.x, segment.to.x, segment.from.y, t, color);
+            }
+            SpatialRouteSegmentAxis::Vertical => {
+                Self::v_seg(cx, segment.from.x, segment.from.y, segment.to.y, t, color);
+            }
+            SpatialRouteSegmentAxis::Freeform => {}
+        }
+    }
+
     /// Filled triangle arrowhead at (x, y), pointing right (+1) or left (−1).
     fn arrow_head(cx: &mut PaintContext, x: f32, y: f32, dir: f32, color: Color) {
         let mut p = Path::new();
@@ -638,44 +653,24 @@ impl Widget for TimelineCanvas {
                     IntervalEdge::End => RouteDirection::Right,
                 },
             };
-            let plan = route_right_angle(
+            let plan = SpatialRoutePlan::RightAngle(route_right_angle(
                 from,
                 to,
                 RouteParams {
                     stub: ARROW_STUB,
                     head_length: ARROW_HEAD,
                 },
-            );
+            ));
+            let route = realize_spatial_route_plan(plan);
 
-            Self::h_seg(
-                cx,
-                plan.points[0].x,
-                plan.points[1].x,
-                plan.points[0].y,
-                t,
-                color,
-            );
-            Self::v_seg(
-                cx,
-                plan.points[1].x,
-                plan.points[1].y,
-                plan.points[2].y,
-                t,
-                color,
-            );
-            Self::h_seg(
-                cx,
-                plan.points[2].x,
-                plan.points[3].x,
-                plan.points[2].y,
-                t,
-                color,
-            );
+            for segment in route.segments() {
+                Self::route_segment(cx, *segment, t, color);
+            }
             Self::arrow_head(
                 cx,
-                plan.head_anchor.x,
-                plan.head_anchor.y,
-                plan.head_dir.sign(),
+                route.head.anchor.x,
+                route.head.anchor.y,
+                route.head.dir.sign(),
                 color,
             );
         }

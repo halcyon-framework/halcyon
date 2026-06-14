@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.70.0-alpha] — 2026-06-14
+
+### Added
+- **SPEC-HAL-343 spatial subsystem reconciliation** (`src/model/spatial/mod.rs`, `src/model/node_graph_projection.rs`, `src/widgets/timeline_canvas.rs`, `examples/showcase/tab_node_graph.rs`, `tests/spatial_projection.rs`) — added the neutral spatial projection substrate, lossless Canvas compatibility bridge, shared visual and interaction policies, node graph spatial projection bridge, and route-plan realization that consumes SPEC-HAL-338 route geometry without transferring route authority into the spatial layer. Gates: `check_health` 0 errors; `spatial_projection` 12/12; `interval_rect_single_lane` 1/1.
+
 ## [0.69.1-alpha] — 2026-06-14
 
 ### Fixed
