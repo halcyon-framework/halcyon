@@ -81,8 +81,20 @@ const C_REGION: u32 = 0xA862D6;
 const C_STEP: u32 = 0x6F7E92;
 
 const CRATES: [&str; 14] = [
-    "core", "render", "layout", "text", "engine", "widgets", "model", "platform", "runtime",
-    "compositor", "agent", "plot", "oracles", "semantics",
+    "core",
+    "render",
+    "layout",
+    "text",
+    "engine",
+    "widgets",
+    "model",
+    "platform",
+    "runtime",
+    "compositor",
+    "agent",
+    "plot",
+    "oracles",
+    "semantics",
 ];
 const REGIONS: [&str; 4] = ["us-east", "us-west", "eu-central", "ap-south"];
 
@@ -143,7 +155,10 @@ impl ContainmentSource for TraceData {
     }
 
     fn parent_of(&self, id: IntervalId) -> Option<IntervalId> {
-        self.spans.iter().find(|s| s.id == id).and_then(|s| s.parent)
+        self.spans
+            .iter()
+            .find(|s| s.id == id)
+            .and_then(|s| s.parent)
     }
 
     fn has_children(&self, id: IntervalId) -> bool {
@@ -151,7 +166,10 @@ impl ContainmentSource for TraceData {
     }
 
     fn interval(&self, id: IntervalId) -> Option<IntervalDescriptor> {
-        self.spans.iter().find(|s| s.id == id).map(|s| s.descriptor())
+        self.spans
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| s.descriptor())
     }
 
     fn drain_invalidation_events(&mut self) -> Vec<TemporalInvalidationEvent> {
@@ -233,22 +251,51 @@ enum Stage {
 }
 
 /// Sequential named leaves partitioning [start, start+dur_ms].
-fn gen_seq(b: &mut Builder, parent: IntervalId, start: Timestamp, dur_ms: i64, names: &[&str], color: u32) {
+fn gen_seq(
+    b: &mut Builder,
+    parent: IntervalId,
+    start: Timestamp,
+    dur_ms: i64,
+    names: &[&str],
+    color: u32,
+) {
     let n = names.len().max(1) as i64;
     for (i, name) in names.iter().enumerate() {
         let ss = plus(start, i as i64 * dur_ms / n);
         let se = plus(start, (i as i64 + 1) * dur_ms / n);
-        b.add(Some(parent), ss, se, name.to_string(), color, IntervalStyle::Solid);
+        b.add(
+            Some(parent),
+            ss,
+            se,
+            name.to_string(),
+            color,
+            IntervalStyle::Solid,
+        );
     }
 }
 
 /// `count` sequential numbered leaves partitioning [start, start+dur_ms].
-fn gen_n_leaves(b: &mut Builder, parent: IntervalId, start: Timestamp, dur_ms: i64, count: usize, prefix: &str, color: u32) {
+fn gen_n_leaves(
+    b: &mut Builder,
+    parent: IntervalId,
+    start: Timestamp,
+    dur_ms: i64,
+    count: usize,
+    prefix: &str,
+    color: u32,
+) {
     let n = count.max(1) as i64;
     for i in 0..count {
         let ss = plus(start, i as i64 * dur_ms / n);
         let se = plus(start, (i as i64 + 1) * dur_ms / n);
-        b.add(Some(parent), ss, se, format!("{} {}", prefix, i + 1), color, IntervalStyle::Solid);
+        b.add(
+            Some(parent),
+            ss,
+            se,
+            format!("{} {}", prefix, i + 1),
+            color,
+            IntervalStyle::Solid,
+        );
     }
 }
 
@@ -266,7 +313,14 @@ fn gen_build(b: &mut Builder, stage: IntervalId, ss: Timestamp, dur_ms: i64) {
             C_CRATE,
             IntervalStyle::Solid,
         );
-        gen_seq(b, krate, cs, span_ms(cs, ce), &["parse", "typecheck", "codegen"], C_STEP);
+        gen_seq(
+            b,
+            krate,
+            cs,
+            span_ms(cs, ce),
+            &["parse", "typecheck", "codegen"],
+            C_STEP,
+        );
     }
 }
 
@@ -284,7 +338,15 @@ fn gen_test(b: &mut Builder, stage: IntervalId, ss: Timestamp, dur_ms: i64) {
             C_SHARD,
             IntervalStyle::Solid,
         );
-        gen_n_leaves(b, shard, sh_s, span_ms(sh_s, sh_e), TESTS_PER_SHARD, "test", C_STEP);
+        gen_n_leaves(
+            b,
+            shard,
+            sh_s,
+            span_ms(sh_s, sh_e),
+            TESTS_PER_SHARD,
+            "test",
+            C_STEP,
+        );
     }
 }
 
@@ -302,16 +364,33 @@ fn gen_deploy(b: &mut Builder, stage: IntervalId, ss: Timestamp, dur_ms: i64) {
             C_REGION,
             IntervalStyle::Solid,
         );
-        gen_seq(b, region, rs, span_ms(rs, re), &["push", "migrate", "healthcheck"], C_STEP);
+        gen_seq(
+            b,
+            region,
+            rs,
+            span_ms(rs, re),
+            &["push", "migrate", "healthcheck"],
+            C_STEP,
+        );
     }
 }
 
 fn gen_run(b: &mut Builder, run: IntervalId, rs: Timestamp, dur_ms: i64) {
     let stages: [(&str, i64, u32, Stage); 6] = [
-        ("checkout", 5, C_CHECKOUT, Stage::Steps(&["fetch", "submodules", "lfs"])),
+        (
+            "checkout",
+            5,
+            C_CHECKOUT,
+            Stage::Steps(&["fetch", "submodules", "lfs"]),
+        ),
         ("build", 35, C_BUILD, Stage::Build),
         ("test", 40, C_TEST, Stage::Test),
-        ("package", 8, C_PACKAGE, Stage::Steps(&["bundle", "sign", "upload"])),
+        (
+            "package",
+            8,
+            C_PACKAGE,
+            Stage::Steps(&["bundle", "sign", "upload"]),
+        ),
         ("deploy", 10, C_DEPLOY, Stage::Deploy),
         ("smoke", 2, C_SMOKE, Stage::Steps(&["health", "probe"])),
     ];
@@ -321,7 +400,14 @@ fn gen_run(b: &mut Builder, run: IntervalId, rs: Timestamp, dur_ms: i64) {
         let seg = dur_ms * weight / total;
         let ss = plus(rs, cursor);
         let se = plus(rs, cursor + seg);
-        let stage = b.add(Some(run), ss, se, label.to_string(), color, IntervalStyle::Solid);
+        let stage = b.add(
+            Some(run),
+            ss,
+            se,
+            label.to_string(),
+            color,
+            IntervalStyle::Solid,
+        );
         match kind {
             Stage::Steps(names) => gen_seq(b, stage, ss, seg, names, C_STEP),
             Stage::Build => gen_build(b, stage, ss, seg),
@@ -342,7 +428,14 @@ fn generate() -> TraceData {
         let rs = plus(base, r as i64 * RUN_STAGGER_MS);
         let re = plus(rs, RUN_DUR_MS);
         let color = RUN_PALETTE[r % RUN_PALETTE.len()];
-        let run = b.add(None, rs, re, format!("pipeline #{}", 4820 + r), color, IntervalStyle::Solid);
+        let run = b.add(
+            None,
+            rs,
+            re,
+            format!("pipeline #{}", 4820 + r),
+            color,
+            IntervalStyle::Solid,
+        );
         gen_run(&mut b, run, rs, RUN_DUR_MS);
     }
     TraceData { spans: b.spans }
@@ -510,7 +603,8 @@ fn main() {
         .init();
 
     let app = App::new(
-        AppConfig::new("SpanTree Synthetic Trace (SPEC-HAL-341)").with_size(WINDOW_WIDTH, WINDOW_HEIGHT),
+        AppConfig::new("SpanTree Synthetic Trace (SPEC-HAL-341)")
+            .with_size(WINDOW_WIDTH, WINDOW_HEIGHT),
     );
     app.run(SpanTreeScreen::new());
 }

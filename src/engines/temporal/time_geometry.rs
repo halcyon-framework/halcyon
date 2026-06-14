@@ -362,8 +362,7 @@ impl TimeGeometryEngine {
         }
         self.scale = chosen;
         let units = dur_us / chosen.unit_us() as f64;
-        self.px_per_unit =
-            ((vw / units) as f32).clamp(self.min_px_per_unit, self.max_px_per_unit);
+        self.px_per_unit = ((vw / units) as f32).clamp(self.min_px_per_unit, self.max_px_per_unit);
         self.anchor = range.start;
     }
 

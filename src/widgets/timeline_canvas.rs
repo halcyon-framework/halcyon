@@ -856,6 +856,9 @@ impl Widget for TimelineCanvas {
                             let dx = pe.local_pos.0 - last.0;
                             let dy = pe.local_pos.1 - last.1;
                             self.pan = Some(pe.local_pos);
+                            // ===== PROBE (remove after diagnosis) =====
+                            eprintln!("[pan] move dx={:.1} dy={:.1}", dx, dy);
+                            // ===== /PROBE =====
                             let mut range_changed = false;
                             if dx != 0.0 {
                                 substrate.geometry_mut().scroll_by_px(-dx);
@@ -902,6 +905,9 @@ impl Widget for TimelineCanvas {
                     }
 
                     PointerEventKind::Down if pe.button == Some(PointerButton::Primary) => {
+                        // ===== PROBE (remove after diagnosis) =====
+                        eprintln!("[pan] down pan_modifier={}", self.pan_modifier);
+                        // ===== /PROBE =====
                         if self.pan_modifier {
                             // §7 hand tool (Display+): suppresses the selection
                             // and Edit-drag arms while active.

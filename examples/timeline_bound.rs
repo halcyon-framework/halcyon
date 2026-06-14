@@ -498,21 +498,25 @@ impl Screen for BoundTimelineScreen {
     }
 
     fn handle_input(&mut self, event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
-        // Space-held tracking for the §7 hand tool; fed to the canvas per
-        // frame via set_pan_modifier in update(). Never consumes events.
+        // §7 hand tool: track Space-held (fed to the canvas per frame via
+        // set_pan_modifier in update()) and CONSUME the Space key so it never
+        // reaches the focused tree row — whose Space-toggle would otherwise
+        // flicker the row selection while the modifier is held.
         match event {
             FusedInputEvent::KeyDown { key_code, .. } if *key_code == KeyCode::Space => {
                 self.space_held = true;
+                true
             }
             FusedInputEvent::KeyUp { key_code, .. } if *key_code == KeyCode::Space => {
                 self.space_held = false;
+                true
             }
             FusedInputEvent::FocusChanged { focused: false, .. } => {
                 self.space_held = false;
+                false
             }
-            _ => {}
+            _ => false,
         }
-        false
     }
 
     fn on_enter(&mut self, _cx: &mut ScreenContext<'_>) {
