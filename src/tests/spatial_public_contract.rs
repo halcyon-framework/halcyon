@@ -141,6 +141,70 @@ fn spatial_projection_public_api_has_no_mutation_channel() {
     );
 }
 
+#[test]
+fn spatial_adapter_trait_accepts_only_immutable_inputs() {
+    let content = spatial_source();
+    let signatures = spatial_adapter_trait_signatures(&content);
+    let mut violations = Vec::new();
+
+    let build_projection = signatures
+        .iter()
+        .find(|(_, signature)| trait_fn_name(signature) == Some("build_projection"));
+    let translate_intent = signatures
+        .iter()
+        .find(|(_, signature)| trait_fn_name(signature) == Some("translate_intent"));
+
+    let Some((build_line, build_signature)) = build_projection else {
+        panic!("SPEC-HAL-343: SpatialAdapter::build_projection signature not found");
+    };
+    let Some((translate_line, translate_signature)) = translate_intent else {
+        panic!("SPEC-HAL-343: SpatialAdapter::translate_intent signature not found");
+    };
+
+    require_signature_fragments(
+        *build_line,
+        build_signature,
+        &[
+            "&self",
+            "domain: &Self::DomainSnapshot",
+            "session: &Self::SessionSnapshot",
+            "viewport: Option<&SpatialViewportState>",
+            "policy: &Self::PolicyInput",
+            "-> SpatialProjection",
+        ],
+        &mut violations,
+    );
+    require_signature_fragments(
+        *translate_line,
+        translate_signature,
+        &[
+            "&self",
+            "intent: &SpatialIntent",
+            "context: &Self::Context",
+            "-> Option<Self::DomainIntent>",
+        ],
+        &mut violations,
+    );
+
+    for (line_number, signature) in [
+        (*build_line, build_signature),
+        (*translate_line, translate_signature),
+    ] {
+        if signature.contains("&mut") {
+            violations.push(format!(
+                "{}:{}: SpatialAdapter signature exposes mutable input: {}",
+                SPATIAL_SOURCE_FILE, line_number, signature
+            ));
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "SPEC-HAL-343 violation: SpatialAdapter must translate immutable domain state into spatial projections\n{}",
+        violations.join("\n")
+    );
+}
+
 fn spatial_source() -> String {
     let path = Path::new(SPATIAL_SOURCE_FILE);
     assert!(
@@ -209,6 +273,77 @@ fn push_mutation_signature_violation(
             SPATIAL_SOURCE_FILE, line_number, signature
         ));
     }
+}
+
+fn spatial_adapter_trait_signatures(content: &str) -> Vec<(usize, String)> {
+    let mut signatures = Vec::new();
+    let mut trait_depth = 0usize;
+    let mut inside_adapter_trait = false;
+    let mut pending_signature: Option<(usize, String)> = None;
+
+    for (line_index, line) in content.lines().enumerate() {
+        let code = line.split("//").next().unwrap_or("").trim();
+        if code.is_empty() || code.starts_with("#[") {
+            continue;
+        }
+
+        if inside_adapter_trait {
+            if let Some((start_line, signature)) = &mut pending_signature {
+                signature.push(' ');
+                signature.push_str(code);
+                if code.contains('{') || code.ends_with(';') {
+                    signatures.push((*start_line, signature.clone()));
+                    pending_signature = None;
+                }
+            } else if trait_depth == 1 && code.starts_with("fn ") {
+                if code.contains('{') || code.ends_with(';') {
+                    signatures.push((line_index + 1, code.to_string()));
+                } else {
+                    pending_signature = Some((line_index + 1, code.to_string()));
+                }
+            }
+
+            trait_depth = enum_depth_after(trait_depth, code);
+            if trait_depth == 0 {
+                inside_adapter_trait = false;
+                pending_signature = None;
+            }
+            continue;
+        }
+
+        if code.starts_with("pub trait SpatialAdapter") {
+            trait_depth = enum_depth_after(0, code);
+            inside_adapter_trait = trait_depth > 0;
+        }
+    }
+
+    signatures
+}
+
+fn require_signature_fragments(
+    line_number: usize,
+    signature: &str,
+    required: &[&str],
+    violations: &mut Vec<String>,
+) {
+    for fragment in required {
+        if !signature.contains(fragment) {
+            violations.push(format!(
+                "{}:{}: SpatialAdapter signature missing '{}': {}",
+                SPATIAL_SOURCE_FILE, line_number, fragment, signature
+            ));
+        }
+    }
+}
+
+fn trait_fn_name(signature: &str) -> Option<&str> {
+    signature
+        .strip_prefix("fn ")
+        .and_then(|rest| {
+            rest.split(|ch: char| ch == '(' || ch.is_whitespace())
+                .next()
+        })
+        .filter(|name| !name.is_empty())
 }
 
 fn public_fn_name(signature: &str) -> Option<&str> {

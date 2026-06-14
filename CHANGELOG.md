@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.76.12-alpha] — 2026-06-14
+
+### Changed
+- **SPEC-HAL-343 Spatial adapter purity guard** (`src/tests/spatial_public_contract.rs`) — added an internal source-scan invariant proving `SpatialAdapter` keeps projection and intent translation signatures on immutable domain snapshots, session snapshots, policy inputs, intents, and contexts. Gates: `check_health` 0 errors; `spatial_adapter_trait_accepts_only_immutable_inputs` 1/1.
+
 ## [0.76.11-alpha] — 2026-06-14
 
 ### Changed
