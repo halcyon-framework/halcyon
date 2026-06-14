@@ -13,9 +13,10 @@ use halcyon::model::canvas::{
 };
 use halcyon::model::node_editor::{
     AlignmentGuide, AlignmentGuideAxis, AlignmentGuideRole, AlignmentSnapConfig,
-    AlignmentSnapResult, ExecutionOverlay, NodeEditorIntent, NodeEditorSession, NodeFlowConfig,
-    NodeFlowInputs, NodeFlowView, NodeSearchIntent, PortEndpoint, SearchCursorDelta,
-    SelectionIntent, SessionIntent, WireDragOrigin, resolve_alignment_snap,
+    AlignmentSnapResult, DEFAULT_FRAME_PADDING, ExecutionOverlay, NodeEditorIntent,
+    NodeEditorSession, NodeFlowConfig, NodeFlowInputs, NodeFlowView, NodeSearchIntent,
+    PortEndpoint, SearchCursorDelta, SelectionIntent, SessionIntent, WireDragOrigin,
+    resolve_alignment_snap,
 };
 use halcyon::model::node_graph::{
     GraphDelta, GraphTransaction, GraphTransactionContext, NodeGraphDocument, NodeType,
@@ -571,42 +572,15 @@ impl NodeGraphDemoWidget {
     }
 
     fn request_stored_cursor(&self, cx: &mut EventContext) {
-        let cursor = if self.space_down {
-            Some(CursorIcon::Move)
-        } else {
-            self.hover_cursor
-        };
-        if let Some(cursor) = cursor {
+        if let Some(cursor) = self.hover_cursor {
             cx.request_cursor(cursor);
         }
     }
 
-    fn refresh_hover_cursor(&mut self, cx: &mut EventContext, world: WorldPoint) -> bool {
-        if self.space_down {
-            self.set_hover_cursor(cx, CursorIcon::Move);
-            return true;
-        }
-
-        let Some(projection) = self.current_projection() else {
-            self.clear_hover_cursor();
-            return false;
-        };
-
-        if self.hit_port(&projection, world).is_some() {
-            self.set_hover_cursor(cx, CursorIcon::Crosshair);
-            true
-        } else if self.hit_node(&projection, world).is_some()
-            || self.hit_frame(&projection, world).is_some()
-        {
-            self.set_hover_cursor(cx, CursorIcon::Move);
-            true
-        } else if self.hit_wire(&projection, world).is_some() {
-            self.set_hover_cursor(cx, CursorIcon::Pointer);
-            true
-        } else {
-            self.clear_hover_cursor();
-            false
-        }
+    fn refresh_hover_cursor(&mut self, cx: &mut EventContext, _world: WorldPoint) -> bool {
+        self.clear_hover_cursor();
+        cx.request_cursor(CursorIcon::Default);
+        false
     }
 
     fn refresh_last_hover_cursor(&mut self, cx: &mut EventContext) -> bool {
@@ -623,7 +597,8 @@ impl NodeGraphDemoWidget {
             KeyCode::Space => {
                 self.space_down = key.is_down;
                 if key.is_down {
-                    self.set_hover_cursor(cx, CursorIcon::Move);
+                    self.clear_hover_cursor();
+                    cx.request_cursor(CursorIcon::Default);
                 } else {
                     self.refresh_last_hover_cursor(cx);
                 }
@@ -905,7 +880,11 @@ impl NodeGraphDemoWidget {
             if moving_frames.contains(&frame.id) {
                 moving.push(bounds);
             } else {
-                stationary.push(frame.bounds());
+                let bounds = frame.bounds();
+                stationary.push(bounds);
+                if let Some(inner_bounds) = inset_world_rect(bounds, DEFAULT_FRAME_PADDING) {
+                    stationary.push(inner_bounds);
+                }
             }
         }
 
@@ -1257,7 +1236,8 @@ impl NodeGraphDemoWidget {
                         .apply_selection_intent(selection_intent, projection.canvas());
                     self.status = format!("Selected {} item(s)", self.selected_count());
                     cx.invalidate_layout();
-                    self.set_hover_cursor(cx, CursorIcon::Pointer);
+                    self.clear_hover_cursor();
+                    cx.request_cursor(CursorIcon::Default);
                     return true;
                 }
 
@@ -2359,6 +2339,13 @@ fn translate_world_rect(rect: WorldRect, delta: (f64, f64)) -> WorldRect {
     WorldRect::new(rect.x + delta.0, rect.y + delta.1, rect.width, rect.height)
 }
 
+fn inset_world_rect(rect: WorldRect, inset: f64) -> Option<WorldRect> {
+    let width = rect.width - inset * 2.0;
+    let height = rect.height - inset * 2.0;
+    (width > 0.0 && height > 0.0)
+        .then(|| WorldRect::new(rect.x + inset, rect.y + inset, width, height))
+}
+
 fn paint_rubber_band(
     cx: &mut PaintContext,
     origin: RectF,
@@ -2439,7 +2426,7 @@ fn paint_port(
     port: &PortProjection,
 ) {
     let center = world_point_to_screen(origin, transform, port.world_pos);
-    let radius = 6.0_f32.max((5.0 * transform.zoom as f32).min(9.0));
+    let radius = 3.5_f32.max((3.5 * transform.zoom as f32).min(5.5));
     let outline = if port.connection_count > 0 {
         if cx.theme.is_dark() {
             Color::WHITE
@@ -2450,7 +2437,7 @@ fn paint_port(
         Color::from_srgb(0.40, 0.46, 0.55, 1.0)
     };
     cx.scene
-        .push_circle(center, radius + 2.0, outline, 16, cx.scene_key);
+        .push_circle(center, radius + 1.25, outline, 16, cx.scene_key);
     cx.scene
         .push_circle(center, radius, port.color, 17, cx.scene_key);
 }

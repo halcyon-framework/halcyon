@@ -82,8 +82,8 @@ impl Default for AlignmentSnapConfig {
             snap_edges: true,
             snap_centers: true,
             structural_guides: true,
-            structural_guides_per_axis: 6,
-            structural_guide_radius: 160.0,
+            structural_guides_per_axis: 1,
+            structural_guide_radius: 96.0,
         }
     }
 }
