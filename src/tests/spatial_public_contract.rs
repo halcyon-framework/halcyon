@@ -2,9 +2,13 @@ use std::fs;
 use std::path::Path;
 
 const SPATIAL_SOURCE_FILE: &str = "src/model/spatial/mod.rs";
+const PLOT_SPATIAL_SOURCE_FILE: &str = "src/plot/spatial.rs";
 const DOMAIN_NOUNS: &[&str] = &[
     "Candle", "Canvas", "Chart", "Graph", "Interval", "Node", "Plot", "Port", "Price", "Probe",
     "Series", "Temporal", "Timeline", "Wire",
+];
+const PLOT_DOMAIN_AUTHORITY_WORDS: &[&str] = &[
+    "Axis", "axis", "Series", "series", "Probe", "probe", "Tool", "tool", "Candle", "candle",
 ];
 
 #[test]
@@ -205,19 +209,50 @@ fn spatial_adapter_trait_accepts_only_immutable_inputs() {
     );
 }
 
+#[test]
+fn plot_spatial_adapter_excludes_plot_domain_rendering_authority() {
+    let content = source_file(PLOT_SPATIAL_SOURCE_FILE);
+    let mut violations = Vec::new();
+
+    for (line_index, line) in content.lines().enumerate() {
+        let code = line.split("//").next().unwrap_or("").trim();
+        if code.is_empty() || code.starts_with("#[") {
+            continue;
+        }
+
+        for word in PLOT_DOMAIN_AUTHORITY_WORDS {
+            if code.contains(word) {
+                violations.push(format!(
+                    "{}:{}: Plot spatial adapter contains plot-owned rendering authority word '{}': {}",
+                    PLOT_SPATIAL_SOURCE_FILE,
+                    line_index + 1,
+                    word,
+                    code
+                ));
+            }
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "SPEC-HAL-343 violation: Plot axes, series, probes, and tools must remain outside the spatial adapter\n{}",
+        violations.join("\n")
+    );
+}
+
 fn spatial_source() -> String {
-    let path = Path::new(SPATIAL_SOURCE_FILE);
+    source_file(SPATIAL_SOURCE_FILE)
+}
+
+fn source_file(file_path: &str) -> String {
+    let path = Path::new(file_path);
     assert!(
         path.exists(),
         "SPEC-HAL-343: spatial source file not found: {}",
-        SPATIAL_SOURCE_FILE
+        file_path
     );
-    fs::read_to_string(path).unwrap_or_else(|err| {
-        panic!(
-            "SPEC-HAL-343: failed to read {}: {}",
-            SPATIAL_SOURCE_FILE, err
-        )
-    })
+    fs::read_to_string(path)
+        .unwrap_or_else(|err| panic!("SPEC-HAL-343: failed to read {}: {}", file_path, err))
 }
 
 fn public_spatial_type_name(code: &str) -> Option<&str> {

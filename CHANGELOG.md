@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.76.14-alpha] — 2026-06-14
+
+### Changed
+- **SPEC-HAL-343 Plot authority guard** (`src/tests/spatial_public_contract.rs`) — added an internal source-scan invariant proving `src/plot/spatial.rs` does not pull plot axes, series, probes, tools, or candle rendering authority into the spatial adapter. Gates: `check_health` 0 errors; `plot_spatial_adapter_excludes_plot_domain_rendering_authority` 1/1.
+
 ## [0.76.13-alpha] — 2026-06-14
 
 ### Changed
