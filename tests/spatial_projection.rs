@@ -1105,6 +1105,7 @@ fn spatial_guide_and_overlay_constructors_are_domain_neutral() {
 #[test]
 fn spatial_interaction_policy_resolves_shared_gestures() {
     let policy = SpatialInteractionPolicy::default();
+    assert!(policy.zoom_scroll_requires_control);
     let primary = SpatialGestureFacts {
         modifiers: Modifiers::default(),
         button: PointerButton::Primary,
@@ -1191,6 +1192,8 @@ fn timeline_canvas_consumes_shared_policy_for_pan_gesture() {
     assert!(!policy.is_rubber_band_gesture(SpatialGestureClass::ShiftPrimaryDrag));
     assert!(!policy.is_route_creation_gesture(SpatialGestureClass::PrimaryDrag));
     assert_eq!(policy.key_intent(KeyCode::Delete), None);
+    assert_eq!(policy.key_intent(KeyCode::Character('f')), None);
+    assert_eq!(policy.key_intent(KeyCode::Home), None);
 }
 
 #[test]

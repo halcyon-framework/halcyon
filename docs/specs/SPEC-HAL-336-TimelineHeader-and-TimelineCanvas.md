@@ -130,6 +130,20 @@ Cmd/Ctrl+click. Enter remains Activate.
 
 **INV-336-I2 (Cursor Context):** While hovering, the canvas publishes `cursor: Some(instant_at(x))` into the substrate's `TimeContext`; `None` on exit.
 
+## 7.1 SPEC-HAL-343 Spatial Interaction Policy
+
+TimelineCanvas consumes `SpatialInteractionPolicy` only for domain-neutral pan
+gesture classification. Its explicit policy table is:
+
+| Policy entry | TimelineCanvas value | Authority |
+|---|---|---|
+| `pan_gesture` | `SpacePrimaryDrag` | Horizontal pan calls `TimeGeometryEngine`; vertical pan emits `VerticalPanBy`. |
+| `alternate_pan_gesture` | `Disabled` | Middle drag is not a Timeline pan gesture. |
+| `rubber_band_gesture` | `Disabled` | Timeline selection commits on press through `TemporalSubstrate`; no shared rubber-band selection. |
+| `route_creation_gesture` | `Disabled` | Arrows are projected from temporal descriptors; users do not create routes through the spatial layer. |
+| `delete_keys_enabled` | `false` | Deletion is application/temporal command authority, not a spatial key command. |
+| `fit_key` / `reset_key` | `None` / `None` | Timeline exposes no shared spatial fit/reset key command. |
+
 # 8. Composition
 
 **Gantt / resource board (bound mode):**

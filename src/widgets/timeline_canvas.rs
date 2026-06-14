@@ -289,6 +289,8 @@ impl TimelineCanvas {
             pan_gesture: SpatialGestureClass::SpacePrimaryDrag,
             alternate_pan_gesture: SpatialGestureClass::Disabled,
             rubber_band_gesture: SpatialGestureClass::Disabled,
+            fit_key: None,
+            reset_key: None,
             delete_keys_enabled: false,
             route_creation_gesture: SpatialGestureClass::Disabled,
             ..SpatialInteractionPolicy::default()

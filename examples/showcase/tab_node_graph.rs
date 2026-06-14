@@ -2087,10 +2087,7 @@ fn spatial_visual_policy(theme: &Theme) -> SpatialVisualPolicy {
 }
 
 fn spatial_interaction_policy() -> SpatialInteractionPolicy {
-    SpatialInteractionPolicy {
-        zoom_scroll_requires_control: false,
-        ..SpatialInteractionPolicy::default()
-    }
+    SpatialInteractionPolicy::default()
 }
 
 fn spatial_key_code(key_code: KeyCode) -> KeyCode {

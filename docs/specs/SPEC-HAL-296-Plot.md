@@ -642,6 +642,16 @@ selection.
 (if one is configured) with the current world coordinates and its own
 WidgetInternalId as source. On pointer leave, the Plot clears the Probe.
 
+## 7.0.1 SPEC-HAL-343 Spatial Policy Boundary
+
+Plot does not delegate chart interaction authority to `SpatialInteractionPolicy`.
+Pan, zoom, crosshair, probe, explicit interaction modes, box selection, series
+drag, axes, and chart tools remain Plot authority because they mutate
+`ViewState`, `AxisAuthority`, Plot-local interaction state, or tool output.
+Plot may consume shared spatial projection, hit-region, visual, route, and
+overlay placement policies for non-axis annotations and HUD placement, but the
+spatial layer never executes chart mutations.
+
 ## 7.1 Selection Output Model
 
 Plot provides two selection primitives. Neither stores "selected"

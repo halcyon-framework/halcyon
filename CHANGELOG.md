@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.76.3-alpha] — 2026-06-14
+
+### Changed
+- **SPEC-HAL-343 Spatial interaction policy declarations** (`examples/showcase/tab_node_graph.rs`, `src/widgets/timeline_canvas.rs`, `tests/spatial_projection.rs`, `docs/specs/SPEC-HAL-294-Node-Flow-Editor.md`, `docs/specs/SPEC-HAL-296-Plot.md`, `docs/specs/SPEC-HAL-336-TimelineHeader-and-TimelineCanvas.md`) — aligned node graph scroll zoom with the documented Ctrl/Cmd-gated shared policy, removed unconsumed Timeline fit/reset key commands from its spatial policy, and documented node graph, timeline, and plot interaction-policy boundaries required by INV-343-I2. Gates: `check_health` 0 errors; `spatial_projection` 26/26; `check --example showcase` 0 errors.
+
 ## [0.76.2-alpha] — 2026-06-14
 
 ### Changed
