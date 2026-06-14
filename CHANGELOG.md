@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.76.10-alpha] — 2026-06-14
+
+### Changed
+- **SPEC-HAL-343 Plot path hit parity proof** (`tests/spatial_projection.rs`) — added hit-threshold assertions for Plot Bezier, styled path, and path spatial projections so migrated path-like primitives preserve route hit affordances. Gates: `check_health` 0 errors; `plot_spatial_adapter_preserves_path_marker_hit_tolerances` 1/1.
+
 ## [0.76.9-alpha] — 2026-06-14
 
 ### Changed

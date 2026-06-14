@@ -877,6 +877,108 @@ fn plot_spatial_adapter_preserves_marker_hit_tolerances() {
 }
 
 #[test]
+fn plot_spatial_adapter_preserves_path_marker_hit_tolerances() {
+    let mut bezier_snapshot = empty_plot_snapshot();
+    bezier_snapshot.beziers.push(PlotBezier {
+        id: 13,
+        x1: 0.0,
+        y1: 50.0,
+        cx1: 33.0,
+        cy1: 50.0,
+        cx2: 66.0,
+        cy2: 50.0,
+        x2: 100.0,
+        y2: 50.0,
+        width: 4.0,
+        ..PlotBezier::default()
+    });
+    let bezier_projection = PlotSpatialAdapter.build_projection(
+        &bezier_snapshot,
+        &PlotProjectionSession,
+        None,
+        &SpatialVisualPolicy::default(),
+    );
+    assert_eq!(
+        bezier_projection
+            .hit_test(WorldPoint::new(100.0, 56.9))
+            .unwrap()
+            .priority,
+        SpatialHitPriority::Route
+    );
+    assert!(
+        bezier_projection
+            .hit_test(WorldPoint::new(100.0, 57.2))
+            .is_none()
+    );
+
+    let mut styled_path_snapshot = empty_plot_snapshot();
+    styled_path_snapshot.styled_paths.push(PlotStyledPath {
+        id: 14,
+        segments: vec![
+            StyledSegment {
+                x: 0.0,
+                y: 50.0,
+                color: Color::WHITE,
+                width: 4.0,
+                line_style: Default::default(),
+            },
+            StyledSegment {
+                x: 100.0,
+                y: 50.0,
+                color: Color::WHITE,
+                width: 4.0,
+                line_style: Default::default(),
+            },
+        ],
+        group: None,
+    });
+    let styled_path_projection = PlotSpatialAdapter.build_projection(
+        &styled_path_snapshot,
+        &PlotProjectionSession,
+        None,
+        &SpatialVisualPolicy::default(),
+    );
+    assert_eq!(
+        styled_path_projection
+            .hit_test(WorldPoint::new(100.0, 56.9))
+            .unwrap()
+            .priority,
+        SpatialHitPriority::Route
+    );
+    assert!(
+        styled_path_projection
+            .hit_test(WorldPoint::new(100.0, 57.2))
+            .is_none()
+    );
+
+    let mut path_snapshot = empty_plot_snapshot();
+    path_snapshot.paths.push(PlotPath {
+        id: 15,
+        points: vec![(0.0, 50.0), (100.0, 50.0)],
+        width: 4.0,
+        ..PlotPath::default()
+    });
+    let path_projection = PlotSpatialAdapter.build_projection(
+        &path_snapshot,
+        &PlotProjectionSession,
+        None,
+        &SpatialVisualPolicy::default(),
+    );
+    assert_eq!(
+        path_projection
+            .hit_test(WorldPoint::new(100.0, 56.9))
+            .unwrap()
+            .priority,
+        SpatialHitPriority::Route
+    );
+    assert!(
+        path_projection
+            .hit_test(WorldPoint::new(100.0, 57.2))
+            .is_none()
+    );
+}
+
+#[test]
 fn plot_spatial_adapter_rejects_partial_invalid_path_geometry() {
     let mut snapshot = empty_plot_snapshot();
     snapshot.transform = Transform::from_view_state_with_axes(
