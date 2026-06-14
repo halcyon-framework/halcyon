@@ -3,6 +3,7 @@ use halcyon::core::math::Point;
 use halcyon::core::paint::Color;
 use halcyon::model::canvas::{
     CanvasEntityId, CanvasHit, CanvasIntent, CanvasViewportState, HitPriority, WorldPoint,
+    WorldRect,
 };
 use halcyon::model::node_graph::*;
 use halcyon::model::node_graph_projection::*;
@@ -237,6 +238,50 @@ fn node_graph_spatial_adapter_translates_press_to_canvas_intent() {
         NodeGraphSpatialAdapter
             .translate_intent(&SpatialIntent::KeyCommand(KeyCode::Delete), &bridge),
         None
+    );
+}
+
+#[test]
+fn node_graph_spatial_adapter_keeps_mutation_authority_outside_spatial() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(1, "graph");
+    add_node(&mut document, &catalog, &registry, 10, (10.0, 20.0));
+
+    let projection = NodeGraphProjection::from_document(&document, &catalog, &registry).unwrap();
+    let bridge = projection.spatial_bridge(
+        Some(CanvasViewportState::default()),
+        SpatialVisualPolicy::default(),
+    );
+    let facts = SpatialPointerFacts {
+        modifiers: Modifiers::default(),
+        button: PointerButton::Primary,
+        item: None,
+        surface_pos: WorldPoint::new(10.0, 20.0),
+        screen_pos: Point::zero(),
+    };
+
+    for intent in [
+        SpatialIntent::DragStarted(facts),
+        SpatialIntent::DragUpdated {
+            facts,
+            delta: WorldPoint::new(3.0, 4.0),
+        },
+        SpatialIntent::DragCommitted(facts),
+        SpatialIntent::DragCanceled,
+        SpatialIntent::KeyCommand(KeyCode::Delete),
+        SpatialIntent::KeyCommand(KeyCode::Backspace),
+    ] {
+        assert_eq!(
+            NodeGraphSpatialAdapter.translate_intent(&intent, &bridge),
+            None
+        );
+    }
+
+    let rect = WorldRect::new(0.0, 0.0, 40.0, 30.0);
+    assert_eq!(
+        NodeGraphSpatialAdapter
+            .translate_intent(&SpatialIntent::RubberBandCommitted(rect), &bridge),
+        Some(CanvasIntent::RubberBandCommitted(rect))
     );
 }
 

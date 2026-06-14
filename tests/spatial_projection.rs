@@ -1072,6 +1072,35 @@ fn plot_spatial_adapter_translates_intents_without_mutation_authority() {
 }
 
 #[test]
+fn plot_spatial_adapter_rejects_mutation_authority_intents() {
+    let context = PlotProjectionContext::from_snapshot(&empty_plot_snapshot());
+    let facts = SpatialPointerFacts {
+        modifiers: Modifiers::default(),
+        button: PointerButton::Primary,
+        item: None,
+        surface_pos: WorldPoint::new(10.0, 20.0),
+        screen_pos: Point::new(10.0, 20.0),
+    };
+
+    for intent in [
+        SpatialIntent::DragStarted(facts),
+        SpatialIntent::DragUpdated {
+            facts,
+            delta: WorldPoint::new(3.0, 4.0),
+        },
+        SpatialIntent::DragCommitted(facts),
+        SpatialIntent::DragCanceled,
+        SpatialIntent::RubberBandChanged(WorldRect::new(0.0, 0.0, 40.0, 30.0)),
+        SpatialIntent::RubberBandCommitted(WorldRect::new(0.0, 0.0, 40.0, 30.0)),
+        SpatialIntent::ViewportChanged(SpatialTransform::identity()),
+        SpatialIntent::KeyCommand(KeyCode::Delete),
+        SpatialIntent::KeyCommand(KeyCode::Backspace),
+    ] {
+        assert_eq!(PlotSpatialAdapter.translate_intent(&intent, &context), None);
+    }
+}
+
+#[test]
 fn timeline_spatial_adapter_projects_temporal_snapshot_without_taking_authority() {
     let snapshot = timeline_spatial_snapshot();
     let projection = TimelineSpatialAdapter.build_projection(
@@ -1242,6 +1271,39 @@ fn timeline_spatial_adapter_translates_press_without_mutation_authority() {
             .translate_intent(&SpatialIntent::KeyCommand(KeyCode::Delete), &context),
         None
     );
+}
+
+#[test]
+fn timeline_spatial_adapter_rejects_mutation_authority_intents() {
+    let snapshot = timeline_spatial_snapshot();
+    let context = TimelineProjectionContext::from_snapshot(&snapshot);
+    let facts = SpatialPointerFacts {
+        modifiers: Modifiers::default(),
+        button: PointerButton::Primary,
+        item: None,
+        surface_pos: WorldPoint::new(10.0, 20.0),
+        screen_pos: Point::new(10.0, 20.0),
+    };
+
+    for intent in [
+        SpatialIntent::DragStarted(facts),
+        SpatialIntent::DragUpdated {
+            facts,
+            delta: WorldPoint::new(3.0, 4.0),
+        },
+        SpatialIntent::DragCommitted(facts),
+        SpatialIntent::DragCanceled,
+        SpatialIntent::RubberBandChanged(WorldRect::new(0.0, 0.0, 40.0, 30.0)),
+        SpatialIntent::RubberBandCommitted(WorldRect::new(0.0, 0.0, 40.0, 30.0)),
+        SpatialIntent::ViewportChanged(SpatialTransform::identity()),
+        SpatialIntent::KeyCommand(KeyCode::Delete),
+        SpatialIntent::KeyCommand(KeyCode::Backspace),
+    ] {
+        assert_eq!(
+            TimelineSpatialAdapter.translate_intent(&intent, &context),
+            None
+        );
+    }
 }
 
 #[test]

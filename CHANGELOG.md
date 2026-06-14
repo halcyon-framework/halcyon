@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.76.16-alpha] — 2026-06-14
+
+### Changed
+- **SPEC-HAL-343 spatial action authority proof** (`tests/spatial_projection.rs`, `tests/node_graph_projection.rs`) — added integration invariants proving Plot and Timeline spatial adapters reject mutation/action intents, while Node Graph keeps drag/delete authority outside the spatial adapter and only translates rubber-band geometry into a canvas intent. Gates: `check_health` 0 errors; targeted authority tests 5/5.
+
 ## [0.76.15-alpha] — 2026-06-14
 
 ### Changed
