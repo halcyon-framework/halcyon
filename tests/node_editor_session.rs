@@ -366,6 +366,140 @@ fn connected_input_drag_reroutes_or_removes_existing_connection() {
 }
 
 #[test]
+fn output_wire_drag_replaces_occupied_single_input() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(1, "graph");
+    let first_source = add_node(&mut document, &catalog, &registry, 10, (0.0, 0.0));
+    let second_source = add_node(&mut document, &catalog, &registry, 10, (0.0, 120.0));
+    let sink = add_node(&mut document, &catalog, &registry, 20, (240.0, 0.0));
+    document
+        .apply(
+            GraphTransaction::AddConnection {
+                from_node: first_source,
+                from_port: 0,
+                to_node: sink,
+                to_port: 0,
+            },
+            context(&catalog, &registry),
+        )
+        .unwrap();
+    let old_connection_id = document.connections().next().unwrap().id;
+    let mut session = NodeEditorSession::new();
+
+    session
+        .begin_wire_drag(
+            &document,
+            &catalog,
+            PortEndpoint {
+                node_id: second_source,
+                port_id: 0,
+                direction: PortDirection::Output,
+            },
+            WorldPoint::new(180.0, 164.0),
+        )
+        .unwrap();
+    let transaction = session
+        .commit_wire_drag(
+            &document,
+            &catalog,
+            &registry,
+            Some(PortEndpoint {
+                node_id: sink,
+                port_id: 0,
+                direction: PortDirection::Input,
+            }),
+        )
+        .unwrap()
+        .unwrap();
+
+    assert!(matches!(
+        &transaction,
+        GraphTransaction::ReplaceConnection {
+            old_connection_id: id,
+            from_node,
+            from_port: 0,
+            to_node,
+            to_port: 0,
+        } if *id == old_connection_id && *from_node == second_source && *to_node == sink
+    ));
+
+    document
+        .apply(transaction, context(&catalog, &registry))
+        .unwrap();
+    let connections = document.connections().collect::<Vec<_>>();
+    assert_eq!(connections.len(), 1);
+    assert_eq!(connections[0].from_node, second_source);
+    assert_eq!(connections[0].to_node, sink);
+}
+
+#[test]
+fn connected_input_drag_to_output_reroutes_source_endpoint() {
+    let (catalog, registry) = catalog_and_registry();
+    let mut document = NodeGraphDocument::new(1, "graph");
+    let first_source = add_node(&mut document, &catalog, &registry, 10, (0.0, 0.0));
+    let second_source = add_node(&mut document, &catalog, &registry, 10, (0.0, 120.0));
+    let sink = add_node(&mut document, &catalog, &registry, 20, (240.0, 0.0));
+    document
+        .apply(
+            GraphTransaction::AddConnection {
+                from_node: first_source,
+                from_port: 0,
+                to_node: sink,
+                to_port: 0,
+            },
+            context(&catalog, &registry),
+        )
+        .unwrap();
+    let old_connection_id = document.connections().next().unwrap().id;
+    let mut session = NodeEditorSession::new();
+
+    session
+        .begin_wire_drag(
+            &document,
+            &catalog,
+            PortEndpoint {
+                node_id: sink,
+                port_id: 0,
+                direction: PortDirection::Input,
+            },
+            WorldPoint::new(240.0, 44.0),
+        )
+        .unwrap();
+    let transaction = session
+        .commit_wire_drag(
+            &document,
+            &catalog,
+            &registry,
+            Some(PortEndpoint {
+                node_id: second_source,
+                port_id: 0,
+                direction: PortDirection::Output,
+            }),
+        )
+        .unwrap()
+        .unwrap();
+
+    assert!(matches!(
+        &transaction,
+        GraphTransaction::ReplaceConnection {
+            old_connection_id: id,
+            from_node,
+            from_port: 0,
+            to_node,
+            to_port: 0,
+        } if *id == old_connection_id && *from_node == second_source && *to_node == sink
+    ));
+
+    document
+        .apply(transaction, context(&catalog, &registry))
+        .unwrap();
+    let connections = document.connections().collect::<Vec<_>>();
+    assert_eq!(connections.len(), 1);
+    assert_eq!(connections[0].from_node, second_source);
+    assert_eq!(connections[0].to_node, sink);
+}
+
+#[test]
 fn search_filters_by_query_frequency_and_dangling_wire() {
     let (catalog, registry) = catalog_and_registry();
     let mut metadata = HashMap::new();

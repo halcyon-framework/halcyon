@@ -1544,12 +1544,12 @@ impl NodeGraphDemoWidget {
         let fill = if cx.theme.is_dark() {
             Color::from_srgb(0.05, 0.06, 0.08, 0.92)
         } else {
-            Color::from_srgb(0.08, 0.09, 0.11, 0.78)
+            Color::from_srgb(0.98, 0.985, 0.99, 0.88)
         };
         let border = if cx.theme.is_dark() {
             Color::from_srgb(0.45, 0.50, 0.58, 0.55)
         } else {
-            Color::from_srgb(0.16, 0.18, 0.22, 0.42)
+            Color::from_srgb(0.36, 0.40, 0.48, 0.34)
         };
         cx.scene
             .push_rounded_rect(panel, fill, RoundedCorners::uniform(8.0), 30, cx.scene_key);
@@ -1560,7 +1560,11 @@ impl NodeGraphDemoWidget {
             (panel.x + 14.0, panel.y + 14.0),
             "Node Graph Demo",
             13.0,
-            Color::WHITE,
+            if cx.theme.is_dark() {
+                Color::WHITE
+            } else {
+                Color::from_srgb(0.12, 0.14, 0.18, 1.0)
+            },
             32,
         );
         let stats = format!(
@@ -1581,7 +1585,11 @@ impl NodeGraphDemoWidget {
             (panel.x + 14.0, panel.y + 38.0),
             &meta,
             10.0,
-            Color::from_srgb(0.78, 0.83, 0.90, 1.0),
+            if cx.theme.is_dark() {
+                Color::from_srgb(0.78, 0.83, 0.90, 1.0)
+            } else {
+                Color::from_srgb(0.30, 0.34, 0.42, 1.0)
+            },
             32,
         );
     }
@@ -1970,7 +1978,7 @@ fn canvas_background(theme: &Theme) -> Color {
     if theme.is_dark() {
         Color::from_srgb(0.025, 0.030, 0.040, 1.0)
     } else {
-        Color::from_srgb(0.92, 0.93, 0.94, 1.0)
+        Color::from_srgb(0.965, 0.970, 0.975, 1.0)
     }
 }
 
@@ -1982,8 +1990,8 @@ fn grid_colors(theme: &Theme) -> (Color, Color) {
         )
     } else {
         (
-            Color::from_srgb(0.10, 0.11, 0.13, 0.16),
-            Color::from_srgb(0.08, 0.09, 0.11, 0.28),
+            Color::from_srgb(0.16, 0.18, 0.22, 0.09),
+            Color::from_srgb(0.12, 0.14, 0.18, 0.17),
         )
     }
 }
@@ -2000,7 +2008,7 @@ fn node_body_color(theme: &Theme) -> Color {
     if theme.is_dark() {
         Color::from_srgb(0.09, 0.105, 0.13, 0.96)
     } else {
-        Color::from_srgb(0.10, 0.12, 0.15, 0.92)
+        Color::from_srgb(0.985, 0.990, 0.995, 0.98)
     }
 }
 
@@ -2099,18 +2107,23 @@ fn paint_frame(
         ),
     );
     let border = match frame.state {
-        FrameVisualState::Selected => Color::from_srgb(0.78, 0.88, 1.0, 0.95),
-        FrameVisualState::Resizing => Color::from_srgb(0.92, 0.82, 0.36, 0.95),
-        FrameVisualState::Hovered => Color::from_srgb(0.82, 0.88, 0.94, 0.75),
+        FrameVisualState::Selected if cx.theme.is_dark() => Color::from_srgb(0.78, 0.88, 1.0, 0.95),
+        FrameVisualState::Selected => Color::from_srgb(0.14, 0.36, 0.76, 0.92),
+        FrameVisualState::Resizing if cx.theme.is_dark() => {
+            Color::from_srgb(0.92, 0.82, 0.36, 0.95)
+        }
+        FrameVisualState::Resizing => Color::from_srgb(0.82, 0.52, 0.08, 0.92),
+        FrameVisualState::Hovered if cx.theme.is_dark() => Color::from_srgb(0.82, 0.88, 0.94, 0.75),
+        FrameVisualState::Hovered => frame.color.with_alpha(0.62),
         FrameVisualState::Default => {
             if cx.theme.is_dark() {
                 frame.color.with_alpha(0.62)
             } else {
-                frame.color.with_alpha(0.42)
+                frame.color.with_alpha(0.54)
             }
         }
     };
-    let fill_alpha = if cx.theme.is_dark() { 0.10 } else { 0.06 };
+    let fill_alpha = if cx.theme.is_dark() { 0.10 } else { 0.11 };
     cx.scene.push_rounded_rect(
         rect,
         frame.color.with_alpha(fill_alpha),
@@ -2139,11 +2152,16 @@ fn paint_wire(
     wire: &WireProjection,
 ) {
     let color = match wire.state {
-        WireVisualState::Selected => Color::from_srgb(0.82, 0.90, 1.0, 1.0),
-        WireVisualState::Critical => Color::from_srgb(1.0, 0.72, 0.20, 1.0),
-        WireVisualState::Preview => Color::from_srgb(0.90, 0.95, 1.0, 0.70),
-        WireVisualState::Hovered => Color::from_srgb(0.70, 0.82, 1.0, 0.90),
-        WireVisualState::Dimmed => Color::from_srgb(0.42, 0.48, 0.55, 0.50),
+        WireVisualState::Selected if cx.theme.is_dark() => Color::from_srgb(0.82, 0.90, 1.0, 1.0),
+        WireVisualState::Selected => Color::from_srgb(0.10, 0.34, 0.78, 1.0),
+        WireVisualState::Critical if cx.theme.is_dark() => Color::from_srgb(1.0, 0.72, 0.20, 1.0),
+        WireVisualState::Critical => Color::from_srgb(0.82, 0.50, 0.02, 1.0),
+        WireVisualState::Preview if cx.theme.is_dark() => Color::from_srgb(0.90, 0.95, 1.0, 0.70),
+        WireVisualState::Preview => Color::from_srgb(0.18, 0.38, 0.70, 0.62),
+        WireVisualState::Hovered if cx.theme.is_dark() => Color::from_srgb(0.70, 0.82, 1.0, 0.90),
+        WireVisualState::Hovered => Color::from_srgb(0.10, 0.42, 0.88, 0.92),
+        WireVisualState::Dimmed if cx.theme.is_dark() => Color::from_srgb(0.42, 0.48, 0.55, 0.50),
+        WireVisualState::Dimmed => Color::from_srgb(0.30, 0.34, 0.40, 0.38),
         WireVisualState::Default => wire
             .color
             .unwrap_or_else(|| Color::from_srgb(0.55, 0.64, 0.78, 0.82)),
@@ -2192,10 +2210,14 @@ fn paint_wire_preview(
     to_world: WorldPoint,
     snapped: bool,
 ) {
-    let color = if snapped {
+    let color = if snapped && cx.theme.is_dark() {
         Color::from_srgb(0.95, 0.82, 0.25, 0.95)
-    } else {
+    } else if snapped {
+        Color::from_srgb(0.82, 0.52, 0.04, 0.92)
+    } else if cx.theme.is_dark() {
         Color::from_srgb(0.85, 0.92, 1.0, 0.72)
+    } else {
+        Color::from_srgb(0.12, 0.42, 0.82, 0.64)
     };
     let points: Vec<Point> = wire_path(WireStyle::Bezier, from_world, to_world)
         .flatten()
@@ -2381,12 +2403,16 @@ fn paint_node(
         NodeVisualState::Selected | NodeVisualState::Running
     );
     let border = match node.state {
-        NodeVisualState::Selected => Color::from_srgb(0.74, 0.86, 1.0, 1.0),
-        NodeVisualState::Running => Color::from_srgb(1.0, 0.78, 0.22, 1.0),
-        NodeVisualState::Completed => Color::from_srgb(0.35, 0.92, 0.64, 1.0),
-        NodeVisualState::Error => Color::from_srgb(1.0, 0.26, 0.26, 1.0),
-        NodeVisualState::Hovered => Color::from_srgb(0.86, 0.91, 1.0, 0.95),
-        NodeVisualState::Default => Color::from_srgb(0.38, 0.44, 0.52, 0.88),
+        NodeVisualState::Selected if cx.theme.is_dark() => Color::from_srgb(0.74, 0.86, 1.0, 1.0),
+        NodeVisualState::Selected => Color::from_srgb(0.12, 0.38, 0.82, 1.0),
+        NodeVisualState::Running if cx.theme.is_dark() => Color::from_srgb(1.0, 0.78, 0.22, 1.0),
+        NodeVisualState::Running => Color::from_srgb(0.86, 0.52, 0.04, 1.0),
+        NodeVisualState::Completed => Color::from_srgb(0.24, 0.70, 0.44, 1.0),
+        NodeVisualState::Error => Color::from_srgb(0.92, 0.18, 0.18, 1.0),
+        NodeVisualState::Hovered if cx.theme.is_dark() => Color::from_srgb(0.86, 0.91, 1.0, 0.95),
+        NodeVisualState::Hovered => Color::from_srgb(0.12, 0.36, 0.74, 0.82),
+        NodeVisualState::Default if cx.theme.is_dark() => Color::from_srgb(0.38, 0.44, 0.52, 0.88),
+        NodeVisualState::Default => Color::from_srgb(0.36, 0.42, 0.50, 0.58),
     };
     let radius = RoundedCorners::uniform(8.0);
     let title_h = 32.0 * transform.zoom as f32;
@@ -2396,7 +2422,7 @@ fn paint_node(
         .push_rounded_rect(rect, node_body_color(cx.theme), radius, 10, cx.scene_key);
     cx.scene.push_rect(
         title_rect,
-        node.color.with_alpha(if selected { 0.95 } else { 0.78 }),
+        node.color.with_alpha(if selected { 0.95 } else { 0.84 }),
         11,
         cx.scene_key,
     );

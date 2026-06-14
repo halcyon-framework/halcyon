@@ -7,8 +7,8 @@ use crate::model::canvas::{
     ProjectedCanvasItem, ProjectionRevision, WorldPoint, WorldRect,
 };
 use crate::model::node_graph::{
-    GraphEntityId, GraphTransaction, NodeGraphDocument, NodeType, NodeTypeCatalog, PortDefinition,
-    PortDirection, PortTypeId, PortTypeRegistry,
+    GraphEntityId, GraphTransaction, NodeGraphDocument, NodeType, NodeTypeCatalog, PortCardinality,
+    PortDefinition, PortDirection, PortTypeId, PortTypeRegistry,
 };
 use crate::model::node_graph_projection::{
     FrameProjection, FrameVisualState, NodeGraphProjection, NodeGraphProjectionConfig,
@@ -1078,28 +1078,40 @@ impl NodeEditorSession {
         };
 
         let transaction = match (&wire_drag.origin, target) {
-            (WireDragOrigin::Output(source), Some(target)) => Some(connection_transaction(
-                document, catalog, registry, *source, target,
-            )?),
-            (WireDragOrigin::Input(input), Some(target)) => Some(connection_transaction(
-                document, catalog, registry, target, *input,
-            )?),
+            (WireDragOrigin::Output(source), Some(target)) => {
+                connection_transaction(document, catalog, registry, *source, target)?
+            }
+            (WireDragOrigin::Input(input), Some(target)) => {
+                connection_transaction(document, catalog, registry, target, *input)?
+            }
             (
                 WireDragOrigin::Reroute {
                     connection_id,
                     output,
-                    ..
+                    original_input,
                 },
                 Some(target),
             ) => {
-                validate_connection_endpoints(document, catalog, registry, *output, target)?;
-                Some(GraphTransaction::ReplaceConnection {
-                    old_connection_id: *connection_id,
-                    from_node: output.node_id,
-                    from_port: output.port_id,
-                    to_node: target.node_id,
-                    to_port: target.port_id,
-                })
+                let (from, to) = match target.direction {
+                    PortDirection::Output => (target, *original_input),
+                    PortDirection::Input => (*output, target),
+                };
+                validate_connection_endpoints(document, catalog, registry, from, to)?;
+                if from.node_id == output.node_id
+                    && from.port_id == output.port_id
+                    && to.node_id == original_input.node_id
+                    && to.port_id == original_input.port_id
+                {
+                    None
+                } else {
+                    Some(GraphTransaction::ReplaceConnection {
+                        old_connection_id: *connection_id,
+                        from_node: from.node_id,
+                        from_port: from.port_id,
+                        to_node: to.node_id,
+                        to_port: to.port_id,
+                    })
+                }
             }
             (WireDragOrigin::Reroute { connection_id, .. }, None) => {
                 Some(GraphTransaction::RemoveConnection {
@@ -2188,14 +2200,71 @@ fn connection_transaction(
     registry: &PortTypeRegistry,
     from: PortEndpoint,
     to: PortEndpoint,
-) -> Result<GraphTransaction, NodeEditorSessionError> {
+) -> Result<Option<GraphTransaction>, NodeEditorSessionError> {
     validate_connection_endpoints(document, catalog, registry, from, to)?;
-    Ok(GraphTransaction::AddConnection {
+    if document.connections().any(|connection| {
+        connection.from_node == from.node_id
+            && connection.from_port == from.port_id
+            && connection.to_node == to.node_id
+            && connection.to_port == to.port_id
+    }) {
+        return Ok(None);
+    }
+
+    let from_definition = port_definition(document, catalog, from)?;
+    let to_definition = port_definition(document, catalog, to)?;
+    let mut conflicting_connection_ids = Vec::new();
+
+    if from_definition.max_connections == PortCardinality::Single {
+        conflicting_connection_ids.extend(
+            document
+                .connections_for_port(from.node_id, from.port_id)
+                .into_iter()
+                .filter(|connection| {
+                    connection.from_node == from.node_id && connection.from_port == from.port_id
+                })
+                .map(|connection| connection.id),
+        );
+    }
+    if to_definition.max_connections == PortCardinality::Single {
+        conflicting_connection_ids.extend(
+            document
+                .connections_for_port(to.node_id, to.port_id)
+                .into_iter()
+                .filter(|connection| {
+                    connection.to_node == to.node_id && connection.to_port == to.port_id
+                })
+                .map(|connection| connection.id),
+        );
+    }
+    conflicting_connection_ids.sort_unstable();
+    conflicting_connection_ids.dedup();
+
+    let add = GraphTransaction::AddConnection {
         from_node: from.node_id,
         from_port: from.port_id,
         to_node: to.node_id,
         to_port: to.port_id,
-    })
+    };
+    let transaction = match conflicting_connection_ids.as_slice() {
+        [] => add,
+        [old_connection_id] => GraphTransaction::ReplaceConnection {
+            old_connection_id: *old_connection_id,
+            from_node: from.node_id,
+            from_port: from.port_id,
+            to_node: to.node_id,
+            to_port: to.port_id,
+        },
+        _ => {
+            let mut transactions = conflicting_connection_ids
+                .into_iter()
+                .map(|connection_id| GraphTransaction::RemoveConnection { connection_id })
+                .collect::<Vec<_>>();
+            transactions.push(add);
+            GraphTransaction::Compound(transactions)
+        }
+    };
+    Ok(Some(transaction))
 }
 
 fn validate_connection_endpoints(
