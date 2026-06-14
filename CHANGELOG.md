@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.76.18-alpha] — 2026-06-14
+
+### Changed
+- **SPEC-HAL-343 plot overlay parity proof** (`tests/spatial_projection.rs`) — added an integration invariant proving Plot spatial region and tag overlays preserve transformed geometry, contribute label bounds, and remain non-hit overlays outside plot mutation authority. Gates: `check_health` 0 errors; `plot_spatial_adapter_preserves_non_hit_overlay_geometry` 1/1.
+
 ## [0.76.17-alpha] — 2026-06-14
 
 ### Changed

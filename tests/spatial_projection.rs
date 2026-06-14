@@ -793,6 +793,65 @@ fn plot_spatial_adapter_projects_only_domain_neutral_markers() {
 }
 
 #[test]
+fn plot_spatial_adapter_preserves_non_hit_overlay_geometry() {
+    let mut snapshot = empty_plot_snapshot();
+    snapshot.regions.push(PlotRegion {
+        id: 20,
+        x_min: Some(10.0),
+        x_max: Some(40.0),
+        y_min: Some(20.0),
+        y_max: Some(60.0),
+        fill_color: Color::from_srgb(0.2, 0.4, 0.8, 0.2),
+        label: Some("range".to_string()),
+        ..PlotRegion::default()
+    });
+    snapshot.tags.push(PlotTag {
+        id: 21,
+        x: 50.0,
+        y: 50.0,
+        tag: vec![TagLine::new("note"), TagLine::new("second")],
+        color: Color::WHITE,
+        anchor: TagAnchor::Above,
+    });
+
+    let projection = PlotSpatialAdapter.build_projection(
+        &snapshot,
+        &PlotProjectionSession,
+        None,
+        &SpatialVisualPolicy::default(),
+    );
+    let context = PlotProjectionContext::from_snapshot(&snapshot);
+    let region = projection
+        .items()
+        .iter()
+        .find(|item| context.key_for(item.id) == Some(PlotProjectionKey::Region(20)))
+        .unwrap();
+    let tag = projection
+        .items()
+        .iter()
+        .find(|item| context.key_for(item.id) == Some(PlotProjectionKey::Tag(21)))
+        .unwrap();
+
+    assert_eq!(projection.hit_regions().len(), 0);
+    assert_eq!(region.role, SpatialItemRole::Container);
+    assert_eq!(region.bounds, WorldRect::new(20.0, 40.0, 60.0, 40.0));
+    assert!(matches!(
+        region.primitives.as_slice(),
+        [SpatialPrimitive::Rect(rect), SpatialPrimitive::TextBounds(label)]
+            if *rect == region.bounds && *label == region.bounds
+    ));
+    assert_eq!(tag.role, SpatialItemRole::Label);
+    assert_eq!(tag.bounds, WorldRect::new(60.0, 16.0, 80.0, 30.0));
+    assert!(matches!(
+        tag.primitives.as_slice(),
+        [SpatialPrimitive::TextBounds(bounds)] if *bounds == tag.bounds
+    ));
+    assert_eq!(projection.label_bounds(), vec![region.bounds, tag.bounds]);
+    assert!(projection.hit_test(region.bounds.center()).is_none());
+    assert!(projection.hit_test(tag.bounds.center()).is_none());
+}
+
+#[test]
 fn plot_spatial_adapter_preserves_marker_hit_tolerances() {
     let mut circle_snapshot = empty_plot_snapshot();
     circle_snapshot.circles.push(PlotCircle {
