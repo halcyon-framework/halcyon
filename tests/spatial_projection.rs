@@ -1,5 +1,9 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use halcyon::core::event::{KeyCode, Modifiers, PointerButton};
 use halcyon::core::math::{Point, RectF};
+use halcyon::core::ordered_selection::SelectionMode;
 use halcyon::core::paint::Color;
 use halcyon::engines::route_geometry::{
     RouteDirection, RouteEndpoint, RouteParams, route_right_angle,
@@ -8,7 +12,7 @@ use halcyon::engines::temporal::{
     ArrowDescriptor, IntervalDescriptor, IntervalEdge, IntervalId, IntervalLayer,
     IntervalProjection, IntervalSource, IntervalStyle, LaneLayoutEngine, LanePolicy,
     MarkerDescriptor, MarkerStyle, RowBandDescriptor, RowGeometry, TemporalDescriptors,
-    TemporalInvalidationEvent, TimeGeometryEngine, TimeScale,
+    TemporalInvalidationEvent, TemporalSubstrate, TimeGeometryEngine, TimeScale,
 };
 use halcyon::model::canvas::*;
 use halcyon::model::node_graph::PortDirection;
@@ -21,6 +25,7 @@ use halcyon::plot::{
     Transform, ViewState,
 };
 use halcyon::renderer::path::Path;
+use halcyon::widgets::timeline_canvas::TimelineCanvas;
 use halcyon::widgets::timeline_spatial::{
     TimelineProjectionContext, TimelineProjectionIntent, TimelineProjectionKey,
     TimelineProjectionSession, TimelineSpatialAdapter, TimelineSpatialSnapshot,
@@ -1109,6 +1114,38 @@ fn spatial_interaction_policy_resolves_shared_gestures() {
     assert!(policy.is_pan_gesture(policy.gesture_class(space_primary)));
     assert!(policy.is_rubber_band_gesture(policy.gesture_class(shift_primary)));
     assert!(policy.is_route_creation_gesture(policy.gesture_class(primary)));
+}
+
+#[test]
+fn timeline_canvas_consumes_shared_policy_for_pan_gesture() {
+    let substrate = Rc::new(RefCell::new(TemporalSubstrate::new(
+        TimeGeometryEngine::new(Timestamp(0), TimeScale::Days, 32.0, 200.0),
+        SelectionMode::Multi,
+        LanePolicy::Auto,
+    )));
+    let canvas = TimelineCanvas::new(substrate);
+    let policy = canvas.spatial_interaction_policy();
+
+    assert!(
+        policy.is_pan_gesture(policy.gesture_class(SpatialGestureFacts {
+            modifiers: Modifiers::default(),
+            button: PointerButton::Primary,
+            space_pressed: true,
+        }))
+    );
+    assert!(
+        !policy.is_pan_gesture(policy.gesture_class(SpatialGestureFacts {
+            modifiers: Modifiers {
+                shift: true,
+                ..Modifiers::default()
+            },
+            button: PointerButton::Primary,
+            space_pressed: false,
+        }))
+    );
+    assert!(!policy.is_rubber_band_gesture(SpatialGestureClass::ShiftPrimaryDrag));
+    assert!(!policy.is_route_creation_gesture(SpatialGestureClass::PrimaryDrag));
+    assert_eq!(policy.key_intent(KeyCode::Delete), None);
 }
 
 #[test]

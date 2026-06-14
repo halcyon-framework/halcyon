@@ -33,8 +33,9 @@ use crate::engines::temporal::{
     TemporalIntent, TemporalSubstrate, TimeGeometryEngine,
 };
 use crate::model::spatial::{
-    SpatialAdapter, SpatialGestureClass, SpatialInteractionPolicy, SpatialProjection,
-    SpatialRouteSegment, SpatialRouteSegmentAxis, SpatialVisualPolicy, realize_spatial_route_plan,
+    SpatialAdapter, SpatialGestureClass, SpatialGestureFacts, SpatialInteractionPolicy,
+    SpatialProjection, SpatialRouteSegment, SpatialRouteSegmentAxis, SpatialVisualPolicy,
+    realize_spatial_route_plan,
 };
 use crate::model::time::{TimeRange, Timestamp};
 use crate::renderer::path::Path;
@@ -887,7 +888,13 @@ impl Widget for TimelineCanvas {
                     }
 
                     PointerEventKind::Down if pe.button == Some(PointerButton::Primary) => {
-                        if self.pan_modifier {
+                        let interaction_policy = self.spatial_interaction_policy();
+                        let gesture = interaction_policy.gesture_class(SpatialGestureFacts {
+                            modifiers: pe.modifiers,
+                            button: PointerButton::Primary,
+                            space_pressed: self.pan_modifier,
+                        });
+                        if interaction_policy.is_pan_gesture(gesture) {
                             // §7 hand tool (Display+): suppresses the selection
                             // and Edit-drag arms while active.
                             self.pan = Some(pe.local_pos);

@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.75.2-alpha] — 2026-06-14
+
+### Changed
+- **SPEC-HAL-343 Timeline interaction policy consumption** (`src/widgets/timeline_canvas.rs`, `tests/spatial_projection.rs`) — routed TimelineCanvas primary pan activation through `SpatialInteractionPolicy` while preserving Timeline's Space+primary-only pan rule, disabled rubber-band and route creation, and kept temporal mutation authority outside the spatial layer. Gates: `check_health` 0 errors; `spatial_projection` 25/25.
+
 ## [0.75.1-alpha] — 2026-06-14
 
 ### Fixed
