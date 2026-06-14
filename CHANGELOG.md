@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.69.1-alpha] — 2026-06-14
+
+### Fixed
+- **Checkbox press flicker** (`src/widgets/checkbox.rs`, `src/tests/checkbox.rs`) — pinned hover chrome through the armed press, snaps the visual checkmark preview to the pending target on pointer down, and still commits the semantic checked value only on pointer up; added regression coverage for press preview, hover stability, commit, and cancel restore. Gates: `check_health` 0 errors; `test --lib checkbox` 5/5.
+
 ## [0.69.0-alpha] — 2026-06-13
 
 ### Added

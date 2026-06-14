@@ -209,6 +209,16 @@ impl Checkbox {
         self.state.checked
     }
 
+    #[cfg(test)]
+    pub(crate) fn check_visual_progress_for_test(&self) -> f32 {
+        self.check_t.get()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hover_visual_progress_for_test(&self) -> f32 {
+        self.hover_t.get()
+    }
+
     /// Get current disabled state.
     pub fn is_disabled(&self) -> bool {
         self.state.disabled
@@ -269,6 +279,40 @@ impl Checkbox {
     /// Get immutable reference to state (for testing).
     pub fn state(&self) -> &CheckboxState {
         &self.state
+    }
+
+    fn animate_check_to(&self, cx: &mut EventContext, target: f32, duration: f32, easing: Easing) {
+        if let Some(old) = self.check_anim.get() {
+            cx.cancel_animation(old);
+        }
+        let check_anim = Animation {
+            from: self.check_t.get(),
+            to: target,
+            duration,
+            easing,
+        };
+        if let Some(handle) = cx.start_animation(check_anim) {
+            self.check_anim.set(Some(handle));
+        } else {
+            self.check_t.set(target);
+            self.check_anim.set(None);
+        }
+    }
+
+    fn snap_check_to(&self, cx: &mut EventContext, target: f32) {
+        if let Some(old) = self.check_anim.get() {
+            cx.cancel_animation(old);
+        }
+        self.check_t.set(target);
+        self.check_anim.set(None);
+    }
+
+    fn pin_hover_visual(&self, cx: &mut EventContext) {
+        if let Some(old) = self.hover_anim.get() {
+            cx.cancel_animation(old);
+        }
+        self.hover_t.set(1.0);
+        self.hover_anim.set(None);
     }
 
     // ========================================================================
@@ -654,6 +698,7 @@ impl Widget for Checkbox {
                             self.on_semantic_event(CheckboxEvent::FocusGain);
                             self.state.active = true;
                             cx.capture_pointer(PointerButton::Primary);
+                            self.pin_hover_visual(cx);
                             // Press animation: depress visual
                             if let Some(old) = self.press_anim.get() {
                                 cx.cancel_animation(old);
@@ -670,23 +715,8 @@ impl Widget for Checkbox {
                                 self.press_t.set(1.0);
                                 self.press_anim.set(None);
                             }
-                            // Anticipate check transition on press (visual only — state toggles on Up)
                             let anticipated_target = if self.state.checked { 0.0 } else { 1.0 };
-                            if let Some(old) = self.check_anim.get() {
-                                cx.cancel_animation(old);
-                            }
-                            let check_anim = Animation {
-                                from: self.check_t.get(),
-                                to: anticipated_target,
-                                duration: 0.12,
-                                easing: Easing::EaseOut,
-                            };
-                            if let Some(handle) = cx.start_animation(check_anim) {
-                                self.check_anim.set(Some(handle));
-                            } else {
-                                self.check_t.set(anticipated_target);
-                                self.check_anim.set(None);
-                            }
+                            self.snap_check_to(cx, anticipated_target);
                             true
                         } else {
                             false
@@ -697,8 +727,16 @@ impl Widget for Checkbox {
                             return false;
                         }
                         if self.state.active && inside {
-                            self.on_semantic_event(CheckboxEvent::Activate);
-                            // check_t animation already in flight from PointerDown.
+                            if let Some(new_checked) =
+                                self.on_semantic_event(CheckboxEvent::Activate)
+                            {
+                                self.animate_check_to(
+                                    cx,
+                                    if new_checked { 1.0 } else { 0.0 },
+                                    0.12,
+                                    Easing::EaseOut,
+                                );
+                            }
                             // Release press with overshoot (back-easing) for "click landed" flash.
                             if let Some(old) = self.press_anim.get() {
                                 cx.cancel_animation(old);
@@ -718,23 +756,12 @@ impl Widget for Checkbox {
                             true
                         } else if self.state.active {
                             self.on_semantic_event(CheckboxEvent::Cancel);
-                            // Reverse anticipated check animation (cancel = undo visual anticipation)
-                            let original = if self.state.checked { 1.0 } else { 0.0 };
-                            if let Some(old) = self.check_anim.get() {
-                                cx.cancel_animation(old);
-                            }
-                            let check_anim = Animation {
-                                from: self.check_t.get(),
-                                to: original,
-                                duration: 0.06,
-                                easing: Easing::EaseIn,
-                            };
-                            if let Some(handle) = cx.start_animation(check_anim) {
-                                self.check_anim.set(Some(handle));
-                            } else {
-                                self.check_t.set(original);
-                                self.check_anim.set(None);
-                            }
+                            self.animate_check_to(
+                                cx,
+                                if self.state.checked { 1.0 } else { 0.0 },
+                                0.06,
+                                Easing::EaseIn,
+                            );
                             // Release press
                             if let Some(old) = self.press_anim.get() {
                                 cx.cancel_animation(old);
@@ -854,6 +881,11 @@ impl Widget for Checkbox {
     }
 
     fn on_hover_leave(&mut self, cx: &mut EventContext) {
+        if self.state.active {
+            self.pin_hover_visual(cx);
+            return;
+        }
+
         let anim = Animation {
             from: self.hover_t.get(),
             to: 0.0,
