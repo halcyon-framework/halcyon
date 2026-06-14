@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.76.15-alpha] — 2026-06-14
+
+### Changed
+- **SPEC-HAL-343 Timeline time-geometry proof** (`tests/spatial_projection.rs`) — added an integration invariant proving Timeline spatial interval x/width projection is derived from `TimeGeometryEngine::x_of`, preserving TemporalSubstrate/domain authority for time-to-x mapping. Gates: `check_health` 0 errors; `timeline_spatial_adapter_uses_time_geometry_for_x_mapping` 1/1.
+
 ## [0.76.14-alpha] — 2026-06-14
 
 ### Changed

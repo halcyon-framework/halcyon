@@ -1110,6 +1110,77 @@ fn timeline_spatial_adapter_projects_temporal_snapshot_without_taking_authority(
 }
 
 #[test]
+fn timeline_spatial_adapter_uses_time_geometry_for_x_mapping() {
+    let snapshot = timeline_spatial_snapshot();
+    let projection = TimelineSpatialAdapter.build_projection(
+        &snapshot,
+        &TimelineProjectionSession,
+        None,
+        &SpatialVisualPolicy::default(),
+    );
+    let context = snapshot.context();
+    let interval = snapshot
+        .frame
+        .intervals
+        .iter()
+        .find(|interval| interval.id == IntervalId(1))
+        .unwrap();
+    let item = projection
+        .items()
+        .iter()
+        .find(|item| {
+            context.key_for(item.id)
+                == Some(TimelineProjectionKey::Interval {
+                    id: IntervalId(1),
+                    layer: IntervalLayer::Primary,
+                })
+        })
+        .unwrap();
+
+    let expected_x0 =
+        f64::from(snapshot.canvas_rect.x + snapshot.geometry.x_of(interval.range.start));
+    let expected_x1 =
+        f64::from(snapshot.canvas_rect.x + snapshot.geometry.x_of(interval.range.end));
+
+    assert!((item.bounds.x - expected_x0).abs() < 0.001);
+    assert!((item.bounds.width - (expected_x1 - expected_x0).max(1.0)).abs() < 0.001);
+
+    let mut scaled = timeline_spatial_snapshot();
+    scaled.geometry =
+        TimeGeometryEngine::new(Timestamp::from_secs(0), TimeScale::Seconds, 24.0, 220.0);
+    scaled.resolution = scaled.geometry.resolve();
+    let scaled_projection = TimelineSpatialAdapter.build_projection(
+        &scaled,
+        &TimelineProjectionSession,
+        None,
+        &SpatialVisualPolicy::default(),
+    );
+    let scaled_context = scaled.context();
+    let scaled_item = scaled_projection
+        .items()
+        .iter()
+        .find(|item| {
+            scaled_context.key_for(item.id)
+                == Some(TimelineProjectionKey::Interval {
+                    id: IntervalId(1),
+                    layer: IntervalLayer::Primary,
+                })
+        })
+        .unwrap();
+    let scaled_interval = scaled
+        .frame
+        .intervals
+        .iter()
+        .find(|interval| interval.id == IntervalId(1))
+        .unwrap();
+    let scaled_x0 =
+        f64::from(scaled.canvas_rect.x + scaled.geometry.x_of(scaled_interval.range.start));
+
+    assert!((scaled_item.bounds.x - scaled_x0).abs() < 0.001);
+    assert_ne!(scaled_item.bounds.x, item.bounds.x);
+}
+
+#[test]
 fn timeline_spatial_adapter_preserves_primary_interval_hit_geometry() {
     let snapshot = timeline_spatial_snapshot();
     let projection = TimelineSpatialAdapter.build_projection(
