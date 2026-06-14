@@ -1408,41 +1408,65 @@ fn add_frame(
 fn paint_grid(cx: &mut PaintContext, rect: RectF, transform: &CanvasTransform) {
     let minor = Color::from_srgb(0.12, 0.14, 0.18, 0.42);
     let major = Color::from_srgb(0.18, 0.21, 0.27, 0.55);
-    let spacing = 32.0 * transform.zoom as f32;
+    if transform.zoom <= 0.0 {
+        return;
+    }
+
+    let world_step = 32.0;
+    let spacing = (world_step * transform.zoom) as f32;
     if spacing < 8.0 {
         return;
     }
 
-    let offset_x = (-(transform.offset_x * transform.zoom) as f32).rem_euclid(spacing);
-    let offset_y = (-(transform.offset_y * transform.zoom) as f32).rem_euclid(spacing);
-
-    let mut x = rect.x + offset_x;
-    let mut index = 0;
-    while x <= rect.x + rect.width {
-        let color = if index % 4 == 0 { major } else { minor };
+    let world_left = transform.offset_x;
+    let world_right = transform.offset_x + rect.width as f64 / transform.zoom;
+    let first_x = (world_left / world_step).floor() as i64 - 1;
+    let last_x = (world_right / world_step).ceil() as i64 + 1;
+    for grid_x in first_x..=last_x {
+        let world_x = grid_x as f64 * world_step;
+        let x = stable_grid_line(rect.x + ((world_x - transform.offset_x) * transform.zoom) as f32);
+        if x < rect.x - 1.0 || x > rect.x + rect.width + 1.0 {
+            continue;
+        }
+        let color = if grid_x.rem_euclid(4) == 0 {
+            major
+        } else {
+            minor
+        };
         cx.scene.push_rect(
             RectF::new(x, rect.y, 1.0, rect.height),
             color,
             1,
             cx.scene_key,
         );
-        x += spacing;
-        index += 1;
     }
 
-    let mut y = rect.y + offset_y;
-    index = 0;
-    while y <= rect.y + rect.height {
-        let color = if index % 4 == 0 { major } else { minor };
+    let world_top = transform.offset_y;
+    let world_bottom = transform.offset_y + rect.height as f64 / transform.zoom;
+    let first_y = (world_top / world_step).floor() as i64 - 1;
+    let last_y = (world_bottom / world_step).ceil() as i64 + 1;
+    for grid_y in first_y..=last_y {
+        let world_y = grid_y as f64 * world_step;
+        let y = stable_grid_line(rect.y + ((world_y - transform.offset_y) * transform.zoom) as f32);
+        if y < rect.y - 1.0 || y > rect.y + rect.height + 1.0 {
+            continue;
+        }
+        let color = if grid_y.rem_euclid(4) == 0 {
+            major
+        } else {
+            minor
+        };
         cx.scene.push_rect(
             RectF::new(rect.x, y, rect.width, 1.0),
             color,
             1,
             cx.scene_key,
         );
-        y += spacing;
-        index += 1;
     }
+}
+
+fn stable_grid_line(position: f32) -> f32 {
+    position.round()
 }
 
 fn paint_frame(

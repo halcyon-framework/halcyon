@@ -1,6 +1,6 @@
 use halcyon::core::app::ScreenFrameContext;
 use halcyon::core::event::{
-    CursorIcon, Event, EventPhase, PointerButton, PointerEvent, PointerEventKind,
+    CursorIcon, Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEvent, PointerEventKind,
 };
 use halcyon::core::layout::{Constraints, FlexParams, LayoutResult};
 use halcyon::core::math::{Point, RectF, Size};
@@ -58,6 +58,10 @@ struct NodeGraphDemoWidget {
     status: String,
     interaction: DemoInteraction,
     viewport_fitted: bool,
+    last_layout_size: Size,
+    space_down: bool,
+    hover_cursor: Option<CursorIcon>,
+    last_pointer_local: Option<(f32, f32)>,
     alignment_snap: AlignmentSnapConfig,
     alignment_guides: Vec<AlignmentGuide>,
 }
@@ -480,10 +484,13 @@ impl NodeGraphDemoWidget {
                 .with_viewport_size(WIDTH as f64, HEIGHT as f64),
             overlay,
             selected_node: alpha_blend,
-            status: "Scroll zooms. Shift-drag selects. Cmd/Ctrl-click toggles. Drag ports to wire."
-                .to_string(),
+            status: "Scroll zooms. Space-drag pans. Shift selects. Home/F fits.".to_string(),
             interaction: DemoInteraction::Idle,
             viewport_fitted: false,
+            last_layout_size: Size::new(WIDTH, HEIGHT),
+            space_down: false,
+            hover_cursor: None,
+            last_pointer_local: None,
             alignment_snap: AlignmentSnapConfig::default(),
             alignment_guides: Vec::new(),
         }
@@ -504,17 +511,45 @@ impl NodeGraphDemoWidget {
     }
 
     fn fit_viewport_to_demo(&mut self, size: Size) {
-        let world_width = DEMO_WORLD_RIGHT - DEMO_WORLD_LEFT;
-        let world_height = DEMO_WORLD_BOTTOM - DEMO_WORLD_TOP;
+        let bounds = WorldRect {
+            x: DEMO_WORLD_LEFT,
+            y: DEMO_WORLD_TOP,
+            width: DEMO_WORLD_RIGHT - DEMO_WORLD_LEFT,
+            height: DEMO_WORLD_BOTTOM - DEMO_WORLD_TOP,
+        };
+        self.fit_viewport_to_bounds(size, bounds, 0.42, 0.82);
+    }
+
+    fn fit_viewport_to_graph(&mut self, size: Size) {
+        let bounds = self
+            .current_projection()
+            .as_ref()
+            .and_then(projection_content_bounds);
+        if let Some(bounds) = bounds {
+            self.fit_viewport_to_bounds(size, bounds, 0.25, 1.05);
+        } else {
+            self.fit_viewport_to_demo(size);
+        }
+    }
+
+    fn fit_viewport_to_bounds(
+        &mut self,
+        size: Size,
+        bounds: WorldRect,
+        min_zoom: f64,
+        max_zoom: f64,
+    ) {
+        let world_width = bounds.width.max(1.0);
+        let world_height = bounds.height.max(1.0);
         let available_width = (size.width as f64 - 72.0).max(360.0);
         let available_height = (size.height as f64 - 118.0).max(260.0);
         let zoom = (available_width / world_width)
             .min(available_height / world_height)
-            .clamp(0.42, 0.82);
+            .clamp(min_zoom, max_zoom);
 
         self.session.viewport.transform = CanvasTransform {
-            offset_x: DEMO_WORLD_LEFT - 34.0 / zoom,
-            offset_y: DEMO_WORLD_TOP - 22.0 / zoom,
+            offset_x: bounds.x - 34.0 / zoom,
+            offset_y: bounds.y - 22.0 / zoom,
             zoom,
         };
     }
@@ -524,6 +559,92 @@ impl NodeGraphDemoWidget {
             .viewport
             .transform
             .screen_to_world(local.0, local.1)
+    }
+
+    fn set_hover_cursor(&mut self, cx: &mut EventContext, cursor: CursorIcon) {
+        self.hover_cursor = Some(cursor);
+        cx.request_cursor(cursor);
+    }
+
+    fn clear_hover_cursor(&mut self) {
+        self.hover_cursor = None;
+    }
+
+    fn request_stored_cursor(&self, cx: &mut EventContext) {
+        let cursor = if self.space_down {
+            Some(CursorIcon::Move)
+        } else {
+            self.hover_cursor
+        };
+        if let Some(cursor) = cursor {
+            cx.request_cursor(cursor);
+        }
+    }
+
+    fn refresh_hover_cursor(&mut self, cx: &mut EventContext, world: WorldPoint) -> bool {
+        if self.space_down {
+            self.set_hover_cursor(cx, CursorIcon::Move);
+            return true;
+        }
+
+        let Some(projection) = self.current_projection() else {
+            self.clear_hover_cursor();
+            return false;
+        };
+
+        if self.hit_port(&projection, world).is_some() {
+            self.set_hover_cursor(cx, CursorIcon::Crosshair);
+            true
+        } else if self.hit_node(&projection, world).is_some()
+            || self.hit_frame(&projection, world).is_some()
+        {
+            self.set_hover_cursor(cx, CursorIcon::Move);
+            true
+        } else if self.hit_wire(&projection, world).is_some() {
+            self.set_hover_cursor(cx, CursorIcon::Pointer);
+            true
+        } else {
+            self.clear_hover_cursor();
+            false
+        }
+    }
+
+    fn refresh_last_hover_cursor(&mut self, cx: &mut EventContext) -> bool {
+        let Some(local) = self.last_pointer_local else {
+            self.clear_hover_cursor();
+            return false;
+        };
+        let world = self.world_from_local(local);
+        self.refresh_hover_cursor(cx, world)
+    }
+
+    fn handle_key_event(&mut self, cx: &mut EventContext, key: &KeyEvent) -> bool {
+        match key.key_code {
+            KeyCode::Space => {
+                self.space_down = key.is_down;
+                if key.is_down {
+                    self.set_hover_cursor(cx, CursorIcon::Move);
+                } else {
+                    self.refresh_last_hover_cursor(cx);
+                }
+                true
+            }
+            KeyCode::Home if key.is_down && !key.is_repeat => {
+                self.fit_viewport_to_graph(self.last_layout_size);
+                self.status = "Fit graph".to_string();
+                cx.invalidate_layout();
+                self.refresh_last_hover_cursor(cx);
+                true
+            }
+            KeyCode::Character('f') | KeyCode::Character('F') if key.is_down && !key.is_repeat => {
+                self.fit_viewport_to_graph(self.last_layout_size);
+                self.status = "Fit graph".to_string();
+                cx.invalidate_layout();
+                self.refresh_last_hover_cursor(cx);
+                true
+            }
+            _ => false,
+        }
     }
 
     fn hit_port(
@@ -1051,12 +1172,16 @@ impl NodeGraphDemoWidget {
     }
 
     fn handle_pointer_event(&mut self, cx: &mut EventContext, pe: &PointerEvent) -> bool {
+        self.last_pointer_local = Some(pe.local_pos);
+
         match pe.kind {
             PointerEventKind::Scroll { delta_y, .. } => {
                 if delta_y == 0.0 {
                     return false;
                 }
                 self.zoom_at(pe.local_pos, delta_y);
+                let world = self.world_from_local(pe.local_pos);
+                self.refresh_hover_cursor(cx, world);
                 cx.invalidate_layout();
                 true
             }
@@ -1065,12 +1190,19 @@ impl NodeGraphDemoWidget {
                 cx.capture_pointer(PointerButton::Auxiliary);
                 self.begin_pan(pe.local_pos);
                 cx.invalidate_layout();
-                cx.request_cursor(CursorIcon::Move);
+                self.set_hover_cursor(cx, CursorIcon::Move);
                 true
             }
             PointerEventKind::Down if pe.button == Some(PointerButton::Primary) => {
                 cx.request_focus();
                 cx.capture_pointer(PointerButton::Primary);
+
+                if self.space_down {
+                    self.begin_pan(pe.local_pos);
+                    cx.invalidate_layout();
+                    self.set_hover_cursor(cx, CursorIcon::Move);
+                    return true;
+                }
 
                 let world = self.world_from_local(pe.local_pos);
                 let Some(projection) = self.current_projection() else {
@@ -1081,6 +1213,7 @@ impl NodeGraphDemoWidget {
                     let handled = self.begin_wire_drag(endpoint, world);
                     if handled {
                         cx.invalidate_layout();
+                        self.set_hover_cursor(cx, CursorIcon::Crosshair);
                     }
                     return handled;
                 }
@@ -1094,7 +1227,7 @@ impl NodeGraphDemoWidget {
                     );
                     cx.invalidate_layout();
                     if moving {
-                        cx.request_cursor(CursorIcon::Move);
+                        self.set_hover_cursor(cx, CursorIcon::Move);
                     }
                     return true;
                 }
@@ -1108,7 +1241,7 @@ impl NodeGraphDemoWidget {
                     );
                     cx.invalidate_layout();
                     if moving {
-                        cx.request_cursor(CursorIcon::Move);
+                        self.set_hover_cursor(cx, CursorIcon::Move);
                     }
                     return true;
                 }
@@ -1124,17 +1257,18 @@ impl NodeGraphDemoWidget {
                         .apply_selection_intent(selection_intent, projection.canvas());
                     self.status = format!("Selected {} item(s)", self.selected_count());
                     cx.invalidate_layout();
+                    self.set_hover_cursor(cx, CursorIcon::Pointer);
                     return true;
                 }
 
                 if pe.modifiers.shift {
                     self.begin_rubber_band(world, pe.modifiers.ctrl || pe.modifiers.meta);
-                    cx.request_cursor(CursorIcon::Crosshair);
+                    self.set_hover_cursor(cx, CursorIcon::Crosshair);
                 } else {
                     self.session
                         .apply_selection_intent(SelectionIntent::Clear, projection.canvas());
                     self.begin_pan(pe.local_pos);
-                    cx.request_cursor(CursorIcon::Move);
+                    self.set_hover_cursor(cx, CursorIcon::Move);
                 }
                 cx.invalidate_layout();
                 true
@@ -1145,7 +1279,7 @@ impl NodeGraphDemoWidget {
                     let handled = self.update_active_move(world);
                     if handled {
                         cx.invalidate_layout();
-                        cx.request_cursor(CursorIcon::Move);
+                        self.set_hover_cursor(cx, CursorIcon::Move);
                     }
                     handled
                 }
@@ -1164,7 +1298,7 @@ impl NodeGraphDemoWidget {
                         self.session.viewport.transform.offset_y
                     );
                     cx.invalidate_layout();
-                    cx.request_cursor(CursorIcon::Move);
+                    self.set_hover_cursor(cx, CursorIcon::Move);
                     true
                 }
                 DemoInteraction::RubberBand => {
@@ -1172,7 +1306,7 @@ impl NodeGraphDemoWidget {
                     let handled = self.update_rubber_band(world);
                     if handled {
                         cx.invalidate_layout();
-                        cx.request_cursor(CursorIcon::Crosshair);
+                        self.set_hover_cursor(cx, CursorIcon::Crosshair);
                     }
                     handled
                 }
@@ -1184,29 +1318,13 @@ impl NodeGraphDemoWidget {
                     let handled = self.update_wire_drag(&projection, world);
                     if handled {
                         cx.invalidate_layout();
-                        cx.request_cursor(CursorIcon::Crosshair);
+                        self.set_hover_cursor(cx, CursorIcon::Crosshair);
                     }
                     handled
                 }
                 DemoInteraction::Idle => {
                     let world = self.world_from_local(pe.local_pos);
-                    let Some(projection) = self.current_projection() else {
-                        return false;
-                    };
-                    if self.hit_port(&projection, world).is_some() {
-                        cx.request_cursor(CursorIcon::Crosshair);
-                        true
-                    } else if self.hit_node(&projection, world).is_some()
-                        || self.hit_frame(&projection, world).is_some()
-                    {
-                        cx.request_cursor(CursorIcon::Move);
-                        true
-                    } else if self.hit_wire(&projection, world).is_some() {
-                        cx.request_cursor(CursorIcon::Pointer);
-                        true
-                    } else {
-                        false
-                    }
+                    self.refresh_hover_cursor(cx, world)
                 }
             },
             PointerEventKind::Up
@@ -1236,6 +1354,8 @@ impl NodeGraphDemoWidget {
                 };
                 cx.release_pointer();
                 cx.invalidate_layout();
+                let world = self.world_from_local(pe.local_pos);
+                self.refresh_hover_cursor(cx, world);
                 handled
             }
             _ => false,
@@ -1503,6 +1623,7 @@ impl Widget for NodeGraphDemoWidget {
         _children: &[NodeId],
     ) -> LayoutResult {
         let size = constraints.constrain(Size::new(WIDTH, HEIGHT));
+        self.last_layout_size = size;
         if !self.viewport_fitted {
             self.fit_viewport_to_demo(size);
             self.viewport_fitted = true;
@@ -1539,6 +1660,12 @@ impl Widget for NodeGraphDemoWidget {
             }
         }
 
+        if let Event::Key(key) = event {
+            if self.handle_key_event(cx, key) {
+                return true;
+            }
+        }
+
         let inputs = NodeFlowInputs {
             document: &self.document,
             session: &self.session,
@@ -1549,10 +1676,12 @@ impl Widget for NodeGraphDemoWidget {
         self.view.handle_event(inputs, event);
         let intents = self.view.take_intents();
         if intents.is_empty() {
+            self.request_stored_cursor(cx);
             return false;
         }
 
         self.apply_intents(intents);
+        self.request_stored_cursor(cx);
         cx.invalidate_layout();
         true
     }
@@ -1896,41 +2025,65 @@ fn fit_text(text: &str, width: f32, font_size: f32) -> String {
 
 fn paint_grid(cx: &mut PaintContext, rect: RectF, transform: &CanvasTransform) {
     let (minor, major) = grid_colors(cx.theme);
-    let spacing = 32.0 * transform.zoom as f32;
+    if transform.zoom <= 0.0 {
+        return;
+    }
+
+    let world_step = 32.0;
+    let spacing = (world_step * transform.zoom) as f32;
     if spacing < 8.0 {
         return;
     }
 
-    let offset_x = (-(transform.offset_x * transform.zoom) as f32).rem_euclid(spacing);
-    let offset_y = (-(transform.offset_y * transform.zoom) as f32).rem_euclid(spacing);
-
-    let mut x = rect.x + offset_x;
-    let mut index = 0;
-    while x <= rect.x + rect.width {
-        let color = if index % 4 == 0 { major } else { minor };
+    let world_left = transform.offset_x;
+    let world_right = transform.offset_x + rect.width as f64 / transform.zoom;
+    let first_x = (world_left / world_step).floor() as i64 - 1;
+    let last_x = (world_right / world_step).ceil() as i64 + 1;
+    for grid_x in first_x..=last_x {
+        let world_x = grid_x as f64 * world_step;
+        let x = stable_grid_line(rect.x + ((world_x - transform.offset_x) * transform.zoom) as f32);
+        if x < rect.x - 1.0 || x > rect.x + rect.width + 1.0 {
+            continue;
+        }
+        let color = if grid_x.rem_euclid(4) == 0 {
+            major
+        } else {
+            minor
+        };
         cx.scene.push_rect(
             RectF::new(x, rect.y, 1.0, rect.height),
             color,
             1,
             cx.scene_key,
         );
-        x += spacing;
-        index += 1;
     }
 
-    let mut y = rect.y + offset_y;
-    index = 0;
-    while y <= rect.y + rect.height {
-        let color = if index % 4 == 0 { major } else { minor };
+    let world_top = transform.offset_y;
+    let world_bottom = transform.offset_y + rect.height as f64 / transform.zoom;
+    let first_y = (world_top / world_step).floor() as i64 - 1;
+    let last_y = (world_bottom / world_step).ceil() as i64 + 1;
+    for grid_y in first_y..=last_y {
+        let world_y = grid_y as f64 * world_step;
+        let y = stable_grid_line(rect.y + ((world_y - transform.offset_y) * transform.zoom) as f32);
+        if y < rect.y - 1.0 || y > rect.y + rect.height + 1.0 {
+            continue;
+        }
+        let color = if grid_y.rem_euclid(4) == 0 {
+            major
+        } else {
+            minor
+        };
         cx.scene.push_rect(
             RectF::new(rect.x, y, rect.width, 1.0),
             color,
             1,
             cx.scene_key,
         );
-        y += spacing;
-        index += 1;
     }
+}
+
+fn stable_grid_line(position: f32) -> f32 {
+    position.round()
 }
 
 fn paint_frame(
@@ -2116,6 +2269,31 @@ fn paint_alignment_guides(
             }
         }
     }
+}
+
+fn projection_content_bounds(projection: &NodeGraphProjection) -> Option<WorldRect> {
+    let mut bounds = None;
+    for frame in projection.frames() {
+        bounds = Some(match bounds {
+            Some(current) => union_world_rect(current, frame.bounds()),
+            None => frame.bounds(),
+        });
+    }
+    for node in projection.nodes() {
+        bounds = Some(match bounds {
+            Some(current) => union_world_rect(current, node.bounds()),
+            None => node.bounds(),
+        });
+    }
+    bounds
+}
+
+fn union_world_rect(a: WorldRect, b: WorldRect) -> WorldRect {
+    let left = a.x.min(b.x);
+    let top = a.y.min(b.y);
+    let right = (a.x + a.width).max(b.x + b.width);
+    let bottom = (a.y + a.height).max(b.y + b.height);
+    WorldRect::new(left, top, right - left, bottom - top)
 }
 
 fn normalized_world_rect(start: WorldPoint, current: WorldPoint) -> WorldRect {

@@ -9183,6 +9183,7 @@ impl App {
                                 transition_layer.advance(now_secs);
 
                                 // Route events through AppRoot first
+                                let mut default_cursor_event = false;
                                 for event in fused_events.drain(..) {
                                     // SPEC-HAL-226A: Track pointer position for tooltip hover detection
                                     match &event {
@@ -9193,6 +9194,16 @@ impl App {
                                         }
                                         _ => {}
                                     }
+                                    default_cursor_event = matches!(
+                                        &event,
+                                        FusedInputEvent::PointerMove { .. }
+                                            | FusedInputEvent::PointerDown { .. }
+                                            | FusedInputEvent::PointerUp { .. }
+                                            | FusedInputEvent::DragStart { .. }
+                                            | FusedInputEvent::DragUpdate { .. }
+                                            | FusedInputEvent::DragEnd { .. }
+                                            | FusedInputEvent::Scroll { .. }
+                                    );
                                     // SPEC-HAL-226A: Dismiss tooltip on pointer-down or Escape
                                     if matches!(&event, FusedInputEvent::PointerDown { .. }) {
                                         tooltip_manager.pointer_down();
@@ -9530,12 +9541,15 @@ impl App {
                                     }
                                     window.set_cursor(crate::core::event::cursor_to_winit(cursor));
                                 } else {
-                                    // No explicit request this event
+                                    // No explicit request this event. Keyboard and text input do not
+                                    // own pointer hover state, so they must not force cursor defaulting.
                                     if !event_router.cursor_hidden_sticky {
                                         // Normal: apply default cursor
-                                        window.set_cursor(crate::core::event::cursor_to_winit(
-                                            crate::core::event::CursorIcon::Default,
-                                        ));
+                                        if default_cursor_event {
+                                            window.set_cursor(crate::core::event::cursor_to_winit(
+                                                crate::core::event::CursorIcon::Default,
+                                            ));
+                                        }
                                     }
                                     // If sticky hidden: do nothing, cursor stays hidden
                                 }
