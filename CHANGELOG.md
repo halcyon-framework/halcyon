@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.74.2-alpha] — 2026-06-14
+
+### Changed
+- **SPEC-HAL-343 Node graph showcase visual policy** (`examples/showcase/tab_node_graph.rs`) — routed showcase wire states, wire previews, and port anchor outlines through `SpatialVisualPolicy` route and handle roles while preserving node/frame domain colors and port type fills. Gates: `check_health` 0 errors; `cargo check --example showcase`.
+
 ## [0.74.1-alpha] — 2026-06-14
 
 ### Fixed

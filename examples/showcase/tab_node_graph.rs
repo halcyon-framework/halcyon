@@ -1984,6 +1984,30 @@ fn spatial_guide_visual(policy: &SpatialVisualPolicy, role: SpatialGuideRole) ->
     }
 }
 
+fn spatial_wire_visual(
+    policy: &SpatialVisualPolicy,
+    state: WireVisualState,
+    fallback: Option<Color>,
+) -> SpatialRoleVisual {
+    let mut visual = match state {
+        WireVisualState::Default | WireVisualState::Dimmed => policy.route_default,
+        WireVisualState::Hovered => policy.route_hovered,
+        WireVisualState::Selected => policy.route_selected,
+        WireVisualState::Critical => policy.route_blocked,
+        WireVisualState::Preview => policy.route_preview,
+    };
+
+    if matches!(state, WireVisualState::Default) {
+        if let Some(color) = fallback {
+            visual.stroke = color;
+        }
+    } else if matches!(state, WireVisualState::Dimmed) {
+        visual.stroke = visual.stroke.with_alpha(0.45);
+    }
+
+    visual
+}
+
 fn frame_title_color(theme: &Theme) -> Color {
     if theme.is_dark() {
         Color::from_srgb(0.82, 0.88, 0.94, 0.85)
@@ -2092,25 +2116,8 @@ fn paint_wire(
     transform: &CanvasTransform,
     wire: &WireProjection,
 ) {
-    let color = match wire.state {
-        WireVisualState::Selected if cx.theme.is_dark() => Color::from_srgb(0.82, 0.90, 1.0, 1.0),
-        WireVisualState::Selected => Color::from_srgb(0.10, 0.34, 0.78, 1.0),
-        WireVisualState::Critical if cx.theme.is_dark() => Color::from_srgb(1.0, 0.72, 0.20, 1.0),
-        WireVisualState::Critical => Color::from_srgb(0.82, 0.50, 0.02, 1.0),
-        WireVisualState::Preview if cx.theme.is_dark() => Color::from_srgb(0.90, 0.95, 1.0, 0.70),
-        WireVisualState::Preview => Color::from_srgb(0.18, 0.38, 0.70, 0.62),
-        WireVisualState::Hovered if cx.theme.is_dark() => Color::from_srgb(0.70, 0.82, 1.0, 0.90),
-        WireVisualState::Hovered => Color::from_srgb(0.10, 0.42, 0.88, 0.92),
-        WireVisualState::Dimmed if cx.theme.is_dark() => Color::from_srgb(0.42, 0.48, 0.55, 0.50),
-        WireVisualState::Dimmed => Color::from_srgb(0.30, 0.34, 0.40, 0.38),
-        WireVisualState::Default => wire
-            .color
-            .unwrap_or_else(|| Color::from_srgb(0.55, 0.64, 0.78, 0.82)),
-    };
-    let stroke_width = match wire.state {
-        WireVisualState::Selected | WireVisualState::Critical | WireVisualState::Hovered => 2.0,
-        WireVisualState::Preview | WireVisualState::Dimmed | WireVisualState::Default => 1.5,
-    };
+    let policy = spatial_visual_policy(cx.theme);
+    let visual = spatial_wire_visual(&policy, wire.state, wire.color);
     let points: Vec<Point> = wire
         .path
         .flatten()
@@ -2126,7 +2133,7 @@ fn paint_wire(
 
     if points.len() >= 2 {
         cx.scene
-            .push_polyline(points, stroke_width, color, 8, cx.scene_key);
+            .push_polyline(points, visual.stroke_width, visual.stroke, 8, cx.scene_key);
     }
 }
 
@@ -2151,14 +2158,11 @@ fn paint_wire_preview(
     to_world: WorldPoint,
     snapped: bool,
 ) {
-    let color = if snapped && cx.theme.is_dark() {
-        Color::from_srgb(0.95, 0.82, 0.25, 0.95)
-    } else if snapped {
-        Color::from_srgb(0.82, 0.52, 0.04, 0.92)
-    } else if cx.theme.is_dark() {
-        Color::from_srgb(0.85, 0.92, 1.0, 0.72)
+    let policy = spatial_visual_policy(cx.theme);
+    let visual = if snapped {
+        policy.route_selected
     } else {
-        Color::from_srgb(0.12, 0.42, 0.82, 0.64)
+        policy.route_preview
     };
     let points: Vec<Point> = wire_path(WireStyle::Bezier, from_world, to_world)
         .flatten()
@@ -2173,13 +2177,8 @@ fn paint_wire_preview(
         .collect();
 
     if points.len() >= 2 {
-        cx.scene.push_polyline(
-            points,
-            if snapped { 2.0 } else { 1.5 },
-            color,
-            18,
-            cx.scene_key,
-        );
+        cx.scene
+            .push_polyline(points, visual.stroke_width, visual.stroke, 18, cx.scene_key);
     }
 }
 
@@ -2389,17 +2388,19 @@ fn paint_port(
 ) {
     let center = world_point_to_screen(origin, transform, port.world_pos);
     let radius = 3.5_f32.max((3.5 * transform.zoom as f32).min(5.5));
+    let policy = spatial_visual_policy(cx.theme);
     let outline = if port.connection_count > 0 {
-        if cx.theme.is_dark() {
-            Color::WHITE
-        } else {
-            Color::from_srgb(0.12, 0.14, 0.18, 0.95)
-        }
+        policy.handle_anchor.stroke
     } else {
-        Color::from_srgb(0.40, 0.46, 0.55, 1.0)
+        policy.handle_anchor.stroke.with_alpha(0.58)
     };
-    cx.scene
-        .push_circle(center, radius + 1.25, outline, 16, cx.scene_key);
+    cx.scene.push_circle(
+        center,
+        radius + policy.handle_anchor.stroke_width.max(1.0),
+        outline,
+        16,
+        cx.scene_key,
+    );
     cx.scene
         .push_circle(center, radius, port.color, 17, cx.scene_key);
 }
