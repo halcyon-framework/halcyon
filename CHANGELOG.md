@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.76.7-alpha] — 2026-06-14
+
+### Fixed
+- **SPEC-HAL-343 Canvas compatibility bridge** (`src/model/spatial/mod.rs`, `tests/spatial_projection.rs`) — keyed bridged Canvas hit regions to their owning spatial item so Canvas hit-test parity survives when hit priority differs from the item visual role. Gates: `check_health` 0 errors; `spatial_projection` 28/28.
+
 ## [0.76.6-alpha] — 2026-06-14
 
 ### Changed

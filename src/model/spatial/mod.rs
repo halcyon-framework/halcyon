@@ -1041,7 +1041,9 @@ impl CanvasSpatialBridge {
         for item in projection.iter() {
             let id = spatial_item_id_for_canvas(item.id, canvas_role_discriminator(item));
             canvas_entities.insert(id, item.id);
-            hit_regions.extend(item.hit_regions.iter().map(canvas_hit_region_to_spatial));
+            for region in &item.hit_regions {
+                hit_regions.push(canvas_hit_region_to_spatial(region, id));
+            }
             items.push(SpatialItem {
                 id,
                 role: canvas_item_role(item),
@@ -1216,31 +1218,34 @@ fn canvas_item_primitives(
     }
 }
 
-fn canvas_hit_region_to_spatial(region: &CanvasHitRegion) -> SpatialHitRegion {
+fn canvas_hit_region_to_spatial(
+    region: &CanvasHitRegion,
+    spatial_id: SpatialItemId,
+) -> SpatialHitRegion {
     match region {
-        CanvasHitRegion::Rect { id, rect, priority } => SpatialHitRegion::Rect {
-            id: spatial_item_id_for_canvas(*id, hit_priority_discriminator(*priority)),
+        CanvasHitRegion::Rect { rect, priority, .. } => SpatialHitRegion::Rect {
+            id: spatial_id,
             rect: *rect,
             priority: (*priority).into(),
         },
         CanvasHitRegion::Circle {
-            id,
             center,
             radius,
             priority,
+            ..
         } => SpatialHitRegion::Circle {
-            id: spatial_item_id_for_canvas(*id, hit_priority_discriminator(*priority)),
+            id: spatial_id,
             center: *center,
             radius: *radius,
             priority: (*priority).into(),
         },
         CanvasHitRegion::Path {
-            id,
             path,
             tolerance,
             priority,
+            ..
         } => SpatialHitRegion::Path {
-            id: spatial_item_id_for_canvas(*id, hit_priority_discriminator(*priority)),
+            id: spatial_id,
             path: path.clone(),
             tolerance: *tolerance,
             priority: (*priority).into(),

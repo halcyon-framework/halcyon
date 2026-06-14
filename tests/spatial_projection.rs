@@ -117,6 +117,43 @@ fn canvas_bridge_keeps_projection_revision_bounds_and_hit_parity() {
 }
 
 #[test]
+fn canvas_bridge_keeps_hit_parity_when_priority_differs_from_item_role() {
+    let entity = CanvasEntityId::Custom(44);
+    let rect = WorldRect::new(0.0, 0.0, 20.0, 20.0);
+    let projection = CanvasProjection::new(
+        ProjectionRevision(11),
+        vec![ProjectedCanvasItem {
+            id: entity,
+            bounds: rect,
+            z_order: 5,
+            hit_regions: vec![CanvasHitRegion::Rect {
+                id: entity,
+                rect,
+                priority: HitPriority::Overlay,
+            }],
+            paint: CanvasPaintDescriptor::None,
+        }],
+    );
+
+    let bridge = CanvasSpatialBridge::from_canvas_projection(
+        &projection,
+        None,
+        SpatialVisualPolicy::default(),
+    );
+    let canvas_hit = projection.hit_test(WorldPoint::new(10.0, 10.0)).unwrap();
+    let spatial_hit = bridge
+        .projection()
+        .hit_test(WorldPoint::new(10.0, 10.0))
+        .unwrap();
+
+    assert_eq!(canvas_hit.id, entity);
+    assert_eq!(canvas_hit.priority, HitPriority::Overlay);
+    assert_eq!(spatial_hit.priority, SpatialHitPriority::Overlay);
+    assert_eq!(bridge.canvas_entity(spatial_hit.id), Some(entity));
+    assert!(bridge.spatial_id_for_canvas(entity).is_some());
+}
+
+#[test]
 fn canvas_bridge_keeps_port_direction_identity_distinct() {
     let input = CanvasEntityId::Port {
         node_id: 1,
