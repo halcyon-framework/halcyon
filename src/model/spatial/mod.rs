@@ -817,7 +817,7 @@ impl SpatialProjection {
     pub fn in_region(&self, region: &WorldRect) -> Vec<&SpatialItem> {
         self.items
             .iter()
-            .filter(|item| item.bounds.intersects(region))
+            .filter(|item| spatial_item_intersects_region(item, region))
             .collect()
     }
 
@@ -872,6 +872,15 @@ fn spatial_label_bounds(primitive: &SpatialPrimitive) -> Option<WorldRect> {
         SpatialPrimitive::TextBounds(rect) => Some(*rect),
         _ => None,
     }
+}
+
+fn spatial_item_intersects_region(item: &SpatialItem, region: &WorldRect) -> bool {
+    item.bounds.intersects(region)
+        || item
+            .primitives
+            .iter()
+            .filter_map(spatial_label_bounds)
+            .any(|bounds| bounds.intersects(region))
 }
 
 pub fn realize_spatial_grid(

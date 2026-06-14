@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.74.1-alpha] — 2026-06-14
+
+### Fixed
+- **SPEC-HAL-343 Spatial occupied-region queries** (`src/model/spatial/mod.rs`, `tests/spatial_projection.rs`) — made `SpatialProjection::in_region` treat projected `TextBounds` as occupied geometry so shared fit, guide, alignment, and route consumers do not miss label-only regions outside item body bounds. Gates: `check_health` 0 errors; `spatial_projection` 23/23.
+
 ## [0.74.0-alpha] — 2026-06-14
 
 ### Added

@@ -264,6 +264,41 @@ fn spatial_projection_world_bounds_include_label_bounds() {
 }
 
 #[test]
+fn spatial_projection_region_query_includes_label_bounds() {
+    let item_bounds = WorldRect::new(0.0, 0.0, 10.0, 10.0);
+    let label_bounds = WorldRect::new(20.0, -5.0, 30.0, 12.0);
+    let item_id = SpatialItemId::from_opaque(42);
+    let projection = SpatialProjection::from_parts(
+        SpatialProjectionRevision(3),
+        None,
+        SpatialCoordinateMode::AffineSurface,
+        vec![SpatialItem {
+            id: item_id,
+            role: SpatialItemRole::Item,
+            bounds: item_bounds,
+            z_order: 0,
+            primitives: vec![
+                SpatialPrimitive::Rect(item_bounds),
+                SpatialPrimitive::TextBounds(label_bounds),
+            ],
+        }],
+        Vec::new(),
+        Default::default(),
+        Vec::new(),
+        Vec::new(),
+        SpatialVisualPolicy::default(),
+    );
+
+    let label_only_region = WorldRect::new(45.0, 2.0, 2.0, 2.0);
+    let items = projection.in_region(&label_only_region);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].id, item_id);
+
+    let empty_region = WorldRect::new(12.0, 12.0, 3.0, 3.0);
+    assert!(projection.in_region(&empty_region).is_empty());
+}
+
+#[test]
 fn spatial_route_plan_carries_route_geometry_without_recomputing_it() {
     let plan = route_right_angle(
         RouteEndpoint {
