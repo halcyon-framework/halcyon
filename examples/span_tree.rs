@@ -5,16 +5,20 @@
 // Proving ground for the SpanTree drill-in projection. A synthetic CI pipeline
 // trace (a ContainmentSource) feeds the unchanged SPEC-HAL-335 temporal pipeline
 // through RootedContainmentSource; the top level is rendered read-only by
-// TimelineCanvas (Display policy) + TimelineHeader, free-mode.
+// TimelineCanvas (Display policy) + TimelineHeader.
 //
 //   children_of(None, visible) -> the pipeline runs (SPEC-HAL-341 §5, one level)
 //   TimeGeometryEngine -> TemporalSubstrate -> TimelineHeader + TimelineCanvas
 //
-// The trace holds 16 runs, each 147 nested spans (stages, parallel crate builds,
-// test shards, deploy regions, leaf steps) — 2352 spans total. Only the current
+// The screen synthesizes one row sized to the resolved lane count (the §7 seam),
+// so bars hold a fixed height at every level rather than free mode's
+// canvas_height / lane_count squares.
+//
+// The trace holds 22 runs, each 147 nested spans (stages, parallel crate builds,
+// test shards, deploy regions, leaf steps) — 3234 spans total. Only the current
 // level is ever collected and painted (INV-340-C1 / INV-341-V2), so the canvas
-// paints the 16 runs here; the depth is revealed by drill-in, which is out of
-// scope for this build and is not wired.
+// paints the 22 lane-packed runs here; the depth is revealed by drill-in, which
+// is out of scope for this build and is not wired.
 //
 // Run: cargo run --example span_tree
 //   Wheel        zoom about cursor (up = in)
@@ -29,10 +33,10 @@ use halcyon::core::layout::FlexParams;
 use halcyon::core::ordered_selection::SelectionMode;
 use halcyon::core::paint::Color;
 use halcyon::core::widget::Widget;
-use halcyon::core::widget_tree::WidgetTree;
+use halcyon::core::widget_tree::{NodeId, WidgetTree};
 use halcyon::engines::temporal::{
     ContainmentPolicy, ContainmentSource, IntervalDescriptor, IntervalId, IntervalLayer,
-    IntervalStyle, LanePolicy, RootedContainmentSource, TemporalDescriptors,
+    IntervalStyle, LanePolicy, RootedContainmentSource, RowGeometry, TemporalDescriptors,
     TemporalInvalidationEvent, TemporalSubstrate, TimeGeometryEngine, TimeScale,
 };
 use halcyon::model::date_value::DateValue;
@@ -47,18 +51,27 @@ use halcyon::widgets::timeline_header::TimelineHeader;
 const WINDOW_WIDTH: f32 = 1280.0;
 const WINDOW_HEIGHT: f32 = 640.0;
 
-// Trace fan-out — tuned so the tree runs to 2352 spans (16 * 147).
-const NUM_RUNS: usize = 16;
+// Trace fan-out — tuned so the tree runs to 3234 spans (22 * 147) and the top
+// level packs ~8 lanes.
+const NUM_RUNS: usize = 22;
 const NUM_CRATES: usize = 14;
 const NUM_SHARDS: usize = 10;
 const TESTS_PER_SHARD: usize = 5;
 const NUM_REGIONS: usize = 4;
-const RUN_DUR_MS: i64 = 30 * 60 * 1000;
-const RUN_STAGGER_MS: i64 = 12 * 60 * 1000;
+const RUN_DUR_MS: i64 = 48 * 60 * 1000;
+const RUN_STAGGER_MS: i64 = 6 * 60 * 1000;
 
-// Palette (hex, matching the bound-timeline demo idiom — a data source has no
-// theme access; the canvas resolves chrome from the theme, bar fill from data).
-const C_RUN: u32 = 0x5E9CFF;
+// Fixed lane height. The canvas splits a row's height across its lanes; feeding
+// a row of height lane_count * LANE_PX yields a constant bar height at every
+// level instead of free mode's canvas_height / lane_count squares.
+const LANE_PX: f32 = 40.0;
+
+// Top-level runs cycle a palette so the level reads as distinct spans rather
+// than a monochrome wall.
+const RUN_PALETTE: [u32; 6] = [0x5E9CFF, 0x3DCC8E, 0xE8A33D, 0xC678F0, 0xE05A50, 0x4FB8C7];
+
+// Sublevel palette (a data source has no theme access; the canvas resolves
+// chrome from the theme, bar fill from the data).
 const C_CHECKOUT: u32 = 0x8FA6C4;
 const C_BUILD: u32 = 0x3DCC8E;
 const C_TEST: u32 = 0xE8A33D;
@@ -71,8 +84,20 @@ const C_REGION: u32 = 0xA862D6;
 const C_STEP: u32 = 0x6F7E92;
 
 const CRATES: [&str; 14] = [
-    "core", "render", "layout", "text", "engine", "widgets", "model", "platform", "runtime",
-    "compositor", "agent", "plot", "oracles", "semantics",
+    "core",
+    "render",
+    "layout",
+    "text",
+    "engine",
+    "widgets",
+    "model",
+    "platform",
+    "runtime",
+    "compositor",
+    "agent",
+    "plot",
+    "oracles",
+    "semantics",
 ];
 const REGIONS: [&str; 4] = ["us-east", "us-west", "eu-central", "ap-south"];
 
@@ -107,7 +132,7 @@ impl Span {
 
 /// The whole synthetic forest. Enforced containment: every child's range lies
 /// within its parent's (constructed that way below). children_of is a linear
-/// scan — a real source would index by parent; for a 2352-span demo it is free.
+/// scan — a real source would index by parent; for a 3234-span demo it is free.
 struct TraceData {
     spans: Vec<Span>,
 }
@@ -133,7 +158,10 @@ impl ContainmentSource for TraceData {
     }
 
     fn parent_of(&self, id: IntervalId) -> Option<IntervalId> {
-        self.spans.iter().find(|s| s.id == id).and_then(|s| s.parent)
+        self.spans
+            .iter()
+            .find(|s| s.id == id)
+            .and_then(|s| s.parent)
     }
 
     fn has_children(&self, id: IntervalId) -> bool {
@@ -141,7 +169,10 @@ impl ContainmentSource for TraceData {
     }
 
     fn interval(&self, id: IntervalId) -> Option<IntervalDescriptor> {
-        self.spans.iter().find(|s| s.id == id).map(|s| s.descriptor())
+        self.spans
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| s.descriptor())
     }
 
     fn drain_invalidation_events(&mut self) -> Vec<TemporalInvalidationEvent> {
@@ -212,22 +243,51 @@ enum Stage {
 }
 
 /// Sequential named leaves partitioning [start, start+dur_ms].
-fn gen_seq(b: &mut Builder, parent: IntervalId, start: Timestamp, dur_ms: i64, names: &[&str], color: u32) {
+fn gen_seq(
+    b: &mut Builder,
+    parent: IntervalId,
+    start: Timestamp,
+    dur_ms: i64,
+    names: &[&str],
+    color: u32,
+) {
     let n = names.len().max(1) as i64;
     for (i, name) in names.iter().enumerate() {
         let ss = plus(start, i as i64 * dur_ms / n);
         let se = plus(start, (i as i64 + 1) * dur_ms / n);
-        b.add(Some(parent), ss, se, name.to_string(), color, IntervalStyle::Solid);
+        b.add(
+            Some(parent),
+            ss,
+            se,
+            name.to_string(),
+            color,
+            IntervalStyle::Solid,
+        );
     }
 }
 
 /// `count` sequential numbered leaves partitioning [start, start+dur_ms].
-fn gen_n_leaves(b: &mut Builder, parent: IntervalId, start: Timestamp, dur_ms: i64, count: usize, prefix: &str, color: u32) {
+fn gen_n_leaves(
+    b: &mut Builder,
+    parent: IntervalId,
+    start: Timestamp,
+    dur_ms: i64,
+    count: usize,
+    prefix: &str,
+    color: u32,
+) {
     let n = count.max(1) as i64;
     for i in 0..count {
         let ss = plus(start, i as i64 * dur_ms / n);
         let se = plus(start, (i as i64 + 1) * dur_ms / n);
-        b.add(Some(parent), ss, se, format!("{} {}", prefix, i + 1), color, IntervalStyle::Solid);
+        b.add(
+            Some(parent),
+            ss,
+            se,
+            format!("{} {}", prefix, i + 1),
+            color,
+            IntervalStyle::Solid,
+        );
     }
 }
 
@@ -245,7 +305,14 @@ fn gen_build(b: &mut Builder, stage: IntervalId, ss: Timestamp, dur_ms: i64) {
             C_CRATE,
             IntervalStyle::Solid,
         );
-        gen_seq(b, krate, cs, span_ms(cs, ce), &["parse", "typecheck", "codegen"], C_STEP);
+        gen_seq(
+            b,
+            krate,
+            cs,
+            span_ms(cs, ce),
+            &["parse", "typecheck", "codegen"],
+            C_STEP,
+        );
     }
 }
 
@@ -263,7 +330,15 @@ fn gen_test(b: &mut Builder, stage: IntervalId, ss: Timestamp, dur_ms: i64) {
             C_SHARD,
             IntervalStyle::Solid,
         );
-        gen_n_leaves(b, shard, sh_s, span_ms(sh_s, sh_e), TESTS_PER_SHARD, "test", C_STEP);
+        gen_n_leaves(
+            b,
+            shard,
+            sh_s,
+            span_ms(sh_s, sh_e),
+            TESTS_PER_SHARD,
+            "test",
+            C_STEP,
+        );
     }
 }
 
@@ -281,16 +356,33 @@ fn gen_deploy(b: &mut Builder, stage: IntervalId, ss: Timestamp, dur_ms: i64) {
             C_REGION,
             IntervalStyle::Solid,
         );
-        gen_seq(b, region, rs, span_ms(rs, re), &["push", "migrate", "healthcheck"], C_STEP);
+        gen_seq(
+            b,
+            region,
+            rs,
+            span_ms(rs, re),
+            &["push", "migrate", "healthcheck"],
+            C_STEP,
+        );
     }
 }
 
 fn gen_run(b: &mut Builder, run: IntervalId, rs: Timestamp, dur_ms: i64) {
     let stages: [(&str, i64, u32, Stage); 6] = [
-        ("checkout", 5, C_CHECKOUT, Stage::Steps(&["fetch", "submodules", "lfs"])),
+        (
+            "checkout",
+            5,
+            C_CHECKOUT,
+            Stage::Steps(&["fetch", "submodules", "lfs"]),
+        ),
         ("build", 35, C_BUILD, Stage::Build),
         ("test", 40, C_TEST, Stage::Test),
-        ("package", 8, C_PACKAGE, Stage::Steps(&["bundle", "sign", "upload"])),
+        (
+            "package",
+            8,
+            C_PACKAGE,
+            Stage::Steps(&["bundle", "sign", "upload"]),
+        ),
         ("deploy", 10, C_DEPLOY, Stage::Deploy),
         ("smoke", 2, C_SMOKE, Stage::Steps(&["health", "probe"])),
     ];
@@ -300,7 +392,14 @@ fn gen_run(b: &mut Builder, run: IntervalId, rs: Timestamp, dur_ms: i64) {
         let seg = dur_ms * weight / total;
         let ss = plus(rs, cursor);
         let se = plus(rs, cursor + seg);
-        let stage = b.add(Some(run), ss, se, label.to_string(), color, IntervalStyle::Solid);
+        let stage = b.add(
+            Some(run),
+            ss,
+            se,
+            label.to_string(),
+            color,
+            IntervalStyle::Solid,
+        );
         match kind {
             Stage::Steps(names) => gen_seq(b, stage, ss, seg, names, C_STEP),
             Stage::Build => gen_build(b, stage, ss, seg),
@@ -320,7 +419,15 @@ fn generate() -> TraceData {
     for r in 0..NUM_RUNS {
         let rs = plus(base, r as i64 * RUN_STAGGER_MS);
         let re = plus(rs, RUN_DUR_MS);
-        let run = b.add(None, rs, re, format!("pipeline #{}", 4820 + r), C_RUN, IntervalStyle::Solid);
+        let color = RUN_PALETTE[r % RUN_PALETTE.len()];
+        let run = b.add(
+            None,
+            rs,
+            re,
+            format!("pipeline #{}", 4820 + r),
+            color,
+            IntervalStyle::Solid,
+        );
         gen_run(&mut b, run, rs, RUN_DUR_MS);
     }
     TraceData { spans: b.spans }
@@ -334,6 +441,7 @@ struct SpanTreeScreen {
     placeholder: Label,
     built: bool,
     substrate: Option<Rc<RefCell<TemporalSubstrate>>>,
+    canvas_id: Option<NodeId>,
     source: RootedContainmentSource,
 }
 
@@ -343,6 +451,7 @@ impl SpanTreeScreen {
             placeholder: Label::new(""),
             built: false,
             substrate: None,
+            canvas_id: None,
             source: RootedContainmentSource::new(Box::new(generate())),
         }
     }
@@ -358,9 +467,9 @@ impl Screen for SpanTreeScreen {
         let col = cx.mount_child(Box::new(Flex::column()));
         let tree = &mut cx.tree;
 
-        // Frame fits the full ~3.5 h run window; Hours scale keeps px/unit in
-        // the engine's valid band (INV-335-G3 governs zoom from here).
-        let engine = TimeGeometryEngine::new(trace_base(), TimeScale::Hours, 360.0, WINDOW_WIDTH);
+        // Frame fits the ~2.9 h run window; Hours scale keeps px/unit in the
+        // engine's valid band (INV-335-G3 governs zoom from here).
+        let engine = TimeGeometryEngine::new(trace_base(), TimeScale::Hours, 440.0, WINDOW_WIDTH);
         let substrate = Rc::new(RefCell::new(TemporalSubstrate::new(
             engine,
             SelectionMode::Multi,
@@ -375,18 +484,41 @@ impl Screen for SpanTreeScreen {
         tree.add_child(col, Box::new(header), None, 0);
         let canvas_id = tree.add_child(col, Box::new(canvas), None, 1);
         tree.set_flex(canvas_id, FlexParams::flexible(1.0));
+        self.canvas_id = Some(canvas_id);
 
         &mut self.placeholder
     }
 
-    fn update(&mut self, _tree: &mut WidgetTree) {
-        let Some(substrate) = self.substrate.as_ref() else {
+    fn update(&mut self, tree: &mut WidgetTree) {
+        let (Some(canvas_id), Some(substrate)) = (self.canvas_id, self.substrate.as_ref()) else {
             return;
         };
-        // Free mode: rows = None. Display policy emits no intents, so there is
-        // nothing to drain (INV-335-I1). The source is rooted at None ->
-        // the top-level runs (RootedContainmentSource default).
-        substrate.borrow_mut().begin_frame(&mut self.source, None);
+
+        // Substrate stays free mode (rows = None): one implicit row, lanes pack
+        // overlap. Display policy emits no intents, so there is nothing to drain
+        // (INV-335-I1). The source is rooted at None -> the top-level runs.
+        let lane_count = {
+            let mut s = substrate.borrow_mut();
+            s.begin_frame(&mut self.source, None);
+            s.lanes().lane_count(0)
+        };
+
+        // Feed the canvas one self-provided row sized to the resolved lane count
+        // (the SPEC-HAL-335 §7 seam, fed by the projection rather than a tree),
+        // so each bar is LANE_PX tall regardless of how many lanes this level
+        // packs. Without it the canvas's free-mode row spans the full height and
+        // the lanes inflate into squares. The + 4.0 covers the canvas's
+        // 2 * BAR_MARGIN.
+        let row_height = lane_count.max(1) as f32 * LANE_PX + 4.0;
+        if let Some(node) = tree.node_mut(canvas_id) {
+            if let Some(canvas) = node.widget.as_any_mut().downcast_mut::<TimelineCanvas>() {
+                canvas.set_row_geometry(vec![RowGeometry {
+                    id: 0,
+                    y: 0.0,
+                    height: row_height,
+                }]);
+            }
+        }
     }
 
     fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
@@ -397,11 +529,11 @@ impl Screen for SpanTreeScreen {
         println!("=== SpanTree Synthetic Trace (SPEC-HAL-341) ===");
         println!();
         println!(
-            "{} pipeline runs at the top level. Each run drills into stages,",
+            "{} pipeline runs at the top level, lane-packed. Each run drills into",
             NUM_RUNS
         );
-        println!("parallel crate builds, test shards, and deploy regions — more");
-        println!("than 2,000 nested spans in total.");
+        println!("stages, parallel crate builds, test shards, and deploy regions —");
+        println!("more than 3,000 nested spans in total.");
         println!();
         println!("Read-only top-level render (TimelineCanvas Display policy).");
         println!("Drill-in navigation is not wired in this build.");
@@ -426,7 +558,8 @@ fn main() {
         .init();
 
     let app = App::new(
-        AppConfig::new("SpanTree Synthetic Trace (SPEC-HAL-341)").with_size(WINDOW_WIDTH, WINDOW_HEIGHT),
+        AppConfig::new("SpanTree Synthetic Trace (SPEC-HAL-341)")
+            .with_size(WINDOW_WIDTH, WINDOW_HEIGHT),
     );
     app.run(SpanTreeScreen::new());
 }
