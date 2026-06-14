@@ -69,6 +69,9 @@ use crate::core::widget::{
     EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
 };
 use crate::core::widget_tree::NodeId;
+use crate::model::spatial::{
+    SpatialOverlayAnchor, SpatialOverlayPlan, resolve_spatial_overlay_rect,
+};
 use crate::renderer::wgpu_renderer::GpuResources;
 use crate::utils::id::WidgetInternalId;
 use std::sync::{Arc, Mutex};
@@ -3415,8 +3418,16 @@ impl Plot {
     fn paint_chart_info(&self, cx: &mut PaintContext, rect: RectF) {
         let font_size = 11.0;
         let line_h = 14.0;
-        let text_x = rect.x + 8.0;
-        let mut text_y = rect.y + 8.0;
+        let overlay_rect = resolve_spatial_overlay_rect(
+            rect,
+            SpatialOverlayPlan::anchored(
+                SpatialOverlayAnchor::TopLeft,
+                RectF::new(0.0, 0.0, 0.0, 0.0),
+                8.0,
+            ),
+        );
+        let text_x = overlay_rect.x;
+        let mut text_y = overlay_rect.y;
 
         let title_color = self.color_scheme.info_title;
         let _data_color = self.color_scheme.info_data;

@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.76.1-alpha] — 2026-06-14
+
+### Changed
+- **SPEC-HAL-343 Plot overlay placement** (`src/plot/mod.rs`) — routed the Plot chart-info HUD origin through `SpatialOverlayPlan` and `resolve_spatial_overlay_rect` while preserving the existing 8px top-left viewport placement and leaving axes, series, probes, tools, and chart transforms under Plot authority. Gates: `check_health` 0 errors; `spatial_projection` 25/25.
+
 ## [0.76.0-alpha] — 2026-06-14
 
 ### Added
