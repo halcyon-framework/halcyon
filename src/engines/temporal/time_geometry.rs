@@ -338,6 +338,35 @@ impl TimeGeometryEngine {
             .clamp(self.min_px_per_unit, self.max_px_per_unit);
     }
 
+    /// Fit the viewport to `range` (SPEC-HAL-341 INV-341-V1): anchor at its
+    /// start, choose the finest scale spanning at most ~48 units so the header
+    /// tiers suit the span (INV-335-G6), and set px-per-unit so the range fills
+    /// the viewport. Exact when the resulting px-per-unit is within the zoom
+    /// band; clamped (slightly loose) otherwise.
+    pub fn fit_range(&mut self, range: TimeRange) {
+        let dur_us = (range.end.0 - range.start.0).max(1) as f64;
+        let vw = self.viewport_width.max(1.0) as f64;
+        let mut chosen = TimeScale::Months;
+        for s in [
+            TimeScale::Seconds,
+            TimeScale::Minutes,
+            TimeScale::Hours,
+            TimeScale::Days,
+            TimeScale::Weeks,
+            TimeScale::Months,
+        ] {
+            chosen = s;
+            if dur_us / s.unit_us() as f64 <= 48.0 {
+                break;
+            }
+        }
+        self.scale = chosen;
+        let units = dur_us / chosen.unit_us() as f64;
+        self.px_per_unit =
+            ((vw / units) as f32).clamp(self.min_px_per_unit, self.max_px_per_unit);
+        self.anchor = range.start;
+    }
+
     // ------------------------------------------------------ boundary walking
 
     fn shifted(&self, ts: Timestamp) -> i64 {
