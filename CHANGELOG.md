@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.76.0-alpha] — 2026-06-14
+
+### Added
+- **SPEC-HAL-343 Spatial interaction policy parity** (`src/model/spatial/mod.rs`, `examples/showcase/tab_node_graph.rs`, `tests/spatial_projection.rs`) — added alternate pan gesture and rubber-band cursor policy fields, routed node graph demo pan, rubber-band, fit/reset key, selection-toggle, and cursor decisions through `SpatialInteractionPolicy`, preserved NodeGraphDocument/NodeEditorSession authority, and kept Timeline's Space+primary-only override explicit. Gates: `check_health` 0 errors; `spatial_projection` 25/25; `check --example showcase` 0 errors.
+
 ## [0.75.2-alpha] — 2026-06-14
 
 ### Changed

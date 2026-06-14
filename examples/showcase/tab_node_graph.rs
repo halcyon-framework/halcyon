@@ -1,6 +1,7 @@
 use halcyon::core::app::ScreenFrameContext;
 use halcyon::core::event::{
-    CursorIcon, Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEvent, PointerEventKind,
+    CursorIcon, Event, EventPhase, KeyCode, KeyEvent, Modifiers, PointerButton, PointerEvent,
+    PointerEventKind,
 };
 use halcyon::core::layout::{Constraints, FlexParams, LayoutResult};
 use halcyon::core::math::{Point, RectF, Size};
@@ -28,9 +29,10 @@ use halcyon::model::node_graph_projection::{
     PortProjection, WireProjection, WireStyle, WireVisualState, wire_path,
 };
 use halcyon::model::spatial::{
-    SpatialGridLineRole, SpatialGridPolicy, SpatialGuideRole, SpatialOverlayAnchor,
-    SpatialOverlayPlan, SpatialRoleVisual, SpatialTransform, SpatialVisualPolicy,
-    realize_spatial_grid, resolve_spatial_overlay_rect,
+    SpatialCursorPolicy, SpatialGestureClass, SpatialGestureFacts, SpatialGridLineRole,
+    SpatialGridPolicy, SpatialGuideRole, SpatialIntent, SpatialInteractionPolicy,
+    SpatialOverlayAnchor, SpatialOverlayPlan, SpatialRoleVisual, SpatialTransform,
+    SpatialVisualPolicy, realize_spatial_grid, resolve_spatial_overlay_rect,
 };
 use halcyon::utils::id::WidgetInternalId;
 
@@ -77,6 +79,7 @@ enum DemoInteraction {
     Idle,
     MovingSelection,
     Panning {
+        gesture: SpatialGestureClass,
         start_local: (f32, f32),
         start_offset: (f64, f64),
     },
@@ -567,6 +570,23 @@ impl NodeGraphDemoWidget {
             .screen_to_world(local.0, local.1)
     }
 
+    fn spatial_interaction_policy(&self) -> SpatialInteractionPolicy {
+        spatial_interaction_policy()
+    }
+
+    fn spatial_gesture_class(
+        &self,
+        modifiers: Modifiers,
+        button: PointerButton,
+    ) -> SpatialGestureClass {
+        self.spatial_interaction_policy()
+            .gesture_class(SpatialGestureFacts {
+                modifiers,
+                button,
+                space_pressed: self.space_down,
+            })
+    }
+
     fn set_hover_cursor(&mut self, cx: &mut EventContext, cursor: CursorIcon) {
         self.hover_cursor = Some(cursor);
         cx.request_cursor(cursor);
@@ -609,19 +629,24 @@ impl NodeGraphDemoWidget {
                 }
                 true
             }
-            KeyCode::Home if key.is_down && !key.is_repeat => {
-                self.fit_viewport_to_graph(self.last_layout_size);
-                self.status = "Fit graph".to_string();
-                cx.invalidate_layout();
-                self.refresh_last_hover_cursor(cx);
-                true
-            }
-            KeyCode::Character('f') | KeyCode::Character('F') if key.is_down && !key.is_repeat => {
-                self.fit_viewport_to_graph(self.last_layout_size);
-                self.status = "Fit graph".to_string();
-                cx.invalidate_layout();
-                self.refresh_last_hover_cursor(cx);
-                true
+            _ if key.is_down && !key.is_repeat => {
+                let Some(SpatialIntent::KeyCommand(command)) = self
+                    .spatial_interaction_policy()
+                    .key_intent(spatial_key_code(key.key_code))
+                else {
+                    return false;
+                };
+
+                match command {
+                    KeyCode::Home | KeyCode::Character('f') => {
+                        self.fit_viewport_to_graph(self.last_layout_size);
+                        self.status = "Fit graph".to_string();
+                        cx.invalidate_layout();
+                        self.refresh_last_hover_cursor(cx);
+                        true
+                    }
+                    _ => false,
+                }
             }
             _ => false,
         }
@@ -1097,9 +1122,10 @@ impl NodeGraphDemoWidget {
         self.status = format!("Zoom {:.2}", transform.zoom);
     }
 
-    fn begin_pan(&mut self, local: (f32, f32)) {
+    fn begin_pan(&mut self, local: (f32, f32), gesture: SpatialGestureClass) {
         self.alignment_guides.clear();
         self.interaction = DemoInteraction::Panning {
+            gesture,
             start_local: local,
             start_offset: (
                 self.session.viewport.transform.offset_x,
@@ -1163,6 +1189,12 @@ impl NodeGraphDemoWidget {
                 if delta_y == 0.0 {
                     return false;
                 }
+                let interaction_policy = self.spatial_interaction_policy();
+                if interaction_policy.zoom_scroll_requires_control
+                    && !(pe.modifiers.ctrl || pe.modifiers.meta)
+                {
+                    return false;
+                }
                 self.zoom_at(pe.local_pos, delta_y);
                 let world = self.world_from_local(pe.local_pos);
                 self.refresh_hover_cursor(cx, world);
@@ -1170,21 +1202,38 @@ impl NodeGraphDemoWidget {
                 true
             }
             PointerEventKind::Down if pe.button == Some(PointerButton::Auxiliary) => {
+                let interaction_policy = self.spatial_interaction_policy();
+                let gesture = self.spatial_gesture_class(pe.modifiers, PointerButton::Auxiliary);
+                if !interaction_policy.is_pan_gesture(gesture) {
+                    return false;
+                }
                 cx.request_focus();
                 cx.capture_pointer(PointerButton::Auxiliary);
-                self.begin_pan(pe.local_pos);
+                self.begin_pan(pe.local_pos, gesture);
                 cx.invalidate_layout();
-                self.set_hover_cursor(cx, CursorIcon::Move);
+                self.set_hover_cursor(
+                    cx,
+                    cursor_icon_for_spatial_policy(
+                        interaction_policy.cursor_for_gesture(gesture, true),
+                    ),
+                );
                 true
             }
             PointerEventKind::Down if pe.button == Some(PointerButton::Primary) => {
+                let interaction_policy = self.spatial_interaction_policy();
+                let gesture = self.spatial_gesture_class(pe.modifiers, PointerButton::Primary);
                 cx.request_focus();
                 cx.capture_pointer(PointerButton::Primary);
 
-                if self.space_down {
-                    self.begin_pan(pe.local_pos);
+                if interaction_policy.is_pan_gesture(gesture) {
+                    self.begin_pan(pe.local_pos, gesture);
                     cx.invalidate_layout();
-                    self.set_hover_cursor(cx, CursorIcon::Move);
+                    self.set_hover_cursor(
+                        cx,
+                        cursor_icon_for_spatial_policy(
+                            interaction_policy.cursor_for_gesture(gesture, true),
+                        ),
+                    );
                     return true;
                 }
 
@@ -1197,7 +1246,18 @@ impl NodeGraphDemoWidget {
                     let handled = self.begin_wire_drag(endpoint, world);
                     if handled {
                         cx.invalidate_layout();
-                        self.set_hover_cursor(cx, CursorIcon::Crosshair);
+                        let route_gesture = if interaction_policy.is_route_creation_gesture(gesture)
+                        {
+                            gesture
+                        } else {
+                            interaction_policy.route_creation_gesture
+                        };
+                        self.set_hover_cursor(
+                            cx,
+                            cursor_icon_for_spatial_policy(
+                                interaction_policy.cursor_for_route_creation(route_gesture, true),
+                            ),
+                        );
                     }
                     return handled;
                 }
@@ -1207,11 +1267,16 @@ impl NodeGraphDemoWidget {
                         &projection,
                         node_id,
                         world,
-                        pe.modifiers.ctrl || pe.modifiers.meta,
+                        interaction_policy.selection_toggle_requested(pe.modifiers),
                     );
                     cx.invalidate_layout();
                     if moving {
-                        self.set_hover_cursor(cx, CursorIcon::Move);
+                        self.set_hover_cursor(
+                            cx,
+                            cursor_icon_for_spatial_policy(
+                                interaction_policy.cursor_for_gesture(gesture, true),
+                            ),
+                        );
                     }
                     return true;
                 }
@@ -1221,22 +1286,28 @@ impl NodeGraphDemoWidget {
                         &projection,
                         frame_id,
                         world,
-                        pe.modifiers.ctrl || pe.modifiers.meta,
+                        interaction_policy.selection_toggle_requested(pe.modifiers),
                     );
                     cx.invalidate_layout();
                     if moving {
-                        self.set_hover_cursor(cx, CursorIcon::Move);
+                        self.set_hover_cursor(
+                            cx,
+                            cursor_icon_for_spatial_policy(
+                                interaction_policy.cursor_for_gesture(gesture, true),
+                            ),
+                        );
                     }
                     return true;
                 }
 
                 if let Some(wire_id) = self.hit_wire(&projection, world) {
                     let entity = CanvasEntityId::Wire(wire_id);
-                    let selection_intent = if pe.modifiers.ctrl || pe.modifiers.meta {
-                        SelectionIntent::Toggle(entity)
-                    } else {
-                        SelectionIntent::Replace(entity)
-                    };
+                    let selection_intent =
+                        if interaction_policy.selection_toggle_requested(pe.modifiers) {
+                            SelectionIntent::Toggle(entity)
+                        } else {
+                            SelectionIntent::Replace(entity)
+                        };
                     self.session
                         .apply_selection_intent(selection_intent, projection.canvas());
                     self.status = format!("Selected {} item(s)", self.selected_count());
@@ -1246,14 +1317,27 @@ impl NodeGraphDemoWidget {
                     return true;
                 }
 
-                if pe.modifiers.shift {
-                    self.begin_rubber_band(world, pe.modifiers.ctrl || pe.modifiers.meta);
-                    self.set_hover_cursor(cx, CursorIcon::Crosshair);
+                if interaction_policy.is_rubber_band_gesture(gesture) {
+                    self.begin_rubber_band(
+                        world,
+                        interaction_policy.selection_toggle_requested(pe.modifiers),
+                    );
+                    self.set_hover_cursor(
+                        cx,
+                        cursor_icon_for_spatial_policy(
+                            interaction_policy.cursor_for_gesture(gesture, true),
+                        ),
+                    );
                 } else {
                     self.session
                         .apply_selection_intent(SelectionIntent::Clear, projection.canvas());
-                    self.begin_pan(pe.local_pos);
-                    self.set_hover_cursor(cx, CursorIcon::Move);
+                    self.begin_pan(pe.local_pos, gesture);
+                    self.set_hover_cursor(
+                        cx,
+                        cursor_icon_for_spatial_policy(
+                            interaction_policy.cursor_for_gesture(gesture, true),
+                        ),
+                    );
                 }
                 cx.invalidate_layout();
                 true
@@ -1269,6 +1353,7 @@ impl NodeGraphDemoWidget {
                     handled
                 }
                 DemoInteraction::Panning {
+                    gesture,
                     start_local,
                     start_offset,
                 } => {
@@ -1283,7 +1368,13 @@ impl NodeGraphDemoWidget {
                         self.session.viewport.transform.offset_y
                     );
                     cx.invalidate_layout();
-                    self.set_hover_cursor(cx, CursorIcon::Move);
+                    self.set_hover_cursor(
+                        cx,
+                        cursor_icon_for_spatial_policy(
+                            self.spatial_interaction_policy()
+                                .cursor_for_gesture(gesture, true),
+                        ),
+                    );
                     true
                 }
                 DemoInteraction::RubberBand => {
@@ -1291,7 +1382,16 @@ impl NodeGraphDemoWidget {
                     let handled = self.update_rubber_band(world);
                     if handled {
                         cx.invalidate_layout();
-                        self.set_hover_cursor(cx, CursorIcon::Crosshair);
+                        let interaction_policy = self.spatial_interaction_policy();
+                        self.set_hover_cursor(
+                            cx,
+                            cursor_icon_for_spatial_policy(
+                                interaction_policy.cursor_for_gesture(
+                                    interaction_policy.rubber_band_gesture,
+                                    true,
+                                ),
+                            ),
+                        );
                     }
                     handled
                 }
@@ -1303,7 +1403,16 @@ impl NodeGraphDemoWidget {
                     let handled = self.update_wire_drag(&projection, world);
                     if handled {
                         cx.invalidate_layout();
-                        self.set_hover_cursor(cx, CursorIcon::Crosshair);
+                        let interaction_policy = self.spatial_interaction_policy();
+                        self.set_hover_cursor(
+                            cx,
+                            cursor_icon_for_spatial_policy(
+                                interaction_policy.cursor_for_route_creation(
+                                    interaction_policy.route_creation_gesture,
+                                    true,
+                                ),
+                            ),
+                        );
                     }
                     handled
                 }
@@ -1975,6 +2084,32 @@ fn add_frame(
 
 fn spatial_visual_policy(theme: &Theme) -> SpatialVisualPolicy {
     SpatialVisualPolicy::for_theme(theme.is_dark())
+}
+
+fn spatial_interaction_policy() -> SpatialInteractionPolicy {
+    SpatialInteractionPolicy {
+        zoom_scroll_requires_control: false,
+        ..SpatialInteractionPolicy::default()
+    }
+}
+
+fn spatial_key_code(key_code: KeyCode) -> KeyCode {
+    match key_code {
+        KeyCode::Character(character) => KeyCode::Character(character.to_ascii_lowercase()),
+        _ => key_code,
+    }
+}
+
+fn cursor_icon_for_spatial_policy(cursor: SpatialCursorPolicy) -> CursorIcon {
+    match cursor {
+        SpatialCursorPolicy::Default => CursorIcon::Default,
+        SpatialCursorPolicy::Text => CursorIcon::Text,
+        SpatialCursorPolicy::Link => CursorIcon::Pointer,
+        SpatialCursorPolicy::ResizeHorizontal => CursorIcon::EwResize,
+        SpatialCursorPolicy::ResizeVertical => CursorIcon::NsResize,
+        SpatialCursorPolicy::DragActive => CursorIcon::Move,
+        SpatialCursorPolicy::CrosshairActive => CursorIcon::Crosshair,
+    }
 }
 
 fn spatial_guide_visual(policy: &SpatialVisualPolicy, role: SpatialGuideRole) -> SpatialRoleVisual {

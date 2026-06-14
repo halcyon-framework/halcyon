@@ -287,6 +287,7 @@ impl TimelineCanvas {
     pub fn spatial_interaction_policy(&self) -> SpatialInteractionPolicy {
         SpatialInteractionPolicy {
             pan_gesture: SpatialGestureClass::SpacePrimaryDrag,
+            alternate_pan_gesture: SpatialGestureClass::Disabled,
             rubber_band_gesture: SpatialGestureClass::Disabled,
             delete_keys_enabled: false,
             route_creation_gesture: SpatialGestureClass::Disabled,

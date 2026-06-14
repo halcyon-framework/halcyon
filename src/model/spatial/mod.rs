@@ -398,10 +398,12 @@ pub enum SpatialCursorPolicy {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpatialInteractionPolicy {
     pub pan_gesture: SpatialGestureClass,
+    pub alternate_pan_gesture: SpatialGestureClass,
     pub zoom_scroll_requires_control: bool,
     pub rubber_band_gesture: SpatialGestureClass,
     pub selection_toggle_requires_command: bool,
     pub drag_cursor: SpatialCursorPolicy,
+    pub rubber_band_cursor: SpatialCursorPolicy,
     pub fit_key: Option<KeyCode>,
     pub reset_key: Option<KeyCode>,
     pub delete_keys_enabled: bool,
@@ -655,10 +657,12 @@ impl Default for SpatialInteractionPolicy {
     fn default() -> Self {
         Self {
             pan_gesture: SpatialGestureClass::SpacePrimaryDrag,
+            alternate_pan_gesture: SpatialGestureClass::MiddleDrag,
             zoom_scroll_requires_control: true,
             rubber_band_gesture: SpatialGestureClass::ShiftPrimaryDrag,
             selection_toggle_requires_command: true,
             drag_cursor: SpatialCursorPolicy::DragActive,
+            rubber_band_cursor: SpatialCursorPolicy::CrosshairActive,
             fit_key: Some(KeyCode::Character('f')),
             reset_key: Some(KeyCode::Home),
             delete_keys_enabled: true,
@@ -673,7 +677,8 @@ impl SpatialInteractionPolicy {
     }
 
     pub fn is_pan_gesture(&self, gesture: SpatialGestureClass) -> bool {
-        gesture == self.pan_gesture
+        gesture != SpatialGestureClass::Disabled
+            && (gesture == self.pan_gesture || gesture == self.alternate_pan_gesture)
     }
 
     pub fn is_rubber_band_gesture(&self, gesture: SpatialGestureClass) -> bool {
@@ -695,6 +700,10 @@ impl SpatialInteractionPolicy {
     ) -> SpatialCursorPolicy {
         if !active {
             return SpatialCursorPolicy::Default;
+        }
+
+        if self.is_rubber_band_gesture(gesture) {
+            return self.rubber_band_cursor;
         }
 
         match gesture {

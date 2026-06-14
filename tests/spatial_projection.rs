@@ -1112,6 +1112,7 @@ fn spatial_interaction_policy_resolves_shared_gestures() {
         SpatialGestureClass::Disabled
     );
     assert!(policy.is_pan_gesture(policy.gesture_class(space_primary)));
+    assert!(policy.is_pan_gesture(policy.gesture_class(middle)));
     assert!(policy.is_rubber_band_gesture(policy.gesture_class(shift_primary)));
     assert!(policy.is_route_creation_gesture(policy.gesture_class(primary)));
 }
@@ -1143,6 +1144,7 @@ fn timeline_canvas_consumes_shared_policy_for_pan_gesture() {
             space_pressed: false,
         }))
     );
+    assert!(!policy.is_pan_gesture(SpatialGestureClass::MiddleDrag));
     assert!(!policy.is_rubber_band_gesture(SpatialGestureClass::ShiftPrimaryDrag));
     assert!(!policy.is_route_creation_gesture(SpatialGestureClass::PrimaryDrag));
     assert_eq!(policy.key_intent(KeyCode::Delete), None);
@@ -1158,6 +1160,10 @@ fn spatial_interaction_policy_keeps_cursor_and_key_commands_domain_neutral() {
     assert_eq!(
         policy.cursor_for_gesture(SpatialGestureClass::PrimaryDrag, true),
         SpatialCursorPolicy::DragActive
+    );
+    assert_eq!(
+        policy.cursor_for_gesture(SpatialGestureClass::ShiftPrimaryDrag, true),
+        SpatialCursorPolicy::CrosshairActive
     );
     assert_eq!(
         policy.cursor_for_route_creation(SpatialGestureClass::PrimaryDrag, true),
