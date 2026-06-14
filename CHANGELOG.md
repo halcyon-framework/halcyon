@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.73.1-alpha] — 2026-06-14
+
+### Fixed
+- **Renderer text atlas bind-group invalidation** (`src/renderer/wgpu_renderer.rs`) — forced per-surface text bind groups to be rebuilt after pipeline generation changes so glyph atlas growth cannot leave new glyph UVs sampling stale atlas texture views across tabs or surfaces. Gates: `check_health` 0 errors; `text_bind_group_rebuild` 2/2.
+
 ## [0.73.0-alpha] — 2026-06-14
 
 ### Added

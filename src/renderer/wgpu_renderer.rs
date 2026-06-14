@@ -1974,6 +1974,22 @@ impl WgpuRenderer {
         })
     }
 
+    fn needs_pre_rebuild_text_bind_group(
+        bg_recreated: bool,
+        bind_group_missing: bool,
+        pipeline_generation_changed: bool,
+    ) -> bool {
+        !pipeline_generation_changed && (bg_recreated || bind_group_missing)
+    }
+
+    fn needs_post_rebuild_text_bind_group(
+        bg_recreated: bool,
+        bind_group_missing: bool,
+        pipeline_generation_changed: bool,
+    ) -> bool {
+        pipeline_generation_changed || bg_recreated || bind_group_missing
+    }
+
     /// SPEC-R-020 Stage 10: Enable or disable GPU rounded clipping globally.
     ///
     /// When disabled, the shader takes a trivial pass-through path and clipping
@@ -2027,6 +2043,8 @@ impl WgpuRenderer {
     /// Called once per frame at the start of compile_multi(), before encoding passes.
     fn validate_pipelines(&mut self) {
         let validate_start = std::time::Instant::now();
+        let pipeline_generation_changed =
+            self.last_validated_pipeline_generation != self.pipeline_generation;
 
         // INV-RESIZE-BG-FIRST: ALWAYS ensure BG attachments are sized correctly.
         // This runs every frame but is cheap (just size comparison) when no resize occurred.
@@ -2046,9 +2064,13 @@ impl WgpuRenderer {
                 .unwrap_or(false);
             let bg_us = bg_start.elapsed().as_micros();
 
-            // Create text bind group if BG was (re)created OR bind group is missing
-            let needs_bind_group =
-                recreated || self.multi_targets.get_text_bind_group(surface_id).is_none();
+            // With current pipeline resources, create text bind group if BG was (re)created
+            // or the bind group is missing. If generation changed, rebuild pipelines first.
+            let needs_bind_group = Self::needs_pre_rebuild_text_bind_group(
+                recreated,
+                self.multi_targets.get_text_bind_group(surface_id).is_none(),
+                pipeline_generation_changed,
+            );
 
             if needs_bind_group {
                 let bind_start = std::time::Instant::now();
@@ -2086,7 +2108,7 @@ impl WgpuRenderer {
 
         // Pipeline/bind group recreation is format-dependent, not size-dependent.
         // Only rebuild when format actually changes.
-        if self.last_validated_pipeline_generation == self.pipeline_generation {
+        if !pipeline_generation_changed {
             let total_us = validate_start.elapsed().as_micros();
             if total_us > 50 {
                 tracing::debug!(
@@ -2180,9 +2202,12 @@ impl WgpuRenderer {
                 .ensure_bg_attachment(surface_id, &self.device, self.surface_format, size_px)
                 .unwrap_or(false);
 
-            // If BG attachment was (re)created, or text_bind_group is missing, create it
-            let needs_bind_group =
-                recreated || self.multi_targets.get_text_bind_group(surface_id).is_none();
+            // Pipeline generation changes can replace the text atlas view or bind-group layout.
+            let needs_bind_group = Self::needs_post_rebuild_text_bind_group(
+                recreated,
+                self.multi_targets.get_text_bind_group(surface_id).is_none(),
+                pipeline_generation_changed,
+            );
 
             if needs_bind_group {
                 if let Some(bg_view) = self.multi_targets.get_bg_view(surface_id) {
@@ -6190,6 +6215,35 @@ mod tests {
             "RadialGaugeParamsUniform is {} bytes, exceeds 256-byte slot",
             size
         );
+    }
+
+    #[test]
+    fn text_bind_group_rebuild_is_deferred_until_pipeline_generation_is_current() {
+        assert!(WgpuRenderer::needs_pre_rebuild_text_bind_group(
+            true, false, false
+        ));
+        assert!(WgpuRenderer::needs_pre_rebuild_text_bind_group(
+            false, true, false
+        ));
+        assert!(!WgpuRenderer::needs_pre_rebuild_text_bind_group(
+            true, true, true
+        ));
+    }
+
+    #[test]
+    fn text_bind_group_rebuild_is_forced_after_pipeline_generation_change() {
+        assert!(WgpuRenderer::needs_post_rebuild_text_bind_group(
+            false, false, true
+        ));
+        assert!(WgpuRenderer::needs_post_rebuild_text_bind_group(
+            true, false, false
+        ));
+        assert!(WgpuRenderer::needs_post_rebuild_text_bind_group(
+            false, true, false
+        ));
+        assert!(!WgpuRenderer::needs_post_rebuild_text_bind_group(
+            false, false, false
+        ));
     }
 
     #[test]
