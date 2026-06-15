@@ -708,6 +708,9 @@ struct ShowcaseScreen {
     overlay_status: String,
     overlay_child_window_id: Option<WindowId>,
     overlay_child_value: String,
+    plot_render_pool: Arc<halcyon::plot::PlotRenderPool>,
+    _plot_data_tx: Option<crossbeam_channel::Sender<halcyon::plot::DataUpdate>>,
+    _plot_ticker_handle: Option<std::thread::JoinHandle<()>>,
 }
 
 impl ShowcaseScreen {
@@ -764,6 +767,9 @@ impl ShowcaseScreen {
             overlay_status: "No overlay action yet".to_string(),
             overlay_child_window_id: None,
             overlay_child_value: "Initial Value".to_string(),
+            plot_render_pool: Arc::new(halcyon::plot::PlotRenderPool::new()),
+            _plot_data_tx: None,
+            _plot_ticker_handle: None,
         }
     }
 }
