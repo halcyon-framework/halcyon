@@ -17,7 +17,6 @@ use halcyon::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast}
 use halcyon::core::widget_tree::{NodeId, WidgetDirty};
 use halcyon::model::breadcrumbs::{BreadcrumbsSink, breadcrumbs_sink};
 use halcyon::model::form_binder::FormBinder;
-use halcyon::model::signal_store::SignalHandle;
 use halcyon::model::tab_bar::{TabBarSink, tab_bar_sink};
 use halcyon::prelude::*;
 use halcyon::utils::id::WidgetInternalId;
@@ -694,9 +693,8 @@ struct ShowcaseScreen {
     sparkline_ids: Vec<NodeId>,
     spark_value_label_ids: Vec<NodeId>,
     progress_ids: Vec<NodeId>,
-    signal_demo_counter: Option<SignalHandle<String>>,
-    signal_demo_metric: Option<SignalHandle<String>>,
-    signal_demo_phase: Option<SignalHandle<String>>,
+    live_data_list_id: Option<NodeId>,
+    live_data_body_id: Option<NodeId>,
     fps_label_id: Option<NodeId>,
     uptime_label_id: Option<NodeId>,
     proc_label_id: Option<NodeId>,
@@ -757,9 +755,8 @@ impl ShowcaseScreen {
             sparkline_ids: Vec::new(),
             spark_value_label_ids: Vec::new(),
             progress_ids: Vec::new(),
-            signal_demo_counter: None,
-            signal_demo_metric: None,
-            signal_demo_phase: None,
+            live_data_list_id: None,
+            live_data_body_id: None,
             fps_label_id: None,
             uptime_label_id: None,
             proc_label_id: None,
@@ -944,6 +941,8 @@ impl Screen for ShowcaseScreen {
         self.sparkline_ids.clear();
         self.spark_value_label_ids.clear();
         self.progress_ids.clear();
+        self.live_data_list_id = None;
+        self.live_data_body_id = None;
         self.fps_label_id = None;
         self.uptime_label_id = None;
         self.proc_label_id = None;
@@ -1252,7 +1251,6 @@ impl Screen for ShowcaseScreen {
             }
         }
 
-        self.refresh_signal_demo(cx);
         self.flush_overlay_actions(cx);
     }
 
@@ -1262,8 +1260,12 @@ impl Screen for ShowcaseScreen {
 
     fn update(&mut self, tree: &mut halcyon::core::widget_tree::WidgetTree) {
         self.engine.tick();
-        if !self.gauge_ids.is_empty() {
+        if !self.gauge_ids.is_empty() || !self.core_ids.is_empty() || !self.sparkline_ids.is_empty()
+        {
             self.update_values(tree);
+        }
+        if self.current_section == Section::LiveData {
+            self.refresh_live_data_table(tree);
         }
         // Status-bar widgets (process CPU/MEM, FPS, uptime) live on every tab,
         // so they refresh every frame — NOT gated on gauge_ids the way
@@ -1423,7 +1425,6 @@ impl Screen for ShowcaseScreen {
     }
 
     fn on_enter(&mut self, cx: &mut ScreenContext<'_>) {
-        self.ensure_signal_demo(cx);
         menu::ensure_main_menu(cx);
     }
 }

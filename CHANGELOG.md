@@ -4,6 +4,12 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.77.0-alpha] — 2026-06-15
+
+### Changed
+- **Showcase Live Data table refresh path** (`src/widgets/list_view/list_view.rs`) — added `ListView::refresh_visible_cells()` so live `DataSource` cell invalidations can refresh realized table cells without forcing per-frame layout, and hardened unbounded measurement so structural ScrollArea/Footer children are cleared with finite degenerate constraints before the final bounded layout pass.
+- **Showcase Live Data operations polish** (`examples/showcase/main.rs`, `examples/showcase/tab_live_data.rs`) — rebuilt the Live Data tab around a full-width high-frequency ListView readout table, removed the SignalStore demo and redundant metrics panel from the tab, kept updates paint-scoped, removed the nested ListView wrapper that leaked infinite width into ScrollArea layout, and aligned the visual structure with SPEC-HAL-332/SPEC-HAL-332A sharp chrome and dense data surfaces. Gates: `check_health` 0 errors; `cargo build --example showcase`; `cargo build --release --example showcase`; debug LiveData-startup runtime probe stayed running past the previous immediate ScrollArea panic.
+
 ## [0.76.21-alpha] — 2026-06-15
 
 ### Fixed

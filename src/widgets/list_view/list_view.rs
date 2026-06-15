@@ -227,6 +227,20 @@ impl<S: DataSource> ListView<S> {
         std::cell::RefMut::map(self.core.borrow_mut(), |c| &mut c.adapter)
     }
 
+    /// Refresh realized cell values after the data source reports cell invalidation.
+    ///
+    /// This keeps high-frequency value changes on the paint path when row order,
+    /// column geometry, and row heights are unchanged.
+    pub fn refresh_visible_cells(&mut self) {
+        let mut core = self.core.borrow_mut();
+        core.sync_data_source();
+        if core.cms.hts().try_column_layout().is_none() {
+            return;
+        }
+        let (visible, _total_count, _engine_first) = core.cms.hts_mut().visible_rows_with_total();
+        core.realize_visible_cells(&visible);
+    }
+
     /// Replace the cell painter.
     ///
     /// The default is `DefaultCellPainter` (text rendering). Consumers may install
@@ -1303,11 +1317,37 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // visible_rows() projection — paint, hit-test, and child layouts all
         // walk the entire dataset, O(N) per frame.
         //
-        // Skip the substrate update and child layouts; the tight/allocation
-        // pass will arrive with finite constraints and lay everything out
-        // normally then. Mirrors the defense at ScrollArea::layout for the
-        // same invariant, applied here at the substrate-write boundary.
+        // Skip the substrate update, but still lay out structural children with
+        // finite degenerate constraints. Otherwise the layout cleanup pass sees
+        // dirty ScrollArea/Footer children and may try to resolve them with the
+        // original unbounded measurement constraints.
         if !available_height.is_finite() {
+            let fallback_width = if available_width.is_finite() {
+                available_width
+            } else {
+                0.0
+            };
+            if !children.is_empty() {
+                let body_constraints = Constraints::new(fallback_width, fallback_width, 0.0, 0.0);
+                cx.layout_child(children[0], body_constraints);
+                cx.set_child_rect(
+                    children[0],
+                    RectF::new(0.0, self.header_height, fallback_width, 0.0),
+                );
+            }
+            if children.len() > 1 {
+                let footer_constraints = Constraints::new(
+                    fallback_width,
+                    fallback_width,
+                    self.footer_height,
+                    self.footer_height,
+                );
+                cx.layout_child(children[1], footer_constraints);
+                cx.set_child_rect(
+                    children[1],
+                    RectF::new(0.0, self.header_height, fallback_width, self.footer_height),
+                );
+            }
             let size = Size::new(available_width, available_height);
             return LayoutResult::new(size, Size::new(available_width, 0.0));
         }
@@ -1418,12 +1458,12 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 let delta = current_global_x - start_global_x;
                 let ghost_range = {
                     let core = self.core.borrow();
-                    core.cms
-                        .hts()
-                        .column_layout()
-                        .header_slots()
-                        .find(|s| s.column_id == *dragged_id)
-                        .map(|slot| (slot.x + delta, slot.x + delta + slot.width))
+                    core.cms.hts().try_column_layout().and_then(|layout| {
+                        layout
+                            .header_slots()
+                            .find(|s| s.column_id == *dragged_id)
+                            .map(|slot| (slot.x + delta, slot.x + delta + slot.width))
+                    })
                 };
 
                 let mut core = self.core.borrow_mut();
@@ -1440,6 +1480,19 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // Paint overall background.
         cx.scene
             .push_rect(rect, cx.theme.colors.surfaces.content, 0, None);
+
+        let (pinned_width, all_header_slots, scrollable_slots, pinned_slots) = {
+            let hts = core.cms.hts();
+            let Some(column_layout) = hts.try_column_layout() else {
+                return;
+            };
+            (
+                column_layout.pinned_width(),
+                column_layout.header_slots().collect::<Vec<_>>(),
+                column_layout.scrollable_slots().collect::<Vec<_>>(),
+                column_layout.pinned_slots().collect::<Vec<_>>(),
+            )
+        };
 
         let font_size = cx.theme.typography.font_size;
         let text_padding = cx.theme.list_geom.padding_x;
@@ -1462,8 +1515,6 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // INV-PAINT-HSCROLL-2: Clip header content to prevent overflow during scroll.
         cx.scene.begin_clip(header_rect, None);
 
-        let pinned_width = core.cms.hts().column_layout().pinned_width();
-
         // PIXEL-SNAP: Floor the column base X so geometry-snapped column positions
         // land on pixel boundaries. Prevents sub-pixel jitter during window resize.
         let sf = cx.scene.scale_factor();
@@ -1471,7 +1522,6 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         let base_x = snap_to_physical(rect.x, sf);
 
         // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
-        let all_header_slots: Vec<_> = core.cms.hts().column_layout().header_slots().collect();
         let inter_column_slots = &all_header_slots[..all_header_slots.len().saturating_sub(1)];
 
         // Boundary separator: last PinnedLeft slot = pinned_left→scrollable transition.
@@ -1510,7 +1560,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
             cx.scene.begin_clip(scrollable_clip, None);
 
             // Paint scrollable header cells.
-            for slot in core.cms.hts().column_layout().scrollable_slots() {
+            for slot in scrollable_slots {
                 // Skip dragged column during active drag.
                 if let ColumnDragState::Active { column_id, .. } = &self.drag_state {
                     if slot.column_id == *column_id {
@@ -1598,7 +1648,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
             }
 
             // Paint pinned header cells.
-            for slot in core.cms.hts().column_layout().pinned_slots() {
+            for slot in pinned_slots {
                 // Skip dragged column during active drag.
                 if let ColumnDragState::Active { column_id, .. } = &self.drag_state {
                     if slot.column_id == *column_id {
@@ -1766,21 +1816,23 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
             let text_padding = cx.theme.list_geom.padding_x;
 
             // Find dragged column slot for width and original position.
-            let dragged_slot = core
-                .cms
-                .hts()
-                .column_layout()
-                .header_slots()
-                .find(|s| s.column_id == *column_id);
+            let dragged_slot = {
+                let hts = core.cms.hts();
+                let Some(column_layout) = hts.try_column_layout() else {
+                    return;
+                };
+                column_layout
+                    .header_slots()
+                    .find(|s| s.column_id == *column_id)
+                    .map(|slot| (slot.width, slot.scroll_domain, slot.x))
+            };
 
-            if let Some(slot) = dragged_slot {
-                let ghost_width = slot.width;
-
+            if let Some((ghost_width, scroll_domain, slot_x)) = dragged_slot {
                 // Ghost X: original painted position + drag delta.
-                let original_painted_x = if slot.scroll_domain != ColumnScrollDomain::Scrollable {
-                    base_x + slot.x
+                let original_painted_x = if scroll_domain != ColumnScrollDomain::Scrollable {
+                    base_x + slot_x
                 } else {
-                    base_x + slot.x - scroll_x
+                    base_x + slot_x - scroll_x
                 };
                 let delta = current_global_x - start_global_x;
                 let ghost_x = original_painted_x + delta;
@@ -1957,14 +2009,22 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // This overlay paints only hovered/active separators on top of everything.
         // =====================================================================
 
+        let (pinned_width, sep_slots) = {
+            let hts = core.cms.hts();
+            let Some(column_layout) = hts.try_column_layout() else {
+                return;
+            };
+            (
+                column_layout.pinned_width(),
+                column_layout.header_slots().collect::<Vec<_>>(),
+            )
+        };
+
         // INV-PAINT-HSCROLL-2: Clip header region in overlay to prevent overflow.
         let header_rect = RectF::new(rect.x, rect.y, rect.width, self.header_height);
         cx.scene.begin_clip(header_rect, None);
 
-        let pinned_width = core.cms.hts().column_layout().pinned_width();
-
         // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
-        let sep_slots: Vec<_> = core.cms.hts().column_layout().header_slots().collect();
         let inter_column_slots = &sep_slots[..sep_slots.len().saturating_sub(1)];
 
         // Helper: paint a hovered/active separator.
