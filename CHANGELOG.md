@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.76.21-alpha] — 2026-06-15
+
+### Fixed
+- **SPEC-HAL-159 Showcase Node Graph text ownership fix** (`examples/showcase/tab_node_graph.rs`) — replaced debug-only graph text probes with widget-owned `TextEngine::draw()` painting so Node Graph frame labels, node labels, and HUD text render in release builds without authorizing scene-level UI text. Gates: `check_health` 0 errors; `cargo build --example showcase --release`; `cargo build --example showcase`.
+
 ## [0.76.20-alpha] — 2026-06-14
 
 ### Fixed

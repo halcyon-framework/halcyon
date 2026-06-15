@@ -1667,7 +1667,7 @@ impl NodeGraphDemoWidget {
         );
         cx.scene
             .push_border_rect(panel, policy.hud_border, 1.0, 31, cx.scene_key);
-        paint_text_probe(
+        paint_graph_text(
             cx,
             (panel.x + 14.0, panel.y + 14.0),
             "Node Graph Demo",
@@ -1688,7 +1688,7 @@ impl NodeGraphDemoWidget {
             panel.width - 28.0,
             10.0,
         );
-        paint_text_probe(
+        paint_graph_text(
             cx,
             (panel.x + 14.0, panel.y + 38.0),
             &meta,
@@ -1750,7 +1750,7 @@ impl Widget for NodeGraphDemoWidget {
         if let Some(projection) = self.current_projection() {
             self.paint_graph(cx, rect, &projection);
         } else {
-            paint_text_probe(
+            paint_graph_text(
                 cx,
                 (rect.x + 24.0, rect.y + 24.0),
                 "Node graph projection failed",
@@ -2232,7 +2232,7 @@ fn paint_frame(
         .push_border_rect(rect, border, 1.5, 3, cx.scene_key);
     let title = format!("{} ({})", frame.title, frame.contained_nodes.len());
     let label = fit_text(&title, rect.width - 28.0, 13.0);
-    paint_text_probe(
+    paint_graph_text(
         cx,
         (rect.x + 14.0, rect.y + 10.0),
         &label,
@@ -2502,7 +2502,7 @@ fn paint_node(
     );
     let font_size = (13.0 * transform.zoom as f32).clamp(10.0, 13.0);
     let title = fit_text(&node.title, rect.width - 28.0, font_size);
-    paint_text_probe(
+    paint_graph_text(
         cx,
         (rect.x + 14.0, rect.y + (title_h - font_size) * 0.5 - 1.0),
         &title,
@@ -2562,7 +2562,7 @@ fn distance_to_segment(point: WorldPoint, start: [f32; 2], end: [f32; 2]) -> f64
     (dx * dx + dy * dy).sqrt()
 }
 
-fn paint_text_probe(
+fn paint_graph_text(
     cx: &mut PaintContext,
     position: (f32, f32),
     text: &str,
@@ -2570,15 +2570,16 @@ fn paint_text_probe(
     color: Color,
     z_index: u32,
 ) {
-    #[cfg(debug_assertions)]
-    {
-        cx.scene
-            .push_text_probe(position, text, font_size, color, z_index, cx.scene_key);
-    }
-    #[cfg(not(debug_assertions))]
-    {
-        let _ = (cx, position, text, font_size, color, z_index);
-    }
+    let run = cx.text_engine.shape(text, font_size);
+    cx.scene.push_text_with_backgrounds(
+        &run,
+        position.0,
+        position.1,
+        color,
+        Vec::new(),
+        z_index,
+        None,
+    );
 }
 
 fn world_point_to_screen(origin: RectF, transform: &CanvasTransform, point: WorldPoint) -> Point {
