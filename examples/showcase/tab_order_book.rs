@@ -11,7 +11,7 @@ use std::sync::Arc;
 use super::*;
 
 // Background mock feed: random-walks the mid price and per-level quantities and
-// pushes Snapshot + LastPrice updates every 100ms. Detached — it self-terminates
+// pushes Snapshot + LastPrice updates every 8ms. Detached — it self-terminates
 // when the OrderBook (its receiver) is dropped on tab switch.
 //
 // vs examples/order_book.rs: that ticker used `rng >> 33` (31 bits) over
@@ -40,7 +40,7 @@ fn spawn_book_ticker(
             }
 
             loop {
-                std::thread::sleep(std::time::Duration::from_millis(100));
+                std::thread::sleep(std::time::Duration::from_millis(8));
 
                 // Random walk the mid price (snap to tick grid)
                 rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
@@ -116,7 +116,7 @@ impl ShowcaseScreen {
         let mid = 66_422.14;
         let tick = 0.01;
 
-        // Initial book (overwritten by the feed within ~100ms).
+        // Initial book (overwritten by the feed within ~8ms).
         let mut bids = Vec::new();
         let mut rng = 42u64;
         for i in 0..30 {

@@ -22,19 +22,8 @@ use halcyon::prelude::*;
 use halcyon::utils::id::WidgetInternalId;
 use halcyon::widgets::breadcrumbs::{Breadcrumbs, CrumbId};
 use halcyon::widgets::divider::Divider;
-use halcyon::widgets::flow_grid::FlowGrid;
-use halcyon::widgets::gauge::{
-    Gauge, GaugeConfig, GaugeFillStyle, GaugeMode, GaugeTickMarks, GaugeZone,
-};
-use halcyon::widgets::groupbox::GroupBox;
-use halcyon::widgets::linear_gauge::{
-    LinearGauge, LinearGaugeConfig, LinearGaugeOrientation, paint_linear_gauge,
-};
-use halcyon::widgets::list_view::{CellPainter, DefaultCellPainter, ListView};
+use halcyon::widgets::list_view::ListView;
 use halcyon::widgets::panel::Panel;
-use halcyon::widgets::progress_bar::ProgressBar;
-use halcyon::widgets::scroll_area::ScrollArea;
-use halcyon::widgets::sparkline::{Sparkline, SparklineConfig};
 use halcyon::widgets::switch::{LabelSide, Switch};
 use halcyon::widgets::tab_bar::{TabBar, TabId};
 use halcyon::widgets::tabular_view::Column;
@@ -52,11 +41,9 @@ use std::time::{Duration, Instant};
 
 mod menu;
 mod tab_console;
-mod tab_data;
 mod tab_display;
 mod tab_event_log;
 mod tab_inputs;
-mod tab_layout;
 mod tab_list_view;
 mod tab_live_data;
 mod tab_navigator;
@@ -72,7 +59,7 @@ mod tip;
 
 // ─── Section enum ────────────────────────────────────────
 //
-// Ten honest widget categories. Each variant maps to one tab.
+// Focused widget/workflow sections. Each variant maps to one tab.
 // Tab order = enum declaration order (tab_id derives from discriminant).
 // Per-tab content is built by a dedicated `build_<section>` method;
 // tabs without a dedicated method fall through to the placeholder
@@ -82,8 +69,6 @@ mod tip;
 enum Section {
     InputsAndControls,
     Display,
-    Layout,
-    Data,
     Plot,
     PropertyEditor,
     TreeView,
@@ -105,8 +90,6 @@ impl Section {
         match self {
             Section::InputsAndControls => "Inputs and Controls",
             Section::Display => "Gauges",
-            Section::Layout => "Layout",
-            Section::Data => "Data",
             Section::Plot => "Plot",
             Section::PropertyEditor => "Property Editor",
             Section::TreeView => "Tree View",
@@ -132,22 +115,20 @@ impl Section {
         match id.0 {
             1 => Some(Section::InputsAndControls),
             2 => Some(Section::Display),
-            3 => Some(Section::Layout),
-            4 => Some(Section::Data),
-            5 => Some(Section::Plot),
-            6 => Some(Section::PropertyEditor),
-            7 => Some(Section::TreeView),
-            8 => Some(Section::ListView),
-            9 => Some(Section::EventLog),
-            10 => Some(Section::Console),
-            11 => Some(Section::Navigator),
-            12 => Some(Section::Overlays),
-            13 => Some(Section::LiveData),
-            14 => Some(Section::PlotQuad),
-            15 => Some(Section::PlotDashboard),
-            16 => Some(Section::OrderBook),
-            17 => Some(Section::Workbench),
-            18 => Some(Section::NodeGraph),
+            3 => Some(Section::Plot),
+            4 => Some(Section::PropertyEditor),
+            5 => Some(Section::TreeView),
+            6 => Some(Section::ListView),
+            7 => Some(Section::EventLog),
+            8 => Some(Section::Console),
+            9 => Some(Section::Navigator),
+            10 => Some(Section::Overlays),
+            11 => Some(Section::LiveData),
+            12 => Some(Section::PlotQuad),
+            13 => Some(Section::PlotDashboard),
+            14 => Some(Section::OrderBook),
+            15 => Some(Section::Workbench),
+            16 => Some(Section::NodeGraph),
             _ => None,
         }
     }
@@ -156,8 +137,6 @@ impl Section {
         &[
             Section::InputsAndControls,
             Section::Display,
-            Section::Layout,
-            Section::Data,
             Section::Plot,
             Section::PlotQuad,
             Section::PlotDashboard,
@@ -705,10 +684,6 @@ struct ShowcaseScreen {
     fps_label_id: Option<NodeId>,
     uptime_label_id: Option<NodeId>,
     proc_label_id: Option<NodeId>,
-    /// Layout-tab workspace: retained editor + its live word/char count labels.
-    ws_textarea_id: Option<NodeId>,
-    ws_words_label_id: Option<NodeId>,
-    ws_chars_label_id: Option<NodeId>,
     /// Latest process CPU/mem sample, written by the `sysinfo` sampler thread,
     /// read each frame by `refresh_proc_label`. The thread never touches the
     /// widget tree (SPEC-HAL-002 Pillars B/F).
@@ -774,9 +749,6 @@ impl ShowcaseScreen {
             fps_label_id: None,
             uptime_label_id: None,
             proc_label_id: None,
-            ws_textarea_id: None,
-            ws_words_label_id: None,
-            ws_chars_label_id: None,
             proc_metrics,
             console_id: None,
             console_seed: 0xDEAD_BEEF,
@@ -965,9 +937,6 @@ impl Screen for ShowcaseScreen {
         self.fps_label_id = None;
         self.uptime_label_id = None;
         self.proc_label_id = None;
-        self.ws_textarea_id = None;
-        self.ws_words_label_id = None;
-        self.ws_chars_label_id = None;
         self.overlay_status_grid_id = None;
         self.overlay_toast_manager = None;
         self.overlay_menu_button_id = None;
@@ -1068,8 +1037,6 @@ impl Screen for ShowcaseScreen {
         match self.current_section {
             Section::Display => self.build_display(cx, content_node),
             Section::InputsAndControls => self.build_inputs_and_controls(cx, content_node),
-            Section::Data => self.build_data(cx, content_node),
-            Section::Layout => self.build_layout(cx, content_node),
             Section::PropertyEditor => self.build_property_editor(cx, content_node),
             Section::TreeView => self.build_tree_view(cx, content_node),
             Section::ListView => self.build_list_view(cx, content_node),
@@ -1084,16 +1051,6 @@ impl Screen for ShowcaseScreen {
             Section::Overlays => self.build_overlays(cx, content_node),
             Section::Navigator => self.build_navigator(cx, content_node),
             Section::LiveData => self.build_live_data(cx, content_node),
-            _ => {
-                let content_text = format!(
-                    "{} \u{2014} CPU: {:.1}%  MEM: {:.1}%",
-                    self.current_section.label(),
-                    self.engine.alpha.value,
-                    self.engine.beta.value,
-                );
-                cx.tree
-                    .add_child(content_node, Box::new(Label::new(&content_text)), None, 0);
-            }
         }
 
         // slot 7: divider
@@ -1306,40 +1263,6 @@ impl Screen for ShowcaseScreen {
         // Console tab streams live log output while it is the active tab.
         if self.current_section == Section::Console {
             self.console_tick(tree);
-        }
-
-        // Layout tab: live word/char count from the workspace editor.
-        if self.current_section == Section::Layout {
-            if let Some(ta_id) = self.ws_textarea_id {
-                let text = tree
-                    .node_mut(ta_id)
-                    .and_then(|n| {
-                        n.widget
-                            .as_any_mut()
-                            .downcast_mut::<halcyon::widgets::text_area::TextArea>()
-                    })
-                    .map(|ta| ta.text().to_string());
-                if let Some(text) = text {
-                    let words = text.split_whitespace().count();
-                    let chars = text.chars().count();
-                    if let Some(id) = self.ws_words_label_id {
-                        if let Some(n) = tree.node_mut(id) {
-                            if let Some(l) = n.widget.as_any_mut().downcast_mut::<Label>() {
-                                l.set_text(format!("Words: {}", words));
-                            }
-                            n.dirty_flags = halcyon::core::widget_tree::WidgetDirty::PaintOnly;
-                        }
-                    }
-                    if let Some(id) = self.ws_chars_label_id {
-                        if let Some(n) = tree.node_mut(id) {
-                            if let Some(l) = n.widget.as_any_mut().downcast_mut::<Label>() {
-                                l.set_text(format!("Chars: {}", chars));
-                            }
-                            n.dirty_flags = halcyon::core::widget_tree::WidgetDirty::PaintOnly;
-                        }
-                    }
-                }
-            }
         }
 
         if self.current_section == Section::Overlays {

@@ -11,7 +11,7 @@ use halcyon::core::math::RectF;
 use halcyon::core::paint::Color;
 use halcyon::core::scroll_container::HorizontalScrollLink;
 use halcyon::core::text_engine::GlyphRun;
-use halcyon::core::widget::{PaintContext, Widget};
+use halcyon::core::widget::PaintContext;
 use halcyon::core::widget_tree::NodeId;
 use halcyon::engines::hierarchical::NodeMeta;
 use halcyon::prelude::*;
@@ -582,8 +582,7 @@ impl CellPainter for WorkbenchPipelinePainter {
 /// rows (Source / Pipeline / Image / Output) with typed `PropertyValue` data
 /// rows. Each variant mounts the correct PE v2 editor (SPEC-HAL-260A §6.2):
 /// String → TextField, Integer/Float → SpinBox, Bool → Checkbox, Choice →
-/// ComboBox, Color → ColorPickerField. Mirrors `InspectorSource` in
-/// `examples/showcase/tab_layout.rs`, repopulated for an asset/job record.
+/// ComboBox, Color → ColorPickerField.
 struct WorkbenchInspectorSource {
     nodes: Vec<PropertyNode>,
     cells: HashMap<(u64, ColumnId), PeCell>,
@@ -846,8 +845,8 @@ impl ShowcaseScreen {
 
         // Navigator top — real TreeView over the mock source hierarchy.
         // Capture body + footer + scroll-link BEFORE moving TreeView into a
-        // Box (standard pattern from the Layout tab). TreeView mounts directly
-        // under nav_split — a single-child Panel wrap breaks the SPEC-HAL-154
+        // Box. TreeView mounts directly under nav_split — a single-child Panel
+        // wrap breaks the SPEC-HAL-154
         // seal path.
         let mut tree_view = TreeView::new();
         tree_view.set_tree_data(workbench_source_tree());
