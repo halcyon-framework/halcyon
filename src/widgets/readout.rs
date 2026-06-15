@@ -429,6 +429,12 @@ impl ReadoutTable {
         self
     }
 
+    /// Replaces the table rows while preserving the widget instance.
+    pub fn set_rows(&mut self, rows: Vec<Vec<ReadoutCell>>) {
+        self.rows = rows;
+        self.refresh_active_selection_text();
+    }
+
     /// Paints a compact table into an existing readout surface.
     pub fn paint_table(&self, cx: &mut PaintContext, rect: RectF) {
         let colors = &cx.theme.colors;
@@ -532,6 +538,18 @@ impl ReadoutTable {
 
     fn text_region_by_key(&self, key: u64) -> Option<ReadoutTextRegion> {
         self.text_region_matching(|candidate, _| candidate == key)
+    }
+
+    fn refresh_active_selection_text(&mut self) {
+        let Some(key) = self.active_selection_key else {
+            return;
+        };
+        if let Some(region) = self.text_region_by_key(key) {
+            self.text_selection.set_text(region.text);
+        } else {
+            self.active_selection_key = None;
+            self.text_selection.clear();
+        }
     }
 
     fn text_region_matching(

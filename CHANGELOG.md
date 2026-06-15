@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.78.0-alpha] — 2026-06-15
+
+### Changed
+- **Showcase high-frequency data polish** (`examples/showcase/main.rs`, `examples/showcase/tab_live_data.rs`, `src/widgets/list_view/list_view.rs`, `src/widgets/readout.rs`, `src/widgets/tree_view/tree_view.rs`) — renamed the Showcase tab to HF Data, replaced the dead SignalStore-centered layout with dense high-frequency ListView, ReadoutTable, StatusGrid, and TreeView readouts, added retained paint-scoped refresh paths for changing readout/tree values, hardened ListView column reordering against unresolved geometry reads, and verified the tab visually at 120 fps. Gates: `check_health` 0 errors; `cargo build --example showcase`; `cargo build --release --example showcase`.
+
 ## [0.77.0-alpha] — 2026-06-15
 
 ### Changed

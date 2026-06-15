@@ -815,7 +815,11 @@ impl<S: DataSource> ListView<S> {
 
         // INV-SEPARATOR-PLACEMENT: Column resize separators are rendered and hit-tested
         // only between adjacent columns, never after the last column.
-        let all_slots: Vec<_> = core.cms.hts().column_layout().header_slots().collect();
+        let hts = core.cms.hts();
+        let Some(column_layout) = hts.try_column_layout() else {
+            return None;
+        };
+        let all_slots: Vec<_> = column_layout.header_slots().collect();
         for slot in &all_slots[..all_slots.len().saturating_sub(1)] {
             let sep_x = slot.x + slot.width - 1.0;
 
@@ -842,7 +846,11 @@ impl<S: DataSource> ListView<S> {
             .horizontal_scroll_link
             .as_ref()
             .map_or(0.0, |l| l.get());
-        for slot in core.cms.hts().column_layout().header_slots() {
+        let hts = core.cms.hts();
+        let Some(column_layout) = hts.try_column_layout() else {
+            return None;
+        };
+        for slot in column_layout.header_slots() {
             let slot_left = slot.x;
             let slot_right = slot_left + slot.width;
             let test_x = if slot.scroll_domain != ColumnScrollDomain::Scrollable {
@@ -995,19 +1003,20 @@ impl<S: DataSource> ListView<S> {
         dragged_id: ColumnId,
         pointer_global_x: f32,
         rect: &RectF,
-    ) -> usize {
+    ) -> Option<usize> {
         let core = self.core.borrow();
         let scroll_x = core
             .horizontal_scroll_link
             .as_ref()
             .map_or(0.0, |l| l.get());
-        let pinned_width = core.cms.hts().column_layout().pinned_width();
+        let hts = core.cms.hts();
+        let Some(column_layout) = hts.try_column_layout() else {
+            return None;
+        };
+        let pinned_width = column_layout.pinned_width();
         let base_x = rect.x.floor();
 
-        let slots: Vec<_> = core
-            .cms
-            .hts()
-            .column_layout()
+        let slots: Vec<_> = column_layout
             .header_slots()
             .filter(|s| s.column_id != dragged_id)
             .collect();
@@ -1036,10 +1045,10 @@ impl<S: DataSource> ListView<S> {
             };
             let midpoint = viewport_x + slot.width / 2.0;
             if pointer_global_x < midpoint {
-                return i;
+                return Some(i);
             }
         }
-        slots.len() // After last column
+        Some(slots.len()) // After last column
     }
 
     /// Commit drag reorder: compute insertion, build new order, call reorder.
@@ -1055,19 +1064,24 @@ impl<S: DataSource> ListView<S> {
 
             let rect = cx.widget_global_rect();
             if let Some(rect) = rect {
-                let insertion_idx =
-                    self.compute_insertion_index(column_id, current_global_x, &rect);
+                let Some(insertion_idx) =
+                    self.compute_insertion_index(column_id, current_global_x, &rect)
+                else {
+                    self.finalize_drag();
+                    return;
+                };
 
                 // Build new visible order: all visible except dragged,
                 // then insert dragged at computed index.
                 let core = self.core.borrow();
-                let current_visible: Vec<ColumnId> = core
-                    .cms
-                    .hts()
-                    .column_layout()
-                    .header_slots()
-                    .map(|s| s.column_id)
-                    .collect();
+                let current_visible: Vec<ColumnId> =
+                    if let Some(column_layout) = core.cms.hts().try_column_layout() {
+                        column_layout.header_slots().map(|s| s.column_id).collect()
+                    } else {
+                        drop(core);
+                        self.finalize_drag();
+                        return;
+                    };
                 // Full column list (visible + hidden) for reorder API.
                 let full_columns: Vec<ColumnId> =
                     core.column_model().columns().iter().map(|c| c.id).collect();
@@ -1177,76 +1191,81 @@ impl<S: DataSource> ListView<S> {
         };
         let base_x = rect.x.floor();
 
-        let core = self.core.borrow();
-        let scroll_x = core
-            .horizontal_scroll_link
-            .as_ref()
-            .map_or(0.0, |l| l.get());
-        let pinned_width = core.cms.hts().column_layout().pinned_width();
-
-        let all_slots: Vec<_> = core.cms.hts().column_layout().header_slots().collect();
-        let dragged_width = all_slots
-            .iter()
-            .find(|s| s.column_id == dragged_id)
-            .map_or(0.0, |s| s.width);
-        let remaining: Vec<_> = all_slots
-            .iter()
-            .filter(|s| s.column_id != dragged_id)
-            .collect();
-
-        // Step 1: Compute closed-up positions (remaining columns packed as if dragged removed).
-        let mut closed_positions: Vec<f32> = Vec::with_capacity(remaining.len());
-        let mut pinned_acc = 0.0f32;
-        let mut scrollable_acc = pinned_width;
-        for s in &remaining {
-            if s.scroll_domain != ColumnScrollDomain::Scrollable {
-                closed_positions.push(pinned_acc);
-                pinned_acc += s.width;
-            } else {
-                closed_positions.push(scrollable_acc);
-                scrollable_acc += s.width;
-            }
-        }
-
-        // Step 2: Compute insertion index using closed-up viewport midpoints.
-        let mut insertion_idx = remaining.len();
-        for (i, s) in remaining.iter().enumerate() {
-            let closed_x = closed_positions[i];
-            let vp_x = if s.scroll_domain != ColumnScrollDomain::Scrollable {
-                base_x + closed_x
-            } else {
-                base_x + closed_x - scroll_x
+        let target_map = {
+            let core = self.core.borrow();
+            let scroll_x = core
+                .horizontal_scroll_link
+                .as_ref()
+                .map_or(0.0, |l| l.get());
+            let hts = core.cms.hts();
+            let Some(column_layout) = hts.try_column_layout() else {
+                return;
             };
-            let midpoint = vp_x + s.width / 2.0;
-            if current_global_x < midpoint {
-                insertion_idx = i;
-                break;
-            }
-        }
+            let pinned_width = column_layout.pinned_width();
 
-        // Step 3: Build target visual positions with gap at insertion_idx.
-        let mut target_map = HashMap::with_capacity(remaining.len());
-        let mut p_acc = 0.0f32;
-        let mut s_acc = pinned_width;
-        let mut vi = 0usize;
-        for s in &remaining {
-            if s.scroll_domain != ColumnScrollDomain::Scrollable {
-                if vi == insertion_idx {
-                    p_acc += dragged_width;
-                }
-                target_map.insert(s.column_id, p_acc);
-                p_acc += s.width;
-            } else {
-                if vi == insertion_idx {
-                    s_acc += dragged_width;
-                }
-                target_map.insert(s.column_id, s_acc);
-                s_acc += s.width;
-            }
-            vi += 1;
-        }
+            let all_slots: Vec<_> = column_layout.header_slots().collect();
+            let dragged_width = all_slots
+                .iter()
+                .find(|s| s.column_id == dragged_id)
+                .map_or(0.0, |s| s.width);
+            let remaining: Vec<_> = all_slots
+                .iter()
+                .filter(|s| s.column_id != dragged_id)
+                .collect();
 
-        drop(core);
+            // Step 1: Compute closed-up positions (remaining columns packed as if dragged removed).
+            let mut closed_positions: Vec<f32> = Vec::with_capacity(remaining.len());
+            let mut pinned_acc = 0.0f32;
+            let mut scrollable_acc = pinned_width;
+            for s in &remaining {
+                if s.scroll_domain != ColumnScrollDomain::Scrollable {
+                    closed_positions.push(pinned_acc);
+                    pinned_acc += s.width;
+                } else {
+                    closed_positions.push(scrollable_acc);
+                    scrollable_acc += s.width;
+                }
+            }
+
+            // Step 2: Compute insertion index using closed-up viewport midpoints.
+            let mut insertion_idx = remaining.len();
+            for (i, s) in remaining.iter().enumerate() {
+                let closed_x = closed_positions[i];
+                let vp_x = if s.scroll_domain != ColumnScrollDomain::Scrollable {
+                    base_x + closed_x
+                } else {
+                    base_x + closed_x - scroll_x
+                };
+                let midpoint = vp_x + s.width / 2.0;
+                if current_global_x < midpoint {
+                    insertion_idx = i;
+                    break;
+                }
+            }
+
+            // Step 3: Build target visual positions with gap at insertion_idx.
+            let mut target_map = HashMap::with_capacity(remaining.len());
+            let mut p_acc = 0.0f32;
+            let mut s_acc = pinned_width;
+            let mut vi = 0usize;
+            for s in &remaining {
+                if s.scroll_domain != ColumnScrollDomain::Scrollable {
+                    if vi == insertion_idx {
+                        p_acc += dragged_width;
+                    }
+                    target_map.insert(s.column_id, p_acc);
+                    p_acc += s.width;
+                } else {
+                    if vi == insertion_idx {
+                        s_acc += dragged_width;
+                    }
+                    target_map.insert(s.column_id, s_acc);
+                    s_acc += s.width;
+                }
+                vi += 1;
+            }
+            target_map
+        };
 
         // Retarget animations where target changed materially.
         let epsilon = 0.5;

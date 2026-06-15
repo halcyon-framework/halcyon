@@ -115,7 +115,7 @@ impl Section {
             Section::Console => "Console",
             Section::Navigator => "Navigator",
             Section::Overlays => "Overlays and Windows",
-            Section::LiveData => "Live Data",
+            Section::LiveData => "HF Data",
             Section::PlotQuad => "Plot x4",
             Section::PlotDashboard => "Plot x20",
             Section::OrderBook => "Order Book",
@@ -693,8 +693,15 @@ struct ShowcaseScreen {
     sparkline_ids: Vec<NodeId>,
     spark_value_label_ids: Vec<NodeId>,
     progress_ids: Vec<NodeId>,
+    live_data_frame: u64,
+    live_data_session_grid_id: Option<NodeId>,
+    live_data_readout_table_id: Option<NodeId>,
+    live_data_probe_grid_id: Option<NodeId>,
     live_data_list_id: Option<NodeId>,
     live_data_body_id: Option<NodeId>,
+    live_data_tree_id: Option<NodeId>,
+    live_data_tree_body_id: Option<NodeId>,
+    live_data_tree_revision: Rc<Cell<u64>>,
     fps_label_id: Option<NodeId>,
     uptime_label_id: Option<NodeId>,
     proc_label_id: Option<NodeId>,
@@ -755,8 +762,15 @@ impl ShowcaseScreen {
             sparkline_ids: Vec::new(),
             spark_value_label_ids: Vec::new(),
             progress_ids: Vec::new(),
+            live_data_frame: 0,
+            live_data_session_grid_id: None,
+            live_data_readout_table_id: None,
+            live_data_probe_grid_id: None,
             live_data_list_id: None,
             live_data_body_id: None,
+            live_data_tree_id: None,
+            live_data_tree_body_id: None,
+            live_data_tree_revision: Rc::new(Cell::new(0)),
             fps_label_id: None,
             uptime_label_id: None,
             proc_label_id: None,
@@ -941,8 +955,13 @@ impl Screen for ShowcaseScreen {
         self.sparkline_ids.clear();
         self.spark_value_label_ids.clear();
         self.progress_ids.clear();
+        self.live_data_session_grid_id = None;
+        self.live_data_readout_table_id = None;
+        self.live_data_probe_grid_id = None;
         self.live_data_list_id = None;
         self.live_data_body_id = None;
+        self.live_data_tree_id = None;
+        self.live_data_tree_body_id = None;
         self.fps_label_id = None;
         self.uptime_label_id = None;
         self.proc_label_id = None;

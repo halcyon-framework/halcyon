@@ -402,9 +402,9 @@ impl TreeView {
 
     /// Set the cell source for non-tree column content.
     ///
-    /// Cells are resolved at the end of `TreeViewBody::layout` (SPEC-PM-016-R1)
-    /// and read at paint; the source's `cell()` is invoked once per visible
-    /// non-tree cell per layout pass.
+    /// Cells are resolved into the shared substrate cache and read at paint.
+    /// `TreeViewBody::layout` realizes cells for structural passes; callers may
+    /// use `refresh_visible_cells()` for value-only refreshes.
     ///
     /// SPEC-HAL-188 (CellReader contract). Pass `None` to clear (data columns
     /// paint empty).
@@ -412,6 +412,19 @@ impl TreeView {
         let mut core = self.core.borrow_mut();
         core.cms.set_cell_source(source.clone());
         core.cell_source = source;
+    }
+
+    /// Refresh realized cell values after the cell source changes.
+    ///
+    /// This keeps high-frequency value changes on the paint path when topology,
+    /// column geometry, and row heights are unchanged.
+    pub fn refresh_visible_cells(&mut self) {
+        let mut core = self.core.borrow_mut();
+        if core.cms.hts().try_column_layout().is_none() {
+            return;
+        }
+        let (visible, _total_count, _engine_first) = core.cms.hts_mut().visible_rows_with_total();
+        core.cms.realize_cell_values(&visible);
     }
 
     // =========================================================================
