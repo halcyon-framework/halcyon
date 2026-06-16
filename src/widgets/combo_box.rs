@@ -16,6 +16,7 @@ use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEvent
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size, snap_to_physical};
 use crate::core::paint::{LAYER_CONTENT, LAYER_OVERLAY, RoundedCorners, TextBackgroundSpan};
+use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
@@ -167,6 +168,9 @@ pub struct ComboBox {
     match_mode: MatchMode,
     // Whether custom (non-matching) values are valid. Default: false (list-only).
     allow_custom_value: bool,
+    // When false, the input surface displays the current value without caret,
+    // selection, or text editing. Popup selection remains active.
+    text_input_enabled: bool,
     // Index of the first visible item in the popup (row-aligned, integer only)
     popup_scroll_row: usize,
     // Scrollbar state (SPEC-HAL-086/110: existing ScrollbarV infrastructure)
@@ -241,6 +245,7 @@ impl ComboBox {
             search_harness: None,
             match_mode: MatchMode::default(),
             allow_custom_value: false,
+            text_input_enabled: true,
             popup_scroll_row: 0,
             scrollbar_v: ScrollbarV::new(),
             option_press_active: false,
@@ -510,6 +515,10 @@ impl ComboBox {
         self.allow_custom_value = allow;
     }
 
+    pub fn set_text_input_enabled(&mut self, enabled: bool) {
+        self.text_input_enabled = enabled;
+    }
+
     /// Open the popup dropdown programmatically.
     ///
     /// Sets focused, in_capture, and popup_open — same state as
@@ -656,7 +665,7 @@ impl ComboBox {
                 if let Some(text) = display_text {
                     self.text_field = TextField::new().with_text(text);
                     self.text_field.set_embedded(true);
-                    if self.focused {
+                    if self.focused && self.text_input_enabled {
                         self.text_field.on_focus(cx);
                     }
                     // The fresh TextField's cache is marked stale by
@@ -1124,12 +1133,46 @@ impl Widget for ComboBox {
             cx.scene_key,
         );
 
-        // 2. TextField text area (embedded — renders only text/caret/selection, no border/bg)
+        // 2. Text area.
         let text_rect = RectF {
             width: (rect.width - aw).max(0.0),
             ..rect
         };
-        self.text_field.paint(cx, text_rect, &[]);
+        if self.text_input_enabled {
+            // Embedded TextField renders text/caret/selection, no border/bg.
+            self.text_field.paint(cx, text_rect, &[]);
+        } else {
+            let padding_x = t.geometry.text_field.padding_x;
+            let text_viewport = RectF::new(
+                text_rect.x + padding_x,
+                text_rect.y,
+                (text_rect.width - padding_x * 2.0).max(0.0),
+                text_rect.height,
+            );
+            cx.scene.begin_clip(text_viewport, None);
+            let value = self.text_field.text();
+            if !value.is_empty() {
+                let font_size = t.typography.font_size;
+                let metrics = cx.text_engine.font_metrics(font_size);
+                let baseline_y = rect.y
+                    + compute_control_text_baseline_y(
+                        rect.height,
+                        metrics.ascent,
+                        metrics.descent,
+                        t.typography.baseline_offset,
+                    );
+                let text_y = baseline_y - metrics.ascent;
+                let run = cx.text_engine.shape(value, font_size);
+                cx.text_engine.draw(
+                    &run,
+                    text_viewport.x,
+                    text_y,
+                    t.colors.typography.primary,
+                    cx.scene,
+                );
+            }
+            cx.scene.end_clip();
+        }
 
         // 2b. Ghost completion (visual only — muted suffix after typed text, not part of value)
         if self.popup_open.get() {
@@ -1281,6 +1324,18 @@ impl Widget for ComboBox {
         let full_popup_height = visible_rows as f32 * ROW_HEIGHT;
         let popup_height = full_popup_height * popup_t;
 
+        let (scroll_x, scroll_y) = cx
+            .tree
+            .find_node_by_widget_id(tree_widget_id)
+            .map(|node_id| cx.tree.cumulative_scroll_offset(node_id))
+            .unwrap_or((0.0, 0.0));
+        let screen_rect = RectF::new(
+            rect.x - scroll_x,
+            rect.y - scroll_y,
+            rect.width,
+            rect.height,
+        );
+
         // SPEC-HAL-271: Auto-placement — prefer below, flip above if insufficient space.
         let viewport_height = cx
             .tree
@@ -1288,30 +1343,29 @@ impl Widget for ComboBox {
             .and_then(|root| cx.tree.get_rect(root))
             .map(|r| r.height)
             .unwrap_or(0.0);
-        let space_below = viewport_height - (rect.y + rect.height);
-        let space_above = rect.y;
+        let space_below = viewport_height - (screen_rect.y + screen_rect.height);
+        let space_above = screen_rect.y;
 
-        let popup_y = if space_below >= full_popup_height {
+        let popup_screen_y = if space_below >= full_popup_height {
             // Enough space below — open downward (default)
-            rect.y + rect.height
+            screen_rect.y + screen_rect.height
         } else if space_above >= full_popup_height {
             // Not enough below, enough above — flip upward
-            rect.y - popup_height
+            screen_rect.y - popup_height
         } else {
             // Neither direction has full space — use whichever has more
             if space_below >= space_above {
-                rect.y + rect.height
+                screen_rect.y + screen_rect.height
             } else {
-                rect.y - popup_height
+                screen_rect.y - popup_height
             }
         };
 
         // Popup width: at least as wide as the control, and wide enough to
         // show the widest option without truncation. Falls back to a 150px
         // minimum for empty/very-narrow option lists.
-        let text_padding = cx.theme.geometry.text_field.padding_x;
         let popup_content_width = text_padding * 2.0 + self.widest_option_px.get();
-        let popup_width = rect.width.max(popup_content_width).max(150.0);
+        let popup_width = screen_rect.width.max(popup_content_width).max(150.0);
 
         let viewport_width = cx
             .tree
@@ -1319,27 +1373,33 @@ impl Widget for ComboBox {
             .and_then(|root| cx.tree.get_rect(root))
             .map(|r| r.width)
             .unwrap_or(0.0);
-        let popup_x = if rect.x + popup_width > viewport_width {
+        let popup_screen_x = if screen_rect.x + popup_width > viewport_width {
             // Would overflow right — shift left
             (viewport_width - popup_width).max(0.0)
         } else {
-            rect.x
+            screen_rect.x
         };
 
-        let popup_rect = RectF {
-            x: popup_x,
-            y: popup_y,
+        let popup_screen_rect = RectF {
+            x: popup_screen_x,
+            y: popup_screen_y,
             width: popup_width,
             height: popup_height,
+        };
+        let popup_rect = RectF {
+            x: popup_screen_rect.x + scroll_x,
+            y: popup_screen_rect.y + scroll_y,
+            width: popup_screen_rect.width,
+            height: popup_screen_rect.height,
         };
 
         // Record popup geometry in control-local space for the pointer model.
         // Full (un-animated) height so rows are hittable as soon as the popup is
         // open, matching the popup_height used by handle_event.
         self.popup_local_rect.set(RectF {
-            x: popup_rect.x - rect.x,
-            y: popup_rect.y - rect.y,
-            width: popup_rect.width,
+            x: popup_screen_rect.x - screen_rect.x,
+            y: popup_screen_rect.y - screen_rect.y,
+            width: popup_screen_rect.width,
             height: full_popup_height,
         });
 
@@ -1348,14 +1408,14 @@ impl Widget for ComboBox {
         // so popup region (registered second) is tested first.
         cx.register_overlay_hit_region(OverlayHitRegion {
             abs_rect: RectF::new(0.0, 0.0, 100_000.0, 100_000.0),
-            owner_abs_rect: rect,
+            owner_abs_rect: screen_rect,
             widget_id: tree_widget_id,
         });
 
         // Popup region: clicks inside popup route to this widget with correct local coords.
         cx.register_overlay_hit_region(OverlayHitRegion {
-            abs_rect: popup_rect,
-            owner_abs_rect: rect,
+            abs_rect: popup_screen_rect,
+            owner_abs_rect: screen_rect,
             widget_id: tree_widget_id,
         });
 
@@ -1586,7 +1646,7 @@ impl Widget for ComboBox {
                             true
                         }
                     }
-                    // Space: no interception — falls through to TextField via catch-all.
+                    // Space: no interception in text-input mode — falls through to TextField.
                     // Popup opening is handled by Enter, Down, affordance click, and text click.
                     KeyCode::Escape => {
                         if self.popup_open.get() {
@@ -1692,6 +1752,9 @@ impl Widget for ComboBox {
                     }
                     // Forward all other key-down events to TextField
                     _ => {
+                        if !self.text_input_enabled {
+                            return true;
+                        }
                         let handled = self.text_field.handle_event(cx, event, phase);
                         if handled {
                             if self.popup_open.get() {
@@ -1749,6 +1812,10 @@ impl Widget for ComboBox {
                     }
                 }
 
+                if !self.text_input_enabled {
+                    return true;
+                }
+
                 // Default: forward to TextField for text input
                 self.text_field.handle_event(cx, event, phase)
             }
@@ -1800,15 +1867,27 @@ impl Widget for ComboBox {
                                 self.popup_open_time_ms.set(cx.frame_time_ms());
                                 self.popup_scroll_row = 0;
                             }
-                            cx.request_focus();
+                            if self.text_input_enabled {
+                                cx.request_focus();
+                            } else {
+                                cx.request_keyboard_capture();
+                            }
                         } else if self.close_on_text_click && self.popup_open.get() {
                             // Click on text area with popup open — close popup, position cursor
                             self.close_without_commit();
-                            self.text_field.handle_event(cx, event, phase);
-                            cx.request_focus();
+                            if self.text_input_enabled {
+                                self.text_field.handle_event(cx, event, phase);
+                            }
+                            if self.text_input_enabled {
+                                cx.request_focus();
+                            } else {
+                                cx.request_keyboard_capture();
+                            }
                         } else {
-                            // Click on text area — forward to TextField for cursor positioning
-                            self.text_field.handle_event(cx, event, phase);
+                            if self.text_input_enabled {
+                                // Click on text area — forward to TextField for cursor positioning
+                                self.text_field.handle_event(cx, event, phase);
+                            }
                             if self.popup_closing.get() {
                                 self.popup_closing.set(false);
                                 self.popup_open_time_ms.set(cx.frame_time_ms());
@@ -1818,7 +1897,11 @@ impl Widget for ComboBox {
                                 self.popup_open_time_ms.set(cx.frame_time_ms());
                                 self.popup_scroll_row = 0;
                             }
-                            cx.request_focus();
+                            if self.text_input_enabled {
+                                cx.request_focus();
+                            } else {
+                                cx.request_keyboard_capture();
+                            }
                         }
                         true
                     } else if over_popup {
@@ -1849,10 +1932,8 @@ impl Widget for ComboBox {
 
                                 if sb_layout.thumb.contains(popup_local) {
                                     // Thumb drag start — capture pointer for reliable drag
-                                    let global_rect = cx
-                                        .widget_global_rect()
-                                        .unwrap_or(RectF::new(0.0, 0.0, 0.0, 0.0));
-                                    let popup_global_y = global_rect.y + popup_rect.y + border;
+                                    let widget_screen_y = pe.global_pos.1 - pe.local_pos.1;
+                                    let popup_global_y = widget_screen_y + popup_rect.y + border;
                                     let track_top = popup_global_y + sb_layout.track.y;
                                     let track_bottom = track_top + sb_layout.track.height;
                                     let (_, global_y) = pe.global_pos;
@@ -1959,6 +2040,7 @@ impl Widget for ComboBox {
                     let (local_x, local_y) = pe.local_pos;
                     if local_y < self.control_height
                         && local_x < (self.last_layout_width.get() - self.affordance_width)
+                        && self.text_input_enabled
                     {
                         self.text_field.handle_event(cx, event, phase)
                     } else {
@@ -1967,17 +2049,26 @@ impl Widget for ComboBox {
                 }
                 _ => false,
             },
-            Event::Key(_) | Event::Text(_) => {
+            Event::Key(_) => {
                 // SPEC-HAL-328 Category E: keyboard events only in Capture mode.
                 // In Navigation mode, return false → framework handles navigation.
                 if cx.keyboard_mode == crate::core::event::KeyboardAuthorityMode::Capture {
+                    if !self.text_input_enabled {
+                        return true;
+                    }
                     self.text_field.handle_event(cx, event, phase)
                 } else {
                     false
                 }
             }
             // Forward key-up, IME, and other events to TextField
-            _ => self.text_field.handle_event(cx, event, phase),
+            _ => {
+                if self.text_input_enabled {
+                    self.text_field.handle_event(cx, event, phase)
+                } else {
+                    false
+                }
+            }
         }
     }
 
@@ -2021,7 +2112,9 @@ impl Widget for ComboBox {
         if self.popup_open.get() {
             self.close_without_commit();
         }
-        self.text_field.on_blur(cx);
+        if self.text_input_enabled {
+            self.text_field.on_blur(cx);
+        }
         let anim = Animation {
             from: self.focus_t.get(),
             to: 0.0,
@@ -2040,7 +2133,7 @@ impl Widget for ComboBox {
         self.loading
             || (self.popup_open.get() && self.popup_t.get() < 1.0)
             || self.popup_closing.get()
-            || self.text_field.needs_animation()
+            || (self.text_input_enabled && self.text_field.needs_animation())
     }
 
     fn debug_type_name(&self) -> &'static str {
@@ -2054,7 +2147,11 @@ impl Widget for ComboBox {
     fn on_capture_enter(&mut self, cx: &mut EventContext) {
         self.in_capture = true;
         // SPEC-HAL-328 Category E: activate the embedded TextField now.
-        self.text_field.on_focus(cx);
+        if self.text_input_enabled {
+            self.text_field.on_focus(cx);
+        } else {
+            self.focus_zone = PopupFocusZone::OptionList;
+        }
         // SPEC-HAL-328 Category E: I/Enter (via enter_widget action) opens popup.
         if self.popup_closing.get() {
             self.popup_closing.set(false);
@@ -2070,7 +2167,9 @@ impl Widget for ComboBox {
     fn on_capture_leave(&mut self, cx: &mut EventContext) {
         self.in_capture = false;
         // SPEC-HAL-328 Category E: deactivate the embedded TextField.
-        self.text_field.on_blur(cx);
+        if self.text_input_enabled {
+            self.text_field.on_blur(cx);
+        }
         if self.popup_open.get() {
             self.close_without_commit();
         }

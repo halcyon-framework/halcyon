@@ -27,6 +27,7 @@ use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
+use crate::engines::cell_mechanics::ComboBoxCellEditorSpec;
 use crate::engines::cell_source::PropertyValue;
 use crate::engines::hierarchical::VisibleRow;
 use crate::model::tabular::row_expansion::ExpandedHeightPolicy;
@@ -403,6 +404,8 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 }
             }
 
+            let combo_options = core.combo_box_options.clone();
+            let enabled_combo_cells = enabled_bool_cells.clone();
             let core_rc = self.core.clone();
             core.cms.reconcile_always_mounted_editors_with(
                 cx,
@@ -417,6 +420,35 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     if core
                         .adapter
                         .commit_cell(row_id, column_id, CellValue::Bool(new_value))
+                    {
+                        core.sync_data_source();
+                    }
+                },
+            );
+            let core_rc = self.core.clone();
+            core.cms.reconcile_always_mounted_combo_box_editors_with(
+                cx,
+                body_node,
+                &visible,
+                move |node_id, column_id, _slot_idx, cell| {
+                    let options = combo_options.get(&column_id)?;
+                    if !enabled_combo_cells.contains(&(node_id, column_id)) {
+                        return None;
+                    }
+                    let PropertyValue::String(current_value) = &cell.value else {
+                        return None;
+                    };
+                    Some(ComboBoxCellEditorSpec {
+                        current_value: current_value.clone(),
+                        options: options.clone(),
+                    })
+                },
+                move |node_id, column_id, value| {
+                    let mut core = core_rc.borrow_mut();
+                    let row_id = RowId::from_raw(node_id);
+                    if core
+                        .adapter
+                        .commit_cell(row_id, column_id, CellValue::String(value))
                     {
                         core.sync_data_source();
                     }
@@ -680,7 +712,10 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                         .cms
                         .realized_cell_value(row_projection.row_id.raw(), slot.column_id)
                     {
-                        if !matches!(cell.value, PropertyValue::Bool(_)) {
+                        if !core
+                            .cms
+                            .has_always_mounted_editor(row_projection.row_id.raw(), slot.column_id)
+                        {
                             if core.custom_cell_painter {
                                 let value = core.realized_cell_value_state(
                                     row_projection.row_id.raw(),
@@ -767,7 +802,10 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     .cms
                     .realized_cell_value(row_projection.row_id.raw(), slot.column_id)
                 {
-                    if !matches!(cell.value, PropertyValue::Bool(_)) {
+                    if !core
+                        .cms
+                        .has_always_mounted_editor(row_projection.row_id.raw(), slot.column_id)
+                    {
                         if core.custom_cell_painter {
                             let value = core.realized_cell_value_state(
                                 row_projection.row_id.raw(),

@@ -10,8 +10,8 @@
 //          |    +- ListViewBody
 //          +- ListViewFooter
 //
-// Six columns (Index pinned-left, Name, Description, Status, Checkbox, Category)
-// total 1130px, exceeding the tab content area on a default-sized window, so the
+// Six columns (Index pinned-left, Name, Description, Status, Choice, Category)
+// total 1150px, exceeding the tab content area on a default-sized window, so the
 // horizontal scrollbar engages and header/body/footer move in lockstep via the
 // HorizontalScrollLink. ROW_COUNT rows prove virtualization (only the visible rows
 // are realized). Data is synchronous, in-memory, and deterministic
@@ -43,13 +43,13 @@ const ROW_COUNT: usize = 10_000;
 // Footer height (matches header for visual consistency).
 const FOOTER_HEIGHT: f32 = 24.0;
 
-// Column widths. Total 80 + 200 + 400 + 150 + 100 + 200 = 1130px > tab content width
+// Column widths. Total 80 + 200 + 400 + 150 + 120 + 200 = 1150px > tab content width
 // on a default window -> horizontal scroll engages.
 const COL_INDEX_WIDTH: f32 = 80.0;
 const COL_NAME_WIDTH: f32 = 200.0;
 const COL_DESC_WIDTH: f32 = 400.0;
 const COL_STATUS_WIDTH: f32 = 150.0;
-const COL_ENABLED_WIDTH: f32 = 100.0;
+const COL_CHOICE_WIDTH: f32 = 120.0;
 const COL_CATEGORY_WIDTH: f32 = 200.0;
 
 // Column identifiers, set after ListView configures its columns.
@@ -59,7 +59,7 @@ struct DemoColumns {
     name: Option<ColumnId>,
     description: Option<ColumnId>,
     status: Option<ColumnId>,
-    enabled: Option<ColumnId>,
+    choice: Option<ColumnId>,
     category: Option<ColumnId>,
 }
 
@@ -70,7 +70,7 @@ struct DemoDataSource {
     // cell per frame, so an O(N) lookup here would freeze at scale.
     index_by_id: HashMap<RowId, usize>,
     columns: DemoColumns,
-    enabled_overrides: HashMap<RowId, bool>,
+    choice_overrides: HashMap<RowId, String>,
     pending_events: Vec<DataInvalidationEvent>,
 }
 
@@ -83,7 +83,7 @@ impl DemoDataSource {
             rows,
             index_by_id,
             columns: DemoColumns::default(),
-            enabled_overrides: HashMap::new(),
+            choice_overrides: HashMap::new(),
             pending_events: Vec::new(),
         }
     }
@@ -94,20 +94,27 @@ impl DemoDataSource {
         name: ColumnId,
         description: ColumnId,
         status: ColumnId,
-        enabled: ColumnId,
+        choice: ColumnId,
         category: ColumnId,
     ) {
         self.columns.index = Some(index);
         self.columns.name = Some(name);
         self.columns.description = Some(description);
         self.columns.status = Some(status);
-        self.columns.enabled = Some(enabled);
+        self.columns.choice = Some(choice);
         self.columns.category = Some(category);
     }
 
     fn row_index(&self, row_id: RowId) -> Option<usize> {
         self.index_by_id.get(&row_id).copied()
     }
+}
+
+fn choice_options() -> Vec<(String, String)> {
+    ["Alpha", "Beta", "Gamma", "Delta"]
+        .into_iter()
+        .map(|value| (value.to_string(), value.to_string()))
+        .collect()
 }
 
 impl DataSource for DemoDataSource {
@@ -144,13 +151,18 @@ impl DataSource for DemoDataSource {
                 _ => "Archived",
             };
             ValueState::Ready(CellValue::String(status.to_string()))
-        } else if Some(column) == self.columns.enabled {
-            let checked = self
-                .enabled_overrides
-                .get(&row)
-                .copied()
-                .unwrap_or(idx % 2 == 0);
-            ValueState::Ready(CellValue::Bool(checked))
+        } else if Some(column) == self.columns.choice {
+            let choice =
+                self.choice_overrides
+                    .get(&row)
+                    .cloned()
+                    .unwrap_or_else(|| match idx % 4 {
+                        0 => "Alpha".to_string(),
+                        1 => "Beta".to_string(),
+                        2 => "Gamma".to_string(),
+                        _ => "Delta".to_string(),
+                    });
+            ValueState::Ready(CellValue::String(choice))
         } else if Some(column) == self.columns.category {
             let category = match idx % 4 {
                 0 => "Engineering",
@@ -165,7 +177,7 @@ impl DataSource for DemoDataSource {
     }
 
     fn capabilities(&self, _row: RowId, column: ColumnId) -> CellCapabilities {
-        if Some(column) == self.columns.enabled {
+        if Some(column) == self.columns.choice {
             CellCapabilities {
                 visible: true,
                 readable: true,
@@ -179,15 +191,15 @@ impl DataSource for DemoDataSource {
     }
 
     fn commit_cell(&mut self, row: RowId, column: ColumnId, value: CellValue) -> bool {
-        if Some(column) != self.columns.enabled {
+        if Some(column) != self.columns.choice {
             return false;
         }
 
-        let CellValue::Bool(checked) = value else {
+        let CellValue::String(choice) = value else {
             return false;
         };
 
-        self.enabled_overrides.insert(row, checked);
+        self.choice_overrides.insert(row, choice);
         self.pending_events
             .push(DataInvalidationEvent::CellsInvalidated {
                 rows: vec![row],
@@ -219,15 +231,16 @@ impl ShowcaseScreen {
         let col_name = list_view.add_column("Name", COL_NAME_WIDTH);
         let col_desc = list_view.add_column("Description", COL_DESC_WIDTH);
         let col_status = list_view.add_column("Status", COL_STATUS_WIDTH);
-        let col_enabled = list_view.add_column("Checkbox", COL_ENABLED_WIDTH);
+        let col_choice = list_view.add_column("Choice", COL_CHOICE_WIDTH);
         let col_category = list_view.add_column("Category", COL_CATEGORY_WIDTH);
+        list_view.set_column_combo_options(col_choice, choice_options());
 
         list_view.adapter_mut().source_mut().set_columns(
             col_index,
             col_name,
             col_desc,
             col_status,
-            col_enabled,
+            col_choice,
             col_category,
         );
 

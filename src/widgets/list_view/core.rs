@@ -172,6 +172,9 @@ pub struct ListViewCore<S: DataSource> {
     /// SPEC-HAL-167: Cached SPEC-HAL-188 cell values for custom painters.
     realized_cell_values: HashMap<(u64, ColumnId), ValueState<CellValue>>,
 
+    /// Columns configured to mount inline ComboBox editors for string values.
+    pub combo_box_options: HashMap<ColumnId, Vec<(String, String)>>,
+
     /// Activation callback.
     pub activation_callback: Option<Rc<dyn Fn(RowId)>>,
 
@@ -228,6 +231,7 @@ impl<S: DataSource> ListViewCore<S> {
             cell_painter: Box::new(DefaultCellPainter),
             custom_cell_painter: false,
             realized_cell_values: HashMap::new(),
+            combo_box_options: HashMap::new(),
             activation_callback: None,
             scale_factor: 1.0,
             pointer_in_expansion_region: false,
@@ -271,6 +275,10 @@ impl<S: DataSource> ListViewCore<S> {
         }
         self.column_titles.insert(column_id, title.to_string());
         column_id
+    }
+
+    pub fn set_column_combo_options(&mut self, id: ColumnId, options: Vec<(String, String)>) {
+        self.combo_box_options.insert(id, options);
     }
 
     /// Get total row count.

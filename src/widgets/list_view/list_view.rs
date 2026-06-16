@@ -205,6 +205,11 @@ impl<S: DataSource> ListView<S> {
         self.core.borrow_mut().add_column_raw(title, column)
     }
 
+    /// Mount inline ComboBox editors for string values in the given column.
+    pub fn set_column_combo_options(&mut self, id: ColumnId, options: Vec<(String, String)>) {
+        self.core.borrow_mut().set_column_combo_options(id, options);
+    }
+
     /// Set column visibility. Returns true if changed.
     pub fn set_column_visible(&mut self, id: ColumnId, visible: bool) -> bool {
         self.core.borrow_mut().set_column_visible(id, visible)

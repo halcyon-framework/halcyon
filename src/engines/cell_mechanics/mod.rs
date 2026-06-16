@@ -62,8 +62,10 @@ use crate::engines::cell_source::{
     PermissionResult, PropertyValue, RowArchetype, Severity,
 };
 use crate::engines::hierarchical::{HierarchicalTabularSubstrate, SharedHts, VisibleRow};
+use crate::model::selection_resolver::{CommittedValue, OptionId};
 use crate::utils::id::TreeWidgetId;
 use crate::widgets::checkbox::Checkbox;
+use crate::widgets::combo_box::ComboBox;
 use crate::widgets::tabular_view::column::ColumnId;
 
 /// Hit-test slop for column separator detection (pixels, each side).
@@ -144,6 +146,12 @@ pub struct EditOutcome {
     pub value: Option<PropertyValue>,
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct ComboBoxCellEditorSpec {
+    pub current_value: String,
+    pub options: Vec<(String, String)>,
+}
+
 /// CellMechanicsSubstrate — composes HTS, adds cell-mechanics state.
 pub struct CellMechanicsSubstrate {
     hts: SharedHts,
@@ -186,6 +194,11 @@ pub struct CellMechanicsSubstrate {
     /// SPEC-HAL-260A §6.2 (Bool cells get an always-mounted Checkbox).
     /// SPEC-HAL-260A §7.3 (cell_widget_key bit-packing for child identity).
     always_mounted_editors: HashMap<(u64, ColumnId), NodeId>,
+
+    /// Always-mounted ComboBox editor NodeIds keyed by `(node_id, column_id)`.
+    /// Consumer-owned column configuration decides which string cells mount
+    /// combo editors; CMS owns tree reconciliation and geometry.
+    always_mounted_combo_box_editors: HashMap<(u64, ColumnId), NodeId>,
 
     /// Active edit-session state (SPEC-HAL-260A §8.1). State truth: this
     /// field is set/cleared by the consumer's intent funnel and read by
@@ -249,6 +262,7 @@ impl CellMechanicsSubstrate {
             content_width_cache_scale: f32::NAN,
             realized_cell_values: HashMap::new(),
             always_mounted_editors: HashMap::new(),
+            always_mounted_combo_box_editors: HashMap::new(),
             edit_session: None,
             current_edit_node: None,
             current_edit_cell: None,
@@ -989,6 +1003,147 @@ impl CellMechanicsSubstrate {
                 );
             }
         }
+    }
+
+    pub(crate) fn reconcile_always_mounted_combo_box_editors_with<F, P>(
+        &mut self,
+        cx: &mut LayoutContext<'_>,
+        self_node_id: NodeId,
+        visible_rows: &[VisibleRow],
+        mut combo_editor_for_cell: P,
+        on_commit: F,
+    ) where
+        F: Fn(u64, ColumnId, String) + Clone + 'static,
+        P: FnMut(u64, ColumnId, usize, &Cell) -> Option<ComboBoxCellEditorSpec>,
+    {
+        if visible_rows.is_empty() {
+            return;
+        }
+
+        let row_height = self.hts.borrow().row_height();
+        let scroll_offset = self.hts.borrow().scroll_offset() as f32;
+        let first_sorted = if row_height > 0.0 {
+            (scroll_offset / row_height).floor() as usize
+        } else {
+            0
+        };
+
+        let body_slot_ids: Vec<ColumnId> = self
+            .hts
+            .borrow()
+            .column_layout()
+            .body_slots()
+            .map(|s| s.column_id)
+            .collect();
+
+        let mut mounted: Vec<(usize, u64, ColumnId, usize, ComboBoxCellEditorSpec)> = Vec::new();
+        for (vi, vr) in visible_rows.iter().enumerate() {
+            for (slot_idx, col_id) in body_slot_ids.iter().enumerate() {
+                let cell = match self
+                    .realized_cell_values
+                    .get(&(vr.node_id, *col_id))
+                    .and_then(|opt| opt.as_ref())
+                {
+                    Some(c) => c,
+                    None => continue,
+                };
+                if let Some(spec) = combo_editor_for_cell(vr.node_id, *col_id, slot_idx, cell) {
+                    mounted.push((vi, vr.node_id, *col_id, slot_idx, spec));
+                }
+            }
+        }
+
+        let mounted_keys: HashSet<(u64, ColumnId)> =
+            mounted.iter().map(|(_, n, c, _, _)| (*n, *c)).collect();
+        let stale: Vec<(u64, ColumnId)> = self
+            .always_mounted_combo_box_editors
+            .keys()
+            .filter(|key| !mounted_keys.contains(key))
+            .copied()
+            .collect();
+        for key in stale {
+            if let Some(child_node) = self.always_mounted_combo_box_editors.remove(&key) {
+                cx.tree.remove_node(child_node);
+            }
+        }
+
+        let cell_text_padding = cx.theme.list_geom.padding_x;
+        let slot_geom: HashMap<ColumnId, (f32, f32)> = self
+            .hts
+            .borrow()
+            .column_layout()
+            .body_slots()
+            .map(|s| (s.column_id, (s.x, s.width)))
+            .collect();
+
+        for (vi, node_id, col_id, slot_idx, spec) in mounted {
+            let key_pair = (node_id, col_id);
+            let child_node =
+                if let Some(&existing) = self.always_mounted_combo_box_editors.get(&key_pair) {
+                    if let Some(n) = cx.tree.node_mut(existing) {
+                        if let Some(cb) = n.widget.as_any_mut().downcast_mut::<ComboBox>() {
+                            let options: Vec<(OptionId, &str, &str)> = spec
+                                .options
+                                .iter()
+                                .enumerate()
+                                .map(|(i, (label, value))| {
+                                    (OptionId::from_raw(i as u64), label.as_str(), value.as_str())
+                                })
+                                .collect();
+                            cb.set_options_with_values(&options);
+                            if cb.input_text() != spec.current_value {
+                                cb.set_input_text(spec.current_value.clone());
+                            }
+                            cb.set_text_input_enabled(false);
+                        }
+                    }
+                    existing
+                } else {
+                    let commit_handler = on_commit.clone();
+                    let captured_col_id = col_id;
+                    let captured_options = spec.options.clone();
+                    let mut cb = ComboBox::simple_with_values(spec.options.clone());
+                    cb.set_text_input_enabled(false);
+                    cb.set_input_text(spec.current_value.clone());
+                    cb.set_on_committed(move |committed| {
+                        let value = match committed {
+                            CommittedValue::ExistingOption(id) => captured_options
+                                .get(id.raw() as usize)
+                                .map(|(_, value)| value.clone()),
+                            CommittedValue::CustomValue(text) => Some(text.clone()),
+                        };
+                        if let Some(value) = value {
+                            commit_handler(node_id, captured_col_id, value);
+                        }
+                    });
+                    let key_u64 = ((node_id & 0x0000_FFFF_FFFF_FFFF) << 16)
+                        | ((slot_idx as u64 & 0x3FFF) << 2)
+                        | 0b10;
+                    let key = Some(WidgetKey::U64(key_u64));
+                    let child = cx.tree.add_child(self_node_id, Box::new(cb), key, 0);
+                    self.always_mounted_combo_box_editors
+                        .insert(key_pair, child);
+                    child
+                };
+
+            if let Some((slot_x, slot_width)) = slot_geom.get(&col_id) {
+                let combo_width = (slot_width - cell_text_padding * 2.0).max(0.0);
+                let constraints = Constraints::tight(Size::new(combo_width, row_height));
+                cx.layout_child(child_node, constraints);
+                let combo_x = slot_x + cell_text_padding;
+                let combo_y = (first_sorted + vi) as f32 * row_height;
+                cx.set_child_rect(
+                    child_node,
+                    RectF::new(combo_x, combo_y, combo_width, row_height),
+                );
+            }
+        }
+    }
+
+    pub(crate) fn has_always_mounted_editor(&self, node_id: u64, column_id: ColumnId) -> bool {
+        let key = (node_id, column_id);
+        self.always_mounted_editors.contains_key(&key)
+            || self.always_mounted_combo_box_editors.contains_key(&key)
     }
 
     /// Read-only access to the active edit session, if any.
