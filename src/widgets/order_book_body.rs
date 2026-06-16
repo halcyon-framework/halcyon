@@ -12,8 +12,8 @@ use crate::core::widget_tree::NodeId;
 use crate::model::order_book::BookSideKind;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::order_book::{
-    OrderBookEvent, OrderBookState, PriceDirection, find_flash, format_price, format_qty,
-    format_total,
+    find_flash, format_price, format_qty, format_total, OrderBookEvent, OrderBookState,
+    PriceDirection,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -388,20 +388,20 @@ impl Widget for OrderBookBody {
                         state.hovered_row = row_idx;
                         if old != state.hovered_row {
                             if let Some((price, side, qty, _)) = level_info {
-                                state.pending_events.push(OrderBookEvent::LevelHoverEnter {
+                                state.push_event(OrderBookEvent::LevelHoverEnter {
                                     price,
                                     side,
                                     quantity: qty,
                                 });
                             } else if old.is_some() {
-                                state.pending_events.push(OrderBookEvent::LevelHoverLeave);
+                                state.push_event(OrderBookEvent::LevelHoverLeave);
                             }
                         }
                         old != state.hovered_row
                     }
                     PointerEventKind::Down => {
                         if let Some((price, side, qty, classification)) = level_info {
-                            state.pending_events.push(OrderBookEvent::LevelClicked {
+                            state.push_event(OrderBookEvent::LevelClicked {
                                 price,
                                 side,
                                 quantity: qty,

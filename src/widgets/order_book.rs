@@ -22,6 +22,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+const UPDATE_CHANNEL_CAPACITY: usize = 4;
+const EVENT_QUEUE_CAPACITY: usize = 128;
+
 // ── Public types ──
 
 /// Price direction for the spread indicator.
@@ -257,6 +260,14 @@ impl OrderBookState {
             || !self.qty_flashes.is_empty()
             || !self.sweeps.is_empty()
     }
+
+    pub(crate) fn push_event(&mut self, event: OrderBookEvent) {
+        if self.pending_events.len() >= EVENT_QUEUE_CAPACITY {
+            let overflow = self.pending_events.len() + 1 - EVENT_QUEUE_CAPACITY;
+            self.pending_events.drain(..overflow);
+        }
+        self.pending_events.push(event);
+    }
 }
 
 // ── Helper functions (used by both container and body) ──
@@ -350,7 +361,7 @@ impl OrderBook {
     }
 
     pub fn with_update_channel(mut self) -> (Self, crossbeam_channel::Sender<OrderBookUpdate>) {
-        let (tx, rx) = crossbeam_channel::unbounded();
+        let (tx, rx) = crossbeam_channel::bounded(UPDATE_CHANNEL_CAPACITY);
         self.update_rx = Some(rx);
         (self, tx)
     }
@@ -488,21 +499,35 @@ impl Widget for OrderBook {
     }
 
     fn update(&mut self, dt: f32, _cx: &mut UpdateContext) {
-        // Drain update channel
-        let updates: Vec<OrderBookUpdate> = self
-            .update_rx
-            .as_ref()
-            .map(|rx| rx.try_iter().collect())
-            .unwrap_or_default();
-        for update in updates {
-            match update {
-                OrderBookUpdate::Bids(b) => self.set_bids(b),
-                OrderBookUpdate::Asks(a) => self.set_asks(a),
-                OrderBookUpdate::Snapshot { bids, asks } => self.set_book(bids, asks),
-                OrderBookUpdate::LastPrice { price, direction } => {
-                    self.set_last_price(price, direction)
+        let mut next_bids = None;
+        let mut next_asks = None;
+        let mut next_last_price = None;
+
+        if let Some(rx) = self.update_rx.as_ref() {
+            while let Ok(update) = rx.try_recv() {
+                match update {
+                    OrderBookUpdate::Bids(bids) => next_bids = Some(bids),
+                    OrderBookUpdate::Asks(asks) => next_asks = Some(asks),
+                    OrderBookUpdate::Snapshot { bids, asks } => {
+                        next_bids = Some(bids);
+                        next_asks = Some(asks);
+                    }
+                    OrderBookUpdate::LastPrice { price, direction } => {
+                        next_last_price = Some((price, direction));
+                    }
                 }
             }
+        }
+
+        match (next_bids, next_asks) {
+            (Some(bids), Some(asks)) => self.set_book(bids, asks),
+            (Some(bids), None) => self.set_bids(bids),
+            (None, Some(asks)) => self.set_asks(asks),
+            (None, None) => {}
+        }
+
+        if let Some((price, direction)) = next_last_price {
+            self.set_last_price(price, direction);
         }
 
         // Initial center on first data
