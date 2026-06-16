@@ -1491,9 +1491,27 @@ impl Widget for TextArea {
         // Scroll margin: 2 lines of context above/below caret
         self.scroll_margin = (self.ascent + self.descent) * 2.0;
 
-        // Text viewport width (inside padding)
+        // Text viewport width (inside padding). Unbounded/zero-width measurement
+        // passes are not authoritative for wrapping; keep the last real finite
+        // content width for synchronous post-edit cache rebuilds.
         let max_width = Self::finite_nonnegative(constraints.max_width, 0.0);
-        let text_width = (max_width - self.padding * 2.0).max(0.0);
+        let measured_text_width = (max_width - self.padding * 2.0).max(0.0);
+        let cache_width = self.state.layout_cache.cached_width();
+        let fallback_text_width =
+            if self.last_layout_width.is_finite() && self.last_layout_width > 0.5 {
+                self.last_layout_width
+            } else if cache_width.is_finite() && cache_width > 0.5 {
+                cache_width
+            } else {
+                Self::SINGLE_LINE_LAYOUT_WIDTH
+            };
+        let has_authoritative_width =
+            constraints.max_width.is_finite() && measured_text_width > 0.5;
+        let text_width = if has_authoritative_width {
+            measured_text_width
+        } else {
+            fallback_text_width
+        };
 
         let doc = &self.state.document;
         let doc_version = doc.version();
@@ -1501,8 +1519,12 @@ impl Widget for TextArea {
         // SPEC-HAL-109 Stage F: Get layout width from policy
         let layout_width = self.layout_width_for_policy(text_width);
 
-        // INV-TEXT-GEOM-PHASE: Track layout width for synchronous rebuild
-        self.last_layout_width = layout_width;
+        // INV-TEXT-GEOM-PHASE: Track only real finite content widths for
+        // synchronous rebuild. Transient Flex measurement widths must not poison
+        // wrapping after edits.
+        if has_authoritative_width {
+            self.last_layout_width = layout_width;
+        }
 
         // Configure cache
         let cache = &mut self.state.layout_cache;
@@ -1517,28 +1539,17 @@ impl Widget for TextArea {
         // - First pass: loose constraints (min=0, max=available) for measurement
         // - Second pass: tight constraints (min≈max) for final sizing
         //
-        // Rebuilding on every pass causes O(n) text shaping to run 4x per frame
-        // during resize (2 Flex passes × 2 nested Flex levels). The fix:
-        // - Only rebuild when layout_dirty is set (document mutation), OR
-        // - Only rebuild on tight-width passes (final sizing) for width changes.
-        //
-        // Tight-width is detected by: min_width ≈ max_width (within epsilon).
+        // Rebuild on document changes or when an authoritative finite width
+        // changes. Unbounded/zero-width measurement passes reuse the last real
+        // wrapping width.
         // =======================================================================
-        let is_tight_width = constraints.min_width.is_finite()
-            && constraints.max_width.is_finite()
-            && (constraints.min_width - constraints.max_width).abs() <= 0.5;
-
-        // Determine if we need to rebuild
-        let needs_doc_rebuild =
-            self.layout_dirty.get() || cache.needs_rebuild(doc_version, cache.cached_width());
-        let needs_width_rebuild =
-            is_tight_width && (cache.cached_width() - layout_width).abs() > 0.1;
+        let needs_rebuild =
+            self.layout_dirty.get() || cache.needs_rebuild(doc_version, layout_width);
         // INV-TEXT-GEOM-PHASE: Only check lines() if we don't already know we need rebuild.
         // Calling lines() on a stale cache (after mark_stale) triggers the assertion.
-        let cache_uninitialized =
-            !needs_doc_rebuild && !needs_width_rebuild && cache.lines().is_empty();
+        let cache_uninitialized = !needs_rebuild && cache.lines().is_empty();
 
-        if needs_doc_rebuild || needs_width_rebuild || cache_uninitialized {
+        if needs_rebuild || cache_uninitialized {
             cache.rebuild(doc.text(), doc_version, layout_width, cx.text_engine);
             self.layout_dirty.set(false);
 
@@ -1606,7 +1617,7 @@ impl Widget for TextArea {
         // BUG FIX: Previous code only set bounded_height on first layout (when None), causing
         // widget height to be frozen during resize. Now we update cache whenever constraints
         // are bounded, and only use cache when constraints are infinite (Flex second pass).
-        let height = if !constraints.max_height.is_finite() {
+        let raw_height = if !constraints.max_height.is_finite() {
             // Flex second pass: use cached height to avoid using INFINITY
             self.bounded_height
                 .get()
@@ -1614,9 +1625,14 @@ impl Widget for TextArea {
                 .unwrap_or(policy_height)
         } else {
             // Bounded constraints (real resize or first pass): use fresh policy_height
-            self.bounded_height.set(Some(policy_height));
             policy_height
         };
+        let final_size = constraints.constrain(Size::new(width, raw_height));
+        let width = final_size.width;
+        let height = final_size.height;
+        if constraints.max_height.is_finite() {
+            self.bounded_height.set(Some(height));
+        }
 
         // Update scroll container sizes
         // S1.INV5: Use actual content width for horizontal scroll support
@@ -1632,12 +1648,7 @@ impl Widget for TextArea {
 
         // Base viewport from current layout (widget minus padding)
         let base_vp_width = text_width;
-        let base_vp_height = if constraints.max_height.is_finite() && constraints.max_height >= 0.0
-        {
-            (constraints.max_height - self.padding * 2.0).max(0.0)
-        } else {
-            (height - self.padding * 2.0).max(0.0)
-        };
+        let base_vp_height = (height - self.padding * 2.0).max(0.0);
 
         // Scrollbar visibility using FRESH cache values (not stale scroll.content_size)
         let v_scrollbar_visible = cache_content_height > base_vp_height;
@@ -3739,6 +3750,51 @@ mod tests {
         let theme = Theme::default();
         let mut cx = LayoutContext::new(&mut tree, engine, &theme);
         text_area.layout(&mut cx, constraints, &[])
+    }
+
+    #[test]
+    fn layout_respects_tight_height_constraint() {
+        let mut text_area = TextArea::new();
+        let mut engine = NonFiniteMetricsEngine;
+        let result = layout_text_area(
+            &mut text_area,
+            &mut engine,
+            Constraints::tight(Size::new(200.0, 420.0)),
+        );
+
+        assert_eq!(result.size.height, 420.0);
+        assert_eq!(text_area.layout_rect.height, 420.0);
+
+        let (_, viewport, _, _) = text_area.debug_scroll_state_for_test();
+        assert_eq!(viewport.height, 420.0 - text_area.padding * 2.0);
+    }
+
+    #[test]
+    fn unbounded_measurement_does_not_poison_rebuild_width() {
+        let mut text_area = TextArea::new().with_text("[session]\nprofile = \"canary\"");
+        let mut engine = NonFiniteMetricsEngine;
+
+        layout_text_area(
+            &mut text_area,
+            &mut engine,
+            Constraints::new(0.0, 240.0, 0.0, 160.0),
+        );
+        let finite_width = text_area.last_layout_width;
+        assert!(finite_width > 100.0);
+
+        layout_text_area(
+            &mut text_area,
+            &mut engine,
+            Constraints::new(0.0, f32::INFINITY, 0.0, f32::INFINITY),
+        );
+        assert_eq!(text_area.last_layout_width, finite_width);
+
+        text_area.state.document.mark_modified();
+        text_area.layout_dirty.set(true);
+        text_area.state.layout_cache.mark_stale();
+        text_area.rebuild_layout_cache_now(&mut engine);
+
+        assert_eq!(text_area.state.layout_cache.cached_width(), finite_width);
     }
 
     #[test]
