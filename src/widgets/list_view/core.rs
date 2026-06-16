@@ -741,16 +741,13 @@ impl<S: DataSource> ListViewCore<S> {
             TabularIntent::Resize(ResizeIntent::Commit {
                 column_id,
                 proposed_width,
-            })
-            | TabularIntent::Resize(ResizeIntent::Update {
-                column_id,
-                proposed_width,
             }) => {
                 self.cms
                     .hts_mut()
                     .commit_user_resize(*column_id, *proposed_width);
             }
             TabularIntent::Resize(ResizeIntent::Begin { .. })
+            | TabularIntent::Resize(ResizeIntent::Update { .. })
             | TabularIntent::Resize(ResizeIntent::Cancel { .. }) => {}
             TabularIntent::Visibility(VisibilityIntent::SetVisible { column_id, visible }) => {
                 self.set_column_visible(*column_id, *visible);

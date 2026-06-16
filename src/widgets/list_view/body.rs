@@ -317,6 +317,12 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         let body_node = cx
             .current_node()
             .expect("SPEC-HAL-313: ListViewBody must have current_node set during layout");
+        if let Some(widget_id) = cx.tree.node(body_node).map(|node| node.id) {
+            let mut core = self.core.borrow_mut();
+            if core.body_widget_id != Some(widget_id) {
+                core.body_widget_id = Some(widget_id);
+            }
+        }
         let expansion_changes = {
             let core = self.core.borrow();
             let hts = core.cms.hts();
@@ -508,10 +514,6 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         // Whether the ListView has keyboard focus (affects selection appearance).
         let list_focused = core.focused;
 
-        // Row backgrounds must span the wider of content or viewport so zebra
-        // stripes cover all columns when scrolled AND fill the viewport when wide.
-        let row_bg_width = core.content_width().max(rect.width);
-
         // Read scroll_x for pinned column counteraction and scrollable clip.
         // Body is inside ScrollArea which applies -scroll_x to everything.
         // Pinned columns must counteract with +scroll_x to stay fixed.
@@ -519,7 +521,15 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             .horizontal_scroll_link
             .as_ref()
             .map_or(0.0, |l| l.get());
-        let pinned_width = core.cms.hts().column_layout().pinned_width();
+        let hts = core.cms.hts();
+        let Some(column_layout) = hts.try_column_layout() else {
+            return;
+        };
+        let row_bg_width = column_layout.total_width().max(rect.width);
+        let pinned_width = column_layout.pinned_width();
+        let scrollable_slots: Vec<_> = column_layout.scrollable_slots().collect();
+        let pinned_slots: Vec<_> = column_layout.pinned_slots().collect();
+        let sep_slots: Vec<_> = column_layout.header_slots().collect();
 
         // PIXEL-SNAP: Floor the column base X so geometry-snapped column positions
         // land on pixel boundaries. Prevents sub-pixel jitter during window resize.
@@ -616,7 +626,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 };
                 let is_selected = core.is_selected(row_projection.row_id);
 
-                for slot in core.cms.hts().column_layout().scrollable_slots() {
+                for slot in &scrollable_slots {
                     // Skip dragged column — suppressed during drag-reorder.
                     if core.dragged_column_id == Some(slot.column_id) {
                         continue;
@@ -703,7 +713,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 cx.scene.push_rect(tint_rect, pinned_tint, 0, None);
             }
 
-            for slot in core.cms.hts().column_layout().pinned_slots() {
+            for slot in &pinned_slots {
                 // Skip dragged column — suppressed during drag-reorder.
                 if core.dragged_column_id == Some(slot.column_id) {
                     continue;
@@ -769,7 +779,6 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         // INV-RESIZE-SHARED-READONLY: Body observes resize state but never mutates it.
         // INV-RESIZE-VISUAL-CONSISTENCY: Header, body, footer render identically.
         // =====================================================================
-        let sep_slots: Vec<_> = core.cms.hts().column_layout().header_slots().collect();
         let inter_column_slots = &sep_slots[..sep_slots.len().saturating_sub(1)];
 
         // Boundary separator: last PinnedLeft slot = pinned→scrollable transition.
@@ -1007,8 +1016,8 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 );
 
                 // Per-column expansion decoration via CellPainter.
-                let exp_slots: Vec<_> = core.cms.hts().column_layout().header_slots().collect();
-                for slot in &exp_slots {
+                let exp_slots = &sep_slots;
+                for slot in exp_slots {
                     let col_x = if slot.scroll_domain == ColumnScrollDomain::Scrollable {
                         base_x + slot.x
                     } else {

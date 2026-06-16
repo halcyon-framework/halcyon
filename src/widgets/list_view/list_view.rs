@@ -884,9 +884,9 @@ impl<S: DataSource> ListView<S> {
     /// Get the current width of a column.
     fn get_column_width(&self, column_id: ColumnId) -> Option<f32> {
         let core = self.core.borrow();
-        core.column_model()
-            .get(column_id)
-            .map(|c| c.preferred_width)
+        let hts = core.cms.hts();
+        hts.try_column_layout()
+            .and_then(|layout| layout.get(column_id).map(|slot| slot.width))
     }
 
     /// Finalize resize and clean up all resize state.
@@ -2219,6 +2219,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
                                     // INV-MIN-WIDTH: apply_column_width handles all clamping.
                                     self.apply_column_width(column_id, new_width);
+                                    cx.invalidate_layout();
 
                                     // Mark Body dirty so it re-resolves geometry with new column width.
                                     // INV-RESIZE-LAYOUT: Body.layout() calls resolve_layout_geometry
@@ -2261,6 +2262,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                 let delta_x = pe.global_pos.0 - start_x;
                                 let new_width = initial_width + delta_x;
                                 self.apply_column_width(column_id, new_width);
+                                cx.invalidate_layout();
 
                                 // Mark Body dirty so it re-resolves geometry with new column width.
                                 if let Some(body_id) = self.core.borrow().body_widget_id {
@@ -2415,9 +2417,11 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                                     .map_or(true, |c| c.resizable);
 
                                 if is_resizable {
-                                    // Get initial width for delta calculation.
-                                    let initial_width =
-                                        self.get_column_width(column_id).unwrap_or(100.0);
+                                    // Get resolved initial width for delta calculation.
+                                    let Some(initial_width) = self.get_column_width(column_id)
+                                    else {
+                                        return false;
+                                    };
 
                                     // Transition to Armed state.
                                     // INV-RESIZE-CAPTURE: No capture yet - only in Dragging.
@@ -2543,6 +2547,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
                             // Apply via same path as drag resize.
                             self.apply_column_width(column_id, auto_width);
+                            cx.invalidate_layout();
 
                             // Clear any armed state (double-click may arrive after single-click armed).
                             self.finalize_resize();
