@@ -522,14 +522,10 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             .as_ref()
             .map_or(0.0, |l| l.get());
         let hts = core.cms.hts();
-        let Some(column_layout) = hts.try_column_layout() else {
-            return;
-        };
-        let row_bg_width = column_layout.total_width().max(rect.width);
-        let pinned_width = column_layout.pinned_width();
-        let scrollable_slots: Vec<_> = column_layout.scrollable_slots().collect();
-        let pinned_slots: Vec<_> = column_layout.pinned_slots().collect();
-        let sep_slots: Vec<_> = column_layout.header_slots().collect();
+        let column_layout = hts.try_column_layout();
+        let row_bg_width = column_layout
+            .as_ref()
+            .map_or(rect.width, |layout| layout.total_width().max(rect.width));
 
         // PIXEL-SNAP: Floor the column base X so geometry-snapped column positions
         // land on pixel boundaries. Prevents sub-pixel jitter during window resize.
@@ -545,20 +541,22 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         let font_size = cx.theme.typography.font_size;
         let text_padding = cx.theme.list_geom.padding_x;
 
-        // Build list of expansion Y-ranges for separator segmentation.
-        // Separators must NOT paint through expansion regions.
-        let expansion_ranges: Vec<(f32, f32)> = realized_rows
-            .iter()
-            .filter_map(|rp| {
-                if self.host.is_mounted(rp.row_id) && rp.height > collapsed_h {
-                    let exp_top = rp.y_offset + collapsed_h;
-                    let exp_bottom = rp.y_offset + rp.height;
-                    Some((exp_top, exp_bottom))
-                } else {
-                    None
-                }
-            })
-            .collect();
+        let substrate_y = realized_rows
+            .first()
+            .map_or(rect.y, |row| rect.y + row.y_offset);
+        let visible_span_h = match (realized_rows.first(), realized_rows.last()) {
+            (Some(first), Some(last)) => last.y_offset + last.height - first.y_offset,
+            _ => 0.0,
+        };
+        let substrate_h = visible_span_h.max(self.viewport_height).max(0.0);
+        if substrate_h > 0.0 {
+            cx.scene.push_rect(
+                RectF::new(rect.x, substrate_y, row_bg_width, substrate_h),
+                list_colors.row_background,
+                0,
+                None,
+            );
+        }
 
         // =====================================================================
         // Pass 1: Row backgrounds and focus outlines (full width, no domain clip)
@@ -600,6 +598,29 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     .push_border_rect(row_rect, cx.theme.colors.borders.focus, 1.0, 4, None);
             }
         }
+
+        let Some(column_layout) = column_layout else {
+            return;
+        };
+        let pinned_width = column_layout.pinned_width();
+        let scrollable_slots: Vec<_> = column_layout.scrollable_slots().collect();
+        let pinned_slots: Vec<_> = column_layout.pinned_slots().collect();
+        let sep_slots: Vec<_> = column_layout.header_slots().collect();
+
+        // Build list of expansion Y-ranges for separator segmentation.
+        // Separators must NOT paint through expansion regions.
+        let expansion_ranges: Vec<(f32, f32)> = realized_rows
+            .iter()
+            .filter_map(|rp| {
+                if self.host.is_mounted(rp.row_id) && rp.height > collapsed_h {
+                    let exp_top = rp.y_offset + collapsed_h;
+                    let exp_bottom = rp.y_offset + rp.height;
+                    Some((exp_top, exp_bottom))
+                } else {
+                    None
+                }
+            })
+            .collect();
 
         // =====================================================================
         // Pass 2: Scrollable cells (clipped to area right of pinned boundary)

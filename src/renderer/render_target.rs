@@ -764,7 +764,7 @@ pub struct TargetDescriptor {
     /// Physical size (width, height) in physical pixels.
     pub physical_size: (u32, u32),
     /// Logical size (width, height) in logical pixels.
-    pub logical_size: (u32, u32),
+    pub logical_size: (f32, f32),
     /// Scale factor for this target.
     pub scale_factor: f32,
     /// Offset into globals buffer for this target (bytes).

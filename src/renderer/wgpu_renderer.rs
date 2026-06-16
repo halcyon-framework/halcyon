@@ -4377,8 +4377,8 @@ impl WgpuRenderer {
     fn prepare_rounded_clips(
         &mut self,
         frame: &FrameBatches,
-        logical_width: u32,
-        logical_height: u32,
+        logical_width: f32,
+        logical_height: f32,
     ) -> std::collections::HashMap<u64, u32> {
         use std::collections::HashMap;
 
@@ -4389,7 +4389,7 @@ impl WgpuRenderer {
         // Always include a "no clip" entry at index 0 for batches without clips
         // INV-SCISSOR-001: Use per-target dimensions, not renderer globals
         let no_clip_uniform = RoundedClipUniform::new(
-            [0.0, 0.0, logical_width as f32, logical_height as f32],
+            [0.0, 0.0, logical_width, logical_height],
             [0.0, 0.0, 0.0, 0.0],
             self.rounded_clip_aa_radius,
         );
@@ -4420,7 +4420,7 @@ impl WgpuRenderer {
             // INV-SCISSOR-001: Use per-target dimensions, not renderer globals
             let (rect_logical, radii_logical) = if batch.clip_state.is_none() {
                 (
-                    [0.0, 0.0, logical_width as f32, logical_height as f32],
+                    [0.0, 0.0, logical_width, logical_height],
                     [0.0, 0.0, 0.0, 0.0],
                 )
             } else if let Some(rounded) = &batch.clip_state.rounded {
@@ -4955,8 +4955,8 @@ impl WgpuRenderer {
 
             // Build sizes from compositor snapshot data only (no registry.get())
             // Logical size comes from compositor surface bounds
-            let logical_w = surface_desc.bounds.width as u32;
-            let logical_h = surface_desc.bounds.height as u32;
+            let logical_w = surface_desc.bounds.width;
+            let logical_h = surface_desc.bounds.height;
             let logical_size = (logical_w, logical_h);
 
             // INV-SCISSOR-001: Physical size from authoritative REGISTRY storage.
@@ -4991,7 +4991,7 @@ impl WgpuRenderer {
 
                 // INV-CM-002: logical_size must be non-zero
                 debug_assert!(
-                    logical_w > 0 && logical_h > 0,
+                    logical_w > 0.0 && logical_h > 0.0,
                     "INV-CM-002: logical_size must be non-zero for surface {:?}, got ({}, {})",
                     surface_id,
                     logical_w,
@@ -6077,15 +6077,15 @@ mod tests {
     /// This mirrors the logic in `clip_rect_to_scissor` for testing purposes.
     fn logical_rect_to_physical(
         rect: &RectF,
-        logical_width: u32,
-        logical_height: u32,
+        logical_width: f32,
+        logical_height: f32,
         scale_factor: f32,
     ) -> (u32, u32, u32, u32) {
         // Clamp in logical space first
         let logical_x = rect.x.max(0.0);
         let logical_y = rect.y.max(0.0);
-        let max_logical_w = (logical_width as f32 - logical_x).max(0.0);
-        let max_logical_h = (logical_height as f32 - logical_y).max(0.0);
+        let max_logical_w = (logical_width - logical_x).max(0.0);
+        let max_logical_h = (logical_height - logical_y).max(0.0);
         let logical_w = rect.width.max(0.0).min(max_logical_w);
         let logical_h = rect.height.max(0.0).min(max_logical_h);
 
@@ -6107,8 +6107,8 @@ mod tests {
 
         // Scale factor 2.0 (common for HiDPI displays)
         let scale_factor = 2.0;
-        let logical_width = 800;
-        let logical_height = 600;
+        let logical_width = 800.0;
+        let logical_height = 600.0;
 
         let (phys_x, phys_y, phys_w, phys_h) =
             logical_rect_to_physical(&abs_rect, logical_width, logical_height, scale_factor);
@@ -6132,8 +6132,8 @@ mod tests {
         // Rect extends beyond viewport (logical viewport is 100x100)
         let abs_rect = RectF::new(80.0, 90.0, 50.0, 50.0);
         let scale_factor = 1.5;
-        let logical_width = 100;
-        let logical_height = 100;
+        let logical_width = 100.0;
+        let logical_height = 100.0;
 
         let (phys_x, phys_y, phys_w, phys_h) =
             logical_rect_to_physical(&abs_rect, logical_width, logical_height, scale_factor);
@@ -6151,8 +6151,8 @@ mod tests {
     fn test_stage7_clamp_negative_coords() {
         let abs_rect = RectF::new(-10.0, -5.0, 50.0, 30.0);
         let scale_factor = 2.0;
-        let logical_width = 800;
-        let logical_height = 600;
+        let logical_width = 800.0;
+        let logical_height = 600.0;
 
         let (phys_x, phys_y, phys_w, phys_h) =
             logical_rect_to_physical(&abs_rect, logical_width, logical_height, scale_factor);

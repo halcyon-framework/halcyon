@@ -89,6 +89,18 @@ fn one_physical_px(scale: f32) -> f32 {
     1.0 / scale
 }
 
+fn finite_readout_width(constraints: Constraints, natural_width: f32) -> f32 {
+    let width = if constraints.max_width.is_finite() {
+        constraints.max_width
+    } else {
+        natural_width
+    };
+    width
+        .max(constraints.min_width)
+        .min(constraints.max_width)
+        .max(0.0)
+}
+
 fn readout_border(cx: &mut PaintContext, rect: RectF, color: Color, z: ZIndex) {
     let px = one_physical_px(cx.scene.scale_factor());
     cx.scene.push_border_rect(rect, color, px, z, None);
@@ -435,6 +447,11 @@ impl ReadoutTable {
         self.refresh_active_selection_text();
     }
 
+    fn natural_width(&self) -> f32 {
+        let column_width: f32 = self.columns.iter().map(|column| column.width).sum();
+        column_width + 16.0
+    }
+
     /// Paints a compact table into an existing readout surface.
     pub fn paint_table(&self, cx: &mut PaintContext, rect: RectF) {
         let colors = &cx.theme.colors;
@@ -637,7 +654,10 @@ impl Widget for ReadoutTable {
         _children: &[NodeId],
     ) -> LayoutResult {
         let height = 24.0 + self.rows.len() as f32 * 22.0 + 2.0;
-        self.layout_size = Size::new(constraints.max_width, height);
+        self.layout_size = Size::new(
+            finite_readout_width(constraints, self.natural_width()),
+            height,
+        );
         LayoutResult::fit(self.layout_size)
     }
 
@@ -847,6 +867,13 @@ impl StatusGrid {
             self.wide_rows.len(),
             !self.metrics.is_empty(),
         )
+    }
+
+    fn natural_width(&self) -> f32 {
+        let columns = self.columns.max(1);
+        let pad = 8.0;
+        let gap = 6.0;
+        pad * 2.0 + columns as f32 * 80.0 + gap * columns.saturating_sub(1) as f32
     }
 
     /// Paints a status grid into an existing readout surface.
@@ -1111,7 +1138,10 @@ impl Widget for StatusGrid {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        self.layout_size = Size::new(constraints.max_width, self.natural_height());
+        self.layout_size = Size::new(
+            finite_readout_width(constraints, self.natural_width()),
+            self.natural_height(),
+        );
         LayoutResult::fit(self.layout_size)
     }
 
@@ -1392,6 +1422,11 @@ impl KeyValueStrip {
         10.0 + rows as f32 * 24.0
     }
 
+    fn natural_width(&self) -> f32 {
+        let columns = self.columns.max(1);
+        16.0 + columns as f32 * 160.0 + 6.0 * columns.saturating_sub(1) as f32
+    }
+
     /// Paints the strip into an existing readout surface.
     pub fn paint_strip(&self, cx: &mut PaintContext, rect: RectF) {
         let colors = &cx.theme.colors;
@@ -1535,7 +1570,10 @@ impl Widget for KeyValueStrip {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        self.layout_size = Size::new(constraints.max_width, self.natural_height());
+        self.layout_size = Size::new(
+            finite_readout_width(constraints, self.natural_width()),
+            self.natural_height(),
+        );
         LayoutResult::fit(self.layout_size)
     }
 

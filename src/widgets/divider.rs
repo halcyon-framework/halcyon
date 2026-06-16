@@ -63,14 +63,24 @@ impl Widget for Divider {
         _children: &[NodeId],
     ) -> LayoutResult {
         let thickness = cx.theme.geometry.divider.thickness;
+        let span_width = if constraints.max_width.is_finite() {
+            constraints.max_width
+        } else {
+            constraints.min_width
+        };
+        let span_height = if constraints.max_height.is_finite() {
+            constraints.max_height
+        } else {
+            constraints.min_height
+        };
         let size = match self.orientation {
             Orientation::Horizontal => Size::new(
-                constraints.max_width,
+                span_width,
                 thickness.clamp(constraints.min_height, constraints.max_height),
             ),
             Orientation::Vertical => Size::new(
                 thickness.clamp(constraints.min_width, constraints.max_width),
-                constraints.max_height,
+                span_height,
             ),
         };
         LayoutResult::fit(size)

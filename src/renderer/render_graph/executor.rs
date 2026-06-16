@@ -23,9 +23,9 @@ pub struct FrameConstants {
     /// Physical height in pixels.
     pub physical_height: u32,
     /// Logical width in pixels.
-    pub logical_width: u32,
+    pub logical_width: f32,
     /// Logical height in pixels.
-    pub logical_height: u32,
+    pub logical_height: f32,
     /// Scale factor (physical / logical).
     pub scale_factor: f32,
     /// Clear color for render passes.
@@ -77,8 +77,8 @@ impl FrameConstants {
                 // Clamp in logical space first
                 let logical_x = rect.x.max(0.0);
                 let logical_y = rect.y.max(0.0);
-                let max_logical_w = (self.logical_width as f32 - logical_x).max(0.0);
-                let max_logical_h = (self.logical_height as f32 - logical_y).max(0.0);
+                let max_logical_w = (self.logical_width - logical_x).max(0.0);
+                let max_logical_h = (self.logical_height - logical_y).max(0.0);
                 let logical_w = rect.width.max(0.0).min(max_logical_w);
                 let logical_h = rect.height.max(0.0).min(max_logical_h);
 

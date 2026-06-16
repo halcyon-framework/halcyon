@@ -158,8 +158,8 @@ mod tests {
             physical_height: 600,
             background_width: 800,
             background_height: 600,
-            logical_width: 800,
-            logical_height: 600,
+            logical_width: 800.0,
+            logical_height: 600.0,
             scale_factor: 1.0,
             clear_color: Color::BLACK,
         };
@@ -185,8 +185,8 @@ mod tests {
             physical_height: 600,
             background_width: 800,
             background_height: 600,
-            logical_width: 800,
-            logical_height: 600,
+            logical_width: 800.0,
+            logical_height: 600.0,
             scale_factor: 1.0,
             clear_color: Color::BLACK,
         };
@@ -203,6 +203,29 @@ mod tests {
             scale_factor: _,
             clear_color: _,
         } = constants;
+    }
+
+    #[test]
+    fn frame_constants_scissor_preserves_fractional_logical_extent() {
+        let scale_factor = 1.5;
+        let logical_width = 1201.0 / scale_factor;
+        let constants = FrameConstants {
+            viewport_size: [1201.0, 900.0],
+            physical_width: 1201,
+            physical_height: 900,
+            background_width: 1201,
+            background_height: 900,
+            logical_width,
+            logical_height: 900.0 / scale_factor,
+            scale_factor,
+            clear_color: Color::BLACK,
+        };
+
+        let scissor =
+            constants.clip_rect_to_scissor(Some(&RectF::new(0.0, 0.0, logical_width, 100.0)));
+
+        assert_eq!(scissor.0, 0);
+        assert_eq!(scissor.2, 1201);
     }
 
     /// PASSDRAWSCOPE ABI GUARD: Variant set is frozen.
@@ -343,7 +366,7 @@ mod tests {
     #[test]
     fn frame_constants_size_bounded() {
         let size = std::mem::size_of::<FrameConstants>();
-        // Contains: [f32;2] + 4 u32s + f32 + Color
+        // Contains: [f32;2] + 2 u32s + 3 f32s + Color
         assert!(
             size <= 64,
             "FrameConstants size changed unexpectedly: {} bytes. ABI drift?",
@@ -461,8 +484,8 @@ mod tests {
         // - viewport_size: [f32; 2]
         // - physical_width: u32
         // - physical_height: u32
-        // - logical_width: u32
-        // - logical_height: u32
+        // - logical_width: f32
+        // - logical_height: f32
         // - scale_factor: f32
         // - clear_color: Color
 
@@ -742,8 +765,8 @@ mod tests {
             physical_height: 600,
             background_width: 800,
             background_height: 600,
-            logical_width: 800,
-            logical_height: 600,
+            logical_width: 800.0,
+            logical_height: 600.0,
             scale_factor: 1.0,
             clear_color: Color::BLACK,
         };

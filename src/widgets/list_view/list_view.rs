@@ -1496,10 +1496,6 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
         let core = self.core.borrow();
 
-        // Paint overall background.
-        cx.scene
-            .push_rect(rect, cx.theme.colors.surfaces.content, 0, None);
-
         let (pinned_width, all_header_slots, scrollable_slots, pinned_slots) = {
             let hts = core.cms.hts();
             let Some(column_layout) = hts.try_column_layout() else {

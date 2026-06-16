@@ -146,7 +146,7 @@ pub struct ScrollArea {
     // =========================================================================
     //
     // INV-SCROLLBAR-CONTAINER-SPACE: container_size used for scrollbar geometry.
-    // INV-VIEWPORT-ORIGIN-ZERO: viewport_extent = container (clip at origin).
+    // INV-VIEWPORT-ORIGIN-ZERO: child clip covers the full container at origin.
     // INV-NO-FROZEN-GUTTER: content_offset positions child, clip is at (0,0).
     //
     // container_size: Full allocation from parent (scrollbar positioning)
@@ -1948,14 +1948,16 @@ impl Widget for ScrollArea {
         // the inset is visible. As scroll increases, the inset scrolls away and
         // content can reach the container edge.
         //
-        // viewport_extent = container_size (set in layout), so this returns
-        // (0, 0, container.width, container.height).
+        // Child clipping is visible-viewport geometry, not scroll-domain
+        // geometry. `state.viewport_extent` may subtract overlay scrollbar
+        // occlusion for max-scroll/thumb math; using it here creates a frozen
+        // gutter where body content is clipped narrower than its header/footer.
         // =======================================================================
         Some(RectF::new(
             0.0,
             0.0,
-            self.state.viewport_extent.width,
-            self.state.viewport_extent.height,
+            self.container_size.width,
+            self.container_size.height,
         ))
     }
 
@@ -2046,7 +2048,7 @@ impl ScrollArea {
         //   - scrollbar.layout(): widget_rect = container, viewport for max_scroll only
         //
         // INV-VIEWPORT-CONTENT-ONLY:
-        //   viewport_extent is for scroll math and clipping only.
+        //   viewport_extent is for scroll math only.
         //   MUST NOT be used for scrollbar track/hit geometry.
         //
         // =======================================================================
@@ -2067,8 +2069,8 @@ impl ScrollArea {
         let viewport = self.state.viewport_extent;
         let content = self.state.content_extent;
 
-        // INV-ROOT-INSET-SCROLLABLE: rect and viewport both equal container_size.
-        // This assertion is trivially true now but kept for documentation.
+        // INV-ROOT-INSET-SCROLLABLE: scrollbar geometry stays in container
+        // space even when viewport is reduced for occlusion-aware scroll math.
         debug_assert!(
             rect.width >= viewport.width - 0.1,
             "ScrollArea paint: rect.width ({}) must be >= viewport.width ({})",

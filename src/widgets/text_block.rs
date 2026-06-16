@@ -292,11 +292,19 @@ impl Widget for TextBlock {
                 vec![Line::empty(canonical_metrics)]
             };
 
-            // Compute total height from paragraph line metrics
+            // Compute natural extent from paragraph line metrics. A finite
+            // parent width is a fill-width allocation; an unbounded measurement
+            // must report shaped text width, never the infinity sentinel.
+            let natural_width = self.lines.iter().map(|line| line.width).fold(0.0, f32::max);
+            let resolved_width = if max_width.is_finite() {
+                max_width
+            } else {
+                natural_width
+            };
             let total_height: f32 = self.lines.iter().map(|l| l.height).sum();
 
             self.cached_width = max_width;
-            self.cached_size = Size::new(max_width, total_height);
+            self.cached_size = Size::new(resolved_width, total_height);
         }
 
         // Cache constrained size for clip_bounds.
