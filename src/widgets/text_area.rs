@@ -282,6 +282,26 @@ impl TextArea {
         }
     }
 
+    fn finite_nonnegative(value: f32, fallback: f32) -> f32 {
+        if value.is_finite() && value >= 0.0 {
+            value
+        } else if fallback.is_finite() && fallback >= 0.0 {
+            fallback
+        } else {
+            0.0
+        }
+    }
+
+    fn finite_positive(value: f32, fallback: f32) -> f32 {
+        if value.is_finite() && value > 0.0 {
+            value
+        } else if fallback.is_finite() && fallback > 0.0 {
+            fallback
+        } else {
+            1.0
+        }
+    }
+
     pub fn new() -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -1439,34 +1459,40 @@ impl Widget for TextArea {
         // All consumers (paint_overlay, handle_scrollbar_down, update_scrollbar_hover,
         // ScrollbarV/H::layout helper) read from config, never theme directly.
         // =======================================================================
-        self.scrollbar_v.config.thickness = cx.theme.scrollbar_geom.thickness;
-        self.scrollbar_v.config.corner_radius = cx.theme.scrollbar_geom.corner_radius;
-        self.scrollbar_v.config.min_thumb_size = cx.theme.scrollbar_geom.min_thumb_size;
-        self.scrollbar_v.config.hit_expansion = cx.theme.scrollbar_geom.hit_expansion;
-        self.scrollbar_h.config.thickness = cx.theme.scrollbar_geom.thickness;
-        self.scrollbar_h.config.corner_radius = cx.theme.scrollbar_geom.corner_radius;
-        self.scrollbar_h.config.min_thumb_size = cx.theme.scrollbar_geom.min_thumb_size;
-        self.scrollbar_h.config.hit_expansion = cx.theme.scrollbar_geom.hit_expansion;
+        self.scrollbar_v.config.thickness =
+            Self::finite_nonnegative(cx.theme.scrollbar_geom.thickness, 0.0);
+        self.scrollbar_v.config.corner_radius =
+            Self::finite_nonnegative(cx.theme.scrollbar_geom.corner_radius, 0.0);
+        self.scrollbar_v.config.min_thumb_size =
+            Self::finite_nonnegative(cx.theme.scrollbar_geom.min_thumb_size, 0.0);
+        self.scrollbar_v.config.hit_expansion =
+            Self::finite_nonnegative(cx.theme.scrollbar_geom.hit_expansion, 0.0);
+        self.scrollbar_h.config.thickness = self.scrollbar_v.config.thickness;
+        self.scrollbar_h.config.corner_radius = self.scrollbar_v.config.corner_radius;
+        self.scrollbar_h.config.min_thumb_size = self.scrollbar_v.config.min_thumb_size;
+        self.scrollbar_h.config.hit_expansion = self.scrollbar_v.config.hit_expansion;
 
         // INV-GEOM-SYNC-TEXTAREA: Theme geometry sync (CANONICAL LOCATION)
         // Theme → cached field sync for event handler and text_viewport use.
         // Paint/event code MUST NOT read theme directly for geometry.
-        self.padding = cx.theme.padding.m;
-        self.caret_margin = cx.theme.typography.caret_margin;
-        self.gutter_gap = cx.theme.spacing.xxs;
-        self.caret_thickness = cx.theme.typography.caret_thickness;
-        self.selection_y_offset = cx.theme.typography.selection_y_offset;
-        self.empty_line_selection_width = cx.theme.typography.empty_line_selection_width;
+        self.padding = Self::finite_nonnegative(cx.theme.padding.m, 0.0);
+        self.caret_margin = Self::finite_nonnegative(cx.theme.typography.caret_margin, 0.0);
+        self.gutter_gap = Self::finite_nonnegative(cx.theme.spacing.xxs, 0.0);
+        self.caret_thickness = Self::finite_positive(cx.theme.typography.caret_thickness, 1.0);
+        self.selection_y_offset =
+            Self::finite_nonnegative(cx.theme.typography.selection_y_offset, 0.0);
+        self.empty_line_selection_width =
+            Self::finite_nonnegative(cx.theme.typography.empty_line_selection_width, 0.0);
 
-        let font_size = cx.theme.typography.font_size;
+        let font_size = Self::finite_positive(cx.theme.typography.font_size, 13.0);
         let metrics = cx.text_engine.font_metrics(font_size);
-        self.ascent = metrics.ascent;
-        self.descent = metrics.descent;
+        self.ascent = Self::finite_nonnegative(metrics.ascent, font_size * 0.8);
+        self.descent = Self::finite_nonnegative(metrics.descent, font_size * 0.2);
         // Scroll margin: 2 lines of context above/below caret
         self.scroll_margin = (self.ascent + self.descent) * 2.0;
 
         // Text viewport width (inside padding)
-        let max_width = constraints.max_width;
+        let max_width = Self::finite_nonnegative(constraints.max_width, 0.0);
         let text_width = (max_width - self.padding * 2.0).max(0.0);
 
         let doc = &self.state.document;
@@ -1482,7 +1508,7 @@ impl Widget for TextArea {
         let cache = &mut self.state.layout_cache;
         cache.set_font_size(font_size);
         cache.set_color(cx.theme.colors.typography.primary);
-        cache.set_caret_thickness(cx.theme.typography.caret_thickness);
+        cache.set_caret_thickness(self.caret_thickness);
 
         // =======================================================================
         // INV-TEXTAREA-TIGHT-WIDTH: Only rebuild on tight-width layout passes.
@@ -1535,10 +1561,11 @@ impl Widget for TextArea {
         }
 
         // Compute content height (text content plus padding)
-        let content_height = cache.content_height() + self.padding * 2.0;
+        let cache_content_height = Self::finite_nonnegative(cache.content_height(), 0.0);
+        let content_height = cache_content_height + self.padding * 2.0;
 
         // Widget size: width from constraints, height from policy
-        let width = constraints.max_width;
+        let width = max_width;
 
         // HEIGHT POLICY:
         // 1. fixed_height: always use this height (scroll when content exceeds)
@@ -1554,13 +1581,24 @@ impl Widget for TextArea {
         // Without this, viewport == content → no scroll possible.
         let policy_height = if let Some(fixed) = self.config.fixed_height {
             // Fixed height mode: always use this
-            fixed
+            Self::finite_nonnegative(fixed, self.config.min_height)
         } else {
             // Auto-grow mode: grow with content, clamped by min/max
-            let min_h = self.config.min_height;
-            let config_max = self.config.max_height.unwrap_or(f32::INFINITY);
+            let configured_min = Self::finite_nonnegative(self.config.min_height, 0.0);
+            let config_max = self
+                .config
+                .max_height
+                .filter(|h| h.is_finite() && *h >= 0.0)
+                .unwrap_or(f32::INFINITY);
             // CRITICAL: Also respect parent's layout constraint
-            let max_h = config_max.min(constraints.max_height);
+            let constraint_max =
+                if constraints.max_height.is_finite() && constraints.max_height >= 0.0 {
+                    constraints.max_height
+                } else {
+                    f32::INFINITY
+                };
+            let max_h = config_max.min(constraint_max);
+            let min_h = configured_min.min(max_h);
             content_height.clamp(min_h, max_h)
         };
 
@@ -1568,9 +1606,12 @@ impl Widget for TextArea {
         // BUG FIX: Previous code only set bounded_height on first layout (when None), causing
         // widget height to be frozen during resize. Now we update cache whenever constraints
         // are bounded, and only use cache when constraints are infinite (Flex second pass).
-        let height = if constraints.max_height.is_infinite() {
+        let height = if !constraints.max_height.is_finite() {
             // Flex second pass: use cached height to avoid using INFINITY
-            self.bounded_height.get().unwrap_or(policy_height)
+            self.bounded_height
+                .get()
+                .filter(|h| h.is_finite() && *h >= 0.0)
+                .unwrap_or(policy_height)
         } else {
             // Bounded constraints (real resize or first pass): use fresh policy_height
             self.bounded_height.set(Some(policy_height));
@@ -1580,8 +1621,8 @@ impl Widget for TextArea {
         // Update scroll container sizes
         // S1.INV5: Use actual content width for horizontal scroll support
         // Capture cache values before releasing borrow
-        let cache_content_width = cache.content_width();
-        let cache_content_height = cache.content_height();
+        let cache_content_width = Self::finite_nonnegative(cache.content_width(), 0.0);
+        let cache_content_height = Self::finite_nonnegative(cache.content_height(), 0.0);
         let _cache_doc_len = cache.cached_doc_len();
 
         // INV-VIEWPORT-FRESH: Compute viewport using FRESH cache values for scrollbar visibility.
@@ -1591,7 +1632,8 @@ impl Widget for TextArea {
 
         // Base viewport from current layout (widget minus padding)
         let base_vp_width = text_width;
-        let base_vp_height = if constraints.max_height.is_finite() {
+        let base_vp_height = if constraints.max_height.is_finite() && constraints.max_height >= 0.0
+        {
             (constraints.max_height - self.padding * 2.0).max(0.0)
         } else {
             (height - self.padding * 2.0).max(0.0)
@@ -1601,7 +1643,7 @@ impl Widget for TextArea {
         let v_scrollbar_visible = cache_content_height > base_vp_height;
         let h_scrollbar_visible = cache_content_width > base_vp_width;
 
-        let scrollbar_thickness = self.scrollbar_v.config.thickness;
+        let scrollbar_thickness = Self::finite_nonnegative(self.scrollbar_v.config.thickness, 0.0);
         let stable_vp_width = if v_scrollbar_visible {
             (base_vp_width - scrollbar_thickness - self.gutter_gap).max(0.0)
         } else {
@@ -3628,5 +3670,106 @@ impl TextArea {
             pointer_type: crate::core::event::PointerType::Mouse,
         };
         self.update_scrollbar_hover(&pe);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::paint::{Color, PaintSink, TextBackgroundSpan};
+    use crate::core::text_engine::{GlyphRun, TextEngine, TextMetrics};
+    use crate::core::theme::Theme;
+
+    struct NonFiniteMetricsEngine;
+
+    impl TextEngine for NonFiniteMetricsEngine {
+        fn measure(&mut self, _text: &str, _font_size: f32) -> (f32, f32) {
+            (f32::NAN, f32::NAN)
+        }
+
+        fn metrics(&mut self, _text: &str, _font_size: f32) -> TextMetrics {
+            TextMetrics {
+                ascent: f32::NAN,
+                descent: f32::NAN,
+                line_gap: f32::NAN,
+                line_height: f32::NAN,
+            }
+        }
+
+        fn shape(&mut self, text: &str, font_size: f32) -> GlyphRun {
+            GlyphRun {
+                glyphs: Vec::new(),
+                width: 0.0,
+                height: f32::NAN,
+                text: text.to_string(),
+                font_size,
+                ascent: f32::NAN,
+                descent: f32::NAN,
+            }
+        }
+
+        fn draw(
+            &mut self,
+            _run: &GlyphRun,
+            _x: f32,
+            _y: f32,
+            _color: Color,
+            _sink: &mut dyn PaintSink,
+        ) {
+        }
+
+        fn draw_with_backgrounds(
+            &mut self,
+            _run: &GlyphRun,
+            _x: f32,
+            _y: f32,
+            _color: Color,
+            _backgrounds: Vec<TextBackgroundSpan>,
+            _sink: &mut dyn PaintSink,
+        ) {
+        }
+    }
+
+    fn layout_text_area(
+        text_area: &mut TextArea,
+        engine: &mut NonFiniteMetricsEngine,
+        constraints: Constraints,
+    ) -> LayoutResult {
+        let mut tree = WidgetTree::new();
+        let theme = Theme::default();
+        let mut cx = LayoutContext::new(&mut tree, engine, &theme);
+        text_area.layout(&mut cx, constraints, &[])
+    }
+
+    #[test]
+    fn layout_returns_finite_size_with_non_finite_text_metrics() {
+        let mut text_area = TextArea::new();
+        let mut engine = NonFiniteMetricsEngine;
+        let result = layout_text_area(
+            &mut text_area,
+            &mut engine,
+            Constraints::new(0.0, 200.0, 0.0, 120.0),
+        );
+
+        assert!(result.size.width.is_finite());
+        assert!(result.size.height.is_finite());
+        assert!(text_area.layout_rect.width.is_finite());
+        assert!(text_area.layout_rect.height.is_finite());
+    }
+
+    #[test]
+    fn layout_does_not_reuse_non_finite_bounded_height() {
+        let mut text_area = TextArea::new();
+        text_area.bounded_height.set(Some(f32::NAN));
+
+        let mut engine = NonFiniteMetricsEngine;
+        let result = layout_text_area(
+            &mut text_area,
+            &mut engine,
+            Constraints::new(0.0, 200.0, 0.0, f32::INFINITY),
+        );
+
+        assert!(result.size.height.is_finite());
+        assert!(text_area.layout_rect.height.is_finite());
     }
 }
