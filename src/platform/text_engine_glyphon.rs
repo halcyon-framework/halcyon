@@ -5,8 +5,10 @@ use crate::platform::font_loader::load_inter_font;
 use crate::renderer::glyph_atlas::GlyphMetrics;
 use glyphon::fontdb;
 use glyphon::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
+
+const SHAPE_CACHE_CAPACITY: usize = 4096;
 
 /// Key for shape cache lookups
 #[derive(Clone)]
@@ -53,6 +55,7 @@ pub struct GlyphonTextEngine {
     font_system: FontSystem,
     swash_cache: SwashCache,
     shape_cache: HashMap<ShapeKey, ShapeCacheEntry>,
+    shape_cache_order: VecDeque<ShapeKey>,
     /// Cached font metrics (ascent, descent, line_gap) per font_size
     font_metrics_cache: HashMap<u32, TextMetrics>,
     /// Cached raw font data for metric extraction
@@ -70,6 +73,7 @@ impl GlyphonTextEngine {
             font_system,
             swash_cache: SwashCache::new(),
             shape_cache: HashMap::new(),
+            shape_cache_order: VecDeque::new(),
             font_metrics_cache: HashMap::new(),
             font_data: None,
         };
@@ -344,14 +348,25 @@ impl GlyphonTextEngine {
             descent: font_metrics.descent,
         };
 
-        // Cache the result
         let entry = ShapeCacheEntry {
             run: run.clone(),
             metrics: font_metrics,
         };
-        self.shape_cache.insert(key, entry);
+        self.insert_cache_entry(key, entry);
 
         (run, font_metrics)
+    }
+
+    fn insert_cache_entry(&mut self, key: ShapeKey, entry: ShapeCacheEntry) {
+        while self.shape_cache.len() >= SHAPE_CACHE_CAPACITY {
+            let Some(oldest) = self.shape_cache_order.pop_front() else {
+                self.shape_cache.clear();
+                break;
+            };
+            self.shape_cache.remove(&oldest);
+        }
+        self.shape_cache_order.push_back(key.clone());
+        self.shape_cache.insert(key, entry);
     }
 }
 

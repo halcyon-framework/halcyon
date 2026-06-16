@@ -10,9 +10,11 @@ use crate::core::text_engine::{Glyph, GlyphRun, TextEngine, TextMetrics};
 use crate::core::text_shaper::TextShaper;
 use crate::platform::native_font_backend::NativeFontBackend;
 use crate::renderer::glyph_atlas::GlyphKey;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
+
+const SHAPE_CACHE_CAPACITY: usize = 4096;
 
 /// Cache key for shaped text results.
 #[derive(Clone)]
@@ -64,6 +66,7 @@ pub struct BackendTextEngine<B: NativeFontBackend> {
     /// Font ID for glyph keys (from the loaded font)
     font_id: u64,
     shape_cache: HashMap<ShapeKey, ShapeCacheEntry>,
+    shape_cache_order: VecDeque<ShapeKey>,
     /// Current scale factor (logical → physical).
     /// Default 1.0, updated by renderer when known.
     scale: f32,
@@ -80,6 +83,7 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
             shaper: None,
             font_id: 0,
             shape_cache: HashMap::new(),
+            shape_cache_order: VecDeque::new(),
             scale: 1.0,
         }
     }
@@ -92,6 +96,7 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
         self.font_id = font_id;
         // Clear cache since shaper changed
         self.shape_cache.clear();
+        self.shape_cache_order.clear();
     }
 
     /// Check if a shaper is configured.
@@ -106,6 +111,7 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
         if (self.scale - scale).abs() > 0.001 {
             // Scale changed - invalidate cache
             self.shape_cache.clear();
+            self.shape_cache_order.clear();
             self.scale = scale;
         }
     }
@@ -212,15 +218,26 @@ impl<B: NativeFontBackend> BackendTextEngine<B> {
             descent: metrics.descent,
         };
 
-        // Cache
         let entry = ShapeCacheEntry {
             run: run.clone(),
             metrics,
             glyph_keys: glyph_keys.clone(),
         };
-        self.shape_cache.insert(key, entry);
+        self.insert_cache_entry(key, entry);
 
         (run, metrics, glyph_keys)
+    }
+
+    fn insert_cache_entry(&mut self, key: ShapeKey, entry: ShapeCacheEntry) {
+        while self.shape_cache.len() >= SHAPE_CACHE_CAPACITY {
+            let Some(oldest) = self.shape_cache_order.pop_front() else {
+                self.shape_cache.clear();
+                break;
+            };
+            self.shape_cache.remove(&oldest);
+        }
+        self.shape_cache_order.push_back(key.clone());
+        self.shape_cache.insert(key, entry);
     }
 
     /// Shape text and return glyph keys for rasterization.

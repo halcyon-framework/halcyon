@@ -19,9 +19,11 @@ use crate::core::text_shaper::TextShaper;
 use crate::platform::font_manager::FontWeight;
 use crate::platform::system_font_provider;
 use crate::renderer::glyph_atlas::GlyphKey;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
+
+const SHAPE_CACHE_CAPACITY: usize = 4096;
 
 // ============================================================================
 // SPEC-HAL-103 Stage 2: FontIdentity - Generic font identification
@@ -215,6 +217,7 @@ pub struct FontManagerTextEngine {
     identity: FontIdentity,
     /// Shape cache
     shape_cache: HashMap<ShapeKey, ShapeCacheEntry>,
+    shape_cache_order: VecDeque<ShapeKey>,
     /// Current scale factor
     scale: f32,
 }
@@ -261,6 +264,7 @@ impl FontManagerTextEngine {
             font_id,
             identity,
             shape_cache: HashMap::new(),
+            shape_cache_order: VecDeque::new(),
             scale: 1.0,
         }
     }
@@ -302,6 +306,7 @@ impl FontManagerTextEngine {
                 font_id,
                 identity,
                 shape_cache: HashMap::new(),
+                shape_cache_order: VecDeque::new(),
                 scale: 1.0,
             };
         }
@@ -340,6 +345,7 @@ impl FontManagerTextEngine {
             font_id,
             identity,
             shape_cache: HashMap::new(),
+            shape_cache_order: VecDeque::new(),
             scale: 1.0,
         })
     }
@@ -398,6 +404,7 @@ impl FontManagerTextEngine {
     pub fn set_scale(&mut self, scale: f32) {
         if (self.scale - scale).abs() > 0.001 {
             self.shape_cache.clear();
+            self.shape_cache_order.clear();
             self.scale = scale;
         }
     }
@@ -462,15 +469,26 @@ impl FontManagerTextEngine {
             descent: metrics.descent,
         };
 
-        // Cache
         let entry = ShapeCacheEntry {
             run: run.clone(),
             metrics,
             glyph_keys: glyph_keys.clone(),
         };
-        self.shape_cache.insert(key, entry);
+        self.insert_cache_entry(key, entry);
 
         (run, metrics, glyph_keys)
+    }
+
+    fn insert_cache_entry(&mut self, key: ShapeKey, entry: ShapeCacheEntry) {
+        while self.shape_cache.len() >= SHAPE_CACHE_CAPACITY {
+            let Some(oldest) = self.shape_cache_order.pop_front() else {
+                self.shape_cache.clear();
+                break;
+            };
+            self.shape_cache.remove(&oldest);
+        }
+        self.shape_cache_order.push_back(key.clone());
+        self.shape_cache.insert(key, entry);
     }
 
     /// Get font metrics for a given size.
