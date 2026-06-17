@@ -2140,9 +2140,7 @@ impl Theme {
 
 impl Default for Theme {
     fn default() -> Self {
-        // SPEC-HAL-332 Principle 1: Dark First. The framework default
-        // theme is dark; light theme is a service mode. See SPEC-HAL-332
-        // §4 Principle 1 for full rationale.
-        Self::dark()
+        // The framework default theme is light.
+        Self::light()
     }
 }
