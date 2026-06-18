@@ -122,10 +122,22 @@ pub struct ListViewResizeProbeSnapshot {
     pub frame_number: u64,
     pub settle_boundary: InteractionSettleBoundary,
     pub snapshot_reason: String,
+    pub widget_id: u64,
+    pub root_rect: ListViewResizeRectProbe,
+    pub header_rect: ListViewResizeRectProbe,
+    pub body_rect: ListViewResizeRectProbe,
+    pub footer_rect: ListViewResizeRectProbe,
     pub horizontal_scroll: f32,
+    pub vertical_scroll_offset: f32,
+    pub resize_state: String,
+    pub active_resize_separator: Option<ColumnId>,
+    pub hovered_separator: Option<ColumnId>,
+    pub pointer_in_expansion_region: bool,
     pub columns: Vec<ListViewResizeColumnProbe>,
     pub separators: Vec<ListViewResizeSeparatorProbe>,
     pub realized_rows: Vec<ListViewResizeRealizedRowProbe>,
+    pub selected_rows: Vec<u64>,
+    pub focused_row: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -312,8 +324,9 @@ impl ListViewResizeFixture {
 pub fn list_view_resize_probe_snapshot(
     list_view: &ListView<ListViewResizeFixtureSource>,
     columns: ListViewResizeFixtureColumns,
-    horizontal_scroll: f32,
 ) -> ListViewResizeProbeSnapshot {
+    let structure = list_view.test_structural_probe_entry();
+    let horizontal_scroll = structure.horizontal_scroll_offset;
     let columns = list_view_resize_probe_columns(list_view, columns);
     let realized_rows = list_view_resize_realized_rows(list_view, &columns);
     let mut separators = Vec::new();
@@ -348,10 +361,22 @@ pub fn list_view_resize_probe_snapshot(
         frame_number: 0,
         settle_boundary: InteractionSettleBoundary::Reconcile,
         snapshot_reason: LIST_VIEW_RESIZE_PROBE_SNAPSHOT_REASON.to_string(),
+        widget_id: structure.widget_id,
+        root_rect: ListViewResizeRectProbe::from(structure.root_rect),
+        header_rect: ListViewResizeRectProbe::from(structure.header_rect),
+        body_rect: ListViewResizeRectProbe::from(structure.body_rect),
+        footer_rect: ListViewResizeRectProbe::from(structure.footer_rect),
         horizontal_scroll,
+        vertical_scroll_offset: structure.vertical_scroll_offset,
+        resize_state: structure.resize_state.to_string(),
+        active_resize_separator: structure.active_resize_separator,
+        hovered_separator: structure.hovered_separator,
+        pointer_in_expansion_region: structure.pointer_in_expansion_region,
         columns,
         separators,
         realized_rows,
+        selected_rows: structure.selected_rows,
+        focused_row: structure.focused_row,
     }
 }
 
@@ -860,7 +885,37 @@ mod tests {
             snapshot.snapshot_reason,
             LIST_VIEW_RESIZE_PROBE_SNAPSHOT_REASON
         );
+        assert!(snapshot.widget_id > 0);
+        assert_eq!(snapshot.root_rect.x, 0.0);
+        assert_eq!(snapshot.root_rect.y, 0.0);
+        assert_eq!(snapshot.root_rect.width, LIST_VIEW_RESIZE_WINDOW_WIDTH);
+        assert_eq!(snapshot.root_rect.height, LIST_VIEW_RESIZE_WINDOW_HEIGHT);
+        assert_eq!(snapshot.header_rect.x, 0.0);
+        assert_eq!(snapshot.header_rect.y, 0.0);
+        assert_eq!(snapshot.header_rect.width, LIST_VIEW_RESIZE_WINDOW_WIDTH);
+        assert_eq!(snapshot.header_rect.height, 24.0);
+        assert_eq!(snapshot.body_rect.x, 0.0);
+        assert_eq!(snapshot.body_rect.y, 24.0);
+        assert_eq!(snapshot.body_rect.width, LIST_VIEW_RESIZE_WINDOW_WIDTH);
+        assert_eq!(
+            snapshot.body_rect.height,
+            LIST_VIEW_RESIZE_WINDOW_HEIGHT - 24.0 - LIST_VIEW_RESIZE_FOOTER_HEIGHT
+        );
+        assert_eq!(snapshot.footer_rect.x, 0.0);
+        assert_eq!(
+            snapshot.footer_rect.y,
+            LIST_VIEW_RESIZE_WINDOW_HEIGHT - LIST_VIEW_RESIZE_FOOTER_HEIGHT
+        );
+        assert_eq!(snapshot.footer_rect.width, LIST_VIEW_RESIZE_WINDOW_WIDTH);
+        assert_eq!(snapshot.footer_rect.height, LIST_VIEW_RESIZE_FOOTER_HEIGHT);
         assert_eq!(snapshot.horizontal_scroll, 0.0);
+        assert_eq!(snapshot.vertical_scroll_offset, 0.0);
+        assert_eq!(snapshot.resize_state, "idle");
+        assert_eq!(snapshot.active_resize_separator, None);
+        assert_eq!(snapshot.hovered_separator, None);
+        assert!(!snapshot.pointer_in_expansion_region);
+        assert!(snapshot.selected_rows.is_empty());
+        assert_eq!(snapshot.focused_row, None);
         assert_eq!(snapshot.columns.len(), 5);
         assert_eq!(snapshot.separators.len(), 4);
         assert_eq!(
@@ -955,6 +1010,16 @@ mod tests {
             json["snapshot_reason"],
             LIST_VIEW_RESIZE_PROBE_SNAPSHOT_REASON
         );
+        assert_eq!(json["root_rect"]["width"], LIST_VIEW_RESIZE_WINDOW_WIDTH);
+        assert_eq!(json["body_rect"]["y"], 24.0);
+        assert_eq!(
+            json["footer_rect"]["height"],
+            LIST_VIEW_RESIZE_FOOTER_HEIGHT
+        );
+        assert_eq!(json["vertical_scroll_offset"], 0.0);
+        assert_eq!(json["resize_state"], "idle");
+        assert_eq!(json["selected_rows"], serde_json::json!([]));
+        assert_eq!(json["focused_row"], serde_json::Value::Null);
         assert_eq!(json["columns"][0]["display_index"], 0);
         assert_eq!(json["columns"][0]["max_width"], serde_json::Value::Null);
         assert_eq!(json["realized_rows"][0]["data_index"], 0);
@@ -1596,10 +1661,7 @@ mod tests {
             .as_any()
             .downcast_ref::<ListView<ListViewResizeFixtureSource>>()
             .unwrap();
-        (
-            list_view_resize_probe_snapshot(list_view, columns, hscroll_link.get()),
-            columns,
-        )
+        (list_view_resize_probe_snapshot(list_view, columns), columns)
     }
 
     fn list_view_column_width(tree: &WidgetTree, root: NodeId, column_id: ColumnId) -> f32 {

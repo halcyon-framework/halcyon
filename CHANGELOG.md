@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.141.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 ListView structural probe fields** (`src/tests/interaction_fuzz/list_view_resize.rs`, `src/widgets/list_view/list_view.rs`) — ListView resize probe snapshots now serialize widget id, root/header/body/footer rects, horizontal and vertical scroll offsets, resize/hover state, expansion-region state, selected rows, and focused row from read-only test probes. Gates: `grip:check_health` 0 errors; focused ListView structural probe test 1/1.
+
 ## [0.140.0-alpha] — 2026-06-18
 
 ### Added

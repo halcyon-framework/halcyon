@@ -57,5 +57,7 @@ pub use core::{ListViewCore, ResizeState, RowId};
 pub use footer::ListViewFooter;
 pub use list_view::ListView;
 #[cfg(test)]
-pub(crate) use list_view::{ListViewColumnProbeEntry, ListViewRealizedCellProbeEntry};
+pub(crate) use list_view::{
+    ListViewColumnProbeEntry, ListViewRealizedCellProbeEntry, ListViewStructuralProbeEntry,
+};
 pub use row_host::{DirtyFlags, DirtyOutcome, RowHost, RowWidgetState, UpdatePhase};

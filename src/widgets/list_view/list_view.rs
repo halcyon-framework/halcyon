@@ -97,6 +97,24 @@ pub(crate) struct ListViewRealizedCellProbeEntry {
     pub content_state: ValueState<CellValue>,
 }
 
+#[cfg(test)]
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ListViewStructuralProbeEntry {
+    pub widget_id: u64,
+    pub root_rect: RectF,
+    pub header_rect: RectF,
+    pub body_rect: RectF,
+    pub footer_rect: RectF,
+    pub horizontal_scroll_offset: f32,
+    pub vertical_scroll_offset: f32,
+    pub resize_state: &'static str,
+    pub active_resize_separator: Option<ColumnId>,
+    pub hovered_separator: Option<ColumnId>,
+    pub pointer_in_expansion_region: bool,
+    pub selected_rows: Vec<u64>,
+    pub focused_row: Option<u64>,
+}
+
 /// Column drag-reorder state machine.
 /// States: Idle → Armed → Active → Idle
 enum ColumnDragState {
@@ -558,6 +576,56 @@ impl<S: DataSource> ListView<S> {
         }
 
         entries
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_structural_probe_entry(&self) -> ListViewStructuralProbeEntry {
+        let core = self.core.borrow();
+        let horizontal_scroll_offset = core
+            .horizontal_scroll_link
+            .as_ref()
+            .map_or(0.0, |link| link.get());
+        let vertical_scroll_offset = core.cms.hts().scroll_offset() as f32;
+        let root_rect = RectF::new(
+            0.0,
+            0.0,
+            self.body_rect.width,
+            self.header_height + self.body_rect.height + self.footer_height,
+        );
+        let header_rect = RectF::new(0.0, 0.0, self.body_rect.width, self.header_height);
+        let footer_rect = RectF::new(
+            0.0,
+            self.header_height + self.body_rect.height,
+            self.body_rect.width,
+            self.footer_height,
+        );
+        let mut selected_rows: Vec<u64> = core
+            .selection
+            .selected_keys
+            .iter()
+            .map(|row_id| row_id.raw())
+            .collect();
+        selected_rows.sort_unstable();
+
+        ListViewStructuralProbeEntry {
+            widget_id: self.id.0,
+            root_rect,
+            header_rect,
+            body_rect: self.body_rect,
+            footer_rect,
+            horizontal_scroll_offset,
+            vertical_scroll_offset,
+            resize_state: match self.resize_state {
+                ResizeState::Idle => "idle",
+                ResizeState::Armed { .. } => "armed",
+                ResizeState::Dragging { .. } => "dragging",
+            },
+            active_resize_separator: core.active_resize_separator,
+            hovered_separator: core.hovered_separator,
+            pointer_in_expansion_region: false,
+            selected_rows,
+            focused_row: core.focused_row().map(|row_id| row_id.raw()),
+        }
     }
 
     // =========================================================================
