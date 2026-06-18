@@ -2,6 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde::{Deserialize, Serialize};
+
 use crate::core::event::{KeyCode, Modifiers, PointerButton};
 use crate::core::interaction_fuzz::{
     CoverageKey, INTERACTION_CHAOS_NO_FAILURE_CLAIM, INTERACTION_REPLAY_SCHEMA_VERSION,
@@ -48,6 +50,9 @@ struct GeneratedChaosCommand {
 #[derive(Debug, Clone, PartialEq)]
 pub enum InteractionChaosFailure {
     IncompleteProfile,
+    NotChaosFailurePacket,
+    MissingPrimitiveTrace,
+    ShrinkDidNotPreserveFailure,
     Driver(InteractionDriverError),
 }
 
@@ -61,6 +66,33 @@ impl From<InteractionDriverError> for InteractionChaosFailure {
 pub enum InteractionChaosRunOutcome {
     ChaosReport(InteractionChaosReport),
     FailurePacket(Box<InteractionFailurePacket>),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InteractionChaosShrinkReport {
+    pub schema_version: u32,
+    pub failure_id: String,
+    pub shrink_seed: u64,
+    pub replay_mode: ReplayMode,
+    pub injection_path: InteractionInjectionPath,
+    pub failure_detector: InteractionChaosFailureDetector,
+    pub hard_failure_class: InteractionChaosHardFailureClass,
+    pub original_primitive_count: usize,
+    pub shrunk_primitive_count: usize,
+    pub original_failing_command_index: usize,
+    pub shrunk_failing_command_index: usize,
+    pub candidate_count: usize,
+    pub accepted_reduction_count: usize,
+    pub preserved_injection_boundary: bool,
+    pub preserved_hard_failure_class: bool,
+    pub shrunk_trace: InteractionReplayArtifact,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DetectedChaosFailure {
+    detector: InteractionChaosFailureDetector,
+    hard_failure_class: InteractionChaosHardFailureClass,
+    command_index: usize,
 }
 
 pub fn run_ci_chaos_smoke_profile() -> Result<InteractionChaosRunOutcome, InteractionChaosFailure> {
@@ -278,6 +310,129 @@ fn build_chaos_failure_packet(
         related_specs: vec!["SPEC-HAL-346".to_string()],
         promotion_target: Some("src/tests/interaction_fuzz".to_string()),
     }
+}
+
+fn shrink_chaos_failure_packet(
+    packet: &InteractionFailurePacket,
+) -> Result<InteractionChaosShrinkReport, InteractionChaosFailure> {
+    let fields = packet
+        .chaos_failure_fields
+        .as_ref()
+        .ok_or(InteractionChaosFailure::NotChaosFailurePacket)?;
+    let mut commands: Vec<ReplayInteractionCommand> = packet
+        .shrunk_trace
+        .primitive_trace
+        .iter()
+        .map(|step| step.command.clone())
+        .collect();
+    if commands.is_empty() {
+        return Err(InteractionChaosFailure::MissingPrimitiveTrace);
+    }
+
+    let original_primitive_count = commands.len();
+    let original_detection = detect_chaos_failure(&commands)
+        .filter(|detected| preserves_chaos_failure(fields, *detected))
+        .ok_or(InteractionChaosFailure::ShrinkDidNotPreserveFailure)?;
+    let mut candidate_count = 0;
+    let mut accepted_reduction_count = 0;
+    let mut chunk_size = commands.len().saturating_div(2).max(1);
+
+    while commands.len() > 1 {
+        let mut changed = false;
+        let mut start = 0;
+
+        while start < commands.len() && commands.len() > 1 {
+            let end = (start + chunk_size).min(commands.len());
+            if end <= start || end - start == commands.len() {
+                break;
+            }
+
+            let mut candidate = commands.clone();
+            candidate.drain(start..end);
+            candidate_count += 1;
+
+            if detect_chaos_failure(&candidate)
+                .filter(|detected| preserves_chaos_failure(fields, *detected))
+                .is_some()
+            {
+                commands = candidate;
+                accepted_reduction_count += 1;
+                changed = true;
+            } else {
+                start += chunk_size;
+            }
+        }
+
+        if changed {
+            chunk_size = chunk_size.min(commands.len().saturating_sub(1).max(1));
+        } else if chunk_size == 1 {
+            break;
+        } else {
+            chunk_size = (chunk_size / 2).max(1);
+        }
+    }
+
+    let shrunk_detection = detect_chaos_failure(&commands)
+        .filter(|detected| preserves_chaos_failure(fields, *detected))
+        .ok_or(InteractionChaosFailure::ShrinkDidNotPreserveFailure)?;
+    let shrink_seed = packet.root_seed ^ 0x3460_5A11;
+    let shrunk_trace = InteractionReplayArtifact {
+        schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+        replay_mode: ReplayMode::ShrunkTrace,
+        fixture_id: packet.fixture_id.clone(),
+        root_seed: packet.root_seed,
+        shrink_seed: Some(shrink_seed),
+        intent_trace: Vec::new(),
+        primitive_trace: replay_primitive_stream(&commands),
+        coverage_keys: packet.shrunk_trace.coverage_keys.clone(),
+    };
+
+    Ok(InteractionChaosShrinkReport {
+        schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+        failure_id: packet.failure_id.clone(),
+        shrink_seed,
+        replay_mode: ReplayMode::ShrunkTrace,
+        injection_path: packet.injection_path,
+        failure_detector: fields.failure_detector,
+        hard_failure_class: fields.hard_failure_class,
+        original_primitive_count,
+        shrunk_primitive_count: commands.len(),
+        original_failing_command_index: original_detection.command_index,
+        shrunk_failing_command_index: shrunk_detection.command_index,
+        candidate_count,
+        accepted_reduction_count,
+        preserved_injection_boundary: packet.injection_path
+            == InteractionInjectionPath::RawInputFusion,
+        preserved_hard_failure_class: shrunk_detection.hard_failure_class
+            == fields.hard_failure_class,
+        shrunk_trace,
+    })
+}
+
+fn detect_chaos_failure(commands: &[ReplayInteractionCommand]) -> Option<DetectedChaosFailure> {
+    let mut driver = InteractionDriver::new();
+    for (command_index, command) in commands.iter().enumerate() {
+        let command = crate::core::interaction_fuzz::InteractionCommand::from(command);
+        if let Err(error) = driver.try_execute(command) {
+            return match error {
+                InteractionDriverError::NonFiniteSinkValue { .. } => Some(DetectedChaosFailure {
+                    detector: InteractionChaosFailureDetector::NonFiniteSink,
+                    hard_failure_class: InteractionChaosHardFailureClass::NonFiniteFinalSink,
+                    command_index,
+                }),
+            };
+        }
+    }
+
+    None
+}
+
+fn preserves_chaos_failure(
+    fields: &InteractionChaosFailureFields,
+    detected: DetectedChaosFailure,
+) -> bool {
+    detected.detector == fields.failure_detector
+        && detected.hard_failure_class == fields.hard_failure_class
 }
 
 fn ci_chaos_profile(surface: &InteractionChaosSurface) -> InteractionFuzzProfile {
@@ -724,6 +879,30 @@ mod tests {
         }
     }
 
+    fn non_finite_chaos_failure_packet() -> (Box<InteractionFailurePacket>, usize, usize) {
+        let surface = ci_chaos_surface();
+        let profile = ci_chaos_profile(&surface);
+        let mut commands = deterministic_chaos_stream(CHAOS_ROOT_SEED, CHAOS_COMMAND_BUDGET);
+        let failing_index = 3;
+        commands[failing_index] = GeneratedChaosCommand {
+            command: crate::core::interaction_fuzz::InteractionCommand::PointerMove {
+                x: f32::NAN,
+                y: 1.0,
+            },
+            pressure_patterns: vec![InteractionChaosPointerPressurePattern::RandomWalk],
+        };
+        let expected_stream_len = commands.len();
+
+        let outcome = run_chaos_smoke_profile_with_commands(profile, surface, commands)
+            .expect("chaos failure must be reported as packet");
+
+        let InteractionChaosRunOutcome::FailurePacket(packet) = outcome else {
+            panic!("expected failure packet");
+        };
+
+        (packet, failing_index, expected_stream_len)
+    }
+
     #[test]
     fn chaos_profile_declares_complete_replayable_primitive_surface() {
         let surface = ci_chaos_surface();
@@ -863,25 +1042,7 @@ mod tests {
 
     #[test]
     fn chaos_failure_packet_records_non_finite_sink_with_replayable_stream() {
-        let surface = ci_chaos_surface();
-        let profile = ci_chaos_profile(&surface);
-        let mut commands = deterministic_chaos_stream(CHAOS_ROOT_SEED, CHAOS_COMMAND_BUDGET);
-        let failing_index = 3;
-        commands[failing_index] = GeneratedChaosCommand {
-            command: crate::core::interaction_fuzz::InteractionCommand::PointerMove {
-                x: f32::NAN,
-                y: 1.0,
-            },
-            pressure_patterns: vec![InteractionChaosPointerPressurePattern::RandomWalk],
-        };
-        let expected_stream_len = commands.len();
-
-        let outcome = run_chaos_smoke_profile_with_commands(profile, surface, commands)
-            .expect("chaos failure must be reported as packet");
-
-        let InteractionChaosRunOutcome::FailurePacket(packet) = outcome else {
-            panic!("expected failure packet");
-        };
+        let (packet, failing_index, expected_stream_len) = non_finite_chaos_failure_packet();
 
         assert_eq!(packet.invariant_id, ORACLE_346_CHAOS_NONFINITE_SINK_ID);
         assert_eq!(packet.severity, InteractionFailureSeverity::P0);
@@ -929,6 +1090,56 @@ mod tests {
         let decoded: InteractionFailurePacket =
             serde_json::from_str(&json).expect("chaos failure packet must deserialize");
         assert!(decoded.chaos_failure_fields.is_some());
+    }
+
+    #[test]
+    fn chaos_shrinker_minimizes_non_finite_sink_without_changing_boundary_or_class() {
+        let (packet, failing_index, expected_stream_len) = non_finite_chaos_failure_packet();
+
+        let report = shrink_chaos_failure_packet(&packet).expect("chaos shrink must succeed");
+
+        assert_eq!(report.failure_id, packet.failure_id);
+        assert_eq!(report.replay_mode, ReplayMode::ShrunkTrace);
+        assert_eq!(
+            report.injection_path,
+            InteractionInjectionPath::RawInputFusion
+        );
+        assert!(report.preserved_injection_boundary);
+        assert!(report.preserved_hard_failure_class);
+        assert_eq!(
+            report.failure_detector,
+            InteractionChaosFailureDetector::NonFiniteSink
+        );
+        assert_eq!(
+            report.hard_failure_class,
+            InteractionChaosHardFailureClass::NonFiniteFinalSink
+        );
+        assert_eq!(report.original_primitive_count, expected_stream_len);
+        assert_eq!(report.original_failing_command_index, failing_index);
+        assert_eq!(report.shrunk_primitive_count, 1);
+        assert_eq!(report.shrunk_failing_command_index, 0);
+        assert!(report.candidate_count >= report.accepted_reduction_count);
+        assert!(report.accepted_reduction_count > 0);
+        assert_eq!(
+            report.shrunk_trace.primitive_commands().len(),
+            report.shrunk_primitive_count
+        );
+
+        let mut replay_driver = InteractionDriver::new();
+        let replay_result = replay_driver.try_execute_all(report.shrunk_trace.primitive_commands());
+        assert!(matches!(
+            replay_result,
+            Err(InteractionDriverError::NonFiniteSinkValue {
+                primitive_step_index: 0,
+                ..
+            })
+        ));
+
+        let json = serde_json::to_string(&report).expect("shrink report must serialize");
+        let decoded: InteractionChaosShrinkReport =
+            serde_json::from_str(&json).expect("shrink report must deserialize");
+        assert_eq!(decoded.shrunk_primitive_count, 1);
+        assert_eq!(decoded.hard_failure_class, report.hard_failure_class);
     }
 
     #[test]

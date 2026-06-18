@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.103.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 chaos primitive shrinker** (`src/tests/interaction_fuzz/chaos.rs`) — added deterministic replay-validated primitive stream shrinking for chaos hard failures, preserving injection boundary and hard-failure class while emitting a serialized shrink report with original/shrunk counts, failing-command indices, detector/class identity, and shrunk replay artifact. Gates: `check_health` 0 errors; `interaction_fuzz` 67/67.
+
 ## [0.102.0-alpha] — 2026-06-18
 
 ### Added
