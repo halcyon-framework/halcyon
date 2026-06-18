@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.106.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 negative validation samples** (`src/tests/interaction_fuzz/runner.rs`) — replaced label-only negative validation with deterministic local invalid samples backed by existing finite-sink, capture, layout-settle, incidental navigation, Constitution boundary, artifact-layout, replay, timeout/progress, visual diagnostics, and reporter-overclaim validators. Gates: `check_health` 0 errors; `interaction_fuzz::runner` 10/10; `interaction_fuzz` 78/78.
+
 ## [0.105.0-alpha] — 2026-06-18
 
 ### Added

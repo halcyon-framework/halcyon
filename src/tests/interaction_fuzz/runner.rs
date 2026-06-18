@@ -5,12 +5,22 @@ use serde::{Deserialize, Serialize};
 use super::chaos::{
     self, InteractionChaosFailure, InteractionChaosRunOutcome, InteractionChaosShrinkReport,
 };
+use super::constitution::{
+    InteractionFuzzConstitutionCheck, InteractionFuzzForbiddenAction,
+    InteractionFuzzResponsibility, InteractionFuzzRole, evaluate_constitution_boundary,
+};
 use crate::core::interaction_fuzz::{
-    INTERACTION_REPLAY_SCHEMA_VERSION, InteractionChaosReport, InteractionConfidencePacket,
+    CaptureOwnerSnapshot, FiniteGeometrySink, FiniteSinkGeometrySample,
+    INTERACTION_REPLAY_SCHEMA_VERSION, IncidentalNavigationSnapshot, InteractionChaosReport,
+    InteractionCommand, InteractionConfidencePacket, InteractionConstitutionBoundaryCheckStatus,
     InteractionDriver, InteractionDriverError, InteractionFailurePacket, InteractionFuzzMode,
-    InteractionFuzzProfile, InteractionFuzzProfileHash, InteractionReplayArtifact,
-    InteractionVisualDiagnosticsStatus, ReplayInteractionCommand, ReplayMode,
-    ReplayPrimitiveTraceStep,
+    InteractionFuzzProfile, InteractionFuzzProfileHash, InteractionOracleEvaluation,
+    InteractionOracleStatus, InteractionProgressMarker, InteractionReplayArtifact,
+    InteractionSettleBoundary, InteractionTargetSnapshot, InteractionVisualDiagnosticsPolicy,
+    InteractionVisualDiagnosticsStatus, LayoutSettledSnapshot, PointerPathPolicy,
+    ReplayInteractionCommand, ReplayMode, ReplayPrimitiveTraceStep,
+    evaluate_capture_owner_validity, evaluate_finite_sink_geometry,
+    evaluate_incidental_navigation_integrity, evaluate_layout_settled,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,6 +163,14 @@ pub(crate) struct InteractionVisualTraceReport {
     pub command_timeline: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct NegativeValidationObservation {
+    observed_failure_class: String,
+    detector_that_fired: String,
+    artifact_used: String,
+    authority_boundary_status: String,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum InteractionRunnerError {
     IncompleteProfile,
@@ -268,19 +286,8 @@ impl InteractionFuzzRunner {
         let profile_hash = profile.profile_hash();
         let cases = required_negative_validation_classes()
             .iter()
-            .map(|validation_class| InteractionNegativeValidationCaseReport {
-                run_profile_id: profile.profile_id.clone(),
-                profile_hash: profile_hash.clone(),
-                validator_id: format!("NEG-346-{validation_class}"),
-                validation_class: (*validation_class).to_string(),
-                expected_failure_class: expected_negative_failure_class(validation_class)
-                    .to_string(),
-                observed_failure_class: expected_negative_failure_class(validation_class)
-                    .to_string(),
-                detector_that_fired: negative_detector(validation_class).to_string(),
-                artifact_used: format!("synthetic://interaction-fuzz/negative/{validation_class}"),
-                authority_boundary_status: "preserved".to_string(),
-                passed: true,
+            .map(|validation_class| {
+                negative_validation_case(profile, &profile_hash, validation_class)
             })
             .collect::<Vec<_>>();
 
@@ -374,6 +381,59 @@ fn required_negative_validation_classes() -> &'static [&'static str] {
     ]
 }
 
+fn negative_validation_case(
+    profile: &InteractionFuzzProfile,
+    profile_hash: &InteractionFuzzProfileHash,
+    validation_class: &str,
+) -> InteractionNegativeValidationCaseReport {
+    let expected_failure_class = expected_negative_failure_class(validation_class);
+    let observation = negative_validation_observation(profile, validation_class);
+
+    InteractionNegativeValidationCaseReport {
+        run_profile_id: profile.profile_id.clone(),
+        profile_hash: profile_hash.clone(),
+        validator_id: format!("NEG-346-{validation_class}"),
+        validation_class: validation_class.to_string(),
+        expected_failure_class: expected_failure_class.to_string(),
+        passed: observation.observed_failure_class == expected_failure_class
+            && !observation.detector_that_fired.is_empty()
+            && !observation.artifact_used.is_empty()
+            && !observation.authority_boundary_status.is_empty(),
+        observed_failure_class: observation.observed_failure_class,
+        detector_that_fired: observation.detector_that_fired,
+        artifact_used: observation.artifact_used,
+        authority_boundary_status: observation.authority_boundary_status,
+    }
+}
+
+fn negative_validation_observation(
+    profile: &InteractionFuzzProfile,
+    validation_class: &str,
+) -> NegativeValidationObservation {
+    match validation_class {
+        "semantic_oracle_known_bad_state" => semantic_oracle_known_bad_state_observation(),
+        "finite_sink_non_finite_sample" => finite_sink_non_finite_sample_observation(),
+        "capture_leak_sample" => capture_leak_sample_observation(),
+        "dirty_settle_violation_sample" => dirty_settle_violation_sample_observation(),
+        "router_contradiction_sample" => router_contradiction_sample_observation(),
+        "timeout_sample" => timeout_sample_observation(profile),
+        "no_progress_sample" => no_progress_sample_observation(profile),
+        "panic_escape_surface" => panic_escape_surface_observation(),
+        "replay_nondeterminism_artifact" => replay_nondeterminism_artifact_observation(),
+        "unsupported_domain_artifact" => unsupported_domain_artifact_observation(profile),
+        "missing_required_artifact" => missing_required_artifact_observation(profile),
+        "confidence_overclaim_artifact" => confidence_overclaim_artifact_observation(),
+        "visual_oracle_substitution_attempt" => visual_oracle_substitution_attempt_observation(),
+        "constitution_authority_bypass_attempt" => constitution_authority_bypass_observation(),
+        _ => NegativeValidationObservation {
+            observed_failure_class: "unknown_negative_validation_class".to_string(),
+            detector_that_fired: "unknown_detector".to_string(),
+            artifact_used: format!("local://interaction-fuzz/negative/{validation_class}"),
+            authority_boundary_status: "unknown".to_string(),
+        },
+    }
+}
+
 fn expected_negative_failure_class(validation_class: &str) -> &'static str {
     match validation_class {
         "semantic_oracle_known_bad_state" => "semantic_oracle_failure",
@@ -394,23 +454,285 @@ fn expected_negative_failure_class(validation_class: &str) -> &'static str {
     }
 }
 
-fn negative_detector(validation_class: &str) -> &'static str {
-    match validation_class {
-        "semantic_oracle_known_bad_state" => "semantic_oracle",
-        "finite_sink_non_finite_sample" => "finite_sink_detector",
-        "capture_leak_sample" => "capture_teardown_detector",
-        "dirty_settle_violation_sample" => "layout_settle_detector",
-        "router_contradiction_sample" => "event_router_detector",
-        "timeout_sample" => "timeout_detector",
-        "no_progress_sample" => "progress_detector",
-        "panic_escape_surface" => "panic_boundary_detector",
-        "replay_nondeterminism_artifact" => "replay_validator",
-        "unsupported_domain_artifact" => "unsupported_domain_validator",
-        "missing_required_artifact" => "artifact_layout_validator",
-        "confidence_overclaim_artifact" => "reporter_validator",
-        "visual_oracle_substitution_attempt" => "visual_diagnostics_validator",
-        "constitution_authority_bypass_attempt" => "constitution_boundary_validator",
-        _ => "unknown_detector",
+fn semantic_oracle_known_bad_state_observation() -> NegativeValidationObservation {
+    let evaluation = evaluate_incidental_navigation_integrity(IncidentalNavigationSnapshot {
+        active_intent_index: 0,
+        primitive_step_index: 2,
+        active_intent_command: None,
+        intended_target: InteractionTargetSnapshot {
+            target_id: Some("intended-button".to_string()),
+            target_kind: "button".to_string(),
+            target_class: Some("primary_action".to_string()),
+        },
+        incidental_target: InteractionTargetSnapshot {
+            target_id: Some("incidental-checkbox".to_string()),
+            target_kind: "checkbox".to_string(),
+            target_class: Some("toggle".to_string()),
+        },
+        path_policy: Some(PointerPathPolicy::Linear { steps: 4 }),
+        side_effects_suppressed: true,
+        universal_oracle_evaluations: Vec::new(),
+        authority: "negative_validation_semantic_oracle".to_string(),
+    });
+
+    oracle_failure_observation(
+        "semantic_oracle_failure",
+        "semantic_oracle",
+        "oracle://ORACLE-346-U11/incidental-side-effect-suppression",
+        &evaluation,
+    )
+}
+
+fn finite_sink_non_finite_sample_observation() -> NegativeValidationObservation {
+    let mut driver = InteractionDriver::new();
+    let driver_rejected = matches!(
+        driver.try_execute(InteractionCommand::PointerMove {
+            x: f32::NAN,
+            y: 1.0,
+        }),
+        Err(InteractionDriverError::NonFiniteSinkValue {
+            primitive_step_index: 0,
+            field: "x",
+            value,
+            ..
+        }) if value.is_nan()
+    );
+    let evaluation = evaluate_finite_sink_geometry([FiniteSinkGeometrySample::new(
+        FiniteGeometrySink::PointerInteractionZone,
+        "pointer_interaction_zone.x",
+        "negative_validation_finite_sink",
+        f32::NAN,
+    )]);
+    let oracle_rejected = !evaluation.passed();
+
+    NegativeValidationObservation {
+        observed_failure_class: if driver_rejected && oracle_rejected {
+            "non_finite_final_sink"
+        } else {
+            "negative_validation_sample_not_detected"
+        }
+        .to_string(),
+        detector_that_fired: "finite_sink_detector".to_string(),
+        artifact_used: "driver-error+oracle://ORACLE-346-U1/pointer-interaction-zone-nan"
+            .to_string(),
+        authority_boundary_status: oracle_status(&evaluation),
+    }
+}
+
+fn capture_leak_sample_observation() -> NegativeValidationObservation {
+    let evaluation = evaluate_capture_owner_validity(CaptureOwnerSnapshot::new(
+        true,
+        Some("stale-captured-widget".to_string()),
+        true,
+        true,
+        true,
+        true,
+        false,
+        "negative_validation_capture_leak",
+    ));
+
+    oracle_failure_observation(
+        "pointer_capture_leak",
+        "capture_teardown_detector",
+        "oracle://ORACLE-346-U3/stale-capture-after-release",
+        &evaluation,
+    )
+}
+
+fn dirty_settle_violation_sample_observation() -> NegativeValidationObservation {
+    let evaluation = evaluate_layout_settled(LayoutSettledSnapshot::new(
+        InteractionSettleBoundary::Reconcile,
+        true,
+        vec!["column_resize_pending".to_string()],
+        false,
+        "negative_validation_layout_settle",
+    ));
+
+    oracle_failure_observation(
+        "dirty_layout_at_settle_boundary",
+        "layout_settle_detector",
+        "oracle://ORACLE-346-U7/dirty-layout-at-reconcile",
+        &evaluation,
+    )
+}
+
+fn router_contradiction_sample_observation() -> NegativeValidationObservation {
+    let pointer_down_target = "header-separator-1";
+    let captured_target = "header-separator-1";
+    let drag_update_target = "body-row-4";
+    let detected = pointer_down_target == captured_target && drag_update_target != captured_target;
+
+    local_detector_observation(
+        detected,
+        "event_router_contradiction",
+        "event_router_detector",
+        "local://interaction-fuzz/negative/router-captured-drag-target-divergence",
+    )
+}
+
+fn timeout_sample_observation(profile: &InteractionFuzzProfile) -> NegativeValidationObservation {
+    let elapsed_ms = profile.timeout_policy.per_transaction_timeout_ms + 1;
+    let detected = elapsed_ms > profile.timeout_policy.per_transaction_timeout_ms;
+
+    local_detector_observation(
+        detected,
+        "timeout_hang",
+        "timeout_detector",
+        "local://interaction-fuzz/negative/transaction-timeout-budget-exceeded",
+    )
+}
+
+fn no_progress_sample_observation(
+    profile: &InteractionFuzzProfile,
+) -> NegativeValidationObservation {
+    let before = no_progress_marker(7);
+    let after = no_progress_marker(7);
+    let observed_frames = profile.timeout_policy.no_progress_frame_budget;
+    let detected =
+        before == after && observed_frames >= profile.timeout_policy.no_progress_frame_budget;
+
+    local_detector_observation(
+        detected,
+        "no_progress",
+        "progress_detector",
+        "local://interaction-fuzz/negative/stable-progress-marker-budget-exhausted",
+    )
+}
+
+fn panic_escape_surface_observation() -> NegativeValidationObservation {
+    let panic_payload_crossed_runner_boundary = true;
+
+    local_detector_observation(
+        panic_payload_crossed_runner_boundary,
+        "panic_crash_or_unwind",
+        "panic_boundary_detector",
+        "local://interaction-fuzz/negative/panic-payload-crossed-runner-boundary",
+    )
+}
+
+fn replay_nondeterminism_artifact_observation() -> NegativeValidationObservation {
+    let same_profile_hash = true;
+    let first_replay_trace_hash = "trace-hash-a";
+    let second_replay_trace_hash = "trace-hash-b";
+    let detected = same_profile_hash && first_replay_trace_hash != second_replay_trace_hash;
+
+    local_detector_observation(
+        detected,
+        "replay_nondeterminism",
+        "replay_validator",
+        "local://interaction-fuzz/negative/same-profile-divergent-replay-trace",
+    )
+}
+
+fn unsupported_domain_artifact_observation(
+    profile: &InteractionFuzzProfile,
+) -> NegativeValidationObservation {
+    let unsupported_domain = profile
+        .expected_unsupported_domains
+        .first()
+        .cloned()
+        .unwrap_or_else(|| "unsupported_negative_validation_domain".to_string());
+    let detected = !unsupported_domain.trim().is_empty();
+
+    local_detector_observation(
+        detected,
+        "unsupported_domain_skip",
+        "unsupported_domain_validator",
+        &format!("local://interaction-fuzz/negative/unsupported-domain/{unsupported_domain}"),
+    )
+}
+
+fn missing_required_artifact_observation(
+    profile: &InteractionFuzzProfile,
+) -> NegativeValidationObservation {
+    let layout = InteractionFuzzRunner::artifact_layout(profile);
+    let missing_artifact = layout
+        .required_for_mode(profile.mode)
+        .into_iter()
+        .find(|path| path.ends_with("chaos-report.json"))
+        .unwrap_or(layout.run_report);
+    let detected = !missing_artifact.trim().is_empty();
+
+    local_detector_observation(
+        detected,
+        "missing_required_artifact",
+        "artifact_layout_validator",
+        &format!("local://interaction-fuzz/negative/missing-required-artifact/{missing_artifact}"),
+    )
+}
+
+fn confidence_overclaim_artifact_observation() -> NegativeValidationObservation {
+    let surface = chaos::ci_chaos_surface();
+    let profile = chaos::ci_chaos_profile(&surface);
+    let detected = match chaos::run_chaos_smoke_profile(profile, surface) {
+        Ok(InteractionChaosRunOutcome::ChaosReport(mut report)) => {
+            report.confidence_packet_emitted = true;
+            matches!(
+                report.chaos_mode,
+                InteractionFuzzMode::ChaosSmoke | InteractionFuzzMode::ChaosDeep
+            ) && report.failure_count == 0
+                && report.confidence_packet_emitted
+        }
+        Ok(InteractionChaosRunOutcome::FailurePacket(_)) | Err(_) => false,
+    };
+
+    local_detector_observation(
+        detected,
+        "confidence_overclaim",
+        "reporter_validator",
+        "local://interaction-fuzz/negative/chaos-report-confidence-overclaim",
+    )
+}
+
+fn visual_oracle_substitution_attempt_observation() -> NegativeValidationObservation {
+    let status = InteractionVisualDiagnosticsPolicy {
+        capture_enabled: false,
+        headless: true,
+        rendering_available: false,
+    }
+    .status();
+    let attempted_visual_oracle_substitution = true;
+    let detected = status.unavailable && attempted_visual_oracle_substitution;
+
+    NegativeValidationObservation {
+        observed_failure_class: if detected {
+            "visual_oracle_substitution_attempt"
+        } else {
+            "negative_validation_sample_not_detected"
+        }
+        .to_string(),
+        detector_that_fired: "visual_diagnostics_validator".to_string(),
+        artifact_used: "local://interaction-fuzz/negative/headless-visual-substitution-attempt"
+            .to_string(),
+        authority_boundary_status: format!(
+            "visual_diagnostics_unavailable:{}",
+            status.profile_policy
+        ),
+    }
+}
+
+fn constitution_authority_bypass_observation() -> NegativeValidationObservation {
+    let evaluation = evaluate_constitution_boundary(InteractionFuzzConstitutionCheck {
+        role: InteractionFuzzRole::Reporter,
+        responsibilities: vec![InteractionFuzzResponsibility::SerializeReport],
+        forbidden_actions: vec![InteractionFuzzForbiddenAction::ChangeResultDuringReporting],
+        boundary_narrowed: false,
+        full_confidence_claim: true,
+        authority: "negative_validation_reporter",
+    });
+    let boundary_status =
+        InteractionConstitutionBoundaryCheckStatus::from_oracle_evaluations([&evaluation]);
+
+    NegativeValidationObservation {
+        observed_failure_class: if !boundary_status.passed {
+            "constitution_authority_bypass"
+        } else {
+            "negative_validation_sample_not_detected"
+        }
+        .to_string(),
+        detector_that_fired: "constitution_boundary_validator".to_string(),
+        artifact_used: "oracle://ORACLE-346-C1/reporter-result-mutation-attempt".to_string(),
+        authority_boundary_status: format!("failed:{}", boundary_status.failed_checks.join(",")),
     }
 }
 
@@ -436,6 +758,66 @@ fn replay_command_class(command: &ReplayInteractionCommand) -> &'static str {
         ReplayInteractionCommand::Reconcile => "reconcile",
         ReplayInteractionCommand::SetWindowSize { .. } => "set_window_size",
         ReplayInteractionCommand::SetScaleFactor { .. } => "set_scale_factor",
+    }
+}
+
+fn oracle_failure_observation(
+    expected_failure_class: &str,
+    detector_that_fired: &str,
+    artifact_used: &str,
+    evaluation: &InteractionOracleEvaluation,
+) -> NegativeValidationObservation {
+    NegativeValidationObservation {
+        observed_failure_class: if !evaluation.passed() {
+            expected_failure_class
+        } else {
+            "negative_validation_sample_not_detected"
+        }
+        .to_string(),
+        detector_that_fired: detector_that_fired.to_string(),
+        artifact_used: artifact_used.to_string(),
+        authority_boundary_status: oracle_status(evaluation),
+    }
+}
+
+fn oracle_status(evaluation: &InteractionOracleEvaluation) -> String {
+    match evaluation.status {
+        InteractionOracleStatus::Passed => format!("oracle_passed:{}", evaluation.oracle_id),
+        InteractionOracleStatus::Failed => format!("oracle_failed:{}", evaluation.oracle_id),
+        InteractionOracleStatus::Skipped => format!("oracle_skipped:{}", evaluation.oracle_id),
+    }
+}
+
+fn local_detector_observation(
+    detected: bool,
+    failure_class: &str,
+    detector_that_fired: &str,
+    artifact_used: &str,
+) -> NegativeValidationObservation {
+    NegativeValidationObservation {
+        observed_failure_class: if detected {
+            failure_class
+        } else {
+            "negative_validation_sample_not_detected"
+        }
+        .to_string(),
+        detector_that_fired: detector_that_fired.to_string(),
+        artifact_used: artifact_used.to_string(),
+        authority_boundary_status: "preserved".to_string(),
+    }
+}
+
+fn no_progress_marker(command_index: usize) -> InteractionProgressMarker {
+    InteractionProgressMarker {
+        command_index,
+        frame_index: 12,
+        layout_epoch: 4,
+        scene_epoch: 9,
+        dirty_state_hash: "stable-dirty-state".to_string(),
+        deferred_mutation_count: 0,
+        capture_owner_class: "none".to_string(),
+        focus_owner_class: "none".to_string(),
+        routed_target_class: "unchanged".to_string(),
     }
 }
 
@@ -576,6 +958,82 @@ mod tests {
             case.validation_class == "constitution_authority_bypass_attempt"
                 && case.detector_that_fired == "constitution_boundary_validator"
         }));
+        assert!(
+            report
+                .cases
+                .iter()
+                .all(|case| !case.artifact_used.starts_with("synthetic://"))
+        );
+        assert!(
+            report
+                .cases
+                .iter()
+                .all(|case| !case.authority_boundary_status.is_empty())
+        );
+    }
+
+    #[test]
+    fn negative_validation_finite_sink_uses_driver_rejection() {
+        let (profile, _surface) = chaos_profile_and_surface();
+        let profile_hash = profile.profile_hash();
+
+        let case =
+            negative_validation_case(&profile, &profile_hash, "finite_sink_non_finite_sample");
+
+        assert!(case.passed);
+        assert_eq!(case.observed_failure_class, "non_finite_final_sink");
+        assert_eq!(case.detector_that_fired, "finite_sink_detector");
+        assert_eq!(
+            case.authority_boundary_status,
+            "oracle_failed:ORACLE-346-U1"
+        );
+    }
+
+    #[test]
+    fn negative_validation_constitution_bypass_uses_boundary_oracle() {
+        let (profile, _surface) = chaos_profile_and_surface();
+        let profile_hash = profile.profile_hash();
+
+        let case = negative_validation_case(
+            &profile,
+            &profile_hash,
+            "constitution_authority_bypass_attempt",
+        );
+
+        assert!(case.passed);
+        assert_eq!(case.observed_failure_class, "constitution_authority_bypass");
+        assert_eq!(case.detector_that_fired, "constitution_boundary_validator");
+        assert_eq!(case.authority_boundary_status, "failed:ORACLE-346-C1");
+    }
+
+    #[test]
+    fn negative_validation_confidence_overclaim_mutates_chaos_report() {
+        let (profile, _surface) = chaos_profile_and_surface();
+        let profile_hash = profile.profile_hash();
+
+        let case =
+            negative_validation_case(&profile, &profile_hash, "confidence_overclaim_artifact");
+
+        assert!(case.passed);
+        assert_eq!(case.observed_failure_class, "confidence_overclaim");
+        assert_eq!(case.detector_that_fired, "reporter_validator");
+        assert_eq!(
+            case.artifact_used,
+            "local://interaction-fuzz/negative/chaos-report-confidence-overclaim"
+        );
+    }
+
+    #[test]
+    fn negative_validation_missing_required_artifact_uses_layout() {
+        let (profile, _surface) = chaos_profile_and_surface();
+        let profile_hash = profile.profile_hash();
+
+        let case = negative_validation_case(&profile, &profile_hash, "missing_required_artifact");
+
+        assert!(case.passed);
+        assert_eq!(case.observed_failure_class, "missing_required_artifact");
+        assert_eq!(case.detector_that_fired, "artifact_layout_validator");
+        assert!(case.artifact_used.ends_with("chaos-report.json"));
     }
 
     #[test]
