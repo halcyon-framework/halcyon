@@ -15,11 +15,11 @@ use crate::core::interaction_fuzz::{
     INTERACTION_REPLAY_SCHEMA_VERSION, IncidentalNavigationSnapshot, InteractionChaosReport,
     InteractionCommand, InteractionConfidencePacket, InteractionConstitutionBoundaryCheckStatus,
     InteractionDriver, InteractionDriverError, InteractionFailurePacket, InteractionFuzzMode,
-    InteractionFuzzProfile, InteractionFuzzProfileHash, InteractionOracleEvaluation,
-    InteractionOracleStatus, InteractionProgressMarker, InteractionReplayArtifact,
-    InteractionSettleBoundary, InteractionTargetSnapshot, InteractionVisualDiagnosticsPolicy,
-    InteractionVisualDiagnosticsStatus, LayoutSettledSnapshot, PointerPathPolicy,
-    ReplayInteractionCommand, ReplayMode, ReplayPrimitiveTraceStep,
+    InteractionFuzzProfile, InteractionFuzzProfileHash, InteractionInjectionPath,
+    InteractionOracleEvaluation, InteractionOracleStatus, InteractionProgressMarker,
+    InteractionReplayArtifact, InteractionSettleBoundary, InteractionTargetSnapshot,
+    InteractionVisualDiagnosticsPolicy, InteractionVisualDiagnosticsStatus, LayoutSettledSnapshot,
+    PointerPathPolicy, ReplayInteractionCommand, ReplayMode, ReplayPrimitiveTraceStep,
     evaluate_capture_owner_validity, evaluate_finite_sink_geometry,
     evaluate_incidental_navigation_integrity, evaluate_layout_settled,
 };
@@ -696,11 +696,14 @@ fn required_negative_validation_classes() -> &'static [&'static str] {
         "capture_leak_sample",
         "dirty_settle_violation_sample",
         "router_contradiction_sample",
+        "authority_violation_sample",
         "timeout_sample",
         "no_progress_sample",
         "panic_escape_surface",
         "replay_nondeterminism_artifact",
         "unsupported_domain_artifact",
+        "shrink_injection_boundary_mutation_artifact",
+        "shrink_hard_failure_class_mutation_artifact",
         "missing_required_artifact",
         "confidence_overclaim_artifact",
         "visual_oracle_substitution_attempt",
@@ -743,11 +746,18 @@ fn negative_validation_observation(
         "capture_leak_sample" => capture_leak_sample_observation(),
         "dirty_settle_violation_sample" => dirty_settle_violation_sample_observation(),
         "router_contradiction_sample" => router_contradiction_sample_observation(),
+        "authority_violation_sample" => authority_violation_sample_observation(),
         "timeout_sample" => timeout_sample_observation(profile),
         "no_progress_sample" => no_progress_sample_observation(profile),
         "panic_escape_surface" => panic_escape_surface_observation(),
         "replay_nondeterminism_artifact" => replay_nondeterminism_artifact_observation(),
         "unsupported_domain_artifact" => unsupported_domain_artifact_observation(profile),
+        "shrink_injection_boundary_mutation_artifact" => {
+            shrink_injection_boundary_mutation_observation()
+        }
+        "shrink_hard_failure_class_mutation_artifact" => {
+            shrink_hard_failure_class_mutation_observation()
+        }
         "missing_required_artifact" => missing_required_artifact_observation(profile),
         "confidence_overclaim_artifact" => confidence_overclaim_artifact_observation(),
         "visual_oracle_substitution_attempt" => visual_oracle_substitution_attempt_observation(),
@@ -768,11 +778,14 @@ fn expected_negative_failure_class(validation_class: &str) -> &'static str {
         "capture_leak_sample" => "pointer_capture_leak",
         "dirty_settle_violation_sample" => "dirty_layout_at_settle_boundary",
         "router_contradiction_sample" => "event_router_contradiction",
+        "authority_violation_sample" => "authority_violation",
         "timeout_sample" => "timeout_hang",
         "no_progress_sample" => "no_progress",
         "panic_escape_surface" => "panic_crash_or_unwind",
         "replay_nondeterminism_artifact" => "replay_nondeterminism",
         "unsupported_domain_artifact" => "unsupported_domain_skip",
+        "shrink_injection_boundary_mutation_artifact" => "shrink_preservation_failure",
+        "shrink_hard_failure_class_mutation_artifact" => "shrink_preservation_failure",
         "missing_required_artifact" => "missing_required_artifact",
         "confidence_overclaim_artifact" => "confidence_overclaim",
         "visual_oracle_substitution_attempt" => "visual_oracle_substitution_attempt",
@@ -897,6 +910,31 @@ fn router_contradiction_sample_observation() -> NegativeValidationObservation {
     )
 }
 
+fn authority_violation_sample_observation() -> NegativeValidationObservation {
+    let evaluation = evaluate_constitution_boundary(InteractionFuzzConstitutionCheck {
+        role: InteractionFuzzRole::Oracle,
+        responsibilities: vec![InteractionFuzzResponsibility::EvaluateReadOnlyOracle],
+        forbidden_actions: vec![InteractionFuzzForbiddenAction::MutateWidgetStateDirectly],
+        boundary_narrowed: false,
+        full_confidence_claim: false,
+        authority: "negative_validation_authority_violation",
+    });
+    let boundary_status =
+        InteractionConstitutionBoundaryCheckStatus::from_oracle_evaluations([&evaluation]);
+
+    NegativeValidationObservation {
+        observed_failure_class: if !boundary_status.passed {
+            "authority_violation"
+        } else {
+            "negative_validation_sample_not_detected"
+        }
+        .to_string(),
+        detector_that_fired: "authority_violation_detector".to_string(),
+        artifact_used: "oracle://ORACLE-346-C1/oracle-mutated-widget-state".to_string(),
+        authority_boundary_status: format!("failed:{}", boundary_status.failed_checks.join(",")),
+    }
+}
+
 fn timeout_sample_observation(profile: &InteractionFuzzProfile) -> NegativeValidationObservation {
     let elapsed_ms = profile.timeout_policy.per_transaction_timeout_ms + 1;
     let detected = elapsed_ms > profile.timeout_policy.per_transaction_timeout_ms;
@@ -966,6 +1004,44 @@ fn unsupported_domain_artifact_observation(
         "unsupported_domain_skip",
         "unsupported_domain_validator",
         &format!("local://interaction-fuzz/negative/unsupported-domain/{unsupported_domain}"),
+    )
+}
+
+fn shrink_injection_boundary_mutation_observation() -> NegativeValidationObservation {
+    let (packet, _failing_index, _expected_stream_len) =
+        chaos::synthetic_non_finite_chaos_failure_packet();
+    let mut report =
+        chaos::shrink_chaos_failure_packet(&packet).expect("negative shrink sample must build");
+    report.injection_path = InteractionInjectionPath::PrimitiveReplay;
+    report.preserved_injection_boundary = report.injection_path == packet.injection_path;
+    let detected = !report.preserved_injection_boundary;
+
+    local_detector_observation(
+        detected,
+        "shrink_preservation_failure",
+        "shrinker_validator",
+        "local://interaction-fuzz/negative/shrink-injection-boundary-mutated",
+    )
+}
+
+fn shrink_hard_failure_class_mutation_observation() -> NegativeValidationObservation {
+    let (packet, _failing_index, _expected_stream_len) =
+        chaos::synthetic_non_finite_chaos_failure_packet();
+    let mut report =
+        chaos::shrink_chaos_failure_packet(&packet).expect("negative shrink sample must build");
+    report.preserved_hard_failure_class = false;
+    let original_hard_failure_class = packet
+        .chaos_failure_fields
+        .as_ref()
+        .map(|fields| fields.hard_failure_class);
+    let detected = !report.preserved_hard_failure_class
+        || Some(report.hard_failure_class) != original_hard_failure_class;
+
+    local_detector_observation(
+        detected,
+        "shrink_preservation_failure",
+        "shrinker_validator",
+        "local://interaction-fuzz/negative/shrink-hard-failure-class-mutated",
     )
 }
 
@@ -1518,11 +1594,19 @@ mod tests {
             InteractionFuzzRunner::validate_negative(&profile).expect("validation must run");
 
         assert!(report.passed);
-        assert_eq!(report.cases.len(), 14);
+        assert_eq!(report.cases.len(), 17);
         assert!(report.cases.iter().all(|case| case.passed));
         assert!(report.cases.iter().any(|case| {
             case.validation_class == "finite_sink_non_finite_sample"
                 && case.observed_failure_class == "non_finite_final_sink"
+        }));
+        assert!(report.cases.iter().any(|case| {
+            case.validation_class == "authority_violation_sample"
+                && case.detector_that_fired == "authority_violation_detector"
+        }));
+        assert!(report.cases.iter().any(|case| {
+            case.validation_class == "shrink_injection_boundary_mutation_artifact"
+                && case.detector_that_fired == "shrinker_validator"
         }));
         assert!(report.cases.iter().any(|case| {
             case.validation_class == "constitution_authority_bypass_attempt"
@@ -1590,6 +1674,57 @@ mod tests {
         assert_eq!(
             case.artifact_used,
             "local://interaction-fuzz/negative/chaos-report-confidence-overclaim"
+        );
+    }
+
+    #[test]
+    fn negative_validation_authority_violation_uses_constitution_boundary() {
+        let (profile, _surface) = chaos_profile_and_surface();
+        let profile_hash = profile.profile_hash();
+
+        let case = negative_validation_case(&profile, &profile_hash, "authority_violation_sample");
+
+        assert!(case.passed);
+        assert_eq!(case.observed_failure_class, "authority_violation");
+        assert_eq!(case.detector_that_fired, "authority_violation_detector");
+        assert_eq!(case.authority_boundary_status, "failed:ORACLE-346-C1");
+    }
+
+    #[test]
+    fn negative_validation_shrinker_preservation_uses_shrink_artifacts() {
+        let (profile, _surface) = chaos_profile_and_surface();
+        let profile_hash = profile.profile_hash();
+
+        let boundary_case = negative_validation_case(
+            &profile,
+            &profile_hash,
+            "shrink_injection_boundary_mutation_artifact",
+        );
+        assert!(boundary_case.passed);
+        assert_eq!(
+            boundary_case.observed_failure_class,
+            "shrink_preservation_failure"
+        );
+        assert_eq!(boundary_case.detector_that_fired, "shrinker_validator");
+        assert_eq!(
+            boundary_case.artifact_used,
+            "local://interaction-fuzz/negative/shrink-injection-boundary-mutated"
+        );
+
+        let hard_failure_case = negative_validation_case(
+            &profile,
+            &profile_hash,
+            "shrink_hard_failure_class_mutation_artifact",
+        );
+        assert!(hard_failure_case.passed);
+        assert_eq!(
+            hard_failure_case.observed_failure_class,
+            "shrink_preservation_failure"
+        );
+        assert_eq!(hard_failure_case.detector_that_fired, "shrinker_validator");
+        assert_eq!(
+            hard_failure_case.artifact_used,
+            "local://interaction-fuzz/negative/shrink-hard-failure-class-mutated"
         );
     }
 

@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.127.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 negative validation coverage** (`src/tests/interaction_fuzz/runner.rs`) — extended negative validation to cover authority-violation hard-failure detection and shrinker preservation validators for injection-boundary and hard-failure-class mutation artifacts. Gates: `grip:check_health` 0 errors; focused negative-validation coverage tests 3/3.
+
 ## [0.126.0-alpha] — 2026-06-18
 
 ### Added
