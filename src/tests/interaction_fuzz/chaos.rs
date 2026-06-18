@@ -11,7 +11,7 @@ use super::constitution::{
 };
 use crate::core::event::{KeyCode, Modifiers, PointerButton};
 use crate::core::interaction_fuzz::{
-    CaptureOwnerSnapshot, CoverageKey, INTERACTION_CHAOS_NO_FAILURE_CLAIM,
+    CaptureOwnerSnapshot, CoverageKey, INTERACTION_CHAOS_NO_FAILURE_CLAIM, INTERACTION_FUZZ_SCHEMA,
     INTERACTION_REPLAY_SCHEMA_VERSION, InteractionChaosCorpusEntry,
     InteractionChaosFailureDetector, InteractionChaosFailureFields, InteractionChaosHaltReason,
     InteractionChaosHardFailureClass, InteractionChaosPointerMotionPolicy,
@@ -86,6 +86,7 @@ pub enum InteractionChaosRunOutcome {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InteractionChaosShrinkReport {
     pub schema_version: u32,
+    pub schema: String,
     pub failure_id: String,
     pub shrink_seed: u64,
     pub replay_mode: ReplayMode,
@@ -422,6 +423,7 @@ fn run_chaos_smoke_profile_with_commands(
     Ok(InteractionChaosRunOutcome::ChaosReport(
         InteractionChaosReport {
             schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+            schema: INTERACTION_FUZZ_SCHEMA.to_string(),
             run_id: profile.profile_id.clone(),
             run_profile_id: profile.profile_id.clone(),
             run_profile_hash: profile.profile_hash(),
@@ -477,6 +479,7 @@ fn build_chaos_non_finite_failure_packet(
 
     InteractionFailurePacket {
         schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+        schema: INTERACTION_FUZZ_SCHEMA.to_string(),
         failure_id: format!("{}-{failing_command_index}", profile.profile_id),
         run_profile_id: profile.profile_id.clone(),
         run_profile_hash: profile.profile_hash(),
@@ -510,6 +513,7 @@ fn build_chaos_non_finite_failure_packet(
         primitive_trace: primitive_trace.clone(),
         shrunk_trace: InteractionReplayArtifact {
             schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+            schema: INTERACTION_FUZZ_SCHEMA.to_string(),
             replay_mode: ReplayMode::ExactPrimitive,
             fixture_id: surface.id.clone(),
             root_seed: profile.root_seed,
@@ -617,6 +621,7 @@ fn build_chaos_timeout_no_progress_failure_packet(
 
     InteractionFailurePacket {
         schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+        schema: INTERACTION_FUZZ_SCHEMA.to_string(),
         failure_id: format!("{}-timeout-{}", profile.profile_id, detection.command_index),
         run_profile_id: profile.profile_id.clone(),
         run_profile_hash: profile.profile_hash(),
@@ -650,6 +655,7 @@ fn build_chaos_timeout_no_progress_failure_packet(
         primitive_trace: primitive_trace.clone(),
         shrunk_trace: InteractionReplayArtifact {
             schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+            schema: INTERACTION_FUZZ_SCHEMA.to_string(),
             replay_mode: ReplayMode::ExactPrimitive,
             fixture_id: surface.id.clone(),
             root_seed: profile.root_seed,
@@ -740,6 +746,7 @@ fn build_chaos_panic_failure_packet(
 
     InteractionFailurePacket {
         schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+        schema: INTERACTION_FUZZ_SCHEMA.to_string(),
         failure_id: format!("{}-panic-{}", profile.profile_id, failing_command_index),
         run_profile_id: profile.profile_id.clone(),
         run_profile_hash: profile.profile_hash(),
@@ -773,6 +780,7 @@ fn build_chaos_panic_failure_packet(
         primitive_trace: primitive_trace.clone(),
         shrunk_trace: InteractionReplayArtifact {
             schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+            schema: INTERACTION_FUZZ_SCHEMA.to_string(),
             replay_mode: ReplayMode::ExactPrimitive,
             fixture_id: surface.id.clone(),
             root_seed: profile.root_seed,
@@ -868,6 +876,7 @@ fn build_chaos_capture_teardown_failure_packet(
 
     InteractionFailurePacket {
         schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+        schema: INTERACTION_FUZZ_SCHEMA.to_string(),
         failure_id: format!("{}-capture-{}", profile.profile_id, detection.command_index),
         run_profile_id: profile.profile_id.clone(),
         run_profile_hash: profile.profile_hash(),
@@ -905,6 +914,7 @@ fn build_chaos_capture_teardown_failure_packet(
         primitive_trace: primitive_trace.clone(),
         shrunk_trace: InteractionReplayArtifact {
             schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+            schema: INTERACTION_FUZZ_SCHEMA.to_string(),
             replay_mode: ReplayMode::ExactPrimitive,
             fixture_id: surface.id.clone(),
             root_seed: profile.root_seed,
@@ -1001,6 +1011,7 @@ fn build_chaos_dirty_settle_failure_packet(
 
     InteractionFailurePacket {
         schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+        schema: INTERACTION_FUZZ_SCHEMA.to_string(),
         failure_id: format!(
             "{}-dirty-settle-{}",
             profile.profile_id, detection.command_index
@@ -1041,6 +1052,7 @@ fn build_chaos_dirty_settle_failure_packet(
         primitive_trace: primitive_trace.clone(),
         shrunk_trace: InteractionReplayArtifact {
             schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+            schema: INTERACTION_FUZZ_SCHEMA.to_string(),
             replay_mode: ReplayMode::ExactPrimitive,
             fixture_id: surface.id.clone(),
             root_seed: profile.root_seed,
@@ -1142,6 +1154,7 @@ fn build_chaos_router_contradiction_failure_packet(
 
     InteractionFailurePacket {
         schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+        schema: INTERACTION_FUZZ_SCHEMA.to_string(),
         failure_id: format!("{}-router-{}", profile.profile_id, detection.command_index),
         run_profile_id: profile.profile_id.clone(),
         run_profile_hash: profile.profile_hash(),
@@ -1183,6 +1196,7 @@ fn build_chaos_router_contradiction_failure_packet(
         primitive_trace: primitive_trace.clone(),
         shrunk_trace: InteractionReplayArtifact {
             schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+            schema: INTERACTION_FUZZ_SCHEMA.to_string(),
             replay_mode: ReplayMode::ExactPrimitive,
             fixture_id: surface.id.clone(),
             root_seed: profile.root_seed,
@@ -1282,6 +1296,7 @@ fn build_chaos_authority_violation_failure_packet(
 
     InteractionFailurePacket {
         schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+        schema: INTERACTION_FUZZ_SCHEMA.to_string(),
         failure_id: format!(
             "{}-authority-{}",
             profile.profile_id, detection.command_index
@@ -1322,6 +1337,7 @@ fn build_chaos_authority_violation_failure_packet(
         primitive_trace: primitive_trace.clone(),
         shrunk_trace: InteractionReplayArtifact {
             schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+            schema: INTERACTION_FUZZ_SCHEMA.to_string(),
             replay_mode: ReplayMode::ExactPrimitive,
             fixture_id: surface.id.clone(),
             root_seed: profile.root_seed,
@@ -1429,6 +1445,7 @@ fn build_chaos_replay_nondeterminism_failure_packet(
 
     InteractionFailurePacket {
         schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+        schema: INTERACTION_FUZZ_SCHEMA.to_string(),
         failure_id: format!(
             "{}-replay-nondeterminism-{}",
             profile.profile_id, detection.command_index
@@ -1570,6 +1587,7 @@ fn build_chaos_unsupported_command_or_domain_failure_packet(
 
     InteractionFailurePacket {
         schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+        schema: INTERACTION_FUZZ_SCHEMA.to_string(),
         failure_id: format!(
             "{}-unsupported-skip-{}",
             profile.profile_id, detection.command_index
@@ -1609,6 +1627,7 @@ fn build_chaos_unsupported_command_or_domain_failure_packet(
         primitive_trace: primitive_trace.clone(),
         shrunk_trace: InteractionReplayArtifact {
             schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+            schema: INTERACTION_FUZZ_SCHEMA.to_string(),
             replay_mode: ReplayMode::ExactPrimitive,
             fixture_id: surface.id.clone(),
             root_seed: profile.root_seed,
@@ -1743,6 +1762,7 @@ pub(crate) fn shrink_chaos_failure_packet(
     let shrink_seed = packet.root_seed ^ 0x3460_5A11;
     let shrunk_trace = InteractionReplayArtifact {
         schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+        schema: INTERACTION_FUZZ_SCHEMA.to_string(),
         replay_mode: ReplayMode::ShrunkTrace,
         fixture_id: packet.fixture_id.clone(),
         root_seed: packet.root_seed,
@@ -1754,6 +1774,7 @@ pub(crate) fn shrink_chaos_failure_packet(
 
     Ok(InteractionChaosShrinkReport {
         schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+        schema: INTERACTION_FUZZ_SCHEMA.to_string(),
         failure_id: packet.failure_id.clone(),
         shrink_seed,
         replay_mode: ReplayMode::ShrunkTrace,
@@ -2210,6 +2231,7 @@ fn chaos_report_corpus_deltas(
             "{}:{}:{}",
             profile.profile_id, surface.id, CHAOS_STREAM_GENERATOR_ID
         ),
+        schema: INTERACTION_FUZZ_SCHEMA.to_string(),
         fixture_id: surface.id.clone(),
         chaos_surface_id: surface.id.clone(),
         generator_id: CHAOS_STREAM_GENERATOR_ID.to_string(),
@@ -2258,6 +2280,7 @@ fn chaos_failure_corpus_entry(
             "{}:{}:{}",
             packet.failure_id, fields.chaos_surface_id, fields.failing_command_index
         ),
+        schema: INTERACTION_FUZZ_SCHEMA.to_string(),
         fixture_id: packet.fixture_id.clone(),
         chaos_surface_id: fields.chaos_surface_id.clone(),
         generator_id: fields.chaos_stream_generator.clone(),
@@ -2479,6 +2502,7 @@ fn chaos_hard_failure_class_key(class: InteractionChaosHardFailureClass) -> &'st
 pub(crate) fn ci_chaos_profile(surface: &InteractionChaosSurface) -> InteractionFuzzProfile {
     InteractionFuzzProfile {
         schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+        schema: INTERACTION_FUZZ_SCHEMA.to_string(),
         profile_id: CHAOS_SMOKE_PROFILE_ID.to_string(),
         mode: InteractionFuzzMode::ChaosSmoke,
         artifact_dir: CHAOS_ARTIFACT_DIR.to_string(),

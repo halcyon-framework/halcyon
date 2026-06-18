@@ -15,15 +15,15 @@ use super::registry::{
     LIST_VIEW_RESIZE_LV1_FIXTURE_ID, LIST_VIEW_RESIZE_LV2_FIXTURE_ID, find_interaction_fixture,
 };
 use crate::core::interaction_fuzz::{
-    CoverageKey, EndpointTeleportationMode, INTERACTION_REPLAY_SCHEMA_VERSION,
-    InteractionConfidencePacket, InteractionConfidencePacketInput,
-    InteractionConstitutionBoundaryCheckStatus, InteractionConstitutionBoundaryProfile,
-    InteractionCoverageSummary, InteractionDriver, InteractionDriverError, InteractionElapsedTime,
-    InteractionFuzzMode, InteractionFuzzProfile, InteractionInjectionPath,
-    InteractionOracleEvaluation, InteractionOracleStatus, InteractionSaturationSummary,
-    InteractionSettleBoundary, InteractionTimeoutPolicy, InteractionVisualDiagnosticsPolicy,
-    KeyboardNavigationPolicy, PointerCaptureTransitionClass, PointerMoveExposureClass,
-    PointerPathPolicyClass, PointerPathSampleCountClass,
+    CoverageKey, EndpointTeleportationMode, INTERACTION_FUZZ_SCHEMA,
+    INTERACTION_REPLAY_SCHEMA_VERSION, InteractionConfidencePacket,
+    InteractionConfidencePacketInput, InteractionConstitutionBoundaryCheckStatus,
+    InteractionConstitutionBoundaryProfile, InteractionCoverageSummary, InteractionDriver,
+    InteractionDriverError, InteractionElapsedTime, InteractionFuzzMode, InteractionFuzzProfile,
+    InteractionInjectionPath, InteractionOracleEvaluation, InteractionOracleStatus,
+    InteractionSaturationSummary, InteractionSettleBoundary, InteractionTimeoutPolicy,
+    InteractionVisualDiagnosticsPolicy, KeyboardNavigationPolicy, PointerCaptureTransitionClass,
+    PointerMoveExposureClass, PointerPathPolicyClass, PointerPathSampleCountClass,
 };
 
 pub const CI_SMOKE_PROFILE_ID: &str = "interaction-fuzz-ci-smoke";
@@ -282,6 +282,7 @@ fn ci_smoke_interaction_fuzz_profile(
 
     InteractionFuzzProfile {
         schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+        schema: INTERACTION_FUZZ_SCHEMA.to_string(),
         profile_id: profile.profile_id.to_string(),
         mode: InteractionFuzzMode::ContractSmoke,
         artifact_dir: CI_SMOKE_ARTIFACT_DIR.to_string(),

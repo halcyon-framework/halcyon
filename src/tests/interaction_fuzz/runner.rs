@@ -11,7 +11,7 @@ use super::constitution::{
 };
 use super::smoke::{self, InteractionSmokeFailure};
 use crate::core::interaction_fuzz::{
-    CaptureOwnerSnapshot, FiniteGeometrySink, FiniteSinkGeometrySample,
+    CaptureOwnerSnapshot, FiniteGeometrySink, FiniteSinkGeometrySample, INTERACTION_FUZZ_SCHEMA,
     INTERACTION_REPLAY_SCHEMA_VERSION, IncidentalNavigationSnapshot, InteractionChaosReport,
     InteractionCommand, InteractionConfidencePacket, InteractionConstitutionBoundaryCheckStatus,
     InteractionDriver, InteractionDriverError, InteractionFailurePacket, InteractionFuzzMode,
@@ -108,6 +108,7 @@ pub(crate) enum InteractionRunnerRunOutput {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct InteractionRunnerReplayArtifact {
     pub schema_version: u32,
+    pub schema: String,
     pub run_profile_id: String,
     pub run_profile_hash: InteractionFuzzProfileHash,
     pub replay_artifact: InteractionReplayArtifact,
@@ -116,6 +117,7 @@ pub(crate) struct InteractionRunnerReplayArtifact {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct InteractionReplayReport {
     pub schema_version: u32,
+    pub schema: String,
     pub run_profile_id: String,
     pub profile_hash: InteractionFuzzProfileHash,
     pub artifact_profile_hash: InteractionFuzzProfileHash,
@@ -143,6 +145,7 @@ pub(crate) struct InteractionNegativeValidationCaseReport {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct InteractionNegativeValidationReport {
     pub schema_version: u32,
+    pub schema: String,
     pub run_profile_id: String,
     pub profile_hash: InteractionFuzzProfileHash,
     pub passed: bool,
@@ -152,6 +155,7 @@ pub(crate) struct InteractionNegativeValidationReport {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct InteractionVisualTraceReport {
     pub schema_version: u32,
+    pub schema: String,
     pub run_profile_id: String,
     pub profile_hash: InteractionFuzzProfileHash,
     pub replay_mode: ReplayMode,
@@ -171,6 +175,7 @@ pub(crate) struct InteractionVisualTraceReport {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct InteractionVisualConfirmationReport {
     pub schema_version: u32,
+    pub schema: String,
     pub run_profile_id: String,
     pub profile_hash: InteractionFuzzProfileHash,
     pub replay_command: String,
@@ -185,6 +190,7 @@ pub(crate) struct InteractionVisualConfirmationReport {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct InteractionRegressionPromotionReport {
     pub schema_version: u32,
+    pub schema: String,
     pub run_profile_id: String,
     pub profile_hash: InteractionFuzzProfileHash,
     pub failure_id: String,
@@ -213,6 +219,9 @@ pub(crate) enum InteractionRunnerError {
     UnsupportedRunMode(InteractionFuzzMode),
     UnsupportedReplaySchema {
         schema_version: u32,
+    },
+    UnsupportedReplaySchemaId {
+        schema: String,
     },
     ReplayProfileIdMismatch {
         profile_id: String,
@@ -349,6 +358,7 @@ impl InteractionFuzzRunner {
         let events = artifact.replay_artifact.replay_into(&mut driver)?;
         Ok(InteractionReplayReport {
             schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+            schema: INTERACTION_FUZZ_SCHEMA.to_string(),
             run_profile_id: profile.profile_id.clone(),
             profile_hash,
             artifact_profile_hash: artifact.run_profile_hash.clone(),
@@ -414,6 +424,7 @@ impl InteractionFuzzRunner {
 
         Ok(InteractionRegressionPromotionReport {
             schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+            schema: INTERACTION_FUZZ_SCHEMA.to_string(),
             run_profile_id: profile.profile_id.clone(),
             profile_hash,
             failure_id: packet.failure_id.clone(),
@@ -444,6 +455,7 @@ impl InteractionFuzzRunner {
 
         Ok(InteractionNegativeValidationReport {
             schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+            schema: INTERACTION_FUZZ_SCHEMA.to_string(),
             run_profile_id: profile.profile_id.clone(),
             profile_hash,
             passed: cases.iter().all(|case| case.passed),
@@ -491,6 +503,7 @@ impl InteractionFuzzRunner {
 
         Ok(InteractionVisualTraceReport {
             schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+            schema: INTERACTION_FUZZ_SCHEMA.to_string(),
             run_profile_id: profile.profile_id.clone(),
             profile_hash,
             replay_mode: artifact.replay_artifact.replay_mode,
@@ -539,6 +552,7 @@ impl InteractionFuzzRunner {
 
         Ok(InteractionVisualConfirmationReport {
             schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+            schema: INTERACTION_FUZZ_SCHEMA.to_string(),
             run_profile_id: profile.profile_id.clone(),
             profile_hash,
             replay_command: replay_command.into(),
@@ -620,9 +634,19 @@ fn promotion_replay_signature(
 fn ensure_replay_artifact_schema(
     artifact: &InteractionRunnerReplayArtifact,
 ) -> Result<(), InteractionRunnerError> {
+    if artifact.schema != INTERACTION_FUZZ_SCHEMA {
+        return Err(InteractionRunnerError::UnsupportedReplaySchemaId {
+            schema: artifact.schema.clone(),
+        });
+    }
     if artifact.schema_version != INTERACTION_REPLAY_SCHEMA_VERSION {
         return Err(InteractionRunnerError::UnsupportedReplaySchema {
             schema_version: artifact.schema_version,
+        });
+    }
+    if artifact.replay_artifact.schema != INTERACTION_FUZZ_SCHEMA {
+        return Err(InteractionRunnerError::UnsupportedReplaySchemaId {
+            schema: artifact.replay_artifact.schema.clone(),
         });
     }
     if !artifact.replay_artifact.is_supported_schema() {
@@ -1315,10 +1339,12 @@ mod tests {
     ) -> InteractionRunnerReplayArtifact {
         InteractionRunnerReplayArtifact {
             schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+            schema: INTERACTION_FUZZ_SCHEMA.to_string(),
             run_profile_id: profile.profile_id.clone(),
             run_profile_hash: report.run_profile_hash.clone(),
             replay_artifact: InteractionReplayArtifact {
                 schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+                schema: INTERACTION_FUZZ_SCHEMA.to_string(),
                 replay_mode: ReplayMode::ExactPrimitive,
                 fixture_id: report.surface_set[0].clone(),
                 root_seed: profile.root_seed,
@@ -1471,6 +1497,26 @@ mod tests {
             rejected,
             Err(InteractionRunnerError::UnsupportedReplaySchema { schema_version })
                 if schema_version == INTERACTION_REPLAY_SCHEMA_VERSION + 1
+        ));
+
+        let mut artifact = replay_artifact_from_report(&profile, &report);
+        artifact.schema = "halcyon.interaction_fuzz.v999".to_string();
+
+        let rejected = InteractionFuzzRunner::replay(&profile, &artifact, false);
+        assert!(matches!(
+            rejected,
+            Err(InteractionRunnerError::UnsupportedReplaySchemaId { schema })
+                if schema == "halcyon.interaction_fuzz.v999"
+        ));
+
+        let mut artifact = replay_artifact_from_report(&profile, &report);
+        artifact.replay_artifact.schema = "halcyon.interaction_fuzz.v999".to_string();
+
+        let rejected = InteractionFuzzRunner::replay(&profile, &artifact, false);
+        assert!(matches!(
+            rejected,
+            Err(InteractionRunnerError::UnsupportedReplaySchemaId { schema })
+                if schema == "halcyon.interaction_fuzz.v999"
         ));
 
         let mut artifact = replay_artifact_from_report(&profile, &report);
@@ -1863,6 +1909,7 @@ mod tests {
         let shrunk = InteractionFuzzRunner::shrink(&profile, &packet).expect("shrink must succeed");
         let artifact = InteractionRunnerReplayArtifact {
             schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+            schema: INTERACTION_FUZZ_SCHEMA.to_string(),
             run_profile_id: profile.profile_id.clone(),
             run_profile_hash: profile.profile_hash(),
             replay_artifact: shrunk.shrunk_trace.clone(),

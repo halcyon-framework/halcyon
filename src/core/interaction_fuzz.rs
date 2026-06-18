@@ -587,6 +587,7 @@ impl InteractionCoverage {
     }
 }
 
+pub const INTERACTION_FUZZ_SCHEMA: &str = "halcyon.interaction_fuzz.v1";
 pub const INTERACTION_REPLAY_SCHEMA_VERSION: u32 = 1;
 pub const INTERACTION_CONFIDENCE_POSITIVE_CLAIM: &str = "No invariant violations found across the declared fixture/generator/oracle frontier for this run.";
 pub const ORACLE_346_U1_ID: &str = "ORACLE-346-U1";
@@ -1168,6 +1169,7 @@ pub enum ReplayMode {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InteractionReplayArtifact {
     pub schema_version: u32,
+    pub schema: String,
     pub replay_mode: ReplayMode,
     pub fixture_id: String,
     pub root_seed: u64,
@@ -1202,6 +1204,7 @@ impl InteractionReplayArtifact {
                 .map(ReplayPrimitiveTraceStep::from)
                 .collect(),
             coverage_keys: driver.coverage().keys().cloned().collect(),
+            schema: INTERACTION_FUZZ_SCHEMA.to_string(),
         }
     }
 
@@ -1243,7 +1246,8 @@ impl InteractionReplayArtifact {
     }
 
     pub fn is_supported_schema(&self) -> bool {
-        self.schema_version == INTERACTION_REPLAY_SCHEMA_VERSION
+        self.schema == INTERACTION_FUZZ_SCHEMA
+            && self.schema_version == INTERACTION_REPLAY_SCHEMA_VERSION
     }
 }
 
@@ -1282,6 +1286,7 @@ pub enum InteractionFuzzMode {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InteractionFuzzProfile {
     pub schema_version: u32,
+    pub schema: String,
     pub profile_id: String,
     pub mode: InteractionFuzzMode,
     pub artifact_dir: String,
@@ -1320,7 +1325,9 @@ impl InteractionFuzzProfile {
     }
 
     pub fn is_complete(&self) -> bool {
-        !self.profile_id.trim().is_empty()
+        self.schema == INTERACTION_FUZZ_SCHEMA
+            && self.schema_version == INTERACTION_REPLAY_SCHEMA_VERSION
+            && !self.profile_id.trim().is_empty()
             && !self.artifact_dir.trim().is_empty()
             && !self.rng_algorithm.trim().is_empty()
             && !self.rng_version.trim().is_empty()
@@ -1657,6 +1664,7 @@ pub struct InteractionChaosSurface {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InteractionChaosCorpusEntry {
     pub corpus_entry_id: String,
+    pub schema: String,
     pub fixture_id: String,
     pub chaos_surface_id: String,
     pub generator_id: String,
@@ -1676,6 +1684,7 @@ pub struct InteractionChaosCorpusEntry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InteractionChaosReport {
     pub schema_version: u32,
+    pub schema: String,
     pub run_id: String,
     pub run_profile_id: String,
     pub run_profile_hash: InteractionFuzzProfileHash,
@@ -2266,6 +2275,7 @@ pub struct InteractionStateSnapshot {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InteractionFailurePacket {
     pub schema_version: u32,
+    pub schema: String,
     pub failure_id: String,
     pub run_profile_id: String,
     pub run_profile_hash: InteractionFuzzProfileHash,
@@ -2577,6 +2587,7 @@ pub struct InteractionSaturationSummary {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InteractionConfidencePacket {
     pub schema_version: u32,
+    pub schema: String,
     pub run_id: String,
     pub run_profile_id: String,
     pub run_profile_hash: InteractionFuzzProfileHash,
@@ -2631,6 +2642,7 @@ impl InteractionConfidencePacket {
             constitution_boundary_profile: input.constitution_boundary_profile,
             constitution_boundary_check_status: input.constitution_boundary_check_status,
             positive_claim: INTERACTION_CONFIDENCE_POSITIVE_CLAIM.to_string(),
+            schema: INTERACTION_FUZZ_SCHEMA.to_string(),
         }
     }
 }
@@ -3527,6 +3539,7 @@ mod tests {
     fn test_profile() -> InteractionFuzzProfile {
         InteractionFuzzProfile {
             schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+            schema: INTERACTION_FUZZ_SCHEMA.to_string(),
             profile_id: "test-profile".to_string(),
             mode: InteractionFuzzMode::ContractSmoke,
             artifact_dir: "target/interaction-fuzz/test-profile".to_string(),
@@ -3573,6 +3586,15 @@ mod tests {
         let mut profile = test_profile();
 
         profile.timeout_policy.no_progress_frame_budget = 0;
+
+        assert!(!profile.is_complete());
+    }
+
+    #[test]
+    fn interaction_fuzz_profile_rejects_wrong_schema_identity() {
+        let mut profile = test_profile();
+
+        profile.schema = "halcyon.interaction_fuzz.v999".to_string();
 
         assert!(!profile.is_complete());
     }
@@ -4712,6 +4734,7 @@ mod tests {
 
         let packet = InteractionFailurePacket {
             schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+            schema: INTERACTION_FUZZ_SCHEMA.to_string(),
             failure_id: "failure-1".to_string(),
             run_profile_id: profile.profile_id.clone(),
             run_profile_hash: profile.profile_hash(),

@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.128.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 artifact schema identity enforcement** (`src/core/interaction_fuzz.rs`, `src/tests/interaction_fuzz/runner.rs`, `src/tests/interaction_fuzz/chaos.rs`, `src/tests/interaction_fuzz/smoke.rs`) — added canonical `halcyon.interaction_fuzz.v1` schema identity fields to serialized interaction fuzz profiles, replay artifacts, packets, reports, chaos corpus entries, and shrink artifacts, and rejects replay artifacts whose outer or nested schema identity does not match. Gates: `grip:check_health` 0 errors; focused schema identity tests 2/2.
+
 ## [0.127.0-alpha] — 2026-06-18
 
 ### Added
