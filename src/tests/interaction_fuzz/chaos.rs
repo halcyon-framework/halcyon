@@ -24,8 +24,8 @@ use crate::core::interaction_fuzz::{
     InteractionInjectionPath, InteractionOracleEvaluation, InteractionPrimitiveStreamRange,
     InteractionProgressMarker, InteractionReplayArtifact, InteractionSettleBoundary,
     InteractionStateSnapshot, InteractionTargetSnapshot, InteractionTimeoutPolicy,
-    InteractionVisualDiagnosticsPolicy, LayoutSettledSnapshot, PrimitiveCommandClass,
-    ReplayInteractionCommand, ReplayMode, ReplayPrimitiveTraceStep,
+    InteractionVisualDiagnosticsPolicy, InteractionVisualTraceArtifact, LayoutSettledSnapshot,
+    PrimitiveCommandClass, ReplayInteractionCommand, ReplayMode, ReplayPrimitiveTraceStep,
     evaluate_capture_owner_validity, evaluate_layout_settled,
 };
 
@@ -559,7 +559,11 @@ fn build_chaos_non_finite_failure_packet(
             focus_owner_class: "not_observed".to_string(),
             routed_target_class: "raw_input_fusion".to_string(),
         }],
-        visual_trace_artifacts: Vec::new(),
+        visual_diagnostics_status: profile.visual_diagnostics_policy.status(),
+        visual_trace_artifacts: chaos_visual_trace_artifacts(
+            profile,
+            ORACLE_346_CHAOS_NONFINITE_SINK_ID,
+        ),
         constitution_boundary_profile: profile.constitution_boundary_profile.clone(),
         constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus {
             passed: true,
@@ -691,7 +695,11 @@ fn build_chaos_timeout_no_progress_failure_packet(
         coverage_key: None,
         timeout_policy: profile.timeout_policy.clone(),
         progress_marker_history: progress_marker_history.to_vec(),
-        visual_trace_artifacts: Vec::new(),
+        visual_diagnostics_status: profile.visual_diagnostics_policy.status(),
+        visual_trace_artifacts: chaos_visual_trace_artifacts(
+            profile,
+            ORACLE_346_CHAOS_TIMEOUT_NO_PROGRESS_ID,
+        ),
         constitution_boundary_profile: profile.constitution_boundary_profile.clone(),
         constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus {
             passed: true,
@@ -816,7 +824,11 @@ fn build_chaos_panic_failure_packet(
         coverage_key: None,
         timeout_policy: profile.timeout_policy.clone(),
         progress_marker_history: progress_marker_history.to_vec(),
-        visual_trace_artifacts: Vec::new(),
+        visual_diagnostics_status: profile.visual_diagnostics_policy.status(),
+        visual_trace_artifacts: chaos_visual_trace_artifacts(
+            profile,
+            ORACLE_346_CHAOS_PANIC_UNWIND_ID,
+        ),
         constitution_boundary_profile: profile.constitution_boundary_profile.clone(),
         constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus {
             passed: true,
@@ -951,7 +963,11 @@ fn build_chaos_capture_teardown_failure_packet(
         coverage_key: None,
         timeout_policy: profile.timeout_policy.clone(),
         progress_marker_history: progress_marker_history.to_vec(),
-        visual_trace_artifacts: Vec::new(),
+        visual_diagnostics_status: profile.visual_diagnostics_policy.status(),
+        visual_trace_artifacts: chaos_visual_trace_artifacts(
+            profile,
+            ORACLE_346_CHAOS_CAPTURE_TEARDOWN_ID,
+        ),
         constitution_boundary_profile: profile.constitution_boundary_profile.clone(),
         constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus {
             passed: true,
@@ -1089,7 +1105,11 @@ fn build_chaos_dirty_settle_failure_packet(
         coverage_key: None,
         timeout_policy: profile.timeout_policy.clone(),
         progress_marker_history: progress_marker_history.to_vec(),
-        visual_trace_artifacts: Vec::new(),
+        visual_diagnostics_status: profile.visual_diagnostics_policy.status(),
+        visual_trace_artifacts: chaos_visual_trace_artifacts(
+            profile,
+            ORACLE_346_CHAOS_DIRTY_SETTLE_ID,
+        ),
         constitution_boundary_profile: profile.constitution_boundary_profile.clone(),
         constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus {
             passed: true,
@@ -1232,7 +1252,11 @@ fn build_chaos_router_contradiction_failure_packet(
         coverage_key: None,
         timeout_policy: profile.timeout_policy.clone(),
         progress_marker_history: progress_marker_history.to_vec(),
-        visual_trace_artifacts: Vec::new(),
+        visual_diagnostics_status: profile.visual_diagnostics_policy.status(),
+        visual_trace_artifacts: chaos_visual_trace_artifacts(
+            profile,
+            ORACLE_346_CHAOS_ROUTER_CONTRADICTION_ID,
+        ),
         constitution_boundary_profile: profile.constitution_boundary_profile.clone(),
         constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus {
             passed: true,
@@ -1374,7 +1398,11 @@ fn build_chaos_authority_violation_failure_packet(
         coverage_key: None,
         timeout_policy: profile.timeout_policy.clone(),
         progress_marker_history: progress_marker_history.to_vec(),
-        visual_trace_artifacts: Vec::new(),
+        visual_diagnostics_status: profile.visual_diagnostics_policy.status(),
+        visual_trace_artifacts: chaos_visual_trace_artifacts(
+            profile,
+            ORACLE_346_CHAOS_AUTHORITY_VIOLATION_ID,
+        ),
         constitution_boundary_profile: profile.constitution_boundary_profile.clone(),
         constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus {
             passed: false,
@@ -1513,7 +1541,11 @@ fn build_chaos_replay_nondeterminism_failure_packet(
         coverage_key: None,
         timeout_policy: profile.timeout_policy.clone(),
         progress_marker_history: progress_marker_history.to_vec(),
-        visual_trace_artifacts: Vec::new(),
+        visual_diagnostics_status: profile.visual_diagnostics_policy.status(),
+        visual_trace_artifacts: chaos_visual_trace_artifacts(
+            profile,
+            ORACLE_346_CHAOS_REPLAY_NONDETERMINISM_ID,
+        ),
         constitution_boundary_profile: profile.constitution_boundary_profile.clone(),
         constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus {
             passed: true,
@@ -1663,7 +1695,11 @@ fn build_chaos_unsupported_command_or_domain_failure_packet(
         coverage_key: None,
         timeout_policy: profile.timeout_policy.clone(),
         progress_marker_history: progress_marker_history.to_vec(),
-        visual_trace_artifacts: Vec::new(),
+        visual_diagnostics_status: profile.visual_diagnostics_policy.status(),
+        visual_trace_artifacts: chaos_visual_trace_artifacts(
+            profile,
+            ORACLE_346_CHAOS_UNSUPPORTED_SKIP_ID,
+        ),
         constitution_boundary_profile: profile.constitution_boundary_profile.clone(),
         constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus {
             passed: true,
@@ -1703,6 +1739,32 @@ fn panic_payload_label(payload: &(dyn std::any::Any + Send)) -> String {
         message.clone()
     } else {
         "non_string_panic_payload".to_string()
+    }
+}
+
+fn chaos_visual_trace_artifacts(
+    profile: &InteractionFuzzProfile,
+    detector_id: &str,
+) -> Vec<InteractionVisualTraceArtifact> {
+    let status = profile.visual_diagnostics_policy.status();
+    if status.unavailable {
+        vec![InteractionVisualTraceArtifact {
+            artifact_kind: "visual_diagnostics_unavailable".to_string(),
+            path: format!(
+                "unavailable:{}",
+                status.reason.unwrap_or_else(|| "unspecified".to_string())
+            ),
+            detector_id: detector_id.to_string(),
+        }]
+    } else {
+        vec![InteractionVisualTraceArtifact {
+            artifact_kind: "visual_trace_json".to_string(),
+            path: format!(
+                "{}/diagnostics/visual-trace.json",
+                profile.artifact_dir.trim_end_matches('/')
+            ),
+            detector_id: detector_id.to_string(),
+        }]
     }
 }
 
@@ -3887,11 +3949,53 @@ mod tests {
                 .map(|domain| (*domain).to_string())
                 .collect::<Vec<_>>()
         );
+        assert!(packet.visual_diagnostics_status.unavailable);
+        assert_eq!(
+            packet.visual_diagnostics_status.reason.as_deref(),
+            Some("headless")
+        );
+        assert_eq!(packet.visual_diagnostics_status.profile_policy, "headless");
+        assert_eq!(packet.visual_trace_artifacts.len(), 1);
+        assert_eq!(
+            packet.visual_trace_artifacts[0].artifact_kind,
+            "visual_diagnostics_unavailable"
+        );
+        assert_eq!(
+            packet.visual_trace_artifacts[0].path,
+            "unavailable:headless"
+        );
+        assert_eq!(
+            packet.visual_trace_artifacts[0].detector_id,
+            ORACLE_346_CHAOS_NONFINITE_SINK_ID
+        );
 
         let json = serde_json::to_string(&packet).expect("chaos failure packet must serialize");
         let decoded: InteractionFailurePacket =
             serde_json::from_str(&json).expect("chaos failure packet must deserialize");
         assert!(decoded.chaos_failure_fields.is_some());
+        assert!(decoded.visual_diagnostics_status.unavailable);
+        assert_eq!(decoded.visual_trace_artifacts.len(), 1);
+    }
+
+    #[test]
+    fn chaos_failure_visual_artifact_points_to_trace_when_capture_available() {
+        let surface = ci_chaos_surface();
+        let mut profile = ci_chaos_profile(&surface);
+        profile.visual_diagnostics_policy = InteractionVisualDiagnosticsPolicy {
+            capture_enabled: true,
+            headless: false,
+            rendering_available: true,
+        };
+
+        let artifacts = chaos_visual_trace_artifacts(&profile, ORACLE_346_CHAOS_PANIC_UNWIND_ID);
+
+        assert_eq!(artifacts.len(), 1);
+        assert_eq!(artifacts[0].artifact_kind, "visual_trace_json");
+        assert_eq!(
+            artifacts[0].path,
+            "target/interaction-fuzz/chaos-smoke/diagnostics/visual-trace.json"
+        );
+        assert_eq!(artifacts[0].detector_id, ORACLE_346_CHAOS_PANIC_UNWIND_ID);
     }
 
     #[test]

@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.132.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 failure packet visual diagnostics status** (`src/core/interaction_fuzz.rs`, `src/tests/interaction_fuzz/chaos.rs`) — failure packets now record explicit visual diagnostics availability state and chaos failure packets emit either a concrete visual trace artifact path or an unavailable-diagnostics artifact bound to the detector id. Gates: `grip:check_health` 0 errors; focused non-finite chaos failure packet test 1/1; focused capture-available visual artifact test 1/1; broad `interaction_fuzz::chaos` attempt hit the tool timeout before returning.
+
 ## [0.131.0-alpha] — 2026-06-18
 
 ### Added

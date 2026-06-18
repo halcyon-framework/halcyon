@@ -2396,6 +2396,7 @@ pub struct InteractionFailurePacket {
     pub coverage_key: Option<CoverageKey>,
     pub timeout_policy: InteractionTimeoutPolicy,
     pub progress_marker_history: Vec<InteractionProgressMarker>,
+    pub visual_diagnostics_status: InteractionVisualDiagnosticsStatus,
     pub visual_trace_artifacts: Vec<InteractionVisualTraceArtifact>,
     pub constitution_boundary_profile: InteractionConstitutionBoundaryProfile,
     pub constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus,
@@ -5021,6 +5022,7 @@ mod tests {
                 focus_owner_class: "list_view".to_string(),
                 routed_target_class: "header_separator".to_string(),
             }],
+            visual_diagnostics_status: profile.visual_diagnostics_policy.status(),
             visual_trace_artifacts: vec![InteractionVisualTraceArtifact {
                 artifact_kind: "pointer_path_svg".to_string(),
                 path: "diagnostics/pointer-path.svg".to_string(),
@@ -5045,6 +5047,7 @@ mod tests {
         assert_eq!(decoded.run_profile_id, "test-profile");
         assert!(decoded.run_profile_hash.starts_with("sha256:"));
         assert_eq!(decoded.progress_marker_history.len(), 1);
+        assert!(!decoded.visual_diagnostics_status.unavailable);
         assert_eq!(decoded.visual_trace_artifacts.len(), 1);
         assert!(decoded.constitution_boundary_check_status.passed);
         assert!(decoded.chaos_failure_fields.is_none());
