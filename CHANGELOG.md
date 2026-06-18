@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.131.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 first generator set completion** (`src/core/interaction_fuzz.rs`, `src/tests/interaction_fuzz/generators.rs`, `src/tests/interaction_fuzz/smoke.rs`) — added wheel-at-target intent expansion/replay support and completed the initial deterministic generator set with repeated resize, inverse drag restoration, scroll-then-resize, focus traversal, overshoot correction, and hover-pause pointer paths. The CI smoke profile now reports coverage saturation across the full declared generator frontier and both declared root seeds. Gates: `grip:check_health` 0 errors; focused wheel intent replay test 1/1; generator module tests 9/9; bounded CI smoke artifact test 1/1.
+
 ## [0.130.0-alpha] — 2026-06-18
 
 ### Added

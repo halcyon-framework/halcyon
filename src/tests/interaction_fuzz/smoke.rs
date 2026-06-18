@@ -7,7 +7,8 @@ use super::constitution::{
     constitution_boundary_contracts, evaluate_constitution_boundary,
 };
 use super::generators::{
-    GEN_346_KBD1_ID, GEN_346_PTH1_ID, GEN_346_RSZ1_ID, GEN_346_RSZ2_ID,
+    GEN_346_FOC1_ID, GEN_346_KBD1_ID, GEN_346_PTH1_ID, GEN_346_PTH2_ID, GEN_346_PTH3_ID,
+    GEN_346_RSZ1_ID, GEN_346_RSZ2_ID, GEN_346_RSZ3_ID, GEN_346_RSZ4_ID, GEN_346_SCR1_ID,
     GeneratedInteractionScenario, GeneratedTargetClass, generate_scenarios_for_fixture,
     interaction_generator_registry,
 };
@@ -33,7 +34,7 @@ const CI_SMOKE_FIXTURE_IDS: &[&str] = &[
 ];
 const CI_SMOKE_ROOT_SEEDS: &[u64] = &[0x3460_C100, 0x3460_C101];
 const CI_SMOKE_SATURATION_WINDOW: usize = 2;
-const CI_SMOKE_TRANSACTION_BUDGET: usize = 16;
+const CI_SMOKE_TRANSACTION_BUDGET: usize = 34;
 const CI_SMOKE_COMMAND_BUDGET: usize = 256;
 const CI_SMOKE_ARTIFACT_DIR: &str = "target/interaction-fuzz/ci-smoke";
 const CI_SMOKE_RNG_ALGORITHM: &str = "halcyon-fixed-seed";
@@ -188,6 +189,13 @@ pub fn run_smoke_profile(
         .count();
     let frontier_keys_required = declared_frontier.len();
     let frontier_saturated = frontier_keys_seen == frontier_keys_required;
+
+    if frontier_saturated
+        && executed_generator_ids == declared_generator_ids
+        && executed_fixture_ids.len() == profile.fixture_ids.len()
+    {
+        halt_reason = InteractionSmokeHaltReason::CoverageSaturation;
+    }
 
     if profile.strict_failure_on_invariant_violation && !frontier_saturated {
         return Err(InteractionSmokeFailure::CoverageUnsaturated {
@@ -457,7 +465,7 @@ mod tests {
         );
         assert_eq!(profile.root_seeds, &[0x3460_C100, 0x3460_C101]);
         assert_eq!(profile.saturation_window, 2);
-        assert_eq!(profile.transaction_budget, 16);
+        assert_eq!(profile.transaction_budget, 34);
         assert!(profile.strict_failure_on_invariant_violation);
     }
 
@@ -527,10 +535,16 @@ mod tests {
         assert_eq!(
             packet.generator_set,
             vec![
+                GEN_346_FOC1_ID.to_string(),
                 GEN_346_KBD1_ID.to_string(),
                 GEN_346_PTH1_ID.to_string(),
+                GEN_346_PTH2_ID.to_string(),
+                GEN_346_PTH3_ID.to_string(),
                 GEN_346_RSZ1_ID.to_string(),
-                GEN_346_RSZ2_ID.to_string()
+                GEN_346_RSZ2_ID.to_string(),
+                GEN_346_RSZ3_ID.to_string(),
+                GEN_346_RSZ4_ID.to_string(),
+                GEN_346_SCR1_ID.to_string()
             ]
         );
         assert_eq!(packet.oracle_set, vec![ORACLE_346_C1_ID.to_string()]);
@@ -613,7 +627,10 @@ mod tests {
         );
         assert_eq!(
             packet.coverage_summary.keyboard_navigation_policies,
-            vec![KeyboardNavigationPolicy::TraversalBeforeActivation]
+            vec![
+                KeyboardNavigationPolicy::ArrowTraversal,
+                KeyboardNavigationPolicy::TraversalBeforeActivation
+            ]
         );
         assert_eq!(
             packet.coverage_summary.endpoint_teleportation_modes,

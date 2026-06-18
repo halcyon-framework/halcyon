@@ -223,6 +223,13 @@ pub enum InteractionIntentCommand {
         button: PointerButton,
         path_policy: PointerPathPolicy,
     },
+    WheelAtTarget {
+        target: Point,
+        delta_x: f32,
+        delta_y: f32,
+        delta_mode: WheelDeltaMode,
+        path_policy: PointerPathPolicy,
+    },
     KeyboardNavigation {
         keys: Vec<KeyCode>,
         activation: Option<KeyCode>,
@@ -254,6 +261,23 @@ impl InteractionIntentCommand {
         }
     }
 
+    pub fn wheel_at_target(
+        x: f32,
+        y: f32,
+        delta_x: f32,
+        delta_y: f32,
+        delta_mode: WheelDeltaMode,
+        path_policy: PointerPathPolicy,
+    ) -> Self {
+        Self::WheelAtTarget {
+            target: Point::new(x, y),
+            delta_x,
+            delta_y,
+            delta_mode,
+            path_policy,
+        }
+    }
+
     pub fn keyboard_navigation(
         keys: Vec<KeyCode>,
         activation: Option<KeyCode>,
@@ -270,9 +294,9 @@ impl InteractionIntentCommand {
 
     fn pointer_path_policy(&self) -> Option<&PointerPathPolicy> {
         match self {
-            Self::MovePointerTo { path_policy, .. } | Self::DragPointerTo { path_policy, .. } => {
-                Some(path_policy)
-            }
+            Self::MovePointerTo { path_policy, .. }
+            | Self::DragPointerTo { path_policy, .. }
+            | Self::WheelAtTarget { path_policy, .. } => Some(path_policy),
             Self::KeyboardNavigation { .. } => None,
         }
     }
@@ -281,9 +305,17 @@ impl InteractionIntentCommand {
         match self {
             Self::MovePointerTo { .. } => IntentCommandClass::MovePointerTo,
             Self::DragPointerTo { .. } => IntentCommandClass::DragPointerTo,
+            Self::WheelAtTarget { .. } => IntentCommandClass::WheelAtTarget,
             Self::KeyboardNavigation { .. } => IntentCommandClass::KeyboardNavigation,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WheelDeltaMode {
+    Pixels,
+    Lines,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -349,6 +381,7 @@ pub enum PointerPathSegment {
     ThresholdCrossing,
     PostThresholdDrag,
     Release,
+    Wheel,
     KeyboardTraversal,
     KeyboardActivation,
 }
@@ -358,6 +391,7 @@ pub enum PointerPathSegment {
 pub enum IntentCommandClass {
     MovePointerTo,
     DragPointerTo,
+    WheelAtTarget,
     KeyboardNavigation,
 }
 
@@ -564,6 +598,7 @@ impl InteractionCoverage {
                 | PointerPathSegment::PreDownHover
                 | PointerPathSegment::PreThresholdDrag
                 | PointerPathSegment::PostThresholdDrag
+                | PointerPathSegment::Wheel
                 | PointerPathSegment::KeyboardTraversal
                 | PointerPathSegment::KeyboardActivation => {}
             }
@@ -1013,6 +1048,15 @@ pub enum ReplayInteractionIntentCommand {
         button: ReplayPointerButton,
         path_policy: PointerPathPolicy,
     },
+    WheelAtTarget {
+        target: ReplayPoint,
+        #[serde(with = "replay_f32")]
+        delta_x: f32,
+        #[serde(with = "replay_f32")]
+        delta_y: f32,
+        delta_mode: WheelDeltaMode,
+        path_policy: PointerPathPolicy,
+    },
     KeyboardNavigation {
         keys: Vec<ReplayKeyCode>,
         activation: Option<ReplayKeyCode>,
@@ -1040,6 +1084,19 @@ impl From<&InteractionIntentCommand> for ReplayInteractionIntentCommand {
                 from: (*from).into(),
                 to: (*to).into(),
                 button: (*button).into(),
+                path_policy: path_policy.clone(),
+            },
+            InteractionIntentCommand::WheelAtTarget {
+                target,
+                delta_x,
+                delta_y,
+                delta_mode,
+                path_policy,
+            } => Self::WheelAtTarget {
+                target: (*target).into(),
+                delta_x: *delta_x,
+                delta_y: *delta_y,
+                delta_mode: *delta_mode,
                 path_policy: path_policy.clone(),
             },
             InteractionIntentCommand::KeyboardNavigation {
@@ -1076,6 +1133,19 @@ impl From<&ReplayInteractionIntentCommand> for InteractionIntentCommand {
                 from: (*from).into(),
                 to: (*to).into(),
                 button: (*button).into(),
+                path_policy: path_policy.clone(),
+            },
+            ReplayInteractionIntentCommand::WheelAtTarget {
+                target,
+                delta_x,
+                delta_y,
+                delta_mode,
+                path_policy,
+            } => Self::WheelAtTarget {
+                target: (*target).into(),
+                delta_x: *delta_x,
+                delta_y: *delta_y,
+                delta_mode: *delta_mode,
                 path_policy: path_policy.clone(),
             },
             ReplayInteractionIntentCommand::KeyboardNavigation {
@@ -2258,6 +2328,7 @@ fn replay_intent_command_class_token(command: &ReplayInteractionIntentCommand) -
     match command {
         ReplayInteractionIntentCommand::MovePointerTo { .. } => "move_pointer_to",
         ReplayInteractionIntentCommand::DragPointerTo { .. } => "drag_pointer_to",
+        ReplayInteractionIntentCommand::WheelAtTarget { .. } => "wheel_at_target",
         ReplayInteractionIntentCommand::KeyboardNavigation { .. } => "keyboard_navigation",
     }
 }
@@ -3067,6 +3138,48 @@ impl InteractionDriver {
                 );
                 steps
             }
+            InteractionIntentCommand::WheelAtTarget {
+                target,
+                delta_x,
+                delta_y,
+                delta_mode,
+                path_policy,
+            } => {
+                let mut steps = Vec::new();
+                self.expand_pointer_path(
+                    self.pointer_pos,
+                    *target,
+                    path_policy,
+                    PointerPathSegment::Approach,
+                    &mut steps,
+                );
+                let command = match delta_mode {
+                    WheelDeltaMode::Pixels => InteractionCommand::WheelPixels {
+                        x: target.x,
+                        y: target.y,
+                        delta_x: *delta_x,
+                        delta_y: *delta_y,
+                    },
+                    WheelDeltaMode::Lines => InteractionCommand::WheelLines {
+                        x: target.x,
+                        y: target.y,
+                        delta_x: *delta_x,
+                        delta_y: *delta_y,
+                    },
+                };
+                push_expansion_step(
+                    &mut steps,
+                    command,
+                    PointerPathSegment::Wheel,
+                    PointerFramePolicy::FrameSeparated,
+                );
+                push_frame_policy_boundary(
+                    &mut steps,
+                    PointerPathSegment::Wheel,
+                    PointerFramePolicy::FrameSeparated,
+                );
+                steps
+            }
             InteractionIntentCommand::KeyboardNavigation {
                 keys,
                 activation,
@@ -3855,6 +3968,90 @@ mod tests {
         assert!(coverage.contains(&CoverageKey::EndpointTeleportationMode(
             EndpointTeleportationMode::SampledPath
         )));
+    }
+
+    #[test]
+    fn wheel_at_target_intent_records_scroll_expansion_and_replays() {
+        let mut driver = InteractionDriver::new();
+
+        let events = driver.execute_intent(InteractionIntentCommand::wheel_at_target(
+            24.0,
+            12.0,
+            0.0,
+            -64.0,
+            WheelDeltaMode::Pixels,
+            PointerPathPolicy::Linear { steps: 2 },
+        ));
+
+        assert_eq!(events.len(), 3);
+        assert_eq!(driver.primitive_trace().len(), 6);
+
+        let intent_trace = driver.intent_trace();
+        assert_eq!(intent_trace.len(), 1);
+        assert_eq!(intent_trace[0].primitive_command_range, 0..6);
+        assert_eq!(intent_trace[0].expansion_steps.len(), 6);
+        assert_eq!(
+            intent_trace[0]
+                .expansion_steps
+                .iter()
+                .filter(|step| step.segment == PointerPathSegment::Wheel)
+                .count(),
+            2
+        );
+        assert!(intent_trace[0].expansion_steps.iter().any(|step| {
+            step.segment == PointerPathSegment::Wheel
+                && matches!(step.command, InteractionCommand::WheelPixels { .. })
+        }));
+
+        match events.last().expect("wheel frame must emit scroll") {
+            FusedInputEvent::Scroll { pos, delta, .. } => {
+                assert_eq!((pos.x, pos.y), (24.0, 12.0));
+                assert_eq!(*delta, (0.0, -64.0));
+            }
+            other => panic!("expected Scroll, got {other:?}"),
+        }
+
+        let coverage = driver.coverage();
+        assert!(coverage.contains(&CoverageKey::IntentCommandClass(
+            IntentCommandClass::WheelAtTarget
+        )));
+        assert!(coverage.contains(&CoverageKey::PointerPathPolicyClass(
+            PointerPathPolicyClass::Linear
+        )));
+        assert!(coverage.contains(&CoverageKey::PointerPathSegment(PointerPathSegment::Wheel)));
+        assert!(coverage.contains(&CoverageKey::PointerFramePolicy(
+            PointerFramePolicy::FrameSeparated
+        )));
+
+        let artifact = InteractionReplayArtifact::from_driver(
+            ReplayMode::ExactIntent,
+            "lv1",
+            42,
+            None,
+            &driver,
+        );
+        let decoded: InteractionReplayArtifact = serde_json::from_str(
+            &serde_json::to_string(&artifact).expect("wheel artifact should serialize"),
+        )
+        .expect("wheel artifact should deserialize");
+        assert!(matches!(
+            decoded.intent_trace[0].intent_command,
+            ReplayInteractionIntentCommand::WheelAtTarget {
+                delta_y: -64.0,
+                delta_mode: WheelDeltaMode::Pixels,
+                ..
+            }
+        ));
+
+        let mut replay_driver = InteractionDriver::new();
+        let replay_events = decoded
+            .replay_into(&mut replay_driver)
+            .expect("wheel artifact should replay through primitive injection");
+        assert_eq!(replay_events.len(), events.len());
+        assert!(matches!(
+            replay_events.last().expect("replay must emit scroll"),
+            FusedInputEvent::Scroll { .. }
+        ));
     }
 
     #[test]
