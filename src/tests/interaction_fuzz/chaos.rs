@@ -38,6 +38,8 @@ pub const ORACLE_346_CHAOS_DIRTY_SETTLE_ID: &str = "ORACLE-346-CHAOS-DIRTY-LAYOU
 pub const ORACLE_346_CHAOS_ROUTER_CONTRADICTION_ID: &str =
     "ORACLE-346-CHAOS-EVENT-ROUTER-CONTRADICTION";
 pub const ORACLE_346_CHAOS_AUTHORITY_VIOLATION_ID: &str = "ORACLE-346-CHAOS-AUTHORITY-VIOLATION";
+pub const ORACLE_346_CHAOS_REPLAY_NONDETERMINISM_ID: &str =
+    "ORACLE-346-CHAOS-REPLAY-NONDETERMINISM";
 
 const CHAOS_ROOT_SEED: u64 = 0x3460_CAA0;
 const CHAOS_COMMAND_BUDGET: usize = 48;
@@ -46,7 +48,8 @@ const CHAOS_COVERAGE_WINDOW: usize = 4;
 const CHAOS_RNG_ALGORITHM: &str = "halcyon-chaos-lcg";
 const CHAOS_RNG_VERSION: &str = "1";
 const CHAOS_ARTIFACT_DIR: &str = "target/interaction-fuzz/chaos-smoke";
-const CHAOS_EXPECTED_UNSUPPORTED_DOMAINS: &[&str] = &["replay_nondeterminism_detector"];
+const CHAOS_EXPECTED_UNSUPPORTED_DOMAINS: &[&str] =
+    &["unsupported_command_or_domain_skip_detector"];
 
 #[derive(Debug, Clone)]
 struct GeneratedChaosCommand {
@@ -139,6 +142,16 @@ struct AuthorityViolationDetection {
     authority_domain: String,
     violation_class: String,
     evaluation: InteractionOracleEvaluation,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct ReplayNondeterminismDetection {
+    command_index: usize,
+    divergence_class: String,
+    expected_trace_fingerprint: String,
+    replayed_trace_fingerprint: String,
+    replay_error: Option<String>,
+    replayed_trace: InteractionReplayArtifact,
 }
 
 pub fn run_ci_chaos_smoke_profile() -> Result<InteractionChaosRunOutcome, InteractionChaosFailure> {
@@ -316,6 +329,19 @@ fn run_chaos_smoke_profile_with_commands(
         None,
         &driver,
     );
+    if let Some(detection) = detect_replay_nondeterminism_failure(&replay) {
+        return Ok(InteractionChaosRunOutcome::FailurePacket(Box::new(
+            build_chaos_replay_nondeterminism_failure_packet(
+                &profile,
+                &surface,
+                &commands,
+                &generated_primitive_commands,
+                &progress_marker_history,
+                &replay,
+                detection,
+            ),
+        )));
+    }
     let coverage_summary =
         InteractionCoverageSummary::from_coverage(driver.coverage(), Vec::<String>::new());
     let corpus_deltas = chaos_report_corpus_deltas(
@@ -1291,6 +1317,144 @@ fn build_chaos_authority_violation_failure_packet(
     }
 }
 
+fn build_chaos_replay_nondeterminism_failure_packet(
+    profile: &InteractionFuzzProfile,
+    surface: &InteractionChaosSurface,
+    commands: &[GeneratedChaosCommand],
+    generated_primitive_commands: &[ReplayInteractionCommand],
+    progress_marker_history: &[InteractionProgressMarker],
+    expected_replay: &InteractionReplayArtifact,
+    detection: ReplayNondeterminismDetection,
+) -> InteractionFailurePacket {
+    let mut observed_fields = BTreeMap::new();
+    observed_fields.insert(
+        "failure_detector".to_string(),
+        "replay_nondeterminism".to_string(),
+    );
+    observed_fields.insert(
+        "divergence_class".to_string(),
+        detection.divergence_class.clone(),
+    );
+    observed_fields.insert(
+        "failing_command_index".to_string(),
+        detection.command_index.to_string(),
+    );
+    observed_fields.insert(
+        "expected_trace_fingerprint".to_string(),
+        detection.expected_trace_fingerprint.clone(),
+    );
+    observed_fields.insert(
+        "replayed_trace_fingerprint".to_string(),
+        detection.replayed_trace_fingerprint.clone(),
+    );
+    observed_fields.insert(
+        "expected_primitive_count".to_string(),
+        expected_replay.primitive_trace.len().to_string(),
+    );
+    observed_fields.insert(
+        "replayed_primitive_count".to_string(),
+        detection.replayed_trace.primitive_trace.len().to_string(),
+    );
+    if let Some(replay_error) = detection.replay_error.clone() {
+        observed_fields.insert("replay_error".to_string(), replay_error);
+    }
+    let observed_state = InteractionStateSnapshot {
+        state_id: "chaos-replay-nondeterminism".to_string(),
+        fields: observed_fields,
+    };
+
+    InteractionFailurePacket {
+        schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+        failure_id: format!(
+            "{}-replay-nondeterminism-{}",
+            profile.profile_id, detection.command_index
+        ),
+        run_profile_id: profile.profile_id.clone(),
+        run_profile_hash: profile.profile_hash(),
+        invariant_id: ORACLE_346_CHAOS_REPLAY_NONDETERMINISM_ID.to_string(),
+        invariant_name: "Replay Nondeterminism".to_string(),
+        severity: InteractionFailureSeverity::P0,
+        fixture_id: surface.id.clone(),
+        root_seed: profile.root_seed,
+        shrink_seed: None,
+        replay_command:
+            "cargo test chaos_replay_nondeterminism_failure_packet_records_artifact_divergence"
+                .to_string(),
+        injection_path: profile.injection_path,
+        settle_boundary: profile.settle_boundary,
+        failing_intent_index: None,
+        failing_transaction_index: Some(0),
+        failing_primitive_step_index: Some(detection.command_index),
+        active_intent_command: None,
+        command_that_failed: generated_primitive_commands
+            .get(detection.command_index)
+            .cloned(),
+        intended_target: Some(InteractionTargetSnapshot {
+            target_id: Some(surface.id.clone()),
+            target_kind: "chaos_surface".to_string(),
+            target_class: Some(surface.root_surface_kind.clone()),
+        }),
+        resolved_target: Some(InteractionTargetSnapshot {
+            target_id: Some(expected_replay.fixture_id.clone()),
+            target_kind: "replay_artifact".to_string(),
+            target_class: Some("exact_primitive_replay".to_string()),
+        }),
+        incidental_target: None,
+        path_policy: None,
+        intent_trace: expected_replay.intent_trace.clone(),
+        primitive_trace: expected_replay.primitive_trace.clone(),
+        shrunk_trace: expected_replay.clone(),
+        unshrunk_trace_reference: None,
+        pre_state: surface.initial_state_snapshot.clone(),
+        post_state: observed_state.clone(),
+        expected_state: InteractionStateSnapshot {
+            state_id: "deterministic-replay".to_string(),
+            fields: BTreeMap::new(),
+        },
+        observed_state: observed_state.clone(),
+        layer_classification: InteractionFailureLayer::Replay,
+        ownership_chain: vec![
+            CHAOS_STREAM_GENERATOR_ID.to_string(),
+            "interaction_replay".to_string(),
+            "replay_nondeterminism_detector".to_string(),
+            ORACLE_346_CHAOS_REPLAY_NONDETERMINISM_ID.to_string(),
+        ],
+        coverage_key: None,
+        timeout_policy: profile.timeout_policy.clone(),
+        progress_marker_history: progress_marker_history.to_vec(),
+        visual_trace_artifacts: Vec::new(),
+        constitution_boundary_profile: profile.constitution_boundary_profile.clone(),
+        constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus {
+            passed: true,
+            failed_checks: Vec::new(),
+        },
+        chaos_failure_fields: Some(InteractionChaosFailureFields {
+            chaos_surface_id: surface.id.clone(),
+            chaos_surface_state_id: surface.initial_state_snapshot.state_id.clone(),
+            chaos_mode: profile.mode,
+            chaos_stream_generator: CHAOS_STREAM_GENERATOR_ID.to_string(),
+            chaos_stream_policy: chaos_stream_policy(),
+            rng_algorithm: profile.rng_algorithm.clone(),
+            rng_version: profile.rng_version.clone(),
+            rng_seed: profile.root_seed,
+            primitive_stream_range: InteractionPrimitiveStreamRange {
+                start: 0,
+                end: commands.len(),
+            },
+            failing_command_index: detection.command_index,
+            failure_detector: InteractionChaosFailureDetector::ReplayNondeterminism,
+            hard_failure_class: InteractionChaosHardFailureClass::ReplayNondeterminism,
+            timeout_budget: profile.timeout_policy.clone(),
+            replay_determinism_status: "failed".to_string(),
+            initial_state_snapshot: surface.initial_state_snapshot.clone(),
+            final_state_snapshot: observed_state,
+            unsupported_domains: profile.expected_unsupported_domains.clone(),
+        }),
+        related_specs: vec!["SPEC-HAL-346".to_string()],
+        promotion_target: Some("src/tests/interaction_fuzz".to_string()),
+    }
+}
+
 fn panic_payload_label(payload: &(dyn std::any::Any + Send)) -> String {
     if let Some(message) = payload.downcast_ref::<&'static str>() {
         (*message).to_string()
@@ -1588,6 +1752,145 @@ fn detect_authority_violation_failure(
             evaluation,
         })
     })
+}
+
+fn detect_replay_nondeterminism_failure(
+    expected_replay: &InteractionReplayArtifact,
+) -> Option<ReplayNondeterminismDetection> {
+    let mut replay_driver = InteractionDriver::new();
+    let replay_result = expected_replay.replay_into(&mut replay_driver);
+    let replayed_trace = InteractionReplayArtifact::from_driver(
+        ReplayMode::ExactPrimitive,
+        expected_replay.fixture_id.as_str(),
+        expected_replay.root_seed,
+        expected_replay.shrink_seed,
+        &replay_driver,
+    );
+
+    match replay_result {
+        Ok(_) => detect_replay_artifact_mismatch(expected_replay, replayed_trace, None, None),
+        Err(error) => {
+            let command_index = replay_error_primitive_step_index(&error);
+            detect_replay_artifact_mismatch(
+                expected_replay,
+                replayed_trace,
+                Some(command_index),
+                Some(format!("{error:?}")),
+            )
+        }
+    }
+}
+
+fn detect_replay_artifact_mismatch(
+    expected_replay: &InteractionReplayArtifact,
+    replayed_trace: InteractionReplayArtifact,
+    command_index_override: Option<usize>,
+    replay_error: Option<String>,
+) -> Option<ReplayNondeterminismDetection> {
+    if replay_error.is_none() && expected_replay == &replayed_trace {
+        return None;
+    }
+
+    let command_index = command_index_override.unwrap_or_else(|| {
+        first_replay_artifact_divergence_index(expected_replay, &replayed_trace).unwrap_or(0)
+    });
+    Some(ReplayNondeterminismDetection {
+        command_index,
+        divergence_class: replay_artifact_divergence_class(
+            expected_replay,
+            &replayed_trace,
+            replay_error.as_ref(),
+        )
+        .to_string(),
+        expected_trace_fingerprint: replay_artifact_fingerprint(expected_replay),
+        replayed_trace_fingerprint: replay_artifact_fingerprint(&replayed_trace),
+        replay_error,
+        replayed_trace,
+    })
+}
+
+fn first_replay_artifact_divergence_index(
+    expected_replay: &InteractionReplayArtifact,
+    replayed_trace: &InteractionReplayArtifact,
+) -> Option<usize> {
+    for (index, (expected, replayed)) in expected_replay
+        .primitive_trace
+        .iter()
+        .zip(replayed_trace.primitive_trace.iter())
+        .enumerate()
+    {
+        if expected != replayed {
+            return Some(index);
+        }
+    }
+
+    if expected_replay.primitive_trace.len() != replayed_trace.primitive_trace.len() {
+        return Some(
+            expected_replay
+                .primitive_trace
+                .len()
+                .min(replayed_trace.primitive_trace.len()),
+        );
+    }
+
+    if expected_replay != replayed_trace {
+        return Some(expected_replay.primitive_trace.len().saturating_sub(1));
+    }
+
+    None
+}
+
+fn replay_artifact_divergence_class(
+    expected_replay: &InteractionReplayArtifact,
+    replayed_trace: &InteractionReplayArtifact,
+    replay_error: Option<&String>,
+) -> &'static str {
+    if replay_error.is_some() {
+        return "replay_execution_error";
+    }
+
+    if expected_replay.primitive_trace.len() != replayed_trace.primitive_trace.len() {
+        return "primitive_count_mismatch";
+    }
+
+    for (expected, replayed) in expected_replay
+        .primitive_trace
+        .iter()
+        .zip(replayed_trace.primitive_trace.iter())
+    {
+        if expected.command != replayed.command {
+            return "primitive_command_mismatch";
+        }
+        if expected.emitted_event_count != replayed.emitted_event_count {
+            return "emitted_event_count_mismatch";
+        }
+        if expected.primitive_step_index != replayed.primitive_step_index {
+            return "primitive_step_index_mismatch";
+        }
+    }
+
+    if expected_replay.coverage_keys != replayed_trace.coverage_keys {
+        return "coverage_key_mismatch";
+    }
+
+    if expected_replay.intent_trace != replayed_trace.intent_trace {
+        return "intent_trace_mismatch";
+    }
+
+    "artifact_metadata_mismatch"
+}
+
+fn replay_artifact_fingerprint(replay: &InteractionReplayArtifact) -> String {
+    serde_json::to_string(replay).expect("interaction replay artifacts must serialize")
+}
+
+fn replay_error_primitive_step_index(error: &InteractionDriverError) -> usize {
+    match error {
+        InteractionDriverError::NonFiniteSinkValue {
+            primitive_step_index,
+            ..
+        } => *primitive_step_index,
+    }
 }
 
 fn chaos_progress_marker(
@@ -2163,6 +2466,7 @@ fn enabled_chaos_hard_failure_oracles() -> Vec<String> {
         ORACLE_346_CHAOS_DIRTY_SETTLE_ID.to_string(),
         ORACLE_346_CHAOS_ROUTER_CONTRADICTION_ID.to_string(),
         ORACLE_346_CHAOS_AUTHORITY_VIOLATION_ID.to_string(),
+        ORACLE_346_CHAOS_REPLAY_NONDETERMINISM_ID.to_string(),
     ]
 }
 
@@ -2395,6 +2699,9 @@ mod tests {
         )));
         assert!(corpus_entry.coverage_keys_gained.contains(&format!(
             "chaos.hard_failure_oracle.{ORACLE_346_CHAOS_AUTHORITY_VIOLATION_ID}"
+        )));
+        assert!(corpus_entry.coverage_keys_gained.contains(&format!(
+            "chaos.hard_failure_oracle.{ORACLE_346_CHAOS_REPLAY_NONDETERMINISM_ID}"
         )));
         assert!(report.visual_diagnostics_status.unavailable);
         assert!(report.constitution_boundary_check_status.passed);
@@ -2982,6 +3289,113 @@ mod tests {
             InteractionChaosHardFailureClass::AuthorityViolation
         );
         assert_eq!(fields.failing_command_index, 2);
+    }
+
+    #[test]
+    fn chaos_replay_nondeterminism_detector_compares_replayed_artifact() {
+        let commands = deterministic_chaos_stream(CHAOS_ROOT_SEED, 4);
+        let mut driver = InteractionDriver::new();
+        driver
+            .try_execute_all(commands.iter().map(|generated| generated.command.clone()))
+            .expect("expected stream must execute");
+        let expected_replay = InteractionReplayArtifact::from_driver(
+            ReplayMode::ExactPrimitive,
+            CHAOS_SURFACE_BASIC_ID,
+            CHAOS_ROOT_SEED,
+            None,
+            &driver,
+        );
+        let mut replayed_trace = expected_replay.clone();
+        replayed_trace.primitive_trace[0].emitted_event_count += 1;
+
+        let detection =
+            detect_replay_artifact_mismatch(&expected_replay, replayed_trace.clone(), None, None)
+                .expect("artifact mismatch must be detected");
+
+        assert_eq!(detection.command_index, 0);
+        assert_eq!(
+            detection.divergence_class.as_str(),
+            "emitted_event_count_mismatch"
+        );
+        assert!(detection.replay_error.is_none());
+        assert_ne!(
+            detection.expected_trace_fingerprint,
+            detection.replayed_trace_fingerprint
+        );
+        assert_eq!(detection.replayed_trace, replayed_trace);
+        assert!(
+            detect_replay_artifact_mismatch(&expected_replay, expected_replay.clone(), None, None)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn chaos_replay_nondeterminism_failure_packet_records_artifact_divergence() {
+        let surface = ci_chaos_surface();
+        let profile = ci_chaos_profile(&surface);
+        let commands = deterministic_chaos_stream(CHAOS_ROOT_SEED, 4);
+        let generated_primitive_commands = replay_commands(&commands);
+        let mut driver = InteractionDriver::new();
+        driver
+            .try_execute_all(commands.iter().map(|generated| generated.command.clone()))
+            .expect("expected stream must execute");
+        let expected_replay = InteractionReplayArtifact::from_driver(
+            ReplayMode::ExactPrimitive,
+            surface.id.as_str(),
+            profile.root_seed,
+            None,
+            &driver,
+        );
+        let mut replayed_trace = expected_replay.clone();
+        replayed_trace.primitive_trace[0].emitted_event_count += 1;
+        let detection =
+            detect_replay_artifact_mismatch(&expected_replay, replayed_trace, None, None)
+                .expect("artifact mismatch must be detected");
+        let progress_markers = vec![chaos_progress_marker(0, &driver)];
+
+        let packet = build_chaos_replay_nondeterminism_failure_packet(
+            &profile,
+            &surface,
+            &commands,
+            &generated_primitive_commands,
+            &progress_markers,
+            &expected_replay,
+            detection,
+        );
+
+        assert_eq!(
+            packet.invariant_id,
+            ORACLE_346_CHAOS_REPLAY_NONDETERMINISM_ID
+        );
+        assert_eq!(packet.layer_classification, InteractionFailureLayer::Replay);
+        assert_eq!(packet.severity, InteractionFailureSeverity::P0);
+        assert_eq!(packet.failing_primitive_step_index, Some(0));
+        assert_eq!(packet.primitive_trace, expected_replay.primitive_trace);
+        assert_eq!(packet.shrunk_trace, expected_replay);
+        assert_eq!(
+            packet
+                .observed_state
+                .fields
+                .get("divergence_class")
+                .map(String::as_str),
+            Some("emitted_event_count_mismatch")
+        );
+
+        let fields = packet
+            .chaos_failure_fields
+            .as_ref()
+            .expect("chaos fields required");
+        assert_eq!(
+            fields.failure_detector,
+            InteractionChaosFailureDetector::ReplayNondeterminism
+        );
+        assert_eq!(
+            fields.hard_failure_class,
+            InteractionChaosHardFailureClass::ReplayNondeterminism
+        );
+        assert_eq!(fields.replay_determinism_status.as_str(), "failed");
+        assert_eq!(fields.failing_command_index, 0);
+        assert_eq!(packet.progress_marker_history, progress_markers);
     }
 
     #[test]

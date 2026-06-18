@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.117.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 chaos replay-nondeterminism detector** (`src/tests/interaction_fuzz/chaos.rs`) — added exact primitive replay comparison after successful chaos streams, with replay-layer failure packets recording divergence class, expected and replayed artifact fingerprints, primitive trace, progress markers, and failed replay determinism status. Gates: check_health 0 errors; interaction_fuzz::chaos 22/22; interaction_fuzz 95/95.
+
 ## [0.116.0-alpha] — 2026-06-18
 
 ### Added
