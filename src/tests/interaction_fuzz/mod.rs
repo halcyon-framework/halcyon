@@ -3,4 +3,5 @@ pub(crate) mod constitution;
 pub(crate) mod generators;
 mod list_view_resize;
 pub(crate) mod registry;
+pub(crate) mod runner;
 pub(crate) mod smoke;

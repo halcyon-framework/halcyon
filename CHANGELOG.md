@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.105.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 runner operations** (`src/tests/interaction_fuzz/runner.rs`) — added the internal runner operation surface for profile-driven chaos runs, profile-hash-enforced replay reports, chaos failure shrink-to-packet output, deterministic negative validation reports, visual trace reports derived from replay artifacts, and required artifact layout paths. Gates: `check_health` 0 errors; `interaction_fuzz::runner` 6/6; `interaction_fuzz` 74/74.
+
 ## [0.104.0-alpha] — 2026-06-18
 
 ### Added

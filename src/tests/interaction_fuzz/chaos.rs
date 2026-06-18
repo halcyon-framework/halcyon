@@ -110,6 +110,31 @@ pub fn run_chaos_smoke_profile(
     run_chaos_smoke_profile_with_commands(profile, surface, commands)
 }
 
+pub(crate) fn synthetic_non_finite_chaos_failure_packet()
+-> (Box<InteractionFailurePacket>, usize, usize) {
+    let surface = ci_chaos_surface();
+    let profile = ci_chaos_profile(&surface);
+    let mut commands = deterministic_chaos_stream(CHAOS_ROOT_SEED, CHAOS_COMMAND_BUDGET);
+    let failing_index = 3;
+    commands[failing_index] = GeneratedChaosCommand {
+        command: crate::core::interaction_fuzz::InteractionCommand::PointerMove {
+            x: f32::NAN,
+            y: 1.0,
+        },
+        pressure_patterns: vec![InteractionChaosPointerPressurePattern::RandomWalk],
+    };
+    let expected_stream_len = commands.len();
+
+    let outcome = run_chaos_smoke_profile_with_commands(profile, surface, commands)
+        .expect("chaos failure must be reported as packet");
+
+    let InteractionChaosRunOutcome::FailurePacket(packet) = outcome else {
+        panic!("expected failure packet");
+    };
+
+    (packet, failing_index, expected_stream_len)
+}
+
 fn run_chaos_smoke_profile_with_commands(
     profile: InteractionFuzzProfile,
     surface: InteractionChaosSurface,
@@ -320,7 +345,7 @@ fn build_chaos_failure_packet(
     }
 }
 
-fn shrink_chaos_failure_packet(
+pub(crate) fn shrink_chaos_failure_packet(
     packet: &InteractionFailurePacket,
 ) -> Result<InteractionChaosShrinkReport, InteractionChaosFailure> {
     let fields = packet
@@ -611,7 +636,7 @@ fn chaos_hard_failure_class_key(class: InteractionChaosHardFailureClass) -> &'st
     }
 }
 
-fn ci_chaos_profile(surface: &InteractionChaosSurface) -> InteractionFuzzProfile {
+pub(crate) fn ci_chaos_profile(surface: &InteractionChaosSurface) -> InteractionFuzzProfile {
     InteractionFuzzProfile {
         schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
         profile_id: CHAOS_SMOKE_PROFILE_ID.to_string(),
@@ -643,7 +668,7 @@ fn ci_chaos_profile(surface: &InteractionChaosSurface) -> InteractionFuzzProfile
     }
 }
 
-fn ci_chaos_surface() -> InteractionChaosSurface {
+pub(crate) fn ci_chaos_surface() -> InteractionChaosSurface {
     InteractionChaosSurface {
         id: CHAOS_SURFACE_BASIC_ID.to_string(),
         description: "Headless primitive command chaos surface".to_string(),
@@ -1056,27 +1081,7 @@ mod tests {
     }
 
     fn non_finite_chaos_failure_packet() -> (Box<InteractionFailurePacket>, usize, usize) {
-        let surface = ci_chaos_surface();
-        let profile = ci_chaos_profile(&surface);
-        let mut commands = deterministic_chaos_stream(CHAOS_ROOT_SEED, CHAOS_COMMAND_BUDGET);
-        let failing_index = 3;
-        commands[failing_index] = GeneratedChaosCommand {
-            command: crate::core::interaction_fuzz::InteractionCommand::PointerMove {
-                x: f32::NAN,
-                y: 1.0,
-            },
-            pressure_patterns: vec![InteractionChaosPointerPressurePattern::RandomWalk],
-        };
-        let expected_stream_len = commands.len();
-
-        let outcome = run_chaos_smoke_profile_with_commands(profile, surface, commands)
-            .expect("chaos failure must be reported as packet");
-
-        let InteractionChaosRunOutcome::FailurePacket(packet) = outcome else {
-            panic!("expected failure packet");
-        };
-
-        (packet, failing_index, expected_stream_len)
+        synthetic_non_finite_chaos_failure_packet()
     }
 
     #[test]
