@@ -422,6 +422,8 @@ impl InteractionCoverage {
 
 pub const INTERACTION_REPLAY_SCHEMA_VERSION: u32 = 1;
 pub const INTERACTION_CONFIDENCE_POSITIVE_CLAIM: &str = "No invariant violations found across the declared fixture/generator/oracle frontier for this run.";
+pub const ORACLE_346_U1_ID: &str = "ORACLE-346-U1";
+pub const ORACLE_346_U1_NAME: &str = "Finite Sink Geometry";
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ReplayPoint {
@@ -1063,6 +1065,152 @@ pub enum InteractionFailureLayer {
     Layout,
     Oracle,
     Replay,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InteractionOracleStatus {
+    Passed,
+    Failed,
+    Skipped,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FiniteGeometrySink {
+    FinalWidgetRect,
+    PaintRect,
+    ClipRect,
+    HitTestBounds,
+    PointerInteractionZone,
+    RealizedRowRect,
+    RealizedCellRect,
+    TextGlyphQuad,
+    SceneGraphNodeBounds,
+    GpuSubmissionBuffer,
+    OverlayAnchorRect,
+    ScrollbarGeometry,
+    SeparatorGeometry,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FiniteSinkGeometrySample {
+    pub sink: FiniteGeometrySink,
+    pub field_path: String,
+    pub authority: String,
+    pub value: f32,
+}
+
+impl FiniteSinkGeometrySample {
+    pub fn new(
+        sink: FiniteGeometrySink,
+        field_path: impl Into<String>,
+        authority: impl Into<String>,
+        value: f32,
+    ) -> Self {
+        Self {
+            sink,
+            field_path: field_path.into(),
+            authority: authority.into(),
+            value,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InteractionOracleEvaluation {
+    pub oracle_id: String,
+    pub oracle_name: String,
+    pub status: InteractionOracleStatus,
+    pub failure_layer: Option<InteractionFailureLayer>,
+    pub failed_sink: Option<FiniteGeometrySink>,
+    pub failed_field_path: Option<String>,
+    pub failed_authority: Option<String>,
+    pub failed_value: Option<String>,
+    pub derived_values: BTreeMap<String, String>,
+}
+
+impl InteractionOracleEvaluation {
+    pub fn passed(&self) -> bool {
+        self.status == InteractionOracleStatus::Passed
+    }
+}
+
+pub fn evaluate_finite_sink_geometry<I>(samples: I) -> InteractionOracleEvaluation
+where
+    I: IntoIterator<Item = FiniteSinkGeometrySample>,
+{
+    let mut sample_count = 0usize;
+    let mut finite_count = 0usize;
+    let mut first_failure = None;
+
+    for sample in samples {
+        sample_count += 1;
+        if sample.value.is_finite() {
+            finite_count += 1;
+        } else if first_failure.is_none() {
+            first_failure = Some(sample);
+        }
+    }
+
+    let non_finite_count = sample_count - finite_count;
+    let mut derived_values = BTreeMap::new();
+    derived_values.insert("sample_count".to_string(), sample_count.to_string());
+    derived_values.insert("finite_count".to_string(), finite_count.to_string());
+    derived_values.insert("non_finite_count".to_string(), non_finite_count.to_string());
+
+    if let Some(sample) = first_failure {
+        let failed_value = finite_oracle_value_token(sample.value);
+        derived_values.insert(
+            "first_failure_sink".to_string(),
+            format!("{:?}", sample.sink),
+        );
+        derived_values.insert(
+            "first_failure_field_path".to_string(),
+            sample.field_path.clone(),
+        );
+        derived_values.insert(
+            "first_failure_authority".to_string(),
+            sample.authority.clone(),
+        );
+        derived_values.insert("first_failure_value".to_string(), failed_value.clone());
+
+        InteractionOracleEvaluation {
+            oracle_id: ORACLE_346_U1_ID.to_string(),
+            oracle_name: ORACLE_346_U1_NAME.to_string(),
+            status: InteractionOracleStatus::Failed,
+            failure_layer: Some(InteractionFailureLayer::Layout),
+            failed_sink: Some(sample.sink),
+            failed_field_path: Some(sample.field_path),
+            failed_authority: Some(sample.authority),
+            failed_value: Some(failed_value),
+            derived_values,
+        }
+    } else {
+        InteractionOracleEvaluation {
+            oracle_id: ORACLE_346_U1_ID.to_string(),
+            oracle_name: ORACLE_346_U1_NAME.to_string(),
+            status: InteractionOracleStatus::Passed,
+            failure_layer: None,
+            failed_sink: None,
+            failed_field_path: None,
+            failed_authority: None,
+            failed_value: None,
+            derived_values,
+        }
+    }
+}
+
+fn finite_oracle_value_token(value: f32) -> String {
+    if value.is_nan() {
+        "nan".to_string()
+    } else if value == f32::INFINITY {
+        "inf".to_string()
+    } else if value == f32::NEG_INFINITY {
+        "neg_inf".to_string()
+    } else {
+        value.to_string()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2736,6 +2884,99 @@ mod tests {
                 ..
             } if value.is_infinite()
         ));
+    }
+
+    #[test]
+    fn finite_sink_geometry_oracle_passes_finite_samples() {
+        let evaluation = evaluate_finite_sink_geometry([
+            FiniteSinkGeometrySample::new(
+                FiniteGeometrySink::FinalWidgetRect,
+                "list_view.rect.x",
+                "layout",
+                10.0,
+            ),
+            FiniteSinkGeometrySample::new(
+                FiniteGeometrySink::SeparatorGeometry,
+                "list_view.columns[0].separator_x",
+                "list_view_probe",
+                127.0,
+            ),
+            FiniteSinkGeometrySample::new(
+                FiniteGeometrySink::HitTestBounds,
+                "list_view.header.hit_bounds.right",
+                "hit_test",
+                240.0,
+            ),
+        ]);
+
+        assert!(evaluation.passed());
+        assert_eq!(evaluation.oracle_id, ORACLE_346_U1_ID);
+        assert_eq!(evaluation.oracle_name, ORACLE_346_U1_NAME);
+        assert_eq!(evaluation.status, InteractionOracleStatus::Passed);
+        assert_eq!(evaluation.failure_layer, None);
+        assert_eq!(
+            evaluation.derived_values.get("sample_count"),
+            Some(&"3".to_string())
+        );
+        assert_eq!(
+            evaluation.derived_values.get("non_finite_count"),
+            Some(&"0".to_string())
+        );
+    }
+
+    #[test]
+    fn finite_sink_geometry_oracle_reports_first_non_finite_sink() {
+        let evaluation = evaluate_finite_sink_geometry([
+            FiniteSinkGeometrySample::new(
+                FiniteGeometrySink::FinalWidgetRect,
+                "list_view.rect.x",
+                "layout",
+                10.0,
+            ),
+            FiniteSinkGeometrySample::new(
+                FiniteGeometrySink::SeparatorGeometry,
+                "list_view.columns[0].separator_x",
+                "list_view_probe",
+                f32::INFINITY,
+            ),
+            FiniteSinkGeometrySample::new(
+                FiniteGeometrySink::HitTestBounds,
+                "list_view.header.hit_bounds.right",
+                "hit_test",
+                f32::NAN,
+            ),
+        ]);
+
+        assert!(!evaluation.passed());
+        assert_eq!(evaluation.status, InteractionOracleStatus::Failed);
+        assert_eq!(
+            evaluation.failure_layer,
+            Some(InteractionFailureLayer::Layout)
+        );
+        assert_eq!(
+            evaluation.failed_sink,
+            Some(FiniteGeometrySink::SeparatorGeometry)
+        );
+        assert_eq!(
+            evaluation.failed_field_path,
+            Some("list_view.columns[0].separator_x".to_string())
+        );
+        assert_eq!(
+            evaluation.failed_authority,
+            Some("list_view_probe".to_string())
+        );
+        assert_eq!(evaluation.failed_value, Some("inf".to_string()));
+        assert_eq!(
+            evaluation.derived_values.get("non_finite_count"),
+            Some(&"2".to_string())
+        );
+
+        let json = serde_json::to_string(&evaluation).expect("oracle evaluation should serialize");
+        assert!(!json.contains("Infinity"));
+        assert!(!json.contains("NaN"));
+        let decoded: InteractionOracleEvaluation =
+            serde_json::from_str(&json).expect("oracle evaluation should deserialize");
+        assert_eq!(decoded.failed_value, Some("inf".to_string()));
     }
 
     #[test]

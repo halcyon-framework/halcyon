@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.90.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 finite sink geometry oracle** (`src/core/interaction_fuzz.rs`) — added named ORACLE-346-U1 evaluation over declared sink geometry samples with read-only pass/fail status, derived values, first-failure sink metadata, and JSON-safe non-finite value reporting. Gates: `check_health` 0 errors; `interaction_fuzz` 32/32.
+
 ## [0.89.0-alpha] — 2026-06-18
 
 ### Added
