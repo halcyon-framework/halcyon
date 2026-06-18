@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.97.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 Constitution boundary checks** (`src/tests/interaction_fuzz/constitution.rs`) — added internal generator, probe, oracle, shrinker, replay, and reporter responsibility contracts with mechanical failures for forbidden boundary actions and reduced-boundary full-confidence claims. Gates: `check_health` 0 errors; `interaction_fuzz` 55/55.
+
 ## [0.96.0-alpha] — 2026-06-18
 
 ### Added
