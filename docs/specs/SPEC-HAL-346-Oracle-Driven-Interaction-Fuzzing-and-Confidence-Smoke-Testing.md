@@ -39,11 +39,23 @@ transactions, drives them through Halcyon's real internal input path,
 observes semantic state through explicit probes, and verifies declared
 invariants after every transaction.
 
-Generated interactions MUST model the path to an intended action, not
-only the final coordinate or final widget command. Incidental hover,
-focus, hit-test, scroll, overlay, and layout transitions that occur
-while moving toward an intended action are part of the interaction under
-test.
+Default user-like generated interactions MUST model the path to an
+intended action, not only the final coordinate or final widget command.
+Incidental hover, focus, hit-test, scroll, overlay, and layout
+transitions that occur while moving toward an intended action are part
+of the interaction under test.
+
+This SPEC defines two complementary execution families:
+
+1. Contract/user-like fuzzing: intent-led interaction generation with
+   semantic oracles and bounded confidence packets.
+2. Chaos/bombardment fuzzing: primitive-biased random pressure against a
+   declared app or root surface, guarded by hard-failure oracles,
+   deterministic recording, shrinking, and replay.
+
+Chaos/bombardment fuzzing is a failure-discovery mode. A passing chaos
+run may report executed budget, corpus deltas, and coverage deltas, but
+it MUST NOT emit a full interaction-confidence claim.
 
 Its purpose is twofold:
 
@@ -136,7 +148,16 @@ authorized test harness setup.
 No generator is valid until at least one oracle exists for the
 interaction domain it exercises.
 
-Random action generation without a contract oracle is forbidden.
+Random action generation is valid only in declared chaos/bombardment
+mode and only when the hard-failure oracle set is enabled.
+
+Chaos/bombardment mode is not user-like contract fuzzing. It MUST
+preserve the internal input boundary, deterministic replay recording,
+artifact generation, and Constitution ownership boundaries, but it does
+not require a semantic intended target for each command.
+
+Random action generation without either a semantic contract oracle or a
+hard-failure oracle set is forbidden.
 
 ### CP-346-4: Contracts, Not Screenshots
 
@@ -259,6 +280,20 @@ An ordered list of commands plus frame/reconcile boundaries.
 A deterministic UI setup with declared widget tree, data, theme,
 dimensions, clock, scale factor, and optional initial state.
 
+**Chaos surface**
+A deterministic app or root UI surface declared for bombardment. It may
+cover a broader application entry state than a semantic fixture, but it
+MUST still declare surface identity, build identity, window size, scale
+factor, theme, clock, seed, enabled hard-failure oracles, and artifact
+directory.
+
+**Chaos command stream**
+A seeded primitive command sequence generated without a required
+semantic intended target. It records pointer movement samples,
+pointer-button state, wheel bursts, key state, text input, window/scale
+changes, frame boundaries, reconcile boundaries, generated coordinates,
+and generator version.
+
 **Probe**  
 A read-only semantic inspection surface for a widget, substrate, or
 engine layer.
@@ -266,6 +301,13 @@ engine layer.
 **Oracle**  
 A deterministic checker that compares pre-state, command, post-state,
 and contract metadata.
+
+**Hard-failure oracle**
+A deterministic checker for runtime failure classes that do not require
+a semantic intended target: panic, crash, timeout, non-finite sink
+geometry, capture leak, dirty-settle violation, router contradiction,
+authority violation, replay nondeterminism, or unsupported-command
+handling failure.
 
 **Invariant**  
 A state property that must hold after every relevant transaction.
@@ -289,19 +331,21 @@ contracts, coverage, seeds, budgets, and remaining boundaries.
 
 ## 7. Architectural Overview
 
-The subsystem consists of nine parts:
+The subsystem consists of eleven parts:
 
-1. Fixture registry
+1. Fixture and chaos surface registry
 2. Interaction command driver
-3. Transaction runner
+3. Transaction and chaos runner
 4. Semantic probe registry
 5. Oracle registry
 6. Generator registry
-7. Coverage tracker
-8. Shrinker
-9. Reporter
+7. Chaos stream generator
+8. Coverage tracker
+9. Shrinker
+10. Reporter
+11. Corpus manager
 
-Pipeline:
+Contract/user-like pipeline:
 
 ```text
 Fixture
@@ -313,6 +357,20 @@ Fixture
   -> Oracles
   -> Coverage Tracker
   -> Failure Packet or Confidence Packet
+```
+
+Chaos/bombardment pipeline:
+
+```text
+Chaos Surface
+  -> Chaos Stream Generator
+  -> Primitive Command Trace
+  -> Interaction Driver
+  -> Halcyon Runtime
+  -> Hard-Failure Oracles
+  -> Recorder
+  -> Shrinker
+  -> Failure Packet or Corpus Entry
 ```
 
 ---
@@ -430,9 +488,10 @@ Generators MUST emit intent commands by default. The runner MUST
 expand intent commands into primitive commands before injection. Replay
 artifacts MUST record both layers when an intent command was used.
 
-Primitive-only traces are valid for exact replay, shrinker output, and
-tests that explicitly target the injection boundary. Primitive-only
-generation MUST NOT be the default for user-like interaction fuzzing.
+Primitive-only traces are valid for declared chaos/bombardment mode,
+exact replay, shrinker output, and tests that explicitly target the
+injection boundary. Primitive-only generation MUST NOT be the default
+for user-like interaction fuzzing.
 
 Generated user-like interaction fuzzing MUST model sampled navigation
 through intermediate states. Resolving a target and injecting only the
@@ -1343,11 +1402,102 @@ Continuous mode keeps a persistent corpus and reports only:
 
 Continuous mode has no global "complete" claim.
 
+### 24.4 Chaos / Bombardment Mode
+
+Chaos/bombardment mode runs seeded primitive command streams against a
+declared chaos surface.
+
+It is designed to discover hard runtime failures, not to prove semantic
+interaction contracts.
+
+Required properties:
+
+* the surface must be deterministic and declared before execution
+* the command stream must be reproducible from recorded seed,
+  RNG algorithm, RNG version, generator version, and stream policy
+* every generated primitive command must be recorded before injection
+* every frame and reconcile boundary must be recorded
+* pointer movement must preserve intermediate movement samples
+* endpoint-only teleportation is allowed only in a named
+  direct-injection submode
+* the hard-failure oracle set must be enabled
+* unsupported commands or unsupported domains must be reported, not
+  silently skipped
+
+Required primitive families:
+
+* pointer move
+* pointer down and pointer up
+* wheel pixels and wheel lines
+* key down and key up
+* text input
+* frame
+* reconcile
+* window size changes
+* scale factor changes
+
+Required pointer pressure patterns:
+
+* random walk
+* velocity bursts
+* acceleration bursts
+* jitter
+* edge and corner bias
+* drag-threshold crossing
+* long drag
+* hover pause
+* press-drag-release sequences
+* wheel bursts under pointer
+* movement through stale, clipped, and scrolled regions when present
+
+Hard-failure oracles required for chaos mode:
+
+* panic, crash, or unwind escape
+* timeout, hang, or no-progress loop
+* non-finite value crossing a final widget, layout, render, hit-test,
+  scene, or GPU submission sink
+* pointer capture surviving pointer-up, cancel, surface teardown, or
+  domain loss
+* dirty layout at settle boundary unless continuous invalidation is
+  explicitly declared for the surface
+* event router contradiction between handled status, capture owner,
+  focus owner, hovered target, and routed target
+* hit-test, layout, render, focus, capture, scroll, or identity
+  authority violation
+* replay nondeterminism
+* unsupported command/domain skip without report
+
+Chaos mode halts on:
+
+* hard failure
+* deterministic primitive command budget
+* deterministic transaction budget
+* configured wall-clock budget in developer mode
+* no-new-coverage window
+* corpus saturation
+
+Chaos pass output is limited to:
+
+* executed budget
+* seed set
+* surface set
+* hard-failure oracle set
+* coverage summary
+* corpus deltas
+* unsupported domains
+* no-failure statement scoped to the executed chaos budget
+
+Chaos pass output MUST NOT be a confidence packet unless a separate
+bounded contract profile was also executed and reported.
+
 ---
 
 ## 25. Confidence Packet
 
-A passing run MUST emit a confidence packet.
+A passing contract/user-like run MUST emit a confidence packet.
+
+A passing chaos/bombardment run MUST NOT emit a confidence packet unless
+it also executed a declared bounded contract/user-like profile.
 
 Minimum fields:
 
@@ -1434,6 +1584,31 @@ failure_packet:
 The packet MUST be enough for a developer to replay the failure without
 manual reconstruction.
 
+When the failing source is chaos/bombardment mode, intent-specific
+fields that do not apply MUST be present with an explicit
+`not_applicable` value. The packet MUST additionally include:
+
+```text
+chaos_failure_fields:
+  chaos_surface_id
+  chaos_surface_state_id
+  chaos_mode
+  chaos_stream_generator
+  chaos_stream_policy
+  rng_algorithm
+  rng_version
+  rng_seed
+  primitive_stream_range
+  failing_command_index
+  failure_detector
+  hard_failure_class
+  timeout_budget
+  replay_determinism_status
+  initial_state_snapshot
+  final_state_snapshot
+  unsupported_domains
+```
+
 ---
 
 ## 27. Shrinking
@@ -1468,6 +1643,15 @@ primitive trace that reproduces the same failure.
 
 The shrinker MUST record if the minimized failure differs in layer
 classification from the original failure.
+
+Chaos shrink MUST reduce the primitive command stream while preserving:
+
+* the same injection boundary
+* the same hard-failure class
+* the same failure detector or an explicitly recorded detector
+  equivalence
+* deterministic replay from the shrunk primitive trace
+* all required chaos failure packet fields
 
 ---
 
@@ -1705,6 +1889,7 @@ if it corrupts geometry authority, identity, capture, or layout state.
 The fuzzer must control:
 
 * random seeds
+* RNG algorithm and version
 * monotonic time
 * frame count
 * window size
@@ -1719,8 +1904,10 @@ The fuzzer must record:
 
 * all commands
 * all generated coordinates
+* all generated command parameters
 * all state snapshots needed by oracles
 * all fixture-derived values used by generators
+* all chaos surface-derived values used by chaos stream generators
 
 Nondeterministic failures are still failures, but they must be labeled
 `replay_nondeterministic` until reduced.
@@ -1784,11 +1971,17 @@ coverage.
 Corpus entries must include:
 
 * fixture id
+* chaos surface id when generated by chaos mode
 * generator id
+* chaos stream generator id when generated by chaos mode
 * seed
+* RNG algorithm and version
 * shrunk trace if failure
+* shrunk primitive trace if chaos failure
+* hard-failure class if chaos failure
 * coverage keys gained
 * oracle set used
+* hard-failure oracle set used when generated by chaos mode
 
 The corpus must not store traces that require external manual state.
 
@@ -1810,6 +2003,12 @@ CI must not run unbounded continuous mode.
 
 CI may run fewer generators than developer deep mode, but the confidence
 packet must state the reduced frontier.
+
+CI MAY run a bounded chaos smoke profile.
+
+CI chaos smoke MUST be reported separately from contract/user-like
+confidence smoke. Passing CI chaos smoke emits a chaos report and corpus
+summary, not a confidence packet.
 
 ---
 
@@ -1903,6 +2102,9 @@ Artifacts must be deterministic and local.
 
 Generating arbitrary UI events without declared invariants is forbidden.
 
+Declared chaos/bombardment mode with enabled hard-failure oracles is not
+random clicking without an oracle.
+
 ### FORBID-346-2: Screenshot-Only Failure
 
 A screenshot alone is not a failure packet.
@@ -1956,6 +2158,19 @@ rendering, scroll, focus, capture, or identity systems.
 After the first transaction begins, fixture data and widget state must
 not be mutated through harness handles. Any required mutation must be
 represented as an input transaction or as a new fixture run.
+
+### FORBID-346-13: Chaos Positive Claim
+
+Chaos/bombardment mode must not claim app correctness, widget
+correctness, or interaction confidence. It may report only failures,
+absence of detected hard failures inside the executed budget, coverage
+deltas, and corpus deltas.
+
+### FORBID-346-14: Unrecorded Randomness
+
+Every random choice must be reproducible from recorded RNG algorithm,
+RNG version, seed, generator version, and deterministic input state, or
+it must be stored explicitly in the artifact.
 
 ---
 
@@ -2038,6 +2253,22 @@ step, replay, and report must preserve SPEC-HAL-002 ownership and phase
 boundaries. Any boundary narrowing must be declared as a reduced test
 mode and cannot produce a full confidence claim.
 
+### INV-346-16: Chaos Replayability
+
+Every chaos failure must replay from the recorded primitive trace
+through the same injection boundary, or be labeled P0
+`replay_nondeterministic` with all observed divergence data.
+
+### INV-346-17: Chaos Hard-Failure Oracle Presence
+
+A chaos/bombardment run without the enabled hard-failure oracle set is
+invalid.
+
+### INV-346-18: Chaos Does Not Produce Full Confidence
+
+A passing chaos/bombardment run cannot emit a full confidence packet or
+global positive interaction claim.
+
 ---
 
 ## 47. Acceptance Criteria
@@ -2083,6 +2314,21 @@ This SPEC is complete when:
 30. Constitution boundary checks exist for generator, probe, oracle,
     shrinker, replay, and reporter responsibilities.
 31. A passing CI smoke run emits a bounded confidence packet.
+32. Chaos/bombardment mode exists as a distinct failure-discovery mode.
+33. Chaos surfaces are declared, deterministic, and replayable.
+34. Chaos stream generation records RNG algorithm, RNG version, seed,
+    generator version, stream policy, generated coordinates, command
+    parameters, frame boundaries, and reconcile boundaries.
+35. Chaos pointer movement preserves intermediate samples except in a
+    declared direct-injection submode.
+36. Chaos hard-failure oracle set exists.
+37. Chaos failures emit replayable failure packets with surface id,
+    failure detector, hard-failure class, failing command index, RNG
+    identity, and primitive trace.
+38. Chaos shrink preserves hard-failure class and injection boundary.
+39. Chaos corpus entries record coverage gained, hard-failure class,
+    stream generator identity, and shrunk primitive trace when present.
+40. Passing chaos mode cannot emit a full confidence packet.
 
 ---
 
@@ -2165,6 +2411,28 @@ This SPEC is complete when:
 * Add workflow to convert minimized failures into normal tests.
 * Enforce SPEC-HAL-129 no-stub policy.
 
+### Phase 346.10: Chaos / Bombardment Fuzzing
+
+* Add chaos surface registry.
+* Add seeded primitive chaos stream generator.
+* Add continuous sampled pointer movement policies for chaos pressure.
+* Add chaos hard-failure oracle set.
+* Add panic, timeout, no-progress, non-finite sink, capture leak,
+  dirty-settle, router contradiction, authority violation, replay
+  nondeterminism, and unsupported-domain detectors.
+* Add chaos failure packet fields.
+* Add chaos primitive stream shrinker.
+* Add chaos corpus integration.
+
+### Phase 346.11: Chaos Developer Runner
+
+* Add bounded developer command/profile for chaos runs.
+* Add artifact directory layout.
+* Add replay command output.
+* Add chaos report output.
+* Add optional visual trace output for pointer paths, command timeline,
+  and failure frame context.
+
 ---
 
 ## 49. First Target: ListView Column Resize
@@ -2220,13 +2488,27 @@ That is a strong smoke signal.
 
 It is not a proof that no bug exists outside the frontier.
 
+A passing chaos/bombardment run means only:
+
+```text
+No hard-failure oracle fired inside the executed chaos budget for the
+declared surface and seed set.
+```
+
+That is a failure-discovery signal, not an interaction-confidence claim.
+
 ---
 
 ## 51. Closure Rule
 
 This SPEC cannot be marked Implemented until both failure and confidence
-artifacts exist.
+artifacts exist, and until chaos/bombardment failure-discovery artifacts
+exist for the explicitly declared chaos mode.
 
 Finding bugs is insufficient.
 
-Passing smoke with a bounded confidence packet is required.
+Passing smoke with a bounded confidence packet is required for
+contract/user-like fuzzing.
+
+Replayable chaos failure packets and bounded chaos reports are required
+for chaos/bombardment fuzzing.

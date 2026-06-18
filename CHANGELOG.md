@@ -4,6 +4,9 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+### Added
+- **SPEC-HAL-346 chaos/bombardment fuzzing contract** (`docs/specs/SPEC-HAL-346-Oracle-Driven-Interaction-Fuzzing-and-Confidence-Smoke-Testing.md`) — specified chaos surfaces, seeded primitive command streams, sampled pointer pressure, hard-failure oracles, replayable chaos failure packets, chaos shrink/corpus behavior, CI chaos smoke reporting, and the rule that chaos passes cannot emit full confidence claims.
+
 ## [0.99.0-alpha] — 2026-06-18
 
 ### Added
