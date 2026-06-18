@@ -30,7 +30,7 @@ impl Default for InteractionDriverConfig {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum InteractionCommand {
     PointerMove {
         x: f32,
@@ -109,6 +109,18 @@ impl InteractionCommand {
         Self::Frame { count: 1 }
     }
 }
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum InteractionDriverError {
+    NonFiniteSinkValue {
+        primitive_step_index: usize,
+        command: ReplayInteractionCommand,
+        field: &'static str,
+        value: f32,
+    },
+}
+
+pub type InteractionDriverResult<T> = Result<T, InteractionDriverError>;
 
 #[derive(Debug, Clone)]
 pub enum InteractionIntentCommand {
@@ -1196,31 +1208,67 @@ impl InteractionDriver {
     }
 
     pub fn execute(&mut self, command: InteractionCommand) -> Vec<FusedInputEvent> {
-        self.execute_traced(command)
+        self.try_execute(command)
+            .expect("interaction command must not send non-finite values to runtime sinks")
+    }
+
+    pub fn try_execute(
+        &mut self,
+        command: InteractionCommand,
+    ) -> InteractionDriverResult<Vec<FusedInputEvent>> {
+        validate_interaction_command(&command, self.next_primitive_step_index)?;
+        Ok(self.execute_traced(command))
     }
 
     pub fn execute_all<I>(&mut self, commands: I) -> Vec<FusedInputEvent>
     where
         I: IntoIterator<Item = InteractionCommand>,
     {
+        self.try_execute_all(commands)
+            .expect("interaction command sequence must not send non-finite values to runtime sinks")
+    }
+
+    pub fn try_execute_all<I>(
+        &mut self,
+        commands: I,
+    ) -> InteractionDriverResult<Vec<FusedInputEvent>>
+    where
+        I: IntoIterator<Item = InteractionCommand>,
+    {
+        let commands: Vec<InteractionCommand> = commands.into_iter().collect();
+        validate_interaction_commands(commands.iter(), self.next_primitive_step_index)?;
+
         let start = self.fused_events.len();
         for command in commands {
             self.execute_traced(command);
         }
-        self.fused_events[start..].to_vec()
+        Ok(self.fused_events[start..].to_vec())
     }
 
     pub fn execute_intent(
         &mut self,
         intent_command: InteractionIntentCommand,
     ) -> Vec<FusedInputEvent> {
+        self.try_execute_intent(intent_command)
+            .expect("interaction intent must not expand non-finite values into runtime sinks")
+    }
+
+    pub fn try_execute_intent(
+        &mut self,
+        intent_command: InteractionIntentCommand,
+    ) -> InteractionDriverResult<Vec<FusedInputEvent>> {
         let fused_start = self.fused_events.len();
         let intent_index = self.next_intent_index;
-        self.next_intent_index += 1;
 
         let primitive_start = self.next_primitive_step_index;
         let path_policy = intent_command.path_policy().clone();
         let expansion_steps = self.expand_intent(&intent_command);
+        validate_interaction_commands(
+            expansion_steps.iter().map(|step| &step.command),
+            self.next_primitive_step_index,
+        )?;
+
+        self.next_intent_index += 1;
 
         for step in expansion_steps.iter() {
             self.execute_traced(step.command.clone());
@@ -1237,7 +1285,7 @@ impl InteractionDriver {
         self.coverage.record_intent_trace(&trace_step);
         self.intent_trace.push(trace_step);
 
-        self.fused_events[fused_start..].to_vec()
+        Ok(self.fused_events[fused_start..].to_vec())
     }
 
     pub fn drain_fused(&mut self) -> Vec<FusedInputEvent> {
@@ -1534,6 +1582,89 @@ impl InteractionDriver {
 
     fn advance_tick(&mut self) {
         self.tick += 1;
+    }
+}
+
+fn validate_interaction_commands<'a, I>(
+    commands: I,
+    first_primitive_step_index: usize,
+) -> InteractionDriverResult<()>
+where
+    I: IntoIterator<Item = &'a InteractionCommand>,
+{
+    for (offset, command) in commands.into_iter().enumerate() {
+        validate_interaction_command(command, first_primitive_step_index + offset)?;
+    }
+    Ok(())
+}
+
+fn validate_interaction_command(
+    command: &InteractionCommand,
+    primitive_step_index: usize,
+) -> InteractionDriverResult<()> {
+    match command {
+        InteractionCommand::PointerMove { x, y } => {
+            validate_finite_sink_field(command, primitive_step_index, "x", *x)?;
+            validate_finite_sink_field(command, primitive_step_index, "y", *y)?;
+        }
+        InteractionCommand::PointerDown { x, y, .. }
+        | InteractionCommand::PointerUp { x, y, .. } => {
+            validate_finite_sink_field(command, primitive_step_index, "x", *x)?;
+            validate_finite_sink_field(command, primitive_step_index, "y", *y)?;
+        }
+        InteractionCommand::WheelPixels {
+            x,
+            y,
+            delta_x,
+            delta_y,
+        }
+        | InteractionCommand::WheelLines {
+            x,
+            y,
+            delta_x,
+            delta_y,
+        } => {
+            validate_finite_sink_field(command, primitive_step_index, "x", *x)?;
+            validate_finite_sink_field(command, primitive_step_index, "y", *y)?;
+            validate_finite_sink_field(command, primitive_step_index, "delta_x", *delta_x)?;
+            validate_finite_sink_field(command, primitive_step_index, "delta_y", *delta_y)?;
+        }
+        InteractionCommand::SetWindowSize { width, height } => {
+            validate_finite_sink_field(command, primitive_step_index, "width", *width)?;
+            validate_finite_sink_field(command, primitive_step_index, "height", *height)?;
+        }
+        InteractionCommand::SetScaleFactor { scale_factor } => {
+            validate_finite_sink_field(
+                command,
+                primitive_step_index,
+                "scale_factor",
+                *scale_factor,
+            )?;
+        }
+        InteractionCommand::KeyDown { .. }
+        | InteractionCommand::KeyUp { .. }
+        | InteractionCommand::TextInput { .. }
+        | InteractionCommand::Frame { .. }
+        | InteractionCommand::Reconcile => {}
+    }
+    Ok(())
+}
+
+fn validate_finite_sink_field(
+    command: &InteractionCommand,
+    primitive_step_index: usize,
+    field: &'static str,
+    value: f32,
+) -> InteractionDriverResult<()> {
+    if value.is_finite() {
+        Ok(())
+    } else {
+        Err(InteractionDriverError::NonFiniteSinkValue {
+            primitive_step_index,
+            command: ReplayInteractionCommand::from(command),
+            field,
+            value,
+        })
     }
 }
 
@@ -2044,6 +2175,94 @@ mod tests {
             PointerPathSegment::ThresholdCrossing
         )));
         assert!(coverage.contains(&CoverageKey::ThresholdCrossing));
+    }
+
+    #[test]
+    fn try_execute_rejects_non_finite_pointer_move_before_injection() {
+        let mut driver = InteractionDriver::new();
+
+        let error = driver
+            .try_execute(InteractionCommand::pointer_move(f32::NAN, 20.0))
+            .expect_err("non-finite pointer move must be rejected");
+
+        match error {
+            InteractionDriverError::NonFiniteSinkValue {
+                primitive_step_index: 0,
+                command: ReplayInteractionCommand::PointerMove { x, y: 20.0 },
+                field: "x",
+                value,
+            } => {
+                assert!(x.is_nan());
+                assert!(value.is_nan());
+            }
+            other => panic!("expected non-finite pointer move error, got {other:?}"),
+        }
+        assert!(driver.primitive_trace().is_empty());
+        assert!(driver.fused_events().is_empty());
+        let pointer = driver.pointer_position();
+        assert_eq!((pointer.x, pointer.y), (0.0, 0.0));
+    }
+
+    #[test]
+    fn try_execute_all_rejects_invalid_batch_without_partial_execution() {
+        let mut driver = InteractionDriver::new();
+
+        let error = driver
+            .try_execute_all([
+                InteractionCommand::pointer_move(10.0, 20.0),
+                InteractionCommand::WheelPixels {
+                    x: 10.0,
+                    y: 20.0,
+                    delta_x: f32::INFINITY,
+                    delta_y: 0.0,
+                },
+            ])
+            .expect_err("non-finite wheel delta must reject the whole batch");
+
+        assert_eq!(
+            error,
+            InteractionDriverError::NonFiniteSinkValue {
+                primitive_step_index: 1,
+                command: ReplayInteractionCommand::WheelPixels {
+                    x: 10.0,
+                    y: 20.0,
+                    delta_x: f32::INFINITY,
+                    delta_y: 0.0,
+                },
+                field: "delta_x",
+                value: f32::INFINITY,
+            }
+        );
+        assert!(driver.primitive_trace().is_empty());
+        assert!(driver.fused_events().is_empty());
+        let pointer = driver.pointer_position();
+        assert_eq!((pointer.x, pointer.y), (0.0, 0.0));
+    }
+
+    #[test]
+    fn try_execute_intent_rejects_non_finite_expansion_without_mutation() {
+        let mut driver = InteractionDriver::new();
+
+        let error = driver
+            .try_execute_intent(InteractionIntentCommand::move_pointer_to(
+                f32::INFINITY,
+                0.0,
+                PointerPathPolicy::Linear { steps: 3 },
+            ))
+            .expect_err("non-finite expanded pointer sample must be rejected");
+
+        assert_eq!(driver.intent_trace().len(), 0);
+        assert_eq!(driver.primitive_trace().len(), 0);
+        assert!(driver.fused_events().is_empty());
+        assert!(matches!(
+            error,
+            InteractionDriverError::NonFiniteSinkValue {
+                primitive_step_index: 0,
+                field: "x",
+                value,
+                ..
+            } if value.is_infinite()
+        ));
     }
 
     #[test]

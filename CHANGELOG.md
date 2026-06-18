@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.83.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 finite sink guard** (`src/core/interaction_fuzz.rs`) — added checked interaction execution APIs that reject non-finite primitive sink values before raw input injection, preserve driver state on rejected command batches or intent expansions, and report the exact primitive step and field. Gates: `check_health` 0 errors; `interaction_fuzz` 20/20.
+
 ## [0.82.0-alpha] — 2026-06-18
 
 ### Added
