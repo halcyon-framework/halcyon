@@ -1,6 +1,7 @@
 //! SPEC-HAL-346 deterministic chaos/bombardment smoke runner.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::panic::{self, AssertUnwindSafe};
 
 use serde::{Deserialize, Serialize};
 
@@ -26,6 +27,7 @@ pub const CHAOS_SURFACE_BASIC_ID: &str = "CHAOS-346-BASIC-SURFACE";
 pub const CHAOS_STREAM_GENERATOR_ID: &str = "CHAOS-346-PRIMITIVE-ALL";
 pub const ORACLE_346_CHAOS_NONFINITE_SINK_ID: &str = "ORACLE-346-CHAOS-NONFINITE-FINAL-SINK";
 pub const ORACLE_346_CHAOS_TIMEOUT_NO_PROGRESS_ID: &str = "ORACLE-346-CHAOS-TIMEOUT-NO-PROGRESS";
+pub const ORACLE_346_CHAOS_PANIC_UNWIND_ID: &str = "ORACLE-346-CHAOS-PANIC-CRASH-UNWIND";
 
 const CHAOS_ROOT_SEED: u64 = 0x3460_CAA0;
 const CHAOS_COMMAND_BUDGET: usize = 48;
@@ -35,7 +37,6 @@ const CHAOS_RNG_ALGORITHM: &str = "halcyon-chaos-lcg";
 const CHAOS_RNG_VERSION: &str = "1";
 const CHAOS_ARTIFACT_DIR: &str = "target/interaction-fuzz/chaos-smoke";
 const CHAOS_EXPECTED_UNSUPPORTED_DOMAINS: &[&str] = &[
-    "panic_unwind_detector",
     "capture_teardown_detector",
     "router_contradiction_detector",
     "authority_violation_detector",
@@ -180,18 +181,38 @@ fn run_chaos_smoke_profile_with_commands(
             )));
         }
 
-        if let Err(error) = driver.try_execute(generated.command.clone()) {
-            return Ok(InteractionChaosRunOutcome::FailurePacket(Box::new(
-                build_chaos_non_finite_failure_packet(
-                    &profile,
-                    &surface,
-                    &commands,
-                    &generated_primitive_commands,
-                    &driver,
-                    command_index,
-                    error,
-                ),
-            )));
+        let execution = panic::catch_unwind(AssertUnwindSafe(|| {
+            driver.try_execute(generated.command.clone())
+        }));
+        match execution {
+            Ok(Ok(_events)) => {}
+            Ok(Err(error)) => {
+                return Ok(InteractionChaosRunOutcome::FailurePacket(Box::new(
+                    build_chaos_non_finite_failure_packet(
+                        &profile,
+                        &surface,
+                        &commands,
+                        &generated_primitive_commands,
+                        &driver,
+                        command_index,
+                        error,
+                    ),
+                )));
+            }
+            Err(payload) => {
+                return Ok(InteractionChaosRunOutcome::FailurePacket(Box::new(
+                    build_chaos_panic_failure_packet(
+                        &profile,
+                        &surface,
+                        &commands,
+                        &generated_primitive_commands,
+                        &driver,
+                        &progress_marker_history,
+                        command_index,
+                        panic_payload_label(payload.as_ref()),
+                    ),
+                )));
+            }
         }
     }
 
@@ -501,6 +522,139 @@ fn build_chaos_timeout_no_progress_failure_packet(
         }),
         related_specs: vec!["SPEC-HAL-346".to_string()],
         promotion_target: Some("src/tests/interaction_fuzz".to_string()),
+    }
+}
+
+fn build_chaos_panic_failure_packet(
+    profile: &InteractionFuzzProfile,
+    surface: &InteractionChaosSurface,
+    commands: &[GeneratedChaosCommand],
+    generated_primitive_commands: &[ReplayInteractionCommand],
+    driver: &InteractionDriver,
+    progress_marker_history: &[InteractionProgressMarker],
+    failing_command_index: usize,
+    panic_payload: String,
+) -> InteractionFailurePacket {
+    let primitive_trace = replay_primitive_stream(generated_primitive_commands);
+    let mut observed_fields = BTreeMap::new();
+    observed_fields.insert(
+        "failure_detector".to_string(),
+        "panic_crash_or_unwind".to_string(),
+    );
+    observed_fields.insert("panic_payload".to_string(), panic_payload);
+    observed_fields.insert(
+        "failing_command_index".to_string(),
+        failing_command_index.to_string(),
+    );
+    observed_fields.insert(
+        "executed_primitive_count_before_panic".to_string(),
+        driver.primitive_trace().len().to_string(),
+    );
+    let observed_state = InteractionStateSnapshot {
+        state_id: "chaos-panic-crash-unwind".to_string(),
+        fields: observed_fields,
+    };
+
+    InteractionFailurePacket {
+        schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+        failure_id: format!("{}-panic-{}", profile.profile_id, failing_command_index),
+        run_profile_id: profile.profile_id.clone(),
+        run_profile_hash: profile.profile_hash(),
+        invariant_id: ORACLE_346_CHAOS_PANIC_UNWIND_ID.to_string(),
+        invariant_name: "Panic Crash or Unwind Boundary".to_string(),
+        severity: InteractionFailureSeverity::P0,
+        fixture_id: surface.id.clone(),
+        root_seed: profile.root_seed,
+        shrink_seed: None,
+        replay_command:
+            "cargo test chaos_panic_failure_packet_records_unwind_boundary_without_escape"
+                .to_string(),
+        injection_path: profile.injection_path,
+        settle_boundary: profile.settle_boundary,
+        failing_intent_index: None,
+        failing_transaction_index: Some(0),
+        failing_primitive_step_index: Some(failing_command_index),
+        active_intent_command: None,
+        command_that_failed: generated_primitive_commands
+            .get(failing_command_index)
+            .cloned(),
+        intended_target: Some(InteractionTargetSnapshot {
+            target_id: Some(surface.id.clone()),
+            target_kind: "chaos_surface".to_string(),
+            target_class: Some(surface.root_surface_kind.clone()),
+        }),
+        resolved_target: None,
+        incidental_target: None,
+        path_policy: None,
+        intent_trace: Vec::new(),
+        primitive_trace: primitive_trace.clone(),
+        shrunk_trace: InteractionReplayArtifact {
+            schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+            replay_mode: ReplayMode::ExactPrimitive,
+            fixture_id: surface.id.clone(),
+            root_seed: profile.root_seed,
+            shrink_seed: None,
+            intent_trace: Vec::new(),
+            primitive_trace,
+            coverage_keys: Vec::new(),
+        },
+        unshrunk_trace_reference: None,
+        pre_state: surface.initial_state_snapshot.clone(),
+        post_state: observed_state.clone(),
+        expected_state: InteractionStateSnapshot {
+            state_id: "no-panic-crash-or-unwind".to_string(),
+            fields: BTreeMap::new(),
+        },
+        observed_state: observed_state.clone(),
+        layer_classification: InteractionFailureLayer::PrimitiveInjection,
+        ownership_chain: vec![
+            CHAOS_STREAM_GENERATOR_ID.to_string(),
+            "panic_unwind_detector".to_string(),
+            ORACLE_346_CHAOS_PANIC_UNWIND_ID.to_string(),
+        ],
+        coverage_key: None,
+        timeout_policy: profile.timeout_policy.clone(),
+        progress_marker_history: progress_marker_history.to_vec(),
+        visual_trace_artifacts: Vec::new(),
+        constitution_boundary_profile: profile.constitution_boundary_profile.clone(),
+        constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus {
+            passed: true,
+            failed_checks: Vec::new(),
+        },
+        chaos_failure_fields: Some(InteractionChaosFailureFields {
+            chaos_surface_id: surface.id.clone(),
+            chaos_surface_state_id: surface.initial_state_snapshot.state_id.clone(),
+            chaos_mode: profile.mode,
+            chaos_stream_generator: CHAOS_STREAM_GENERATOR_ID.to_string(),
+            chaos_stream_policy: chaos_stream_policy(),
+            rng_algorithm: profile.rng_algorithm.clone(),
+            rng_version: profile.rng_version.clone(),
+            rng_seed: profile.root_seed,
+            primitive_stream_range: InteractionPrimitiveStreamRange {
+                start: 0,
+                end: commands.len(),
+            },
+            failing_command_index,
+            failure_detector: InteractionChaosFailureDetector::PanicCrashOrUnwind,
+            hard_failure_class: InteractionChaosHardFailureClass::PanicCrashOrUnwind,
+            timeout_budget: profile.timeout_policy.clone(),
+            replay_determinism_status: "not_run".to_string(),
+            initial_state_snapshot: surface.initial_state_snapshot.clone(),
+            final_state_snapshot: observed_state,
+            unsupported_domains: profile.expected_unsupported_domains.clone(),
+        }),
+        related_specs: vec!["SPEC-HAL-346".to_string()],
+        promotion_target: Some("src/tests/interaction_fuzz".to_string()),
+    }
+}
+
+fn panic_payload_label(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(message) = payload.downcast_ref::<&'static str>() {
+        (*message).to_string()
+    } else if let Some(message) = payload.downcast_ref::<String>() {
+        message.clone()
+    } else {
+        "non_string_panic_payload".to_string()
     }
 }
 
@@ -1276,6 +1430,7 @@ fn enabled_chaos_hard_failure_oracles() -> Vec<String> {
     vec![
         ORACLE_346_CHAOS_NONFINITE_SINK_ID.to_string(),
         ORACLE_346_CHAOS_TIMEOUT_NO_PROGRESS_ID.to_string(),
+        ORACLE_346_CHAOS_PANIC_UNWIND_ID.to_string(),
     ]
 }
 
@@ -1494,6 +1649,9 @@ mod tests {
         assert!(corpus_entry.coverage_keys_gained.contains(&format!(
             "chaos.hard_failure_oracle.{ORACLE_346_CHAOS_TIMEOUT_NO_PROGRESS_ID}"
         )));
+        assert!(corpus_entry.coverage_keys_gained.contains(&format!(
+            "chaos.hard_failure_oracle.{ORACLE_346_CHAOS_PANIC_UNWIND_ID}"
+        )));
         assert!(report.visual_diagnostics_status.unavailable);
         assert!(report.constitution_boundary_check_status.passed);
         assert_eq!(
@@ -1650,6 +1808,69 @@ mod tests {
             detection.failed_value,
             policy.no_progress_frame_budget.to_string()
         );
+    }
+
+    #[test]
+    fn chaos_panic_failure_packet_records_unwind_boundary_without_escape() {
+        let surface = ci_chaos_surface();
+        let profile = ci_chaos_profile(&surface);
+        let commands = deterministic_chaos_stream(CHAOS_ROOT_SEED, 4);
+        let generated_primitive_commands = replay_commands(&commands);
+        let driver = InteractionDriver::new();
+        let progress_markers = vec![chaos_progress_marker(0, &driver)];
+
+        let packet = build_chaos_panic_failure_packet(
+            &profile,
+            &surface,
+            &commands,
+            &generated_primitive_commands,
+            &driver,
+            &progress_markers,
+            1,
+            "synthetic chaos panic".to_string(),
+        );
+
+        assert_eq!(packet.invariant_id, ORACLE_346_CHAOS_PANIC_UNWIND_ID);
+        assert_eq!(
+            packet.layer_classification,
+            InteractionFailureLayer::PrimitiveInjection
+        );
+        assert_eq!(packet.failing_primitive_step_index, Some(1));
+        assert_eq!(
+            packet
+                .observed_state
+                .fields
+                .get("panic_payload")
+                .map(String::as_str),
+            Some("synthetic chaos panic")
+        );
+        assert_eq!(packet.progress_marker_history, progress_markers);
+
+        let fields = packet
+            .chaos_failure_fields
+            .as_ref()
+            .expect("chaos fields required");
+        assert_eq!(
+            fields.failure_detector,
+            InteractionChaosFailureDetector::PanicCrashOrUnwind
+        );
+        assert_eq!(
+            fields.hard_failure_class,
+            InteractionChaosHardFailureClass::PanicCrashOrUnwind
+        );
+        assert_eq!(fields.failing_command_index, 1);
+    }
+
+    #[test]
+    fn chaos_panic_payload_label_preserves_string_payloads() {
+        let static_payload = panic::catch_unwind(|| panic::resume_unwind(Box::new("static panic")))
+            .expect_err("panic payload required");
+        let string_payload =
+            panic::catch_unwind(|| panic::resume_unwind(Box::new(String::from("owned panic"))))
+                .expect_err("panic payload required");
+
+        assert_eq!(panic_payload_label(static_payload.as_ref()), "static panic");
+        assert_eq!(panic_payload_label(string_payload.as_ref()), "owned panic");
     }
 
     #[test]

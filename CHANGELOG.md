@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.112.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 chaos panic/unwind detector** (`src/tests/interaction_fuzz/chaos.rs`) — wrapped chaos primitive injection in an unwind boundary and emit replayable hard-failure packets for panic/crash/unwind escapes with payload, failing command index, primitive trace, progress markers, and chaos failure fields. Gates: check_health 0 errors; interaction_fuzz::chaos 12/12; interaction_fuzz 85/85.
+
 ## [0.111.0-alpha] — 2026-06-18
 
 ### Changed
