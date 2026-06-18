@@ -183,6 +183,17 @@ pub(crate) enum InteractionRunnerError {
         profile_hash: InteractionFuzzProfileHash,
         artifact_profile_hash: InteractionFuzzProfileHash,
     },
+    NegativeValidationProfileMismatch {
+        profile_id: String,
+        report_profile_id: String,
+        profile_hash: InteractionFuzzProfileHash,
+        report_profile_hash: InteractionFuzzProfileHash,
+    },
+    NegativeValidationFailed {
+        validator_id: String,
+        validation_class: String,
+        observed_failure_class: String,
+    },
     Chaos(InteractionChaosFailure),
     Driver(InteractionDriverError),
 }
@@ -215,7 +226,23 @@ impl InteractionFuzzRunner {
         if !profile.is_complete() {
             return Err(InteractionRunnerError::IncompleteProfile);
         }
+        let negative_validation_report = Self::validate_negative(&profile)?;
+        Self::run_with_negative_validation_report(
+            profile,
+            chaos_surface,
+            &negative_validation_report,
+        )
+    }
 
+    pub(crate) fn run_with_negative_validation_report(
+        profile: InteractionFuzzProfile,
+        chaos_surface: Option<crate::core::interaction_fuzz::InteractionChaosSurface>,
+        negative_validation_report: &InteractionNegativeValidationReport,
+    ) -> Result<InteractionRunnerRunOutput, InteractionRunnerError> {
+        if !profile.is_complete() {
+            return Err(InteractionRunnerError::IncompleteProfile);
+        }
+        ensure_negative_validation_gate(&profile, negative_validation_report)?;
         match profile.mode {
             InteractionFuzzMode::ChaosSmoke | InteractionFuzzMode::ChaosDeep => {
                 let surface = chaos_surface.ok_or(InteractionRunnerError::MissingChaosSurface)?;
@@ -240,6 +267,8 @@ impl InteractionFuzzRunner {
         if !profile.is_complete() {
             return Err(InteractionRunnerError::IncompleteProfile);
         }
+        let negative_validation_report = Self::validate_negative(profile)?;
+        ensure_negative_validation_gate(profile, &negative_validation_report)?;
         if !artifact.replay_artifact.is_supported_schema() {
             return Err(InteractionRunnerError::UnsupportedReplaySchema {
                 schema_version: artifact.replay_artifact.schema_version,
@@ -271,8 +300,21 @@ impl InteractionFuzzRunner {
     }
 
     pub(crate) fn shrink(
+        profile: &InteractionFuzzProfile,
         packet: &InteractionFailurePacket,
     ) -> Result<InteractionFailurePacket, InteractionRunnerError> {
+        if !profile.is_complete() {
+            return Err(InteractionRunnerError::IncompleteProfile);
+        }
+        let negative_validation_report = Self::validate_negative(profile)?;
+        ensure_negative_validation_gate(profile, &negative_validation_report)?;
+        let profile_hash = profile.profile_hash();
+        if packet.run_profile_hash != profile_hash {
+            return Err(InteractionRunnerError::ProfileHashMismatch {
+                profile_hash,
+                artifact_profile_hash: packet.run_profile_hash.clone(),
+            });
+        }
         let report = chaos::shrink_chaos_failure_packet(packet)?;
         Ok(shrunk_failure_packet(packet, &report))
     }
@@ -307,6 +349,8 @@ impl InteractionFuzzRunner {
         if !profile.is_complete() {
             return Err(InteractionRunnerError::IncompleteProfile);
         }
+        let negative_validation_report = Self::validate_negative(profile)?;
+        ensure_negative_validation_gate(profile, &negative_validation_report)?;
         let layout = Self::artifact_layout(profile);
         let command_timeline = artifact
             .replay_artifact
@@ -360,6 +404,39 @@ fn shrunk_failure_packet(
     }
 
     shrunk
+}
+
+fn ensure_negative_validation_gate(
+    profile: &InteractionFuzzProfile,
+    report: &InteractionNegativeValidationReport,
+) -> Result<(), InteractionRunnerError> {
+    let profile_hash = profile.profile_hash();
+    if report.run_profile_id != profile.profile_id || report.profile_hash != profile_hash {
+        return Err(InteractionRunnerError::NegativeValidationProfileMismatch {
+            profile_id: profile.profile_id.clone(),
+            report_profile_id: report.run_profile_id.clone(),
+            profile_hash,
+            report_profile_hash: report.profile_hash.clone(),
+        });
+    }
+
+    if let Some(case) = report.cases.iter().find(|case| !case.passed) {
+        return Err(InteractionRunnerError::NegativeValidationFailed {
+            validator_id: case.validator_id.clone(),
+            validation_class: case.validation_class.clone(),
+            observed_failure_class: case.observed_failure_class.clone(),
+        });
+    }
+
+    if !report.passed {
+        return Err(InteractionRunnerError::NegativeValidationFailed {
+            validator_id: "negative_validation_report".to_string(),
+            validation_class: "report_summary".to_string(),
+            observed_failure_class: "report_failed".to_string(),
+        });
+    }
+
+    Ok(())
 }
 
 fn required_negative_validation_classes() -> &'static [&'static str] {
@@ -894,6 +971,53 @@ mod tests {
     }
 
     #[test]
+    fn runner_run_rejects_failed_negative_validation_gate() {
+        let (profile, surface) = chaos_profile_and_surface();
+        let mut report =
+            InteractionFuzzRunner::validate_negative(&profile).expect("validation must run");
+        report.passed = false;
+        report.cases[0].passed = false;
+        report.cases[0].observed_failure_class =
+            "negative_validation_sample_not_detected".to_string();
+
+        let rejected = InteractionFuzzRunner::run_with_negative_validation_report(
+            profile,
+            Some(surface),
+            &report,
+        );
+
+        assert!(matches!(
+            rejected,
+            Err(InteractionRunnerError::NegativeValidationFailed {
+                validation_class,
+                observed_failure_class,
+                ..
+            }) if validation_class == "semantic_oracle_known_bad_state"
+                && observed_failure_class == "negative_validation_sample_not_detected"
+        ));
+    }
+
+    #[test]
+    fn runner_run_rejects_negative_validation_profile_mismatch() {
+        let (profile, surface) = chaos_profile_and_surface();
+        let mut report =
+            InteractionFuzzRunner::validate_negative(&profile).expect("validation must run");
+        report.profile_hash =
+            "sha256:1111111111111111111111111111111111111111111111111111111111111111".to_string();
+
+        let rejected = InteractionFuzzRunner::run_with_negative_validation_report(
+            profile,
+            Some(surface),
+            &report,
+        );
+
+        assert!(matches!(
+            rejected,
+            Err(InteractionRunnerError::NegativeValidationProfileMismatch { .. })
+        ));
+    }
+
+    #[test]
     fn runner_replay_rejects_profile_hash_mismatch_unless_profile_diff() {
         let (profile, surface) = chaos_profile_and_surface();
         let report = match InteractionFuzzRunner::run(profile.clone(), Some(surface))
@@ -923,7 +1047,10 @@ mod tests {
         let (packet, _failing_index, _expected_stream_len) =
             chaos::synthetic_non_finite_chaos_failure_packet();
 
-        let shrunk = InteractionFuzzRunner::shrink(&packet).expect("shrink must succeed");
+        let surface = chaos::ci_chaos_surface();
+        let profile = chaos::ci_chaos_profile(&surface);
+
+        let shrunk = InteractionFuzzRunner::shrink(&profile, &packet).expect("shrink must succeed");
 
         assert_eq!(shrunk.primitive_trace.len(), 1);
         assert_eq!(shrunk.failing_primitive_step_index, Some(0));
