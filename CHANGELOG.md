@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.86.0-alpha] — 2026-06-18
+
+### Fixed
+- **SPEC-HAL-346 LV2 fixture contract** (`src/tests/interaction_fuzz/list_view_resize.rs`, `src/tests/interaction_fuzz/registry.rs`) — made LV2 start with a deterministic non-zero horizontal scroll offset and exposed that initial scroll in the internal fixture registry. Gates: `check_health` 0 errors; `interaction_fuzz` 24/24.
+
 ## [0.85.0-alpha] — 2026-06-18
 
 ### Added

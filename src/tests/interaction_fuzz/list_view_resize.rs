@@ -21,6 +21,7 @@ pub const LIST_VIEW_RESIZE_COL_NAME_WIDTH: f32 = 200.0;
 pub const LIST_VIEW_RESIZE_COL_DESCRIPTION_WIDTH: f32 = 400.0;
 pub const LIST_VIEW_RESIZE_COL_STATUS_WIDTH: f32 = 150.0;
 pub const LIST_VIEW_RESIZE_COL_CATEGORY_WIDTH: f32 = 200.0;
+pub const LIST_VIEW_RESIZE_LV2_INITIAL_HORIZONTAL_SCROLL: f32 = 115.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ListViewResizeFixtureColumns {

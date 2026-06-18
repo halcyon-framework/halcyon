@@ -1,7 +1,8 @@
 //! SPEC-HAL-346 deterministic interaction fixture registry.
 
 use super::list_view_resize::{
-    LIST_VIEW_RESIZE_ROW_COUNT, LIST_VIEW_RESIZE_WINDOW_WIDTH, ListViewResizeFixture,
+    LIST_VIEW_RESIZE_LV2_INITIAL_HORIZONTAL_SCROLL, LIST_VIEW_RESIZE_ROW_COUNT,
+    LIST_VIEW_RESIZE_WINDOW_WIDTH, ListViewResizeFixture,
 };
 
 pub const LIST_VIEW_RESIZE_LV1_FIXTURE_ID: &str = "lv1";
@@ -18,6 +19,7 @@ pub struct InteractionFixtureDefinition {
     pub kind: InteractionFixtureKind,
     pub row_count: usize,
     pub horizontal_scroll: bool,
+    pub initial_horizontal_scroll: f32,
     builder: fn() -> InteractionFixtureInstance,
 }
 
@@ -37,6 +39,7 @@ pub const INTERACTION_FIXTURE_REGISTRY: [InteractionFixtureDefinition; 2] = [
         kind: InteractionFixtureKind::ListViewResize,
         row_count: 3,
         horizontal_scroll: true,
+        initial_horizontal_scroll: 0.0,
         builder: build_lv1,
     },
     InteractionFixtureDefinition {
@@ -44,6 +47,7 @@ pub const INTERACTION_FIXTURE_REGISTRY: [InteractionFixtureDefinition; 2] = [
         kind: InteractionFixtureKind::ListViewResize,
         row_count: LIST_VIEW_RESIZE_ROW_COUNT,
         horizontal_scroll: true,
+        initial_horizontal_scroll: LIST_VIEW_RESIZE_LV2_INITIAL_HORIZONTAL_SCROLL,
         builder: build_lv2,
     },
 ];
@@ -64,7 +68,11 @@ fn build_lv1() -> InteractionFixtureInstance {
 }
 
 fn build_lv2() -> InteractionFixtureInstance {
-    InteractionFixtureInstance::ListViewResize(ListViewResizeFixture::new())
+    let fixture = ListViewResizeFixture::new();
+    fixture
+        .horizontal_scroll_link
+        .set(LIST_VIEW_RESIZE_LV2_INITIAL_HORIZONTAL_SCROLL);
+    InteractionFixtureInstance::ListViewResize(fixture)
 }
 
 #[cfg(test)]
@@ -98,14 +106,24 @@ mod tests {
         assert_eq!(lv1.kind, InteractionFixtureKind::ListViewResize);
         assert_eq!(lv1.row_count, 3);
         assert!(lv1.horizontal_scroll);
+        assert_eq!(lv1.initial_horizontal_scroll, 0.0);
         assert_eq!(lv2.row_count, LIST_VIEW_RESIZE_ROW_COUNT);
         assert!(lv2.horizontal_scroll);
+        assert_eq!(
+            lv2.initial_horizontal_scroll,
+            LIST_VIEW_RESIZE_LV2_INITIAL_HORIZONTAL_SCROLL
+        );
 
         let InteractionFixtureInstance::ListViewResize(mut lv1_fixture) = lv1.build();
         let InteractionFixtureInstance::ListViewResize(mut lv2_fixture) = lv2.build();
 
         assert_eq!(lv1_fixture.window_width, LIST_VIEW_RESIZE_WINDOW_WIDTH);
         assert_eq!(lv2_fixture.window_width, LIST_VIEW_RESIZE_WINDOW_WIDTH);
+        assert_eq!(lv1_fixture.horizontal_scroll_link.get(), 0.0);
+        assert_eq!(
+            lv2_fixture.horizontal_scroll_link.get(),
+            LIST_VIEW_RESIZE_LV2_INITIAL_HORIZONTAL_SCROLL
+        );
         assert_eq!(
             lv1_fixture
                 .list_view
