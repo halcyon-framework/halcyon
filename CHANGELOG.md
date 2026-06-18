@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.124.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-129 no-stub enforcement for SPEC-HAL-346 promotion** (`tests/no_stub_tests_gate.rs`, `tests/*_invariants.rs`) — replaced SPEC-HAL-107-V empty invariant tests with executable assertions over layout, line/newline, selection, insertion, enter, and deletion behavior, and added an integration-test gate that fails empty or placeholder test bodies. Gates: `check_health` 0 errors; focused invariant/no-stub integration tests 35/35.
+
 ## [0.123.0-alpha] — 2026-06-18
 
 ### Added
