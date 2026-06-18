@@ -426,6 +426,8 @@ pub const ORACLE_346_U1_ID: &str = "ORACLE-346-U1";
 pub const ORACLE_346_U1_NAME: &str = "Finite Sink Geometry";
 pub const ORACLE_346_U3_ID: &str = "ORACLE-346-U3";
 pub const ORACLE_346_U3_NAME: &str = "Capture Owner Validity";
+pub const ORACLE_346_U7_ID: &str = "ORACLE-346-U7";
+pub const ORACLE_346_U7_NAME: &str = "Layout Settled";
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ReplayPoint {
@@ -1313,6 +1315,85 @@ pub fn evaluate_capture_owner_validity(
         InteractionOracleEvaluation {
             oracle_id: ORACLE_346_U3_ID.to_string(),
             oracle_name: ORACLE_346_U3_NAME.to_string(),
+            status: InteractionOracleStatus::Passed,
+            failure_layer: None,
+            failed_subject: None,
+            failed_requirement: None,
+            failed_sink: None,
+            failed_field_path: None,
+            failed_authority: None,
+            failed_value: None,
+            derived_values,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayoutSettledSnapshot {
+    pub settle_boundary: InteractionSettleBoundary,
+    pub layout_dirty: bool,
+    pub dirty_reasons: Vec<String>,
+    pub continuous_layout_invalidation_allowed: bool,
+    pub authority: String,
+}
+
+impl LayoutSettledSnapshot {
+    pub fn new(
+        settle_boundary: InteractionSettleBoundary,
+        layout_dirty: bool,
+        dirty_reasons: Vec<String>,
+        continuous_layout_invalidation_allowed: bool,
+        authority: impl Into<String>,
+    ) -> Self {
+        Self {
+            settle_boundary,
+            layout_dirty,
+            dirty_reasons,
+            continuous_layout_invalidation_allowed,
+            authority: authority.into(),
+        }
+    }
+}
+
+pub fn evaluate_layout_settled(snapshot: LayoutSettledSnapshot) -> InteractionOracleEvaluation {
+    let mut dirty_reasons = snapshot.dirty_reasons;
+    dirty_reasons.sort();
+    dirty_reasons.dedup();
+
+    let mut derived_values = BTreeMap::new();
+    derived_values.insert(
+        "settle_boundary".to_string(),
+        format!("{:?}", snapshot.settle_boundary),
+    );
+    derived_values.insert(
+        "layout_dirty".to_string(),
+        snapshot.layout_dirty.to_string(),
+    );
+    derived_values.insert("dirty_reasons".to_string(), dirty_reasons.join(","));
+    derived_values.insert(
+        "continuous_layout_invalidation_allowed".to_string(),
+        snapshot.continuous_layout_invalidation_allowed.to_string(),
+    );
+    derived_values.insert("authority".to_string(), snapshot.authority.clone());
+
+    if snapshot.layout_dirty && !snapshot.continuous_layout_invalidation_allowed {
+        InteractionOracleEvaluation {
+            oracle_id: ORACLE_346_U7_ID.to_string(),
+            oracle_name: ORACLE_346_U7_NAME.to_string(),
+            status: InteractionOracleStatus::Failed,
+            failure_layer: Some(InteractionFailureLayer::Layout),
+            failed_subject: Some(format!("{:?}", snapshot.settle_boundary)),
+            failed_requirement: Some("layout_clean_at_settle_boundary".to_string()),
+            failed_sink: None,
+            failed_field_path: None,
+            failed_authority: Some(snapshot.authority),
+            failed_value: Some("layout_dirty".to_string()),
+            derived_values,
+        }
+    } else {
+        InteractionOracleEvaluation {
+            oracle_id: ORACLE_346_U7_ID.to_string(),
+            oracle_name: ORACLE_346_U7_NAME.to_string(),
             status: InteractionOracleStatus::Passed,
             failure_layer: None,
             failed_subject: None,
@@ -3170,6 +3251,91 @@ mod tests {
         assert_eq!(
             decoded.failed_requirement,
             Some("capture_owner_received_release_or_cancel".to_string())
+        );
+    }
+
+    #[test]
+    fn layout_settled_oracle_passes_clean_settle_boundary() {
+        let evaluation = evaluate_layout_settled(LayoutSettledSnapshot::new(
+            InteractionSettleBoundary::Reconcile,
+            false,
+            Vec::new(),
+            false,
+            "layout_engine",
+        ));
+
+        assert!(evaluation.passed());
+        assert_eq!(evaluation.oracle_id, ORACLE_346_U7_ID);
+        assert_eq!(evaluation.oracle_name, ORACLE_346_U7_NAME);
+        assert_eq!(evaluation.status, InteractionOracleStatus::Passed);
+        assert_eq!(evaluation.failure_layer, None);
+        assert_eq!(
+            evaluation.derived_values.get("settle_boundary"),
+            Some(&"Reconcile".to_string())
+        );
+        assert_eq!(
+            evaluation.derived_values.get("layout_dirty"),
+            Some(&"false".to_string())
+        );
+    }
+
+    #[test]
+    fn layout_settled_oracle_allows_declared_continuous_invalidation() {
+        let evaluation = evaluate_layout_settled(LayoutSettledSnapshot::new(
+            InteractionSettleBoundary::Frame,
+            true,
+            vec!["animated_overlay".to_string()],
+            true,
+            "layout_engine",
+        ));
+
+        assert!(evaluation.passed());
+        assert_eq!(evaluation.status, InteractionOracleStatus::Passed);
+        assert_eq!(
+            evaluation
+                .derived_values
+                .get("continuous_layout_invalidation_allowed"),
+            Some(&"true".to_string())
+        );
+        assert_eq!(
+            evaluation.derived_values.get("dirty_reasons"),
+            Some(&"animated_overlay".to_string())
+        );
+    }
+
+    #[test]
+    fn layout_settled_oracle_reports_dirty_settle_boundary() {
+        let evaluation = evaluate_layout_settled(LayoutSettledSnapshot::new(
+            InteractionSettleBoundary::Reconcile,
+            true,
+            vec!["column_resize".to_string(), "column_resize".to_string()],
+            false,
+            "layout_engine",
+        ));
+
+        assert!(!evaluation.passed());
+        assert_eq!(evaluation.status, InteractionOracleStatus::Failed);
+        assert_eq!(
+            evaluation.failure_layer,
+            Some(InteractionFailureLayer::Layout)
+        );
+        assert_eq!(evaluation.failed_subject, Some("Reconcile".to_string()));
+        assert_eq!(
+            evaluation.failed_requirement,
+            Some("layout_clean_at_settle_boundary".to_string())
+        );
+        assert_eq!(evaluation.failed_value, Some("layout_dirty".to_string()));
+        assert_eq!(
+            evaluation.derived_values.get("dirty_reasons"),
+            Some(&"column_resize".to_string())
+        );
+
+        let json = serde_json::to_string(&evaluation).expect("oracle evaluation should serialize");
+        let decoded: InteractionOracleEvaluation =
+            serde_json::from_str(&json).expect("oracle evaluation should deserialize");
+        assert_eq!(
+            decoded.failed_requirement,
+            Some("layout_clean_at_settle_boundary".to_string())
         );
     }
 

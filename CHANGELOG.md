@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.92.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 layout settled oracle** (`src/core/interaction_fuzz.rs`) — added named ORACLE-346-U7 evaluation over declared settle-boundary snapshots with dirty-state checks, fixture-declared continuous invalidation allowances, normalized dirty reason reporting, and serialized failure metadata. Gates: `check_health` 0 errors; `interaction_fuzz` 37/37.
+
 ## [0.91.0-alpha] — 2026-06-18
 
 ### Added
