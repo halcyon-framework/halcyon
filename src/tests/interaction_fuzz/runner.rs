@@ -14,12 +14,13 @@ use crate::core::interaction_fuzz::{
     CaptureOwnerSnapshot, FiniteGeometrySink, FiniteSinkGeometrySample, INTERACTION_FUZZ_SCHEMA,
     INTERACTION_REPLAY_SCHEMA_VERSION, IncidentalNavigationSnapshot, InteractionChaosReport,
     InteractionCommand, InteractionConfidencePacket, InteractionConstitutionBoundaryCheckStatus,
-    InteractionDriver, InteractionDriverError, InteractionFailurePacket, InteractionFuzzMode,
-    InteractionFuzzProfile, InteractionFuzzProfileHash, InteractionInjectionPath,
-    InteractionOracleEvaluation, InteractionOracleStatus, InteractionProgressMarker,
-    InteractionReplayArtifact, InteractionSettleBoundary, InteractionTargetSnapshot,
-    InteractionVisualDiagnosticsPolicy, InteractionVisualDiagnosticsStatus, LayoutSettledSnapshot,
-    PointerPathPolicy, ReplayInteractionCommand, ReplayMode, ReplayPrimitiveTraceStep,
+    InteractionConstitutionBoundaryProfile, InteractionDriver, InteractionDriverError,
+    InteractionFailurePacket, InteractionFuzzMode, InteractionFuzzProfile,
+    InteractionFuzzProfileHash, InteractionInjectionPath, InteractionOracleEvaluation,
+    InteractionOracleStatus, InteractionProgressMarker, InteractionReplayArtifact,
+    InteractionSettleBoundary, InteractionTargetSnapshot, InteractionVisualDiagnosticsPolicy,
+    InteractionVisualDiagnosticsStatus, LayoutSettledSnapshot, PointerPathPolicy,
+    ReplayInteractionCommand, ReplayMode, ReplayPrimitiveTraceStep,
     evaluate_capture_owner_validity, evaluate_finite_sink_geometry,
     evaluate_incidental_navigation_integrity, evaluate_layout_settled,
 };
@@ -121,6 +122,8 @@ pub(crate) struct InteractionReplayReport {
     pub schema: String,
     pub run_profile_id: String,
     pub profile_hash: InteractionFuzzProfileHash,
+    pub constitution_boundary_profile: InteractionConstitutionBoundaryProfile,
+    pub constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus,
     pub artifact_profile_hash: InteractionFuzzProfileHash,
     pub replay_mode: ReplayMode,
     pub profile_diff_mode: bool,
@@ -149,6 +152,8 @@ pub(crate) struct InteractionNegativeValidationReport {
     pub schema: String,
     pub run_profile_id: String,
     pub profile_hash: InteractionFuzzProfileHash,
+    pub constitution_boundary_profile: InteractionConstitutionBoundaryProfile,
+    pub constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus,
     pub passed: bool,
     pub cases: Vec<InteractionNegativeValidationCaseReport>,
 }
@@ -159,6 +164,8 @@ pub(crate) struct InteractionVisualTraceReport {
     pub schema: String,
     pub run_profile_id: String,
     pub profile_hash: InteractionFuzzProfileHash,
+    pub constitution_boundary_profile: InteractionConstitutionBoundaryProfile,
+    pub constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus,
     pub replay_mode: ReplayMode,
     pub visual_diagnostics_status: InteractionVisualDiagnosticsStatus,
     pub primitive_command_count: usize,
@@ -179,6 +186,8 @@ pub(crate) struct InteractionVisualConfirmationReport {
     pub schema: String,
     pub run_profile_id: String,
     pub profile_hash: InteractionFuzzProfileHash,
+    pub constitution_boundary_profile: InteractionConstitutionBoundaryProfile,
+    pub constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus,
     pub replay_command: String,
     pub primitive_trace: Vec<ReplayPrimitiveTraceStep>,
     pub command_timeline: Vec<String>,
@@ -194,6 +203,8 @@ pub(crate) struct InteractionRegressionPromotionReport {
     pub schema: String,
     pub run_profile_id: String,
     pub profile_hash: InteractionFuzzProfileHash,
+    pub constitution_boundary_profile: InteractionConstitutionBoundaryProfile,
+    pub constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus,
     pub failure_id: String,
     pub invariant_id: String,
     pub promotion_target: String,
@@ -362,6 +373,13 @@ impl InteractionFuzzRunner {
             schema: INTERACTION_FUZZ_SCHEMA.to_string(),
             run_profile_id: profile.profile_id.clone(),
             profile_hash,
+            constitution_boundary_profile: profile.constitution_boundary_profile.clone(),
+            constitution_boundary_check_status: runner_constitution_boundary_check_status(
+                InteractionFuzzRole::Replay,
+                vec![InteractionFuzzResponsibility::ReplayRecordedTrace],
+                "interaction_replay",
+                false,
+            ),
             artifact_profile_hash: artifact.run_profile_hash.clone(),
             replay_mode: artifact.replay_artifact.replay_mode,
             profile_diff_mode: diff_allowed,
@@ -428,6 +446,13 @@ impl InteractionFuzzRunner {
             schema: INTERACTION_FUZZ_SCHEMA.to_string(),
             run_profile_id: profile.profile_id.clone(),
             profile_hash,
+            constitution_boundary_profile: profile.constitution_boundary_profile.clone(),
+            constitution_boundary_check_status: runner_constitution_boundary_check_status(
+                InteractionFuzzRole::Reporter,
+                vec![InteractionFuzzResponsibility::SerializeReport],
+                "interaction_regression_promotion_reporter",
+                false,
+            ),
             failure_id: packet.failure_id.clone(),
             invariant_id: packet.invariant_id.clone(),
             promotion_target,
@@ -459,6 +484,13 @@ impl InteractionFuzzRunner {
             schema: INTERACTION_FUZZ_SCHEMA.to_string(),
             run_profile_id: profile.profile_id.clone(),
             profile_hash,
+            constitution_boundary_profile: profile.constitution_boundary_profile.clone(),
+            constitution_boundary_check_status: runner_constitution_boundary_check_status(
+                InteractionFuzzRole::Reporter,
+                vec![InteractionFuzzResponsibility::SerializeReport],
+                "interaction_negative_validation_reporter",
+                false,
+            ),
             passed: cases.iter().all(|case| case.passed),
             cases,
         })
@@ -507,6 +539,13 @@ impl InteractionFuzzRunner {
             schema: INTERACTION_FUZZ_SCHEMA.to_string(),
             run_profile_id: profile.profile_id.clone(),
             profile_hash,
+            constitution_boundary_profile: profile.constitution_boundary_profile.clone(),
+            constitution_boundary_check_status: runner_constitution_boundary_check_status(
+                InteractionFuzzRole::Reporter,
+                vec![InteractionFuzzResponsibility::SerializeReport],
+                "interaction_visual_trace_reporter",
+                false,
+            ),
             replay_mode: artifact.replay_artifact.replay_mode,
             visual_diagnostics_status: profile.visual_diagnostics_policy.status(),
             primitive_command_count: artifact.replay_artifact.primitive_trace.len(),
@@ -550,12 +589,17 @@ impl InteractionFuzzRunner {
             visual_confirmation_frame_sequence_status(&visual_trace.visual_diagnostics_status);
         let failure_or_no_failure_status =
             visual_confirmation_failure_status(artifact, failure_packet);
+        let constitution_boundary_profile = visual_trace.constitution_boundary_profile.clone();
+        let constitution_boundary_check_status =
+            visual_trace.constitution_boundary_check_status.clone();
 
         Ok(InteractionVisualConfirmationReport {
             schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
             schema: INTERACTION_FUZZ_SCHEMA.to_string(),
             run_profile_id: profile.profile_id.clone(),
             profile_hash,
+            constitution_boundary_profile,
+            constitution_boundary_check_status,
             replay_command: replay_command.into(),
             primitive_trace: artifact.replay_artifact.primitive_trace.clone(),
             command_timeline: visual_trace.command_timeline,
@@ -726,6 +770,23 @@ fn ensure_negative_validation_gate(
     }
 
     Ok(())
+}
+
+fn runner_constitution_boundary_check_status(
+    role: InteractionFuzzRole,
+    responsibilities: Vec<InteractionFuzzResponsibility>,
+    authority: &'static str,
+    full_confidence_claim: bool,
+) -> InteractionConstitutionBoundaryCheckStatus {
+    let evaluation = evaluate_constitution_boundary(InteractionFuzzConstitutionCheck {
+        role,
+        responsibilities,
+        forbidden_actions: Vec::new(),
+        boundary_narrowed: false,
+        full_confidence_claim,
+        authority,
+    });
+    InteractionConstitutionBoundaryCheckStatus::from_oracle_evaluations(&[evaluation])
 }
 
 fn required_negative_validation_classes() -> &'static [&'static str] {
@@ -1646,6 +1707,11 @@ mod tests {
         let replay = InteractionFuzzRunner::replay(&profile, &artifact, true)
             .expect("profile-diff replay must bypass profile id mismatch");
         assert!(replay.profile_diff_mode);
+        assert_eq!(
+            replay.constitution_boundary_profile.replay_owner,
+            profile.constitution_boundary_profile.replay_owner
+        );
+        assert!(replay.constitution_boundary_check_status.passed);
     }
 
     #[test]
@@ -1686,6 +1752,11 @@ mod tests {
 
         assert_eq!(promotion.run_profile_id, profile.profile_id);
         assert_eq!(promotion.profile_hash, profile.profile_hash());
+        assert_eq!(
+            promotion.constitution_boundary_profile.reporting_owner,
+            profile.constitution_boundary_profile.reporting_owner
+        );
+        assert!(promotion.constitution_boundary_check_status.passed);
         assert_eq!(promotion.failure_id, shrunk.failure_id);
         assert_eq!(promotion.invariant_id, shrunk.invariant_id);
         assert_eq!(promotion.promotion_target, "src/tests/interaction_fuzz");
@@ -1732,6 +1803,11 @@ mod tests {
             InteractionFuzzRunner::validate_negative(&profile).expect("validation must run");
 
         assert!(report.passed);
+        assert_eq!(
+            report.constitution_boundary_profile.reporting_owner,
+            profile.constitution_boundary_profile.reporting_owner
+        );
+        assert!(report.constitution_boundary_check_status.passed);
         assert_eq!(report.cases.len(), 17);
         assert!(report.cases.iter().all(|case| case.passed));
         assert!(report.cases.iter().any(|case| {
@@ -1894,6 +1970,11 @@ mod tests {
             .expect("visual trace report must build");
 
         assert_eq!(visual.primitive_command_count, report.primitive_trace.len());
+        assert_eq!(
+            visual.constitution_boundary_profile.reporting_owner,
+            profile.constitution_boundary_profile.reporting_owner
+        );
+        assert!(visual.constitution_boundary_check_status.passed);
         assert!(visual.pointer_sample_count > 0);
         assert_eq!(
             visual.visual_trace_artifact,
@@ -1969,6 +2050,11 @@ mod tests {
 
         assert_eq!(confirmation.run_profile_id, profile.profile_id);
         assert_eq!(confirmation.profile_hash, profile.profile_hash());
+        assert_eq!(
+            confirmation.constitution_boundary_profile.reporting_owner,
+            profile.constitution_boundary_profile.reporting_owner
+        );
+        assert!(confirmation.constitution_boundary_check_status.passed);
         assert_eq!(confirmation.primitive_trace, report.primitive_trace);
         assert_eq!(
             confirmation.command_timeline.len(),

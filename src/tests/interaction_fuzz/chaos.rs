@@ -102,6 +102,8 @@ pub struct InteractionChaosShrinkReport {
     pub accepted_reduction_count: usize,
     pub preserved_injection_boundary: bool,
     pub preserved_hard_failure_class: bool,
+    pub constitution_boundary_profile: InteractionConstitutionBoundaryProfile,
+    pub constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus,
     pub shrunk_trace: InteractionReplayArtifact,
 }
 
@@ -1863,8 +1865,22 @@ pub(crate) fn shrink_chaos_failure_packet(
             == InteractionInjectionPath::RawInputFusion,
         preserved_hard_failure_class: shrunk_detection.hard_failure_class
             == fields.hard_failure_class,
+        constitution_boundary_profile: packet.constitution_boundary_profile.clone(),
+        constitution_boundary_check_status: shrinker_constitution_boundary_check_status(),
         shrunk_trace,
     })
+}
+
+fn shrinker_constitution_boundary_check_status() -> InteractionConstitutionBoundaryCheckStatus {
+    let evaluation = evaluate_constitution_boundary(InteractionFuzzConstitutionCheck {
+        role: InteractionFuzzRole::Shrinker,
+        responsibilities: vec![InteractionFuzzResponsibility::MinimizeTrace],
+        forbidden_actions: Vec::new(),
+        boundary_narrowed: false,
+        full_confidence_claim: false,
+        authority: "interaction_shrinker",
+    });
+    InteractionConstitutionBoundaryCheckStatus::from_oracle_evaluations(&[evaluation])
 }
 
 fn detect_chaos_failure(commands: &[ReplayInteractionCommand]) -> Option<DetectedChaosFailure> {
@@ -4732,6 +4748,11 @@ mod tests {
         assert!(report.preserved_injection_boundary);
         assert!(report.preserved_hard_failure_class);
         assert_eq!(
+            report.constitution_boundary_profile.shrinking_owner,
+            packet.constitution_boundary_profile.shrinking_owner
+        );
+        assert!(report.constitution_boundary_check_status.passed);
+        assert_eq!(
             report.failure_detector,
             InteractionChaosFailureDetector::NonFiniteSink
         );
@@ -4765,6 +4786,7 @@ mod tests {
             serde_json::from_str(&json).expect("shrink report must deserialize");
         assert_eq!(decoded.shrunk_primitive_count, 1);
         assert_eq!(decoded.hard_failure_class, report.hard_failure_class);
+        assert!(decoded.constitution_boundary_check_status.passed);
     }
 
     #[test]

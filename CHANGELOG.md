@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.134.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 runner report Constitution boundary metadata** (`src/tests/interaction_fuzz/runner.rs`, `src/tests/interaction_fuzz/chaos.rs`) — replay, negative-validation, visual-trace, visual-confirmation, regression-promotion, and chaos-shrink reports now record Constitution boundary profile and boundary-check status so every runner-side report carries explicit authority metadata. Gates: `grip:check_health` 0 errors; focused runner report boundary tests 5/5; focused chaos shrink boundary test 1/1.
+
 ## [0.133.0-alpha] — 2026-06-18
 
 ### Added
