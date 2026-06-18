@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.125.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 chaos pointer motion policies** (`src/core/interaction_fuzz.rs`, `src/tests/interaction_fuzz/chaos.rs`) — added explicit chaos pointer motion policy metadata for sampled pointer movement, surfaced the policy set in chaos reports, and included motion-policy keys in chaos corpus coverage and frontier saturation. Gates: `check_health` 0 errors; focused chaos motion/report/halt tests 4/4; broad `interaction_fuzz::chaos` attempt hit the tool call timeout before returning.
+
 ## [0.124.0-alpha] — 2026-06-18
 
 ### Added

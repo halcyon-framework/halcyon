@@ -14,17 +14,18 @@ use crate::core::interaction_fuzz::{
     CaptureOwnerSnapshot, CoverageKey, INTERACTION_CHAOS_NO_FAILURE_CLAIM,
     INTERACTION_REPLAY_SCHEMA_VERSION, InteractionChaosCorpusEntry,
     InteractionChaosFailureDetector, InteractionChaosFailureFields, InteractionChaosHaltReason,
-    InteractionChaosHardFailureClass, InteractionChaosPointerPressurePattern,
-    InteractionChaosPrimitiveFamily, InteractionChaosReport, InteractionChaosStreamPolicy,
-    InteractionChaosSurface, InteractionConstitutionBoundaryCheckStatus,
-    InteractionConstitutionBoundaryProfile, InteractionCoverageSummary, InteractionDriver,
-    InteractionDriverError, InteractionFailureLayer, InteractionFailurePacket,
-    InteractionFailureSeverity, InteractionFuzzMode, InteractionFuzzProfile,
-    InteractionInjectionPath, InteractionOracleEvaluation, InteractionPrimitiveStreamRange,
-    InteractionProgressMarker, InteractionReplayArtifact, InteractionSettleBoundary,
-    InteractionStateSnapshot, InteractionTargetSnapshot, InteractionTimeoutPolicy,
-    InteractionVisualDiagnosticsPolicy, LayoutSettledSnapshot, ReplayInteractionCommand,
-    ReplayMode, ReplayPrimitiveTraceStep, evaluate_capture_owner_validity, evaluate_layout_settled,
+    InteractionChaosHardFailureClass, InteractionChaosPointerMotionPolicy,
+    InteractionChaosPointerPressurePattern, InteractionChaosPrimitiveFamily,
+    InteractionChaosReport, InteractionChaosStreamPolicy, InteractionChaosSurface,
+    InteractionConstitutionBoundaryCheckStatus, InteractionConstitutionBoundaryProfile,
+    InteractionCoverageSummary, InteractionDriver, InteractionDriverError, InteractionFailureLayer,
+    InteractionFailurePacket, InteractionFailureSeverity, InteractionFuzzMode,
+    InteractionFuzzProfile, InteractionInjectionPath, InteractionOracleEvaluation,
+    InteractionPrimitiveStreamRange, InteractionProgressMarker, InteractionReplayArtifact,
+    InteractionSettleBoundary, InteractionStateSnapshot, InteractionTargetSnapshot,
+    InteractionTimeoutPolicy, InteractionVisualDiagnosticsPolicy, LayoutSettledSnapshot,
+    ReplayInteractionCommand, ReplayMode, ReplayPrimitiveTraceStep,
+    evaluate_capture_owner_validity, evaluate_layout_settled,
 };
 
 pub const CHAOS_SMOKE_PROFILE_ID: &str = "interaction-fuzz-chaos-smoke";
@@ -58,6 +59,7 @@ const CHAOS_CORPUS_POLICY_PRESSURE_FRONTIER: &str = "memory-only-pressure-fronti
 struct GeneratedChaosCommand {
     command: crate::core::interaction_fuzz::InteractionCommand,
     pressure_patterns: Vec<InteractionChaosPointerPressurePattern>,
+    pointer_motion_policy: Option<InteractionChaosPointerMotionPolicy>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -192,6 +194,7 @@ pub(crate) fn synthetic_non_finite_chaos_failure_packet()
             y: 1.0,
         },
         pressure_patterns: vec![InteractionChaosPointerPressurePattern::RandomWalk],
+        pointer_motion_policy: Some(InteractionChaosPointerMotionPolicy::RandomWalkContinuous),
     };
     let expected_stream_len = commands.len();
 
@@ -379,6 +382,7 @@ fn run_chaos_smoke_profile_with_commands(
     let executed_generated_primitive_commands = replay_commands(executed_commands);
     let primitive_family_set = primitive_family_set(executed_commands);
     let pointer_pressure_patterns = pointer_pressure_patterns(executed_commands);
+    let pointer_motion_policies = pointer_motion_policies(executed_commands);
 
     let replay = InteractionReplayArtifact::from_driver(
         ReplayMode::ExactPrimitive,
@@ -407,6 +411,7 @@ fn run_chaos_smoke_profile_with_commands(
         &surface,
         &primitive_family_set,
         &pointer_pressure_patterns,
+        &pointer_motion_policies,
         &replay.primitive_trace,
     );
     let constitution_boundary_check_status = InteractionConstitutionBoundaryCheckStatus {
@@ -433,6 +438,7 @@ fn run_chaos_smoke_profile_with_commands(
             primitive_trace: replay.primitive_trace,
             primitive_family_set,
             pointer_pressure_patterns,
+            pointer_motion_policies,
             hard_failure_oracle_set: profile.hard_failure_oracle_ids.clone(),
             coverage_summary,
             corpus_deltas,
@@ -2196,6 +2202,7 @@ fn chaos_report_corpus_deltas(
     surface: &InteractionChaosSurface,
     primitive_family_set: &[InteractionChaosPrimitiveFamily],
     pointer_pressure_patterns: &[InteractionChaosPointerPressurePattern],
+    pointer_motion_policies: &[InteractionChaosPointerMotionPolicy],
     primitive_trace: &[ReplayPrimitiveTraceStep],
 ) -> Vec<InteractionChaosCorpusEntry> {
     vec![InteractionChaosCorpusEntry {
@@ -2220,6 +2227,7 @@ fn chaos_report_corpus_deltas(
         coverage_keys_gained: chaos_pressure_coverage_keys(
             primitive_family_set,
             pointer_pressure_patterns,
+            pointer_motion_policies,
             &profile.hard_failure_oracle_ids,
         ),
         oracle_set_used: Vec::new(),
@@ -2270,6 +2278,7 @@ fn chaos_failure_corpus_entry(
 fn chaos_pressure_coverage_keys(
     primitive_family_set: &[InteractionChaosPrimitiveFamily],
     pointer_pressure_patterns: &[InteractionChaosPointerPressurePattern],
+    pointer_motion_policies: &[InteractionChaosPointerMotionPolicy],
     hard_failure_oracle_set: &[String],
 ) -> Vec<String> {
     let mut keys = BTreeSet::new();
@@ -2283,6 +2292,12 @@ fn chaos_pressure_coverage_keys(
         keys.insert(format!(
             "chaos.pointer_pressure.{}",
             chaos_pointer_pressure_key(*pattern)
+        ));
+    }
+    for policy in pointer_motion_policies {
+        keys.insert(format!(
+            "chaos.pointer_motion_policy.{}",
+            chaos_pointer_motion_policy_key(*policy)
         ));
     }
     for oracle in hard_failure_oracle_set {
@@ -2314,6 +2329,12 @@ fn chaos_command_pressure_keys(generated: &GeneratedChaosCommand) -> Vec<String>
             chaos_pointer_pressure_key(*pattern)
         )
     }));
+    if let Some(policy) = generated.pointer_motion_policy {
+        keys.push(format!(
+            "chaos.pointer_motion_policy.{}",
+            chaos_pointer_motion_policy_key(policy)
+        ));
+    }
     keys
 }
 
@@ -2339,6 +2360,12 @@ fn required_chaos_pressure_keys() -> BTreeSet<String> {
         keys.insert(format!(
             "chaos.pointer_pressure.{}",
             chaos_pointer_pressure_key(pattern)
+        ));
+    }
+    for policy in all_required_pointer_motion_policies() {
+        keys.insert(format!(
+            "chaos.pointer_motion_policy.{}",
+            chaos_pointer_motion_policy_key(policy)
         ));
     }
     keys
@@ -2394,6 +2421,22 @@ fn chaos_pointer_pressure_key(pattern: InteractionChaosPointerPressurePattern) -
         InteractionChaosPointerPressurePattern::WheelBurstUnderPointer => {
             "wheel_burst_under_pointer"
         }
+    }
+}
+
+fn chaos_pointer_motion_policy_key(policy: InteractionChaosPointerMotionPolicy) -> &'static str {
+    match policy {
+        InteractionChaosPointerMotionPolicy::RandomWalkContinuous => "random_walk_continuous",
+        InteractionChaosPointerMotionPolicy::VelocityBurstContinuous => "velocity_burst_continuous",
+        InteractionChaosPointerMotionPolicy::AccelerationBurstContinuous => {
+            "acceleration_burst_continuous"
+        }
+        InteractionChaosPointerMotionPolicy::JitterContinuous => "jitter_continuous",
+        InteractionChaosPointerMotionPolicy::EdgeCornerSweep => "edge_corner_sweep",
+        InteractionChaosPointerMotionPolicy::ThresholdCrossing => "threshold_crossing",
+        InteractionChaosPointerMotionPolicy::LongDragContinuous => "long_drag_continuous",
+        InteractionChaosPointerMotionPolicy::HoverPauseBoundary => "hover_pause_boundary",
+        InteractionChaosPointerMotionPolicy::PressDragReleasePath => "press_drag_release_path",
     }
 }
 
@@ -2604,16 +2647,17 @@ fn deterministic_chaos_stream(seed: u64, command_budget: usize) -> Vec<Generated
         120.0,
         InteractionChaosPointerPressurePattern::PressDragRelease,
     );
-    push_command(
+    push_command_with_motion(
         &mut out,
         crate::core::interaction_fuzz::InteractionCommand::PointerMove { x: 168.0, y: 120.0 },
         [
             InteractionChaosPointerPressurePattern::PressDragRelease,
             InteractionChaosPointerPressurePattern::DragThresholdCrossing,
         ],
+        Some(InteractionChaosPointerMotionPolicy::ThresholdCrossing),
     );
     for drag_x in [220.0, 300.0, 390.0, 500.0] {
-        push_command(
+        push_command_with_motion(
             &mut out,
             crate::core::interaction_fuzz::InteractionCommand::PointerMove {
                 x: drag_x,
@@ -2623,6 +2667,7 @@ fn deterministic_chaos_stream(seed: u64, command_budget: usize) -> Vec<Generated
                 InteractionChaosPointerPressurePattern::PressDragRelease,
                 InteractionChaosPointerPressurePattern::LongDrag,
             ],
+            Some(InteractionChaosPointerMotionPolicy::LongDragContinuous),
         );
     }
     push_command(
@@ -2697,10 +2742,11 @@ fn push_pointer_move(
     y: f32,
     pattern: InteractionChaosPointerPressurePattern,
 ) {
-    push_command(
+    push_command_with_motion(
         out,
         crate::core::interaction_fuzz::InteractionCommand::PointerMove { x, y },
         [pattern],
+        pointer_motion_policy_for_pressure(pattern),
     );
 }
 
@@ -2709,10 +2755,18 @@ fn push_frame<const N: usize>(
     count: u32,
     pressure_patterns: [InteractionChaosPointerPressurePattern; N],
 ) {
-    push_command(
+    let pointer_motion_policy = pressure_patterns.iter().find_map(|pattern| match pattern {
+        InteractionChaosPointerPressurePattern::HoverPause => {
+            Some(InteractionChaosPointerMotionPolicy::HoverPauseBoundary)
+        }
+        _ => None,
+    });
+
+    push_command_with_motion(
         out,
         crate::core::interaction_fuzz::InteractionCommand::Frame { count },
         pressure_patterns,
+        pointer_motion_policy,
     );
 }
 
@@ -2721,9 +2775,19 @@ fn push_command<const N: usize>(
     command: crate::core::interaction_fuzz::InteractionCommand,
     pressure_patterns: [InteractionChaosPointerPressurePattern; N],
 ) {
+    push_command_with_motion(out, command, pressure_patterns, None);
+}
+
+fn push_command_with_motion<const N: usize>(
+    out: &mut Vec<GeneratedChaosCommand>,
+    command: crate::core::interaction_fuzz::InteractionCommand,
+    pressure_patterns: [InteractionChaosPointerPressurePattern; N],
+    pointer_motion_policy: Option<InteractionChaosPointerMotionPolicy>,
+) {
     out.push(GeneratedChaosCommand {
         command,
         pressure_patterns: pressure_patterns.to_vec(),
+        pointer_motion_policy,
     });
 }
 
@@ -2768,6 +2832,17 @@ fn pointer_pressure_patterns(
         .collect()
 }
 
+fn pointer_motion_policies(
+    commands: &[GeneratedChaosCommand],
+) -> Vec<InteractionChaosPointerMotionPolicy> {
+    commands
+        .iter()
+        .filter_map(|generated| generated.pointer_motion_policy)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
 fn all_required_primitive_families() -> Vec<InteractionChaosPrimitiveFamily> {
     [
         InteractionChaosPrimitiveFamily::PointerMove,
@@ -2798,6 +2873,56 @@ fn all_required_pointer_patterns() -> Vec<InteractionChaosPointerPressurePattern
         InteractionChaosPointerPressurePattern::WheelBurstUnderPointer,
     ]
     .to_vec()
+}
+
+fn all_required_pointer_motion_policies() -> Vec<InteractionChaosPointerMotionPolicy> {
+    [
+        InteractionChaosPointerMotionPolicy::RandomWalkContinuous,
+        InteractionChaosPointerMotionPolicy::VelocityBurstContinuous,
+        InteractionChaosPointerMotionPolicy::AccelerationBurstContinuous,
+        InteractionChaosPointerMotionPolicy::JitterContinuous,
+        InteractionChaosPointerMotionPolicy::EdgeCornerSweep,
+        InteractionChaosPointerMotionPolicy::ThresholdCrossing,
+        InteractionChaosPointerMotionPolicy::LongDragContinuous,
+        InteractionChaosPointerMotionPolicy::HoverPauseBoundary,
+        InteractionChaosPointerMotionPolicy::PressDragReleasePath,
+    ]
+    .to_vec()
+}
+
+fn pointer_motion_policy_for_pressure(
+    pattern: InteractionChaosPointerPressurePattern,
+) -> Option<InteractionChaosPointerMotionPolicy> {
+    match pattern {
+        InteractionChaosPointerPressurePattern::RandomWalk => {
+            Some(InteractionChaosPointerMotionPolicy::RandomWalkContinuous)
+        }
+        InteractionChaosPointerPressurePattern::VelocityBurst => {
+            Some(InteractionChaosPointerMotionPolicy::VelocityBurstContinuous)
+        }
+        InteractionChaosPointerPressurePattern::AccelerationBurst => {
+            Some(InteractionChaosPointerMotionPolicy::AccelerationBurstContinuous)
+        }
+        InteractionChaosPointerPressurePattern::Jitter => {
+            Some(InteractionChaosPointerMotionPolicy::JitterContinuous)
+        }
+        InteractionChaosPointerPressurePattern::EdgeCornerBias => {
+            Some(InteractionChaosPointerMotionPolicy::EdgeCornerSweep)
+        }
+        InteractionChaosPointerPressurePattern::DragThresholdCrossing => {
+            Some(InteractionChaosPointerMotionPolicy::ThresholdCrossing)
+        }
+        InteractionChaosPointerPressurePattern::LongDrag => {
+            Some(InteractionChaosPointerMotionPolicy::LongDragContinuous)
+        }
+        InteractionChaosPointerPressurePattern::HoverPause => {
+            Some(InteractionChaosPointerMotionPolicy::HoverPauseBoundary)
+        }
+        InteractionChaosPointerPressurePattern::PressDragRelease => {
+            Some(InteractionChaosPointerMotionPolicy::PressDragReleasePath)
+        }
+        InteractionChaosPointerPressurePattern::WheelBurstUnderPointer => None,
+    }
 }
 
 fn enabled_chaos_hard_failure_oracles() -> Vec<String> {
@@ -2925,7 +3050,8 @@ mod tests {
     }
 
     #[test]
-    fn deterministic_chaos_stream_records_every_required_family_and_pressure_pattern() {
+    fn deterministic_chaos_stream_records_every_required_family_pressure_pattern_and_motion_policy()
+    {
         let commands = deterministic_chaos_stream(CHAOS_ROOT_SEED, CHAOS_COMMAND_BUDGET);
 
         assert_eq!(
@@ -2936,6 +3062,16 @@ mod tests {
             pointer_pressure_patterns(&commands),
             all_required_pointer_patterns()
         );
+        assert_eq!(
+            pointer_motion_policies(&commands),
+            all_required_pointer_motion_policies()
+        );
+        assert!(commands.iter().all(|generated| {
+            !matches!(
+                generated.command,
+                crate::core::interaction_fuzz::InteractionCommand::PointerMove { .. }
+            ) || generated.pointer_motion_policy.is_some()
+        }));
         assert_eq!(
             commands
                 .iter()
@@ -2984,6 +3120,10 @@ mod tests {
             all_required_pointer_patterns()
         );
         assert_eq!(
+            report.pointer_motion_policies,
+            all_required_pointer_motion_policies()
+        );
+        assert_eq!(
             report.generated_primitive_commands,
             report
                 .primitive_trace
@@ -3022,6 +3162,16 @@ mod tests {
             corpus_entry
                 .coverage_keys_gained
                 .contains(&"chaos.pointer_pressure.random_walk".to_string())
+        );
+        assert!(
+            corpus_entry
+                .coverage_keys_gained
+                .contains(&"chaos.pointer_motion_policy.random_walk_continuous".to_string())
+        );
+        assert!(
+            corpus_entry
+                .coverage_keys_gained
+                .contains(&"chaos.pointer_motion_policy.threshold_crossing".to_string())
         );
         assert!(corpus_entry.coverage_keys_gained.contains(&format!(
             "chaos.hard_failure_oracle.{ORACLE_346_CHAOS_NONFINITE_SINK_ID}"
@@ -3106,6 +3256,10 @@ mod tests {
             report.pointer_pressure_patterns,
             all_required_pointer_patterns()
         );
+        assert_eq!(
+            report.pointer_motion_policies,
+            all_required_pointer_motion_policies()
+        );
     }
 
     #[test]
@@ -3131,6 +3285,10 @@ mod tests {
         assert_eq!(
             report.pointer_pressure_patterns,
             all_required_pointer_patterns()
+        );
+        assert_eq!(
+            report.pointer_motion_policies,
+            all_required_pointer_motion_policies()
         );
         assert!(!report.confidence_packet_emitted);
         assert_eq!(report.no_failure_claim, INTERACTION_CHAOS_NO_FAILURE_CLAIM);

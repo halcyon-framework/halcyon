@@ -1561,6 +1561,20 @@ pub enum InteractionChaosPointerPressurePattern {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum InteractionChaosPointerMotionPolicy {
+    RandomWalkContinuous,
+    VelocityBurstContinuous,
+    AccelerationBurstContinuous,
+    JitterContinuous,
+    EdgeCornerSweep,
+    ThresholdCrossing,
+    LongDragContinuous,
+    HoverPauseBoundary,
+    PressDragReleasePath,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum InteractionChaosHaltReason {
     HardFailure,
     CommandBudget,
@@ -1678,6 +1692,7 @@ pub struct InteractionChaosReport {
     pub primitive_trace: Vec<ReplayPrimitiveTraceStep>,
     pub primitive_family_set: Vec<InteractionChaosPrimitiveFamily>,
     pub pointer_pressure_patterns: Vec<InteractionChaosPointerPressurePattern>,
+    pub pointer_motion_policies: Vec<InteractionChaosPointerMotionPolicy>,
     pub hard_failure_oracle_set: Vec<String>,
     pub coverage_summary: InteractionCoverageSummary,
     pub corpus_deltas: Vec<InteractionChaosCorpusEntry>,
