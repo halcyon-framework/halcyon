@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.85.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 fixture registry** (`src/tests/interaction_fuzz/registry.rs`, `src/tests/interaction_fuzz/mod.rs`) — added the deterministic internal interaction fixture registry with LV1 and LV2 ListView resize fixtures and registry proof tests. Gates: `check_health` 0 errors; `interaction_fuzz` 24/24.
+
 ## [0.84.0-alpha] — 2026-06-18
 
 ### Added
