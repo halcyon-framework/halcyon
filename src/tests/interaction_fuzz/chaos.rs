@@ -36,7 +36,6 @@ const CHAOS_RNG_VERSION: &str = "1";
 const CHAOS_ARTIFACT_DIR: &str = "target/interaction-fuzz/chaos-smoke";
 const CHAOS_EXPECTED_UNSUPPORTED_DOMAINS: &[&str] = &[
     "panic_unwind_detector",
-    "timeout_no_progress_detector",
     "capture_teardown_detector",
     "router_contradiction_detector",
     "authority_violation_detector",
@@ -918,8 +917,8 @@ pub(crate) fn ci_chaos_profile(surface: &InteractionChaosSurface) -> Interaction
         chaos_surface_ids: vec![surface.id.clone()],
         generator_ids: Vec::new(),
         chaos_stream_generator_ids: vec![CHAOS_STREAM_GENERATOR_ID.to_string()],
-        oracle_ids: vec![ORACLE_346_CHAOS_NONFINITE_SINK_ID.to_string()],
-        hard_failure_oracle_ids: vec![ORACLE_346_CHAOS_NONFINITE_SINK_ID.to_string()],
+        oracle_ids: enabled_chaos_hard_failure_oracles(),
+        hard_failure_oracle_ids: enabled_chaos_hard_failure_oracles(),
         root_seed: CHAOS_ROOT_SEED,
         seed_set: vec![CHAOS_ROOT_SEED],
         rng_algorithm: CHAOS_RNG_ALGORITHM.to_string(),
@@ -961,7 +960,7 @@ pub(crate) fn ci_chaos_surface() -> InteractionChaosSurface {
             ]),
         },
         allowed_primitive_families: all_required_primitive_families(),
-        enabled_hard_failure_oracles: vec![ORACLE_346_CHAOS_NONFINITE_SINK_ID.to_string()],
+        enabled_hard_failure_oracles: enabled_chaos_hard_failure_oracles(),
         disabled_domains: Vec::new(),
         expected_unsupported_domains: CHAOS_EXPECTED_UNSUPPORTED_DOMAINS
             .iter()
@@ -1273,6 +1272,13 @@ fn all_required_pointer_patterns() -> Vec<InteractionChaosPointerPressurePattern
     .to_vec()
 }
 
+fn enabled_chaos_hard_failure_oracles() -> Vec<String> {
+    vec![
+        ORACLE_346_CHAOS_NONFINITE_SINK_ID.to_string(),
+        ORACLE_346_CHAOS_TIMEOUT_NO_PROGRESS_ID.to_string(),
+    ]
+}
+
 fn chaos_stream_policy() -> InteractionChaosStreamPolicy {
     InteractionChaosStreamPolicy {
         direct_injection_submode: None,
@@ -1371,7 +1377,7 @@ mod tests {
         );
         assert_eq!(
             surface.enabled_hard_failure_oracles,
-            vec![ORACLE_346_CHAOS_NONFINITE_SINK_ID.to_string()]
+            enabled_chaos_hard_failure_oracles()
         );
         assert_eq!(
             profile.expected_unsupported_domains,
@@ -1484,6 +1490,9 @@ mod tests {
         );
         assert!(corpus_entry.coverage_keys_gained.contains(&format!(
             "chaos.hard_failure_oracle.{ORACLE_346_CHAOS_NONFINITE_SINK_ID}"
+        )));
+        assert!(corpus_entry.coverage_keys_gained.contains(&format!(
+            "chaos.hard_failure_oracle.{ORACLE_346_CHAOS_TIMEOUT_NO_PROGRESS_ID}"
         )));
         assert!(report.visual_diagnostics_status.unavailable);
         assert!(report.constitution_boundary_check_status.passed);

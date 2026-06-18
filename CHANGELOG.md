@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.111.0-alpha] — 2026-06-18
+
+### Changed
+- **SPEC-HAL-346 chaos hard-failure oracle declaration** (`src/tests/interaction_fuzz/chaos.rs`) — promoted the implemented timeout/no-progress detector into the enabled chaos hard-failure oracle set and removed it from declared unsupported domains so chaos reports match the detector surface that now exists. Gates: check_health 0 errors; interaction_fuzz::chaos 10/10; interaction_fuzz 83/83.
+
 ## [0.110.0-alpha] — 2026-06-18
 
 ### Added
