@@ -697,6 +697,18 @@ impl From<ReplayPoint> for Point {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InteractionIntentTargetTrace {
+    pub target_id: String,
+    pub target_kind: String,
+    pub target_class: Option<String>,
+    pub coordinate_space: String,
+    pub resolved_point: ReplayPoint,
+    pub source_probe_id: String,
+    pub probe_epoch: u64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReplayPointerButton {
@@ -1299,6 +1311,7 @@ impl From<&IntentExpansionStep> for ReplayIntentExpansionStep {
 pub struct ReplayIntentTraceStep {
     pub intent_index: usize,
     pub intent_command: ReplayInteractionIntentCommand,
+    pub target_trace: Vec<InteractionIntentTargetTrace>,
     pub path_policy: Option<PointerPathPolicy>,
     pub primitive_command_range_start: usize,
     pub primitive_command_range_end: usize,
@@ -1310,6 +1323,7 @@ impl From<&IntentTraceStep> for ReplayIntentTraceStep {
         Self {
             intent_index: value.intent_index,
             intent_command: ReplayInteractionIntentCommand::from(&value.intent_command),
+            target_trace: value.target_trace.clone(),
             path_policy: value.path_policy.clone(),
             primitive_command_range_start: value.primitive_command_range.start,
             primitive_command_range_end: value.primitive_command_range.end,
@@ -2428,6 +2442,56 @@ fn replay_intent_command_class_token(command: &ReplayInteractionIntentCommand) -
     }
 }
 
+fn intent_target_trace(command: &InteractionIntentCommand) -> Vec<InteractionIntentTargetTrace> {
+    match command {
+        InteractionIntentCommand::MovePointerTo { target, .. } => vec![point_intent_target_trace(
+            "move_target",
+            "pointer_target",
+            *target,
+        )],
+        InteractionIntentCommand::ClickTarget { target, .. } => vec![point_intent_target_trace(
+            "click_target",
+            "click_target",
+            *target,
+        )],
+        InteractionIntentCommand::DragPointerTo { from, to, .. } => vec![
+            point_intent_target_trace("drag_from", "drag_start_target", *from),
+            point_intent_target_trace("drag_to", "drag_end_target", *to),
+        ],
+        InteractionIntentCommand::WheelAtTarget { target, .. } => vec![point_intent_target_trace(
+            "wheel_target",
+            "wheel_target",
+            *target,
+        )],
+        InteractionIntentCommand::KeyboardNavigation { .. } => Vec::new(),
+        InteractionIntentCommand::TextAtTarget { target, .. } => vec![point_intent_target_trace(
+            "text_target",
+            "text_target",
+            *target,
+        )],
+    }
+}
+
+fn point_intent_target_trace(
+    target_kind: &'static str,
+    target_class: &'static str,
+    point: Point,
+) -> InteractionIntentTargetTrace {
+    InteractionIntentTargetTrace {
+        target_id: point_intent_target_id(target_kind, point),
+        target_kind: target_kind.to_string(),
+        target_class: Some(target_class.to_string()),
+        coordinate_space: "logical_window".to_string(),
+        resolved_point: point.into(),
+        source_probe_id: "interaction_driver.synthetic_point_target".to_string(),
+        probe_epoch: 0,
+    }
+}
+
+fn point_intent_target_id(target_kind: &str, point: Point) -> String {
+    format!("{target_kind}:logical_window:{:.3}:{:.3}", point.x, point.y)
+}
+
 fn finite_oracle_value_token(value: f32) -> String {
     if value.is_nan() {
         "nan".to_string()
@@ -2875,6 +2939,7 @@ pub struct IntentExpansionStep {
 pub struct IntentTraceStep {
     pub intent_index: usize,
     pub intent_command: InteractionIntentCommand,
+    pub target_trace: Vec<InteractionIntentTargetTrace>,
     pub path_policy: Option<PointerPathPolicy>,
     pub primitive_command_range: Range<usize>,
     pub expansion_steps: Vec<IntentExpansionStep>,
@@ -2984,9 +3049,11 @@ impl InteractionDriver {
         }
 
         let primitive_end = self.next_primitive_step_index;
+        let target_trace = intent_target_trace(&intent_command);
         let trace_step = IntentTraceStep {
             intent_index,
             intent_command,
+            target_trace,
             path_policy,
             primitive_command_range: primitive_start..primitive_end,
             expansion_steps,
@@ -5157,6 +5224,111 @@ mod tests {
         let pointer = replay_driver.pointer_position();
         assert_eq!((pointer.x, pointer.y), (30.0, 0.0));
         assert_eq!(replay_driver.primitive_trace().len(), 6);
+    }
+
+    #[test]
+    fn intent_trace_records_click_target_metadata_in_replay_artifact() {
+        let mut driver = InteractionDriver::new();
+        driver.execute_intent(InteractionIntentCommand::click_target(
+            12.5,
+            7.25,
+            PointerPathPolicy::Linear { steps: 2 },
+        ));
+
+        let trace = driver
+            .intent_trace()
+            .first()
+            .expect("intent trace should record click target");
+        assert_eq!(trace.target_trace.len(), 1);
+
+        let target = &trace.target_trace[0];
+        assert_eq!(target.target_id, "click_target:logical_window:12.500:7.250");
+        assert_eq!(target.target_kind, "click_target");
+        assert_eq!(target.target_class, Some("click_target".to_string()));
+        assert_eq!(target.coordinate_space, "logical_window");
+        assert_eq!(
+            (target.resolved_point.x, target.resolved_point.y),
+            (12.5, 7.25)
+        );
+        assert_eq!(
+            target.source_probe_id,
+            "interaction_driver.synthetic_point_target"
+        );
+        assert_eq!(target.probe_epoch, 0);
+
+        let artifact = InteractionReplayArtifact::from_driver(
+            ReplayMode::ExactIntent,
+            "lv1",
+            42,
+            None,
+            &driver,
+        );
+        assert_eq!(artifact.intent_trace[0].target_trace, trace.target_trace);
+
+        let json = serde_json::to_string(&artifact).expect("artifact should serialize");
+        assert!(json.contains("\"target_trace\""));
+        let decoded: InteractionReplayArtifact =
+            serde_json::from_str(&json).expect("artifact should deserialize");
+        assert_eq!(
+            decoded.intent_trace[0].target_trace[0].target_id,
+            "click_target:logical_window:12.500:7.250"
+        );
+        assert_eq!(
+            decoded.intent_trace[0].target_trace[0].source_probe_id,
+            "interaction_driver.synthetic_point_target"
+        );
+    }
+
+    #[test]
+    fn intent_trace_records_drag_endpoint_target_metadata() {
+        let mut driver = InteractionDriver::new();
+        driver.execute_intent(InteractionIntentCommand::drag_pointer_to(
+            1.0,
+            2.0,
+            11.0,
+            12.0,
+            PointerPathPolicy::Linear { steps: 4 },
+        ));
+
+        let trace = driver
+            .intent_trace()
+            .first()
+            .expect("intent trace should record drag target endpoints");
+        assert_eq!(trace.target_trace.len(), 2);
+
+        assert_eq!(
+            trace.target_trace[0].target_id,
+            "drag_from:logical_window:1.000:2.000"
+        );
+        assert_eq!(trace.target_trace[0].target_kind, "drag_from");
+        assert_eq!(
+            trace.target_trace[0].target_class,
+            Some("drag_start_target".to_string())
+        );
+        assert_eq!(
+            (
+                trace.target_trace[0].resolved_point.x,
+                trace.target_trace[0].resolved_point.y,
+            ),
+            (1.0, 2.0)
+        );
+
+        assert_eq!(
+            trace.target_trace[1].target_id,
+            "drag_to:logical_window:11.000:12.000"
+        );
+        assert_eq!(trace.target_trace[1].target_kind, "drag_to");
+        assert_eq!(
+            trace.target_trace[1].target_class,
+            Some("drag_end_target".to_string())
+        );
+        assert_eq!(
+            (
+                trace.target_trace[1].resolved_point.x,
+                trace.target_trace[1].resolved_point.y,
+            ),
+            (11.0, 12.0)
+        );
     }
 
     #[test]

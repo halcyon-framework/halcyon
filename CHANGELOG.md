@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.136.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 intent target trace metadata** (`src/core/interaction_fuzz.rs`) — intent traces and replay artifacts now record resolved target identity, target kind/class, logical coordinate space, resolved coordinate, source probe id, and probe epoch for coordinate-resolved intent targets. Gates: `grip:check_health` 0 errors; focused click target metadata replay test 1/1; focused drag endpoint metadata test 1/1.
+
 ## [0.135.0-alpha] — 2026-06-18
 
 ### Added
