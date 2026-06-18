@@ -40,6 +40,8 @@ pub const ORACLE_346_CHAOS_ROUTER_CONTRADICTION_ID: &str =
 pub const ORACLE_346_CHAOS_AUTHORITY_VIOLATION_ID: &str = "ORACLE-346-CHAOS-AUTHORITY-VIOLATION";
 pub const ORACLE_346_CHAOS_REPLAY_NONDETERMINISM_ID: &str =
     "ORACLE-346-CHAOS-REPLAY-NONDETERMINISM";
+pub const ORACLE_346_CHAOS_UNSUPPORTED_SKIP_ID: &str =
+    "ORACLE-346-CHAOS-UNSUPPORTED-COMMAND-OR-DOMAIN-SKIP";
 
 const CHAOS_ROOT_SEED: u64 = 0x3460_CAA0;
 const CHAOS_COMMAND_BUDGET: usize = 48;
@@ -48,8 +50,7 @@ const CHAOS_COVERAGE_WINDOW: usize = 4;
 const CHAOS_RNG_ALGORITHM: &str = "halcyon-chaos-lcg";
 const CHAOS_RNG_VERSION: &str = "1";
 const CHAOS_ARTIFACT_DIR: &str = "target/interaction-fuzz/chaos-smoke";
-const CHAOS_EXPECTED_UNSUPPORTED_DOMAINS: &[&str] =
-    &["unsupported_command_or_domain_skip_detector"];
+const CHAOS_EXPECTED_UNSUPPORTED_DOMAINS: &[&str] = &[];
 
 #[derive(Debug, Clone)]
 struct GeneratedChaosCommand {
@@ -154,6 +155,15 @@ struct ReplayNondeterminismDetection {
     replayed_trace: InteractionReplayArtifact,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct UnsupportedCommandOrDomainSkipDetection {
+    command_index: usize,
+    unsupported_class: String,
+    command_family: String,
+    command_domain: String,
+    failed_requirement: &'static str,
+}
+
 pub fn run_ci_chaos_smoke_profile() -> Result<InteractionChaosRunOutcome, InteractionChaosFailure> {
     let surface = ci_chaos_surface();
     let profile = ci_chaos_profile(&surface);
@@ -211,6 +221,22 @@ fn run_chaos_smoke_profile_with_commands(
     let mut progress_marker_history = Vec::new();
     for (command_index, generated) in commands.iter().enumerate() {
         progress_marker_history.push(chaos_progress_marker(command_index, &driver));
+        if let Some(detection) =
+            detect_unsupported_command_or_domain_skip(&profile, &surface, command_index, generated)
+        {
+            return Ok(InteractionChaosRunOutcome::FailurePacket(Box::new(
+                build_chaos_unsupported_command_or_domain_failure_packet(
+                    &profile,
+                    &surface,
+                    &commands,
+                    &generated_primitive_commands,
+                    &driver,
+                    &progress_marker_history,
+                    detection,
+                ),
+            )));
+        }
+
         if let Some(detection) = detect_timeout_or_no_progress(
             &profile.timeout_policy,
             command_index,
@@ -1455,6 +1481,154 @@ fn build_chaos_replay_nondeterminism_failure_packet(
     }
 }
 
+fn build_chaos_unsupported_command_or_domain_failure_packet(
+    profile: &InteractionFuzzProfile,
+    surface: &InteractionChaosSurface,
+    commands: &[GeneratedChaosCommand],
+    generated_primitive_commands: &[ReplayInteractionCommand],
+    driver: &InteractionDriver,
+    progress_marker_history: &[InteractionProgressMarker],
+    detection: UnsupportedCommandOrDomainSkipDetection,
+) -> InteractionFailurePacket {
+    let primitive_trace = replay_primitive_stream(generated_primitive_commands);
+    let unsupported_domain_report = if detection.unsupported_class == "primitive_family" {
+        format!("primitive_family:{}", detection.command_family)
+    } else {
+        detection.command_domain.clone()
+    };
+    let mut observed_fields = BTreeMap::new();
+    observed_fields.insert(
+        "failure_detector".to_string(),
+        "unsupported_command_or_domain_skip".to_string(),
+    );
+    observed_fields.insert(
+        "failed_requirement".to_string(),
+        detection.failed_requirement.to_string(),
+    );
+    observed_fields.insert(
+        "unsupported_class".to_string(),
+        detection.unsupported_class.clone(),
+    );
+    observed_fields.insert(
+        "command_family".to_string(),
+        detection.command_family.clone(),
+    );
+    observed_fields.insert(
+        "command_domain".to_string(),
+        detection.command_domain.clone(),
+    );
+    observed_fields.insert(
+        "failing_command_index".to_string(),
+        detection.command_index.to_string(),
+    );
+    observed_fields.insert(
+        "executed_primitive_count_before_detection".to_string(),
+        driver.primitive_trace().len().to_string(),
+    );
+    let observed_state = InteractionStateSnapshot {
+        state_id: "chaos-unsupported-command-or-domain-skip".to_string(),
+        fields: observed_fields,
+    };
+
+    InteractionFailurePacket {
+        schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+        failure_id: format!(
+            "{}-unsupported-skip-{}",
+            profile.profile_id, detection.command_index
+        ),
+        run_profile_id: profile.profile_id.clone(),
+        run_profile_hash: profile.profile_hash(),
+        invariant_id: ORACLE_346_CHAOS_UNSUPPORTED_SKIP_ID.to_string(),
+        invariant_name: "Unsupported Command or Domain Skip Reporting".to_string(),
+        severity: InteractionFailureSeverity::P1,
+        fixture_id: surface.id.clone(),
+        root_seed: profile.root_seed,
+        shrink_seed: None,
+        replay_command: "cargo test chaos_unsupported_domain_failure_packet_records_skip_evidence"
+            .to_string(),
+        injection_path: profile.injection_path,
+        settle_boundary: profile.settle_boundary,
+        failing_intent_index: None,
+        failing_transaction_index: Some(0),
+        failing_primitive_step_index: Some(detection.command_index),
+        active_intent_command: None,
+        command_that_failed: generated_primitive_commands
+            .get(detection.command_index)
+            .cloned(),
+        intended_target: Some(InteractionTargetSnapshot {
+            target_id: Some(surface.id.clone()),
+            target_kind: "chaos_surface".to_string(),
+            target_class: Some(surface.root_surface_kind.clone()),
+        }),
+        resolved_target: Some(InteractionTargetSnapshot {
+            target_id: Some(detection.command_domain.clone()),
+            target_kind: "command_domain".to_string(),
+            target_class: Some(detection.command_domain.clone()),
+        }),
+        incidental_target: None,
+        path_policy: None,
+        intent_trace: Vec::new(),
+        primitive_trace: primitive_trace.clone(),
+        shrunk_trace: InteractionReplayArtifact {
+            schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+            replay_mode: ReplayMode::ExactPrimitive,
+            fixture_id: surface.id.clone(),
+            root_seed: profile.root_seed,
+            shrink_seed: None,
+            intent_trace: Vec::new(),
+            primitive_trace,
+            coverage_keys: Vec::new(),
+        },
+        unshrunk_trace_reference: None,
+        pre_state: surface.initial_state_snapshot.clone(),
+        post_state: observed_state.clone(),
+        expected_state: InteractionStateSnapshot {
+            state_id: "unsupported-command-domain-reported".to_string(),
+            fields: BTreeMap::new(),
+        },
+        observed_state: observed_state.clone(),
+        layer_classification: InteractionFailureLayer::PrimitiveInjection,
+        ownership_chain: vec![
+            CHAOS_STREAM_GENERATOR_ID.to_string(),
+            "unsupported_command_or_domain_skip_detector".to_string(),
+            ORACLE_346_CHAOS_UNSUPPORTED_SKIP_ID.to_string(),
+        ],
+        coverage_key: None,
+        timeout_policy: profile.timeout_policy.clone(),
+        progress_marker_history: progress_marker_history.to_vec(),
+        visual_trace_artifacts: Vec::new(),
+        constitution_boundary_profile: profile.constitution_boundary_profile.clone(),
+        constitution_boundary_check_status: InteractionConstitutionBoundaryCheckStatus {
+            passed: true,
+            failed_checks: Vec::new(),
+        },
+        chaos_failure_fields: Some(InteractionChaosFailureFields {
+            chaos_surface_id: surface.id.clone(),
+            chaos_surface_state_id: surface.initial_state_snapshot.state_id.clone(),
+            chaos_mode: profile.mode,
+            chaos_stream_generator: CHAOS_STREAM_GENERATOR_ID.to_string(),
+            chaos_stream_policy: chaos_stream_policy(),
+            rng_algorithm: profile.rng_algorithm.clone(),
+            rng_version: profile.rng_version.clone(),
+            rng_seed: profile.root_seed,
+            primitive_stream_range: InteractionPrimitiveStreamRange {
+                start: 0,
+                end: commands.len(),
+            },
+            failing_command_index: detection.command_index,
+            failure_detector: InteractionChaosFailureDetector::UnsupportedCommandOrDomainSkip,
+            hard_failure_class: InteractionChaosHardFailureClass::UnsupportedDomainSkip,
+            timeout_budget: profile.timeout_policy.clone(),
+            replay_determinism_status: "not_run".to_string(),
+            initial_state_snapshot: surface.initial_state_snapshot.clone(),
+            final_state_snapshot: observed_state,
+            unsupported_domains: vec![unsupported_domain_report],
+        }),
+        related_specs: vec!["SPEC-HAL-346".to_string()],
+        promotion_target: Some("src/tests/interaction_fuzz".to_string()),
+    }
+}
+
 fn panic_payload_label(payload: &(dyn std::any::Any + Send)) -> String {
     if let Some(message) = payload.downcast_ref::<&'static str>() {
         (*message).to_string()
@@ -1575,6 +1749,44 @@ fn detect_chaos_failure(commands: &[ReplayInteractionCommand]) -> Option<Detecte
                 }),
             };
         }
+    }
+
+    None
+}
+
+fn detect_unsupported_command_or_domain_skip(
+    profile: &InteractionFuzzProfile,
+    surface: &InteractionChaosSurface,
+    command_index: usize,
+    generated: &GeneratedChaosCommand,
+) -> Option<UnsupportedCommandOrDomainSkipDetection> {
+    let family = InteractionChaosPrimitiveFamily::from_command(&generated.command);
+    let command_family = chaos_primitive_family_key(family).to_string();
+    let command_domain = chaos_command_domain(&generated.command).to_string();
+
+    if !surface.allowed_primitive_families.contains(&family) {
+        return Some(UnsupportedCommandOrDomainSkipDetection {
+            command_index,
+            unsupported_class: "primitive_family".to_string(),
+            command_family,
+            command_domain,
+            failed_requirement: "allowed_primitive_family",
+        });
+    }
+
+    if profile
+        .disabled_domains
+        .iter()
+        .chain(surface.disabled_domains.iter())
+        .any(|domain| domain == &command_domain)
+    {
+        return Some(UnsupportedCommandOrDomainSkipDetection {
+            command_index,
+            unsupported_class: "disabled_domain".to_string(),
+            command_family,
+            command_domain,
+            failed_requirement: "no_disabled_domain_command",
+        });
     }
 
     None
@@ -2037,6 +2249,27 @@ fn chaos_primitive_family_key(family: InteractionChaosPrimitiveFamily) -> &'stat
     }
 }
 
+fn chaos_command_domain(
+    command: &crate::core::interaction_fuzz::InteractionCommand,
+) -> &'static str {
+    match command {
+        crate::core::interaction_fuzz::InteractionCommand::PointerMove { .. }
+        | crate::core::interaction_fuzz::InteractionCommand::PointerDown { .. }
+        | crate::core::interaction_fuzz::InteractionCommand::PointerUp { .. } => "pointer",
+        crate::core::interaction_fuzz::InteractionCommand::WheelPixels { .. }
+        | crate::core::interaction_fuzz::InteractionCommand::WheelLines { .. } => "scroll",
+        crate::core::interaction_fuzz::InteractionCommand::KeyDown { .. }
+        | crate::core::interaction_fuzz::InteractionCommand::KeyUp { .. } => "keyboard",
+        crate::core::interaction_fuzz::InteractionCommand::TextInput { .. } => "text_input",
+        crate::core::interaction_fuzz::InteractionCommand::Frame { .. } => "frame_clock",
+        crate::core::interaction_fuzz::InteractionCommand::Reconcile => "reconcile",
+        crate::core::interaction_fuzz::InteractionCommand::SetWindowSize { .. }
+        | crate::core::interaction_fuzz::InteractionCommand::SetScaleFactor { .. } => {
+            "window_configuration"
+        }
+    }
+}
+
 fn chaos_pointer_pressure_key(pattern: InteractionChaosPointerPressurePattern) -> &'static str {
     match pattern {
         InteractionChaosPointerPressurePattern::RandomWalk => "random_walk",
@@ -2467,6 +2700,7 @@ fn enabled_chaos_hard_failure_oracles() -> Vec<String> {
         ORACLE_346_CHAOS_ROUTER_CONTRADICTION_ID.to_string(),
         ORACLE_346_CHAOS_AUTHORITY_VIOLATION_ID.to_string(),
         ORACLE_346_CHAOS_REPLAY_NONDETERMINISM_ID.to_string(),
+        ORACLE_346_CHAOS_UNSUPPORTED_SKIP_ID.to_string(),
     ]
 }
 
@@ -2702,6 +2936,9 @@ mod tests {
         )));
         assert!(corpus_entry.coverage_keys_gained.contains(&format!(
             "chaos.hard_failure_oracle.{ORACLE_346_CHAOS_REPLAY_NONDETERMINISM_ID}"
+        )));
+        assert!(corpus_entry.coverage_keys_gained.contains(&format!(
+            "chaos.hard_failure_oracle.{ORACLE_346_CHAOS_UNSUPPORTED_SKIP_ID}"
         )));
         assert!(report.visual_diagnostics_status.unavailable);
         assert!(report.constitution_boundary_check_status.passed);
@@ -3394,6 +3631,94 @@ mod tests {
             InteractionChaosHardFailureClass::ReplayNondeterminism
         );
         assert_eq!(fields.replay_determinism_status.as_str(), "failed");
+        assert_eq!(fields.failing_command_index, 0);
+        assert_eq!(packet.progress_marker_history, progress_markers);
+    }
+
+    #[test]
+    fn chaos_unsupported_command_detector_rejects_disallowed_primitive_family() {
+        let mut surface = ci_chaos_surface();
+        surface
+            .allowed_primitive_families
+            .retain(|family| *family != InteractionChaosPrimitiveFamily::WindowSize);
+        let profile = ci_chaos_profile(&surface);
+        let commands = deterministic_chaos_stream(CHAOS_ROOT_SEED, 4);
+
+        let detection =
+            detect_unsupported_command_or_domain_skip(&profile, &surface, 0, &commands[0])
+                .expect("disallowed primitive family must be detected");
+
+        assert_eq!(detection.command_index, 0);
+        assert_eq!(detection.unsupported_class.as_str(), "primitive_family");
+        assert_eq!(detection.command_family.as_str(), "window_size");
+        assert_eq!(detection.command_domain.as_str(), "window_configuration");
+        assert_eq!(detection.failed_requirement, "allowed_primitive_family");
+    }
+
+    #[test]
+    fn chaos_unsupported_domain_failure_packet_records_skip_evidence() {
+        let mut surface = ci_chaos_surface();
+        surface
+            .disabled_domains
+            .push("window_configuration".to_string());
+        let profile = ci_chaos_profile(&surface);
+        let commands = deterministic_chaos_stream(CHAOS_ROOT_SEED, 4);
+        let generated_primitive_commands = replay_commands(&commands);
+        let driver = InteractionDriver::new();
+        let progress_markers = vec![chaos_progress_marker(0, &driver)];
+        let detection =
+            detect_unsupported_command_or_domain_skip(&profile, &surface, 0, &commands[0])
+                .expect("disabled domain command must be detected");
+
+        let packet = build_chaos_unsupported_command_or_domain_failure_packet(
+            &profile,
+            &surface,
+            &commands,
+            &generated_primitive_commands,
+            &driver,
+            &progress_markers,
+            detection,
+        );
+
+        assert_eq!(packet.invariant_id, ORACLE_346_CHAOS_UNSUPPORTED_SKIP_ID);
+        assert_eq!(
+            packet.layer_classification,
+            InteractionFailureLayer::PrimitiveInjection
+        );
+        assert_eq!(packet.failing_primitive_step_index, Some(0));
+        assert_eq!(
+            packet
+                .observed_state
+                .fields
+                .get("failed_requirement")
+                .map(String::as_str),
+            Some("no_disabled_domain_command")
+        );
+        assert_eq!(
+            packet
+                .observed_state
+                .fields
+                .get("command_domain")
+                .map(String::as_str),
+            Some("window_configuration")
+        );
+
+        let fields = packet
+            .chaos_failure_fields
+            .as_ref()
+            .expect("chaos fields required");
+        assert_eq!(
+            fields.failure_detector,
+            InteractionChaosFailureDetector::UnsupportedCommandOrDomainSkip
+        );
+        assert_eq!(
+            fields.hard_failure_class,
+            InteractionChaosHardFailureClass::UnsupportedDomainSkip
+        );
+        assert_eq!(
+            fields.unsupported_domains,
+            vec!["window_configuration".to_string()]
+        );
         assert_eq!(fields.failing_command_index, 0);
         assert_eq!(packet.progress_marker_history, progress_markers);
     }

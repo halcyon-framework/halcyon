@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.118.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 chaos unsupported command/domain skip detector** (`src/tests/interaction_fuzz/chaos.rs`) — added pre-injection detection for generated commands outside the declared primitive-family surface or disabled command domains, with replayable hard-failure packets recording the rejected family/domain, primitive trace, progress markers, and unsupported-domain evidence. Gates: check_health 0 errors; interaction_fuzz::chaos 24/24; interaction_fuzz 97/97.
+
 ## [0.117.0-alpha] — 2026-06-18
 
 ### Added
