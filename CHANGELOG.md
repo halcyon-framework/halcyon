@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.91.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 capture owner validity oracle** (`src/core/interaction_fuzz.rs`) — added named ORACLE-346-U3 evaluation over explicit capture owner snapshots with owner existence, active-domain, capture-eligibility, and release/cancel path checks plus serialized failure metadata. Gates: `check_health` 0 errors; `interaction_fuzz` 34/34.
+
 ## [0.90.0-alpha] — 2026-06-18
 
 ### Added

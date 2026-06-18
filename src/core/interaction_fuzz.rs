@@ -424,6 +424,8 @@ pub const INTERACTION_REPLAY_SCHEMA_VERSION: u32 = 1;
 pub const INTERACTION_CONFIDENCE_POSITIVE_CLAIM: &str = "No invariant violations found across the declared fixture/generator/oracle frontier for this run.";
 pub const ORACLE_346_U1_ID: &str = "ORACLE-346-U1";
 pub const ORACLE_346_U1_NAME: &str = "Finite Sink Geometry";
+pub const ORACLE_346_U3_ID: &str = "ORACLE-346-U3";
+pub const ORACLE_346_U3_NAME: &str = "Capture Owner Validity";
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ReplayPoint {
@@ -1123,6 +1125,8 @@ pub struct InteractionOracleEvaluation {
     pub oracle_name: String,
     pub status: InteractionOracleStatus,
     pub failure_layer: Option<InteractionFailureLayer>,
+    pub failed_subject: Option<String>,
+    pub failed_requirement: Option<String>,
     pub failed_sink: Option<FiniteGeometrySink>,
     pub failed_field_path: Option<String>,
     pub failed_authority: Option<String>,
@@ -1180,6 +1184,8 @@ where
             oracle_name: ORACLE_346_U1_NAME.to_string(),
             status: InteractionOracleStatus::Failed,
             failure_layer: Some(InteractionFailureLayer::Layout),
+            failed_subject: Some(sample.field_path.clone()),
+            failed_requirement: Some("finite_sink_geometry".to_string()),
             failed_sink: Some(sample.sink),
             failed_field_path: Some(sample.field_path),
             failed_authority: Some(sample.authority),
@@ -1192,6 +1198,125 @@ where
             oracle_name: ORACLE_346_U1_NAME.to_string(),
             status: InteractionOracleStatus::Passed,
             failure_layer: None,
+            failed_subject: None,
+            failed_requirement: None,
+            failed_sink: None,
+            failed_field_path: None,
+            failed_authority: None,
+            failed_value: None,
+            derived_values,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaptureOwnerSnapshot {
+    pub capture_exists: bool,
+    pub owner_id: Option<String>,
+    pub owner_exists: bool,
+    pub in_active_interaction_domain: bool,
+    pub capture_eligible: bool,
+    pub release_or_cancel_required: bool,
+    pub release_or_cancel_observed: bool,
+    pub authority: String,
+}
+
+impl CaptureOwnerSnapshot {
+    pub fn new(
+        capture_exists: bool,
+        owner_id: Option<String>,
+        owner_exists: bool,
+        in_active_interaction_domain: bool,
+        capture_eligible: bool,
+        release_or_cancel_required: bool,
+        release_or_cancel_observed: bool,
+        authority: impl Into<String>,
+    ) -> Self {
+        Self {
+            capture_exists,
+            owner_id,
+            owner_exists,
+            in_active_interaction_domain,
+            capture_eligible,
+            release_or_cancel_required,
+            release_or_cancel_observed,
+            authority: authority.into(),
+        }
+    }
+}
+
+pub fn evaluate_capture_owner_validity(
+    snapshot: CaptureOwnerSnapshot,
+) -> InteractionOracleEvaluation {
+    let mut derived_values = BTreeMap::new();
+    derived_values.insert(
+        "capture_exists".to_string(),
+        snapshot.capture_exists.to_string(),
+    );
+    derived_values.insert(
+        "owner_id".to_string(),
+        snapshot.owner_id.clone().unwrap_or_default(),
+    );
+    derived_values.insert(
+        "owner_exists".to_string(),
+        snapshot.owner_exists.to_string(),
+    );
+    derived_values.insert(
+        "in_active_interaction_domain".to_string(),
+        snapshot.in_active_interaction_domain.to_string(),
+    );
+    derived_values.insert(
+        "capture_eligible".to_string(),
+        snapshot.capture_eligible.to_string(),
+    );
+    derived_values.insert(
+        "release_or_cancel_required".to_string(),
+        snapshot.release_or_cancel_required.to_string(),
+    );
+    derived_values.insert(
+        "release_or_cancel_observed".to_string(),
+        snapshot.release_or_cancel_observed.to_string(),
+    );
+    derived_values.insert("authority".to_string(), snapshot.authority.clone());
+
+    let failure_requirement = if !snapshot.capture_exists {
+        None
+    } else if snapshot.owner_id.is_none() {
+        Some("capture_owner_id_present")
+    } else if !snapshot.owner_exists {
+        Some("capture_owner_exists")
+    } else if !snapshot.in_active_interaction_domain {
+        Some("capture_owner_in_active_interaction_domain")
+    } else if !snapshot.capture_eligible {
+        Some("capture_owner_capture_eligible")
+    } else if snapshot.release_or_cancel_required && !snapshot.release_or_cancel_observed {
+        Some("capture_owner_received_release_or_cancel")
+    } else {
+        None
+    };
+
+    if let Some(requirement) = failure_requirement {
+        InteractionOracleEvaluation {
+            oracle_id: ORACLE_346_U3_ID.to_string(),
+            oracle_name: ORACLE_346_U3_NAME.to_string(),
+            status: InteractionOracleStatus::Failed,
+            failure_layer: Some(InteractionFailureLayer::EventRouting),
+            failed_subject: snapshot.owner_id,
+            failed_requirement: Some(requirement.to_string()),
+            failed_sink: None,
+            failed_field_path: None,
+            failed_authority: Some(snapshot.authority),
+            failed_value: None,
+            derived_values,
+        }
+    } else {
+        InteractionOracleEvaluation {
+            oracle_id: ORACLE_346_U3_ID.to_string(),
+            oracle_name: ORACLE_346_U3_NAME.to_string(),
+            status: InteractionOracleStatus::Passed,
+            failure_layer: None,
+            failed_subject: None,
+            failed_requirement: None,
             failed_sink: None,
             failed_field_path: None,
             failed_authority: None,
@@ -2977,6 +3102,75 @@ mod tests {
         let decoded: InteractionOracleEvaluation =
             serde_json::from_str(&json).expect("oracle evaluation should deserialize");
         assert_eq!(decoded.failed_value, Some("inf".to_string()));
+    }
+
+    #[test]
+    fn capture_owner_validity_oracle_passes_active_capture_owner() {
+        let evaluation = evaluate_capture_owner_validity(CaptureOwnerSnapshot::new(
+            true,
+            Some("list_view.header.separator.0".to_string()),
+            true,
+            true,
+            true,
+            false,
+            false,
+            "event_router",
+        ));
+
+        assert!(evaluation.passed());
+        assert_eq!(evaluation.oracle_id, ORACLE_346_U3_ID);
+        assert_eq!(evaluation.oracle_name, ORACLE_346_U3_NAME);
+        assert_eq!(evaluation.status, InteractionOracleStatus::Passed);
+        assert_eq!(evaluation.failure_layer, None);
+        assert_eq!(
+            evaluation.derived_values.get("capture_exists"),
+            Some(&"true".to_string())
+        );
+        assert_eq!(
+            evaluation.derived_values.get("owner_id"),
+            Some(&"list_view.header.separator.0".to_string())
+        );
+    }
+
+    #[test]
+    fn capture_owner_validity_oracle_reports_missing_release_path() {
+        let evaluation = evaluate_capture_owner_validity(CaptureOwnerSnapshot::new(
+            true,
+            Some("list_view.header.separator.0".to_string()),
+            true,
+            true,
+            true,
+            true,
+            false,
+            "event_router",
+        ));
+
+        assert!(!evaluation.passed());
+        assert_eq!(evaluation.status, InteractionOracleStatus::Failed);
+        assert_eq!(
+            evaluation.failure_layer,
+            Some(InteractionFailureLayer::EventRouting)
+        );
+        assert_eq!(
+            evaluation.failed_subject,
+            Some("list_view.header.separator.0".to_string())
+        );
+        assert_eq!(
+            evaluation.failed_requirement,
+            Some("capture_owner_received_release_or_cancel".to_string())
+        );
+        assert_eq!(
+            evaluation.failed_authority,
+            Some("event_router".to_string())
+        );
+
+        let json = serde_json::to_string(&evaluation).expect("oracle evaluation should serialize");
+        let decoded: InteractionOracleEvaluation =
+            serde_json::from_str(&json).expect("oracle evaluation should deserialize");
+        assert_eq!(
+            decoded.failed_requirement,
+            Some("capture_owner_received_release_or_cancel".to_string())
+        );
     }
 
     #[test]
