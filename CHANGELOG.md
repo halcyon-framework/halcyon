@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.130.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 chaos pressure coverage reporting** (`src/core/interaction_fuzz.rs`, `src/tests/interaction_fuzz/chaos.rs`) — chaos reports now carry a dedicated pressure coverage summary with the required SPEC pressure dimensions, separate from semantic confidence coverage, and prove that the deterministic chaos stream saturates the declared pressure frontier without emitting a confidence packet. Gates: `grip:check_health` 0 errors; focused chaos pressure report tests 2/2.
+
 ## [0.129.0-alpha] — 2026-06-18
 
 ### Added

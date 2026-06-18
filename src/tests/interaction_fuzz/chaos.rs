@@ -15,15 +15,16 @@ use crate::core::interaction_fuzz::{
     INTERACTION_REPLAY_SCHEMA_VERSION, InteractionChaosCorpusEntry,
     InteractionChaosFailureDetector, InteractionChaosFailureFields, InteractionChaosHaltReason,
     InteractionChaosHardFailureClass, InteractionChaosPointerMotionPolicy,
-    InteractionChaosPointerPressurePattern, InteractionChaosPrimitiveFamily,
-    InteractionChaosReport, InteractionChaosStreamPolicy, InteractionChaosSurface,
-    InteractionConstitutionBoundaryCheckStatus, InteractionConstitutionBoundaryProfile,
-    InteractionCoverageSummary, InteractionDriver, InteractionDriverError, InteractionFailureLayer,
-    InteractionFailurePacket, InteractionFailureSeverity, InteractionFuzzMode,
-    InteractionFuzzProfile, InteractionInjectionPath, InteractionOracleEvaluation,
-    InteractionPrimitiveStreamRange, InteractionProgressMarker, InteractionReplayArtifact,
-    InteractionSettleBoundary, InteractionStateSnapshot, InteractionTargetSnapshot,
-    InteractionTimeoutPolicy, InteractionVisualDiagnosticsPolicy, LayoutSettledSnapshot,
+    InteractionChaosPointerPressurePattern, InteractionChaosPressureCoverageSummary,
+    InteractionChaosPrimitiveFamily, InteractionChaosReport, InteractionChaosStreamPolicy,
+    InteractionChaosSurface, InteractionCommand, InteractionConstitutionBoundaryCheckStatus,
+    InteractionConstitutionBoundaryProfile, InteractionCoverageSummary, InteractionDriver,
+    InteractionDriverError, InteractionFailureLayer, InteractionFailurePacket,
+    InteractionFailureSeverity, InteractionFuzzMode, InteractionFuzzProfile,
+    InteractionInjectionPath, InteractionOracleEvaluation, InteractionPrimitiveStreamRange,
+    InteractionProgressMarker, InteractionReplayArtifact, InteractionSettleBoundary,
+    InteractionStateSnapshot, InteractionTargetSnapshot, InteractionTimeoutPolicy,
+    InteractionVisualDiagnosticsPolicy, LayoutSettledSnapshot, PrimitiveCommandClass,
     ReplayInteractionCommand, ReplayMode, ReplayPrimitiveTraceStep,
     evaluate_capture_owner_validity, evaluate_layout_settled,
 };
@@ -407,6 +408,14 @@ fn run_chaos_smoke_profile_with_commands(
     }
     let coverage_summary =
         InteractionCoverageSummary::from_coverage(driver.coverage(), Vec::<String>::new());
+    let pressure_coverage_summary = chaos_pressure_coverage_summary(
+        &profile,
+        &surface,
+        executed_commands,
+        &primitive_family_set,
+        &pointer_pressure_patterns,
+        &pointer_motion_policies,
+    );
     let corpus_deltas = chaos_report_corpus_deltas(
         &profile,
         &surface,
@@ -443,6 +452,7 @@ fn run_chaos_smoke_profile_with_commands(
             pointer_motion_policies,
             hard_failure_oracle_set: profile.hard_failure_oracle_ids.clone(),
             coverage_summary,
+            pressure_coverage_summary,
             corpus_deltas,
             unsupported_domains: profile.expected_unsupported_domains.clone(),
             halt_reason,
@@ -2329,6 +2339,299 @@ fn chaos_pressure_coverage_keys(
     keys.into_iter().collect()
 }
 
+fn chaos_pressure_coverage_summary(
+    profile: &InteractionFuzzProfile,
+    surface: &InteractionChaosSurface,
+    commands: &[GeneratedChaosCommand],
+    primitive_family_set: &[InteractionChaosPrimitiveFamily],
+    pointer_pressure_patterns: &[InteractionChaosPointerPressurePattern],
+    pointer_motion_policies: &[InteractionChaosPointerMotionPolicy],
+) -> InteractionChaosPressureCoverageSummary {
+    let mut keys = BTreeSet::new();
+    keys.insert(format!(
+        "chaos_surface_class.{}",
+        coverage_value_token(surface.root_surface_kind.as_str())
+    ));
+    if commands.len() > 1 {
+        keys.insert("primitive_burst_class.multi_command_stream".to_string());
+    }
+
+    for family in primitive_family_set {
+        keys.insert(format!(
+            "primitive_command_class.{}",
+            chaos_primitive_family_key(*family)
+        ));
+    }
+    for pattern in pointer_pressure_patterns {
+        record_pattern_pressure_dimension_keys(&mut keys, *pattern);
+    }
+    for policy in pointer_motion_policies {
+        keys.insert(format!(
+            "primitive_burst_class.pointer_motion_policy_{}",
+            chaos_pointer_motion_policy_key(*policy)
+        ));
+    }
+    let mut unsupported_domain_recorded = false;
+    for domain in surface
+        .expected_unsupported_domains
+        .iter()
+        .chain(profile.expected_unsupported_domains.iter())
+    {
+        unsupported_domain_recorded = true;
+        keys.insert(format!(
+            "unsupported_domain_class.expected_{}",
+            coverage_value_token(domain.as_str())
+        ));
+    }
+    if !unsupported_domain_recorded {
+        keys.insert("unsupported_domain_class.none_declared".to_string());
+    }
+    for oracle in &profile.hard_failure_oracle_ids {
+        keys.insert(format!(
+            "hard_failure_detector_class.{}",
+            coverage_value_token(oracle.as_str())
+        ));
+    }
+
+    let mut active_pointer_button = false;
+    let mut previous_pointer: Option<(f32, f32)> = None;
+    let mut previous_delta: Option<(f32, f32)> = None;
+    for generated in commands {
+        record_command_pressure_dimension_keys(
+            &mut keys,
+            surface,
+            &generated.command,
+            active_pointer_button,
+            previous_pointer,
+            previous_delta,
+        );
+        match generated.command {
+            InteractionCommand::PointerMove { x, y } => {
+                if let Some((previous_x, previous_y)) = previous_pointer {
+                    previous_delta = Some((x - previous_x, y - previous_y));
+                }
+                previous_pointer = Some((x, y));
+            }
+            InteractionCommand::PointerDown { .. } => {
+                active_pointer_button = true;
+            }
+            InteractionCommand::PointerUp { .. } => {
+                active_pointer_button = false;
+            }
+            _ => {}
+        }
+    }
+
+    let pressure_keys: Vec<String> = keys.into_iter().collect();
+    let required_dimensions = required_chaos_pressure_dimensions();
+    let exercised_dimensions = exercised_pressure_dimensions(&pressure_keys);
+    let exercised_dimension_set: BTreeSet<String> = exercised_dimensions.iter().cloned().collect();
+    let missing_required_dimensions = required_dimensions
+        .iter()
+        .filter(|dimension| !exercised_dimension_set.contains(*dimension))
+        .cloned()
+        .collect::<Vec<_>>();
+
+    InteractionChaosPressureCoverageSummary {
+        total_keys: pressure_keys.len(),
+        frontier_saturated: missing_required_dimensions.is_empty(),
+        pressure_keys,
+        required_dimensions,
+        exercised_dimensions,
+        missing_required_dimensions,
+    }
+}
+
+fn required_chaos_pressure_dimensions() -> Vec<String> {
+    [
+        "chaos_surface_class",
+        "primitive_command_class",
+        "primitive_burst_class",
+        "pointer_button_state_class",
+        "pointer_position_region_class",
+        "pointer_velocity_class",
+        "pointer_acceleration_class",
+        "pointer_curvature_class",
+        "pointer_jitter_class",
+        "edge_corner_pressure_class",
+        "drag_threshold_state_class",
+        "drag_duration_class",
+        "wheel_burst_class",
+        "key_chord_class",
+        "text_input_class",
+        "window_resize_class",
+        "scale_factor_transition_class",
+        "frame_gap_class",
+        "settle_attempt_class",
+        "unsupported_domain_class",
+        "hard_failure_detector_class",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect()
+}
+
+fn exercised_pressure_dimensions(pressure_keys: &[String]) -> Vec<String> {
+    let mut dimensions = BTreeSet::new();
+    for key in pressure_keys {
+        if let Some((dimension, _value)) = key.split_once('.') {
+            dimensions.insert(dimension.to_string());
+        }
+    }
+    dimensions.into_iter().collect()
+}
+
+fn record_pattern_pressure_dimension_keys(
+    keys: &mut BTreeSet<String>,
+    pattern: InteractionChaosPointerPressurePattern,
+) {
+    match pattern {
+        InteractionChaosPointerPressurePattern::RandomWalk => {
+            keys.insert("pointer_curvature_class.random_walk".to_string());
+            keys.insert("pointer_velocity_class.random_walk".to_string());
+        }
+        InteractionChaosPointerPressurePattern::VelocityBurst => {
+            keys.insert("pointer_velocity_class.velocity_burst".to_string());
+        }
+        InteractionChaosPointerPressurePattern::AccelerationBurst => {
+            keys.insert("pointer_acceleration_class.acceleration_burst".to_string());
+        }
+        InteractionChaosPointerPressurePattern::Jitter => {
+            keys.insert("pointer_jitter_class.jitter".to_string());
+            keys.insert("pointer_curvature_class.jitter".to_string());
+        }
+        InteractionChaosPointerPressurePattern::EdgeCornerBias => {
+            keys.insert("edge_corner_pressure_class.corner_sweep".to_string());
+            keys.insert("pointer_position_region_class.edge_corner".to_string());
+        }
+        InteractionChaosPointerPressurePattern::DragThresholdCrossing => {
+            keys.insert("drag_threshold_state_class.crossed".to_string());
+        }
+        InteractionChaosPointerPressurePattern::LongDrag => {
+            keys.insert("drag_duration_class.long_drag".to_string());
+        }
+        InteractionChaosPointerPressurePattern::HoverPause => {
+            keys.insert("frame_gap_class.hover_pause".to_string());
+            keys.insert("primitive_burst_class.hover_pause".to_string());
+        }
+        InteractionChaosPointerPressurePattern::PressDragRelease => {
+            keys.insert("pointer_button_state_class.press_drag_release".to_string());
+        }
+        InteractionChaosPointerPressurePattern::WheelBurstUnderPointer => {
+            keys.insert("wheel_burst_class.under_pointer".to_string());
+        }
+    }
+}
+
+fn record_command_pressure_dimension_keys(
+    keys: &mut BTreeSet<String>,
+    surface: &InteractionChaosSurface,
+    command: &InteractionCommand,
+    active_pointer_button: bool,
+    previous_pointer: Option<(f32, f32)>,
+    previous_delta: Option<(f32, f32)>,
+) {
+    keys.insert(format!(
+        "primitive_command_class.{}",
+        primitive_command_class_key(PrimitiveCommandClass::from(command))
+    ));
+
+    match command {
+        InteractionCommand::PointerMove { x, y } => {
+            keys.insert(format!(
+                "pointer_button_state_class.{}",
+                if active_pointer_button {
+                    "button_held"
+                } else {
+                    "no_button"
+                }
+            ));
+            keys.insert(format!(
+                "pointer_position_region_class.{}",
+                pointer_position_region_key(surface, *x, *y)
+            ));
+            if let Some((previous_x, previous_y)) = previous_pointer {
+                let delta_x = *x - previous_x;
+                let delta_y = *y - previous_y;
+                let distance = (delta_x * delta_x + delta_y * delta_y).sqrt();
+                keys.insert(format!(
+                    "pointer_velocity_class.{}",
+                    pointer_velocity_key(distance)
+                ));
+                if let Some((previous_delta_x, previous_delta_y)) = previous_delta {
+                    let accel_x = delta_x - previous_delta_x;
+                    let accel_y = delta_y - previous_delta_y;
+                    let acceleration = (accel_x * accel_x + accel_y * accel_y).sqrt();
+                    keys.insert(format!(
+                        "pointer_acceleration_class.{}",
+                        pointer_acceleration_key(acceleration)
+                    ));
+                    let cross = previous_delta_x * delta_y - previous_delta_y * delta_x;
+                    keys.insert(format!(
+                        "pointer_curvature_class.{}",
+                        pointer_curvature_key(cross)
+                    ));
+                }
+            }
+        }
+        InteractionCommand::PointerDown { .. } => {
+            keys.insert("pointer_button_state_class.primary_down".to_string());
+        }
+        InteractionCommand::PointerUp { .. } => {
+            keys.insert("pointer_button_state_class.primary_up".to_string());
+        }
+        InteractionCommand::WheelPixels { .. } => {
+            keys.insert("wheel_burst_class.pixel_delta".to_string());
+        }
+        InteractionCommand::WheelLines { .. } => {
+            keys.insert("wheel_burst_class.line_delta".to_string());
+        }
+        InteractionCommand::KeyDown {
+            key_code,
+            modifiers,
+            ..
+        } => {
+            keys.insert(format!(
+                "key_chord_class.key_down_{}_{}",
+                key_code_token(key_code),
+                modifier_token(modifiers)
+            ));
+        }
+        InteractionCommand::KeyUp {
+            key_code,
+            modifiers,
+            ..
+        } => {
+            keys.insert(format!(
+                "key_chord_class.key_up_{}_{}",
+                key_code_token(key_code),
+                modifier_token(modifiers)
+            ));
+        }
+        InteractionCommand::TextInput { text, .. } => {
+            keys.insert(format!("text_input_class.{}", text_input_class_key(text)));
+        }
+        InteractionCommand::Frame { count } => {
+            keys.insert(format!("frame_gap_class.{}", frame_gap_key(*count)));
+        }
+        InteractionCommand::Reconcile => {
+            keys.insert("settle_attempt_class.reconcile".to_string());
+        }
+        InteractionCommand::SetWindowSize { width, height } => {
+            keys.insert(format!(
+                "window_resize_class.{}",
+                window_resize_class_key(*width, *height)
+            ));
+        }
+        InteractionCommand::SetScaleFactor { scale_factor } => {
+            keys.insert(format!(
+                "scale_factor_transition_class.{}",
+                scale_factor_class_key(*scale_factor)
+            ));
+        }
+    }
+}
+
 fn record_chaos_command_pressure_keys(
     seen_pressure_keys: &mut BTreeSet<String>,
     generated: &GeneratedChaosCommand,
@@ -2427,6 +2730,141 @@ fn chaos_command_domain(
         | crate::core::interaction_fuzz::InteractionCommand::SetScaleFactor { .. } => {
             "window_configuration"
         }
+    }
+}
+
+fn primitive_command_class_key(class: PrimitiveCommandClass) -> &'static str {
+    match class {
+        PrimitiveCommandClass::PointerMove => "pointer_move",
+        PrimitiveCommandClass::PointerDown => "pointer_down",
+        PrimitiveCommandClass::PointerUp => "pointer_up",
+        PrimitiveCommandClass::WheelPixels => "wheel_pixels",
+        PrimitiveCommandClass::WheelLines => "wheel_lines",
+        PrimitiveCommandClass::KeyDown => "key_down",
+        PrimitiveCommandClass::KeyUp => "key_up",
+        PrimitiveCommandClass::TextInput => "text_input",
+        PrimitiveCommandClass::Frame => "frame",
+        PrimitiveCommandClass::Reconcile => "reconcile",
+        PrimitiveCommandClass::SetWindowSize => "set_window_size",
+        PrimitiveCommandClass::SetScaleFactor => "set_scale_factor",
+    }
+}
+
+fn pointer_position_region_key(surface: &InteractionChaosSurface, x: f32, y: f32) -> &'static str {
+    let edge_x = x <= 1.0 || x >= surface.window_size.0 - 1.0;
+    let edge_y = y <= 1.0 || y >= surface.window_size.1 - 1.0;
+    if edge_x && edge_y {
+        "corner"
+    } else if edge_x || edge_y {
+        "edge"
+    } else {
+        "interior"
+    }
+}
+
+fn pointer_velocity_key(distance: f32) -> &'static str {
+    if distance == 0.0 {
+        "stationary"
+    } else if distance < 8.0 {
+        "low"
+    } else if distance < 64.0 {
+        "medium"
+    } else {
+        "high"
+    }
+}
+
+fn pointer_acceleration_key(acceleration: f32) -> &'static str {
+    if acceleration < 1.0 {
+        "stable"
+    } else if acceleration < 24.0 {
+        "moderate"
+    } else {
+        "burst"
+    }
+}
+
+fn pointer_curvature_key(cross: f32) -> &'static str {
+    if cross.abs() < 0.01 {
+        "linear"
+    } else {
+        "curved"
+    }
+}
+
+fn key_code_token(key_code: &KeyCode) -> String {
+    coverage_value_token(format!("{key_code:?}").as_str())
+}
+
+fn modifier_token(modifiers: &Modifiers) -> &'static str {
+    match (
+        modifiers.ctrl,
+        modifiers.alt,
+        modifiers.shift,
+        modifiers.meta,
+    ) {
+        (false, false, false, false) => "no_modifiers",
+        (true, false, false, false) => "ctrl",
+        (false, true, false, false) => "alt",
+        (false, false, true, false) => "shift",
+        (false, false, false, true) => "meta",
+        _ => "multi_modifier",
+    }
+}
+
+fn text_input_class_key(text: &str) -> &'static str {
+    if text.is_empty() {
+        "empty"
+    } else if text.is_ascii() {
+        "ascii"
+    } else {
+        "unicode"
+    }
+}
+
+fn frame_gap_key(count: u32) -> &'static str {
+    if count <= 1 {
+        "single_frame"
+    } else {
+        "multi_frame"
+    }
+}
+
+fn window_resize_class_key(width: f32, height: f32) -> &'static str {
+    if width >= 1.0 && height >= 1.0 {
+        "valid_surface_extent"
+    } else {
+        "degenerate_surface_extent"
+    }
+}
+
+fn scale_factor_class_key(scale_factor: f32) -> &'static str {
+    if (scale_factor - 1.0).abs() < f32::EPSILON {
+        "identity"
+    } else {
+        "non_identity"
+    }
+}
+
+fn coverage_value_token(value: &str) -> String {
+    let mut token = String::new();
+    let mut previous_was_separator = false;
+    for character in value.trim().chars() {
+        if character.is_ascii_alphanumeric() {
+            token.push(character.to_ascii_lowercase());
+            previous_was_separator = false;
+        } else if !previous_was_separator {
+            token.push('_');
+            previous_was_separator = true;
+        }
+    }
+    while token.ends_with('_') {
+        token.pop();
+    }
+    if token.is_empty() {
+        "unspecified".to_string()
+    } else {
+        token
     }
 }
 
@@ -3224,6 +3662,70 @@ mod tests {
         assert!(corpus_entry.coverage_keys_gained.contains(&format!(
             "chaos.hard_failure_oracle.{ORACLE_346_CHAOS_UNSUPPORTED_SKIP_ID}"
         )));
+        let pressure = &report.pressure_coverage_summary;
+        assert!(pressure.frontier_saturated);
+        assert_eq!(pressure.total_keys, pressure.pressure_keys.len());
+        assert_eq!(pressure.missing_required_dimensions, Vec::<String>::new());
+        assert!(
+            pressure
+                .required_dimensions
+                .contains(&"chaos_surface_class".to_string())
+        );
+        assert!(
+            pressure
+                .required_dimensions
+                .contains(&"pointer_velocity_class".to_string())
+        );
+        assert!(
+            pressure
+                .required_dimensions
+                .contains(&"hard_failure_detector_class".to_string())
+        );
+        for dimension in &pressure.required_dimensions {
+            assert!(
+                pressure.exercised_dimensions.contains(dimension),
+                "missing exercised chaos pressure dimension: {dimension}"
+            );
+        }
+        assert!(
+            pressure
+                .pressure_keys
+                .contains(&"pointer_velocity_class.velocity_burst".to_string())
+        );
+        assert!(
+            pressure
+                .pressure_keys
+                .contains(&"pointer_acceleration_class.acceleration_burst".to_string())
+        );
+        assert!(
+            pressure
+                .pressure_keys
+                .contains(&"pointer_jitter_class.jitter".to_string())
+        );
+        assert!(
+            pressure
+                .pressure_keys
+                .contains(&"wheel_burst_class.under_pointer".to_string())
+        );
+        assert!(
+            pressure
+                .pressure_keys
+                .contains(&"key_chord_class.key_down_tab_no_modifiers".to_string())
+        );
+        assert!(
+            pressure
+                .pressure_keys
+                .contains(&"text_input_class.ascii".to_string())
+        );
+        assert!(
+            pressure
+                .pressure_keys
+                .contains(&"unsupported_domain_class.none_declared".to_string())
+        );
+        assert!(pressure.pressure_keys.iter().any(|key| {
+            key.starts_with("hard_failure_detector_class.")
+                && key.contains("oracle_346_chaos_nonfinite_final_sink")
+        }));
         assert!(report.visual_diagnostics_status.unavailable);
         assert!(report.constitution_boundary_check_status.passed);
         assert_eq!(
@@ -4224,6 +4726,18 @@ mod tests {
         assert_eq!(
             report.coverage_summary.exercised_keys,
             Vec::<CoverageKey>::new()
+        );
+        assert!(report.pressure_coverage_summary.total_keys > 0);
+        assert!(report.pressure_coverage_summary.frontier_saturated);
+        assert_eq!(
+            report.pressure_coverage_summary.missing_required_dimensions,
+            Vec::<String>::new()
+        );
+        assert!(
+            report
+                .pressure_coverage_summary
+                .exercised_dimensions
+                .contains(&"primitive_command_class".to_string())
         );
         assert!(!report.confidence_packet_emitted);
     }

@@ -1686,6 +1686,16 @@ pub struct InteractionChaosCorpusEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InteractionChaosPressureCoverageSummary {
+    pub total_keys: usize,
+    pub frontier_saturated: bool,
+    pub pressure_keys: Vec<String>,
+    pub required_dimensions: Vec<String>,
+    pub exercised_dimensions: Vec<String>,
+    pub missing_required_dimensions: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InteractionChaosReport {
     pub schema_version: u32,
     pub schema: String,
@@ -1708,6 +1718,7 @@ pub struct InteractionChaosReport {
     pub pointer_motion_policies: Vec<InteractionChaosPointerMotionPolicy>,
     pub hard_failure_oracle_set: Vec<String>,
     pub coverage_summary: InteractionCoverageSummary,
+    pub pressure_coverage_summary: InteractionChaosPressureCoverageSummary,
     pub corpus_deltas: Vec<InteractionChaosCorpusEntry>,
     pub unsupported_domains: Vec<String>,
     pub halt_reason: InteractionChaosHaltReason,
