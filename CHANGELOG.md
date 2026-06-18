@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.116.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 chaos authority-violation detector** (`src/tests/interaction_fuzz/chaos.rs`) — added a progress-marker-backed authority violation detector using the Constitution boundary evaluator, with replayable chaos failure packets that record the authority domain, failed C1 requirement, primitive trace, progress markers, and failed boundary status. Gates: check_health 0 errors; interaction_fuzz::chaos 20/20; interaction_fuzz 93/93.
+
 ## [0.115.0-alpha] — 2026-06-18
 
 ### Added
