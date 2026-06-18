@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.81.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 interaction coverage keys** (`src/core/interaction_fuzz.rs`) — added deterministic path exposure coverage tracking for intent command class, pointer path policy class, frame policies, path segments, threshold crossings, and endpoint teleportation mode. Gates: `check_health` 0 errors; `interaction_fuzz` 14/14.
+
 ## [0.80.0-alpha] — 2026-06-18
 
 ### Added

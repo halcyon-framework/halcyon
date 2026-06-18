@@ -1,5 +1,6 @@
 //! SPEC-HAL-346 in-process interaction command driver.
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
@@ -151,6 +152,13 @@ impl InteractionIntentCommand {
             }
         }
     }
+
+    fn command_class(&self) -> IntentCommandClass {
+        match self {
+            Self::MovePointerTo { .. } => IntentCommandClass::MovePointerTo,
+            Self::DragPointerTo { .. } => IntentCommandClass::DragPointerTo,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -178,13 +186,13 @@ pub enum PointerPathPolicy {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PointerApproach {
     HorizontalFirst,
     VerticalFirst,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PointerFramePolicy {
     SameFrameCoalesced,
     FrameSeparated,
@@ -193,7 +201,7 @@ pub enum PointerFramePolicy {
     ReconcileSeparated,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PointerPathSegment {
     Approach,
     Move,
@@ -203,6 +211,107 @@ pub enum PointerPathSegment {
     ThresholdCrossing,
     PostThresholdDrag,
     Release,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum IntentCommandClass {
+    MovePointerTo,
+    DragPointerTo,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PointerPathPolicyClass {
+    Instant,
+    Linear,
+    Jittered,
+    EdgeAware,
+    OvershootCorrect,
+    HoverPause,
+}
+
+impl From<&PointerPathPolicy> for PointerPathPolicyClass {
+    fn from(value: &PointerPathPolicy) -> Self {
+        match value {
+            PointerPathPolicy::Instant => Self::Instant,
+            PointerPathPolicy::Linear { .. } => Self::Linear,
+            PointerPathPolicy::Jittered { .. } => Self::Jittered,
+            PointerPathPolicy::EdgeAware { .. } => Self::EdgeAware,
+            PointerPathPolicy::OvershootCorrect { .. } => Self::OvershootCorrect,
+            PointerPathPolicy::HoverPause { .. } => Self::HoverPause,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum EndpointTeleportationMode {
+    EndpointTeleportation,
+    SampledPath,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CoverageKey {
+    IntentCommandClass(IntentCommandClass),
+    PointerPathPolicyClass(PointerPathPolicyClass),
+    PointerFramePolicy(PointerFramePolicy),
+    PointerPathSegment(PointerPathSegment),
+    ThresholdCrossing,
+    EndpointTeleportationMode(EndpointTeleportationMode),
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct InteractionCoverage {
+    keys: BTreeSet<CoverageKey>,
+}
+
+impl InteractionCoverage {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn record_intent_trace(&mut self, trace: &IntentTraceStep) {
+        self.keys.insert(CoverageKey::IntentCommandClass(
+            trace.intent_command.command_class(),
+        ));
+        self.keys.insert(CoverageKey::PointerPathPolicyClass(
+            PointerPathPolicyClass::from(&trace.path_policy),
+        ));
+
+        let movement_samples = trace
+            .expansion_steps
+            .iter()
+            .filter(|step| matches!(step.command, InteractionCommand::PointerMove { .. }))
+            .count();
+        let teleportation_mode =
+            if movement_samples <= 1 && matches!(trace.path_policy, PointerPathPolicy::Instant) {
+                EndpointTeleportationMode::EndpointTeleportation
+            } else {
+                EndpointTeleportationMode::SampledPath
+            };
+        self.keys
+            .insert(CoverageKey::EndpointTeleportationMode(teleportation_mode));
+
+        for step in trace.expansion_steps.iter() {
+            self.keys
+                .insert(CoverageKey::PointerFramePolicy(step.frame_policy));
+            self.keys
+                .insert(CoverageKey::PointerPathSegment(step.segment));
+            if step.segment == PointerPathSegment::ThresholdCrossing {
+                self.keys.insert(CoverageKey::ThresholdCrossing);
+            }
+        }
+    }
+
+    pub fn contains(&self, key: &CoverageKey) -> bool {
+        self.keys.contains(key)
+    }
+
+    pub fn total_keys(&self) -> usize {
+        self.keys.len()
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = &CoverageKey> {
+        self.keys.iter()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -239,6 +348,7 @@ pub struct InteractionDriver {
     fused_events: Vec<FusedInputEvent>,
     next_intent_index: usize,
     intent_trace: Vec<IntentTraceStep>,
+    coverage: InteractionCoverage,
     next_primitive_step_index: usize,
     primitive_trace: Vec<PrimitiveTraceStep>,
 }
@@ -258,6 +368,7 @@ impl InteractionDriver {
             fused_events: Vec::new(),
             next_intent_index: 0,
             intent_trace: Vec::new(),
+            coverage: InteractionCoverage::new(),
             next_primitive_step_index: 0,
             primitive_trace: Vec::new(),
         }
@@ -295,13 +406,15 @@ impl InteractionDriver {
         }
 
         let primitive_end = self.next_primitive_step_index;
-        self.intent_trace.push(IntentTraceStep {
+        let trace_step = IntentTraceStep {
             intent_index,
             intent_command,
             path_policy,
             primitive_command_range: primitive_start..primitive_end,
             expansion_steps,
-        });
+        };
+        self.coverage.record_intent_trace(&trace_step);
+        self.intent_trace.push(trace_step);
 
         self.fused_events[fused_start..].to_vec()
     }
@@ -324,6 +437,10 @@ impl InteractionDriver {
 
     pub fn drain_intent_trace(&mut self) -> Vec<IntentTraceStep> {
         std::mem::take(&mut self.intent_trace)
+    }
+
+    pub fn coverage(&self) -> &InteractionCoverage {
+        &self.coverage
     }
 
     pub fn primitive_trace(&self) -> &[PrimitiveTraceStep] {
@@ -1036,5 +1153,75 @@ mod tests {
                 .any(|step| step.segment == PointerPathSegment::Release
                     && matches!(step.command, InteractionCommand::PointerUp { .. }))
         );
+    }
+
+    #[test]
+    fn pointer_intent_records_sampled_path_coverage() {
+        let mut driver = InteractionDriver::new();
+
+        driver.execute_intent(InteractionIntentCommand::move_pointer_to(
+            30.0,
+            0.0,
+            PointerPathPolicy::Linear { steps: 3 },
+        ));
+
+        let coverage = driver.coverage();
+        assert!(coverage.contains(&CoverageKey::IntentCommandClass(
+            IntentCommandClass::MovePointerTo
+        )));
+        assert!(coverage.contains(&CoverageKey::PointerPathPolicyClass(
+            PointerPathPolicyClass::Linear
+        )));
+        assert!(coverage.contains(&CoverageKey::PointerFramePolicy(
+            PointerFramePolicy::FrameSeparated
+        )));
+        assert!(coverage.contains(&CoverageKey::PointerPathSegment(PointerPathSegment::Move)));
+        assert!(coverage.contains(&CoverageKey::EndpointTeleportationMode(
+            EndpointTeleportationMode::SampledPath
+        )));
+    }
+
+    #[test]
+    fn instant_pointer_intent_records_endpoint_teleportation_coverage() {
+        let mut driver = InteractionDriver::new();
+
+        driver.execute_intent(InteractionIntentCommand::move_pointer_to(
+            30.0,
+            0.0,
+            PointerPathPolicy::Instant,
+        ));
+
+        let coverage = driver.coverage();
+        assert!(coverage.contains(&CoverageKey::PointerPathPolicyClass(
+            PointerPathPolicyClass::Instant
+        )));
+        assert!(coverage.contains(&CoverageKey::PointerFramePolicy(
+            PointerFramePolicy::SameFrameCoalesced
+        )));
+        assert!(coverage.contains(&CoverageKey::EndpointTeleportationMode(
+            EndpointTeleportationMode::EndpointTeleportation
+        )));
+    }
+
+    #[test]
+    fn drag_intent_records_threshold_crossing_coverage() {
+        let mut driver = InteractionDriver::new();
+
+        driver.execute_intent(InteractionIntentCommand::drag_pointer_to(
+            0.0,
+            0.0,
+            10.0,
+            0.0,
+            PointerPathPolicy::Linear { steps: 5 },
+        ));
+
+        let coverage = driver.coverage();
+        assert!(coverage.contains(&CoverageKey::IntentCommandClass(
+            IntentCommandClass::DragPointerTo
+        )));
+        assert!(coverage.contains(&CoverageKey::PointerPathSegment(
+            PointerPathSegment::ThresholdCrossing
+        )));
+        assert!(coverage.contains(&CoverageKey::ThresholdCrossing));
     }
 }
