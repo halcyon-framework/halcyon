@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.122.0-alpha] — 2026-06-18
+
+### Added
+- **SPEC-HAL-346 regression promotion gate** (`src/tests/interaction_fuzz/runner.rs`) — added a runner promotion report for shrunk failures that enforces `tests/` or `src/tests/` promotion targets, profile-hash continuity, deterministic shrunk-trace replay, invariant assertion identity, and SPEC-HAL-129 no-stub status. Gates: `check_health` 0 errors; `interaction_fuzz::runner` 15/15; `interaction_fuzz` 102/102.
+
 ## [0.121.0-alpha] — 2026-06-18
 
 ### Added

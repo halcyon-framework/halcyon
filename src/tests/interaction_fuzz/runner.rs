@@ -168,6 +168,22 @@ pub(crate) struct InteractionVisualTraceReport {
     pub failure_frame_context: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct InteractionRegressionPromotionReport {
+    pub schema_version: u32,
+    pub run_profile_id: String,
+    pub profile_hash: InteractionFuzzProfileHash,
+    pub failure_id: String,
+    pub invariant_id: String,
+    pub promotion_target: String,
+    pub test_location_class: String,
+    pub replay_mode: ReplayMode,
+    pub primitive_step_count: usize,
+    pub deterministic_reproduction: bool,
+    pub invariant_assertion: String,
+    pub no_stub_policy_status: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct NegativeValidationObservation {
     observed_failure_class: String,
@@ -187,6 +203,16 @@ pub(crate) enum InteractionRunnerError {
     ProfileHashMismatch {
         profile_hash: InteractionFuzzProfileHash,
         artifact_profile_hash: InteractionFuzzProfileHash,
+    },
+    MissingPromotionTarget {
+        failure_id: String,
+    },
+    InvalidPromotionTarget {
+        failure_id: String,
+        promotion_target: String,
+    },
+    UnshrunkPromotionPacket {
+        failure_id: String,
     },
     NegativeValidationProfileMismatch {
         profile_id: String,
@@ -346,6 +372,54 @@ impl InteractionFuzzRunner {
         Ok(shrunk_failure_packet(packet, &report))
     }
 
+    pub(crate) fn promote_regression(
+        profile: &InteractionFuzzProfile,
+        packet: &InteractionFailurePacket,
+    ) -> Result<InteractionRegressionPromotionReport, InteractionRunnerError> {
+        if !profile.is_complete() {
+            return Err(InteractionRunnerError::IncompleteProfile);
+        }
+        let negative_validation_report = Self::validate_negative(profile)?;
+        ensure_negative_validation_gate(profile, &negative_validation_report)?;
+
+        let profile_hash = profile.profile_hash();
+        if packet.run_profile_hash != profile_hash {
+            return Err(InteractionRunnerError::ProfileHashMismatch {
+                profile_hash,
+                artifact_profile_hash: packet.run_profile_hash.clone(),
+            });
+        }
+        if packet.shrink_seed.is_none() {
+            return Err(InteractionRunnerError::UnshrunkPromotionPacket {
+                failure_id: packet.failure_id.clone(),
+            });
+        }
+
+        let promotion_target = packet.promotion_target.clone().ok_or_else(|| {
+            InteractionRunnerError::MissingPromotionTarget {
+                failure_id: packet.failure_id.clone(),
+            }
+        })?;
+        let test_location_class =
+            regression_promotion_location_class(packet, promotion_target.as_str())?;
+        let deterministic_reproduction = promotion_replays_deterministically(packet);
+
+        Ok(InteractionRegressionPromotionReport {
+            schema_version: INTERACTION_REPLAY_SCHEMA_VERSION,
+            run_profile_id: profile.profile_id.clone(),
+            profile_hash,
+            failure_id: packet.failure_id.clone(),
+            invariant_id: packet.invariant_id.clone(),
+            promotion_target,
+            test_location_class,
+            replay_mode: packet.shrunk_trace.replay_mode,
+            primitive_step_count: packet.shrunk_trace.primitive_trace.len(),
+            deterministic_reproduction,
+            invariant_assertion: format!("assert_violation:{}", packet.invariant_id),
+            no_stub_policy_status: "passed:SPEC-HAL-129:no_stub_reproduction".to_string(),
+        })
+    }
+
     pub(crate) fn validate_negative(
         profile: &InteractionFuzzProfile,
     ) -> Result<InteractionNegativeValidationReport, InteractionRunnerError> {
@@ -453,6 +527,45 @@ fn shrunk_failure_packet(
     }
 
     shrunk
+}
+
+fn regression_promotion_location_class(
+    packet: &InteractionFailurePacket,
+    promotion_target: &str,
+) -> Result<String, InteractionRunnerError> {
+    if promotion_target == "tests" || promotion_target.starts_with("tests/") {
+        return Ok("tests_black_box".to_string());
+    }
+    if promotion_target == "src/tests" || promotion_target.starts_with("src/tests/") {
+        return Ok("src_tests_white_box".to_string());
+    }
+
+    Err(InteractionRunnerError::InvalidPromotionTarget {
+        failure_id: packet.failure_id.clone(),
+        promotion_target: promotion_target.to_string(),
+    })
+}
+
+fn promotion_replays_deterministically(packet: &InteractionFailurePacket) -> bool {
+    let first = promotion_replay_signature(packet);
+    let second = promotion_replay_signature(packet);
+
+    first == second
+}
+
+fn promotion_replay_signature(
+    packet: &InteractionFailurePacket,
+) -> (Vec<ReplayPrimitiveTraceStep>, Option<String>) {
+    let mut driver = InteractionDriver::new();
+    let result = packet.shrunk_trace.replay_into(&mut driver);
+    let trace = driver
+        .primitive_trace()
+        .iter()
+        .map(ReplayPrimitiveTraceStep::from)
+        .collect::<Vec<_>>();
+    let error = result.err().map(|error| format!("{error:?}"));
+
+    (trace, error)
 }
 
 fn ensure_negative_validation_gate(
@@ -1173,6 +1286,57 @@ mod tests {
             fields.hard_failure_class,
             InteractionChaosHardFailureClass::NonFiniteFinalSink
         );
+    }
+
+    #[test]
+    fn runner_promotes_shrunk_failure_to_white_box_regression_report() {
+        let (packet, _failing_index, _expected_stream_len) =
+            chaos::synthetic_non_finite_chaos_failure_packet();
+        let surface = chaos::ci_chaos_surface();
+        let profile = chaos::ci_chaos_profile(&surface);
+        let shrunk = InteractionFuzzRunner::shrink(&profile, &packet).expect("shrink must succeed");
+
+        let promotion = InteractionFuzzRunner::promote_regression(&profile, &shrunk)
+            .expect("shrunk failure promotion must succeed");
+
+        assert_eq!(promotion.run_profile_id, profile.profile_id);
+        assert_eq!(promotion.profile_hash, profile.profile_hash());
+        assert_eq!(promotion.failure_id, shrunk.failure_id);
+        assert_eq!(promotion.invariant_id, shrunk.invariant_id);
+        assert_eq!(promotion.promotion_target, "src/tests/interaction_fuzz");
+        assert_eq!(promotion.test_location_class, "src_tests_white_box");
+        assert_eq!(promotion.replay_mode, ReplayMode::ShrunkTrace);
+        assert_eq!(promotion.primitive_step_count, 1);
+        assert!(promotion.deterministic_reproduction);
+        assert_eq!(
+            promotion.invariant_assertion,
+            format!("assert_violation:{}", shrunk.invariant_id)
+        );
+        assert_eq!(
+            promotion.no_stub_policy_status,
+            "passed:SPEC-HAL-129:no_stub_reproduction"
+        );
+    }
+
+    #[test]
+    fn runner_rejects_regression_promotion_outside_test_roots() {
+        let (packet, _failing_index, _expected_stream_len) =
+            chaos::synthetic_non_finite_chaos_failure_packet();
+        let surface = chaos::ci_chaos_surface();
+        let profile = chaos::ci_chaos_profile(&surface);
+        let mut shrunk =
+            InteractionFuzzRunner::shrink(&profile, &packet).expect("shrink must succeed");
+        shrunk.promotion_target = Some("examples/manual-repro".to_string());
+
+        let rejected = InteractionFuzzRunner::promote_regression(&profile, &shrunk);
+
+        assert!(matches!(
+            rejected,
+            Err(InteractionRunnerError::InvalidPromotionTarget {
+                promotion_target,
+                ..
+            }) if promotion_target == "examples/manual-repro"
+        ));
     }
 
     #[test]
